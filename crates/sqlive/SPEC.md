@@ -2101,10 +2101,11 @@ by a query. Live queries make that the natural way to build a screen:
   commits, sqlive reruns each live query that read what it changed, and the
   screen draws the new result.
 - **SQLite is fast, local and the app's own.** There is no server to wait on and
-  no round trip, so each screen is exactly the query it needs. Its SQL returns
-  the rows the screen draws, in the order it draws them, with the counts beside
-  them. The app's code turns those rows into its types and does nothing else
-  with them.
+  no round trip, so a screen runs exactly the queries it needs, one live query
+  for each concern it shows, such as a list's rows, the list's count or a
+  header's totals. Each query returns what the screen draws for its concern,
+  rows in the order the screen draws them. The app's code turns those rows into
+  its types and does nothing else with them.
 
 coven's spec measures one such screen, an import list of scanned album folders
 whose rows a dozen tables decide, built on a table that local triggers keep
@@ -2112,11 +2113,20 @@ whose rows a dozen tables decide, built on a table that local triggers keep
 again is sections 4 to 8's: what its statements read, narrowed by their
 conditions and joins.
 
-### Making each screen one query
+### One live query per concern
 
-- *One live query per screen.* A `LiveQuery` serves a fixed screen, and a
-  `ReconfigurableLiveQuery` one with parameters, such as a window, a filter, a
-  sort or an id; replacing them reruns the same query (section 3).
+- *One live query per concern.* A screen runs one live query for each concern
+  it shows, and nothing couples a count or total to its rows' query. A count
+  changes with every insert, and it often reads rows the screen doesn't draw:
+  the count of a long list reads the whole list, so a window's query that
+  returned it would rerun for a write anywhere in the list. So when a count
+  slows its rows' query or fits it poorly, the count runs in a live query of
+  its own. A count shares its rows' query only when it fits that query and
+  doesn't slow it.
+- *A fixed or reconfigurable query.* A `LiveQuery` serves a concern whose read
+  never changes, and a `ReconfigurableLiveQuery` one with parameters, such as a
+  window, a filter, a sort or an id; replacing them reruns the same query
+  (section 3).
 - *Do the work in SQL:* joins, rules as `CASE`, filters, sorts, counts with
   `GROUP BY`, positions with `row_number()`, windows with `LIMIT` and `OFFSET` or
   by key. A query's run holds its read snapshot and a reader connection while

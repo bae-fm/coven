@@ -1086,10 +1086,10 @@ how the app receives them.
 
 The database on the device is what the app knows, and everything a screen shows
 comes from it by a live query. sqlive's spec says how to build a screen that
-way: one live query per screen, the work done in SQL, and memory only for values
-with no table ([section
+way: one live query per concern a screen shows, the work done in SQL, and
+memory only for values with no table ([section
 11](../crates/sqlive/SPEC.md#11-building-screens-on-live-queries)). `subscribe`
-serves a fixed screen and `subscribe_reconfigurable` one with parameters
+serves a fixed concern and `subscribe_reconfigurable` one with parameters
 ([api.md E4](api.md#e4-reading)). On coven, a write applied from another device
 reruns live queries as this device's own does, and local triggers run for
 applied writes too (§9.4), so a value a local table keeps is true on every
