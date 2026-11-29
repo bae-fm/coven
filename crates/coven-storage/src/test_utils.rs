@@ -977,8 +977,10 @@ impl ProviderOps for MemoryProvider {
     }
 }
 
+#[cfg(any(test, feature = "test-utils"))]
 #[path = "conformance.rs"]
 mod conformance;
+#[cfg(any(test, feature = "test-utils"))]
 pub use conformance::Conformance;
 
 #[cfg(test)]

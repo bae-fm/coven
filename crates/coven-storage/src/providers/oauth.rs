@@ -202,7 +202,7 @@ impl OAuthFlow {
 pub struct OAuthClients {
     dropbox: Option<DropboxClients>,
     onedrive: Option<String>,
-    #[cfg(any(test, feature = "in-memory-storage"))]
+    #[cfg(any(test, feature = "test-utils"))]
     token_override: Option<String>,
 }
 
@@ -227,7 +227,7 @@ impl OAuthExchange {
         }
     }
     /// Redirect token requests to an HTTP fake while retaining the real protocol.
-    #[cfg(any(test, feature = "in-memory-storage"))]
+    #[cfg(any(test, feature = "test-utils"))]
     pub fn with_token_endpoint(mut self, endpoint: String) -> Self {
         self.clients = self.clients.with_token_endpoint(endpoint);
         self
@@ -314,7 +314,7 @@ impl OAuthExchange {
         params: &[(&str, &str)],
         bearer: impl FnOnce(&T) -> (&SecretText, &str),
     ) -> Result<T, OAuthError> {
-        #[cfg(any(test, feature = "in-memory-storage"))]
+        #[cfg(any(test, feature = "test-utils"))]
         let token = match &self.clients.token_override {
             Some(url) => url.as_str(),
             None => token,
@@ -372,7 +372,7 @@ impl OAuthClients {
         Self {
             dropbox,
             onedrive: onedrive_client_id,
-            #[cfg(any(test, feature = "in-memory-storage"))]
+            #[cfg(any(test, feature = "test-utils"))]
             token_override: None,
         }
     }
@@ -483,7 +483,7 @@ impl OAuthClients {
     }
 
     /// Redirect token requests to an HTTP fake while retaining the real protocol.
-    #[cfg(any(test, feature = "in-memory-storage"))]
+    #[cfg(any(test, feature = "test-utils"))]
     pub fn with_token_endpoint(mut self, endpoint: String) -> Self {
         self.token_override = Some(endpoint);
         self

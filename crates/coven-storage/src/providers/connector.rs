@@ -189,7 +189,7 @@ pub struct ProviderConnector {
     /// Building it fails only when TLS cannot be set up; each call needing it
     /// then returns that failure.
     http: Result<HttpClient, Arc<super::http_client::TlsSetupError>>,
-    #[cfg(any(test, feature = "in-memory-storage"))]
+    #[cfg(any(test, feature = "test-utils"))]
     folder_api: Option<String>,
 }
 impl ProviderConnector {
@@ -199,12 +199,12 @@ impl ProviderConnector {
             http: HttpClient::new(clock.clone()).map_err(Arc::new),
             clock,
             ids,
-            #[cfg(any(test, feature = "in-memory-storage"))]
+            #[cfg(any(test, feature = "test-utils"))]
             folder_api: None,
         }
     }
     /// Send account and folder calls to an in-process provider API in application tests.
-    #[cfg(any(test, feature = "in-memory-storage"))]
+    #[cfg(any(test, feature = "test-utils"))]
     pub fn with_folder_api(mut self, api: String) -> Self {
         self.folder_api = Some(api);
         self
@@ -243,7 +243,7 @@ impl ProviderConnector {
         };
         let access = tokens.access;
         let api = super::oauth_api(access.provider()).expect("an OAuth provider").to_owned();
-        #[cfg(any(test, feature = "in-memory-storage"))]
+        #[cfg(any(test, feature = "test-utils"))]
         let api = self.folder_api.clone().unwrap_or(api);
         let session = OAuthSession::new(
             access.provider(),
