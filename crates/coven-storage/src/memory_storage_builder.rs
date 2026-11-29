@@ -1,4 +1,5 @@
 use super::*;
+use coven_foundation::clock::FixedClock;
 
 /// Shared storage fixture choices; production providers do not use these defaults.
 pub struct MemoryStorageBuilder {
@@ -13,10 +14,10 @@ pub struct MemoryStorageBuilder {
 }
 
 impl MemoryStorageBuilder {
-    pub(super) fn new(clock: ClockRef) -> Self {
+    pub(super) fn new() -> Self {
         Self {
             config: location(CloudProvider::S3),
-            clock,
+            clock: Arc::new(FixedClock::new(std::time::UNIX_EPOCH)),
             time_resolution: Duration::from_nanos(1),
             single_limit: 4 * 1024 * 1024,
             part_size: 64 * 1024,

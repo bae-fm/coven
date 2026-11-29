@@ -181,7 +181,7 @@ impl CovenBuilder {
     /// Replace provider construction in tests while exercising setup, credential
     /// custody, reconnect, restore and recovery through the production graph.
     /// `coven_storage::test_utils::MemoryStorage` implements this connector.
-    #[cfg(any(test, feature = "in-memory-storage"))]
+    #[cfg(any(test, feature = "test-utils"))]
     pub fn storage_connector(mut self, connector: Arc<dyn StorageConnector>) -> Self {
         self.connector = Some(connector);
         self

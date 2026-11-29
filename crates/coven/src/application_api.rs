@@ -121,21 +121,19 @@ pub use coven_foundation::{
 pub use coven_merge::{Audience, MergeError, Slot};
 #[cfg(not(any(target_os = "ios", target_os = "android")))]
 pub use coven_storage::providers::DesktopOAuthPresenter;
-#[cfg(any(test, feature = "in-memory-storage"))]
-pub use coven_storage::providers::StorageConnector;
 pub use coven_storage::providers::{
     DropboxClients, OAuthClients, OAuthError, OAuthPresenter, OAuthRedirectError, ProviderResponse,
     StorageFolder,
 };
 #[cfg(any(test, feature = "test-utils"))]
-pub use coven_storage::providers::{DropboxName, DropboxShare, DropboxShareJob};
+pub use coven_storage::providers::{DropboxName, DropboxShare, DropboxShareJob, StorageConnector};
 #[cfg(feature = "dev-tools")]
 pub use coven_storage::providers::{EmptiedS3Bucket, EmptyS3BucketError};
-#[cfg(any(test, feature = "in-memory-storage"))]
+#[cfg(any(test, feature = "test-utils"))]
 pub use coven_storage::test_utils::{
     BodyFailure, Faults, MemoryProvider, MemoryRequest, MemoryStorage, MemoryStorageBuilder,
 };
-#[cfg(any(test, feature = "in-memory-storage"))]
+#[cfg(any(test, feature = "test-utils"))]
 pub use coven_storage::Storage;
 pub use coven_storage::{
     ByteRange, ChecksumValue, CloudProvider, DropboxAccess, DropboxLocation, FolderLabel,

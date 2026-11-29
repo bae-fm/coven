@@ -691,7 +691,7 @@ impl<P: ?Sized> StorageConnection<P> {
 mod folder_label;
 #[path = "location_claim.rs"]
 pub(crate) mod location_claim;
-#[cfg(any(test, feature = "in-memory-storage"))]
+#[cfg(any(test, feature = "test-utils"))]
 #[path = "test_utils.rs"]
 pub mod test_utils;
 

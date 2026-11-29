@@ -60,10 +60,7 @@ tempfile.workspace = true
 tokio-rustls = { workspace = true, features = ["aws_lc_rs"] }
 
 [features]
-# The in-memory provider, which an app's debug build stages a library on
-# without the rest of the test support.
-in-memory-storage = []
-test-utils = ["in-memory-storage", "coven-foundation/test-utils"]
+test-utils = ["coven-foundation/test-utils"]
 # Development tools outside the sync protocol, such as emptying an S3 prefix
 # (api.md E14). Never needed by an app's release build.
 dev-tools = []

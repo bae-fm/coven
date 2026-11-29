@@ -24,7 +24,7 @@ pub(crate) enum Left {
     #[cfg(target_vendor = "apple")]
     CloudKitRoot(String),
     /// A session of the deterministic provider.
-    #[cfg(any(test, feature = "in-memory-storage"))]
+    #[cfg(any(test, feature = "test-utils"))]
     Memory(u64),
 }
 

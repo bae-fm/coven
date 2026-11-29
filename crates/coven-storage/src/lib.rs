@@ -72,7 +72,7 @@ pub use path::*;
 pub use session::{ConfirmedPart, UploadSession};
 pub use storage::*;
 
-#[cfg(any(test, feature = "in-memory-storage"))]
+#[cfg(any(test, feature = "test-utils"))]
 pub use connection::test_utils;
 
 mod invite_storage;
