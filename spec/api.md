@@ -3778,14 +3778,15 @@ let moved = handle
   with the same type. An app with no error type of its own uses
   `CovenError`, and names it as a live query's:
   `LiveQuery<Vec<String>, CovenError>`.
-- Each screen is one live query over the local database, its SQL returning the
-  rows the screen draws in the order it draws them, with their counts
-  ([§4.1](coven.md#41-showing-data)). Writes go to the database and live
-  queries carry them to every screen; the app keeps no second copy of rows to
-  sort, filter or count. A value computed across tables that a screen sorts or
-  filters by lives in a local table that local triggers keep in the same write.
-  Only values with no table, such as progress, stay in memory, each on its own
-  stream.
+- A screen runs one live query over the local database for each concern it
+  shows, such as a list's rows, the list's count or a header's totals. Each
+  query's SQL returns what the screen draws for its concern, rows in the order
+  the screen draws them ([§4.1](coven.md#41-showing-data)). Writes go to the
+  database and live queries carry them to every screen; the app keeps no second
+  copy of rows to sort, filter or count. A value computed across tables that a
+  screen sorts or filters by lives in a local table that local triggers keep in
+  the same write. Only values with no table, such as progress, stay in memory,
+  each on its own stream.
 - The closure passed to `read` runs SQL while it holds its read snapshot and a
   reader connection, and a live query runs its statements the same way;
   `process` maps the result to the app's types after the connection is
