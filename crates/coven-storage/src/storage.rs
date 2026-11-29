@@ -42,7 +42,7 @@ impl ByteRange {
     pub(crate) fn header(self) -> String {
         format!("bytes={}-{}", self.start, self.end - 1)
     }
-    #[cfg(any(test, feature = "test-utils"))]
+    #[cfg(any(test, feature = "in-memory-storage"))]
     pub(crate) fn select(self, bytes: &[u8]) -> Result<Vec<u8>, StorageError> {
         let start = usize::try_from(self.start)
             .map_err(|error| StorageFailure::InvalidRange.with_source(error))?;

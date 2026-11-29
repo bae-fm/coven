@@ -766,8 +766,16 @@ impl Coven {
     pub fn fail_next_keychain_operation(&self);
 }
 
-/// Application storage fixtures, available with coven's test-utils feature.
-/// MemoryStorage implements StorageConnector: pass Arc<MemoryStorage> to the builder.
+/// Application storage fixtures, available with coven's in-memory-storage
+/// feature, which test-utils includes, so an app's debug build can stage a
+/// library on in-memory storage without the rest of the test support: set
+/// the library up on it, add another of the person's devices on its own
+/// installation (`Coven::another_device`) and sync both, through the real
+/// protocol. MemoryStorage implements StorageConnector: pass
+/// Arc<MemoryStorage> to the builder. `MemoryStorage::builder_on(clock)`
+/// builds one whose publication times and OAuth expiry follow `clock`, as
+/// an app's staging passes its own; `MemoryStorage::builder()`, with
+/// test-utils, builds one on a `FixedClock` at the Unix epoch.
 /// Its builder configures the provider location, clock, transfers and listing pages.
 /// Clones retain objects; for_device gives another connection to those objects.
 /// Faults and BodyFailure inject request and response-body failures, and
@@ -780,12 +788,12 @@ impl Coven {
 /// wait_for_object resolves once the provider holds an object at a path the
 /// test accepts; a request is recorded as it goes out, before its object is
 /// stored, so the request trace can't tell that.
-#[cfg(feature = "test-utils")]
+#[cfg(feature = "in-memory-storage")]
 pub use coven_storage::test_utils::{
     BodyFailure, Faults, MemoryProvider, MemoryRequest, MemoryStorage,
     MemoryStorageBuilder,
 };
-#[cfg(feature = "test-utils")]
+#[cfg(feature = "in-memory-storage")]
 pub use coven_storage::Storage;
 
 /// A controlled clock; forward settings advance elapsed time and wake sleepers.
@@ -902,7 +910,7 @@ pub enum DropboxShareJob {
     Forgotten,
 }
 
-#[cfg(feature = "test-utils")]
+#[cfg(feature = "in-memory-storage")]
 /// Constructs provider connections without committing settings or credentials.
 /// Tests replace the connection boundary with in-memory storage.
 #[async_trait]
@@ -2821,7 +2829,7 @@ impl CovenBuilder {
     /// Replace provider construction in tests while exercising setup, credential
     /// custody, reconnect, restore and recovery through the production graph.
     /// `coven_storage::test_utils::MemoryStorage` implements this connector.
-    #[cfg(feature = "test-utils")]
+    #[cfg(feature = "in-memory-storage")]
     pub fn storage_connector(mut self, connector: Arc<dyn StorageConnector>) -> Self;
 }
 

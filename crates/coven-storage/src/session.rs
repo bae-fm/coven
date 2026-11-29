@@ -117,11 +117,11 @@ pub(crate) enum SessionState {
     Complete,
     /// The deterministic provider's session named before its first part
     /// starts it, as an S3 multipart upload is (Appendix E.10).
-    #[cfg(any(test, feature = "test-utils"))]
+    #[cfg(any(test, feature = "in-memory-storage"))]
     MemoryPlanned {
         started: PlanStart,
     },
-    #[cfg(any(test, feature = "test-utils"))]
+    #[cfg(any(test, feature = "in-memory-storage"))]
     Memory {
         id: u64,
         complete: bool,
@@ -129,7 +129,7 @@ pub(crate) enum SessionState {
     /// The deterministic provider's session whose parts are independent, as
     /// an S3 multipart upload's are: the indexes, from zero, of the parts it
     /// confirmed, in order.
-    #[cfg(any(test, feature = "test-utils"))]
+    #[cfg(any(test, feature = "in-memory-storage"))]
     MemoryParts {
         id: u64,
         parts: Vec<u64>,
@@ -251,7 +251,7 @@ impl std::fmt::Debug for ConfirmedPart {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         let index = match &self.0 {
             Confirmation::S3(part) => i64::from(part.number) - 1,
-            #[cfg(any(test, feature = "test-utils"))]
+            #[cfg(any(test, feature = "in-memory-storage"))]
             Confirmation::Memory { index } => *index as i64,
         };
         f.debug_struct("ConfirmedPart").field("index", &index).finish()
@@ -261,7 +261,7 @@ impl std::fmt::Debug for ConfirmedPart {
 pub(crate) enum Confirmation {
     S3(S3Part),
     /// Part `index`, from zero, of a deterministic provider's session.
-    #[cfg(any(test, feature = "test-utils"))]
+    #[cfg(any(test, feature = "in-memory-storage"))]
     Memory {
         index: u64,
     },
@@ -274,7 +274,7 @@ impl UploadSession {
     pub(crate) fn mark_start(&mut self) -> bool {
         let started = match &mut self.state {
             SessionState::S3Planned { started, .. } => started,
-            #[cfg(any(test, feature = "test-utils"))]
+            #[cfg(any(test, feature = "in-memory-storage"))]
             SessionState::MemoryPlanned { started } => started,
             _ => return false,
         };
@@ -292,7 +292,7 @@ impl UploadSession {
     pub(crate) fn start_failed(&mut self, start: &StartSent) {
         let started = match &mut self.state {
             SessionState::S3Planned { started, .. } => started,
-            #[cfg(any(test, feature = "test-utils"))]
+            #[cfg(any(test, feature = "in-memory-storage"))]
             SessionState::MemoryPlanned { started } => started,
             _ => return,
         };
@@ -330,7 +330,7 @@ impl UploadSession {
     pub fn is_complete(&self) -> bool {
         match self.state {
             SessionState::Complete => true,
-            #[cfg(any(test, feature = "test-utils"))]
+            #[cfg(any(test, feature = "in-memory-storage"))]
             SessionState::Memory { complete, .. } | SessionState::MemoryParts { complete, .. } => {
                 complete
             }
@@ -344,7 +344,7 @@ impl UploadSession {
     pub fn parts_independent(&self) -> bool {
         match self.state {
             SessionState::S3 { .. } => true,
-            #[cfg(any(test, feature = "test-utils"))]
+            #[cfg(any(test, feature = "in-memory-storage"))]
             SessionState::MemoryParts { complete, .. } => !complete,
             _ => false,
         }
@@ -376,7 +376,7 @@ impl UploadSession {
                     .filter_map(|part| u64::try_from(part.number).ok()?.checked_sub(1))
                     .collect(),
             ),
-            #[cfg(any(test, feature = "test-utils"))]
+            #[cfg(any(test, feature = "in-memory-storage"))]
             SessionState::MemoryParts { parts, complete: false, .. } => Some(parts.clone()),
             _ => None,
         }
@@ -400,7 +400,7 @@ impl UploadSession {
                 parts.insert(at, part);
                 size
             }
-            #[cfg(any(test, feature = "test-utils"))]
+            #[cfg(any(test, feature = "in-memory-storage"))]
             (
                 SessionState::MemoryParts { parts, complete: false, .. },
                 Confirmation::Memory { index },
@@ -525,7 +525,7 @@ impl UploadSession {
                 }
             }
             SessionState::Complete => {}
-            #[cfg(any(test, feature = "test-utils"))]
+            #[cfg(any(test, feature = "in-memory-storage"))]
             SessionState::MemoryPlanned { .. } => {
                 return if self.confirmed == 0 {
                     Ok(())
@@ -533,11 +533,11 @@ impl UploadSession {
                     Err(StorageFailure::InvalidPart.into())
                 };
             }
-            #[cfg(any(test, feature = "test-utils"))]
+            #[cfg(any(test, feature = "in-memory-storage"))]
             SessionState::Memory { id, .. } => {
                 return if *id != 0 { Ok(()) } else { Err(StorageFailure::InvalidPart.into()) };
             }
-            #[cfg(any(test, feature = "test-utils"))]
+            #[cfg(any(test, feature = "in-memory-storage"))]
             SessionState::MemoryParts { id, parts, complete } => {
                 let mut confirmed = 0u64;
                 for (at, index) in parts.iter().enumerate() {

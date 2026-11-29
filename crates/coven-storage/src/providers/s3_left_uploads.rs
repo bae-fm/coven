@@ -74,7 +74,7 @@ impl S3Storage {
             // Another provider's: not this one's to end.
             #[cfg(target_vendor = "apple")]
             Left::CloudKitRoot(_) => Err(StorageFailure::SessionMismatch.into()),
-            #[cfg(any(test, feature = "test-utils"))]
+            #[cfg(any(test, feature = "in-memory-storage"))]
             Left::Memory(_) => Err(StorageFailure::SessionMismatch.into()),
         }
     }

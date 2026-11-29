@@ -274,7 +274,7 @@ impl ProviderResponse {
     /// A `status` response, asking for `retry_after` seconds of
     /// `Retry-After` when given, classified as `failure`, as the in-memory
     /// provider injects it.
-    #[cfg(any(test, feature = "test-utils"))]
+    #[cfg(any(test, feature = "in-memory-storage"))]
     pub(crate) fn injected(
         provider: CloudProvider,
         failure: StorageFailure,

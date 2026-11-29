@@ -274,8 +274,15 @@ impl MemoryStorage {
     }
     /// An S3 test location at the Unix epoch, with four-MiB single requests
     /// and 64-KiB parts. Override only the choices relevant to the scenario.
+    #[cfg(any(test, feature = "test-utils"))]
     pub fn builder() -> MemoryStorageBuilder {
-        MemoryStorageBuilder::new()
+        Self::builder_on(Arc::new(coven_foundation::clock::FixedClock::new(std::time::UNIX_EPOCH)))
+    }
+    /// An S3 test location whose publication times and OAuth expiry follow
+    /// `clock`, with four-MiB single requests and 64-KiB parts: what an
+    /// app's debug build stages a library on, by the app's own clock.
+    pub fn builder_on(clock: ClockRef) -> MemoryStorageBuilder {
+        MemoryStorageBuilder::new(clock)
     }
     /// A separate non-owner account using the same provider location. Its sign-in
     /// is independent; access requires a grant and, where needed, recipient joining.
