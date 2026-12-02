@@ -20,3 +20,26 @@ pub mod uuid_text;
 
 #[cfg(any(test, feature = "test-utils"))]
 pub mod test_work;
+
+/// A test for each entry, which awaits `helper` with the entry's arguments,
+/// under the test `attribute`: the cases of a check run as tests of their
+/// own, in parallel, each timed and named when it fails.
+///
+/// ```ignore
+/// coven_foundation::test_cases! {
+///     tokio::test;
+///     a_check_of_a_case;
+///     the_first_case(1, "one");
+///     the_second_case(2, "two");
+/// }
+/// ```
+#[cfg(feature = "test-utils")]
+#[macro_export]
+macro_rules! test_cases {
+    ($attribute:meta; $helper:path; $($name:ident($($arg:expr),*);)*) => {$(
+        #[$attribute]
+        async fn $name() {
+            $helper($($arg),*).await;
+        }
+    )*};
+}

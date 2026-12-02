@@ -515,7 +515,8 @@ async fn run_seed(seed: u64) {
 
 // Live queries follow the store's own writes and another device's alike,
 // for each of 40 seeds, each its own test so nextest runs them in parallel.
-crate::tests::test_cases! {
+coven_foundation::test_cases! {
+    tokio::test;
     run_seed;
     live_queries_rerun_whenever_their_results_change_for_seed_0(0);
     live_queries_rerun_whenever_their_results_change_for_seed_1(1);

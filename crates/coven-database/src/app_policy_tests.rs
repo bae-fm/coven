@@ -62,7 +62,8 @@ async fn a_reserved_name_is_refused(prefix: &str, statement: &str) {
 
 // One test for each prefix and each statement that makes or renames an
 // object, so nextest runs them in parallel.
-crate::tests::test_cases! {
+coven_foundation::test_cases! {
+    tokio::test;
     a_reserved_name_is_refused;
     the_underscore_coven_prefix_is_refused_by_create_table("_coven_", "CREATE TABLE {name}(x)");
     the_underscore_coven_prefix_is_refused_by_create_temp_table("_coven_", "CREATE TEMP TABLE {name}(x)");
@@ -327,7 +328,8 @@ async fn a_hidden_rowid_assignment_is_refused(key: &str, column: &str) {
 
 // One test for each key and each spelling of the hidden rowid's name, so
 // nextest runs them in parallel.
-crate::tests::test_cases! {
+coven_foundation::test_cases! {
+    tokio::test;
     a_hidden_rowid_assignment_is_refused;
     hidden_rowid_assignments_are_refused_on_a_text_key_named_rowid("id TEXT NOT NULL PRIMARY KEY", "rowid");
     hidden_rowid_assignments_are_refused_on_a_text_key_named_underscored_rowid("id TEXT NOT NULL PRIMARY KEY", "_rowid_");

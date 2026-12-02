@@ -88,7 +88,8 @@ async fn set_default_is_refused(
 }
 
 // One test for each combination, so nextest runs them in parallel.
-crate::tests::test_cases! {
+coven_foundation::test_cases! {
+    tokio::test;
     set_default_is_refused;
     set_default_on_delete_is_refused_for_both_synced_with_no_default(true, true, "ON DELETE SET DEFAULT", "");
     set_default_on_delete_is_refused_for_both_synced_with_a_default(true, true, "ON DELETE SET DEFAULT", "DEFAULT 'fallback'");
@@ -884,7 +885,8 @@ async fn a_foreign_key_on_a_generated_column_is_refused(
 
 // One test for each way the child is declared, so nextest runs them in
 // parallel.
-crate::tests::test_cases! {
+coven_foundation::test_cases! {
+    tokio::test;
     a_foreign_key_on_a_generated_column_is_refused;
     a_virtual_generated_reference_from_two_inputs_on_a_local_child_with_delete_cascade_is_refused(false, "VIRTUAL", "a||b", "ON DELETE CASCADE");
     a_virtual_generated_reference_from_a_constant_on_a_local_child_with_delete_cascade_is_refused(false, "VIRTUAL", "'p'", "ON DELETE CASCADE");

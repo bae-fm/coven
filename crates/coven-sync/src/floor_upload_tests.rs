@@ -177,89 +177,94 @@ async fn an_interrupted_floor_write_that_moves_only_the_names_publishes_on_retry
     ana.database().close().await.unwrap();
 }
 
-#[tokio::test]
-async fn interrupted_floor_parts_and_publication_keep_their_journal_across_reopening() {
-    for replacement in [false, true] {
-        for fault in [0, 1, 2, 3] {
-            let mut group = Group::new();
-            group.storage = coven_storage::test_utils::MemoryStorage::builder()
-                .clock(group.clock.clone())
-                .transfer_limits(256, 128)
-                .build()
-                .unwrap();
-            let ana = group.device(1).await;
-            group.create(&ana).await;
-            if replacement {
-                ana.sync.snapshot(coven_merge::Audience::Store).await.unwrap();
-                group
-                    .clock
-                    .set(std::time::UNIX_EPOCH + super::GRACE + std::time::Duration::from_secs(1));
-                ana.sync.pass().await.unwrap();
-            }
-            insert(ana.database(), "held", "covered by the proposed floor").await;
-            ana.sync.pass().await.unwrap();
-            let covered = ObjectPath::slot(
-                group.store,
-                ana.database().applied_slot().await.unwrap().try_into().unwrap(),
-            );
-            ana.sync.snapshot(coven_merge::Audience::Store).await.unwrap();
-            group.clock.set(
-                std::time::UNIX_EPOCH + (super::GRACE + std::time::Duration::from_secs(1)) * 2,
-            );
-            let path = ObjectPath::floor(group.store);
-            let before = group.storage.status(&path).await.unwrap();
-            ana.storage
-                .set_faults(Faults {
-                    drop_part: fault == 0,
-                    lose_part_reply: fault == 1,
-                    lose_completion_reply: fault == 2,
-                    lose_reply_at: if fault == 3 {
-                        [ObjectPath::floor(group.store)].into()
-                    } else {
-                        Default::default()
-                    },
-                    ..Faults::none()
-                })
-                .await;
-            // Retention alone, so the fault hits the floor's upload: a whole
-            // pass would first take a snapshot of the slots past grace.
-            let mut session = ana.sync.session.lock().await;
-            ana.sync
-                .retain_sequence(&mut session, &mut group.ring.clone(), &ana.identity)
-                .await
-                .unwrap();
-            drop(session);
-            assert!(group.storage.status(&covered).await.unwrap().is_some());
-            if fault < 2 {
-                assert_eq!(group.storage.status(&path).await.unwrap(), before);
-            }
-            let records = ana.database().operations().await.unwrap();
-            let record = records.iter().find(|record| super::is_floor_write(record)).unwrap();
-            let super::Retention::Floor(artifact) = serde_json::from_slice(&record.data).unwrap()
-            else {
-                panic!("upload lost its artifact");
-            };
-            assert!(artifact.session.is_some());
-            let bytes = ana
-                .sync
-                .artifact_file(&artifact.capture.name)
-                .unwrap()
-                .open_reader()
-                .unwrap()
-                .read_at(0, artifact.size as usize)
-                .unwrap();
-            let operation = record.id;
-            let ana = group.reopen(ana).await;
-            ana.sync.retry_pending_operation(operation).await.unwrap();
-            let body = artifact.capture.body_path(group.store, ana.sync.device);
-            assert_eq!(group.storage.read(&body).await.unwrap(), bytes);
-            assert_ne!(group.storage.status(&path).await.unwrap(), before);
-            assert!(group.storage.status(&covered).await.unwrap().is_none());
-            assert!(ana.database().operation(operation).await.unwrap().is_none());
-            assert!(ana.sync.artifact_file(&artifact.capture.name).unwrap().open_reader().is_err());
-            ana.database().close().await.unwrap();
-        }
+/// Whichever of four faults interrupts a floor's upload, the upload's journal
+/// survives reopening, with or without an earlier replacement.
+async fn an_interrupted_floor_upload_keeps_its_journal_across_reopening(
+    replacement: bool,
+    fault: u8,
+) {
+    let mut group = Group::new();
+    group.storage = coven_storage::test_utils::MemoryStorage::builder()
+        .clock(group.clock.clone())
+        .transfer_limits(256, 128)
+        .build()
+        .unwrap();
+    let ana = group.device(1).await;
+    group.create(&ana).await;
+    if replacement {
+        ana.sync.snapshot(coven_merge::Audience::Store).await.unwrap();
+        group.clock.set(std::time::UNIX_EPOCH + super::GRACE + std::time::Duration::from_secs(1));
+        ana.sync.pass().await.unwrap();
     }
+    insert(ana.database(), "held", "covered by the proposed floor").await;
+    ana.sync.pass().await.unwrap();
+    let covered = ObjectPath::slot(
+        group.store,
+        ana.database().applied_slot().await.unwrap().try_into().unwrap(),
+    );
+    ana.sync.snapshot(coven_merge::Audience::Store).await.unwrap();
+    group.clock.set(std::time::UNIX_EPOCH + (super::GRACE + std::time::Duration::from_secs(1)) * 2);
+    let path = ObjectPath::floor(group.store);
+    let before = group.storage.status(&path).await.unwrap();
+    ana.storage
+        .set_faults(Faults {
+            drop_part: fault == 0,
+            lose_part_reply: fault == 1,
+            lose_completion_reply: fault == 2,
+            lose_reply_at: if fault == 3 {
+                [ObjectPath::floor(group.store)].into()
+            } else {
+                Default::default()
+            },
+            ..Faults::none()
+        })
+        .await;
+    // Retention alone, so the fault hits the floor's upload: a whole
+    // pass would first take a snapshot of the slots past grace.
+    let mut session = ana.sync.session.lock().await;
+    ana.sync.retain_sequence(&mut session, &mut group.ring.clone(), &ana.identity).await.unwrap();
+    drop(session);
+    assert!(group.storage.status(&covered).await.unwrap().is_some());
+    if fault < 2 {
+        assert_eq!(group.storage.status(&path).await.unwrap(), before);
+    }
+    let records = ana.database().operations().await.unwrap();
+    let record = records.iter().find(|record| super::is_floor_write(record)).unwrap();
+    let super::Retention::Floor(artifact) = serde_json::from_slice(&record.data).unwrap() else {
+        panic!("upload lost its artifact");
+    };
+    assert!(artifact.session.is_some());
+    let bytes = ana
+        .sync
+        .artifact_file(&artifact.capture.name)
+        .unwrap()
+        .open_reader()
+        .unwrap()
+        .read_at(0, artifact.size as usize)
+        .unwrap();
+    let operation = record.id;
+    let ana = group.reopen(ana).await;
+    ana.sync.retry_pending_operation(operation).await.unwrap();
+    let body = artifact.capture.body_path(group.store, ana.sync.device);
+    assert_eq!(group.storage.read(&body).await.unwrap(), bytes);
+    assert_ne!(group.storage.status(&path).await.unwrap(), before);
+    assert!(group.storage.status(&covered).await.unwrap().is_none());
+    assert!(ana.database().operation(operation).await.unwrap().is_none());
+    assert!(ana.sync.artifact_file(&artifact.capture.name).unwrap().open_reader().is_err());
+    ana.database().close().await.unwrap();
+}
+
+coven_foundation::test_cases! {
+    tokio::test;
+    an_interrupted_floor_upload_keeps_its_journal_across_reopening;
+    interrupted_floor_parts_and_publication_keep_their_journal_across_reopening_without_a_replacement_with_a_dropped_part(false, 0);
+    interrupted_floor_parts_and_publication_keep_their_journal_across_reopening_without_a_replacement_with_a_lost_part_reply(false, 1);
+    interrupted_floor_parts_and_publication_keep_their_journal_across_reopening_without_a_replacement_with_a_lost_completion_reply(false, 2);
+    interrupted_floor_parts_and_publication_keep_their_journal_across_reopening_without_a_replacement_with_a_lost_publication_reply(false, 3);
+    interrupted_floor_parts_and_publication_keep_their_journal_across_reopening_after_a_replacement_with_a_dropped_part(true, 0);
+    interrupted_floor_parts_and_publication_keep_their_journal_across_reopening_after_a_replacement_with_a_lost_part_reply(true, 1);
+    interrupted_floor_parts_and_publication_keep_their_journal_across_reopening_after_a_replacement_with_a_lost_completion_reply(true, 2);
+    interrupted_floor_parts_and_publication_keep_their_journal_across_reopening_after_a_replacement_with_a_lost_publication_reply(true, 3);
 }
 
 #[tokio::test]

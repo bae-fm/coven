@@ -185,7 +185,8 @@ async fn compare_case(runner: Option<&std::ffi::OsStr>, case: usize, streamed: b
 
 // Each case, delivered whole and streamed, is its own test, so nextest runs
 // them in parallel.
-crate::tests::test_cases! {
+coven_foundation::test_cases! {
+    tokio::test;
     compare_case;
     additions_after_a_breaking_raise_preserve_admission_and_conversion_case_0_whole(None, 0, false);
     additions_after_a_breaking_raise_preserve_admission_and_conversion_case_0_streamed(None, 0, true);

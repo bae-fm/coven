@@ -463,22 +463,15 @@ async fn a_network_converges_from_seed(seed: u64) {
     }
 }
 
-macro_rules! seeded_whole_system_convergence {
-    ($($name:ident: $seed:expr,)*) => {$(
-        #[tokio::test]
-        async fn $name() {
-            a_network_converges_from_seed($seed).await;
-        }
-    )*};
-}
-
-seeded_whole_system_convergence! {
-    seeded_whole_system_convergence_from_seed_0: 0,
-    seeded_whole_system_convergence_from_seed_1: 1,
-    seeded_whole_system_convergence_from_seed_2: 2,
-    seeded_whole_system_convergence_from_seed_7: 7,
-    seeded_whole_system_convergence_from_seed_42: 42,
-    seeded_whole_system_convergence_from_seed_31337: 31337,
+coven_foundation::test_cases! {
+    tokio::test;
+    a_network_converges_from_seed;
+    seeded_whole_system_convergence_from_seed_0(0);
+    seeded_whole_system_convergence_from_seed_1(1);
+    seeded_whole_system_convergence_from_seed_2(2);
+    seeded_whole_system_convergence_from_seed_7(7);
+    seeded_whole_system_convergence_from_seed_42(42);
+    seeded_whole_system_convergence_from_seed_31337(31337);
 }
 
 #[tokio::test]

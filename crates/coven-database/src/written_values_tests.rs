@@ -460,7 +460,8 @@ async fn a_snapshot_of_a_generated_column_loads_the_same(case: usize) {
 
 // One test for each case and arrival order, and one for each case's
 // snapshot, so nextest runs them in parallel.
-crate::tests::test_cases! {
+coven_foundation::test_cases! {
+    tokio::test;
     generated_columns_are_never_lost_or_kept_as_written_in;
     a_generated_column_from_a_reference_is_never_lost_or_kept_as_written_in_order_012(0, 0);
     a_generated_column_from_a_reference_is_never_lost_or_kept_as_written_in_order_021(0, 1);

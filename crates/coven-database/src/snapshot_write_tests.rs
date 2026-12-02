@@ -807,7 +807,8 @@ async fn an_excluded_snapshot_keeps_only_undismissed_cells_and_rows(
 
 // One test for each operation of the excluded write and for whether the
 // dismissal is of the old schema, so nextest runs them in parallel.
-crate::tests::test_cases! {
+coven_foundation::test_cases! {
+    tokio::test;
     an_excluded_snapshot_keeps_only_undismissed_cells_and_rows;
     excluded_snapshots_of_an_insert_with_a_migrated_dismissal_keep_only_undismissed_cells_and_rows("insert", false);
     excluded_snapshots_of_an_insert_with_an_old_schema_dismissal_keep_only_undismissed_cells_and_rows("insert", true);

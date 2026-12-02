@@ -444,7 +444,8 @@ async fn a_random_history_installs_what_replay_gives(seed: u64) {
     assert!(taken_out > 0, "the history left no rows the rules take out");
 }
 
-crate::tests::test_cases! {
+coven_foundation::test_cases! {
+    tokio::test;
     a_random_history_installs_what_replay_gives;
     random_history_0_installs_what_replay_gives(0x853c49e6748fea9b);
     random_history_1_installs_what_replay_gives(0x2373c39ff3da66b0);

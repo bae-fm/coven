@@ -916,7 +916,8 @@ async fn loaded_history_judges_as_applied_history_in(case: usize) {
     assert!(alike.compared >= 1, "{} changes compared in case {case}", alike.compared);
 }
 
-crate::tests::test_cases! {
+coven_foundation::test_cases! {
+    tokio::test;
     loaded_history_judges_as_applied_history_in;
     loaded_history_judges_as_applied_history_in_receipt_case_0(0);
     loaded_history_judges_as_applied_history_in_receipt_case_1(1);
