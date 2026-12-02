@@ -577,20 +577,12 @@ async fn lifecycles(part: usize) {
     crate::tests::assert_lean_agrees(checked);
 }
 
-macro_rules! parts {
-    ($($name:ident($part:expr);)*) => {$(
-        #[tokio::test]
-        #[ignore = "requires COVEN_SEQUENCE_LEAN; scripts/check.sh builds sequenceRunner"]
-        async fn $name() {
-            lifecycles($part).await;
-        }
-    )*};
-}
-parts! {
-    invite_lifecycle_0_matches_lean(0);
-    invite_lifecycle_1_matches_lean(1);
-    invite_lifecycle_2_matches_lean(2);
-    invite_lifecycle_3_matches_lean(3);
+crate::tests::lean_test_cases! {
+    async
+    invite_lifecycle_0_matches_lean(0) => lifecycles;
+    invite_lifecycle_1_matches_lean(1) => lifecycles;
+    invite_lifecycle_2_matches_lean(2) => lifecycles;
+    invite_lifecycle_3_matches_lean(3) => lifecycles;
 }
 
 /// A statement that selects `coven_invites`' columns in its own order decodes,

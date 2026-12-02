@@ -55,6 +55,27 @@ pub(crate) fn assert_lean_agrees(cases: Vec<LeanCase>) {
     }
 }
 
+/// One ignored differential test for each `name(argument) => run` line, which
+/// calls `run(argument)` (awaited after `async`). Each part is its own nextest
+/// case, so the parts run in parallel.
+macro_rules! lean_test_cases {
+    (async $($name:ident($arg:expr) => $run:ident;)*) => {$(
+        #[tokio::test]
+        #[ignore = "requires COVEN_SEQUENCE_LEAN; scripts/check.sh builds sequenceRunner"]
+        async fn $name() {
+            $run($arg).await;
+        }
+    )*};
+    ($($name:ident($arg:expr) => $run:ident;)*) => {$(
+        #[test]
+        #[ignore = "requires COVEN_SEQUENCE_LEAN; scripts/check.sh builds sequenceRunner"]
+        fn $name() {
+            $run($arg);
+        }
+    )*};
+}
+pub(crate) use lean_test_cases;
+
 pub(crate) async fn apply_write(
     database: &coven_database::StoreDatabase,
     record: coven_format::write::WriteRecord,

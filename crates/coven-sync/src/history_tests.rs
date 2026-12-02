@@ -214,25 +214,16 @@ fn key_selection_matches_lean(mode: usize) {
     crate::tests::assert_lean_agrees(cases);
 }
 
-macro_rules! modes {
-    ($($name:ident($mode:expr);)*) => {$(
-        #[test]
-        #[ignore = "requires COVEN_SEQUENCE_LEAN"]
-        fn $name() {
-            key_selection_matches_lean($mode);
-        }
-    )*};
-}
-modes! {
-    sequence_key_selection_0_matches_lean(0);
-    sequence_key_selection_1_matches_lean(1);
-    sequence_key_selection_2_matches_lean(2);
-    sequence_key_selection_3_matches_lean(3);
-    sequence_key_selection_4_matches_lean(4);
-    sequence_key_selection_5_matches_lean(5);
-    sequence_key_selection_6_matches_lean(6);
-    sequence_key_selection_7_matches_lean(7);
-    sequence_key_selection_8_matches_lean(8);
+crate::tests::lean_test_cases! {
+    sequence_key_selection_0_matches_lean(0) => key_selection_matches_lean;
+    sequence_key_selection_1_matches_lean(1) => key_selection_matches_lean;
+    sequence_key_selection_2_matches_lean(2) => key_selection_matches_lean;
+    sequence_key_selection_3_matches_lean(3) => key_selection_matches_lean;
+    sequence_key_selection_4_matches_lean(4) => key_selection_matches_lean;
+    sequence_key_selection_5_matches_lean(5) => key_selection_matches_lean;
+    sequence_key_selection_6_matches_lean(6) => key_selection_matches_lean;
+    sequence_key_selection_7_matches_lean(7) => key_selection_matches_lean;
+    sequence_key_selection_8_matches_lean(8) => key_selection_matches_lean;
 }
 
 /// A key's holders are the other current members with a copy of it sealed to

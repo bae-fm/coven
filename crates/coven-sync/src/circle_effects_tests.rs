@@ -475,24 +475,23 @@ fn lifecycles_match_lean(histories: Vec<Vec<Entry>>) {
     eprintln!("circle lifecycle: {} histories; {seen:?}", histories.len());
 }
 
-macro_rules! parts {
-    ($($name:ident($histories:ident, $part:expr);)*) => {$(
-        #[test]
-        #[ignore = "requires COVEN_SEQUENCE_LEAN; scripts/check.sh builds sequenceRunner"]
-        fn $name() {
-            lifecycles_match_lean($histories($part));
-        }
-    )*};
+fn pairs(part: usize) {
+    lifecycles_match_lean(pair_histories(part));
 }
-parts! {
-    circle_lifecycle_pairs_0_match_lean(pair_histories, 0);
-    circle_lifecycle_pairs_1_match_lean(pair_histories, 1);
-    circle_lifecycle_pairs_2_match_lean(pair_histories, 2);
-    circle_lifecycle_pairs_3_match_lean(pair_histories, 3);
-    circle_lifecycle_seeded_0_matches_lean(seeded_histories, 0);
-    circle_lifecycle_seeded_1_matches_lean(seeded_histories, 1);
-    circle_lifecycle_seeded_2_matches_lean(seeded_histories, 2);
-    circle_lifecycle_seeded_3_matches_lean(seeded_histories, 3);
+
+fn seeded(part: usize) {
+    lifecycles_match_lean(seeded_histories(part));
+}
+
+crate::tests::lean_test_cases! {
+    circle_lifecycle_pairs_0_match_lean(0) => pairs;
+    circle_lifecycle_pairs_1_match_lean(1) => pairs;
+    circle_lifecycle_pairs_2_match_lean(2) => pairs;
+    circle_lifecycle_pairs_3_match_lean(3) => pairs;
+    circle_lifecycle_seeded_0_matches_lean(0) => seeded;
+    circle_lifecycle_seeded_1_matches_lean(1) => seeded;
+    circle_lifecycle_seeded_2_matches_lean(2) => seeded;
+    circle_lifecycle_seeded_3_matches_lean(3) => seeded;
 }
 
 /// Removing a circle's last member deletes the circle at the removal's slot;

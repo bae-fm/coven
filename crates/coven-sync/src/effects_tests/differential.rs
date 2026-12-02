@@ -287,17 +287,8 @@ async fn pairs(part: usize) {
     eprintln!("sequence apply admin: {} exhaustive pairs, {prefixes} prefixes", histories.len());
 }
 
-/// One nextest case for each part, so the parts run in parallel.
-macro_rules! parts {
-    ($($name:ident($arg:expr) => $run:ident;)*) => {$(
-        #[tokio::test]
-        #[ignore = "requires COVEN_SEQUENCE_LEAN; scripts/check.sh builds sequenceRunner"]
-        async fn $name() {
-            $run($arg).await;
-        }
-    )*};
-}
-parts! {
+crate::tests::lean_test_cases! {
+    async
     sequence_admin_pairs_0_match_lean(0) => pairs;
     sequence_admin_pairs_1_match_lean(1) => pairs;
     sequence_admin_pairs_2_match_lean(2) => pairs;
