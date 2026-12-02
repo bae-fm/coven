@@ -324,7 +324,7 @@ mod differential {
     use serde_json::json;
     use std::io::Cursor;
 
-    async fn compare(prior: usize, current: usize, offset: u64) {
+    async fn compare(prior: usize, current: usize, offset: u64) -> crate::tests::LeanCase {
         let group = Group::new();
         let ana = group.device(1).await;
         group.create(&ana).await;
@@ -407,30 +407,37 @@ mod differential {
             Err(SyncError::DeviceIdInUse(_)) => "copy",
             other => panic!("unexpected settlement {other:?}: {input}"),
         };
-        assert_eq!(
-            json!(verdict),
-            crate::tests::run_lean("COVEN_SEQUENCE_LEAN", &input),
-            "{input}"
-        );
         ana.sync.database.close().await.unwrap();
+        crate::tests::LeanCase::new(input, json!(verdict))
     }
 
     #[tokio::test]
     #[ignore = "requires COVEN_SEQUENCE_LEAN; scripts/check.sh builds sequenceRunner"]
-    async fn sequence_kept_settlement_matches_lean() {
+    async fn sequence_kept_settlement_exhaustive_matches_lean() {
+        let mut cases = Vec::new();
         for prior in 0..3 {
             for current in 0..5 {
-                compare(prior, current, 1).await;
+                cases.push(compare(prior, current, 1).await);
             }
         }
+        crate::tests::assert_lean_agrees(cases);
+    }
+
+    #[tokio::test]
+    #[ignore = "requires COVEN_SEQUENCE_LEAN; scripts/check.sh builds sequenceRunner"]
+    async fn sequence_kept_settlement_seeded_matches_lean() {
+        let mut cases = Vec::new();
         let mut rng = 0xc01d_u64;
         for _ in 0..16 {
             rng ^= rng << 13;
             rng ^= rng >> 7;
             rng ^= rng << 17;
-            compare((rng % 6) as usize, ((rng >> 8) % 5) as usize, 1 + ((rng >> 16) % 100)).await;
+            cases.push(
+                compare((rng % 6) as usize, ((rng >> 8) % 5) as usize, 1 + ((rng >> 16) % 100))
+                    .await,
+            );
         }
-        eprintln!("sequence settle: 15 exhaustive + 16 seeded authenticated kept-slot cases");
+        crate::tests::assert_lean_agrees(cases);
     }
 }
 

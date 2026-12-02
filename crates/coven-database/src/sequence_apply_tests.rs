@@ -1,5 +1,5 @@
 use crate::{
-    test_utils::tests::{insert, run_lean, Generator},
+    test_utils::tests::{insert, run_lean_batch, Generator},
     tests::TestStore,
     *,
 };
@@ -65,14 +65,20 @@ fn deletion(original: &WriteRecord, number: u64, read: u64, tick: u64) -> WriteR
     w
 }
 
+/// A history the real code applied: the input the model answers, and the
+/// store the code held after each slot.
+struct Applied {
+    input: Value,
+    rust: Vec<Value>,
+}
+
 // Each tuple selects device, unique value and owner-row key; chunks share a slot.
-async fn compare(
-    runner: &OsStr,
+async fn apply(
     choices: &[(u64, usize, usize)],
     batch: usize,
     cutoff: usize,
     release: bool,
-) -> usize {
+) -> Applied {
     let store = TestStore::new();
     let db = store
         .schema(
@@ -225,25 +231,36 @@ async fn compare(
         "initial":{"name":"sequence tests","members":[{"member":1,"role":"admin","key_gen":0},{"member":2,"role":"admin","key_gen":0}],
             "devices":[{"device":1,"member":1},{"device":2,"member":2}]},
         "audiences":[{"audience":0,"version":1,"writers":[1,2]}],"slots":slots});
-    let lean = run_lean(runner, &input);
-    for (i, actual) in rust.iter().enumerate() {
-        let expected = &lean["slots"][i]["audiences"][0];
-        let winners: Vec<_> = expected["live_winners"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .filter(|v| !v[1].is_null())
-            .cloned()
-            .collect();
-        assert_eq!(
-            *actual,
-            json!({"winners":winners,"owners":expected["owner_creations"],"refused":expected["refused"],"through":lean["slots"][i]["slot"]}),
-            "prefix {}, {input}",
-            i + 1
-        );
-    }
     db.close().await.unwrap();
-    slots.len()
+    Applied { input, rust }
+}
+
+/// Checks each history against the model, which one Lean process answers for
+/// all of them. Returns the number of prefixes checked.
+fn assert_lean_agrees(runner: &OsStr, histories: &[Applied]) -> usize {
+    let answers =
+        run_lean_batch(runner, histories.iter().map(|history| history.input.clone()).collect());
+    let mut prefixes = 0;
+    for (Applied { input, rust }, lean) in histories.iter().zip(&answers) {
+        for (i, actual) in rust.iter().enumerate() {
+            let expected = &lean["slots"][i]["audiences"][0];
+            let winners: Vec<_> = expected["live_winners"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|v| !v[1].is_null())
+                .cloned()
+                .collect();
+            assert_eq!(
+                *actual,
+                json!({"winners":winners,"owners":expected["owner_creations"],"refused":expected["refused"],"through":lean["slots"][i]["slot"]}),
+                "prefix {}, {input}",
+                i + 1
+            );
+        }
+        prefixes += rust.len();
+    }
+    prefixes
 }
 
 fn project(db: &StoreDatabase, claims: &BTreeMap<coven_merge::WriteId, (u64, u64)>) -> Value {
@@ -289,13 +306,17 @@ fn project(db: &StoreDatabase, claims: &BTreeMap<coven_merge::WriteId, (u64, u64
     })
 }
 
-#[tokio::test]
-#[ignore = "requires COVEN_SEQUENCE_LEAN; scripts/check.sh builds sequenceRunner"]
-async fn sequence_rows_match_lean() {
-    let runner = std::env::var_os("COVEN_SEQUENCE_LEAN").expect("sequenceRunner");
-    let mut histories = 0;
-    let mut prefixes = 0;
-    for mask in 0..16 {
+fn runner() -> std::ffi::OsString {
+    std::env::var_os("COVEN_SEQUENCE_LEAN").expect("sequenceRunner")
+}
+
+const PARTS: usize = 4;
+
+/// The exhaustive histories whose device mask is congruent to `part` modulo
+/// `PARTS`.
+async fn exhaustive(part: usize) {
+    let mut histories = Vec::new();
+    for mask in (0..16).skip(part).step_by(PARTS) {
         for values in [[0, 1, 0, 1], [0, 0, 0, 1]] {
             for cutoff in 0..5 {
                 for release in [false, true] {
@@ -304,30 +325,58 @@ async fn sequence_rows_match_lean() {
                         .enumerate()
                         .map(|(i, value)| (1 + ((mask >> i) & 1), *value, i % 2))
                         .collect();
-                    prefixes += compare(&runner, &choices, 1, cutoff, release).await;
-                    histories += 1;
+                    histories.push(apply(&choices, 1, cutoff, release).await);
                 }
             }
         }
     }
-    let exhaustive = histories;
-    for device in 1..=2 {
-        prefixes += compare(&runner, &[(device, 0, 0), (device, 1, 0)], 2, 0, false).await;
-        histories += 1;
-    }
+    let prefixes = assert_lean_agrees(&runner(), &histories);
+    eprintln!("sequence apply rows: {} exhaustive histories, {prefixes} prefixes", histories.len());
+}
 
-    for seed in 0..64 {
+/// The seeded histories whose seed is congruent to `part` modulo `PARTS`.
+async fn seeded(part: usize) {
+    let mut histories = Vec::new();
+    for seed in (0..64).skip(part).step_by(PARTS) {
         let mut rng = Generator::new(seed + 0x51a7);
         let choices: Vec<_> =
             (0..8).map(|_| (1 + rng.pick(2) as u64, rng.pick(3), rng.pick(3))).collect();
-        prefixes +=
-            compare(&runner, &choices, 1 + rng.pick(3), rng.pick(5), rng.pick(2) == 0).await;
-        histories += 1;
+        let (batch, cutoff, release) = (1 + rng.pick(3), rng.pick(5), rng.pick(2) == 0);
+        histories.push(apply(&choices, batch, cutoff, release).await);
     }
-    eprintln!(
-        "sequence apply rows: {exhaustive} exhaustive + 2 directed + {} seeded histories, {prefixes} prefixes",
-        histories - exhaustive - 2
-    );
+    let prefixes = assert_lean_agrees(&runner(), &histories);
+    eprintln!("sequence apply rows: {} seeded histories, {prefixes} prefixes", histories.len());
+}
+
+macro_rules! parts {
+    ($($name:ident($run:ident, $part:expr);)*) => {$(
+        #[tokio::test]
+        #[ignore = "requires COVEN_SEQUENCE_LEAN; scripts/check.sh builds sequenceRunner"]
+        async fn $name() {
+            $run($part).await;
+        }
+    )*};
+}
+parts! {
+    sequence_rows_exhaustive_0_match_lean(exhaustive, 0);
+    sequence_rows_exhaustive_1_match_lean(exhaustive, 1);
+    sequence_rows_exhaustive_2_match_lean(exhaustive, 2);
+    sequence_rows_exhaustive_3_match_lean(exhaustive, 3);
+    sequence_rows_seeded_0_match_lean(seeded, 0);
+    sequence_rows_seeded_1_match_lean(seeded, 1);
+    sequence_rows_seeded_2_match_lean(seeded, 2);
+    sequence_rows_seeded_3_match_lean(seeded, 3);
+}
+
+#[tokio::test]
+#[ignore = "requires COVEN_SEQUENCE_LEAN; scripts/check.sh builds sequenceRunner"]
+async fn sequence_rows_directed_match_lean() {
+    let mut histories = Vec::new();
+    for device in 1..=2 {
+        histories.push(apply(&[(device, 0, 0), (device, 1, 0)], 2, 0, false).await);
+    }
+    let prefixes = assert_lean_agrees(&runner(), &histories);
+    eprintln!("sequence apply rows: 2 directed histories, {prefixes} prefixes");
 }
 
 /// Fill this domain's tables from the rows of the plan audit's `fixture`

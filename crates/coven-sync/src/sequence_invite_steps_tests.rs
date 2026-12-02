@@ -555,21 +555,42 @@ fn cases() -> Vec<Vec<&'static str>> {
     cases
 }
 
-#[tokio::test]
-#[ignore = "requires COVEN_SEQUENCE_LEAN; scripts/check.sh builds sequenceRunner"]
-async fn invite_lifecycle_matches_lean() {
-    for events in cases() {
-        let input = json!({ "kind": "inviteLifecycle", "events": events });
-        let expected = crate::tests::run_lean("COVEN_SEQUENCE_LEAN", &input);
+/// The event sequences at an index congruent to `part` modulo `PARTS`, one
+/// Lean process for all of them.
+const PARTS: usize = 4;
+async fn lifecycles(part: usize) {
+    let mut checked = Vec::new();
+    for events in cases().into_iter().skip(part).step_by(PARTS) {
         let mut case = Case::new().await;
         let mut actual = vec![case.observe("ok").await];
         for event in &events {
             let result = case.event(event).await;
             actual.push(case.observe(result).await);
         }
-        assert_eq!(Value::Array(actual), expected, "{events:?}");
         case.close().await;
+        checked.push(crate::tests::LeanCase {
+            input: json!({ "kind": "inviteLifecycle", "events": events }),
+            actual: Value::Array(actual),
+            label: format!("{events:?}"),
+        });
     }
+    crate::tests::assert_lean_agrees(checked);
+}
+
+macro_rules! parts {
+    ($($name:ident($part:expr);)*) => {$(
+        #[tokio::test]
+        #[ignore = "requires COVEN_SEQUENCE_LEAN; scripts/check.sh builds sequenceRunner"]
+        async fn $name() {
+            lifecycles($part).await;
+        }
+    )*};
+}
+parts! {
+    invite_lifecycle_0_matches_lean(0);
+    invite_lifecycle_1_matches_lean(1);
+    invite_lifecycle_2_matches_lean(2);
+    invite_lifecycle_3_matches_lean(3);
 }
 
 /// A statement that selects `coven_invites`' columns in its own order decodes,

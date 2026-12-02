@@ -16,6 +16,45 @@ pub(crate) fn run_lean(variable: &str, cases: &serde_json::Value) -> serde_json:
     serde_json::from_slice(&output.stdout).unwrap()
 }
 
+/// Every case in one Lean process: the sequence runner's `batch` answers one
+/// result per case, in order.
+pub(crate) fn run_lean_batch(
+    variable: &str,
+    cases: Vec<serde_json::Value>,
+) -> Vec<serde_json::Value> {
+    let count = cases.len();
+    let answers = run_lean(variable, &serde_json::json!({"kind": "batch", "cases": cases}));
+    let answers = answers.as_array().expect("one answer per case").clone();
+    assert_eq!(answers.len(), count);
+    answers
+}
+
+/// A case the real code has run: the input the model answers, and what the
+/// code did, in the model's shape.
+pub(crate) struct LeanCase {
+    pub(crate) input: serde_json::Value,
+    pub(crate) actual: serde_json::Value,
+    pub(crate) label: String,
+}
+
+impl LeanCase {
+    pub(crate) fn new(input: serde_json::Value, actual: serde_json::Value) -> Self {
+        Self { input, actual, label: String::new() }
+    }
+}
+
+/// Starts the Lean runner once and checks that it answers each case as the
+/// real code did.
+pub(crate) fn assert_lean_agrees(cases: Vec<LeanCase>) {
+    let answers = run_lean_batch(
+        "COVEN_SEQUENCE_LEAN",
+        cases.iter().map(|case| case.input.clone()).collect(),
+    );
+    for (case, expected) in cases.iter().zip(answers) {
+        assert_eq!(case.actual, expected, "{} {}", case.label, case.input);
+    }
+}
+
 pub(crate) async fn apply_write(
     database: &coven_database::StoreDatabase,
     record: coven_format::write::WriteRecord,

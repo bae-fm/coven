@@ -235,10 +235,12 @@ async fn reset_queue_preservation_does_not_make_an_unread_reset_writable() {
 #[tokio::test]
 #[ignore = "requires COVEN_SEQUENCE_LEAN; scripts/check.sh builds sequenceRunner"]
 async fn sequence_queue_reset_matches_lean() {
+    let mut cases = Vec::new();
     for count in [1, 3] {
         let (input, actual) = reset(count).await;
-        assert_eq!(actual, crate::tests::run_lean("COVEN_SEQUENCE_LEAN", &input), "{input}");
+        cases.push(crate::tests::LeanCase::new(input, actual));
     }
+    crate::tests::assert_lean_agrees(cases);
 }
 
 async fn migrate(group: &Group, device: Device) -> Device {
@@ -662,10 +664,12 @@ async fn an_explicit_reload_selects_the_newest_snapshot_even_with_a_floor() {
 #[tokio::test]
 #[ignore = "requires COVEN_SEQUENCE_LEAN"]
 async fn sequence_reload_selection_matches_lean() {
+    let mut cases = Vec::new();
     for damaged in [false, true] {
         let (input, actual) = newest_with_floor(damaged).await;
-        assert_eq!(actual, crate::tests::run_lean("COVEN_SEQUENCE_LEAN", &input));
+        cases.push(crate::tests::LeanCase::new(input, actual));
     }
+    crate::tests::assert_lean_agrees(cases);
 }
 
 /// A reload whose install committed before its history was installed in

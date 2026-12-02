@@ -112,12 +112,26 @@ async fn apply_checked(
     );
 }
 
-async fn compare(actions: &[(u64, Action)]) -> usize {
-    let input = json!({"kind":"apply","member_count":4,
+fn lean_input(actions: &[(u64, Action)]) -> Value {
+    json!({"kind":"apply","member_count":4,
         "initial":{"name":"sequence tests","members":[{"member":1,"role":"admin","key_gen":0},{"member":2,"role":"admin","key_gen":0}],
             "devices":[{"device":1,"member":1},{"device":2,"member":2}]},"audiences":[],
-        "slots":actions.iter().enumerate().map(|(i,(d,a))|json!({"kind":"admin","device":d,"claim":i+1,"digest":format!("slot-{}",i+1),"entry":a.json()})).collect::<Vec<_>>()});
-    let lean = crate::tests::run_lean("COVEN_SEQUENCE_LEAN", &input);
+        "slots":actions.iter().enumerate().map(|(i,(d,a))|json!({"kind":"admin","device":d,"claim":i+1,"digest":format!("slot-{}",i+1),"entry":a.json()})).collect::<Vec<_>>()})
+}
+
+/// Checks each history against the model, which one Lean process answers for
+/// all of them. Returns the number of prefixes checked.
+async fn compare_all(histories: &[Vec<(u64, Action)>]) -> usize {
+    let inputs: Vec<Value> = histories.iter().map(|h| lean_input(h)).collect();
+    let answers = crate::tests::run_lean_batch("COVEN_SEQUENCE_LEAN", inputs.clone());
+    let mut prefixes = 0;
+    for ((actions, input), lean) in histories.iter().zip(&inputs).zip(&answers) {
+        prefixes += compare(actions, input, lean).await;
+    }
+    prefixes
+}
+
+async fn compare(actions: &[(u64, Action)], input: &Value, lean: &Value) -> usize {
     let group = Group::new();
     let observer = group.device(9).await;
     let db = observer.database();
@@ -230,11 +244,9 @@ async fn compare(actions: &[(u64, Action)]) -> usize {
     actions.len()
 }
 
-#[tokio::test]
-#[ignore = "requires COVEN_SEQUENCE_LEAN; scripts/check.sh builds sequenceRunner"]
-async fn sequence_admin_matches_lean() {
+fn choices() -> Vec<(u64, Action)> {
     use Action::*;
-    let choices = [
+    vec![
         (1, Rename("Family")),
         (2, Rename("家")),
         (3, Rename("Refused")),
@@ -254,18 +266,57 @@ async fn sequence_admin_matches_lean() {
         (2, Replace(2)),
         (2, Replace(1)),
         (3, Remove(1)),
-    ];
-    let mut histories = 0;
-    let mut prefixes = 0;
-    // Includes removing Ben and attempting to add the same member id again.
-    for first in &choices {
-        for second in &choices {
-            prefixes += compare(&[first.clone(), second.clone()]).await;
-            histories += 1;
+    ]
+}
+
+/// Every pair of choices whose first is at an index congruent to `part`
+/// modulo `PAIR_PARTS`. Includes removing Ben and attempting to add the same
+/// member id again.
+const PAIR_PARTS: usize = 8;
+async fn pairs(part: usize) {
+    let choices = choices();
+    let histories: Vec<_> = choices
+        .iter()
+        .enumerate()
+        .filter(|(index, _)| index % PAIR_PARTS == part)
+        .flat_map(|(_, first)| {
+            choices.iter().map(move |second| vec![first.clone(), second.clone()])
+        })
+        .collect();
+    let prefixes = compare_all(&histories).await;
+    eprintln!("sequence apply admin: {} exhaustive pairs, {prefixes} prefixes", histories.len());
+}
+
+/// One nextest case for each part, so the parts run in parallel.
+macro_rules! parts {
+    ($($name:ident($arg:expr) => $run:ident;)*) => {$(
+        #[tokio::test]
+        #[ignore = "requires COVEN_SEQUENCE_LEAN; scripts/check.sh builds sequenceRunner"]
+        async fn $name() {
+            $run($arg).await;
         }
-    }
-    let exhaustive = histories;
-    for history in [
+    )*};
+}
+parts! {
+    sequence_admin_pairs_0_match_lean(0) => pairs;
+    sequence_admin_pairs_1_match_lean(1) => pairs;
+    sequence_admin_pairs_2_match_lean(2) => pairs;
+    sequence_admin_pairs_3_match_lean(3) => pairs;
+    sequence_admin_pairs_4_match_lean(4) => pairs;
+    sequence_admin_pairs_5_match_lean(5) => pairs;
+    sequence_admin_pairs_6_match_lean(6) => pairs;
+    sequence_admin_pairs_7_match_lean(7) => pairs;
+    sequence_admin_seeded_0_matches_lean(0) => seeded;
+    sequence_admin_seeded_1_matches_lean(1) => seeded;
+    sequence_admin_seeded_2_matches_lean(2) => seeded;
+    sequence_admin_seeded_3_matches_lean(3) => seeded;
+}
+
+#[tokio::test]
+#[ignore = "requires COVEN_SEQUENCE_LEAN; scripts/check.sh builds sequenceRunner"]
+async fn sequence_admin_directed_matches_lean() {
+    use Action::*;
+    let histories = [
         vec![
             (1, Rename("First")),
             (1, Role(2, MemberRole::Member)),
@@ -279,25 +330,30 @@ async fn sequence_admin_matches_lean() {
         ],
         vec![(1, Role(2, MemberRole::Member)), (3, Register(3, 2)), (2, RemoveDevice(3))],
         vec![(1, Remove(2)), (1, Admit(3, MemberRole::Member, 6)), (3, Register(3, 3))],
-    ] {
-        prefixes += compare(&history).await;
-        histories += 1;
-    }
+    ];
+    let prefixes = compare_all(&histories).await;
+    eprintln!("sequence apply admin: 3 directed histories, {prefixes} prefixes");
+}
 
-    for seed in 1..=64u64 {
-        let mut rng = seed;
-        let mut history = Vec::new();
-        for _ in 0..12 {
-            rng ^= rng << 13;
-            rng ^= rng >> 7;
-            rng ^= rng << 17;
-            history.push(choices[(rng % choices.len() as u64) as usize].clone());
-        }
-        prefixes += compare(&history).await;
-        histories += 1;
-    }
-    eprintln!(
-        "sequence apply admin: {exhaustive} exhaustive + 3 directed + {} seeded histories, {prefixes} prefixes",
-        histories - exhaustive - 3
-    );
+/// The histories of seeds 1 to 64 whose seed is congruent to `part + 1`
+/// modulo `SEEDED_PARTS`.
+const SEEDED_PARTS: u64 = 4;
+async fn seeded(part: usize) {
+    let choices = choices();
+    let histories: Vec<_> = (1..=64u64)
+        .filter(|seed| seed % SEEDED_PARTS == (part as u64 + 1) % SEEDED_PARTS)
+        .map(|seed| {
+            let mut rng = seed;
+            (0..12)
+                .map(|_| {
+                    rng ^= rng << 13;
+                    rng ^= rng >> 7;
+                    rng ^= rng << 17;
+                    choices[(rng % choices.len() as u64) as usize].clone()
+                })
+                .collect::<Vec<_>>()
+        })
+        .collect();
+    let prefixes = compare_all(&histories).await;
+    eprintln!("sequence apply admin: {} seeded histories, {prefixes} prefixes", histories.len());
 }

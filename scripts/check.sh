@@ -436,19 +436,41 @@ proofs() {
     if proof_selected sequence || crate_selected coven-merge; then
         step "Rust / Lean sequence causality"
         BUILDS_CARGO_LEAN="$(runner COVEN_SEQUENCE_LEAN sequence sequenceRunner)" exact_ignored coven-merge --all-features -- --nocapture \
-            sequence::tests::differential::sequence_past_matches_lean
+            sequence::tests::differential::sequence_past_exhaustive_0_matches_lean \
+            sequence::tests::differential::sequence_past_exhaustive_1_matches_lean \
+            sequence::tests::differential::sequence_past_exhaustive_2_matches_lean \
+            sequence::tests::differential::sequence_past_exhaustive_3_matches_lean \
+            sequence::tests::differential::sequence_past_seeded_0_matches_lean \
+            sequence::tests::differential::sequence_past_seeded_1_matches_lean \
+            sequence::tests::differential::sequence_past_seeded_2_matches_lean \
+            sequence::tests::differential::sequence_past_seeded_3_matches_lean
     fi
     if proof_selected sequence || crate_selected coven-database; then
         step "Rust / Lean sequence settlement, first-slot claims and cut-off"
         BUILDS_CARGO_LEAN="$(runner COVEN_SEQUENCE_LEAN sequence sequenceRunner)" exact_ignored coven-database --all-features -- --nocapture \
-            claim::tests::sequence_settlement_matches_lean \
-            sequence_apply::tests::sequence_rows_match_lean
+            claim::tests::sequence_settlement_slot_1_matches_lean \
+            claim::tests::sequence_settlement_slot_2_matches_lean \
+            claim::tests::sequence_settlement_slot_3_matches_lean \
+            claim::tests::sequence_settlement_seeded_matches_lean \
+            sequence_apply::tests::sequence_rows_exhaustive_0_match_lean \
+            sequence_apply::tests::sequence_rows_exhaustive_1_match_lean \
+            sequence_apply::tests::sequence_rows_exhaustive_2_match_lean \
+            sequence_apply::tests::sequence_rows_exhaustive_3_match_lean \
+            sequence_apply::tests::sequence_rows_seeded_0_match_lean \
+            sequence_apply::tests::sequence_rows_seeded_1_match_lean \
+            sequence_apply::tests::sequence_rows_seeded_2_match_lean \
+            sequence_apply::tests::sequence_rows_seeded_3_match_lean \
+            sequence_apply::tests::sequence_rows_directed_match_lean
     fi
     if proof_selected sequence || crate_selected coven-sync; then
         step "Rust / Lean sequence floor checks, authenticated settlement, administration, circles, keys and invites"
         BUILDS_CARGO_LEAN="$(runner COVEN_SEQUENCE_LEAN sequence sequenceRunner)" exact_ignored coven-sync --all-features -- --nocapture \
-            sequence_sync::tests::differential::sequence_floor_matches_lean \
-            sequence_sync::sequence_read::tests::sequence_read_pass_matches_lean \
+            sequence_sync::tests::differential::sequence_floor_exhaustive_matches_lean \
+            sequence_sync::tests::differential::sequence_floor_seeded_matches_lean \
+            sequence_sync::sequence_read::tests::sequence_read_pass_1_write_matches_lean \
+            sequence_sync::sequence_read::tests::sequence_read_pass_2_writes_matches_lean \
+            sequence_sync::sequence_read::tests::sequence_read_pass_3_writes_matches_lean \
+            sequence_sync::sequence_read::tests::sequence_read_pass_4_writes_matches_lean \
             sequence_sync::sequence_read::tests::sequence_end_search_matches_lean \
             sequence_sync::sequence_reload::tests::sequence_blocked_floor_matches_lean \
             sequence_sync::sequence_retention::tests::sequence_audience_coverage_matches_lean \
@@ -458,17 +480,48 @@ proofs() {
             sequence_sync::sequence_reload::operation::tests::sequence_queue_breaking_raise_matches_lean \
             sequence_sync::sequence_reload::operation::tests::sequence_queue_newly_readable_matches_lean \
             sequence_sync::sequence_reload::operation::tests::sequence_queue_self_replacement_matches_lean \
-            sequence_sync::sequence_claim::tests::differential::sequence_kept_settlement_matches_lean \
+            sequence_sync::sequence_claim::tests::differential::sequence_kept_settlement_exhaustive_matches_lean \
+            sequence_sync::sequence_claim::tests::differential::sequence_kept_settlement_seeded_matches_lean \
             sequence_sync::sequence_read::tests::sequence_settle_floor_matches_lean \
-            effects::tests::sequence_differential::sequence_admin_matches_lean \
-            circle_effects::tests::circle_lifecycle_matches_lean \
-            history::tests::sequence_key_selection_matches_lean \
+            effects::tests::sequence_differential::sequence_admin_pairs_0_matches_lean \
+            effects::tests::sequence_differential::sequence_admin_pairs_1_matches_lean \
+            effects::tests::sequence_differential::sequence_admin_pairs_2_matches_lean \
+            effects::tests::sequence_differential::sequence_admin_pairs_3_matches_lean \
+            effects::tests::sequence_differential::sequence_admin_pairs_4_matches_lean \
+            effects::tests::sequence_differential::sequence_admin_pairs_5_matches_lean \
+            effects::tests::sequence_differential::sequence_admin_pairs_6_matches_lean \
+            effects::tests::sequence_differential::sequence_admin_pairs_7_matches_lean \
+            effects::tests::sequence_differential::sequence_admin_directed_matches_lean \
+            effects::tests::sequence_differential::sequence_admin_seeded_0_matches_lean \
+            effects::tests::sequence_differential::sequence_admin_seeded_1_matches_lean \
+            effects::tests::sequence_differential::sequence_admin_seeded_2_matches_lean \
+            effects::tests::sequence_differential::sequence_admin_seeded_3_matches_lean \
+            circle_effects::tests::circle_lifecycle_pairs_0_match_lean \
+            circle_effects::tests::circle_lifecycle_pairs_1_match_lean \
+            circle_effects::tests::circle_lifecycle_pairs_2_match_lean \
+            circle_effects::tests::circle_lifecycle_pairs_3_match_lean \
+            circle_effects::tests::circle_lifecycle_seeded_0_matches_lean \
+            circle_effects::tests::circle_lifecycle_seeded_1_matches_lean \
+            circle_effects::tests::circle_lifecycle_seeded_2_matches_lean \
+            circle_effects::tests::circle_lifecycle_seeded_3_matches_lean \
+            history::tests::sequence_key_selection_0_matches_lean \
+            history::tests::sequence_key_selection_1_matches_lean \
+            history::tests::sequence_key_selection_2_matches_lean \
+            history::tests::sequence_key_selection_3_matches_lean \
+            history::tests::sequence_key_selection_4_matches_lean \
+            history::tests::sequence_key_selection_5_matches_lean \
+            history::tests::sequence_key_selection_6_matches_lean \
+            history::tests::sequence_key_selection_7_matches_lean \
+            history::tests::sequence_key_selection_8_matches_lean \
             sequence_sync::sequence_operations::tests::sequence_authored_circle_permission_matches_lean \
             sequence_sync::sequence_keys::tests::key_custody_preparation_matches_lean \
             sequence_sync::sequence_member_keys::tests::member_replacement_binding_matches_lean \
             sequence_sync::sequence_keys::tests::sequence_rotation_matches_lean \
             sequence_sync::sequence_join::tests::join_scan_retention_matches_lean \
-            sequence_sync::sequence_invites::steps::tests::invite_lifecycle_matches_lean
+            sequence_sync::sequence_invites::steps::tests::invite_lifecycle_0_matches_lean \
+            sequence_sync::sequence_invites::steps::tests::invite_lifecycle_1_matches_lean \
+            sequence_sync::sequence_invites::steps::tests::invite_lifecycle_2_matches_lean \
+            sequence_sync::sequence_invites::steps::tests::invite_lifecycle_3_matches_lean
     fi
 
     if proof_selected merge || crate_selected coven-merge; then

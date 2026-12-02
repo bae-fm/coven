@@ -374,28 +374,36 @@ fn state_fields(state: &StoreState) -> Value {
     json!({"standing": standing, "circles": circles})
 }
 
-#[test]
-#[ignore = "requires COVEN_SEQUENCE_LEAN; scripts/check.sh builds sequenceRunner"]
-fn circle_lifecycle_matches_lean() {
+const PARTS: usize = 4;
+
+/// Ben makes Gifts and adds Cy; Cy makes Presents alone. Every pair of
+/// entries follows, so each entry meets live circles and, after an entry
+/// that empties or deletes one, a deleted one. The pairs whose first entry is
+/// at an index congruent to `part` modulo `PARTS`.
+fn pair_histories(part: usize) -> Vec<Vec<Entry>> {
     let entries = alphabet();
-    // Ben makes Gifts and adds Cy; Cy makes Presents alone. Every pair of
-    // entries follows, so each entry meets live circles and, after an entry
-    // that empties or deletes one, a deleted one.
     let start = [
         Entry::Create { author: 2, circle: 1, name: 0 },
         Entry::Add { author: 2, circle: 1, member: 3 },
         Entry::Create { author: 3, circle: 2, name: 1 },
     ];
     let mut histories = Vec::new();
-    for first in &entries {
+    for first in entries.iter().skip(part).step_by(PARTS) {
         for second in &entries {
             histories.push([start.as_slice(), &[*first, *second]].concat());
         }
     }
-    let pairs = histories.len();
-    for seed in 1..=256u64 {
-        let mut rng = seed;
-        histories.push(
+    histories
+}
+
+/// The histories of seeds 1 to 256 whose seed is congruent to `part + 1`
+/// modulo `PARTS`.
+fn seeded_histories(part: usize) -> Vec<Vec<Entry>> {
+    let entries = alphabet();
+    (1..=256u64)
+        .filter(|seed| seed % PARTS as u64 == (part as u64 + 1) % PARTS as u64)
+        .map(|seed| {
+            let mut rng = seed;
             (0..14)
                 .map(|_| {
                     rng ^= rng << 13;
@@ -403,9 +411,14 @@ fn circle_lifecycle_matches_lean() {
                     rng ^= rng << 17;
                     entries[(rng % entries.len() as u64) as usize]
                 })
-                .collect(),
-        );
-    }
+                .collect()
+        })
+        .collect()
+}
+
+/// Checks each history against the model, which one Lean process answers for
+/// all of them, and that the histories reach every outcome.
+fn lifecycles_match_lean(histories: Vec<Vec<Entry>>) {
     let cases: Vec<Vec<Value>> =
         histories.iter().map(|history| history.iter().map(|e| e.json()).collect()).collect();
     let input = json!({"kind": "circleLifecycle", "people": PEOPLE.map(|m| m as u64),
@@ -459,10 +472,27 @@ fn circle_lifecycle_matches_lean() {
     for kind in ["applied", "unchanged", "notAllowed", "goneCircle", "goneMember"] {
         assert!(seen.contains_key(kind), "no history reached {kind}: {seen:?}");
     }
-    eprintln!(
-        "circle lifecycle: {pairs} pairs after a fixed start + {} seeded histories; {seen:?}",
-        histories.len() - pairs
-    );
+    eprintln!("circle lifecycle: {} histories; {seen:?}", histories.len());
+}
+
+macro_rules! parts {
+    ($($name:ident($histories:ident, $part:expr);)*) => {$(
+        #[test]
+        #[ignore = "requires COVEN_SEQUENCE_LEAN; scripts/check.sh builds sequenceRunner"]
+        fn $name() {
+            lifecycles_match_lean($histories($part));
+        }
+    )*};
+}
+parts! {
+    circle_lifecycle_pairs_0_match_lean(pair_histories, 0);
+    circle_lifecycle_pairs_1_match_lean(pair_histories, 1);
+    circle_lifecycle_pairs_2_match_lean(pair_histories, 2);
+    circle_lifecycle_pairs_3_match_lean(pair_histories, 3);
+    circle_lifecycle_seeded_0_matches_lean(seeded_histories, 0);
+    circle_lifecycle_seeded_1_matches_lean(seeded_histories, 1);
+    circle_lifecycle_seeded_2_matches_lean(seeded_histories, 2);
+    circle_lifecycle_seeded_3_matches_lean(seeded_histories, 3);
 }
 
 /// Removing a circle's last member deletes the circle at the removal's slot;

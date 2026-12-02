@@ -29,10 +29,28 @@ pub(crate) fn run_lean(runner: &OsStr, input: &Value) -> Value {
         String::from_utf8_lossy(&result.stderr)
     );
     let mut result: Value = serde_json::from_slice(&result.stdout).expect("Lean JSON result");
+    sort_frozen(&mut result);
+    result
+}
+
+fn sort_frozen(result: &mut Value) {
     if let Some(frozen) = result.get_mut("frozen") {
         frozen.as_array_mut().expect("frozen records").sort_by_key(Value::to_string);
     }
-    result
+}
+
+/// Every case in one Lean process: the sequence runner's `batch` answers one
+/// result per case, in order.
+pub(crate) fn run_lean_batch(runner: &OsStr, cases: Vec<Value>) -> Vec<Value> {
+    let count = cases.len();
+    let mut answers = match run_lean(runner, &serde_json::json!({"kind": "batch", "cases": cases}))
+    {
+        Value::Array(answers) => answers,
+        other => panic!("one answer per case, not {other}"),
+    };
+    assert_eq!(answers.len(), count);
+    answers.iter_mut().for_each(sort_frozen);
+    answers
 }
 
 // Deterministic xorshift and causal-order sampling, as in the core differential,

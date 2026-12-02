@@ -2480,14 +2480,15 @@ and settlement comparisons also include deterministic seeded cases.
   At or above the floor the reader applies its consecutive fetched prefix without
   reading that body. These cases compare the floor gate, not snapshot contents or
   progress under missing-body storage failures.
-- `coven-sync`'s `sequence_read_pass_matches_lean` loses one slot from a store
+- `coven-sync`'s `sequence_read_pass_*_matches_lean`, one test for each number of
+  Ana's writes, lose one slot from a store
   whose floor's `at` is past it, or one written after the floor, or one with no
   floor, and compares what the real pass applies and reports with `readPass`.
   `sequence_end_search_matches_lean` compares the real end search over storage
   missing one slot with `endSearch`.
-- `coven-sync`'s `sequence_settle_floor_matches_lean` loses Ana's claim to
-  Ben's snapshot announcement while her create is held. Ben writes zero to two
-  slots after it and writes a floor; in half the cases he snapshots again past
+- `coven-sync`'s `sequence_settle_floor_*_later_matches_lean`, one test for each
+  number of slots (zero to two) Ben writes after it, lose Ana's claim to
+  Ben's snapshot announcement while her create is held. Ben writes a floor; in half the cases he snapshots again past
   her claim slot, so the floor's first kept slot passes it. With one of the
   slots after her claim slot lost, or none, it compares what her settling pass
   reports with `floorCheck`.
@@ -2503,8 +2504,8 @@ and settlement comparisons also include deterministic seeded cases.
   implementation; Rust avoids claiming a new slot for them.
   Registration targets the slot author in Rust's
   format, so cross-device registrations are tested in the Lean JSON tests.
-- `coven-sync`'s `circle_effects::tests::circle_lifecycle_matches_lean`
-  runs `checked_change` over circle histories from a store with two admins
+- `coven-sync`'s `circle_effects::tests::circle_lifecycle_*_match_lean` tests
+  run `checked_change` over circle histories from a store with two admins
   and a member, each with a device, and an id never added, and compares each
   slot's verdict, circle names, members, deletion slots and member standing
   with `circleLifecycle`. Every pair of entries over two circles and four ids
@@ -2519,7 +2520,8 @@ and settlement comparisons also include deterministic seeded cases.
   authentication across two credential replacements. JSON tests also vary
   authored-read prefixes, candidate keys and membership to check that those
   inputs affect the result.
-- `coven-sync`'s `history::tests::sequence_key_selection_matches_lean` compares
+- `coven-sync`'s `history::tests::sequence_key_selection_*_matches_lean`, one
+  test for each of nine histories, compare
   the actual history selectors, acceptance and exposure over custody subsets,
   introduction prefixes, opposite id/introduction ordering, repeated copies,
   equal/conflicting commitments, mismatched material, removed/unbound members,
@@ -2533,7 +2535,7 @@ and settlement comparisons also include deterministic seeded cases.
   originals. It covers exposed-store-key publication, consecutive store/circle
   rotations and replaced credentials. `rotation_does_not_need_preceding_circle_material`
   additionally exercises the real installer without old circle custody.
-- `coven-sync`'s `invite_lifecycle_matches_lean` drives a real invite on Ana's
+- `coven-sync`'s `invite_lifecycle_*_matches_lean` tests drive a real invite on Ana's
   device through each case's events: Ben demotes or removes her device, Carol's
   phone sends the request, a pass is held at its read of the request while
   the cancel or the expiry commits. After each event it compares what Ana's app

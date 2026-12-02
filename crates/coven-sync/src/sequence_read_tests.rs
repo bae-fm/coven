@@ -474,8 +474,13 @@ enum Lost {
 
 /// Ben, caught up, misses or can't open slot `applied + offset` of Ana's
 /// next slots. The real pass's applied slot and report against `readPass`;
-/// false when the slot doesn't lie where `lost` says.
-async fn compare_read_pass(writes: usize, offset: u64, lost: Lost, corrupt: bool) -> bool {
+/// none when the slot doesn't lie where `lost` says.
+async fn compare_read_pass(
+    writes: usize,
+    offset: u64,
+    lost: Lost,
+    corrupt: bool,
+) -> Option<crate::tests::LeanCase> {
     let group = Group::new();
     let ana = group.device(1).await;
     let ben = group.device(2).await;
@@ -512,7 +517,7 @@ async fn compare_read_pass(writes: usize, offset: u64, lost: Lost, corrupt: bool
         for device in [&ana, &ben] {
             device.database().close().await.unwrap();
         }
-        return false;
+        return None;
     }
     let path = ObjectPath::slot(group.store, stop.try_into().unwrap());
     if corrupt {
@@ -527,7 +532,6 @@ async fn compare_read_pass(writes: usize, offset: u64, lost: Lost, corrupt: bool
     });
     let input = serde_json::json!({"kind":"readPass","applied":applied,"stop":stop,
         "why":if corrupt {"fault"} else {"missing"},"known":stop - 1,"floor":floor});
-    let expected = crate::tests::run_lean("COVEN_SEQUENCE_LEAN", &input);
 
     let result = ben.sync.pass().await;
     let through = ben.database().applied_slot().await.unwrap();
@@ -549,29 +553,49 @@ async fn compare_read_pass(writes: usize, offset: u64, lost: Lost, corrupt: bool
         }
         (result, blocked) => panic!("{result:?} {blocked:?}; {input}"),
     };
-    assert_eq!(actual, expected, "{input}");
     for device in [&ana, &ben] {
         device.database().close().await.unwrap();
     }
-    true
+    Some(crate::tests::LeanCase::new(input, actual))
 }
 
 /// Ana's slots past Ben's, with one lost or damaged, a floor whose `at` is
 /// past it, one written before it, or none (§6.1, `ReadPass.pass`).
-#[tokio::test]
-#[ignore = "requires COVEN_SEQUENCE_LEAN; scripts/check.sh builds sequenceRunner"]
-async fn sequence_read_pass_matches_lean() {
-    let mut cases = 0;
-    for writes in 1..=4usize {
-        for offset in 1..=writes as u64 + 3 {
-            for lost in [Lost::NoFloor, Lost::BelowAt, Lost::AfterFloor] {
-                for corrupt in [false, true] {
-                    cases += usize::from(compare_read_pass(writes, offset, lost, corrupt).await);
-                }
+async fn read_passes(writes: usize) {
+    let mut cases = Vec::new();
+    for offset in 1..=writes as u64 + 3 {
+        for lost in [Lost::NoFloor, Lost::BelowAt, Lost::AfterFloor] {
+            for corrupt in [false, true] {
+                cases.extend(compare_read_pass(writes, offset, lost, corrupt).await);
             }
         }
     }
-    eprintln!("read pass: {cases} cases");
+    eprintln!("read pass: {} cases of {writes} writes", cases.len());
+    crate::tests::assert_lean_agrees(cases);
+}
+
+#[tokio::test]
+#[ignore = "requires COVEN_SEQUENCE_LEAN; scripts/check.sh builds sequenceRunner"]
+async fn sequence_read_pass_1_write_matches_lean() {
+    read_passes(1).await;
+}
+
+#[tokio::test]
+#[ignore = "requires COVEN_SEQUENCE_LEAN; scripts/check.sh builds sequenceRunner"]
+async fn sequence_read_pass_2_writes_matches_lean() {
+    read_passes(2).await;
+}
+
+#[tokio::test]
+#[ignore = "requires COVEN_SEQUENCE_LEAN; scripts/check.sh builds sequenceRunner"]
+async fn sequence_read_pass_3_writes_matches_lean() {
+    read_passes(3).await;
+}
+
+#[tokio::test]
+#[ignore = "requires COVEN_SEQUENCE_LEAN; scripts/check.sh builds sequenceRunner"]
+async fn sequence_read_pass_4_writes_matches_lean() {
+    read_passes(4).await;
 }
 
 /// The real end search over slots `1..=20` with one missing, from each
@@ -585,6 +609,7 @@ async fn sequence_end_search_matches_lean() {
     for slot in 1..=20 {
         group.storage.plant(&path(slot), b"slot").await.unwrap();
     }
+    let mut cases = Vec::new();
     for lost in 0..=21u64 {
         if (1..=20).contains(&lost) {
             group.storage.delete(&path(lost)).await.unwrap();
@@ -592,14 +617,14 @@ async fn sequence_end_search_matches_lean() {
         let present: Vec<u64> = (1..=20).filter(|slot| *slot != lost).collect();
         for start in 0..=12 {
             let input = serde_json::json!({"kind":"endSearch","start":start,"present":present});
-            let expected = crate::tests::run_lean("COVEN_SEQUENCE_LEAN", &input);
             let found = ana.sync.locate_end(start).await.unwrap();
-            assert_eq!(serde_json::json!(found), expected, "{input}");
+            cases.push(crate::tests::LeanCase::new(input, serde_json::json!(found)));
         }
         if (1..=20).contains(&lost) {
             group.storage.plant(&path(lost), b"slot").await.unwrap();
         }
     }
+    crate::tests::assert_lean_agrees(cases);
     ana.database().close().await.unwrap();
 }
 
@@ -707,17 +732,17 @@ async fn settle_under_floor(later: usize, compacted: bool, lost: Option<u64>) ->
 }
 
 /// Ana's settle under Ben's floor, as `settle_under_floor` sets it up: what
-/// it reports against `floorCheck`, returning that report; none when the lost
-/// slot is past the floor's `at`.
+/// it reports, with the `floorCheck` input the model answers; none when the
+/// lost slot is past the floor's `at`.
 async fn compare_settle_floor(
     later: usize,
     compacted: bool,
     lost: Option<u64>,
-) -> Option<serde_json::Value> {
+) -> Option<crate::tests::LeanCase> {
     let settled = settle_under_floor(later, compacted, lost).await;
     let SettledUnderFloor { group, ana, applied, result, fits, input, .. } = &settled;
-    let report = fits.then(|| crate::tests::run_lean("COVEN_SEQUENCE_LEAN", input));
-    if let Some(expected) = &report {
+    let mut case = None;
+    if *fits {
         // Once the floor checks, the claim settles and the pass moves on, to
         // a later slot's claim or to work that can meet the lost slot; only
         // a claim still unsettled at its slot shows the check's own failure.
@@ -745,10 +770,10 @@ async fn compare_settle_floor(
             }
             Err(error) => panic!("{error:?}; {input}"),
         };
-        assert_eq!(&actual, expected, "{input}");
+        case = Some(crate::tests::LeanCase::new(input.clone(), actual));
     }
     settled.close().await;
-    report
+    case
 }
 
 /// Ana's claim is lost under a floor of Ben's whose first kept slot has passed
@@ -777,16 +802,22 @@ async fn a_floor_proposal_reports_a_missing_kept_announcement_slot_damaged() {
 #[tokio::test]
 #[ignore = "requires COVEN_SEQUENCE_LEAN; scripts/check.sh builds sequenceRunner"]
 async fn sequence_settle_floor_matches_lean() {
-    let mut reports = std::collections::BTreeMap::new();
+    let mut cases = Vec::new();
     for later in 0..=2 {
         for compacted in [false, true] {
             for lost in [None, Some(1), Some(2), Some(3), Some(4), Some(5)] {
-                if let Some(report) = compare_settle_floor(later, compacted, lost).await {
-                    let kind = if report.get("stops").is_some() { "stops" } else { "accepted" };
-                    *reports.entry((compacted, kind)).or_insert(0) += 1;
-                }
+                cases.extend(
+                    compare_settle_floor(later, compacted, lost)
+                        .await
+                        .map(|case| (compacted, case)),
+                );
             }
         }
+    }
+    let mut reports = std::collections::BTreeMap::new();
+    for (compacted, case) in &cases {
+        let kind = if case.actual.get("stops").is_some() { "stops" } else { "accepted" };
+        *reports.entry((*compacted, kind)).or_insert(0) += 1;
     }
     eprintln!("settle floor: {reports:?}");
     // Each floor, compacting Ana's claim slot or not, is accepted in some
@@ -796,6 +827,7 @@ async fn sequence_settle_floor_matches_lean() {
             assert!(reports.contains_key(&(compacted, kind)), "{reports:?}");
         }
     }
+    crate::tests::assert_lean_agrees(cases.into_iter().map(|(_, case)| case).collect());
 }
 
 /// Ben follows his notes with a live query. Ana writes a note and passes;

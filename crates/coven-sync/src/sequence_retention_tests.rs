@@ -585,7 +585,7 @@ async fn a_failed_slot_deletion_stays_journaled_and_the_next_floor_does_not_wait
 /// A floor names an introduced circle only once it has a part or a snapshot:
 /// idle with neither it needs no coverage; with a part and no snapshot it
 /// holds the floor back; covered it is named (§16.4).
-async fn circle_coverage(compare: bool) {
+async fn circle_coverage(compare: bool) -> Vec<crate::tests::LeanCase> {
     use coven_merge::Audience;
     let group = Group::new();
     let ana = group.device(1).await;
@@ -593,6 +593,7 @@ async fn circle_coverage(compare: bool) {
     let circle = ana.sync.create_circle("Gifts".into()).await.unwrap();
     ana.sync.snapshot(Audience::Store).await.unwrap();
     let mut circle_covers = None;
+    let mut cases = Vec::new();
     for (phase, expected) in [("idle", true), ("part", false), ("covered", true)] {
         match phase {
             "part" => {
@@ -632,14 +633,14 @@ async fn circle_coverage(compare: bool) {
             let input = serde_json::json!({"kind":"floor","audiences":[
                 {"parts":true,"announced":true,"coverage":store_covers},
                 {"parts":phase != "idle","announced":phase == "covered","coverage":circle_covers}]});
-            assert_eq!(
-                serde_json::json!(first),
-                crate::tests::run_lean("COVEN_SEQUENCE_LEAN", &input),
-                "{phase}"
-            );
+            cases.push(crate::tests::LeanCase {
+                label: phase.to_string(),
+                ..crate::tests::LeanCase::new(input, serde_json::json!(first))
+            });
         }
     }
     ana.database().close().await.unwrap();
+    cases
 }
 
 #[tokio::test]
@@ -650,10 +651,10 @@ async fn a_circle_needs_floor_coverage_once_it_has_a_part() {
 #[tokio::test]
 #[ignore = "requires COVEN_SEQUENCE_LEAN; scripts/check.sh builds sequenceRunner"]
 async fn sequence_audience_coverage_matches_lean() {
-    circle_coverage(true).await;
+    crate::tests::assert_lean_agrees(circle_coverage(true).await);
 }
 
-async fn daily_snapshots(compare: bool) {
+async fn daily_snapshots(compare: bool) -> Vec<crate::tests::LeanCase> {
     use coven_merge::Audience;
     use serde_json::json;
     use std::time::{Duration, UNIX_EPOCH};
@@ -665,6 +666,7 @@ async fn daily_snapshots(compare: bool) {
     // model. Read once its slot is stored: retention deletes the slot once
     // `first` passes it, and the slot's input record with it.
     let mut published_at = Vec::new();
+    let mut cases = Vec::new();
     let day_seconds = 24 * 60 * 60;
     for day in 0..14usize {
         let announced_at = day as u64 * day_seconds;
@@ -710,10 +712,10 @@ async fn daily_snapshots(compare: bool) {
             }
             let input = json!({"kind":"retention","snapshots":snapshots,"first":current,
                 "grace":super::GRACE.as_nanos(),"time":Duration::from_secs(now).as_nanos()});
-            assert_eq!(
-                crate::tests::run_lean("COVEN_SEQUENCE_LEAN", &input),
-                json!({"named":{"slot":slot.get(),"covers":announcement.covers},"first":capture.first.get()})
-            );
+            cases.push(crate::tests::LeanCase::new(
+                input,
+                json!({"named":{"slot":slot.get(),"covers":announcement.covers},"first":capture.first.get()}),
+            ));
         }
         let mut ring = group.ring.clone();
         ana.sync.retain_sequence(&mut session, &mut ring, &ana.identity).await.unwrap();
@@ -737,6 +739,7 @@ async fn daily_snapshots(compare: bool) {
         }
     }
     ana.database().close().await.unwrap();
+    cases
 }
 
 #[tokio::test]
@@ -747,7 +750,7 @@ async fn daily_snapshots_are_named_at_once_and_advance_first_after_grace() {
 #[tokio::test]
 #[ignore = "requires COVEN_SEQUENCE_LEAN; scripts/check.sh builds sequenceRunner"]
 async fn sequence_daily_retention_matches_lean() {
-    daily_snapshots(true).await;
+    crate::tests::assert_lean_agrees(daily_snapshots(true).await);
 }
 
 /// Ana's phone snapshots the store, and the phone's next pass writes a floor

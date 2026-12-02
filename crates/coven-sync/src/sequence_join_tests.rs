@@ -78,8 +78,7 @@ async fn approved_with_retention(
     provider: SystemTime,
     deleting: SystemTime,
     deleted_copy: bool,
-    compare: bool,
-) {
+) -> crate::tests::LeanCase {
     let group = clocks(provider, deleting);
     let (ana, mut carol) = waiting(&group).await;
     let scanned = carol.device.sync.session.lock().await.scanned;
@@ -130,16 +129,10 @@ async fn approved_with_retention(
     assert!(!carol.request.pending(carol.device.sync.storage.as_ref()).await.unwrap());
     let outcome = carol.device.sync.join_outcome(&mut carol.request).await.unwrap();
     assert_eq!(outcome, JoinOutcome::Admitted);
-    if compare {
-        let input = serde_json::json!({"kind":"joinScan", "first":current.header.first.get(),
-            "head":ana.database().applied_slot().await.unwrap(), "captured_at":current.header.at,
-            "copies":copies, "scanned":scanned.get(), "pending":false,
-            "reach":true});
-        assert_eq!(
-            crate::tests::run_lean("COVEN_SEQUENCE_LEAN", &input),
-            serde_json::json!(format!("{outcome:?}"))
-        );
-    }
+    let input = serde_json::json!({"kind":"joinScan", "first":current.header.first.get(),
+        "head":ana.database().applied_slot().await.unwrap(), "captured_at":current.header.at,
+        "copies":copies, "scanned":scanned.get(), "pending":false,
+        "reach":true});
     // The admission registered Carol's phone; it registers nothing itself.
     carol.device.sync.pass().await.unwrap();
     let state = carol.device.database().store_state().await.unwrap();
@@ -147,13 +140,14 @@ async fn approved_with_retention(
     for device in [&ana, &carol.device] {
         device.database().close().await.unwrap();
     }
+    crate::tests::LeanCase::new(input, serde_json::json!(format!("{outcome:?}")))
 }
 
 #[tokio::test]
 async fn provider_time_in_1970_does_not_decline_an_approved_joiner() {
     let now = UNIX_EPOCH + Duration::from_secs(1_790_000_000);
     for deleted_copy in [false, true] {
-        approved_with_retention(UNIX_EPOCH, now, deleted_copy, false).await;
+        approved_with_retention(UNIX_EPOCH, now, deleted_copy).await;
     }
 }
 
@@ -162,7 +156,7 @@ async fn a_fast_deleting_clock_does_not_decline_an_approved_joiner() {
     let now = UNIX_EPOCH + Duration::from_secs(1_790_000_000);
     let fast = now + crate::sequence_sync::sequence_retention::GRACE + Duration::from_secs(1);
     for deleted_copy in [false, true] {
-        approved_with_retention(now, fast, deleted_copy, false).await;
+        approved_with_retention(now, fast, deleted_copy).await;
     }
 }
 
@@ -170,13 +164,15 @@ async fn a_fast_deleting_clock_does_not_decline_an_approved_joiner() {
 #[ignore = "requires COVEN_SEQUENCE_LEAN; scripts/check.sh builds sequenceRunner"]
 async fn join_scan_retention_matches_lean() {
     let now = UNIX_EPOCH + Duration::from_secs(1_790_000_000);
+    let mut cases = Vec::new();
     for deleted_copy in [false, true] {
-        approved_with_retention(UNIX_EPOCH, now, deleted_copy, true).await;
+        cases.push(approved_with_retention(UNIX_EPOCH, now, deleted_copy).await);
     }
-    declined_with_retention(true).await;
+    cases.push(declined_with_retention().await);
+    crate::tests::assert_lean_agrees(cases);
 }
 
-async fn declined_with_retention(compare: bool) {
+async fn declined_with_retention() -> crate::tests::LeanCase {
     let group = clocks(UNIX_EPOCH, UNIX_EPOCH + Duration::from_secs(1_790_000_000));
     let (ana, mut carol) = waiting(&group).await;
     let scanned = carol.device.sync.session.lock().await.scanned;
@@ -186,21 +182,16 @@ async fn declined_with_retention(compare: bool) {
     // Read the deleted request before the next pass takes back provider access.
     let outcome = carol.device.sync.join_outcome(&mut carol.request).await.unwrap();
     assert_eq!(outcome, JoinOutcome::Declined);
-    if compare {
-        let current = floor(&group, &ana).await;
-        let input = serde_json::json!({"kind":"joinScan", "first":current.header.first.get(),
-            "head":ana.database().applied_slot().await.unwrap(), "captured_at":current.header.at,
-            "copies":[], "scanned":scanned.get(), "pending":false,
-            "reach":true});
-        assert_eq!(
-            crate::tests::run_lean("COVEN_SEQUENCE_LEAN", &input),
-            serde_json::json!(format!("{outcome:?}"))
-        );
-    }
+    let current = floor(&group, &ana).await;
+    let input = serde_json::json!({"kind":"joinScan", "first":current.header.first.get(),
+        "head":ana.database().applied_slot().await.unwrap(), "captured_at":current.header.at,
+        "copies":[], "scanned":scanned.get(), "pending":false,
+        "reach":true});
     ana.sync.pass().await.unwrap();
     for device in [&ana, &carol.device] {
         device.database().close().await.unwrap();
     }
+    crate::tests::LeanCase::new(input, serde_json::json!(format!("{outcome:?}")))
 }
 
 /// A waiting join's next check meets `failure` reading the path `at` names:
@@ -210,8 +201,7 @@ async fn losing_access(
     group: &Group,
     at: impl FnOnce(&Group, coven_merge::Slot, &JoiningDevice) -> ObjectPath,
     failure: coven_storage::StorageFailure,
-    compare: bool,
-) {
+) -> crate::tests::LeanCase {
     let (ana, mut carol) = waiting(group).await;
     let scanned = carol.device.sync.session.lock().await.scanned;
     let current = floor(group, &ana).await;
@@ -224,18 +214,13 @@ async fn losing_access(
         .await;
     let outcome = carol.device.sync.join_outcome(&mut carol.request).await.unwrap();
     assert_eq!(outcome, JoinOutcome::Declined);
-    if compare {
-        let input = serde_json::json!({"kind":"joinScan", "first":current.header.first.get(),
-            "head":ana.database().applied_slot().await.unwrap(), "captured_at":current.header.at,
-            "copies":[], "scanned":scanned.get(), "pending":true, "reach":false});
-        assert_eq!(
-            crate::tests::run_lean("COVEN_SEQUENCE_LEAN", &input),
-            serde_json::json!(format!("{outcome:?}"))
-        );
-    }
+    let input = serde_json::json!({"kind":"joinScan", "first":current.header.first.get(),
+        "head":ana.database().applied_slot().await.unwrap(), "captured_at":current.header.at,
+        "copies":[], "scanned":scanned.get(), "pending":true, "reach":false});
     for device in [&ana, &carol.device] {
         device.database().close().await.unwrap();
     }
+    crate::tests::LeanCase::new(input, serde_json::json!(format!("{outcome:?}")))
 }
 
 #[tokio::test]
@@ -246,7 +231,6 @@ async fn a_check_that_cannot_read_the_request_marker_or_slots_declines() {
         &clocks(UNIX_EPOCH, now),
         |_, _, carol| carol.request.path().clone(),
         PermissionDenied,
-        false,
     )
     .await;
     let group = clocks(UNIX_EPOCH, now);
@@ -254,7 +238,6 @@ async fn a_check_that_cannot_read_the_request_marker_or_slots_declines() {
         &group,
         |group, _, carol| ObjectPath::device_gone(group.store, carol.request.approver()),
         ContainerNotFound,
-        false,
     )
     .await;
     let group = clocks(UNIX_EPOCH, now);
@@ -262,7 +245,6 @@ async fn a_check_that_cannot_read_the_request_marker_or_slots_declines() {
         &group,
         |group, scanned, _| ObjectPath::slot(group.store, scanned.into()),
         PermissionDenied,
-        false,
     )
     .await;
 }
@@ -289,18 +271,18 @@ async fn a_rejected_oauth_sign_in_is_no_lost_access() {
 #[tokio::test]
 #[ignore = "requires COVEN_SEQUENCE_LEAN; scripts/check.sh builds sequenceRunner"]
 async fn join_scan_lost_access_matches_lean() {
-    losing_access(
+    let case = losing_access(
         &clocks(UNIX_EPOCH, UNIX_EPOCH + Duration::from_secs(1_790_000_000)),
         |_, _, carol| carol.request.path().clone(),
         coven_storage::StorageFailure::PermissionDenied,
-        true,
     )
     .await;
+    crate::tests::assert_lean_agrees(vec![case]);
 }
 
 #[tokio::test]
 async fn a_real_decline_still_reports_declined_after_retention() {
-    declined_with_retention(false).await;
+    declined_with_retention().await;
 }
 
 #[tokio::test]

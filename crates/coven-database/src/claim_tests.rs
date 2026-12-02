@@ -1,4 +1,4 @@
-use crate::test_utils::tests::{run_lean, Generator};
+use crate::test_utils::tests::{run_lean_batch, Generator};
 use crate::tests::TestStore;
 use crate::{ClaimAttempt, ClaimRead, ClaimSettlement, ClaimWork, DatabaseBuilder, Migration};
 use coven_crypto::{ObjectDigest, ObjectHasher};
@@ -20,39 +20,20 @@ use coven_foundation::{
 use serde_json::json;
 use std::io::Cursor;
 
-#[tokio::test]
-#[ignore = "requires COVEN_SEQUENCE_LEAN; scripts/check.sh builds sequenceRunner"]
-async fn sequence_settlement_matches_lean() {
+type Settlement = (u64, u64, usize, bool, usize);
+
+/// Settles each case in one store's claims and checks each outcome against
+/// the model, which one Lean process answers for all of them.
+async fn settlements_match_lean(cases: &[Settlement]) {
     let runner = std::env::var_os("COVEN_SEQUENCE_LEAN").expect("sequenceRunner");
     let store = TestStore::new();
     let db =
         store.schema(vec![], "CREATE TABLE local(value TEXT NOT NULL PRIMARY KEY)").await.unwrap();
     // kept observations have already passed sync's authenticated own-id check;
     // its copy detection is exercised in the sync settlement differential.
-    let mut cases = Vec::new();
-    for slot in 1..=3 {
-        for first in 1..=4 {
-            for relative in 0..4 {
-                for same_digest in [false, true] {
-                    for current in 0..3 {
-                        cases.push((slot, first, relative, same_digest, current));
-                    }
-                }
-            }
-        }
-    }
-    let exhaustive = cases.len();
-    let mut rng = Generator::new(0x5e771e);
-    for _ in 0..128 {
-        cases.push((
-            1 + rng.pick(100) as u64,
-            1 + rng.pick(101) as u64,
-            rng.pick(4),
-            rng.pick(2) == 0,
-            rng.pick(3),
-        ));
-    }
-    for (slot, first, relative, same_digest, current) in &cases {
+    let mut inputs = Vec::new();
+    let mut outcomes = Vec::new();
+    for (slot, first, relative, same_digest, current) in cases {
         let bytes = format!("attempt at {slot}").into_bytes();
         let path = ObjectPath::slot(store.id(), (*slot).try_into().unwrap());
         let saved = bytes.clone();
@@ -109,7 +90,8 @@ async fn sequence_settlement_matches_lean() {
             ClaimSettlement::DeviceIdInUse => "copy",
             ClaimSettlement::Unknown => panic!("unsettled"),
         };
-        assert_eq!(json!(rust), run_lean(&runner, &input), "{input}");
+        inputs.push(input);
+        outcomes.push(json!(rust));
         assert_eq!(db.current_claim().await.unwrap().unwrap().settlement, result);
         // End the retry fixture with an authoritative competing occupant.
         if result == ClaimSettlement::Retry {
@@ -119,11 +101,62 @@ async fn sequence_settlement_matches_lean() {
         }
         db.finish_claim(None).await.unwrap();
     }
-    eprintln!(
-        "sequence settle: {exhaustive} exhaustive + {} seeded database cases",
-        cases.len() - exhaustive
-    );
     db.close().await.unwrap();
+    let answers = run_lean_batch(&runner, inputs.clone());
+    for ((input, outcome), expected) in inputs.iter().zip(&outcomes).zip(&answers) {
+        assert_eq!(outcome, expected, "{input}");
+    }
+    eprintln!("sequence settle: {} database cases", cases.len());
+}
+
+/// The exhaustive cases of one claim slot.
+async fn exhaustive(slot: u64) {
+    let mut cases = Vec::new();
+    for first in 1..=4 {
+        for relative in 0..4 {
+            for same_digest in [false, true] {
+                for current in 0..3 {
+                    cases.push((slot, first, relative, same_digest, current));
+                }
+            }
+        }
+    }
+    settlements_match_lean(&cases).await;
+}
+
+#[tokio::test]
+#[ignore = "requires COVEN_SEQUENCE_LEAN; scripts/check.sh builds sequenceRunner"]
+async fn sequence_settlement_slot_1_matches_lean() {
+    exhaustive(1).await;
+}
+
+#[tokio::test]
+#[ignore = "requires COVEN_SEQUENCE_LEAN; scripts/check.sh builds sequenceRunner"]
+async fn sequence_settlement_slot_2_matches_lean() {
+    exhaustive(2).await;
+}
+
+#[tokio::test]
+#[ignore = "requires COVEN_SEQUENCE_LEAN; scripts/check.sh builds sequenceRunner"]
+async fn sequence_settlement_slot_3_matches_lean() {
+    exhaustive(3).await;
+}
+
+#[tokio::test]
+#[ignore = "requires COVEN_SEQUENCE_LEAN; scripts/check.sh builds sequenceRunner"]
+async fn sequence_settlement_seeded_matches_lean() {
+    let mut cases = Vec::new();
+    let mut rng = Generator::new(0x5e771e);
+    for _ in 0..128 {
+        cases.push((
+            1 + rng.pick(100) as u64,
+            1 + rng.pick(101) as u64,
+            rng.pick(4),
+            rng.pick(2) == 0,
+            rng.pick(3),
+        ));
+    }
+    settlements_match_lean(&cases).await;
 }
 
 struct FixtureDevice(SequentialIds);

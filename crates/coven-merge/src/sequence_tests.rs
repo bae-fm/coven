@@ -74,11 +74,16 @@ mod differential {
         process::{Command, Stdio},
     };
 
-    fn compare(runner: &OsStr, writes: &[(WriteId, u64, u64)]) {
-        let input = json!({"kind":"past", "writes": writes.iter().map(|(id,slot,read)|
+    type History = Vec<(WriteId, u64, u64)>;
+
+    fn lean_input(writes: &[(WriteId, u64, u64)]) -> Value {
+        json!({"kind":"past", "writes": writes.iter().map(|(id,slot,read)|
             json!({"author":id.device.0,"number":id.number,"slot":slot,"read_through":read}))
-            .collect::<Vec<_>>()});
-        let rust: Vec<Vec<usize>> = writes
+            .collect::<Vec<_>>()})
+    }
+
+    fn past_of(writes: &[(WriteId, u64, u64)]) -> Vec<Vec<usize>> {
+        writes
             .iter()
             .map(|(reader, _, read)| {
                 let past = SlotPast::new(
@@ -95,7 +100,14 @@ mod differential {
                     .filter_map(|(i, (id, _, _))| past.contains(id).then_some(i))
                     .collect()
             })
-            .collect();
+            .collect()
+    }
+
+    /// Checks each history against the model, which one Lean process answers
+    /// for all of them.
+    fn compare(runner: &OsStr, histories: &[History]) {
+        let inputs: Vec<_> = histories.iter().map(|writes| lean_input(writes)).collect();
+        let input = json!({"kind":"batch", "cases": inputs});
         let mut child = Command::new(runner)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -105,15 +117,17 @@ mod differential {
         child.stdin.take().unwrap().write_all(input.to_string().as_bytes()).unwrap();
         let output = child.wait_with_output().unwrap();
         assert!(output.status.success(), "{input}: {}", String::from_utf8_lossy(&output.stderr));
-        let lean: Value = serde_json::from_slice(&output.stdout).unwrap();
-        assert_eq!(json!(rust), lean, "{input}");
+        let lean: Vec<Value> = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(lean.len(), histories.len());
+        for ((writes, input), lean) in histories.iter().zip(&inputs).zip(&lean) {
+            assert_eq!(json!(past_of(writes)), *lean, "{input}");
+        }
     }
 
-    fn enumerate(runner: &OsStr, writes: &mut Vec<(WriteId, u64, u64)>, remaining: usize) -> usize {
-        compare(runner, writes);
-        let mut count = 1;
+    fn enumerate(writes: &mut History, remaining: usize, out: &mut Vec<History>) {
+        out.push(writes.clone());
         if remaining == 0 {
-            return count;
+            return;
         }
         let slot = writes.len() as u64 + 1;
         for author in 0..2 {
@@ -121,20 +135,33 @@ mod differential {
             let number = prior.map_or(1, |(w, _, _)| w.number + 1);
             for read in prior.map_or(0, |(_, _, r)| *r)..slot {
                 writes.push((WriteId { device: DeviceId(author), number }, slot, read));
-                count += enumerate(runner, writes, remaining - 1);
+                enumerate(writes, remaining - 1, out);
                 writes.pop();
             }
         }
-        count
     }
 
-    #[test]
-    #[ignore = "requires COVEN_SEQUENCE_LEAN; scripts/check.sh builds sequenceRunner"]
-    fn sequence_past_matches_lean() {
+    const PARTS: usize = 4;
+
+    /// The exhaustive histories at an index congruent to `part` modulo
+    /// `PARTS`.
+    fn exhaustive(part: usize) {
         let runner = std::env::var_os("COVEN_SEQUENCE_LEAN").expect("sequenceRunner");
-        let exhaustive = enumerate(&runner, &mut Vec::new(), 4);
-        let mut random = 0;
-        for seed in 1..=128u64 {
+        let mut all = Vec::new();
+        enumerate(&mut Vec::new(), 4, &mut all);
+        let histories: Vec<_> = all.into_iter().skip(part).step_by(PARTS).collect();
+        compare(&runner, &histories);
+        eprintln!("sequence past: {} exhaustive histories", histories.len());
+    }
+
+    /// The histories of seeds 1 to 128 whose seed is congruent to `part + 1`
+    /// modulo `PARTS`.
+    fn seeded(part: usize) {
+        let runner = std::env::var_os("COVEN_SEQUENCE_LEAN").expect("sequenceRunner");
+        let mut histories = Vec::new();
+        for seed in
+            (1..=128u64).filter(|seed| seed % PARTS as u64 == (part as u64 + 1) % PARTS as u64)
+        {
             let mut rng = seed;
             let mut pick = |n| {
                 rng ^= rng << 13;
@@ -161,9 +188,29 @@ mod differential {
                 let j = pick((i + 1) as u64) as usize;
                 writes.swap(i, j);
             }
-            compare(&runner, &writes);
-            random += 1;
+            histories.push(writes);
         }
-        eprintln!("sequence past: {exhaustive} exhaustive + {random} seeded histories");
+        compare(&runner, &histories);
+        eprintln!("sequence past: {} seeded histories", histories.len());
+    }
+
+    macro_rules! parts {
+        ($($name:ident($run:ident, $part:expr);)*) => {$(
+            #[test]
+            #[ignore = "requires COVEN_SEQUENCE_LEAN; scripts/check.sh builds sequenceRunner"]
+            fn $name() {
+                $run($part);
+            }
+        )*};
+    }
+    parts! {
+        sequence_past_exhaustive_0_matches_lean(exhaustive, 0);
+        sequence_past_exhaustive_1_matches_lean(exhaustive, 1);
+        sequence_past_exhaustive_2_matches_lean(exhaustive, 2);
+        sequence_past_exhaustive_3_matches_lean(exhaustive, 3);
+        sequence_past_seeded_0_matches_lean(seeded, 0);
+        sequence_past_seeded_1_matches_lean(seeded, 1);
+        sequence_past_seeded_2_matches_lean(seeded, 2);
+        sequence_past_seeded_3_matches_lean(seeded, 3);
     }
 }

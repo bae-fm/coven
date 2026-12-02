@@ -11,7 +11,7 @@ async fn compare_rotation(
     ana: &Device,
     recipients: &[&MemberIdentity],
     audience: Audience,
-) {
+) -> crate::tests::LeanCase {
     let (before, through) = {
         let session = ana.sync.session.lock().await;
         (session.history.clone(), session.through)
@@ -45,7 +45,7 @@ async fn compare_rotation(
     let actual_slots = projection.slots(after, session.through);
     let expected = json!({"slots":actual_slots[usize::try_from(through).unwrap()..],
         "through":session.through, "after":projection.result(after, &ring, ana.identity.member())});
-    assert_eq!(crate::tests::run_lean("COVEN_SEQUENCE_LEAN", &input), expected);
+    let case = crate::tests::LeanCase::new(input, expected.clone());
 
     let originals = ana.sync.database.original_slots().await.unwrap();
     for original in originals.iter().filter(|o| o.slot.get() > through) {
@@ -78,6 +78,7 @@ async fn compare_rotation(
         expected["after"]
     );
     assert_eq!(projection.slots(&restored, session.through), actual_slots);
+    case
 }
 
 #[tokio::test]
@@ -114,8 +115,11 @@ async fn sequence_rotation_matches_lean() {
     // Another removal can be published while every store key is exposed.
     // Device removal leaves Carol's shared sealing credential current.
     ana.sync.administer(StoreChange::RemoveDevice { device: carol.sync.device }).await.unwrap();
+    let mut cases = Vec::new();
     for audience in [Audience::Circle(circle), Audience::Store, Audience::Circle(circle)] {
-        compare_rotation(&group, &ana, &[&ana.identity, &carol.identity], audience).await;
+        cases.push(
+            compare_rotation(&group, &ana, &[&ana.identity, &carol.identity], audience).await,
+        );
     }
     let replacement = coven_format::test_utils::keys_from_seed(4);
     ana.sync
@@ -124,8 +128,10 @@ async fn sequence_rotation_matches_lean() {
         .unwrap();
     let carol_current = MemberIdentity::new(carol.identity.member(), replacement);
     for audience in [Audience::Circle(circle), Audience::Store] {
-        compare_rotation(&group, &ana, &[&ana.identity, &carol_current], audience).await;
+        cases
+            .push(compare_rotation(&group, &ana, &[&ana.identity, &carol_current], audience).await);
     }
+    crate::tests::assert_lean_agrees(cases);
     for device in [&ana, &ben, &carol] {
         device.sync.database.close().await.unwrap();
     }
@@ -269,14 +275,13 @@ async fn key_generation_resumes_on_either_side_of_the_custody_commit() {
 #[tokio::test]
 #[ignore = "requires COVEN_SEQUENCE_LEAN"]
 async fn key_custody_preparation_matches_lean() {
+    let mut cases = Vec::new();
     for saved in [false, true] {
         let input = json!({"kind":"keyCustody","audience":1,"key":1,
             "held":saved.then_some(2),"fresh":1});
-        assert_eq!(
-            resume_key_generation(saved).await,
-            crate::tests::run_lean("COVEN_SEQUENCE_LEAN", &input)
-        );
+        cases.push(crate::tests::LeanCase::new(input, resume_key_generation(saved).await));
     }
+    crate::tests::assert_lean_agrees(cases);
 }
 
 /// Ana removes Ben, then writes. Every store key was exposed to Ben, so

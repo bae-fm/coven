@@ -285,15 +285,15 @@ async fn run_background(ana: &Device, owner: RestoreCodes) {
 // §12.3: a competing binding cannot release a self-replacement's write pause.
 #[tokio::test]
 async fn a_rejected_self_replacement_keeps_writes_paused_for_an_unheld_binding() {
-    competing_replacement(false, false).await;
+    competing_replacement(false).await;
 }
 
 #[tokio::test]
 async fn a_competing_binding_of_the_candidate_installs_it_before_releasing_writes() {
-    competing_replacement(true, false).await;
+    competing_replacement(true).await;
 }
 
-async fn competing_replacement(same_candidate: bool, compare: bool) {
+async fn competing_replacement(same_candidate: bool) -> crate::tests::LeanCase {
     let mut group = Group::new();
     group.custody = Custody::Passphrase;
     let ana = group.device(1).await;
@@ -337,15 +337,12 @@ async fn competing_replacement(same_candidate: bool, compare: bool) {
     );
     assert!(paused, "a rejected request cannot end the custody pause: {result:?}");
     let identity = ana.sync.member.read().unwrap().unwrap();
-    if compare {
-        use serde_json::json;
-        let actual = json!({"paused":paused,
-            "active":if identity.keys().public_keys() == active {0} else {1},
-            "candidate":identity.candidate().map(|_| 1)});
-        let input = json!({"kind":"memberReplacement", "active":0,"candidate":1,
-            "current":if same_candidate {1} else {2}});
-        assert_eq!(actual, crate::tests::run_lean("COVEN_SEQUENCE_LEAN", &input));
-    }
+    use serde_json::json;
+    let actual = json!({"paused":paused,
+        "active":if identity.keys().public_keys() == active {0} else {1},
+        "candidate":identity.candidate().map(|_| 1)});
+    let input = json!({"kind":"memberReplacement", "active":0,"candidate":1,
+        "current":if same_candidate {1} else {2}});
     if same_candidate {
         assert!(result.is_ok(), "{result:?}");
         assert_eq!(identity.keys().public_keys(), candidate);
@@ -383,14 +380,17 @@ async fn competing_replacement(same_candidate: bool, compare: bool) {
         ana.database().close().await.unwrap();
     }
     ben.database().close().await.unwrap();
+    crate::tests::LeanCase::new(input, actual)
 }
 
 #[tokio::test]
 #[ignore = "requires COVEN_SEQUENCE_LEAN"]
 async fn member_replacement_binding_matches_lean() {
+    let mut cases = Vec::new();
     for same_candidate in [false, true] {
-        competing_replacement(same_candidate, true).await;
+        cases.push(competing_replacement(same_candidate).await);
     }
+    crate::tests::assert_lean_agrees(cases);
 }
 
 /// §12.3 and §17.4: a member replacing their own pair first sends every

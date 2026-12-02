@@ -57,9 +57,8 @@ fn copy(history: &mut History, ring: &StoreKeyring, slot: u64, routing: KeyCopyP
     });
 }
 
-#[test]
-#[ignore = "requires COVEN_SEQUENCE_LEAN"]
-fn sequence_key_selection_matches_lean() {
+/// Every key mask and prefix of one `mode`'s history, in one Lean process.
+fn key_selection_matches_lean(mode: usize) {
     let circle = CircleId(uuid::Uuid::from_u128(1));
     let unused_circle = CircleId(uuid::Uuid::from_u128(2));
     let keys = [
@@ -77,7 +76,8 @@ fn sequence_key_selection_matches_lean() {
     material.insert_circle_key(CircleKey::from_bytes(circle, key(80), [3; 32])).unwrap();
     material.insert_circle_key(CircleKey::from_bytes(circle, key(20), [4; 32])).unwrap();
     material.insert_store_key(StoreKey::from_bytes(key(30), [5; 32])).unwrap();
-    for mode in 0..9 {
+    let mut cases = Vec::new();
+    {
         let mut history = History::default();
         for (id, public) in [(member(1), ana), (member(2), ben)] {
             history.state.members.insert(
@@ -189,11 +189,11 @@ fn sequence_key_selection_matches_lean() {
             let projection = Projection::new(&history, &ring);
             for writer in [member(1), member(2)] {
                 let input = projection.input(&history, &ring, writer, through);
-                assert_eq!(
-                    crate::tests::run_lean("COVEN_SEQUENCE_LEAN", &input),
-                    projection.result(&history, &ring, writer),
-                    "mode {mode}, mask {mask}, writer {writer}"
-                );
+                cases.push(crate::tests::LeanCase {
+                    actual: projection.result(&history, &ring, writer),
+                    label: format!("mode {mode}, mask {mask}, writer {writer}"),
+                    input,
+                });
             }
         }
         // Copy-before-introduction and creation-before-copy prefixes, including
@@ -204,13 +204,35 @@ fn sequence_key_selection_matches_lean() {
             prefix.copies.retain(|c| c.path.slot_number().unwrap().get() <= end);
             let projection = Projection::new(&history, &material);
             let input = projection.input(&prefix, &material, member(1), end);
-            assert_eq!(
-                crate::tests::run_lean("COVEN_SEQUENCE_LEAN", &input),
-                projection.result(&prefix, &material, member(1)),
-                "mode {mode}, prefix {end}"
-            );
+            cases.push(crate::tests::LeanCase {
+                actual: projection.result(&prefix, &material, member(1)),
+                label: format!("mode {mode}, prefix {end}"),
+                input,
+            });
         }
     }
+    crate::tests::assert_lean_agrees(cases);
+}
+
+macro_rules! modes {
+    ($($name:ident($mode:expr);)*) => {$(
+        #[test]
+        #[ignore = "requires COVEN_SEQUENCE_LEAN"]
+        fn $name() {
+            key_selection_matches_lean($mode);
+        }
+    )*};
+}
+modes! {
+    sequence_key_selection_0_matches_lean(0);
+    sequence_key_selection_1_matches_lean(1);
+    sequence_key_selection_2_matches_lean(2);
+    sequence_key_selection_3_matches_lean(3);
+    sequence_key_selection_4_matches_lean(4);
+    sequence_key_selection_5_matches_lean(5);
+    sequence_key_selection_6_matches_lean(6);
+    sequence_key_selection_7_matches_lean(7);
+    sequence_key_selection_8_matches_lean(8);
 }
 
 /// A key's holders are the other current members with a copy of it sealed to
