@@ -48,8 +48,12 @@ giving the file's path, the `Handle` the connections serve, the `Options` below,
 and a `prepare` step, such as the host's migrations. sqlive opens the writer,
 switches the database to SQLite's WAL journal mode with `synchronous = FULL`,
 runs `prepare`, gathers the planner's statistics when `Options` asks for them,
-and only then opens the readers, so they plan with the statistics it found
-(section 10). WAL mode lets readers keep their snapshots while a write commits.
+and only then opens its readers, so they plan with the statistics it found
+(section 10). It opens no reader with the database: a reader opens when a call
+first takes its slot, so a database holds as many readers as calls have needed
+at once, up to `readers`, and a reader that fails to open fails the call that
+took it with SQLite's error. WAL mode lets readers keep their snapshots while a
+write commits.
 If SQLite keeps another journal mode, the open fails with `WalUnavailable`,
 naming the mode SQLite kept.
 
@@ -61,11 +65,13 @@ or the schema, that the checks look for.
 `Options` holds:
 
 - `settings`, the SQLite settings of every connection (section 10);
-- `readers`, how many read-only connections the database opens beside the
+- `readers`, how many read-only connections the database may open beside the
   writer;
 - `prepare_on_reader`, as above;
 - `policy`, which makes each connection's policy as the connection opens;
-- `setup`, which registers what each connection needs before any SQL runs on it;
+- `setup`, which registers what each connection needs before any SQL runs on
+  it. The database keeps `policy` and `setup` to open the connections that open
+  after `open_with` returns, so both own what they use;
 - `capture`, which makes the writer's commits wake the handle's live queries,
   and names the tables whose every row operation a write records for the host
   (section 2);
@@ -1780,7 +1786,8 @@ every live query fails with it until the host reopens the database, as after a
 failed rollback.
 
 The checkpointing thread lives exactly as long as the database: it starts as
-the database opens, and closing stops it and waits for it to end before the
+the database opens and opens its connection at its first wake, so a database
+whose commits never wake it opens none, and closing stops it and waits for it to end before the
 writer closes. It runs on no async runtime of the host's. A music app opened its
 database on a runtime it shut down when its import window closed, and kept the
 database open; a checkpointer that was that runtime's task would have ended with
@@ -1842,7 +1849,8 @@ each time the writer's commits have changed 1,000 rows since the last check, a
 thread of sqlive's own asks SQLite which tables a run would analyze, without
 running it, and reads at most 100 rows of each. On that store of four
 20,000-row tables, a check took about 80 µs. When one of those tables holds 100
-rows or more, the thread runs on its own connection as an open's run does,
+rows or more, the thread runs on its own connection, which it opens at its first
+wake, as an open's run does,
 holding the writer so no write finds the database locked. So a table has
 statistics within 1,000 changed rows of reaching 100 rows, or of SQLite
 estimating it at ten times its counted size. SQLite reads statistics again only

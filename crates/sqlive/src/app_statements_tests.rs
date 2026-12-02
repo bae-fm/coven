@@ -120,7 +120,7 @@ fn prepared_in_four_runs(
     statement: crate::LiveStatement<'_>,
 ) -> (usize, usize) {
     db.with_database(|database| {
-        let reader = database.reader();
+        let reader = database.reader().unwrap();
         reader.host(|reader| {
             let live = |statements: &[crate::LiveStatement<'_>]| {
                 reader
@@ -278,7 +278,7 @@ fn live_titles(
 /// return the scope plans the runs built.
 fn plans_built_on_each_reader(db: &TestDatabase, counter: &crate::ConnectionWorkCounter) -> usize {
     db.with_database(|database| {
-        let (first, second) = (database.reader(), database.reader());
+        let (first, second) = (database.reader().unwrap(), database.reader().unwrap());
         for reader in [&first, &second] {
             let title = live_titles(reader, crate::LiveStatement::app(TITLES, note_one()));
             assert_eq!(title, ["title"]);
@@ -649,7 +649,7 @@ fn compiled_plans_built(
     statement: crate::CompiledStatement<crate::Writer>,
 ) -> usize {
     db.with_database(|database| {
-        let (first, second) = (database.reader(), database.reader());
+        let (first, second) = (database.reader().unwrap(), database.reader().unwrap());
         for reader in [&first, &second] {
             let title = live_titles(reader, crate::LiveStatement::compiled(statement, note_one()));
             assert_eq!(title, ["title"]);

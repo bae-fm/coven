@@ -19,6 +19,9 @@ use sqlive::{Owner, Policy, PolicyAction, Refresh};
 #[derive(Clone)]
 pub(crate) struct CovenPolicy {
     state: Arc<Mutex<PolicyState>>,
+    /// What the connections of one database read of its tables' hidden
+    /// rowids, which a policy made by `sharing` shares with the others.
+    rowids: Arc<crate::sqlite::SharedRowids>,
 }
 
 struct PolicyState {
@@ -106,6 +109,15 @@ impl CovenPolicy {
         Self::judging(tables, true)
     }
 
+    /// [`Self::new`] for one more connection of a database whose other
+    /// connections made their policies from `rowids`.
+    pub(crate) fn sharing(
+        tables: &[SyncedTable],
+        rowids: &Arc<crate::sqlite::SharedRowids>,
+    ) -> Self {
+        Self { rowids: Arc::clone(rowids), ..Self::judging(tables, true) }
+    }
+
     /// The policy of a read-only handle's connection, which may not read what
     /// only the store's writer reads (`coven_schema::WRITER_ONLY`).
     pub(crate) fn read_only(tables: &[SyncedTable]) -> Self {
@@ -114,6 +126,7 @@ impl CovenPolicy {
 
     fn judging(tables: &[SyncedTable], reads_writer_only: bool) -> Self {
         Self {
+            rowids: Arc::new(crate::sqlite::SharedRowids::new()),
             state: Arc::new(Mutex::new(PolicyState {
                 applying: false,
                 mutations: None,
@@ -261,7 +274,7 @@ impl Policy for CovenPolicy {
                 ChangedTables::All => None,
             },
         };
-        let unambiguous = crate::sqlite::protect_rowids(sql, only.as_ref())?;
+        let unambiguous = crate::sqlite::protect_rowids(sql, only.as_ref(), &self.rowids)?;
         self.set_hidden_rowids(only.as_ref(), unambiguous);
         Ok(())
     }
@@ -518,6 +531,27 @@ pub(crate) fn setup<'a>(
             None => Ok(()),
         }
     }
+}
+
+/// Coven's views, registered by a setup that outlives the open call that made
+/// it.
+pub(crate) type OwnedViews =
+    dyn Fn(&sqlive::Setup<'_, CovenPolicy>) -> sqlive::rusqlite::Result<()> + Send + Sync;
+
+/// [`setup`] for the connections a database opens after its open returns: it
+/// owns the app's `functions` and the `views`.
+pub(crate) fn owned_setup(
+    functions: crate::SqlFunctions,
+    views: Option<Arc<OwnedViews>>,
+) -> sqlive::SetupFn<CovenPolicy> {
+    Arc::new(move |setup, policy| {
+        crate::coven_functions::register(setup, policy)?;
+        functions.register(setup)?;
+        match &views {
+            Some(views) => views(setup),
+            None => Ok(()),
+        }
+    })
 }
 
 #[cfg(test)]

@@ -16,6 +16,7 @@
 
 use crate::authorization::{Policy, PolicyError};
 use crate::connection::HostSql;
+use crate::database::Connections;
 use crate::upkeep::{Upkeep, UpkeepThread, Wake};
 use panic_as_error::locks::lock_unpoisoned;
 use std::cell::Cell;
@@ -30,8 +31,9 @@ pub(crate) const CHECKED_CHANGES: u64 = 1_000;
 
 /// The upkeep of the planner's statistics of a database.
 pub(crate) struct PlannerStatistics<P: Policy> {
-    /// The thread's own connection, held through each check and run.
-    connection: Mutex<HostSql<P>>,
+    /// The thread's own connection, held through each check and run, opened
+    /// at its first wake.
+    connection: crate::lazy_connection::LazyConnection<P>,
     /// The writer, held only during a run, so the database's close can take it
     /// back once the thread stops.
     writer: Weak<Mutex<HostSql<P>>>,
@@ -42,17 +44,21 @@ pub(crate) struct PlannerStatistics<P: Policy> {
 
 impl<P: Policy> UpkeepThread<PlannerStatistics<P>> {
     /// Keep the planner's statistics of `writer`'s database from its commits
-    /// on, on `connection`, a writable connection of its own to the same
-    /// database, set up as the database's other connections are, failing
-    /// `handle` if a check or run fails.
+    /// on, on a writable connection of its own to the same database, set up
+    /// as the database's other connections are, which the first wake opens
+    /// through `connections`, failing `handle` if a check or run fails.
     pub(crate) fn start(
-        connection: HostSql<P>,
+        connections: Arc<Connections<P>>,
+        leave_checkpoints: bool,
         writer: &Arc<Mutex<HostSql<P>>>,
         handle: crate::Handle<P::Failure>,
     ) -> Result<Self, PolicyError<P>> {
         let statistics = Self::spawn(
             PlannerStatistics {
-                connection: Mutex::new(connection),
+                connection: crate::lazy_connection::LazyConnection::new(
+                    connections,
+                    crate::lazy_connection::Role::Statistics { leave_checkpoints },
+                ),
                 writer: Arc::downgrade(writer),
                 #[cfg(any(test, feature = "test-utils"))]
                 runs: Mutex::new(None),
@@ -69,7 +75,7 @@ impl<P: Policy> UpkeepThread<PlannerStatistics<P>> {
 
     /// Stop, after any check or run in progress, and close the connection.
     pub(crate) fn stop(self) -> Result<(), PolicyError<P>> {
-        panic_as_error::locks::into_unpoisoned(self.join().connection).close()
+        self.join().connection.close()
     }
 }
 
@@ -82,21 +88,22 @@ impl<P: Policy> Upkeep for PlannerStatistics<P> {
     /// may let its writer go before the thread stops; there is then nothing
     /// to keep statistics for.
     fn run(&self) -> Result<(), PolicyError<P>> {
-        let mut connection = lock_unpoisoned(&self.connection);
-        if !connection.statistics_wanted()? {
-            return Ok(());
-        }
-        let Some(writer) = self.writer.upgrade() else {
-            return Ok(());
-        };
-        // The run moves the schema cookie without changing a table, so
-        // the writer keeps the shapes it read: the next write reads none.
-        lock_unpoisoned(&writer)
-            .keeping_table_shapes(|| connection.gather_statistics_for_every_connection())?;
-        tracing::debug!("gathered the planner's statistics");
-        #[cfg(any(test, feature = "test-utils"))]
-        self.report();
-        Ok(())
+        self.connection.with(|connection| {
+            if !connection.statistics_wanted()? {
+                return Ok(());
+            }
+            let Some(writer) = self.writer.upgrade() else {
+                return Ok(());
+            };
+            // The run moves the schema cookie without changing a table, so
+            // the writer keeps the shapes it read: the next write reads none.
+            lock_unpoisoned(&writer)
+                .keeping_table_shapes(|| connection.gather_statistics_for_every_connection())?;
+            tracing::debug!("gathered the planner's statistics");
+            #[cfg(any(test, feature = "test-utils"))]
+            self.report();
+            Ok(())
+        })
     }
 
     fn failure(error: PolicyError<P>) -> crate::EngineFailure<P::Failure, P::Refusal> {
@@ -152,7 +159,14 @@ impl<P: Policy> UpkeepThread<PlannerStatistics<P>> {
     /// Pass the thread's connection to `visit`, after any check or run in
     /// progress.
     pub(crate) fn with_connection(&self, visit: impl FnOnce(&HostSql<P>)) {
-        visit(&lock_unpoisoned(&self.upkeep().connection));
+        let upkeep = self.upkeep();
+        upkeep
+            .connection
+            .with(|connection| {
+                visit(connection);
+                Ok(())
+            })
+            .expect("a test's upkeep connection opens");
     }
 }
 

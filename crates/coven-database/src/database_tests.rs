@@ -53,7 +53,7 @@ async fn read_connections_are_read_only_and_run_concurrently() {
         let (release_tx, release_rx) = std::sync::mpsc::channel();
         let held = std::thread::spawn(move || {
             let slot = database.inner.read().unwrap();
-            let _reader = slot.as_ref().unwrap().access.database.reader();
+            let _reader = slot.as_ref().unwrap().access.database.reader().unwrap();
             entered_tx.send(()).unwrap();
             release_rx.recv_timeout(HANG_GUARD).unwrap();
         });
@@ -107,7 +107,7 @@ async fn closing_waits_for_a_borrowed_connection_before_releasing_the_lock() {
     let worker = std::thread::spawn(move || {
         let slot = clone.inner.read().unwrap();
         let access = &slot.as_ref().unwrap().access;
-        let reader = access.database.reader();
+        let reader = access.database.reader().unwrap();
         entered_tx.send(()).unwrap();
         release_rx.recv_timeout(HANG_GUARD).unwrap();
         access

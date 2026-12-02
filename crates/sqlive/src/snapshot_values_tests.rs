@@ -21,8 +21,8 @@ fn open(directory: &tempfile::TempDir, held: &Arc<AtomicI64>) -> Database<NoPoli
             settings: crate::SqliteSettings::default(),
             readers: std::num::NonZeroUsize::MIN,
             prepare_on_reader: false,
-            policy: &|| NoPolicy,
-            setup: &setup,
+            policy: Arc::new(|| NoPolicy),
+            setup: Arc::new(setup),
             capture: Some(Default::default()),
             checkpoint_pages: None,
             statistics: false,
@@ -45,7 +45,7 @@ fn a_read_takes_the_value_as_its_snapshot_is_fixed() {
     let held = Arc::new(AtomicI64::new(1));
     let database = open(&directory, &held);
     let read = |during: &dyn Fn()| -> (i64, i64) {
-        database.reader().host(|reader| {
+        database.reader().unwrap().host(|reader| {
             reader
                 .read_snapshot(|reader| {
                     during();

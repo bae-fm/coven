@@ -369,7 +369,7 @@ impl<L> DatabaseAccess<L> {
 
     /// Every connection has the same settings, so one reader reports them.
     fn sqlite_settings(&self) -> Result<crate::SqliteSettingsInEffect, DbError> {
-        Ok(self.database.reader().host(StoreSql::sqlite_settings)?)
+        Ok(self.database.reader()?.host(StoreSql::sqlite_settings)?)
     }
 
     fn close(self) -> Result<(), DbError> {
@@ -784,7 +784,7 @@ impl StoreDatabase {
     /// and the checkpointers' too, and never waits for a write.
     pub async fn release_memory(&self) -> Result<(), DbError> {
         self.call(|inner| {
-            inner.access.database.reader().host(|reader| Ok(reader.release_memory()?))
+            inner.access.database.reader()?.host(|reader| Ok(reader.release_memory()?))
         })
         .await
     }

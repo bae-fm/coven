@@ -22,9 +22,13 @@ use tokio::sync::watch;
 
 pub use read_pool::Reader;
 
+/// What each connection registers, given its policy, before any SQL runs on
+/// it.
+pub type SetupFn<P> = Arc<dyn Fn(&Setup<'_, P>, &P) -> rusqlite::Result<()> + Send + Sync>;
+
 /// How to open a database's connections. Every connection gets a policy of
 /// its own from `policy`, and the same `setup`.
-pub struct Options<'a, P: Policy> {
+pub struct Options<P: Policy> {
     /// The SQLite settings of every connection.
     pub settings: crate::SqliteSettings,
     /// The read-only connections beside the writer.
@@ -35,11 +39,13 @@ pub struct Options<'a, P: Policy> {
     /// the file or the schema the checks look for. Otherwise the writer
     /// switches the database to WAL and runs `prepare`.
     pub prepare_on_reader: bool,
-    /// Each connection's policy, made as the connection opens.
-    pub policy: &'a dyn Fn() -> P,
+    /// Each connection's policy, made as the connection opens. The database
+    /// opens connections after `open_with` returns, so it keeps this and
+    /// `setup`.
+    pub policy: Arc<dyn Fn() -> P + Send + Sync>,
     /// What each connection registers, given that connection's policy,
     /// before any SQL runs on it.
-    pub setup: &'a dyn Fn(&Setup<'_, P>, &P) -> rusqlite::Result<()>,
+    pub setup: SetupFn<P>,
     /// Capture the writer's commits for the handle's live queries, and record
     /// each operation of a write on these tables, named in lowercase, with
     /// every column's value before and after it.
@@ -51,6 +57,39 @@ pub struct Options<'a, P: Policy> {
     /// a thread of their own while it stays open, and gather them again as
     /// it closes (SPEC.md section 10).
     pub statistics: bool,
+}
+
+/// What opens one more connection to a database: the connections that open
+/// after `open_with` returns (readers, the upkeep threads' own) are made with
+/// the path, settings, policy and setup of the ones that opened with it.
+pub(crate) struct Connections<P: Policy> {
+    path: std::path::PathBuf,
+    settings: crate::SqliteSettings,
+    policy: Arc<dyn Fn() -> P + Send + Sync>,
+    setup: SetupFn<P>,
+    /// Every connection shares what each learns of a statement (SPEC.md
+    /// sections 1 and 4).
+    kept: Arc<crate::connection::KeptStatements>,
+    /// Every connection orders its commits and snapshots with the others
+    /// (`snapshot_values.rs`).
+    order: Arc<crate::snapshot_values::CommitOrder>,
+}
+
+impl<P: Policy> Connections<P> {
+    /// A new connection, read-only or writable, set up as the database's
+    /// others are, serving no handle yet.
+    pub(crate) fn open(&self, read_only: bool) -> Result<HostSql<P>, PolicyError<P>> {
+        let mut connection = HostSql::open_sharing(
+            &self.path,
+            read_only,
+            (self.policy)(),
+            &self.settings,
+            &*self.setup,
+            Arc::clone(&self.kept),
+        )?;
+        connection.share_commit_order(Arc::clone(&self.order));
+        Ok(connection)
+    }
 }
 
 /// One database's connections and upkeep threads.
@@ -80,29 +119,18 @@ impl<P: Policy> Database<P> {
     pub fn open_with<T, E: From<PolicyError<P>>>(
         path: &Path,
         handle: crate::Handle<P::Failure>,
-        options: Options<'_, P>,
+        options: Options<P>,
         prepare: impl FnOnce(&mut HostSql<P>) -> Result<T, E>,
     ) -> Result<(Self, T), E> {
-        // Every connection orders its commits and snapshots with the others
-        // (`snapshot_values.rs`).
-        let order = Arc::new(crate::snapshot_values::CommitOrder::new());
-        // A statement's judgment and scope plan depend on its SQL, the schema,
-        // and the SQL functions and whole views of its connection. `open`
-        // gives every connection the same functions and views, so they share
-        // what each learns of a statement (SPEC.md sections 1 and 4).
-        let kept = Arc::new(crate::connection::KeptStatements::new());
-        let open = |read_only| {
-            let mut connection = HostSql::open_sharing(
-                path,
-                read_only,
-                (options.policy)(),
-                &options.settings,
-                options.setup,
-                Arc::clone(&kept),
-            )?;
-            connection.share_commit_order(Arc::clone(&order));
-            Ok::<_, PolicyError<P>>(connection)
-        };
+        let connections = Arc::new(Connections {
+            path: path.to_path_buf(),
+            settings: options.settings.clone(),
+            policy: options.policy,
+            setup: options.setup,
+            kept: Arc::new(crate::connection::KeptStatements::new()),
+            order: Arc::new(crate::snapshot_values::CommitOrder::new()),
+        });
+        let open = |read_only| connections.open(read_only);
         // The watch starts at the main file's size as the writer opens. The
         // writer holds the watch from then on, so the watch gets the size
         // after each checkpoint the open runs; the checkpointer holds it too
@@ -114,12 +142,12 @@ impl<P: Policy> Database<P> {
             Ok((writer, sizes))
         };
         let statistics = options.statistics;
-        let mut readers = Vec::with_capacity(options.readers.get());
+        let mut first_reader = None;
         let (mut writer, sizes, prepared) = if options.prepare_on_reader {
             assert!(!statistics, "a database prepared on a reader gathers no statistics");
             let mut first = open(true)?;
             let prepared = first.with_profile(prepare)?;
-            readers.push(first);
+            first_reader = Some(first);
             let (writer, sizes) = open_writer()?;
             (writer, sizes, prepared)
         } else {
@@ -152,7 +180,15 @@ impl<P: Policy> Database<P> {
         }
         let mut database = Self {
             writer: Arc::new(Mutex::new(writer)),
-            readers: read_pool::ReadPool::new(Vec::new()),
+            readers: read_pool::ReadPool::new(
+                Arc::clone(&connections),
+                handle.clone(),
+                options.readers,
+                first_reader.map(|mut first| {
+                    first.serve(handle.clone());
+                    first
+                }),
+            ),
             handle: handle.clone(),
             host_judge: None,
             checkpoints: None,
@@ -160,37 +196,28 @@ impl<P: Policy> Database<P> {
             checkpointed_size: sizes.subscribe(),
         };
         // Each upkeep thread stops as `database` drops, should a later step
-        // fail.
+        // fail. A thread opens its connection at its first wake, which is
+        // when its commits first call for its work: a database that never
+        // checkpoints or gathers statistics in this session never opens them.
         if let Some(pages) = options.checkpoint_pages {
-            let mut checkpointer = open(false)?;
-            checkpointer.send_checkpointed_sizes(sizes);
             database.checkpoints = Some(WalCheckpointer::start(
-                checkpointer,
+                Arc::clone(&connections),
+                sizes,
                 &database.writer,
                 pages,
                 handle.clone(),
             )?);
         }
         if statistics {
-            let connection = open(false)?;
-            // A run's commit holds the writer, so it must not checkpoint
-            // either.
-            if database.checkpoints.is_some() {
-                crate::wal_checkpoints::leave_checkpoints_to_checkpointer(&connection)?;
-            }
             database.statistics = Some(UpkeepThread::<PlannerStatistics<P>>::start(
-                connection,
+                Arc::clone(&connections),
+                // A run's commit holds the writer, so it must not checkpoint
+                // either.
+                database.checkpoints.is_some(),
                 &database.writer,
                 handle.clone(),
             )?);
         }
-        while readers.len() < options.readers.get() {
-            readers.push(open(true)?);
-        }
-        for reader in &mut readers {
-            reader.serve(handle.clone());
-        }
-        database.readers = read_pool::ReadPool::new(readers.into_iter().map(Mutex::new).collect());
         let host_tables = lock_unpoisoned(&database.writer).reads_host_tables();
         if host_tables {
             let mut judge = open(true)?;
@@ -206,8 +233,9 @@ impl<P: Policy> Database<P> {
     }
 
     /// An idle reader, once one is free; it stays the caller's until the
-    /// lease drops.
-    pub fn reader(&self) -> Reader<'_, P> {
+    /// lease drops. A reader opens the first time a call takes it, so a
+    /// database opens only as many readers as calls have needed at once.
+    pub fn reader(&self) -> Result<Reader<'_, P>, PolicyError<P>> {
         self.readers.acquire_reader()
     }
 

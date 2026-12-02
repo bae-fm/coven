@@ -282,14 +282,18 @@ impl DatabaseBuilder {
         #[cfg(test)]
         observer.refuse_upkeep_thread_after(self.upkeep_threads);
         let facts = crate::memory_facts::ProcessFacts::new(observer.clone())?;
-        let views = |setup: &Setup<'_, crate::app_policy::CovenPolicy>| {
-            crate::coven_functions::register_views(
-                setup,
-                settings.device_id,
-                &facts,
-                self.sync_functions.as_ref(),
-            )
-        };
+        let views: Arc<crate::app_policy::OwnedViews> = Arc::new({
+            let (device, facts, sync_functions) =
+                (settings.device_id, facts.clone(), self.sync_functions.clone());
+            move |setup: &Setup<'_, crate::app_policy::CovenPolicy>| {
+                crate::coven_functions::register_views(
+                    setup,
+                    device,
+                    &facts,
+                    sync_functions.as_ref(),
+                )
+            }
+        });
         let recorded = crate::file_table::synced(&tables)
             .iter()
             .map(|table| table.name.to_ascii_lowercase())
@@ -300,7 +304,9 @@ impl DatabaseBuilder {
         coven_foundation::task::operation_step("opening the store's database");
         // Every connection registers the functions coven's views call,
         // because the app's migrations may read the views.
-        let setup = crate::app_policy::setup(&self.functions, Some(&views));
+        let setup = crate::app_policy::owned_setup(self.functions.clone(), Some(views));
+        let rowids = std::sync::Arc::new(crate::sqlite::SharedRowids::new());
+        let policy_tables = tables.clone();
         let opened = Database::open_with(
             &path,
             observer.clone(),
@@ -308,8 +314,8 @@ impl DatabaseBuilder {
                 settings: self.sqlite.clone(),
                 readers: READERS,
                 prepare_on_reader: false,
-                policy: &|| CovenPolicy::new(&tables),
-                setup: &setup,
+                policy: Arc::new(move || CovenPolicy::sharing(&policy_tables, &rowids)),
+                setup,
                 capture: Some(recorded),
                 checkpoint_pages: self.sqlite.checkpoint_pages(),
                 statistics: true,
@@ -373,7 +379,6 @@ impl DatabaseBuilder {
                 Ok((outcomes, write_schema, migrating, migrated))
             },
         );
-        drop(setup);
         let (database, (outcomes, write_schema, migrating, migrated)) = opened?;
         let opened = clock.elapsed();
         #[cfg(any(test, feature = "test-utils"))]
@@ -385,7 +390,7 @@ impl DatabaseBuilder {
         // failure in it fails the store.
         coven_foundation::task::operation_step("opening the input database");
         let functions = crate::SqlFunctions::default();
-        let input_setup = crate::app_policy::setup(&functions, None);
+        let input_setup = crate::app_policy::owned_setup(functions, None);
         let (input, ()) = Database::open_with(
             &self.directory.input_database_path(),
             observer.clone(),
@@ -393,8 +398,8 @@ impl DatabaseBuilder {
                 settings: coven_only_settings(),
                 readers: NonZeroUsize::MIN,
                 prepare_on_reader: false,
-                policy: &|| CovenPolicy::new(&[]),
-                setup: &input_setup,
+                policy: Arc::new(|| CovenPolicy::new(&[])),
+                setup: input_setup,
                 capture: None,
                 checkpoint_pages: Some(sqlive::CHECKPOINT_PAGES),
                 statistics: false,
@@ -488,20 +493,25 @@ impl DatabaseBuilder {
         // A read-only handle transfers nothing: every file reads as waiting.
         // Nor does it watch the network: none is known (api.md E4).
         let facts = crate::memory_facts::ProcessFacts::new(observer.clone())?;
-        let views = |setup: &Setup<'_, crate::app_policy::CovenPolicy>| {
-            crate::coven_functions::register_views(
-                setup,
-                settings.device_id,
-                &facts,
-                self.sync_functions.as_ref(),
-            )
-        };
+        let views: Arc<crate::app_policy::OwnedViews> = Arc::new({
+            let (device, facts, sync_functions) =
+                (settings.device_id, facts.clone(), self.sync_functions.clone());
+            move |setup: &Setup<'_, crate::app_policy::CovenPolicy>| {
+                crate::coven_functions::register_views(
+                    setup,
+                    device,
+                    &facts,
+                    sync_functions.as_ref(),
+                )
+            }
+        });
         // A read-only open runs no step, so nothing reaches `progress`.
         let clock = match self.clock {
             Some(clock) => clock,
             None => Arc::new(SystemClock),
         };
-        let setup = crate::app_policy::setup(&self.functions, Some(&views));
+        let setup = crate::app_policy::owned_setup(self.functions.clone(), Some(views));
+        let policy_tables = tables.clone();
         // The checks run on a reader. The cache connection, writable, opens
         // only once they pass.
         let (database, schema) = Database::open_with(
@@ -511,8 +521,8 @@ impl DatabaseBuilder {
                 settings: self.sqlite.clone(),
                 readers: READERS,
                 prepare_on_reader: true,
-                policy: &|| CovenPolicy::read_only(&tables),
-                setup: &setup,
+                policy: Arc::new(move || CovenPolicy::read_only(&policy_tables)),
+                setup,
                 capture: None,
                 checkpoint_pages: None,
                 statistics: false,

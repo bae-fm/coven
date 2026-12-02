@@ -28,6 +28,7 @@
 
 use crate::authorization::{Policy, PolicyError};
 use crate::connection::HostSql;
+use crate::database::Connections;
 use crate::upkeep::{Upkeep, UpkeepThread};
 use crate::{CheckpointMode, WalCheckpoint};
 use panic_as_error::locks::lock_unpoisoned;
@@ -39,11 +40,12 @@ use std::time::{Duration, Instant};
 /// to leave it, while the writer's writes wait: a reader that started before it
 /// finishes within this, and later ones read the database file alone. If one
 /// still holds on, the WAL starts over once it grows by the threshold again.
-const READER_WAIT: Duration = Duration::from_millis(100);
+pub(crate) const READER_WAIT: Duration = Duration::from_millis(100);
 
 pub(crate) struct Checkpoints<P: Policy> {
-    /// The checkpointer's own connection, held through each checkpoint.
-    connection: Mutex<HostSql<P>>,
+    /// The checkpointer's own connection, held through each checkpoint,
+    /// opened at its first wake.
+    connection: crate::lazy_connection::LazyConnection<P>,
     /// The writer, held only during a checkpoint, so the database's close can
     /// take it back once the checkpointer stops.
     writer: Weak<Mutex<HostSql<P>>>,
@@ -71,21 +73,22 @@ pub(crate) type WalCheckpointer<P> = UpkeepThread<Checkpoints<P>>;
 
 impl<P: Policy> UpkeepThread<Checkpoints<P>> {
     /// Take checkpointing `writer`'s database over from its commits, once
-    /// the WAL holds `threshold` frames not yet checkpointed, on
-    /// `connection`, a connection of its own to the same database, failing
-    /// `handle` if checkpointing fails.
+    /// the WAL holds `threshold` frames not yet checkpointed, on a connection
+    /// of its own to the same database, which the first wake opens through
+    /// `connections`, failing `handle` if checkpointing fails.
     pub(crate) fn start(
-        connection: HostSql<P>,
+        connections: Arc<Connections<P>>,
+        sizes: tokio::sync::watch::Sender<u64>,
         writer: &Arc<Mutex<HostSql<P>>>,
         threshold: NonZeroU32,
         handle: crate::Handle<P::Failure>,
     ) -> Result<Self, PolicyError<P>> {
-        connection.batch(&format!("PRAGMA busy_timeout = {}", READER_WAIT.as_millis()))?;
-        // Made before the writer's steps, so a step that fails stops the
-        // thread as this drops.
         let checkpointer = Self::spawn(
             Checkpoints {
-                connection: Mutex::new(connection),
+                connection: crate::lazy_connection::LazyConnection::new(
+                    connections,
+                    crate::lazy_connection::Role::Checkpointer { sizes },
+                ),
                 writer: Arc::downgrade(writer),
                 threshold,
                 #[cfg(any(test, feature = "test-utils"))]
@@ -108,7 +111,7 @@ impl<P: Policy> UpkeepThread<Checkpoints<P>> {
 
     /// Stop, after any checkpoint in progress, and close the connection.
     pub(crate) fn stop(self) -> Result<(), PolicyError<P>> {
-        panic_as_error::locks::into_unpoisoned(self.join().connection).close()
+        self.join().connection.close()
     }
 }
 
@@ -134,59 +137,62 @@ impl<P: Policy> Checkpoints<P> {
     /// database whose open failed may let its writer go before its
     /// checkpointer stops; there is then nothing to checkpoint.
     fn checkpoint(&self) -> Result<(), PolicyError<P>> {
-        let connection = lock_unpoisoned(&self.connection);
-        let Some(writer) = self.writer.upgrade() else {
-            return Ok(());
-        };
-        // When SQLite can't read the WAL now, the checkpointer reads it at the
-        // next wake.
-        let Some(uncopied) = uncopied_frames(&connection)? else {
-            return Ok(());
-        };
-        if uncopied < self.threshold.get() {
-            return Ok(());
-        }
-        // Copy what no reader needs while the writer's writes go on, and sync
-        // it. SQLite syncs the database file only when a checkpoint
-        // copies the whole WAL, and a commit made during the copy
-        // leaves it short; without a sync of its own, the checkpoint that
-        // holds the writer would sync every page copied here. The frames
-        // committed during a pass get a pass of their own while each pass
-        // leaves fewer, so the checkpoint holding the writer copies and
-        // syncs only the frames committed during the last pass and since,
-        // none when no commit was made.
-        let (mut passes, mut left) = (0, uncopied);
-        loop {
-            // When SQLite can't start a copy now, because another connection
-            // is checkpointing the WAL or committing to it, the checkpointer
-            // tries the copy again at the next wake instead of finishing it
-            // while writes wait.
-            if let WalCheckpoint::NotStarted = connection.wal_checkpoint(CheckpointMode::Passive)? {
+        self.connection.with(|connection| {
+            let Some(writer) = self.writer.upgrade() else {
+                return Ok(());
+            };
+            // When SQLite can't read the WAL now, the checkpointer reads it at the
+            // next wake.
+            let Some(uncopied) = uncopied_frames(connection)? else {
+                return Ok(());
+            };
+            if uncopied < self.threshold.get() {
                 return Ok(());
             }
-            #[cfg(any(test, feature = "test-utils"))]
-            self.copied();
-            connection.sync_database_file()?;
-            passes += 1;
-            match uncopied_frames(&connection)? {
-                Some(now) if now > 0 && now < left => left = now,
-                _ => break,
+            // Copy what no reader needs while the writer's writes go on, and sync
+            // it. SQLite syncs the database file only when a checkpoint
+            // copies the whole WAL, and a commit made during the copy
+            // leaves it short; without a sync of its own, the checkpoint that
+            // holds the writer would sync every page copied here. The frames
+            // committed during a pass get a pass of their own while each pass
+            // leaves fewer, so the checkpoint holding the writer copies and
+            // syncs only the frames committed during the last pass and since,
+            // none when no commit was made.
+            let (mut passes, mut left) = (0, uncopied);
+            loop {
+                // When SQLite can't start a copy now, because another connection
+                // is checkpointing the WAL or committing to it, the checkpointer
+                // tries the copy again at the next wake instead of finishing it
+                // while writes wait.
+                if let WalCheckpoint::NotStarted =
+                    connection.wal_checkpoint(CheckpointMode::Passive)?
+                {
+                    return Ok(());
+                }
+                #[cfg(any(test, feature = "test-utils"))]
+                self.copied();
+                connection.sync_database_file()?;
+                passes += 1;
+                match uncopied_frames(connection)? {
+                    Some(now) if now > 0 && now < left => left = now,
+                    _ => break,
+                }
             }
-        }
-        // No write on the writer starts meanwhile, so the checkpoint takes
-        // SQLite's writer lock at once, copies and syncs the frames
-        // committed since the last pass, and waits only for readers.
-        let writes = lock_unpoisoned(&writer);
-        let started = Instant::now();
-        #[cfg(any(test, feature = "test-utils"))]
-        self.fault()?;
-        let restarted = connection.wal_checkpoint(CheckpointMode::Restart)?;
-        #[cfg(any(test, feature = "test-utils"))]
-        self.report(restarted);
-        let held = started.elapsed();
-        drop(writes);
-        tracing::debug!(frames = uncopied, passes, ?restarted, ?held, "checkpointed the WAL");
-        Ok(())
+            // No write on the writer starts meanwhile, so the checkpoint takes
+            // SQLite's writer lock at once, copies and syncs the frames
+            // committed since the last pass, and waits only for readers.
+            let writes = lock_unpoisoned(&writer);
+            let started = Instant::now();
+            #[cfg(any(test, feature = "test-utils"))]
+            self.fault()?;
+            let restarted = connection.wal_checkpoint(CheckpointMode::Restart)?;
+            #[cfg(any(test, feature = "test-utils"))]
+            self.report(restarted);
+            let held = started.elapsed();
+            drop(writes);
+            tracing::debug!(frames = uncopied, passes, ?restarted, ?held, "checkpointed the WAL");
+            Ok(())
+        })
     }
 
     /// Run the fault a test set, as the checkpoint's last step begins.
@@ -242,7 +248,14 @@ impl<P: Policy> WalCheckpointer<P> {
     /// Pass the checkpointer's connection to `visit`, after any checkpoint in
     /// progress.
     pub(crate) fn with_connection(&self, visit: impl FnOnce(&HostSql<P>)) {
-        visit(&lock_unpoisoned(&self.upkeep().connection));
+        let upkeep = self.upkeep();
+        upkeep
+            .connection
+            .with(|connection| {
+                visit(connection);
+                Ok(())
+            })
+            .expect("a test's upkeep connection opens");
     }
 
     /// Run one wake's checkpoint now, on the calling thread.

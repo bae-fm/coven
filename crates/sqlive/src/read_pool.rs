@@ -1,13 +1,20 @@
 //! Reader reservations keep committed reads independent of the writer.
 
+use super::Connections;
 use crate::authorization::Policy;
 use crate::authorization::PolicyError;
 use crate::connection::HostSql;
 use panic_as_error::locks::lock_unpoisoned;
-use std::sync::{Condvar, Mutex};
+use std::num::NonZeroUsize;
+use std::sync::{Arc, Condvar, Mutex};
 
 pub(super) struct ReadPool<P: Policy> {
-    readers: Vec<Mutex<HostSql<P>>>,
+    /// Opens a reader the first time a call takes its slot.
+    connections: Arc<Connections<P>>,
+    /// The handle each reader serves.
+    handle: crate::Handle<P::Failure>,
+    /// Each slot holds its reader once a call has taken it.
+    readers: Vec<Mutex<Option<HostSql<P>>>>,
     idle_readers: Mutex<Vec<usize>>,
     reader_ready: Condvar,
     #[cfg(any(test, feature = "test-utils"))]
@@ -15,17 +22,36 @@ pub(super) struct ReadPool<P: Policy> {
 }
 
 impl<P: Policy> ReadPool<P> {
-    /// Run `visit` on each reader in turn, under its own lock.
+    /// Run `visit` on each reader in turn, under its own lock, opening the
+    /// readers no call has taken yet.
     #[cfg(any(test, feature = "test-utils"))]
     pub(super) fn each(&self, mut visit: impl FnMut(&mut HostSql<P>)) {
         for reader in &self.readers {
-            super::with_locked(reader, |reader| visit(reader));
+            super::with_locked(reader, |reader| {
+                if reader.is_none() {
+                    let mut opened = self.connections.open(true).expect("a test's reader opens");
+                    opened.serve(self.handle.clone());
+                    *reader = Some(opened);
+                }
+                visit(reader.as_mut().expect("opened above"));
+            });
         }
     }
 
-    pub(super) fn new(readers: Vec<Mutex<HostSql<P>>>) -> Self {
+    /// A pool of `count` slots, the first holding `first` when the database
+    /// already opened a reader.
+    pub(super) fn new(
+        connections: Arc<Connections<P>>,
+        handle: crate::Handle<P::Failure>,
+        count: NonZeroUsize,
+        first: Option<HostSql<P>>,
+    ) -> Self {
+        let mut readers: Vec<_> = (0..count.get()).map(|_| Mutex::new(None)).collect();
+        readers[0] = Mutex::new(first);
         Self {
-            idle_readers: Mutex::new((0..readers.len()).collect()),
+            connections,
+            handle,
+            idle_readers: Mutex::new((0..count.get()).collect()),
             readers,
             reader_ready: Condvar::new(),
             #[cfg(any(test, feature = "test-utils"))]
@@ -36,14 +62,31 @@ impl<P: Policy> ReadPool<P> {
     pub(super) fn close(self) -> Vec<PolicyError<P>> {
         let mut failures = Vec::new();
         for reader in self.readers {
-            if let Err(error) = panic_as_error::locks::into_unpoisoned(reader).close() {
-                failures.push(error);
+            if let Some(reader) = panic_as_error::locks::into_unpoisoned(reader) {
+                if let Err(error) = reader.close() {
+                    failures.push(error);
+                }
             }
         }
         failures
     }
 
-    pub(super) fn acquire_reader(&self) -> Reader<'_, P> {
+    /// A free reader, opened now when no call has taken its slot before. A
+    /// reader that fails to open goes back to the pool, and its error goes to
+    /// the caller.
+    pub(super) fn acquire_reader(&self) -> Result<Reader<'_, P>, PolicyError<P>> {
+        let reader = self.take_slot();
+        let mut slot = lock_unpoisoned(&self.readers[reader.index]);
+        if slot.is_none() {
+            let mut opened = self.connections.open(true)?;
+            opened.serve(self.handle.clone());
+            *slot = Some(opened);
+        }
+        drop(slot);
+        Ok(reader)
+    }
+
+    fn take_slot(&self) -> Reader<'_, P> {
         let mut idle = lock_unpoisoned(&self.idle_readers);
         loop {
             if let Some(index) = idle.pop() {
@@ -69,7 +112,9 @@ pub struct Reader<'a, P: Policy> {
 impl<P: Policy> Reader<'_, P> {
     /// Run `read` on the reader.
     pub fn host<R>(&self, read: impl FnOnce(&HostSql<P>) -> R) -> R {
-        super::with_locked(&self.pool.readers[self.index], |reader| read(reader))
+        super::with_locked(&self.pool.readers[self.index], |reader| {
+            read(reader.as_ref().expect("a reader opens as a call takes it"))
+        })
     }
 }
 

@@ -24,8 +24,17 @@ impl<L> DatabaseAccess<L> {
     }
 
     /// Run `run` on an idle reader, with constants of its own.
-    pub(super) fn with_reader<R>(&self, run: impl FnOnce(&StoreSql, &StoreCall<'_>) -> R) -> R {
-        self.with_leased(&self.database.reader(), run)
+    ///
+    /// A reader opens the first time a call takes it, so a call whose result
+    /// is a `Result` fails with the error of a reader that would not open.
+    pub(super) fn with_reader<R: ReaderResult>(
+        &self,
+        run: impl FnOnce(&StoreSql, &StoreCall<'_>) -> R,
+    ) -> R {
+        match self.database.reader() {
+            Ok(reader) => self.with_leased(&reader, run),
+            Err(error) => R::reader_failed(error.into()),
+        }
     }
 
     /// Run `run` on `reader`, which the caller reserved, with constants of its own.
@@ -53,5 +62,18 @@ impl<L> DatabaseAccess<L> {
             let run = |writer, call| coven_foundation::test_work::writing(|| run(writer, call));
             run(writer, &call)
         })
+    }
+}
+
+/// What a call run on a reader returns when no reader could open for it.
+pub(crate) trait ReaderResult {
+    /// The result of a call that never ran, because `error` stopped its
+    /// reader from opening.
+    fn reader_failed(error: DbError) -> Self;
+}
+
+impl<T, E: From<DbError>> ReaderResult for Result<T, E> {
+    fn reader_failed(error: DbError) -> Self {
+        Err(error.into())
     }
 }

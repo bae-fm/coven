@@ -397,7 +397,7 @@ impl StoreDatabase {
     /// §16.5).
     pub async fn stop_at_removal(&self, state: crate::StoreState) -> Result<(), DbError> {
         self.call(move |inner| {
-            let reader = inner.access.database.reader();
+            let reader = inner.access.database.reader()?;
             inner.with_files("stop at the device's removal", |writer, call, files| {
                 inner.access.with_leased(&reader, |reader, reader_call| {
                     crate::transaction_constants::read_with_constants(reader, reader_call, || {

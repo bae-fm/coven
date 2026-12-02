@@ -6,7 +6,7 @@ mod app_triggers;
 #[path = "rowid_policy.rs"]
 mod rowid_policy;
 pub(crate) use app_triggers::check_followed_triggers;
-pub(crate) use rowid_policy::{protect_rowids, rowid_guard};
+pub(crate) use rowid_policy::{protect_rowids, rowid_guard, SharedRowids};
 
 use crate::app_policy::CovenPolicy;
 use crate::DbError;

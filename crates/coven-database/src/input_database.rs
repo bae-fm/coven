@@ -34,7 +34,7 @@ fn read_local<R>(
 ) -> Result<R, DbError> {
     let guard = read_unpoisoned(database);
     let database = guard.as_ref().ok_or(DbError::StoreClosed)?;
-    let reader = database.reader();
+    let reader = database.reader()?;
     reader.host(|reader| {
         // Reading the input catalog records none of coven's work.
         crate::store_call::outside_store(|call| {

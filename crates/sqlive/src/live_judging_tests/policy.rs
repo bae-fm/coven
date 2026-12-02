@@ -114,8 +114,8 @@ async fn a_lookup_reads_a_table_app_sql_reads_only_through_a_view() {
             settings: crate::SqliteSettings::default(),
             readers: std::num::NonZeroUsize::MIN,
             prepare_on_reader: false,
-            policy: &|| ThroughTheView,
-            setup: &|_, _| Ok(()),
+            policy: Arc::new(|| ThroughTheView),
+            setup: Arc::new(|_, _| Ok(())),
             capture: Some(Default::default()),
             checkpoint_pages: None,
             statistics: false,
@@ -130,7 +130,7 @@ async fn a_lookup_reads_a_table_app_sql_reads_only_through_a_view() {
         Arc::new(move |(), completion| {
             let mut titles = Vec::new();
             let loud = crate::LiveStatement::app(LOUD, crate::Values::Positional(Vec::new()));
-            reading.reader().host(|reader| {
+            reading.reader().unwrap().host(|reader| {
                 reader.live_read(
                     &mut |reads, lookups| completion.finish_judging(reads, lookups),
                     &[loud],

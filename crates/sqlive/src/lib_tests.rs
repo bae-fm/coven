@@ -250,6 +250,7 @@ impl TestDatabase {
         let handle = Handle::new(Arc::clone(&bugs) as BugSinkRef, options.unrecorded);
         let pause = Arc::<Mutex<Option<Pause>>>::default();
         let armed = Arc::clone(&pause);
+        let (host_tables, collations) = (options.host_tables.clone(), options.collations.clone());
         let (database, ()) = Database::open_with(
             &path,
             handle.clone(),
@@ -257,12 +258,12 @@ impl TestDatabase {
                 settings: options.settings,
                 readers: options.readers,
                 prepare_on_reader: options.prepare_on_reader,
-                policy: &|| NoPolicy,
-                setup: &|setup, _| {
-                    if let Some(tables) = &options.host_tables {
+                policy: Arc::new(|| NoPolicy),
+                setup: Arc::new(move |setup, _| {
+                    if let Some(tables) = &host_tables {
                         setup.host_tables(tables)?;
                     }
-                    for (name, compare) in &options.collations {
+                    for (name, compare) in &collations {
                         setup.collation(name, *compare)?;
                     }
                     let armed = Arc::clone(&armed);
@@ -282,7 +283,7 @@ impl TestDatabase {
                         },
                     )?;
                     Ok(())
-                },
+                }),
                 capture: Some(options.captured),
                 checkpoint_pages: options.checkpoint_pages,
                 statistics: options.statistics,
@@ -328,7 +329,7 @@ impl TestDatabase {
 
     /// Run `run` on a reader.
     pub(crate) fn read<T>(&self, run: impl FnOnce(&HostSql<NoPolicy>) -> T) -> T {
-        self.with_database(|database| database.reader().host(run))
+        self.with_database(|database| database.reader().unwrap().host(run))
     }
 
     /// Run `sql` as the app's write, in one transaction that the live queries
@@ -474,7 +475,7 @@ impl TestDatabase {
             Arc::new(move |request, completion| {
                 let slot = read_unpoisoned(&database);
                 let database = slot.as_ref().ok_or(QueryError(crate::Error::Closed))?;
-                let reader = database.reader();
+                let reader = database.reader().unwrap();
                 let statements = statements(request);
                 let live: Vec<_> = statements.iter().map(TestStatement::live).collect();
                 let mut rows = Vec::new();

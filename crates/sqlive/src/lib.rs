@@ -35,6 +35,7 @@ mod handle;
 mod host_judge;
 mod host_tables;
 mod kept_counts;
+mod lazy_connection;
 mod live_query;
 #[cfg(any(test, feature = "test-utils"))]
 mod live_query_runs;
@@ -65,7 +66,7 @@ pub use commit_scope::{committing, enter, CommitScope};
 pub use connection::ProfiledStatement;
 pub use connection::{CookieScope, HostSql, LiveStatement, Operation, Recorded};
 pub use connection_setup::Setup;
-pub use database::{Database, Options, Reader};
+pub use database::{Database, Options, Reader, SetupFn};
 pub use database_changes::DatabaseChanges;
 pub use error::{EngineFailure, Error, RollbackJoin};
 pub use handle::{

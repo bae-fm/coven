@@ -34,7 +34,7 @@ fn readers_share_a_host_statements_plan() {
     let mut built = Vec::new();
     for _ in 0..2 {
         db.with_database(|database| {
-            let (first, second) = (database.reader(), database.reader());
+            let (first, second) = (database.reader().unwrap(), database.reader().unwrap());
             for reader in [&first, &second] {
                 let mut rows = Vec::<String>::new();
                 let statement = crate::LiveStatement::host(TITLE, at(&[&"1"]));

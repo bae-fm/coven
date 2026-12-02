@@ -5,6 +5,7 @@ use crate::store_failure::StoreFailure;
 use crate::DbError;
 use sqlive::sql::identifier;
 use std::collections::BTreeSet;
+use std::sync::{Arc, Mutex};
 
 /// Guard the hidden rowids of the tables `only` names, by schema and
 /// lowercase name, or of every table when `None`. Return those of the tables
@@ -14,8 +15,9 @@ use std::collections::BTreeSet;
 pub(crate) fn protect_rowids(
     sql: &StoreSql,
     only: Option<&BTreeSet<(String, String)>>,
+    shared: &SharedRowids,
 ) -> sqlive::rusqlite::Result<BTreeSet<(String, String)>> {
-    guard_rowids(sql, only).map_err(|error| match error {
+    guard_rowids(sql, only, shared).map_err(|error| match error {
         sqlive::Error::Sqlite(error) => error,
         other => sqlive::rusqlite::Error::UserFunctionError(Box::new(other)),
     })
@@ -24,6 +26,7 @@ pub(crate) fn protect_rowids(
 fn guard_rowids(
     sql: &StoreSql,
     only: Option<&BTreeSet<(String, String)>>,
+    shared: &SharedRowids,
 ) -> Result<BTreeSet<(String, String)>, sqlive::Error<StoreFailure, DbError>> {
     let guards = match only {
         Some(tables) => tables.iter().map(|(schema, table)| guard(schema, table)).collect(),
@@ -36,39 +39,22 @@ fn guard_rowids(
     for guard in guards {
         sql.batch(&format!("DROP TRIGGER IF EXISTS temp.{}", identifier(&guard)))?;
     }
-    // A separate primary-key index distinguishes an ordinary rowid from
-    // an INTEGER PRIMARY KEY alias, including INTEGER PRIMARY KEY DESC.
-    let tables_sql = "SELECT lower(schema),lower(name),
-                    EXISTS(SELECT 1 FROM pragma_table_xinfo(t.name,t.schema) WHERE lower(name)='rowid'),
-                    EXISTS(SELECT 1 FROM pragma_table_xinfo(t.name,t.schema) WHERE lower(name)='_rowid_'),
-                    EXISTS(SELECT 1 FROM pragma_table_xinfo(t.name,t.schema) WHERE lower(name)='oid')
-             FROM pragma_table_list AS t
-             WHERE schema IN ('main','temp') AND type IN ('table','shadow') AND wr=0
-             AND name NOT GLOB 'sqlite_*'
-             AND (NOT EXISTS (SELECT 1 FROM pragma_table_xinfo(t.name,t.schema) WHERE pk>0)
-                  OR EXISTS (SELECT 1 FROM pragma_index_list(t.name,t.schema) WHERE origin='pk'))
-             AND (?1 IS NULL OR (lower(schema)=?1 AND lower(name)=?2))";
-    let read = |r: &sqlive::rusqlite::Row<'_>| {
-        Ok((
-            r.get::<_, String>(0)?,
-            r.get::<_, String>(1)?,
-            r.get::<_, bool>(2)?,
-            r.get::<_, bool>(3)?,
-            r.get::<_, bool>(4)?,
-        ))
-    };
     let tables = match only {
-        None => sql.query(tables_sql, [None::<&str>, None], read)?,
+        None => {
+            let mut all = main_tables(shared, sql)?.to_vec();
+            all.extend(table_rowids(sql, None, Some("temp"))?);
+            all
+        }
         Some(tables) => {
             let mut found = Vec::new();
             for (schema, table) in tables {
-                found.extend(sql.query(tables_sql, [Some(schema), Some(table)], read)?);
+                found.extend(table_rowids(sql, Some((schema, table)), None)?);
             }
             found
         }
     };
     let mut unambiguous = BTreeSet::new();
-    for (schema, table, rowid, underscore, oid) in tables {
+    for TableRowids { schema, table, rowid, underscore, oid } in tables {
         if !rowid {
             unambiguous.insert((schema, table));
             continue;
@@ -95,6 +81,84 @@ fn guard_rowids(
         ))?;
     }
     Ok(unambiguous)
+}
+
+/// Which of its hidden addresses a table's declared columns name.
+#[derive(Clone, Debug)]
+struct TableRowids {
+    schema: String,
+    table: String,
+    rowid: bool,
+    underscore: bool,
+    oid: bool,
+}
+
+/// The tables whose hidden rowid guards need deciding: those of `named` (a
+/// schema and lowercase name) or, with none, of `schema` or of main and temp.
+fn table_rowids(
+    sql: &StoreSql,
+    named: Option<(&String, &String)>,
+    schema: Option<&str>,
+) -> Result<Vec<TableRowids>, sqlive::Error<StoreFailure, DbError>> {
+    // A separate primary-key index distinguishes an ordinary rowid from
+    // an INTEGER PRIMARY KEY alias, including INTEGER PRIMARY KEY DESC.
+    let tables_sql = "SELECT lower(schema),lower(name),
+                    EXISTS(SELECT 1 FROM pragma_table_xinfo(t.name,t.schema) WHERE lower(name)='rowid'),
+                    EXISTS(SELECT 1 FROM pragma_table_xinfo(t.name,t.schema) WHERE lower(name)='_rowid_'),
+                    EXISTS(SELECT 1 FROM pragma_table_xinfo(t.name,t.schema) WHERE lower(name)='oid')
+             FROM pragma_table_list AS t
+             WHERE schema IN ('main','temp') AND type IN ('table','shadow') AND wr=0
+             AND name NOT GLOB 'sqlite_*'
+             AND (NOT EXISTS (SELECT 1 FROM pragma_table_xinfo(t.name,t.schema) WHERE pk>0)
+                  OR EXISTS (SELECT 1 FROM pragma_index_list(t.name,t.schema) WHERE origin='pk'))
+             AND (?1 IS NULL OR (lower(schema)=?1 AND lower(name)=?2))
+             AND (?3 IS NULL OR schema=?3)";
+    let read = |r: &sqlive::rusqlite::Row<'_>| {
+        Ok(TableRowids {
+            schema: r.get::<_, String>(0)?,
+            table: r.get::<_, String>(1)?,
+            rowid: r.get::<_, bool>(2)?,
+            underscore: r.get::<_, bool>(3)?,
+            oid: r.get::<_, bool>(4)?,
+        })
+    };
+    let (schema_name, table_name) = match named {
+        Some((schema, table)) => (Some(schema.as_str()), Some(table.as_str())),
+        None => (None, None),
+    };
+    sql.query(tables_sql, [schema_name, table_name, schema], read)
+}
+
+/// What the connections of one database read of its main schema's tables, kept
+/// for as long as the schema cookie stays the same, so the connections that
+/// open together read the tables once between them. Each connection still
+/// makes its own guards, which are temporary objects of its own.
+pub(crate) struct SharedRowids {
+    read: Mutex<Option<(i64, Arc<Vec<TableRowids>>)>>,
+}
+
+impl SharedRowids {
+    pub(crate) fn new() -> Self {
+        Self { read: Mutex::new(None) }
+    }
+}
+
+/// The tables of `sql`'s main schema, read by the first connection of a
+/// database that asks at this schema cookie and shared with the others.
+fn main_tables(
+    shared: &SharedRowids,
+    sql: &StoreSql,
+) -> Result<Arc<Vec<TableRowids>>, sqlive::Error<StoreFailure, DbError>> {
+    let cookie: i64 = sql.query_row("PRAGMA main.schema_version", [], |r| r.get(0))?;
+    let mut kept = coven_foundation::locks::lock_unpoisoned(&shared.read);
+    if let Some((read_at, tables)) = kept.as_ref() {
+        if *read_at == cookie {
+            return Ok(Arc::clone(tables));
+        }
+    }
+    let tables = Arc::new(table_rowids(sql, None, Some("main"))?);
+    *kept = Some((cookie, Arc::clone(&tables)));
+    Ok(tables)
 }
 
 /// The guard trigger of a table whose declared column shadows `rowid`.
