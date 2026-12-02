@@ -3986,6 +3986,12 @@ let moved = handle
   also counts the scope plans sqlive builds, each of which says what one
   statement lets its live query narrow, and the sources, cores and edges they
   hold (`WorkCounts`).
+- *A statement's bound parameters, in tests.* With the test-utils feature,
+  `test_limit_bound_parameters` lowers the most parameters one statement can
+  bind, on the writer and every reader, from SQLite's limit of 32,766 to the
+  number the test gives. A test of a read that must bind a list as one value,
+  not one parameter for each item, lowers it to a few and passes a list longer
+  than that, instead of building a list over SQLite's limit.
 - *What a statement depends on, in tests.* sqlive's `read_report`, with sqlive's
   test-utils feature, says which rows of each table and view a statement depends
   on when a live query runs it ([sqlive's spec, section
@@ -4652,6 +4658,11 @@ impl CovenHandle {
     /// Counts the work the store's connections run into `counter`, from the
     /// next call on. Install it between calls, before the one to measure.
     pub async fn test_track_work(&self, counter: WorkCounter) -> Result<(), DbError>;
+
+    /// Sets the most parameters one statement of the store's writer and
+    /// readers can bind. A statement prepared after the call with more is
+    /// refused.
+    pub async fn test_limit_bound_parameters(&self, parameters: i32) -> Result<(), DbError>;
 }
 
 /// One `_coven_lost` row (Appendix B.3).

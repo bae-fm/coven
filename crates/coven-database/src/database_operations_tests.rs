@@ -20,6 +20,23 @@ impl StoreDatabase {
         .await
     }
 
+    /// Set the most parameters one statement can bind on the writer and every
+    /// reader of this database. Install while the database is quiescent: a
+    /// statement the connections prepared before keeps working.
+    pub async fn test_limit_bound_parameters(&self, parameters: i32) -> Result<(), DbError> {
+        self.call(move |inner| {
+            inner.access.with_writer(|writer, _| {
+                writer.set_bound_parameter_limit(parameters);
+                Ok::<_, DbError>(())
+            })?;
+            inner.access.database.each_reader(|reader| {
+                reader.set_bound_parameter_limit(parameters);
+            });
+            Ok::<_, DbError>(())
+        })
+        .await
+    }
+
     /// Count executed work on every connection without including counter reads.
     /// Install while the database is quiescent, before starting the measured pass.
     pub async fn test_track_work(

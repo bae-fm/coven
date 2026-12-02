@@ -25,3 +25,27 @@ async fn a_live_querys_first_run_counts_its_scope_plan() {
     drop(query);
     db.close().await.unwrap();
 }
+
+/// A statement with more parameters than the lowered limit is refused on a
+/// reader, and one within it runs.
+#[tokio::test]
+async fn a_lowered_parameter_limit_refuses_a_statement_binding_more() {
+    let store = TestStore::new();
+    let db = store.builder(notes_tables(), notes_migrations()).open().await.unwrap();
+    db.test_limit_bound_parameters(3).await.unwrap();
+    let count = |parameters: usize| {
+        let marks = vec!["?"; parameters].join(",");
+        let values: Vec<String> = (0..parameters).map(|index| index.to_string()).collect();
+        let sql = format!("SELECT count(*) FROM notes WHERE id IN ({marks})");
+        db.read(move |sql_read| {
+            Ok::<_, DbError>(sql_read.query_row(
+                &sql,
+                sqlive::rusqlite::params_from_iter(values),
+                |row| row.get::<_, i64>(0),
+            )?)
+        })
+    };
+    assert_eq!(count(3).await.unwrap(), 0);
+    assert!(count(4).await.is_err());
+    db.close().await.unwrap();
+}

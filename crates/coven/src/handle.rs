@@ -736,6 +736,15 @@ impl CovenHandle {
         self.database.test_panic_in_next_write(message).await.unwrap();
     }
 
+    /// Set the most parameters one statement of the store's writer and
+    /// readers can bind, in application tests of a statement that binds a
+    /// list one parameter at a time: a test lowers it, so a short list passes
+    /// it. Install it between calls, before the measured one.
+    #[cfg(any(test, feature = "test-utils"))]
+    pub async fn test_limit_bound_parameters(&self, parameters: i32) -> Result<(), DbError> {
+        self.database.test_limit_bound_parameters(parameters).await
+    }
+
     /// Count the work the store's connections run into `counter`, in
     /// application tests: its reads' SQLite steps, the app's and coven's
     /// narrowing apart. Install it between calls, before the measured one.
