@@ -183,12 +183,13 @@ fn boot_time() -> Duration {
 /// How long a test waits on an event before failing instead of hanging.
 /// Every wait it bounds ends on the code's own event, so only code that never
 /// sends it reaches this. It is not a measure of speed, so it sits far above
-/// what any step takes on a loaded machine (the slowest whole tests take about
-/// 260s there). nextest ends a test at `terminate-after` periods in
-/// `.config/nextest.toml`, which stays a period above this so the test's own
-/// report of where it hung prints first; `clock_tests` checks it.
+/// what any one wait takes on a loaded machine (CI's slowest host, Windows,
+/// ran no test outside the nextest overrides past 30s). nextest ends a test at
+/// the default's `terminate-after` periods in `.config/nextest.toml`, which
+/// stays a period above this so the test's own report of where it hung prints
+/// first; `clock_tests` checks it.
 #[cfg(any(test, feature = "test-utils"))]
-pub const HANG_GUARD: Duration = Duration::from_secs(300);
+pub const HANG_GUARD: Duration = Duration::from_secs(60);
 
 /// `future`'s output, or `None` once `HANG_GUARD` of real time passes
 /// first: a test waiting on the system fails instead of hanging, whatever

@@ -40,7 +40,8 @@ jobs:
     # 75; on Windows the all-features tests took 78 minutes and
     # coven-database's pass without features 19 more, past 110.
     # A hung check held main's queue for hours under GitHub's 6-hour default;
-    # nextest now ends a hung test after 10 minutes.
+    # nextest ends a hung test after 90 seconds, and a test with an override
+    # at the limit set in .config/nextest.toml.
     timeout-minutes: ${{ matrix.os == 'windows-latest' && 180 || matrix.os == 'macos-latest' && 120 || 75 }}
     defaults:
       run:
