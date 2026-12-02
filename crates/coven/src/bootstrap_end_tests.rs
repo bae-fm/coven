@@ -31,76 +31,121 @@ async fn a_join_stopped_after_its_sign_in_was_deleted_finishes_without_signing_i
     owner.close().await;
 }
 
-/// Whichever keychain operation of the ending fails, the next call finishes
-/// it without the sign-in the failed one may have deleted. Ana's pass after
-/// the decline puts the marker in the request's place and then takes back the
-/// invite's share; the test holds that at the provider until the join is done,
-/// so the resumes' reads of storage see the marker, not the provider's refusal.
-#[tokio::test]
-async fn a_declined_join_finishes_after_a_failure_at_any_step_of_its_ending() {
-    // The whole test is bounded: an await that never finishes fails with the
+/// Ana's pass after the decline puts the marker in the request's place and
+/// then takes back the invite's share; this holds that at the provider until
+/// the join is done, so the resumes' reads of storage see the marker, not the
+/// provider's refusal. The keychain operation `failing` (counted from 0)
+/// fails during the join's first resume, and the next call finishes the
+/// ending without the sign-in the failed one may have deleted. Returns
+/// whether that first resume failed.
+async fn a_declined_join_resumed_after_a_failure_at(failing: usize) -> bool {
+    // The whole case is bounded: an await that never finishes fails with the
     // step it stopped at.
-    let progress = std::sync::Mutex::new(String::from("before the first round"));
-    let rounds = async {
-        for failing in 0..40 {
-            *progress.lock().unwrap() = format!("round {failing}: setting up");
-            let owner = Owner::new(CloudProvider::Dropbox, false).await;
-            let invite = owner.invite().await;
-            let install = Installation::new();
-            let store = owner.directory.id();
-            waiting_join(&owner, &install, &invite).await;
-            let request = owner.next_join_request().await;
-            let (revoking, revoked) = tokio::sync::oneshot::channel();
-            let (release, released) = tokio::sync::oneshot::channel();
-            owner.storage.hold_next_access("join@example.com", false, revoking, released).await;
-            *progress.lock().unwrap() = format!("round {failing}: declining");
-            owner.handle.decline_join_request(&request).await.unwrap();
-            // Ana's pass, or the background one the decline woke, puts the
-            // marker in place and then waits at the provider to take the
-            // access back: its end or that wait shows the marker is there.
-            let answer = owner.handle.retry_now().await.unwrap();
-            tokio::select! {
-                outcome = answer => assert!(matches!(outcome, RetryOutcome::Synced { .. })),
-                revoking = revoked => revoking.unwrap(),
-            }
-            let control = JoinControl::new();
-            // The stopped join saved the wait before its next check: a
-            // resume that reaches it checks now and finds the marker.
-            let check_when_waiting = check_when_waiting(&control);
-            install.keychain.fail_operations_after(&[failing]);
-            *progress.lock().unwrap() = format!("round {failing}: first resume");
-            let ended = install
+    let progress = std::sync::Mutex::new(String::from("setting up"));
+    let case = async {
+        let owner = Owner::new(CloudProvider::Dropbox, false).await;
+        let invite = owner.invite().await;
+        let install = Installation::new();
+        let store = owner.directory.id();
+        waiting_join(&owner, &install, &invite).await;
+        let request = owner.next_join_request().await;
+        let (revoking, revoked) = tokio::sync::oneshot::channel();
+        let (release, released) = tokio::sync::oneshot::channel();
+        owner.storage.hold_next_access("join@example.com", false, revoking, released).await;
+        *progress.lock().unwrap() = String::from("declining");
+        owner.handle.decline_join_request(&request).await.unwrap();
+        // Ana's pass, or the background one the decline woke, puts the
+        // marker in place and then waits at the provider to take the
+        // access back: its end or that wait shows the marker is there.
+        let answer = owner.handle.retry_now().await.unwrap();
+        tokio::select! {
+            outcome = answer => assert!(matches!(outcome, RetryOutcome::Synced { .. })),
+            revoking = revoked => revoking.unwrap(),
+        }
+        let control = JoinControl::new();
+        // The stopped join saved the wait before its next check: a
+        // resume that reaches it checks now and finds the marker.
+        let check_when_waiting = check_when_waiting(&control);
+        install.keychain.fail_operations_after(&[failing]);
+        *progress.lock().unwrap() = String::from("first resume");
+        let ended = install
+            .builder(&owner, owner.recipient())
+            .resume_join(store, check_when_waiting.clone(), &control)
+            .await;
+        install.keychain.fail_operations_after(&[]);
+        let failed = ended.is_err();
+        if failed {
+            *progress.lock().unwrap() = String::from("second resume");
+            let again = install
                 .builder(&owner, owner.recipient())
                 .resume_join(store, check_when_waiting.clone(), &control)
                 .await;
-            install.keychain.fail_operations_after(&[]);
-            let failed = ended.is_err();
-            if failed {
-                *progress.lock().unwrap() = format!("round {failing}: second resume");
-                let again = install
-                    .builder(&owner, owner.recipient())
-                    .resume_join(store, check_when_waiting.clone(), &control)
-                    .await;
-                // Once the code is gone nothing lists the join: the leftover
-                // installation is for the next invite to clear.
-                assert!(
-                    matches!(again, Ok(None) | Err(BootstrapError::NoUnfinishedJoin(_))),
-                    "failing after {failing}: {again:?}"
-                );
-            }
-            install.absent(store).await;
-            release.send(()).unwrap();
-            *progress.lock().unwrap() = format!("round {failing}: closing");
-            owner.close().await;
-            if !failed {
-                return;
-            }
+            // Once the code is gone nothing lists the join: the leftover
+            // installation is for the next invite to clear.
+            assert!(
+                matches!(again, Ok(None) | Err(BootstrapError::NoUnfinishedJoin(_))),
+                "failing after {failing}: {again:?}"
+            );
         }
-        panic!("the ending never completed without a failure");
+        install.absent(store).await;
+        release.send(()).unwrap();
+        *progress.lock().unwrap() = String::from("closing");
+        owner.close().await;
+        failed
     };
-    if tokio::time::timeout(HANG_GUARD, rounds).await.is_err() {
-        panic!("hung past {HANG_GUARD:?} at {}", progress.lock().unwrap());
+    match tokio::time::timeout(HANG_GUARD, case).await {
+        Ok(failed) => failed,
+        Err(_) => panic!("hung past {HANG_GUARD:?} at {}", progress.lock().unwrap()),
     }
+}
+
+/// One case for each keychain operation of the ending: the first resume fails
+/// at it, and the next call finishes the ending.
+macro_rules! a_declined_join_finishes_after_a_failure_at {
+    ($($name:ident: $step:expr,)*) => {$(
+        #[tokio::test]
+        async fn $name() {
+            assert!(
+                a_declined_join_resumed_after_a_failure_at($step).await,
+                "the ending made no keychain operation {}",
+                $step
+            );
+        }
+    )*};
+}
+
+a_declined_join_finishes_after_a_failure_at! {
+    a_declined_join_finishes_after_its_keychain_operation_0_fails: 0,
+    a_declined_join_finishes_after_its_keychain_operation_1_fails: 1,
+    a_declined_join_finishes_after_its_keychain_operation_2_fails: 2,
+    a_declined_join_finishes_after_its_keychain_operation_3_fails: 3,
+    a_declined_join_finishes_after_its_keychain_operation_4_fails: 4,
+    a_declined_join_finishes_after_its_keychain_operation_5_fails: 5,
+    a_declined_join_finishes_after_its_keychain_operation_6_fails: 6,
+    a_declined_join_finishes_after_its_keychain_operation_7_fails: 7,
+    a_declined_join_finishes_after_its_keychain_operation_8_fails: 8,
+    a_declined_join_finishes_after_its_keychain_operation_9_fails: 9,
+    a_declined_join_finishes_after_its_keychain_operation_10_fails: 10,
+    a_declined_join_finishes_after_its_keychain_operation_11_fails: 11,
+    a_declined_join_finishes_after_its_keychain_operation_12_fails: 12,
+    a_declined_join_finishes_after_its_keychain_operation_13_fails: 13,
+    a_declined_join_finishes_after_its_keychain_operation_14_fails: 14,
+    a_declined_join_finishes_after_its_keychain_operation_15_fails: 15,
+    a_declined_join_finishes_after_its_keychain_operation_16_fails: 16,
+    a_declined_join_finishes_after_its_keychain_operation_17_fails: 17,
+    a_declined_join_finishes_after_its_keychain_operation_18_fails: 18,
+}
+
+/// The ending makes 19 keychain operations, the 19 cases above: a failure
+/// after the last one fails nothing, so the first resume finishes it. An
+/// operation added to the ending fails here, and one removed fails its case
+/// above, each saying what to change.
+#[tokio::test]
+async fn the_ending_makes_no_more_keychain_operations() {
+    assert!(
+        !a_declined_join_resumed_after_a_failure_at(19).await,
+        "the ending makes more than 19 keychain operations: add a case for each"
+    );
 }
 
 /// Carol's first join ended and stopped after its code was deleted, before

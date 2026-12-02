@@ -16,9 +16,9 @@ slow-timeout = { period = "30s", terminate-after = 3 }
 filter = 'test(=sequence_sync::sequence_read::tests::a_quiet_pass_makes_two_requests_with_twenty_devices) | test(=write::tests::writes_visit_only_indexed_rows_in_a_ten_thousand_row_store) | test(=judge::tests::loaded_history_judges_as_applied_history) | test(=sequence_sync::sequence_snapshots::tests::a_large_snapshot_is_followed_after_k_times_its_size_in_slots) | test(=sequence_sync::sequence_retention::floor_upload::tests::interrupted_floor_parts_and_publication_keep_their_journal_across_reopening) | test(=snapshot_conflicts::tests::random_histories_install_what_replay_gives) | test(=sequence_sync::sequence_snapshots::tests::sealed_slot_bytes_request_the_first_snapshot_while_the_parts_are_below_it) | test(=sequence_sync::sequence_read::tests::a_device_far_behind_finds_the_end_in_logarithmic_existence_checks) | test(=file::tests::file_fixture_opens_and_reseals_each_chunk) | test(=handle::writes::tests::a_concurrent_copy_reads_bytes_whose_record_was_deleted) | test(=connection::live_judging::tests::burst::a_burst_of_writes_to_other_keys_reruns_no_query_of_one_key)'
 slow-timeout = { period = "60s", terminate-after = 3 }
 
-# 69 to 85s on Windows.
+# 69s on Windows.
 [[profile.default.overrides]]
-filter = 'test(=builder::bootstrap::tests::authentication::end::a_declined_join_finishes_after_a_failure_at_any_step_of_its_ending) | test(=sealed::tests::fixture_mutations::every_sequence_envelope_fixture_decodes_all_truncations_and_bit_changes)'
+filter = 'test(=sealed::tests::fixture_mutations::every_sequence_envelope_fixture_decodes_all_truncations_and_bit_changes)'
 slow-timeout = { period = "60s", terminate-after = 5 }
 
 # 170 to 191s on Windows.

@@ -183,8 +183,8 @@ fn boot_time() -> Duration {
 /// How long a test waits on an event before failing instead of hanging.
 /// Every wait it bounds ends on the code's own event, so only code that never
 /// sends it reaches this. It is not a measure of speed: a guard can bound a
-/// whole flow, and the slowest such test took 85s on CI's slowest host, so it
-/// sits far above that.
+/// whole flow, and the slowest test took 69s on CI's slowest host, so it sits
+/// far above that.
 #[cfg(any(test, feature = "test-utils"))]
 pub const HANG_GUARD: Duration = Duration::from_secs(300);
 
