@@ -10,7 +10,7 @@
 //! query that sqlive can analyze runs as a compiled statement, with the plan
 //! a schema probe built and encoded, so a plan read back from its text
 //! narrows as the plan sqlive builds does.
-//! `SQLIVE_SCOPE_SEEDS` sets how many seeds run (default 40).
+//! The 40 seeds run as four tests of ten seeds each.
 
 use crate::random_scopes::{a_value, b_value, key, query, write, Generated, Rng};
 use crate::random_scopes::{CAPTURED, SCHEMA, SHAPES, TABLES};
@@ -265,19 +265,19 @@ async fn run_seed(seed: u64, precision: &mut BTreeMap<Kind, Precision>) -> (usiz
     (spared, compiled_queries)
 }
 
-#[tokio::test]
-async fn live_queries_rerun_whenever_their_results_change() {
-    let seeds: u64 = std::env::var("SQLIVE_SCOPE_SEEDS")
-        .ok()
-        .map_or(40, |seeds| seeds.parse().expect("SQLIVE_SCOPE_SEEDS is a count"));
+/// The seeds of one group run together, since the bounds below are over
+/// what many seeds find, not each. A group's 10 seeds are its own test, so
+/// nextest runs the four groups of the 40 seeds in parallel.
+async fn live_queries_rerun_whenever_their_results_change(seeds: std::ops::Range<u64>) {
     let (mut spared, mut compiled) = (0, 0);
     let mut precision = BTreeMap::new();
-    for seed in 0..seeds {
+    let seed_count = seeds.end - seeds.start;
+    for seed in seeds {
         let (seed_spared, seed_compiled) = run_seed(seed, &mut precision).await;
         spared += seed_spared;
         compiled += seed_compiled;
     }
-    eprintln!("{seeds} seeds, {spared} reruns spared, {compiled} compiled queries");
+    eprintln!("{seed_count} seeds, {spared} reruns spared, {compiled} compiled queries");
     assert!(compiled > 0, "no query ran as a compiled statement");
     for ((shape, narrows), count) in &precision {
         eprintln!(
@@ -290,7 +290,7 @@ async fn live_queries_rerun_whenever_their_results_change() {
     for (shape, percent) in WASTED_PERCENT {
         let count = *precision
             .get(&(shape, true))
-            .unwrap_or_else(|| panic!("no narrowing {shape} query ran: raise SQLIVE_SCOPE_SEEDS"));
+            .unwrap_or_else(|| panic!("no narrowing {shape} query ran: widen the group of seeds"));
         assert!(
             count.wasted * 100 <= count.writes * percent,
             "{shape} queries reran with no change in {} of {} writes, over {percent}%",
@@ -302,4 +302,24 @@ async fn live_queries_rerun_whenever_their_results_change() {
     // The test would also pass if sqlive reran every query that reads a
     // table a write changed; the narrowing must also skip the reruns it can.
     assert!(spared > 0, "no query skipped a rerun through narrowing");
+}
+
+#[tokio::test]
+async fn live_queries_rerun_whenever_their_results_change_for_seeds_0_to_9() {
+    live_queries_rerun_whenever_their_results_change(0..10).await;
+}
+
+#[tokio::test]
+async fn live_queries_rerun_whenever_their_results_change_for_seeds_10_to_19() {
+    live_queries_rerun_whenever_their_results_change(10..20).await;
+}
+
+#[tokio::test]
+async fn live_queries_rerun_whenever_their_results_change_for_seeds_20_to_29() {
+    live_queries_rerun_whenever_their_results_change(20..30).await;
+}
+
+#[tokio::test]
+async fn live_queries_rerun_whenever_their_results_change_for_seeds_30_to_39() {
+    live_queries_rerun_whenever_their_results_change(30..40).await;
 }

@@ -367,118 +367,118 @@ async fn a_join_moves_the_clock_only_by_its_passes() {
     network.close().await;
 }
 
-#[tokio::test]
-async fn seeded_whole_system_convergence() {
-    for seed in [0, 1, 2, 7, 42, 31337] {
-        let task = tokio::spawn(async move {
-            let mut random = Generator::new(seed);
-            let mut network = Network::new(2 + (seed % 3) as usize).await;
-            let circle = crate::tests::circle(&network.devices[0].handle, "Friends").await;
-            for device in &network.devices[1..] {
-                let member = device
-                    .handle
-                    .members()
-                    .await
-                    .unwrap()
-                    .into_iter()
-                    .find(|m| m.is_self)
-                    .unwrap()
-                    .id;
-                network.devices[0].handle.circles().add_member(circle, &member).await.unwrap();
-            }
-            network.quiet().await;
-            let mut online = vec![true; network.devices.len()];
-            for step in 0..80 {
-                let index = (random.next() as usize) % network.devices.len();
-                if random.next().is_multiple_of(4) {
-                    online[index] = random.next().is_multiple_of(2);
-                    network.devices[index].storage.set_online(online[index]);
-                }
-                let audience = if random.next().is_multiple_of(3) {
-                    circle.to_string()
-                } else {
-                    "store".into()
-                };
-                random_write(&network.devices[index].handle, &mut random, audience).await;
-                let syncing = (random.next() as usize) % network.devices.len();
-                if online[syncing] {
-                    network.sync(syncing).await;
-                }
-                if [19, 39, 59].contains(&step) {
-                    for (i, device) in network.devices.iter().enumerate() {
-                        device.storage.set_online(true);
-                        online[i] = true;
-                    }
-                    network.quiet().await;
-                    match step {
-                        19 => {
-                            let member = network.devices[1]
-                                .handle
-                                .members()
-                                .await
-                                .unwrap()
-                                .into_iter()
-                                .find(|m| m.is_self)
-                                .unwrap()
-                                .id;
-                            network.devices[0]
-                                .handle
-                                .circles()
-                                .remove_member(circle, &member)
-                                .await
-                                .unwrap();
-                            network.quiet().await;
-                            let audience = circle.to_string();
-                            network.devices[0].handle.write(move |sql| { sql.execute("INSERT INTO circle_notes(id,value,audience) VALUES('00000000-0000-7000-8000-000000000100',19,?1)", [audience])?; Ok::<_, CovenError>(()) }).await.unwrap();
-                            network.quiet().await;
-                            network.devices[0]
-                                .handle
-                                .circles()
-                                .add_member(circle, &member)
-                                .await
-                                .unwrap();
-                            network.quiet().await;
-                            network.assert_converged().await;
-                        }
-                        39 => {
-                            network.devices[0].handle.reset_store().await.unwrap();
-                            network.quiet().await;
-                        }
-                        59 => network.raise_schema().await,
-                        _ => unreachable!(),
-                    }
-                }
-            }
-            for device in &network.devices {
-                device.storage.set_online(true);
-            }
-            network.quiet().await;
-            if network.devices.len() > 2 {
-                let retired = network.devices.pop().unwrap();
-                let member = retired
-                    .handle
-                    .members()
-                    .await
-                    .unwrap()
-                    .into_iter()
-                    .find(|m| m.is_self)
-                    .unwrap()
-                    .id;
-                network.devices[0].handle.remove_member(&member).await.unwrap();
-                retired.handle.close().await.unwrap();
-                network.quiet().await;
-            }
-            network.assert_converged().await;
-            // An offline device's failed passes back off: those waits are
-            // held, so only the test's passes moved the clock.
-            network.assert_moved_only_by_the_test();
-            network.close().await;
-        });
-        match tokio::time::timeout(HANG_GUARD, task).await {
-            Ok(Ok(())) => {}
-            result => panic!("convergence seed {seed}: {result:?}"),
+/// A network of two to four devices, by the seed, takes 80 random writes,
+/// syncs, outages and key changes, then converges.
+async fn a_network_converges_from_seed(seed: u64) {
+    let task = tokio::spawn(async move {
+        let mut random = Generator::new(seed);
+        let mut network = Network::new(2 + (seed % 3) as usize).await;
+        let circle = crate::tests::circle(&network.devices[0].handle, "Friends").await;
+        for device in &network.devices[1..] {
+            let member =
+                device.handle.members().await.unwrap().into_iter().find(|m| m.is_self).unwrap().id;
+            network.devices[0].handle.circles().add_member(circle, &member).await.unwrap();
         }
+        network.quiet().await;
+        let mut online = vec![true; network.devices.len()];
+        for step in 0..80 {
+            let index = (random.next() as usize) % network.devices.len();
+            if random.next().is_multiple_of(4) {
+                online[index] = random.next().is_multiple_of(2);
+                network.devices[index].storage.set_online(online[index]);
+            }
+            let audience =
+                if random.next().is_multiple_of(3) { circle.to_string() } else { "store".into() };
+            random_write(&network.devices[index].handle, &mut random, audience).await;
+            let syncing = (random.next() as usize) % network.devices.len();
+            if online[syncing] {
+                network.sync(syncing).await;
+            }
+            if [19, 39, 59].contains(&step) {
+                for (i, device) in network.devices.iter().enumerate() {
+                    device.storage.set_online(true);
+                    online[i] = true;
+                }
+                network.quiet().await;
+                match step {
+                    19 => {
+                        let member = network.devices[1]
+                            .handle
+                            .members()
+                            .await
+                            .unwrap()
+                            .into_iter()
+                            .find(|m| m.is_self)
+                            .unwrap()
+                            .id;
+                        network.devices[0]
+                            .handle
+                            .circles()
+                            .remove_member(circle, &member)
+                            .await
+                            .unwrap();
+                        network.quiet().await;
+                        let audience = circle.to_string();
+                        network.devices[0].handle.write(move |sql| { sql.execute("INSERT INTO circle_notes(id,value,audience) VALUES('00000000-0000-7000-8000-000000000100',19,?1)", [audience])?; Ok::<_, CovenError>(()) }).await.unwrap();
+                        network.quiet().await;
+                        network.devices[0]
+                            .handle
+                            .circles()
+                            .add_member(circle, &member)
+                            .await
+                            .unwrap();
+                        network.quiet().await;
+                        network.assert_converged().await;
+                    }
+                    39 => {
+                        network.devices[0].handle.reset_store().await.unwrap();
+                        network.quiet().await;
+                    }
+                    59 => network.raise_schema().await,
+                    _ => unreachable!(),
+                }
+            }
+        }
+        for device in &network.devices {
+            device.storage.set_online(true);
+        }
+        network.quiet().await;
+        if network.devices.len() > 2 {
+            let retired = network.devices.pop().unwrap();
+            let member =
+                retired.handle.members().await.unwrap().into_iter().find(|m| m.is_self).unwrap().id;
+            network.devices[0].handle.remove_member(&member).await.unwrap();
+            retired.handle.close().await.unwrap();
+            network.quiet().await;
+        }
+        network.assert_converged().await;
+        // An offline device's failed passes back off: those waits are
+        // held, so only the test's passes moved the clock.
+        network.assert_moved_only_by_the_test();
+        network.close().await;
+    });
+    match tokio::time::timeout(HANG_GUARD, task).await {
+        Ok(Ok(())) => {}
+        result => panic!("convergence seed {seed}: {result:?}"),
     }
+}
+
+macro_rules! seeded_whole_system_convergence {
+    ($($name:ident: $seed:expr,)*) => {$(
+        #[tokio::test]
+        async fn $name() {
+            a_network_converges_from_seed($seed).await;
+        }
+    )*};
+}
+
+seeded_whole_system_convergence! {
+    seeded_whole_system_convergence_from_seed_0: 0,
+    seeded_whole_system_convergence_from_seed_1: 1,
+    seeded_whole_system_convergence_from_seed_2: 2,
+    seeded_whole_system_convergence_from_seed_7: 7,
+    seeded_whole_system_convergence_from_seed_42: 42,
+    seeded_whole_system_convergence_from_seed_31337: 31337,
 }
 
 #[tokio::test]
