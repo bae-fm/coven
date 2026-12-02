@@ -11,10 +11,21 @@
 [profile.default]
 slow-timeout = { period = "30s", terminate-after = 3 }
 
-# Each of these tests runs many steps in one test, so its time is the sum of
-# them: a store grown past a size threshold, 100 passes, or several sync rounds
-# across devices. It cannot run faster than its steps until
-# it is split into one test for each case or a smaller store.
+# What each of these tests spends its time on, and why it cannot spend less:
+# - a_large_snapshot_is_followed_after_k_times_its_size_in_slots writes notes of
+#   1 MiB until the store's snapshot passes 8 MiB, because the behavior is that
+#   snapshots follow k times their size in slots at sizes past the 8 MiB cap
+#   that once stood;
+# - sealed_slot_bytes_request_the_first_snapshot_while_the_parts_are_below_it
+#   writes small notes until the sealed slots reach 1 MiB, because the first
+#   snapshot is requested at that size of slots;
+# - a_device_far_behind_finds_the_end_in_logarithmic_existence_checks writes a
+#   hundred notes, each with a pass, because the behavior is that the checks
+#   grow with the logarithm of the missing slots, which shows only with many;
+# - a_concurrent_copy_reads_bytes_whose_record_was_deleted runs two devices
+#   through an offline write, a delete, a floor and the passes that settle
+#   them, because the behavior is what each step of that order leaves of the
+#   bytes.
 [[profile.default.overrides]]
 filter = 'test(=sequence_sync::sequence_snapshots::tests::a_large_snapshot_is_followed_after_k_times_its_size_in_slots) | test(=sequence_sync::sequence_snapshots::tests::sealed_slot_bytes_request_the_first_snapshot_while_the_parts_are_below_it) | test(=sequence_sync::sequence_read::tests::a_device_far_behind_finds_the_end_in_logarithmic_existence_checks) | test(=handle::writes::tests::a_concurrent_copy_reads_bytes_whose_record_was_deleted)'
 slow-timeout = { period = "60s", terminate-after = 3 }
