@@ -2486,9 +2486,9 @@ and settlement comparisons also include deterministic seeded cases.
   floor, and compares what the real pass applies and reports with `readPass`.
   `sequence_end_search_matches_lean` compares the real end search over storage
   missing one slot with `endSearch`.
-- `coven-sync`'s `sequence_settle_floor_*_later_matches_lean`, one test for each
-  number of slots (zero to two) Ben writes after it, lose Ana's claim to
-  Ben's snapshot announcement while her create is held. Ben writes a floor; in half the cases he snapshots again past
+- `coven-sync`'s `sequence_settle_floor_matches_lean` loses Ana's claim to
+  Ben's snapshot announcement while her create is held. Ben writes zero to two
+  slots after it and writes a floor; in half the cases he snapshots again past
   her claim slot, so the floor's first kept slot passes it. With one of the
   slots after her claim slot lost, or none, it compares what her settling pass
   reports with `floorCheck`.
