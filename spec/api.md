@@ -690,6 +690,17 @@ impl Coven {
     /// didn't write fails with `KeyError::Material`.
     pub fn in_memory_with_saved_keychain(app_dir: PathBuf, path: &Path) -> Result<Self, KeyError>;
 
+    /// `in_memory_with_saved_keychain`, whose bugs go to `bugs` and whose
+    /// places for open files are `files`, as `in_memory_sharing` gives them:
+    /// the installation of a test that reopens a kept copy of a store beside
+    /// a bug sink and a budget its other parts share.
+    pub fn in_memory_with_saved_keychain_sharing(
+        app_dir: PathBuf,
+        path: &Path,
+        bugs: coven::task::BugSinkRef,
+        files: FileBudget,
+    ) -> Result<Self, KeyError>;
+
     /// An installation on an Android phone: the person's entries behave as
     /// Block Store keeps them, this phone's own, with its limits (§13.1).
     pub fn with_block_store(app_dir: PathBuf) -> Self;

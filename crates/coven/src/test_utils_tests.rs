@@ -671,6 +671,51 @@ async fn a_store_opened_through_an_installation_uses_the_budget_the_app_gave_it(
     handle.close().await.unwrap();
 }
 
+/// A store a test reopens over a saved keychain uses the file budget and the
+/// bug sink the test gives the installation, as `in_memory_sharing` gives
+/// them (api.md E1).
+#[tokio::test]
+async fn a_store_reopened_over_a_saved_keychain_uses_the_budget_the_test_gave_it() {
+    let root = tempfile::tempdir().unwrap();
+    let saved = tempfile::tempdir().unwrap();
+    let saved = saved.path().join("keychain");
+    let first = Coven::in_memory(root.path().to_owned());
+    let directory = first.create_closed_store("Household", Arc::new(UuidIds)).await.unwrap();
+    first.save_device_keychain(&saved).unwrap();
+    drop(first);
+
+    let budget = FileBudget::new(std::num::NonZeroUsize::MIN);
+    let watch = budget.watch();
+    let app = Coven::in_memory_with_saved_keychain_sharing(
+        root.path().to_owned(),
+        &saved,
+        crate::task::HeardBugs::shared(),
+        budget.clone(),
+    )
+    .unwrap();
+    let handle = app
+        .builder()
+        .synced_tables(Vec::new())
+        .migrations(Vec::new())
+        .open(directory.id(), |_| ())
+        .await
+        .unwrap();
+    let held = budget.lease(1).await.unwrap();
+    let waited = watch.lease_waits_from_now(1);
+    let folder = tempfile::tempdir().unwrap();
+    let (cancel, cancelled) = tokio::sync::watch::channel(false);
+    let call = tokio::spawn({
+        let (handle, folder) = (handle.clone(), folder.path().to_owned());
+        async move { handle.prepare_device_only(&folder, Vec::new(), &cancelled, |_| {}).await }
+    });
+    coven_foundation::clock::within(waited).await.unwrap();
+    assert!(!call.is_finished());
+    drop(held);
+    coven_foundation::clock::within(call).await.unwrap().unwrap().unwrap();
+    drop(cancel);
+    handle.close().await.unwrap();
+}
+
 /// A closed store's files copy out, and a restore puts the copy back over what
 /// the store has since: the store opens again as it was, and a deleted store
 /// has no files left.

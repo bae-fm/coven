@@ -59,6 +59,26 @@ impl Coven {
         ))
     }
 
+    /// [`Self::in_memory_with_saved_keychain`], whose bugs go to `bugs` and
+    /// whose places for open files are `files`, as `in_memory_sharing`
+    /// gives them: the installation of a test that reopens a kept copy of a
+    /// store beside a bug sink and a budget its other parts share.
+    pub fn in_memory_with_saved_keychain_sharing(
+        app_dir: PathBuf,
+        path: &Path,
+        bugs: crate::task::BugSinkRef,
+        files: FileBudget,
+    ) -> Result<Self, KeyError> {
+        Ok(Self {
+            files,
+            ..Self::testing(
+                app_dir,
+                Keychain::in_memory_with_saved_device_entries("coven-test", path)?,
+                bugs,
+            )
+        })
+    }
+
     /// An installation on an Android phone: its person entries behave as
     /// Block Store keeps them, this phone's own, with Block Store's limits
     /// (§13.1).
