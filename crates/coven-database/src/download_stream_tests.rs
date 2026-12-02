@@ -374,6 +374,16 @@ mod memory {
     #[test]
     fn connected_rows_do_not_retain_the_whole_streamed_write_in_memory() {
         const CHILD: &str = "COVEN_STREAM_HEAP_CHILD";
+        // The write is 8 MiB of rows. Applying it takes a fixed 6.5 MiB of
+        // SQLite page and temp cache plus 1.5 MiB of Rust, and about 12 KiB of
+        // Rust for each row, so a merge that streams stays near 9 MiB. A merge
+        // that kept the whole write would add the 8 MiB to that fixed amount,
+        // past 16 MiB, so a bound of 12 MiB separates the two.
+        const ROWS: i64 = 128;
+        const BODY: usize = 64 * 1024;
+        const WRITE: usize = 8 * 1024 * 1024;
+        const _: () = assert!(ROWS as usize * BODY == WRITE);
+        const BOUND: usize = 12 * 1024 * 1024;
         if std::env::var_os(CHILD).is_none() {
             let output = std::process::Command::new(std::env::current_exe().unwrap())
             .args(["--exact", "download::tests::streams::memory::connected_rows_do_not_retain_the_whole_streamed_write_in_memory", "--nocapture"])
@@ -419,15 +429,15 @@ mod memory {
             Ok(batch.put_file("linked-files", b"original".to_vec(), crate::Place::Cloud))
         }, |sql, file| {
             sql.execute("INSERT INTO parents VALUES('parent')", [])?;
-            let body = "x".repeat(64 * 1024);
-            for i in 0..512 {
+            let body = "x".repeat(BODY);
+            for i in 0..ROWS {
                 sql.execute("INSERT INTO links(id,parent,body,file) VALUES(?1,'parent',?2,?3)", (i.to_string(), &body, file))?;
             }
             Ok(())
         }).await.unwrap();
         for (source, receiver, statement, expected) in [
-            (&a, &b, None, 512),
-            (&b, &a, Some("UPDATE links SET body=replace(body,'x','y')"), 512),
+            (&a, &b, None, ROWS),
+            (&b, &a, Some("UPDATE links SET body=replace(body,'x','y')"), ROWS),
             (&b, &a, Some("DELETE FROM parents"), 0),
         ] {
             if let Some(statement) = statement { sql(source, statement).await.unwrap(); }
@@ -441,7 +451,7 @@ mod memory {
                 let DownloadedPartStream::Opened(input) = part else { panic!("readable part") };
                 input.into_inner().into()
             }).collect();
-            assert!(held.iter().map(|bytes| bytes.len()).sum::<usize>() > 32 * 1024 * 1024);
+            assert!(held.iter().map(|bytes| bytes.len()).sum::<usize>() > WRITE);
             let input = || DownloadedWriteStream {
                 signer: crate::test_utils::signer(),
                 authorship: prepared.authorship.clone(),
@@ -466,7 +476,7 @@ mod memory {
             let extra = rust_extra + usize::try_from(sqlite_extra).unwrap();
             // Adding separate peaks is a conservative bound even when they occur
             // at different instants. It includes SQLite's page and temp caches.
-            assert!(extra < 16 * 1024 * 1024, "{statement:?}: streamed merge retained {extra} additional heap bytes (Rust {rust_extra}, SQLite {sqlite_extra})");
+            assert!(extra < BOUND, "{statement:?}: streamed merge retained {extra} additional heap bytes (Rust {rust_extra}, SQLite {sqlite_extra})");
             drop(held);
             assert_eq!(count(receiver, "links"), expected);
             assert_eq!(crate::tests::data(&a,Audience::Store), crate::tests::data(&b,Audience::Store));

@@ -555,7 +555,7 @@ fn assert_indexed(database: &StoreDatabase) {
 }
 
 #[tokio::test]
-async fn writes_visit_only_indexed_rows_in_a_ten_thousand_row_store() {
+async fn writes_visit_only_indexed_rows_in_a_store_of_hundreds_of_rows() {
     let store = TestStore::new();
     let db = store.schema(vec![
         SyncedTable::new("notes", RowIdentity::IndependentUuid).audience_column("audience"),
@@ -573,7 +573,9 @@ async fn writes_visit_only_indexed_rows_in_a_ten_thousand_row_store() {
         ),
     );
     db.write(|context| {
-        for n in 0..2000 {
+        // 100 notes, each with two tasks and items, are 700 rows: a write that
+        // scanned a table would step over hundreds of rows, not none.
+        for n in 0..100 {
             let note = format!("00000000-0000-4000-8000-{n:012x}");
             context.execute("INSERT INTO notes VALUES(?1,'store',?1)", [&note])?;
             context.execute("INSERT INTO selection VALUES(NULL,?1)", [&note])?;

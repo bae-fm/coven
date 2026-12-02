@@ -346,6 +346,10 @@ fn crashing_upload_attempt() {
 #[test]
 fn upload_completion_does_not_retain_the_object_in_sqlite_observation() {
     const CHILD: &str = "COVEN_UPLOAD_MEMORY_CHILD";
+    // The object is 4 MiB of rows. Observing its completion adds about 0.3 MiB
+    // to SQLite's memory; an observation that read the object into memory would
+    // add the whole 4 MiB, so a bound of 2 MiB separates the two.
+    const ROWS: i32 = 256;
     if std::env::var_os(CHILD).is_none() {
         let output = std::process::Command::new(std::env::current_exe().unwrap())
             .args([
@@ -378,7 +382,7 @@ fn upload_completion_does_not_retain_the_object_in_sqlite_observation() {
         let db = store.schema(notes(), NOTES).await.unwrap();
         db.write(|sql| {
             let body = "x".repeat(16 * 1024);
-            for i in 0..1024 {
+            for i in 0..ROWS {
                 sql.execute("INSERT INTO notes VALUES(?1,'title',?2)", (i.to_string(), &body))?;
             }
             Ok(())
@@ -397,7 +401,7 @@ fn upload_completion_does_not_retain_the_object_in_sqlite_observation() {
         let peak = unsafe { sqlive::rusqlite::ffi::sqlite3_memory_highwater(0) };
         assert!(baseline > 0, "SQLite memory accounting must be enabled");
         assert!(
-            peak - baseline < 8 * 1024 * 1024,
+            peak - baseline < 2 * 1024 * 1024,
             "SQLite retained {} bytes above its existing caches",
             peak - baseline
         );

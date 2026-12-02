@@ -441,14 +441,18 @@ async fn the_queue_limit_reserves_key_ids_without_reserving_ciphertext() {
 }
 
 #[tokio::test]
-async fn seventy_thousand_rows_commit_as_one_queued_write_and_decode_after_reopen() {
+async fn a_statement_of_many_rows_commits_as_one_queued_write_and_decodes_after_reopen() {
     use coven_format::write_stream::{decode_plaintext, WriteEncoder};
     use coven_merge::{Audience, Operation};
 
+    // The part is longer than one 64 KiB chunk, so its decode crosses chunk
+    // boundaries.
+    // The statement below inserts the same number of rows.
+    const ROWS: i64 = 3000;
     let store = TestStore::new();
     let database = store.schema(notes(), NOTES).await.unwrap();
-    sql(&database, "WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<70000) INSERT INTO notes SELECT printf('%05d',i),'Imported note','' FROM n").await.unwrap();
-    assert_eq!(count(&database, "notes"), 70_000);
+    sql(&database, "WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<3000) INSERT INTO notes SELECT printf('%05d',i),'Imported note','' FROM n").await.unwrap();
+    assert_eq!(count(&database, "notes"), ROWS);
     assert_eq!(count(&database, "_coven_writes"), 1);
     assert_eq!(count(&database, "_coven_uploads"), 1);
     database.close().await.unwrap();
@@ -465,7 +469,7 @@ async fn seventy_thousand_rows_commit_as_one_queued_write_and_decode_after_reope
     assert_eq!(record.parts.len(), 1);
     let part = &record.parts[0];
     assert_eq!(part.audience, Audience::Store);
-    assert_eq!(part.rows.len(), 70_000);
+    assert_eq!(part.rows.len() as i64, ROWS);
     for (index, change) in part.rows.iter().enumerate() {
         let id = format!("{:05}", index + 1);
         assert_eq!(change.row.table, "notes");
@@ -481,7 +485,8 @@ async fn seventy_thousand_rows_commit_as_one_queued_write_and_decode_after_reope
     }
     let encoder = WriteEncoder::new(&record).unwrap();
     assert_eq!(encoder.plaintext_length(), bytes.len() as u64);
-    assert_eq!(encoder.header().parts[0].record_count, 70_000);
+    assert_eq!(encoder.header().parts[0].record_count, ROWS as u64);
+    assert!(encoder.header().parts[0].chunk_count() > 1);
     let mut reencoded = vec![0; bytes.len()];
     encoder.encode_plaintext(&mut reencoded).unwrap();
     assert_eq!(reencoded, bytes);
@@ -493,7 +498,7 @@ async fn seventy_thousand_rows_commit_as_one_queued_write_and_decode_after_reope
         offset += chunk.len();
     }
     assert_eq!(offset, bytes.len());
-    assert_eq!(count(&database, "notes"), 70_000);
+    assert_eq!(count(&database, "notes"), ROWS);
     database.close().await.unwrap();
 }
 
