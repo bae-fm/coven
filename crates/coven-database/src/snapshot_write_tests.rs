@@ -732,82 +732,97 @@ async fn consume_marker(source: &StoreDatabase, target: &StoreDatabase) {
     }
 }
 
-#[tokio::test]
-async fn excluded_snapshots_keep_only_undismissed_cells_and_rows() {
+async fn an_excluded_snapshot_keeps_only_undismissed_cells_and_rows(
+    operation: &str,
+    lost_dismissal: bool,
+) {
     use coven_format::dismissal::Dismissal;
-    for (operation, lost_dismissal) in ["insert", "update", "delete"]
-        .into_iter()
-        .flat_map(|operation| [false, true].map(|lost| (operation, lost)))
-    {
-        let ids = SequentialIds::new();
-        let source_store = TestStore::with_ids(&ids);
-        let receiver_store = TestStore::with_ids(&ids);
-        let source = source_store.schema(notes(), NOTES).await.unwrap();
-        let receiver = version_two(&receiver_store, operation != "insert").await;
-        sql(&source, "INSERT INTO notes VALUES('a','excluded','body'),('b','excluded too','body')")
-            .await
-            .unwrap();
-        if operation != "insert" {
-            receiver.receive(records(&source)[0].clone().into()).await.unwrap();
-            sql(
-                &source,
-                if operation == "update" {
-                    "UPDATE notes SET title='changed',body='changed body'"
-                } else {
-                    "DELETE FROM notes"
-                },
-            )
-            .await
-            .unwrap();
-        }
-        let excluded = records(&source).pop().unwrap();
-        receiver.exclude_later_writes(2).await;
-        receiver.receive(excluded.clone().into()).await.unwrap();
-        sql(&source, "INSERT INTO notes VALUES('next','later','')").await.unwrap();
-        let mut dismissal = records(&source).pop().unwrap();
-        dismissal.parts[0].rows.clear();
-        dismissal.parts[0].dismissals = vec![Dismissal {
-            row: excluded.parts[0].rows[0].row.clone(),
-            target: coven_format::dismissal::DismissalTarget::Cell("title".into()),
-            write: excluded.header.position,
-        }];
-        // An old-schema dismissal is excluded too; a migrated one applies.
-        if !lost_dismissal {
-            dismissal.header.schema_version = 2;
-        }
-        receiver.receive(dismissal.into()).await.unwrap();
-        let (header, snapshot) = decode(&frames(&receiver, Audience::Store).await);
-        assert_eq!(header.counts[section::LOSS], 2);
-        let rows: Vec<_> = snapshot
-            .into_iter()
-            .filter_map(|r| match r {
-                SnapshotRecord::Loss(loss) => Some(loss),
-                _ => None,
-            })
-            .collect();
-        assert_eq!(rows.len(), 2);
-        let coven_format::loss::LossValues::Row(cells) = &rows[0].values else {
-            panic!("row loss")
-        };
-        assert_eq!(
-            cells.keys().map(String::as_str).collect::<Vec<_>>(),
-            if operation == "update" { vec!["body"] } else { vec!["body", "id"] }
-        );
-        assert!(cells.values().all(|cell| cell.write == excluded.header.position));
-        assert_eq!(rows[1].row, excluded.parts[0].rows[1].row);
-        let target_store = TestStore::with_ids(&ids);
-        let target = version_two(&target_store, operation != "insert").await;
-        consume_marker(&receiver, &target).await;
-        assert_loaded_losses(&receiver, &target).await;
-        receiver.dismiss_lost_values(&receiver.lost_values().await.unwrap()).await.unwrap();
-        let (header, snapshot) = decode(&frames(&receiver, Audience::Store).await);
-        assert_eq!(header.counts[section::LOSS], 0);
-        assert!(!snapshot.iter().any(|record| matches!(record, SnapshotRecord::Loss(_))));
-        assert_loaded_losses(&receiver, &target).await;
-        target.close().await.unwrap();
-        source.close().await.unwrap();
-        receiver.close().await.unwrap();
+    let ids = SequentialIds::new();
+    let source_store = TestStore::with_ids(&ids);
+    let receiver_store = TestStore::with_ids(&ids);
+    let source = source_store.schema(notes(), NOTES).await.unwrap();
+    let receiver = version_two(&receiver_store, operation != "insert").await;
+    sql(&source, "INSERT INTO notes VALUES('a','excluded','body'),('b','excluded too','body')")
+        .await
+        .unwrap();
+    if operation != "insert" {
+        receiver.receive(records(&source)[0].clone().into()).await.unwrap();
+        sql(
+            &source,
+            if operation == "update" {
+                "UPDATE notes SET title='changed',body='changed body'"
+            } else {
+                "DELETE FROM notes"
+            },
+        )
+        .await
+        .unwrap();
     }
+    let excluded = records(&source).pop().unwrap();
+    receiver.exclude_later_writes(2).await;
+    receiver.receive(excluded.clone().into()).await.unwrap();
+    sql(&source, "INSERT INTO notes VALUES('next','later','')").await.unwrap();
+    let mut dismissal = records(&source).pop().unwrap();
+    dismissal.parts[0].rows.clear();
+    dismissal.parts[0].dismissals = vec![Dismissal {
+        row: excluded.parts[0].rows[0].row.clone(),
+        target: coven_format::dismissal::DismissalTarget::Cell("title".into()),
+        write: excluded.header.position,
+    }];
+    // An old-schema dismissal is excluded too; a migrated one applies.
+    if !lost_dismissal {
+        dismissal.header.schema_version = 2;
+    }
+    receiver.receive(dismissal.into()).await.unwrap();
+    let (header, snapshot) = decode(&frames(&receiver, Audience::Store).await);
+    assert_eq!(header.counts[section::LOSS], 2);
+    let rows: Vec<_> = snapshot
+        .into_iter()
+        .filter_map(|r| match r {
+            SnapshotRecord::Loss(loss) => Some(loss),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(rows.len(), 2);
+    let coven_format::loss::LossValues::Row(cells) = &rows[0].values else { panic!("row loss") };
+    assert_eq!(
+        cells.keys().map(String::as_str).collect::<Vec<_>>(),
+        if operation == "update" { vec!["body"] } else { vec!["body", "id"] }
+    );
+    assert!(cells.values().all(|cell| cell.write == excluded.header.position));
+    assert_eq!(rows[1].row, excluded.parts[0].rows[1].row);
+    let target_store = TestStore::with_ids(&ids);
+    let target = version_two(&target_store, operation != "insert").await;
+    consume_marker(&receiver, &target).await;
+    assert_loaded_losses(&receiver, &target).await;
+    receiver.dismiss_lost_values(&receiver.lost_values().await.unwrap()).await.unwrap();
+    let (header, snapshot) = decode(&frames(&receiver, Audience::Store).await);
+    assert_eq!(header.counts[section::LOSS], 0);
+    assert!(!snapshot.iter().any(|record| matches!(record, SnapshotRecord::Loss(_))));
+    assert_loaded_losses(&receiver, &target).await;
+    target.close().await.unwrap();
+    source.close().await.unwrap();
+    receiver.close().await.unwrap();
+}
+
+/// One test for each operation of the excluded write and for whether the
+/// dismissal is of the old schema, so nextest runs them in parallel.
+macro_rules! excluded_snapshots_keep_only_undismissed_cells_and_rows {
+    ($($name:ident: $operation:expr, $lost:expr,)*) => {$(
+        #[tokio::test]
+        async fn $name() {
+            an_excluded_snapshot_keeps_only_undismissed_cells_and_rows($operation, $lost).await;
+        }
+    )*};
+}
+
+excluded_snapshots_keep_only_undismissed_cells_and_rows! {
+    excluded_snapshots_of_an_insert_with_a_migrated_dismissal_keep_only_undismissed_cells_and_rows: "insert", false,
+    excluded_snapshots_of_an_insert_with_an_old_schema_dismissal_keep_only_undismissed_cells_and_rows: "insert", true,
+    excluded_snapshots_of_an_update_with_a_migrated_dismissal_keep_only_undismissed_cells_and_rows: "update", false,
+    excluded_snapshots_of_an_update_with_an_old_schema_dismissal_keep_only_undismissed_cells_and_rows: "update", true,
+    excluded_snapshots_of_an_delete_with_a_migrated_dismissal_keep_only_undismissed_cells_and_rows: "delete", false,
+    excluded_snapshots_of_an_delete_with_an_old_schema_dismissal_keep_only_undismissed_cells_and_rows: "delete", true,
 }
 
 pub(crate) async fn assert_loaded_losses(source: &StoreDatabase, target: &StoreDatabase) {

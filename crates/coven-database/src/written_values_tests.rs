@@ -299,128 +299,199 @@ async fn dropping_a_lost_reference_keeps_its_written_value_as_plain_data() {
 /// merged in, but no write carries it, so it is never lost and never kept as
 /// written: in every arrival order it shows what SQLite computes from the
 /// merged inputs, and only its inputs' losses are recorded.
-#[tokio::test]
-async fn generated_columns_are_never_lost_or_kept_as_written() {
-    let schema = "CREATE TABLE parents(id TEXT NOT NULL PRIMARY KEY); CREATE TABLE children(id TEXT NOT NULL PRIMARY KEY,parent TEXT REFERENCES parents(id) ON DELETE SET NULL,a TEXT,b TEXT,label TEXT AS (coalesce(parent,'none')),joined TEXT AS (a||b))";
-    let open = |store: &TestStore, seconds: u64| {
-        store
-            .builder(
-                tables(),
-                vec![crate::Migration::addition_with(1, "generated", move |sql| {
-                    sql.execute_batch(schema)?;
-                    Ok(())
-                })],
-            )
-            .clock(std::sync::Arc::new(coven_foundation::clock::FixedClock::new(
-                std::time::UNIX_EPOCH + std::time::Duration::from_secs(seconds),
-            )))
-            .open()
-    };
-    let data = |db: &StoreDatabase| {
-        let db = db.clone();
-        async move { crate::tests::data(&db, Audience::Store) }
-    };
-    // Each case: three concurrent writes stamped in this order, the generated
-    // column, what it shows once all three apply, and the stored column
-    // whose value they lose.
-    let cases: [(&str, [&str; 3], &str, &str, &str); 2] = [
-        (
-            // Ben deletes p without having read Ana's reference to it; on a
-            // device that applies his delete before Dan's write, label shows
-            // 'none', which no write set.
-            "reference",
-            [
-                "UPDATE children SET parent='p'",
-                "DELETE FROM parents WHERE id='p'",
-                "UPDATE children SET parent='q'",
-            ],
-            "label",
-            "q",
-            "parent",
-        ),
-        (
-            // Ana and Ben set different inputs; once both apply, joined shows
-            // 'AB', which no write set, until Dan's write replaces both.
-            "inputs",
-            [
-                "UPDATE children SET a='A'",
-                "UPDATE children SET b='B'",
-                "UPDATE children SET a='D',b='D'",
-            ],
-            "joined",
-            "DD",
-            "a",
-        ),
-    ];
-    for (case, statements, column, shown, input) in cases {
-        let ids = SequentialIds::new();
-        let origin_store = TestStore::with_ids(&ids);
-        let origin = open(&origin_store, 1).await.unwrap();
-        sql(
-            &origin,
-            "INSERT INTO parents VALUES('o'),('p'),('q'); INSERT INTO children(id,parent,a,b) VALUES('c','o','x','y')",
+const GENERATED_SCHEMA: &str = "CREATE TABLE parents(id TEXT NOT NULL PRIMARY KEY); CREATE TABLE children(id TEXT NOT NULL PRIMARY KEY,parent TEXT REFERENCES parents(id) ON DELETE SET NULL,a TEXT,b TEXT,label TEXT AS (coalesce(parent,'none')),joined TEXT AS (a||b))";
+
+/// Each case: its name, three concurrent writes stamped in this order, the
+/// generated column, what it shows once all three apply, and the stored
+/// column whose value they lose.
+type GeneratedCase = (&'static str, [&'static str; 3], &'static str, &'static str, &'static str);
+
+const GENERATED_CASES: [GeneratedCase; 2] = [
+    (
+        // Ben deletes p without having read Ana's reference to it; on a
+        // device that applies his delete before Dan's write, label shows
+        // 'none', which no write set.
+        "reference",
+        [
+            "UPDATE children SET parent='p'",
+            "DELETE FROM parents WHERE id='p'",
+            "UPDATE children SET parent='q'",
+        ],
+        "label",
+        "q",
+        "parent",
+    ),
+    (
+        // Ana and Ben set different inputs; once both apply, joined shows
+        // 'AB', which no write set, until Dan's write replaces both.
+        "inputs",
+        [
+            "UPDATE children SET a='A'",
+            "UPDATE children SET b='B'",
+            "UPDATE children SET a='D',b='D'",
+        ],
+        "joined",
+        "DD",
+        "a",
+    ),
+];
+
+/// The arrival orders of a case's three writes.
+const ORDERS: [[usize; 3]; 6] = [[0, 1, 2], [0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0]];
+
+async fn open_generated(store: &TestStore, seconds: u64) -> StoreDatabase {
+    store
+        .builder(
+            tables(),
+            vec![crate::Migration::addition_with(1, "generated", move |sql| {
+                sql.execute_batch(GENERATED_SCHEMA)?;
+                Ok(())
+            })],
         )
+        .clock(std::sync::Arc::new(coven_foundation::clock::FixedClock::new(
+            std::time::UNIX_EPOCH + std::time::Duration::from_secs(seconds),
+        )))
+        .open()
         .await
-        .unwrap();
-        let initial = records(&origin).remove(0);
-        let mut writes = Vec::new();
-        for (index, statement) in statements.into_iter().enumerate() {
-            let store = TestStore::with_ids(&ids);
-            let author = open(&store, 2 + index as u64).await.unwrap();
-            author.receive(initial.clone().into()).await.unwrap();
-            sql(&author, statement).await.unwrap();
-            writes.push(records(&author).remove(0));
-            author.close().await.unwrap();
-        }
-        let mut outcomes = Vec::new();
-        for order in [[0, 1, 2], [0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0]] {
-            let store = TestStore::with_ids(&ids);
-            let receiver = open(&store, 10).await.unwrap();
-            receiver.receive(initial.clone().into()).await.unwrap();
-            for index in order {
-                receiver.receive(writes[index].clone().into()).await.unwrap();
-            }
-            let losses = receiver.lost_values().await.unwrap();
-            let lost = |name: &str| {
-                losses.iter().any(
-                    |loss| matches!(&loss.lost, crate::Lost::Cell(cell) if cell.column == name),
-                )
-            };
-            assert!(!lost(column), "{case} {order:?}");
-            assert!(lost(input), "{case} {order:?}");
-            let displayed: String = receiver.inspect_writer(|db, _| {
-                db.query_row(&format!("SELECT {column} FROM children"), [], |r| r.get(0)).unwrap()
-            });
-            assert_eq!(displayed, shown, "{case} {order:?}");
-            assert_eq!(count(&receiver, "_coven_written_values"), 0, "{case} {order:?}");
-            // The listing's order follows local column ids; compare as a set.
-            let mut listed: Vec<_> = losses.iter().map(|loss| format!("{loss:?}")).collect();
-            listed.sort();
-            outcomes.push((listed, data(&receiver).await, count(&receiver, "_coven_lost")));
-            receiver.close().await.unwrap();
-        }
-        for outcome in &outcomes[1..] {
-            assert_eq!(outcome, &outcomes[0], "{case}");
-        }
-        // A snapshot taken while the generated column shows a value no write
-        // set carries no generated column, and the loaded copy shows and loses
-        // the same.
-        let source_store = TestStore::with_ids(&ids);
-        let source = open(&source_store, 10).await.unwrap();
-        let target_store = TestStore::with_ids(&ids);
-        let target = open(&target_store, 10).await.unwrap();
-        for write in [&initial, &writes[0], &writes[1]] {
-            source.receive(write.clone().into()).await.unwrap();
-        }
-        crate::snapshot_write::tests::assert_loaded_losses(&source, &target).await;
-        for db in [&source, &target] {
-            db.receive(writes[2].clone().into()).await.unwrap();
-        }
-        crate::snapshot_write::tests::assert_loaded_losses(&source, &target).await;
-        for db in [source, target, origin] {
-            db.close().await.unwrap();
-        }
+        .unwrap()
+}
+
+/// The case's initial write and its three concurrent writes, each made by an
+/// author that had only the initial write.
+async fn generated_writes(
+    ids: &SequentialIds,
+    case: usize,
+) -> (coven_format::write::WriteRecord, Vec<coven_format::write::WriteRecord>) {
+    let origin_store = TestStore::with_ids(ids);
+    let origin = open_generated(&origin_store, 1).await;
+    sql(
+        &origin,
+        "INSERT INTO parents VALUES('o'),('p'),('q'); INSERT INTO children(id,parent,a,b) VALUES('c','o','x','y')",
+    )
+    .await
+    .unwrap();
+    let initial = records(&origin).remove(0);
+    let mut writes = Vec::new();
+    for (index, statement) in GENERATED_CASES[case].1.into_iter().enumerate() {
+        let store = TestStore::with_ids(ids);
+        let author = open_generated(&store, 2 + index as u64).await;
+        author.receive(initial.clone().into()).await.unwrap();
+        sql(&author, statement).await.unwrap();
+        writes.push(records(&author).remove(0));
+        author.close().await.unwrap();
     }
+    origin.close().await.unwrap();
+    (initial, writes)
+}
+
+/// What a device holds after the case's writes arrive in `order`: its losses
+/// as a sorted listing, its data and its count of lost rows. A device never
+/// loses the generated column, shows what SQLite computes from the merged
+/// inputs, and keeps no written value.
+async fn generated_outcome(
+    ids: &SequentialIds,
+    case: usize,
+    order: [usize; 3],
+    initial: &coven_format::write::WriteRecord,
+    writes: &[coven_format::write::WriteRecord],
+) -> (Vec<String>, (Vec<coven_merge::RowState<Value>>, Vec<coven_format::loss::Loss>), i64) {
+    let (name, _, column, shown, input) = GENERATED_CASES[case];
+    let store = TestStore::with_ids(ids);
+    let receiver = open_generated(&store, 10).await;
+    receiver.receive(initial.clone().into()).await.unwrap();
+    for index in order {
+        receiver.receive(writes[index].clone().into()).await.unwrap();
+    }
+    let losses = receiver.lost_values().await.unwrap();
+    let lost = |name: &str| {
+        losses
+            .iter()
+            .any(|loss| matches!(&loss.lost, crate::Lost::Cell(cell) if cell.column == name))
+    };
+    assert!(!lost(column), "{name} {order:?}");
+    assert!(lost(input), "{name} {order:?}");
+    let displayed: String = receiver.inspect_writer(|db, _| {
+        db.query_row(&format!("SELECT {column} FROM children"), [], |r| r.get(0)).unwrap()
+    });
+    assert_eq!(displayed, shown, "{name} {order:?}");
+    assert_eq!(count(&receiver, "_coven_written_values"), 0, "{name} {order:?}");
+    // The listing's order follows local column ids; compare as a set.
+    let mut listed: Vec<_> = losses.iter().map(|loss| format!("{loss:?}")).collect();
+    listed.sort();
+    let outcome =
+        (listed, crate::tests::data(&receiver, Audience::Store), count(&receiver, "_coven_lost"));
+    receiver.close().await.unwrap();
+    outcome
+}
+
+/// A device that receives the writes in `order` holds what one that receives
+/// them in the first order holds.
+async fn generated_columns_are_never_lost_or_kept_as_written_in(case: usize, order: usize) {
+    let ids = SequentialIds::new();
+    let (initial, writes) = generated_writes(&ids, case).await;
+    let first = generated_outcome(&ids, case, ORDERS[0], &initial, &writes).await;
+    if order != 0 {
+        let later = generated_outcome(&ids, case, ORDERS[order], &initial, &writes).await;
+        assert_eq!(later, first, "{} {:?}", GENERATED_CASES[case].0, ORDERS[order]);
+    }
+}
+
+/// A snapshot taken while the generated column shows a value no write set
+/// carries no generated column, and the loaded copy shows and loses the same.
+async fn a_snapshot_of_a_generated_column_loads_the_same(case: usize) {
+    let ids = SequentialIds::new();
+    let (initial, writes) = generated_writes(&ids, case).await;
+    let source_store = TestStore::with_ids(&ids);
+    let source = open_generated(&source_store, 10).await;
+    let target_store = TestStore::with_ids(&ids);
+    let target = open_generated(&target_store, 10).await;
+    for write in [&initial, &writes[0], &writes[1]] {
+        source.receive(write.clone().into()).await.unwrap();
+    }
+    crate::snapshot_write::tests::assert_loaded_losses(&source, &target).await;
+    for db in [&source, &target] {
+        db.receive(writes[2].clone().into()).await.unwrap();
+    }
+    crate::snapshot_write::tests::assert_loaded_losses(&source, &target).await;
+    for db in [source, target] {
+        db.close().await.unwrap();
+    }
+}
+
+/// One test for each case and arrival order, and one for each case's
+/// snapshot, so nextest runs them in parallel.
+macro_rules! generated_columns_are_never_lost_or_kept_as_written {
+    ($($name:ident: $case:expr, $order:expr,)*) => {$(
+        #[tokio::test]
+        async fn $name() {
+            generated_columns_are_never_lost_or_kept_as_written_in($case, $order).await;
+        }
+    )*};
+}
+
+generated_columns_are_never_lost_or_kept_as_written! {
+    a_generated_column_from_a_reference_is_never_lost_or_kept_as_written_in_order_012: 0, 0,
+    a_generated_column_from_a_reference_is_never_lost_or_kept_as_written_in_order_021: 0, 1,
+    a_generated_column_from_a_reference_is_never_lost_or_kept_as_written_in_order_102: 0, 2,
+    a_generated_column_from_a_reference_is_never_lost_or_kept_as_written_in_order_120: 0, 3,
+    a_generated_column_from_a_reference_is_never_lost_or_kept_as_written_in_order_201: 0, 4,
+    a_generated_column_from_a_reference_is_never_lost_or_kept_as_written_in_order_210: 0, 5,
+    a_generated_column_from_a_inputs_is_never_lost_or_kept_as_written_in_order_012: 1, 0,
+    a_generated_column_from_a_inputs_is_never_lost_or_kept_as_written_in_order_021: 1, 1,
+    a_generated_column_from_a_inputs_is_never_lost_or_kept_as_written_in_order_102: 1, 2,
+    a_generated_column_from_a_inputs_is_never_lost_or_kept_as_written_in_order_120: 1, 3,
+    a_generated_column_from_a_inputs_is_never_lost_or_kept_as_written_in_order_201: 1, 4,
+    a_generated_column_from_a_inputs_is_never_lost_or_kept_as_written_in_order_210: 1, 5,
+}
+
+#[tokio::test]
+async fn a_snapshot_of_a_generated_column_from_a_reference_loads_the_same() {
+    a_snapshot_of_a_generated_column_loads_the_same(0).await;
+}
+
+#[tokio::test]
+async fn a_snapshot_of_a_generated_column_from_inputs_loads_the_same() {
+    a_snapshot_of_a_generated_column_loads_the_same(1).await;
 }
 
 /// Fill this domain's tables from the rows of the plan audit's `fixture`

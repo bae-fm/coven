@@ -78,112 +78,143 @@ async fn result(db: &StoreDatabase) -> Value {
     }
 }
 
+/// Each case: the version of Ben's write, the version of the raise, which
+/// of the two breaking steps convert, the value that arrives, and the
+/// conversions that run. Drop and convert choices below the write do not
+/// affect admission. The final cases also make the order of two retained
+/// callbacks observable.
+type Case = (u32, u32, [bool; 2], Option<i64>, &'static [u32]);
+
+const CASES: [Case; 10] = [
+    (2, 3, [false, false], Some(5), &[]),
+    (2, 3, [true, false], Some(5), &[]),
+    (1, 3, [false, false], None, &[]),
+    (1, 3, [true, false], Some(52), &[2]),
+    (3, 3, [false, false], Some(5), &[]),
+    (1, 5, [true, true], Some(524), &[2, 4]),
+    (1, 5, [true, false], None, &[]),
+    (1, 5, [false, true], None, &[]),
+    (2, 5, [false, true], Some(54), &[4]),
+    (4, 5, [false, false], Some(5), &[]),
+];
+
 async fn compare(runner: Option<&std::ffi::OsStr>) {
-    // Drop and convert choices below the write do not affect admission.
-    // The final cases also make the order of two retained callbacks observable.
-    for (version, raise, converters, expected, expected_calls) in [
-        (2, 3, [false, false], Some(5), vec![]),
-        (2, 3, [true, false], Some(5), vec![]),
-        (1, 3, [false, false], None, vec![]),
-        (1, 3, [true, false], Some(52), vec![2]),
-        (3, 3, [false, false], Some(5), vec![]),
-        (1, 5, [true, true], Some(524), vec![2, 4]),
-        (1, 5, [true, false], None, vec![]),
-        (1, 5, [false, true], None, vec![]),
-        (2, 5, [false, true], Some(54), vec![4]),
-        (4, 5, [false, false], Some(5), vec![]),
-    ] {
+    for case in 0..CASES.len() {
         for streamed in [false, true] {
-            let ids = SequentialIds::new();
-            let source_store = TestStore::with_ids(&ids);
-            let receiver_store = TestStore::with_ids(&ids);
-            let calls = Arc::new(Mutex::new(Vec::new()));
-            let source = source_store
-                .builder(tables(), migrations(version, converters, &calls))
-                .open()
-                .await
-                .unwrap();
-            sql(&source, "INSERT INTO notes(id,value) VALUES('ben',5)").await.unwrap();
-            let originals = records(&source);
-            let ben = originals.last().unwrap();
-            assert_eq!(ben.header.schema_version, version);
-            // Run the breaking update, then the addition-only update separately.
-            let receiver = receiver_store
-                .builder(tables(), migrations(raise - 1, converters, &calls))
-                .open()
-                .await
-                .unwrap();
-            receiver.close().await.unwrap();
-            let receiver = receiver_store
-                .builder(tables(), migrations(raise, converters, &calls))
-                .open()
-                .await
-                .unwrap();
-            assert_eq!(
-                receiver.applied_migrations().unwrap().last().unwrap().change,
-                crate::MigrationChange::Addition
-            );
-            receiver.install_schema_fixture(Audience::Store, raise, 0).await.unwrap();
-            for write in &originals {
-                let outcome = if streamed {
-                    receiver
-                        .receive_stream(crate::snapshot_write::tests::stream(write), || Ok(()))
-                        .await
-                } else {
-                    receiver.receive(write.clone().into()).await
-                };
-                assert_eq!(outcome.unwrap(), ApplyOutcome::Applied);
-            }
-            let actual = result(&receiver).await;
-            let wanted = match expected {
-                Some(value) => json!({"applied": true, "values": [value], "loss": null}),
-                None => json!({"applied": false, "values": [5], "loss": raise}),
-            };
-            assert_eq!(
-                actual, wanted,
-                "version {version}, raise {raise}, converters {converters:?}, streamed {streamed}"
-            );
-            assert_eq!(*calls.lock().unwrap(), expected_calls);
-            assert_eq!(records(&source), originals);
-            assert_eq!(
-                receiver
-                    .checked_write_header(ben.header.position)
-                    .await
-                    .unwrap()
-                    .map(|frame| frame.header),
-                Some(ben.header.clone())
-            );
-            if let Some(runner) = runner {
-                let steps: Vec<_> = (2..=raise).map(|number| json!({
-                    "version": number, "breaking": number % 2 == 0,
-                    "declaration": if number % 2 != 0 { "addition" } else if converters[(number / 2 - 1) as usize] { "convert" } else { "drop" },
-                    "digit": if number % 2 == 0 && converters[(number / 2 - 1) as usize] { Some(number) } else { None },
-                })).collect();
-                let input =
-                    json!({"version": version, "raise": raise, "steps": steps, "values": [5]});
-                assert_eq!(crate::tests::lean_model(runner, input), actual);
-            }
-            receiver.close().await.unwrap();
-            let receiver = receiver_store
-                .builder(tables(), migrations(raise, converters, &calls))
-                .open()
-                .await
-                .unwrap();
-            assert_eq!(result(&receiver).await, actual);
-            assert_eq!(
-                receiver.receive(ben.clone().into()).await.unwrap(),
-                ApplyOutcome::AlreadyApplied
-            );
-            assert_eq!(*calls.lock().unwrap(), expected_calls);
-            receiver.close().await.unwrap();
-            source.close().await.unwrap();
+            compare_case(runner, case, streamed).await;
         }
     }
 }
 
-#[tokio::test]
-async fn additions_after_a_breaking_raise_preserve_admission_and_conversion() {
-    compare(None).await;
+async fn compare_case(runner: Option<&std::ffi::OsStr>, case: usize, streamed: bool) {
+    let (version, raise, converters, expected, expected_calls) = CASES[case];
+    let ids = SequentialIds::new();
+    let source_store = TestStore::with_ids(&ids);
+    let receiver_store = TestStore::with_ids(&ids);
+    let calls = Arc::new(Mutex::new(Vec::new()));
+    let source = source_store
+        .builder(tables(), migrations(version, converters, &calls))
+        .open()
+        .await
+        .unwrap();
+    sql(&source, "INSERT INTO notes(id,value) VALUES('ben',5)").await.unwrap();
+    let originals = records(&source);
+    let ben = originals.last().unwrap();
+    assert_eq!(ben.header.schema_version, version);
+    // Run the breaking update, then the addition-only update separately.
+    let receiver = receiver_store
+        .builder(tables(), migrations(raise - 1, converters, &calls))
+        .open()
+        .await
+        .unwrap();
+    receiver.close().await.unwrap();
+    let receiver = receiver_store
+        .builder(tables(), migrations(raise, converters, &calls))
+        .open()
+        .await
+        .unwrap();
+    assert_eq!(
+        receiver.applied_migrations().unwrap().last().unwrap().change,
+        crate::MigrationChange::Addition
+    );
+    receiver.install_schema_fixture(Audience::Store, raise, 0).await.unwrap();
+    for write in &originals {
+        let outcome = if streamed {
+            receiver.receive_stream(crate::snapshot_write::tests::stream(write), || Ok(())).await
+        } else {
+            receiver.receive(write.clone().into()).await
+        };
+        assert_eq!(outcome.unwrap(), ApplyOutcome::Applied);
+    }
+    let actual = result(&receiver).await;
+    let wanted = match expected {
+        Some(value) => json!({"applied": true, "values": [value], "loss": null}),
+        None => json!({"applied": false, "values": [5], "loss": raise}),
+    };
+    assert_eq!(
+        actual, wanted,
+        "version {version}, raise {raise}, converters {converters:?}, streamed {streamed}"
+    );
+    assert_eq!(*calls.lock().unwrap(), expected_calls);
+    assert_eq!(records(&source), originals);
+    assert_eq!(
+        receiver.checked_write_header(ben.header.position).await.unwrap().map(|frame| frame.header),
+        Some(ben.header.clone())
+    );
+    if let Some(runner) = runner {
+        let steps: Vec<_> = (2..=raise).map(|number| json!({
+            "version": number, "breaking": number % 2 == 0,
+            "declaration": if number % 2 != 0 { "addition" } else if converters[(number / 2 - 1) as usize] { "convert" } else { "drop" },
+            "digit": if number % 2 == 0 && converters[(number / 2 - 1) as usize] { Some(number) } else { None },
+        })).collect();
+        let input = json!({"version": version, "raise": raise, "steps": steps, "values": [5]});
+        assert_eq!(crate::tests::lean_model(runner, input), actual);
+    }
+    receiver.close().await.unwrap();
+    let receiver = receiver_store
+        .builder(tables(), migrations(raise, converters, &calls))
+        .open()
+        .await
+        .unwrap();
+    assert_eq!(result(&receiver).await, actual);
+    assert_eq!(receiver.receive(ben.clone().into()).await.unwrap(), ApplyOutcome::AlreadyApplied);
+    assert_eq!(*calls.lock().unwrap(), expected_calls);
+    receiver.close().await.unwrap();
+    source.close().await.unwrap();
+}
+
+/// Each case, delivered whole and streamed, is its own test, so nextest runs
+/// them in parallel.
+macro_rules! additions_after_a_breaking_raise_preserve_admission_and_conversion {
+    ($($name:ident: $case:expr, $streamed:expr,)*) => {$(
+        #[tokio::test]
+        async fn $name() {
+            compare_case(None, $case, $streamed).await;
+        }
+    )*};
+}
+
+additions_after_a_breaking_raise_preserve_admission_and_conversion! {
+    additions_after_a_breaking_raise_preserve_admission_and_conversion_case_0_whole: 0, false,
+    additions_after_a_breaking_raise_preserve_admission_and_conversion_case_0_streamed: 0, true,
+    additions_after_a_breaking_raise_preserve_admission_and_conversion_case_1_whole: 1, false,
+    additions_after_a_breaking_raise_preserve_admission_and_conversion_case_1_streamed: 1, true,
+    additions_after_a_breaking_raise_preserve_admission_and_conversion_case_2_whole: 2, false,
+    additions_after_a_breaking_raise_preserve_admission_and_conversion_case_2_streamed: 2, true,
+    additions_after_a_breaking_raise_preserve_admission_and_conversion_case_3_whole: 3, false,
+    additions_after_a_breaking_raise_preserve_admission_and_conversion_case_3_streamed: 3, true,
+    additions_after_a_breaking_raise_preserve_admission_and_conversion_case_4_whole: 4, false,
+    additions_after_a_breaking_raise_preserve_admission_and_conversion_case_4_streamed: 4, true,
+    additions_after_a_breaking_raise_preserve_admission_and_conversion_case_5_whole: 5, false,
+    additions_after_a_breaking_raise_preserve_admission_and_conversion_case_5_streamed: 5, true,
+    additions_after_a_breaking_raise_preserve_admission_and_conversion_case_6_whole: 6, false,
+    additions_after_a_breaking_raise_preserve_admission_and_conversion_case_6_streamed: 6, true,
+    additions_after_a_breaking_raise_preserve_admission_and_conversion_case_7_whole: 7, false,
+    additions_after_a_breaking_raise_preserve_admission_and_conversion_case_7_streamed: 7, true,
+    additions_after_a_breaking_raise_preserve_admission_and_conversion_case_8_whole: 8, false,
+    additions_after_a_breaking_raise_preserve_admission_and_conversion_case_8_streamed: 8, true,
+    additions_after_a_breaking_raise_preserve_admission_and_conversion_case_9_whole: 9, false,
+    additions_after_a_breaking_raise_preserve_admission_and_conversion_case_9_streamed: 9, true,
 }
 
 /// An old-schema write converts on receipt after a raise whether its author

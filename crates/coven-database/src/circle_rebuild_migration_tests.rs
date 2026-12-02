@@ -355,58 +355,65 @@ fn body_of(snapshot: &SnapshotFrames) -> (u64, Vec<String>) {
     (header.covers, kept)
 }
 
-#[tokio::test]
-async fn a_rebuilt_circle_is_the_circle_of_a_device_that_held_it_and_migrated() {
-    for (old_writes, drops) in [(OldWrites::Drop, true), (convert(), false)] {
-        let holder = holder().await;
-        let (holder, marker) = holder.migrated(filled_migrations(FILL, old_writes.clone())).await;
-        // The slots after the holder's: late writes of version 1 around its
-        // marker.
-        let [first, second, third] = holder.late.clone();
-        let next = [first, second, marker.clone(), third];
-        for write in &next {
-            holder.db.receive(write.clone().into()).await.unwrap();
-        }
-        // The rebuilder: this device's id, at the newest app, with no Garden.
-        let store = TestStore::with_ids(&SequentialIds::new());
-        assert_eq!(store.device(), holder.store.device());
-        let app = store
-            .builder(filled_tables(), filled_migrations(FILL, old_writes))
-            .open()
-            .await
-            .unwrap();
-        let mut rebuild = rebuild_through_applied(&app, &holder).await;
-        rebuild.migrate(marker.header.clone()).await.unwrap();
-        let forward = read_forward(&holder, holder.applied, &next).await;
-        let target = forward.target;
-        rebuild.load::<crate::pending::tests::Record, _>(forward, target).await.unwrap();
-        let scratch = rebuild.database.as_ref().unwrap();
-        for audience in [Audience::Circle(garden()), Audience::Store] {
-            let rebuilt = body_of(&counted_frames(scratch, audience.clone()).await);
-            let held = body_of(&counted_frames(&holder.db, audience.clone()).await);
-            assert_eq!(rebuilt.0, held.0, "{audience}: covered slot");
-            assert_eq!(rebuilt.1, held.1, "{audience}: records");
-        }
-        let pins = crate::tests::contents(scratch)["pins"].clone();
-        assert_eq!(pins, crate::tests::contents(&holder.db)["pins"]);
-        assert!(
-            format!("{pins:?}").contains("alpha two"),
-            "the fill read the store's note: {pins:?}"
-        );
-        let held = body_of(&counted_frames(&holder.db, Audience::Circle(garden())).await).1;
-        assert_eq!(
-            held.iter().any(|record| record.starts_with("Loss")),
-            drops,
-            "late writes are kept as lost values when the migration drops them"
-        );
-        assert!(
-            !rebuild.scratch.audience_database_path().exists(),
-            "the per-audience check's database is gone"
-        );
-        rebuild.discard().await.unwrap();
-        holder.db.close().await.unwrap();
-        app.close().await.unwrap();
+async fn a_rebuilt_circle_is_the_circle_of_a_device_that_held_it_and_migrated(
+    old_writes: OldWrites,
+    drops: bool,
+) {
+    let holder = holder().await;
+    let (holder, marker) = holder.migrated(filled_migrations(FILL, old_writes.clone())).await;
+    // The slots after the holder's: late writes of version 1 around its
+    // marker.
+    let [first, second, third] = holder.late.clone();
+    let next = [first, second, marker.clone(), third];
+    for write in &next {
+        holder.db.receive(write.clone().into()).await.unwrap();
     }
+    // The rebuilder: this device's id, at the newest app, with no Garden.
+    let store = TestStore::with_ids(&SequentialIds::new());
+    assert_eq!(store.device(), holder.store.device());
+    let app =
+        store.builder(filled_tables(), filled_migrations(FILL, old_writes)).open().await.unwrap();
+    let mut rebuild = rebuild_through_applied(&app, &holder).await;
+    rebuild.migrate(marker.header.clone()).await.unwrap();
+    let forward = read_forward(&holder, holder.applied, &next).await;
+    let target = forward.target;
+    rebuild.load::<crate::pending::tests::Record, _>(forward, target).await.unwrap();
+    let scratch = rebuild.database.as_ref().unwrap();
+    for audience in [Audience::Circle(garden()), Audience::Store] {
+        let rebuilt = body_of(&counted_frames(scratch, audience.clone()).await);
+        let held = body_of(&counted_frames(&holder.db, audience.clone()).await);
+        assert_eq!(rebuilt.0, held.0, "{audience}: covered slot");
+        assert_eq!(rebuilt.1, held.1, "{audience}: records");
+    }
+    let pins = crate::tests::contents(scratch)["pins"].clone();
+    assert_eq!(pins, crate::tests::contents(&holder.db)["pins"]);
+    assert!(format!("{pins:?}").contains("alpha two"), "the fill read the store's note: {pins:?}");
+    let held = body_of(&counted_frames(&holder.db, Audience::Circle(garden())).await).1;
+    assert_eq!(
+        held.iter().any(|record| record.starts_with("Loss")),
+        drops,
+        "late writes are kept as lost values when the migration drops them"
+    );
+    assert!(
+        !rebuild.scratch.audience_database_path().exists(),
+        "the per-audience check's database is gone"
+    );
+    rebuild.discard().await.unwrap();
+    holder.db.close().await.unwrap();
+    app.close().await.unwrap();
+}
+
+/// The migration drops the late writes of the old version.
+#[tokio::test]
+async fn a_rebuilt_circle_is_the_circle_of_a_device_that_held_it_and_dropped_old_writes() {
+    a_rebuilt_circle_is_the_circle_of_a_device_that_held_it_and_migrated(OldWrites::Drop, true)
+        .await;
+}
+
+/// The migration converts the late writes of the old version.
+#[tokio::test]
+async fn a_rebuilt_circle_is_the_circle_of_a_device_that_held_it_and_converted_old_writes() {
+    a_rebuilt_circle_is_the_circle_of_a_device_that_held_it_and_migrated(convert(), false).await;
 }
 
 fn open_error(error: RebuildError) -> crate::DbError {

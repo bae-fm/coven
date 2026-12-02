@@ -20,65 +20,102 @@ fn independent(name: &str) -> SyncedTable {
     SyncedTable::new(name, RowIdentity::IndependentUuid)
 }
 
-#[tokio::test]
-async fn set_default_is_refused_on_open_and_after_migrating() {
-    for (child_synced, parent_synced) in [(true, true), (true, false), (false, true)] {
-        for action in ["ON DELETE SET DEFAULT", "ON DELETE CASCADE ON UPDATE SET DEFAULT"] {
-            for default in ["", "DEFAULT 'fallback'", "NOT NULL DEFAULT 'fallback'"] {
-                let store = TestStore::new();
-                let tables = || {
-                    let mut tables = Vec::new();
-                    if child_synced {
-                        tables.push(shared("CHILD"));
-                    }
-                    if parent_synced {
-                        tables.push(shared("PARENT"));
-                    }
-                    tables
-                };
-                let schema = format!("CREATE TABLE Parent(id TEXT NOT NULL PRIMARY KEY); CREATE TABLE Child(id TEXT NOT NULL PRIMARY KEY, parent TEXT {default} REFERENCES pArEnT(id) {action})");
-                let migration_schema = schema.clone();
-                let expected = SchemaError::SetDefault {
-                    table: "Child".into(),
-                    key: "(\"parent\") REFERENCES \"pArEnT\" (\"id\")".into(),
-                };
-                let error = store
-                    .builder(
-                        tables(),
-                        vec![Migration::addition_with(1, "foreign key", move |sql| {
-                            sql.execute_batch(&migration_schema)?;
-                            Ok(())
-                        })],
-                    )
-                    .open()
-                    .await
-                    .err()
-                    .expect("SET DEFAULT must fail migration");
-                assert!(
-                    matches!(database_error(error), DbError::Schema(found) if found == expected)
-                );
-                let db = store.builder(vec![], vec![]).open().await.unwrap();
-                db.inspect_writer(|writer, call| {
-                    assert_eq!(crate::transaction_constants::schema_version(writer, call).unwrap(), 0);
-                    assert_eq!(writer.query_row("SELECT count(*) FROM sqlite_schema WHERE name IN ('Parent','Child')", [], |r| r.get::<_, i64>(0)).unwrap(), 0);
-                    writer.batch(&schema).unwrap();
-                });
-                db.close().await.unwrap();
-                for read_only in [false, true] {
-                    let builder = store.builder(tables(), vec![]);
-                    let error = if read_only {
-                        builder.open_read_only().await.map(|_| ())
-                    } else {
-                        builder.open().await.map(|_| ())
-                    }
-                    .expect_err("SET DEFAULT must fail open");
-                    assert!(
-                        matches!(database_error(error), DbError::Schema(found) if found == expected)
-                    );
-                }
-            }
+/// SET DEFAULT is refused by the migration that adds it and by a later open
+/// of the same schema, for a child and a parent that are synced or not, each
+/// action, and each default of the column.
+async fn set_default_is_refused(
+    child_synced: bool,
+    parent_synced: bool,
+    action: &str,
+    default: &str,
+) {
+    let store = TestStore::new();
+    let tables = || {
+        let mut tables = Vec::new();
+        if child_synced {
+            tables.push(shared("CHILD"));
         }
+        if parent_synced {
+            tables.push(shared("PARENT"));
+        }
+        tables
+    };
+    let schema = format!("CREATE TABLE Parent(id TEXT NOT NULL PRIMARY KEY); CREATE TABLE Child(id TEXT NOT NULL PRIMARY KEY, parent TEXT {default} REFERENCES pArEnT(id) {action})");
+    let migration_schema = schema.clone();
+    let expected = SchemaError::SetDefault {
+        table: "Child".into(),
+        key: "(\"parent\") REFERENCES \"pArEnT\" (\"id\")".into(),
+    };
+    let error = store
+        .builder(
+            tables(),
+            vec![Migration::addition_with(1, "foreign key", move |sql| {
+                sql.execute_batch(&migration_schema)?;
+                Ok(())
+            })],
+        )
+        .open()
+        .await
+        .err()
+        .expect("SET DEFAULT must fail migration");
+    assert!(matches!(database_error(error), DbError::Schema(found) if found == expected));
+    let db = store.builder(vec![], vec![]).open().await.unwrap();
+    db.inspect_writer(|writer, call| {
+        assert_eq!(crate::transaction_constants::schema_version(writer, call).unwrap(), 0);
+        assert_eq!(
+            writer
+                .query_row(
+                    "SELECT count(*) FROM sqlite_schema WHERE name IN ('Parent','Child')",
+                    [],
+                    |r| r.get::<_, i64>(0)
+                )
+                .unwrap(),
+            0
+        );
+        writer.batch(&schema).unwrap();
+    });
+    db.close().await.unwrap();
+    for read_only in [false, true] {
+        let builder = store.builder(tables(), vec![]);
+        let error = if read_only {
+            builder.open_read_only().await.map(|_| ())
+        } else {
+            builder.open().await.map(|_| ())
+        }
+        .expect_err("SET DEFAULT must fail open");
+        assert!(matches!(database_error(error), DbError::Schema(found) if found == expected));
     }
+}
+
+/// One test for each combination, so nextest runs them in parallel.
+macro_rules! set_default_is_refused_on_open_and_after_migrating {
+    ($($name:ident: $child:expr, $parent:expr, $action:expr, $default:expr,)*) => {$(
+        #[tokio::test]
+        async fn $name() {
+            set_default_is_refused($child, $parent, $action, $default).await;
+        }
+    )*};
+}
+
+set_default_is_refused_on_open_and_after_migrating! {
+    set_default_on_delete_is_refused_for_both_synced_with_no_default: true, true, "ON DELETE SET DEFAULT", "",
+    set_default_on_delete_is_refused_for_both_synced_with_a_default: true, true, "ON DELETE SET DEFAULT", "DEFAULT 'fallback'",
+    set_default_on_delete_is_refused_for_both_synced_with_a_not_null_default: true, true, "ON DELETE SET DEFAULT", "NOT NULL DEFAULT 'fallback'",
+    set_default_on_update_after_a_cascading_delete_is_refused_for_both_synced_with_no_default: true, true, "ON DELETE CASCADE ON UPDATE SET DEFAULT", "",
+    set_default_on_update_after_a_cascading_delete_is_refused_for_both_synced_with_a_default: true, true, "ON DELETE CASCADE ON UPDATE SET DEFAULT", "DEFAULT 'fallback'",
+    set_default_on_update_after_a_cascading_delete_is_refused_for_both_synced_with_a_not_null_default: true, true, "ON DELETE CASCADE ON UPDATE SET DEFAULT", "NOT NULL DEFAULT 'fallback'",
+    set_default_on_delete_is_refused_for_a_synced_child_of_a_local_parent_with_no_default: true, false, "ON DELETE SET DEFAULT", "",
+    set_default_on_delete_is_refused_for_a_synced_child_of_a_local_parent_with_a_default: true, false, "ON DELETE SET DEFAULT", "DEFAULT 'fallback'",
+    set_default_on_delete_is_refused_for_a_synced_child_of_a_local_parent_with_a_not_null_default: true, false, "ON DELETE SET DEFAULT", "NOT NULL DEFAULT 'fallback'",
+    set_default_on_update_after_a_cascading_delete_is_refused_for_a_synced_child_of_a_local_parent_with_no_default: true, false, "ON DELETE CASCADE ON UPDATE SET DEFAULT", "",
+    set_default_on_update_after_a_cascading_delete_is_refused_for_a_synced_child_of_a_local_parent_with_a_default: true, false, "ON DELETE CASCADE ON UPDATE SET DEFAULT", "DEFAULT 'fallback'",
+    set_default_on_update_after_a_cascading_delete_is_refused_for_a_synced_child_of_a_local_parent_with_a_not_null_default: true, false, "ON DELETE CASCADE ON UPDATE SET DEFAULT", "NOT NULL DEFAULT 'fallback'",
+    set_default_on_delete_is_refused_for_a_local_child_of_a_synced_parent_with_no_default: false, true, "ON DELETE SET DEFAULT", "",
+    set_default_on_delete_is_refused_for_a_local_child_of_a_synced_parent_with_a_default: false, true, "ON DELETE SET DEFAULT", "DEFAULT 'fallback'",
+    set_default_on_delete_is_refused_for_a_local_child_of_a_synced_parent_with_a_not_null_default: false, true, "ON DELETE SET DEFAULT", "NOT NULL DEFAULT 'fallback'",
+    set_default_on_update_after_a_cascading_delete_is_refused_for_a_local_child_of_a_synced_parent_with_no_default: false, true, "ON DELETE CASCADE ON UPDATE SET DEFAULT", "",
+    set_default_on_update_after_a_cascading_delete_is_refused_for_a_local_child_of_a_synced_parent_with_a_default: false, true, "ON DELETE CASCADE ON UPDATE SET DEFAULT", "DEFAULT 'fallback'",
+    set_default_on_update_after_a_cascading_delete_is_refused_for_a_local_child_of_a_synced_parent_with_a_not_null_default: false, true, "ON DELETE CASCADE ON UPDATE SET DEFAULT", "NOT NULL DEFAULT 'fallback'",
 }
 
 /// Owner-only tables get no exemption from the ordinary schema rules: SET
@@ -796,69 +833,98 @@ async fn nonprimary_reference_migration_preserves_the_previous_database() {
 /// A foreign key may not include a generated column, whatever its action, in
 /// a synced or a local table: merged inputs could compute a parent no write
 /// named, and an action can't assign the column (§9.1).
-#[tokio::test]
-async fn foreign_keys_on_generated_columns_are_refused() {
-    for synced in [false, true] {
-        for kind in ["VIRTUAL", "STORED"] {
-            for (expression, action) in [
-                ("a||b", "ON DELETE CASCADE"),
-                ("'p'", "ON DELETE CASCADE"),
-                ("'p'", "ON DELETE SET NULL"),
-                ("'p'", "ON DELETE CASCADE ON UPDATE SET NULL"),
-                ("'p'", "ON DELETE CASCADE ON UPDATE CASCADE"),
-            ] {
-                let store = TestStore::new();
-                let tables = || {
-                    let mut tables = vec![shared("parent")];
-                    if synced {
-                        tables.push(shared("child"));
-                    }
-                    tables
-                };
-                let schema = format!(
-                    "CREATE TABLE parent(id TEXT NOT NULL PRIMARY KEY);
-                    CREATE TABLE child(id TEXT NOT NULL PRIMARY KEY, a TEXT, b TEXT,
-                    ref TEXT AS ({expression}) {kind} REFERENCES parent(id) {action})"
-                );
-                let refused = |error| {
-                    matches!(database_error(error), DbError::Schema(SchemaError::GeneratedForeignKey { table, column })
-                        if table == "child" && column == "ref")
-                };
-                let migration = schema.clone();
-                let error = store
-                    .builder(
-                        tables(),
-                        vec![Migration::addition_with(1, "generated reference", move |sql| {
-                            sql.execute_batch(&migration)?;
-                            Ok(())
-                        })],
-                    )
-                    .open()
-                    .await
-                    .err()
-                    .expect("a migration may not add a generated reference");
-                assert!(refused(error), "{synced} {kind} {expression} {action}");
-                let db = store.builder(vec![], vec![]).open().await.unwrap();
-                db.inspect_writer(|db, call| {
-                    assert_eq!(crate::transaction_constants::schema_version(db, call).unwrap(), 0);
-                    db.batch(&schema).unwrap();
-                });
-                db.close().await.unwrap();
-                for read_only in [false, true] {
-                    let builder = store.builder(tables(), vec![]);
-                    let result = if read_only {
-                        builder.open_read_only().await.map(|_| ())
-                    } else {
-                        builder.open().await.map(|_| ())
-                    };
-                    assert!(
-                        refused(result.expect_err("a generated reference opens")),
-                        "{synced} {kind} {expression} {action} {read_only}"
-                    );
-                }
-            }
+async fn a_foreign_key_on_a_generated_column_is_refused(
+    synced: bool,
+    kind: &str,
+    expression: &str,
+    action: &str,
+) {
+    let store = TestStore::new();
+    let tables = || {
+        let mut tables = vec![shared("parent")];
+        if synced {
+            tables.push(shared("child"));
         }
+        tables
+    };
+    let schema = format!(
+        "CREATE TABLE parent(id TEXT NOT NULL PRIMARY KEY);
+        CREATE TABLE child(id TEXT NOT NULL PRIMARY KEY, a TEXT, b TEXT,
+        ref TEXT AS ({expression}) {kind} REFERENCES parent(id) {action})"
+    );
+    let refused = |error| {
+        matches!(database_error(error), DbError::Schema(SchemaError::GeneratedForeignKey { table, column })
+            if table == "child" && column == "ref")
+    };
+    let migration = schema.clone();
+    let error = store
+        .builder(
+            tables(),
+            vec![Migration::addition_with(1, "generated reference", move |sql| {
+                sql.execute_batch(&migration)?;
+                Ok(())
+            })],
+        )
+        .open()
+        .await
+        .err()
+        .expect("a migration may not add a generated reference");
+    assert!(refused(error), "{synced} {kind} {expression} {action}");
+    let db = store.builder(vec![], vec![]).open().await.unwrap();
+    db.inspect_writer(|db, call| {
+        assert_eq!(crate::transaction_constants::schema_version(db, call).unwrap(), 0);
+        db.batch(&schema).unwrap();
+    });
+    db.close().await.unwrap();
+    for read_only in [false, true] {
+        let builder = store.builder(tables(), vec![]);
+        let result = if read_only {
+            builder.open_read_only().await.map(|_| ())
+        } else {
+            builder.open().await.map(|_| ())
+        };
+        assert!(
+            refused(result.expect_err("a generated reference opens")),
+            "{synced} {kind} {expression} {action} {read_only}"
+        );
     }
+}
+
+/// One test for each way the child is declared, so nextest runs them in
+/// parallel.
+macro_rules! foreign_keys_on_generated_columns_are_refused {
+    ($($name:ident: $synced:expr, $kind:expr, $expression:expr, $action:expr,)*) => {$(
+        #[tokio::test]
+        async fn $name() {
+            a_foreign_key_on_a_generated_column_is_refused(
+                $synced, $kind, $expression, $action,
+            )
+            .await;
+        }
+    )*};
+}
+
+foreign_keys_on_generated_columns_are_refused! {
+    a_virtual_generated_reference_from_two_inputs_on_a_local_child_with_delete_cascade_is_refused: false, "VIRTUAL", "a||b", "ON DELETE CASCADE",
+    a_virtual_generated_reference_from_a_constant_on_a_local_child_with_delete_cascade_is_refused: false, "VIRTUAL", "'p'", "ON DELETE CASCADE",
+    a_virtual_generated_reference_from_a_constant_on_a_local_child_with_delete_set_null_is_refused: false, "VIRTUAL", "'p'", "ON DELETE SET NULL",
+    a_virtual_generated_reference_from_a_constant_on_a_local_child_with_update_set_null_is_refused: false, "VIRTUAL", "'p'", "ON DELETE CASCADE ON UPDATE SET NULL",
+    a_virtual_generated_reference_from_a_constant_on_a_local_child_with_update_cascade_is_refused: false, "VIRTUAL", "'p'", "ON DELETE CASCADE ON UPDATE CASCADE",
+    a_stored_generated_reference_from_two_inputs_on_a_local_child_with_delete_cascade_is_refused: false, "STORED", "a||b", "ON DELETE CASCADE",
+    a_stored_generated_reference_from_a_constant_on_a_local_child_with_delete_cascade_is_refused: false, "STORED", "'p'", "ON DELETE CASCADE",
+    a_stored_generated_reference_from_a_constant_on_a_local_child_with_delete_set_null_is_refused: false, "STORED", "'p'", "ON DELETE SET NULL",
+    a_stored_generated_reference_from_a_constant_on_a_local_child_with_update_set_null_is_refused: false, "STORED", "'p'", "ON DELETE CASCADE ON UPDATE SET NULL",
+    a_stored_generated_reference_from_a_constant_on_a_local_child_with_update_cascade_is_refused: false, "STORED", "'p'", "ON DELETE CASCADE ON UPDATE CASCADE",
+    a_virtual_generated_reference_from_two_inputs_on_a_synced_child_with_delete_cascade_is_refused: true, "VIRTUAL", "a||b", "ON DELETE CASCADE",
+    a_virtual_generated_reference_from_a_constant_on_a_synced_child_with_delete_cascade_is_refused: true, "VIRTUAL", "'p'", "ON DELETE CASCADE",
+    a_virtual_generated_reference_from_a_constant_on_a_synced_child_with_delete_set_null_is_refused: true, "VIRTUAL", "'p'", "ON DELETE SET NULL",
+    a_virtual_generated_reference_from_a_constant_on_a_synced_child_with_update_set_null_is_refused: true, "VIRTUAL", "'p'", "ON DELETE CASCADE ON UPDATE SET NULL",
+    a_virtual_generated_reference_from_a_constant_on_a_synced_child_with_update_cascade_is_refused: true, "VIRTUAL", "'p'", "ON DELETE CASCADE ON UPDATE CASCADE",
+    a_stored_generated_reference_from_two_inputs_on_a_synced_child_with_delete_cascade_is_refused: true, "STORED", "a||b", "ON DELETE CASCADE",
+    a_stored_generated_reference_from_a_constant_on_a_synced_child_with_delete_cascade_is_refused: true, "STORED", "'p'", "ON DELETE CASCADE",
+    a_stored_generated_reference_from_a_constant_on_a_synced_child_with_delete_set_null_is_refused: true, "STORED", "'p'", "ON DELETE SET NULL",
+    a_stored_generated_reference_from_a_constant_on_a_synced_child_with_update_set_null_is_refused: true, "STORED", "'p'", "ON DELETE CASCADE ON UPDATE SET NULL",
+    a_stored_generated_reference_from_a_constant_on_a_synced_child_with_update_cascade_is_refused: true, "STORED", "'p'", "ON DELETE CASCADE ON UPDATE CASCADE",
 }
 
 /// Only names SQLite reserves, those starting `sqlite_` in any case, are

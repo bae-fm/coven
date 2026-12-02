@@ -33,49 +33,101 @@ async fn app_statements_cannot_read_or_mutate_internal_objects() {
     }
 }
 
-#[tokio::test]
-async fn reserved_prefixes_cover_every_app_object_and_rename_destination() {
-    for prefix in ["_coven_", "_CoVeN_", "coven_", "CoVeN_"] {
-        for statement in [
-            "CREATE TABLE {name}(x)",
-            "CREATE TEMP TABLE {name}(x)",
-            "CREATE VIRTUAL TABLE {name} USING fts5(x)",
-            "CREATE INDEX {name} ON local(x)",
-            "CREATE TEMP TABLE scratch(x); CREATE INDEX {name} ON scratch(x)",
-            "CREATE TRIGGER {name} AFTER INSERT ON local BEGIN SELECT 1; END",
-            "CREATE TEMP TRIGGER {name} AFTER INSERT ON local BEGIN SELECT 1; END",
-            "CREATE VIEW {name} AS SELECT x FROM local",
-            "CREATE TEMP VIEW {name} AS SELECT x FROM local",
-            "ALTER TABLE local RENAME TO {name}",
-            "ALTER TABLE local RENAME TO \"{name}\"",
-            "ALTER TABLE local RENAME TO [{name}]",
-            "ALTER TABLE local RENAME TO `{name}`",
-            "ALTER TABLE local RENAME TO '{name}'",
-        ] {
-            let name = format!("{prefix}private");
-            let operation = statement.replace("{name}", &name);
-            let store = TestStore::new();
-            let error = store
-                .builder(
-                    vec![],
-                    vec![Migration::addition_with(1, "reserved name", move |sql| {
-                        sql.execute_batch("CREATE TABLE local(x NOT NULL PRIMARY KEY)")?;
-                        sql.execute_batch(&operation)?;
-                        Ok(())
-                    })],
-                )
-                .open()
-                .await
-                .err()
-                .expect("coven refuses an object with a reserved name");
-            let error = database_error(error);
-            assert!(
-                matches!(&error, DbError::InternalTable { table } if table.eq_ignore_ascii_case(&name)),
-                "{prefix}: {statement}: {error:?}",
-                statement = statement.replace("{name}", &name)
-            );
+/// An object or rename destination named with a reserved prefix is refused,
+/// whatever the statement and the prefix's letter case.
+async fn a_reserved_name_is_refused(prefix: &str, statement: &str) {
+    let name = format!("{prefix}private");
+    let operation = statement.replace("{name}", &name);
+    let store = TestStore::new();
+    let error = store
+        .builder(
+            vec![],
+            vec![Migration::addition_with(1, "reserved name", move |sql| {
+                sql.execute_batch("CREATE TABLE local(x NOT NULL PRIMARY KEY)")?;
+                sql.execute_batch(&operation)?;
+                Ok(())
+            })],
+        )
+        .open()
+        .await
+        .err()
+        .expect("coven refuses an object with a reserved name");
+    let error = database_error(error);
+    assert!(
+        matches!(&error, DbError::InternalTable { table } if table.eq_ignore_ascii_case(&name)),
+        "{prefix}: {statement}: {error:?}",
+        statement = statement.replace("{name}", &name)
+    );
+}
+
+/// One test for each prefix and each statement that makes or renames an
+/// object, so nextest runs them in parallel.
+macro_rules! reserved_prefixes_cover_every_app_object_and_rename_destination {
+    ($($name:ident: $prefix:expr, $statement:expr,)*) => {$(
+        #[tokio::test]
+        async fn $name() {
+            a_reserved_name_is_refused($prefix, $statement).await;
         }
-    }
+    )*};
+}
+
+reserved_prefixes_cover_every_app_object_and_rename_destination! {
+    the_underscore_coven_prefix_is_refused_by_create_table: "_coven_", "CREATE TABLE {name}(x)",
+    the_underscore_coven_prefix_is_refused_by_create_temp_table: "_coven_", "CREATE TEMP TABLE {name}(x)",
+    the_underscore_coven_prefix_is_refused_by_create_virtual_table: "_coven_", "CREATE VIRTUAL TABLE {name} USING fts5(x)",
+    the_underscore_coven_prefix_is_refused_by_create_index: "_coven_", "CREATE INDEX {name} ON local(x)",
+    the_underscore_coven_prefix_is_refused_by_create_index_on_a_temp_table: "_coven_", "CREATE TEMP TABLE scratch(x); CREATE INDEX {name} ON scratch(x)",
+    the_underscore_coven_prefix_is_refused_by_create_trigger: "_coven_", "CREATE TRIGGER {name} AFTER INSERT ON local BEGIN SELECT 1; END",
+    the_underscore_coven_prefix_is_refused_by_create_temp_trigger: "_coven_", "CREATE TEMP TRIGGER {name} AFTER INSERT ON local BEGIN SELECT 1; END",
+    the_underscore_coven_prefix_is_refused_by_create_view: "_coven_", "CREATE VIEW {name} AS SELECT x FROM local",
+    the_underscore_coven_prefix_is_refused_by_create_temp_view: "_coven_", "CREATE TEMP VIEW {name} AS SELECT x FROM local",
+    the_underscore_coven_prefix_is_refused_by_rename_to_a_bare_name: "_coven_", "ALTER TABLE local RENAME TO {name}",
+    the_underscore_coven_prefix_is_refused_by_rename_to_a_double_quoted_name: "_coven_", "ALTER TABLE local RENAME TO \"{name}\"",
+    the_underscore_coven_prefix_is_refused_by_rename_to_a_bracketed_name: "_coven_", "ALTER TABLE local RENAME TO [{name}]",
+    the_underscore_coven_prefix_is_refused_by_rename_to_a_backticked_name: "_coven_", "ALTER TABLE local RENAME TO `{name}`",
+    the_underscore_coven_prefix_is_refused_by_rename_to_a_string_name: "_coven_", "ALTER TABLE local RENAME TO '{name}'",
+    the_mixed_case_underscore_coven_prefix_is_refused_by_create_table: "_CoVeN_", "CREATE TABLE {name}(x)",
+    the_mixed_case_underscore_coven_prefix_is_refused_by_create_temp_table: "_CoVeN_", "CREATE TEMP TABLE {name}(x)",
+    the_mixed_case_underscore_coven_prefix_is_refused_by_create_virtual_table: "_CoVeN_", "CREATE VIRTUAL TABLE {name} USING fts5(x)",
+    the_mixed_case_underscore_coven_prefix_is_refused_by_create_index: "_CoVeN_", "CREATE INDEX {name} ON local(x)",
+    the_mixed_case_underscore_coven_prefix_is_refused_by_create_index_on_a_temp_table: "_CoVeN_", "CREATE TEMP TABLE scratch(x); CREATE INDEX {name} ON scratch(x)",
+    the_mixed_case_underscore_coven_prefix_is_refused_by_create_trigger: "_CoVeN_", "CREATE TRIGGER {name} AFTER INSERT ON local BEGIN SELECT 1; END",
+    the_mixed_case_underscore_coven_prefix_is_refused_by_create_temp_trigger: "_CoVeN_", "CREATE TEMP TRIGGER {name} AFTER INSERT ON local BEGIN SELECT 1; END",
+    the_mixed_case_underscore_coven_prefix_is_refused_by_create_view: "_CoVeN_", "CREATE VIEW {name} AS SELECT x FROM local",
+    the_mixed_case_underscore_coven_prefix_is_refused_by_create_temp_view: "_CoVeN_", "CREATE TEMP VIEW {name} AS SELECT x FROM local",
+    the_mixed_case_underscore_coven_prefix_is_refused_by_rename_to_a_bare_name: "_CoVeN_", "ALTER TABLE local RENAME TO {name}",
+    the_mixed_case_underscore_coven_prefix_is_refused_by_rename_to_a_double_quoted_name: "_CoVeN_", "ALTER TABLE local RENAME TO \"{name}\"",
+    the_mixed_case_underscore_coven_prefix_is_refused_by_rename_to_a_bracketed_name: "_CoVeN_", "ALTER TABLE local RENAME TO [{name}]",
+    the_mixed_case_underscore_coven_prefix_is_refused_by_rename_to_a_backticked_name: "_CoVeN_", "ALTER TABLE local RENAME TO `{name}`",
+    the_mixed_case_underscore_coven_prefix_is_refused_by_rename_to_a_string_name: "_CoVeN_", "ALTER TABLE local RENAME TO '{name}'",
+    the_coven_prefix_is_refused_by_create_table: "coven_", "CREATE TABLE {name}(x)",
+    the_coven_prefix_is_refused_by_create_temp_table: "coven_", "CREATE TEMP TABLE {name}(x)",
+    the_coven_prefix_is_refused_by_create_virtual_table: "coven_", "CREATE VIRTUAL TABLE {name} USING fts5(x)",
+    the_coven_prefix_is_refused_by_create_index: "coven_", "CREATE INDEX {name} ON local(x)",
+    the_coven_prefix_is_refused_by_create_index_on_a_temp_table: "coven_", "CREATE TEMP TABLE scratch(x); CREATE INDEX {name} ON scratch(x)",
+    the_coven_prefix_is_refused_by_create_trigger: "coven_", "CREATE TRIGGER {name} AFTER INSERT ON local BEGIN SELECT 1; END",
+    the_coven_prefix_is_refused_by_create_temp_trigger: "coven_", "CREATE TEMP TRIGGER {name} AFTER INSERT ON local BEGIN SELECT 1; END",
+    the_coven_prefix_is_refused_by_create_view: "coven_", "CREATE VIEW {name} AS SELECT x FROM local",
+    the_coven_prefix_is_refused_by_create_temp_view: "coven_", "CREATE TEMP VIEW {name} AS SELECT x FROM local",
+    the_coven_prefix_is_refused_by_rename_to_a_bare_name: "coven_", "ALTER TABLE local RENAME TO {name}",
+    the_coven_prefix_is_refused_by_rename_to_a_double_quoted_name: "coven_", "ALTER TABLE local RENAME TO \"{name}\"",
+    the_coven_prefix_is_refused_by_rename_to_a_bracketed_name: "coven_", "ALTER TABLE local RENAME TO [{name}]",
+    the_coven_prefix_is_refused_by_rename_to_a_backticked_name: "coven_", "ALTER TABLE local RENAME TO `{name}`",
+    the_coven_prefix_is_refused_by_rename_to_a_string_name: "coven_", "ALTER TABLE local RENAME TO '{name}'",
+    the_mixed_case_coven_prefix_is_refused_by_create_table: "CoVeN_", "CREATE TABLE {name}(x)",
+    the_mixed_case_coven_prefix_is_refused_by_create_temp_table: "CoVeN_", "CREATE TEMP TABLE {name}(x)",
+    the_mixed_case_coven_prefix_is_refused_by_create_virtual_table: "CoVeN_", "CREATE VIRTUAL TABLE {name} USING fts5(x)",
+    the_mixed_case_coven_prefix_is_refused_by_create_index: "CoVeN_", "CREATE INDEX {name} ON local(x)",
+    the_mixed_case_coven_prefix_is_refused_by_create_index_on_a_temp_table: "CoVeN_", "CREATE TEMP TABLE scratch(x); CREATE INDEX {name} ON scratch(x)",
+    the_mixed_case_coven_prefix_is_refused_by_create_trigger: "CoVeN_", "CREATE TRIGGER {name} AFTER INSERT ON local BEGIN SELECT 1; END",
+    the_mixed_case_coven_prefix_is_refused_by_create_temp_trigger: "CoVeN_", "CREATE TEMP TRIGGER {name} AFTER INSERT ON local BEGIN SELECT 1; END",
+    the_mixed_case_coven_prefix_is_refused_by_create_view: "CoVeN_", "CREATE VIEW {name} AS SELECT x FROM local",
+    the_mixed_case_coven_prefix_is_refused_by_create_temp_view: "CoVeN_", "CREATE TEMP VIEW {name} AS SELECT x FROM local",
+    the_mixed_case_coven_prefix_is_refused_by_rename_to_a_bare_name: "CoVeN_", "ALTER TABLE local RENAME TO {name}",
+    the_mixed_case_coven_prefix_is_refused_by_rename_to_a_double_quoted_name: "CoVeN_", "ALTER TABLE local RENAME TO \"{name}\"",
+    the_mixed_case_coven_prefix_is_refused_by_rename_to_a_bracketed_name: "CoVeN_", "ALTER TABLE local RENAME TO [{name}]",
+    the_mixed_case_coven_prefix_is_refused_by_rename_to_a_backticked_name: "CoVeN_", "ALTER TABLE local RENAME TO `{name}`",
+    the_mixed_case_coven_prefix_is_refused_by_rename_to_a_string_name: "CoVeN_", "ALTER TABLE local RENAME TO '{name}'",
 }
 
 #[tokio::test]
@@ -225,68 +277,95 @@ async fn a_temporary_trigger_cannot_impersonate_a_declared_shared_trigger() {
     assert!(matches!(database_error(error), DbError::StatementForbidden { .. }));
 }
 
-#[tokio::test]
-async fn hidden_rowid_assignments_are_refused_in_writes_and_migrations() {
-    for key in [
-        "id TEXT NOT NULL PRIMARY KEY",
-        "id INT NOT NULL PRIMARY KEY",
-        "id INTEGER NOT NULL PRIMARY KEY DESC",
-    ] {
-        for column in ["rowid", "_rowid_", "oid", "\"RoWiD\"", "[OID]", "`_rowid_`", "'rowid'"] {
-            let operation = format!("UPDATE items SET {column}=2");
-            let store = TestStore::new();
-            let schema=format!("CREATE TABLE items({key},value TEXT); INSERT INTO items(id,value) VALUES(1,'original')");
-            let migration_schema = schema.clone();
-            let migration_operation = operation.clone();
-            let error = store
-                .builder(
-                    vec![],
-                    vec![Migration::addition_with(1, "forbidden rowid", move |sql| {
-                        sql.execute_batch(&migration_schema)?;
-                        sql.execute_batch(&migration_operation)?;
-                        Ok(())
-                    })],
-                )
-                .open()
-                .await
-                .err()
-                .unwrap();
-            assert!(
-                matches!(
-                    database_error(error),
-                    DbError::StatementForbidden { operation: "changing a hidden rowid" }
-                ),
-                "migration: {key}: {operation}"
-            );
-            let db = store
-                .builder(
-                    vec![],
-                    vec![Migration::addition_with(1, "schema", move |sql| {
-                        sql.execute_batch(&schema)?;
-                        Ok(())
-                    })],
-                )
-                .open()
-                .await
-                .unwrap();
-            let statement = operation.clone();
-            let error = db
-                .write(move |sql| {
-                    sql.execute(&statement, [])?;
-                    Ok(())
-                })
-                .await
-                .unwrap_err();
-            assert!(
-                matches!(
-                    error,
-                    DbError::StatementForbidden { operation: "changing a hidden rowid" }
-                ),
-                "write: {key}: {operation}: {error:?}"
-            );
-            db.close().await.unwrap();
+/// A hidden rowid is refused as an assignment, in a migration and in a write,
+/// however the table's key and the column's name are written.
+async fn a_hidden_rowid_assignment_is_refused(key: &str, column: &str) {
+    let operation = format!("UPDATE items SET {column}=2");
+    let store = TestStore::new();
+    let schema = format!(
+        "CREATE TABLE items({key},value TEXT); INSERT INTO items(id,value) VALUES(1,'original')"
+    );
+    let migration_schema = schema.clone();
+    let migration_operation = operation.clone();
+    let error = store
+        .builder(
+            vec![],
+            vec![Migration::addition_with(1, "forbidden rowid", move |sql| {
+                sql.execute_batch(&migration_schema)?;
+                sql.execute_batch(&migration_operation)?;
+                Ok(())
+            })],
+        )
+        .open()
+        .await
+        .err()
+        .unwrap();
+    assert!(
+        matches!(
+            database_error(error),
+            DbError::StatementForbidden { operation: "changing a hidden rowid" }
+        ),
+        "migration: {key}: {operation}"
+    );
+    let db = store
+        .builder(
+            vec![],
+            vec![Migration::addition_with(1, "schema", move |sql| {
+                sql.execute_batch(&schema)?;
+                Ok(())
+            })],
+        )
+        .open()
+        .await
+        .unwrap();
+    let statement = operation.clone();
+    let error = db
+        .write(move |sql| {
+            sql.execute(&statement, [])?;
+            Ok(())
+        })
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(error, DbError::StatementForbidden { operation: "changing a hidden rowid" }),
+        "write: {key}: {operation}: {error:?}"
+    );
+    db.close().await.unwrap();
+}
+
+/// One test for each key and each spelling of the hidden rowid's name, so
+/// nextest runs them in parallel.
+macro_rules! hidden_rowid_assignments_are_refused_in_writes_and_migrations {
+    ($($name:ident: $key:expr, $column:expr,)*) => {$(
+        #[tokio::test]
+        async fn $name() {
+            a_hidden_rowid_assignment_is_refused($key, $column).await;
         }
-    }
+    )*};
+}
+
+hidden_rowid_assignments_are_refused_in_writes_and_migrations! {
+    hidden_rowid_assignments_are_refused_on_a_text_key_named_rowid: "id TEXT NOT NULL PRIMARY KEY", "rowid",
+    hidden_rowid_assignments_are_refused_on_a_text_key_named_underscored_rowid: "id TEXT NOT NULL PRIMARY KEY", "_rowid_",
+    hidden_rowid_assignments_are_refused_on_a_text_key_named_oid: "id TEXT NOT NULL PRIMARY KEY", "oid",
+    hidden_rowid_assignments_are_refused_on_a_text_key_named_quoted_rowid: "id TEXT NOT NULL PRIMARY KEY", "\"RoWiD\"",
+    hidden_rowid_assignments_are_refused_on_a_text_key_named_bracketed_oid: "id TEXT NOT NULL PRIMARY KEY", "[OID]",
+    hidden_rowid_assignments_are_refused_on_a_text_key_named_backticked_rowid: "id TEXT NOT NULL PRIMARY KEY", "`_rowid_`",
+    hidden_rowid_assignments_are_refused_on_a_text_key_named_string_rowid: "id TEXT NOT NULL PRIMARY KEY", "'rowid'",
+    hidden_rowid_assignments_are_refused_on_an_int_key_named_rowid: "id INT NOT NULL PRIMARY KEY", "rowid",
+    hidden_rowid_assignments_are_refused_on_an_int_key_named_underscored_rowid: "id INT NOT NULL PRIMARY KEY", "_rowid_",
+    hidden_rowid_assignments_are_refused_on_an_int_key_named_oid: "id INT NOT NULL PRIMARY KEY", "oid",
+    hidden_rowid_assignments_are_refused_on_an_int_key_named_quoted_rowid: "id INT NOT NULL PRIMARY KEY", "\"RoWiD\"",
+    hidden_rowid_assignments_are_refused_on_an_int_key_named_bracketed_oid: "id INT NOT NULL PRIMARY KEY", "[OID]",
+    hidden_rowid_assignments_are_refused_on_an_int_key_named_backticked_rowid: "id INT NOT NULL PRIMARY KEY", "`_rowid_`",
+    hidden_rowid_assignments_are_refused_on_an_int_key_named_string_rowid: "id INT NOT NULL PRIMARY KEY", "'rowid'",
+    hidden_rowid_assignments_are_refused_on_a_descending_integer_key_named_rowid: "id INTEGER NOT NULL PRIMARY KEY DESC", "rowid",
+    hidden_rowid_assignments_are_refused_on_a_descending_integer_key_named_underscored_rowid: "id INTEGER NOT NULL PRIMARY KEY DESC", "_rowid_",
+    hidden_rowid_assignments_are_refused_on_a_descending_integer_key_named_oid: "id INTEGER NOT NULL PRIMARY KEY DESC", "oid",
+    hidden_rowid_assignments_are_refused_on_a_descending_integer_key_named_quoted_rowid: "id INTEGER NOT NULL PRIMARY KEY DESC", "\"RoWiD\"",
+    hidden_rowid_assignments_are_refused_on_a_descending_integer_key_named_bracketed_oid: "id INTEGER NOT NULL PRIMARY KEY DESC", "[OID]",
+    hidden_rowid_assignments_are_refused_on_a_descending_integer_key_named_backticked_rowid: "id INTEGER NOT NULL PRIMARY KEY DESC", "`_rowid_`",
+    hidden_rowid_assignments_are_refused_on_a_descending_integer_key_named_string_rowid: "id INTEGER NOT NULL PRIMARY KEY DESC", "'rowid'",
 }
 
 #[tokio::test]
