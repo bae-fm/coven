@@ -5,8 +5,8 @@
 # A test that needs more has an override below, at about three times its time
 # on Windows. Raise a limit only from a CI run's measured times.
 #
-# The limit sits above `HANG_GUARD` (coven_foundation::clock) by at least a
-# period, so a test's own "hung at <step>" report prints first; a test in
+# The limit sits above `HANG_REPORT` (coven_foundation::clock) by at least a
+# period, so a hung process's report of what it waits on prints first; a test in
 # clock_tests.rs fails if the two drift.
 [profile.default]
 slow-timeout = { period = "30s", terminate-after = 3 }

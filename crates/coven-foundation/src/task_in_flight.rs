@@ -4,7 +4,7 @@
 //! Every blocking or task-run operation coven starts goes through
 //! `blocking_completing` or `spawn_completing`, so these record each one by
 //! name while it runs, and the last few that finished. A thread started at
-//! the first operation prints both once, `HANG_GUARD` after it, which is
+//! the first operation prints both once, `HANG_REPORT` after it, which is
 //! before nextest ends the test: an operation still running then is the
 //! stuck one (its state says whether the pool ever started it), and none
 //! running means the test waits on an event in its own async code.
@@ -76,7 +76,7 @@ impl Flight {
                 reason = "the report is a courtesy of a test process"
             )]
             let _ = std::thread::Builder::new().name("coven hang report".into()).spawn(|| {
-                crate::clock::wait_out_hang_guard();
+                crate::clock::wait_out_hang_report();
                 eprintln!("{}", report());
             });
         });

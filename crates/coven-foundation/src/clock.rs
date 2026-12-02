@@ -182,14 +182,18 @@ fn boot_time() -> Duration {
 
 /// How long a test waits on an event before failing instead of hanging.
 /// Every wait it bounds ends on the code's own event, so only code that never
-/// sends it reaches this. It is not a measure of speed, so it sits far above
-/// what any one wait takes on a loaded machine (CI's slowest host, Windows,
-/// ran no test outside the nextest overrides past 30s). nextest ends a test at
-/// the default's `terminate-after` periods in `.config/nextest.toml`, which
-/// stays a period above this so the test's own report of where it hung prints
-/// first; `clock_tests` checks it.
+/// sends it reaches this. It is not a measure of speed: a guard can bound a
+/// whole flow, and the slowest such test took 85s on CI's slowest host, so it
+/// sits far above that.
 #[cfg(any(test, feature = "test-utils"))]
-pub const HANG_GUARD: Duration = Duration::from_secs(60);
+pub const HANG_GUARD: Duration = Duration::from_secs(300);
+
+/// How long a test process runs before its hang report prints. nextest ends a
+/// test at the default's `terminate-after` periods in `.config/nextest.toml`,
+/// which stays a period above this so the report of what the process was
+/// waiting on prints before nextest ends it; `clock_tests` checks it.
+#[cfg(any(test, feature = "test-utils"))]
+pub const HANG_REPORT: Duration = Duration::from_secs(45);
 
 /// `future`'s output, or `None` once `HANG_GUARD` of real time passes
 /// first: a test waiting on the system fails instead of hanging, whatever
@@ -199,11 +203,11 @@ pub async fn within<F: Future>(future: F) -> Option<F::Output> {
     tokio::time::timeout(HANG_GUARD, future).await.ok()
 }
 
-/// Block this thread for `HANG_GUARD` of real time: what a test process's
+/// Block this thread for `HANG_REPORT` of real time: what a test process's
 /// hang report waits out before it prints.
 #[cfg(any(test, feature = "test-utils"))]
-pub fn wait_out_hang_guard() {
-    std::thread::sleep(HANG_GUARD);
+pub fn wait_out_hang_report() {
+    std::thread::sleep(HANG_REPORT);
 }
 
 /// A clock that returns the instant supplied by a test until it is set again.

@@ -1,5 +1,5 @@
 use super::*;
-use crate::clock::HANG_GUARD;
+use crate::clock::{HANG_GUARD, HANG_REPORT};
 
 #[test]
 fn system_clock_is_a_shared_clock() {
@@ -151,7 +151,7 @@ async fn a_closure_clock_refuses_a_wall_wait() {
 }
 
 #[test]
-fn nextest_ends_a_test_a_period_after_the_hang_guard_fires() {
+fn nextest_ends_a_test_a_period_after_the_hang_report() {
     let config = include_str!("../../../.config/nextest.toml");
     let line = config.lines().find(|line| line.starts_with("slow-timeout")).expect("slow-timeout");
     let number = |key: &str| -> u64 {
@@ -163,8 +163,8 @@ fn nextest_ends_a_test_a_period_after_the_hang_guard_fires() {
     let period = Duration::from_secs(number("period"));
     let terminate = period * u32::try_from(number("terminate-after")).unwrap();
     assert!(
-        terminate >= HANG_GUARD + period,
-        "nextest ends a test at {terminate:?}, which leaves the {HANG_GUARD:?} hang guard too little time to report"
+        terminate >= HANG_REPORT + period,
+        "nextest ends a test at {terminate:?}, which leaves the {HANG_REPORT:?} hang report too little time to report"
     );
 }
 
