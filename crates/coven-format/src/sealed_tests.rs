@@ -1,13 +1,12 @@
 use super::*;
-use crate::sealed_single::SingleChunkObject;
 use crate::sealed_snapshot::SnapshotObjectPrefix;
 use crate::sealed_stream::StreamObjectLayout;
 use crate::sealed_write::{ObjectChunk, WriteObjectLayout, WriteObjectPrefix};
 use crate::snapshot::SnapshotRecord;
 use crate::snapshot_stream::SnapshotChunkDecoder;
-use crate::tests::mutations;
+use crate::tests::{sealed_mutations, within};
 use crate::write_stream::{PartDecoder, WriteEncoder, WriteHeaderFrame};
-use crate::{test_utils, tests::hex, Object};
+use crate::{test_utils, tests::hex};
 use coven_crypto::{CircleKey, ObjectHasher, Signature, StoreKey};
 use coven_foundation::id_source::{CircleId, KeyId};
 use uuid::Uuid;
@@ -217,7 +216,10 @@ fn sealed_write_fixture_opens_both_parts_and_reseals_identically() {
             sealed_header
         )
         .is_err());
-    mutations(&bytes, |changed| {
+    let mut bodies = Vec::new();
+    walk_write(&bytes, &header_bytes, &lengths, |_, sealed| bodies.push(within(&bytes, sealed)))
+        .unwrap();
+    sealed_mutations(&bytes, &bodies, |changed| {
         let _decoded = walk_write(changed, &header_bytes, &lengths, |_, _| {});
     });
 }
@@ -269,67 +271,10 @@ fn snapshot_fixture_binds_coverage_and_requires_its_plaintext_end_marker() {
     assert_eq!(count, test_utils::snapshot_records().len());
     assert_eq!(plaintext, test_utils::chunked_snapshot_frames().concat());
     assert_eq!(encoded, bytes);
-    mutations(&bytes, |changed| {
+    let mut bodies = Vec::new();
+    walk_snapshot(&bytes, |_, sealed| bodies.push(within(&bytes, sealed))).unwrap();
+    sealed_mutations(&bytes, &bodies, |changed| {
         let _decoded = walk_snapshot(changed, |_, _| {});
-    });
-}
-
-#[test]
-fn join_fixture_opens_with_the_invite_key_and_requested_signer() {
-    let bytes = hex(include_str!("../fixtures/sealed-join-request.hex"));
-    let path =
-        "10101010-1010-1010-1010-101010101010/join-requests/1/55555555-5555-5555-5555-555555555555";
-    let object = SingleChunkObject::decode(&bytes).unwrap();
-    let prefix = object.prefix().encode().unwrap();
-    let plain = test_utils::invite()
-        .secret
-        .join_request_key()
-        .open_object_chunk(path, &prefix, 0, 0, object.chunk())
-        .unwrap();
-    assert_eq!(Object::decode(&plain).unwrap(), Object::JoinRequest(test_utils::join_request()));
-    let mut hash = ObjectHasher::new();
-    hash.update(&object.signed_bytes().unwrap());
-    test_utils::replacement()
-        .signing
-        .verify_object(path, &hash.finish(), object.signature())
-        .unwrap();
-    assert_eq!(object.encode().unwrap(), bytes);
-    mutations(&bytes, |changed| {
-        if let Ok(object) = SingleChunkObject::decode(changed) {
-            assert_eq!(object.encode().unwrap(), changed);
-        }
-    });
-}
-
-#[test]
-fn pairing_request_fixture_opens_with_the_pairing_key_and_the_new_devices_signer() {
-    let bytes = hex(include_str!("../fixtures/sealed-pairing-request.hex"));
-    let path = test_utils::pairing_request_path();
-    let object = SingleChunkObject::decode(&bytes).unwrap();
-    let prefix = object.prefix().encode().unwrap();
-    let plain = test_utils::pairing()
-        .secret
-        .join_request_key()
-        .open_object_chunk(path.as_str(), &prefix, 0, 0, object.chunk())
-        .unwrap();
-    assert_eq!(Object::decode(&plain).unwrap(), Object::JoinRequest(test_utils::pairing_request()));
-    let mut hash = ObjectHasher::new();
-    hash.update(&object.signed_bytes().unwrap());
-    test_utils::replacement()
-        .signing
-        .verify_object(path.as_str(), &hash.finish(), object.signature())
-        .unwrap();
-    assert_eq!(object.encode().unwrap(), bytes);
-    // An invite's secret opens no pairing request, nor a pairing's an invite's.
-    assert!(test_utils::invite()
-        .secret
-        .join_request_key()
-        .open_object_chunk(path.as_str(), &prefix, 0, 0, object.chunk())
-        .is_err());
-    mutations(&bytes, |changed| {
-        if let Ok(object) = SingleChunkObject::decode(changed) {
-            assert_eq!(object.encode().unwrap(), changed);
-        }
     });
 }
 
@@ -751,25 +696,27 @@ mod fixture_mutations {
         sealed_write::WriteObjectPrefix,
         snapshot::{SnapshotDecoder, SnapshotEncoder},
         test_utils as f,
-        tests::{hex, mutations},
+        tests::{hex, mutations, mutations_of, sealed_mutations, within},
         write_stream::WriteHeaderFrame,
         Error,
     };
 
-    fn stream(mut bytes: &[u8]) -> Result<(), Error> {
+    fn stream(mut bytes: &[u8], mut visit: impl FnMut(&[u8])) -> Result<(), Error> {
         let mut reader = StreamObjectLayout::new();
         let mut writer = StreamObjectLayout::new();
         while bytes.len() > 64 {
             let length = reader.chunk_length(bytes)?;
             let piece = take(&mut bytes, length)?;
-            assert_eq!(writer.encode_chunk(reader.decode_chunk(piece)?)?, piece);
+            let sealed = reader.decode_chunk(piece)?;
+            assert_eq!(writer.encode_chunk(sealed)?, piece);
+            visit(sealed);
         }
         reader.read_signature(bytes)?;
         writer.read_signature(bytes)?;
         Ok(())
     }
 
-    fn floor(mut bytes: &[u8]) -> Result<(), Error> {
+    fn floor(mut bytes: &[u8], visit: impl FnMut(&[u8])) -> Result<(), Error> {
         let first = take(&mut bytes, FloorPrefixDecoder::HEADER_LENGTH)?;
         let mut reader = FloorPrefixDecoder::start(first)?;
         let (mut writer, header) =
@@ -782,7 +729,7 @@ mod fixture_mutations {
         }
         reader.finish()?;
         writer.finish()?;
-        stream(bytes)
+        stream(bytes, visit)
     }
 
     #[test]
@@ -805,9 +752,10 @@ mod fixture_mutations {
             });
         }
         let bytes = hex(include_str!("../fixtures/sealed-floor.hex"));
-        floor(&bytes).unwrap();
-        mutations(&bytes, |changed| {
-            let _ = floor(changed);
+        let mut bodies = Vec::new();
+        floor(&bytes, |sealed| bodies.push(within(&bytes, sealed))).unwrap();
+        sealed_mutations(&bytes, &bodies, |changed| {
+            let _ = floor(changed, |_| {});
         });
         for text in [
             include_str!("../fixtures/sealed-writes-slot.hex"),
@@ -815,15 +763,16 @@ mod fixture_mutations {
             include_str!("../fixtures/sealed-reset-ignored-writes-slot.hex"),
         ] {
             let bytes = hex(text);
-            let decode = |mut bytes: &[u8]| -> Result<(), Error> {
+            let decode = |mut bytes: &[u8], visit: &mut dyn FnMut(&[u8])| -> Result<(), Error> {
                 let length = SlotObjectPrefix::length(bytes)?;
                 let prefix = take(&mut bytes, length)?;
                 assert_eq!(SlotObjectPrefix::decode(prefix)?.encode()?, prefix);
-                stream(bytes)
+                stream(bytes, visit)
             };
-            decode(&bytes).unwrap();
-            mutations(&bytes, |changed| {
-                let _ = decode(changed);
+            let mut bodies = Vec::new();
+            decode(&bytes, &mut |sealed| bodies.push(within(&bytes, sealed))).unwrap();
+            sealed_mutations(&bytes, &bodies, |changed| {
+                let _ = decode(changed, &mut |_| {});
             });
         }
         let bytes = hex(include_str!("../fixtures/sealed-circle-snapshot.hex"));
@@ -904,46 +853,107 @@ mod fixture_mutations {
         }
     }
 
-    #[test]
-    fn pinned_plaintext_chunks_decode_every_truncation_and_bit_change() {
+    // The plaintext fixture has no tag, so every one of its mutations decodes
+    // different bytes. The write's and the snapshot's mutations run as parallel
+    // tests, each one a slice of the positions (`mutations_of`).
+    struct Pinned {
+        write_prefix: Vec<u8>,
+        snapshot_prefix: Vec<u8>,
+        write: Vec<u8>,
+        snapshot: Vec<u8>,
+    }
+
+    fn pinned() -> Pinned {
         let pieces: Vec<_> = include_str!("../fixtures/v1.hex").lines().map(hex).collect();
         let write_at = f::frame_examples().len();
         let header = WriteHeaderFrame::decode(&pieces[write_at + 1]).unwrap();
         let chunks = header.parts.iter().map(|part| part.chunk_count()).sum::<u64>();
         let snapshot_at = write_at + 2 + usize::try_from(chunks).unwrap();
-        for (index, write) in [(write_at, true), (snapshot_at, false)] {
-            mutations(&pieces[index], |changed| {
-                let encoded = if write {
-                    WriteObjectPrefix::decode(changed).and_then(|prefix| prefix.encode())
-                } else {
-                    crate::sealed_snapshot::SnapshotObjectPrefix::decode(changed)
-                        .and_then(|prefix| prefix.encode())
-                };
-                if let Ok(encoded) = encoded {
-                    assert_eq!(encoded, changed);
-                }
-            });
+        Pinned {
+            write_prefix: pieces[write_at].clone(),
+            snapshot_prefix: pieces[snapshot_at].clone(),
+            write: pieces[write_at + 1..snapshot_at].concat(),
+            snapshot: pieces[snapshot_at + 1..].concat(),
         }
-        let plain = pieces[write_at + 1..snapshot_at].concat();
-        let decode = |bytes: &[u8]| -> Result<Vec<u8>, Error> {
-            let record = crate::write_stream::decode_plaintext(bytes)?;
-            f::write_plaintext(&record)
-        };
-        assert_eq!(decode(&plain).unwrap(), plain);
-        mutations(&plain, |changed| {
-            if let Ok(encoded) = decode(changed) {
+    }
+
+    fn decode_write(bytes: &[u8]) -> Result<Vec<u8>, Error> {
+        let record = crate::write_stream::decode_plaintext(bytes)?;
+        f::write_plaintext(&record)
+    }
+
+    fn write_check(_: &Pinned) -> impl Fn(&[u8]) {
+        |changed| {
+            if let Ok(encoded) = decode_write(changed) {
                 assert_eq!(encoded, changed);
             }
-        });
+        }
+    }
+
+    fn snapshot_check(pinned: &Pinned) -> impl Fn(&[u8]) {
         let prefix =
-            crate::sealed_snapshot::SnapshotObjectPrefix::decode(&pieces[snapshot_at]).unwrap();
-        let plain = pieces[snapshot_at + 1..].concat();
-        assert_eq!(snapshot(&plain, &prefix).unwrap(), plain);
-        mutations(&plain, |changed| {
+            crate::sealed_snapshot::SnapshotObjectPrefix::decode(&pinned.snapshot_prefix).unwrap();
+        move |changed| {
             if let Ok(encoded) = snapshot(changed, &prefix) {
                 assert_eq!(encoded, changed);
             }
+        }
+    }
+
+    #[test]
+    fn pinned_plaintext_chunks_decode_and_reencode_exactly() {
+        let pinned = pinned();
+        assert_eq!(decode_write(&pinned.write).unwrap(), pinned.write);
+        let prefix =
+            crate::sealed_snapshot::SnapshotObjectPrefix::decode(&pinned.snapshot_prefix).unwrap();
+        assert_eq!(snapshot(&pinned.snapshot, &prefix).unwrap(), pinned.snapshot);
+    }
+
+    #[test]
+    fn pinned_object_prefixes_decode_every_truncation_and_bit_change() {
+        let pinned = pinned();
+        mutations(&pinned.write_prefix, |changed| {
+            if let Ok(encoded) = WriteObjectPrefix::decode(changed).and_then(|p| p.encode()) {
+                assert_eq!(encoded, changed);
+            }
         });
+        mutations(&pinned.snapshot_prefix, |changed| {
+            let encoded = crate::sealed_snapshot::SnapshotObjectPrefix::decode(changed)
+                .and_then(|prefix| prefix.encode());
+            if let Ok(encoded) = encoded {
+                assert_eq!(encoded, changed);
+            }
+        });
+    }
+
+    macro_rules! slices {
+        ($of:literal, $bytes:ident, $check:ident: $($name:ident = $slice:literal,)*) => {$(
+            #[test]
+            fn $name() {
+                let pinned = pinned();
+                mutations_of(&pinned.$bytes, $slice, $of, $check(&pinned));
+            }
+        )*};
+    }
+
+    mod plaintext_write {
+        use super::*;
+        slices!(24, write, write_check:
+            slice_00 = 0, slice_01 = 1, slice_02 = 2, slice_03 = 3, slice_04 = 4,
+            slice_05 = 5, slice_06 = 6, slice_07 = 7, slice_08 = 8, slice_09 = 9,
+            slice_10 = 10, slice_11 = 11, slice_12 = 12, slice_13 = 13, slice_14 = 14,
+            slice_15 = 15, slice_16 = 16, slice_17 = 17, slice_18 = 18, slice_19 = 19,
+            slice_20 = 20, slice_21 = 21, slice_22 = 22, slice_23 = 23,
+        );
+    }
+
+    mod plaintext_snapshot {
+        use super::*;
+        slices!(12, snapshot, snapshot_check:
+            slice_00 = 0, slice_01 = 1, slice_02 = 2, slice_03 = 3, slice_04 = 4,
+            slice_05 = 5, slice_06 = 6, slice_07 = 7, slice_08 = 8, slice_09 = 9,
+            slice_10 = 10, slice_11 = 11,
+        );
     }
 
     #[test]

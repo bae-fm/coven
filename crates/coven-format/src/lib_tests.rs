@@ -295,12 +295,70 @@ fn malformed_strings_and_keys_remain_distinguishable() {
     ));
 }
 
-pub(super) fn mutations(bytes: &[u8], mut decode: impl FnMut(&[u8])) {
-    for end in 0..bytes.len() {
+pub(super) fn mutations(bytes: &[u8], decode: impl FnMut(&[u8])) {
+    mutations_of(bytes, 0, 1, decode);
+}
+
+/// One of `slices` equal slices of every truncation and single-bit change of
+/// `bytes`: the slice covers the truncations to, and the bit changes of, the
+/// bytes in its share of the positions, and the last slice also appends a byte.
+/// The slices together make exactly the mutations of `mutations`, so a fixture
+/// whose mutations cost seconds runs as parallel tests that each run one slice.
+pub(super) fn mutations_of(
+    bytes: &[u8],
+    slice: usize,
+    slices: usize,
+    mut decode: impl FnMut(&[u8]),
+) {
+    let share = bytes.len() * slice / slices..bytes.len() * (slice + 1) / slices;
+    for end in share.clone() {
         decode(&bytes[..end]);
     }
     let mut changed = bytes.to_vec();
-    for index in 0..bytes.len() {
+    for index in share {
+        for bit in 0..8 {
+            changed[index] ^= 1 << bit;
+            decode(&changed);
+            changed[index] ^= 1 << bit;
+        }
+    }
+    if slice + 1 == slices {
+        changed.push(0);
+        decode(&changed);
+    }
+}
+
+/// The range of `bytes` that `piece`, a slice of it, covers.
+pub(super) fn within(bytes: &[u8], piece: &[u8]) -> std::ops::Range<usize> {
+    let start = (piece.as_ptr() as usize).checked_sub(bytes.as_ptr() as usize).unwrap();
+    assert!(start + piece.len() <= bytes.len());
+    start..start + piece.len()
+}
+
+/// The truncations and single-bit changes of `bytes`, with every position
+/// changed except inside each of `bodies`, the sealed bodies of the object. A
+/// change anywhere in a sealed body fails the same authentication tag check, so
+/// a body changes only at its first, middle and last bytes and in its tag, the
+/// last `FILE_CHUNK_TAG_LEN` bytes. Everything else, the headers, lengths and
+/// frame boundaries, takes every mutation.
+pub(super) fn sealed_mutations(
+    bytes: &[u8],
+    bodies: &[std::ops::Range<usize>],
+    mut decode: impl FnMut(&[u8]),
+) {
+    let mut sampled = vec![true; bytes.len()];
+    for body in bodies {
+        sampled[body.clone()].fill(false);
+        let tag = body.end.saturating_sub(coven_crypto::FILE_CHUNK_TAG_LEN).max(body.start);
+        for index in [body.start, body.start + body.len() / 2].into_iter().chain(tag..body.end) {
+            sampled[index] = true;
+        }
+    }
+    for end in (0..bytes.len()).filter(|&end| sampled[end]) {
+        decode(&bytes[..end]);
+    }
+    let mut changed = bytes.to_vec();
+    for index in (0..bytes.len()).filter(|&index| sampled[index]) {
         for bit in 0..8 {
             changed[index] ^= 1 << bit;
             decode(&changed);

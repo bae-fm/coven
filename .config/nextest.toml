@@ -13,17 +13,12 @@ slow-timeout = { period = "30s", terminate-after = 3 }
 
 # 30 to 57s on Windows.
 [[profile.default.overrides]]
-filter = 'test(=sequence_sync::sequence_read::tests::a_quiet_pass_makes_two_requests_with_twenty_devices) | test(=write::tests::writes_visit_only_indexed_rows_in_a_ten_thousand_row_store) | test(=judge::tests::loaded_history_judges_as_applied_history) | test(=sequence_sync::sequence_snapshots::tests::a_large_snapshot_is_followed_after_k_times_its_size_in_slots) | test(=sequence_sync::sequence_retention::floor_upload::tests::interrupted_floor_parts_and_publication_keep_their_journal_across_reopening) | test(=snapshot_conflicts::tests::random_histories_install_what_replay_gives) | test(=sequence_sync::sequence_snapshots::tests::sealed_slot_bytes_request_the_first_snapshot_while_the_parts_are_below_it) | test(=sequence_sync::sequence_read::tests::a_device_far_behind_finds_the_end_in_logarithmic_existence_checks) | test(=file::tests::file_fixture_opens_and_reseals_each_chunk) | test(=handle::writes::tests::a_concurrent_copy_reads_bytes_whose_record_was_deleted) | test(=connection::live_judging::tests::burst::a_burst_of_writes_to_other_keys_reruns_no_query_of_one_key)'
+filter = 'test(=sequence_sync::sequence_read::tests::a_quiet_pass_makes_two_requests_with_twenty_devices) | test(=write::tests::writes_visit_only_indexed_rows_in_a_ten_thousand_row_store) | test(=judge::tests::loaded_history_judges_as_applied_history) | test(=sequence_sync::sequence_snapshots::tests::a_large_snapshot_is_followed_after_k_times_its_size_in_slots) | test(=sequence_sync::sequence_retention::floor_upload::tests::interrupted_floor_parts_and_publication_keep_their_journal_across_reopening) | test(=snapshot_conflicts::tests::random_histories_install_what_replay_gives) | test(=sequence_sync::sequence_snapshots::tests::sealed_slot_bytes_request_the_first_snapshot_while_the_parts_are_below_it) | test(=sequence_sync::sequence_read::tests::a_device_far_behind_finds_the_end_in_logarithmic_existence_checks) | test(=handle::writes::tests::a_concurrent_copy_reads_bytes_whose_record_was_deleted) | test(=connection::live_judging::tests::burst::a_burst_of_writes_to_other_keys_reruns_no_query_of_one_key)'
 slow-timeout = { period = "60s", terminate-after = 3 }
-
-# 69s on Windows.
-[[profile.default.overrides]]
-filter = 'test(=sealed::tests::fixture_mutations::every_sequence_envelope_fixture_decodes_all_truncations_and_bit_changes)'
-slow-timeout = { period = "60s", terminate-after = 5 }
 
 # 170 to 191s on Windows.
 [[profile.default.overrides]]
-filter = 'test(=sealed::tests::fixture_mutations::pinned_plaintext_chunks_decode_every_truncation_and_bit_change) | test(=download::tests::streams::memory::connected_rows_do_not_retain_the_whole_streamed_write_in_memory) | test(=tests::seeded_whole_system_convergence)'
+filter = 'test(=download::tests::streams::memory::connected_rows_do_not_retain_the_whole_streamed_write_in_memory) | test(=tests::seeded_whole_system_convergence)'
 slow-timeout = { period = "60s", terminate-after = 10 }
 
 # 377s on Windows.

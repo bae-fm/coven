@@ -162,7 +162,14 @@ fn file_fixture_opens_and_reseals_each_chunk() {
     }
     assert_eq!(encoded, bytes);
     assert_eq!(reseal_file(&key, &bytes).unwrap(), bytes);
-    crate::tests::mutations(&bytes, |changed| {
+    let bodies: Vec<_> = (0..header.chunk_count())
+        .map(|index| {
+            let chunk = header.chunk(index).unwrap();
+            chunk.offset as usize
+                ..chunk.offset as usize + chunk.plaintext_length + FILE_CHUNK_TAG_LEN
+        })
+        .collect();
+    crate::tests::sealed_mutations(&bytes, &bodies, |changed| {
         if let Ok(encoded) = reseal_file(&key, changed) {
             assert_eq!(encoded, changed);
         }
