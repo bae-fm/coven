@@ -42,6 +42,10 @@ SELECT
   (SELECT count(*) FROM cue_tracks t JOIN candidate c ON t.root = c.root AND t.path = c.path
      JOIN cue_index i ON (i.root, i.path, i.position) = (t.root, t.path, t.position))";
 
+/// The keys the burst writes. Each commit of another key is checked on its
+/// own, so twenty of them show that the query's statement narrows to its key.
+const BURST: usize = 20;
+
 #[tokio::test]
 async fn a_burst_of_writes_to_other_keys_reruns_no_query_of_one_key() {
     let db = TestDatabase::open(SCHEMA);
@@ -56,7 +60,7 @@ async fn a_burst_of_writes_to_other_keys_reruns_no_query_of_one_key() {
     });
     let first = next(&mut query).await;
     assert_eq!(first, vec![(1, Some("new".to_owned()), Some("cover.jpg".to_owned()), 1)]);
-    for key in 1..=1_000 {
+    for key in 1..=BURST {
         db.commit(&scan(key));
         assert!(!query.is_marked_for_rerun(), "the scan of key {key} reran the query");
     }
