@@ -21,13 +21,12 @@ impl<P: Policy> HostSql<P> {
         self.connection.set_limit(rusqlite::limits::Limit::SQLITE_LIMIT_LENGTH, bytes).unwrap()
     }
 
-    /// Set the most parameters a statement can bind on this connection,
-    /// returning the limit it had. A statement prepared after the call is
-    /// refused when it has more.
-    pub fn set_bound_parameter_limit(&self, parameters: i32) -> i32 {
+    /// Set the most parameters a statement can bind on this connection. A
+    /// statement prepared after the call is refused when it has more.
+    pub fn set_bound_parameter_limit(&self, parameters: i32) {
         self.connection
             .set_limit(rusqlite::limits::Limit::SQLITE_LIMIT_VARIABLE_NUMBER, parameters)
-            .unwrap()
+            .unwrap();
     }
 
     /// End the process with status 86 as the next commit writes the WAL.
