@@ -11,16 +11,18 @@
 [profile.default]
 slow-timeout = { period = "30s", terminate-after = 3 }
 
-# Most of these tests spend their time on a large store or on a loop over
-# cases inside one test: a snapshot grown past a size threshold, 20 devices,
-# 100 passes, 1,000 commits, 16 random histories, 8 fault cases. They keep this
-# limit until each runs a smaller store or one case per test.
+# Each of these tests runs many steps in one test, so its time is the sum of
+# them: a store grown past a size threshold, 20 devices, 100 passes, 1,000
+# commits, a loop over 16 random histories, 8 fault cases or 7 statements, or
+# several sync rounds across devices. It cannot run faster than its steps until
+# it is split into one test for each case or a smaller store.
 [[profile.default.overrides]]
 filter = 'test(=sequence_sync::sequence_read::tests::a_quiet_pass_makes_two_requests_with_twenty_devices) | test(=judge::tests::loaded_history_judges_as_applied_history) | test(=sequence_sync::sequence_snapshots::tests::a_large_snapshot_is_followed_after_k_times_its_size_in_slots) | test(=sequence_sync::sequence_retention::floor_upload::tests::interrupted_floor_parts_and_publication_keep_their_journal_across_reopening) | test(=snapshot_conflicts::tests::random_histories_install_what_replay_gives) | test(=sequence_sync::sequence_snapshots::tests::sealed_slot_bytes_request_the_first_snapshot_while_the_parts_are_below_it) | test(=sequence_sync::sequence_read::tests::a_device_far_behind_finds_the_end_in_logarithmic_existence_checks) | test(=handle::writes::tests::a_concurrent_copy_reads_bytes_whose_record_was_deleted) | test(=connection::live_judging::tests::burst::a_burst_of_writes_to_other_keys_reruns_no_query_of_one_key)'
 slow-timeout = { period = "60s", terminate-after = 3 }
 
 # One test loops over six seeds, and each seed runs 80 random steps across 2 to
-# 4 devices. It keeps this limit until each seed is its own test.
+# 4 devices, so its time is the sum of the six runs. It cannot run faster until
+# each seed is its own test.
 [[profile.default.overrides]]
 filter = 'test(=tests::seeded_whole_system_convergence)'
 slow-timeout = { period = "60s", terminate-after = 10 }
