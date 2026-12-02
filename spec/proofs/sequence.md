@@ -2191,6 +2191,9 @@ Build with `cd spec/proofs/sequence && lake build`; the executable is
 `.lake/build/bin/sequenceRunner`. It reads one JSON object to EOF on stdin and
 prints one JSON answer. Invalid input reports an error on stderr and exits 1.
 `SequenceTests.lean` checks cases through the JSON entry point during the build.
+A `{"kind":"batch","cases":[...]}` object holds cases of any other kind and
+prints an array with each case's answer, in order, so that one process checks
+many histories; a case that fails stops the run with its index in the error.
 All fields below are required; identifiers are natural numbers. The `apply`
 case bounds members by `member_count`; slots, claim numbers and write numbers
 are positive.

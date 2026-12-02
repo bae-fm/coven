@@ -406,4 +406,19 @@ def run (j : Json) : Except String Json := do
   | "circleLifecycle" => SequenceCircles.readCase j
   | _ => throw "unknown case kind"
 
+/-- The runner's entry point. A `batch` holds `cases`, each a case of any other
+kind, and answers an array with the answer of each in order, so that one
+process checks many histories. -/
+def runBatchable (j : Json) : Except String Json := do
+  match j.getObjValAs? String "kind" with
+  | .ok "batch" =>
+    let cases ← j.getObjValAs? (List Json) "cases"
+    let mut answers := #[]
+    for (c, i) in cases.zipIdx do
+      match run c with
+      | .ok answer => answers := answers.push answer
+      | .error e => throw s!"batch case {i}: {e}"
+    return Json.arr answers
+  | _ => run j
+
 end SequenceJson

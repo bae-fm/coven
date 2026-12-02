@@ -780,4 +780,17 @@ def keyCase (slots held current : List Json) : Json := json% {
     (json% [[1, {"name": "Dan", "members": [4], "deleted": null}],
       [2, {"name": "Ben", "members": [2], "deleted": null}]])
 
+-- A batch answers each case as the case alone, in order, and names a failing
+-- case by its index.
+#eval do
+  let a := json% {"kind": "floor", "audiences": []}
+  let b := json% {"kind": "floor", "audiences": [{"parts": true, "announced": true, "coverage": null}]}
+  let batch := json% {"kind": "batch", "cases": [$(a), $(b)]}
+  match SequenceJson.runBatchable batch with
+  | .ok out => equal out (Json.arr #[← run a, ← run b])
+  | .error e => throw (IO.userError e)
+  match SequenceJson.runBatchable (json% {"kind": "batch", "cases": [$(a), {"kind": "nope"}]}) with
+  | .ok _ => throw (IO.userError "a batch with an unknown case was accepted")
+  | .error e => unless e == "batch case 1: unknown case kind" do throw (IO.userError e)
+
 end SequenceTests
