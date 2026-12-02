@@ -1204,10 +1204,10 @@ setting each column whose reference status changes, deletes each hidden row,
 and is newer than every setter it read, so `step` leaves no older setter on
 such a cell. `drop_keeps` covers dropping tables and columns. The schema
 versions, columns as identities across renames, and the converter's check
-are inputs. `judge_tests::loaded_history_judges_as_applied_history` checks
-the Rust side: judging the receipt cases above against history loaded from a
-snapshot gives every verdict and lost value that judging against applied
-history does.
+are inputs. The tests `judge_tests::loaded_history_judges_as_applied_history_in_receipt_case_0`
+to `_17`, one for each receipt case, check the Rust side: judging a receipt
+case above against history loaded from a snapshot gives every verdict and lost
+value that judging against applied history does.
 The `place` mode runs the model's operations on one parent key from each kind
 of view, inserts, updates, deletes, moves, changes at no step in the view and
 beside it, and operations on other rows, and returns the steps they record,
@@ -1329,9 +1329,10 @@ references, CHECK results and claims are in B7. `snapshot_conflicts::rows`
 selects the rows with a reason in SQL, and `coven_merge::recompute` reaches
 their children, parents and rivals; that the result meets `Region` is the
 implementation's obligation, which tests check rather than prove.
-`snapshot_conflicts::tests::random_histories_install_what_replay_gives`
-installs random concurrent histories of a library on a new device, once as
-the snapshot holds them and once with every removal its author made undone,
+Each of the 16 tests `snapshot_conflicts::tests::random_history_N_installs_what_replay_gives`
+installs a random concurrent history of a library, from its own seed, on a new
+device, once as the snapshot holds it and once with every removal its author
+made undone,
 so the device's own seeds and closure must find every row the rules take out:
 deletes whose children the other device kept writing, CHECKs that fail only
 once both devices' cells merge, positions and paths two rows claim. Each

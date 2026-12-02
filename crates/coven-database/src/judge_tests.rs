@@ -682,48 +682,50 @@ pub(crate) fn album_kept(genuine: &WriteRecord) -> WriteRecord {
 /// steps exactly: Ben's device commits each write and a receiver records the
 /// note and track as derived, with SQLite computing the generated columns. A
 /// note whose net change differs from the action is still refused.
-async fn generated_actions(receipt: &mut impl Receipt) {
-    for statement in ALBUM_GONE {
-        let devices =
-            Devices::with(generated_tables(true), generated_tables(false), GENERATED).await;
-        sql(&devices.ben, "INSERT INTO albums(id,title) VALUES('a','Old')").await.unwrap();
-        deliver(&devices.ben, &devices.ana).await;
-        sql(
-            &devices.ana,
-            "INSERT INTO notes(id,album) VALUES('n','a'); INSERT INTO tracks VALUES('t','a')",
-        )
-        .await
-        .unwrap();
-        for to in [&devices.ben, &devices.carol] {
-            deliver(&devices.ben, to).await;
-            deliver(&devices.ana, to).await;
-        }
-        sql(&devices.ben, statement).await.unwrap();
-        let genuine = records(&devices.ben).pop().unwrap();
-        receipt.receive(&devices, &devices.carol, &genuine).await;
-        let derived = ChangeVerdict::Derived(causes(&genuine, &[("albums", "a")]));
-        for row in [store_row("notes", "n"), store_row("tracks", "t")] {
-            assert_eq!(verdict(&devices.carol, &genuine, &row), derived, "{statement}");
-        }
-        assert_eq!(
-            text(&devices.carol, "SELECT pinned || shown FROM notes"),
-            Some("0loose".into()),
-            "{statement}"
-        );
-        let forged = album_kept(&genuine);
-        receipt.receive(&devices, &devices.ana, &forged).await;
-        assert_eq!(
-            verdict(&devices.ana, &forged, &store_row("notes", "n")),
-            not_owner(ANA),
-            "{statement}"
-        );
-        devices.close().await;
+async fn generated_action(statement: &'static str, receipt: &mut impl Receipt) {
+    let devices = Devices::with(generated_tables(true), generated_tables(false), GENERATED).await;
+    sql(&devices.ben, "INSERT INTO albums(id,title) VALUES('a','Old')").await.unwrap();
+    deliver(&devices.ben, &devices.ana).await;
+    sql(
+        &devices.ana,
+        "INSERT INTO notes(id,album) VALUES('n','a'); INSERT INTO tracks VALUES('t','a')",
+    )
+    .await
+    .unwrap();
+    for to in [&devices.ben, &devices.carol] {
+        deliver(&devices.ben, to).await;
+        deliver(&devices.ana, to).await;
     }
+    sql(&devices.ben, statement).await.unwrap();
+    let genuine = records(&devices.ben).pop().unwrap();
+    receipt.receive(&devices, &devices.carol, &genuine).await;
+    let derived = ChangeVerdict::Derived(causes(&genuine, &[("albums", "a")]));
+    for row in [store_row("notes", "n"), store_row("tracks", "t")] {
+        assert_eq!(verdict(&devices.carol, &genuine, &row), derived, "{statement}");
+    }
+    assert_eq!(
+        text(&devices.carol, "SELECT pinned || shown FROM notes"),
+        Some("0loose".into()),
+        "{statement}"
+    );
+    let forged = album_kept(&genuine);
+    receipt.receive(&devices, &devices.ana, &forged).await;
+    assert_eq!(
+        verdict(&devices.ana, &forged, &store_row("notes", "n")),
+        not_owner(ANA),
+        "{statement}"
+    );
+    devices.close().await;
 }
 
 #[tokio::test]
-async fn actions_on_rows_with_generated_columns_match_exactly() {
-    generated_actions(&mut Observed(|_: &StoreDatabase, _: &WriteRecord| {})).await;
+async fn actions_on_rows_with_generated_columns_match_exactly_after_a_delete() {
+    generated_action(ALBUM_GONE[0], &mut Observed(|_: &StoreDatabase, _: &WriteRecord| {})).await;
+}
+
+#[tokio::test]
+async fn actions_on_rows_with_generated_columns_match_exactly_after_a_replace() {
+    generated_action(ALBUM_GONE[1], &mut Observed(|_: &StoreDatabase, _: &WriteRecord| {})).await;
 }
 
 /// The receipts the model comparison checks (`judge_view::tests`), each
@@ -751,84 +753,119 @@ impl<F: FnMut(&StoreDatabase, &WriteRecord)> Receipt for Observed<F> {
     }
 }
 
-/// The receipt cases of [`receipts`], each delivered through `receipt`.
+/// How many receipt cases [`received_case`] has.
+pub(crate) const RECEIPT_CASES: usize = 18;
+
+/// Every receipt case of [`receipts`], one after another, each delivered
+/// through `receipt`.
 pub(crate) async fn received(receipt: &mut impl Receipt) {
-    generated_actions(receipt).await;
-    for statement in [
-        "DELETE FROM tracks WHERE id='t'",
-        "UPDATE keys SET id='8' WHERE id='7'; UPDATE keys SET id='7' WHERE id='8'",
-        "UPDATE reviews SET body='mine' WHERE id='q'; DELETE FROM tracks WHERE id='t'",
-        "DELETE FROM albums WHERE id='a'",
-        "DELETE FROM reviews WHERE id='r'",
-        "DELETE FROM tracks WHERE id='w'",
-        "UPDATE keys SET id='10' WHERE id='9'; INSERT INTO tracks VALUES('new','New')",
-    ] {
-        let devices = Devices::seeded().await;
-        sql(&devices.mallory, statement).await.unwrap();
-        let record = records(&devices.mallory).pop().unwrap();
-        receipt.receive(&devices, &devices.ana, &record).await;
-        devices.close().await;
+    for case in 0..RECEIPT_CASES {
+        received_case(case, receipt).await;
     }
-    let devices = Devices::seeded().await;
-    sql(&devices.mallory, "UPDATE keys SET id='8' WHERE id='7'").await.unwrap();
-    let mut forged = records(&devices.mallory).pop().unwrap();
-    let label =
-        forged.parts[0].rows.iter_mut().find(|row| row.row == store_row("labels", "l7")).unwrap();
-    set(label, "slot", Value::Text("taken".into()));
-    receipt.receive(&devices, &devices.ana, &forged).await;
-    devices.close().await;
-    // A net change of Ben's own track its steps do not end at causes nothing,
-    // so it applies (`checkSteps`).
-    let devices = Devices::seeded().await;
-    sql(&devices.mallory, "UPDATE tracks SET title='kept' WHERE id='s'").await.unwrap();
-    let mut forged = records(&devices.mallory).pop().unwrap();
-    let track = forged.parts[0].rows.first_mut().unwrap();
-    set_net(track, "title", Value::Text("elsewhere".into()));
-    receipt.receive(&devices, &devices.ana, &forged).await;
-    assert_eq!(verdict(&devices.ana, &forged, &store_row("tracks", "s")), ChangeVerdict::Applied);
-    devices.close().await;
-    // Ana's tag holds code 7 as text; Mallory's last write inserts his own
-    // tag before its code, so it names that code by value alone.
-    for statement in [
-        "DELETE FROM codes",
-        "UPDATE codes SET id=8",
-        "INSERT INTO tags VALUES('b','9'); INSERT INTO codes VALUES(9);
-         UPDATE codes SET id=10 WHERE id=9; DELETE FROM codes",
-    ] {
-        let devices = Devices::with(coded(true), coded(false), AFFINITY).await;
-        sql(&devices.ana, "INSERT INTO tags VALUES('k','7'); INSERT INTO codes VALUES(7);")
-            .await
-            .unwrap();
-        deliver(&devices.ana, &devices.mallory).await;
-        deliver(&devices.ana, &devices.carol).await;
-        sql(&devices.mallory, statement).await.unwrap();
-        let record = records(&devices.mallory).pop().unwrap();
-        receipt.receive(&devices, &devices.carol, &record).await;
-        devices.close().await;
+}
+
+/// The write of each of Mallory's receipt cases 2 to 8, in a seeded store.
+const SEEDED_WRITES: [&str; 7] = [
+    "DELETE FROM tracks WHERE id='t'",
+    "UPDATE keys SET id='8' WHERE id='7'; UPDATE keys SET id='7' WHERE id='8'",
+    "UPDATE reviews SET body='mine' WHERE id='q'; DELETE FROM tracks WHERE id='t'",
+    "DELETE FROM albums WHERE id='a'",
+    "DELETE FROM reviews WHERE id='r'",
+    "DELETE FROM tracks WHERE id='w'",
+    "UPDATE keys SET id='10' WHERE id='9'; INSERT INTO tracks VALUES('new','New')",
+];
+
+/// Ana's tag holds code 7 as text; Mallory's last write inserts his own tag
+/// before its code, so it names that code by value alone (receipt cases 11
+/// to 13).
+const BY_VALUE_ALONE: [&str; 3] = [
+    "DELETE FROM codes",
+    "UPDATE codes SET id=8",
+    "INSERT INTO tags VALUES('b','9'); INSERT INTO codes VALUES(9);
+     UPDATE codes SET id=10 WHERE id=9; DELETE FROM codes",
+];
+
+/// Cascades into Ana's track whose columns its artist reference shares
+/// (receipt cases 14 to 16).
+const SHARED_COLUMNS: [&str; 3] = [
+    "UPDATE albums SET id='y' WHERE id='x'",
+    "INSERT INTO artists VALUES('c'); UPDATE albums SET artist='c' WHERE id='x'",
+    "UPDATE albums SET artist='b' WHERE id='x'",
+];
+
+/// Receipt case `case` of `RECEIPT_CASES`, delivered through `receipt`.
+pub(crate) async fn received_case(case: usize, receipt: &mut impl Receipt) {
+    match case {
+        0..=1 => generated_action(ALBUM_GONE[case], receipt).await,
+        2..=8 => {
+            let devices = Devices::seeded().await;
+            sql(&devices.mallory, SEEDED_WRITES[case - 2]).await.unwrap();
+            let record = records(&devices.mallory).pop().unwrap();
+            receipt.receive(&devices, &devices.ana, &record).await;
+            devices.close().await;
+        }
+        9 => {
+            let devices = Devices::seeded().await;
+            sql(&devices.mallory, "UPDATE keys SET id='8' WHERE id='7'").await.unwrap();
+            let mut forged = records(&devices.mallory).pop().unwrap();
+            let label = forged.parts[0]
+                .rows
+                .iter_mut()
+                .find(|row| row.row == store_row("labels", "l7"))
+                .unwrap();
+            set(label, "slot", Value::Text("taken".into()));
+            receipt.receive(&devices, &devices.ana, &forged).await;
+            devices.close().await;
+        }
+        10 => {
+            // A net change of Ben's own track its steps do not end at causes
+            // nothing, so it applies (`checkSteps`).
+            let devices = Devices::seeded().await;
+            sql(&devices.mallory, "UPDATE tracks SET title='kept' WHERE id='s'").await.unwrap();
+            let mut forged = records(&devices.mallory).pop().unwrap();
+            let track = forged.parts[0].rows.first_mut().unwrap();
+            set_net(track, "title", Value::Text("elsewhere".into()));
+            receipt.receive(&devices, &devices.ana, &forged).await;
+            assert_eq!(
+                verdict(&devices.ana, &forged, &store_row("tracks", "s")),
+                ChangeVerdict::Applied
+            );
+            devices.close().await;
+        }
+        11..=13 => {
+            let devices = Devices::with(coded(true), coded(false), AFFINITY).await;
+            sql(&devices.ana, "INSERT INTO tags VALUES('k','7'); INSERT INTO codes VALUES(7);")
+                .await
+                .unwrap();
+            deliver(&devices.ana, &devices.mallory).await;
+            deliver(&devices.ana, &devices.carol).await;
+            sql(&devices.mallory, BY_VALUE_ALONE[case - 11]).await.unwrap();
+            let record = records(&devices.mallory).pop().unwrap();
+            receipt.receive(&devices, &devices.carol, &record).await;
+            devices.close().await;
+        }
+        14..=16 => {
+            let devices = overlap_devices().await;
+            sql(&devices.mallory, SHARED_COLUMNS[case - 14]).await.unwrap();
+            let record = records(&devices.mallory).pop().unwrap();
+            receipt.receive(&devices, &devices.carol, &record).await;
+            devices.close().await;
+        }
+        17 => {
+            let devices = two_parent_devices().await;
+            sql(&devices.mallory, "DELETE FROM tracks").await.unwrap();
+            let genuine = records(&devices.mallory).pop().unwrap();
+            receipt.receive(&devices, &devices.carol, &genuine).await;
+            let forged = inconsistent_root(&genuine);
+            receipt.receive(&devices, &devices.ana, &forged).await;
+            assert!(matches!(
+                verdict(&devices.ana, &forged, &store_row("notes", "n")),
+                ChangeVerdict::Dependent(_)
+            ));
+            devices.close().await;
+        }
+        _ => panic!("no receipt case {case}"),
     }
-    // Cascades into Ana's track whose columns its artist reference shares.
-    for statement in [
-        "UPDATE albums SET id='y' WHERE id='x'",
-        "INSERT INTO artists VALUES('c'); UPDATE albums SET artist='c' WHERE id='x'",
-        "UPDATE albums SET artist='b' WHERE id='x'",
-    ] {
-        let devices = overlap_devices().await;
-        sql(&devices.mallory, statement).await.unwrap();
-        let record = records(&devices.mallory).pop().unwrap();
-        receipt.receive(&devices, &devices.carol, &record).await;
-        devices.close().await;
-    }
-    let devices = two_parent_devices().await;
-    sql(&devices.mallory, "DELETE FROM tracks").await.unwrap();
-    let genuine = records(&devices.mallory).pop().unwrap();
-    receipt.receive(&devices, &devices.carol, &genuine).await;
-    let forged = inconsistent_root(&genuine);
-    receipt.receive(&devices, &devices.ana, &forged).await;
-    assert!(matches!(
-        verdict(&devices.ana, &forged, &store_row("notes", "n")),
-        ChangeVerdict::Dependent(_)
-    ));
-    devices.close().await;
 }
 
 /// Deliver each write to the device holding the case's history and to a
@@ -871,10 +908,40 @@ impl Receipt for LoadedAlike {
 /// judging it against the same history kept from applying it does, in every
 /// receipt case the model comparison checks: the kept records the snapshot
 /// carries serve every source check, foreign-key action and delete's old
-/// values the full records did.
-#[tokio::test]
-async fn loaded_history_judges_as_applied_history() {
+/// values the full records did. Each case is its own test, so nextest runs
+/// them in parallel.
+async fn loaded_history_judges_as_applied_history_in(case: usize) {
     let mut alike = LoadedAlike { compared: 0 };
-    received(&mut alike).await;
-    assert!(alike.compared >= 30, "{} changes compared", alike.compared);
+    received_case(case, &mut alike).await;
+    assert!(alike.compared >= 1, "{} changes compared in case {case}", alike.compared);
+}
+
+macro_rules! loaded_history_judges_as_applied_history {
+    ($($name:ident: $case:expr,)*) => {$(
+        #[tokio::test]
+        async fn $name() {
+            loaded_history_judges_as_applied_history_in($case).await;
+        }
+    )*};
+}
+
+loaded_history_judges_as_applied_history! {
+    loaded_history_judges_as_applied_history_in_receipt_case_0: 0,
+    loaded_history_judges_as_applied_history_in_receipt_case_1: 1,
+    loaded_history_judges_as_applied_history_in_receipt_case_2: 2,
+    loaded_history_judges_as_applied_history_in_receipt_case_3: 3,
+    loaded_history_judges_as_applied_history_in_receipt_case_4: 4,
+    loaded_history_judges_as_applied_history_in_receipt_case_5: 5,
+    loaded_history_judges_as_applied_history_in_receipt_case_6: 6,
+    loaded_history_judges_as_applied_history_in_receipt_case_7: 7,
+    loaded_history_judges_as_applied_history_in_receipt_case_8: 8,
+    loaded_history_judges_as_applied_history_in_receipt_case_9: 9,
+    loaded_history_judges_as_applied_history_in_receipt_case_10: 10,
+    loaded_history_judges_as_applied_history_in_receipt_case_11: 11,
+    loaded_history_judges_as_applied_history_in_receipt_case_12: 12,
+    loaded_history_judges_as_applied_history_in_receipt_case_13: 13,
+    loaded_history_judges_as_applied_history_in_receipt_case_14: 14,
+    loaded_history_judges_as_applied_history_in_receipt_case_15: 15,
+    loaded_history_judges_as_applied_history_in_receipt_case_16: 16,
+    loaded_history_judges_as_applied_history_in_receipt_case_17: 17,
 }

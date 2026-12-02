@@ -356,91 +356,118 @@ async fn a_table_referencing_itself_installs_parents_first() {
 /// row with a reason of its own, both rows of every rival claim, and each row
 /// referencing them (proofs/merge.md B20's `Region`). Every install shows
 /// what its author shows, and running the rules over every row changes
-/// nothing it left.
-#[tokio::test]
-async fn random_histories_install_what_replay_gives() {
-    let mut seed = 0x853c_49e6_748f_ea9bu64;
+/// nothing it left. Each of 16 seeds is its own test, so nextest runs them in
+/// parallel. A seed's history must leave rows the rules take out, or the
+/// comparison of the two installs shows nothing of them. The seeds come from
+/// the first 20 places of a fixed sequence (a start of 0x853c_49e6_748f_ea9b,
+/// then steps of 0x9e37_79b9_7f4a_7c15), skipping the places whose history
+/// leaves none; each test's name carries its place.
+async fn a_random_history_installs_what_replay_gives(seed: u64) {
+    let mut seed = seed;
     let mut pick = move |n: u64| {
         seed ^= seed << 13;
         seed ^= seed >> 7;
         seed ^= seed << 17;
         seed % n
     };
-    let mut removals = 0;
-    for _ in 0..16 {
-        let ids = SequentialIds::new();
-        let [a_store, b_store, c_store, d_store] = [(); 4].map(|()| TestStore::with_ids(&ids));
-        let a = open(&a_store).await;
-        let b = open(&b_store).await;
-        sql(
-            &a,
-            "INSERT INTO releases VALUES('r1','One',NULL,NULL),('r2','Two',1,NULL),('r3','Three',NULL,5);
-             INSERT INTO tracks(id,release_id,position,title,cover) VALUES('t1','r1',1,'a','r2'),('t2','r1',2,'b',NULL),('t3','r2',1,'c','r3'),('t4','r3',1,'d',NULL);
-             INSERT INTO files(id,track_id,path) VALUES('f1','t1','/1'),('f2','t2','/2'),('f3','t3','/3')",
-        )
-        .await
-        .unwrap();
-        publish(&a, &[&a, &b]).await;
-        for (device, name) in [(&a, "a"), (&b, "b")] {
-            for n in 0..14 {
-                let release = format!("r{}", 1 + pick(3));
-                let track = format!("t{}", 1 + pick(4));
-                let statement = match pick(9) {
-                    // New tracks and files often claim a position or a path
-                    // the other device's new row claims too.
-                    0 => format!(
-                        "INSERT INTO tracks(id,release_id,position,title) VALUES('{name}t{n}','{release}',{},'new')",
-                        3 + pick(2)
-                    ),
-                    1 => format!(
-                        "INSERT INTO files(id,track_id,path) VALUES('{name}f{n}','{track}','/{}')",
-                        4 + pick(2)
-                    ),
-                    2 => format!("DELETE FROM releases WHERE id='{release}'"),
-                    // Device a raises first and b lowers last, so the merged
-                    // cells often fail the CHECK neither device's own did.
-                    3 | 4 if name == "a" => {
-                        format!("UPDATE releases SET first={} WHERE id='{release}'", 3 + pick(3))
-                    }
-                    3 | 4 => format!("UPDATE releases SET last={} WHERE id='{release}'", pick(3)),
-                    5 => format!("UPDATE tracks SET position={} WHERE id='{track}'", 1 + pick(3)),
-                    6 => format!("UPDATE tracks SET cover='{release}' WHERE id='{track}'"),
-                    7 => format!("UPDATE tracks SET release_id='{release}' WHERE id='{track}'"),
-                    _ => format!("DELETE FROM tracks WHERE id='{track}'"),
-                };
-                // A statement this device's own state refuses is no write.
-                let _refused = device
-                    .write(move |context| {
-                        context.execute_batch(&statement)?;
-                        Ok(())
-                    })
-                    .await;
-            }
-        }
-        publish(&a, &[&a]).await;
-        publish(&b, &[&a]).await;
-        let snapshot = frames(&a, Audience::Store).await;
-        let (undone, taken_out) = without_rule_losses(&snapshot);
-        removals += usize::from(taken_out > 0);
-        let installed = open(&c_store).await;
-        load_one(
-            &installed,
-            id(Audience::Store),
-            snapshot.prefix.clone(),
-            Cursor::new(snapshot.concat()),
-        )
-        .await
-        .unwrap();
-        assert_installed(&a, &installed, &[Audience::Store]).await;
-        let found = open(&d_store).await;
-        load_one(&found, id(Audience::Store), snapshot.prefix.clone(), Cursor::new(undone))
-            .await
-            .unwrap();
-        assert_installed(&a, &found, &[Audience::Store]).await;
-        for db in [a, b, installed, found] {
-            db.close().await.unwrap();
+    let ids = SequentialIds::new();
+    let [a_store, b_store, c_store, d_store] = [(); 4].map(|()| TestStore::with_ids(&ids));
+    let a = open(&a_store).await;
+    let b = open(&b_store).await;
+    sql(
+        &a,
+        "INSERT INTO releases VALUES('r1','One',NULL,NULL),('r2','Two',1,NULL),('r3','Three',NULL,5);
+         INSERT INTO tracks(id,release_id,position,title,cover) VALUES('t1','r1',1,'a','r2'),('t2','r1',2,'b',NULL),('t3','r2',1,'c','r3'),('t4','r3',1,'d',NULL);
+         INSERT INTO files(id,track_id,path) VALUES('f1','t1','/1'),('f2','t2','/2'),('f3','t3','/3')",
+    )
+    .await
+    .unwrap();
+    publish(&a, &[&a, &b]).await;
+    for (device, name) in [(&a, "a"), (&b, "b")] {
+        for n in 0..14 {
+            let release = format!("r{}", 1 + pick(3));
+            let track = format!("t{}", 1 + pick(4));
+            let statement = match pick(9) {
+                // New tracks and files often claim a position or a path
+                // the other device's new row claims too.
+                0 => format!(
+                    "INSERT INTO tracks(id,release_id,position,title) VALUES('{name}t{n}','{release}',{},'new')",
+                    3 + pick(2)
+                ),
+                1 => format!(
+                    "INSERT INTO files(id,track_id,path) VALUES('{name}f{n}','{track}','/{}')",
+                    4 + pick(2)
+                ),
+                2 => format!("DELETE FROM releases WHERE id='{release}'"),
+                // Device a raises first and b lowers last, so the merged
+                // cells often fail the CHECK neither device's own did.
+                3 | 4 if name == "a" => {
+                    format!("UPDATE releases SET first={} WHERE id='{release}'", 3 + pick(3))
+                }
+                3 | 4 => format!("UPDATE releases SET last={} WHERE id='{release}'", pick(3)),
+                5 => format!("UPDATE tracks SET position={} WHERE id='{track}'", 1 + pick(3)),
+                6 => format!("UPDATE tracks SET cover='{release}' WHERE id='{track}'"),
+                7 => format!("UPDATE tracks SET release_id='{release}' WHERE id='{track}'"),
+                _ => format!("DELETE FROM tracks WHERE id='{track}'"),
+            };
+            // A statement this device's own state refuses is no write.
+            let _refused = device
+                .write(move |context| {
+                    context.execute_batch(&statement)?;
+                    Ok(())
+                })
+                .await;
         }
     }
-    // Most histories leave rows the rules take out.
-    assert!(removals >= 8, "only {removals} histories had removals");
+    publish(&a, &[&a]).await;
+    publish(&b, &[&a]).await;
+    let snapshot = frames(&a, Audience::Store).await;
+    let (undone, taken_out) = without_rule_losses(&snapshot);
+    let installed = open(&c_store).await;
+    load_one(
+        &installed,
+        id(Audience::Store),
+        snapshot.prefix.clone(),
+        Cursor::new(snapshot.concat()),
+    )
+    .await
+    .unwrap();
+    assert_installed(&a, &installed, &[Audience::Store]).await;
+    let found = open(&d_store).await;
+    load_one(&found, id(Audience::Store), snapshot.prefix.clone(), Cursor::new(undone))
+        .await
+        .unwrap();
+    assert_installed(&a, &found, &[Audience::Store]).await;
+    for db in [a, b, installed, found] {
+        db.close().await.unwrap();
+    }
+    assert!(taken_out > 0, "the history left no rows the rules take out");
+}
+
+macro_rules! random_histories_install_what_replay_gives {
+    ($($name:ident: $seed:expr,)*) => {$(
+        #[tokio::test]
+        async fn $name() {
+            a_random_history_installs_what_replay_gives($seed).await;
+        }
+    )*};
+}
+
+random_histories_install_what_replay_gives! {
+    random_history_0_installs_what_replay_gives: 0x853c49e6748fea9b,
+    random_history_1_installs_what_replay_gives: 0x2373c39ff3da66b0,
+    random_history_2_installs_what_replay_gives: 0xc1ab3d597324e2c5,
+    random_history_3_installs_what_replay_gives: 0x5fe2b712f26f5eda,
+    random_history_4_installs_what_replay_gives: 0xfe1a30cc71b9daef,
+    random_history_6_installs_what_replay_gives: 0x3a89243f704ed319,
+    random_history_7_installs_what_replay_gives: 0xd8c09df8ef994f2e,
+    random_history_8_installs_what_replay_gives: 0x76f817b26ee3cb43,
+    random_history_9_installs_what_replay_gives: 0x152f916bee2e4758,
+    random_history_10_installs_what_replay_gives: 0xb3670b256d78c36d,
+    random_history_11_installs_what_replay_gives: 0x519e84deecc33f82,
+    random_history_13_installs_what_replay_gives: 0x8e0d7851eb5837ac,
+    random_history_15_installs_what_replay_gives: 0xca7c6bc4e9ed2fd6,
+    random_history_16_installs_what_replay_gives: 0x68b3e57e6937abeb,
+    random_history_18_installs_what_replay_gives: 0xa522d8f167cca415,
+    random_history_19_installs_what_replay_gives: 0x435a52aae717202a,
 }
