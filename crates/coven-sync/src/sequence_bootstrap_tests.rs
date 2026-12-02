@@ -565,8 +565,12 @@ async fn a_restore_reads_slots_ahead_and_a_quiet_pass_still_sends_one_miss() {
     for slot in 1..=through {
         assert_eq!(reads.iter().filter(|read| **read == slot).count(), 1);
     }
-    // Past the end, at most the reads already in flight find nothing.
-    assert!(reads.len() as u64 <= through + 16, "{reads:?}");
+    // Past the end, the window's reads already in flight find nothing: at
+    // most 16 slots, the first absent one and 15 past it (§21.1). The
+    // restore's last pass then sends its own miss for the first absent slot.
+    let absent: Vec<u64> = reads.iter().copied().filter(|slot| *slot > through).collect();
+    assert!(absent.iter().all(|slot| *slot <= through + 16), "{reads:?}");
+    assert!(absent.len() <= 16 + 1, "{reads:?}");
     let before = slot_reads(&storage).len();
     laptop.sync.pass().await.unwrap();
     assert_eq!(slot_reads(&storage).len(), before + 1);
