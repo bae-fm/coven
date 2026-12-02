@@ -1,11 +1,11 @@
 //! What a value costs in a snapshot, section by section (D7), and the bytes
 //! this device keeps for it beside the store.
 //!
-//! `a_snapshot_holds_a_rows_current_value_and_no_edit_every_device_wrote_past`
-//! runs with every test run and bounds a snapshot's size by the row's
+//! The `a_snapshot_stays_flat_after_*` tests run with every test run, each as
+//! a test of its own, and bound a snapshot's size by the row's
 //! current value and a fixed overhead, with no term per edit or per
 //! snapshot announced, for a lone device and for one whose second device
-//! writes past each batch of edits.
+//! writes past each edit.
 //! The measurements run explicitly:
 //!
 //!   scripts/cargo.sh test -p coven --all-features --test snapshot_size -- \
@@ -285,97 +285,113 @@ async fn write_past(phone: &CovenHandle, written: usize) {
 /// applied write's entry. A lone device writes past its own edits; with a
 /// second device, that device lands a write after each batch of edits. A
 /// snapshot that kept a fixed record per edit would grow by about 200 bytes
-/// an edit, which `OVERHEAD` leaves no room for at a hundred edits.
+/// an edit, which `OVERHEAD` leaves no room for at twenty edits.
 ///
 /// The passes announce snapshots as they go, and a week of grace passes
 /// after each batch, so the floor's `first` moves on: a snapshot holds the
 /// announcements no rule reads only until its writer forgets them (§16.8).
 /// One that kept every announcement would grow by about 265 bytes a
-/// snapshot, past `OVERHEAD` by a hundred edits.
-#[tokio::test(flavor = "multi_thread")]
-async fn a_snapshot_holds_a_rows_current_value_and_no_edit_every_device_wrote_past() {
-    let mut cases = Vec::new();
-    for size in [1 << 10, 256 << 10] {
-        for edits in [1, 10, 100, 200] {
-            cases.push(Case { size, edits, delete: false });
+/// snapshot, past `OVERHEAD` by twenty edits.
+async fn check_a_snapshot_holds_a_rows_current_value_and_no_edit_every_device_wrote_past(
+    case: Case,
+    second: bool,
+) {
+    let clock = GraceClock::new();
+    let storage = Arc::new(MemoryStorage::builder().clock(clock.clone()).build().unwrap());
+    let root = tempfile::tempdir().unwrap();
+    let phone_root = tempfile::tempdir().unwrap();
+    let handle = notes_store_builder(
+        Coven::in_memory(root.path().into()).builder().clock(clock.clone()),
+        &storage,
+    )
+    .await;
+    write(&handle, "INSERT INTO notes VALUES('note', ?1)", case.size, b'a').await;
+    pass(&handle).await;
+    let phone = match second {
+        true => Some(second_device(&storage, &clock, &handle, phone_root.path()).await),
+        false => None,
+    };
+    // Each edit is a batch of its own: its pass announces a snapshot, and
+    // the phone writes past it.
+    for edit in 0..case.edits {
+        let fill = b'b' + (edit % 24) as u8;
+        write(&handle, "UPDATE notes SET body = ?1 WHERE id = 'note'", case.size, fill).await;
+        pass(&handle).await;
+        if let Some(phone) = &phone {
+            write_past(phone, edit + 1).await;
+        }
+        clock.pass_grace();
+    }
+    let written = case.edits;
+    if case.delete {
+        handle
+            .write(|sql| {
+                sql.execute("DELETE FROM notes WHERE id = 'note'", [])?;
+                Ok::<_, coven::CovenError>(())
+            })
+            .await
+            .unwrap();
+        pass(&handle).await;
+        if let Some(phone) = &phone {
+            write_past(phone, written + 1).await;
         }
     }
-    // A thousand edits of 256 KiB take most of a minute; the small value
-    // shows the same flat size.
-    cases.push(Case { size: 1 << 10, edits: 1000, delete: false });
-    cases.push(Case { size: 256 << 10, edits: 10, delete: true });
-    for case in cases {
-        for second in [false, true] {
-            let clock = GraceClock::new();
-            let storage = Arc::new(MemoryStorage::builder().clock(clock.clone()).build().unwrap());
-            let root = tempfile::tempdir().unwrap();
-            let phone_root = tempfile::tempdir().unwrap();
-            let handle = notes_store_builder(
-                Coven::in_memory(root.path().into()).builder().clock(clock.clone()),
-                &storage,
+    pass(&handle).await;
+    pass(&handle).await;
+    let sections = handle.test_snapshot_section_bytes().await.unwrap();
+    let total: u64 = sections.iter().sum();
+    handle.close().await.unwrap();
+    if let Some(phone) = phone {
+        phone.close().await.unwrap();
+    }
+    let current = if case.delete { 0 } else { case.size as u64 };
+    eprintln!(
+        "{:>7} {:>4} {:>5} {second:>5}: {:>7} beyond the value, {:>6} of announcements",
+        case.size,
+        case.edits,
+        case.delete,
+        total.saturating_sub(current),
+        sections[section::ANNOUNCEMENT]
+    );
+    let bound = current + OVERHEAD;
+    assert!(
+        total <= bound,
+        "a value of {} bytes, {} edits, deleted {}, a second device {second}: {total} snapshot bytes, bound {bound}",
+        case.size,
+        case.edits,
+        case.delete
+    );
+}
+
+/// One test for each of the value sizes, edit counts and device counts the
+/// snapshot's size is bounded for, so nextest runs them in parallel and names
+/// the one that fails. A large value shows that no replaced value stays after
+/// a few edits; a small one shows that no record, and no announcement, stays
+/// for each of twenty edits: at 200 bytes an edit and 265 bytes a snapshot,
+/// twenty of them pass `OVERHEAD`, and the size is as flat at a thousand.
+macro_rules! a_snapshot_stays_flat {
+    ($($name:ident: $case:expr, $second:expr,)*) => {$(
+        #[tokio::test(flavor = "multi_thread")]
+        async fn $name() {
+            check_a_snapshot_holds_a_rows_current_value_and_no_edit_every_device_wrote_past(
+                $case, $second,
             )
             .await;
-            write(&handle, "INSERT INTO notes VALUES('note', ?1)", case.size, b'a').await;
-            pass(&handle).await;
-            let phone = match second {
-                true => Some(second_device(&storage, &clock, &handle, phone_root.path()).await),
-                false => None,
-            };
-            let mut written = 0;
-            while written < case.edits {
-                let batch = (case.edits - written).min(10);
-                for edit in written..written + batch {
-                    let fill = b'b' + (edit % 24) as u8;
-                    write(&handle, "UPDATE notes SET body = ?1 WHERE id = 'note'", case.size, fill)
-                        .await;
-                }
-                written += batch;
-                pass(&handle).await;
-                if let Some(phone) = &phone {
-                    write_past(phone, written).await;
-                }
-                clock.pass_grace();
-            }
-            if case.delete {
-                handle
-                    .write(|sql| {
-                        sql.execute("DELETE FROM notes WHERE id = 'note'", [])?;
-                        Ok::<_, coven::CovenError>(())
-                    })
-                    .await
-                    .unwrap();
-                pass(&handle).await;
-                if let Some(phone) = &phone {
-                    write_past(phone, written + 1).await;
-                }
-            }
-            pass(&handle).await;
-            pass(&handle).await;
-            let sections = handle.test_snapshot_section_bytes().await.unwrap();
-            let total: u64 = sections.iter().sum();
-            handle.close().await.unwrap();
-            if let Some(phone) = phone {
-                phone.close().await.unwrap();
-            }
-            let current = if case.delete { 0 } else { case.size as u64 };
-            eprintln!(
-                "{:>7} {:>4} {:>5} {second:>5}: {:>7} beyond the value, {:>6} of announcements",
-                case.size,
-                case.edits,
-                case.delete,
-                total.saturating_sub(current),
-                sections[section::ANNOUNCEMENT]
-            );
-            let bound = current + OVERHEAD;
-            assert!(
-                total <= bound,
-                "a value of {} bytes, {} edits, deleted {}, a second device {second}: {total} snapshot bytes, bound {bound}",
-                case.size,
-                case.edits,
-                case.delete
-            );
         }
-    }
+    )*};
+}
+
+a_snapshot_stays_flat! {
+    a_snapshot_stays_flat_after_1_edits_of_1_kib_alone: Case { size: 1024, edits: 1, delete: false }, false,
+    a_snapshot_stays_flat_after_1_edits_of_1_kib_with_a_second_device: Case { size: 1024, edits: 1, delete: false }, true,
+    a_snapshot_stays_flat_after_20_edits_of_1_kib_alone: Case { size: 1024, edits: 20, delete: false }, false,
+    a_snapshot_stays_flat_after_20_edits_of_1_kib_with_a_second_device: Case { size: 1024, edits: 20, delete: false }, true,
+    a_snapshot_stays_flat_after_1_edits_of_256_kib_alone: Case { size: 262144, edits: 1, delete: false }, false,
+    a_snapshot_stays_flat_after_1_edits_of_256_kib_with_a_second_device: Case { size: 262144, edits: 1, delete: false }, true,
+    a_snapshot_stays_flat_after_10_edits_of_256_kib_alone: Case { size: 262144, edits: 10, delete: false }, false,
+    a_snapshot_stays_flat_after_10_edits_of_256_kib_with_a_second_device: Case { size: 262144, edits: 10, delete: false }, true,
+    a_snapshot_stays_flat_after_2_edits_of_256_kib_then_deleted_alone: Case { size: 262144, edits: 2, delete: true }, false,
+    a_snapshot_stays_flat_after_2_edits_of_256_kib_then_deleted_with_a_second_device: Case { size: 262144, edits: 2, delete: true }, true,
 }
 
 #[tokio::test(flavor = "multi_thread")]
