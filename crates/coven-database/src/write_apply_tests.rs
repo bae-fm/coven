@@ -513,56 +513,48 @@ async fn run_seed(seed: u64) {
     db.close().await.unwrap();
 }
 
-/// Live queries follow the store's own writes and another device's alike,
-/// for each of 40 seeds, each its own test so nextest runs them in parallel.
-macro_rules! live_queries_rerun_whenever_their_results_change {
-    ($($name:ident: $seed:expr,)*) => {$(
-        #[tokio::test]
-        async fn $name() {
-            run_seed($seed).await;
-        }
-    )*};
-}
-
-live_queries_rerun_whenever_their_results_change! {
-    live_queries_rerun_whenever_their_results_change_for_seed_0: 0,
-    live_queries_rerun_whenever_their_results_change_for_seed_1: 1,
-    live_queries_rerun_whenever_their_results_change_for_seed_2: 2,
-    live_queries_rerun_whenever_their_results_change_for_seed_3: 3,
-    live_queries_rerun_whenever_their_results_change_for_seed_4: 4,
-    live_queries_rerun_whenever_their_results_change_for_seed_5: 5,
-    live_queries_rerun_whenever_their_results_change_for_seed_6: 6,
-    live_queries_rerun_whenever_their_results_change_for_seed_7: 7,
-    live_queries_rerun_whenever_their_results_change_for_seed_8: 8,
-    live_queries_rerun_whenever_their_results_change_for_seed_9: 9,
-    live_queries_rerun_whenever_their_results_change_for_seed_10: 10,
-    live_queries_rerun_whenever_their_results_change_for_seed_11: 11,
-    live_queries_rerun_whenever_their_results_change_for_seed_12: 12,
-    live_queries_rerun_whenever_their_results_change_for_seed_13: 13,
-    live_queries_rerun_whenever_their_results_change_for_seed_14: 14,
-    live_queries_rerun_whenever_their_results_change_for_seed_15: 15,
-    live_queries_rerun_whenever_their_results_change_for_seed_16: 16,
-    live_queries_rerun_whenever_their_results_change_for_seed_17: 17,
-    live_queries_rerun_whenever_their_results_change_for_seed_18: 18,
-    live_queries_rerun_whenever_their_results_change_for_seed_19: 19,
-    live_queries_rerun_whenever_their_results_change_for_seed_20: 20,
-    live_queries_rerun_whenever_their_results_change_for_seed_21: 21,
-    live_queries_rerun_whenever_their_results_change_for_seed_22: 22,
-    live_queries_rerun_whenever_their_results_change_for_seed_23: 23,
-    live_queries_rerun_whenever_their_results_change_for_seed_24: 24,
-    live_queries_rerun_whenever_their_results_change_for_seed_25: 25,
-    live_queries_rerun_whenever_their_results_change_for_seed_26: 26,
-    live_queries_rerun_whenever_their_results_change_for_seed_27: 27,
-    live_queries_rerun_whenever_their_results_change_for_seed_28: 28,
-    live_queries_rerun_whenever_their_results_change_for_seed_29: 29,
-    live_queries_rerun_whenever_their_results_change_for_seed_30: 30,
-    live_queries_rerun_whenever_their_results_change_for_seed_31: 31,
-    live_queries_rerun_whenever_their_results_change_for_seed_32: 32,
-    live_queries_rerun_whenever_their_results_change_for_seed_33: 33,
-    live_queries_rerun_whenever_their_results_change_for_seed_34: 34,
-    live_queries_rerun_whenever_their_results_change_for_seed_35: 35,
-    live_queries_rerun_whenever_their_results_change_for_seed_36: 36,
-    live_queries_rerun_whenever_their_results_change_for_seed_37: 37,
-    live_queries_rerun_whenever_their_results_change_for_seed_38: 38,
-    live_queries_rerun_whenever_their_results_change_for_seed_39: 39,
+// Live queries follow the store's own writes and another device's alike,
+// for each of 40 seeds, each its own test so nextest runs them in parallel.
+crate::tests::test_cases! {
+    run_seed;
+    live_queries_rerun_whenever_their_results_change_for_seed_0(0);
+    live_queries_rerun_whenever_their_results_change_for_seed_1(1);
+    live_queries_rerun_whenever_their_results_change_for_seed_2(2);
+    live_queries_rerun_whenever_their_results_change_for_seed_3(3);
+    live_queries_rerun_whenever_their_results_change_for_seed_4(4);
+    live_queries_rerun_whenever_their_results_change_for_seed_5(5);
+    live_queries_rerun_whenever_their_results_change_for_seed_6(6);
+    live_queries_rerun_whenever_their_results_change_for_seed_7(7);
+    live_queries_rerun_whenever_their_results_change_for_seed_8(8);
+    live_queries_rerun_whenever_their_results_change_for_seed_9(9);
+    live_queries_rerun_whenever_their_results_change_for_seed_10(10);
+    live_queries_rerun_whenever_their_results_change_for_seed_11(11);
+    live_queries_rerun_whenever_their_results_change_for_seed_12(12);
+    live_queries_rerun_whenever_their_results_change_for_seed_13(13);
+    live_queries_rerun_whenever_their_results_change_for_seed_14(14);
+    live_queries_rerun_whenever_their_results_change_for_seed_15(15);
+    live_queries_rerun_whenever_their_results_change_for_seed_16(16);
+    live_queries_rerun_whenever_their_results_change_for_seed_17(17);
+    live_queries_rerun_whenever_their_results_change_for_seed_18(18);
+    live_queries_rerun_whenever_their_results_change_for_seed_19(19);
+    live_queries_rerun_whenever_their_results_change_for_seed_20(20);
+    live_queries_rerun_whenever_their_results_change_for_seed_21(21);
+    live_queries_rerun_whenever_their_results_change_for_seed_22(22);
+    live_queries_rerun_whenever_their_results_change_for_seed_23(23);
+    live_queries_rerun_whenever_their_results_change_for_seed_24(24);
+    live_queries_rerun_whenever_their_results_change_for_seed_25(25);
+    live_queries_rerun_whenever_their_results_change_for_seed_26(26);
+    live_queries_rerun_whenever_their_results_change_for_seed_27(27);
+    live_queries_rerun_whenever_their_results_change_for_seed_28(28);
+    live_queries_rerun_whenever_their_results_change_for_seed_29(29);
+    live_queries_rerun_whenever_their_results_change_for_seed_30(30);
+    live_queries_rerun_whenever_their_results_change_for_seed_31(31);
+    live_queries_rerun_whenever_their_results_change_for_seed_32(32);
+    live_queries_rerun_whenever_their_results_change_for_seed_33(33);
+    live_queries_rerun_whenever_their_results_change_for_seed_34(34);
+    live_queries_rerun_whenever_their_results_change_for_seed_35(35);
+    live_queries_rerun_whenever_their_results_change_for_seed_36(36);
+    live_queries_rerun_whenever_their_results_change_for_seed_37(37);
+    live_queries_rerun_whenever_their_results_change_for_seed_38(38);
+    live_queries_rerun_whenever_their_results_change_for_seed_39(39);
 }

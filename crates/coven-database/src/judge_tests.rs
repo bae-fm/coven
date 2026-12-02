@@ -916,32 +916,24 @@ async fn loaded_history_judges_as_applied_history_in(case: usize) {
     assert!(alike.compared >= 1, "{} changes compared in case {case}", alike.compared);
 }
 
-macro_rules! loaded_history_judges_as_applied_history {
-    ($($name:ident: $case:expr,)*) => {$(
-        #[tokio::test]
-        async fn $name() {
-            loaded_history_judges_as_applied_history_in($case).await;
-        }
-    )*};
-}
-
-loaded_history_judges_as_applied_history! {
-    loaded_history_judges_as_applied_history_in_receipt_case_0: 0,
-    loaded_history_judges_as_applied_history_in_receipt_case_1: 1,
-    loaded_history_judges_as_applied_history_in_receipt_case_2: 2,
-    loaded_history_judges_as_applied_history_in_receipt_case_3: 3,
-    loaded_history_judges_as_applied_history_in_receipt_case_4: 4,
-    loaded_history_judges_as_applied_history_in_receipt_case_5: 5,
-    loaded_history_judges_as_applied_history_in_receipt_case_6: 6,
-    loaded_history_judges_as_applied_history_in_receipt_case_7: 7,
-    loaded_history_judges_as_applied_history_in_receipt_case_8: 8,
-    loaded_history_judges_as_applied_history_in_receipt_case_9: 9,
-    loaded_history_judges_as_applied_history_in_receipt_case_10: 10,
-    loaded_history_judges_as_applied_history_in_receipt_case_11: 11,
-    loaded_history_judges_as_applied_history_in_receipt_case_12: 12,
-    loaded_history_judges_as_applied_history_in_receipt_case_13: 13,
-    loaded_history_judges_as_applied_history_in_receipt_case_14: 14,
-    loaded_history_judges_as_applied_history_in_receipt_case_15: 15,
-    loaded_history_judges_as_applied_history_in_receipt_case_16: 16,
-    loaded_history_judges_as_applied_history_in_receipt_case_17: 17,
+crate::tests::test_cases! {
+    loaded_history_judges_as_applied_history_in;
+    loaded_history_judges_as_applied_history_in_receipt_case_0(0);
+    loaded_history_judges_as_applied_history_in_receipt_case_1(1);
+    loaded_history_judges_as_applied_history_in_receipt_case_2(2);
+    loaded_history_judges_as_applied_history_in_receipt_case_3(3);
+    loaded_history_judges_as_applied_history_in_receipt_case_4(4);
+    loaded_history_judges_as_applied_history_in_receipt_case_5(5);
+    loaded_history_judges_as_applied_history_in_receipt_case_6(6);
+    loaded_history_judges_as_applied_history_in_receipt_case_7(7);
+    loaded_history_judges_as_applied_history_in_receipt_case_8(8);
+    loaded_history_judges_as_applied_history_in_receipt_case_9(9);
+    loaded_history_judges_as_applied_history_in_receipt_case_10(10);
+    loaded_history_judges_as_applied_history_in_receipt_case_11(11);
+    loaded_history_judges_as_applied_history_in_receipt_case_12(12);
+    loaded_history_judges_as_applied_history_in_receipt_case_13(13);
+    loaded_history_judges_as_applied_history_in_receipt_case_14(14);
+    loaded_history_judges_as_applied_history_in_receipt_case_15(15);
+    loaded_history_judges_as_applied_history_in_receipt_case_16(16);
+    loaded_history_judges_as_applied_history_in_receipt_case_17(17);
 }

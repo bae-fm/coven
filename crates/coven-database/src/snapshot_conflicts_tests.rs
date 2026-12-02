@@ -444,30 +444,22 @@ async fn a_random_history_installs_what_replay_gives(seed: u64) {
     assert!(taken_out > 0, "the history left no rows the rules take out");
 }
 
-macro_rules! random_histories_install_what_replay_gives {
-    ($($name:ident: $seed:expr,)*) => {$(
-        #[tokio::test]
-        async fn $name() {
-            a_random_history_installs_what_replay_gives($seed).await;
-        }
-    )*};
-}
-
-random_histories_install_what_replay_gives! {
-    random_history_0_installs_what_replay_gives: 0x853c49e6748fea9b,
-    random_history_1_installs_what_replay_gives: 0x2373c39ff3da66b0,
-    random_history_2_installs_what_replay_gives: 0xc1ab3d597324e2c5,
-    random_history_3_installs_what_replay_gives: 0x5fe2b712f26f5eda,
-    random_history_4_installs_what_replay_gives: 0xfe1a30cc71b9daef,
-    random_history_6_installs_what_replay_gives: 0x3a89243f704ed319,
-    random_history_7_installs_what_replay_gives: 0xd8c09df8ef994f2e,
-    random_history_8_installs_what_replay_gives: 0x76f817b26ee3cb43,
-    random_history_9_installs_what_replay_gives: 0x152f916bee2e4758,
-    random_history_10_installs_what_replay_gives: 0xb3670b256d78c36d,
-    random_history_11_installs_what_replay_gives: 0x519e84deecc33f82,
-    random_history_13_installs_what_replay_gives: 0x8e0d7851eb5837ac,
-    random_history_15_installs_what_replay_gives: 0xca7c6bc4e9ed2fd6,
-    random_history_16_installs_what_replay_gives: 0x68b3e57e6937abeb,
-    random_history_18_installs_what_replay_gives: 0xa522d8f167cca415,
-    random_history_19_installs_what_replay_gives: 0x435a52aae717202a,
+crate::tests::test_cases! {
+    a_random_history_installs_what_replay_gives;
+    random_history_0_installs_what_replay_gives(0x853c49e6748fea9b);
+    random_history_1_installs_what_replay_gives(0x2373c39ff3da66b0);
+    random_history_2_installs_what_replay_gives(0xc1ab3d597324e2c5);
+    random_history_3_installs_what_replay_gives(0x5fe2b712f26f5eda);
+    random_history_4_installs_what_replay_gives(0xfe1a30cc71b9daef);
+    random_history_6_installs_what_replay_gives(0x3a89243f704ed319);
+    random_history_7_installs_what_replay_gives(0xd8c09df8ef994f2e);
+    random_history_8_installs_what_replay_gives(0x76f817b26ee3cb43);
+    random_history_9_installs_what_replay_gives(0x152f916bee2e4758);
+    random_history_10_installs_what_replay_gives(0xb3670b256d78c36d);
+    random_history_11_installs_what_replay_gives(0x519e84deecc33f82);
+    random_history_13_installs_what_replay_gives(0x8e0d7851eb5837ac);
+    random_history_15_installs_what_replay_gives(0xca7c6bc4e9ed2fd6);
+    random_history_16_installs_what_replay_gives(0x68b3e57e6937abeb);
+    random_history_18_installs_what_replay_gives(0xa522d8f167cca415);
+    random_history_19_installs_what_replay_gives(0x435a52aae717202a);
 }

@@ -805,24 +805,16 @@ async fn an_excluded_snapshot_keeps_only_undismissed_cells_and_rows(
     receiver.close().await.unwrap();
 }
 
-/// One test for each operation of the excluded write and for whether the
-/// dismissal is of the old schema, so nextest runs them in parallel.
-macro_rules! excluded_snapshots_keep_only_undismissed_cells_and_rows {
-    ($($name:ident: $operation:expr, $lost:expr,)*) => {$(
-        #[tokio::test]
-        async fn $name() {
-            an_excluded_snapshot_keeps_only_undismissed_cells_and_rows($operation, $lost).await;
-        }
-    )*};
-}
-
-excluded_snapshots_keep_only_undismissed_cells_and_rows! {
-    excluded_snapshots_of_an_insert_with_a_migrated_dismissal_keep_only_undismissed_cells_and_rows: "insert", false,
-    excluded_snapshots_of_an_insert_with_an_old_schema_dismissal_keep_only_undismissed_cells_and_rows: "insert", true,
-    excluded_snapshots_of_an_update_with_a_migrated_dismissal_keep_only_undismissed_cells_and_rows: "update", false,
-    excluded_snapshots_of_an_update_with_an_old_schema_dismissal_keep_only_undismissed_cells_and_rows: "update", true,
-    excluded_snapshots_of_an_delete_with_a_migrated_dismissal_keep_only_undismissed_cells_and_rows: "delete", false,
-    excluded_snapshots_of_an_delete_with_an_old_schema_dismissal_keep_only_undismissed_cells_and_rows: "delete", true,
+// One test for each operation of the excluded write and for whether the
+// dismissal is of the old schema, so nextest runs them in parallel.
+crate::tests::test_cases! {
+    an_excluded_snapshot_keeps_only_undismissed_cells_and_rows;
+    excluded_snapshots_of_an_insert_with_a_migrated_dismissal_keep_only_undismissed_cells_and_rows("insert", false);
+    excluded_snapshots_of_an_insert_with_an_old_schema_dismissal_keep_only_undismissed_cells_and_rows("insert", true);
+    excluded_snapshots_of_an_update_with_a_migrated_dismissal_keep_only_undismissed_cells_and_rows("update", false);
+    excluded_snapshots_of_an_update_with_an_old_schema_dismissal_keep_only_undismissed_cells_and_rows("update", true);
+    excluded_snapshots_of_an_delete_with_a_migrated_dismissal_keep_only_undismissed_cells_and_rows("delete", false);
+    excluded_snapshots_of_an_delete_with_an_old_schema_dismissal_keep_only_undismissed_cells_and_rows("delete", true);
 }
 
 pub(crate) async fn assert_loaded_losses(source: &StoreDatabase, target: &StoreDatabase) {

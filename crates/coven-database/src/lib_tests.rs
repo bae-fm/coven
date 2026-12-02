@@ -611,3 +611,16 @@ pub(crate) async fn until_waiting<F: std::future::Future>(
         _ = opening.as_mut() => panic!("the open finished without waiting"),
     }
 }
+
+/// One `#[tokio::test]` for each entry, which awaits `helper` with the
+/// entry's arguments, so the cases of a check run as tests of their own, in
+/// parallel, each timed and named when it fails.
+macro_rules! test_cases {
+    ($helper:path; $($name:ident($($arg:expr),*);)*) => {$(
+        #[tokio::test]
+        async fn $name() {
+            $helper($($arg),*).await;
+        }
+    )*};
+}
+pub(crate) use test_cases;

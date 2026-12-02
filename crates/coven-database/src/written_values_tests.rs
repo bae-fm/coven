@@ -458,30 +458,22 @@ async fn a_snapshot_of_a_generated_column_loads_the_same(case: usize) {
     }
 }
 
-/// One test for each case and arrival order, and one for each case's
-/// snapshot, so nextest runs them in parallel.
-macro_rules! generated_columns_are_never_lost_or_kept_as_written {
-    ($($name:ident: $case:expr, $order:expr,)*) => {$(
-        #[tokio::test]
-        async fn $name() {
-            generated_columns_are_never_lost_or_kept_as_written_in($case, $order).await;
-        }
-    )*};
-}
-
-generated_columns_are_never_lost_or_kept_as_written! {
-    a_generated_column_from_a_reference_is_never_lost_or_kept_as_written_in_order_012: 0, 0,
-    a_generated_column_from_a_reference_is_never_lost_or_kept_as_written_in_order_021: 0, 1,
-    a_generated_column_from_a_reference_is_never_lost_or_kept_as_written_in_order_102: 0, 2,
-    a_generated_column_from_a_reference_is_never_lost_or_kept_as_written_in_order_120: 0, 3,
-    a_generated_column_from_a_reference_is_never_lost_or_kept_as_written_in_order_201: 0, 4,
-    a_generated_column_from_a_reference_is_never_lost_or_kept_as_written_in_order_210: 0, 5,
-    a_generated_column_from_a_inputs_is_never_lost_or_kept_as_written_in_order_012: 1, 0,
-    a_generated_column_from_a_inputs_is_never_lost_or_kept_as_written_in_order_021: 1, 1,
-    a_generated_column_from_a_inputs_is_never_lost_or_kept_as_written_in_order_102: 1, 2,
-    a_generated_column_from_a_inputs_is_never_lost_or_kept_as_written_in_order_120: 1, 3,
-    a_generated_column_from_a_inputs_is_never_lost_or_kept_as_written_in_order_201: 1, 4,
-    a_generated_column_from_a_inputs_is_never_lost_or_kept_as_written_in_order_210: 1, 5,
+// One test for each case and arrival order, and one for each case's
+// snapshot, so nextest runs them in parallel.
+crate::tests::test_cases! {
+    generated_columns_are_never_lost_or_kept_as_written_in;
+    a_generated_column_from_a_reference_is_never_lost_or_kept_as_written_in_order_012(0, 0);
+    a_generated_column_from_a_reference_is_never_lost_or_kept_as_written_in_order_021(0, 1);
+    a_generated_column_from_a_reference_is_never_lost_or_kept_as_written_in_order_102(0, 2);
+    a_generated_column_from_a_reference_is_never_lost_or_kept_as_written_in_order_120(0, 3);
+    a_generated_column_from_a_reference_is_never_lost_or_kept_as_written_in_order_201(0, 4);
+    a_generated_column_from_a_reference_is_never_lost_or_kept_as_written_in_order_210(0, 5);
+    a_generated_column_from_a_inputs_is_never_lost_or_kept_as_written_in_order_012(1, 0);
+    a_generated_column_from_a_inputs_is_never_lost_or_kept_as_written_in_order_021(1, 1);
+    a_generated_column_from_a_inputs_is_never_lost_or_kept_as_written_in_order_102(1, 2);
+    a_generated_column_from_a_inputs_is_never_lost_or_kept_as_written_in_order_120(1, 3);
+    a_generated_column_from_a_inputs_is_never_lost_or_kept_as_written_in_order_201(1, 4);
+    a_generated_column_from_a_inputs_is_never_lost_or_kept_as_written_in_order_210(1, 5);
 }
 
 #[tokio::test]

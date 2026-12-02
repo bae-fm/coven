@@ -183,38 +183,30 @@ async fn compare_case(runner: Option<&std::ffi::OsStr>, case: usize, streamed: b
     source.close().await.unwrap();
 }
 
-/// Each case, delivered whole and streamed, is its own test, so nextest runs
-/// them in parallel.
-macro_rules! additions_after_a_breaking_raise_preserve_admission_and_conversion {
-    ($($name:ident: $case:expr, $streamed:expr,)*) => {$(
-        #[tokio::test]
-        async fn $name() {
-            compare_case(None, $case, $streamed).await;
-        }
-    )*};
-}
-
-additions_after_a_breaking_raise_preserve_admission_and_conversion! {
-    additions_after_a_breaking_raise_preserve_admission_and_conversion_case_0_whole: 0, false,
-    additions_after_a_breaking_raise_preserve_admission_and_conversion_case_0_streamed: 0, true,
-    additions_after_a_breaking_raise_preserve_admission_and_conversion_case_1_whole: 1, false,
-    additions_after_a_breaking_raise_preserve_admission_and_conversion_case_1_streamed: 1, true,
-    additions_after_a_breaking_raise_preserve_admission_and_conversion_case_2_whole: 2, false,
-    additions_after_a_breaking_raise_preserve_admission_and_conversion_case_2_streamed: 2, true,
-    additions_after_a_breaking_raise_preserve_admission_and_conversion_case_3_whole: 3, false,
-    additions_after_a_breaking_raise_preserve_admission_and_conversion_case_3_streamed: 3, true,
-    additions_after_a_breaking_raise_preserve_admission_and_conversion_case_4_whole: 4, false,
-    additions_after_a_breaking_raise_preserve_admission_and_conversion_case_4_streamed: 4, true,
-    additions_after_a_breaking_raise_preserve_admission_and_conversion_case_5_whole: 5, false,
-    additions_after_a_breaking_raise_preserve_admission_and_conversion_case_5_streamed: 5, true,
-    additions_after_a_breaking_raise_preserve_admission_and_conversion_case_6_whole: 6, false,
-    additions_after_a_breaking_raise_preserve_admission_and_conversion_case_6_streamed: 6, true,
-    additions_after_a_breaking_raise_preserve_admission_and_conversion_case_7_whole: 7, false,
-    additions_after_a_breaking_raise_preserve_admission_and_conversion_case_7_streamed: 7, true,
-    additions_after_a_breaking_raise_preserve_admission_and_conversion_case_8_whole: 8, false,
-    additions_after_a_breaking_raise_preserve_admission_and_conversion_case_8_streamed: 8, true,
-    additions_after_a_breaking_raise_preserve_admission_and_conversion_case_9_whole: 9, false,
-    additions_after_a_breaking_raise_preserve_admission_and_conversion_case_9_streamed: 9, true,
+// Each case, delivered whole and streamed, is its own test, so nextest runs
+// them in parallel.
+crate::tests::test_cases! {
+    compare_case;
+    additions_after_a_breaking_raise_preserve_admission_and_conversion_case_0_whole(None, 0, false);
+    additions_after_a_breaking_raise_preserve_admission_and_conversion_case_0_streamed(None, 0, true);
+    additions_after_a_breaking_raise_preserve_admission_and_conversion_case_1_whole(None, 1, false);
+    additions_after_a_breaking_raise_preserve_admission_and_conversion_case_1_streamed(None, 1, true);
+    additions_after_a_breaking_raise_preserve_admission_and_conversion_case_2_whole(None, 2, false);
+    additions_after_a_breaking_raise_preserve_admission_and_conversion_case_2_streamed(None, 2, true);
+    additions_after_a_breaking_raise_preserve_admission_and_conversion_case_3_whole(None, 3, false);
+    additions_after_a_breaking_raise_preserve_admission_and_conversion_case_3_streamed(None, 3, true);
+    additions_after_a_breaking_raise_preserve_admission_and_conversion_case_4_whole(None, 4, false);
+    additions_after_a_breaking_raise_preserve_admission_and_conversion_case_4_streamed(None, 4, true);
+    additions_after_a_breaking_raise_preserve_admission_and_conversion_case_5_whole(None, 5, false);
+    additions_after_a_breaking_raise_preserve_admission_and_conversion_case_5_streamed(None, 5, true);
+    additions_after_a_breaking_raise_preserve_admission_and_conversion_case_6_whole(None, 6, false);
+    additions_after_a_breaking_raise_preserve_admission_and_conversion_case_6_streamed(None, 6, true);
+    additions_after_a_breaking_raise_preserve_admission_and_conversion_case_7_whole(None, 7, false);
+    additions_after_a_breaking_raise_preserve_admission_and_conversion_case_7_streamed(None, 7, true);
+    additions_after_a_breaking_raise_preserve_admission_and_conversion_case_8_whole(None, 8, false);
+    additions_after_a_breaking_raise_preserve_admission_and_conversion_case_8_streamed(None, 8, true);
+    additions_after_a_breaking_raise_preserve_admission_and_conversion_case_9_whole(None, 9, false);
+    additions_after_a_breaking_raise_preserve_admission_and_conversion_case_9_streamed(None, 9, true);
 }
 
 /// An old-schema write converts on receipt after a raise whether its author
