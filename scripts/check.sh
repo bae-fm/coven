@@ -483,14 +483,14 @@ proofs() {
             sequence_sync::sequence_claim::tests::differential::sequence_kept_settlement_exhaustive_matches_lean \
             sequence_sync::sequence_claim::tests::differential::sequence_kept_settlement_seeded_matches_lean \
             sequence_sync::sequence_read::tests::sequence_settle_floor_matches_lean \
-            effects::tests::sequence_differential::sequence_admin_pairs_0_matches_lean \
-            effects::tests::sequence_differential::sequence_admin_pairs_1_matches_lean \
-            effects::tests::sequence_differential::sequence_admin_pairs_2_matches_lean \
-            effects::tests::sequence_differential::sequence_admin_pairs_3_matches_lean \
-            effects::tests::sequence_differential::sequence_admin_pairs_4_matches_lean \
-            effects::tests::sequence_differential::sequence_admin_pairs_5_matches_lean \
-            effects::tests::sequence_differential::sequence_admin_pairs_6_matches_lean \
-            effects::tests::sequence_differential::sequence_admin_pairs_7_matches_lean \
+            effects::tests::sequence_differential::sequence_admin_pairs_0_match_lean \
+            effects::tests::sequence_differential::sequence_admin_pairs_1_match_lean \
+            effects::tests::sequence_differential::sequence_admin_pairs_2_match_lean \
+            effects::tests::sequence_differential::sequence_admin_pairs_3_match_lean \
+            effects::tests::sequence_differential::sequence_admin_pairs_4_match_lean \
+            effects::tests::sequence_differential::sequence_admin_pairs_5_match_lean \
+            effects::tests::sequence_differential::sequence_admin_pairs_6_match_lean \
+            effects::tests::sequence_differential::sequence_admin_pairs_7_match_lean \
             effects::tests::sequence_differential::sequence_admin_directed_matches_lean \
             effects::tests::sequence_differential::sequence_admin_seeded_0_matches_lean \
             effects::tests::sequence_differential::sequence_admin_seeded_1_matches_lean \
