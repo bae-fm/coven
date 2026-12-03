@@ -282,18 +282,11 @@ impl DatabaseBuilder {
         #[cfg(test)]
         observer.refuse_upkeep_thread_after(self.upkeep_threads);
         let facts = crate::memory_facts::ProcessFacts::new(observer.clone())?;
-        let views: Arc<crate::app_policy::OwnedViews> = Arc::new({
-            let (device, facts, sync_functions) =
-                (settings.device_id, facts.clone(), self.sync_functions.clone());
-            move |setup: &Setup<'_, crate::app_policy::CovenPolicy>| {
-                crate::coven_functions::register_views(
-                    setup,
-                    device,
-                    &facts,
-                    sync_functions.as_ref(),
-                )
-            }
-        });
+        let views = crate::app_policy::owned_views(
+            settings.device_id,
+            facts.clone(),
+            self.sync_functions.clone(),
+        );
         let recorded = crate::file_table::synced(&tables)
             .iter()
             .map(|table| table.name.to_ascii_lowercase())
@@ -391,6 +384,7 @@ impl DatabaseBuilder {
         coven_foundation::task::operation_step("opening the input database");
         let functions = crate::SqlFunctions::default();
         let input_setup = crate::app_policy::owned_setup(functions, None);
+        let input_rowids = Arc::new(crate::sqlite::SharedRowids::new());
         let (input, ()) = Database::open_with(
             &self.directory.input_database_path(),
             observer.clone(),
@@ -398,7 +392,7 @@ impl DatabaseBuilder {
                 settings: coven_only_settings(),
                 readers: NonZeroUsize::MIN,
                 prepare_on_reader: false,
-                policy: Arc::new(|| CovenPolicy::new(&[])),
+                policy: Arc::new(move || CovenPolicy::sharing(&[], &input_rowids)),
                 setup: input_setup,
                 capture: None,
                 checkpoint_pages: Some(sqlive::CHECKPOINT_PAGES),
@@ -493,18 +487,11 @@ impl DatabaseBuilder {
         // A read-only handle transfers nothing: every file reads as waiting.
         // Nor does it watch the network: none is known (api.md E4).
         let facts = crate::memory_facts::ProcessFacts::new(observer.clone())?;
-        let views: Arc<crate::app_policy::OwnedViews> = Arc::new({
-            let (device, facts, sync_functions) =
-                (settings.device_id, facts.clone(), self.sync_functions.clone());
-            move |setup: &Setup<'_, crate::app_policy::CovenPolicy>| {
-                crate::coven_functions::register_views(
-                    setup,
-                    device,
-                    &facts,
-                    sync_functions.as_ref(),
-                )
-            }
-        });
+        let views = crate::app_policy::owned_views(
+            settings.device_id,
+            facts.clone(),
+            self.sync_functions.clone(),
+        );
         // A read-only open runs no step, so nothing reaches `progress`.
         let clock = match self.clock {
             Some(clock) => clock,
@@ -512,6 +499,7 @@ impl DatabaseBuilder {
         };
         let setup = crate::app_policy::owned_setup(self.functions.clone(), Some(views));
         let policy_tables = tables.clone();
+        let read_rowids = Arc::new(crate::sqlite::SharedRowids::new());
         // The checks run on a reader. The cache connection, writable, opens
         // only once they pass.
         let (database, schema) = Database::open_with(
@@ -521,7 +509,7 @@ impl DatabaseBuilder {
                 settings: self.sqlite.clone(),
                 readers: READERS,
                 prepare_on_reader: true,
-                policy: Arc::new(move || CovenPolicy::read_only(&policy_tables)),
+                policy: Arc::new(move || CovenPolicy::read_only(&policy_tables, &read_rowids)),
                 setup,
                 capture: None,
                 checkpoint_pages: None,

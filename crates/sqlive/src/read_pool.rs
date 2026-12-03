@@ -28,11 +28,8 @@ impl<P: Policy> ReadPool<P> {
     pub(super) fn each(&self, mut visit: impl FnMut(&mut HostSql<P>)) {
         for reader in &self.readers {
             super::with_locked(reader, |reader| {
-                if reader.is_none() {
-                    let mut opened = self.connections.open(true).expect("a test's reader opens");
-                    opened.serve(self.handle.clone());
-                    *reader = Some(opened);
-                }
+                open_reader(&self.connections, &self.handle, reader)
+                    .expect("a test's reader opens");
                 visit(reader.as_mut().expect("opened above"));
             });
         }
@@ -77,11 +74,7 @@ impl<P: Policy> ReadPool<P> {
     pub(super) fn acquire_reader(&self) -> Result<Reader<'_, P>, PolicyError<P>> {
         let reader = self.take_slot();
         let mut slot = lock_unpoisoned(&self.readers[reader.index]);
-        if slot.is_none() {
-            let mut opened = self.connections.open(true)?;
-            opened.serve(self.handle.clone());
-            *slot = Some(opened);
-        }
+        open_reader(&self.connections, &self.handle, &mut slot)?;
         drop(slot);
         Ok(reader)
     }
@@ -134,4 +127,18 @@ impl<P: Policy> ReadPool<P> {
         assert!(lock_unpoisoned(&self.waiting).replace(sender).is_none());
         receiver
     }
+}
+
+/// Open the reader of `slot` when no call has taken the slot before.
+fn open_reader<P: Policy>(
+    connections: &Connections<P>,
+    handle: &crate::Handle<P::Failure>,
+    slot: &mut Option<HostSql<P>>,
+) -> Result<(), PolicyError<P>> {
+    if slot.is_none() {
+        let mut opened = connections.open(true)?;
+        opened.serve(handle.clone());
+        *slot = Some(opened);
+    }
+    Ok(())
 }

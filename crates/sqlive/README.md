@@ -72,8 +72,8 @@ fn main() {
             settings: SqliteSettings::default(),
             readers: 2.try_into().unwrap(),
             prepare_on_reader: false,
-            policy: &|| NoPolicy,
-            setup: &|_, _| Ok(()),
+            policy: Arc::new(|| NoPolicy),
+            setup: Arc::new(|_, _| Ok(())),
             capture: Some(Default::default()),
             checkpoint_pages: None,
             statistics: false,
@@ -91,7 +91,7 @@ fn main() {
             let statement =
                 LiveStatement::app("SELECT count(*) FROM albums", Values::Positional(Vec::new()));
             let mut count = 0;
-            reader.reader().host(|reader| {
+            reader.reader().unwrap().host(|reader| {
                 reader.live_read(
                     &mut |reads, lookups| commits.finish_judging(reads, lookups),
                     &[statement],

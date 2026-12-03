@@ -248,14 +248,7 @@ impl<P: Policy> WalCheckpointer<P> {
     /// Pass the checkpointer's connection to `visit`, after any checkpoint in
     /// progress.
     pub(crate) fn with_connection(&self, visit: impl FnOnce(&HostSql<P>)) {
-        let upkeep = self.upkeep();
-        upkeep
-            .connection
-            .with(|connection| {
-                visit(connection);
-                Ok(())
-            })
-            .expect("a test's upkeep connection opens");
+        self.upkeep().connection.visit(visit);
     }
 
     /// Run one wake's checkpoint now, on the calling thread.

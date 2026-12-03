@@ -60,6 +60,17 @@ impl<P: Policy> LazyConnection<P> {
         run(slot.as_mut().expect("opened above"))
     }
 
+    /// Run `visit` on the connection, opening it first: a test reaches every
+    /// connection of a database through this.
+    #[cfg(any(test, feature = "test-utils"))]
+    pub(crate) fn visit(&self, visit: impl FnOnce(&HostSql<P>)) {
+        self.with(|connection| {
+            visit(connection);
+            Ok(())
+        })
+        .expect("a test's upkeep connection opens");
+    }
+
     /// Close the connection if a call opened it.
     pub(crate) fn close(self) -> Result<(), PolicyError<P>> {
         match into_unpoisoned(self.slot) {

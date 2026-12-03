@@ -103,30 +103,40 @@ fn changed_table(action: &PolicyAction<'_>) -> Option<TableChange> {
 }
 
 impl CovenPolicy {
-    /// The policy of a connection of the handle that holds the store's
-    /// writer lock.
+    /// The policy of a lone connection of the handle that holds the store's
+    /// writer lock: it shares what it reads of the hidden rowids with no
+    /// other connection.
     pub(crate) fn new(tables: &[SyncedTable]) -> Self {
-        Self::judging(tables, true)
+        Self::sharing(tables, &Arc::new(crate::sqlite::SharedRowids::new()))
     }
 
-    /// [`Self::new`] for one more connection of a database whose other
-    /// connections made their policies from `rowids`.
+    /// The policy of one connection of the handle that holds the store's
+    /// writer lock, whose database's other connections made their policies
+    /// from `rowids`.
     pub(crate) fn sharing(
         tables: &[SyncedTable],
         rowids: &Arc<crate::sqlite::SharedRowids>,
     ) -> Self {
-        Self { rowids: Arc::clone(rowids), ..Self::judging(tables, true) }
+        Self::judging(tables, true, rowids)
     }
 
     /// The policy of a read-only handle's connection, which may not read what
-    /// only the store's writer reads (`coven_schema::WRITER_ONLY`).
-    pub(crate) fn read_only(tables: &[SyncedTable]) -> Self {
-        Self::judging(tables, false)
+    /// only the store's writer reads (`coven_schema::WRITER_ONLY`), and whose
+    /// database's other connections made their policies from `rowids`.
+    pub(crate) fn read_only(
+        tables: &[SyncedTable],
+        rowids: &Arc<crate::sqlite::SharedRowids>,
+    ) -> Self {
+        Self::judging(tables, false, rowids)
     }
 
-    fn judging(tables: &[SyncedTable], reads_writer_only: bool) -> Self {
+    fn judging(
+        tables: &[SyncedTable],
+        reads_writer_only: bool,
+        rowids: &Arc<crate::sqlite::SharedRowids>,
+    ) -> Self {
         Self {
-            rowids: Arc::new(crate::sqlite::SharedRowids::new()),
+            rowids: Arc::clone(rowids),
             state: Arc::new(Mutex::new(PolicyState {
                 applying: false,
                 mutations: None,
@@ -544,13 +554,23 @@ pub(crate) fn owned_setup(
     functions: crate::SqlFunctions,
     views: Option<Arc<OwnedViews>>,
 ) -> sqlive::SetupFn<CovenPolicy> {
-    Arc::new(move |setup, policy| {
-        crate::coven_functions::register(setup, policy)?;
-        functions.register(setup)?;
-        match &views {
-            Some(views) => views(setup),
-            None => Ok(()),
-        }
+    Arc::new(move |connection_setup, policy| {
+        let views = views.as_deref().map(|views| views as &Views<'_>);
+        setup(&functions, views)(connection_setup, policy)
+    })
+}
+
+/// Coven's views, registered with the device id, the process's facts and the
+/// sync computations the code that opens the store passes
+/// (`coven_functions::register_views`), for a setup that outlives the open
+/// call that made it.
+pub(crate) fn owned_views(
+    device: coven_foundation::id_source::DeviceId,
+    facts: crate::memory_facts::ProcessFacts,
+    sync_functions: Option<crate::SyncFunctions>,
+) -> Arc<OwnedViews> {
+    Arc::new(move |setup| {
+        crate::coven_functions::register_views(setup, device, &facts, sync_functions.as_ref())
     })
 }
 
