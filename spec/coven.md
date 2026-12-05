@@ -2974,6 +2974,13 @@ doesn't, when the database opens and after migrating.
   `InternalTable`. Coven keeps the function's prepared statements apart from a
   write's, so a statement a write ran a moment before is prepared, and judged,
   again as the function first runs it under the current schema.
+- **A function that writes a table an earlier one follows fails its
+  transaction.** Ana's app registers a function that follows `words_due`, then
+  one that follows `notes` and also writes `words_due`. The first has run or
+  been skipped by then, so `note_words` would fall behind the new `words_due`
+  rows. Coven refuses it with `BeforeCommitOrder` and rolls the transaction
+  back, as for an error of a function. The app registers the function that
+  writes a table before the ones that follow it.
 - **A before-commit function's error fails its transaction.** An error it
   returns, or a statement of it that failed while it went on, rolls the whole
   transaction back. A write or a bulk write returns the error to the app. A

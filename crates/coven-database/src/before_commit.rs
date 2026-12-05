@@ -147,21 +147,38 @@ impl BeforeCommits {
 /// the transaction `database` holds may write, in registration order, as the
 /// last step of the transaction. A function runs after the writes of the
 /// functions before it, which count as the transaction's. The error of one,
-/// or a statement of it that failed, fails the transaction.
+/// or a statement of it that failed, fails the transaction, and so does a
+/// function that may write a table a function before it follows: that one
+/// has run or been skipped already, so its own table would fall behind.
 pub(crate) fn run(database: &StoreSql, functions: &BeforeCommits) -> Result<(), DbError> {
-    for registered in &functions.0 {
+    for (position, registered) in functions.0.iter().enumerate() {
         if registered.tables.is_disjoint(&database.tables_written()) {
             continue;
         }
-        let _scope = database.local_scope();
-        let sql = CommitSql { database, failed: Cell::new(false) };
-        (registered.function)(&sql)?;
-        // SQLite ending the transaction says more than the statement that
-        // ended it.
-        database.require_transaction().map_err(DbError::from)?;
-        if sql.failed.get() {
-            return Err(DbError::StatementFailed);
+        let before = database.take_tables_written();
+        let outcome = run_one(database, registered);
+        let during = database.tables_written();
+        database.restore_tables_written(&before);
+        outcome?;
+        let earlier = functions.0[..position].iter();
+        if let Some(table) =
+            earlier.flat_map(|earlier| &earlier.tables).find(|t| during.contains(*t))
+        {
+            return Err(DbError::BeforeCommitOrder { table: table.clone() });
         }
+    }
+    Ok(())
+}
+
+fn run_one(database: &StoreSql, registered: &Registered) -> Result<(), DbError> {
+    let _scope = database.local_scope();
+    let sql = CommitSql { database, failed: Cell::new(false) };
+    (registered.function)(&sql)?;
+    // SQLite ending the transaction says more than the statement that
+    // ended it.
+    database.require_transaction().map_err(DbError::from)?;
+    if sql.failed.get() {
+        return Err(DbError::StatementFailed);
     }
     Ok(())
 }

@@ -506,6 +506,11 @@ impl<P: Policy> SqlAuthorization<P> {
         lock_unpoisoned(&self.state).written.clone()
     }
 
+    /// Take the tables written so far, leaving none.
+    pub(crate) fn take_written(&self) -> BTreeSet<String> {
+        std::mem::take(&mut lock_unpoisoned(&self.state).written)
+    }
+
     /// Record the tables an already prepared statement may write, as
     /// preparing it recorded them.
     pub(crate) fn replay_writes(&self, tables: &BTreeSet<String>) {

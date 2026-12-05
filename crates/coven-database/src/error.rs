@@ -229,6 +229,14 @@ pub enum DbError {
         /// The synced table.
         table: String,
     },
+    /// An app before-commit function may write a table that a function
+    /// registered before it follows, which has already run or been skipped
+    /// and would fall behind that table (§9.4, E1). Nothing committed.
+    #[error("a before-commit function writes table {table}, which an earlier one follows")]
+    BeforeCommitOrder {
+        /// The table the later function may write and the earlier one follows.
+        table: String,
+    },
     /// SQLite rolled the owned transaction back itself, so it can't go on (E3, E13).
     #[error("SQLite ended the owned transaction")]
     TransactionEnded,

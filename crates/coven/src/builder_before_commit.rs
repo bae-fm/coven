@@ -16,7 +16,9 @@ impl CovenBuilder {
     /// the writes of the functions before it; coven's own transactions, such
     /// as one that pins a file, run none. A function reads any table
     /// app SQL reads and writes device-local tables only: a statement that
-    /// would write a synced table fails with `SyncedTableBeforeCommit`. An
+    /// would write a synced table fails with `SyncedTableBeforeCommit`, and
+    /// one that may write a table an earlier function follows fails the
+    /// transaction with `BeforeCommitOrder`. An
     /// error, or a statement of it that failed, fails the transaction: a
     /// write returns the error, an applied slot or a load doesn't commit,
     /// the pass reports the error and the next pass tries again, and a

@@ -788,6 +788,19 @@ impl<P: Policy> HostSql<P> {
         self.authorization.written()
     }
 
+    /// Take the tables [`Self::tables_written`] gives, leaving none, so the
+    /// caller can tell what the statements that follow may write; it gives
+    /// them back with [`Self::restore_tables_written`].
+    pub fn take_tables_written(&self) -> std::collections::BTreeSet<String> {
+        self.authorization.take_written()
+    }
+
+    /// Add `tables`, which [`Self::take_tables_written`] took, to the tables
+    /// the transaction's statements may write.
+    pub fn restore_tables_written(&self, tables: &std::collections::BTreeSet<String>) {
+        self.authorization.replay_writes(tables);
+    }
+
     /// Refuse with `TransactionEnded` unless a transaction is open: a
     /// statement may have committed or rolled back the one its caller began.
     pub fn require_transaction(&self) -> Result<(), PolicyError<P>> {

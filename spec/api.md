@@ -1657,6 +1657,10 @@ pub enum DbError {
     /// foreign-key action it would run, writes a synced table (§9.4, E1).
     /// Nothing committed.
     SyncedTableBeforeCommit { table: String },
+    /// An app before-commit function may write a table that a function
+    /// registered before it follows, which has already run or been skipped
+    /// (§9.4, E1). Nothing committed.
+    BeforeCommitOrder { table: String },
     /// A reference points at a row outside the source row's audience (§15.3).
     ReferenceAudience { table: String, key: RowKey, column: String },
     /// A write targets a circle whose deletion has been applied (§15.9).
@@ -2626,6 +2630,9 @@ impl CovenBuilder {
     /// deletes from it, so a statement that matches no row still counts.
     /// Functions run in the order the app registered them, and the writes
     /// of a function count as the transaction's for the functions after it.
+    /// A function that may write a table an earlier one follows fails the
+    /// transaction with `BeforeCommitOrder`, since the earlier one has run
+    /// or been skipped already.
     /// Coven's own transactions, such as one that pins a file or records the
     /// sync facts, run none. A function reads any table app SQL reads,
     /// with the transaction's changes, and writes device-local tables only,

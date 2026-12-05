@@ -234,6 +234,30 @@ async fn a_function_runs_after_the_writes_of_the_functions_before_it() {
 }
 
 #[tokio::test]
+async fn a_function_writing_a_table_an_earlier_one_follows_fails_the_transaction() {
+    let store = TestStore::new();
+    let order = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let db = store
+        .builder(tables(), vec![Migration::addition(1, "notes", SCHEMA)])
+        .before_commit(&["other"], noting("other", &order))
+        .before_commit(&["notes"], |sql| {
+            sql.execute("INSERT INTO other VALUES('late')", [])?;
+            Ok(())
+        })
+        .open()
+        .await
+        .unwrap();
+    let before = crate::tests::contents(&db);
+    let refused = write_note(&db, "n1", "milk").await;
+    assert!(
+        matches!(&refused, Err(DbError::BeforeCommitOrder { table }) if table == "other"),
+        "{refused:?}"
+    );
+    assert_eq!(crate::tests::contents(&db), before);
+    db.close().await.unwrap();
+}
+
+#[tokio::test]
 async fn a_failing_function_rolls_the_local_write_back() {
     let store = TestStore::new();
     let failing = Arc::new(AtomicBool::new(false));
