@@ -38,6 +38,27 @@ fn a_repeated_app_statement_is_prepared_once() {
     db.close();
 }
 
+/// The local scope (a before-commit function's) keeps its statements apart
+/// from a write's: the policy judges them by other rules, so a statement a
+/// write prepared is prepared again as the local scope first runs it, and
+/// kept for the runs after.
+#[test]
+fn the_local_scope_keeps_its_own_statements() {
+    let db = notes();
+    let before = fresh(&db);
+    db.write_app(|sql| {
+        sql.app_execute(INSERT, ["1"])?;
+        let _local = sql.local_scope();
+        for id in ["2", "3", "4"] {
+            sql.app_execute(INSERT, [id])?;
+        }
+        Ok(())
+    })
+    .unwrap();
+    assert_eq!(fresh(&db) - before, 2);
+    db.close();
+}
+
 /// A live query's statement from the cache records what it reads as its
 /// first preparation did, so later writes still rerun the query.
 #[tokio::test]

@@ -106,9 +106,20 @@ pub enum Refresh {
 pub(crate) struct AppContext {
     writing: bool,
     reading: bool,
+    /// Whether the statement runs in the host's local scope, where the policy
+    /// judges it by rules of its own.
+    pub(crate) local: bool,
     /// The policy's part of the cache key, so statements the policy judges
     /// differently get judgments of their own.
     pub(crate) policy: u64,
+}
+
+/// Whether sqlive keeps an app statement prepared.
+pub(crate) enum AppKeeping {
+    /// Kept, judged in this context.
+    Kept(AppContext),
+    /// Prepared afresh for each run, in the places `app_keeping` names.
+    Fresh,
 }
 
 /// What the authorizer learned of a statement as SQLite prepared it, which
@@ -422,29 +433,27 @@ impl<P: Policy> SqlAuthorization<P> {
         state.reads.as_mut().expect("active read scope").reads()
     }
 
-    /// What decides how the authorizer judges an app statement it prepares,
-    /// or `None` where sqlive keeps no app statement: while preparing has
-    /// effects beyond judging, as in a migration's SQL, a bulk write's or the
-    /// local scope's, and inside the host's own. A bulk write's statement is
-    /// also compiled for a connection with no pre-update hook, so SQLite may
+    /// Whether sqlive keeps the app statement it prepares next, and what
+    /// decides how the authorizer judges it. It prepares one afresh for each
+    /// run only where preparing has effects beyond judging: inside the host's
+    /// own SQL, as the host observes the reads of a statement it prepares,
+    /// in a bulk write, and as an ALTER TABLE statement changes the schema. A
+    /// bulk write's statement is also compiled for a connection with no pre-update hook, so SQLite may
     /// empty a table in one step there; kept, it would empty one so under a
-    /// write's hook too, unseen. The policy judges a statement of the local
-    /// scope by rules of its own, so a statement a write kept would run in
-    /// the local scope without them, and one the local scope kept would run
-    /// in a write under them.
-    pub(crate) fn app_context(&self) -> Option<AppContext> {
+    /// write's hook too, unseen. Its preparing also records the tables it
+    /// changes, as does the local scope's inside a bulk write. The policy
+    /// judges a statement of the local scope by rules of its own, so the
+    /// local scope's kept statements are its own: a statement a write kept is
+    /// prepared, and judged, again as the local scope first runs it.
+    pub(crate) fn app_keeping(&self) -> AppKeeping {
         let state = lock_unpoisoned(&self.state);
-        if state.internal
-            || state.observed.is_some()
-            || state.bulk.is_some()
-            || state.local
-            || state.altering
-        {
-            return None;
+        if state.internal || state.observed.is_some() || state.bulk.is_some() || state.altering {
+            return AppKeeping::Fresh;
         }
-        Some(AppContext {
+        AppKeeping::Kept(AppContext {
             writing: state.writing,
             reading: state.reading,
+            local: state.local,
             policy: self.policy.statement_key(),
         })
     }

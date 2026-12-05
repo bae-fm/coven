@@ -23,7 +23,7 @@
 //! against that read.
 
 use super::HostSql;
-use crate::authorization::{Judgment, Policy, PolicyError};
+use crate::authorization::{AppKeeping, Judgment, Policy, PolicyError};
 use crate::MainSchema;
 use crate::ReadReport;
 use crate::ScopePlanSize;
@@ -312,24 +312,39 @@ impl AppStatements {
 
 impl<P: Policy> HostSql<P> {
     /// One app statement, from the cache when this connection prepared it
-    /// before against the same schema and its judgment allows it here. A
-    /// connection opening, or migrating, prepares each one afresh: its
-    /// statements change the schema.
+    /// before against the same schema, in the same context, and its judgment
+    /// allows it here. A connection that serves no handle is opening or
+    /// migrating, where the schema is changing: it prepares each statement
+    /// afresh, and its plans are checked against a read of the schema as it
+    /// is then. Once it serves one, the statement is kept or prepared afresh
+    /// where `app_keeping` names, and its plan is checked once for
+    /// the schema either way.
     pub(super) fn app_statement(&self, sql: &str) -> rusqlite::Result<AppStatement<'_>> {
-        let context = match self.authorization.app_context() {
-            Some(context) if self.handle.is_some() => context,
-            _ => {
-                #[cfg(any(test, feature = "test-utils"))]
-                self.app_statements.fresh.set(self.app_statements.fresh.get() + 1);
-                return Ok(AppStatement::Fresh(self.connection.prepare(sql)?));
-            }
-        };
+        if self.handle.is_none() {
+            return self.fresh_statement(sql, None);
+        }
         let schema = self.app_schema_cookie()?;
+        let context = match self.authorization.app_keeping() {
+            AppKeeping::Kept(context) => context,
+            AppKeeping::Fresh => return self.fresh_statement(sql, Some(schema)),
+        };
         self.keep_for_schema(schema);
-        let judged_as = JudgedAs::App { policy: context.policy };
+        let judged_as = JudgedAs::App { policy: context.policy, local: context.local };
         let allows = |judgment: &Judgment| judgment.allows(context);
         let statement = self.kept_statement(schema, judged_as, sql, allows)?;
         Ok(AppStatement::Cached { statement, schema })
+    }
+
+    /// The app statement `sql` prepared for this use alone, which runs
+    /// against the schema `schema` counts, when the schema is not changing.
+    fn fresh_statement(
+        &self,
+        sql: &str,
+        schema: Option<i64>,
+    ) -> rusqlite::Result<AppStatement<'_>> {
+        #[cfg(any(test, feature = "test-utils"))]
+        self.app_statements.fresh.set(self.app_statements.fresh.get() + 1);
+        Ok(AppStatement::Fresh { statement: self.connection.prepare(sql)?, schema })
     }
 
     /// The host's own statement `sql`, from the cache when this connection
@@ -494,7 +509,8 @@ impl<P: Policy> HostSql<P> {
 
     /// The plan a compiled statement brings as `encoded`, decoded and checked against this
     /// connection's schema, which `cookie` counts: kept for the database
-    /// while the schema stays, and checked on each use with no cookie. A
+    /// while the schema stays, and, with no cookie, checked on each use, as
+    /// while the schema is changing in a migration. A
     /// schema that shows a table, view or function the plan read otherwise
     /// than the schema the compiler built it against fails the statement
     /// with `CompiledSchemaDiffers`.
@@ -571,8 +587,9 @@ impl<P: Policy> HostSql<P> {
 enum JudgedAs {
     /// The host's own statement.
     Host,
-    /// The app's, by the policy `Policy::statement_key` names.
-    App { policy: u64 },
+    /// The app's, by the policy `Policy::statement_key` names, and whether in
+    /// the host's local scope, which the policy judges by rules of its own.
+    App { policy: u64, local: bool },
 }
 
 /// Whose statement's steps a connection ran (WorkCounts).
@@ -590,19 +607,19 @@ pub(super) enum StepsOf {
 /// An app statement, kept prepared or prepared for this use alone.
 pub(super) enum AppStatement<'connection> {
     /// Kept prepared, against the schema `schema`.
-    Cached {
-        statement: CachedStatement<'connection>,
-        schema: i64,
-    },
-    Fresh(Statement<'connection>),
+    Cached { statement: CachedStatement<'connection>, schema: i64 },
+    /// Prepared for this use alone, against the schema `schema` counts, or
+    /// against a schema that is changing, with no cookie.
+    Fresh { statement: Statement<'connection>, schema: Option<i64> },
 }
 
 impl AppStatement<'_> {
-    /// The schema a kept statement was prepared against.
+    /// The schema the statement was prepared against, `None` while the schema
+    /// is changing (opening or migrating).
     pub(super) fn schema(&self) -> Option<i64> {
         match self {
             Self::Cached { schema, .. } => Some(*schema),
-            Self::Fresh(_) => None,
+            Self::Fresh { schema, .. } => *schema,
         }
     }
 }
@@ -612,7 +629,7 @@ impl<'connection> std::ops::Deref for AppStatement<'connection> {
     fn deref(&self) -> &Self::Target {
         match self {
             Self::Cached { statement, .. } => statement,
-            Self::Fresh(statement) => statement,
+            Self::Fresh { statement, .. } => statement,
         }
     }
 }
@@ -621,7 +638,7 @@ impl std::ops::DerefMut for AppStatement<'_> {
     fn deref_mut(&mut self) -> &mut Self::Target {
         match self {
             Self::Cached { statement, .. } => statement,
-            Self::Fresh(statement) => statement,
+            Self::Fresh { statement, .. } => statement,
         }
     }
 }

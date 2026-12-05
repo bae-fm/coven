@@ -2960,8 +2960,9 @@ doesn't, when the database opens and after migrating.
   prepares each of its statements, coven refuses one that would write a synced
   table, itself or through a trigger or foreign-key action, with
   `SyncedTableBeforeCommit`, and one that writes coven's tables with
-  `InternalTable`. Coven prepares each of its statements afresh, so a
-  statement a write ran a moment before is judged again.
+  `InternalTable`. Coven keeps the function's prepared statements apart from a
+  write's, so a statement a write ran a moment before is prepared, and judged,
+  again as the function first runs it under the current schema.
 - **The before-commit function's error fails its transaction.** An error it
   returns, or a statement of it that failed while it went on, rolls the whole
   transaction back. A write or a bulk write returns the error to the app. A

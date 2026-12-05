@@ -140,8 +140,13 @@ panic.
   again. A read or a write changes no schema, so each checks for a change once,
   not before each statement. A connection keeps its 512 statements run last, so
   one past those is prepared again. Preparing has effects beyond judging in a
-  migration, in a bulk write and in the host's local scope, and as a connection
-  opens, so sqlive prepares the app's statements afresh there each time. A live
+  migration, in a bulk write and as a connection opens, so sqlive prepares the
+  app's statements afresh there each time. The host's local scope keeps
+  statements of its own, apart from a write's, since the policy judges it by
+  other rules: a statement a write prepared is prepared again, and judged, as
+  the local scope first runs it, and kept for its later runs. A compiled
+  statement's plan is checked once for each schema in every one of these
+  places except a migration and an opening, where the schema is changing. A live
   query's run takes each statement's values from the host, as `Values`, binds
   them to the statement, and narrows what the statement reads by them
   (section 4). An app statement whose triggers read a view of six tables took 16 µs
