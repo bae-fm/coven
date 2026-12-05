@@ -38,6 +38,7 @@ impl<'a, P: Policy> WriteTransaction<'a, P> {
         streaming: bool,
     ) -> Result<Self, PolicyError<P>> {
         database.batch("BEGIN IMMEDIATE")?;
+        database.authorization.begin_writes();
         database.streaming.set(streaming);
         let transaction = Self {
             database,

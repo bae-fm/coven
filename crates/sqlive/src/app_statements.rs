@@ -237,6 +237,7 @@ impl KeptStatements {
         match judgment.filter(|judgment| allows(judgment)) {
             Some(judgment) => {
                 authorization.replay_reads(&judgment.reads);
+                authorization.replay_writes(&judgment.writes);
                 true
             }
             None => false,

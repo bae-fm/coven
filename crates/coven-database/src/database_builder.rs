@@ -32,7 +32,7 @@ pub struct DatabaseBuilder {
     migrations: Option<Vec<Migration>>,
     migration_operation: Option<Box<MigrationOperation>>,
     joining_write: Option<Box<crate::joining_write::JoiningHook>>,
-    before_commit: Option<Box<crate::before_commit::BeforeCommit>>,
+    before_commit: crate::before_commit::BeforeCommits,
     installation: crate::migration_run::Installation,
     clock: Option<ClockRef>,
     ids: Option<IdSourceRef>,
@@ -56,7 +56,7 @@ impl DatabaseBuilder {
             migrations: None,
             migration_operation: None,
             joining_write: None,
-            before_commit: None,
+            before_commit: Default::default(),
             installation: crate::migration_run::Installation::Own,
             clock: None,
             ids: None,
@@ -153,17 +153,20 @@ impl DatabaseBuilder {
         self
     }
 
-    /// The app's before-commit function (§9.4): coven runs it last in each
-    /// transaction that changes the app's rows, a local write, a bulk write,
-    /// an applied slot, a snapshot load or a migration as the store opens, so
+    /// Register one of the app's before-commit functions (§9.4), with the
+    /// tables it follows: coven runs it last in each transaction whose
+    /// statements may write one of them, a local write, a bulk write, an
+    /// applied slot, a snapshot load or a migration as the store opens, so
     /// the app stores what its own rules compute from them in the same
-    /// transaction. It writes device-local tables only, and its error fails
-    /// the transaction. Without one, nothing runs.
-    pub fn before_commit<F>(mut self, function: F) -> Self
+    /// transaction. Functions run in the order registered, each once, after
+    /// every other change of the transaction, the writes of the functions
+    /// before it included. A function writes device-local tables only, and
+    /// its error fails the transaction. Without one, nothing runs.
+    pub fn before_commit<F>(mut self, tables: &[&str], function: F) -> Self
     where
         F: Fn(&crate::CommitSql<'_>) -> Result<(), DbError> + Send + Sync + 'static,
     {
-        self.before_commit = Some(Box::new(function));
+        self.before_commit.register(tables, Box::new(function));
         self
     }
 
@@ -346,7 +349,7 @@ impl DatabaseBuilder {
                                 call,
                             )
                         },
-                        before_commit: self.before_commit.as_deref(),
+                        before_commit: &self.before_commit,
                     },
                     &mut progress,
                 )?;

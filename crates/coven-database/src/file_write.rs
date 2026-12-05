@@ -202,9 +202,9 @@ pub(crate) struct WriteFiles<'a> {
     /// What runs once this write has committed, in the order its steps
     /// asked; nothing runs for a write that rolls back.
     committed: RefCell<Vec<Box<dyn FnOnce()>>>,
-    /// The app's before-commit function, which the transaction runs last
+    /// The app's before-commit functions, which the transaction runs last
     /// (§9.4).
-    app_before_commit: Option<&'a crate::before_commit::BeforeCommit>,
+    app_before_commit: &'a crate::before_commit::BeforeCommits,
 }
 
 /// Which part of a write failed: one of the app's statements or one of
@@ -229,7 +229,7 @@ impl<'a> WriteFiles<'a> {
         ids: &'a dyn IdSource,
         reservations: &'a crate::reserved_names::ReservedNames,
         facts: &'a crate::memory_facts::ProcessFacts,
-        app_before_commit: Option<&'a crate::before_commit::BeforeCommit>,
+        app_before_commit: &'a crate::before_commit::BeforeCommits,
     ) -> Self {
         Self {
             schema,

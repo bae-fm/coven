@@ -53,7 +53,7 @@ pub struct CovenBuilder {
     /// The app's write for a member's device as its registration applies.
     joining_write: Option<Arc<JoiningHook>>,
     /// The app's function that each transaction changing its rows runs last.
-    before_commit: Option<Arc<BeforeCommit>>,
+    before_commit: Vec<(Vec<String>, Arc<BeforeCommit>)>,
     /// Stop a replacement right after its swap, as if the process ended there.
     #[cfg(test)]
     interrupt_after_swap: bool,
@@ -132,7 +132,7 @@ impl CovenBuilder {
             sqlite: SqliteSettings::default(),
             sql_functions: coven_database::SqlFunctions::default(),
             joining_write: None,
-            before_commit: None,
+            before_commit: Vec::new(),
             #[cfg(test)]
             interrupt_after_swap: false,
             #[cfg(test)]
@@ -561,13 +561,11 @@ impl CovenBuilder {
             }
             None => database,
         };
-        let database = match &self.before_commit {
-            Some(function) => {
-                let function = Arc::clone(function);
-                database.before_commit(move |sql| function(sql))
-            }
-            None => database,
-        };
+        let database = self.before_commit.iter().fold(database, |database, (tables, function)| {
+            let function = Arc::clone(function);
+            let tables: Vec<&str> = tables.iter().map(String::as_str).collect();
+            database.before_commit(&tables, move |sql| function(sql))
+        });
         #[cfg(test)]
         let database = if self.refuse_database_close { database.refuse_close() } else { database };
         Ok(database)

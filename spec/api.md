@@ -1653,7 +1653,7 @@ pub enum DbError {
     /// A bulk write's statement, or a trigger or foreign-key action it would
     /// run, writes a synced table (§4, E3). Nothing committed.
     SyncedTableInBulkWrite { table: String },
-    /// A statement of the app's before-commit function, or a trigger or
+    /// A statement of an app before-commit function, or a trigger or
     /// foreign-key action it would run, writes a synced table (§9.4, E1).
     /// Nothing committed.
     SyncedTableBeforeCommit { table: String },
@@ -2615,14 +2615,19 @@ impl CovenBuilder {
     where
         F: Fn(&JoiningWrite<'_>, &Joining) -> Result<(), DbError> + Send + Sync + 'static;
 
-    /// The app's before-commit function (§9.4). Coven runs it last in each
-    /// transaction that changes the app's rows, once, after every other
+    /// Register one of the app's before-commit functions (§9.4), with the
+    /// tables it follows. Coven runs it last in each transaction where a
+    /// statement may write one of those tables, once, after every other
     /// change of that transaction: a local write (the joining write
     /// included), a bulk write, an applied slot, a snapshot load and a
-    /// migration as the store opens. Coven's own transactions, such as one
-    /// that pins a file or records the sync facts, don't run it, even when a
-    /// local trigger on one of coven's tables writes an app table there. It
-    /// reads any table app SQL reads,
+    /// migration as the store opens. A statement may write a table when
+    /// SQLite reports, as it prepares the statement, that the statement or
+    /// a trigger or foreign-key action it fires inserts into, updates or
+    /// deletes from it, so a statement that matches no row still counts.
+    /// Functions run in the order the app registered them, and the writes
+    /// of a function count as the transaction's for the functions after it.
+    /// Coven's own transactions, such as one that pins a file or records the
+    /// sync facts, run none. A function reads any table app SQL reads,
     /// with the transaction's changes, and writes device-local tables only,
     /// as a local trigger does: a statement that would write a synced table
     /// fails with `SyncedTableBeforeCommit`. So the app keeps what its own
@@ -2631,8 +2636,9 @@ impl CovenBuilder {
     /// error, or a statement of it that failed, fails the transaction: a
     /// write returns the error, an applied slot or a load doesn't commit,
     /// the pass reports the error and the next pass tries again, and a
-    /// migration fails the open (E13). Without one, nothing runs.
-    pub fn before_commit<F>(self, function: F) -> Self
+    /// migration fails the open (E13). Table names are matched without
+    /// regard to case. Without one, nothing runs.
+    pub fn before_commit<F>(self, tables: &[&str], function: F) -> Self
     where
         F: Fn(&CommitSql<'_>) -> Result<(), DbError> + Send + Sync + 'static;
 
@@ -3412,10 +3418,10 @@ impl CovenHandle {
     /// step (§4). A statement that would write a synced table, itself or
     /// through a trigger or foreign-key action, fails the write with
     /// `SyncedTableInBulkWrite`; one that would write coven's tables with
-    /// `InternalTable`. Triggers still run, and so does the app's
-    /// before-commit function, after the closure (§9.4, E1). After commit,
-    /// every live query that read a table the write's statements or the
-    /// function's may change runs again once, whatever rows it read: a small
+    /// `InternalTable`. Triggers still run, and so do the app's
+    /// before-commit functions that follow a table the closure may write,
+    /// after it (§9.4, E1). After commit, every live query that read a table
+    /// the write's statements or the functions' may change runs again once, whatever rows it read: a small
     /// change that should rerun only the live queries reading its rows
     /// belongs in `write`. Failures, the write lock,
     /// a closed store and a failed handle are as for `write`.
@@ -3636,7 +3642,7 @@ impl JoiningWrite<'_> {
         F: FnMut(&Row<'_>) -> rusqlite::Result<T>;
 }
 
-/// App SQL inside the app's before-commit function (§9.4, E1): it reads any
+/// App SQL inside an app before-commit function (§9.4, E1): it reads any
 /// table app SQL reads, with the transaction's changes, and writes
 /// device-local tables only. Returning an error rolls back the transaction
 /// the function runs in, and so does a statement that failed, even when the

@@ -780,6 +780,14 @@ impl<P: Policy> HostSql<P> {
         self.authorization.local()
     }
 
+    /// The tables of `main` that the statements of the write transaction in
+    /// progress may write so far, lowercase: each statement prepared or run
+    /// again in it, with the triggers and foreign-key actions SQLite
+    /// compiles into them. A statement that matches no row still counts.
+    pub fn tables_written(&self) -> std::collections::BTreeSet<String> {
+        self.authorization.written()
+    }
+
     /// Refuse with `TransactionEnded` unless a transaction is open: a
     /// statement may have committed or rolled back the one its caller began.
     pub fn require_transaction(&self) -> Result<(), PolicyError<P>> {

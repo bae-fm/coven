@@ -193,7 +193,7 @@ pub struct DatabaseInner {
     joining_write: Option<Box<crate::joining_write::JoiningHook>>,
     /// The app's before-commit function, which each transaction that changes
     /// the app's rows runs last (§9.4).
-    before_commit: Option<Box<crate::before_commit::BeforeCommit>>,
+    before_commit: crate::before_commit::BeforeCommits,
     /// What a rebuild opens its database with (§18.3).
     open_inputs: builder::OpenInputs,
     clock: ClockRef,
@@ -418,7 +418,7 @@ impl DatabaseInner {
                 self.ids.as_ref(),
                 &self.staging,
                 &self.facts,
-                self.before_commit.as_deref(),
+                &self.before_commit,
             );
             let result =
                 coven_foundation::task::caught_sync(operation, || run(writer, call, &files))
@@ -731,9 +731,10 @@ impl StoreDatabase {
     /// own speed (§4). A statement that would write a synced table, itself or
     /// through a trigger or foreign-key action, fails the write with
     /// `SyncedTableInBulkWrite`, and everything rolls back. The app's
-    /// before-commit function runs after the closure, in the same
-    /// transaction (§9.4). After commit, every live query that read a table
-    /// the write's statements or the function's may change runs again,
+    /// before-commit functions that follow a table the closure may write run
+    /// after it, in the same transaction (§9.4). After commit, every live
+    /// query that read a table the write's statements or the functions' may
+    /// change runs again,
     /// whatever rows it read. The closure's result is returned after commit.
     pub async fn write_bulk<F, R, E>(&self, sql: F) -> Result<R, E>
     where
@@ -746,7 +747,7 @@ impl StoreDatabase {
                 writer
                     .bulk_write(|bulk| {
                         let result = sql(crate::BulkSqlContext::new(bulk)).map_err(Hosted)?;
-                        crate::before_commit::run(bulk, inner.before_commit.as_deref())
+                        crate::before_commit::run(bulk, &inner.before_commit)
                             .map_err(|error| Hosted(E::from(error)))?;
                         Ok(result)
                     })

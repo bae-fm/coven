@@ -132,6 +132,9 @@ pub(crate) struct Judgment {
     refused_in_read: bool,
     /// Whether a write refuses it ([`write_refusal`]).
     refused_in_write: bool,
+    /// The tables of `main` it may write, triggers and foreign-key actions
+    /// included, lowercase.
+    pub(crate) writes: BTreeSet<String>,
 }
 
 impl Judgment {
@@ -143,12 +146,29 @@ impl Judgment {
 
     /// Add `action`, which SQLite reports as it prepares the statement,
     /// through the view or CTE `accessor` when it names one.
-    fn add(&mut self, action: AuthAction<'_>, accessor: Option<&str>) {
+    fn add(&mut self, action: AuthAction<'_>, accessor: Option<&str>, database: Option<&str>) {
+        if let Some(table) = written_table(action, database) {
+            self.writes.insert(table);
+        }
         if let AuthAction::Read { table_name, column_name } = action {
             self.reads.read(table_name, column_name, accessor);
         }
         self.refused_in_read |= read_refusal(action).is_some();
         self.refused_in_write |= write_refusal(action).is_some();
+    }
+}
+
+/// The table of `main` that `action` may write, lowercase.
+fn written_table(action: AuthAction<'_>, database: Option<&str>) -> Option<String> {
+    match action {
+        AuthAction::Insert { table_name }
+        | AuthAction::Update { table_name, .. }
+        | AuthAction::Delete { table_name }
+            if database == Some("main") =>
+        {
+            Some(table_name.to_ascii_lowercase())
+        }
+        _ => None,
     }
 }
 
@@ -246,6 +266,11 @@ struct AuthorizationState<P: Policy> {
     /// foreign-key actions SQLite compiles into them, may change, lowercase;
     /// `None` outside a bulk write.
     bulk: Option<BTreeSet<String>>,
+    /// The tables of `main` the statements of the write transaction in
+    /// progress may write, from its beginning: each statement SQLite
+    /// prepared in it, and each kept one it ran again, with the triggers
+    /// and foreign-key actions compiled into them. Lowercase.
+    written: BTreeSet<String>,
     /// Whether app SQL runs in the host's local scope, which the policy
     /// judges as it chooses.
     local: bool,
@@ -281,6 +306,7 @@ impl<P: Policy> SqlAuthorization<P> {
                 stepping: false,
                 observed: None,
                 bulk: None,
+                written: BTreeSet::new(),
                 local: false,
                 reading: false,
                 reads: None,
@@ -466,6 +492,24 @@ impl<P: Policy> SqlAuthorization<P> {
         let prepared = prepare();
         let judgment = lock_unpoisoned(&self.state).judgment.take();
         (prepared, judgment.expect("preparing a statement judges no other"))
+    }
+
+    /// Start counting the tables the statements of a write transaction may
+    /// write.
+    pub(crate) fn begin_writes(&self) {
+        lock_unpoisoned(&self.state).written.clear();
+    }
+
+    /// The tables of `main` the statements of the write transaction in
+    /// progress may write so far, lowercase.
+    pub(crate) fn written(&self) -> BTreeSet<String> {
+        lock_unpoisoned(&self.state).written.clone()
+    }
+
+    /// Record the tables an already prepared statement may write, as
+    /// preparing it recorded them.
+    pub(crate) fn replay_writes(&self, tables: &BTreeSet<String>) {
+        lock_unpoisoned(&self.state).written.extend(tables.iter().cloned());
     }
 
     /// Record the reads an already prepared statement made when it was
@@ -690,17 +734,17 @@ impl<P: Policy> AuthorizationState<P> {
         #[cfg(any(test, feature = "test-utils"))]
         assert!(!std::mem::take(&mut self.panic_next), "the authorizer's state is past repair");
         if let Some(judgment) = &mut self.judgment {
-            judgment.get_or_insert_default().add(context.action, context.accessor);
+            judgment.get_or_insert_default().add(
+                context.action,
+                context.accessor,
+                context.database_name,
+            );
         }
-        if let (
-            AuthAction::Insert { table_name }
-            | AuthAction::Update { table_name, .. }
-            | AuthAction::Delete { table_name },
-            Some(tables),
-            Some("main"),
-        ) = (context.action, &mut self.bulk, context.database_name)
-        {
-            tables.insert(table_name.to_ascii_lowercase());
+        if let Some(table) = written_table(context.action, context.database_name) {
+            if let Some(tables) = &mut self.bulk {
+                tables.insert(table.clone());
+            }
+            self.written.insert(table);
         }
         if let AuthAction::Read { table_name, column_name } = context.action {
             if let Some(reads) = &mut self.reads {

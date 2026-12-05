@@ -2880,26 +2880,37 @@ the transaction applying that write. Triggers on INSERT and DELETE run as a
 record is made and deleted, in this device's write and in an applied one alike.
 
 Some values a local table keeps come from a rule the app states in Rust, which
-no trigger's SQL can run. For those the app registers one **before-commit
-function** ([api.md E1](api.md#e1-opening)), and coven runs it last in each
-transaction that changes the app's rows: this device's write, a bulk write
-(§4), a slot it applies, a snapshot it loads and a migration as the store
-opens. Like a local trigger, it runs for this device's writes and applied ones
-alike, and writes only local tables. Ana's notes app counts each note's words
+no trigger's SQL can run. For those the app registers
+**before-commit functions** ([api.md E1](api.md#e1-opening)), each with the
+tables it follows, and coven runs each function last in each transaction
+where a statement may write one of its tables: this device's write, a bulk
+write (§4), a slot it applies, a snapshot it loads and a migration as the
+store opens. Like a local trigger, a function runs for this device's writes
+and applied ones alike, and writes only local tables. Several functions
+register separately, so the app need not combine them. Ana's notes app counts each note's words
 with its own Rust tokenizer and keeps the counts in a local table,
 `note_words`. A local trigger on `notes` adds a note's id to a local table,
-`words_due`, as the note's body changes. The function counts the words of each
-due note, writes the count to `note_words` and empties `words_due`. When Ben's
+`words_due`, as the note's body changes. The function follows `words_due`: it counts the words of
+each due note, writes the count to `note_words` and empties `words_due`. When Ben's
 phone applies Ana's write 6 (§8.1), the trigger marks note 42 and the function
 stores its new count in the same transaction. No reader on Ben's phone sees the
 new body beside the old count, and no later pass has to correct it.
 
-Coven runs the function once in a transaction, after every other change in it:
-after it puts each row into its merged state, after the joining write (§13.2)
-when the transaction holds one, and after the local triggers the transaction
-fires. The function reads any table app SQL reads, with the transaction's
-changes. Its own changes reach live queries as any change of the transaction
-does.
+A statement **may write** a table when SQLite, as it prepares the statement,
+reports that the statement, or a trigger or foreign-key action it fires,
+inserts into, updates or deletes from the table. Coven keeps the tables of
+each transaction's statements, so a write that updates `notes` where no
+trigger fires runs no function that follows only `words_due` or another
+table. A statement that matches no row still counts, so a function may run
+with nothing to do.
+
+Coven runs each such function once in a transaction, after every other change
+in it: after it puts each row into its merged state, after the joining write
+(§13.2) when the transaction holds one, and after the local triggers the
+transaction fires. Functions run in the order the app registered them, and a
+function's own writes count as the transaction's for the functions after it.
+A function reads any table app SQL reads, with the transaction's changes. Its
+own changes reach live queries as any change of the transaction does.
 
 A **shared** trigger runs only on the device making the write, writes only synced
 tables, and its changes become part of that write and sync with it. Setting
@@ -2954,7 +2965,7 @@ doesn't, when the database opens and after migrating.
   trigger or write that names a shadow table directly fails, as SQLite's
   defensive mode refuses it ([sqlive's spec, section
   10](../crates/sqlive/SPEC.md#sqlites-settings)).
-- **The before-commit function writes only local tables.** It runs after a
+- **A before-commit function writes only local tables.** It runs after a
   write's record is made, or in a transaction that makes none, so a change it
   made to a synced table would reach no record and never sync. As SQLite
   prepares each of its statements, coven refuses one that would write a synced
@@ -2963,14 +2974,14 @@ doesn't, when the database opens and after migrating.
   `InternalTable`. Coven keeps the function's prepared statements apart from a
   write's, so a statement a write ran a moment before is prepared, and judged,
   again as the function first runs it under the current schema.
-- **The before-commit function's error fails its transaction.** An error it
+- **A before-commit function's error fails its transaction.** An error it
   returns, or a statement of it that failed while it went on, rolls the whole
   transaction back. A write or a bulk write returns the error to the app. A
   slot or a load doesn't commit: the pass reports the error and the next pass
   tries again, as for a failed joining write (§13.2). A migration fails the
   open (E13). So a local table the function keeps never falls behind the rows
   it follows.
-- **Coven's own transactions don't run the before-commit function.** A
+- **Coven's own transactions don't run a before-commit function.** A
   transaction in which coven pins a file, completes a download or an upload,
   or records a pending record or the sync facts changes only coven's tables
   and what the local triggers following them write. The function runs where

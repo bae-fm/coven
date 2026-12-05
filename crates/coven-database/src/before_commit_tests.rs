@@ -1,6 +1,7 @@
-//! The app's before-commit function runs last in each transaction that
-//! changes the app's rows: a local write, a bulk write, an applied slot, a
-//! snapshot load and a migration as the store opens (§9.4).
+//! The app's before-commit functions run last in each transaction whose
+//! statements may write the tables a function follows: a local write, a bulk
+//! write, an applied slot, a snapshot load and a migration as the store opens
+//! (§9.4).
 
 use crate::joining_write::tests::{dan, registered, registration};
 use crate::test_utils::LiveSql;
@@ -15,7 +16,14 @@ const SCHEMA: &str = "CREATE TABLE notes(id TEXT NOT NULL PRIMARY KEY, title TEX
 CREATE TABLE shown(id TEXT NOT NULL PRIMARY KEY, title TEXT NOT NULL);
 CREATE TABLE runs(run INTEGER NOT NULL PRIMARY KEY);
 CREATE TABLE local_rows(id TEXT NOT NULL PRIMARY KEY);
-CREATE TABLE tally(rows INTEGER NOT NULL PRIMARY KEY);";
+CREATE TABLE tally(rows INTEGER NOT NULL PRIMARY KEY);
+CREATE TABLE other(id TEXT NOT NULL PRIMARY KEY);";
+
+/// A migration that writes a table the functions follow.
+const SEED: &str = "INSERT INTO local_rows VALUES('seed')";
+
+/// The tables `computing` reads and follows.
+const FOLLOWED: &[&str] = &["notes", "local_rows"];
 
 fn tables() -> Vec<SyncedTable> {
     vec![SyncedTable::new("notes", crate::RowIdentity::SharedKey)]
@@ -51,7 +59,23 @@ async fn open(
 ) -> StoreDatabase {
     store
         .builder(tables(), vec![Migration::addition(1, "notes", SCHEMA)])
-        .before_commit(function)
+        .before_commit(FOLLOWED, function)
+        .open()
+        .await
+        .unwrap()
+}
+
+/// [`open`] with a second migration that writes a followed table.
+async fn open_seeded(
+    store: &TestStore,
+    function: impl Fn(&CommitSql<'_>) -> Result<(), DbError> + Send + Sync + 'static,
+) -> StoreDatabase {
+    store
+        .builder(
+            tables(),
+            vec![Migration::addition(1, "notes", SCHEMA), Migration::addition(2, "seed", SEED)],
+        )
+        .before_commit(FOLLOWED, function)
         .open()
         .await
         .unwrap()
@@ -84,13 +108,21 @@ async fn write_note(db: &StoreDatabase, id: &str, title: &str) -> Result<(), DbE
 #[tokio::test]
 async fn a_migration_as_the_store_opens_runs_the_function() {
     let store = TestStore::new();
-    let db = open(&store, computing(&Arc::new(AtomicBool::new(false)))).await;
+    let db = open_seeded(&store, computing(&Arc::new(AtomicBool::new(false)))).await;
     assert_eq!(count(&db, "runs"), 1);
-    assert_eq!(tally(&db), 0);
+    assert_eq!(tally(&db), 1);
     db.close().await.unwrap();
     // An open with no migration to run changes no app row and runs nothing.
-    let db = open(&store, computing(&Arc::new(AtomicBool::new(false)))).await;
+    let db = open_seeded(&store, computing(&Arc::new(AtomicBool::new(false)))).await;
     assert_eq!(count(&db, "runs"), 1);
+    db.close().await.unwrap();
+}
+
+#[tokio::test]
+async fn a_migration_that_writes_none_of_the_tables_runs_nothing() {
+    let store = TestStore::new();
+    let db = open(&store, computing(&Arc::new(AtomicBool::new(false)))).await;
+    assert_eq!(count(&db, "runs"), 0);
     db.close().await.unwrap();
 }
 
@@ -99,8 +131,11 @@ async fn a_failing_function_fails_the_migration() {
     let store = TestStore::new();
     let failing = Arc::new(AtomicBool::new(true));
     let refused = store
-        .builder(tables(), vec![Migration::addition(1, "notes", SCHEMA)])
-        .before_commit(computing(&failing))
+        .builder(
+            tables(),
+            vec![Migration::addition(1, "notes", SCHEMA), Migration::addition(2, "seed", SEED)],
+        )
+        .before_commit(FOLLOWED, computing(&failing))
         .open()
         .await;
     assert!(
@@ -109,7 +144,7 @@ async fn a_failing_function_fails_the_migration() {
         refused.err()
     );
     // Nothing of the migration committed.
-    let db = open(&store, computing(&Arc::new(AtomicBool::new(false)))).await;
+    let db = open_seeded(&store, computing(&Arc::new(AtomicBool::new(false)))).await;
     assert_eq!(count(&db, "runs"), 1);
     db.close().await.unwrap();
 }
@@ -121,13 +156,80 @@ async fn a_local_write_stores_what_the_function_computes_in_its_own_commit() {
     write_note(&db, "n1", "milk").await.unwrap();
     assert_eq!(shown(&db), shown_as("n1", "MILK"));
     // It runs once in the write, after the app's SQL.
-    assert_eq!(count(&db, "runs"), 2);
+    assert_eq!(count(&db, "runs"), 1);
     // Its rows are this device's own: the write's record holds only the note.
     let written = records(&db);
     assert_eq!(written.len(), 1);
     let rows: Vec<_> = written[0].parts.iter().flat_map(|part| &part.rows).collect();
     assert_eq!(rows.len(), 1);
     assert_eq!(rows[0].row.table, "notes");
+    db.close().await.unwrap();
+}
+
+/// A function that appends `name` to `order`.
+fn noting(
+    name: &'static str,
+    order: &Arc<std::sync::Mutex<Vec<&'static str>>>,
+) -> impl Fn(&CommitSql<'_>) -> Result<(), DbError> + Send + Sync + 'static {
+    let order = order.clone();
+    move |_| {
+        order.lock().unwrap().push(name);
+        Ok(())
+    }
+}
+
+#[tokio::test]
+async fn a_write_runs_only_the_functions_following_a_table_it_may_write() {
+    let store = TestStore::new();
+    let order = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let db = store
+        .builder(tables(), vec![Migration::addition(1, "notes", SCHEMA)])
+        .before_commit(&["other"], noting("other", &order))
+        .before_commit(&["NOTES"], noting("notes", &order))
+        .before_commit(&["local_rows", "notes"], noting("both", &order))
+        .open()
+        .await
+        .unwrap();
+    // No trigger runs, so a write to `notes` may write no other table.
+    write_note(&db, "n1", "milk").await.unwrap();
+    assert_eq!(*order.lock().unwrap(), ["notes", "both"]);
+    order.lock().unwrap().clear();
+    db.write_bulk(|sql| {
+        sql.execute_batch("INSERT INTO other VALUES('a')")?;
+        Ok::<_, DbError>(())
+    })
+    .await
+    .unwrap();
+    assert_eq!(*order.lock().unwrap(), ["other"]);
+    order.lock().unwrap().clear();
+    // A statement that matches no row still counts.
+    db.write_bulk(|sql| {
+        sql.execute_batch("DELETE FROM local_rows")?;
+        Ok::<_, DbError>(())
+    })
+    .await
+    .unwrap();
+    assert_eq!(*order.lock().unwrap(), ["both"]);
+    db.close().await.unwrap();
+}
+
+#[tokio::test]
+async fn a_function_runs_after_the_writes_of_the_functions_before_it() {
+    let store = TestStore::new();
+    let order = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let db = store
+        .builder(tables(), vec![Migration::addition(1, "notes", SCHEMA)])
+        .before_commit(&["notes"], |sql| {
+            sql.execute("INSERT INTO other VALUES('from the first')", [])?;
+            Ok(())
+        })
+        .before_commit(&["other"], noting("other", &order))
+        .before_commit(&["notes"], noting("notes", &order))
+        .open()
+        .await
+        .unwrap();
+    write_note(&db, "n1", "milk").await.unwrap();
+    assert_eq!(*order.lock().unwrap(), ["other", "notes"]);
     db.close().await.unwrap();
 }
 
@@ -153,7 +255,7 @@ async fn a_bulk_write_runs_the_function_after_its_sql() {
     let db = open(&store, computing(&Arc::new(AtomicBool::new(false)))).await;
     let mut query: crate::LiveQuery<_, DbError> =
         db.subscribe(LiveSql::of("SELECT rows FROM tally", |r| r.get::<_, i64>(0)));
-    assert_eq!(next(&mut query).await, [0]);
+    assert!(next(&mut query).await.is_empty());
     db.write_bulk(|sql| {
         sql.execute_batch("INSERT INTO local_rows VALUES('a'),('b')")?;
         Ok::<_, DbError>(())
@@ -195,13 +297,16 @@ async fn a_failing_function_leaves_the_slot_unapplied_until_it_succeeds() {
     let failing = Arc::new(AtomicBool::new(false));
     let db = open(&store, computing(&failing)).await;
     write_note(&db, "n1", "milk").await.unwrap();
+    // This device's own write lands first, so the slot below changes the
+    // note itself.
+    remote_update(&db, "notes", "n1", &[("title", Value::Text("toast".into()))]).await;
     let applied = db.applied_slot().await.unwrap();
     failing.store(true, Ordering::SeqCst);
     let title = [("title", Value::Text("bread".into()))];
     let refused = try_remote_update(&db, "notes", "n1", &title).await;
     assert!(matches!(refused, Err(DbError::Invariant { .. })), "{refused:?}");
     assert_eq!(db.applied_slot().await.unwrap(), applied);
-    assert_eq!(shown(&db), shown_as("n1", "MILK"));
+    assert_eq!(shown(&db), shown_as("n1", "TOAST"));
     failing.store(false, Ordering::SeqCst);
     remote_update(&db, "notes", "n1", &title).await;
     assert!(db.applied_slot().await.unwrap() > applied);
@@ -217,7 +322,7 @@ async fn open_joining(store: &TestStore, failing: &Arc<AtomicBool>) -> StoreData
             sql.execute("INSERT INTO notes(id,title) VALUES('profile','dan')", [])?;
             Ok(())
         })
-        .before_commit(computing(failing))
+        .before_commit(FOLLOWED, computing(failing))
         .open()
         .await
         .unwrap()
@@ -257,11 +362,11 @@ async fn a_load_runs_the_function_before_it_commits() {
     let db = open_joining(&store, &failing).await;
     let runs = count(&db, "runs");
     failing.store(true, Ordering::SeqCst);
-    let refused = load(&db, None).await;
+    let refused = load(&db, Some(registered(&store, dan()))).await;
     assert!(matches!(refused, Err(DbError::Invariant { .. })), "{refused:?}");
     assert_eq!(count(&db, "runs"), runs);
     failing.store(false, Ordering::SeqCst);
-    load(&db, None).await.unwrap();
+    load(&db, Some(registered(&store, dan()))).await.unwrap();
     assert_eq!(count(&db, "runs"), runs + 1);
     db.close().await.unwrap();
 }

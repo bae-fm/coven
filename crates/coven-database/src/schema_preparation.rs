@@ -76,7 +76,7 @@ pub(crate) enum Preparation<'a> {
         audiences: &'a crate::audience_database::Stage<'a>,
         /// The app's before-commit function, which the migration's
         /// transaction runs last (§9.4).
-        before_commit: Option<&'a crate::before_commit::BeforeCommit>,
+        before_commit: &'a crate::before_commit::BeforeCommits,
     },
 }
 

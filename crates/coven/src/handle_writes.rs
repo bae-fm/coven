@@ -23,9 +23,10 @@ impl CovenHandle {
     /// takes one step and filling one runs at SQLite's own speed (§4). A
     /// statement that would write a synced table, itself or through a
     /// trigger or foreign-key action, fails the write with
-    /// `SyncedTableInBulkWrite`. Triggers still run, and so does the app's
-    /// before-commit function, after the closure (§9.4). After commit, every
-    /// live query that read a table the write's statements or the function's
+    /// `SyncedTableInBulkWrite`. Triggers still run, and so do the app's
+    /// before-commit functions that follow a table the closure may write,
+    /// after it (§9.4). After commit, every
+    /// live query that read a table the write's statements or the functions'
     /// may change runs again, whatever rows it read; a small change that
     /// should rerun only the live queries reading its rows belongs in
     /// `write`.
