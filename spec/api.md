@@ -1600,7 +1600,7 @@ pub enum DbError {
     /// each of which it names by its kind and name, such as `table tracks`:
     /// the app's build compiled the read against another schema (§4).
     CompiledSchemaDiffers(sqlive::SchemaDiffers),
-    /// A compiled read's footprint is no plan this coven's sqlive writes:
+    /// A compiled read's footprint is no text this coven's sqlive writes:
     /// the app's build compiled the read with another version of it (§4).
     UndecodableFootprint(sqlive::UndecodableFootprint),
     /// SQLite kept another journal mode instead of WAL (§4).
@@ -4433,9 +4433,9 @@ pub trait SqlRead {
     /// Every row of a `CompiledStatement`, mapped by the caller: a read's SQL
     /// with the footprint its compiler built, as `coven::Read`'s
     /// `compiled` gives it, whose type names the kind of handle that runs it
-    /// (sqlive-compose's spec, section 9). sqlive builds no plan for it (sqlive's spec,
+    /// (sqlive-compose's spec, section 9). sqlive builds no footprint for it (sqlive's spec,
     /// section 4). It fails with `CompiledSchemaDiffers` when the store's
-    /// schema shows a table, view or function the plan read otherwise than
+    /// schema shows a table, view or function the footprint read otherwise than
     /// the schema the read was compiled against.
     fn query_compiled<T, P, F>(
         &self,
@@ -4666,9 +4666,9 @@ pub struct WorkCounts {
     /// Footprints sqlive built for live queries' statements: what each
     /// statement lets its live query narrow (sqlive's spec, section 4).
     pub footprints_built: usize,
-    /// How much of their statements those plans read, all together.
+    /// How much of their statements those footprints read, all together.
     pub footprint_size: FootprintSize,
-    /// How long building those plans took, all together.
+    /// How long building those footprints took, all together.
     pub footprint_time: Duration,
 }
 

@@ -23,7 +23,7 @@
 <line x1="538" y1="165" x2="598" y2="165" stroke="#0b1f4b" marker-end="url(#ar)"/>
 <rect x="602" y="80" width="250" height="170" rx="10" fill="none" stroke="#e0115f" stroke-width="2"/>
 <text x="727" y="70" text-anchor="middle" font-weight="bold" fill="#e0115f">3. sqlive judges, before commit</text>
-<text x="618" y="110" fill="#4a5a80">the live query's plan:</text>
+<text x="618" y="110" fill="#4a5a80">the live query's footprint:</text>
 <text x="618" y="134" font-family="Menlo, monospace" font-size="12.5">table albums</text>
 <text x="618" y="154" font-family="Menlo, monospace" font-size="12.5">condition year = 1999</text>
 <text x="618" y="186" fill="#4a5a80">old row matches? 2005 → no</text>

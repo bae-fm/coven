@@ -27,7 +27,7 @@ or schema shaped for the tool.
 
 ## What sqlive does
 
-sqlive works out a scope for each subscribed query: the rows a write must touch to matter.
+sqlive works out a footprint for each subscribed query: the rows of each table a write must touch to change the query's result. A write that misses the footprint doesn't rerun the query.
 
 - A **WHERE** clause narrows it: the import list's Skipped tab can't change when the scan adds a folder to Found.
 - A **join** narrows it too: sqlive judges a write to a joined table with bounded lookups at write
@@ -50,10 +50,10 @@ SELECT title FROM albums WHERE year = 1999
 
 ![An update to album 7 goes through SQLite's pre-update hook to sqlive, which tests the old and new rows against year = 1999 and skips or reruns the query](one-write.svg)
 
-1. **When the app is built**, the query's SQL becomes a plan: it reads table `albums`, its
-   condition is `year = 1999`, and it reads the columns `title` and `year`. The plan ships inside
+1. **When the app is built**, the query's SQL becomes its footprint: it reads table `albums`, its
+   condition is `year = 1999`, and it reads the columns `title` and `year`. The footprint ships inside
    the app, so the app never parses that SQL at runtime.
-2. **When a screen subscribes**, sqlive checks that the tables the plan was built against match
+2. **When a screen subscribes**, sqlive checks that the tables the footprint was built against match
    the open database, runs the query once and sends the rows to the screen. It keeps the query's
    parameters, not its rows.
 3. **During a write**, such as `UPDATE albums SET title = 'X' WHERE id = 7`, SQLite's pre-update
@@ -63,7 +63,7 @@ SELECT title FROM albums WHERE year = 1999
 4. **A transaction can change one row several times.** sqlive folds those changes into one net
    change per row: the row as it was before the transaction and as it is at its end.
 5. **Just before the write commits**, sqlive tests each net change against each live query's
-   plan. Album 7 is from 2005 before and after, so neither side matches `year = 1999`, and the
+   footprint. Album 7 is from 2005 before and after, so neither side matches `year = 1999`, and the
    query can't have changed. Had album 7 been from 1999, or had the write moved it to or from 1999,
    one side would match.
 6. **After the commit**, only the queries that matched run again, and their screens get the new
@@ -119,5 +119,5 @@ The survey also gave us three things to take on before sqlive's first release:
 ## Open questions for the post
 
 - Numbers: reruns per write in bae's import scan with table-level invalidation versus sqlive's
-  scopes.
+  footprints.
 - A diagram of one window: the 60 rows, the last row, and the writes on each side of it.

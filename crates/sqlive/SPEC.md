@@ -145,7 +145,7 @@ panic.
   statements of its own, apart from a write's, since the policy judges it by
   other rules: a statement a write prepared is prepared again, and judged, as
   the local scope first runs it, and kept for its later runs. A compiled
-  statement's plan is checked once for each schema in every one of these
+  statement's footprint is checked once for each schema in every one of these
   places except a migration and an opening, where the schema is changing. A live
   query's run takes each statement's values from the host, as `Values`, binds
   them to the statement, and narrows what the statement reads by them
@@ -273,7 +273,7 @@ with the statement's place in the list. A run runs no other SQL, so no
 statement's values can come from another's rows.
 A one-shot read records nothing of what it reads: nothing runs it again.
 `HostSql::once_rows` runs one `LiveStatement` that way, so a host reads once
-what a live query reads; it builds no plan, and a compiled read whose plan
+what a live query reads; it builds no footprint, and a compiled read whose footprint
 doesn't fit the schema still fails. Both
 run only their own statements; the writes that change a joined table run the
 lookups that judge them (section 7).
@@ -529,7 +529,7 @@ query left unjudged could keep showing a row the change took away.
 
 A build tool that reads a schema which declares a host table as an ordinary
 table, as sqlive-compose does, gets the footprint the running database gets,
-since sqlive plans the two alike.
+since sqlive reads the two alike.
 
 ## 4. What a statement reads
 
@@ -623,10 +623,10 @@ A build tool can read a statement's SQL instead, before the program runs, as the
 compiler of [sqlive-compose](../sqlive-compose/SPEC.md) does for each read it
 composes. `SchemaProbe::compiled_footprint` builds the statement's footprint (below)
 against the app's schema, with the views and tables the host's live queries read
-whole, and `CompiledFootprint::encode` gives the plan as text, which the program
+whole, and `CompiledFootprint::encode` gives the footprint as text, which the program
 ships beside the statement. A *compiled statement* (`CompiledStatement<H>`) is
 the SQL with that text, and the host runs it with `app_query_compiled`, or in a
-live query's run as `LiveStatement::compiled`. sqlive builds no plan for it, so
+live query's run as `LiveStatement::compiled`. sqlive builds no footprint for it, so
 a live query's first run of the statement costs what its later runs do.
 
 `H` is the kind of handle that runs the statement, `Writer` or `ReadOnly`, the
@@ -643,33 +643,33 @@ view whose name the statement's SQL looks up at any depth, found or not, the
 SQL that made the object, the columns and collations of each of its unique
 indexes, and whether the host's live queries read it whole; and for each
 function the SQL calls, the definitions SQLite keeps under its name. Every other
-fact the plan reads of an object follows from those. Before a connection first
+fact the footprint reads of an object follows from those. Before a connection first
 runs the statement under a schema, it checks those against the database's read
-of that schema (`MainSchema`), and the database keeps the checked plan for every
+of that schema (`MainSchema`), and the database keeps the checked footprint for every
 connection while the schema stays. A schema that shows an object or a function
 otherwise fails the statement, in a one-shot read as in a live query, with
 `CompiledSchemaDiffers`, which names each that differs by its kind and name,
 such as `table tracks`. The program's build then compiled the statement against
-another schema, and the plan could narrow by a column or a key the database
-doesn't hold, so sqlive refuses the statement rather than build a plan of its
-own. A plan text that this sqlive can't decode fails the statement with
+another schema, and the footprint could narrow by a column or a key the database
+doesn't hold, so sqlive refuses the statement rather than build a footprint of its
+own. A footprint text that this sqlive can't decode fails the statement with
 `UndecodableFootprint`. A statement that sqlive can't analyze has no compiled footprint:
 one whose shape keeps every table whole, or one that reads a view the parser
 can't read, so that every column of the schema counts as read.
 
 **Edge cases.**
 
-- **One plan for every connection.** sqlive reads from each statement of a live
+- **One footprint for every connection.** sqlive reads from each statement of a live
   query which rows of each table the query depends on, by the rules of sections
   5 to 8, the first time a live query runs it, unless the statement is compiled:
   the statement's *footprint*.
-  The plan depends on the statement's text, the schema, and the SQL functions
+  The footprint depends on the statement's text, the schema, and the SQL functions
   the connection was set up with. sqlive sets up
   every connection of a database alike, so the database keeps one entry for
-  each schema and SQL that holds both the plan and what sqlive learns as
+  each schema and SQL that holds both the footprint and what sqlive learns as
   SQLite prepares the statement (section 1), and every connection reads and
   fills that entry. A schema change drops every entry, and sqlive reads each
-  plan again. Kept by each connection alone, a plan
+  footprint again. Kept by each connection alone, a footprint
   would cost a screen again on each reader the screen first runs on. A music
   app's import pane has 22 statements, which took 2 s to read in a debug build,
   so each of the first switches between candidates would wait 2 s. When two
@@ -682,7 +682,7 @@ can't read, so that every column of the schema counts as read.
   schema, it reads every table and view, with the SQL that made each, its
   columns and its indexes. Every footprint it builds against that version
   looks names up in what it read. SQLite can't list the columns of a view whose
-  table was dropped, and only a plan that asks for those columns fails.
+  table was dropped, and only a footprint that asks for those columns fails.
 
 ## 5. Narrowing one table
 
@@ -985,7 +985,7 @@ An aggregate can depend on the order SQLite reads rows in, with no LIMIT. A
 music app's artist list shows each artist's album count and the title of one
 album: `SELECT b.artist_id, b.title, count(*) FROM albums AS b GROUP BY
 b.artist_id`. `b.title` is no GROUP BY term and sits in no aggregate, so SQLite
-takes it from one of the artist's albums, which the order its plan reads them in
+takes it from one of the artist's albums, which the order its footprint reads them in
 decides. The app has an index on `albums(artist_id, year)`, so SQLite reads each
 artist's albums by year, and a write that changes only one album's `year` can
 change the title the list shows. `group_concat(b.title, ', ')` joins the titles
@@ -2254,7 +2254,7 @@ narrow at all has one reason and no entries. The report's text holds one line
 for each entry, as in
 ``tracks at line 2, column 25: whole: nothing narrows `b` ``.
 
-A plan that sqlive builds when it prepares a statement at run time doesn't look
+A footprint that sqlive builds when it prepares a statement at run time doesn't look
 for the places in the statement's own SQL, because only a report shows them. A
 compiled footprint (section 4) holds them.
 
@@ -2295,7 +2295,7 @@ pub enum ReadReport {
 pub struct ReadEntry {
     /// The table or view, lowercase.
     pub object: String,
-    /// The place that reads it. A plan built to run a statement has none
+    /// The place that reads it. A footprint built to run a statement has none
     /// for a name the statement's own SQL writes outside every CTE.
     pub place: Option<ReadPlace>,
     pub rows: ReadRows,
@@ -2377,8 +2377,8 @@ policy refuses with.
 | `HandleFailed` | an earlier bug may have left the handle's state wrong, so every call fails with it until the host reopens the database | 10 |
 | `Host` | the host failed the handle with its own failure, one of sqlive's `EngineFailure`s among them | 2, 3, 10 |
 | `Invariant` | sqlive broke a rule it relies on: a bug, not damage | |
-| `CompiledSchemaDiffers` | a compiled statement's plan was built against a schema that shows these objects and functions otherwise than the database does | 4 |
-| `UndecodableFootprint` | a compiled statement's plan is no text this sqlive's `CompiledFootprint::encode` writes | 4 |
+| `CompiledSchemaDiffers` | a compiled statement's footprint was built against a schema that shows these objects and functions otherwise than the database does | 4 |
+| `UndecodableFootprint` | a compiled statement's footprint is no text this sqlive's `CompiledFootprint::encode` writes | 4 |
 | `WalUnavailable` | SQLite kept another journal mode instead of WAL | 1 |
 | `SqliteSettingOutOfRange` | a SQLite setting is larger than SQLite can hold | 10 |
 | `Thread` | the system refused a thread of sqlive's own, for upkeep or for judging host tables' changes, so the database did not open | 3, 10 |

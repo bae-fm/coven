@@ -1123,7 +1123,7 @@ tracker/src/issue_page.rs:6:1: sqlive can't analyze IssuePage: a NATURAL or RIGH
 ```
 
 Section 12 lists the shapes. A read of a view that the parser can't read fails
-too: its plan would count every column of every table in the compiler's schema
+too: its footprint would count every column of every table in the compiler's schema
 as read, and the database the app opens holds tables that schema lacks. The
 compiler asks sqlive before it types the columns, so a shape that sqlive can't
 analyze is the error a call reports, not the column error that the shape also
@@ -1300,10 +1300,10 @@ pub trait Read: Returning {
 `IssuePageParams` implements `Statement` with `IssuePage::SQL` and the
 parameters it binds, `Returning` with `Row = IssuePageRow` and the row's `read`,
 and `Read` with the read's footprint and `Handle`, sqlive's `Writer` or
-`ReadOnly`. The compiler builds the plan as sqlive
+`ReadOnly`. The compiler builds the footprint as sqlive
 would when a live query first ran the read ([sqlive's
 spec](../sqlive/SPEC.md), section 4), and a store runs the read's `compiled()`
-statement, so sqlive builds no plan as the app runs. The traits are public
+statement, so sqlive builds no footprint as the app runs. The traits are public
 whatever the visibility of the read's items.
 
 The row derives `Clone`, `PartialEq` and `Debug`, so an app can use it as its
