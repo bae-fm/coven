@@ -82,7 +82,10 @@ impl Policy for Recording {
 /// table `local(x)`.
 fn plain(policy: &Arc<Recording>) -> (Connection, SqlAuthorization<Recording>) {
     let mut connection = Connection::open_in_memory().unwrap();
-    let authorization = SqlAuthorization::new(Arc::<Recording>::clone(policy));
+    let authorization = SqlAuthorization::new(
+        Arc::<Recording>::clone(policy),
+        crate::connection::KeptStatements::new().checked(),
+    );
     connection.authorizer(Some(authorization.callback())).unwrap();
     {
         let _host = authorization.internal();

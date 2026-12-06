@@ -191,6 +191,41 @@ impl TestStore {
     ) -> Result<crate::StoreDatabase, OpenError> {
         self.builder(tables, vec![Migration::addition(1, "schema", sql)]).open().await
     }
+
+    /// `builder`, with sync's computations, whose functions coven's setup
+    /// lists, and with the fingerprint of coven's setup and `sql`, which the
+    /// open checks the store's schema against.
+    pub(crate) fn checked_builder(
+        &self,
+        tables: Vec<SyncedTable>,
+        migrations: Vec<Migration>,
+        sql: &[&str],
+    ) -> DatabaseBuilder {
+        self.builder(tables, migrations)
+            .sync_functions(crate::test_utils::readable_objects::tests::sync_functions())
+            .compiled_schema(&[fingerprint(sql)])
+    }
+
+    /// `schema`, opened by `checked_builder` with `sql` as the whole of the
+    /// app's setup.
+    pub(crate) async fn checked_schema(
+        &self,
+        tables: Vec<SyncedTable>,
+        sql: &'static str,
+    ) -> Result<crate::StoreDatabase, OpenError> {
+        self.checked_builder(tables, vec![Migration::addition(1, "schema", sql)], &[sql])
+            .open()
+            .await
+    }
+}
+
+/// The schema fingerprint an app's build writes for its setup: coven's own,
+/// then `sql`.
+pub(crate) fn fingerprint(sql: &[&str]) -> &'static str {
+    let mut setup = coven_schema::compiler_setup();
+    setup.sql.extend(sql.iter().map(|text| (*text).to_owned()));
+    let probe = sqlive::SchemaProbe::open(&setup.sql, &setup.functions, &setup.collations).unwrap();
+    Box::leak(probe.fingerprint().encode().into_boxed_str())
 }
 
 /// A row key as coven encodes a single text primary key (format.md D3).

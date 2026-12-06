@@ -39,7 +39,7 @@ fn shipped_footprint(code: &str) -> sqlive_reads::ReadReport {
             _ => None,
         })
         .expect("a read's code holds its footprint");
-    sqlive_reads::CompiledFootprint::decode(&footprint).unwrap().report()
+    sqlive_reads::ReadReport::of(&sqlive_reads::CompiledFootprint::decode(&footprint).unwrap())
 }
 
 /// A read's code holds the footprint sqlive builds of it against the schema.

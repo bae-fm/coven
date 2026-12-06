@@ -546,32 +546,29 @@ async fn a_read_only_handle_refuses_what_a_build_refuses_it() {
 }
 
 /// A build analyzes app SQL against `readable_objects_sql`, and a store
-/// runs each plan it ships: a compiled read of every table and view app SQL
-/// may read finds each as the build found it (§4).
+/// whose open checked its schema against the build's fingerprint runs each
+/// footprint it ships: a compiled read of every table and view app SQL may
+/// read finds each as the build found it (§4).
 #[tokio::test]
 async fn a_store_finds_what_a_build_found_in_every_readable_table_and_view() {
-    use crate::file_write::tests::open;
+    use crate::file_write::tests::{namespaces, tables, SCHEMA};
     use crate::Provenance;
     let probe = build_probe();
     let store = TestStore::new();
-    let db = open(&store, Provenance::AppProvided).await;
+    let db = store
+        .checked_builder(tables(), vec![Migration::addition(1, "files", SCHEMA)], &[SCHEMA])
+        .namespaces(namespaces(Provenance::AppProvided))
+        .open()
+        .await
+        .unwrap();
     for name in coven_schema::READABLE {
         let sql: &'static str = Box::leak(format!("SELECT count(*) FROM {name}").into_boxed_str());
-        let plan = probe.compiled_footprint(sql).unwrap().expect(name).encode();
-        let statement = sqlive::CompiledStatement::new(sql, Box::leak(plan.into_boxed_str()));
+        let footprint = probe.compiled_footprint(sql).unwrap().expect(name).encode();
+        let statement = sqlive::CompiledStatement::new(sql, Box::leak(footprint.into_boxed_str()));
         let mut query: crate::LiveQuery<_, DbError> =
             db.subscribe(crate::test_utils::LiveSql::compiled(statement, |r| r.get::<_, i64>(0)));
         let answer = query.next_inline().await.unwrap();
-        // A test of the database crate opens a store without sync's
-        // computations, which these two views call.
-        if !matches!(name, "coven_sync_state" | "coven_upload_phases") {
-            answer.unwrap_or_else(|error| panic!("{name}: {error:?}"));
-        } else {
-            assert!(
-                !matches!(answer, Err(DbError::CompiledSchemaDiffers(_))),
-                "{name}: {answer:?}"
-            );
-        }
+        answer.unwrap_or_else(|error| panic!("{name}: {error:?}"));
     }
     db.close().await.unwrap();
 }

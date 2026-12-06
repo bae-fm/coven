@@ -883,3 +883,51 @@ fn a_manifest_path_that_is_no_rust_path_is_refused_where_the_manifest_is_read() 
     let errors = messages(compile("app", &[("src/lib.rs", "")], &[manifest]));
     assert_eq!(errors, ["a manifest names a fragment at people::a b, which is no Rust path"]);
 }
+
+/// A compile gives the setup's fingerprint in pieces, one for each SQL text,
+/// function and collation, and the whole fingerprint, their merge: a store
+/// made of the whole setup checks against the whole, and one made of its
+/// first text against the pieces of that text, the functions and SQLite's own.
+#[test]
+fn a_compile_gives_the_setups_fingerprint_whole_and_in_pieces() {
+    let mut split = setup();
+    split.sql = vec![
+        "CREATE TABLE projects (id TEXT NOT NULL PRIMARY KEY, name TEXT NOT NULL) STRICT;".into(),
+        "CREATE INDEX projects_by_name ON projects (name);".into(),
+    ];
+    let output = compile_crate(Input {
+        crate_name: "tracker".into(),
+        macros_crate: "sqlive_compose".into(),
+        source_reader: &|_| Ok(String::new()),
+        manifests: Vec::new(),
+        setup: split,
+    })
+    .unwrap();
+    let pieces = &output.pieces;
+    assert_eq!((pieces.sql.len(), pieces.functions.len(), pieces.collations.len()), (2, 1, 0));
+    let mut whole = pieces.before.clone();
+    for piece in pieces.functions.iter().chain(&pieces.sql) {
+        whole.merge(piece).unwrap();
+    }
+    assert_eq!(whole, output.fingerprint);
+    let mut first = pieces.before.clone();
+    first.merge(&pieces.functions[0]).unwrap();
+    first.merge(&pieces.sql[0]).unwrap();
+    assert_ne!(first, output.fingerprint);
+}
+
+/// The pieces of texts run after a setup: a text that alters one of the
+/// setup's tables carries that table, as the text leaves it, and a text that
+/// adds a table carries the table.
+#[test]
+fn texts_after_a_setup_get_pieces_of_their_own() {
+    let texts = [
+        "ALTER TABLE drafts ADD COLUMN title TEXT;".to_owned(),
+        "CREATE TABLE watched (id INTEGER PRIMARY KEY);".to_owned(),
+    ];
+    let pieces = super::pieces_after(&setup(), &texts).unwrap();
+    let encoded: Vec<String> = pieces.iter().map(super::SchemaFingerprint::encode).collect();
+    assert_eq!(encoded.len(), 2);
+    assert!(encoded[0].starts_with(r#"[["table","drafts","drafts","#), "{}", encoded[0]);
+    assert!(encoded[1].starts_with(r#"[["table","watched","watched","#), "{}", encoded[1]);
+}

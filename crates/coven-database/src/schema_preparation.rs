@@ -80,14 +80,31 @@ pub(crate) enum Preparation<'a> {
     },
 }
 
+/// Check that the store's schema is the one the app's build compiled its
+/// statements against, the merge of `compiled_schema`'s fingerprint texts,
+/// when the app gave them (§4.2). Coven's own objects and functions, whose
+/// names are reserved, count only when a text lists them (Appendix C.1).
+fn check_compiled_schema(
+    sql: &StoreSql,
+    compiled_schema: Option<&[&'static str]>,
+) -> Result<(), DbError> {
+    match compiled_schema {
+        Some(texts) => Ok(sql.check_compiled_schema(texts)?),
+        None => Ok(()),
+    }
+}
+
 /// Prepare the app's schema as `preparation` says, reporting a writable
-/// connection's rebuild and migration steps to `progress`.
+/// connection's rebuild and migration steps to `progress`. Once the app's
+/// schema is at its newest version, check it against `compiled_schema`.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn prepare_schema(
     sql: &mut StoreSql,
     call: &StoreCall<'_>,
     tables: &[SyncedTable],
     migrations: &[Migration],
     versions: &[crate::sql_versions::SqlVersion],
+    compiled_schema: Option<&[&'static str]>,
     preparation: Preparation<'_>,
     progress: &mut coven_foundation::progress::ProgressReport<crate::OpenStep>,
 ) -> Result<Vec<MigrationOutcome>, OpenError> {
@@ -120,11 +137,13 @@ pub(crate) fn prepare_schema(
     let (author, operation, audiences, before_commit) = match preparation {
         Preparation::ReadOnly => {
             checked_schema(sql, tables)?;
+            check_compiled_schema(sql, compiled_schema)?;
             sql.refresh_policy(sqlive::Refresh::Changed)?;
             return Ok(Vec::new());
         }
         Preparation::Writable { .. } if current == supported => {
             let schema = checked_schema(sql, tables)?;
+            check_compiled_schema(sql, compiled_schema)?;
             sql.transaction(|db| crate::row_queries::register_schema(db, &schema, tables))?;
             sql.refresh_policy(sqlive::Refresh::Changed)?;
             return Ok(Vec::new());
@@ -158,6 +177,10 @@ pub(crate) fn prepare_schema(
                 crate::migration_run::run(
                     db, call, tables, migrations, current, supported, author, &mut at, progress,
                 )?;
+            // The migrations brought the schema to its newest version, which
+            // the before-commit functions' compiled reads, and every later
+            // step, rely on.
+            check_compiled_schema(db, compiled_schema)?;
             if let Some(staged) = staged.as_mut() {
                 crate::audience_database::verify(staged, db, call, &pending, tables)?;
             }
@@ -204,8 +227,17 @@ pub(crate) fn prepare_schema(
             Ok(outcomes)
         })
     });
-    result.map_err(|source| {
-        MigrationError::Failed { version: at.version, name: at.name, source: Box::new(source) }
-            .into()
+    result.map_err(|source| match source {
+        // The check refuses the store's schema, not a migration: the
+        // migrations rolled back, and the store stays at its version.
+        DbError::CompiledSchemaDiffers(_) | DbError::UnusableFingerprint(_) => source.into(),
+        source => {
+            MigrationError::Failed { version: at.version, name: at.name, source: Box::new(source) }
+                .into()
+        }
     })
 }
+
+#[cfg(test)]
+#[path = "schema_preparation_tests.rs"]
+mod tests;

@@ -1,6 +1,5 @@
 use super::CompiledFootprint;
-use crate::{MainSchema, SchemaProbe, StandInFunction};
-use rusqlite::Connection;
+use crate::{SchemaProbe, StandInFunction};
 
 const SCHEMA: &str = "
     CREATE TABLE releases (id TEXT NOT NULL PRIMARY KEY, title TEXT NOT NULL, year REAL);
@@ -19,28 +18,6 @@ fn compiled(probe: &SchemaProbe, sql: &str) -> CompiledFootprint {
     probe.compiled_footprint(sql).unwrap().unwrap()
 }
 
-/// A database of `schema` with `fold` defined as `deterministic`.
-fn database(schema: &str, deterministic: bool) -> Connection {
-    let connection = Connection::open_in_memory().unwrap();
-    let mut flags = rusqlite::functions::FunctionFlags::SQLITE_UTF8;
-    if deterministic {
-        flags |= rusqlite::functions::FunctionFlags::SQLITE_DETERMINISTIC;
-    }
-    connection.create_scalar_function("fold", 1, flags, |_| Ok(None::<i64>)).unwrap();
-    connection.execute_batch(schema).unwrap();
-    connection
-}
-
-/// What `footprint`, read back from its text, finds different in `connection`.
-fn differences(footprint: &CompiledFootprint, connection: &Connection) -> Vec<String> {
-    let decoded = CompiledFootprint::decode(&footprint.encode()).unwrap();
-    let schema = MainSchema::read(connection).unwrap();
-    match decoded.check(connection, &schema).unwrap() {
-        Ok(_) => Vec::new(),
-        Err(super::SchemaDiffers { differ }) => differ,
-    }
-}
-
 /// A footprint read back from its text narrows as the footprint built: its constants,
 /// an infinity among them, its join and its parameter.
 #[test]
@@ -48,45 +25,22 @@ fn a_footprint_read_back_from_its_text_narrows_as_it_did() {
     let probe = probe(SCHEMA);
     let footprint = compiled(&probe, TRACKS_OF);
     let decoded = CompiledFootprint::decode(&footprint.encode()).unwrap();
-    assert_eq!(decoded.report(), footprint.report());
+    assert_eq!(crate::ReadReport::of(&decoded), footprint.report());
     assert_eq!(
-        decoded.report().to_string(),
+        footprint.report().to_string(),
         "releases at line 1, column 38: keyed by id\n\
          tracks at line 1, column 21: keyed by release_id"
     );
-    let connection = database(SCHEMA, true);
-    let schema = MainSchema::read(&connection).unwrap();
-    let checked = decoded.check(&connection, &schema).unwrap();
-    assert!(checked.is_ok());
 }
 
-/// A table or view defined otherwise, or a unique index added, differs by
-/// its name; an index that keeps no value unique doesn't, since no footprint
-/// reads it.
+/// A compiled footprint says which tables and views its statement reads,
+/// through a view too, and no other.
 #[test]
-fn a_schema_that_defines_an_object_otherwise_differs_by_its_name() {
+fn a_compiled_footprint_names_what_its_statement_reads() {
     let probe = probe(SCHEMA);
-    let footprint = compiled(&probe, TRACKS_OF);
-    let changed = SCHEMA.replace("title TEXT)", "title TEXT, position INTEGER)");
-    assert_eq!(differences(&footprint, &database(&changed, true)), ["table tracks"]);
-    let unique = format!("{SCHEMA} CREATE UNIQUE INDEX titles ON releases (title);");
-    assert_eq!(differences(&footprint, &database(&unique, true)), ["table releases"]);
-    let index = format!("{SCHEMA} CREATE INDEX titles ON releases (title);");
-    assert!(differences(&footprint, &database(&index, true)).is_empty());
-
     let titled = compiled(&probe, "SELECT title FROM titled WHERE id = :id");
-    let view = SCHEMA.replace("title <> ''", "title <> 'untitled'");
-    assert_eq!(differences(&titled, &database(&view, true)), ["view titled"]);
-}
-
-/// A function the footprint asked about, defined otherwise, differs: whether it
-/// repeats decides whether a condition on its value narrows.
-#[test]
-fn a_function_defined_otherwise_differs() {
-    let probe = probe(SCHEMA);
-    let footprint = compiled(&probe, "SELECT id FROM releases WHERE fold(title) = :title");
-    assert!(differences(&footprint, &database(SCHEMA, true)).is_empty());
-    assert_eq!(differences(&footprint, &database(SCHEMA, false)), ["function fold"]);
+    assert!(titled.reads("titled") && titled.reads("RELEASES"));
+    assert!(!titled.reads("tracks"));
 }
 
 /// A statement sqlive can't analyze has no compiled footprint: neither one

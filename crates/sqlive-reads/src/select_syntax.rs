@@ -2,8 +2,7 @@
 //! order, and the expressions inside it (SPEC.md section 4).
 
 use rusqlite::{Connection, Statement};
-use std::cell::RefCell;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 use sqlite3_parser::ast::{
     As, Cmd, Expr, FrameBound, FromClause, FunctionCallOrder, FunctionTail, LikeOperator, Literal,
@@ -680,7 +679,7 @@ fn is_clock_function(name: &str) -> bool {
 }
 
 /// One of the definitions SQLite keeps for a function's name.
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) struct Definition {
     /// How many arguments it takes, as `pragma_function_list` reports it: a
     /// count, -1 for any number, -3 for one or more, -4 for two or more.
@@ -694,6 +693,15 @@ pub(crate) struct Definition {
 }
 
 impl Definition {
+    /// The definition as a fingerprint's entry gives it (`schema_fingerprint.rs`),
+    /// such as `1 scalar deterministic` or `-1 aggregate builtin`.
+    pub(crate) fn text(&self) -> String {
+        let kind = if self.aggregate { "aggregate" } else { "scalar" };
+        let deterministic = if self.deterministic { " deterministic" } else { "" };
+        let builtin = if self.builtin { " builtin" } else { "" };
+        format!("{} {kind}{deterministic}{builtin}", self.arguments)
+    }
+
     fn takes(&self, arguments: usize) -> bool {
         let arguments = i64::try_from(arguments).unwrap_or(i64::MAX);
         match self.arguments {
@@ -710,8 +718,6 @@ impl Definition {
 /// aggregate and `max(a, b)` the scalar function.
 pub(crate) struct Functions {
     definitions: BTreeMap<String, Vec<Definition>>,
-    /// Each name asked about, lowercase.
-    asked: RefCell<BTreeSet<String>>,
 }
 
 impl Functions {
@@ -736,16 +742,16 @@ impl Functions {
             let (name, definition) = row?;
             functions.entry(name).or_default().push(definition);
         }
-        Ok(Self { definitions: functions, asked: RefCell::new(BTreeSet::new()) })
+        Ok(Self { definitions: functions })
     }
 
     /// The definitions a call of `name` with `arguments` arguments can run:
     /// those that take exactly that many, or else those that take a number
     /// of arguments that includes it.
     fn called(&self, name: &str, arguments: usize) -> Vec<&Definition> {
-        let name = name.to_ascii_lowercase();
-        self.asked.borrow_mut().insert(name.clone());
-        let Some(definitions) = self.definitions.get(&name) else { return Vec::new() };
+        let Some(definitions) = self.definitions.get(&name.to_ascii_lowercase()) else {
+            return Vec::new();
+        };
         let exact: Vec<&Definition> = definitions
             .iter()
             .filter(|definition| definition.arguments >= 0 && definition.takes(arguments))
@@ -756,9 +762,9 @@ impl Functions {
         definitions.iter().filter(|definition| definition.takes(arguments)).collect()
     }
 
-    /// Each name asked about so far, lowercase.
-    pub(crate) fn asked(&self) -> BTreeSet<String> {
-        self.asked.borrow().clone()
+    /// Each name the connection defines a function under, lowercase.
+    pub(crate) fn names(&self) -> impl Iterator<Item = &str> {
+        self.definitions.keys().map(String::as_str)
     }
 
     /// The definitions kept under `name`, lowercase, in order.

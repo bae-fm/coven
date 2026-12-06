@@ -455,6 +455,11 @@ impl SqliteSettings {
 /// an index range at 8 to 50.
 const SMALL_TABLE: i64 = 100;
 
+/// The table a statistics run creates and drops in its transaction, so that
+/// every connection reads the schema, and the new statistics, again. The
+/// run leaves the schema as it found it.
+pub(crate) const STATISTICS_GATHERED: &str = "sqlive_statistics_gathered";
+
 impl<P: Policy> HostSql<P> {
     /// Set the settings sqlive fixes, then the app's choices, on a connection
     /// that has run no statement yet. Changing `temp_store` drops temporary
@@ -657,10 +662,9 @@ impl<P: Policy> HostSql<P> {
     pub(crate) fn gather_statistics_for_every_connection(&mut self) -> Result<(), PolicyError<P>> {
         self.transaction(|connection| {
             connection.optimize()?;
-            connection.batch(
-                "CREATE TABLE sqlive_statistics_gathered(gathered);
-                 DROP TABLE sqlive_statistics_gathered",
-            )
+            connection.batch(&format!(
+                "CREATE TABLE {STATISTICS_GATHERED}(gathered); DROP TABLE {STATISTICS_GATHERED}"
+            ))
         })
     }
 

@@ -69,10 +69,17 @@ pub enum Error<F, R> {
         /// The broken rule.
         what: &'static str,
     },
-    /// A compiled statement's footprint was built against a schema that
-    /// shows tables, views or functions otherwise than the open database
-    /// does: the footprint could narrow by what the database doesn't hold.
+    /// The database's schema, functions or collations differ from those the
+    /// app's build compiled its statements against, as the open's check
+    /// found (`HostSql::check_compiled_schema`): a compiled footprint could
+    /// narrow by what the database doesn't hold.
     CompiledSchemaDiffers(sqlive_reads::SchemaDiffers),
+    /// A compiled statement ran on a database whose open passed no check of
+    /// its schema, so its footprint may not hold there.
+    CompiledSchemaUnchecked,
+    /// The schema fingerprint texts given to the open's check make no one
+    /// fingerprint: one isn't a fingerprint, or two give one entry otherwise.
+    UnusableFingerprint(sqlive_reads::UnusableFingerprint),
     /// A compiled statement's footprint is no footprint this sqlive's compiler
     /// writes.
     UndecodableFootprint(sqlive_reads::UndecodableFootprint),
@@ -134,6 +141,10 @@ impl<F: std::fmt::Display, R: std::fmt::Display> std::fmt::Display for Error<F, 
             Self::Host(failure) => failure.fmt(f),
             Self::Invariant { what } => write!(f, "sqlive invariant failed: {what}"),
             Self::CompiledSchemaDiffers(differs) => differs.fmt(f),
+            Self::CompiledSchemaUnchecked => f.write_str(
+                "a compiled statement ran on a database whose open checked no schema fingerprint",
+            ),
+            Self::UnusableFingerprint(error) => error.fmt(f),
             Self::UndecodableFootprint(error) => error.fmt(f),
             Self::WalUnavailable { mode } => {
                 write!(f, "SQLite kept journal mode {mode} instead of WAL")
@@ -161,6 +172,7 @@ impl<F: std::error::Error + 'static, R: std::error::Error + 'static> std::error:
             Self::Host(failure) => failure.source(),
             Self::Thread(error) => Some(error),
             Self::CompiledSchemaDiffers(differs) => Some(differs),
+            Self::UnusableFingerprint(error) => Some(error),
             Self::UndecodableFootprint(error) => Some(error),
             Self::Path { source, .. } => Some(source),
             Self::Rollback { rollback, .. } => Some(rollback),

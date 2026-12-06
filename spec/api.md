@@ -1591,15 +1591,24 @@ pub enum DbError {
     InternalTable { table: String },
     /// App SQL tried transaction control, a PRAGMA, ATTACH, loading an
     /// extension, changing a hidden rowid, or changing the schema outside a
-    /// migration (§4, E13).
+    /// migration (§4, E13); or a statement, coven's own included, tried to
+    /// change the store's schema once the open checked it (§4.2).
     StatementForbidden { operation: &'static str },
     /// SQLite rolled the owned transaction back itself, so it can't go on (E3, E13).
     TransactionEnded,
-    /// A compiled read's footprint was built against a schema that shows
-    /// tables, views or functions otherwise than the store's database does,
-    /// each of which it names by its kind and name, such as `table tracks`:
-    /// the app's build compiled the read against another schema (§4).
+    /// The store's schema differs from the one the app's build compiled its
+    /// statements against, as the open's check found: a table, index, view,
+    /// trigger, function or collation is only in the store, only in the build,
+    /// or in both and different, each named by its kind and name, such as
+    /// `trigger notes_touched only in the database` (§4.2).
     CompiledSchemaDiffers(sqlive::SchemaDiffers),
+    /// A compiled read ran on a store opened without the app's fingerprint
+    /// texts, so nothing showed that its footprint holds there (§4.2).
+    CompiledSchemaUnchecked,
+    /// The fingerprint texts the app opened the store with make no one
+    /// fingerprint: one is no fingerprint this coven's sqlive writes, or two
+    /// give one entry otherwise (§4.2).
+    UnusableFingerprint(sqlive::UnusableFingerprint),
     /// A compiled read's footprint is no text this coven's sqlive writes:
     /// the app's build compiled the read with another version of it (§4).
     UndecodableFootprint(sqlive::UndecodableFootprint),
@@ -2599,6 +2608,21 @@ impl CovenBuilder {
     /// The app's schema migrations, numbered from 1 with no gaps (E13).
     /// Required.
     pub fn migrations(self, migrations: Vec<Migration>) -> Self;
+
+    /// The fingerprint texts of the schema the app's build compiled its
+    /// statements against (`read!`, `write!`), as its build script wrote them
+    /// from sqlive-compose's compiler: the whole setup's fingerprint, or the
+    /// pieces of the parts the store creates (§4.2). Every open of the store
+    /// merges them and checks the store's whole schema against the merge once
+    /// its migrations are done, a read-only open's too: a table, index, view,
+    /// trigger, function or collation only in the store, only in the build, or
+    /// different fails the open with `DbError::CompiledSchemaDiffers`, naming
+    /// each, and a migrating open rolls its migrations back. Coven's own
+    /// objects and functions count only when a text lists them (Appendix
+    /// C.1). Texts that make no one fingerprint fail it with
+    /// `DbError::UnusableFingerprint`. Without them, the open checks nothing,
+    /// and each compiled read fails with `DbError::CompiledSchemaUnchecked`.
+    pub fn compiled_schema(self, texts: &[&'static str]) -> Self;
 
     /// The app's write for a member's device as its registration applies
     /// (§13.2). It runs in the transaction that first applies the
@@ -4434,9 +4458,9 @@ pub trait SqlRead {
     /// with the footprint its compiler built, as `coven::Read`'s
     /// `compiled` gives it, whose type names the kind of handle that runs it
     /// (sqlive-compose's spec, section 9). sqlive builds no footprint for it (sqlive's spec,
-    /// section 4). It fails with `CompiledSchemaDiffers` when the store's
-    /// schema shows a table, view or function the footprint read otherwise than
-    /// the schema the read was compiled against.
+    /// section 4). It fails with `CompiledSchemaUnchecked` on a store opened
+    /// without the app's schema fingerprint (`CovenBuilder::compiled_schema`),
+    /// whose open so never checked that the footprint holds.
     fn query_compiled<T, P, F>(
         &self,
         statement: CompiledStatement<Self::Handle>,

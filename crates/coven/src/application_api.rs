@@ -60,7 +60,7 @@ pub use coven_database::{
     TransferChange, TransferEnd, TransferProgress, TransferWatch, UnsentWork, UserFile, WriteBatch,
     WriteFailure, WriteId, WritePermission, WriteWait, Writer, BOUND_FILE_LIMIT,
 };
-pub use coven_database::{SchemaDiffers, UndecodableFootprint};
+pub use coven_database::{SchemaDiffers, UndecodableFootprint, UnusableFingerprint};
 #[cfg(any(test, feature = "test-utils"))]
 pub use coven_format::admin::StoreChange;
 pub use coven_schema::{readable_objects_sql, SqlFunction, SQL_FUNCTIONS, WRITER_ONLY};

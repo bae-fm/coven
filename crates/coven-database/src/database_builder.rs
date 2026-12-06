@@ -39,6 +39,7 @@ pub struct DatabaseBuilder {
     sqlite: crate::SqliteSettings,
     functions: crate::SqlFunctions,
     sync_functions: Option<crate::SyncFunctions>,
+    compiled_schema: Option<Vec<&'static str>>,
     progress: ProgressChannel<OpenStep>,
     #[cfg(test)]
     upkeep_threads: Option<usize>,
@@ -63,6 +64,7 @@ impl DatabaseBuilder {
             sqlite: crate::SqliteSettings::default(),
             functions: crate::SqlFunctions::default(),
             sync_functions: None,
+            compiled_schema: None,
             progress: ProgressChannel::new(),
             #[cfg(test)]
             upkeep_threads: None,
@@ -208,6 +210,20 @@ impl DatabaseBuilder {
         self
     }
 
+    /// The fingerprint texts of the schema the app's build compiled its
+    /// statements against, as sqlive-compose's compiler gives them: the whole
+    /// setup's, or the pieces of the parts this store creates (§4.2). The
+    /// open merges them and checks the store's schema against the merge once
+    /// its migrations are done, in a read-only open too, and fails with
+    /// `DbError::CompiledSchemaDiffers` when it differs, or
+    /// `DbError::UnusableFingerprint` when the texts make no one fingerprint.
+    /// Without them, the open checks nothing, and each compiled read fails
+    /// with `DbError::CompiledSchemaUnchecked`.
+    pub fn compiled_schema(mut self, texts: &[&'static str]) -> Self {
+        self.compiled_schema = Some(texts.to_vec());
+        self
+    }
+
     /// The sync functions that `open` received, or none, which a rebuild
     /// passes again when it opens its copy of the store.
     pub(crate) fn sync_functions_as_opened(
@@ -329,6 +345,7 @@ impl DatabaseBuilder {
                     &tables,
                     &migrations,
                     &self.functions.versions(),
+                    self.compiled_schema.as_deref(),
                     crate::schema_preparation::Preparation::Writable {
                         author: crate::migration_run::MigrationOrigin(
                             settings.device_id,
@@ -526,6 +543,7 @@ impl DatabaseBuilder {
                         &tables,
                         &migrations,
                         &self.functions.versions(),
+                        self.compiled_schema.as_deref(),
                         crate::schema_preparation::Preparation::ReadOnly,
                         &mut ProgressReport::of(&self.progress, clock),
                     )

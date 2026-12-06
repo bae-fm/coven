@@ -554,6 +554,9 @@ closed_session_types = [
 "sqlive::database_changes::DatabaseChanges" = "sqlive::handle::Handle"
 # The main database file's size after each checkpoint, for the host.
 "sqlive::checkpointed_size::CheckpointedSize" = "sqlive::database::Database"
+# Whether the open's check of the schema passed, for each connection's
+# authorizer, which refuses a change to the main schema once it has.
+"sqlive::connection::app_statements::SchemaChecked" = "sqlive::connection::app_statements::KeptStatements"
 # How far each file in flight one way has got (api.md E7, E8).
 "coven_database::transfer_watch::TransferWatch" = "coven_database::transfers_in_flight::InFlight"
 # The files in flight one way, which the worker moving them marks as each
@@ -632,10 +635,10 @@ counters = [
     { column = "_coven_snapshot_reservation.number", reason = "numbers this device's snapshots: every preparation reserves the next number, so an abandoned attempt's path is never used again (§19.3)" },
 ]
 # A footprint reads a statement's tables and views through the connection
-# that prepared the statement, a compiled footprint checks the tables, views and
-# functions it was built against through the connection that will run its
-# statement, and `parameters` reads the values bound to that statement:
-# sqlive passes its own connection and its own statement.
+# that prepared the statement, a schema fingerprint reads the objects,
+# functions and collations of the connection whose database the open checks,
+# and `parameters` reads the values bound to that statement: sqlive passes its
+# own connection and its own statement.
 # `MainSchema::read` reads through that connection the schema its footprints look
 # names up in.
 [[database.raw_handle_parameters]]
@@ -647,8 +650,8 @@ path = "crates/sqlive-reads/src/footprint.rs"
 callable = "Footprint::build"
 
 [[database.raw_handle_parameters]]
-path = "crates/sqlive-reads/src/compiled_footprint.rs"
-callable = "CompiledFootprint::check"
+path = "crates/sqlive-reads/src/schema_fingerprint.rs"
+callable = "SchemaFingerprint::read"
 
 [[database.raw_handle_parameters]]
 path = "crates/sqlive-reads/src/sql_value.rs"
@@ -1964,13 +1967,27 @@ kind = "key derivation (hkdf / argon2)"
 crates = ["hkdf", "argon2"]
 
 [[capabilities.gates]]
-kind = "keyed hashes (hmac / sha2)"
-crates = ["hmac", "sha2"]
+kind = "keyed hashes (hmac)"
+crates = ["hmac"]
 
 [[capabilities.gates]]
 kind = "randomness"
 crates = ["rand", "rand_core", "getrandom"]
 paths = ["OsRng", "thread_rng", "ThreadRng"]
+
+[[capabilities]]
+name = "content digests"
+homes = [
+    # ContentHash, and the SHA-256 beneath HMAC-SHA256.
+    "crates/coven-crypto/src/",
+    # Digests each object's SQL in a schema fingerprint: sqlive-reads depends
+    # on no coven crate, so it can't reach coven-crypto's digest.
+    "crates/sqlive-reads/src/schema_fingerprint.rs",
+]
+
+[[capabilities.gates]]
+kind = "content digests (sha2)"
+crates = ["sha2"]
 
 # SQLite's homes. The typed lint clippy::sqlite_outside_its_homes keeps
 # rusqlite's items and raw handles in them; the database rule keeps SQL on

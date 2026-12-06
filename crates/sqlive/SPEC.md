@@ -112,6 +112,17 @@ so the app can't take the database out of WAL mode, which readers' snapshots
 rest on. A host that needs a different setting asks for it in `Options`
 (section 10).
 
+Once the host has checked a database's schema against the schema a program's
+build compiled against (section 4), every compiled footprint relies on that
+schema. So from then until the database closes, sqlive refuses every statement
+that creates, drops or alters a table, index, trigger or view of the main
+schema, the host's own statements included, with `StatementForbidden {
+operation: "changing the main schema once the open checked it" }`. A temp
+object and an object of an attached database are allowed. So are SQLite's own
+`sqlite_` tables, such as the `sqlite_stat1` that a statistics run fills, and
+`sqlive_statistics_gathered`, which a statistics run creates and drops in one
+transaction (section 10).
+
 `Setup` registers the host's SQL functions, its collations, and the tables it
 keeps in memory (section 3), on every connection as it
 opens and before any statement runs there. A function registered with
@@ -145,8 +156,9 @@ panic.
   statements of its own, apart from a write's, since the policy judges it by
   other rules: a statement a write prepared is prepared again, and judged, as
   the local scope first runs it, and kept for its later runs. A compiled
-  statement's footprint is checked once for each schema in every one of these
-  places except a migration and an opening, where the schema is changing. A live
+  statement's footprint names no schema: the database decodes its text once
+  and keeps it for every connection, and the host's check of the whole schema
+  (section 4) lets every connection run it. A live
   query's run takes each statement's values from the host, as `Values`, binds
   them to the statement, and narrows what the statement reads by them
   (section 4). An app statement whose triggers read a view of six tables took 16 µs
@@ -621,13 +633,13 @@ slow to open the first time, the log shows how large its statement is.
 
 A build tool can read a statement's SQL instead, before the program runs, as the
 compiler of [sqlive-compose](../sqlive-compose/SPEC.md) does for each read it
-composes. `SchemaProbe::compiled_footprint` builds the statement's footprint (below)
-against the app's schema, with the views and tables the host's live queries read
-whole, and `CompiledFootprint::encode` gives the footprint as text, which the program
-ships beside the statement. A *compiled statement* (`CompiledStatement<H>`) is
-the SQL with that text, and the host runs it with `app_query_compiled`, or in a
-live query's run as `LiveStatement::compiled`. sqlive builds no footprint for it, so
-a live query's first run of the statement costs what its later runs do.
+composes. `SchemaProbe::compiled_footprint` builds the statement's footprint
+(below) against the app's schema, and `CompiledFootprint::encode` gives the
+footprint as text, which the program ships beside the statement. A *compiled
+statement* (`CompiledStatement<H>`) is the SQL with that text, and the host runs
+it with `app_query_compiled`, or in a live query's run as
+`LiveStatement::compiled`. sqlive builds no footprint for it, so a live query's
+first run of the statement costs what its later runs do.
 
 `H` is the kind of handle that runs the statement, `Writer` or `ReadOnly`, the
 two types sqlive gives a host that opens a database to write or only to read.
@@ -638,24 +650,64 @@ doesn't type-check.
 `CompiledFootprint::reads` says whether the statement reads a table or view, itself
 or through a view.
 
-A compiled footprint holds what building it found in the schema: for each table and
-view whose name the statement's SQL looks up at any depth, found or not, the
-SQL that made the object, the columns and collations of each of its unique
-indexes, and whether the host's live queries read it whole; and for each
-function the SQL calls, the definitions SQLite keeps under its name. Every other
-fact the footprint reads of an object follows from those. Before a connection first
-runs the statement under a schema, it checks those against the database's read
-of that schema (`MainSchema`), and the database keeps the checked footprint for every
-connection while the schema stays. A schema that shows an object or a function
-otherwise fails the statement, in a one-shot read as in a live query, with
-`CompiledSchemaDiffers`, which names each that differs by its kind and name,
-such as `table tracks`. The program's build then compiled the statement against
-another schema, and the footprint could narrow by a column or a key the database
-doesn't hold, so sqlive refuses the statement rather than build a footprint of its
-own. A footprint text that this sqlive can't decode fails the statement with
-`UndecodableFootprint`. A statement that sqlive can't analyze has no compiled footprint:
-one whose shape keeps every table whole, or one that reads a view the parser
-can't read, so that every column of the schema counts as read.
+A compiled footprint names no definition of what it reads. The footprint
+could narrow by a column or a key the database doesn't hold, so a compiled
+statement runs only on a database whose whole schema the host has checked
+against the one the program's build compiled against: its *schema
+fingerprint* (`SchemaFingerprint`). A fingerprint lists entries, each named by
+its kind and its name in lower case:
+
+- each table, index, view and trigger, with the name of its table and a digest
+  of the SQL that made it;
+- each SQL function, with each definition SQLite keeps under its name: how many
+  arguments it takes, whether it is scalar or aggregate, whether it is
+  deterministic, and whether SQLite builds it in;
+- each collation, by its name.
+
+The digest is the SHA-256 of the SQL's tokens joined by single spaces, so a
+comment or a change of whitespace leaves an entry the same, and every other
+change of the SQL changes it. SQLite's own `sqlite_` objects, and the indexes
+SQLite makes with no SQL, such as a primary key's, have no entry. The tables
+the host keeps in memory (section 3) are entries as tables. SQLite's own
+functions and collations are entries too, so a database whose SQLite builds in
+other functions than the build's SQLite differs. `SchemaFingerprint::encode`
+gives a fingerprint as text, a JSON array that holds one array of strings for
+each entry, in order of kind and then name, which the program ships beside
+its statements.
+
+`SchemaProbe::fingerprint` gives the fingerprint of the probe's whole setup,
+and `SchemaProbe::pieces` gives it in *pieces* (`SetupPieces`): one of the
+database before the setup, one for each function and each collation the
+setup registers, and one for each of the setup's SQL texts. A text's piece
+holds each object whose definition that text left last: a text that alters an
+earlier text's table carries that table, and an object a later text drops is
+in no piece. A program whose database holds only some of the setup's texts,
+such as an app whose migrations have run only that far, passes the pieces of
+the texts it ran. The *merge* of fingerprints holds every entry of each. When
+two fingerprints give one entry different values, they have no merge, and
+`SchemaFingerprint::merged` fails with `UnusableFingerprint`, which names the
+entry. A text this sqlive can't decode as a fingerprint fails the same way.
+
+The host checks a database with `HostSql::check_compiled_schema`, which takes
+the program's fingerprint texts, merges them, and compares the merge with the
+database's own fingerprint, the host's tables in memory among it. An object
+or a function only the database holds, whose name the host's policy says is
+the host's own (`Policy::host_object`), counts only when a text lists it: the
+host made it, and the program's build never ran the SQL that makes it. Any
+other entry that the database shows otherwise fails the check with
+`CompiledSchemaDiffers`, which names each such entry: `table tracks differs`,
+`index tracks_release only in the build` or `function fold only in the
+database`. The program's build then compiled its statements against another
+schema, so the host refuses the database rather than run them. Once the check
+passes, the database records it for every connection and keeps the main
+schema as it is (section 1). A compiled statement on a database whose schema no
+check passed fails with `CompiledSchemaUnchecked`. The database decodes each
+footprint text once and keeps the footprint for every connection, and a text
+this sqlive can't decode fails the statement with `UndecodableFootprint`.
+
+A statement that sqlive can't analyze has no compiled footprint: one whose
+shape keeps every table whole, or one that reads a view the parser can't read,
+so that every column of the schema counts as read.
 
 **Edge cases.**
 
@@ -2370,14 +2422,16 @@ policy refuses with.
 | `Sqlite` | SQLite refused or failed a statement, with its error | 1 |
 | `DamagedDatabase` | a statement met damage SQLite reports (`SQLITE_CORRUPT`, `SQLITE_NOTADB`) | 10 |
 | `Refused` | the host's policy, or one of the host's SQL functions, refused a statement | 1 |
-| `StatementForbidden` | app SQL tried transaction control, a PRAGMA, ATTACH, loading an extension, changing the schema outside a migration, `ANALYZE` in a write, writing in a read, or a statement SQLite asks the authorizer nothing about | 1 |
+| `StatementForbidden` | app SQL tried transaction control, a PRAGMA, ATTACH, loading an extension, changing the schema outside a migration, `ANALYZE` in a write, writing in a read, or a statement SQLite asks the authorizer nothing about; or any statement tried to change the main schema once a check passed | 1 |
 | `TransactionEnded` | SQLite rolled the transaction back itself, so it can't go on | 2 |
 | `Closed` | the handle closed the database | 3 |
 | `Bug` | the call's work panicked, a bug, which the caller reports | 2 |
 | `HandleFailed` | an earlier bug may have left the handle's state wrong, so every call fails with it until the host reopens the database | 10 |
 | `Host` | the host failed the handle with its own failure, one of sqlive's `EngineFailure`s among them | 2, 3, 10 |
 | `Invariant` | sqlive broke a rule it relies on: a bug, not damage | |
-| `CompiledSchemaDiffers` | a compiled statement's footprint was built against a schema that shows these objects and functions otherwise than the database does | 4 |
+| `CompiledSchemaDiffers` | the program's build compiled against a schema that shows these entries otherwise than the database does | 4 |
+| `CompiledSchemaUnchecked` | a compiled statement ran on a database whose schema no check passed | 4 |
+| `UnusableFingerprint` | the program's fingerprint texts disagree on an entry, or one is no text this sqlive's `SchemaFingerprint::encode` writes | 4 |
 | `UndecodableFootprint` | a compiled statement's footprint is no text this sqlive's `CompiledFootprint::encode` writes | 4 |
 | `WalUnavailable` | SQLite kept another journal mode instead of WAL | 1 |
 | `SqliteSettingOutOfRange` | a SQLite setting is larger than SQLite can hold | 10 |

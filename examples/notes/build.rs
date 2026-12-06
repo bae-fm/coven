@@ -1,5 +1,6 @@
 //! Compiles the app's `coven::fragment!`, `coven::read!` and `coven::write!`
-//! calls against its schema and coven's objects that app SQL may read
+//! calls against its schema and coven's objects that app SQL may read, and
+//! writes the fingerprint of that schema, which the app opens its store with
 //! (coven's spec, §4.2).
 
 use sqlive_compose::compiler::{compile_crate, Input};
@@ -44,5 +45,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     for warning in &output.warnings {
         println!("cargo::warning={warning}");
     }
+    // The app's store holds the whole schema the setup made.
+    fs::write(out.join("schema_fingerprint.json"), output.fingerprint.encode())?;
     Ok(())
 }

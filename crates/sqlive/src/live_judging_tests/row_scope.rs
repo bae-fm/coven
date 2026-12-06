@@ -177,10 +177,8 @@ const WASTED_PERCENT: [(&str, usize); 7] = [
 /// kind of query's precision.
 async fn run_seed(seed: u64, precision: &mut BTreeMap<Kind, Precision>) -> (usize, usize) {
     let mut rng = Rng::seeded(seed);
-    let db = TestDatabase::open_with(
-        SCHEMA,
-        TestOptions { captured: [CAPTURED.to_owned()].into(), ..TestOptions::default() },
-    );
+    let options = TestOptions { captured: [CAPTURED.to_owned()].into(), ..TestOptions::default() };
+    let db = TestDatabase::open_with(SCHEMA, options.checking(SCHEMA));
     // The test inserts rows into every table first, so joins, chained ones
     // too, find matching rows for the writes to change.
     let mut rows = Vec::new();

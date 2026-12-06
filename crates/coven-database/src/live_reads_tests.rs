@@ -89,7 +89,7 @@ fn picked(titled: &Option<String>) -> Result<ReadAs<String>, DbError> {
 #[tokio::test]
 async fn a_request_picks_which_read_runs_and_its_rows_read_as_one_type() {
     let store = TestStore::new();
-    let db = store.schema(notes(), NOTES).await.unwrap();
+    let db = store.checked_schema(notes(), NOTES).await.unwrap();
     crate::write::tests::sql(&db, "INSERT INTO notes(id,title) VALUES('a','Plan')").await.unwrap();
     let mut query: crate::ReconfigurableLiveQuery<_, _, DbError> =
         db.subscribe_reconfigurable(None, picked);
@@ -106,7 +106,7 @@ async fn a_request_picks_which_read_runs_and_its_rows_read_as_one_type() {
 #[tokio::test]
 async fn a_one_shot_read_runs_the_reads_a_live_query_runs() {
     let store = TestStore::new();
-    let db = store.schema(notes(), NOTES).await.unwrap();
+    let db = store.checked_schema(notes(), NOTES).await.unwrap();
     crate::write::tests::sql(&db, "INSERT INTO notes(id,title) VALUES('a','Plan')").await.unwrap();
     let both = Both(Titled { title: "Plan".into() }, Counted);
     let read = db.read(move |sql| sql.reads(&both)).await.unwrap();

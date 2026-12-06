@@ -207,13 +207,16 @@ fn a_connection_keeps_the_rows_it_reads() {
 /// built one does.
 #[tokio::test]
 async fn a_compiled_read_of_a_host_table_runs_with_its_shipped_footprint() {
-    let probe = crate::SchemaProbe::open(&[DECLARED.join(";") + ";" + SCHEMA], &[], &[]).unwrap();
+    let built = DECLARED.join(";") + ";" + SCHEMA;
+    let probe = crate::SchemaProbe::open(std::slice::from_ref(&built), &[], &[]).unwrap();
     let statement = crate::tests::compiled(
         &probe,
         "SELECT track || ' ' || sent FROM album_sending WHERE album = 'a'",
     )
     .expect("sqlive analyzes the read");
-    let (db, tables) = open();
+    let tables = HostTables::new(&DECLARED).unwrap();
+    let options = TestOptions { host_tables: Some(tables.clone()), ..Default::default() };
+    let db = TestDatabase::open_with(SCHEMA, options.checking(&built));
     let mut query =
         db.subscribe(vec![compiled_read(statement, no_values())], |_, row| row.get::<_, String>(0));
     assert!(next(&mut query).await.is_empty());

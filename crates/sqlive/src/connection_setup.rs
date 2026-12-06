@@ -61,7 +61,10 @@ impl<'a, P: Policy> Setup<'a, P> {
         policy: P,
         register: impl FnOnce(&Setup<'_, P>) -> rusqlite::Result<()>,
     ) -> rusqlite::Result<()> {
-        let authorization = SqlAuthorization::new(std::sync::Arc::new(policy));
+        let authorization = SqlAuthorization::new(
+            std::sync::Arc::new(policy),
+            crate::connection::KeptStatements::new().checked(),
+        );
         register(&Setup::new(connection, &authorization, &RefCell::new(None)))
     }
 

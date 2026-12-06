@@ -30,10 +30,9 @@ impl<'a> LiveStatement<'a> {
         Self { source: Source::App(sql), values }
     }
 
-    /// The app's compiled read `statement`, bound to `values`. A schema
-    /// that shows a table, view or function the footprint read otherwise than
-    /// the schema it was built against fails the run with
-    /// `CompiledSchemaDiffers`, as `app_query_compiled` does.
+    /// The app's compiled read `statement`, bound to `values`. A database
+    /// whose open passed no check of its schema fails the run with
+    /// `CompiledSchemaUnchecked`, as `app_query_compiled` does.
     pub fn compiled<H>(statement: CompiledStatement<H>, values: Values) -> Self {
         Self {
             source: Source::Compiled { sql: statement.sql, footprint: statement.footprint },
@@ -69,7 +68,8 @@ impl<P: Policy> HostSql<P> {
 
     /// Hand `each` every row of `statement` in order, read once: a live
     /// query's statement run in a one-shot read, which builds no footprint. A
-    /// compiled read whose footprint doesn't fit the schema still fails.
+    /// compiled read on a database whose open passed no check of its schema
+    /// still fails.
     pub fn once_rows(
         &self,
         statement: &LiveStatement<'_>,
@@ -113,10 +113,10 @@ impl<P: Policy> HostSql<P> {
                     let schema = prepared.schema();
                     let footprint = match (statement.source, run) {
                         (Source::Compiled { footprint, .. }, Run::Live) => {
-                            Some(self.compiled_footprint(footprint, schema)?)
+                            Some(self.compiled_footprint(footprint)?)
                         }
                         (Source::Compiled { footprint, .. }, Run::Once) => {
-                            self.compiled_footprint(footprint, schema)?;
+                            self.compiled_footprint(footprint)?;
                             None
                         }
                         (_, Run::Live) => self.live_footprint(sql, &prepared, schema)?,

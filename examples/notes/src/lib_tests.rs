@@ -7,6 +7,7 @@ async fn store(root: &std::path::Path) -> CovenHandle {
         .builder()
         .synced_tables(vec![SyncedTable::new("notes", RowIdentity::IndependentUuid)])
         .migrations(vec![Migration::addition(1, "initial", SCHEMA)])
+        .compiled_schema(&[SCHEMA_FINGERPRINT])
         .create_store("Household", "Ana's phone", "Ana", |_| "Private".into(), &[], |_, _| Ok(()))
         .await
         .unwrap()

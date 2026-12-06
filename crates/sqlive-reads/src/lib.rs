@@ -24,6 +24,7 @@ mod reference_columns;
 mod result_nulls;
 mod row_order;
 mod row_scope;
+mod schema_fingerprint;
 mod schema_objects;
 mod schema_probe;
 mod scope_condition;
@@ -57,7 +58,7 @@ mod whole_view_names;
 
 pub use bare_names::bare_column_beside_table_function;
 pub use compiled_footprint::{
-    CompiledFootprint, CompiledStatement, SchemaDiffers, Unanalyzable, UndecodableFootprint,
+    CompiledFootprint, CompiledStatement, Unanalyzable, UndecodableFootprint,
 };
 pub use footprint::{Footprint, FootprintSize};
 pub use read_capture::{ReadCapture, ReadFrame};
@@ -72,10 +73,13 @@ pub use result_nulls::{ColumnNulls, SelectNull};
 pub use row_scope::{compare, RowImage, RowScope, Scopes};
 pub use rusqlite;
 pub use rusqlite::{Error as SqliteError, Result as SqliteResult, Row, ToSql};
+pub use schema_fingerprint::{
+    SchemaDiffers, SchemaFingerprint, UndecodableFingerprint, UnusableFingerprint,
+};
 pub use schema_objects::{MainSchema, FTS5_CONTENT, MAIN_TABLES};
 pub use schema_probe::{
-    ColumnOrigin, ProbeOpenError, ProbedColumn, ProbedStatement, SchemaProbe, StandInFunction,
-    TableColumn,
+    ColumnOrigin, ProbeOpenError, ProbedColumn, ProbedStatement, SchemaProbe, SetupPieces,
+    StandInFunction, TableColumn,
 };
 pub use scope_lookup::{Judging, Lookup, Lookups, NoAnswer, LOOKUP_STEPS};
 pub use scope_order::LastRow;

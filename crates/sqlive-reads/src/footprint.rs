@@ -104,22 +104,23 @@ impl Footprint {
         Ok(Self::read(connection, schema, sql, statement, Places::Skip)?.0)
     }
 
-    /// The footprint `build` builds, with the names it looked up.
+    /// The footprint `build` builds, with each name it looked up among the
+    /// main schema's tables and views, lowercase, found or not.
     pub(crate) fn read(
         connection: &Connection,
         schema: &MainSchema,
         sql: &str,
         statement: &Statement<'_>,
         places: Places,
-    ) -> rusqlite::Result<(Self, Found)> {
+    ) -> rusqlite::Result<(Self, BTreeSet<String>)> {
         let schema = &SchemaLookups::new(schema);
-        let unread = |why: &str| -> rusqlite::Result<(Self, Found)> {
+        let unread = |why: &str| -> rusqlite::Result<(Self, BTreeSet<String>)> {
             let footprint = Self {
                 sources: Err(why.to_owned()),
                 unreported: Arc::new(UnreportedColumns::unknown(schema, why.to_owned())?),
                 size: FootprintSize::default(),
             };
-            Ok((footprint, Found::default()))
+            Ok((footprint, BTreeSet::new()))
         };
         let written = sql;
         let sql = number_parameters(sql, statement)?;
@@ -141,7 +142,7 @@ impl Footprint {
             unreported: Arc::new(unreported),
             size,
         };
-        Ok((footprint, Found { objects: schema.looked_up(), functions: functions.asked() }))
+        Ok((footprint, schema.looked_up()))
     }
 
     /// Where a run bound to `parameters` finds the row its scope ends at, or
@@ -162,14 +163,6 @@ impl Footprint {
         scopes.unreported = Arc::clone(&self.unreported);
         scopes
     }
-}
-
-/// What building a footprint looked up: the names of the main schema's objects,
-/// ASCII lowercased, and the names of functions.
-#[derive(Default)]
-pub(crate) struct Found {
-    pub(crate) objects: BTreeSet<String>,
-    pub(crate) functions: BTreeSet<String>,
 }
 
 /// A statement's sources, in the order their scopes are found.

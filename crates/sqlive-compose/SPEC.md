@@ -1441,7 +1441,16 @@ crate that isn't one Rust identifier fails the build. When everything passes, it
   or DELETE changes, so a tool that checks which tables a crate's calls read
   takes the compiler's own list and finds the calls, reads the SQL and names the
   tables by no rule of its own. A module marked
-  `#[cfg(test)]` is not walked, and its calls are not reported.
+  `#[cfg(test)]` is not walked, and its calls are not reported;
+- the setup step's schema fingerprint, whole (`fingerprint`) and in pieces
+  (`pieces`): one piece of the database before the setup, one for each function
+  and each collation, and one for each SQL text ([sqlive's
+  spec](../sqlive/SPEC.md), section 4).
+
+`pieces_after` takes a setup step and SQL texts that run after the setup's own,
+and returns the piece of each of those texts. A program whose database runs a
+text that the setup step doesn't hold, such as a migration that only some
+builds run, merges that text's piece into the fingerprint it passes.
 
 When something fails, it returns its errors instead. Each error is a typed
 variant that holds its location, what it concerns and its cause, such as
@@ -1450,15 +1459,17 @@ the read's name, the table, the place and the reason. The build script turns bot
 
 **The setup step** holds the schema's SQL texts, in the order to run, and the
 name, argument count and determinism of each SQL function, and the name of each
-collation, that the schema uses. It also lists the views and tables that only
-the handle that writes the database reads (`writer_only`, section 5). SQLite
-fails to prepare a statement that names an unknown function or collation, so the
-compiler registers a stand-in under each of those names. A store checks each
-read's footprint against its own schema and functions before it first runs the
-read, and the read fails when one of them shows an object or a function
-otherwise than the compiler's schema did ([sqlive's
-spec](../sqlive/SPEC.md), section 4). The tracker's setup step runs its
-migrations in order:
+collation, that the program registers on its database. It also lists the views
+and tables that only the handle that writes the database reads (`writer_only`,
+section 5). SQLite fails to prepare a statement that names an unknown function
+or collation, so the compiler registers a stand-in under each of those names.
+The program passes the setup's fingerprint as its database opens, and the open
+checks the database's whole schema against it before any read runs: the open
+fails when the database shows a table, index, view, trigger, function or
+collation otherwise than the compiler's setup did ([sqlive's
+spec](../sqlive/SPEC.md), section 4). So the setup step lists every function
+and collation the program registers, not only those its SQL names. The
+tracker's setup step runs its migrations in order:
 
 ```rust
 // tracker-schema/src/lib.rs
@@ -1535,6 +1546,8 @@ fn main() {
     for warning in &output.warnings {
         println!("cargo::warning={}", text_of_warning(warning));
     }
+    // The app passes this text to its database as it opens.
+    fs::write(out.join("schema_fingerprint.json"), output.fingerprint.encode()).unwrap();
     // Offer this crate's own fragments to the crates that depend on it.
     let manifest = out.join("fragments.json");
     fs::write(&manifest, &output.manifest).unwrap();

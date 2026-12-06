@@ -242,19 +242,30 @@ pub enum DbError {
     TransactionEnded,
     /// App SQL tried transaction control, a PRAGMA, ATTACH, loading an
     /// extension, changing a hidden rowid, or changing the schema outside a
-    /// migration (§4, E13).
+    /// migration (§4, E13); or a statement, coven's own included, tried to
+    /// change the store's schema once the open checked it (§4.2).
     #[error("app SQL cannot perform {operation}")]
     StatementForbidden {
         /// The refused operation.
         operation: &'static str,
     },
-    /// A compiled read's footprint was built against a schema that shows
-    /// tables, views or functions otherwise than the store's database does,
-    /// each of which it names by its kind and name, such as `table tracks`:
-    /// the app's build compiled the read against another schema (§4).
+    /// The store's schema differs from the one the app's build compiled its
+    /// statements against, as the open's check found: a table, index, view,
+    /// trigger, function or collation is only in the store, only in the build,
+    /// or in both and different, each named by its kind and name, such as
+    /// `trigger notes_touched only in the database` (§4.2).
     #[error(transparent)]
     CompiledSchemaDiffers(sqlive::SchemaDiffers),
-    /// A compiled read's footprint is no plan this coven's sqlive writes:
+    /// A compiled read ran on a store opened without the app's fingerprint
+    /// texts, so nothing showed that its footprint holds there (§4.2).
+    #[error("a compiled read ran on a store whose open checked no schema fingerprint")]
+    CompiledSchemaUnchecked,
+    /// The fingerprint texts the app opened the store with make no one
+    /// fingerprint: one is no fingerprint this coven's sqlive writes, or two
+    /// give one entry otherwise (§4.2).
+    #[error(transparent)]
+    UnusableFingerprint(sqlive::UnusableFingerprint),
+    /// A compiled read's footprint is no footprint this coven's sqlive writes:
     /// the app's build compiled the read with another version of it (§4).
     #[error(transparent)]
     UndecodableFootprint(sqlive::UndecodableFootprint),

@@ -25,11 +25,12 @@ mod write;
 
 use std::io;
 
-pub use crate_compile::compile_crate;
+pub use crate_compile::{compile_crate, pieces_after};
 pub use crate_report::CompiledCall;
 pub use error::{Cause, CompileError, Location, Warning, WholePlace};
 pub use header::{CallKind, HeaderError};
 pub use setup::{Function, Setup};
+pub use sqlive_reads::{SchemaFingerprint, SetupPieces};
 
 /// What `compile_crate` compiles.
 pub struct Input<'a> {
@@ -65,4 +66,12 @@ pub struct Output {
     /// the order the walk finds them: the crate's modules from `src/lib.rs`,
     /// leaving out the modules that `#[cfg(test)]` marks.
     pub calls: Vec<CompiledCall>,
+    /// The fingerprint of the schema the setup made, in one piece for each
+    /// part of the setup: a store made of some of those parts checks against
+    /// the merge of their pieces as it opens.
+    pub pieces: SetupPieces,
+    /// The fingerprint of the whole schema the setup made: the merge of its
+    /// pieces, which a store made of the whole setup checks against as it
+    /// opens.
+    pub fingerprint: SchemaFingerprint,
 }

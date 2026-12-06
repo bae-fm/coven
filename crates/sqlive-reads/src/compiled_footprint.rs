@@ -1,19 +1,18 @@
 //! A statement's footprint as the compiler of sqlive-compose builds it, so
 //! that sqlive reads no SQL when a live query first runs the statement
-//! (SPEC.md section 4): the footprint, with what building it found in the schema
-//! it was built against, which the open database's schema must match.
+//! (SPEC.md section 4). The footprint holds true of a database whose open
+//! found its schema to be the one the compiler built it against
+//! (`SchemaFingerprint`), so it carries no schema of its own.
 
-use std::collections::BTreeMap;
+use std::collections::BTreeSet;
 use std::fmt;
 use std::marker::PhantomData;
 
 use rusqlite::{Connection, Statement};
-use serde::{Deserialize, Serialize};
 
-use crate::footprint::{Footprint, Found};
+use crate::footprint::Footprint;
 use crate::read_report::ReadReport;
 use crate::schema_objects::MainSchema;
-use crate::select_syntax::{Definition, Functions};
 use crate::table_places::Places;
 use crate::unreported_columns::UnreportedColumns;
 
@@ -36,35 +35,13 @@ impl<H> CompiledStatement<H> {
     }
 }
 
-/// A statement's footprint, with what building it found in the schema.
-#[derive(Serialize, Deserialize)]
+/// A statement's footprint as the compiler built it, with the tables and
+/// views the statement reads.
 pub struct CompiledFootprint {
     footprint: Footprint,
-    schema: FootprintSchema,
-}
-
-/// What building a footprint found in the schema, which the footprint holds true of
-/// any schema where it finds the same.
-#[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
-struct FootprintSchema {
-    /// Each name the build looked up among the main schema's tables and
-    /// views, lowercase, with the object it found, if any.
-    objects: BTreeMap<String, Option<FoundObject>>,
-    /// Each function name the build asked about, lowercase, with what the
-    /// connection defines under it.
-    functions: BTreeMap<String, Vec<Definition>>,
-}
-
-/// An object of the main schema that a name found.
-#[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
-struct FoundObject {
-    /// Its name as the schema stores it.
-    stored: String,
-    /// Its kind, as an error names it (`MainSchema::definition`).
-    kind: String,
-    /// The SQL that made it, then each of its unique indexes: every other
-    /// fact a footprint reads of the object follows from those.
-    definition: Vec<String>,
+    /// Each table and view whose name the statement looked up at any depth
+    /// and found, lowercase.
+    reads: BTreeSet<String>,
 }
 
 /// Why sqlive can't analyze a statement, which so has no compiled footprint.
@@ -73,28 +50,6 @@ pub struct Unanalyzable {
     /// The shape that stops sqlive, or the parser's message.
     pub why: String,
 }
-
-/// What a schema shows otherwise than the schema a compiled footprint was built
-/// against.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct SchemaDiffers {
-    /// Each object and function that differs, as its kind and name, such as
-    /// `table notes`.
-    pub differ: Vec<String>,
-}
-
-impl fmt::Display for SchemaDiffers {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(
-            formatter,
-            "a compiled statement's footprint was built against a schema that differs from the \
-             database's in {}",
-            self.differ.join(", ")
-        )
-    }
-}
-
-impl std::error::Error for SchemaDiffers {}
 
 /// A compiled footprint's text that this sqlive can't decode.
 #[derive(Debug)]
@@ -109,32 +64,33 @@ impl fmt::Display for UndecodableFootprint {
 impl std::error::Error for UndecodableFootprint {}
 
 impl CompiledFootprint {
-    /// The footprint of `sql`, prepared on `connection` as `statement`, with what
-    /// building it found in `schema`, the connection's; or why sqlive can't
-    /// analyze the statement: its footprint would depend on every row of every
-    /// table the statement reads, or count every column of the schema it was
-    /// built against as read.
+    /// The footprint of `sql`, prepared on `connection` as `statement`, against
+    /// `schema`, the connection's; or why sqlive can't analyze the statement:
+    /// its footprint would depend on every row of every table the statement
+    /// reads, or count every column of the schema it was built against as
+    /// read.
     pub(crate) fn build(
         connection: &Connection,
         schema: &MainSchema,
         sql: &str,
         statement: &Statement<'_>,
     ) -> rusqlite::Result<Result<Self, Unanalyzable>> {
-        let (footprint, found) = Footprint::read(connection, schema, sql, statement, Places::Find)?;
+        let (footprint, looked_up) =
+            Footprint::read(connection, schema, sql, statement, Places::Find)?;
         if let ReadReport::Whole { why } = ReadReport::of(&footprint) {
             return Ok(Err(Unanalyzable { why }));
         }
         if let UnreportedColumns::Unknown { why, .. } = &*footprint.unreported {
             return Ok(Err(Unanalyzable { why: why.clone() }));
         }
-        let functions = Functions::read(connection)?;
-        let schema = FootprintSchema::of(schema, &functions, &found);
-        Ok(Ok(Self { footprint, schema }))
+        let reads = looked_up.into_iter().filter(|name| schema.holds(name)).collect();
+        Ok(Ok(Self { footprint, reads }))
     }
 
     /// The footprint's text, which `decode` reads back.
     pub fn encode(&self) -> String {
-        serde_json::to_string(self).expect("a footprint holds only strings, numbers and lists")
+        serde_json::to_string(&self.footprint)
+            .expect("a footprint holds only strings, numbers and lists")
     }
 
     /// The footprint `text` encodes.
@@ -142,7 +98,7 @@ impl CompiledFootprint {
     /// # Errors
     ///
     /// Fails when `text` is no footprint this sqlive's `encode` writes.
-    pub fn decode(text: &str) -> Result<Self, UndecodableFootprint> {
+    pub fn decode(text: &str) -> Result<Footprint, UndecodableFootprint> {
         serde_json::from_str(text).map_err(|error| UndecodableFootprint(error.to_string()))
     }
 
@@ -150,76 +106,12 @@ impl CompiledFootprint {
     /// through a view: building its footprint looked the name up and found an
     /// object.
     pub fn reads(&self, name: &str) -> bool {
-        self.schema.objects.get(&name.to_ascii_lowercase()).is_some_and(Option::is_some)
+        self.reads.contains(&name.to_ascii_lowercase())
     }
 
     /// What the footprint narrows.
     pub fn report(&self) -> ReadReport {
         ReadReport::of(&self.footprint)
-    }
-
-    /// Whether `schema`, `connection`'s, and the functions `connection`
-    /// defines show each object and function as building the footprint found it;
-    /// or else what they show otherwise.
-    pub fn check(
-        &self,
-        connection: &Connection,
-        schema: &MainSchema,
-    ) -> rusqlite::Result<Result<(), SchemaDiffers>> {
-        let functions = Functions::read(connection)?;
-        let found = Found {
-            objects: self.schema.objects.keys().cloned().collect(),
-            functions: self.schema.functions.keys().cloned().collect(),
-        };
-        let now = FootprintSchema::of(schema, &functions, &found);
-        let differ = self.schema.differences(&now);
-        Ok(if differ.is_empty() { Ok(()) } else { Err(SchemaDiffers { differ }) })
-    }
-
-    /// The footprint, for a schema `check` found as the footprint's.
-    pub fn into_footprint(self) -> Footprint {
-        self.footprint
-    }
-}
-
-impl FootprintSchema {
-    /// What `schema` and `functions` show of the names `found` holds.
-    fn of(schema: &MainSchema, functions: &Functions, found: &Found) -> Self {
-        let objects = found
-            .objects
-            .iter()
-            .map(|name| {
-                let object = schema.definition(name).map(|(stored, kind, definition)| {
-                    FoundObject { stored, kind: kind.to_owned(), definition }
-                });
-                (name.clone(), object)
-            })
-            .collect();
-        let functions = found
-            .functions
-            .iter()
-            .map(|name| (name.clone(), functions.definitions(name)))
-            .collect();
-        Self { objects, functions }
-    }
-
-    /// Each object and function `now` shows otherwise than this does, as
-    /// its kind and name.
-    fn differences(&self, now: &Self) -> Vec<String> {
-        let mut differ = Vec::new();
-        for (name, object) in &self.objects {
-            let current = now.objects.get(name).and_then(Option::as_ref);
-            if object.as_ref() != current {
-                let kind = object.as_ref().or(current).map_or("object", |found| &found.kind);
-                differ.push(format!("{kind} {name}"));
-            }
-        }
-        for (name, definitions) in &self.functions {
-            if now.functions.get(name) != Some(definitions) {
-                differ.push(format!("function {name}"));
-            }
-        }
-        differ
     }
 }
 

@@ -50,6 +50,9 @@ pub struct CovenBuilder {
     identity: SessionSource<MemberIdentity>,
     sqlite: SqliteSettings,
     sql_functions: coven_database::SqlFunctions,
+    /// The fingerprint texts of the schema the app's build compiled its
+    /// statements against, which each open checks the store's schema against.
+    compiled_schema: Option<Vec<&'static str>>,
     /// The app's write for a member's device as its registration applies.
     joining_write: Option<Arc<JoiningHook>>,
     /// The app's function that each transaction changing its rows runs last.
@@ -131,6 +134,7 @@ impl CovenBuilder {
             identity: SessionSource::Configured(CustodyChoice::Keyring),
             sqlite: SqliteSettings::default(),
             sql_functions: coven_database::SqlFunctions::default(),
+            compiled_schema: None,
             joining_write: None,
             before_commit: Vec::new(),
             #[cfg(test)]
@@ -508,6 +512,10 @@ impl CovenBuilder {
             .id_source(self.ids.clone())
             .sqlite_settings(self.sqlite.clone())
             .sql_functions(self.sql_functions.clone());
+        let database = match &self.compiled_schema {
+            Some(texts) => database.compiled_schema(texts),
+            None => database,
+        };
         let database = match &self.joining_write {
             Some(write) => {
                 let write = Arc::clone(write);

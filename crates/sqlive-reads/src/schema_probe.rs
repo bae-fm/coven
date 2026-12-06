@@ -14,6 +14,7 @@ use crate::compiled_footprint::{CompiledFootprint, Unanalyzable};
 use crate::footprint::Footprint;
 use crate::read_report::ReadReport;
 use crate::result_nulls::{statement_nulls, ColumnNulls, SelectNull, StatementNulls};
+use crate::schema_fingerprint::{SchemaFingerprint, UnusableFingerprint};
 use crate::schema_objects::MainSchema;
 use crate::table_places::Places;
 
@@ -84,6 +85,36 @@ pub struct TableColumn {
     pub not_null: bool,
 }
 
+/// The fingerprint of the schema a probe ran (`SchemaFingerprint`), in one
+/// piece for each part of its setup, so that a database made of some of those
+/// parts checks against the merge of their pieces.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SetupPieces {
+    /// What the connection shows before the setup: SQLite's own functions
+    /// and collations.
+    pub before: SchemaFingerprint,
+    /// One for each function the setup registers, in order: the definitions
+    /// the connection keeps under its name.
+    pub functions: Vec<SchemaFingerprint>,
+    /// One for each collation the setup registers, in order.
+    pub collations: Vec<SchemaFingerprint>,
+    /// One for each SQL text, in order: each object whose last creation or
+    /// change was that text's, as the whole setup leaves it. An object a later
+    /// text drops is in no piece.
+    pub sql: Vec<SchemaFingerprint>,
+}
+
+impl SetupPieces {
+    /// The merge of every piece: the whole setup's fingerprint.
+    fn whole(&self) -> Result<SchemaFingerprint, UnusableFingerprint> {
+        let mut whole = self.before.clone();
+        for piece in self.functions.iter().chain(&self.collations).chain(&self.sql) {
+            whole.merge(piece)?;
+        }
+        Ok(whole)
+    }
+}
+
 /// Why a schema probe doesn't open.
 #[derive(Debug)]
 pub enum ProbeOpenError {
@@ -91,6 +122,10 @@ pub enum ProbeOpenError {
     SqliteBuild(crate::OtherExpressionDepthLimit),
     /// SQLite fails to run the schema or to register a stand-in.
     Sqlite(rusqlite::Error),
+    /// The setup's pieces give an entry otherwise, as a stand-in registered
+    /// under the name of one of SQLite's own functions does, so their merge
+    /// is no fingerprint.
+    Pieces(UnusableFingerprint),
 }
 
 impl std::fmt::Display for ProbeOpenError {
@@ -98,6 +133,7 @@ impl std::fmt::Display for ProbeOpenError {
         match self {
             Self::SqliteBuild(error) => error.fmt(f),
             Self::Sqlite(error) => error.fmt(f),
+            Self::Pieces(error) => write!(f, "the setup's pieces make no fingerprint: {error}"),
         }
     }
 }
@@ -116,6 +152,10 @@ pub struct SchemaProbe {
     /// The schema `open` ran, which no later call changes: the probe prepares
     /// statements and runs none.
     schema: MainSchema,
+    /// The schema's fingerprint in pieces.
+    pieces: SetupPieces,
+    /// The merge of `pieces`.
+    fingerprint: SchemaFingerprint,
 }
 
 impl SchemaProbe {
@@ -132,6 +172,7 @@ impl SchemaProbe {
     ) -> Result<Self, ProbeOpenError> {
         crate::expression_depth_limit_built().map_err(ProbeOpenError::SqliteBuild)?;
         let connection = Connection::open_in_memory()?;
+        let before = SchemaFingerprint::read(&connection, None)?;
         for function in functions {
             let mut flags = FunctionFlags::SQLITE_UTF8;
             if function.deterministic {
@@ -147,11 +188,36 @@ impl SchemaProbe {
         for name in collations {
             connection.create_collation(name.as_str(), |left, right| left.cmp(right))?;
         }
+        let registered = SchemaFingerprint::read(&connection, None)?;
+        let mut stages = vec![SchemaFingerprint::read_objects(&connection)?];
         for sql in schema {
             connection.execute_batch(sql)?;
+            stages.push(SchemaFingerprint::read_objects(&connection)?);
         }
+        let pieces = SetupPieces {
+            before,
+            functions: functions
+                .iter()
+                .map(|function| registered.function(&function.name))
+                .collect(),
+            collations: collations.iter().map(|name| registered.collation(name)).collect(),
+            sql: SchemaFingerprint::pieces_of_texts(&stages),
+        };
+        let fingerprint = pieces.whole().map_err(ProbeOpenError::Pieces)?;
         let schema = MainSchema::read(&connection)?;
-        Ok(Self { connection, schema })
+        Ok(Self { connection, schema, pieces, fingerprint })
+    }
+
+    /// The fingerprint of the schema `open` ran, in one piece for each part of
+    /// its setup.
+    pub fn pieces(&self) -> &SetupPieces {
+        &self.pieces
+    }
+
+    /// The fingerprint of the whole schema `open` ran: the merge of its
+    /// pieces.
+    pub fn fingerprint(&self) -> &SchemaFingerprint {
+        &self.fingerprint
     }
 
     /// Prepare `sql` and describe it. SQLite's own error says what it can't

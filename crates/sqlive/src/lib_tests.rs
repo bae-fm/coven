@@ -171,6 +171,11 @@ impl BugSink for HeardBugs {
 /// An app collation: its name and the order it gives two strings.
 pub(crate) type Collation = (&'static str, fn(&str, &str) -> std::cmp::Ordering);
 
+/// An app function: the stand-in a build registers for it, which gives its
+/// name, argument count and determinism, and what it computes.
+pub(crate) type Function =
+    (crate::StandInFunction, fn(&rusqlite::functions::Context<'_>) -> rusqlite::Result<i64>);
+
 /// What a test database opens with beyond its schema.
 #[derive(Clone)]
 pub(crate) struct TestOptions {
@@ -195,6 +200,40 @@ pub(crate) struct TestOptions {
     /// The app's collations, each registered on every connection as it
     /// opens: its name and the order it gives two strings.
     pub(crate) collations: Vec<Collation>,
+    /// The app's functions, each registered on every connection as it opens.
+    pub(crate) functions: Vec<Function>,
+    /// The schema fingerprint texts the open checks once the writer has run
+    /// the schema (`HostSql::check_compiled_schema`).
+    pub(crate) compiled_schema: Option<Vec<String>>,
+}
+
+impl TestOptions {
+    /// These options, with an open that checks the database's schema against
+    /// the fingerprint of a build of `schema` (`fingerprint`).
+    pub(crate) fn checking(self, schema: &str) -> Self {
+        let compiled_schema = Some(vec![self.fingerprint(schema)]);
+        Self { compiled_schema, ..self }
+    }
+
+    /// The fingerprint text of a build of `schema`, as a compiler gives an app
+    /// the fingerprint of the schema it compiled the app's statements
+    /// against: with a stand-in for every function a test database registers,
+    /// and the collations these options register.
+    pub(crate) fn fingerprint(&self, schema: &str) -> String {
+        let pause = crate::StandInFunction {
+            name: "test_pause".into(),
+            arguments: 0,
+            deterministic: false,
+        };
+        let functions: Vec<crate::StandInFunction> = std::iter::once(pause)
+            .chain(self.functions.iter().map(|(stand_in, _)| stand_in.clone()))
+            .collect();
+        let collations: Vec<String> =
+            self.collations.iter().map(|(name, _)| (*name).to_owned()).collect();
+        let probe = crate::SchemaProbe::open(&[schema.to_owned()], &functions, &collations)
+            .expect("the schema runs");
+        probe.fingerprint().encode()
+    }
 }
 
 impl Default for TestOptions {
@@ -209,6 +248,8 @@ impl Default for TestOptions {
             captured: BTreeSet::new(),
             prepare_on_reader: false,
             collations: Vec::new(),
+            functions: Vec::new(),
+            compiled_schema: None,
         }
     }
 }
@@ -251,6 +292,7 @@ impl TestDatabase {
         let pause = Arc::<Mutex<Option<Pause>>>::default();
         let armed = Arc::clone(&pause);
         let (host_tables, collations) = (options.host_tables.clone(), options.collations.clone());
+        let functions = options.functions.clone();
         let (database, ()) = Database::open_with(
             &path,
             handle.clone(),
@@ -265,6 +307,18 @@ impl TestDatabase {
                     }
                     for (name, compare) in &collations {
                         setup.collation(name, *compare)?;
+                    }
+                    for (stand_in, compute) in &functions {
+                        let mut flags = rusqlite::functions::FunctionFlags::SQLITE_UTF8;
+                        if stand_in.deterministic {
+                            flags |= rusqlite::functions::FunctionFlags::SQLITE_DETERMINISTIC;
+                        }
+                        setup.named_function(
+                            &stand_in.name,
+                            stand_in.arguments,
+                            flags,
+                            *compute,
+                        )?;
                     }
                     let armed = Arc::clone(&armed);
                     setup.scalar_function(
@@ -288,7 +342,16 @@ impl TestDatabase {
                 checkpoint_pages: options.checkpoint_pages,
                 statistics: options.statistics,
             },
-            |writer| writer.batch(schema),
+            |writer| {
+                writer.batch(schema)?;
+                match &options.compiled_schema {
+                    Some(texts) => {
+                        let texts: Vec<&str> = texts.iter().map(String::as_str).collect();
+                        writer.check_compiled_schema(&texts)
+                    }
+                    None => Ok(()),
+                }
+            },
         )
         .expect("the test database opens");
         Self {

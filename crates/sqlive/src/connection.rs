@@ -39,8 +39,8 @@ pub use statement_profiles::ProfiledStatement;
 #[cfg(any(test, feature = "test-utils"))]
 #[path = "test_hooks.rs"]
 mod test_hooks;
-pub(crate) use app_statements::KeptStatements;
 use app_statements::StepsOf;
+pub(crate) use app_statements::{KeptStatements, SchemaChecked};
 pub use event_capture::Operation;
 pub use live_statement::LiveStatement;
 pub use schema_cookie::CookieScope;
@@ -192,7 +192,7 @@ impl<P: Policy> HostSql<P> {
         kept: Arc<KeptStatements>,
     ) -> Result<Self, PolicyError<P>> {
         let policy = Arc::new(policy);
-        let authorization = SqlAuthorization::new(Arc::clone(&policy));
+        let authorization = SqlAuthorization::new(Arc::clone(&policy), kept.checked());
         let flags = if read_only {
             OpenFlags::SQLITE_OPEN_READ_ONLY
         } else {
@@ -347,10 +347,14 @@ impl<P: Policy> HostSql<P> {
         }
     }
 
-    /// Run the host's own statements in `sql`, one after another.
+    /// Run the host's own statements in `sql`, one after another. A statement
+    /// the authorizer refuses fails with what refused it.
     pub fn batch(&self, sql: &str) -> Result<(), PolicyError<P>> {
-        let _scope = self.authorization.internal();
-        self.connection.execute_batch(sql).map_err(Into::into)
+        let ran = {
+            let _scope = self.authorization.internal();
+            self.connection.execute_batch(sql)
+        };
+        self.judged(ran)
     }
 
     /// The collation a column declares, BINARY when it names none.
@@ -578,9 +582,9 @@ impl<P: Policy> HostSql<P> {
 
     /// Every row of the compiled app read `statement` with `params`, through
     /// `map`, as `app_query` reads them, with the footprint the statement
-    /// brings: sqlive builds none. A schema that shows a table, view or
-    /// function the footprint read otherwise than the schema it was built against
-    /// fails the read with `CompiledSchemaDiffers`.
+    /// brings: sqlive builds none. A database whose open passed no check of
+    /// its schema (`check_compiled_schema`) fails the read with
+    /// `CompiledSchemaUnchecked`.
     pub fn app_query_compiled<T, Q: Params, H>(
         &self,
         recorded: Recorded,
@@ -624,11 +628,11 @@ impl<P: Policy> HostSql<P> {
         self.begin_app_statement()?;
         let result = (|| {
             let mut statement = self.app_statement(sql)?;
-            // The footprint is checked in every read, so a schema it doesn't fit
-            // fails a one-shot read too. Only a live query's run uses it
-            // (`live_rows`).
+            // A database whose open passed no check of its schema fails a
+            // one-shot compiled read too, though only a live query's run uses
+            // the footprint (`live_rows`).
             if let AppRead::Compiled { footprint, .. } = read {
-                self.compiled_footprint(footprint, statement.schema())?;
+                self.compiled_footprint(footprint)?;
             }
             let owner = crate::authorization::Owner::App;
             self.run_rows(recorded, owner, &mut statement, None, params, &[], each)

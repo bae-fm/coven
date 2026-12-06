@@ -648,9 +648,9 @@ fn a_write_leaves_the_apps_statements_prepared() {
 }
 
 /// `sql` with the footprint sqlive-compose's compiler ships with it, built
-/// against `schema`.
-fn compiled(schema: &str, sql: &str) -> crate::CompiledStatement<crate::Writer> {
-    let probe = crate::SchemaProbe::open(&[schema.to_owned()], &[], &[]).unwrap();
+/// against `NOTES`.
+fn compiled(sql: &str) -> crate::CompiledStatement<crate::Writer> {
+    let probe = crate::SchemaProbe::open(&[NOTES.to_owned()], &[], &[]).unwrap();
     crate::tests::compiled(&probe, sql).expect("sqlive analyzes the statement")
 }
 
@@ -663,6 +663,13 @@ fn compiled_titles(
 }
 
 const NOTES: &str = "CREATE TABLE notes(id TEXT NOT NULL PRIMARY KEY, title TEXT NOT NULL)";
+
+/// A database of `NOTES` that records each operation of a write on `notes`,
+/// whose open checked its schema against a build of `NOTES`.
+fn checked_notes() -> TestDatabase {
+    let options = TestOptions { captured: ["notes".to_owned()].into(), ..TestOptions::default() };
+    TestDatabase::open_with(NOTES, options.checking(NOTES))
+}
 
 /// Run `statement` as a live query's statement on each of `db`'s two
 /// readers, as `footprints_built_on_each_reader` runs `TITLES`, and return the
@@ -686,8 +693,11 @@ fn compiled_footprints_built(
 /// it, and the statement brings it.
 #[test]
 fn a_compiled_statements_first_run_builds_no_footprint() {
-    let (db, counter) = note_of_title();
-    assert_eq!(compiled_footprints_built(&db, &counter, compiled(NOTES, TITLES)), 0);
+    let db = checked_notes();
+    db.write_app(|sql| sql.app_execute(INSERT, ["1"])).unwrap();
+    let counter = crate::ConnectionWorkCounter::new();
+    db.track_work(&counter);
+    assert_eq!(compiled_footprints_built(&db, &counter, compiled(TITLES)), 0);
     db.close();
 }
 
@@ -695,9 +705,9 @@ fn a_compiled_statements_first_run_builds_no_footprint() {
 /// builds would: a write to another note leaves the query alone.
 #[tokio::test]
 async fn a_compiled_footprint_narrows_its_live_query() {
-    let db = notes();
+    let db = checked_notes();
     db.write_app(|sql| sql.app_execute(INSERT, ["1"])).unwrap();
-    let statement = compiled(NOTES, TITLES);
+    let statement = compiled(TITLES);
     let mut title =
         db.subscribe(vec![compiled_read(statement, note_one())], |_, r| r.get::<_, String>(0));
     assert_eq!(next(&mut title).await, ["title"]);
@@ -708,20 +718,13 @@ async fn a_compiled_footprint_narrows_its_live_query() {
     db.close();
 }
 
-/// A statement compiled against another definition of a table it reads
-/// fails, naming the table, in a one-shot read and in a live query alike:
-/// its footprint could narrow by what the open database's table doesn't hold. A
-/// footprint of the same SQL that fits, checked before, doesn't stand in for it.
+/// A compiled statement on a database whose open checked no fingerprint
+/// fails, in a one-shot read and in a live query alike: nothing showed the
+/// footprint holds there.
 #[test]
-fn a_compiled_statement_of_another_schema_fails() {
+fn a_compiled_statement_on_an_unchecked_database_fails() {
     let (db, _counter) = note_of_title();
-    let fits = compiled(NOTES, TITLES);
-    let title = db.read_app(move |reader| Ok::<_, QueryError>(compiled_titles(reader.0, fits)?));
-    assert_eq!(title.unwrap(), ["title"]);
-    let statement = compiled(
-        "CREATE TABLE notes(id TEXT NOT NULL PRIMARY KEY, title TEXT NOT NULL, body TEXT)",
-        TITLES,
-    );
+    let statement = compiled(TITLES);
     let run = move |reader: TestRead<'_>| -> Result<Vec<String>, QueryError> {
         Ok(compiled_titles(reader.0, statement)?)
     };
@@ -731,13 +734,63 @@ fn a_compiled_statement_of_another_schema_fails() {
         .expect("the query's first result");
     for result in [db.read_app(run), live] {
         match result {
-            Err(QueryError(crate::Error::CompiledSchemaDiffers(crate::SchemaDiffers {
-                differ,
-            }))) => {
-                assert_eq!(differ, ["table notes"]);
-            }
-            other => panic!("expected the compiled schema to differ, got {other:?}"),
+            Err(QueryError(crate::Error::CompiledSchemaUnchecked)) => {}
+            other => panic!("expected the schema to be unchecked, got {other:?}"),
         }
     }
+    db.close();
+}
+
+/// A connection of `NOTES`, opened outside a database, with the function
+/// every test database registers.
+fn notes_connection(directory: &tempfile::TempDir) -> crate::HostSql<crate::NoPolicy> {
+    let setup = |setup: &crate::Setup<'_, crate::NoPolicy>, _: &crate::NoPolicy| {
+        let flags = rusqlite::functions::FunctionFlags::SQLITE_UTF8;
+        setup.named_function("test_pause", 0, flags, |_| Ok(0))
+    };
+    let path = directory.path().join("notes.sqlite");
+    let settings = crate::SqliteSettings::default();
+    let connection =
+        crate::HostSql::open(&path, false, crate::NoPolicy, &settings, &setup).unwrap();
+    connection.batch(NOTES).unwrap();
+    connection
+}
+
+/// The check refuses a database whose schema differs from the fingerprint's,
+/// naming what differs, and fingerprint texts that make no one fingerprint.
+#[test]
+fn the_check_refuses_another_schema_and_unusable_texts() {
+    let directory = tempfile::tempdir().unwrap();
+    let connection = notes_connection(&directory);
+    let options = TestOptions::default();
+    let other = options.fingerprint(&NOTES.replace("NOT NULL)", "NOT NULL, body TEXT)"));
+    match connection.check_compiled_schema(&[&other]) {
+        Err(crate::Error::CompiledSchemaDiffers(crate::SchemaDiffers { differ })) => {
+            assert_eq!(differ, ["table notes differs"]);
+        }
+        other => panic!("expected the schema to differ, got {other:?}"),
+    }
+    let fits = options.fingerprint(NOTES);
+    match connection.check_compiled_schema(&[&fits, "{}"]) {
+        Err(crate::Error::UnusableFingerprint(crate::UnusableFingerprint::Undecodable {
+            position: 2,
+            ..
+        })) => {}
+        other => panic!("expected an unusable fingerprint, got {other:?}"),
+    }
+    connection.check_compiled_schema(&[&fits]).unwrap();
+}
+
+/// Once the check passes, a statement that changes the main schema is
+/// refused, the host's own too, while a temporary table and a statistics
+/// run, whose `sqlite_stat1` is SQLite's own, still run.
+#[test]
+fn the_main_schema_stays_once_checked() {
+    let options = TestOptions { statistics: true, ..TestOptions::default() };
+    let db = TestDatabase::open_with(NOTES, options.checking(NOTES));
+    let created = db.host(|writer| writer.batch("CREATE TABLE elsewhere(id INTEGER PRIMARY KEY)"));
+    assert!(matches!(created, Err(crate::Error::StatementForbidden { .. })), "{created:?}");
+    db.host(|writer| writer.batch("CREATE TEMP TABLE scratch(id INTEGER PRIMARY KEY)")).unwrap();
+    db.host(|writer| writer.batch("ANALYZE")).unwrap();
     db.close();
 }

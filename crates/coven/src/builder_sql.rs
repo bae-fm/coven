@@ -1,5 +1,6 @@
 //! The app's own SQL that a builder opens the store's database with: the
-//! collations and functions it registers.
+//! collations and functions it registers, and the fingerprint of the schema
+//! its build compiled its statements against.
 
 use super::*;
 
@@ -47,6 +48,23 @@ impl CovenBuilder {
     {
         self.sql_functions =
             std::mem::take(&mut self.sql_functions).scalar(name, arguments, determinism, compute);
+        self
+    }
+
+    /// The fingerprint texts of the schema the app's build compiled its
+    /// statements against (`read!`, `write!`), as its build script wrote them
+    /// from sqlive-compose's compiler: the whole setup's fingerprint, or the
+    /// pieces of the parts the store creates (§4.2). Every open of the store
+    /// merges them and checks the store's whole schema against the merge once
+    /// its migrations are done, a read-only open's too: a table, index, view,
+    /// trigger, function or collation only in the store, only in the build, or
+    /// different fails the open with `DbError::CompiledSchemaDiffers`, naming
+    /// each, and a migrating open rolls its migrations back. Texts that make
+    /// no one fingerprint fail it with `DbError::UnusableFingerprint`. Without
+    /// them, the open checks nothing, and each compiled read fails with
+    /// `DbError::CompiledSchemaUnchecked`.
+    pub fn compiled_schema(mut self, texts: &[&'static str]) -> Self {
+        self.compiled_schema = Some(texts.to_vec());
         self
     }
 }

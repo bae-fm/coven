@@ -126,7 +126,7 @@ pub use sqlive::{
     JournalSizeLimit, PageSize, SecureDelete, SqliteSettings, SqliteSettingsInEffect, TempStore,
     WalAutocheckpoint, WalCheckpoint,
 };
-pub use sqlive::{SchemaDiffers, UndecodableFootprint};
+pub use sqlive::{SchemaDiffers, UndecodableFootprint, UnusableFingerprint};
 pub use sync_facts::{
     QueueFacts, SyncFacts, TransferHolds, UploadFacts, UploadPhaseFacts, UploadRecords,
 };

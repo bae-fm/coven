@@ -92,7 +92,6 @@ pub use sqlite_temporary::{set_temporary_directory, TemporaryDirectoryError};
 #[cfg(any(test, feature = "test-utils"))]
 pub use sqlive_reads::read_report;
 pub use sqlive_reads::sql;
-pub use sqlive_reads::SchemaDiffers;
 pub use sqlive_reads::{
     affected, Affinity, Answers, ColumnNulls, ColumnOrigin, ColumnSet, CompiledStatement,
     FootprintSize, Judging, LastRow, Lookup, Lookups, NoAnswer, ProbeOpenError, ProbedColumn,
@@ -104,6 +103,9 @@ pub use sqlive_reads::{
 pub(crate) use sqlive_reads::{
     affected_by, compare, past_row_limit, CompiledFootprint, Footprint, MainSchema, ValueKey,
     FTS5_CONTENT, MAIN_TABLES,
+};
+pub use sqlive_reads::{
+    SchemaDiffers, SchemaFingerprint, SetupPieces, UndecodableFingerprint, UnusableFingerprint,
 };
 #[cfg(any(test, feature = "test-utils"))]
 pub use test_records::{

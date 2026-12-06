@@ -8,6 +8,12 @@ use coven::{CovenError, CovenHandle, CovenResult, LiveQuery, SqlRead, SqlWrite, 
 /// statements against.
 pub const SCHEMA: &str = include_str!("../schema.sql");
 
+/// The fingerprint of the schema the build compiled the statements against,
+/// coven's part and `SCHEMA`, which the app opens its store with
+/// (`CovenBuilder::compiled_schema`).
+pub const SCHEMA_FINGERPRINT: &str =
+    include_str!(concat!(env!("OUT_DIR"), "/schema_fingerprint.json"));
+
 coven::fragment!(
     Note,
     r#"

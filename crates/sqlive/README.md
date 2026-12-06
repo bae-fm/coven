@@ -144,7 +144,7 @@ A build tool can check SQL before the program runs. `SchemaProbe::open` makes a
 database in memory, with no rows, that has run the schema's SQL texts in order.
 SQLite refuses to prepare SQL that names a function or a collation it doesn't
 know, so the caller lists the functions (`StandInFunction`) and the collations
-that the schema's SQL uses by name, and the probe registers a stand-in for each.
+that the program registers, and the probe registers a stand-in for each.
 `SchemaProbe::prepare` prepares a statement and returns its result columns, with
 the table column each one is when it is one unchanged (`ColumnOrigin`) and
 whether the statement can give NULL in it, the parameters it reads, and whether
@@ -154,6 +154,12 @@ in each table: the rows one value fixes, the rows a lookup finds, or every row,
 with the reason. `SchemaProbe::compiled_footprint` builds the statement's footprint,
 which the program ships with the statement as a `CompiledStatement` and runs
 with `HostSql::app_query_compiled`, so sqlive builds no footprint as the program runs.
+`SchemaProbe::fingerprint` gives the schema's fingerprint: each table, index,
+view, trigger, function and collation the probe holds. The program ships it too,
+and passes it to `HostSql::check_compiled_schema`, which refuses a database
+whose schema differs, before any compiled statement runs there.
+`SchemaProbe::pieces` gives the same fingerprint in pieces, one for each SQL
+text, function and collation, for a database that ran only some of the texts.
 The probe opens no file and runs no SQL but the schema's.
 
 `sqlive::Row` is the row a query's closure maps, so code that reads a row names

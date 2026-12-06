@@ -29,10 +29,10 @@ async fn one_read_runs_inside_a_write_and_in_a_read() {
 
 const PANTRY: &str = "SELECT title FROM notes WHERE id = :id";
 
-/// `PANTRY` with the footprint built against `schema`, as an app's build
+/// `PANTRY` with the footprint built against `NOTES`, as an app's build
 /// compiles it.
-fn compiled(schema: &str) -> sqlive::CompiledStatement<crate::Writer> {
-    let probe = sqlive::SchemaProbe::open(&[schema.to_owned()], &[], &[]).unwrap();
+fn compiled() -> sqlive::CompiledStatement<crate::Writer> {
+    let probe = sqlive::SchemaProbe::open(&[NOTES.to_owned()], &[], &[]).unwrap();
     let plan = probe.compiled_footprint(PANTRY).unwrap().unwrap().encode();
     sqlive::CompiledStatement::new(PANTRY, Box::leak(plan.into_boxed_str()))
 }
@@ -45,14 +45,14 @@ fn compiled_title(
 }
 
 /// A read compiled against the app's schema runs inside a write and in a
-/// read, on the store's database, whose schema also holds coven's objects.
-/// One compiled against another definition of the table it reads fails,
-/// naming the table.
+/// read, on a store whose open checked its schema, which also holds coven's
+/// objects, against the build's fingerprint. On a store whose open checked
+/// none, the read fails.
 #[tokio::test]
-async fn a_compiled_read_runs_in_either_context_and_fails_on_another_schema() {
+async fn a_compiled_read_runs_in_either_context_once_the_open_checked_the_schema() {
     let store = TestStore::new();
-    let database = store.schema(notes(), NOTES).await.unwrap();
-    let statement = compiled(NOTES);
+    let database = store.checked_schema(notes(), NOTES).await.unwrap();
+    let statement = compiled();
     let seen = database
         .write(move |context| {
             context.execute("INSERT INTO notes(id,title) VALUES('pantry','Pantry')", [])?;
@@ -66,15 +66,13 @@ async fn a_compiled_read_runs_in_either_context_and_fails_on_another_schema() {
         .await
         .unwrap();
     assert_eq!(read, ["Pantry"]);
-    let other = compiled(&NOTES.replace("body TEXT", "summary TEXT"));
+    database.close().await.unwrap();
+    let database = store.schema(notes(), NOTES).await.unwrap();
     let failed = database
-        .read(move |context| Ok::<_, DbError>(compiled_title(&context, other)?))
+        .read(move |context| Ok::<_, DbError>(compiled_title(&context, statement)?))
         .await
         .unwrap_err();
-    match failed {
-        DbError::CompiledSchemaDiffers(differs) => assert_eq!(differs.differ, ["table notes"]),
-        other => panic!("expected the compiled schema to differ, got {other:?}"),
-    }
+    assert!(matches!(failed, DbError::CompiledSchemaUnchecked), "{failed:?}");
     database.close().await.unwrap();
 }
 
@@ -106,7 +104,7 @@ impl sqlive_compose::Read for TitleOf {
     const FOOTPRINT: &'static str = "";
 
     fn compiled() -> sqlive::CompiledStatement<crate::Writer> {
-        compiled(NOTES)
+        compiled()
     }
 }
 
@@ -115,7 +113,7 @@ impl sqlive_compose::Read for TitleOf {
 #[tokio::test]
 async fn a_generated_read_is_fetched_by_its_type() {
     let store = TestStore::new();
-    let database = store.schema(notes(), NOTES).await.unwrap();
+    let database = store.checked_schema(notes(), NOTES).await.unwrap();
     database
         .write(|context| {
             context.execute("INSERT INTO notes(id,title) VALUES('pantry','Pantry')", [])?;

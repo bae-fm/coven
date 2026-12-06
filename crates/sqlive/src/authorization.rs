@@ -66,7 +66,11 @@ pub trait Policy: Sized + Send + Sync + 'static {
     fn check_sql(&self, tokens: &[crate::sql::Token]) -> Result<(), Self::Refusal>;
     /// A new app call begins: forget what the last statement left.
     fn begin_app_call(&self);
-    /// Whether `name`, a trigger or view, is the host's own object.
+    /// Whether `name`, an object of the main schema or a SQL function, is the
+    /// host's own: the authorizer judges a trigger or view of the host's as
+    /// the host's statement, and the open's check of the schema leaves out
+    /// each of the host's that the app's build didn't list
+    /// (`HostSql::check_compiled_schema`).
     fn host_object(&self, name: &str) -> bool;
     /// What the policy adds to the app statement cache's key.
     fn statement_key(&self) -> u64;
@@ -219,6 +223,31 @@ fn write_refusal(action: AuthAction<'_>) -> Option<&'static str> {
     }
 }
 
+/// Whether `action` creates, drops or alters an object of the main schema
+/// other than SQLite's own `sqlite_` objects, as the `sqlite_stat1` table a
+/// statistics run makes, and the table the run creates and drops in one
+/// transaction.
+fn changes_main_schema(action: AuthAction<'_>, database: Option<&str>) -> bool {
+    use AuthAction::*;
+    let (object, database) = match action {
+        AlterTable { database_name, table_name } => (table_name, Some(database_name)),
+        CreateTable { table_name }
+        | DropTable { table_name }
+        | CreateVtable { table_name, .. }
+        | DropVtable { table_name, .. } => (table_name, database),
+        CreateIndex { index_name, .. } | DropIndex { index_name, .. } => (index_name, database),
+        CreateTrigger { trigger_name, .. } | DropTrigger { trigger_name, .. } => {
+            (trigger_name, database)
+        }
+        CreateView { view_name } | DropView { view_name } => (view_name, database),
+        _ => return false,
+    };
+    let object = object.to_ascii_lowercase();
+    let statistics =
+        object.starts_with("sqlite_") || object == crate::sqlite_settings::STATISTICS_GATHERED;
+    database == Some("main") && !statistics
+}
+
 /// One call of a SQL function registered through a connection's setup.
 pub struct FunctionCall<'a, P: Policy> {
     context: &'a rusqlite::functions::Context<'a>,
@@ -258,6 +287,10 @@ pub(crate) struct SqlAuthorization<P: Policy> {
 }
 
 struct AuthorizationState<P: Policy> {
+    /// Whether the database's open found its schema to be the one the app's
+    /// build compiled against, which every connection of the database shares:
+    /// from then on the authorizer refuses a change to the main schema.
+    schema_checked: crate::connection::SchemaChecked,
     internal: bool,
     writing: bool,
     stepping: bool,
@@ -297,10 +330,12 @@ struct AuthorizationState<P: Policy> {
 
 impl<P: Policy> SqlAuthorization<P> {
     /// An authorizer that asks `policy` about each action its own rules
-    /// allow.
-    pub(crate) fn new(policy: Arc<P>) -> Self {
+    /// allow, and refuses a change to the main schema once `schema_checked`
+    /// holds.
+    pub(crate) fn new(policy: Arc<P>, schema_checked: crate::connection::SchemaChecked) -> Self {
         Self {
             state: Arc::new(Mutex::new(AuthorizationState {
+                schema_checked,
                 internal: false,
                 writing: false,
                 stepping: false,
@@ -767,7 +802,15 @@ impl<P: Policy> AuthorizationState<P> {
             }
         }
         let owner = self.owner(context.accessor, policy);
+        // The schema a check passed on stays while the database is open, so
+        // each compiled footprint holds; the host's own statements are refused
+        // too (SPEC.md section 1).
+        let fixed = self.schema_checked.passed()
+            && changes_main_schema(context.action, context.database_name);
         let judged = match owner {
+            _ if fixed => Err(crate::Error::StatementForbidden {
+                operation: "changing the main schema once the open checked it",
+            }),
             Owner::Host => Ok(()),
             Owner::App | Owner::AppTriggerOfHost => self.refusal(context),
         }

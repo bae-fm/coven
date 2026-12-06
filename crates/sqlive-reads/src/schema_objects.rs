@@ -235,43 +235,27 @@ impl MainSchema {
         self.objects.get(&name.to_ascii_lowercase())
     }
 
-    /// What a compiled footprint records of the table or view named `name`, in
-    /// any ASCII letter case: its stored name, its kind as an error names it,
-    /// and the SQL that made it, then each of its unique indexes with no
-    /// WHERE, by its columns and their collations. Every other fact a footprint
-    /// reads of the object follows from those.
-    pub(crate) fn definition(&self, name: &str) -> Option<(String, &'static str, Vec<String>)> {
-        let object = self.named(name)?;
-        let kind = match &object.kind {
-            ObjectKind::View => "view",
-            ObjectKind::Table(table) => match table.form {
-                // A build declares a host's table as an ordinary one.
-                TableForm::Ordinary | TableForm::Host => "table",
-                TableForm::Virtual { contentful: true } => "FTS5 table",
-                TableForm::Virtual { contentful: false } => "virtual table",
-                TableForm::Shadow => "shadow table",
-            },
-        };
-        let mut definition: Vec<String> = object.sql.iter().cloned().collect();
-        if let ObjectKind::Table(table) = &object.kind {
-            let unique = table.indexes.iter().filter_map(|index| index.unique.as_ref());
-            definition.extend(unique.map(|columns| {
-                let columns: Vec<String> = columns
-                    .iter()
-                    .map(|(name, collation)| {
-                        format!("{} COLLATE {collation}", name.as_deref().unwrap_or("<expression>"))
-                    })
-                    .collect();
-                format!("UNIQUE ({})", columns.join(", "))
-            }));
-        }
-        Some((object.stored.clone(), kind, definition))
+    /// Whether the schema holds a table or view named `name`, in any ASCII
+    /// letter case.
+    pub(crate) fn holds(&self, name: &str) -> bool {
+        self.named(name).is_some()
+    }
+
+    /// Each host table (`of_host_tables`) by its name, as declared, with the
+    /// CREATE TABLE that declares it.
+    pub(crate) fn host_table_sql(&self) -> impl Iterator<Item = (&str, &str)> {
+        self.objects.values().filter_map(|object| match (&object.kind, &object.sql) {
+            (ObjectKind::Table(MainTable { form: TableForm::Host, .. }), Some(sql)) => {
+                Some((object.stored.as_str(), sql.as_str()))
+            }
+            _ => None,
+        })
     }
 }
 
 /// The main schema as one analysis of a statement looks names up in it,
-/// with each name it looked up: a compiled footprint holds true wherever each of
-/// those names finds what it found here.
+/// with each name it looked up, from which a compiled footprint tells which
+/// tables and views its statement reads.
 pub(crate) struct SchemaLookups<'s> {
     schema: &'s MainSchema,
     /// Each name looked up, ASCII lowercased, whether it found an object or

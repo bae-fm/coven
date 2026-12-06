@@ -3215,9 +3215,11 @@ dependencies = [
 name = "sqlive-reads"
 version = "0.1.0"
 dependencies = [
+ "hex",
  "rusqlite",
  "serde",
  "serde_json",
+ "sha2 0.11.0",
  "sqlite3-parser",
  "tracing",
 ]

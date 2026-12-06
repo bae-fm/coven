@@ -46,8 +46,8 @@ pub trait SqlRead {
 
     /// Map all result rows of a compiled read, which brings the footprint
     /// its compiler built (sqlive's spec, section 4). It fails with
-    /// `CompiledSchemaDiffers` when the store's schema shows an object the
-    /// plan read otherwise than the schema the read was compiled against.
+    /// `CompiledSchemaUnchecked` on a store opened without the app's schema
+    /// fingerprint, whose open so never checked that the footprint holds.
     fn query_compiled<T, P, F>(
         &self,
         statement: CompiledStatement<Self::Handle>,

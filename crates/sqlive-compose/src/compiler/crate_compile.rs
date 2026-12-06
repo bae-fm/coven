@@ -8,7 +8,7 @@ use super::model::MacrosCrate;
 use super::source::Call;
 use super::spread::{spread_paths, Registry};
 use super::unit::{self, fragment_path, Product};
-use super::{generate, model, source, CompiledCall, Input, Output};
+use super::{generate, model, source, CompiledCall, Input, Output, SchemaFingerprint, Setup};
 
 /// Compile the crate `input` describes, or return every error.
 pub fn compile_crate(input: Input<'_>) -> Result<Output, Vec<CompileError>> {
@@ -99,7 +99,29 @@ pub fn compile_crate(input: Input<'_>) -> Result<Output, Vec<CompileError>> {
         read: walked.read,
         warnings,
         calls: reported.into_values().collect(),
+        pieces: probe.pieces().clone(),
+        fingerprint: probe.fingerprint().clone(),
     })
+}
+
+/// The fingerprint pieces of `texts`, SQL texts that run after `setup`'s and
+/// that no read compiles against, such as a test's own tables: one for each
+/// text, each holding the objects whose last creation or change was that
+/// text's, as `setup` and `texts` leave them. Merged with the setup's pieces,
+/// a text's piece lets a store that ran the text open.
+///
+/// # Errors
+///
+/// Fails when SQLite fails to run the setup or a text, as `compile_crate`
+/// fails on the setup.
+pub fn pieces_after(
+    setup: &Setup,
+    texts: &[String],
+) -> Result<Vec<SchemaFingerprint>, CompileError> {
+    let after = Setup { sql: [setup.sql.as_slice(), texts].concat(), ..setup.clone() };
+    let probe =
+        after.probe().map_err(|error| CompileError::Crate { cause: Cause::Setup(error) })?;
+    Ok(probe.pieces().sql[setup.sql.len()..].to_vec())
 }
 
 /// Each call's generated file, from the calls' `products` in the order they

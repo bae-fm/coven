@@ -1040,10 +1040,13 @@ how the app receives them.
 - **A collation that isn't registered.** SQLite refuses each statement that
   needs it, with its "no such collation sequence" error, and never falls back
   to another order: a migration that declares a column or index in it, a read
-  or write of such an index, and a write that a CHECK in it judges. Opening
-  doesn't look for one, but a writable open fails when it gathers the
-  planner's statistics for a table with such an index, and a handle fails
-  with `StatisticsFailed` when a run while it stays open does.
+  or write of such an index, and a write that a CHECK in it judges. An open
+  that checks the app's schema fingerprint (§4.2) fails with
+  `CompiledSchemaDiffers` when the app's build listed a collation that the open
+  didn't register, naming `collation natural only in the build`. Without a
+  fingerprint, opening doesn't look for one, but a writable open fails when it
+  gathers the planner's statistics for a table with such an index, and a handle
+  fails with `StatisticsFailed` when a run while it stays open does.
 - **A function panics.** The process ends before the transaction that called it
   could commit. A panic is a bug in the function, not a refusal, and the
   function's later results can't be trusted to match the index entries and CHECK
@@ -1063,8 +1066,11 @@ how the app receives them.
   statement runs.
 - **A function that isn't registered.** SQLite refuses each statement that calls
   it with its "no such function" error: a migration that declares an index on
-  it, and a write to a table with such an index or a CHECK that calls it.
-  Opening doesn't look for one.
+  it, and a write to a table with such an index or a CHECK that calls it. An
+  open that checks the app's schema fingerprint (§4.2) fails with
+  `CompiledSchemaDiffers` when the app's build listed a function that the open
+  didn't register, naming `function fold only in the build`. Without a
+  fingerprint, opening doesn't look for one.
 - **A read-only open at another version.** A read-only handle can't rebuild, so
   one that registers a collation or function at another version than the
   store's indexes were built with fails with `VersionNotRebuilt`, naming it and
@@ -1176,9 +1182,13 @@ from `coven_schema::compiler_setup()` (§4, [api.md E4](api.md#e4-reading)) and
 appends the app's:
 
 - the SQL of each of the app's migrations, in the order the app declares them;
-- each SQL function the app registers that this SQL or a statement names, with
-  its argument count and whether it is deterministic;
-- the name of each collation the app registers that they name.
+- each SQL function the app registers, with its argument count and whether it
+  is deterministic;
+- the name of each collation the app registers.
+
+The setup lists every function and collation the app registers, and not only
+those its SQL names, since the open checks the store against the setup's
+fingerprint (below), which lists each one.
 
 It calls `compile_crate` with that setup, the crate's name and `coven` as the
 macros' crate, which says that the crate writes its calls as `coven::read!`:
@@ -1199,9 +1209,44 @@ fail the build ([sqlive-compose's spec, section
 10](../crates/sqlive-compose/SPEC.md#10-how-an-apps-build-runs-the-compiler),
 which also covers fragments that one crate hands to another).
 [`examples/notes`](../examples/notes/build.rs) is a whole app crate that does
-this. A store checks each read's plan against its own schema before the read
-first runs, so a read compiled against another schema fails with
-`CompiledSchemaDiffers`.
+this.
+
+**The check at open.** A read's footprint narrows by the columns and keys of
+the schema the build compiled it against, and holds no definition of them. So
+the script also writes the setup's *schema fingerprint*, a text that lists
+every table, index, view, trigger, function and collation the setup makes,
+with a digest of each object's SQL ([sqlive's spec, section
+4](../crates/sqlive/SPEC.md#4-what-a-statement-reads)). The app includes the
+text and passes it to `CovenBuilder::compiled_schema` ([api.md
+E1](api.md#e1-opening)). Each open of the store then checks the store's
+whole schema against it once, before any compiled read runs: a writable open,
+a read-only open and an open that migrates. A store that shows any entry
+otherwise fails the open with `CompiledSchemaDiffers`, which names each one,
+such as `table notes differs` or `index notes_title only in the build`. A
+comment or a change of whitespace in a CREATE text changes nothing. Coven's
+own objects and functions count only when the fingerprint lists them
+(Appendix C.1).
+
+An open that migrates checks the schema the migrations leave, inside their
+transaction, before the app's before-commit functions run (§9.4), so those
+functions may run compiled reads. A refused open rolls the migrations back,
+and the store stays at its earlier version. Once the check passes, the store
+refuses every statement that would create, drop or alter a table, index,
+trigger or view of its main schema, coven's own included, until it closes, so
+the schema the reads were checked against stays. The refusal lets through
+coven's temporary tables, such as those a snapshot install fills, and the
+planner's statistics runs, which leave the main schema as they found it
+([sqlive's spec, section
+1](../crates/sqlive/SPEC.md#1-a-database-and-its-connections)). A compiled read
+on a store opened without a fingerprint fails with `CompiledSchemaUnchecked`.
+
+`compiled_schema` takes several texts and merges them. The compiler also
+gives the fingerprint in pieces, one for coven's part and one for each of the
+setup's texts, functions and collations, and the piece of a text the setup
+doesn't hold (`pieces_after`). An app whose store runs some other set of
+texts passes the pieces of those texts. Texts that give one entry different
+values, or a text that is no fingerprint, fail the open with
+`UnusableFingerprint`.
 
 ### 5. The sequence
 
@@ -12498,6 +12543,13 @@ device consistent with the database.
 - SQLite keeps names starting with `sqlite_` for its own objects, such as the
   `sqlite_stat1` table `ANALYZE` makes. Coven leaves those out of the app's
   schema, and reads every other name as the app's, `sqlite3data` included.
+- An open that checks the app's schema fingerprint (§4.2) leaves out each
+  object and function whose name starts with `_coven_` or `coven_` and that the
+  fingerprint doesn't list. Coven made them, and the app's build never ran the
+  SQL that makes them. One the fingerprint lists counts as the app's objects
+  do: the views and functions that `coven_schema::compiler_setup()` gives the
+  build are the same in every store, and a store that holds another version of
+  one fails the open.
 - App SQL objects and synced-table declarations may not start with `_coven_` or
   `coven_`, compared without regard to ASCII case. Reserving both keeps the app's
   access limited to its own objects and the views. SQL functions such as
@@ -13774,7 +13826,7 @@ document:
 | --- | --- | --- |
 | `windows-reserved-names` | the names Windows opens a device for instead of a file, which no name coven writes and no path sqlive opens may hold | §4, §17.3 |
 | `panic-as-error` | catching a panic as a value that names where it began, handing a bug no caller waits for to a sink, finding the bug an error carries, and taking a lock whose holder panicked | api.md E15 |
-| `sqlive-reads` | what a SELECT reads, known without running it: the footprint that narrows each table it reads, the compiled footprint that a build ships with a statement and a database checks against its schema, the read report, the values a plan compares, and the schema probe, an in-memory database of a schema's tables that a build tool prepares SQL on and asks what a live query of it depends on. It uses no async runtime | §4 |
+| `sqlive-reads` | what a SELECT reads, known without running it: the footprint that narrows each table it reads, the compiled footprint that a build ships with a statement, the schema fingerprint that a build ships and a database's open checks its whole schema against, the read report, the values a plan compares, and the schema probe, an in-memory database of a schema's tables that a build tool prepares SQL on and asks what a live query of it depends on. It uses no async runtime | §4 |
 | `sqlive` | SQLite connections judged by a host's policy, their write transactions and what each commit changed, the rows each live query's read depends on as a commit changes them, the live queries and change watches a commit wakes, each database's writer, readers and upkeep threads, the handle whose failure ends every later call, and the error its calls return | §4 |
 | `sqlive-compose-macros` | the `fragment!`, `read!` and `write!` macros, each of which includes the Rust the compiler wrote for its call | [sqlive-compose](../crates/sqlive-compose/SPEC.md) §10 |
 | `sqlive-compose` | an app's reads and writes written as SQL fragments and spreads, and the compiler that an app's build script runs: it composes each read and write into one statement, checks it against the schema through sqlive-reads' schema probe, builds each read's footprint, writes the types of its parameters and rows, and reports each call it compiled with its name, location, SQL and the tables its own SQL reads | [sqlive-compose](../crates/sqlive-compose/SPEC.md) |
@@ -13824,13 +13876,14 @@ document:
 ### F.2 Capabilities
 
 A *capability* is something outside the program's own memory: the network,
-cryptography, SQLite, the OS keychain, the current time, new ids, and files on
-disk. Each is used directly in one place only:
+cryptography, content digests, SQLite, the OS keychain, the current time, new
+ids, and files on disk. Each is used directly in one place only:
 
 ```
 network          coven-storage's providers
 network state    coven-foundation's network watch
 cryptography     coven-crypto
+content digests  coven-crypto and sqlive-reads' schema fingerprint
 SQLite           coven-database, coven-schema, sqlive and sqlive-reads
 OS keychain      coven-crypto's custody
 current time     coven-foundation's clock
@@ -13853,6 +13906,13 @@ One module of sqlive is an exception to the files rule. The temporary-folder
 setting checks with `std::fs` that the folder the app names exists. sqlive
 depends on no coven crate, so it takes no files capability from
 coven-foundation.
+
+A content digest is SHA-256 with no key, such as a file's content hash (§17.2).
+It keeps no secret, so it is a capability of its own, apart from the keyed
+hashes of cryptography. coven-crypto computes the digests coven keeps. The
+schema fingerprint module of sqlive-reads computes its own: it digests the SQL
+of each object in a schema (§4.2), and sqlive-reads depends on no coven crate,
+so it can't reach coven-crypto's.
 
 Everything else reaches a capability through the object that owns it, given to
 it when it is built. The snapshot writer never calls the system clock; it asks

@@ -19,19 +19,22 @@
 //! connection keeps only its prepared statements, in SQLite's cache. The
 //! footprints of one schema look their names up in one read of it (`MainSchema`),
 //! which the map keeps beside them. A compiled statement brings the footprint its
-//! compiler built, which the map keeps once a connection has checked it
-//! against that read.
+//! compiler built, which holds true of the schema once the database's open
+//! found it to be the one the compiler built against
+//! (`check_compiled_schema`): the database keeps the record of that check, and
+//! each compiled footprint decoded once, apart from the map.
 
 use super::HostSql;
 use crate::authorization::{AppKeeping, Judgment, Policy, PolicyError};
 use crate::FootprintSize;
 use crate::MainSchema;
 use crate::ReadReport;
-use crate::{CompiledFootprint, Footprint};
+use crate::{CompiledFootprint, Footprint, SchemaFingerprint};
 use panic_as_error::locks::{lock_unpoisoned, wait_unpoisoned};
 use rusqlite::{CachedStatement, Statement};
 use std::cell::Cell;
 use std::collections::{BTreeMap, HashMap};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::Instant;
 
@@ -45,6 +48,17 @@ const RECORDED: usize = 512;
 /// keeps its own.
 pub(crate) struct KeptStatements {
     kept: Mutex<Kept>,
+    /// Whether the database's open found its schema to be the one the app's
+    /// build compiled against (`HostSql::check_compiled_schema`), shared with
+    /// each connection's authorizer, which refuses a change to the main schema
+    /// from then on.
+    checked: Arc<AtomicBool>,
+    /// The footprints of the compiled statements, decoded, by the address of
+    /// the footprint's text: equal texts at two addresses give equal
+    /// footprints. They hold true of the schema the check passed on, which
+    /// stays while the database is open, so no schema keys them. No bound
+    /// keeps them: an app compiles a fixed set of statements.
+    compiled: Mutex<HashMap<usize, Arc<Footprint>>>,
     /// Held by the one caller reading a schema, apart from `kept`, so that
     /// the callers of footprints already built don't wait for the read.
     reading: Mutex<()>,
@@ -65,12 +79,19 @@ struct SchemaStatements {
     schema: Option<Arc<MainSchema>>,
     /// Each statement, by its SQL.
     statements: HashMap<String, KeptStatement>,
-    /// The footprints of the compiled statements, each checked against the
-    /// schema, by the address of the footprint's text: two builds of one SQL
-    /// against two schemas give two footprints, and equal texts at two addresses
-    /// give equal footprints. No bound keeps them: an app compiles a fixed set of
-    /// statements.
-    compiled: HashMap<usize, Arc<Footprint>>,
+}
+
+/// A connection's view of whether the database's open found its schema to be
+/// the one the app's build compiled against (`HostSql::check_compiled_schema`),
+/// which its authorizer reads to refuse a change to the main schema from then
+/// on.
+pub(crate) struct SchemaChecked(Arc<AtomicBool>);
+
+impl SchemaChecked {
+    /// Whether the check passed.
+    pub(crate) fn passed(&self) -> bool {
+        self.0.load(Ordering::Acquire)
+    }
 }
 
 /// What the map keeps of one statement against one schema.
@@ -132,6 +153,8 @@ impl KeptStatements {
     pub(crate) fn new() -> Self {
         Self {
             kept: Mutex::new(Kept(BTreeMap::new())),
+            checked: Arc::new(AtomicBool::new(false)),
+            compiled: Mutex::new(HashMap::new()),
             reading: Mutex::new(()),
             ended: Condvar::new(),
             #[cfg(test)]
@@ -192,34 +215,26 @@ impl KeptStatements {
         Ok(schema)
     }
 
-    /// The compiled footprint whose text is `text`, which `check` decodes and
-    /// checks against the schema `cookie` counts when no connection has yet,
-    /// with the schema `read` reads when the map keeps none (`schema`). Two
-    /// connections that check one footprint at once each do: a check compares a
-    /// few objects of a schema read once, where a build reads the
-    /// statement's SQL.
+    /// The record that the database's open found its schema to be the one the
+    /// app's build compiled against, which each connection's authorizer reads.
+    pub(crate) fn checked(&self) -> SchemaChecked {
+        SchemaChecked(Arc::clone(&self.checked))
+    }
+
+    /// The compiled footprint whose text is `text`, which `decode` decodes
+    /// when no connection has yet. Two connections that decode one footprint
+    /// at once each do, and the first kept is the database's.
     fn compiled(
         &self,
-        cookie: i64,
         text: &'static str,
-        check: impl FnOnce(&MainSchema) -> rusqlite::Result<Arc<Footprint>>,
-        read: impl FnOnce() -> rusqlite::Result<MainSchema>,
+        decode: impl FnOnce() -> rusqlite::Result<Footprint>,
     ) -> rusqlite::Result<Arc<Footprint>> {
         let address = text.as_ptr() as usize;
-        let checked = {
-            let mut kept = lock_unpoisoned(&self.kept);
-            kept.enter(cookie);
-            kept.0.entry(cookie).or_default().compiled.get(&address).cloned()
-        };
-        if let Some(footprint) = checked {
-            return Ok(footprint);
+        if let Some(footprint) = lock_unpoisoned(&self.compiled).get(&address) {
+            return Ok(Arc::clone(footprint));
         }
-        let schema = self.schema(cookie, read)?;
-        let footprint = check(&schema)?;
-        if let Some(of) = lock_unpoisoned(&self.kept).0.get_mut(&cookie) {
-            of.compiled.insert(address, Arc::clone(&footprint));
-        }
-        Ok(footprint)
+        let footprint = Arc::new(decode()?);
+        Ok(Arc::clone(lock_unpoisoned(&self.compiled).entry(address).or_insert(footprint)))
     }
 
     /// Replay into `authorization` the reads of `sql`'s judgment as
@@ -320,10 +335,8 @@ impl<P: Policy> HostSql<P> {
     /// before against the same schema, in the same context, and its judgment
     /// allows it here. A connection that serves no handle is opening or
     /// migrating, where the schema is changing: it prepares each statement
-    /// afresh, and its footprints are checked against a read of the schema as it
-    /// is then. Once it serves one, the statement is kept or prepared afresh
-    /// where `app_keeping` names, and its footprint is checked once for
-    /// the schema either way.
+    /// afresh. Once it serves one, the statement is kept or prepared afresh
+    /// where `app_keeping` names.
     pub(super) fn app_statement(&self, sql: &str) -> rusqlite::Result<AppStatement<'_>> {
         if self.handle.is_none() {
             return self.fresh_statement(sql, None);
@@ -512,38 +525,51 @@ impl<P: Policy> HostSql<P> {
             .footprint(cookie, sql, || self.build_footprint(Some(cookie), sql, statement))
     }
 
-    /// The footprint a compiled statement brings as `encoded`, decoded and checked against this
-    /// connection's schema, which `cookie` counts: kept for the database
-    /// while the schema stays, and, with no cookie, checked on each use, as
-    /// while the schema is changing in a migration. A
-    /// schema that shows a table, view or function the footprint read otherwise
-    /// than the schema the compiler built it against fails the statement
-    /// with `CompiledSchemaDiffers`.
+    /// Check that the database's schema is the one the app's build compiled
+    /// its statements against: the merge of the fingerprints `texts` encode
+    /// (`SchemaFingerprint::merged`), which the schema this connection reads
+    /// now, its host tables among its tables, and the functions and
+    /// collations registered on it must match. An object or function the
+    /// policy calls the host's own (`Policy::host_object`) and the texts don't
+    /// list is left out. Once the check passes, the database runs compiled
+    /// reads, and every connection's authorizer refuses a statement that
+    /// changes the main schema, the host's own included: the schema stays the
+    /// one the check passed on while the database is open.
+    ///
+    /// # Errors
+    ///
+    /// `UnusableFingerprint` when a text is no fingerprint, or two give one
+    /// entry otherwise; `CompiledSchemaDiffers`, naming each entry that
+    /// differs, when the schema differs.
+    pub fn check_compiled_schema(&self, texts: &[&str]) -> Result<(), PolicyError<P>> {
+        let built = SchemaFingerprint::merged(texts).map_err(crate::Error::UnusableFingerprint)?;
+        let host = self.host_tables.as_ref().map(crate::HostTables::schema);
+        let database =
+            self.authorization.unrecorded(|| SchemaFingerprint::read(&self.connection, host))?;
+        if let Some(differs) = built.differences(&database, |name| self.policy.host_object(name)) {
+            return Err(crate::Error::CompiledSchemaDiffers(differs));
+        }
+        self.app_statements.kept.checked.store(true, Ordering::Release);
+        Ok(())
+    }
+
+    /// The footprint a compiled statement brings as `encoded`, decoded once
+    /// for the database. A database whose open passed no check of its schema
+    /// (`check_compiled_schema`) fails the statement with
+    /// `CompiledSchemaUnchecked`: the footprint could narrow by a column or a
+    /// key the database doesn't hold.
     pub(super) fn compiled_footprint(
         &self,
         encoded: &'static str,
-        cookie: Option<i64>,
     ) -> rusqlite::Result<Arc<Footprint>> {
-        let check = |schema: &MainSchema| {
-            let failed =
-                |error: PolicyError<P>| rusqlite::Error::UserFunctionError(Box::new(error));
-            let started = Instant::now();
-            let footprint = CompiledFootprint::decode(encoded)
-                .map_err(|error| failed(crate::Error::UndecodableFootprint(error)))?;
-            let checked =
-                self.authorization.unrecorded(|| footprint.check(&self.connection, schema))?;
-            let checked_in = started.elapsed();
-            tracing::debug!(?checked_in, "sqlive checked a compiled footprint");
-            match checked {
-                Ok(()) => Ok(Arc::new(footprint.into_footprint())),
-                Err(differs) => Err(failed(crate::Error::CompiledSchemaDiffers(differs))),
-            }
-        };
-        let read = || self.authorization.unrecorded(|| self.read_schema());
-        match cookie {
-            Some(cookie) => self.app_statements.kept.compiled(cookie, encoded, check, read),
-            None => check(&read()?),
+        let failed = |error: PolicyError<P>| rusqlite::Error::UserFunctionError(Box::new(error));
+        if !self.app_statements.kept.checked.load(Ordering::Acquire) {
+            return Err(failed(crate::Error::CompiledSchemaUnchecked));
         }
+        self.app_statements.kept.compiled(encoded, || {
+            CompiledFootprint::decode(encoded)
+                .map_err(|error| failed(crate::Error::UndecodableFootprint(error)))
+        })
     }
 
     /// The main schema as this connection's footprints look it up, its host

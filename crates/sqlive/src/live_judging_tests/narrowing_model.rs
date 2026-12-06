@@ -136,7 +136,17 @@ pub(super) fn fold(left: &str, right: &str) -> std::cmp::Ordering {
 }
 
 fn options() -> crate::tests::TestOptions {
-    crate::tests::TestOptions { collations: vec![("fold", fold)], ..Default::default() }
+    crate::tests::TestOptions {
+        collations: vec![("fold", fold)],
+        functions: vec![(nz(), |context| Ok(context.get::<Option<i64>>(0)?.unwrap_or(0)))],
+        ..Default::default()
+    }
+}
+
+/// The app's function `nz(e)`, `e` or 0 where `e` is NULL, registered
+/// deterministic (`Expr::App`), as its stand-in names it.
+fn nz() -> crate::StandInFunction {
+    crate::StandInFunction { name: "nz".into(), arguments: 1, deterministic: true }
 }
 /// The contentful FTS5 table, whose content table holds its rows.
 pub(super) const SEARCH: &str = "s";
@@ -568,33 +578,13 @@ async fn next_rows(query: &mut LiveQuery<Rows, QueryError>) -> Rows {
         .unwrap()
 }
 
-/// The app's function `nz(e)`, `e` or 0 where `e` is NULL, on every
-/// connection, registered deterministic (`Expr::App`).
-fn register_nz(db: &TestDatabase) {
-    use rusqlite::functions::FunctionFlags;
-    db.with_database(|database| {
-        database.each_connection(|connection| {
-            connection
-                .connection
-                .create_scalar_function(
-                    "nz",
-                    1,
-                    FunctionFlags::SQLITE_UTF8 | FunctionFlags::SQLITE_DETERMINISTIC,
-                    |context| Ok(context.get::<Option<i64>>(0)?.unwrap_or(0)),
-                )
-                .unwrap()
-        })
-    });
-}
-
 /// Each write a statement's live query sees.
 const STEPS: usize = 12;
 
 /// `sql` with the footprint a schema probe of the test's schema builds of it, as
 /// a compiler ships it, when sqlive can analyze it.
 fn compiled(sql: &str) -> Option<crate::CompiledStatement<crate::Writer>> {
-    let nz = crate::StandInFunction { name: "nz".into(), arguments: 1, deterministic: true };
-    let probe = crate::SchemaProbe::open(&[schema_sql()], &[nz], &["fold".to_owned()]).unwrap();
+    let probe = crate::SchemaProbe::open(&[schema_sql()], &[nz()], &["fold".to_owned()]).unwrap();
     crate::tests::compiled(&probe, sql)
 }
 
@@ -620,8 +610,13 @@ async fn run_case(
 ) -> Case {
     let sql = statement.sql();
     let shipped = if compile { compiled(&sql) } else { None };
-    let db = TestDatabase::open_with(&schema_sql(), options());
-    register_nz(&db);
+    // A compiled statement runs only on a database whose open checked its
+    // schema against the build's.
+    let options = match shipped {
+        Some(_) => options().checking(&schema_sql()),
+        None => options(),
+    };
+    let db = TestDatabase::open_with(&schema_sql(), options);
     let mut rows = Vec::new();
     for table in ALL_TABLES {
         // `KEYED` leaves out a row that would break a constraint.
