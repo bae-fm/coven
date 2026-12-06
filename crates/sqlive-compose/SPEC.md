@@ -1539,9 +1539,8 @@ crate that isn't one Rust identifier fails the build. When everything passes, it
   spec](../sqlive/SPEC.md), section 4);
 - the crate's *view part* (`view_part`): a `CREATE VIEW` statement for each of
   its fragments that reads no value from outside, each after the views it
-  names; the view part's piece of the schema fingerprint, which lists those
-  views; and the names of the setup step's functions and collations that the
-  view part calls.
+  names, and the view part's piece of the schema fingerprint, which lists those
+  views.
 
 `compile_crate` runs the setup step on its in-memory database, then the view
 part of each crate that the manifests give, in their order. It writes the
@@ -1551,9 +1550,7 @@ runs each crate's view part after its setup and after the view parts of the
 crates that crate depends on. Each crate's build script hands its view part and
 its piece to the program, as it hands on its manifest, and the program merges
 each piece into the fingerprint it passes as its database opens. A database
-without the views, or with other views, then fails to open. A program whose
-database holds only some of its parts registers the functions and collations a
-view part calls along with that view part.
+without the views, or with other views, then fails to open.
 
 `pieces_after` takes a setup step and SQL texts that run after the setup's own,
 and returns the piece of each of those texts. A program whose database runs a

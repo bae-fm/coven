@@ -108,7 +108,7 @@ pub fn compile_crate(input: Input<'_>) -> Result<Output, Vec<CompileError>> {
             .sort_by_key(|error| error.location().map(|at| (at.file.clone(), at.line, at.column)));
         return Err(errors);
     }
-    let view_part = views.into_part(&input.setup);
+    let view_part = views.into_part();
     manifest.view_parts = dependency_views.with_own(&input.crate_name, &view_part);
     let manifest = serde_json::to_string_pretty(&manifest)
         .map_err(|error| setup_error(Cause::Manifest(error)))?;

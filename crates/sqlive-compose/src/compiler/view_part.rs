@@ -2,14 +2,11 @@
 //! from outside, which the app runs in its schema after the view parts of the
 //! crates it depends on (`SPEC.md`, section 10).
 
-use std::collections::BTreeSet;
-
 use sqlive_reads::{SchemaProbe, SqliteResult};
 
 use super::error::Cause;
-use super::lex::{self, Kind};
 use super::model::CrateViews;
-use super::{SchemaFingerprint, Setup, ViewPart};
+use super::{SchemaFingerprint, ViewPart};
 
 /// The view parts of the crates a crate depends on, at any depth, as their
 /// manifests give them, each after those of the crates it depends on.
@@ -73,35 +70,10 @@ impl OwnViews {
         Ok(())
     }
 
-    /// The crate's view part, which calls the functions and collations of
-    /// `setup` that its SQL names.
-    pub(crate) fn into_part(self, setup: &Setup) -> ViewPart {
-        let sql = self.views.join("\n");
-        let (functions, collations) = setup_calls(setup, &sql);
-        ViewPart { sql, piece: self.piece, functions, collations }
+    /// The crate's view part.
+    pub(crate) fn into_part(self) -> ViewPart {
+        ViewPart { sql: self.views.join("\n"), piece: self.piece }
     }
-}
-
-/// The setup's functions that `sql` calls, and the collations it names, each
-/// by the name the setup gives it, in the setup's order.
-fn setup_calls(setup: &Setup, sql: &str) -> (Vec<String>, Vec<String>) {
-    let tokens = lex::tokens(sql);
-    let mut called = BTreeSet::new();
-    let mut collated = BTreeSet::new();
-    for (index, token) in tokens.iter().enumerate() {
-        let next = tokens.get(index + 1);
-        if token.kind == Kind::Word && next.is_some_and(|next| next.is_symbol(sql, '(')) {
-            called.insert(token.text(sql).to_ascii_lowercase());
-        }
-        if token.is_word(sql, "collate") {
-            collated.extend(next.and_then(|name| name.name(sql)));
-        }
-    }
-    let functions = setup.functions.iter().map(|function| &function.name);
-    let functions = functions.filter(|name| called.contains(&name.to_ascii_lowercase()));
-    let collations = setup.collations.iter();
-    let collations = collations.filter(|name| collated.contains(&name.to_ascii_lowercase()));
-    (functions.cloned().collect(), collations.cloned().collect())
 }
 
 #[cfg(test)]

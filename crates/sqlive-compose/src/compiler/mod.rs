@@ -92,9 +92,4 @@ pub struct ViewPart {
     /// The views' entries of the schema's fingerprint, which a store that
     /// runs the view part merges with the pieces of the parts it runs before.
     pub piece: SchemaFingerprint,
-    /// The setup's functions that the views call, by the names the setup
-    /// gives them, in the setup's order.
-    pub functions: Vec<String>,
-    /// The setup's collations that the views name, in the setup's order.
-    pub collations: Vec<String>,
 }

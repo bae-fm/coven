@@ -57,7 +57,7 @@ sqlive_compose::read!(Author(issue: IssueId), r#"SELECT a.* FROM @issues::Author
 }
 
 #[test]
-fn a_view_parts_piece_lists_its_views_and_it_names_the_setup_functions_it_calls() {
+fn a_view_parts_piece_lists_its_views() {
     let output = compile_lib(
         r##"
 sqlive_compose::fragment!(Folded { folded: Option<String> }, r#"SELECT fold_case(p.name) AS folded FROM people AS p"#);
@@ -69,8 +69,6 @@ sqlive_compose::fragment!(Plain, r#"SELECT p.name FROM people AS p"#);
         entries_of(&output.view_part.piece),
         [("view".into(), "tracker__folded".into()), ("view".into(), "tracker__plain".into())]
     );
-    assert_eq!(output.view_part.functions, ["fold_case"]);
-    assert!(output.view_part.collations.is_empty());
 }
 
 #[test]
