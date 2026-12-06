@@ -1,5 +1,5 @@
 import SqliveNarrowing.Restrict
-import SqliveNarrowing.PlannerState
+import SqliveNarrowing.FootprintBuilderState
 
 /-! A query's rows depend, of the binding it runs under, only on the rows of
 the items it names outside its cores (`Statement.outerNames`):

@@ -1,12 +1,12 @@
 import SqliveNarrowing.OrderPhase
 
-/-! Where the planned state's edges take their values from. A condition's
+/-! Where the built state's edges take their values from. A condition's
 reader gives only edges whose partner a lookup reads alone (`Item.readable`),
-and the planner moves an edge's member only, so every edge of the planned
+and the footprint builder moves an edge's member only, so every edge of the built
 state, every side of each OR and every narrowing an ON holds back takes its
 values from such an item; each OR an item keeps is one of its ORs; and each
-edge the planner passes into a derived item's arms has a member its core
-lists (`plan_lookups`). A derived item a lookup reads alone runs its query
+edge the footprint builder passes into a derived item's arms has a member its core
+lists (`footprint_lookups`). A derived item a lookup reads alone runs its query
 under no row around it (`evalQuery_readable`), and a query every row of which
 matters makes every binding of its arms matter (`relevant_of_all`). -/
 namespace SqliveNarrowing
@@ -19,7 +19,7 @@ def Narrowing.Readable (s : Statement) (n : Narrowing) : Prop :=
   (∀ e ∈ n.edges, (s.item e.partner).readable = true) ∧
     ∀ d ∈ n.ors, ∀ side ∈ d.sides, ∀ e ∈ side.edges, (s.item e.partner).readable = true
 
-/-- What the planner's state keeps of where its edges take values from: each
+/-- What the footprint builder's state keeps of where its edges take values from: each
 edge's partner, and each edge's of a side of each OR, is an item a lookup
 reads alone, as is each partner of a narrowing an ON holds back; each OR an
 item keeps is one of its ORs; and each edge passed into a derived item's arm
@@ -277,11 +277,11 @@ theorem PState.Lookups.ordered {s : Statement} (hwf : s.wellFormed = true) :
         (fun sides hs => (List.mem_filter.mp hs).1) (fun n hn => h.2.2.2.1 next n hn)) ?_
       exact fun e he => h.1 e (List.mem_filter.mp he).1
 
-/-- Every edge, OR side and held narrowing of the planned state takes values
+/-- Every edge, OR side and held narrowing of the built state takes values
 from items a lookup reads alone, each OR an item keeps is one of its ORs, and
 each edge passed into a derived item's arm has a member its core lists. -/
-theorem plan_lookups {s : Statement} (hwf : s.wellFormed = true) : (plan s).state.Lookups s := by
-  unfold plan ordered
+theorem footprint_lookups {s : Statement} (hwf : s.wellFormed = true) : (footprint s).state.Lookups s := by
+  unfold footprint ordered
   simp only
   refine PState.Lookups.ordered hwf _ _ _ _ ?_
   refine foldl_invariant _ (fun st k _ hst => hst.readCore hwf k) _ ?_
@@ -310,11 +310,11 @@ theorem ordered_go_sub (s : Statement) : ∀ (fuel : Nat) (all : List Nat) (st :
       · rw [List.mem_singleton.mp hi]
         exact (List.mem_filter.mp hnext).1
 
-/-- Each item the planner places is an item its core lists. -/
-theorem plan_order_listed {s : Statement} (hwf : s.wellFormed = true) {i : Nat}
-    (hi : i ∈ (plan s).order) : i ∈ (s.core (s.item i).core).items := by
+/-- Each item the footprint builder places is an item its core lists. -/
+theorem footprint_order_listed {s : Statement} (hwf : s.wellFormed = true) {i : Nat}
+    (hi : i ∈ (footprint s).order) : i ∈ (s.core (s.item i).core).items := by
   have hall : i ∈ (List.range s.cores.length).flatMap fun k => (s.core k).items := by
-    unfold plan ordered at hi
+    unfold footprint ordered at hi
     simp only at hi
     exact ordered_go_sub s _ _ _ [] [] (fun _ h => by cases h) i hi
   obtain ⟨k, hk, hik⟩ := List.mem_flatMap.mp hall
@@ -415,12 +415,12 @@ theorem relevant_of_all {s : Statement} {rel : Nat → Row → Bool} {q k : Nat}
     simp [Statement.groupKey, List.getElem?_map, hn, Core.outRow_cell hc]
   · exact Bool.or_eq_true_iff.mpr (Or.inr (hall _))
 
-/-- No derived item reads the statement's own query, so the planner's test
+/-- No derived item reads the statement's own query, so the footprint builder's test
 of it keeps every row. -/
-theorem queryTest_root {s : Statement} (hwf : s.wellFormed = true) (p : Planned)
+theorem queryTest_root {s : Statement} (hwf : s.wellFormed = true) (p : Footprint)
     (scopes inner : Nat → RScope) (rowsOf : Nat → List Row) (r : Row) :
     p.queryTest s scopes inner rowsOf s.root r = true := by
-  simp only [Planned.queryTest, Bool.or_eq_true, List.all_eq_true, List.mem_range]
+  simp only [Footprint.queryTest, Bool.or_eq_true, List.all_eq_true, List.mem_range]
   refine Or.inr fun k _ d hd => ?_
   split
   · rename_i q v hkind
@@ -432,14 +432,14 @@ theorem queryTest_root {s : Statement} (hwf : s.wellFormed = true) (p : Planned)
 /-- A membership's scope reads only its partner's scope. -/
 theorem membershipScope_congr {bound bound' : Nat → RScope} {m : Edge}
     (h : bound m.partner = bound' m.partner) :
-    Planned.membershipScope bound m = Planned.membershipScope bound' m := by
-  unfold Planned.membershipScope
+    Footprint.membershipScope bound m = Footprint.membershipScope bound' m := by
+  unfold Footprint.membershipScope
   rw [h]
 
 /-- A side's scope reads only its edges' partners' scopes. -/
 theorem sideScope_congr {bound bound' : Nat → RScope} {side : Side}
     (h : ∀ e ∈ side.edges, bound e.partner = bound' e.partner) :
-    Planned.sideScope bound side = Planned.sideScope bound' side := by
+    Footprint.sideScope bound side = Footprint.sideScope bound' side := by
   have go : ∀ (l : List Edge) (init : RScope), (∀ e ∈ l, bound e.partner = bound' e.partner) →
       l.foldl (fun acc m => acc.both (.joined m.memberValue m.partner m.value (bound m.partner) m.nulls)) init =
         l.foldl (fun acc m => acc.both (.joined m.memberValue m.partner m.value (bound' m.partner) m.nulls))
@@ -452,7 +452,7 @@ theorem sideScope_congr {bound bound' : Nat → RScope} {side : Side}
       simp only [List.foldl_cons]
       rw [hl e (by simp)]
       exact ih _ (fun e' he' => hl e' (List.mem_cons_of_mem _ he'))
-  unfold Planned.sideScope
+  unfold Footprint.sideScope
   exact go _ _ h
 
 end SqliveNarrowing

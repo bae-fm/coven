@@ -1,4 +1,4 @@
-import SqliveNarrowing.Plan
+import SqliveNarrowing.Footprint
 
 /-! Whether the expressions a sort compares, with the equalities of a core's
 conditions, tell every two of the core's bindings apart (`told_apart.rs`).

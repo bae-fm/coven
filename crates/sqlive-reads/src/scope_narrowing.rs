@@ -32,7 +32,7 @@ impl Narrowing {
     /// and the rest, which waits for the join to be an inner join's. The ON
     /// names only items before the join's, whose rows are rows of their
     /// queries, so an edge through or around a derived item among them finds
-    /// its partner's row (`Narrowing.split` and `plan_left_passes` in
+    /// its partner's row (`Narrowing.split` and `footprint_left_passes` in
     /// `crates/sqlive/proofs`).
     fn split(self, item: usize) -> (Self, Self) {
         let (own, terms) = self.terms.into_iter().partition(|(narrowed, _)| *narrowed == item);

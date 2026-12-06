@@ -3,7 +3,7 @@
 The Lean package in this directory models how sqlive narrows a live query to the
 rows its statements can depend on ([sqlive's spec](../SPEC.md), sections 4 to
 8), and which writes therefore run the query again. The package states a
-statement as sqlive's planner reads it, ports the planner, and proves each
+statement as sqlive's footprint builder reads it, ports the footprint builder, and proves each
 rule's step: the rows a rule leaves out of a table's scope are rows the
 statement's result doesn't depend on. `narrowing_sound` puts the steps together:
 for a well-formed statement, a write the judge lets pass leaves the statement's
@@ -14,7 +14,7 @@ statements and writes and compares all three.
 ## The model
 
 [Syntax.lean](SqliveNarrowing/Syntax.lean) states a
-statement as the planner numbers it: its FROM items, each with its table's
+statement as the footprint builder numbers it: its FROM items, each with its table's
 unique keys and NOT NULL columns, or whether it is a FROM subquery written in
 place, the SELECT cores that hold them, the queries whose arms the cores are, and the conditions on each core's
 rows, each in the WHERE or in a LEFT JOIN's ON. A join's USING stands for the
@@ -22,7 +22,7 @@ equality of each column it names with the column of that name of the leftmost
 item before it that has one, as SQLite compares them: where that column is a
 table's with a collation other than BINARY, by that collation
 (`Cond.collated`), which compares two values by their keys and which the
-planner reads as any condition SQLite judges. The runner reads a NATURAL join's
+footprint builder reads as any condition SQLite judges. The runner reads a NATURAL join's
 columns the same way, from the list of them that the differential gives it. A
 parenthesized join's
 tables are items of the core it sits in. A subquery is a query
@@ -45,9 +45,9 @@ that no right row joins a row of NULLs. A core that sits in no other core, as a
 statement's own, a view's, or a FROM subquery's of such a core, sees no row
 around it.
 
-[Planner.lean](SqliveNarrowing/Planner.lean) ports
-the planner of sqlive-reads (`footprint.rs`). Each core's conditions give terms on one
-item's rows and edges between items; the planner reads the conditions that a
+[FootprintBuilder.lean](SqliveNarrowing/FootprintBuilder.lean) ports
+the footprint builder of sqlive-reads (`footprint.rs`). Each core's conditions give terms on one
+item's rows and edges between items; the footprint builder reads the conditions that a
 row of NULLs fails first, holds back what a LEFT JOIN's ON says of other items
 until a WHERE condition makes the join an inner join's, carries each item's
 terms on a column an equality compares to the item on the equality's other
@@ -87,7 +87,7 @@ states what the runner's JSON reader guarantees of every statement it reads
 cores. A query has a higher number than every query its arms read, as FROM
 items or subqueries, because the reader numbers a query after everything it
 holds. Each item a core lists belongs to that core. A derived item that the
-planner reads alone has a query that a lookup can read alone: its arms sit in
+footprint builder reads alone has a query that a lookup can read alone: its arms sit in
 no other core, or its query names nothing outside it. A LEFT JOIN's ON names
 only the item the join adds, items before it in the FROM, and items of the
 cores around its own. Every column a core's clauses name belongs to an item of
@@ -126,7 +126,7 @@ member. A reader that reads ORs promises that each side narrows its item with
 a term or an edge. `readCondition_sound` proves that the narrowing a condition
 gives keeps the promise of whichever rule reads it.
 
-The planner makes a LEFT JOIN an inner join's when a condition outside its ON
+The footprint builder makes a LEFT JOIN an inner join's when a condition outside its ON
 narrows its item by a part that a row of NULLs fails. `holds_none` proves
 that such a term is false of a missing row. `HoldsIn.bound` proves that an
 edge that compares by `=`, true of a binding with no row of its member, has
@@ -188,7 +188,7 @@ JOIN adds, so where such a part holds, its item has a row.
   that the other rules read from that side's conjuncts. An item gets a
   disjunction when every side narrows it, so its scope can be the OR of the
   sides' scopes. The OR reads its sides with the other rules, so it is read
-  after them, and not as one of `conditionRules`. The planner keeps a
+  after them, and not as one of `conditionRules`. The footprint builder keeps a
   disjunction for an item only when every partner of its sides' edges is
   placed before the item.
 - **A value that is one of several partners' values.** `one_of_sound` proves
@@ -222,8 +222,8 @@ JOIN adds, so where such a part holds, its item has a row.
   binding, or in a binding of the subquery's core that gives the row the
   subquery returns. The derived item's row is the row of a binding its one
   arm keeps, whose source row holds the column's value
-  (`derived_source_passes`). The planner places the member after the derived
-  item and the source (`Edge.placedIn`, `plan_before`). An equality with an
+  (`derived_source_passes`). The footprint builder places the member after the derived
+  item and the source (`Edge.placedIn`, `footprint_before`). An equality with an
   expression of the derived item's columns, each passed on from the one
   source, gives an edge to that source whose value is the expression over
   the source's columns (`Passed.renameFrom`), when the expression is strict
@@ -243,19 +243,19 @@ JOIN adds, so where such a part holds, its item has a row.
   such a column gives an edge to the item around it (`Edge.via` with
   `nested` false, `Edge.Around`), which the reader's promise proves as one
   with that item's column, in a core that groups or calls an aggregate or
-  window function too. The planner places such a member only after the item
+  window function too. The footprint builder places such a member only after the item
   around it, which the cores around place first.
 - **A row value compared with a subquery's row.** `row_subquery_edge_sound`
   proves the same of each pair of `(x.a, x.b) = (SELECT y.c, y.d ...)`, the
   subquery on either side, and of `(x.a, x.b) IN (SELECT y.c, y.d ...)`, since
   a row value comparison holds only where every pair is equal.
-- **An OR passed into a FROM subquery, CTE or view.** As the planner places a
+- **An OR passed into a FROM subquery, CTE or view.** As the footprint builder places a
   derived item, it passes each OR the item keeps into the items its arms pass
   columns on from, one level: an item that takes one keeps it, when it is
   placed after, and passes it on then (`PushDown.pushOrs`). An item takes one when no
   LEFT JOIN adds it and each side, rewritten to its columns, still has a term
-  or an edge. The planner keeps the ORs it passes in a list of their own
-  (`PState.pushedOrs`). `plan_pushedOrs` proves where each comes from, and
+  or an edge. The footprint builder keeps the ORs it passes in a list of their own
+  (`PState.pushedOrs`). `footprint_pushedOrs` proves where each comes from, and
   `pushedOr_passes` that a row that matters to the derived item passes a side
   of the item's OR, so the target's row in its arm's binding passes that side
   rewritten.
@@ -281,7 +281,7 @@ JOIN adds, so where such a part holds, its item has a row.
   So a term true of the row is true of the item's row in every binding the
   row is made from, and a row of the item that fails the term is in a group
   whose row fails it. An arm that calls a window function passes on nothing.
-- **A column nothing reads.** sqlive plans a statement without the columns
+- **A column nothing reads.** sqlive reads a statement without the columns
   of a subquery, CTE or view that nothing reads (`unread_columns.rs`). The
   model's `Statement.pruned` writes NULL for each, once for each column the
   statement has, since leaving one out can leave another unnamed, and then
@@ -304,10 +304,10 @@ JOIN adds, so where such a part holds, its item has a row.
   view's reads sqlive drops.
 - **A condition carried across an equality.** `transfer_sound` proves that
   when `a.x = b.y` holds of a binding, a term true of `b`'s row on `y` is
-  true of `a`'s row on `x`. The planner adds such a term to `a`'s scope,
+  true of `a`'s row on `x`. The footprint builder adds such a term to `a`'s scope,
   whichever of the two items it places first, so `JOIN b ON a.x = b.y WHERE
   b.y = 5 AND a.z = 1` narrows `a` by `a.x = 5` too, though `a.z = 1` makes
-  `a` the item the planner places first. The carried term decides nothing
+  `a` the item the footprint builder places first. The carried term decides nothing
   of that order, so an item that only carried terms narrow still takes
   values from the items it is joined to. A term carried to a derived item
   passes into the items its arms pass its columns on from, and through them
@@ -405,9 +405,9 @@ JOIN adds, so where such a part holds, its item has a row.
   no LEFT JOIN adds, that item takes the run's bound over those terms, and an
   item inside it in turn (`Limit.Level`, `innerLevels`), for the first run
   over each item. Its lookups are the memberships of the run's item, read over
-  its columns (`Planned.lookupThrough`), within each partner's final scope. The
+  its columns (`Footprint.lookupThrough`), within each partner's final scope. The
   bound narrows the item's table's scope and no lookup of another item
-  (`Planned.innerScope`). `innerLevels_chain`
+  (`Footprint.innerScope`). `innerLevels_chain`
   ([Rules/InnerLimit.lean](SqliveNarrowing/Rules/InnerLimit.lean)) proves that
   each level's terms have, in a row that holds the derived row's values, the
   directions and values of the first terms of the level around it, and
@@ -538,7 +538,7 @@ Two databases that hold the same rows passing each item's scope give the
 statement the same rows, as long as every binding that decides those rows
 holds only rows that pass their scopes.
 [Restrict.lean](SqliveNarrowing/Restrict.lean)
-proves this from a promise that it states apart from the planner (`Kept`):
+proves this from a promise that it states apart from the footprint builder (`Kept`):
 each binding a core keeps that decides the rows its query returns holds rows
 that pass their items' tests, and holds no row of a LEFT JOIN item only when
 that item's ON can't hold for a row that fails its test. A binding of a
@@ -549,7 +549,7 @@ the binding's GROUP BY values in the result columns that are bare columns
 the GROUP BY lists (`keyMatters`). Its group's bindings all share those
 values, so `Core.result_filter_key` proves that the arm makes the same rows
 that pass the test from those bindings as from all of them, and a term the
-planner passes into the arm through such a column holds of every one of
+footprint builder passes into the arm through such a column holds of every one of
 them. A binding of an arm that calls a window function always decides them.
 `joinItems_restricted` and
 `coreBindings_restricted` prove that a core then keeps the same such bindings
@@ -605,14 +605,14 @@ that pass a test of their ORDER BY values closed downward agree, and either
 every binding passes the test in both databases, or at least LIMIT bindings
 pass it in the database the write leaves. The promise `Kept` counts a
 binding as one that matters only when it passes its windows
-(`Planned.windowPasses`), so the restriction carries, for each query a
+(`Footprint.windowPasses`), so the restriction carries, for each query a
 binding fails the windows of, what `window_queryRows` takes
 (`Restriction.windows`). `agree_of_kept` takes it for each such query and
 the old argument for the rest.
 
-The promise rests on what makes a row pass the scope the planner gives an
+The promise rests on what makes a row pass the scope the footprint builder gives an
 item. [Scopes.lean](SqliveNarrowing/Scopes.lean)
-states it. `Planned.scopes_eq` proves that a placed item's scope reads the
+states it. `Footprint.scopes_eq` proves that a placed item's scope reads the
 scopes of the items placed before it, which keep those scopes to the end.
 `scopeAt_passes` proves that the scope passes a row of which the item's terms
 and what its edges carry hold, that each of its memberships' scopes passes, that
@@ -632,65 +632,65 @@ and everything after it read.
 value a row of the partner in the partner's scope gives, NULL only for an `IS`
 edge, through `equalValues_passes` when the partner's scope lists its values;
 `sideScope_passes` and `bind_passes` do the same for an OR's side and a term.
-[PlannerState.lean](SqliveNarrowing/PlannerState.lean)
-states what the planner's state keeps however it reads the conditions.
-`plan_leftOn` proves that the planned state holds an ON narrowing back only
-for an item a LEFT JOIN adds: the planner starts by holding one back for
+[FootprintBuilderState.lean](SqliveNarrowing/FootprintBuilderState.lean)
+states what the footprint builder's state keeps however it reads the conditions.
+`footprint_leftOn` proves that the built state holds an ON narrowing back only
+for an item a LEFT JOIN adds: the footprint builder starts by holding one back for
 each such item, and each step that makes an item an inner join's releases
 it for good. The restriction lets a binding hold no row only of such an
-item. `plan_order` proves that the planner places each item once, and every
+item. `footprint_order` proves that the footprint builder places each item once, and every
 item of every core: each step places one item that is not placed yet, and
-the planner takes a step for each item. `Planned.scopes_eq` takes both. The
-theorems hold for any order of steps, so which item the planner places next,
+the footprint builder takes a step for each item. `Footprint.scopes_eq` takes both. The
+theorems hold for any order of steps, so which item the footprint builder places next,
 and so how many rows it narrows each item to, is no part of what they prove:
-the Rust planner's test of a join chain, whose first table waits for a
+the Rust footprint builder's test of a join chain, whose first table waits for a
 subquery's table, checks that choice.
-`plan_pushed` proves that each edge the planner passes into a derived item's
+`footprint_pushed` proves that each edge the footprint builder passes into a derived item's
 arms comes from an edge the derived item holds, as a membership or as an edge
 passed into it, through the result column that an arm passes the target's
 column on to unchanged, from an arm that groups no rows or groups them by
-that column, and that the target is an inner join's. The planner
+that column, and that the target is an inner join's. The footprint builder
 keeps the edges it passes in a list of their own (`PState.pushed`), apart
-from the edges conditions give, and no step of the planner reads that list.
-`plan_nestedOK` proves that each edge of the planned state whose partner is
+from the edges conditions give, and no step of the footprint builder reads that list.
+`footprint_nestedOK` proves that each edge of the built state whose partner is
 a subquery's source has its partner in an arm of some core's subquery, as
-each condition's reader promises, because the planner changes only an
+each condition's reader promises, because the footprint builder changes only an
 edge's member when it passes the edge into a derived item's arm, and that
 each item's memberships are edges from it, and that each edge through a
 derived item reads a column that the derived item's one arm passes on from a
 source the arm lists, where the derived item sits in the member's core or in
-a core of the condition's subquery (`Edge.NestedIn`). `plan_before` proves that
+a core of the condition's subquery (`Edge.NestedIn`). `footprint_before` proves that
 each item's memberships, and the sides of each OR it keeps, take values from
-items the planner placed before it, through derived items it placed before
-it: the planner sets them only as it places the item, from the edges and
+items the footprint builder placed before it, through derived items it placed before
+it: the footprint builder sets them only as it places the item, from the edges and
 sides whose partners and derived items it placed before, and no other step
-changes them. `plan_placedBefore` states the partners' part of it. The
-planner adds an edge only when it doesn't hold it (`addOnce`): an equality
+changes them. `footprint_placedBefore` states the partners' part of it. The
+footprint builder adds an edge only when it doesn't hold it (`addOnce`): an equality
 that reaches a column through several columns of a derived item passes an
 edge into it for each, and a copy of an edge passes no row the edge doesn't.
-`plan_edges_once` proves that the planned state holds no edge twice, and
-`plan_once` that no item of it has a membership twice.
+`footprint_edges_once` proves that the built state holds no edge twice, and
+`footprint_once` that no item of it has a membership twice.
 [ReadOrder.lean](SqliveNarrowing/ReadOrder.lean)
-states the order the planner reads cores in. A core sits below another when
+states the order the footprint builder reads cores in. A core sits below another when
 it is an arm of a query the other reads, as a derived item's or a subquery's,
-at any depth. `readOrder_postorder` proves that the planner reads no core
+at any depth. `readOrder_postorder` proves that the footprint builder reads no core
 twice, and reads every core below a core before the core itself: each core is
 an arm of one query, and one core reads each query, so the cores a core sits
 below lie on one chain.
 
 [Tests.lean](SqliveNarrowing/Tests.lean) states the
-tests the restriction takes from the planner's scopes. An item's row passes
+tests the restriction takes from the footprint builder's scopes. An item's row passes
 its test when it passes the item's scope, with lookups in what sqlive keeps
-of the database the write leaves, and the scope of each edge the planner
+of the database the write leaves, and the scope of each edge the footprint builder
 passed into the item, and, for an item a lookup reads alone, is among the
 rows the lookup reads. A query's row matters when it passes the scope and
 passed edges of the derived item that reads the query, and every row of a
 query with a LIMIT or an OFFSET, or that no derived item reads, matters.
-`plan_restriction` proves that when the judge lets a write pass, the tables
+`footprint_restriction` proves that when the judge lets a write pass, the tables
 before and after the write hold the same rows that pass each item's test,
 and that each derived item's test keeps only rows that matter to its query,
 since one place reads each query.
-`plan_windowRows` proves the windows' part: a core whose binding fails its
+`footprint_windowRows` proves the windows' part: a core whose binding fails its
 windows is the one core of a window's subquery, whose bindings pass by
 `window_passes`, and either every binding passes, when the database the
 write leaves holds fewer than LIMIT rows the core keeps under the binding
@@ -707,14 +707,14 @@ sort before it there that pass the window, so pass their item's test, and
 the two databases hold the same rows that pass that test.
 `nested_windowPasses` gives these to the item an edge narrows, through
 `givesRow_windowPasses`, so the partner that the edge finds passes its test.
-`Planned.bound_passes` proves the LIMIT bound's part of the promise: in a
+`Footprint.bound_passes` proves the LIMIT bound's part of the promise: in a
 binding of the statement's own core whose ORDER BY values sort at or before
 the last row's, the bound of each item the ORDER BY sorts passes the item's
 row, when the binding holds a row of each such item and each membership of
 the item to another such item holds of the binding, with the partner's row
 passing the partner's scope. The ORDER
 BY sorts items of the statement's own core, which sits in no core, so no
-such membership takes a subquery's value (`plan_nestedOK`), and
+such membership takes a subquery's value (`footprint_nestedOK`), and
 `joined_passes` gives each lookup the bound makes. The runs of the ORDER
 BY's terms keep the terms in order, so a binding's values run by run are its
 ORDER BY values. `inner_passes`
@@ -725,75 +725,75 @@ values in the columns its arm passes on, and passes its own bounds, which
 such bound narrows an item a LEFT JOIN adds.
 
 [Facts.lean](SqliveNarrowing/Facts.lean) states
-what the planner's state says of the bindings a core keeps (`PState.Sem`):
+what the footprint builder's state says of the bindings a core keeps (`PState.Sem`):
 an item the state holds no ON narrowing back for has a row, each item's terms
 hold of its row, each edge and OR of an item with a row holds, and what the
 state holds back for a LEFT JOIN's item holds where that item has a row.
-`PState.Sem.initial` proves that the state before the planner reads any
+`PState.Sem.initial` proves that the state before the footprint builder reads any
 condition keeps it, and `PState.Sem.readConds` that reading a core's
 conditions keeps it. A WHERE condition holds of every binding the core keeps,
 and an ON condition of each binding that holds a row of the join's item, so
 the reader's promise gives each term, edge and OR at the binding itself. An
-item the planner makes an inner join's holds a fact that a row of NULLs fails
+item the footprint builder makes an inner join's holds a fact that a row of NULLs fails
 (`holds_none`, `HoldsIn.bound`, `Disjunction.HoldsIn.bound`), so every such
 binding holds its row, and what its ON held back holds there too.
 `PState.Sem.carry` proves that carrying terms across a core's edges keeps it,
-when the planner has passed no edge into a derived item's arm yet and a
+when the footprint builder has passed no edge into a derived item's arm yet and a
 derived item's row passes what its arms say of each column that isn't NULL:
 an edge an item with a row holds holds of the binding, so its partner has a
 row, and `transfer_sound` carries the partner's term to the member.
 [ReadPhase.lean](SqliveNarrowing/ReadPhase.lean)
-carries the invariant through every core the planner reads. The planner
+carries the invariant through every core the footprint builder reads. The footprint builder
 only adds to an item's term, with AND (`PState.TermGrows`), so the term an
-item holds when the planner passes it into the item's arms is true of every
+item holds when the footprint builder passes it into the item's arms is true of every
 row the item's final term is true of. A binding of an arm whose row matters
 to the derived item holds, in each column the arm passes on, the value of a
 row that the derived item's test keeps (`relevant_cells`), so the term the
-planner passes in holds of the arm's item's row there, and
+footprint builder passes in holds of the arm's item's row there, and
 `PState.Sem.pushDown` proves that passing a term into an arm keeps the
-invariant for such bindings. The planner reads a core after every core below
+invariant for such bindings. The footprint builder reads a core after every core below
 it, so when it carries terms across a core's edges, it has passed nothing
 into its derived items' arms yet, and their items' terms hold of every
-binding the arms keep, as the carry needs. Once the planner has passed a
+binding the arms keep, as the carry needs. Once the footprint builder has passed a
 core's items' terms into their arms, it passes their carried terms in too,
 and `PState.Sem.pushCarried` proves that this keeps the invariant, by the
 same argument: it only adds to an item's carried term, with AND
 (`PState.CarriedGrows`). `PState.Sem.readCore` proves
-that reading a core keeps the invariant, and `plan_readSem` that the state
-after the planner reads every core says only what holds of each binding a
+that reading a core keeps the invariant, and `footprint_readSem` that the state
+after the footprint builder reads every core says only what holds of each binding a
 core keeps, and of each binding below a core that matters.
 [OrderPhase.lean](SqliveNarrowing/OrderPhase.lean)
-carries it through the order the planner places items in. As the planner
+carries it through the order the footprint builder places items in. As the footprint builder
 places an item, it takes the item's edges to items placed before it as
 memberships and passes them into the item's arms when the item is derived.
-A passed edge joins the edges the planner keeps apart (`PState.pushed`), and
+A passed edge joins the edges the footprint builder keeps apart (`PState.pushed`), and
 makes its target an inner join's where a row of NULLs fails it: a binding of
 the arm that matters holds, in the column the arm passes on, the value of a
 row the derived item's test keeps, and the test keeps a row only where the
 edge's member column holds a value, so the target has a row there.
 `PState.Sem.pushEdges` proves that passing edges into an arm keeps the
-invariant, `PState.Sem.placed` that placing an item does, and `plan_sem`
-that the planned state says only what holds of each binding a core keeps
+invariant, `PState.Sem.placed` that placing an item does, and `footprint_sem`
+that the built state says only what holds of each binding a core keeps
 that matters to its query's test. `queryTest_good` proves that the tests the
-planner's scopes give are such tests: a row the test of a derived item's
+footprint builder's scopes give are such tests: a row the test of a derived item's
 query keeps passes the derived item's scope and passed edges, so the
 derived item's term holds of it (`scopeAt_parts`), and it holds a value in
 the member column of each of the derived item's memberships and passed edges
-that compares by `=` (`membershipScope_value`). `plan_semTests` gives the
-planned state's facts for those tests.
-`plan_membersEdges` proves that each item's memberships are edges of the
-planned state: the planner takes them from the state's edges as it places
+that compares by `=` (`membershipScope_value`). `footprint_semTests` gives the
+built state's facts for those tests.
+`footprint_membersEdges` proves that each item's memberships are edges of the
+built state: the footprint builder takes them from the state's edges as it places
 the item, and no step drops an edge, so what the invariant says of the
 state's edges it says of each membership.
 [Partners.lean](SqliveNarrowing/Partners.lean)
-proves where the planned state's edges take their values from
-(`plan_lookups`). A condition's reader gives only edges whose partner a
-lookup reads alone, and the planner moves an edge's member only, so every
-edge of the planned state, every edge of a side of each OR and every
+proves where the built state's edges take their values from
+(`footprint_lookups`). A condition's reader gives only edges whose partner a
+lookup reads alone, and the footprint builder moves an edge's member only, so every
+edge of the built state, every edge of a side of each OR and every
 narrowing an ON holds back has such a partner. Each OR an item keeps is one
-of its ORs, and each edge the planner passes into a derived item's arm has a
-member its core lists. The planner places only items a core lists
-(`plan_order_listed`). A query readable alone names no item outside its
+of its ORs, and each edge the footprint builder passes into a derived item's arm has a
+member its core lists. The footprint builder places only items a core lists
+(`footprint_order_listed`). A query readable alone names no item outside its
 cores (`Statement.outerNames_readsAlone`), so a derived item a lookup reads
 alone runs its query under any binding as under the binding of no row
 (`evalQuery_readable`, `outer_readable`). Every binding of an arm matters to
@@ -802,16 +802,16 @@ reads the statement's own query, so its test keeps every row
 (`queryTest_root`).
 
 [Kept.lean](SqliveNarrowing/Kept.lean) proves
-the promise for the bindings that matter. Each item's test (`planTest`) asks
+the promise for the bindings that matter. Each item's test (`footprintTest`) asks
 of its row what the item's scope asks, with the scopes of the items placed
 before it, and what each edge passed into the item asks. In a binding that
-matters, the planned state's facts hold (`plan_semTests`): each term holds,
+matters, the built state's facts hold (`footprint_semTests`): each term holds,
 and each membership and each side of a kept OR holds. An edge's partner has
 its row in the binding or, for a subquery's source, in a binding of the
 subquery's core under it. An edge through a derived item finds its partner's
 row in the binding of the derived item's arm that gives the derived item's
 row, and that binding matters to the derived item's query when the derived
-row passes its test (`derived_source_passes`). The planner places each
+row passes its test (`derived_source_passes`). The footprint builder places each
 partner, and each derived item an edge reads through, before its member, so
 by induction on the order the partner's row passes its test. That row is
 then a row of the partner's lookup that passes the partner's scope
@@ -820,24 +820,24 @@ edge passed into a derived item's arm passes because the binding's row is one
 the derived item's test keeps (`pushed_passes`, `membershipScope_pushed`). A
 row of an item a lookup reads alone is a row of the lookup: both databases
 hold a table row that passes the item's test, and both runs return a derived
-item's row at the same fuel. `plan_kept_rows` proves that each row of a
-binding that matters passes its test, and `plan_restricted` that such a
-binding holds no row only of an item the planned state still holds an ON
+item's row at the same fuel. `footprint_kept_rows` proves that each row of a
+binding that matters passes its test, and `footprint_restricted` that such a
+binding holds no row only of an item the built state still holds an ON
 narrowing back for.
 
 [Held.lean](SqliveNarrowing/Held.lean) proves the
-promise for a LEFT JOIN item the planned state still holds an ON narrowing
-back for. While the planner holds one back, it adds to the item only what the
+promise for a LEFT JOIN item the built state still holds an ON narrowing
+back for. While the footprint builder holds one back, it adds to the item only what the
 item's own ON says of it. Any other narrowing, and any pass into the item,
 makes the item an inner join's first, and such a step leaves every item the
-planner still holds back as it was (`untouched_narrow`, `untouched_pushDown`). The reader's promise holds wherever its condition
-holds, so each term, edge and OR the planned state holds of such an item
+footprint builder still holds back as it was (`untouched_narrow`, `untouched_pushDown`). The reader's promise holds wherever its condition
+holds, so each term, edge and OR the built state holds of such an item
 holds at each binding where the item's ON holds of a row of it
-(`plan_held`). A term the planner carries to the item from a partner holds
-there too, when the partner's row passes what the planned state says of it:
+(`footprint_held`). A term the footprint builder carries to the item from a partner holds
+there too, when the partner's row passes what the built state says of it:
 the partner's term, or, for a derived partner, what its arms say of the
 compared column of a row its lookup reads (`PState.Held.carry`,
-`PState.Sem.pull_lookup`). `plan_left_passes` proves that a row the item's
+`PState.Sem.pull_lookup`). `footprint_left_passes` proves that a row the item's
 ON holds for passes the item's test. Each partner the item's ON gives sits
 before the item in the order, so its row in the binding, or in a binding of
 the ON's subquery under it, passes its test, and no edge passes into the
@@ -848,7 +848,7 @@ an edge around a relation of the row around it finds that row in the binding
 (`around_row`).
 
 [Sound.lean](SqliveNarrowing/Sound.lean) puts the
-steps together. `plan_kept` proves that the planner's scopes keep the promise
+steps together. `footprint_kept` proves that the footprint builder's scopes keep the promise
 `Kept` at every fuel at which the databases before and after the write return
 the same rows that matter, so `agree_of_kept` gives every query but the
 statement's own the same rows that matter. No derived item reads the
@@ -931,7 +931,7 @@ net changes and through the index of waiting queries.
 
 The theorems prove each rule's step and `narrowing_sound`, which puts the
 rules together for every well-formed statement the model states. They prove
-nothing of sqlive's own code: the differential checks sqlive's planner and
+nothing of sqlive's own code: the differential checks sqlive's footprint builder and
 judge against the model, and the model against SQLite, on every statement it
 generates.
 
@@ -968,7 +968,7 @@ that names its sources by alias, the database before and after the write, the
 write's row changes, and whether one of sqlive's questions about the write
 stopped at the step limit. The runner reads each change's slot from the rowid
 in the first column of its row, and judges the write's net change of each
-row. The runner judges the statement the model plans, without the columns
+row. The runner judges the statement the model reads, without the columns
 nothing reads (`Statement.pruned`), and checks that it and the statement as
 read are both well formed. The runner reads a CTE where a query names it, so a
 CTE that no query reads, which SQLite never runs, adds nothing to the model's

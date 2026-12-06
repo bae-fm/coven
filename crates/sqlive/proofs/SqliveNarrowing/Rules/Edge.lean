@@ -2,7 +2,7 @@ import SqliveNarrowing.Rules.Passed
 
 /-! Rule 2: an equality between a value of one of a core's items and a value
 of one other item narrows the first to the rows whose value is one some row
-of the other gives, in its own scope (`Planner::edge`).
+of the other gives, in its own scope (`FootprintBuilder::edge`).
 
 The member is a column sqlive narrows by, or an expression over one
 item's own columns (`RowMember`); the partner is readable alone, since a
@@ -47,7 +47,7 @@ first when `first`, when `d` is an item of the core a lookup can't read
 alone: around `d`, when `d` is a relation of the row around it, the edge
 `member = x.xc` gives for the item `x` and column `xc` whose value `d`'s one
 row holds (`aroundSource`), and otherwise through `d`, to the source its arm
-passes the column on from (`Planner::column_edge`). A column written first
+passes the column on from (`FootprintBuilder::column_edge`). A column written first
 has an affinity, so the equality compares by BINARY. An expression of `d`'s
 columns gives the edge through `d` to the source its arm passes them on
 from (`Passed.exprEdge`). -/

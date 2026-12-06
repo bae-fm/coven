@@ -1,21 +1,21 @@
-import SqliveNarrowing.Planner
+import SqliveNarrowing.FootprintBuilder
 import SqliveNarrowing.WellFormed
 
-/-! What the planner's state keeps however it reads the conditions: it holds
+/-! What the footprint builder's state keeps however it reads the conditions: it holds
 an ON narrowing back only for an item a LEFT JOIN adds, and once it releases
 one, as it makes the item an inner join's, it never holds one back again. So
-an item the planned state still holds an ON narrowing back for is one a LEFT
-JOIN adds (`plan_leftOn`), which the restriction's `hLeft` takes. Each edge
-the planner passes into a derived item's arms comes from an edge the derived
+an item the built state still holds an ON narrowing back for is one a LEFT
+JOIN adds (`footprint_leftOn`), which the restriction's `hLeft` takes. Each edge
+the footprint builder passes into a derived item's arms comes from an edge the derived
 item holds, through the result column the arm passes the target's column on
-to, and makes its target an inner join's (`plan_pushed`): so a row of the
+to, and makes its target an inner join's (`footprint_pushed`): so a row of the
 derived item that passes the derived item's edge makes the target's row in
 the arm's binding pass the pushed edge. Each step keeps the memberships and
-pushed edges it found (`PState.Keeps`). The planner places each item once,
-and every item of every core (`plan_order`), which `Planned.scopes_eq`
+pushed edges it found (`PState.Keeps`). The footprint builder places each item once,
+and every item of every core (`footprint_order`), which `Footprint.scopes_eq`
 takes. An edge to a subquery's source has its partner in an arm of some
-core's subquery (`plan_nestedOK`), and each item's memberships and kept ORs
-take values from items placed before it (`plan_placedBefore`). -/
+core's subquery (`footprint_nestedOK`), and each item's memberships and kept ORs
+take values from items placed before it (`footprint_placedBefore`). -/
 namespace SqliveNarrowing
 
 /-- Where a pushed edge comes from, in the state `st`: its member is an
@@ -586,29 +586,29 @@ theorem ordered_keeps (s : Statement) :
       simp only [PState.update, ite_true]
       exact List.mem_append_right _ he
 
-/-- The planner's state from the initial one to the planned one keeps. -/
-theorem plan_keeps (s : Statement) : PState.Keeps s (PState.initial s) (plan s).state := by
-  unfold plan ordered
+/-- The footprint builder's state from the initial one to the built one keeps. -/
+theorem footprint_keeps (s : Statement) : PState.Keeps s (PState.initial s) (footprint s).state := by
+  unfold footprint ordered
   simp only
   exact (PState.Keeps.foldl (fun st k => readCore_keeps s st k) s.readOrder (PState.initial s)).trans
     (ordered_keeps s _ _ _ [] [])
 
-/-- The planned state holds an ON narrowing back only for an item a LEFT JOIN
+/-- The built state holds an ON narrowing back only for an item a LEFT JOIN
 adds. -/
-theorem plan_leftOn (s : Statement) {i : Nat} (h : ((plan s).state.items i).leftOn.isSome) :
+theorem footprint_leftOn (s : Statement) {i : Nat} (h : ((footprint s).state.items i).leftOn.isSome) :
     s.alwaysBound i = false := by
-  have h0 := (plan_keeps s).1.1 i h
+  have h0 := (footprint_keeps s).1.1 i h
   simp only [PState.initial] at h0
   simp only [Statement.alwaysBound]
   revert h0
   cases (s.item i).left <;> simp
 
-/-- Each edge the planner pushes into a derived item's arms comes from an
+/-- Each edge the footprint builder pushes into a derived item's arms comes from an
 edge the derived item holds, through the result column an arm passes the
 edge's member's column on to, and its member is an inner join's. -/
-theorem plan_pushed (s : Statement) {e : Edge} (he : e ∈ (plan s).state.pushed) :
-    PState.PushedFrom s (plan s).state e := by
-  rcases (plan_keeps s).2 e he with h | h
+theorem footprint_pushed (s : Statement) {e : Edge} (he : e ∈ (footprint s).state.pushed) :
+    PState.PushedFrom s (footprint s).state e := by
+  rcases (footprint_keeps s).2 e he with h | h
   · simp [PState.initial] at h
   · exact h
 
@@ -728,7 +728,7 @@ theorem closure_closed (items : List Nat) (adds : List Nat → Nat → Bool) :
       exact closure_closed items adds fuel _ (by omega) i hi hadds
 
 /-- An item that a waiting derived item could pass edges into waits too, so
-the planner places it after that item, which then passes them into it. -/
+the footprint builder places it after that item, which then passes them into it. -/
 theorem waiting_receivers (s : Statement) (st : PState) (order remaining : List Nat) {d i : Nat}
     (hd : d ∈ waiting s st order remaining) (hi : i ∈ receivers s st d) (hr : i ∈ remaining) :
     i ∈ waiting s st order remaining := by
@@ -767,10 +767,10 @@ theorem ordered_go_order (s : Statement) : ∀ (fuel : Nat) (all : List Nat) (st
       obtain ⟨h1, h2⟩ := ordered_go_order s fuel all _ (order ++ [next]) waited' hnd'
       exact ⟨h1, fun hlen => h2 (by have := remaining_shrinks hnext; omega)⟩
 
-/-- The planner places each item once, and every item of every core. -/
-theorem plan_order (s : Statement) : (plan s).order.Nodup ∧
-    ∀ k, k < s.cores.length → ∀ i ∈ (s.core k).items, i ∈ (plan s).order := by
-  unfold plan ordered
+/-- The footprint builder places each item once, and every item of every core. -/
+theorem footprint_order (s : Statement) : (footprint s).order.Nodup ∧
+    ∀ k, k < s.cores.length → ∀ i ∈ (s.core k).items, i ∈ (footprint s).order := by
+  unfold footprint ordered
   simp only
   obtain ⟨hnd, hall⟩ := ordered_go_order s _ ((List.range s.cores.length).flatMap fun k =>
     (s.core k).items) (s.readOrder.foldl (readCore s) (PState.initial s)) [] [] List.nodup_nil
@@ -780,9 +780,9 @@ theorem plan_order (s : Statement) : (plan s).order.Nodup ∧
 
 /-! Edges to a subquery's source. A condition's reader promises that such an
 edge's partner sits in an arm of one of the condition's subqueries
-(`Edge.NestedIn`), and the planner moves an edge's member only, so every
-edge of the planned state to a subquery's source has a partner in an arm of
-some core's subquery (`plan_nestedOK`): never an item of the statement's own
+(`Edge.NestedIn`), and the footprint builder moves an edge's member only, so every
+edge of the built state to a subquery's source has a partner in an arm of
+some core's subquery (`footprint_nestedOK`): never an item of the statement's own
 core, which sits in no core. -/
 
 /-- Whether an edge to a subquery's source, or to the source a derived
@@ -1007,11 +1007,11 @@ theorem PState.NestedOK.ordered {s : Statement} :
       · exact h.2.2 _
       · exact fun e he => h.1 e (List.mem_filter.mp he).1
 
-/-- Every edge, membership and held edge of the planned state to a
+/-- Every edge, membership and held edge of the built state to a
 subquery's source has its partner in an arm of a subquery of some core, and
 each item's memberships are edges from it. -/
-theorem plan_nestedOK (s : Statement) : (plan s).state.NestedOK s := by
-  unfold plan ordered
+theorem footprint_nestedOK (s : Statement) : (footprint s).state.NestedOK s := by
+  unfold footprint ordered
   simp only
   refine PState.NestedOK.ordered _ _ _ _ ?_
   refine foldl_invariant _ (fun st k _ hst => hst.readCore k) _ ?_
@@ -1023,9 +1023,9 @@ theorem plan_nestedOK (s : Statement) : (plan s).state.NestedOK s := by
   · cases hn
 
 
-/-! What each item takes values from. The planner sets an item's
+/-! What each item takes values from. The footprint builder sets an item's
 memberships and the ORs it keeps only as it places the item, from edges and
-sides whose partners it placed before (`plan_placedBefore`); no other step
+sides whose partners it placed before (`footprint_placedBefore`); no other step
 changes them. -/
 
 /-- `st'` holds the memberships and kept ORs `st` holds, and the same pushed
@@ -1220,14 +1220,14 @@ theorem ordered_go_placedLinks (s : Statement) : ∀ (fuel : Nat) (all : List Na
       exact ordered_go_placedLinks s fuel all _ _ _ (h.placed hnin)
 
 /-- Each item's memberships, and the sides of each OR it keeps, take values
-from items the planner placed before it, through derived items it placed
+from items the footprint builder placed before it, through derived items it placed
 before it. -/
-theorem plan_before (s : Statement) (i : Nat) :
-    (∀ m ∈ ((plan s).state.items i).memberships,
-      ∃ pre post, (plan s).order = pre ++ i :: post ∧ m.Before pre) ∧
-    ∀ sides ∈ ((plan s).state.items i).either, ∀ side ∈ sides, ∀ e ∈ side.edges,
-      ∃ pre post, (plan s).order = pre ++ i :: post ∧ e.Before pre := by
-  unfold plan ordered
+theorem footprint_before (s : Statement) (i : Nat) :
+    (∀ m ∈ ((footprint s).state.items i).memberships,
+      ∃ pre post, (footprint s).order = pre ++ i :: post ∧ m.Before pre) ∧
+    ∀ sides ∈ ((footprint s).state.items i).either, ∀ side ∈ sides, ∀ e ∈ side.edges,
+      ∃ pre post, (footprint s).order = pre ++ i :: post ∧ e.Before pre := by
+  unfold footprint ordered
   simp only
   refine (ordered_go_placedLinks s _ _ _ [] [] (fun j => ?_) i).2
   have hsame := PState.SameLinks.foldl (fun st k => sameLinks_readCore s st k) s.readOrder (PState.initial s) j
@@ -1235,17 +1235,17 @@ theorem plan_before (s : Statement) (i : Nat) :
   simp [PState.initial]
 
 /-- Each item's memberships, and the sides of each OR it keeps, take values
-from items the planner placed before it. -/
-theorem plan_placedBefore (s : Statement) (i : Nat) :
-    (∀ m ∈ ((plan s).state.items i).memberships,
-      ∃ pre post, (plan s).order = pre ++ i :: post ∧ m.partner ∈ pre) ∧
-    ∀ sides ∈ ((plan s).state.items i).either, ∀ side ∈ sides, ∀ e ∈ side.edges,
-      ∃ pre post, (plan s).order = pre ++ i :: post ∧ e.partner ∈ pre :=
+from items the footprint builder placed before it. -/
+theorem footprint_placedBefore (s : Statement) (i : Nat) :
+    (∀ m ∈ ((footprint s).state.items i).memberships,
+      ∃ pre post, (footprint s).order = pre ++ i :: post ∧ m.partner ∈ pre) ∧
+    ∀ sides ∈ ((footprint s).state.items i).either, ∀ side ∈ sides, ∀ e ∈ side.edges,
+      ∃ pre post, (footprint s).order = pre ++ i :: post ∧ e.partner ∈ pre :=
   ⟨fun m hm => by
-    obtain ⟨pre, post, h, hb⟩ := (plan_before s i).1 m hm
+    obtain ⟨pre, post, h, hb⟩ := (footprint_before s i).1 m hm
     exact ⟨pre, post, h, hb.1⟩,
   fun sides hs side hside e he => by
-    obtain ⟨pre, post, h, hb⟩ := (plan_before s i).2 sides hs side hside e he
+    obtain ⟨pre, post, h, hb⟩ := (footprint_before s i).2 sides hs side hside e he
     exact ⟨pre, post, h, hb.1⟩⟩
 
 /-! Where a pushed OR comes from. -/
@@ -1345,11 +1345,11 @@ theorem ordered_go_orsFrom (s : Statement) : ∀ (fuel : Nat) (all : List Nat) (
         simpa using this
       exact ordered_go_orsFrom s fuel all _ _ _ (h.placed hnin)
 
-/-- Each OR the planner passes into a derived item's arms comes from an OR
+/-- Each OR the footprint builder passes into a derived item's arms comes from an OR
 the derived item keeps. -/
-theorem plan_pushedOrs (s : Statement) :
-    (plan s).state.OrsFrom s (plan s).order := by
-  unfold plan ordered
+theorem footprint_pushedOrs (s : Statement) :
+    (footprint s).state.OrsFrom s (footprint s).order := by
+  unfold footprint ordered
   simp only
   refine ordered_go_orsFrom s _ _ _ [] [] (fun x hx => ?_)
   have hsame := PState.SameLinks.foldl (fun st k => sameLinks_readCore s st k) s.readOrder
@@ -1357,7 +1357,7 @@ theorem plan_pushedOrs (s : Statement) :
   rw [hsame.2.2] at hx
   simp [PState.initial] at hx
 
-/-! The planner holds each edge once. -/
+/-! The footprint builder holds each edge once. -/
 
 /-- A step that keeps the edges free of repeats. -/
 def PState.KeepsOnce (st st' : PState) : Prop := st.edges.Nodup → st'.edges.Nodup
@@ -1456,10 +1456,10 @@ theorem ordered_go_keepsOnce (s : Statement) : ∀ (fuel : Nat) (all : List Nat)
       rw [(PushDown.pushOrs_adds s _ _ _).1]
       exact PushDown.keepsOnce_pushDown s _ _ _ _ _ _ h
 
-/-- The planned state holds each edge once, however many columns of a derived
+/-- The built state holds each edge once, however many columns of a derived
 item an equality reached a column through. -/
-theorem plan_edges_once (s : Statement) : (plan s).state.edges.Nodup := by
-  unfold plan ordered
+theorem footprint_edges_once (s : Statement) : (footprint s).state.edges.Nodup := by
+  unfold footprint ordered
   simp only
   refine ordered_go_keepsOnce s _ _ _ _ _ ?_
   exact PState.KeepsOnce.foldl (fun st k => keepsOnce_readCore s st k) s.readOrder
@@ -1505,13 +1505,13 @@ theorem ordered_go_once (s : Statement) : ∀ (fuel : Nat) (all : List Nat) (st 
       rw [(PushDown.pushOrs_adds s _ _ _).1]
       exact PushDown.keepsOnce_pushDown s _ _ _ _ _ _ he
 
-/-- No item of the planned state has a membership twice. -/
-theorem plan_once (s : Statement) (i : Nat) : ((plan s).state.items i).memberships.Nodup := by
+/-- No item of the built state has a membership twice. -/
+theorem footprint_once (s : Statement) (i : Nat) : ((footprint s).state.items i).memberships.Nodup := by
   have hsame := fun j => PState.SameLinks.foldl (fun st k => sameLinks_readCore s st k) s.readOrder
     (PState.initial s) j
   have he := PState.KeepsOnce.foldl (fun st k => keepsOnce_readCore s st k) s.readOrder
     (PState.initial s) (by simp [PState.initial])
-  unfold plan ordered
+  unfold footprint ordered
   simp only
   refine ordered_go_once s _ _ _ [] [] he (fun j => ?_) (fun j => ?_) i
   · rw [(hsame j).1, (hsame j).2.1]

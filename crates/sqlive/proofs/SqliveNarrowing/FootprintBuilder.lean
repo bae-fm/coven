@@ -1,6 +1,6 @@
 import SqliveNarrowing.Rules
 
-/-! sqlive's scope planner over a statement (`footprint.rs`): it reads each
+/-! sqlive's footprint builder over a statement (`footprint.rs`): it reads each
 core's conditions with the rules, orders the items so each takes values from
 items placed before it, and binds the scopes of a run. -/
 namespace SqliveNarrowing
@@ -88,7 +88,7 @@ def received (s : Statement) (st : PState) (waiting : List Nat) (i : Nat) : Bool
 condition of its own that `counts` takes, or it is a derived item that no
 condition passes into, whose rows nothing around it narrows, or one with an
 arm that reads no item, whose row is the values it selects, or one that reads
-an item that has (`Planner::gives_alone`). -/
+an item that has (`FootprintBuilder::gives_alone`). -/
 def givesAlone (s : Statement) (st : PState) (counts : STerm → Bool) : Nat → Nat → Bool
   | 0, _ => false
   | fuel + 1, i =>
@@ -112,14 +112,14 @@ def givenValues (s : Statement) (st : PState) (order remaining waiting : List Na
     remaining.length (remaining.filter gives)
 
 /-- Whether core `j` is one that core `k` sits in, through its parents
-(`Planner::scope_of`). -/
+(`FootprintBuilder::scope_of`). -/
 def coreAround (s : Statement) : Nat → Nat → Nat → Bool
   | 0, _, _ => false
   | fuel + 1, k, j => match (s.core k).parent with
     | none => false
     | some p => p == j || coreAround s fuel p j
 
-/-- The items of `remaining` that wait (`Planner::waiting`): those taking a
+/-- The items of `remaining` that wait (`FootprintBuilder::waiting`): those taking a
 subquery's value, or a value a derived item's arm passes on, from an item not
 placed yet, or through a derived item not placed yet, or a value of an item of
 a core around their own not placed yet; those whose every
@@ -143,7 +143,7 @@ def waiting (s : Statement) (st : PState) (order remaining : List Nat) : List Na
 /-- Place the items one by one, each taking as memberships its edges to
 items placed before it, through derived items placed before it, and passing
 them, and the ORs it keeps, into it when it is derived
-(`Planner::ordered`). -/
+(`FootprintBuilder::ordered`). -/
 def ordered (s : Statement) (st : PState) : PState × List Nat :=
   let all := s.cores.length |> List.range |>.flatMap fun k => (s.core k).items
   go all.length all st [] []
@@ -187,15 +187,15 @@ where
         let st := PushDown.pushOrs s st next either
         go f all st (order ++ [next]) waited
 
-/-- The planner's state once every core is read and every item placed, with
+/-- The footprint builder's state once every core is read and every item placed, with
 the order, the root's LIMIT bound and the subqueries' windows. -/
-structure Planned where
+structure Footprint where
   state : PState
   order : List Nat
   sorted : Option Limit.SortedLimit
   windows : List Window.Window
 
-def plan (s : Statement) : Planned :=
+def footprint (s : Statement) : Footprint :=
   let st := s.readOrder.foldl (readCore s) (PState.initial s)
   let sorted := Limit.sortedLimit s st
   let (st, order) := ordered s st
@@ -203,7 +203,7 @@ def plan (s : Statement) : Planned :=
 
 /-- The scope item `i`'s window gives it: every row for an item no window
 sorts. -/
-def Planned.windowScope (p : Planned) (i : Nat) : RScope :=
+def Footprint.windowScope (p : Footprint) (i : Nat) : RScope :=
   match p.windows.find? (·.item == i) with
   | some w => w.scope
   | none => .all
@@ -212,7 +212,7 @@ def Planned.windowScope (p : Planned) (i : Nat) : RScope :=
 placed before it its scope: the member's values among those its partner's
 scope holds, when the scope says, or the rows whose value a row of the
 partner in its scope gives. -/
-def Planned.membershipScope (bound : Nat → RScope) (m : Edge) : RScope :=
+def Footprint.membershipScope (bound : Nat → RScope) (m : Edge) : RScope :=
   let partner := bound m.partner
   match m.memberValue, m.value with
   | .column mc, .column c =>
@@ -226,7 +226,7 @@ partner gives, as a lookup finds them, not those of a value its partner's
 scope holds: it takes values from a partner of its core, compares by `=`,
 is no edge passed into a derived item's arm, and its member is a column that compares with a
 column of the partner no scope fixes, or with an expression of the partner. -/
-def Planned.listsPartner (bound : Nat → RScope) (m : Edge) : Bool :=
+def Footprint.listsPartner (bound : Nat → RScope) (m : Edge) : Bool :=
   !m.nested && !m.pushed && !m.nulls &&
     match m.memberValue, m.value with
     | .column _, .column c => (bound m.partner).equalValues c |>.isNone
@@ -236,10 +236,10 @@ def Planned.listsPartner (bound : Nat → RScope) (m : Edge) : Bool :=
 /-- The scopes the memberships of one item that join one partner give
 together: the rows one row of the partner gives every value of. A join that
 compares several columns with a partner finds one partner row, so the
-partner's rows are looked up once for all of them (`Planned.listsPartner`
+partner's rows are looked up once for all of them (`Footprint.listsPartner`
 takes the memberships it covers). -/
-def Planned.groupScopes (bound : Nat → RScope) (ms : List Edge) : List RScope :=
-  let listed := ms.filter (Planned.listsPartner bound)
+def Footprint.groupScopes (bound : Nat → RScope) (ms : List Edge) : List RScope :=
+  let listed := ms.filter (Footprint.listsPartner bound)
   (listed.map (·.partner)).eraseDups.filterMap fun p =>
     match listed.filter (·.partner == p) with
     | [] | [_] => none
@@ -247,27 +247,27 @@ def Planned.groupScopes (bound : Nat → RScope) (ms : List Edge) : List RScope 
 
 /-- The scope one side of an OR gives its item: its terms, and the rows its
 edges join of their partners' scopes. -/
-def Planned.sideScope (bound : Nat → RScope) (side : Side) : RScope :=
+def Footprint.sideScope (bound : Nat → RScope) (side : Side) : RScope :=
   side.edges.foldl (fun acc m => acc.both (.joined m.memberValue m.partner m.value (bound m.partner) m.nulls))
     (side.terms.foldl (fun acc t => acc.both t.bind) .all)
 
 /-- How a run's item `i` looks up the rows of an earlier run's item `j`:
 through the first of its memberships that takes values from `j`. -/
-def Planned.lookupOf (p : Planned) (bound : Nat → RScope) (i j : Nat) : Option (RScope → RScope) :=
+def Footprint.lookupOf (p : Footprint) (bound : Nat → RScope) (i j : Nat) : Option (RScope → RScope) :=
   ((p.state.items i).memberships.find? (·.partner == j)).map fun m before =>
     .joined m.memberValue m.partner m.value ((bound m.partner).both before) m.nulls
 
 /-- An item's membership read as the membership of an item inside it: the
 membership `found` of item `found.2`, if any, over the columns of `level`'s
 item. -/
-def Planned.inside (found : Option Edge × Nat) (level : Limit.Level) : Option Edge × Nat :=
+def Footprint.inside (found : Option Edge × Nat) (level : Limit.Level) : Option Edge × Nat :=
   (found.1.bind fun m => (m.memberValue.passed found.2 level.item level.rename).map fun v =>
     { m with member := level.item, memberValue := v }, level.item)
 
 /-- How an item that `levels` lead to from a run's item `root` looks up the
 rows of an earlier run's item `j`: through the first of `root`'s memberships
 that takes values from `j`, read as its own. -/
-def Planned.lookupThrough (p : Planned) (bound : Nat → RScope) (root : Nat)
+def Footprint.lookupThrough (p : Footprint) (bound : Nat → RScope) (root : Nat)
     (levels : List Limit.Level) (j : Nat) : Option (RScope → RScope) :=
   (levels.foldl inside ((p.state.items root).memberships.find? (·.partner == j), root)).1.map
     fun m before => .joined m.memberValue m.partner m.value ((bound m.partner).both before) m.nulls
@@ -276,13 +276,13 @@ def Planned.lookupThrough (p : Planned) (bound : Nat → RScope) (root : Nat)
 with `bound` giving each item placed before it its scope: its terms, what
 its edges carry, its memberships, its ORs, and the LIMIT bound when the run
 returned as many rows as its LIMIT. -/
-def Planned.scopeAt (p : Planned) (last : Option (List (List Value))) (bound : Nat → RScope)
+def Footprint.scopeAt (p : Footprint) (last : Option (List (List Value))) (bound : Nat → RScope)
     (i : Nat) : RScope :=
   let item := p.state.items i
   let scope := ((item.term.map STerm.bind).getD .all).both
     ((item.carried.map STerm.bind).getD .all)
   let scope := item.memberships.foldl (fun scope m => scope.both (membershipScope bound m)) scope
-  let scope := (Planned.groupScopes bound item.memberships).foldl RScope.both scope
+  let scope := (Footprint.groupScopes bound item.memberships).foldl RScope.both scope
   let scope := item.either.foldl (fun scope sides =>
     match sides.map (sideScope bound) with
     | [] => scope
@@ -297,7 +297,7 @@ def Planned.scopeAt (p : Planned) (last : Option (List (List Value))) (bound : N
 /-- Each item's scope for a run whose last row's ORDER BY values are `last`,
 run by run, when it returned as many rows as its LIMIT
 (`scope_lookup::scopes`). -/
-def Planned.scopes (p : Planned) (last : Option (List (List Value))) : Nat → RScope :=
+def Footprint.scopes (p : Footprint) (last : Option (List (List Value))) : Nat → RScope :=
   p.order.foldl (fun bound i =>
     let scope := p.scopeAt last bound i
     fun j => if j = i then scope else bound j) fun _ => .all
@@ -306,7 +306,7 @@ def Planned.scopes (p : Planned) (last : Option (List (List Value))) : Nat → R
 a run whose last row's ORDER BY values are `last`: the run's bound over its
 first terms, with lookups within each partner's scope. It narrows the item's
 table's own scope, and no lookup of another item. -/
-def Planned.innerScope (p : Planned) (last : Option (List (List Value))) (i : Nat) : RScope :=
+def Footprint.innerScope (p : Footprint) (last : Option (List (List Value))) (i : Nat) : RScope :=
   match p.sorted, last with
   | some sorted, some values =>
     (Limit.innerRuns i [] (sorted.runs.zip values)).foldl (fun scope (root, levels, runs) =>
@@ -315,9 +315,9 @@ def Planned.innerScope (p : Planned) (last : Option (List (List Value))) (i : Na
   | _, _ => .all
 
 /-- Each item's scope as its table's scope reads it: its scope among
-`Planned.scopes`, which lookups read, its window's, and its LIMIT bound from
+`Footprint.scopes`, which lookups read, its window's, and its LIMIT bound from
 inside a run's derived item (`scope_lookup::scopes`). -/
-def Planned.itemScopes (p : Planned) (last : Option (List (List Value))) (i : Nat) : RScope :=
+def Footprint.itemScopes (p : Footprint) (last : Option (List (List Value))) (i : Nat) : RScope :=
   ((p.scopes last i).both (p.windowScope i)).both (p.innerScope last i)
 
 /-- Each table's scope: the scopes of the items reading it, joined with OR;

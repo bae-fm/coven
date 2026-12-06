@@ -12155,10 +12155,10 @@ What the models cover:
   (§13.2, §13.4). The sealing and opening are taken as given.
 - **Narrowing a live query** to the rows its statements can depend on
   ([sqlive's spec](../crates/sqlive/SPEC.md#whats-proved)):
-  each rule's step, against a port of sqlive's planner, and the rules put
+  each rule's step, against a port of sqlive's footprint builder, and the rules put
   together: for a well-formed statement, a write the judge lets pass, with
-  the scopes the planner gives, leaves the statement's rows unchanged. A
-  differential test checks sqlive's planner and judge against the model, and
+  the scopes the footprint builder gives, leaves the statement's rows unchanged. A
+  differential test checks sqlive's footprint builder and judge against the model, and
   the model against SQLite.
 - **Pieces of storage behaviour,** such as copy publication and upload sessions.
 

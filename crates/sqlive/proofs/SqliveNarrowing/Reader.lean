@@ -8,7 +8,7 @@ A reader reads a condition of core `k` as terms on items' rows and edges
 between items. Its promise (`ReadCondition.Sound`): whenever the condition
 holds of a binding, each term holds of its item's row, and each edge's
 member column holds a value that a row of its partner gives. A rule proves
-its reader keeps this promise, and the planner's proof uses only the
+its reader keeps this promise, and the footprint builder's proof uses only the
 promise, so a new rule adds its reader and its proof and changes no other
 proof. -/
 namespace SqliveNarrowing

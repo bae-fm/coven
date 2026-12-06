@@ -2,61 +2,61 @@ import SqliveNarrowing.Partners
 
 /-! Each run's tests, and what the LIMIT bound asks of them: each run of the
 bound is over an item of the statement's own core, and a bound from inside a
-run's derived item (`Planned.innerScope`) passes its item's row in each
+run's derived item (`Footprint.innerScope`) passes its item's row in each
 binding that matters (`inner_passes`), and narrows no item a LEFT JOIN adds
 (`innerScope_left`). -/
 namespace SqliveNarrowing
 
 /-- Item `i`'s test for a run whose last row's LIMIT values are `last`, with
 lookups in `Y`. -/
-def planTest (s : Statement) (Y : Db) (last : Option (List (List Value))) : Nat → Row → Bool :=
-  (plan s).itemTest s ((plan s).scopes last) ((plan s).innerScope last) (lookupRows s Y)
+def footprintTest (s : Statement) (Y : Db) (last : Option (List (List Value))) : Nat → Row → Bool :=
+  (footprint s).itemTest s ((footprint s).scopes last) ((footprint s).innerScope last) (lookupRows s Y)
 
 /-- Query `q`'s test for the same run. -/
-def planRel (s : Statement) (Y : Db) (last : Option (List (List Value))) : Nat → Row → Bool :=
-  (plan s).queryTest s ((plan s).scopes last) ((plan s).innerScope last) (lookupRows s Y)
+def footprintRel (s : Statement) (Y : Db) (last : Option (List (List Value))) : Nat → Row → Bool :=
+  (footprint s).queryTest s ((footprint s).scopes last) ((footprint s).innerScope last) (lookupRows s Y)
 
 /-! Each query's test. -/
 
 /-- A query with no LIMIT and no OFFSET keeps only rows that pass the scope
 and pushed edges of each derived item a core lists that reads it. -/
-theorem queryTest_scope {s : Statement} {p : Planned} {scopes inner : Nat → RScope}
+theorem queryTest_scope {s : Statement} {p : Footprint} {scopes inner : Nat → RScope}
     {rowsOf : Nat → List Row}
     {d q : Nat} {v : Bool} (hd : d ∈ (s.core (s.item d).core).items)
     (hkind : (s.item d).kind = .derived q v) (hlim : (s.query q).limit = none)
     (hoff : (s.query q).offset = none) {r : Row} (hr : p.queryTest s scopes inner rowsOf q r = true) :
     p.scopeTest scopes inner rowsOf d r = true := by
-  simp only [Planned.queryTest, hlim, hoff, Option.isSome_none, Bool.or_false, Bool.false_or,
+  simp only [Footprint.queryTest, hlim, hoff, Option.isSome_none, Bool.or_false, Bool.false_or,
     List.all_eq_true, List.mem_range] at hr
   have := hr _ (s.core_lt hd) d hd
   simpa only [hkind, bne_self_eq_false, Bool.false_or] using this
 
 /-! The LIMIT bound's runs. -/
 
-/-- The planned state holds no ON narrowing back for an item that held none
+/-- The built state holds no ON narrowing back for an item that held none
 when the statement's conditions were read: the order of the items adds none. -/
-theorem plan_keeps_leftOn {s : Statement} {i : Nat}
+theorem footprint_keeps_leftOn {s : Statement} {i : Nat}
     (hleft : ((s.readOrder.foldl (readCore s) (PState.initial s)).items i).leftOn = none) :
-    ((plan s).state.items i).leftOn = none := by
-  cases hfin : ((plan s).state.items i).leftOn with
+    ((footprint s).state.items i).leftOn = none := by
+  cases hfin : ((footprint s).state.items i).leftOn with
   | none => rfl
   | some _ =>
-    have h1 : ((plan s).state.items i).leftOn.isSome = true := by rw [hfin]; rfl
-    unfold plan ordered at h1
+    have h1 : ((footprint s).state.items i).leftOn.isSome = true := by rw [hfin]; rfl
+    unfold footprint ordered at h1
     simp only at h1
     have h2 := (ordered_keeps s _ _ _ [] []).1.1 i h1
     rw [hleft] at h2
     cases h2
 
 /-- Each run of the LIMIT bound is over an item the statement's own core,
-its only arm, lists, which the planned state holds no ON narrowing back
+its only arm, lists, which the built state holds no ON narrowing back
 for. -/
 theorem Limit.run_facts {s : Statement} (hwf : s.wellFormed = true) {sorted : Limit.SortedLimit}
-    (hs : (plan s).sorted = some sorted) {run : Limit.SortRun} (hrun : run ∈ sorted.runs) :
+    (hs : (footprint s).sorted = some sorted) {run : Limit.SortRun} (hrun : run ∈ sorted.runs) :
     ∃ k, (s.query s.root).arms = [k] ∧ run.item ∈ (s.core k).items ∧
-      ((plan s).state.items run.item).leftOn = none := by
+      ((footprint s).state.items run.item).leftOn = none := by
   have hs' := hs
-  rw [plan_sorted] at hs'
+  rw [footprint_sorted] at hs'
   obtain ⟨k, ts, harms, _, _, hruns, hlen, hts⟩ := Limit.sortedLimit_facts hs'
   rw [hruns] at hrun
   obtain ⟨grouped, hg, hitem, _⟩ := Limit.mem_attach hrun
@@ -105,7 +105,7 @@ theorem Limit.run_facts {s : Statement} (hwf : s.wellFormed = true) {sorted : Li
     rw [hc] at this
     subst this
     exact hjk'
-  · exact plan_keeps_leftOn hleft
+  · exact footprint_keeps_leftOn hleft
 
 /-! The LIMIT bound inside a run's derived item. -/
 
@@ -119,13 +119,13 @@ theorem joined_value {rowsOf : Nat → List Row} {rp rc : Row} {mv mv' v : PValu
 
 /-- A scope that takes a run's LIMIT bound passes only rows the bound
 passes. -/
-theorem scopeAt_bound {p : Planned} {values : List (List Value)} {bound : Nat → RScope}
+theorem scopeAt_bound {p : Footprint} {values : List (List Value)} {bound : Nat → RScope}
     {rowsOf : Nat → List Row} {i : Nat} {r : Row} {sorted : Limit.SortedLimit} {found : RScope}
     (hs : p.sorted = some sorted)
     (hfound : Limit.runBound i (p.lookupOf bound i) (sorted.runs.zip values) = some found)
     (h : (p.scopeAt (some values) bound i).passes rowsOf r = true) :
     found.passes rowsOf r = true := by
-  unfold Planned.scopeAt at h
+  unfold Footprint.scopeAt at h
   simp only [hs, hfound, Limit.passes_both, Bool.and_eq_true] at h
   exact h.2
 
@@ -139,7 +139,7 @@ theorem zip_fst {α β : Type} :
 /-- Where `innerScope` bounds an item: inside a run's derived item, after the
 items `pre` around it, in the run whose item no run before it is over. -/
 theorem Limit.candidate_facts {s : Statement} {sorted : Limit.SortedLimit}
-    (hs : (plan s).sorted = some sorted) {values : List (List Value)} {i : Nat}
+    (hs : (footprint s).sorted = some sorted) {values : List (List Value)} {i : Nat}
     {x : Nat × List Limit.Level × List (Limit.SortRun × List Value)}
     (hx : x ∈ Limit.innerRuns i [] (sorted.runs.zip values)) :
     ∃ before run last post pre level more,
@@ -153,7 +153,7 @@ theorem Limit.candidate_facts {s : Statement} {sorted : Limit.SortedLimit}
   obtain ⟨pre, level, more, hinner, hitem, hx⟩ := Limit.mem_levelRuns.mp hx
   simp only [List.nil_append] at hx
   have hs' := hs
-  rw [plan_sorted] at hs'
+  rw [footprint_sorted] at hs'
   obtain ⟨_, ts, _, _, _, hruns, _, _⟩ := Limit.sortedLimit_facts hs'
   have hsplit : ∃ after, sorted.runs = before.map (·.1) ++ run :: after := by
     have h := congrArg (List.map Prod.fst) hzip
@@ -176,7 +176,7 @@ theorem Limit.candidate_facts {s : Statement} {sorted : Limit.SortedLimit}
 /-- A run's item and each item inside it is one its core lists, and the
 inner ones sit in no run's core. -/
 theorem Limit.around_listed {s : Statement} (hwf : s.wellFormed = true)
-    {sorted : Limit.SortedLimit} (hs : (plan s).sorted = some sorted) {run : Limit.SortRun}
+    {sorted : Limit.SortedLimit} (hs : (footprint s).sorted = some sorted) {run : Limit.SortRun}
     (hrun : run ∈ sorted.runs) {st : PState} {pre more : List Limit.Level}
     (hchain : Limit.Chain s st run.item run.terms (pre ++ more)) :
     (Limit.around run.item run.terms pre).1 ∈
@@ -212,10 +212,10 @@ theorem Limit.around_listed {s : Statement} (hwf : s.wellFormed = true)
 /-- No bound from inside a run's derived item narrows an item a LEFT JOIN
 adds. -/
 theorem innerScope_left {s : Statement} {last : Option (List (List Value))} {i : Nat}
-    (hl : ((plan s).state.items i).leftOn.isSome = true) (rowsOf : Nat → List Row) (r : Row) :
-    ((plan s).innerScope last i).passes rowsOf r = true := by
-  unfold Planned.innerScope
-  cases hs : (plan s).sorted with
+    (hl : ((footprint s).state.items i).leftOn.isSome = true) (rowsOf : Nat → List Row) (r : Row) :
+    ((footprint s).innerScope last i).passes rowsOf r = true := by
+  unfold Footprint.innerScope
+  cases hs : (footprint s).sorted with
   | none => rfl
   | some sorted =>
     cases last with
@@ -227,7 +227,7 @@ theorem innerScope_left {s : Statement} {last : Option (List (List Value))} {i :
         Limit.candidate_facts hs hx
       rw [hinner] at hchain
       obtain ⟨_, _, passes⟩ := (Limit.Chain.link pre hchain).found
-      have := plan_keeps_leftOn passes.inner
+      have := footprint_keeps_leftOn passes.inner
       rw [hitem] at this
       rw [this] at hl
       cases hl
@@ -239,10 +239,10 @@ bound passes. -/
 theorem inner_passes {s : Statement} (hwf : s.wellFormed = true) {Y : Db}
     {last : Option (List (List Value))} {E : Bind → Nat → List Row} {q k i : Nat} {b : Bind}
     {r : Row} (hk : k ∈ (s.query q).arms) (hi : i ∈ (s.core k).items)
-    (hrel : relevant s (planRel s Y last) q k E b = true) (hbi : b i = some r) :
-    ((plan s).innerScope last i).passes (lookupRows s Y) r = true := by
-  unfold Planned.innerScope
-  cases hs : (plan s).sorted with
+    (hrel : relevant s (footprintRel s Y last) q k E b = true) (hbi : b i = some r) :
+    ((footprint s).innerScope last i).passes (lookupRows s Y) r = true := by
+  unfold Footprint.innerScope
+  cases hs : (footprint s).sorted with
   | none => rfl
   | some sorted =>
     cases hlast : last with
@@ -253,7 +253,7 @@ theorem inner_passes {s : Statement} (hwf : s.wellFormed = true) {Y : Db}
       obtain ⟨before, run, lv, post, pre, level, more, hzip, hrun, hinner, hitem, rfl, hbefore,
         hchain⟩ := Limit.candidate_facts hs hx
       simp only
-      cases hfound : Limit.runBound i ((plan s).lookupThrough ((plan s).scopes (some values))
+      cases hfound : Limit.runBound i ((footprint s).lookupThrough ((footprint s).scopes (some values))
           run.item (pre ++ [level])) (before ++ [({ item := i, terms := level.terms }, lv)]) with
       | none => rfl
       | some bc =>
@@ -274,7 +274,7 @@ theorem inner_passes {s : Statement} (hwf : s.wellFormed = true) {Y : Db}
         obtain rfl := s.wellFormed_armOf hwf ha hk
         obtain ⟨rp, hrp, hcells⟩ := relevant_cells hrel hwin
         have htest := queryTest_scope hlisted hkind hlim hoff hrp
-        simp only [Planned.scopeTest, Bool.and_eq_true] at htest
+        simp only [Footprint.scopeTest, Bool.and_eq_true] at htest
         rw [hlast] at htest
         have hcols : ∀ c d, level.rename c = some d → rp.cell c = r.cell d := by
           intro c d hc
@@ -308,22 +308,22 @@ theorem inner_passes {s : Statement} (hwf : s.wellFormed = true) {Y : Db}
             rw [hpre]
             exact hfirst
           · exact fun h => hne k0 harms0 (h ▸ hrootcore _ (hbefore p hp).1)
-        have hparent : ∀ found : Option Edge, (pre.foldl Planned.inside (found, run.item)).2 =
+        have hparent : ∀ found : Option Edge, (pre.foldl Footprint.inside (found, run.item)).2 =
             (Limit.around run.item run.terms pre).1 := by
           intro found
           rcases List.eq_nil_or_concat pre with rfl | ⟨pre', l', rfl⟩
           · rfl
-          · simp [Limit.around, Planned.inside]
+          · simp [Limit.around, Footprint.inside]
         obtain ⟨bp, hbp, hstep⟩ := Limit.inner_step (lookupRows s Y) rp r
           (Limit.around run.item run.terms pre).1 i
-          ((plan s).lookupThrough ((plan s).scopes (some values)) run.item pre)
-          ((plan s).lookupThrough ((plan s).scopes (some values)) run.item (pre ++ [level]))
+          ((footprint s).lookupThrough ((footprint s).scopes (some values)) run.item pre)
+          ((footprint s).lookupThrough ((footprint s).scopes (some values)) run.item (pre ++ [level]))
           (Limit.around run.item run.terms pre).2 level.terms lv link.length link.dirs
           (link.values rp r hcols) before hitems (fun j lc hlc => by
-            simp only [Planned.lookupThrough, List.foldl_append, List.foldl_cons, List.foldl_nil,
-              Planned.inside, Option.map_eq_some_iff, Option.bind_eq_some_iff] at hlc
+            simp only [Footprint.lookupThrough, List.foldl_append, List.foldl_cons, List.foldl_nil,
+              Footprint.inside, Option.map_eq_some_iff, Option.bind_eq_some_iff] at hlc
             obtain ⟨mc, ⟨m, hm, v, hv, rfl⟩, rfl⟩ := hlc
-            refine ⟨_, by simp only [Planned.lookupThrough]; rw [hm]; rfl, fun scope hscope => ?_⟩
+            refine ⟨_, by simp only [Footprint.lookupThrough]; rw [hm]; rfl, fun scope hscope => ?_⟩
             rw [hparent] at hv
             have hsame : v.eval r = m.memberValue.eval rp := by
               have := PushDown.value_passed_sound (row := some r) hv hcols
@@ -333,21 +333,21 @@ theorem inner_passes {s : Statement} (hwf : s.wellFormed = true) {Y : Db}
         rcases List.eq_nil_or_concat pre with rfl | ⟨pre', lp, rfl⟩
         · -- The run's item takes the bound in its own scope.
           simp only [Limit.around, List.foldl_nil] at hbp htest hlisted
-          have hdo : run.item ∈ (plan s).order :=
-            (plan_order s).2 _ (s.core_lt hlisted) _ hlisted
+          have hdo : run.item ∈ (footprint s).order :=
+            (footprint_order s).2 _ (s.core_lt hlisted) _ hlisted
           obtain ⟨boundd, hboundd, hplaced⟩ :=
-            (plan s).scopes_eq (some values) (plan_order s).1 hdo
-          have hlook : (plan s).lookupThrough ((plan s).scopes (some values)) run.item [] =
-              (plan s).lookupOf boundd run.item := by
+            (footprint s).scopes_eq (some values) (footprint_order s).1 hdo
+          have hlook : (footprint s).lookupThrough ((footprint s).scopes (some values)) run.item [] =
+              (footprint s).lookupOf boundd run.item := by
             funext j
-            simp only [Planned.lookupThrough, Planned.lookupOf, List.foldl_nil]
-            cases hm : ((plan s).state.items run.item).memberships.find? (·.partner == j) with
+            simp only [Footprint.lookupThrough, Footprint.lookupOf, List.foldl_nil]
+            cases hm : ((footprint s).state.items run.item).memberships.find? (·.partner == j) with
             | none => rfl
             | some m =>
               have := hplaced m.partner
-                ((plan_placedBefore s run.item).1 m (List.mem_of_find?_eq_some hm))
+                ((footprint_placedBefore s run.item).1 m (List.mem_of_find?_eq_some hm))
               simp only [Option.map_some, this]
-          have hruns : Limit.runBound run.item ((plan s).lookupOf boundd run.item)
+          have hruns : Limit.runBound run.item ((footprint s).lookupOf boundd run.item)
               (sorted.runs.zip values) = some bp := by
             rw [hzip, Limit.runBound_first rfl fun p hp => (hbefore p hp).2, ← hlook]
             exact hbp
@@ -357,7 +357,7 @@ theorem inner_passes {s : Statement} (hwf : s.wellFormed = true) {Y : Db}
         · -- An inner item takes it as one of its bounds from inside.
           rw [List.concat_eq_append] at hbp htest hinner
           have hinner' := htest.1.2
-          simp only [Planned.innerScope, hs, Limit.foldl_both_passes, Bool.and_eq_true,
+          simp only [Footprint.innerScope, hs, Limit.foldl_both_passes, Bool.and_eq_true,
             List.all_eq_true] at hinner'
           rw [Limit.around_append] at hbp hinner'
           have := hinner'.2 (run.item, pre' ++ [lp],

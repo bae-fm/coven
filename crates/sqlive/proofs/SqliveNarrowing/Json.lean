@@ -2,7 +2,7 @@ import SqliveNarrowing.Judge
 import Lean.Data.Json
 
 /-! The runner's input: a statement as a JSON tree that names its sources by
-alias, numbered as sqlive's planner reads it (`read_select`, `read_core`,
+alias, numbered as sqlive's footprint builder reads it (`read_select`, `read_core`,
 `read_item`): a core before its items, a derived item after its own cores'
 items, and a core's subqueries after its items, in the order sqlive finds
 them (result columns, each ON in FROM order, the WHERE, GROUP BY). A join's

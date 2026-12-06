@@ -3,7 +3,7 @@ import SqliveNarrowing.Sound
 import SqliveNarrowing.WellFormed
 
 /-! A column of a subquery, CTE or view that nothing reads changes no row the
-statement returns, so sqlive plans the statement without it
+statement returns, so sqlive reads the statement without it
 (`unread_columns.rs`): the tables of the SELECTs inside it narrow to no row.
 `Statement.pruned` writes NULL for each such column, until no more are
 unread, as leaving one out can leave another unnamed, and then empties the
@@ -98,7 +98,7 @@ def Statement.unclaused (s : Statement) : List (Nat × Nat) :=
       s.pickedTables.contains t || s.groupedTables.contains t).flatMap fun t =>
     (List.range (s.width t)).map (t, ·)) ++ s.reported
 
-/-- The statement sqlive plans: `s` without the columns nothing reads. It
+/-- The statement sqlive reads: `s` without the columns nothing reads. It
 writes NULL for them once for each column the statement has, which is more
 often than any of them waits for another. It reads the columns its own
 clauses name, and what `s` reads that no clause names. -/
@@ -931,13 +931,13 @@ theorem result_reported (s : Statement) (reported : List (Nat × Nat)) (db : Db)
 
 end Unread
 
-/-- The theorem: the statement sqlive plans returns the statement's rows from
+/-- The theorem: the statement sqlive reads returns the statement's rows from
 every database. -/
 theorem result_pruned (s : Statement) (db : Db) : s.pruned.result db = s.result db := by
   unfold Statement.pruned
   rw [Unread.result_reported, Unread.result_dropUnreached, Unread.result_pruneTimes]
 
-/-- Narrowing's soundness for the statement sqlive plans: a write the judge
+/-- Narrowing's soundness for the statement sqlive reads: a write the judge
 of the pruned statement lets pass, stopping questions at its step limit or
 not, leaves the statement's rows unchanged. -/
 theorem pruned_narrowing_sound {s : Statement} (hwf : s.pruned.wellFormed = true) {db db' : Db}

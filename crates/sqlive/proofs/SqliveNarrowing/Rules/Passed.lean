@@ -4,19 +4,19 @@ import SqliveNarrowing.Rules.PushDown
 /-! An equality with a column of a derived item that a lookup can't read
 alone, as a CTE whose rows read a row around the statement that holds it,
 narrows the member to the rows whose value a row of the source the derived
-item's arm passes the column on from gives (`Planner::passed_edge`). The
+item's arm passes the column on from gives (`FootprintBuilder::passed_edge`). The
 derived item's query is one SELECT that neither aggregates nor calls a
 window function, and its result column is a bare column of one of its own
 items, which a lookup reads alone (`passedSource`): each row of the derived
 item is a row of a binding its arm keeps, whose source row holds the
 column's value. The member's affinity and the source column's decide the
 value as for an edge to the source (`columnValue`). The member waits for the
-derived item and the source (`Planner::waiting`). The rules that read an
+derived item and the source (`FootprintBuilder::waiting`). The rules that read an
 equality (`Edge`) and a column compared with a subquery's value
 (`SubqueryEdge`) give this edge where the column is the derived item's. An
 expression of the derived item's columns, each of which the arm passes on
 from one source, gives the edge to that source whose value is the expression
-over the source's columns (`exprEdge`, `Planner::passed_expression_edge`),
+over the source's columns (`exprEdge`, `FootprintBuilder::passed_expression_edge`),
 when the expression is strict, NULL where the source has no row as it is
 where its columns are, or when no LEFT JOIN adds the derived item or the
 source, so a binding a core keeps holds a row of each. -/

@@ -1,13 +1,13 @@
 import SqliveNarrowing.Value
 import SqliveNarrowing.Syntax
 import SqliveNarrowing.Semantics
-import SqliveNarrowing.Plan
+import SqliveNarrowing.Footprint
 import SqliveNarrowing.Tells
 import SqliveNarrowing.Rows
 import SqliveNarrowing.Changes
 import SqliveNarrowing.Reader
 import SqliveNarrowing.Rules
-import SqliveNarrowing.Planner
+import SqliveNarrowing.FootprintBuilder
 import SqliveNarrowing.Judge
 import SqliveNarrowing.Json
 import SqliveNarrowing.Rules.TellsApart
@@ -21,7 +21,7 @@ import SqliveNarrowing.Outer
 import SqliveNarrowing.Restrict
 import SqliveNarrowing.Windows
 import SqliveNarrowing.Scopes
-import SqliveNarrowing.PlannerState
+import SqliveNarrowing.FootprintBuilderState
 import SqliveNarrowing.Tests
 import SqliveNarrowing.ReadOrder
 import SqliveNarrowing.Congr

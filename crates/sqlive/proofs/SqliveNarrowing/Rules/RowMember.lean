@@ -3,7 +3,7 @@ import SqliveNarrowing.Reader
 /-! An expression of the member's own row compared with a partner: an edge's
 member is a column of one of a core's items, or an expression over the
 columns of one item of the core, with no subquery, each column one sqlive
-narrows by (`Planner::member_expression`). A write asks SQLite for the
+narrows by (`FootprintBuilder::member_expression`). A write asks SQLite for the
 expression's value in each row of a table it changes, and the edge narrows
 the table to the rows whose value some row of the partner gives. On a derived
 item the edge passes into the items its columns come from

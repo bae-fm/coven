@@ -4,7 +4,7 @@ import SqliveNarrowing.Rules.View
 (`Json.readStatement`), as one check the runner reports and the differential
 asserts: queries numbered after the queries their arms read, items in range
 and in the core that lists them, derived items readable alone where the
-planner reads them so, LEFT JOIN ONs that name earlier items, column
+footprint builder reads them so, LEFT JOIN ONs that name earlier items, column
 references to items in scope, and the tree the queries and cores make.
 `whole_narrowing_sound` uses it for its items in range, which make the
 masked database give the statement's rows (`result_mask`), `evalQuery_fuel`

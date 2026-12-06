@@ -2,10 +2,10 @@ import SqliveNarrowing.Rules.PushDown
 
 /-! Rule 8: an equality between two items of a core carries what one side's
 own terms say of its compared column to the other side's column
-(`Planner::carry_terms`). In a binding the core keeps, `a.x = b.y` holds, so
+(`FootprintBuilder::carry_terms`). In a binding the core keeps, `a.x = b.y` holds, so
 `a.x` holds the value `b.y` does, and a term true of `b`'s row on `y` is
 true of `a`'s row on `x`: `JOIN b ON a.x = b.y WHERE b.y = 5` narrows `a` as
-`a.x = 5` would, whichever item the planner places first.
+`a.x = 5` would, whichever item the footprint builder places first.
 
 A derived item's own terms on a column include what its arms' items' terms
 say of the column each arm passes on (`pulled`): every row of the derived

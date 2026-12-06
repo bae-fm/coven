@@ -1,10 +1,10 @@
-import SqliveNarrowing.Planner
+import SqliveNarrowing.FootprintBuilder
 
-/-! What makes a row pass the scope the planner gives an item
-(`Planned.scopes`): its terms and what its edges carry true of the row, each
+/-! What makes a row pass the scope the footprint builder gives an item
+(`Footprint.scopes`): its terms and what its edges carry true of the row, each
 membership's lookup finding a row of its partner in the partner's scope that
 gives the row's value, a side of each OR it keeps passing, and the LIMIT
-bound. `Planned.scopes_eq` states the scope of a placed item through the
+bound. `Footprint.scopes_eq` states the scope of a placed item through the
 scopes of the items placed before it, and `scopeAt_passes` what passes it. -/
 namespace SqliveNarrowing
 
@@ -135,18 +135,18 @@ theorem groupScopes_passes {bound : Nat → RScope} {rowsOf : Nat → List Row} 
         ∀ e ∈ ms, e.partner = p → e.nested = false → e.pushed = false → e.nulls = false →
           e.value.eval r' = e.memberValue.eval r ∧
             ((e.memberValue.eval r).isSome = true ∨ e.nulls = true)) :
-    ∀ g ∈ Planned.groupScopes bound ms, g.passes rowsOf r = true := by
+    ∀ g ∈ Footprint.groupScopes bound ms, g.passes rowsOf r = true := by
   intro g hg
-  unfold Planned.groupScopes at hg
+  unfold Footprint.groupScopes at hg
   obtain ⟨p, hp, hg⟩ := List.mem_filterMap.mp hg
   obtain ⟨e0, he0, rfl⟩ := List.mem_map.mp (List.mem_eraseDups.mp hp)
   simp only [List.mem_filter] at he0
   have hlisted := he0.2
-  unfold Planned.listsPartner at hlisted
+  unfold Footprint.listsPartner at hlisted
   simp only [Bool.and_eq_true, Bool.not_eq_true'] at hlisted
   obtain ⟨r', hr', hsc, hall⟩ := hgroups _ e0 he0.1 rfl hlisted.1.1.1 hlisted.1.1.2 hlisted.1.2
   generalize hes : List.filter (fun x => x.partner == e0.partner)
-    (List.filter (Planned.listsPartner bound) ms) = l at hg
+    (List.filter (Footprint.listsPartner bound) ms) = l at hg
   rcases l with _ | ⟨a, _ | ⟨b, c⟩⟩
   · simp at hg
   · simp at hg
@@ -154,11 +154,11 @@ theorem groupScopes_passes {bound : Nat → RScope} {rowsOf : Nat → List Row} 
     subst hg
     refine joinedAll_passes_of hr' hsc fun e he => ?_
     have hmem : e ∈ List.filter (fun x => x.partner == e0.partner)
-        (List.filter (Planned.listsPartner bound) ms) := by
+        (List.filter (Footprint.listsPartner bound) ms) := by
       rw [hes]; exact he
     simp only [List.mem_filter, beq_iff_eq] at hmem
     have hl := hmem.1.2
-    unfold Planned.listsPartner at hl
+    unfold Footprint.listsPartner at hl
     simp only [Bool.and_eq_true, Bool.not_eq_true'] at hl
     exact hall e hmem.1.1 hmem.2 hl.1.1.1 hl.1.1.2 hl.1.2
 
@@ -169,8 +169,8 @@ theorem membershipScope_passes {bound : Nat → RScope} {rowsOf : Nat → List R
     {r r' : Row} (hr' : r' ∈ rowsOf m.partner) (hsc : (bound m.partner).passes rowsOf r' = true)
     (hv : m.value.eval r' = m.memberValue.eval r)
     (hn : (m.memberValue.eval r).isSome = true ∨ m.nulls = true) :
-    (Planned.membershipScope bound m).passes rowsOf r = true := by
-  unfold Planned.membershipScope
+    (Footprint.membershipScope bound m).passes rowsOf r = true := by
+  unfold Footprint.membershipScope
   simp only
   split
   · rename_i mc c hmv hval
@@ -213,8 +213,8 @@ theorem sideScope_passes {bound : Nat → RScope} {rowsOf : Nat → List Row} {s
     (hterms : ∀ t ∈ side.terms, t.holds (some r) = true)
     (hedges : ∀ m ∈ side.edges,
       (RScope.joined m.memberValue m.partner m.value (bound m.partner) m.nulls).passes rowsOf r = true) :
-    (Planned.sideScope bound side).passes rowsOf r = true := by
-  unfold Planned.sideScope
+    (Footprint.sideScope bound side).passes rowsOf r = true := by
+  unfold Footprint.sideScope
   apply foldl_both_passes (fun m : Edge => RScope.joined m.memberValue m.partner m.value (bound m.partner) m.nulls)
     _ _ _ hedges
   apply foldl_both_passes STerm.bind _ _ rfl
@@ -226,12 +226,12 @@ theorem sideScope_passes {bound : Nat → RScope} {rowsOf : Nat → List Row} {s
 scopes, passes a row of which its terms and what its edges carry hold, that
 each of its memberships' scopes passes, that a side of each OR it keeps
 passes, and that the LIMIT bound passes. -/
-theorem scopeAt_passes {p : Planned} {last : Option (List (List Value))} {bound : Nat → RScope}
+theorem scopeAt_passes {p : Footprint} {last : Option (List (List Value))} {bound : Nat → RScope}
     {rowsOf : Nat → List Row} {i : Nat} {r : Row}
     (hterm : ∀ t, (p.state.items i).term = some t → t.holds (some r) = true)
     (hcarried : ∀ t, (p.state.items i).carried = some t → t.holds (some r) = true)
     (hmembers : ∀ m ∈ (p.state.items i).memberships,
-      (Planned.membershipScope bound m).passes rowsOf r = true)
+      (Footprint.membershipScope bound m).passes rowsOf r = true)
     (hgroups : ∀ q, ∀ e0 ∈ (p.state.items i).memberships, e0.partner = q → e0.nested = false →
       e0.pushed = false → e0.nulls = false →
       ∃ r' ∈ rowsOf q, (bound q).passes rowsOf r' = true ∧
@@ -240,7 +240,7 @@ theorem scopeAt_passes {p : Planned} {last : Option (List (List Value))} {bound 
           e.value.eval r' = e.memberValue.eval r ∧
             ((e.memberValue.eval r).isSome = true ∨ e.nulls = true))
     (heither : ∀ sides ∈ (p.state.items i).either, ∃ side ∈ sides,
-      (Planned.sideScope bound side).passes rowsOf r = true)
+      (Footprint.sideScope bound side).passes rowsOf r = true)
     (hbound : ∀ sorted values found, p.sorted = some sorted → last = some values →
       Limit.runBound i (p.lookupOf bound i) (sorted.runs.zip values) = some found →
       found.passes rowsOf r = true) :
@@ -250,12 +250,12 @@ theorem scopeAt_passes {p : Planned} {last : Option (List (List Value))} {bound 
     rw [Limit.passes_both]
     cases ht : (p.state.items i).term <;> cases hc : (p.state.items i).carried <;>
       simp [RScope.passes, STerm.bind_passes, hterm, hcarried, ht, hc]
-  have hm := foldl_both_passes (Planned.membershipScope bound) _ _ hbase hmembers
+  have hm := foldl_both_passes (Footprint.membershipScope bound) _ _ hbase hmembers
   have hm := foldl_both_passes id _ _ hm (groupScopes_passes hgroups)
   have he : ∀ (l : List (List Side)) (acc : RScope), acc.passes rowsOf r = true →
-      (∀ sides ∈ l, ∃ side ∈ sides, (Planned.sideScope bound side).passes rowsOf r = true) →
+      (∀ sides ∈ l, ∃ side ∈ sides, (Footprint.sideScope bound side).passes rowsOf r = true) →
       (l.foldl (fun scope sides =>
-        match sides.map (Planned.sideScope bound) with
+        match sides.map (Footprint.sideScope bound) with
         | [] => scope
         | first :: rest => scope.both (rest.foldl RScope.either first)) acc).passes rowsOf r = true := by
     intro l
@@ -270,14 +270,14 @@ theorem scopeAt_passes {p : Planned} {last : Option (List (List Value))} {bound 
       · rename_i first rest hmap
         rw [Limit.passes_both, h, Bool.true_and]
         obtain ⟨side, hside, hp⟩ := hl sides (by simp)
-        have hmem : Planned.sideScope bound side ∈ first :: rest := by
+        have hmem : Footprint.sideScope bound side ∈ first :: rest := by
           rw [← hmap]; exact List.mem_map_of_mem hside
         exact foldl_either_passes rest first (by
           rcases List.mem_cons.mp hmem with h | h
           · left; rw [← h]; exact hp
           · exact Or.inr ⟨_, h, hp⟩)
   have hall := he _ _ hm heither
-  unfold Planned.scopeAt
+  unfold Footprint.scopeAt
   simp only
   cases hs : p.sorted with
   | none => exact hall
@@ -293,7 +293,7 @@ theorem scopeAt_passes {p : Planned} {last : Option (List (List Value))} {bound 
       · exact hall
 
 /-- The scopes' fold changes no item it doesn't place. -/
-theorem scopes_fold_untouched (p : Planned) (last : Option (List (List Value))) :
+theorem scopes_fold_untouched (p : Footprint) (last : Option (List (List Value))) :
     ∀ (l : List Nat) (bound : Nat → RScope) (j : Nat), j ∉ l →
       (l.foldl (fun bound i =>
         let scope := p.scopeAt last bound i
@@ -325,7 +325,7 @@ theorem split_unique {α : Type} {i : α} :
 
 /-- A placed item's scope is its scope with the scopes of the items placed
 before it, which keep those scopes to the end. -/
-theorem Planned.scopes_eq (p : Planned) (last : Option (List (List Value))) {i : Nat}
+theorem Footprint.scopes_eq (p : Footprint) (last : Option (List (List Value))) {i : Nat}
     (hnd : p.order.Nodup) (hi : i ∈ p.order) :
     ∃ bound : Nat → RScope, p.scopes last i = p.scopeAt last bound i ∧
       ∀ j, (∃ pre post, p.order = pre ++ i :: post ∧ j ∈ pre) → bound j = p.scopes last j := by
@@ -335,7 +335,7 @@ theorem Planned.scopes_eq (p : Planned) (last : Option (List (List Value))) {i :
     fun j => if j = i then scope else bound j
   let B := pre.foldl step fun _ => .all
   have hfold : p.scopes last = post.foldl step (step B i) := by
-    unfold Planned.scopes
+    unfold Footprint.scopes
     rw [hsplit, List.foldl_append, List.foldl_cons]
   rw [hsplit] at hnd
   have hipost : i ∉ post := by

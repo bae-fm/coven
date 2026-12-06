@@ -40,7 +40,7 @@ def sourceEdge (s : Statement) (k : Nat) (member : Expr) (q : Nat) : Option Edge
 
 /-- The edge from the column `member`, written in core `k`, through the
 derived item whose column query `q` returns, when a lookup can't read the
-item alone (`Planner::arm_edge`). -/
+item alone (`FootprintBuilder::arm_edge`). -/
 def throughEdge (s : Statement) (k : Nat) (member : Expr) (q : Nat) : Option Edge := do
   let [sub] := (s.query q).arms | none
   let some (OutCol.expr (Expr.col d pc)) := (s.core sub).output[0]? | none

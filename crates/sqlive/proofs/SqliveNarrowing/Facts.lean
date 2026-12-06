@@ -1,6 +1,6 @@
 import SqliveNarrowing.Congr
 
-/-! What the planner's state says of the bindings a core keeps. A binding a
+/-! What the footprint builder's state says of the bindings a core keeps. A binding a
 core keeps, under a binding around it that holds a row of each outer item
 its query names that no LEFT JOIN adds (`Statement.KeptIn`), holds of each
 of the core's conditions: the WHERE's always, and a LEFT JOIN's ON where it
@@ -348,7 +348,7 @@ theorem PState.Sem.release {s : Statement} (h : s.wellFormed = true) {P : Cls}
     (fun Z f b hb hr sides hsides => hs.ors Z f b i hb hr sides hsides)
     (fun n hn => by cases hn)
 
-/-- What of `n` the planner adds as it narrows by `n`: a term a row of NULLs
+/-- What of `n` the footprint builder adds as it narrows by `n`: a term a row of NULLs
 can pass, an `IS` edge and an OR with a side a row of NULLs can pass narrow
 nothing on an item the state still holds an ON narrowing back for. -/
 def PState.kept (st : PState) (n : Narrowing) : Narrowing :=

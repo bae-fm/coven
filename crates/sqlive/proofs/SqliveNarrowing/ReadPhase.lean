@@ -1,18 +1,18 @@
 import SqliveNarrowing.Facts
 import SqliveNarrowing.ReadOrder
 
-/-! What the planner's state says once it has read every core. The planner
+/-! What the footprint builder's state says once it has read every core. The footprint builder
 only adds to an item's term, with AND (`PState.TermGrows`), so a term true of
 a row in the final state was true of it in every state before. A term the
-planner passes into a derived item's arm holds of the arm's item's row in each
+footprint builder passes into a derived item's arm holds of the arm's item's row in each
 binding of the arm whose row matters (`relevant`): the row passes the derived
 item's final term, which implies the term passed in, and holds the item's
-value in the column the arm passes on. The planner reads a core after every
+value in the column the arm passes on. The footprint builder reads a core after every
 core below it (`readOrder_postorder`), so when it carries terms across a
 core's edges, nothing has passed a term into its derived items' arms yet, and
 their items' terms hold of every binding the arms keep. So the state after
-the planner reads every core says only what holds of each binding a core
-keeps that matters (`plan_readSem`). -/
+the footprint builder reads every core says only what holds of each binding a core
+keeps that matters (`footprint_readSem`). -/
 namespace SqliveNarrowing
 
 attribute [local instance] Classical.propDecidable
@@ -359,7 +359,7 @@ theorem carriedGrows_readCore (s : Statement) (st : PState) (k : Nat) :
   · exact PState.carriedGrows_narrow _ _ _
   · exact PState.carriedGrows_narrowOn _ _ _ _
 
-/-! No edge passes into a derived item's arm while the planner reads cores. -/
+/-! No edge passes into a derived item's arm while the footprint builder reads cores. -/
 
 theorem PState.add_pushed (st : PState) (n : Narrowing) : (st.add n).1.pushed = st.pushed := by
   simp only [PState.add]
@@ -768,7 +768,7 @@ theorem Statement.derived_row {s : Statement} (h : s.wellFormed = true) {Z : Db}
 
 /-! Reading a core, and every core. -/
 
-/-- The bindings the planner's state speaks of once it has read the cores
+/-- The bindings the footprint builder's state speaks of once it has read the cores
 `done`: bindings a core keeps, which matter when they sit below a core of
 `done`, whose reading passed terms into the arms below it. -/
 noncomputable def readCls (s : Statement) (rel : Nat → Row → Bool) (done : List Nat) : Cls :=
@@ -999,7 +999,7 @@ theorem PState.Sem.readCore {s : Statement} (h : s.wellFormed = true) {rel : Nat
     · exact (PState.narrowOn_pushed _ _ _ _).trans hx
 
 /-- Reading the cores `rest` after the cores `done` keeps the invariant. -/
-theorem plan_readSem_go {s : Statement} (h : s.wellFormed = true) {rel : Nat → Row → Bool}
+theorem footprint_readSem_go {s : Statement} (h : s.wellFormed = true) {rel : Nat → Row → Bool}
     {Fin : PState}
     (hrel : ∀ d q v, d ∈ (s.core (s.item d).core).items → (s.item d).kind = .derived q v →
       (s.query q).limit = none → (s.query q).offset = none → ∀ r, rel q r = true → ∀ u, (Fin.items d).term = some u → u.holds (some r) = true)
@@ -1022,17 +1022,17 @@ theorem plan_readSem_go {s : Statement} (h : s.wellFormed = true) {rel : Nat →
       ⟨fun hkd => (hafter k hkd k List.mem_cons_self).1 rfl,
         fun a ha => (hafter a ha k List.mem_cons_self).2⟩
     simp only [List.foldl_cons] at hfin hfinC ⊢
-    exact plan_readSem_go h hrel hrelC rest (done ++ [k]) _ (by simpa using heq)
+    exact footprint_readSem_go h hrel hrelC rest (done ++ [k]) _ (by simpa using heq)
       (PState.Sem.readCore h hrel hrelC hs hp hk
         ((PState.TermGrows.foldl (fun st k => termGrows_readCore s st k) rest _).trans hfin)
       ((PState.CarriedGrows.foldl (fun st k => carriedGrows_readCore s st k) rest _).trans hfinC))
       (by rw [readCore_pushed]; exact hp) hfin hfinC
 
-/-- Once the planner has read every core, its state says only what holds of
+/-- Once the footprint builder has read every core, its state says only what holds of
 each binding a core keeps, and of each that sits below a core and matters,
 when its terms grow to `Fin` and a row a derived item's query's test keeps
 passes the derived item's term in `Fin`. -/
-theorem plan_readSem {s : Statement} (h : s.wellFormed = true) {rel : Nat → Row → Bool}
+theorem footprint_readSem {s : Statement} (h : s.wellFormed = true) {rel : Nat → Row → Bool}
     {Fin : PState}
     (hrel : ∀ d q v, d ∈ (s.core (s.item d).core).items → (s.item d).kind = .derived q v →
       (s.query q).limit = none → (s.query q).offset = none → ∀ r, rel q r = true → ∀ u, (Fin.items d).term = some u → u.holds (some r) = true)
@@ -1042,7 +1042,7 @@ theorem plan_readSem {s : Statement} (h : s.wellFormed = true) {rel : Nat → Ro
     (hfin : (s.readOrder.foldl (readCore s) (PState.initial s)).TermGrows Fin)
     (hfinC : (s.readOrder.foldl (readCore s) (PState.initial s)).CarriedGrows Fin) :
     (s.readOrder.foldl (readCore s) (PState.initial s)).Sem s (readCls s rel s.readOrder) :=
-  plan_readSem_go h hrel hrelC s.readOrder [] _ rfl (PState.Sem.initial h fun _ _ _ _ hb => hb.1) rfl hfin
+  footprint_readSem_go h hrel hrelC s.readOrder [] _ rfl (PState.Sem.initial h fun _ _ _ _ hb => hb.1) rfl hfin
     hfinC
 
 end SqliveNarrowing

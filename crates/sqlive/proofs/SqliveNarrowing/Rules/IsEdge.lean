@@ -2,7 +2,7 @@ import SqliveNarrowing.Rules.Edge
 
 /-! `IS` between items, `a.x IS b.y`, narrows as the equality does, except
 that a NULL matches a NULL: the member's column holds a value a row of the
-partner gives, NULL included (`Planner::edge`, `nulls`). The edge's lookup
+partner gives, NULL included (`FootprintBuilder::edge`, `nulls`). The edge's lookup
 asks for a NULL the same way. The partner is no item a LEFT JOIN adds: a
 left row no right row joins gives NULL in each of the right item's columns
 without a row of it, which no lookup finds. An `IS` edge can hold of a row

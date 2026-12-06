@@ -1,7 +1,7 @@
 import SqliveNarrowing.Kept
 
-/-! What the planner's state says of a LEFT JOIN item it still holds an ON
-narrowing back for. While the planner holds one back, it adds to the item
+/-! What the footprint builder's state says of a LEFT JOIN item it still holds an ON
+narrowing back for. While the footprint builder holds one back, it adds to the item
 only what the item's own ON says of it (`narrowOn`): any other narrowing or
 pass into the item makes it an inner join's first (`narrow`, `joinInner`), and
 such a step leaves every item it still holds back as it was
@@ -9,7 +9,7 @@ such a step leaves every item it still holds back as it was
 so each term, edge and OR the state holds of such an item holds at each
 binding where the item's ON holds of a row of it (`PState.Held`), and a term
 carried to the item from a partner holds there when the partner's row passes
-what the planned state says of it. -/
+what the built state says of it. -/
 namespace SqliveNarrowing
 
 attribute [local instance] Classical.propDecidable
@@ -43,7 +43,7 @@ def Edge.OnPartner (s : Statement) (i : Nat) (e : Edge) : Prop :=
         (s.item d).core ∈ (s.query q).arms)) ∧
     (e.nested = false → e.Around s d pc ∧ (s.item d).core = (s.item i).core ∧ d ≠ i ∧ OnNames s i d)
 
-/-- What a row `r` of item `j` holds that the planned state `Fin` asks of it:
+/-- What a row `r` of item `j` holds that the built state `Fin` asks of it:
 `j`'s term, and, for an item a lookup reads alone, a place among the rows a
 lookup reads. -/
 def HeldGood (s : Statement) (Fin : PState) (j : Nat) (r : Row) : Prop :=
@@ -706,7 +706,7 @@ theorem PState.Held.ordered {s : Statement} {Fin : PState} :
       exact (h.update_same rfl rfl rfl (fun hl => hl)).untouched
         ((PushDown.untouched_pushDown s _ _ _ _ _ _).trans (PushDown.untouched_pushOrs s _ _ _))
 
-theorem plan_held_go {s : Statement} (hwf : s.wellFormed = true) {Fin : PState} :
+theorem footprint_held_go {s : Statement} (hwf : s.wellFormed = true) {Fin : PState} :
     ∀ (rest done : List Nat) (st : PState), done ++ rest = s.readOrder →
       st.Sem s (readCls s (fun _ _ => false) done) → st.pushed = [] → st.Held s Fin →
       (rest.foldl (readCore s) st).TermGrows Fin → (rest.foldl (readCore s) st).CarriedGrows Fin →
@@ -723,56 +723,56 @@ theorem plan_held_go {s : Statement} (hwf : s.wellFormed = true) {Fin : PState} 
     have hfin' := (PState.TermGrows.foldl (fun st k => termGrows_readCore s st k) rest _).trans hfin
     have hfinC' :=
       (PState.CarriedGrows.foldl (fun st k => carriedGrows_readCore s st k) rest _).trans hfinC
-    exact plan_held_go hwf rest (done ++ [k]) _ (by simpa using heq)
+    exact footprint_held_go hwf rest (done ++ [k]) _ (by simpa using heq)
       (PState.Sem.readCore hwf (fun _ _ _ _ _ _ _ _ hr => absurd hr (by simp))
         (fun _ _ _ _ _ _ _ _ hr => absurd hr (by simp)) hs hp hk hfin' hfinC')
       (by rw [readCore_pushed]; exact hp) (h.readCore hwf hs hk hfin') hfin hfinC
 
-/-- What the planned state says of each item it still holds an ON narrowing
+/-- What the built state says of each item it still holds an ON narrowing
 back for holds wherever the item's ON holds of a row of it. -/
-theorem plan_held {s : Statement} (hwf : s.wellFormed = true) : (plan s).state.Held s (plan s).state := by
-  have hread := plan_held_go hwf (Fin := (plan s).state) s.readOrder [] (PState.initial s) rfl
+theorem footprint_held {s : Statement} (hwf : s.wellFormed = true) : (footprint s).state.Held s (footprint s).state := by
+  have hread := footprint_held_go hwf (Fin := (footprint s).state) s.readOrder [] (PState.initial s) rfl
     (PState.Sem.initial hwf fun _ _ _ _ hb => hb.1) rfl (PState.Held.initial s _)
     (ordered_termGrows s _ _ _ _ _) (ordered_carriedGrows s _ _ _ _ _)
-  unfold plan ordered
+  unfold footprint ordered
   simp only
   exact PState.Held.ordered _ _ _ _ _ hread
 
-/-! The promise for a LEFT JOIN item the planned state still holds back. -/
+/-! The promise for a LEFT JOIN item the built state still holds back. -/
 
-/-- A row that the ON of a LEFT JOIN holds for, of an item the planned state
+/-- A row that the ON of a LEFT JOIN holds for, of an item the built state
 still holds an ON narrowing back for, passes the item's test, in a binding of
 the core, run on `X` or `Y` at fuel `f`, whose rows pass their tests and that
 holds a row of each item before it that no LEFT JOIN adds: the item's facts
-hold there (`plan_held`), each partner its ON gives has its row in the
+hold there (`footprint_held`), each partner its ON gives has its row in the
 binding or in a binding of the ON's subquery under it, which passes its test,
 and no edge passes into the item. -/
-theorem plan_left_passes {s : Statement} {X Y : Db} {last : Option (List (List Value))} {f : Nat}
+theorem footprint_left_passes {s : Statement} {X Y : Db} {last : Option (List (List Value))} {f : Nat}
     (base : KeptBase s X Y last f) {Z : Db} (hZ : Z = X ∨ Z = Y) {q k : Nat} {o : Bind}
-    (hq : q ≤ f) (ho : s.Outer q o) (hoG : Passes (planTest s Y last) o) (hk : k ∈ (s.query q).arms)
-    {i : Nat} (hi : i ∈ (s.core k).items) (hl : planLeft s i) {b : Bind} (hb : Passes (planTest s Y last) b)
+    (hq : q ≤ f) (ho : s.Outer q o) (hoG : Passes (footprintTest s Y last) o) (hk : k ∈ (s.query q).arms)
+    {i : Nat} (hi : i ∈ (s.core k).items) (hl : footprintLeft s i) {b : Bind} (hb : Passes (footprintTest s Y last) b)
     (hw : s.Within k o b) (hbd : s.BoundIn ((s.core k).items.takeWhile (· ≠ i)) b)
     (hbr : ∀ j ∈ (s.core k).items.takeWhile (· ≠ i), ∀ rj, b j = some rj →
       rj ∈ s.itemRows Z (evalQuery s Z f) (s.outerOf k o) j)
     {r : Row} (hr : r ∈ s.itemRows Z (evalQuery s Z f) (s.outerOf k o) i)
     (hon : onHolds (s.core k) (evalQuery s Z f) i (b.set i (some r)) = true) :
-    planTest s Y last i r = true := by
+    footprintTest s Y last i r = true := by
   have hwf := base.wf
-  have hH := plan_held hwf
+  have hH := footprint_held hwf
   have hklt := s.core_lt hi
   have hcorei : (s.item i).core = k := ((s.wellFormed_parts hwf).items k hklt i hi).2
   have honAt : OnAt s Z f i b r := by unfold OnAt; rw [hcorei]; exact hon
-  have hnd := (plan_order s).1
-  have hio : i ∈ (plan s).order := (plan_order s).2 k hklt i hi
+  have hnd := (footprint_order s).1
+  have hio : i ∈ (footprint s).order := (footprint_order s).2 k hklt i hi
   obtain ⟨pre, post, horder⟩ := List.append_of_mem hio
-  obtain ⟨bound, hbound, hbefore⟩ := (plan s).scopes_eq last hnd hio
-  have hinpre : ∀ j, (∃ pre' post', (plan s).order = pre' ++ i :: post' ∧ j ∈ pre') → j ∈ pre := by
+  obtain ⟨bound, hbound, hbefore⟩ := (footprint s).scopes_eq last hnd hio
+  have hinpre : ∀ j, (∃ pre' post', (footprint s).order = pre' ++ i :: post' ∧ j ∈ pre') → j ∈ pre := by
     rintro j ⟨pre', post', horder', hj⟩
     have hnd' := hnd
     rw [horder] at hnd'
     rw [split_unique hnd' (horder.symm.trans horder')]
     exact hj
-  have hbefore' : ∀ j ∈ pre, bound j = (plan s).scopes last j :=
+  have hbefore' : ∀ j ∈ pre, bound j = (footprint s).scopes last j :=
     fun j hj => hbefore j ⟨pre, post, horder, hj⟩
   have hipre : i ∉ pre := by
     intro hm
@@ -800,12 +800,12 @@ theorem plan_left_passes {s : Statement} {X Y : Db} {last : Option (List (List V
         cases hp : (s.core k).parent with
         | none => exact absurd hp hpar
         | some _ => exact ho j' h2 hab
-  have haround : HeldAround s (plan s).state i b := by
+  have haround : HeldAround s (footprint s).state i b := by
     refine ⟨fun j rj hji hnames hbj => ?_, hnamed⟩
     have hg := hb j rj hbj
-    obtain ⟨h1, h2⟩ := planTest_parts hg
+    obtain ⟨h1, h2⟩ := footprintTest_parts hg
     have hlisted := OnNames.listed hwf hnames
-    have hjo := (plan_order s).2 _ (s.core_lt hlisted) j hlisted
+    have hjo := (footprint_order s).2 _ (s.core_lt hlisted) j hlisted
     exact ⟨(scopes_parts last _ hjo h1).1, fun hread => ⟨Y, h2 hread⟩⟩
   have hw' : s.Within k o (b.set i (some r)) := fun j hj => by
     have hji : j ≠ i := fun e => hj (e ▸ hi)
@@ -819,25 +819,25 @@ theorem plan_left_passes {s : Statement} {X Y : Db} {last : Option (List (List V
       rcases List.mem_append.mp hj with hj | hj
       · exact hbd j hj hab
       · exact absurd (List.mem_singleton.mp hj) hji
-  have hpreTake : (plan s).order.take pre.length = pre := by rw [horder, List.take_append_length]
+  have hpreTake : (footprint s).order.take pre.length = pre := by rw [horder, List.take_append_length]
   -- The rows of the items placed before `i` pass their tests in a binding
   -- that matters of an arm of a subquery of `i`'s ON.
   have hallq : ∀ cd ∈ (s.core k).onOf i, ∀ q' ∈ cd.queries, ∀ k' ∈ (s.query q').arms, ∀ g', f = g' + 1 →
       ∀ Z', (Z' = X ∨ Z' = Y) →
       ∀ b'' ∈ coreBindings s Z' (evalQuery s Z' g') (b.set i (some r)) k',
-      (plan s).windowPasses s Y k' b'' = true →
-      ∀ j r', j ∈ pre → b'' j = some r' → planTest s Y last j r' = true := by
+      (footprint s).windowPasses s Y k' b'' = true →
+      ∀ j r', j ∈ pre → b'' j = some r' → footprintTest s Y last j r' = true := by
     intro cd hcd q' hq' k' harm g' hg' Z' hZ' b'' hb'' hwin j r' hj hr'
     have hsub := Core.onOf_queries hcd hq'
     have hqq := s.wellFormed_nested hwf (s.query_lt hk) hk (List.mem_append_right _ hsub)
-    refine plan_kept_rows base pre.length Z' hZ' g' (by omega) q' (by omega) (b.set i (some r))
+    refine footprint_kept_rows base pre.length Z' hZ' g' (by omega) q' (by omega) (b.set i (some r))
       (s.outer_subOn hwf hk ho hw' hbd' hcd hq')
       (fun j rj hj hrj => by
         rw [hpreTake] at hj
         have hji : j ≠ i := fun e => hipre (e ▸ hj)
         rw [hset j hji] at hrj
         exact hb j rj hrj) k' harm b'' hb''
-      (relevant_of_all (queryTest_sub hwf (plan s) ((plan s).scopes last) ((plan s).innerScope last) (lookupRows s Y) hsub) _ _)
+      (relevant_of_all (queryTest_sub hwf (footprint s) ((footprint s).scopes last) ((footprint s).innerScope last) (lookupRows s Y) hsub) _ _)
       (fun he => absurd (he ▸ List.mem_append_right _ hsub) (s.wellFormed_root hwf k)) hwin j r'
       (by rw [hpreTake]; exact hj) hr'
   -- A partner `i`'s ON gives, placed before `i`, finds its row.
@@ -845,14 +845,14 @@ theorem plan_left_passes {s : Statement} {X Y : Db} {last : Option (List (List V
       (∀ d pc, e.via = some (d, pc) → e.nested = true → d ∈ pre) →
       e.OnPartner s i → e.HoldsIn s Z f (b.set i (some r)) →
       ∃ r', r' ∈ lookupRows s Y e.partner ∧
-        ((plan s).scopes last e.partner).passes (lookupRows s Y) r' = true ∧
+        ((footprint s).scopes last e.partner).passes (lookupRows s Y) r' = true ∧
         e.value.eval r' = e.memberValue.eval r ∧
         ((e.memberValue.eval r).isSome = true ∨ e.nulls = true) ∧
         (e.nested = false → b e.partner = some r') := by
     intro e hm hp hvp ⟨hread, hplain, hnest, hvia⟩ hh
     have hpi : e.partner ≠ i := fun he => hipre (he ▸ hp)
     suffices h : ∃ r', r' ∈ lookupRows s Y e.partner ∧
-        ((plan s).scopes last e.partner).passes (lookupRows s Y) r' = true ∧
+        ((footprint s).scopes last e.partner).passes (lookupRows s Y) r' = true ∧
         e.value.eval r' = e.memberValue.eval r ∧
         ((e.memberValue.eval r).isSome = true ∨ e.nulls = true) ∧
         (e.nested = false → (b.set i (some r)) e.partner = some r') by
@@ -873,7 +873,7 @@ theorem plan_left_passes {s : Statement} {X Y : Db} {last : Option (List (List V
       -- passes the column on from.
       obtain ⟨hps, hsame, hother⟩ := (hvia d pc hv).1 hnt
       have hdp := hvp d pc hv hnt
-      have hpTake : e.partner ∈ (plan s).order.take pre.length := by rw [hpreTake]; exact hp
+      have hpTake : e.partner ∈ (footprint s).order.take pre.length := by rw [hpreTake]; exact hp
       have hdl := hps.listed
       rw [hm] at hrow
       rcases hrow with ⟨hdk, rd, hrd, hcell⟩ | ⟨hdk, g', hg', b', hb', hgr, rd, hrd, hcell⟩
@@ -895,7 +895,7 @@ theorem plan_left_passes {s : Statement} {X Y : Db} {last : Option (List (List V
             have hqd : qd ∈ s.nestedQueries k :=
               List.mem_append_left _ (List.mem_filterMap.mpr ⟨d, hdl, by simp [hkind]⟩)
             have hqq := s.wellFormed_nested hwf (s.query_lt hk) hk hqd
-            refine plan_kept_rows base pre.length Z hZ g'' (by omega) qd (by omega) (s.outerOf k o)
+            refine footprint_kept_rows base pre.length Z hZ g'' (by omega) qd (by omega) (s.outerOf k o)
               (s.outer_derived hwf hk ho hdl hkind) (fun j rj _ hrj => ?_) a ha b'' hb'' hrel''
               (fun he => absurd (he ▸ hqd) (s.wellFormed_root hwf k))
               (windowPasses_derived hwf hdl hkind ha Y b'') _ rp hpTake hrp
@@ -906,7 +906,7 @@ theorem plan_left_passes {s : Statement} {X Y : Db} {last : Option (List (List V
       · -- The derived item sits in an arm of a subquery of `i`'s ON.
         obtain ⟨cd, hcd, q', hq', harm⟩ := hother hdk
         rw [hcorei] at hcd
-        have hdo : d ∈ (plan s).order := by rw [horder]; exact List.mem_append_left _ hdp
+        have hdo : d ∈ (footprint s).order := by rw [horder]; exact List.mem_append_left _ hdp
         have hwd := nested_windowPasses base hZ hdp hdo rfl (hallq cd hcd q' hq' _ harm g' hg') hb' hgr
         have htd := hallq cd hcd q' hq' _ harm g' hg' Z hZ b' hb' hwd d rd hdp hrd
         have hsub := Core.onOf_queries hcd hq'
@@ -916,7 +916,7 @@ theorem plan_left_passes {s : Statement} {X Y : Db} {last : Option (List (List V
             have hqd : qd ∈ s.nestedQueries (s.item d).core :=
               List.mem_append_left _ (List.mem_filterMap.mpr ⟨d, hdl, by simp [hkind]⟩)
             have hqq' := s.wellFormed_nested hwf (s.query_lt harm) harm hqd
-            refine plan_kept_rows base pre.length Z hZ g'' (by omega) qd (by omega)
+            refine footprint_kept_rows base pre.length Z hZ g'' (by omega) qd (by omega)
               (s.outerOf (s.item d).core (b.set i (some r)))
               (s.outer_derived hwf harm (s.outer_subOn hwf hk ho hw' hbd' hcd hq') hdl hkind)
               (fun j rj hj hrj => ?_) a ha b'' hb'' hrel''
@@ -956,53 +956,53 @@ theorem plan_left_passes {s : Statement} {X Y : Db} {last : Option (List (List V
       exact ⟨rp, by rw [hset _ hpi]; exact hrp, by rw [hval, hcp]⟩
   -- Each membership and each side of a kept OR reads through derived items
   -- placed before the item.
-  have hvm : ∀ m ∈ ((plan s).state.items i).memberships, ∀ d pc, m.via = some (d, pc) →
+  have hvm : ∀ m ∈ ((footprint s).state.items i).memberships, ∀ d pc, m.via = some (d, pc) →
       m.nested = true → d ∈ pre :=
     fun m hmm d pc hv hn => by
-      obtain ⟨pre', post', h', hb'⟩ := (plan_before s i).1 m hmm
+      obtain ⟨pre', post', h', hb'⟩ := (footprint_before s i).1 m hmm
       exact hinpre d ⟨pre', post', h', hb'.2 d pc hv hn⟩
-  have hvs : ∀ sides ∈ ((plan s).state.items i).either, ∀ side ∈ sides, ∀ e ∈ side.edges,
+  have hvs : ∀ sides ∈ ((footprint s).state.items i).either, ∀ side ∈ sides, ∀ e ∈ side.edges,
       ∀ d pc, e.via = some (d, pc) → e.nested = true → d ∈ pre :=
     fun sides hs side hside e he d pc hv hn => by
-      obtain ⟨pre', post', h', hb'⟩ := (plan_before s i).2 sides hs side hside e he
+      obtain ⟨pre', post', h', hb'⟩ := (footprint_before s i).2 sides hs side hside e he
       exact hinpre d ⟨pre', post', h', hb'.2 d pc hv hn⟩
-  have hscope : ((plan s).scopes last i).passes (lookupRows s Y) r = true := by
+  have hscope : ((footprint s).scopes last i).passes (lookupRows s Y) r = true := by
     rw [hbound]
     refine scopeAt_passes (fun t ht => hH.term i t hl ht Z f b r honAt)
       (fun t ht => hH.carried i t hl ht Z f b r honAt haround) (fun m hmm => ?_)
       (fun q e0 he0 hq hn0 hp0 _ => ?_) (fun sides hsides => ?_)
       (fun sorted values found hs _ hf => ?_)
-    · have hme := plan_membersEdges s i m hmm
-      have hmi := ((plan_nestedOK s).2.1 i m hmm).1
-      have hp := hinpre _ ((plan_placedBefore s i).1 m hmm)
+    · have hme := footprint_membersEdges s i m hmm
+      have hmi := ((footprint_nestedOK s).2.1 i m hmm).1
+      have hp := hinpre _ ((footprint_placedBefore s i).1 m hmm)
       rw [membershipScope_congr (hbefore' _ hp)]
       obtain ⟨hpart, hholds⟩ := hH.edges i hl m hme hmi
       obtain ⟨r', hr', hsc, hv, hn, _⟩ := hpartner m hmi hp (hvm m hmm) hpart (hholds Z f b r honAt)
       exact membershipScope_passes hr' hsc hv hn
     · subst hq
-      have hme := plan_membersEdges s i e0 he0
-      have hmi := ((plan_nestedOK s).2.1 i e0 he0).1
-      have hp := hinpre _ ((plan_placedBefore s i).1 e0 he0)
+      have hme := footprint_membersEdges s i e0 he0
+      have hmi := ((footprint_nestedOK s).2.1 i e0 he0).1
+      have hp := hinpre _ ((footprint_placedBefore s i).1 e0 he0)
       obtain ⟨hpart, hholds⟩ := hH.edges i hl e0 hme hmi
       obtain ⟨r0, hr0, hsc0, _, _, hb0⟩ := hpartner e0 hmi hp (hvm e0 he0) hpart (hholds Z f b r honAt)
       have hbq := hb0 hn0
       refine ⟨r0, hr0, by rw [hbefore' _ hp]; exact hsc0, fun e he hqe hne hpe _ => ?_⟩
-      have hme' := plan_membersEdges s i e he
-      have hmi' := ((plan_nestedOK s).2.1 i e he).1
-      have hp' := hinpre _ ((plan_placedBefore s i).1 e he)
+      have hme' := footprint_membersEdges s i e he
+      have hmi' := ((footprint_nestedOK s).2.1 i e he).1
+      have hp' := hinpre _ ((footprint_placedBefore s i).1 e he)
       obtain ⟨hpart', hholds'⟩ := hH.edges i hl e hme' hmi'
       obtain ⟨r1, _, _, hv1, hn1, hb1⟩ := hpartner e hmi' hp' (hvm e he) hpart' (hholds' Z f b r honAt)
       have := hb1 hne
       rw [hqe, hbq] at this
       obtain rfl := Option.some.inj this
       exact ⟨hv1, hn1⟩
-    · have hors := (plan_lookups hwf).2.2.1 i sides hsides
+    · have hors := (footprint_lookups hwf).2.2.1 i sides hsides
       obtain ⟨hsd, hholds⟩ := hH.ors i hl sides hors
       obtain ⟨side, hside, hterms, hedges⟩ := hholds Z f b r honAt
       refine ⟨side, hside, sideScope_passes (fun t ht => by have := hterms t ht; rwa [hbi] at this)
         fun e he => ?_⟩
       obtain ⟨hmem, hpart⟩ := hsd side hside e he
-      have hp := hinpre _ ((plan_placedBefore s i).2 sides hsides side hside e he)
+      have hp := hinpre _ ((footprint_placedBefore s i).2 sides hsides side hside e he)
       rw [hbefore' _ hp]
       obtain ⟨r', hr', hsc, hv, hn, _⟩ := hpartner e hmem hp (hvs sides hsides side hside e he) hpart
         (hedges e he)
@@ -1011,22 +1011,22 @@ theorem plan_left_passes {s : Statement} {X Y : Db} {last : Option (List (List V
       obtain ⟨_, _, _, hleft⟩ := Limit.run_facts hwf hs (List.of_mem_zip hpr).1
       simp only at hri
       rw [hri] at hleft
-      unfold planLeft at hl
+      unfold footprintLeft at hl
       rw [hleft] at hl
       cases hl
   have hleft : (s.item i).left = true := by
-    have := plan_leftOn s hl
+    have := footprint_leftOn s hl
     simpa [Statement.alwaysBound] using this
-  have hst : (plan s).scopeTest ((plan s).scopes last) ((plan s).innerScope last) (lookupRows s Y)
+  have hst : (footprint s).scopeTest ((footprint s).scopes last) ((footprint s).innerScope last) (lookupRows s Y)
       i r = true := by
-    unfold Planned.scopeTest
-    rw [hscope, windowScope_left hleft, innerScope_left (by unfold planLeft at hl; exact hl)]
+    unfold Footprint.scopeTest
+    rw [hscope, windowScope_left hleft, innerScope_left (by unfold footprintLeft at hl; exact hl)]
     simp only [RScope.passes, Bool.true_and]
     refine List.all_eq_true.mpr fun e he => ?_
     by_cases hm : e.member = i
-    · have := (plan_pushed s he).1
+    · have := (footprint_pushed s he).1
       rw [hm] at this
-      unfold planLeft at hl
+      unfold footprintLeft at hl
       rw [this] at hl
       cases hl
     · simp [hm]
@@ -1057,12 +1057,12 @@ theorem plan_left_passes {s : Statement} {X Y : Db} {last : Option (List (List V
       · have hne : qi ≠ s.root := fun e => s.wellFormed_root hwf k (e ▸ hqi)
         have hagree := base.agree f (Nat.le_refl f) qi (by omega) hne Bind.empty
           (outer_readable hwf hilt hkind hread) (Passes.empty _)
-        have hmem : r ∈ (evalQuery s _ f Bind.empty qi).filter (planRel s Y last qi) :=
+        have hmem : r ∈ (evalQuery s _ f Bind.empty qi).filter (footprintRel s Y last qi) :=
           List.mem_filter.mpr ⟨hr', queryTest_of_scope hwf hi hkind hst⟩
         rw [hagree] at hmem
         exact (List.mem_filter.mp hmem).1
       · exact hr'
-  unfold planTest Planned.itemTest
+  unfold footprintTest Footprint.itemTest
   rw [hst, Bool.true_and]
   cases hread : (s.item i).readable
   · rfl

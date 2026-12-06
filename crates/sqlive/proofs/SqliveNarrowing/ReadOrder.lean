@@ -1,12 +1,12 @@
 import SqliveNarrowing.Tests
 
-/-! The order the planner reads cores in (`Statement.readOrder`). A core sits
+/-! The order the footprint builder reads cores in (`Statement.readOrder`). A core sits
 below core `a` when it is an arm of a query `a` reads, a derived item's or a
 subquery's, at any depth (`Statement.Below`). A well-formed statement is a
 tree: each core is an arm of one query, and one core reads each query, so a
 core sits directly below one core at most, and the cores a core sits below
-lie on one chain. `readOrder_postorder` proves that the planner reads each
-core once, and never reads a core after a core it sits below: the planner
+lie on one chain. `readOrder_postorder` proves that the footprint builder reads each
+core once, and never reads a core after a core it sits below: the footprint builder
 reads the cores below a core before the core itself. -/
 namespace SqliveNarrowing
 
@@ -132,7 +132,7 @@ theorem Statement.rootArms_apart {s : Statement} (hwf : s.wellFormed = true) {c1
     · exact hup h1 hb
     · exact hup h2 hb
 
-/-- The cores directly below core `k`, in the order the planner reads them:
+/-- The cores directly below core `k`, in the order the footprint builder reads them:
 its derived items' queries' arms, then its subqueries'. -/
 theorem Statement.readOrder_go_succ (s : Statement) (f k : Nat) :
     Statement.readOrder.go s (f + 1) k =
@@ -208,7 +208,7 @@ theorem Statement.readOrder_go {s : Statement} (hwf : s.wellFormed = true) :
         have hya := hmem c (harm c hc) y hyc
         exact ⟨fun e => (e ▸ hya).irrefl hwf, fun hb => (hb.trans hya).irrefl hwf⟩
 
-/-- The planner reads each core once, and never reads a core after a core
+/-- The footprint builder reads each core once, and never reads a core after a core
 it sits below. -/
 theorem readOrder_postorder {s : Statement} (hwf : s.wellFormed = true) :
     s.readOrder.Pairwise fun y x => y ≠ x ∧ ¬s.Below x y := by

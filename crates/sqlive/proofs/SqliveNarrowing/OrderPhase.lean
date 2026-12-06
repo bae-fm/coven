@@ -1,20 +1,20 @@
 import SqliveNarrowing.ReadPhase
 
-/-! What the planner's state says once it has placed every item. As the
-planner places an item, it takes the item's edges to items placed before it
+/-! What the footprint builder's state says once it has placed every item. As the
+footprint builder places an item, it takes the item's edges to items placed before it
 as memberships, which the invariant doesn't speak of, and passes them into
 the item's arms when the item is derived. A passed edge joins the state's
 pushed edges, which the invariant leaves alone, and makes its target an inner
 join's where a row of NULLs fails it: a binding of the arm that matters holds,
 in the column the arm passes on, the value of a row the derived item's test
 keeps, which the test keeps only where the edge's member column holds a
-value, so the target has a row there. So the planned state says only what
-holds of each binding a core keeps that matters (`plan_sem`), and a row
+value, so the target has a row there. So the built state says only what
+holds of each binding a core keeps that matters (`footprint_sem`), and a row
 a derived item's query's test keeps passes the derived item's term and
 holds a value in each member column its memberships and passed edges
-compare by `=`, so the tests the planner's scopes give are such tests
-(`plan_semTests`). Each item's memberships are edges of the planned state
-(`plan_membersEdges`), so the invariant speaks of them. -/
+compare by `=`, so the tests the footprint builder's scopes give are such tests
+(`footprint_semTests`). Each item's memberships are edges of the built state
+(`footprint_membersEdges`), so the invariant speaks of them. -/
 namespace SqliveNarrowing
 
 attribute [local instance] Classical.propDecidable
@@ -263,10 +263,10 @@ theorem ordered_termGrows (s : Statement) :
     · rw [heq]
       exact (ordered_placed_termGrows s st order next).trans (ordered_termGrows s fuel all _ _ _)
 
-/-- What a row that matters to derived item `d` holds in the planned state
+/-- What a row that matters to derived item `d` holds in the built state
 `Fin`: its term, and a value in the member column of each of its memberships
 and passed edges that a row of NULLs fails. -/
-def Planned.Good (Fin : PState) (d : Nat) (r : Row) : Prop :=
+def Footprint.Good (Fin : PState) (d : Nat) (r : Row) : Prop :=
   (∀ u, (Fin.items d).term = some u → u.holds (some r) = true) ∧
   ∀ e, (e ∈ (Fin.items d).memberships ∨ (e ∈ Fin.pushed ∧ e.member = d)) → e.nulls = false →
     (e.memberValue.eval r).isSome = true
@@ -275,7 +275,7 @@ def Planned.Good (Fin : PState) (d : Nat) (r : Row) : Prop :=
 theorem PState.Sem.placed {s : Statement} (h : s.wellFormed = true) {rel : Nat → Row → Bool}
     {Fin : PState}
     (hrel : ∀ d q v, d ∈ (s.core (s.item d).core).items → (s.item d).kind = .derived q v →
-      (s.query q).limit = none → (s.query q).offset = none → ∀ r, rel q r = true → Planned.Good Fin d r)
+      (s.query q).limit = none → (s.query q).offset = none → ∀ r, rel q r = true → Footprint.Good Fin d r)
     {st : PState} (hs : st.Sem s (endCls s rel)) (order : List Nat) {next : Nat}
     (hnext : next ∈ (s.core (s.item next).core).items)
     (hfin : (ordered.placed s st order next).Grows Fin) :
@@ -301,7 +301,7 @@ theorem PState.Sem.placed {s : Statement} (h : s.wellFormed = true) {rel : Nat �
   have hfin := (PushDown.pushOrs_grows s _ _ _).trans hfin
   refine PState.Sem.pushOrs ?_ _ _
   refine PState.Sem.pushEdges h (fun _ _ _ _ hb => hb.1) (Fin := Fin)
-    (Src := fun d => d ∈ (s.core (s.item d).core).items) (Good := Planned.Good Fin)
+    (Src := fun d => d ∈ (s.core (s.item d).core).items) (Good := Footprint.Good Fin)
     (fun i r hg e he hm => hg.2 e (Or.inr ⟨he, hm⟩)) ?_ ?_ s.fuel s.fuel _ next _ hnext hs' hpass hfin ?_
   · intro Z f k b d q v hdl hkind hk hwin hlim hoff hb
     obtain ⟨r, hr, hcells⟩ := relevant_cells (hb.2 q hk) hwin
@@ -318,7 +318,7 @@ theorem PState.Sem.placed {s : Statement} (h : s.wellFormed = true) {rel : Nat �
 theorem PState.Sem.ordered_go {s : Statement} (h : s.wellFormed = true) {rel : Nat → Row → Bool}
     {Fin : PState}
     (hrel : ∀ d q v, d ∈ (s.core (s.item d).core).items → (s.item d).kind = .derived q v →
-      (s.query q).limit = none → (s.query q).offset = none → ∀ r, rel q r = true → Planned.Good Fin d r) :
+      (s.query q).limit = none → (s.query q).offset = none → ∀ r, rel q r = true → Footprint.Good Fin d r) :
     ∀ (fuel : Nat) (all : List Nat) (st : PState) (order waited : List Nat),
       (∀ i ∈ all, i ∈ (s.core (s.item i).core).items) → st.Sem s (endCls s rel) →
       (ordered.go s fuel all st order waited).1.Grows Fin →
@@ -348,28 +348,28 @@ theorem ordered_carriedGrows (s : Statement) :
     · rw [heq]
       exact (ordered_placed_carriedGrows s st order next).trans (ordered_carriedGrows s fuel all _ _ _)
 
-/-- The planned state says only what holds of each binding a core keeps that
+/-- The built state says only what holds of each binding a core keeps that
 matters to its query's test, when a row each derived item's query's test
-keeps is one that matters to the derived item in the planned state. -/
-theorem plan_sem {s : Statement} (h : s.wellFormed = true) {rel : Nat → Row → Bool}
+keeps is one that matters to the derived item in the built state. -/
+theorem footprint_sem {s : Statement} (h : s.wellFormed = true) {rel : Nat → Row → Bool}
     (hrel : ∀ d q v, d ∈ (s.core (s.item d).core).items → (s.item d).kind = .derived q v →
-      (s.query q).limit = none → (s.query q).offset = none → ∀ r, rel q r = true → Planned.Good (plan s).state d r)
+      (s.query q).limit = none → (s.query q).offset = none → ∀ r, rel q r = true → Footprint.Good (footprint s).state d r)
     (hrelC : ∀ d q v, d ∈ (s.core (s.item d).core).items → (s.item d).kind = .derived q v →
       (s.query q).limit = none → (s.query q).offset = none → ∀ r, rel q r = true →
-      ∀ u, ((plan s).state.items d).carried = some u → u.holds (some r) = true) :
-    (plan s).state.Sem s (endCls s rel) := by
-  have hread := plan_readSem h (rel := rel) (Fin := (plan s).state)
+      ∀ u, ((footprint s).state.items d).carried = some u → u.holds (some r) = true) :
+    (footprint s).state.Sem s (endCls s rel) := by
+  have hread := footprint_readSem h (rel := rel) (Fin := (footprint s).state)
     (fun d q v hd hk hl ho r hr u hu => (hrel d q v hd hk hl ho r hr).1 u hu) hrelC
     (ordered_termGrows s _ _ _ _ _) (ordered_carriedGrows s _ _ _ _ _)
-  unfold plan ordered
+  unfold footprint ordered
   simp only
-  refine PState.Sem.ordered_go h (Fin := (plan s).state) hrel _ _ _ _ _ (fun i hi => ?_)
+  refine PState.Sem.ordered_go h (Fin := (footprint s).state) hrel _ _ _ _ _ (fun i hi => ?_)
     (hread.weaken fun _ _ _ _ hb => ⟨hb.1, fun _ => hb.2⟩) (PState.Grows.refl _)
   obtain ⟨k, hk, hik⟩ := List.mem_flatMap.mp hi
   rw [((s.wellFormed_parts h).items k (List.mem_range.mp hk) i hik).2]
   exact hik
 
-/-! A row the planner's tests keep. -/
+/-! A row the footprint builder's tests keep. -/
 
 theorem foldl_both_passes_acc {α : Type} {rowsOf : Nat → List Row} {r : Row} (g : α → RScope) :
     ∀ (l : List α) (acc : RScope), (l.foldl (fun acc a => acc.both (g a)) acc).passes rowsOf r = true →
@@ -408,11 +408,11 @@ theorem foldl_either_parts {rowsOf : Nat → List Row} {r : Row} :
 /-- A row a side's scope passes passes each of its terms, and the rows each of
 its edges joins. -/
 theorem sideScope_parts {bound : Nat → RScope} {rowsOf : Nat → List Row} {side : Side} {r : Row}
-    (h : (Planned.sideScope bound side).passes rowsOf r = true) :
+    (h : (Footprint.sideScope bound side).passes rowsOf r = true) :
     (∀ t ∈ side.terms, t.holds (some r) = true) ∧
       ∀ m ∈ side.edges,
         (RScope.joined m.memberValue m.partner m.value (bound m.partner) m.nulls).passes rowsOf r = true := by
-  unfold Planned.sideScope at h
+  unfold Footprint.sideScope at h
   refine ⟨fun t ht => ?_, foldl_both_passes_each
     (fun m : Edge => RScope.joined m.memberValue m.partner m.value (bound m.partner) m.nulls) _ _ h⟩
   have hterms := foldl_both_passes_acc
@@ -423,26 +423,26 @@ theorem sideScope_parts {bound : Nat → RScope} {rowsOf : Nat → List Row} {si
 /-- A row an item's scope passes passes what the item's terms and carried
 terms say of it, each of its memberships' scopes, and a side of each OR the
 item keeps. -/
-theorem scopeAt_parts {p : Planned} {last : Option (List (List Value))} {bound : Nat → RScope}
+theorem scopeAt_parts {p : Footprint} {last : Option (List (List Value))} {bound : Nat → RScope}
     {rowsOf : Nat → List Row} {i : Nat} {r : Row}
     (h : (p.scopeAt last bound i).passes rowsOf r = true) :
     (∀ t, (p.state.items i).term = some t → t.holds (some r) = true) ∧
       (∀ t, (p.state.items i).carried = some t → t.holds (some r) = true) ∧
-      (∀ m ∈ (p.state.items i).memberships, (Planned.membershipScope bound m).passes rowsOf r = true) ∧
+      (∀ m ∈ (p.state.items i).memberships, (Footprint.membershipScope bound m).passes rowsOf r = true) ∧
       ∀ sides ∈ (p.state.items i).either, sides ≠ [] →
-        ∃ side ∈ sides, (Planned.sideScope bound side).passes rowsOf r = true := by
+        ∃ side ∈ sides, (Footprint.sideScope bound side).passes rowsOf r = true := by
   have heach : ∀ (l : List (List Side)) (acc : RScope),
       (l.foldl (fun scope sides =>
-        match sides.map (Planned.sideScope bound) with
+        match sides.map (Footprint.sideScope bound) with
         | [] => scope
         | first :: rest => scope.both (rest.foldl RScope.either first)) acc).passes rowsOf r = true →
       (∀ (l : List (List Side)) (acc : RScope),
         (l.foldl (fun scope sides =>
-          match sides.map (Planned.sideScope bound) with
+          match sides.map (Footprint.sideScope bound) with
           | [] => scope
           | first :: rest => scope.both (rest.foldl RScope.either first)) acc).passes rowsOf r = true →
         acc.passes rowsOf r = true) →
-      ∀ sides ∈ l, sides ≠ [] → ∃ side ∈ sides, (Planned.sideScope bound side).passes rowsOf r = true := by
+      ∀ sides ∈ l, sides ≠ [] → ∃ side ∈ sides, (Footprint.sideScope bound side).passes rowsOf r = true := by
     intro l
     induction l with
     | nil => intro _ _ _ sides hs; cases hs
@@ -450,7 +450,7 @@ theorem scopeAt_parts {p : Planned} {last : Option (List (List Value))} {bound :
       intro acc h hacc sides hs hne
       rcases List.mem_cons.mp hs with rfl | hs
       · have hstep := hacc l _ h
-        cases hm : sides.map (Planned.sideScope bound) with
+        cases hm : sides.map (Footprint.sideScope bound) with
         | nil => exact absurd (List.map_eq_nil_iff.mp hm) hne
         | cons a rest =>
           simp only [hm] at hstep
@@ -462,7 +462,7 @@ theorem scopeAt_parts {p : Planned} {last : Option (List (List Value))} {bound :
       · exact ih _ h hacc sides hs hne
   have heither : ∀ (l : List (List Side)) (acc : RScope),
       (l.foldl (fun scope sides =>
-        match sides.map (Planned.sideScope bound) with
+        match sides.map (Footprint.sideScope bound) with
         | [] => scope
         | first :: rest => scope.both (rest.foldl RScope.either first)) acc).passes rowsOf r = true →
       acc.passes rowsOf r = true := by
@@ -477,7 +477,7 @@ theorem scopeAt_parts {p : Planned} {last : Option (List (List Value))} {bound :
       · exact this
       · rw [Limit.passes_both, Bool.and_eq_true] at this
         exact this.1
-  unfold Planned.scopeAt at h
+  unfold Footprint.scopeAt at h
   simp only at h
   have hall : ∀ found : RScope, ∀ sc : RScope, (sc.both found).passes rowsOf r = true →
       sc.passes rowsOf r = true := by
@@ -485,11 +485,11 @@ theorem scopeAt_parts {p : Planned} {last : Option (List (List Value))} {bound :
     rw [Limit.passes_both, Bool.and_eq_true] at h
     exact h.1
   have hfold : ((p.state.items i).either.foldl (fun scope sides =>
-      match sides.map (Planned.sideScope bound) with
+      match sides.map (Footprint.sideScope bound) with
       | [] => scope
       | first :: rest => scope.both (rest.foldl RScope.either first))
-      ((Planned.groupScopes bound (p.state.items i).memberships).foldl RScope.both
-        ((p.state.items i).memberships.foldl (fun scope m => scope.both (Planned.membershipScope bound m))
+      ((Footprint.groupScopes bound (p.state.items i).memberships).foldl RScope.both
+        ((p.state.items i).memberships.foldl (fun scope m => scope.both (Footprint.membershipScope bound m))
           ((((p.state.items i).term.map STerm.bind).getD .all).both
             (((p.state.items i).carried.map STerm.bind).getD .all))))).passes rowsOf r = true := by
     split at h
@@ -513,9 +513,9 @@ theorem scopeAt_parts {p : Planned} {last : Option (List (List Value))} {bound :
 /-- A row a membership's scope passes holds a value in the member's value,
 unless the membership compares by `IS`. -/
 theorem membershipScope_value {bound : Nat → RScope} {rowsOf : Nat → List Row} {m : Edge} {r : Row}
-    (h : (Planned.membershipScope bound m).passes rowsOf r = true) (hn : m.nulls = false) :
+    (h : (Footprint.membershipScope bound m).passes rowsOf r = true) (hn : m.nulls = false) :
     (m.memberValue.eval r).isSome = true := by
-  unfold Planned.membershipScope at h
+  unfold Footprint.membershipScope at h
   simp only at h
   split at h
   · rename_i mc c hmv _
@@ -536,26 +536,26 @@ theorem membershipScope_value {bound : Nat → RScope} {rowsOf : Nat → List Ro
     · cases h1
 
 /-- A row of a derived item's query, with no LIMIT and no OFFSET, that the
-query's test keeps is one that matters to the derived item in the planned
+query's test keeps is one that matters to the derived item in the built
 state: the derived item's scope and pushed edges pass it. -/
 theorem queryTest_good {s : Statement} (last : Option (List (List Value)))
     (rowsOf : Nat → List Row) {d q : Nat} {v : Bool} (hd : d ∈ (s.core (s.item d).core).items)
     (hkind : (s.item d).kind = .derived q v) (hlim : (s.query q).limit = none)
     (hoff : (s.query q).offset = none) {r : Row}
-    (hr : (plan s).queryTest s ((plan s).scopes last) ((plan s).innerScope last) rowsOf q r = true) :
-    Planned.Good (plan s).state d r := by
+    (hr : (footprint s).queryTest s ((footprint s).scopes last) ((footprint s).innerScope last) rowsOf q r = true) :
+    Footprint.Good (footprint s).state d r := by
   have hdk : (s.item d).core < s.cores.length := s.core_lt hd
-  have htest : (plan s).scopeTest ((plan s).scopes last) ((plan s).innerScope last) rowsOf d r = true := by
-    simp only [Planned.queryTest, hlim, hoff, Option.isSome_none, Bool.or_false, Bool.false_or,
+  have htest : (footprint s).scopeTest ((footprint s).scopes last) ((footprint s).innerScope last) rowsOf d r = true := by
+    simp only [Footprint.queryTest, hlim, hoff, Option.isSome_none, Bool.or_false, Bool.false_or,
       List.all_eq_true, List.mem_range] at hr
     have := hr _ hdk d hd
     simp only [hkind, bne_self_eq_false, Bool.false_or] at this
     exact this
-  simp only [Planned.scopeTest, Bool.and_eq_true, List.all_eq_true, Bool.or_eq_true, bne_iff_ne,
+  simp only [Footprint.scopeTest, Bool.and_eq_true, List.all_eq_true, Bool.or_eq_true, bne_iff_ne,
     ne_eq] at htest
   obtain ⟨⟨⟨hsc, _⟩, _⟩, hpushed⟩ := htest
-  obtain ⟨hnd, hall⟩ := plan_order s
-  obtain ⟨bound, hbound, _⟩ := (plan s).scopes_eq last hnd (hall _ hdk d hd)
+  obtain ⟨hnd, hall⟩ := footprint_order s
+  obtain ⟨bound, hbound, _⟩ := (footprint s).scopes_eq last hnd (hall _ hdk d hd)
   rw [hbound] at hsc
   obtain ⟨hterm, _, hmem, _⟩ := scopeAt_parts hsc
   refine ⟨hterm, fun e he hn => ?_⟩
@@ -572,25 +572,25 @@ theorem queryTest_carried {s : Statement} (last : Option (List (List Value)))
     (rowsOf : Nat → List Row) {d q : Nat} {v : Bool} (hd : d ∈ (s.core (s.item d).core).items)
     (hkind : (s.item d).kind = .derived q v) (hlim : (s.query q).limit = none)
     (hoff : (s.query q).offset = none) {r : Row}
-    (hr : (plan s).queryTest s ((plan s).scopes last) ((plan s).innerScope last) rowsOf q r = true) :
-    ∀ u, ((plan s).state.items d).carried = some u → u.holds (some r) = true := by
+    (hr : (footprint s).queryTest s ((footprint s).scopes last) ((footprint s).innerScope last) rowsOf q r = true) :
+    ∀ u, ((footprint s).state.items d).carried = some u → u.holds (some r) = true := by
   have hdk : (s.item d).core < s.cores.length := s.core_lt hd
-  simp only [Planned.queryTest, hlim, hoff, Option.isSome_none, Bool.or_false, Bool.false_or,
+  simp only [Footprint.queryTest, hlim, hoff, Option.isSome_none, Bool.or_false, Bool.false_or,
     List.all_eq_true, List.mem_range] at hr
   have := hr _ hdk d hd
-  simp only [hkind, bne_self_eq_false, Bool.false_or, Planned.scopeTest, Bool.and_eq_true] at this
-  obtain ⟨hnd, hall⟩ := plan_order s
-  obtain ⟨bound, hbound, _⟩ := (plan s).scopes_eq last hnd (hall _ hdk d hd)
+  simp only [hkind, bne_self_eq_false, Bool.false_or, Footprint.scopeTest, Bool.and_eq_true] at this
+  obtain ⟨hnd, hall⟩ := footprint_order s
+  obtain ⟨bound, hbound, _⟩ := (footprint s).scopes_eq last hnd (hall _ hdk d hd)
   have hsc := this.1.1.1
   rw [hbound] at hsc
   exact (scopeAt_parts hsc).2.1
 
-/-- The planned state says only what holds of each binding a core keeps that
-matters to its query's test, the test the planner's scopes give. -/
-theorem plan_semTests {s : Statement} (h : s.wellFormed = true) (last : Option (List (List Value)))
+/-- The built state says only what holds of each binding a core keeps that
+matters to its query's test, the test the footprint builder's scopes give. -/
+theorem footprint_semTests {s : Statement} (h : s.wellFormed = true) (last : Option (List (List Value)))
     (rowsOf : Nat → List Row) :
-    (plan s).state.Sem s (endCls s ((plan s).queryTest s ((plan s).scopes last) ((plan s).innerScope last) rowsOf)) :=
-  plan_sem h (fun _ _ _ hd hkind hlim hoff _ hr => queryTest_good last rowsOf hd hkind hlim hoff hr)
+    (footprint s).state.Sem s (endCls s ((footprint s).queryTest s ((footprint s).scopes last) ((footprint s).innerScope last) rowsOf)) :=
+  footprint_sem h (fun _ _ _ hd hkind hlim hoff _ hr => queryTest_good last rowsOf hd hkind hlim hoff hr)
     (fun _ _ _ hd hkind hlim hoff _ hr => queryTest_carried last rowsOf hd hkind hlim hoff hr)
 
 /-! Memberships are edges of the state. -/
@@ -744,9 +744,9 @@ theorem ordered_go_membersEdges (s : Statement) :
         · exact (List.mem_filter.mp hm).1
       · exact h i m hm
 
-/-- Each item's memberships are edges of the planned state. -/
-theorem plan_membersEdges (s : Statement) : (plan s).state.MembersEdges := by
-  unfold plan ordered
+/-- Each item's memberships are edges of the built state. -/
+theorem footprint_membersEdges (s : Statement) : (footprint s).state.MembersEdges := by
+  unfold footprint ordered
   simp only
   refine ordered_go_membersEdges s _ _ _ _ _ ?_
   refine PState.MembersEdges.of_same (st := PState.initial s) (fun i m hm => by

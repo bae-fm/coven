@@ -1,8 +1,8 @@
 import SqliveNarrowing.Value
 
-/-! A statement as sqlive's scope planner reads it: SELECT cores, the FROM
+/-! A statement as sqlive's footprint builder reads it: SELECT cores, the FROM
 items of each, the queries cores are arms of, and the conditions on their
-rows. The statement is flat and numbered as sqlive's `Planner` numbers it, so
+rows. The statement is flat and numbered as sqlive's `FootprintBuilder` numbers it, so
 an item or a core here has sqlive's number. A subquery is a query number, so
 expressions and conditions refer to it without nesting. -/
 namespace SqliveNarrowing
@@ -34,7 +34,7 @@ inductive Cond where
   | cmp (op : Op) (left right : Expr)
   /-- `left op right` under a collation other than BINARY, as SQLite compares a
   column that declares one: by the two values' keys, as `Dir.key` states a
-  collation. The planner reads it as any condition SQLite judges. -/
+  collation. The footprint builder reads it as any condition SQLite judges. -/
   | collated (key : Int → Int) (op : Op) (left right : Expr)
   /-- `e IS NULL`, or `e IS NOT NULL` when `not`. -/
   | null (e : Expr) (not : Bool)

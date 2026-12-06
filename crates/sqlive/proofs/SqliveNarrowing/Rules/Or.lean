@@ -9,7 +9,7 @@ the narrowings holds of every row the OR keeps.
 
 Each side is read as its conjuncts, each by the other rules. An item gets a
 disjunction when every side narrows it, by a term on its row or an edge from
-it; a side that says nothing of the item leaves it unnarrowed. The planner
+it; a side that says nothing of the item leaves it unnarrowed. The footprint builder
 keeps a disjunction for an item when the partners of every side's edges are
 placed before the item, and binds it then: the edges of a side can't be
 ordered as memberships of their own. -/

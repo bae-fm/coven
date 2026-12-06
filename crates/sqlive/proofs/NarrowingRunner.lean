@@ -10,7 +10,7 @@ Input: `schema` (`tables`, `views`), `statement` (a query tree whose FROM
 items name the shapes sqlive reads whole), the database `before` and `after`
 a write, the write's row `changes` in order, and whether a question that
 judged the write `stopped` at sqlive's step limit. Output: whether the write's
-net change of each row (`net`) reruns the statement the model plans
+net change of each row (`net`) reruns the statement the model reads
 (`Statement.pruned`, `Statement.rerunsReferences`), whether the statement and it
 are well formed (`Statement.wellFormed`), whether the model reads it whole,
 each table reference's scope, and the statement's rows before and after. -/
@@ -26,18 +26,18 @@ def run (input : Json) : Except String Json := do
   let db' ← Json.readDb schema (← input.getObjVal? "after")
   let changes ← Json.readChanges schema input
   let stopped ← input.getObjValAs? Bool "stopped"
-  -- sqlive plans the statement without the columns nothing reads
+  -- sqlive reads the statement without the columns nothing reads
   -- (`Statement.pruned`).
-  let planned := s.pruned
-  let scopes := planned.split.tableScopes (db.split planned)
-  let shown := planned.itemNumbers.filterMap fun i => do
-    let t ← planned.table? i
+  let pruned := s.pruned
+  let scopes := pruned.split.tableScopes (db.split pruned)
+  let shown := pruned.itemNumbers.filterMap fun i => do
+    let t ← pruned.table? i
     let scopeOf ← scopes
     let scope ← scopeOf i
     pure (s!"{(schema.tables.getD t default).1}#{i}", Lean.Json.str (toString (repr scope)))
   pure <| Json.mkObj [
-    ("reruns", toJson (planned.rerunsReferences db (net changes) db' stopped)),
-    ("wellFormed", toJson (s.wellFormed && planned.wellFormed)),
+    ("reruns", toJson (pruned.rerunsReferences db (net changes) db' stopped)),
+    ("wellFormed", toJson (s.wellFormed && pruned.wellFormed)),
     ("whole", toJson scopes.isNone),
     ("scopes", Json.mkObj shown),
     ("before", rowsJson (s.result db)),

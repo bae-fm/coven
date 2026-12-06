@@ -1,6 +1,6 @@
 import SqliveNarrowing.Semantics
 
-/-! What sqlive's planner builds from a statement: terms on one item's row,
+/-! What sqlive's footprint builder builds from a statement: terms on one item's row,
 edges between items, the state it narrows a core's items in, and the scopes a
 run binds them to (`footprint.rs`, `scope_term.rs`, `row_scope.rs`). -/
 namespace SqliveNarrowing
@@ -128,7 +128,7 @@ column of affinity `affinity` to compare with: the column, when the two
 share an affinity, and the column as an expression when the partner's has
 none (BLOB), as a column declared with no type: SQLite gives its values the
 member's affinity, as a lookup gives an expression's
-(`Planner::partner_column`). Columns of two other affinities give nothing:
+(`FootprintBuilder::partner_column`). Columns of two other affinities give nothing:
 SQLite converts their values in ways sqlive doesn't follow. -/
 def columnValue (affinity pa : Affinity) (p pc : Nat) : Option PValue :=
   if pa = affinity then some (.column pc) else if pa = .blob then some (.expr (.col p pc)) else none
@@ -198,7 +198,7 @@ structure Edge where
   via : Option (Nat × PValue) := none
   /-- Whether the edge compares by `IS`, which matches a NULL with a NULL. -/
   nulls : Bool := false
-  /-- Whether the planner passed the edge into a derived item's arm from an
+  /-- Whether the footprint builder passed the edge into a derived item's arm from an
   edge of the derived item. -/
   pushed : Bool := false
   deriving Repr, Inhabited, DecidableEq
@@ -254,7 +254,7 @@ join is a LEFT JOIN's, and the rest, which waits for the join to be an inner
 join's. An edge from `i` through or around a derived item narrows `i` too:
 the ON names only items before `i`, and the rows of those in a binding the
 join reads are rows of their queries, so the derived item's row gives the
-partner's (`plan_left_passes`). -/
+partner's (`footprint_left_passes`). -/
 def Narrowing.split (n : Narrowing) (i : Nat) : Narrowing × Narrowing :=
   (⟨n.terms.filter (·.1 == i), n.edges.filter (Edge.ownOn i), n.ors.filter (Disjunction.ownOn i)⟩,
    ⟨n.terms.filter (·.1 != i), n.edges.filter (!Edge.ownOn i ·), n.ors.filter (!Disjunction.ownOn i ·)⟩)
@@ -441,7 +441,7 @@ def Edge.placedIn (placed : List Nat) (e : Edge) : Bool :=
     | some (d, _) => !e.nested || placed.contains d
     | none => true
 
-/-! The state sqlive narrows a statement's items in (`Planner`). -/
+/-! The state sqlive narrows a statement's items in (`FootprintBuilder`). -/
 
 structure PItem where
   /-- What the core's conditions, and those passed into a derived item, say
@@ -450,7 +450,7 @@ structure PItem where
   /-- What the edges between the item and the other items of its core carry
   to it from their own terms (`Transfer.carry`), and what a derived item
   around it passes in of what its edges carry (`Transfer.pushCarried`): it
-  narrows the item's scope, and decides nothing of the order the planner
+  narrows the item's scope, and decides nothing of the order the footprint builder
   places items in. -/
   carried : Option STerm := none
   /-- The edges the item took as memberships, in order. -/
@@ -469,13 +469,13 @@ structure PState where
   items : Nat → PItem
   edges : List Edge
   /-- The edges `PushDown.pushDown` passes into derived items' arms, each with
-  its target as member. They are among `edges` too; no step of the planner
+  its target as member. They are among `edges` too; no step of the footprint builder
   reads this list, which the proofs read to tell a pushed edge from one a
   condition gives. -/
   pushed : List Edge := []
   /-- The ORs `PushDown.pushOrs` passes into derived items' arms, each with
   the item it narrows. Each is among that item's ORs too; no step of the
-  planner reads this list, which the proofs read to tell a pushed OR from one
+  footprint builder reads this list, which the proofs read to tell a pushed OR from one
   a condition gives. -/
   pushedOrs : List (Nat × List Side) := []
 
@@ -491,8 +491,8 @@ def PState.initial (s : Statement) : PState :=
 def PState.addTerm (st : PState) (i : Nat) (t : STerm) : PState :=
   st.update i fun p => { p with term := some (match p.term with | some e => .and e t | none => t) }
 
-/-- The planner's edges with `new` added, each edge once
-(`Planner::add_edge`). An equality can reach a column through several columns
+/-- The footprint builder's edges with `new` added, each edge once
+(`FootprintBuilder::add_edge`). An equality can reach a column through several columns
 of a derived item, which passes an edge into the column for each: a copy of
 an edge passes no row the edge doesn't, and a lookup that read it would
 write the partner's scope once more. -/
@@ -529,7 +529,7 @@ theorem nodup_addOnce {edges new : List Edge} (h : edges.Nodup) : (addOnce edges
       exact ha (hy ▸ heq ▸ hx)
 
 /-- Add `n`'s terms, edges and ORs, and the items it narrows
-(`Planner::add`). -/
+(`FootprintBuilder::add`). -/
 def PState.add (st : PState) (n : Narrowing) : PState × List Nat :=
   let st := n.terms.foldl (fun st (i, t) => st.addTerm i t) st
   let st := n.ors.foldl (fun st d => st.update d.item fun p => { p with ors := p.ors ++ [d.sides] }) st
@@ -538,7 +538,7 @@ def PState.add (st : PState) (n : Narrowing) : PState × List Nat :=
 
 /-- Narrow by `n`, which conditions on the joined rows give, and make each
 LEFT JOIN item it narrows an inner join's, releasing what its ON said of the
-other items (`Planner::narrow`, `Planner::join_inner`). A term a row of NULLs
+other items (`FootprintBuilder::narrow`, `FootprintBuilder::join_inner`). A term a row of NULLs
 can pass, an `IS` edge and an OR with a side that can, narrow nothing on a
 right side that is still a LEFT JOIN's. -/
 def PState.narrow : Nat → PState → Narrowing → PState
@@ -553,7 +553,7 @@ def PState.narrow : Nat → PState → Narrowing → PState
       | some held => PState.narrow fuel (st.update i fun p => { p with leftOn := none }) held
       | none => st) st
 
-/-- Make item `i` an inner join's right side (`Planner::join_inner`). -/
+/-- Make item `i` an inner join's right side (`FootprintBuilder::join_inner`). -/
 def PState.joinInner (fuel : Nat) (st : PState) (i : Nat) : PState :=
   match (st.items i).leftOn with
   | some held => PState.narrow fuel (st.update i fun p => { p with leftOn := none }) held

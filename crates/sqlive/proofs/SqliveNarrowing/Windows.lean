@@ -9,7 +9,7 @@ exactly when fewer than LIMIT rows the core keeps sort before it
 (`window_passes`). Whether a binding passes is then a test of its ORDER BY
 values closed downward, and either every binding passes, when the database
 the write leaves holds fewer than LIMIT rows the core keeps, or the first
-LIMIT of them do (`plan_windowRows`): what `window_queryRows` takes. -/
+LIMIT of them do (`footprint_windowRows`): what `window_queryRows` takes. -/
 namespace SqliveNarrowing
 
 open Window
@@ -18,27 +18,27 @@ attribute [local instance] Classical.propDecidable
 
 /-- Whether binding `b` of core `k` passes the window of each of its items
 that a window sorts, with lookups in `Y`. -/
-def Planned.windowPasses (p : Planned) (s : Statement) (Y : Db) (k : Nat) (b : Bind) : Bool :=
+def Footprint.windowPasses (p : Footprint) (s : Statement) (Y : Db) (k : Nat) (b : Bind) : Bool :=
   (s.core k).items.all fun j =>
     match b j with
     | some r => (p.windowScope j).passes (lookupRows s Y) r
     | none => true
 
-theorem plan_windows (s : Statement) : (plan s).windows = Window.windows s := rfl
+theorem footprint_windows (s : Statement) : (footprint s).windows = Window.windows s := rfl
 
-/-- A window of the planned state is the one `read` gives its query. -/
-theorem plan_window_read {s : Statement} {w : Window} (hw : w ∈ (plan s).windows) :
+/-- A window of the built state is the one `read` gives its query. -/
+theorem footprint_window_read {s : Statement} {w : Window} (hw : w ∈ (footprint s).windows) :
     read s w.query = some w ∧ ReadFacts s w := by
-  rw [plan_windows] at hw
+  rw [footprint_windows] at hw
   obtain ⟨q, _, hq⟩ := List.mem_filterMap.mp hw
   obtain ⟨rfl, hf⟩ := read_facts hq
   exact ⟨hq, hf⟩
 
-/-- Two windows of the planned state that sort one item are one window. -/
-theorem plan_window_unique {s : Statement} (hwf : s.wellFormed = true) {w w' : Window}
-    (hw : w ∈ (plan s).windows) (hw' : w' ∈ (plan s).windows) (hi : w.item = w'.item) : w = w' := by
-  obtain ⟨hr, hf⟩ := plan_window_read hw
-  obtain ⟨hr', hf'⟩ := plan_window_read hw'
+/-- Two windows of the built state that sort one item are one window. -/
+theorem footprint_window_unique {s : Statement} (hwf : s.wellFormed = true) {w w' : Window}
+    (hw : w ∈ (footprint s).windows) (hw' : w' ∈ (footprint s).windows) (hi : w.item = w'.item) : w = w' := by
+  obtain ⟨hr, hf⟩ := footprint_window_read hw
+  obtain ⟨hr', hf'⟩ := footprint_window_read hw'
   have hk : (s.item w.item).core = w.core := by
     have hmem : w.item ∈ (s.core w.core).items := by rw [hf.items]; simp
     exact ((s.wellFormed_parts hwf).items _ (s.core_lt hmem) _ hmem).2
@@ -52,28 +52,28 @@ theorem plan_window_unique {s : Statement} (hwf : s.wellFormed = true) {w w' : W
   exact Option.some.inj (hr.symm.trans hr')
 
 /-- The scope a window gives its item. -/
-theorem plan_windowScope {s : Statement} (hwf : s.wellFormed = true) {w : Window}
-    (hw : w ∈ (plan s).windows) : (plan s).windowScope w.item = w.scope := by
-  unfold Planned.windowScope
-  cases hfind : (plan s).windows.find? (·.item == w.item) with
+theorem footprint_windowScope {s : Statement} (hwf : s.wellFormed = true) {w : Window}
+    (hw : w ∈ (footprint s).windows) : (footprint s).windowScope w.item = w.scope := by
+  unfold Footprint.windowScope
+  cases hfind : (footprint s).windows.find? (·.item == w.item) with
   | none => exact absurd (List.find?_eq_none.mp hfind w hw) (by simp)
   | some w' =>
     have hw' := List.mem_of_find?_eq_some hfind
     have hi : w'.item = w.item := by simpa using List.find?_some hfind
-    rw [plan_window_unique hwf hw' hw hi]
+    rw [footprint_window_unique hwf hw' hw hi]
 
 /-- A binding that fails its windows is a binding of a window's core. -/
 theorem windowPasses_false {s : Statement} {Y : Db} {k : Nat} {b : Bind}
-    (h : (plan s).windowPasses s Y k b = false) :
-    ∃ w ∈ (plan s).windows, w.item ∈ (s.core k).items := by
-  unfold Planned.windowPasses at h
+    (h : (footprint s).windowPasses s Y k b = false) :
+    ∃ w ∈ (footprint s).windows, w.item ∈ (s.core k).items := by
+  unfold Footprint.windowPasses at h
   obtain ⟨j, hj, hfail⟩ := List.all_eq_false.mp h
   cases hb : b j with
   | none => simp [hb] at hfail
   | some r =>
     simp only [hb] at hfail
-    unfold Planned.windowScope at hfail
-    cases hfind : (plan s).windows.find? (·.item == j) with
+    unfold Footprint.windowScope at hfail
+    cases hfind : (footprint s).windows.find? (·.item == j) with
     | none => simp [hfind, RScope.passes] at hfail
     | some w =>
       have hi : w.item = j := by simpa using List.find?_some hfind
@@ -426,14 +426,14 @@ theorem count_first {α : Type} {le : α → α → Bool} (total : ∀ a b, le a
     _ ≤ (S.filter fun x => decide ((L.filter fun y => !le x y).length < n)).length :=
         (List.take_sublist n S).filter _ |>.length_le
 
-/-- A binding of a window's core passes the planner's windows as its ORDER
+/-- A binding of a window's core passes the footprint builder's windows as its ORDER
 BY values pass the window's test. -/
-theorem plan_windowPasses {s : Statement} (hwf : s.wellFormed = true) {w : Window}
-    (hw : w ∈ (plan s).windows) {t : Nat} (ht : s.table? w.item = some t) (Y Z : Db)
+theorem footprint_windowPasses {s : Statement} (hwf : s.wellFormed = true) {w : Window}
+    (hw : w ∈ (footprint s).windows) {t : Nat} (ht : s.table? w.item = some t) (Y Z : Db)
     (E : Bind → Nat → List Row) (o : Bind) :
-    ∀ b ∈ coreBindings s Z E o w.core, (plan s).windowPasses s Y w.core b =
+    ∀ b ∈ coreBindings s Z E o w.core, (footprint s).windowPasses s Y w.core b =
       windowTest s w o (Y.rows t) (Limit.orderKey (s.query w.query) ((s.core w.core).outRow E b)) := by
-  obtain ⟨_, hf⟩ := plan_window_read hw
+  obtain ⟨_, hf⟩ := footprint_window_read hw
   have hkind : (s.item w.item).kind = .table t := by
     unfold Statement.table? at ht
     split at ht
@@ -445,21 +445,21 @@ theorem plan_windowPasses {s : Statement} (hwf : s.wellFormed = true) {w : Windo
   obtain ⟨r, hr, rfl⟩ := List.mem_map.mp hb
   have hkept := (List.mem_filter.mp hr).2
   rw [(window_keys hf E _).1]
-  simp only [Planned.windowPasses, hf.items, List.all_cons, List.all_nil, Bool.and_true,
-    Bind.set, ↓reduceIte, plan_windowScope hwf hw]
+  simp only [Footprint.windowPasses, hf.items, List.all_cons, List.all_nil, Bool.and_true,
+    Bind.set, ↓reduceIte, footprint_windowScope hwf hw]
   rw [window_passes hf hkept, hlook]
   rfl
 
-/-- The planner's windows restrict their subqueries' rows: a query with a
+/-- The footprint builder's windows restrict their subqueries' rows: a query with a
 binding that fails its window is a window's, whose bindings pass it by a
 test of their ORDER BY values closed downward, and of which either every
 binding passes, or the first LIMIT do in the database the write leaves. -/
-theorem plan_windowRows {s : Statement} (hwf : s.wellFormed = true) {X Y : Db}
+theorem footprint_windowRows {s : Statement} (hwf : s.wellFormed = true) {X Y : Db}
     {G : Nat → Row → Bool} {q k : Nat} (hk : k ∈ (s.query q).arms) {b0 : Bind}
-    (hb0 : (plan s).windowPasses s Y k b0 = false) :
-    WindowRows s X Y G ((plan s).windowPasses s Y) q k := by
+    (hb0 : (footprint s).windowPasses s Y k b0 = false) :
+    WindowRows s X Y G ((footprint s).windowPasses s Y) q k := by
   obtain ⟨w, hw, hwi⟩ := windowPasses_false hb0
-  obtain ⟨_, hf⟩ := plan_window_read hw
+  obtain ⟨_, hf⟩ := footprint_window_read hw
   have hcore : w.core = k := by
     have h1 : w.item ∈ (s.core w.core).items := by rw [hf.items]; simp
     rw [← ((s.wellFormed_parts hwf).items _ (s.core_lt h1) _ h1).2,
@@ -472,9 +472,9 @@ theorem plan_windowRows {s : Statement} (hwf : s.wellFormed = true) {X Y : Db}
   have hklen : w.keys.length = (s.query w.query).orderBy.length := by
     simpa using congrArg List.length hdir
   have hpass : ∀ (Z : Db) (E : Bind → Nat → List Row) (o : Bind), ∀ b ∈ coreBindings s Z E o w.core,
-      (plan s).windowPasses s Y w.core b =
+      (footprint s).windowPasses s Y w.core b =
         windowTest s w o (Y.rows t) (Limit.orderKey (s.query w.query) ((s.core w.core).outRow E b)) :=
-    fun Z E o => plan_windowPasses hwf hw ht Y Z E o
+    fun Z E o => footprint_windowPasses hwf hw ht Y Z E o
   refine ⟨hf.arms, hf.agg, hf.windowed, hf.distinct, hf.offset, hf.order,
     fun E E' b => by rw [(window_keys hf E b).1, (window_keys hf E' b).1],
     ⟨w.limit, hf.limit, fun o _ _ EX EY => ⟨windowTest s w o (Y.rows t), ?_, hpass X EX o,
@@ -492,7 +492,7 @@ theorem plan_windowRows {s : Statement} (hwf : s.wellFormed = true) {X Y : Db}
     by_cases hsmall : K.length < w.limit
     · left
       have hall : ∀ (Z : Db) (E : Bind → Nat → List Row), ∀ b ∈ coreBindings s Z E o w.core,
-          (plan s).windowPasses s Y w.core b = true := by
+          (footprint s).windowPasses s Y w.core b = true := by
         intro Z E b hb
         rw [hpass Z E o b hb, htest]
         exact decide_eq_true (Nat.lt_of_le_of_lt (List.length_filter_le _ _) hsmall)
@@ -526,24 +526,24 @@ theorem plan_windowRows {s : Statement} (hwf : s.wellFormed = true) {X Y : Db}
 
 /-- A LEFT JOIN's item has no window. -/
 theorem windowScope_left {s : Statement} {i : Nat}
-    (hl : (s.item i).left = true) : (plan s).windowScope i = .all := by
-  unfold Planned.windowScope
-  cases hfind : (plan s).windows.find? (·.item == i) with
+    (hl : (s.item i).left = true) : (footprint s).windowScope i = .all := by
+  unfold Footprint.windowScope
+  cases hfind : (footprint s).windows.find? (·.item == i) with
   | none => rfl
   | some w =>
     have hi : w.item = i := by simpa using List.find?_some hfind
-    have := (plan_window_read (List.mem_of_find?_eq_some hfind)).2.left
+    have := (footprint_window_read (List.mem_of_find?_eq_some hfind)).2.left
     rw [hi, hl] at this
     cases this
 
 /-- The statement's own query has no window. -/
 theorem windowPasses_root {s : Statement} (hwf : s.wellFormed = true) {k : Nat}
-    (hk : k ∈ (s.query s.root).arms) (Y : Db) (b : Bind) : (plan s).windowPasses s Y k b = true := by
-  cases h : (plan s).windowPasses s Y k b with
+    (hk : k ∈ (s.query s.root).arms) (Y : Db) (b : Bind) : (footprint s).windowPasses s Y k b = true := by
+  cases h : (footprint s).windowPasses s Y k b with
   | true => rfl
   | false =>
     obtain ⟨w, hw, hwi⟩ := windowPasses_false h
-    obtain ⟨_, hf⟩ := plan_window_read hw
+    obtain ⟨_, hf⟩ := footprint_window_read hw
     have h1 : w.item ∈ (s.core w.core).items := by rw [hf.items]; simp
     have hcore : w.core = k := by
       rw [← ((s.wellFormed_parts hwf).items _ (s.core_lt h1) _ h1).2,
@@ -559,12 +559,12 @@ theorem windowPasses_root {s : Statement} (hwf : s.wellFormed = true) {k : Nat}
 /-- A binding of a window's core that gives a row the subquery returns sorts
 after fewer than LIMIT rows its core keeps, in the database it reads. -/
 theorem givesRow_count {s : Statement} (hwf : s.wellFormed = true) {w : Window}
-    (hw : w ∈ (plan s).windows) {t : Nat} (ht : s.table? w.item = some t) {Z : Db} {g : Nat}
+    (hw : w ∈ (footprint s).windows) {t : Nat} (ht : s.table? w.item = some t) {Z : Db} {g : Nat}
     {o : Bind} {r0 : Row} (hr0 : windowKept s w o r0 = true)
     (hrow : (s.core w.core).outRow (evalQuery s Z g) (o.set w.item (some r0)) ∈
       evalQuery s Z (g + 1) o w.query) :
     windowTest s w o (Z.rows t) (keyValues w.keys r0) = true := by
-  obtain ⟨_, hf⟩ := plan_window_read hw
+  obtain ⟨_, hf⟩ := footprint_window_read hw
   let c := s.core w.core
   let query := s.query w.query
   let E := evalQuery s Z g
@@ -606,7 +606,7 @@ leaves, passes its window there, when every row the window passes in that
 database passes `G`: otherwise LIMIT rows that pass the window sort before
 it in both databases. -/
 theorem givesRow_windowTest {s : Statement} (hwf : s.wellFormed = true) {w : Window}
-    (hw : w ∈ (plan s).windows) {t : Nat} (ht : s.table? w.item = some t) {Z Y : Db} {g : Nat}
+    (hw : w ∈ (footprint s).windows) {t : Nat} (ht : s.table? w.item = some t) {Z Y : Db} {g : Nat}
     {o : Bind} {r0 : Row} (hr0 : windowKept s w o r0 = true)
     (hrow : (s.core w.core).outRow (evalQuery s Z g) (o.set w.item (some r0)) ∈
       evalQuery s Z (g + 1) o w.query)
@@ -615,7 +615,7 @@ theorem givesRow_windowTest {s : Statement} (hwf : s.wellFormed = true) {w : Win
       windowTest s w o (Y.rows t) (keyValues w.keys r) = true → G r = true) :
     windowTest s w o (Y.rows t) (keyValues w.keys r0) = true := by
   have hZ := givesRow_count hwf hw ht hr0 hrow
-  obtain ⟨_, hf⟩ := plan_window_read hw
+  obtain ⟨_, hf⟩ := footprint_window_read hw
   let ds := w.keys.map (·.2)
   let kv := keyValues w.keys
   let v := kv r0
@@ -679,24 +679,24 @@ theorem givesRow_windowTest {s : Statement} (hwf : s.wellFormed = true) {w : Win
   omega
 
 /-- A binding of a subquery's core that gives a row the subquery returns
-passes the planner's windows in the database the write leaves, when each
+passes the footprint builder's windows in the database the write leaves, when each
 window's table holds the same rows passing a test `G` in both databases, and
 each binding of the core there, under the same outer binding, that passes
 its windows holds a row of the window's table that passes `G`. -/
 theorem givesRow_windowPasses {s : Statement} (hwf : s.wellFormed = true) {Z Y : Db} {g : Nat}
     {o b' : Bind} {k : Nat} (hb' : b' ∈ coreBindings s Z (evalQuery s Z g) o k)
     (hgr : s.GivesRow Z g o k b')
-    (hsame : ∀ w ∈ (plan s).windows, w.core = k → ∀ t, s.table? w.item = some t →
+    (hsame : ∀ w ∈ (footprint s).windows, w.core = k → ∀ t, s.table? w.item = some t →
       ∃ G : Row → Bool, (Z.rows t).filter G = (Y.rows t).filter G ∧
-        ∀ b'' ∈ coreBindings s Y (evalQuery s Y g) o k, (plan s).windowPasses s Y k b'' = true →
+        ∀ b'' ∈ coreBindings s Y (evalQuery s Y g) o k, (footprint s).windowPasses s Y k b'' = true →
           ∀ r, b'' w.item = some r → G r = true) :
-    (plan s).windowPasses s Y k b' = true := by
-  cases h : (plan s).windowPasses s Y k b' with
+    (footprint s).windowPasses s Y k b' = true := by
+  cases h : (footprint s).windowPasses s Y k b' with
   | true => rfl
   | false =>
     exfalso
     obtain ⟨w, hw, hwi⟩ := windowPasses_false h
-    obtain ⟨_, hf⟩ := plan_window_read hw
+    obtain ⟨_, hf⟩ := footprint_window_read hw
     have hcore : w.core = k := by
       have h1 : w.item ∈ (s.core w.core).items := by rw [hf.items]; simp
       rw [← ((s.wellFormed_parts hwf).items _ (s.core_lt h1) _ h1).2,
@@ -723,9 +723,9 @@ theorem givesRow_windowPasses {s : Statement} (hwf : s.wellFormed = true) {Z Y :
         rw [window_bindings hf ht]
         exact List.mem_map.mpr ⟨r, List.mem_filter.mpr ⟨hr, hkr⟩, rfl⟩
       refine hGY _ hbY ?_ r (by simp [Bind.set])
-      rw [plan_windowPasses hwf hw ht Y Y _ o _ hbY, hkey]
+      rw [footprint_windowPasses hwf hw ht Y Y _ o _ hbY, hkey]
       exact htest
-    rw [plan_windowPasses hwf hw ht Y Z _ o _ hb', hkey, hpass] at h
+    rw [footprint_windowPasses hwf hw ht Y Z _ o _ hb', hkey, hpass] at h
     cases h
 
 end SqliveNarrowing

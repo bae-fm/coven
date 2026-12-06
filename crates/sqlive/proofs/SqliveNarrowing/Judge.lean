@@ -1,6 +1,6 @@
-import SqliveNarrowing.Planner
+import SqliveNarrowing.FootprintBuilder
 
-/-! Whether a write reruns a live query, with the scopes sqlive's planner
+/-! Whether a write reruns a live query, with the scopes sqlive's footprint builder
 gives each table, or every row of each table for a statement it reads
 whole. -/
 namespace SqliveNarrowing
@@ -10,9 +10,9 @@ is read whole. -/
 def Statement.tableScopes (s : Statement) (db : Db) : Option (Nat → Option RScope) :=
   if Whole.readsWhole s then none
   else
-    let planned := plan s
-    let last := planned.sorted.bind fun sorted => Limit.lastValues sorted (s.result db)
-    some (tableScope s (planned.itemScopes last))
+    let built := footprint s
+    let last := built.sorted.bind fun sorted => Limit.lastValues sorted (s.result db)
+    some (tableScope s (built.itemScopes last))
 
 /-- Whether sqlive's narrowing, as the model states it, reruns the statement
 whose last run read `db`, for a write whose `changes` leave `db'`. -/

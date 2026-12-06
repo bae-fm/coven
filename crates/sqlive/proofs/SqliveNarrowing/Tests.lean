@@ -2,42 +2,42 @@ import SqliveNarrowing.Restrict
 import SqliveNarrowing.Rules.InnerLimit
 import SqliveNarrowing.Windows
 import SqliveNarrowing.Scopes
-import SqliveNarrowing.PlannerState
+import SqliveNarrowing.FootprintBuilderState
 
-/-! The tests the planner's scopes give the restriction (`Restriction`):
+/-! The tests the footprint builder's scopes give the restriction (`Restriction`):
 an item's row passes its test when it passes the item's scope, with lookups
-in what sqlive keeps of the database a write leaves, each edge the planner
+in what sqlive keeps of the database a write leaves, each edge the footprint builder
 pushed into the item, and, for an item a lookup reads alone, is among the rows the lookup reads. A query's
 row matters to the derived item that reads the query when it passes the
 derived item's scope and pushed edges; every row of a query no derived item
-reads, or with a LIMIT or an OFFSET, matters. `plan_restriction` proves that
+reads, or with a LIMIT or an OFFSET, matters. `footprint_restriction` proves that
 a write the judge lets pass leaves the restriction these tests: each table
 holds the same rows passing each item's test before and after the write,
 and a derived item's test keeps only rows that matter to its query.
-`Planned.bound_passes` proves that the LIMIT bound passes each sorted item's
+`Footprint.bound_passes` proves that the LIMIT bound passes each sorted item's
 row in a binding of the statement's own core that sorts at or before the
 last row. -/
 namespace SqliveNarrowing
 
 /-- Whether item `i`'s row `r` passes its scope among `scopes`, its
 window's and its bound `inner` from inside a run's derived item, with lookups
-`rowsOf`, and each edge the planner pushed into `i`. -/
-def Planned.scopeTest (p : Planned) (scopes inner : Nat → RScope) (rowsOf : Nat → List Row)
+`rowsOf`, and each edge the footprint builder pushed into `i`. -/
+def Footprint.scopeTest (p : Footprint) (scopes inner : Nat → RScope) (rowsOf : Nat → List Row)
     (i : Nat) (r : Row) : Bool :=
   (scopes i).passes rowsOf r && (p.windowScope i).passes rowsOf r && (inner i).passes rowsOf r &&
     p.state.pushed.all fun e =>
-      e.member != i || (Planned.membershipScope scopes e).passes rowsOf r
+      e.member != i || (Footprint.membershipScope scopes e).passes rowsOf r
 
 /-- Item `i`'s test: its row passes its scope and pushed edges, and is among
 the rows a lookup reads when one reads `i` alone. -/
-def Planned.itemTest (s : Statement) (p : Planned) (scopes inner : Nat → RScope)
+def Footprint.itemTest (s : Statement) (p : Footprint) (scopes inner : Nat → RScope)
     (rowsOf : Nat → List Row) (i : Nat) (r : Row) : Bool :=
   p.scopeTest scopes inner rowsOf i r && (!(s.item i).readable || (rowsOf i).contains r)
 
 /-- Query `q`'s test: its row passes the scope and pushed edges of each
 derived item a core lists that reads `q`, unless `q` has a LIMIT or an
 OFFSET. -/
-def Planned.queryTest (s : Statement) (p : Planned) (scopes inner : Nat → RScope)
+def Footprint.queryTest (s : Statement) (p : Footprint) (scopes inner : Nat → RScope)
     (rowsOf : Nat → List Row) (q : Nat) (r : Row) : Bool :=
   (s.query q).limit.isSome || (s.query q).offset.isSome ||
     (List.range s.cores.length).all fun k => (s.core k).items.all fun d =>
@@ -47,7 +47,7 @@ def Planned.queryTest (s : Statement) (p : Planned) (scopes inner : Nat → RSco
 
 /-- The LIMIT values of the run that read `db`, run by run, when it returned
 as many rows as its LIMIT. -/
-def Planned.lastOf (s : Statement) (p : Planned) (db : Db) : Option (List (List Value)) :=
+def Footprint.lastOf (s : Statement) (p : Footprint) (db : Db) : Option (List (List Value)) :=
   p.sorted.bind fun sorted => Limit.lastValues sorted (s.result db)
 
 /-! One place reads each query. -/
@@ -140,15 +140,15 @@ theorem Statement.subquery_not_derived {s : Statement} (h : s.wellFormed = true)
   have hklt := s.core_lt hd
   exact (List.nodup_append.mp (s.nestedQueries_nodup h hklt)).2.2 q hd' q hq rfl
 
-/-- The restriction the planner's tests make: a write the judge lets pass,
+/-- The restriction the footprint builder's tests make: a write the judge lets pass,
 on a statement it doesn't read whole, leaves each table holding the same
 rows that pass the test of each item reading it, in what sqlive keeps of
 the database before and after, and a derived item's test keeps only rows
 that matter to its query. -/
-theorem plan_restriction {s : Statement} (hwf : s.wellFormed = true) {db db' : Db}
+theorem footprint_restriction {s : Statement} (hwf : s.wellFormed = true) {db db' : Db}
     {changes : List Change} (hw : Writes db changes db') (hr : s.reruns db changes db' = false)
     (hwhole : Whole.readsWhole s = false) :
-    let p := plan s
+    let p := footprint s
     let scopes := p.scopes (p.lastOf s db)
     let rowsOf := lookupRows s (db'.mask s.reads)
     Restriction s (db.mask s.reads) (db'.mask s.reads)
@@ -157,25 +157,25 @@ theorem plan_restriction {s : Statement} (hwf : s.wellFormed = true) {db db' : D
       (p.windowPasses s (db'.mask s.reads)) := by
   intro p scopes rowsOf
   have hscopes : s.tableScopes db = some (tableScope s (p.itemScopes (p.lastOf s db))) := by
-    simp [Statement.tableScopes, hwhole, p, Planned.lastOf]
+    simp [Statement.tableScopes, hwhole, p, Footprint.lastOf]
   refine ⟨hwf, fun k i hi t ht => ?_, fun k i hi q v hkind r hr => ?_, fun q k hk q' hq' r => ?_,
-    fun q _ hcut r => ?_, fun q _ k hk b hb => plan_windowRows hwf hk hb⟩
+    fun q _ hcut r => ?_, fun q _ k hk b hb => footprint_windowRows hwf hk hb⟩
   · refine scoped_rows hw hr hscopes (s.wellFormed_items hwf hi) ht fun r hg => ?_
-    simp only [Planned.itemTest, Planned.scopeTest, Bool.and_eq_true] at hg
-    simp only [Planned.itemScopes, Limit.passes_both, Bool.and_eq_true]
+    simp only [Footprint.itemTest, Footprint.scopeTest, Bool.and_eq_true] at hg
+    simp only [Footprint.itemScopes, Limit.passes_both, Bool.and_eq_true]
     exact hg.1.1
-  · simp only [Planned.queryTest, Bool.or_eq_true, List.all_eq_true, List.mem_range]
+  · simp only [Footprint.queryTest, Bool.or_eq_true, List.all_eq_true, List.mem_range]
     refine Or.inr fun k' _ d hd => ?_
     split
     · rename_i q' v' hkd
       by_cases hq : q' = q
       · subst hq
         obtain rfl := s.derived_unique hwf hi hd hkind hkd
-        simp only [Planned.itemTest, Bool.and_eq_true] at hr
+        simp only [Footprint.itemTest, Bool.and_eq_true] at hr
         simp [hr.1]
       · simp [hq]
     · rfl
-  · simp only [Planned.queryTest, Bool.or_eq_true, List.all_eq_true, List.mem_range]
+  · simp only [Footprint.queryTest, Bool.or_eq_true, List.all_eq_true, List.mem_range]
     refine Or.inr fun k' _ d hd => ?_
     split
     · rename_i q'' v' hkd
@@ -184,12 +184,12 @@ theorem plan_restriction {s : Statement} (hwf : s.wellFormed = true) {db db' : D
         exact absurd (s.subquery_not_derived hwf hq' hd hkd) id
       · simp [hq]
     · rfl
-  · simp [Planned.queryTest, hcut]
+  · simp [Footprint.queryTest, hcut]
 
 
 /-! The LIMIT bound. The ORDER BY sorts items of the statement's own core,
 which sits in no core, so no membership between two of them takes a
-subquery's value (`plan_nestedOK`), and each lookup the bound makes is a
+subquery's value (`footprint_nestedOK`), and each lookup the bound makes is a
 membership's (`Limit.joined_passes`). The runs keep the ORDER BY's terms in
 order, so a binding's values run by run are its ORDER BY values. -/
 
@@ -390,12 +390,12 @@ theorem Limit.sortedLimit_facts {s : Statement} {st : PState} {sorted : Limit.So
         · cases hmatch
       · cases hx'
 
-/-- The planned state's `sorted` is what `sortedLimit` reads of the state the
+/-- The built state's `sorted` is what `sortedLimit` reads of the state the
 statement's conditions leave. -/
-theorem plan_sorted (s : Statement) :
-    (plan s).sorted = Limit.sortedLimit s (s.readOrder.foldl (readCore s) (PState.initial s)) := rfl
+theorem footprint_sorted (s : Statement) :
+    (footprint s).sorted = Limit.sortedLimit s (s.readOrder.foldl (readCore s) (PState.initial s)) := rfl
 
-/-- The LIMIT bound's part of the planner's promise: in a binding `b` of the
+/-- The LIMIT bound's part of the footprint builder's promise: in a binding `b` of the
 statement's own core whose ORDER BY values sort at or before those of the
 core's row of `b'`, the LIMIT bound of each item the ORDER BY sorts passes
 the item's row, when `b` holds a row of each item the ORDER BY sorts, and
@@ -403,8 +403,8 @@ each membership of the item to another such item holds of `b`, has its
 partner's row among `rowsOf` and passing its scope among `bound`, and, around
 a derived item, takes the value of the derived item's row from the partner's:
 the order places those partners before the item. -/
-theorem Planned.bound_passes {s : Statement} (hwf : s.wellFormed = true)
-    {sorted : Limit.SortedLimit} (hs : (plan s).sorted = some sorted) {k : Nat}
+theorem Footprint.bound_passes {s : Statement} (hwf : s.wellFormed = true)
+    {sorted : Limit.SortedLimit} (hs : (footprint s).sorted = some sorted) {k : Nat}
     (hk : k ∈ (s.query s.root).arms) {E E' : Bind → Nat → List Row} {b b' : Bind}
     (hle : keyLe ((s.query s.root).orderBy.map (·.2))
       (Limit.orderKey (s.query s.root) ((s.core k).outRow E b))
@@ -412,17 +412,17 @@ theorem Planned.bound_passes {s : Statement} (hwf : s.wellFormed = true)
     {bound : Nat → RScope} {rowsOf : Nat → List Row} {row : Nat → Row}
     (hrows : ∀ run ∈ sorted.runs, b run.item = some (row run.item))
     {Z : Db} {f : Nat} {i : Nat}
-    (hmembers : ∀ m ∈ ((plan s).state.items i).memberships, (∃ run ∈ sorted.runs, run.item = m.partner) →
+    (hmembers : ∀ m ∈ ((footprint s).state.items i).memberships, (∃ run ∈ sorted.runs, run.item = m.partner) →
       m.HoldsIn s Z f b ∧ row m.partner ∈ rowsOf m.partner ∧
         (bound m.partner).passes rowsOf (row m.partner) = true ∧
         ∀ d pc x, m.via = some (d, pc) → m.nested = false → m.memberValue.on (b m.member) = some x →
           (∃ rd, b d = some rd ∧ pc.eval rd = some x) → m.value.eval (row m.partner) = some x)
     {found : RScope}
-    (h : Limit.runBound i ((plan s).lookupOf bound i) (sorted.runs.zip (sorted.runs.map fun run =>
+    (h : Limit.runBound i ((footprint s).lookupOf bound i) (sorted.runs.zip (sorted.runs.map fun run =>
       run.terms.map fun (_, _, p) => ((s.core k).outRow E' b').cell p)) = some found) :
     found.passes rowsOf (row i) = true := by
   have hs' := hs
-  rw [plan_sorted] at hs'
+  rw [footprint_sorted] at hs'
   obtain ⟨k0, ts, harms, _, _, hruns, hlen, hts⟩ := Limit.sortedLimit_facts hs'
   rw [harms, List.mem_singleton] at hk
   subst hk
@@ -456,11 +456,11 @@ theorem Planned.bound_passes {s : Statement} (hwf : s.wellFormed = true)
   · -- Each lookup is a membership from `i` to a run's item, which holds of `b`.
     intro p hp look hlook scope hscope
     obtain ⟨run_j, hrun_j, rfl⟩ := List.mem_map.mp hp
-    simp only [Planned.lookupOf, Option.map_eq_some_iff] at hlook
+    simp only [Footprint.lookupOf, Option.map_eq_some_iff] at hlook
     obtain ⟨m, hfind, rfl⟩ := hlook
     have hm := List.mem_of_find?_eq_some hfind
     have hpart : m.partner = run_j.item := by simpa using List.find?_some hfind
-    obtain ⟨hmember, hnestOK⟩ := (plan_nestedOK s).2.1 i m hm
+    obtain ⟨hmember, hnestOK⟩ := (footprint_nestedOK s).2.1 i m hm
     have hnested : m.nested = false := by
       cases hn : m.nested with
       | false => rfl

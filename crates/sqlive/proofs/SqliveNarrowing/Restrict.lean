@@ -5,13 +5,13 @@ import SqliveNarrowing.Outer
 item's test give a statement the same rows, when every binding that matters to
 the rows a query returns holds only rows that pass their items' tests.
 
-Each item `i` has a test `G i` on its rows, which the planner's scopes give,
+Each item `i` has a test `G i` on its rows, which the footprint builder's scopes give,
 and each query `q` a test `rel q` on its rows: the rows of `q` that matter
 to the core reading it. A binding of an arm of `q` matters when its row
 passes `rel q`; in an arm that aggregates, when its group can make a row that
 passes `rel q`, as its GROUP BY values say (`keyMatters`), which all its
 group's bindings share; and always in an arm that calls a window function
-(`relevant`). The promise the planner's scopes make (`Kept`) is that a
+(`relevant`). The promise the footprint builder's scopes make (`Kept`) is that a
 binding a core keeps that matters holds only rows that pass their items'
 tests, and holds no row of an item only where `Left` allows, and that a
 LEFT JOIN item that `Left` allows to hold no row has no row its ON holds for
@@ -874,7 +874,7 @@ def Agree (s : Statement) (X Y : Db) (G : Nat → Row → Bool) (rel : Nat → R
   ∀ q, q < f → q ≠ s.root → ∀ o, s.Outer q o → Passes G o →
     (evalQuery s X f o q).filter (rel q) = (evalQuery s Y f o q).filter (rel q)
 
-/-- What the planner's scopes promise of a run on `Z` of query `q` under the
+/-- What the footprint builder's scopes promise of a run on `Z` of query `q` under the
 outer binding `o`, with `E` running the queries its arms read: every binding
 of an arm that its core keeps, and that matters by `R`, holds rows that pass
 their tests, and no row only of an item `Left` allows; and an item `Left`
@@ -1009,7 +1009,7 @@ theorem arms_agree {s : Statement} {X Y : Db} {G : Nat → Row → Bool} {Left :
         exact hb j'' hj'')
       b (List.mem_filter.mp (List.mem_filter.mp hb).1).1 j hj
 
-/-- When the planner's scopes keep their promise at each fuel, given that two
+/-- When the footprint builder's scopes keep their promise at each fuel, given that two
 runs return the same rows that matter at every lower fuel, the runs return the
 same rows that matter of every query but the statement's own, at every fuel
 past the query's number. -/
@@ -1073,7 +1073,7 @@ theorem agree_of_kept {s : Statement} {X Y : Db} {G : Nat → Row → Bool} {Lef
   exact fun f => key f f (Nat.le_refl _)
 
 /-- The statement's rows from two databases, when every row of its own
-query matters and the planner's scopes keep their promise for it and for
+query matters and the footprint builder's scopes keep their promise for it and for
 every other query: with no LIMIT bound, every binding of the statement's own
 core matters. -/
 theorem result_restricted {s : Statement} {X Y : Db} {G : Nat → Row → Bool} {Left : Nat → Prop}
@@ -1096,7 +1096,7 @@ theorem result_restricted {s : Statement} {X Y : Db} {G : Nat → Row → Bool} 
 
 /-- A statement whose own query is one SELECT with an ORDER BY, a LIMIT and no
 OFFSET, whose run on `X` returned as many rows as its LIMIT, the last with
-ORDER BY values `last`, returns the same rows from `Y`, when the planner's
+ORDER BY values `last`, returns the same rows from `Y`, when the footprint builder's
 scopes keep their promise for every other query and for the bindings of its own
 core whose rows sort at or before `last`. -/
 theorem limit_restricted {s : Statement} {X Y : Db} {G : Nat → Row → Bool} {Left : Nat → Prop}
@@ -1138,7 +1138,7 @@ theorem limit_restricted {s : Statement} {X Y : Db} {G : Nat → Row → Bool} {
   intro k hk
   exact arm_restricted (harms k hk).1 (harms k hk).2
 
-/-! The tests the planner's scopes give. -/
+/-! The tests the footprint builder's scopes give. -/
 
 /-- A table's scope passes each row that the scope of an item reading it
 passes: the table's scope joins its items' scopes with OR. -/
