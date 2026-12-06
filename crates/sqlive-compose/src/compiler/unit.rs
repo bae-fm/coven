@@ -128,20 +128,22 @@ pub(crate) fn compile(
         return Err(fail(Cause::BareColumn { concerns: header.name.clone(), column }));
     }
     let mut warnings = Vec::new();
-    // A read ships its scope plan, built from the SQL it runs; a fragment
+    // A read ships its footprint, built from the SQL it runs; a fragment
     // runs only inside the reads that spread it.
-    let (report, plan) = if header.is_read() {
-        let built = context.probe.compiled_plan(sql).map_err(|error| fail(Cause::Sqlite(error)))?;
-        let plan = built.map_err(|sqlive_reads::Unanalyzable { why }| {
+    let (report, footprint) = if header.is_read() {
+        let built =
+            context.probe.compiled_footprint(sql).map_err(|error| fail(Cause::Sqlite(error)))?;
+        let footprint = built.map_err(|sqlive_reads::Unanalyzable { why }| {
             fail(Cause::Unanalyzable { concerns: header.name.clone(), why })
         })?;
         if header.kind == HeaderKind::Read(Handle::ReadOnly) {
-            if let Some(object) = context.writer_only.iter().find(|object| plan.reads(object)) {
+            if let Some(object) = context.writer_only.iter().find(|object| footprint.reads(object))
+            {
                 let concerns = header.name.clone();
                 return Err(fail(Cause::WriterOnly { concerns, object: object.clone() }));
             }
         }
-        (plan.report(), Some(plan.encode()))
+        (footprint.report(), Some(footprint.encode()))
     } else {
         let report =
             context.probe.read_report(&prepared_sql).map_err(|error| fail(Cause::Sqlite(error)))?;
@@ -154,7 +156,7 @@ pub(crate) fn compile(
         sqlive_reads::ReadReport::Entries(entries) if header.is_read() => {
             for entry in entries {
                 if let sqlive_reads::ReadRows::Whole { why } = entry.rows {
-                    let place = entry.place.expect("a compiled plan's report has each place");
+                    let place = entry.place.expect("a compiled footprint's report has each place");
                     warnings.push(Warning {
                         location: call.location.clone(),
                         concerns: header.name.clone(),
@@ -199,10 +201,18 @@ pub(crate) fn compile(
             Product::Fragment { record, fields }
         }
         HeaderKind::Read(handle) => {
-            let plan = plan.as_deref().expect("a read's plan is built before its columns");
+            let footprint =
+                footprint.as_deref().expect("a read's footprint is built before its columns");
             let visibility = call.exported;
-            let code =
-                generate::read(header, sql, *handle, plan, &fields, visibility, context.macros);
+            let code = generate::read(
+                header,
+                sql,
+                *handle,
+                footprint,
+                &fields,
+                visibility,
+                context.macros,
+            );
             Product::Statement { code, fields }
         }
         HeaderKind::Write => unreachable!("a write compiles in compile_write"),

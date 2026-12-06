@@ -1,5 +1,5 @@
 //! What the compiler finds of a unit's scope: the warning for a read of
-//! every row, the scope plan a read ships, the shapes sqlive can't analyze,
+//! every row, the footprint a read ships, the shapes sqlive can't analyze,
 //! and which handle runs a read.
 
 use crate::compiler::crate_compile::tests::{code_of, compile_lib, messages, setup};
@@ -19,10 +19,10 @@ sqlive_compose::read!(AllIssues, r#"SELECT i.title FROM issues AS i"#);
     );
 }
 
-/// The scope plan a read's code holds, as sqlive reports what it narrows.
-fn shipped_plan(code: &str) -> sqlive_reads::ReadReport {
+/// The footprint a read's code holds, as sqlive reports what it narrows.
+fn shipped_footprint(code: &str) -> sqlive_reads::ReadReport {
     let file = syn::parse_file(code).unwrap();
-    let plan = file
+    let footprint = file
         .items
         .iter()
         .filter_map(|item| match item {
@@ -31,19 +31,20 @@ fn shipped_plan(code: &str) -> sqlive_reads::ReadReport {
         })
         .flatten()
         .find_map(|item| match item {
-            syn::ImplItem::Const(constant) if constant.ident == "PLAN" => match &constant.expr {
+            syn::ImplItem::Const(constant) if constant.ident == "FOOTPRINT" => match &constant.expr
+            {
                 syn::Expr::Lit(syn::ExprLit { lit: syn::Lit::Str(text), .. }) => Some(text.value()),
                 _ => None,
             },
             _ => None,
         })
-        .expect("a read's code holds its plan");
-    sqlive_reads::CompiledPlan::decode(&plan).unwrap().report()
+        .expect("a read's code holds its footprint");
+    sqlive_reads::CompiledFootprint::decode(&footprint).unwrap().report()
 }
 
-/// A read's code holds the scope plan sqlive builds of it against the schema.
+/// A read's code holds the footprint sqlive builds of it against the schema.
 #[test]
-fn a_read_ships_its_scope_plan() {
+fn a_read_ships_its_footprint() {
     let lib = r##"
 sqlive_compose::read!(Assignee(issue: String), r#"
     SELECT a.name FROM assignees AS a WHERE a.issue_id = :issue
@@ -52,7 +53,7 @@ sqlive_compose::read!(Assignee(issue: String), r#"
     let output = compile_lib(lib).unwrap();
     assert!(output.warnings.is_empty());
     assert_eq!(
-        shipped_plan(&code_of(&output, "Assignee.rs")).to_string(),
+        shipped_footprint(&code_of(&output, "Assignee.rs")).to_string(),
         "issues in `assignees`: keyed by id\npeople in `assignees`: looked up"
     );
 }

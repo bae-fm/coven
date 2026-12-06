@@ -21,7 +21,7 @@ pub(crate) enum ScopeTerm {
         column: String,
         affinity: Affinity,
         operand: Operand,
-        #[serde(with = "crate::compiled_plan::ordering")]
+        #[serde(with = "crate::compiled_footprint::ordering")]
         ordering: Ordering,
         inclusive: bool,
     },
@@ -42,7 +42,7 @@ pub(crate) enum ScopeTerm {
         condition: Truth,
         /// How the comparison orders the truth with the value, and whether
         /// equal passes; `is` for `IS`, which NULL equals.
-        #[serde(with = "crate::compiled_plan::ordering")]
+        #[serde(with = "crate::compiled_footprint::ordering")]
         ordering: Ordering,
         inclusive: bool,
         is: bool,
@@ -59,7 +59,7 @@ pub(crate) enum ScopeTerm {
         column: String,
         affinity: Affinity,
         operand: Operand,
-        #[serde(with = "crate::compiled_plan::ordering")]
+        #[serde(with = "crate::compiled_footprint::ordering")]
         ordering: Ordering,
         inclusive: bool,
         /// How the column of the source the term narrows sorts, set once
@@ -351,7 +351,7 @@ pub(crate) enum Truth {
         column: String,
         affinity: Affinity,
         operand: Operand,
-        #[serde(with = "crate::compiled_plan::ordering")]
+        #[serde(with = "crate::compiled_footprint::ordering")]
         ordering: Ordering,
         inclusive: bool,
     },
@@ -460,12 +460,12 @@ impl Operand {
     }
 }
 
-/// The values a statement's parameters hold as its plan's terms bind.
+/// The values a statement's parameters hold as its footprint's terms bind.
 #[derive(Clone, Copy)]
 pub(crate) enum RunValues<'a> {
     /// A run's parameters.
     Run(&'a [Value]),
-    /// No run's: the scopes say which columns each term of the plan tests,
+    /// No run's: the scopes say which columns each term of the footprint tests,
     /// whatever value a run gives it, and judge no row. A parameter a column
     /// is compared with stands for any value the comparison binds, a LIMIT's
     /// for any positive one, and one a condition's truth is compared with

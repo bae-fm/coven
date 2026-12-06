@@ -16,8 +16,8 @@ use std::sync::Arc;
 
 use sqlite3_parser::ast::Name;
 
+use crate::footprint::FootprintBuilder;
 use crate::schema_objects::ROWID_NAMES;
-use crate::scope_plan::Planner;
 use crate::table_keys::rowid_column;
 use crate::unread_columns::{ColumnRef, Live};
 use crate::unreported_columns::Node;
@@ -33,7 +33,7 @@ pub(crate) struct ReferenceColumns {
     pub(crate) unread: BTreeSet<String>,
 }
 
-impl Planner<'_, '_> {
+impl FootprintBuilder<'_, '_> {
     /// The columns each item names, in the order of the items. `live` says
     /// which clauses the statement reads, and `picked` which of its SELECTs
     /// and cores keep rows SQLite picks.

@@ -471,7 +471,7 @@ async fn and_keeps_key_bounds_without_renumbering_skipped_parameters() {
 /// SQLite reads a statement up to its first NUL, even one inside a comment,
 /// so a condition or a parameter past it narrows nothing.
 #[tokio::test]
-async fn a_nul_ends_the_statement_the_plan_reads() {
+async fn a_nul_ends_the_statement_the_footprint_reads() {
     let db = TestDatabase::open("CREATE TABLE items(id INTEGER PRIMARY KEY, deleted INTEGER, value INTEGER); INSERT INTO items VALUES(1,0,10),(2,0,20),(3,1,30)");
     for sql in [
         "SELECT value FROM items WHERE deleted=0 -- \0\n AND id=1",

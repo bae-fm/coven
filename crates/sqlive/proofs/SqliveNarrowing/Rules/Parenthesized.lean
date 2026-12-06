@@ -1,6 +1,6 @@
 import SqliveNarrowing.Reader
 
-/-! A parenthesized join (`scope_plan.rs`, `read_from`): `m LEFT JOIN (p LEFT
+/-! A parenthesized join (`footprint.rs`, `read_from`): `m LEFT JOIN (p LEFT
 JOIN a ON X) ON Y`, or an inner join of such a group. SQLite joins the
 group's items among themselves, keeps the group's rows where `Y` holds, and
 for a LEFT JOIN gives a left row that no row of the group joins NULLs in

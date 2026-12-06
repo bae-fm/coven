@@ -8,7 +8,7 @@
 use crate::from_item::Columns;
 use std::sync::Arc;
 
-use crate::scope_plan::{is_name, PartnerValue, Planner};
+use crate::footprint::{is_name, FootprintBuilder, PartnerValue};
 use crate::scope_row::{item_row_term, RowTerm};
 use crate::scope_term::{Affinity, ScopeTerm};
 use crate::select_syntax::{parts, strict, Part};
@@ -26,7 +26,7 @@ pub(crate) struct Edge {
     pub(crate) nesting: Nesting,
     /// Whether the condition is `IS`, which matches a NULL with a NULL.
     pub(crate) nulls: bool,
-    /// Whether the planner passed the edge into a derived item's arm from
+    /// Whether the footprint builder passed the edge into a derived item's arm from
     /// an edge of the derived item.
     pub(crate) pushed: bool,
 }
@@ -75,7 +75,7 @@ impl Nesting {
     }
 }
 
-impl Planner<'_, '_> {
+impl FootprintBuilder<'_, '_> {
     /// The member column `member_expr`, written in `core`, names: a bare
     /// column of one of the core's own sources that sqlive narrows by.
     pub(crate) fn member_column(
@@ -613,7 +613,7 @@ impl Member {
     /// and whose column `column` gives for each of the columns it reads holds
     /// the same value in each row, or `None` when it gives none for one. An
     /// expression that can give a value where those columns are NULL passes
-    /// to no item that can be missing (`Planner::source_of`).
+    /// to no item that can be missing (`FootprintBuilder::source_of`).
     pub(crate) fn over(
         &self,
         item: usize,

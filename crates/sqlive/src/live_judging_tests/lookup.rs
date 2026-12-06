@@ -492,14 +492,14 @@ async fn a_live_run_runs_the_steps_of_a_one_shot_read() {
     let mut query = db.subscribe_rows(ALBUM_X, no_values(), |r| r.get::<_, String>(0));
     assert_eq!(next(&mut query).await, titles);
     let live = counter.take();
-    // The live run also builds the statement's scope plan, which a one-shot
+    // The live run also builds the statement's footprint, which a one-shot
     // read has no use for.
-    assert_eq!(live.scope_plans_built, 1);
+    assert_eq!(live.footprints_built, 1);
     assert_eq!(
         crate::ConnectionWork {
-            scope_plans_built: 0,
-            scope_plan_size: crate::ScopePlanSize::default(),
-            scope_plan_time: std::time::Duration::ZERO,
+            footprints_built: 0,
+            footprint_size: crate::FootprintSize::default(),
+            footprint_time: std::time::Duration::ZERO,
             ..live
         },
         once

@@ -169,7 +169,7 @@ impl<P: Policy> HostSql<P> {
     /// `read_only`, whose authorizer asks `policy` after its own rules.
     /// `setup` registers what the connection needs, given its policy, before
     /// any SQL runs. The connection keeps what it learns of its statements,
-    /// their judgments and scope plans, for itself.
+    /// their judgments and footprints, for itself.
     pub fn open(
         path: &Path,
         read_only: bool,
@@ -577,9 +577,9 @@ impl<P: Policy> HostSql<P> {
     }
 
     /// Every row of the compiled app read `statement` with `params`, through
-    /// `map`, as `app_query` reads them, with the scope plan the statement
+    /// `map`, as `app_query` reads them, with the footprint the statement
     /// brings: sqlive builds none. A schema that shows a table, view or
-    /// function the plan read otherwise than the schema it was built against
+    /// function the footprint read otherwise than the schema it was built against
     /// fails the read with `CompiledSchemaDiffers`.
     pub fn app_query_compiled<T, Q: Params, H>(
         &self,
@@ -588,7 +588,7 @@ impl<P: Policy> HostSql<P> {
         params: Q,
         map: impl FnMut(&Row<'_>) -> rusqlite::Result<T>,
     ) -> rusqlite::Result<Vec<T>> {
-        let read = AppRead::Compiled { sql: statement.sql, plan: statement.plan };
+        let read = AppRead::Compiled { sql: statement.sql, footprint: statement.footprint };
         self.app_every_row(recorded, read, params, map)
     }
 
@@ -624,11 +624,11 @@ impl<P: Policy> HostSql<P> {
         self.begin_app_statement()?;
         let result = (|| {
             let mut statement = self.app_statement(sql)?;
-            // The plan is checked in every read, so a schema it doesn't fit
+            // The footprint is checked in every read, so a schema it doesn't fit
             // fails a one-shot read too. Only a live query's run uses it
             // (`live_rows`).
-            if let AppRead::Compiled { plan, .. } = read {
-                self.compiled_plan(plan, statement.schema())?;
+            if let AppRead::Compiled { footprint, .. } = read {
+                self.compiled_footprint(footprint, statement.schema())?;
             }
             let owner = crate::authorization::Owner::App;
             self.run_rows(recorded, owner, &mut statement, None, params, &[], each)
@@ -638,38 +638,38 @@ impl<P: Policy> HostSql<P> {
 
     /// Run the prepared `statement` of a live query's run, bound to `values`,
     /// and hand `each` its rows in order until they end or `each` answers
-    /// false: the run records each table it read in the scope `plan` gives
-    /// these values, or whole with no plan.
+    /// false: the run records each table it read in the scope `footprint` gives
+    /// these values, or whole with no footprint.
     fn run_bound(
         &self,
         owner: crate::authorization::Owner,
         statement: &mut rusqlite::Statement<'_>,
-        plan: Option<Arc<crate::ScopePlan>>,
+        footprint: Option<Arc<crate::Footprint>>,
         values: &[crate::SqlValue],
         each: impl FnMut(&Row<'_>) -> rusqlite::Result<bool>,
     ) -> rusqlite::Result<()> {
         let params = rusqlite::params_from_iter(values);
-        self.run_rows(Recorded::Yes, owner, statement, plan, params, values, each)
+        self.run_rows(Recorded::Yes, owner, statement, footprint, params, values, each)
     }
 
     /// Run the prepared `statement` with `params`, whose values are
-    /// `parameters` where `plan` reads them, and hand `each` its rows in
+    /// `parameters` where `footprint` reads them, and hand `each` its rows in
     /// order until they end or `each` answers false, under the authorizer's
     /// step scope, counting an app statement's steps. In a live query's run,
-    /// each table it read is recorded in the scope `plan` gives this run.
+    /// each table it read is recorded in the scope `footprint` gives this run.
     fn run_rows<Q: Params>(
         &self,
         recorded: Recorded,
         owner: crate::authorization::Owner,
         statement: &mut rusqlite::Statement<'_>,
-        plan: Option<Arc<crate::ScopePlan>>,
+        footprint: Option<Arc<crate::Footprint>>,
         params: Q,
         parameters: &[crate::SqlValue],
         mut each: impl FnMut(&Row<'_>) -> rusqlite::Result<bool>,
     ) -> rusqlite::Result<()> {
         // A run that returns as many rows as its LIMIT depends only on the
         // rows up to its last one (SPEC.md section 6).
-        let last_row = plan.as_ref().and_then(|plan| plan.last_row(parameters));
+        let last_row = footprint.as_ref().and_then(|footprint| footprint.last_row(parameters));
         let mut last = None;
         let run = |statement: &mut rusqlite::Statement<'_>| {
             let mut rows = statement.query(params)?;
@@ -694,7 +694,7 @@ impl<P: Policy> HostSql<P> {
             crate::authorization::Owner::Host => run(statement),
             _ => self.counting_steps(statement, StepsOf::AppRead, run),
         };
-        self.record_app_statement(plan.as_deref(), parameters, last.as_deref());
+        self.record_app_statement(footprint.as_deref(), parameters, last.as_deref());
         #[cfg(any(test, feature = "test-utils"))]
         if recorded == Recorded::Yes {
             if let Some(log) = self.statement_log.borrow().as_ref() {
@@ -927,12 +927,12 @@ impl<P: Policy> HostSql<P> {
     }
 }
 
-/// An app read: its SQL, whose scope plan sqlive builds, or a compiled
-/// statement's SQL and the encoded plan it brings.
+/// An app read: its SQL, whose footprint sqlive builds, or a compiled
+/// statement's SQL and the encoded footprint it brings.
 #[derive(Clone, Copy)]
 enum AppRead<'a> {
     Sql(&'a str),
-    Compiled { sql: &'static str, plan: &'static str },
+    Compiled { sql: &'static str, footprint: &'static str },
 }
 
 /// What records a write transaction's changes for live queries: the

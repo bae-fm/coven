@@ -1,6 +1,6 @@
-//! A statement's scope plan as the compiler of sqlive-compose builds it, so
+//! A statement's footprint as the compiler of sqlive-compose builds it, so
 //! that sqlive reads no SQL when a live query first runs the statement
-//! (SPEC.md section 4): the plan, with what building it found in the schema
+//! (SPEC.md section 4): the footprint, with what building it found in the schema
 //! it was built against, which the open database's schema must match.
 
 use std::collections::BTreeMap;
@@ -10,43 +10,43 @@ use std::marker::PhantomData;
 use rusqlite::{Connection, Statement};
 use serde::{Deserialize, Serialize};
 
+use crate::footprint::{Footprint, Found};
 use crate::read_report::ReadReport;
 use crate::schema_objects::MainSchema;
-use crate::scope_plan::{Found, ScopePlan};
 use crate::select_syntax::{Definition, Functions};
 use crate::table_places::Places;
 use crate::unreported_columns::UnreportedColumns;
 
-/// A read the compiler of sqlive-compose built: its SQL, its scope plan as
-/// the compiler encoded it (`CompiledPlan::encode`), and `H`, the kind of
+/// A read the compiler of sqlive-compose built: its SQL, its footprint as
+/// the compiler encoded it (`CompiledFootprint::encode`), and `H`, the kind of
 /// handle that runs it (`Writer` or `ReadOnly`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct CompiledStatement<H> {
     /// The statement.
     pub sql: &'static str,
-    /// Its plan, encoded.
-    pub plan: &'static str,
+    /// Its footprint, encoded.
+    pub footprint: &'static str,
     handle: PhantomData<H>,
 }
 
 impl<H> CompiledStatement<H> {
-    /// The read of `sql`, whose plan `plan` encodes.
-    pub const fn new(sql: &'static str, plan: &'static str) -> Self {
-        Self { sql, plan, handle: PhantomData }
+    /// The read of `sql`, whose footprint `footprint` encodes.
+    pub const fn new(sql: &'static str, footprint: &'static str) -> Self {
+        Self { sql, footprint, handle: PhantomData }
     }
 }
 
-/// A statement's scope plan, with what building it found in the schema.
+/// A statement's footprint, with what building it found in the schema.
 #[derive(Serialize, Deserialize)]
-pub struct CompiledPlan {
-    plan: ScopePlan,
-    schema: PlanSchema,
+pub struct CompiledFootprint {
+    footprint: Footprint,
+    schema: FootprintSchema,
 }
 
-/// What building a plan found in the schema, which the plan holds true of
+/// What building a footprint found in the schema, which the footprint holds true of
 /// any schema where it finds the same.
 #[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
-struct PlanSchema {
+struct FootprintSchema {
     /// Each name the build looked up among the main schema's tables and
     /// views, lowercase, with the object it found, if any.
     objects: BTreeMap<String, Option<FoundObject>>,
@@ -63,18 +63,18 @@ struct FoundObject {
     /// Its kind, as an error names it (`MainSchema::definition`).
     kind: String,
     /// The SQL that made it, then each of its unique indexes: every other
-    /// fact a plan reads of the object follows from those.
+    /// fact a footprint reads of the object follows from those.
     definition: Vec<String>,
 }
 
-/// Why sqlive can't analyze a statement, which so has no compiled plan.
+/// Why sqlive can't analyze a statement, which so has no compiled footprint.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Unanalyzable {
     /// The shape that stops sqlive, or the parser's message.
     pub why: String,
 }
 
-/// What a schema shows otherwise than the schema a compiled plan was built
+/// What a schema shows otherwise than the schema a compiled footprint was built
 /// against.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SchemaDiffers {
@@ -87,7 +87,7 @@ impl fmt::Display for SchemaDiffers {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(
             formatter,
-            "a compiled statement's scope plan was built against a schema that differs from the \
+            "a compiled statement's footprint was built against a schema that differs from the \
              database's in {}",
             self.differ.join(", ")
         )
@@ -96,22 +96,22 @@ impl fmt::Display for SchemaDiffers {
 
 impl std::error::Error for SchemaDiffers {}
 
-/// A compiled plan's text that this sqlive can't decode.
+/// A compiled footprint's text that this sqlive can't decode.
 #[derive(Debug)]
-pub struct UndecodablePlan(String);
+pub struct UndecodableFootprint(String);
 
-impl fmt::Display for UndecodablePlan {
+impl fmt::Display for UndecodableFootprint {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(formatter, "sqlive can't decode a compiled scope plan: {}", self.0)
+        write!(formatter, "sqlive can't decode a compiled footprint: {}", self.0)
     }
 }
 
-impl std::error::Error for UndecodablePlan {}
+impl std::error::Error for UndecodableFootprint {}
 
-impl CompiledPlan {
-    /// The plan of `sql`, prepared on `connection` as `statement`, with what
+impl CompiledFootprint {
+    /// The footprint of `sql`, prepared on `connection` as `statement`, with what
     /// building it found in `schema`, the connection's; or why sqlive can't
-    /// analyze the statement: its plan would depend on every row of every
+    /// analyze the statement: its footprint would depend on every row of every
     /// table the statement reads, or count every column of the schema it was
     /// built against as read.
     pub(crate) fn build(
@@ -120,46 +120,46 @@ impl CompiledPlan {
         sql: &str,
         statement: &Statement<'_>,
     ) -> rusqlite::Result<Result<Self, Unanalyzable>> {
-        let (plan, found) = ScopePlan::read(connection, schema, sql, statement, Places::Find)?;
-        if let ReadReport::Whole { why } = ReadReport::of(&plan) {
+        let (footprint, found) = Footprint::read(connection, schema, sql, statement, Places::Find)?;
+        if let ReadReport::Whole { why } = ReadReport::of(&footprint) {
             return Ok(Err(Unanalyzable { why }));
         }
-        if let UnreportedColumns::Unknown { why, .. } = &*plan.unreported {
+        if let UnreportedColumns::Unknown { why, .. } = &*footprint.unreported {
             return Ok(Err(Unanalyzable { why: why.clone() }));
         }
         let functions = Functions::read(connection)?;
-        let schema = PlanSchema::of(schema, &functions, &found);
-        Ok(Ok(Self { plan, schema }))
+        let schema = FootprintSchema::of(schema, &functions, &found);
+        Ok(Ok(Self { footprint, schema }))
     }
 
-    /// The plan's text, which `decode` reads back.
+    /// The footprint's text, which `decode` reads back.
     pub fn encode(&self) -> String {
-        serde_json::to_string(self).expect("a plan holds only strings, numbers and lists")
+        serde_json::to_string(self).expect("a footprint holds only strings, numbers and lists")
     }
 
-    /// The plan `text` encodes.
+    /// The footprint `text` encodes.
     ///
     /// # Errors
     ///
-    /// Fails when `text` is no plan this sqlive's `encode` writes.
-    pub fn decode(text: &str) -> Result<Self, UndecodablePlan> {
-        serde_json::from_str(text).map_err(|error| UndecodablePlan(error.to_string()))
+    /// Fails when `text` is no footprint this sqlive's `encode` writes.
+    pub fn decode(text: &str) -> Result<Self, UndecodableFootprint> {
+        serde_json::from_str(text).map_err(|error| UndecodableFootprint(error.to_string()))
     }
 
     /// Whether the statement reads the table or view `name`, itself or
-    /// through a view: building its plan looked the name up and found an
+    /// through a view: building its footprint looked the name up and found an
     /// object.
     pub fn reads(&self, name: &str) -> bool {
         self.schema.objects.get(&name.to_ascii_lowercase()).is_some_and(Option::is_some)
     }
 
-    /// What the plan narrows.
+    /// What the footprint narrows.
     pub fn report(&self) -> ReadReport {
-        ReadReport::of(&self.plan)
+        ReadReport::of(&self.footprint)
     }
 
     /// Whether `schema`, `connection`'s, and the functions `connection`
-    /// defines show each object and function as building the plan found it;
+    /// defines show each object and function as building the footprint found it;
     /// or else what they show otherwise.
     pub fn check(
         &self,
@@ -171,18 +171,18 @@ impl CompiledPlan {
             objects: self.schema.objects.keys().cloned().collect(),
             functions: self.schema.functions.keys().cloned().collect(),
         };
-        let now = PlanSchema::of(schema, &functions, &found);
+        let now = FootprintSchema::of(schema, &functions, &found);
         let differ = self.schema.differences(&now);
         Ok(if differ.is_empty() { Ok(()) } else { Err(SchemaDiffers { differ }) })
     }
 
-    /// The scope plan, for a schema `check` found as the plan's.
-    pub fn into_plan(self) -> ScopePlan {
-        self.plan
+    /// The footprint, for a schema `check` found as the footprint's.
+    pub fn into_footprint(self) -> Footprint {
+        self.footprint
     }
 }
 
-impl PlanSchema {
+impl FootprintSchema {
     /// What `schema` and `functions` show of the names `found` holds.
     fn of(schema: &MainSchema, functions: &Functions, found: &Found) -> Self {
         let objects = found
@@ -223,7 +223,7 @@ impl PlanSchema {
     }
 }
 
-/// A float in a plan's text, as its bits: JSON's numbers hold no infinity.
+/// A float in a footprint's text, as its bits: JSON's numbers hold no infinity.
 pub(crate) mod float_bits {
     use serde::{Deserialize, Deserializer, Serializer};
 
@@ -236,7 +236,7 @@ pub(crate) mod float_bits {
     }
 }
 
-/// An ordering in a plan's text, as -1, 0 or 1.
+/// An ordering in a footprint's text, as -1, 0 or 1.
 pub(crate) mod ordering {
     use serde::{de::Error as _, Deserialize, Deserializer, Serializer};
     use std::cmp::Ordering;
@@ -261,5 +261,5 @@ pub(crate) mod ordering {
 }
 
 #[cfg(test)]
-#[path = "compiled_plan_tests.rs"]
+#[path = "compiled_footprint_tests.rs"]
 mod tests;

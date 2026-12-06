@@ -73,7 +73,7 @@ pub(crate) struct JudgeRequest {
 type JudgeChannel = Option<mpsc::Sender<JudgeRequest>>;
 
 struct Shared {
-    /// The tables as the scope planner reads them.
+    /// The tables as the footprint builder reads them.
     schema: MainSchema,
     tables: Vec<Declared>,
     /// Shared apart from the rest, for each connection reading them to keep
@@ -134,7 +134,7 @@ impl HostTables {
         })))
     }
 
-    /// The tables as the scope planner reads them.
+    /// The tables as the footprint builder reads them.
     pub(crate) fn schema(&self) -> &MainSchema {
         &self.0.schema
     }

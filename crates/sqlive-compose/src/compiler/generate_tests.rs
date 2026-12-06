@@ -55,7 +55,7 @@ fn a_read_implements_the_statement_traits_a_store_takes() {
         &header,
         "SELECT 1",
         Handle::ReadOnly,
-        "the plan",
+        "the footprint",
         &[field("n", "i64", Reading::Value, 0)],
         true,
         &macros(),
@@ -65,7 +65,7 @@ fn a_read_implements_the_statement_traits_a_store_takes() {
         "{code}"
     );
     assert!(code.contains("impl :: sqlive_compose :: generated :: Read for PageParams"), "{code}");
-    assert!(code.contains("const PLAN : & 'static str = \"the plan\""), "{code}");
+    assert!(code.contains("const FOOTPRINT : & 'static str = \"the footprint\""), "{code}");
     assert!(code.contains("type Row = PageRow"), "{code}");
     syn::parse_file(&code).unwrap();
 }

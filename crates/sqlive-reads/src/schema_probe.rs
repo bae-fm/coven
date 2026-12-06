@@ -10,11 +10,11 @@ use std::collections::BTreeSet;
 use rusqlite::functions::FunctionFlags;
 use rusqlite::Connection;
 
-use crate::compiled_plan::{CompiledPlan, Unanalyzable};
+use crate::compiled_footprint::{CompiledFootprint, Unanalyzable};
+use crate::footprint::Footprint;
 use crate::read_report::ReadReport;
 use crate::result_nulls::{statement_nulls, ColumnNulls, SelectNull, StatementNulls};
 use crate::schema_objects::MainSchema;
-use crate::scope_plan::ScopePlan;
 use crate::table_places::Places;
 
 /// A SQL function the schema's SQL names, which the probe registers so that
@@ -26,7 +26,7 @@ pub struct StandInFunction {
     /// How many arguments it takes, or -1 for any number.
     pub arguments: i32,
     /// Whether it gives the same result for the same arguments, as SQLite's
-    /// planner assumes of an index expression's functions.
+    /// footprint builder assumes of an index expression's functions.
     pub deterministic: bool,
 }
 
@@ -233,21 +233,24 @@ impl SchemaProbe {
     }
 
     /// What a live query of `sql` depends on in each table it reads, as its
-    /// plan narrows them before a run binds its values (SPEC.md section 12).
+    /// footprint narrows them before a run binds its values (SPEC.md section 12).
     pub fn read_report(&self, sql: &str) -> rusqlite::Result<ReadReport> {
         let sql = crate::sql::up_to_nul(sql);
         let statement = self.connection.prepare(sql)?;
-        let (plan, _) =
-            ScopePlan::read(&self.connection, &self.schema, sql, &statement, Places::Find)?;
-        Ok(ReadReport::of(&plan))
+        let (footprint, _) =
+            Footprint::read(&self.connection, &self.schema, sql, &statement, Places::Find)?;
+        Ok(ReadReport::of(&footprint))
     }
 
-    /// The scope plan of `sql`, as a compiler ships it with the statement
+    /// The footprint of `sql`, as a compiler ships it with the statement
     /// (SPEC.md section 4), or why sqlive can't analyze the statement.
-    pub fn compiled_plan(&self, sql: &str) -> rusqlite::Result<Result<CompiledPlan, Unanalyzable>> {
+    pub fn compiled_footprint(
+        &self,
+        sql: &str,
+    ) -> rusqlite::Result<Result<CompiledFootprint, Unanalyzable>> {
         let sql = crate::sql::up_to_nul(sql);
         let statement = self.connection.prepare(sql)?;
-        CompiledPlan::build(&self.connection, &self.schema, sql, &statement)
+        CompiledFootprint::build(&self.connection, &self.schema, sql, &statement)
     }
 }
 

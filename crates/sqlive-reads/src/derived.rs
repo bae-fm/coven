@@ -11,12 +11,12 @@
 //! so the same holds of that column: a source row failing the condition is
 //! in a group whose row fails it.
 
+use crate::footprint::{is_name, read_select, FootprintBuilder, Object, Source, Unread};
 use crate::from_item::{Column, ColumnValue, Columns, FromItem};
 use crate::from_star::StarItem;
 use crate::scope_edge::Edge;
 use crate::scope_one_of::constant;
 use crate::scope_or::Side;
-use crate::scope_plan::{is_name, read_select, Object, Planner, Source, Unread};
 use crate::scope_term::{Affinity, ScopeTerm};
 use crate::select_syntax::{parts, text, Part};
 use rusqlite::Connection;
@@ -196,15 +196,19 @@ fn passed_on<'a>(
 /// from a row of that source: the query is one SELECT with no LIMIT and no
 /// window function, which groups by the column if it groups, and no LEFT
 /// JOIN of the arm adds the source.
-pub(crate) fn only_source(planner: &Planner, item: usize, column: &str) -> Option<(usize, String)> {
-    let derived = planner.items[item].derived.as_ref()?;
+pub(crate) fn only_source(
+    builder: &FootprintBuilder,
+    item: usize,
+    column: &str,
+) -> Option<(usize, String)> {
+    let derived = builder.items[item].derived.as_ref()?;
     let ([_], [_]) = (&derived.cores[..], &derived.arms[..]) else { return None };
     let [Some((source, passed))] =
-        passed_on(&planner.items[item].columns, &derived.arms, column)[..]
+        passed_on(&builder.items[item].columns, &derived.arms, column)[..]
     else {
         return None;
     };
-    let found = &planner.items[*source];
+    let found = &builder.items[*source];
     (found.left_on.is_none()).then(|| (*source, passed.clone()))
 }
 
@@ -229,22 +233,22 @@ fn passed_value(value: &ColumnValue) -> ColumnValue {
 /// its columns and its cores, or why sqlive can't read its rows.
 pub(crate) fn read_derived_item<'a>(
     connection: &Connection,
-    planner: &mut Planner,
+    builder: &mut FootprintBuilder,
     named: Named<'a, '_>,
     qualifier: String,
     parent: Option<usize>,
     ctes: &Ctes<'a>,
 ) -> rusqlite::Result<Result<(Source, Columns, Derived), Unread>> {
-    // What reading it adds to the planner: its own items and cores.
-    let (items, cores) = (planner.items.len(), planner.cores.len());
+    // What reading it adds to the footprint builder: its own items and cores.
+    let (items, cores) = (builder.items.len(), builder.cores.len());
     let found = match named {
         Named::Subquery(select) => {
             // A subquery reads the names around its core, not its core's.
-            read_derived(connection, planner, select, None, parent, ctes)?.map(
+            read_derived(connection, builder, select, None, parent, ctes)?.map(
                 |(columns, derived)| {
-                    let from = planner.alone(parent, items, cores).then(|| {
+                    let from = builder.alone(parent, items, cores).then(|| {
                         let wrapped = format!("SELECT * FROM ({})", text(select));
-                        match ctes.around(&planner.ctes_read(items), &wrapped) {
+                        match ctes.around(&builder.ctes_read(items), &wrapped) {
                             Some(with) => format!("({with}) AS {qualifier}"),
                             None => format!("({}) AS {qualifier}", text(select)),
                         }
@@ -256,17 +260,17 @@ pub(crate) fn read_derived_item<'a>(
         Named::Cte(declared, inner) => {
             let cte = declared.cte;
             let name = declared.name();
-            planner.inlined.push(name.clone());
-            let around = planner.within.replace(name.clone());
+            builder.inlined.push(name.clone());
+            let around = builder.within.replace(name.clone());
             let names = cte.columns.map(crate::sql::column_list_names);
-            let read = read_derived(connection, planner, cte.select, names, parent, &inner)?;
-            planner.within = around;
+            let read = read_derived(connection, builder, cte.select, names, parent, &inner)?;
+            builder.within = around;
             read.map(|(columns, derived)| {
                 // A CTE of a WITH in no other core names no row around
                 // it, wherever the statement reads it.
-                let alone = declared.alone || planner.alone(parent, items, cores);
+                let alone = declared.alone || builder.alone(parent, items, cores);
                 let from = alone.then(|| {
-                    let mut read = planner.ctes_read(items);
+                    let mut read = builder.ctes_read(items);
                     read.push(declared.number);
                     let select = format!("SELECT * FROM {}", crate::sql::identifier(&name));
                     let with =
@@ -277,16 +281,16 @@ pub(crate) fn read_derived_item<'a>(
             })
         }
         Named::View(stored) => {
-            let around = planner.within.replace(stored.to_ascii_lowercase());
-            let Ok(view) = planner.views.tree(planner.schema, stored)? else {
-                planner.within = around;
+            let around = builder.within.replace(stored.to_ascii_lowercase());
+            let Ok(view) = builder.views.tree(builder.schema, stored)? else {
+                builder.within = around;
                 return Ok(Err(Unread("a view the parser can't read")));
             };
             let names = view.columns.map(crate::sql::column_list_names);
             // A view names only the schema's tables and views.
             let read =
-                read_derived(connection, planner, view.select, names, None, &Ctes::default())?;
-            planner.within = around;
+                read_derived(connection, builder, view.select, names, None, &Ctes::default())?;
+            builder.within = around;
             read.map(|(columns, derived)| {
                 let from = Some(format!("main.{} AS {qualifier}", crate::sql::identifier(stored)));
                 (from, columns, derived)
@@ -317,13 +321,13 @@ pub(crate) fn read_derived_item<'a>(
 /// `names`, or as SQLite names its first arm's.
 fn read_derived<'a>(
     connection: &Connection,
-    planner: &mut Planner,
+    builder: &mut FootprintBuilder,
     select: &'a Select<'a>,
     names: Option<Vec<String>>,
     parent: Option<usize>,
     ctes: &Ctes<'a>,
 ) -> rusqlite::Result<Result<(Columns, Derived), Unread>> {
-    let cores = match read_select(connection, planner, select, parent, ctes)? {
+    let cores = match read_select(connection, builder, select, parent, ctes)? {
         Ok(cores) => cores,
         Err(unread) => return Ok(Err(unread)),
     };
@@ -331,10 +335,10 @@ fn read_derived<'a>(
         .chain(select.body.compounds.iter().flatten().map(|compound| &compound.select));
     let mut arms = Vec::new();
     for (core, body) in cores.iter().copied().zip(bodies) {
-        let Some(columns) = arm_columns(planner, core, body) else {
+        let Some(columns) = arm_columns(builder, core, body) else {
             // A `*` over a table function's columns: no column is known.
             return Ok(Ok((
-                Columns::Unknown { volatile: planner.select_volatile(select) },
+                Columns::Unknown { volatile: builder.select_volatile(select) },
                 Derived {
                     cores,
                     arms: Vec::new(),
@@ -344,7 +348,7 @@ fn read_derived<'a>(
                 },
             )));
         };
-        arms.push((core, columns, arm_rows(planner, select, core, body)));
+        arms.push((core, columns, arm_rows(builder, select, core, body)));
     }
     let width = arms[0].1.len();
     let named: Vec<Option<String>> = match names {
@@ -364,7 +368,7 @@ fn read_derived<'a>(
         });
         // The column compares as the columns it passes on do in every arm.
         let mut values = arms.iter().map(|(_, columns, _)| match &columns.get(position) {
-            Some(Output { value: OutputValue::Passed(item, column), .. }) => planner.items[*item]
+            Some(Output { value: OutputValue::Passed(item, column), .. }) => builder.items[*item]
                 .columns
                 .value(column)
                 .map_or(ColumnValue::Unknown, passed_value),
@@ -376,11 +380,11 @@ fn read_derived<'a>(
         let volatile = arms.iter().any(|(core, columns, _)| {
             // Every column of a core that reads a view or CTE read whole is
             // one sqlive can't judge.
-            planner.reads_whole(*core)
+            builder.reads_whole(*core)
                 || columns.get(position).is_some_and(|output| match &output.value {
                     OutputValue::Volatile => true,
                     OutputValue::Passed(item, column) => {
-                        planner.items[*item].columns.volatile(column)
+                        builder.items[*item].columns.volatile(column)
                     }
                     OutputValue::Constant | OutputValue::Other => false,
                 })
@@ -404,15 +408,15 @@ fn read_derived<'a>(
     }
     let around = match &arms[..] {
         [(core, columns, rows)]
-            if planner.cores[*core].items.is_empty() && !rows.aggregated && !rows.windowed =>
+            if builder.cores[*core].items.is_empty() && !rows.aggregated && !rows.windowed =>
         {
             columns
                 .iter()
                 .map(|output| {
                     let written = output.written().filter(|written| is_name(written))?;
-                    planner
+                    builder
                         .resolve(*core, written)
-                        .filter(|(item, _)| planner.items[*item].core != *core)
+                        .filter(|(item, _)| builder.items[*item].core != *core)
                 })
                 .collect()
         }
@@ -494,7 +498,12 @@ struct ArmRows {
 }
 
 /// How `body`, the arm `core` of `select`, makes its rows.
-fn arm_rows(planner: &Planner, select: &Select<'_>, core: usize, body: &OneSelect<'_>) -> ArmRows {
+fn arm_rows(
+    builder: &FootprintBuilder,
+    select: &Select<'_>,
+    core: usize,
+    body: &OneSelect<'_>,
+) -> ArmRows {
     let OneSelect::Select { columns, group_by, having, window_clause, .. } = body else {
         return ArmRows { aggregated: false, windowed: false, keys: Vec::new() };
     };
@@ -513,16 +522,16 @@ fn arm_rows(planner: &Planner, select: &Select<'_>, core: usize, body: &OneSelec
         .iter()
         .flat_map(|exprs| exprs.iter())
         .filter(|expr| is_name(expr))
-        .filter_map(|expr| planner.resolve(core, expr))
+        .filter_map(|expr| builder.resolve(core, expr))
         .filter(|(item, column)| {
-            planner.items[*item].core == core
-                && planner.items[*item].columns.affinity(column).is_some()
+            builder.items[*item].core == core
+                && builder.items[*item].columns.affinity(column).is_some()
         })
         .collect();
     ArmRows {
         aggregated: group_by.is_some()
             || having.is_some()
-            || found.iter().any(|part| part.aggregates(planner.functions)),
+            || found.iter().any(|part| part.aggregates(builder.functions)),
         windowed: window_clause.is_some() || found.iter().any(Part::windowed),
         keys,
     }
@@ -568,7 +577,7 @@ impl<'a> Output<'a> {
 /// Each output column of the arm `core`, read from `body`, or `None` when a
 /// `*` spans columns sqlive doesn't know.
 pub(crate) fn arm_columns<'a>(
-    planner: &Planner,
+    builder: &FootprintBuilder,
     core: usize,
     body: &'a OneSelect<'a>,
 ) -> Option<Vec<Output<'a>>> {
@@ -582,7 +591,7 @@ pub(crate) fn arm_columns<'a>(
         for (position, name) in names.into_iter().enumerate() {
             let mut volatile = false;
             for expr in rows.iter().filter_map(|row| row.get(position)) {
-                volatile |= volatile_expr(planner, core, expr);
+                volatile |= volatile_expr(builder, core, expr);
             }
             let value = if volatile { OutputValue::Volatile } else { OutputValue::Other };
             found.push(Output { name: Some(name), value, written: None });
@@ -593,26 +602,26 @@ pub(crate) fn arm_columns<'a>(
     for column in columns.iter() {
         match column {
             ResultColumn::Expr(expr, alias) => {
-                let named = is_name(expr).then(|| planner.resolve(core, expr)).flatten();
+                let named = is_name(expr).then(|| builder.resolve(core, expr)).flatten();
                 // SQLite names a bare column for the column it names, whether
                 // its item is the core's own or one of the row around it.
                 let name = match alias {
                     Some(alias) => Some(crate::sql::alias_name(alias)),
                     None => named.as_ref().map(|(_, column)| column.clone()),
                 };
-                let passed = named.filter(|(item, _)| planner.items[*item].core == core);
+                let passed = named.filter(|(item, _)| builder.items[*item].core == core);
                 let value = match passed {
                     Some((item, column)) => OutputValue::Passed(item, column),
-                    None if volatile_expr(planner, core, expr) => OutputValue::Volatile,
+                    None if volatile_expr(builder, core, expr) => OutputValue::Volatile,
                     None if constant(expr) => OutputValue::Constant,
                     None => OutputValue::Other,
                 };
                 found.push(Output { name, value, written: Some(expr) });
             }
             ResultColumn::Star => {
-                let items = &planner.cores[core].items;
+                let items = &builder.cores[core].items;
                 let listed =
-                    crate::from_star::star(items.iter().map(|item| &planner.items[*item]))?;
+                    crate::from_star::star(items.iter().map(|item| &builder.items[*item]))?;
                 found.extend(
                     listed
                         .into_iter()
@@ -621,13 +630,13 @@ pub(crate) fn arm_columns<'a>(
                 );
             }
             ResultColumn::TableStar(qualifier) => {
-                let named = planner.cores[core]
+                let named = builder.cores[core]
                     .items
                     .iter()
                     .copied()
-                    .find(|item| *qualifier == Name(&planner.items[*item].source.qualifier));
+                    .find(|item| *qualifier == Name(&builder.items[*item].source.qualifier));
                 let item = named?;
-                let listed = planner.items[item].listed()?;
+                let listed = builder.items[item].listed()?;
                 found.extend(
                     listed
                         .iter()
@@ -677,11 +686,11 @@ impl StarItem for FromItem {
 /// arm, which holds that source's value in the column, so the term holds of
 /// the row when the column isn't NULL. `None` when an arm groups, says
 /// nothing of the column, or passes on no column of its own source.
-pub(crate) fn pulled(planner: &Planner, item: usize, column: &str) -> Option<ScopeTerm> {
-    let rows = planner.items[item].derived.as_ref()?.rows.as_ref()?;
-    let mut terms = passed_on(&planner.items[item].columns, rows, column).into_iter().map(|arm| {
+pub(crate) fn pulled(builder: &FootprintBuilder, item: usize, column: &str) -> Option<ScopeTerm> {
+    let rows = builder.items[item].derived.as_ref()?.rows.as_ref()?;
+    let mut terms = passed_on(&builder.items[item].columns, rows, column).into_iter().map(|arm| {
         let (source, passed) = arm?;
-        let term = planner.items[*source].source.term.as_ref()?;
+        let term = builder.items[*source].source.term.as_ref()?;
         term.renamed(&|tested| (tested == passed).then(|| column.to_owned()), None)
     });
     let first = terms.next()??;
@@ -703,11 +712,11 @@ pub(crate) fn pulled(planner: &Planner, item: usize, column: &str) -> Option<Sco
 /// around it, so an equality with the column is one with the item's column.
 /// The model states the rule as `aroundSource` in `crates/sqlive/proofs`.
 pub(crate) fn passed_around(
-    planner: &Planner,
+    builder: &FootprintBuilder,
     item: usize,
     column: &str,
 ) -> Option<(usize, String)> {
-    let found = &planner.items[item];
+    let found = &builder.items[item];
     if found.source.from.is_some() {
         return None;
     }
@@ -728,11 +737,11 @@ pub(crate) fn passed_around(
 /// arm, and an equality with the column takes values from the source as
 /// one with the source's column would.
 pub(crate) fn passed_source(
-    planner: &Planner,
+    builder: &FootprintBuilder,
     item: usize,
     column: &str,
 ) -> Option<(usize, String)> {
-    let found = &planner.items[item];
+    let found = &builder.items[item];
     if found.source.from.is_some() {
         return None;
     }
@@ -740,7 +749,7 @@ pub(crate) fn passed_source(
     let [Some((source, passed))] = passed_on(&found.columns, rows, column)[..] else {
         return None;
     };
-    planner.items[*source].source.from.as_ref()?;
+    builder.items[*source].source.from.as_ref()?;
     Some((*source, passed.clone()))
 }
 
@@ -765,16 +774,16 @@ impl ArmTarget<'_> {
 /// `reached` on from, in the order those columns first name them: what a
 /// condition on those columns can pass into.
 fn arm_targets<'a>(
-    planner: &Planner,
+    builder: &FootprintBuilder,
     item: usize,
     arm: &Passed,
     reached: &[&'a str],
 ) -> Vec<ArmTarget<'a>> {
     let mut targets: Vec<ArmTarget<'a>> = Vec::new();
     for &column in reached {
-        let passed = passed_on(&planner.items[item].columns, std::slice::from_ref(arm), column);
+        let passed = passed_on(&builder.items[item].columns, std::slice::from_ref(arm), column);
         let Some((source, passed)) = passed.into_iter().next().flatten() else { continue };
-        let found = &planner.items[*source];
+        let found = &builder.items[*source];
         if found.source.table().is_none() && found.derived.is_none() {
             continue;
         }
@@ -791,13 +800,13 @@ fn arm_targets<'a>(
 /// or an OR passes into, as the NULLs such a join gives a left row pass
 /// neither.
 fn inner_targets<'a>(
-    planner: &Planner,
+    builder: &FootprintBuilder,
     item: usize,
     arm: &Passed,
     reached: &[&'a str],
 ) -> Vec<ArmTarget<'a>> {
-    let mut targets = arm_targets(planner, item, arm, reached);
-    targets.retain(|target| planner.items[target.item].always_bound());
+    let mut targets = arm_targets(builder, item, arm, reached);
+    targets.retain(|target| builder.items[target.item].always_bound());
     targets
 }
 
@@ -809,12 +818,12 @@ fn inner_targets<'a>(
 /// would. A term a row of NULLs can pass, as a NULL test, is the exception:
 /// it narrows nothing there and leaves the join a LEFT JOIN.
 pub(crate) fn push_down(
-    planner: &mut Planner,
+    builder: &mut FootprintBuilder,
     item: usize,
     term: Option<ScopeTerm>,
     edges: Vec<Edge>,
 ) {
-    let Some(derived) = &planner.items[item].derived else {
+    let Some(derived) = &builder.items[item].derived else {
         return;
     };
     if term.is_none() && edges.is_empty() {
@@ -830,11 +839,11 @@ pub(crate) fn push_down(
         .chain(edges.iter().flat_map(|edge| edge.member.columns()))
         .collect();
     let arms: Vec<Vec<ArmTarget>> =
-        derived.arms.iter().map(|arm| arm_targets(planner, item, arm, &reached)).collect();
+        derived.arms.iter().map(|arm| arm_targets(builder, item, arm, &reached)).collect();
     for targets in arms {
         for passing in targets {
             let target = passing.item;
-            let found = &planner.items[target];
+            let found = &builder.items[target];
             // A term a row of NULLs can pass narrows nothing on a LEFT JOIN's
             // right side that stays one, and doesn't make it inner.
             let left = found.left_on.is_some();
@@ -855,15 +864,15 @@ pub(crate) fn push_down(
                 })
                 .collect();
             if let Some(renamed) = &renamed {
-                ScopeTerm::add_to(&mut planner.items[target].source.term, renamed.clone());
+                ScopeTerm::add_to(&mut builder.items[target].source.term, renamed.clone());
             }
             for edge in &passed {
-                planner.add_edge(edge.clone());
+                builder.add_edge(edge.clone());
             }
             if renamed.is_some() || !passed.is_empty() {
-                planner.join_inner(target);
+                builder.join_inner(target);
             }
-            push_down(planner, target, renamed, passed);
+            push_down(builder, target, renamed, passed);
         }
     }
 }
@@ -871,12 +880,12 @@ pub(crate) fn push_down(
 /// Pass `term`, which the edges carry to the subquery, CTE or view `item`,
 /// into the items its arms pass their columns on from, and through them
 /// further down: each takes what the term says of it as a term its own edges
-/// carry (`Planner::carry_terms`), unless a LEFT JOIN adds it. Each row of
+/// carry (`FootprintBuilder::carry_terms`), unless a LEFT JOIN adds it. Each row of
 /// the item the core keeps passes the term, so a row of an arm's source that
 /// fails it gives no such row. The model states the rule as `pushCarried` in
 /// `crates/sqlive/proofs`.
-pub(crate) fn push_carried(planner: &mut Planner, item: usize, term: &ScopeTerm) {
-    let Some(derived) = &planner.items[item].derived else {
+pub(crate) fn push_carried(builder: &mut FootprintBuilder, item: usize, term: &ScopeTerm) {
+    let Some(derived) = &builder.items[item].derived else {
         return;
     };
     let mut tested = Vec::new();
@@ -884,15 +893,15 @@ pub(crate) fn push_carried(planner: &mut Planner, item: usize, term: &ScopeTerm)
     let reached: Vec<&str> = tested.iter().map(String::as_str).collect();
     let mut given: Vec<(usize, ScopeTerm)> = Vec::new();
     for arm in &derived.arms {
-        for passing in inner_targets(planner, item, arm, &reached) {
-            let rows = &planner.items[passing.item].source.qualifier;
+        for passing in inner_targets(builder, item, arm, &reached) {
+            let rows = &builder.items[passing.item].source.qualifier;
             let renamed = term.renamed(&|column| passing.column(column), Some(rows));
             given.extend(renamed.map(|renamed| (passing.item, renamed)));
         }
     }
     for (target, term) in given {
-        ScopeTerm::add_to(&mut planner.items[target].source.carried, term.clone());
-        push_carried(planner, target, &term);
+        ScopeTerm::add_to(&mut builder.items[target].source.carried, term.clone());
+        push_carried(builder, target, &term);
     }
 }
 
@@ -903,8 +912,8 @@ pub(crate) fn push_carried(planner: &mut Planner, item: usize, term: &ScopeTerm)
 /// An OR goes one level: a source that takes one passes it on as it keeps it,
 /// when it is placed. The model states the rule as `pushOrs` in
 /// `crates/sqlive/proofs`.
-pub(crate) fn push_ors(planner: &mut Planner, item: usize, ors: &[Vec<Side>]) {
-    let Some(derived) = &planner.items[item].derived else {
+pub(crate) fn push_ors(builder: &mut FootprintBuilder, item: usize, ors: &[Vec<Side>]) {
+    let Some(derived) = &builder.items[item].derived else {
         return;
     };
     let mut given: Vec<(usize, Vec<Side>)> = Vec::new();
@@ -912,8 +921,8 @@ pub(crate) fn push_ors(planner: &mut Planner, item: usize, ors: &[Vec<Side>]) {
         for sides in ors {
             let columns: Vec<String> = sides.iter().flat_map(Side::columns).collect();
             let reached: Vec<&str> = columns.iter().map(String::as_str).collect();
-            for passing in inner_targets(planner, item, arm, &reached) {
-                let rows = &planner.items[passing.item].source.qualifier;
+            for passing in inner_targets(builder, item, arm, &reached) {
+                let rows = &builder.items[passing.item].source.qualifier;
                 let column = |column: &str| passing.column(column);
                 let sides: Option<Vec<Side>> =
                     sides.iter().map(|side| side.over(passing.item, rows, &column)).collect();
@@ -922,7 +931,7 @@ pub(crate) fn push_ors(planner: &mut Planner, item: usize, ors: &[Vec<Side>]) {
         }
     }
     for (target, sides) in given {
-        planner.items[target].ors.push(sides);
+        builder.items[target].ors.push(sides);
     }
 }
 
@@ -933,36 +942,36 @@ pub(crate) fn push_ors(planner: &mut Planner, item: usize, ors: &[Vec<Side>]) {
 /// CTE or view among them, those below it. The model states the rule as
 /// `receivers` in `crates/sqlive/proofs`.
 pub(crate) fn receivers<'a>(
-    planner: &Planner,
+    builder: &FootprintBuilder,
     item: usize,
     compared: impl IntoIterator<Item = &'a str>,
 ) -> Vec<usize> {
     let mut found = Vec::new();
     for column in compared {
-        receive(planner, item, column, &mut found);
+        receive(builder, item, column, &mut found);
     }
     found
 }
 
 /// Adds to `found` the items a condition on `item`'s column `column` passes
 /// into.
-fn receive(planner: &Planner, item: usize, column: &str, found: &mut Vec<usize>) {
-    let Some(derived) = &planner.items[item].derived else {
+fn receive(builder: &FootprintBuilder, item: usize, column: &str, found: &mut Vec<usize>) {
+    let Some(derived) = &builder.items[item].derived else {
         return;
     };
-    let passed = passed_on(&planner.items[item].columns, &derived.arms, column);
+    let passed = passed_on(&builder.items[item].columns, &derived.arms, column);
     for (target, passed) in passed.into_iter().flatten() {
-        let into = &planner.items[*target];
+        let into = &builder.items[*target];
         if into.source.table().is_some() || into.derived.is_some() {
             found.push(*target);
-            receive(planner, *target, passed, found);
+            receive(builder, *target, passed, found);
         }
     }
 }
 
-/// Whether `expr`, written in `core`, is volatile (`Planner::volatile`).
-fn volatile_expr(planner: &Planner, core: usize, expr: &Expr<'_>) -> bool {
+/// Whether `expr`, written in `core`, is volatile (`FootprintBuilder::volatile`).
+fn volatile_expr(builder: &FootprintBuilder, core: usize, expr: &Expr<'_>) -> bool {
     let mut found = Vec::new();
     parts(expr, &mut found);
-    planner.volatile(core, &found)
+    builder.volatile(core, &found)
 }

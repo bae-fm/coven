@@ -260,7 +260,7 @@ pub struct Scopes {
     /// Columns the statement reads that SQLite's authorizer doesn't report:
     /// those its USING and NATURAL joins compare and every column of a table
     /// that a query whose rows SQLite picks reads, or every column when the
-    /// planner couldn't tell which (`unreported_columns.rs`).
+    /// footprint builder couldn't tell which (`unreported_columns.rs`).
     pub(crate) unreported: std::sync::Arc<crate::unreported_columns::UnreportedColumns>,
 }
 

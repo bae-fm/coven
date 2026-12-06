@@ -1,30 +1,30 @@
 //! What a live query's statement depends on in each table and view it reads, as
-//! its plan narrows them before a run binds its values (SPEC.md section 12):
+//! its footprint narrows them before a run binds its values (SPEC.md section 12):
 //! the rows a value fixes, the rows a lookup or another question finds, or
 //! every row, with the reason for each read of every row.
 
 use std::collections::BTreeMap;
 use std::fmt;
 
+use crate::footprint::{Footprint, Object, Source, Sources};
 use crate::row_scope::RowScope;
 use crate::scope_lookup::source_scopes;
-use crate::scope_plan::{Object, ScopePlan, Source, Sources};
 use crate::scope_term::RunValues;
 #[cfg(any(test, feature = "test-utils"))]
 use crate::table_places::Places;
 use crate::table_places::SqlPosition;
 
-/// What a live query's statement depends on, as its plan narrows what it
+/// What a live query's statement depends on, as its footprint narrows what it
 /// reads. It also depends on every row of each table a view read whole reads,
 /// whatever that table's own entry says, and so of each table a recursive
 /// CTE reads, which has an entry of its own at each place that names the
 /// CTE.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ReadReport {
-    /// The planner can't read the statement, so it depends on every row of
+    /// The footprint builder can't read the statement, so it depends on every row of
     /// each table it reads.
     Whole {
-        /// Why the planner can't read it.
+        /// Why the footprint builder can't read it.
         why: String,
     },
     /// One entry for each place the statement reads a table or a view it
@@ -39,7 +39,7 @@ pub enum ReadReport {
 pub struct ReadEntry {
     /// The table or view, lowercase.
     pub object: String,
-    /// The place that reads it. A plan built to run a statement finds no
+    /// The place that reads it. A footprint built to run a statement finds no
     /// place in the statement's own SQL, so its report has none for a name
     /// written there outside every CTE.
     pub place: Option<ReadPlace>,
@@ -92,9 +92,9 @@ struct PlaceReads {
 }
 
 impl ReadReport {
-    /// What `plan` narrows.
-    pub fn of(plan: &ScopePlan) -> Self {
-        let sources = match &plan.sources {
+    /// What `footprint` narrows.
+    pub fn of(footprint: &Footprint) -> Self {
+        let sources = match &footprint.sources {
             Ok(sources) => sources,
             Err(why) => return Self::Whole { why: why.clone() },
         };
@@ -105,7 +105,7 @@ impl ReadReport {
             .map(|last| last.any_values());
         let scopes = source_scopes(sources, RunValues::Any, last.as_deref());
         // The reads of each place, and why each is whole when it is: the
-        // planner reads a CTE's SQL once for each name that reads the CTE.
+        // footprint builder reads a CTE's SQL once for each name that reads the CTE.
         let mut places: BTreeMap<PlaceKey<'_>, PlaceReads> = BTreeMap::new();
         for (source, scope) in sources.sources.iter().zip(scopes) {
             if source.unread {
@@ -234,8 +234,8 @@ pub fn read_report(connection: &rusqlite::Connection, sql: &str) -> rusqlite::Re
     let sql = crate::sql::up_to_nul(sql);
     let statement = connection.prepare(sql)?;
     let schema = crate::schema_objects::MainSchema::read(connection)?;
-    let (plan, _) = ScopePlan::read(connection, &schema, sql, &statement, Places::Find)?;
-    Ok(ReadReport::of(&plan))
+    let (footprint, _) = Footprint::read(connection, &schema, sql, &statement, Places::Find)?;
+    Ok(ReadReport::of(&footprint))
 }
 
 #[cfg(test)]

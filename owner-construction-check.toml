@@ -463,9 +463,9 @@ task_types = [
     "sqlive::connection::write_transaction::WriteTransaction",
     # A reader a call reserves from a database until the lease drops.
     "sqlive::database::read_pool::Reader",
-    # One build of a statement's scope plan, which the callers that need the
+    # One build of a statement's footprint, which the callers that need the
     # plan wait for until the build drops (§4).
-    "sqlive::connection::app_statements::PlanBuild",
+    "sqlive::connection::app_statements::FootprintBuild",
     "coven_database::write_rows::AppView",
     "coven_database::merge_store::MergeStore",
     "coven_database::merge_store::WriteMetadata",
@@ -631,24 +631,24 @@ write_types = ["StoreSql"]
 counters = [
     { column = "_coven_snapshot_reservation.number", reason = "numbers this device's snapshots: every preparation reserves the next number, so an abandoned attempt's path is never used again (§19.3)" },
 ]
-# A scope plan reads a statement's tables and views through the connection
-# that prepared the statement, a compiled plan checks the tables, views and
+# A footprint reads a statement's tables and views through the connection
+# that prepared the statement, a compiled footprint checks the tables, views and
 # functions it was built against through the connection that will run its
 # statement, and `parameters` reads the values bound to that statement:
 # sqlive passes its own connection and its own statement.
-# `MainSchema::read` reads through that connection the schema its plans look
+# `MainSchema::read` reads through that connection the schema its footprints look
 # names up in.
 [[database.raw_handle_parameters]]
 path = "crates/sqlive-reads/src/schema_objects.rs"
 callable = "MainSchema::read"
 
 [[database.raw_handle_parameters]]
-path = "crates/sqlive-reads/src/scope_plan.rs"
-callable = "ScopePlan::build"
+path = "crates/sqlive-reads/src/footprint.rs"
+callable = "Footprint::build"
 
 [[database.raw_handle_parameters]]
-path = "crates/sqlive-reads/src/compiled_plan.rs"
-callable = "CompiledPlan::check"
+path = "crates/sqlive-reads/src/compiled_footprint.rs"
+callable = "CompiledFootprint::check"
 
 [[database.raw_handle_parameters]]
 path = "crates/sqlive-reads/src/sql_value.rs"
@@ -1380,7 +1380,7 @@ tables = [
 # One order per database, which its connections share, and each value a
 # connection's setup registers, which its transactions take (§4).
 "crates/sqlive/src/snapshot_values.rs" = ["CommitOrder::new", "SnapshotValues::value"]
-# One map of each statement's judgments and scope plan per database, which its
+# One map of each statement's judgments and footprint per database, which its
 # connections share, and the statements of one connection, which
 # `HostSql::open_sharing` makes as it opens the connection (§1, §4). A
 # connection opened outside a database makes its own map.

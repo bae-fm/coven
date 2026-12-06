@@ -13,6 +13,8 @@ mod carried_terms;
 mod cell_cards;
 #[path = "live_judging_tests/derived.rs"]
 mod derived;
+#[path = "live_judging_tests/footprint.rs"]
+mod footprint;
 #[path = "live_judging_tests/fragment_relation.rs"]
 mod fragment_relation;
 #[path = "live_judging_tests/fragment_window.rs"]
@@ -33,8 +35,6 @@ mod lookup;
 mod narrowing_model;
 #[path = "live_judging_tests/net_change.rs"]
 mod net_change;
-#[path = "live_judging_tests/plan.rs"]
-mod plan;
 #[path = "live_judging_tests/policy.rs"]
 mod policy;
 #[path = "live_judging_tests/row.rs"]

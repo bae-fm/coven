@@ -1,5 +1,5 @@
-//! The syntax of each of the app's views that one plan reads, parsed once, so
-//! that every reading of the plan's SQL meets the same nodes: the planner
+//! The syntax of each of the app's views that one footprint reads, parsed once, so
+//! that every reading of the footprint's SQL meets the same nodes: the footprint builder
 //! reads the view's FROM items, and `unreported_columns.rs` says which of
 //! its SELECTs SQLite picks rows of by their addresses.
 

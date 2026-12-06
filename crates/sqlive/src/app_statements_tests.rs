@@ -3,7 +3,7 @@ use crate::tests::{
     compiled_read, next, no_values, QueryError, TestDatabase, TestError, TestOptions, TestRead,
 };
 use crate::triggered_inserts::SCHEMA as TRIGGERED;
-use crate::{MainSchema, ScopePlan, ScopePlanSize};
+use crate::{Footprint, FootprintSize, MainSchema};
 use std::sync::Arc;
 
 fn notes() -> TestDatabase {
@@ -296,8 +296,11 @@ fn live_titles(
 
 /// Run `TITLES` as a live query's statement on each of `db`'s two readers,
 /// holding both at once so that each run is on a reader of its own, and
-/// return the scope plans the runs built.
-fn plans_built_on_each_reader(db: &TestDatabase, counter: &crate::ConnectionWorkCounter) -> usize {
+/// return the footprints the runs built.
+fn footprints_built_on_each_reader(
+    db: &TestDatabase,
+    counter: &crate::ConnectionWorkCounter,
+) -> usize {
     db.with_database(|database| {
         let (first, second) = (database.reader().unwrap(), database.reader().unwrap());
         for reader in [&first, &second] {
@@ -305,23 +308,23 @@ fn plans_built_on_each_reader(db: &TestDatabase, counter: &crate::ConnectionWork
             assert_eq!(title, ["title"]);
         }
     });
-    counter.take().scope_plans_built
+    counter.take().footprints_built
 }
 
-/// A database's readers share a statement's scope plan: two readers running
-/// the same live query's statement build its plan once, and later runs build
+/// A database's readers share a statement's footprint: two readers running
+/// the same live query's statement build its footprint once, and later runs build
 /// none.
 #[test]
-fn readers_share_a_statements_scope_plan() {
+fn readers_share_a_statements_footprint() {
     let (db, counter) = note_of_title();
-    assert_eq!(plans_built_on_each_reader(&db, &counter), 1);
-    assert_eq!(plans_built_on_each_reader(&db, &counter), 0);
+    assert_eq!(footprints_built_on_each_reader(&db, &counter), 1);
+    assert_eq!(footprints_built_on_each_reader(&db, &counter), 0);
     db.close();
 }
 
 /// A database keeps one entry for each statement against its schema, which
 /// every connection shares: the writer's run of `TITLES` in a write and two
-/// readers' live runs leave one judgment of it and its one plan.
+/// readers' live runs leave one judgment of it and its one footprint.
 #[test]
 fn a_statement_is_kept_once_for_every_connection() {
     let (db, counter) = note_of_title();
@@ -331,7 +334,7 @@ fn a_statement_is_kept_once_for_every_connection() {
         })
         .unwrap();
     assert_eq!(title, ["title".to_owned()]);
-    assert_eq!(plans_built_on_each_reader(&db, &counter), 1);
+    assert_eq!(footprints_built_on_each_reader(&db, &counter), 1);
     let kept = db.host(|writer| {
         let cookie = writer.app_schema_cookie().unwrap();
         writer.app_statements.kept.kept_of(cookie, TITLES)
@@ -340,19 +343,19 @@ fn a_statement_is_kept_once_for_every_connection() {
     db.close();
 }
 
-/// A schema change drops the plans kept against the old schema: the next
-/// run builds the statement's plan again, for every reader.
+/// A schema change drops the footprints kept against the old schema: the next
+/// run builds the statement's footprint again, for every reader.
 #[test]
-fn a_schema_change_builds_a_scope_plan_again() {
+fn a_schema_change_builds_a_footprint_again() {
     let (db, counter) = note_of_title();
-    assert_eq!(plans_built_on_each_reader(&db, &counter), 1);
+    assert_eq!(footprints_built_on_each_reader(&db, &counter), 1);
     db.host(|writer| writer.batch("CREATE TABLE elsewhere(id INTEGER PRIMARY KEY)").unwrap());
-    assert_eq!(plans_built_on_each_reader(&db, &counter), 1);
+    assert_eq!(footprints_built_on_each_reader(&db, &counter), 1);
     db.close();
 }
 
 /// What a live run of `sql`, or a one-shot read of it, counts over two tables.
-async fn work_of_plan(sql: &'static str, live: bool) -> crate::ConnectionWork {
+async fn work_of_footprint(sql: &'static str, live: bool) -> crate::ConnectionWork {
     let db = TestDatabase::open(
         "CREATE TABLE releases(id TEXT NOT NULL PRIMARY KEY, album TEXT);
          CREATE TABLE tracks(id INTEGER PRIMARY KEY, release TEXT, title TEXT)",
@@ -379,51 +382,51 @@ const ALBUM_TITLES: &str =
 
 /// The equality of the join gives an edge each way.
 #[tokio::test]
-async fn a_live_run_counts_the_size_of_its_plan() {
-    let work = work_of_plan(ALBUM_TITLES, true).await;
-    assert_eq!(work.scope_plans_built, 1);
-    assert_eq!(work.scope_plan_size, ScopePlanSize { sources: 2, cores: 1, edges: 2 });
-    assert!(work.scope_plan_time > std::time::Duration::ZERO);
+async fn a_live_run_counts_the_size_of_its_footprint() {
+    let work = work_of_footprint(ALBUM_TITLES, true).await;
+    assert_eq!(work.footprints_built, 1);
+    assert_eq!(work.footprint_size, FootprintSize { sources: 2, cores: 1, edges: 2 });
+    assert!(work.footprint_time > std::time::Duration::ZERO);
 }
 
 #[tokio::test]
-async fn a_one_shot_read_counts_no_plan() {
-    let work = work_of_plan(ALBUM_TITLES, false).await;
-    assert_eq!(work.scope_plans_built, 0);
-    assert_eq!(work.scope_plan_size, ScopePlanSize::default());
-    assert_eq!(work.scope_plan_time, std::time::Duration::ZERO);
+async fn a_one_shot_read_counts_no_footprint() {
+    let work = work_of_footprint(ALBUM_TITLES, false).await;
+    assert_eq!(work.footprints_built, 0);
+    assert_eq!(work.footprint_size, FootprintSize::default());
+    assert_eq!(work.footprint_time, std::time::Duration::ZERO);
 }
 
-/// The planner stops at the NATURAL join, after it read `tracks`.
+/// The footprint builder stops at the NATURAL join, after it read `tracks`.
 #[tokio::test]
-async fn a_plan_that_stops_counts_what_it_read_before() {
-    let work = work_of_plan("SELECT title FROM tracks NATURAL JOIN releases", true).await;
-    assert_eq!(work.scope_plans_built, 1);
-    assert_eq!(work.scope_plan_size, ScopePlanSize { sources: 1, cores: 1, edges: 0 });
+async fn a_footprint_that_stops_counts_what_it_read_before() {
+    let work = work_of_footprint("SELECT title FROM tracks NATURAL JOIN releases", true).await;
+    assert_eq!(work.footprints_built, 1);
+    assert_eq!(work.footprint_size, FootprintSize { sources: 1, cores: 1, edges: 0 });
 }
 
-/// A plan of some statement, for tests of the map that keeps plans.
-fn some_plan() -> Arc<ScopePlan> {
+/// A footprint of some statement, for tests of the map that keeps footprints.
+fn some_footprint() -> Arc<Footprint> {
     let connection = rusqlite::Connection::open_in_memory().unwrap();
     let statement = connection.prepare("SELECT 1").unwrap();
     let schema = MainSchema::read(&connection).unwrap();
-    Arc::new(ScopePlan::build(&connection, &schema, "SELECT 1", &statement).unwrap())
+    Arc::new(Footprint::build(&connection, &schema, "SELECT 1", &statement).unwrap())
 }
 
-/// The plans built against one schema share one read of it, and a later
-/// schema's plans share a read of their own.
+/// The footprints built against one schema share one read of it, and a later
+/// schema's footprints share a read of their own.
 #[test]
-fn the_plans_of_a_schema_share_one_read_of_it() {
+fn the_footprints_of_a_schema_share_one_read_of_it() {
     let connection = rusqlite::Connection::open_in_memory().unwrap();
-    let plans = KeptStatements::new();
+    let footprints = KeptStatements::new();
     let mut reads = 0;
     let mut build = |cookie, sql| {
-        let built = plans.plan(cookie, sql, || {
-            plans.schema(cookie, || {
+        let built = footprints.footprint(cookie, sql, || {
+            footprints.schema(cookie, || {
                 reads += 1;
                 MainSchema::read(&connection)
             })?;
-            Ok(some_plan())
+            Ok(some_footprint())
         });
         built.unwrap();
         reads
@@ -434,39 +437,39 @@ fn the_plans_of_a_schema_share_one_read_of_it() {
     assert_eq!(build(2, "SELECT 2"), 2);
 }
 
-/// What a second caller did first while another was building the plan.
+/// What a second caller did first while another was building the footprint.
 #[derive(Debug, PartialEq, Eq)]
 enum Step {
     Waited,
     Built,
 }
 
-/// What two callers that needed one plan at once got.
+/// What two callers that needed one footprint at once got.
 struct TwoCallers {
     /// The first caller's result, or its panic.
-    first: std::thread::Result<rusqlite::Result<Arc<ScopePlan>>>,
+    first: std::thread::Result<rusqlite::Result<Arc<Footprint>>>,
     /// The second caller's first step, what it got, and how often it built.
     step: Step,
-    second: Arc<ScopePlan>,
+    second: Arc<Footprint>,
     second_builds: usize,
 }
 
-/// Ask `plans` for one plan from two threads: the first caller's build ends
+/// Ask `footprints` for one footprint from two threads: the first caller's build ends
 /// as `first` does, and only once the second caller waits for it or builds a
-/// plan of its own.
+/// footprint of its own.
 fn two_callers(
-    plans: &KeptStatements,
-    first: impl FnOnce() -> rusqlite::Result<Arc<ScopePlan>> + Send,
+    footprints: &KeptStatements,
+    first: impl FnOnce() -> rusqlite::Result<Arc<Footprint>> + Send,
 ) -> TwoCallers {
     let (did, second_did) = std::sync::mpsc::channel();
     let (began, building) = std::sync::mpsc::channel();
     let (release, released) = std::sync::mpsc::channel();
     let waited = did.clone();
-    plans.on_next_wait(move || waited.send(Step::Waited).unwrap());
-    let plan = some_plan();
+    footprints.on_next_wait(move || waited.send(Step::Waited).unwrap());
+    let footprint = some_footprint();
     std::thread::scope(|scope| {
         let builder = scope.spawn(move || {
-            plans.plan(1, TITLES, || {
+            footprints.footprint(1, TITLES, || {
                 began.send(()).unwrap();
                 released.recv().unwrap();
                 first()
@@ -475,10 +478,10 @@ fn two_callers(
         building.recv().unwrap();
         let second = scope.spawn(move || {
             let mut builds = 0;
-            let got = plans.plan(1, TITLES, || {
+            let got = footprints.footprint(1, TITLES, || {
                 builds += 1;
                 did.send(Step::Built).unwrap();
-                Ok(plan)
+                Ok(footprint)
             });
             (got.unwrap(), builds)
         });
@@ -490,52 +493,52 @@ fn two_callers(
     })
 }
 
-/// Two first runs of a statement at the same moment build its plan once: the
+/// Two first runs of a statement at the same moment build its footprint once: the
 /// second waits for the first's build and uses it.
 #[test]
-fn two_first_runs_at_once_build_a_plan_once() {
-    let plans = KeptStatements::new();
-    let plan = some_plan();
-    let built = Arc::clone(&plan);
-    let callers = two_callers(&plans, move || Ok(built));
-    assert!(Arc::ptr_eq(&callers.first.unwrap().unwrap(), &plan));
+fn two_first_runs_at_once_build_a_footprint_once() {
+    let footprints = KeptStatements::new();
+    let footprint = some_footprint();
+    let built = Arc::clone(&footprint);
+    let callers = two_callers(&footprints, move || Ok(built));
+    assert!(Arc::ptr_eq(&callers.first.unwrap().unwrap(), &footprint));
     assert_eq!((callers.step, callers.second_builds), (Step::Waited, 0));
-    assert!(Arc::ptr_eq(&callers.second, &plan));
+    assert!(Arc::ptr_eq(&callers.second, &footprint));
 }
 
 /// A build that fails gives its caller the failure and wakes the caller
-/// waiting for it, which builds the plan itself.
+/// waiting for it, which builds the footprint itself.
 #[test]
-fn a_failed_build_leaves_the_plan_to_the_waiting_caller() {
-    let plans = KeptStatements::new();
-    let callers = two_callers(&plans, || Err(rusqlite::Error::QueryReturnedNoRows));
+fn a_failed_build_leaves_the_footprint_to_the_waiting_caller() {
+    let footprints = KeptStatements::new();
+    let callers = two_callers(&footprints, || Err(rusqlite::Error::QueryReturnedNoRows));
     assert_eq!(callers.first.unwrap().map(drop).unwrap_err(), rusqlite::Error::QueryReturnedNoRows);
     assert_eq!((callers.step, callers.second_builds), (Step::Waited, 1));
-    let kept = plans.plan(1, TITLES, || unreachable!("the plan is kept")).unwrap();
+    let kept = footprints.footprint(1, TITLES, || unreachable!("the footprint is kept")).unwrap();
     assert!(Arc::ptr_eq(&kept, &callers.second));
 }
 
 /// A build that panics panics in its caller and wakes the caller waiting for
 /// it, too.
 #[test]
-fn a_panicking_build_leaves_the_plan_to_the_waiting_caller() {
-    let plans = KeptStatements::new();
-    let callers = two_callers(&plans, || panic!("the build broke"));
+fn a_panicking_build_leaves_the_footprint_to_the_waiting_caller() {
+    let footprints = KeptStatements::new();
+    let callers = two_callers(&footprints, || panic!("the build broke"));
     let panic = callers.first.map(drop).unwrap_err();
     assert_eq!(panic.downcast_ref::<&str>(), Some(&"the build broke"));
     assert_eq!((callers.step, callers.second_builds), (Step::Waited, 1));
-    let kept = plans.plan(1, TITLES, || unreachable!("the plan is kept")).unwrap();
+    let kept = footprints.footprint(1, TITLES, || unreachable!("the footprint is kept")).unwrap();
     assert!(Arc::ptr_eq(&kept, &callers.second));
 }
 
-/// A run still on an older schema leaves the newer schema's plans kept.
+/// A run still on an older schema leaves the newer schema's footprints kept.
 #[test]
-fn an_older_schemas_run_leaves_the_newer_plans_kept() {
-    let plans = KeptStatements::new();
-    let newer = plans.plan(2, TITLES, || Ok(some_plan())).unwrap();
-    let older = plans.plan(1, TITLES, || Ok(some_plan())).unwrap();
+fn an_older_schemas_run_leaves_the_newer_footprints_kept() {
+    let footprints = KeptStatements::new();
+    let newer = footprints.footprint(2, TITLES, || Ok(some_footprint())).unwrap();
+    let older = footprints.footprint(1, TITLES, || Ok(some_footprint())).unwrap();
     assert!(!Arc::ptr_eq(&older, &newer));
-    let kept = plans.plan(2, TITLES, || unreachable!("the plan is kept")).unwrap();
+    let kept = footprints.footprint(2, TITLES, || unreachable!("the footprint is kept")).unwrap();
     assert!(Arc::ptr_eq(&kept, &newer));
 }
 
@@ -644,7 +647,7 @@ fn a_write_leaves_the_apps_statements_prepared() {
     db.close();
 }
 
-/// `sql` with the scope plan sqlive-compose's compiler ships with it, built
+/// `sql` with the footprint sqlive-compose's compiler ships with it, built
 /// against `schema`.
 fn compiled(schema: &str, sql: &str) -> crate::CompiledStatement<crate::Writer> {
     let probe = crate::SchemaProbe::open(&[schema.to_owned()], &[], &[]).unwrap();
@@ -662,9 +665,9 @@ fn compiled_titles(
 const NOTES: &str = "CREATE TABLE notes(id TEXT NOT NULL PRIMARY KEY, title TEXT NOT NULL)";
 
 /// Run `statement` as a live query's statement on each of `db`'s two
-/// readers, as `plans_built_on_each_reader` runs `TITLES`, and return the
-/// scope plans the runs built.
-fn compiled_plans_built(
+/// readers, as `footprints_built_on_each_reader` runs `TITLES`, and return the
+/// footprints the runs built.
+fn compiled_footprints_built(
     db: &TestDatabase,
     counter: &crate::ConnectionWorkCounter,
     statement: crate::CompiledStatement<crate::Writer>,
@@ -676,22 +679,22 @@ fn compiled_plans_built(
             assert_eq!(title, ["title"]);
         }
     });
-    counter.take().scope_plans_built
+    counter.take().footprints_built
 }
 
-/// A compiled statement's first run builds no scope plan: the compiler built
+/// A compiled statement's first run builds no footprint: the compiler built
 /// it, and the statement brings it.
 #[test]
-fn a_compiled_statements_first_run_builds_no_plan() {
+fn a_compiled_statements_first_run_builds_no_footprint() {
     let (db, counter) = note_of_title();
-    assert_eq!(compiled_plans_built(&db, &counter, compiled(NOTES, TITLES)), 0);
+    assert_eq!(compiled_footprints_built(&db, &counter, compiled(NOTES, TITLES)), 0);
     db.close();
 }
 
-/// A compiled statement's plan narrows a live query as the plan sqlive
+/// A compiled statement's footprint narrows a live query as the footprint sqlive
 /// builds would: a write to another note leaves the query alone.
 #[tokio::test]
-async fn a_compiled_plan_narrows_its_live_query() {
+async fn a_compiled_footprint_narrows_its_live_query() {
     let db = notes();
     db.write_app(|sql| sql.app_execute(INSERT, ["1"])).unwrap();
     let statement = compiled(NOTES, TITLES);
@@ -707,8 +710,8 @@ async fn a_compiled_plan_narrows_its_live_query() {
 
 /// A statement compiled against another definition of a table it reads
 /// fails, naming the table, in a one-shot read and in a live query alike:
-/// its plan could narrow by what the open database's table doesn't hold. A
-/// plan of the same SQL that fits, checked before, doesn't stand in for it.
+/// its footprint could narrow by what the open database's table doesn't hold. A
+/// footprint of the same SQL that fits, checked before, doesn't stand in for it.
 #[test]
 fn a_compiled_statement_of_another_schema_fails() {
     let (db, _counter) = note_of_title();

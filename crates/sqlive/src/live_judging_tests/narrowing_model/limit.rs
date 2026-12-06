@@ -62,7 +62,7 @@ pub(super) fn statement(rng: &mut Rng) -> Query {
         let columns = vec![col("x", "c"), col(after, "a"), col("x", "id")];
         conditions.push(super::term::row_order(rng, columns));
     }
-    // A condition on `y` decides which item the planner places first.
+    // A condition on `y` decides which item the footprint builder places first.
     if from.len() > 1 && rng.chance(25) {
         conditions.push(super::term::condition(rng, "y", 1));
     }

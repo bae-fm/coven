@@ -202,11 +202,11 @@ fn a_connection_keeps_the_rows_it_reads() {
     assert_eq!(track, "a1");
 }
 
-/// A compiled read of a host table runs with its shipped plan: a build
-/// declares the table as an ordinary one, and the plan narrows the read as a
+/// A compiled read of a host table runs with its shipped footprint: a build
+/// declares the table as an ordinary one, and the footprint narrows the read as a
 /// built one does.
 #[tokio::test]
-async fn a_compiled_read_of_a_host_table_runs_with_its_shipped_plan() {
+async fn a_compiled_read_of_a_host_table_runs_with_its_shipped_footprint() {
     let probe = crate::SchemaProbe::open(&[DECLARED.join(";") + ";" + SCHEMA], &[], &[]).unwrap();
     let statement = crate::tests::compiled(
         &probe,

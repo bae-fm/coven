@@ -4,7 +4,7 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 repository.workspace = true
-description = "What sqlive knows of a SELECT without running it: its scope plan, its read report and its columns' origins."
+description = "What sqlive knows of a SELECT without running it: its footprint, its read report and its columns' origins."
 keywords = ["sqlite", "sql", "live-query"]
 categories = ["database"]
 
@@ -15,7 +15,7 @@ test-utils = []
 [dependencies]
 rusqlite = { workspace = true, features = ["blob", "functions", "collation", "column_metadata"] }
 sqlite3-parser.workspace = true
-# A compiled scope plan's text.
+# A compiled footprint's text.
 serde = { workspace = true, features = ["derive", "rc"] }
 serde_json.workspace = true
 tracing.workspace = true

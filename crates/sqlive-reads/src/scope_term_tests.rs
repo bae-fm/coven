@@ -2,8 +2,8 @@
 //! rows a SELECT keeps for the same condition.
 
 use super::*;
+use crate::footprint::is_name;
 use crate::row_scope::RowImage;
-use crate::scope_plan::is_name;
 use crate::scope_row::RowColumn;
 use rusqlite::params_from_iter;
 use sqlite3_parser::{

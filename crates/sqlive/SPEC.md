@@ -528,7 +528,7 @@ database. The rows have already changed and no write is left to fail, so a live
 query left unjudged could keep showing a row the change took away.
 
 A build tool that reads a schema which declares a host table as an ordinary
-table, as sqlive-compose does, gets the scope plan the running database gets,
+table, as sqlive-compose does, gets the footprint the running database gets,
 since sqlive plans the two alike.
 
 ## 4. What a statement reads
@@ -621,9 +621,9 @@ slow to open the first time, the log shows how large its statement is.
 
 A build tool can read a statement's SQL instead, before the program runs, as the
 compiler of [sqlive-compose](../sqlive-compose/SPEC.md) does for each read it
-composes. `SchemaProbe::compiled_plan` builds the statement's scope plan (below)
+composes. `SchemaProbe::compiled_footprint` builds the statement's footprint (below)
 against the app's schema, with the views and tables the host's live queries read
-whole, and `CompiledPlan::encode` gives the plan as text, which the program
+whole, and `CompiledFootprint::encode` gives the plan as text, which the program
 ships beside the statement. A *compiled statement* (`CompiledStatement<H>`) is
 the SQL with that text, and the host runs it with `app_query_compiled`, or in a
 live query's run as `LiveStatement::compiled`. sqlive builds no plan for it, so
@@ -635,10 +635,10 @@ two types sqlive gives a host that opens a database to write or only to read.
 statements of one, so that running a statement on a handle of the other kind
 doesn't type-check.
 
-`CompiledPlan::reads` says whether the statement reads a table or view, itself
+`CompiledFootprint::reads` says whether the statement reads a table or view, itself
 or through a view.
 
-A compiled plan holds what building it found in the schema: for each table and
+A compiled footprint holds what building it found in the schema: for each table and
 view whose name the statement's SQL looks up at any depth, found or not, the
 SQL that made the object, the columns and collations of each of its unique
 indexes, and whether the host's live queries read it whole; and for each
@@ -653,7 +653,7 @@ such as `table tracks`. The program's build then compiled the statement against
 another schema, and the plan could narrow by a column or a key the database
 doesn't hold, so sqlive refuses the statement rather than build a plan of its
 own. A plan text that this sqlive can't decode fails the statement with
-`UndecodablePlan`. A statement that sqlive can't analyze has no compiled plan:
+`UndecodableFootprint`. A statement that sqlive can't analyze has no compiled footprint:
 one whose shape keeps every table whole, or one that reads a view the parser
 can't read, so that every column of the schema counts as read.
 
@@ -662,7 +662,7 @@ can't read, so that every column of the schema counts as read.
 - **One plan for every connection.** sqlive reads from each statement of a live
   query which rows of each table the query depends on, by the rules of sections
   5 to 8, the first time a live query runs it, unless the statement is compiled:
-  the statement's *scope plan*.
+  the statement's *footprint*.
   The plan depends on the statement's text, the schema, and the SQL functions
   the connection was set up with. sqlive sets up
   every connection of a database alike, so the database keeps one entry for
@@ -680,7 +680,7 @@ can't read, so that every column of the schema counts as read.
 - **One read of the schema.** A statement can name tables and views many times,
   so sqlive doesn't ask SQLite about each name. Once for each version of the
   schema, it reads every table and view, with the SQL that made each, its
-  columns and its indexes. Every scope plan it builds against that version
+  columns and its indexes. Every footprint it builds against that version
   looks names up in what it read. SQLite can't list the columns of a view whose
   table was dropped, and only a plan that asks for those columns fails.
 
@@ -2256,14 +2256,14 @@ for each entry, as in
 
 A plan that sqlive builds when it prepares a statement at run time doesn't look
 for the places in the statement's own SQL, because only a report shows them. A
-compiled plan (section 4) holds them.
+compiled footprint (section 4) holds them.
 
 A test can also count the work. A connection's `test_track_work` counts into a
 `ConnectionWorkCounter`, whose `take` returns the `ConnectionWork` since the last
 take: the commits, the reads of SQLite's schema cookie, the SQLite steps of the
 app's statements that return rows and of those that write, the steps of the
 lookups apart, the live queries each write judged, the questions that stopped at
-`LOOKUP_STEPS`, and the scope plans built, with their size and build time. A
+`LOOKUP_STEPS`, and the footprints built, with their size and build time. A
 test that runs the same read, or the same write beside the same live query, over
 a small table and a large one fails when its steps grow with the table.
 
@@ -2342,9 +2342,9 @@ impl LiveQueryRuns {
     pub fn equal(&self) -> u64;
 }
 
-/// How much of a statement sqlive read to build its scope plan, up to where
+/// How much of a statement sqlive read to build its footprint, up to where
 /// it stopped, if it did.
-pub struct ScopePlanSize {
+pub struct FootprintSize {
     /// Sources: the items of each FROM, those of the subqueries, CTEs and
     /// views read as their own included.
     pub sources: usize,
@@ -2378,7 +2378,7 @@ policy refuses with.
 | `Host` | the host failed the handle with its own failure, one of sqlive's `EngineFailure`s among them | 2, 3, 10 |
 | `Invariant` | sqlive broke a rule it relies on: a bug, not damage | |
 | `CompiledSchemaDiffers` | a compiled statement's plan was built against a schema that shows these objects and functions otherwise than the database does | 4 |
-| `UndecodablePlan` | a compiled statement's plan is no text this sqlive's `CompiledPlan::encode` writes | 4 |
+| `UndecodableFootprint` | a compiled statement's plan is no text this sqlive's `CompiledFootprint::encode` writes | 4 |
 | `WalUnavailable` | SQLite kept another journal mode instead of WAL | 1 |
 | `SqliteSettingOutOfRange` | a SQLite setting is larger than SQLite can hold | 10 |
 | `Thread` | the system refused a thread of sqlive's own, for upkeep or for judging host tables' changes, so the database did not open | 3, 10 |

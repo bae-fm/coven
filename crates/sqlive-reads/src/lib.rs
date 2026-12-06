@@ -1,5 +1,5 @@
 //! What sqlive knows of a SELECT without running it: the conditions that
-//! narrow each table it reads (its scope plan), what it reads of each table
+//! narrow each table it reads (its footprint), what it reads of each table
 //! and column (its read report), and the origin of each column it returns
 //! (its schema probe). The crate holds no async runtime: an app's build script
 //! takes the compiler of `sqlive-compose`, which reads these, and the live
@@ -8,12 +8,13 @@
 mod bare_names;
 mod column_order;
 mod comparison;
-mod compiled_plan;
+mod compiled_footprint;
 mod derived;
 mod from_item;
 mod from_star;
 mod handles;
 pub use handles::{ReadOnly, Writer};
+mod footprint;
 mod never_null;
 mod read_capture;
 mod read_report;
@@ -32,7 +33,6 @@ mod scope_narrowing;
 mod scope_one_of;
 mod scope_or;
 mod scope_order;
-mod scope_plan;
 mod scope_row;
 mod scope_subquery;
 mod scope_term;
@@ -56,9 +56,10 @@ mod view_trees;
 mod whole_view_names;
 
 pub use bare_names::bare_column_beside_table_function;
-pub use compiled_plan::{
-    CompiledPlan, CompiledStatement, SchemaDiffers, Unanalyzable, UndecodablePlan,
+pub use compiled_footprint::{
+    CompiledFootprint, CompiledStatement, SchemaDiffers, Unanalyzable, UndecodableFootprint,
 };
+pub use footprint::{Footprint, FootprintSize};
 pub use read_capture::{ReadCapture, ReadFrame};
 #[cfg(any(test, feature = "test-utils"))]
 pub use read_report::read_report;
@@ -78,7 +79,6 @@ pub use schema_probe::{
 };
 pub use scope_lookup::{Judging, Lookup, Lookups, NoAnswer, LOOKUP_STEPS};
 pub use scope_order::LastRow;
-pub use scope_plan::{ScopePlan, ScopePlanSize};
 pub use scope_row::RowCondition;
 pub use scope_term::Affinity;
 pub use sql_value::{SqlValue, Values};

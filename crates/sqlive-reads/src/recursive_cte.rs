@@ -7,9 +7,9 @@
 use std::collections::BTreeSet;
 
 use crate::derived::{Ctes, Declared};
+use crate::footprint::{FootprintBuilder, Object, Source};
 use crate::from_item::{Column, ColumnValue, Columns};
 use crate::read_report::ReadPlace;
-use crate::scope_plan::{Object, Planner, Source};
 use crate::sql_walk::{Reads, Walk, Within};
 use rusqlite::Connection;
 
@@ -29,11 +29,11 @@ struct Recursive {
 /// name only named: SQLite runs a CTE that names itself only where its own
 /// SELECT names it.
 pub(crate) fn names_itself(
-    planner: &Planner,
+    builder: &FootprintBuilder,
     declared: &Declared<'_>,
     inner: &Ctes<'_>,
 ) -> rusqlite::Result<bool> {
-    let mut walk = Walk::new(planner.schema, planner.views, ());
+    let mut walk = Walk::new(builder.schema, builder.views, ());
     let names = inner.withs().flatten().map(Declared::name);
     let place = walk.name_ctes(names)[position(declared, inner)];
     let reads = walk.select(declared.cte.select, false)?;
@@ -45,13 +45,13 @@ pub(crate) fn names_itself(
 /// (`Ctes::reading`).
 pub(crate) fn read_recursive_item(
     connection: &Connection,
-    planner: &mut Planner,
+    builder: &mut FootprintBuilder,
     declared: &Declared<'_>,
     inner: &Ctes<'_>,
     qualifier: String,
 ) -> rusqlite::Result<(Source, Columns)> {
-    let recursive = read(planner, declared, inner)?;
-    planner.note_read_whole(recursive.inside.clone());
+    let recursive = read(builder, declared, inner)?;
+    builder.note_read_whole(recursive.inside.clone());
     let name = declared.name();
     let with = inner.around_every(&format!("SELECT * FROM {}", crate::sql::identifier(&name)));
     let (from, columns) = match with {
@@ -75,7 +75,7 @@ pub(crate) fn read_recursive_item(
         qualifier,
         term: None,
         carried: None,
-        place: planner.within.clone().map(ReadPlace::Within),
+        place: builder.within.clone().map(ReadPlace::Within),
         unread: false,
         columns: Default::default(),
         either: Vec::new(),
@@ -96,12 +96,12 @@ fn position(declared: &Declared<'_>, inner: &Ctes<'_>) -> usize {
 /// name `inner`: every CTE it can name read, each WITH's SQL where it can
 /// name what SQLite resolves it to.
 fn read(
-    planner: &Planner,
+    builder: &FootprintBuilder,
     declared: &Declared<'_>,
     inner: &Ctes<'_>,
 ) -> rusqlite::Result<Recursive> {
     let at = position(declared, inner);
-    let mut walk = Walk::new(planner.schema, planner.views, ());
+    let mut walk = Walk::new(builder.schema, builder.views, ());
     let mut places = Vec::new();
     for with in inner.withs() {
         places.extend(walk.declare(with.iter().map(|declared| declared.cte))?);

@@ -29,11 +29,11 @@ async fn one_read_runs_inside_a_write_and_in_a_read() {
 
 const PANTRY: &str = "SELECT title FROM notes WHERE id = :id";
 
-/// `PANTRY` with the scope plan built against `schema`, as an app's build
+/// `PANTRY` with the footprint built against `schema`, as an app's build
 /// compiles it.
 fn compiled(schema: &str) -> sqlive::CompiledStatement<crate::Writer> {
     let probe = sqlive::SchemaProbe::open(&[schema.to_owned()], &[], &[]).unwrap();
-    let plan = probe.compiled_plan(PANTRY).unwrap().unwrap().encode();
+    let plan = probe.compiled_footprint(PANTRY).unwrap().unwrap().encode();
     sqlive::CompiledStatement::new(PANTRY, Box::leak(plan.into_boxed_str()))
 }
 
@@ -103,7 +103,7 @@ impl sqlive_compose::Returning for TitleOf {
 impl sqlive_compose::Read for TitleOf {
     type Handle = crate::Writer;
 
-    const PLAN: &'static str = "";
+    const FOOTPRINT: &'static str = "";
 
     fn compiled() -> sqlive::CompiledStatement<crate::Writer> {
         compiled(NOTES)

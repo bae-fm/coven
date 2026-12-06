@@ -7,8 +7,8 @@
 //! whether one of sqlive's questions about the write stopped at its step
 //! limit, when a write either lets pass changed the statement's rows, or when
 //! the model's rows differ from SQLite's. Every other seed's live query runs
-//! as a compiled statement when sqlive can analyze it, with the plan a schema
-//! probe built and encoded, so the model checks the plan a compiler ships too.
+//! as a compiled statement when sqlive can analyze it, with the footprint a schema
+//! probe built and encoded, so the model checks the footprint a compiler ships too.
 //! `SQLIVE_NARROWING_LEAN` names the runner; `SQLIVE_NARROWING_SEEDS` sets how
 //! many statements each test runs (default 60). A failure names the seed.
 
@@ -590,7 +590,7 @@ fn register_nz(db: &TestDatabase) {
 /// Each write a statement's live query sees.
 const STEPS: usize = 12;
 
-/// `sql` with the plan a schema probe of the test's schema builds of it, as
+/// `sql` with the footprint a schema probe of the test's schema builds of it, as
 /// a compiler ships it, when sqlive can analyze it.
 fn compiled(sql: &str) -> Option<crate::CompiledStatement<crate::Writer>> {
     let nz = crate::StandInFunction { name: "nz".into(), arguments: 1, deterministic: true };

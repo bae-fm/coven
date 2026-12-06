@@ -62,9 +62,9 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use crate::derived::{arm_columns, only_source, Output};
+use crate::footprint::{is_name, FootprintBuilder, Membership, Source};
 use crate::from_item::ColumnValue;
 use crate::row_scope::RowScope;
-use crate::scope_plan::{is_name, Membership, Planner, Source};
 use crate::scope_row::{item_row_term, RowColumn, RowCondition, RowExpression, RowTerm, RowTest};
 use crate::scope_term::{operand, Affinity, Operand, RunValues};
 use crate::select_syntax::{order_term, parts, Functions, OrderTerm, Part};
@@ -268,7 +268,7 @@ pub struct LastRow {
 }
 
 impl LastRow {
-    /// Values a last row could hold, for a plan bound to no run's.
+    /// Values a last row could hold, for a footprint bound to no run's.
     pub(crate) fn any_values(&self) -> Vec<Value> {
         self.positions.iter().map(|_| Affinity::Numeric.any_value()).collect()
     }
@@ -298,7 +298,7 @@ impl SortedLimit {
     /// last row's ORDER BY values are `last`, when a run sorts it: its first
     /// run's terms at or before their values, or, for each earlier run, a row
     /// it joins of that run's source that sorts before that run's values.
-    /// `sources` are the plan's, whose memberships give each source's joins,
+    /// `sources` are the footprint's, whose memberships give each source's joins,
     /// and `looked_up` gives the rows whose membership finds a row of its
     /// partner that passes the given scope too. `None` when no run sorts it,
     /// or it takes no value from an earlier run's source.
@@ -388,17 +388,17 @@ impl SortedLimit {
 /// when a full run's last row can bound its scope.
 pub(crate) fn sorted_limit(
     connection: &Connection,
-    planner: &Planner,
+    builder: &FootprintBuilder,
     select: &Select<'_>,
     core: usize,
 ) -> rusqlite::Result<Option<SortedLimit>> {
     let Some(OrderedLimit { columns, order_by, limit, .. }) =
-        ordered_limit(connection, planner.functions, select)?
+        ordered_limit(connection, builder.functions, select)?
     else {
         return Ok(None);
     };
     // The result columns as SQLite lists them, each `*`'s one by one.
-    let Some(outputs) = arm_columns(planner, core, &select.body.select) else {
+    let Some(outputs) = arm_columns(builder, core, &select.body.select) else {
         return Ok(None);
     };
     let mut runs: Vec<SortRun> = Vec::new();
@@ -410,15 +410,15 @@ pub(crate) fn sorted_limit(
         if term.nulls.is_some() {
             break;
         }
-        let Some(found) = sort_term(planner, core, columns, &outputs, &term.expr) else {
+        let Some(found) = sort_term(builder, core, columns, &outputs, &term.expr) else {
             break;
         };
         let (position, item, sorted, explicit) = found;
-        let from = &planner.items[item];
+        let from = &builder.items[item];
         if from.core != core || from.left_on.is_some() {
             break;
         }
-        let Some(key) = sort_key(planner, item, &sorted, explicit.as_deref()) else {
+        let Some(key) = sort_key(builder, item, &sorted, explicit.as_deref()) else {
             break;
         };
         let term = SortTerm { key, descending: term.order == Some(SortOrder::Desc), position };
@@ -439,7 +439,7 @@ pub(crate) fn sorted_limit(
         let (before, rest) = runs.split_at_mut(at);
         let run = &mut rest[0];
         if before.iter().all(|earlier| earlier.source != run.source) {
-            run.inner = inner_runs(planner, run.source, &run.terms, terms);
+            run.inner = inner_runs(builder, run.source, &run.terms, terms);
         }
     }
     Ok((!runs.is_empty()).then_some(SortedLimit { runs, limit }))
@@ -463,7 +463,7 @@ enum Sorted {
 /// its value. `outputs` are the result columns `columns` list, each `*`'s one
 /// by one.
 fn sort_term<'a>(
-    planner: &Planner,
+    builder: &FootprintBuilder,
     core: usize,
     columns: &'a [ResultColumn<'a>],
     outputs: &[Output<'a>],
@@ -478,7 +478,7 @@ fn sort_term<'a>(
             (position, listed)
         }
         OrderTerm::Expr(term) => {
-            let resolved = is_name(term).then(|| planner.resolve(core, term)).flatten();
+            let resolved = is_name(term).then(|| builder.resolve(core, term)).flatten();
             let position = outputs.iter().position(|output| {
                 let listed = output.written().map(|written| without_collation(written).0);
                 match &resolved {
@@ -486,7 +486,7 @@ fn sort_term<'a>(
                     Some(resolved) => match listed {
                         Some(listed) => {
                             is_name(listed)
-                                && planner.resolve(core, listed).as_ref() == Some(resolved)
+                                && builder.resolve(core, listed).as_ref() == Some(resolved)
                         }
                         None => output.passed().as_ref() == Some(resolved),
                     },
@@ -498,7 +498,7 @@ fn sort_term<'a>(
         OrderTerm::Position(_) | OrderTerm::Unknown => return None,
     };
     if is_name(sorted) {
-        let (item, column) = planner.resolve(core, sorted)?;
+        let (item, column) = builder.resolve(core, sorted)?;
         return Some((position, item, Sorted::Column(column), explicit));
     }
     let mut found = Vec::new();
@@ -509,14 +509,14 @@ fn sort_term<'a>(
         return None;
     }
     let mut items = found.iter().filter_map(|part| match part {
-        Part::Name(name) => Some(planner.resolve(core, name).map(|(item, _)| item)),
+        Part::Name(name) => Some(builder.resolve(core, name).map(|(item, _)| item)),
         _ => None,
     });
     let item = items.next()??;
     if !items.all(|other| other == Some(item)) {
         return None;
     }
-    let term = item_row_term(planner, core, item, sorted, &found)?;
+    let term = item_row_term(builder, core, item, sorted, &found)?;
     Some((position, item, Sorted::Expression(term), explicit))
 }
 
@@ -525,7 +525,7 @@ fn sort_term<'a>(
 /// stored column sorts in the collation it declares unless the term names
 /// another, and any other term in BINARY.
 fn sort_key(
-    planner: &Planner,
+    builder: &FootprintBuilder,
     item: usize,
     sorted: &Sorted,
     explicit: Option<&str>,
@@ -539,7 +539,7 @@ fn sort_key(
             return Some(SortKey::Expression { expression, collation });
         }
     };
-    let from = &planner.items[item];
+    let from = &builder.items[item];
     Some(match from.columns.value(column)? {
         ColumnValue::Compared(affinity) => match explicit.and_then(not_binary) {
             None => SortKey::Column(column.clone()),
@@ -567,8 +567,12 @@ fn sort_key(
 
 /// How the column `column` of source `item` sorts its rows with no COLLATE
 /// written: what a comparison of the column compares by too.
-pub(crate) fn column_sort_key(planner: &Planner, item: usize, column: &str) -> Option<SortKey> {
-    sort_key(planner, item, &Sorted::Column(column.to_owned()), None)
+pub(crate) fn column_sort_key(
+    builder: &FootprintBuilder,
+    item: usize,
+    column: &str,
+) -> Option<SortKey> {
+    sort_key(builder, item, &Sorted::Column(column.to_owned()), None)
 }
 
 /// The sources inside the derived item `item` that the first terms of its
@@ -578,7 +582,7 @@ pub(crate) fn column_sort_key(planner: &Planner, item: usize, column: &str) -> O
 /// down through a derived item there. A source takes the run's first terms
 /// that all pass to it.
 fn inner_runs(
-    planner: &Planner,
+    builder: &FootprintBuilder,
     item: usize,
     terms: &[SortTerm],
     written: &[(Sorted, Option<String>)],
@@ -591,16 +595,16 @@ fn inner_runs(
         let Some(first) = over.first() else { return found };
         let Some(below) = reads(first)
             .first()
-            .and_then(|column| only_source(planner, source, column))
+            .and_then(|column| only_source(builder, source, column))
             .map(|(below, _)| below)
         else {
             return found;
         };
         let passes = |column: &str| {
-            let (source_below, passed) = only_source(planner, source, column)?;
+            let (source_below, passed) = only_source(builder, source, column)?;
             (source_below == below).then_some(passed)
         };
-        let qualifier = planner.items[below].source.qualifier.clone();
+        let qualifier = builder.items[below].source.qualifier.clone();
         let passed: Vec<Sorted> = over
             .iter()
             .map_while(|sorted| match sorted {
@@ -613,14 +617,14 @@ fn inner_runs(
             .zip(written)
             .zip(terms)
             .map_while(|((sorted, (_, explicit)), term)| {
-                let key = sort_key(planner, below, sorted, explicit.as_deref())?;
+                let key = sort_key(builder, below, sorted, explicit.as_deref())?;
                 Some(SortTerm { key, ..term.clone() })
             })
             .collect();
         if keys.is_empty() {
             return found;
         }
-        let columns: BTreeMap<String, String> = planner.items[source]
+        let columns: BTreeMap<String, String> = builder.items[source]
             .columns
             .names()
             .filter_map(|column| Some((column.to_owned(), passes(column)?)))

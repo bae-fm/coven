@@ -1,6 +1,6 @@
 import SqliveNarrowing.Rules
 
-/-! sqlive's scope planner over a statement (`scope_plan.rs`): it reads each
+/-! sqlive's scope planner over a statement (`footprint.rs`): it reads each
 core's conditions with the rules, orders the items so each takes values from
 items placed before it, and binds the scopes of a run. -/
 namespace SqliveNarrowing

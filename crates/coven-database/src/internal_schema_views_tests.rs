@@ -524,7 +524,7 @@ async fn a_read_only_handle_refuses_what_a_build_refuses_it() {
     let probe = build_probe();
     for name in coven_schema::READABLE {
         for statement in [format!("SELECT * FROM {name}"), format!("SELECT count(*) FROM {name}")] {
-            let plan = probe.compiled_plan(&statement).expect(name).expect(name);
+            let plan = probe.compiled_footprint(&statement).expect(name).expect(name);
             let build_refuses = coven_schema::WRITER_ONLY.iter().any(|object| plan.reads(object));
             let sql = statement.clone();
             let answer = reader.read(move |read| Ok(read.query(&sql, [], |_| Ok(()))?)).await;
@@ -557,7 +557,7 @@ async fn a_store_finds_what_a_build_found_in_every_readable_table_and_view() {
     let db = open(&store, Provenance::AppProvided).await;
     for name in coven_schema::READABLE {
         let sql: &'static str = Box::leak(format!("SELECT count(*) FROM {name}").into_boxed_str());
-        let plan = probe.compiled_plan(sql).unwrap().expect(name).encode();
+        let plan = probe.compiled_footprint(sql).unwrap().expect(name).encode();
         let statement = sqlive::CompiledStatement::new(sql, Box::leak(plan.into_boxed_str()));
         let mut query: crate::LiveQuery<_, DbError> =
             db.subscribe(crate::test_utils::LiveSql::compiled(statement, |r| r.get::<_, i64>(0)));
@@ -583,7 +583,7 @@ fn the_writer_only_objects_are_those_that_read_the_writers_sync_state() {
     let probe = build_probe();
     for name in coven_schema::READABLE {
         let sql = format!("SELECT * FROM {name}");
-        let plan = probe.compiled_plan(&sql).expect(name).expect(name);
+        let plan = probe.compiled_footprint(&sql).expect(name).expect(name);
         let reaches = [coven_schema::SYNC_STATUS, coven_schema::RETRY_EFFECT]
             .iter()
             .any(|table| plan.reads(table));

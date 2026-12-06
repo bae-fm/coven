@@ -35,21 +35,21 @@ pub trait Returning: Statement {
     fn read(row: &Row<'_>) -> SqliteResult<Self::Row>;
 }
 
-/// A generated read, with the scope plan the compiler built of it.
+/// A generated read, with the footprint the compiler built of it.
 pub trait Read: Returning {
     /// The kind of handle that runs the read: `sqlive_reads::Writer` for one
     /// the call marks `writer`, and `sqlive_reads::ReadOnly` for any other.
     type Handle;
 
-    /// The read's scope plan, built against the app's schema and encoded
-    /// (`sqlive_reads::CompiledPlan`).
-    const PLAN: &'static str;
+    /// The read's footprint, built against the app's schema and encoded
+    /// (`sqlive_reads::CompiledFootprint`).
+    const FOOTPRINT: &'static str;
 
-    /// The read's statement with its scope plan, which sqlive runs with no
-    /// plan of its own to build.
+    /// The read's statement with its footprint, which sqlive runs with no
+    /// footprint of its own to build.
     #[must_use]
     fn compiled() -> CompiledStatement<Self::Handle> {
-        CompiledStatement::new(Self::SQL, Self::PLAN)
+        CompiledStatement::new(Self::SQL, Self::FOOTPRINT)
     }
 }
 

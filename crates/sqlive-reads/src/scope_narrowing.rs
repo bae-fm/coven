@@ -1,9 +1,9 @@
-//! What conditions narrow, and how the planner narrows the sources by it, a
+//! What conditions narrow, and how the footprint builder narrows the sources by it, a
 //! LEFT JOIN's right side by its ON alone until a condition outside it makes
 //! the join an inner join's (SPEC.md section 7).
 
+use crate::footprint::FootprintBuilder;
 use crate::scope_edge::Edge;
-use crate::scope_plan::Planner;
 use crate::scope_term::ScopeTerm;
 
 /// What conditions narrow: terms on one source's rows each, and edges.
@@ -48,7 +48,7 @@ impl Narrowing {
     }
 }
 
-impl Planner<'_, '_> {
+impl FootprintBuilder<'_, '_> {
     /// Narrow the sources by `found`, which conditions on the joined rows
     /// give. A LEFT JOIN's right side it narrows is an inner join's then: a
     /// left row with NULLs in its place fails the condition, so no row the

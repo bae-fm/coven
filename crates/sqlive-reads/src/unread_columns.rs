@@ -22,9 +22,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::derived::Output;
+use crate::footprint::{FootprintBuilder, Object, Source, Subqueries};
 use crate::from_item::Columns;
 use crate::read_set::ColumnSet;
-use crate::scope_plan::{Object, Planner, Source, Subqueries};
 use crate::select_syntax::{parts, Part};
 use sqlite3_parser::ast::Expr;
 
@@ -160,7 +160,7 @@ pub(crate) struct OutputRead {
     keeps_rows: bool,
 }
 
-impl Planner<'_, '_> {
+impl FootprintBuilder<'_, '_> {
     /// The columns the names among `found`, written in `core`, name.
     pub(crate) fn column_refs(&self, core: usize, found: &[Part<'_>]) -> Vec<ColumnRef> {
         found

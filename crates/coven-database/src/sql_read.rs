@@ -26,7 +26,7 @@ pub trait SqlRead {
         F: FnMut(&Row<'_>) -> sqlive::rusqlite::Result<T>;
 
     /// Every row of a read the app's build compiled (`read!`), run with the
-    /// scope plan it brings, as `query_compiled` runs it.
+    /// footprint it brings, as `query_compiled` runs it.
     fn fetch<Q>(&self, statement: &Q) -> sqlive::rusqlite::Result<Vec<Q::Row>>
     where
         Q: Read<Handle = Self::Handle>,
@@ -44,7 +44,7 @@ pub trait SqlRead {
         first.ok_or(sqlive::rusqlite::Error::QueryReturnedNoRows)
     }
 
-    /// Map all result rows of a compiled read, which brings the scope plan
+    /// Map all result rows of a compiled read, which brings the footprint
     /// its compiler built (sqlive's spec, section 4). It fails with
     /// `CompiledSchemaDiffers` when the store's schema shows an object the
     /// plan read otherwise than the schema the read was compiled against.

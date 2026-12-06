@@ -13,10 +13,10 @@
 //! then holds the OR of its sides' scopes (`scope_lookup.rs`). The model
 //! states the rule as `Or.readCondition` in `crates/sqlive/proofs`.
 
+use crate::footprint::{FootprintBuilder, Membership, Subqueries};
 use crate::scope_condition::read_condition;
 use crate::scope_edge::Edge;
 use crate::scope_narrowing::Narrowing;
-use crate::scope_plan::{Membership, Planner, Subqueries};
 use crate::scope_term::ScopeTerm;
 use rusqlite::Connection;
 use sqlite3_parser::ast::{Expr, Operator};
@@ -113,7 +113,7 @@ pub(crate) fn is_or(condition: &Expr<'_>) -> bool {
 /// its first side narrows and every other side narrows too.
 pub(crate) fn read_or<'a>(
     connection: &Connection,
-    planner: &mut Planner,
+    builder: &mut FootprintBuilder,
     core: usize,
     condition: &'a Expr<'a>,
     subqueries: &Subqueries<'a>,
@@ -126,7 +126,7 @@ pub(crate) fn read_or<'a>(
         crate::select_syntax::conjuncts(side, &mut joined);
         let mut read = Narrowing::default();
         for conjunct in joined {
-            read.extend(read_condition(connection, planner, core, conjunct, subqueries)?);
+            read.extend(read_condition(connection, builder, core, conjunct, subqueries)?);
         }
         found.push(read);
     }
@@ -171,7 +171,7 @@ fn disjuncts<'a>(expr: &'a Expr<'a>, into: &mut Vec<&'a Expr<'a>>) {
     }
 }
 
-impl Planner<'_, '_> {
+impl FootprintBuilder<'_, '_> {
     /// Whether `item` waits for an OR's partner: a side compares a column of
     /// it with a subquery's value whose source isn't placed yet.
     pub(crate) fn waits_for_or(&self, item: usize, placed: &[bool]) -> bool {

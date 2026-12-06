@@ -296,7 +296,7 @@ async fn a_window_ordered_across_a_join_ends_at_its_last_rows_values() {
     db.close();
 }
 
-/// When the planner reads the albums before the artists, as a condition on
+/// When the footprint builder reads the albums before the artists, as a condition on
 /// the albums alone makes it, the albums take no values from the artists, so
 /// only the artists' sort keys bound the window: an artist after the last
 /// row's reruns nothing, and an album of that artist reruns it.

@@ -20,7 +20,7 @@
 //! conditions keep for a row around it are exactly that row's window: a
 //! condition that names only the table's columns, which SQLite can evaluate
 //! row by row (`scope_row::item_row_term`), or an equality of the table's
-//! column with a value around the subquery that the planner reads as an edge
+//! column with a value around the subquery that the footprint builder reads as an edge
 //! (`scope_edge.rs`). Each ORDER BY term is an expression over the table's
 //! columns, of the same kind, with no COLLATE and no NULLS FIRST or LAST, and
 //! no term is a position: Lean models an ORDER BY that writes its terms. The
@@ -34,10 +34,10 @@
 
 use std::sync::Arc;
 
+use crate::footprint::{is_name, FootprintBuilder};
 use crate::row_scope::{RowImage, RowScope};
 use crate::scope_edge::{MemberValue, Nesting};
 use crate::scope_order::{ordered_limit, OrderedLimit, RunLimit};
-use crate::scope_plan::{is_name, Planner};
 use crate::scope_row::{item_row_term, typed, RowTerm};
 use crate::scope_term::RunValues;
 use crate::select_syntax::{conjuncts, order_term, parts, OrderTerm, Part};
@@ -70,19 +70,19 @@ pub(crate) struct Window {
 /// rows for each row around it are the first rows of a window.
 pub(crate) fn read_window(
     connection: &Connection,
-    planner: &Planner,
+    builder: &FootprintBuilder,
     select: &Select<'_>,
     core: usize,
 ) -> rusqlite::Result<Option<Window>> {
     let Some(OrderedLimit { columns, where_clause, distinct, order_by, limit }) =
-        ordered_limit(connection, planner.functions, select)?
+        ordered_limit(connection, builder.functions, select)?
     else {
         return Ok(None);
     };
-    let [item] = planner.cores[core].items[..] else {
+    let [item] = builder.cores[core].items[..] else {
         return Ok(None);
     };
-    let source = &planner.items[item].source;
+    let source = &builder.items[item].source;
     let (Some(_), Some(from)) = (source.table(), &source.from) else {
         return Ok(None);
     };
@@ -90,7 +90,7 @@ pub(crate) fn read_window(
     for term in order_by.iter() {
         parts(&term.expr, &mut found);
     }
-    if distinct || found.iter().any(|part| part.many_rows(planner.functions)) {
+    if distinct || found.iter().any(|part| part.many_rows(builder.functions)) {
         return Ok(None);
     }
     let mut keys = Vec::new();
@@ -107,7 +107,7 @@ pub(crate) fn read_window(
         if term.nulls.is_some() || found.iter().any(|part| matches!(part, Part::Collation)) {
             return Ok(None);
         }
-        let Some(key) = own_term(planner, core, item, sorted, &found) else {
+        let Some(key) = own_term(builder, core, item, sorted, &found) else {
             return Ok(None);
         };
         keys.push((key, term.order == Some(SortOrder::Desc)));
@@ -121,9 +121,9 @@ pub(crate) fn read_window(
     for condition in conditions {
         let mut found = Vec::new();
         parts(condition, &mut found);
-        if let Some(term) = own_term(planner, core, item, condition, &found) {
+        if let Some(term) = own_term(builder, core, item, condition, &found) {
             own.push(term.sql.clone());
-        } else if let Some(column) = partition_column(planner, core, item, condition) {
+        } else if let Some(column) = partition_column(builder, core, item, condition) {
             partition.push(column);
         } else {
             return Ok(None);
@@ -144,24 +144,24 @@ pub(crate) fn read_window(
 /// name is a column of `item` that sqlive compares and SQLite can evaluate
 /// it row by row; `found` are its parts.
 fn own_term(
-    planner: &Planner,
+    builder: &FootprintBuilder,
     core: usize,
     item: usize,
     expr: &Expr<'_>,
     found: &[Part<'_>],
 ) -> Option<Arc<RowTerm>> {
     let own = found.iter().all(|part| match part {
-        Part::Name(name) => planner.resolve(core, name).is_some_and(|(named, _)| named == item),
+        Part::Name(name) => builder.resolve(core, name).is_some_and(|(named, _)| named == item),
         _ => true,
     });
-    own.then(|| item_row_term(planner, core, item, expr, found)).flatten()
+    own.then(|| item_row_term(builder, core, item, expr, found)).flatten()
 }
 
 /// The column of `item` that `condition`, written in `core`, compares by `=`
-/// with a value of a source around the core, when the planner reads the
+/// with a value of a source around the core, when the footprint builder reads the
 /// equality as an edge of that column.
 fn partition_column(
-    planner: &Planner,
+    builder: &FootprintBuilder,
     core: usize,
     item: usize,
     condition: &Expr<'_>,
@@ -173,14 +173,14 @@ fn partition_column(
         if !is_name(member) {
             return None;
         }
-        let edge = planner.edge(core, member, other, first)?;
+        let edge = builder.edge(core, member, other, first)?;
         // A value around the core: not one a derived item passes on from a
         // source of its own arm.
         match &edge.member.value {
             MemberValue::Column(column)
                 if edge.member.item == item
                     && !matches!(edge.nesting, Nesting::Through(_) | Nesting::Around)
-                    && planner.items[edge.partner].core != core =>
+                    && builder.items[edge.partner].core != core =>
             {
                 Some(column.clone())
             }

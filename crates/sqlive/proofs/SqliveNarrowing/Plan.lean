@@ -2,7 +2,7 @@ import SqliveNarrowing.Semantics
 
 /-! What sqlive's planner builds from a statement: terms on one item's row,
 edges between items, the state it narrows a core's items in, and the scopes a
-run binds them to (`scope_plan.rs`, `scope_term.rs`, `row_scope.rs`). -/
+run binds them to (`footprint.rs`, `scope_term.rs`, `row_scope.rs`). -/
 namespace SqliveNarrowing
 
 /-- A condition on one item's own row (`ScopeTerm`), over its columns. -/

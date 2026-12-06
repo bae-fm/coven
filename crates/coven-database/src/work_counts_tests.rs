@@ -1,12 +1,12 @@
 use super::WorkCounter;
-use crate::test_utils::{notes_migrations, notes_tables, ScopePlanSize};
+use crate::test_utils::{notes_migrations, notes_tables, FootprintSize};
 use crate::tests::{next, TestStore};
 use crate::DbError;
 
-/// A live query's first run builds its statement's scope plan, which the
+/// A live query's first run builds its statement's footprint, which the
 /// store's work counts with its size.
 #[tokio::test]
-async fn a_live_querys_first_run_counts_its_scope_plan() {
+async fn a_live_querys_first_run_counts_its_footprint() {
     let store = TestStore::new();
     let db = store.builder(notes_tables(), notes_migrations()).open().await.unwrap();
     let counter = WorkCounter::new();
@@ -19,9 +19,9 @@ async fn a_live_querys_first_run_counts_its_scope_plan() {
     );
     assert_eq!(next(&mut query).await, 0);
     let work = counter.take();
-    assert_eq!(work.scope_plans_built, 1);
-    assert_eq!(work.scope_plan_size, ScopePlanSize { sources: 1, cores: 1, edges: 0 });
-    assert!(work.scope_plan_time > std::time::Duration::ZERO);
+    assert_eq!(work.footprints_built, 1);
+    assert_eq!(work.footprint_size, FootprintSize { sources: 1, cores: 1, edges: 0 });
+    assert!(work.footprint_time > std::time::Duration::ZERO);
     drop(query);
     db.close().await.unwrap();
 }

@@ -7,9 +7,9 @@ use std::cmp::Ordering;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
+use crate::footprint::{Membership, PartnerValue, Sources};
 use crate::row_scope::{Reference, RowScope, Scopes};
 use crate::scope_edge::MemberValue;
-use crate::scope_plan::{Membership, PartnerValue, Sources};
 use crate::scope_row::{RowCondition, RowTest};
 use crate::scope_term::{Affinity, RunValues, ScopeTerm};
 use crate::sql_value::SqlValue as Value;
@@ -285,7 +285,7 @@ pub(crate) fn source_scopes(
                 |membership, before| {
                     let partner = bound[membership.partner]
                         .as_ref()
-                        .expect("the planner places every source");
+                        .expect("the footprint builder places every source");
                     joined(membership, partner.clone().and(before))
                 },
             )
@@ -296,7 +296,7 @@ pub(crate) fn source_scopes(
         .zip(inner)
         .enumerate()
         .map(|(position, (scope, inner))| {
-            let mut scope = scope.expect("the planner places every source");
+            let mut scope = scope.expect("the footprint builder places every source");
             if let Some(inner) = inner {
                 scope = scope.and(inner);
             }

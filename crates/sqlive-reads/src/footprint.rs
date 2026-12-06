@@ -53,37 +53,37 @@ use sqlite3_parser::{
 /// The rows of each table a statement can depend on, before its values are
 /// bound.
 #[derive(serde::Serialize, serde::Deserialize)]
-pub struct ScopePlan {
-    /// Why the planner couldn't read the statement, when its shape keeps
+pub struct Footprint {
+    /// Why the footprint builder couldn't read the statement, when its shape keeps
     /// every table it reads whole.
     pub(crate) sources: Result<Sources, String>,
     /// The columns its rows depend on that SQLite's authorizer doesn't
     /// report, or unknown when the parser can't read the statement
     /// (`unreported_columns.rs`).
     pub(crate) unreported: Arc<UnreportedColumns>,
-    /// How much of the statement the planner read.
-    pub size: ScopePlanSize,
+    /// How much of the statement the footprint builder read.
+    pub size: FootprintSize,
 }
 
-/// How much of a statement the planner read to build its plan, up to where
+/// How much of a statement the footprint builder read to build its footprint, up to where
 /// it stopped, if it did: what it holds before it passes edges into
 /// subqueries, CTEs and views as it orders the sources.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub struct ScopePlanSize {
+pub struct FootprintSize {
     /// Sources: the items of each FROM, those of the subqueries, CTEs and
     /// views read as their own included.
     pub sources: usize,
     /// SELECT cores.
     pub cores: usize,
     /// Edges between the sources: each an equality that the rows of one
-    /// source meet with a value of another's, by which the planner narrows
+    /// source meet with a value of another's, by which the footprint builder narrows
     /// it. One equality can give an edge each way, and an OR's sides give
     /// none.
     pub edges: usize,
 }
 
 #[cfg(any(test, feature = "test-utils"))]
-impl std::ops::AddAssign for ScopePlanSize {
+impl std::ops::AddAssign for FootprintSize {
     fn add_assign(&mut self, other: Self) {
         self.sources += other.sources;
         self.cores += other.cores;
@@ -91,8 +91,8 @@ impl std::ops::AddAssign for ScopePlanSize {
     }
 }
 
-impl ScopePlan {
-    /// The plan for `sql`, prepared as `statement`, up to the first NUL
+impl Footprint {
+    /// The footprint for `sql`, prepared as `statement`, up to the first NUL
     /// (`sql::up_to_nul`). `schema` is the main schema as `connection` sees
     /// it.
     pub fn build(
@@ -104,7 +104,7 @@ impl ScopePlan {
         Ok(Self::read(connection, schema, sql, statement, Places::Skip)?.0)
     }
 
-    /// The plan `build` builds, with the names it looked up.
+    /// The footprint `build` builds, with the names it looked up.
     pub(crate) fn read(
         connection: &Connection,
         schema: &MainSchema,
@@ -114,12 +114,12 @@ impl ScopePlan {
     ) -> rusqlite::Result<(Self, Found)> {
         let schema = &SchemaLookups::new(schema);
         let unread = |why: &str| -> rusqlite::Result<(Self, Found)> {
-            let plan = Self {
+            let footprint = Self {
                 sources: Err(why.to_owned()),
                 unreported: Arc::new(UnreportedColumns::unknown(schema, why.to_owned())?),
-                size: ScopePlanSize::default(),
+                size: FootprintSize::default(),
             };
-            Ok((plan, Found::default()))
+            Ok((footprint, Found::default()))
         };
         let written = sql;
         let sql = number_parameters(sql, statement)?;
@@ -136,12 +136,12 @@ impl ScopePlan {
         let written = (places == Places::Find).then_some(written);
         let (sources, size) =
             Sources::read(connection, schema, select, &functions, &views, &picked, written)?;
-        let plan = Self {
+        let footprint = Self {
             sources: sources.map_err(|Unread(why)| why.to_owned()),
             unreported: Arc::new(unreported),
             size,
         };
-        Ok((plan, Found { objects: schema.looked_up(), functions: functions.asked() }))
+        Ok((footprint, Found { objects: schema.looked_up(), functions: functions.asked() }))
     }
 
     /// Where a run bound to `parameters` finds the row its scope ends at, or
@@ -153,7 +153,7 @@ impl ScopePlan {
     /// The scope of each table the statement reads as one of its sources,
     /// for a run bound to `parameters` that returned `last`, the ORDER BY's
     /// values of the row `last_row` names, when it returned that many rows. A
-    /// table the plan doesn't name depends on every row.
+    /// table the footprint doesn't name depends on every row.
     pub fn scopes(&self, parameters: &[Value], last: Option<&[Value]>) -> Scopes {
         let mut scopes = match &self.sources {
             Ok(sources) => crate::scope_lookup::scopes(sources, parameters, last),
@@ -164,7 +164,7 @@ impl ScopePlan {
     }
 }
 
-/// What building a plan looked up: the names of the main schema's objects,
+/// What building a footprint looked up: the names of the main schema's objects,
 /// ASCII lowercased, and the names of functions.
 #[derive(Default)]
 pub(crate) struct Found {
@@ -213,13 +213,13 @@ pub(crate) struct Source {
     /// put on it, and those passed into a subquery, CTE or view.
     pub(crate) term: Option<ScopeTerm>,
     /// What the equalities between it and the other sources of its core
-    /// carry to it from their terms (`Planner::carry_terms`), and what a
+    /// carry to it from their terms (`FootprintBuilder::carry_terms`), and what a
     /// subquery, CTE or view around it passes in of what they carry to it
     /// (`derived::push_carried`). It narrows the source's scope, and decides
     /// nothing of the order the sources take values in.
     pub(crate) carried: Option<ScopeTerm>,
     /// Where the SQL names its table or view: the CTE or view that writes
-    /// it, when one does, or the statement's own SQL, in a plan built to
+    /// it, when one does, or the statement's own SQL, in a footprint built to
     /// report its places.
     pub(crate) place: Option<ReadPlace>,
     /// Whether only a column nothing reads reads it, so the statement
@@ -274,7 +274,7 @@ pub(crate) enum Object {
     Derived,
 }
 
-/// Why the planner can't read a statement's, a subquery's, a CTE's or a
+/// Why the footprint builder can't read a statement's, a subquery's, a CTE's or a
 /// view's tables as sources: the shape that stops it.
 #[derive(Clone, Copy)]
 pub(crate) struct Unread(pub(crate) &'static str);
@@ -291,7 +291,7 @@ pub(crate) struct Membership {
     /// Whether the partner sits in a core inside the member's
     /// (`Nesting::nested`).
     pub(crate) nested: bool,
-    /// Whether the planner passed the edge into a derived item's arm.
+    /// Whether the footprint builder passed the edge into a derived item's arm.
     pub(crate) pushed: bool,
 }
 
@@ -331,7 +331,7 @@ pub(crate) struct Core {
     pub(crate) unknown_star: bool,
     /// The core a subquery sits in, whose names its SQL can name too.
     parent: Option<usize>,
-    /// Its FROM items, positions in the planner's items.
+    /// Its FROM items, positions in the footprint builder's items.
     pub(crate) items: Vec<usize>,
     /// The names its result columns are given, which SQLite resolves a bare
     /// name to when no FROM item has that column.
@@ -348,7 +348,7 @@ pub(crate) struct Core {
     pub(crate) window: Option<Window>,
     /// Whether a lookup that evaluates the core's own clauses again at a
     /// write could get another answer than the query did
-    /// (`Planner::volatile`), a subquery in them counting by its SELECT's, or
+    /// (`FootprintBuilder::volatile`), a subquery in them counting by its SELECT's, or
     /// it reads a view read whole.
     pub(crate) volatile: bool,
 }
@@ -371,7 +371,7 @@ pub(crate) enum Place {
 impl Sources {
     /// The sources of `select`, whose views are read in `views` and whose
     /// SELECTs and cores `picked` keep rows SQLite picks, and how much of it
-    /// the planner read.
+    /// the footprint builder read.
     fn read(
         connection: &Connection,
         schema: &SchemaLookups<'_>,
@@ -380,8 +380,8 @@ impl Sources {
         views: &ViewTrees<'_>,
         picked: &BTreeSet<Node>,
         written: Option<&str>,
-    ) -> rusqlite::Result<(Result<Self, Unread>, ScopePlanSize)> {
-        let mut planner = Planner {
+    ) -> rusqlite::Result<(Result<Self, Unread>, FootprintSize)> {
+        let mut builder = FootprintBuilder {
             items: Vec::new(),
             cores: Vec::new(),
             edges: Vec::new(),
@@ -395,49 +395,49 @@ impl Sources {
             views,
             whole_names: Some(BTreeSet::new()),
         };
-        let read = read_select(connection, &mut planner, select, None, &Ctes::default())?;
-        let size = ScopePlanSize {
-            sources: planner.items.len(),
-            cores: planner.cores.len(),
-            edges: planner.edges.len(),
+        let read = read_select(connection, &mut builder, select, None, &Ctes::default())?;
+        let size = FootprintSize {
+            sources: builder.items.len(),
+            cores: builder.cores.len(),
+            edges: builder.edges.len(),
         };
         let cores = match read {
             Ok(cores) => cores,
             Err(unread) => return Ok((Err(unread), size)),
         };
         let sorted = match cores[..] {
-            [core] => sorted_limit(connection, &planner, select, core)?,
+            [core] => sorted_limit(connection, &builder, select, core)?,
             _ => None,
         };
-        let live = planner.live();
-        for item in planner.unread_items(&live) {
-            planner.items[item].source.unread = true;
+        let live = builder.live();
+        for item in builder.unread_items(&live) {
+            builder.items[item].source.unread = true;
         }
         if let Some(written) = written {
-            planner.place_items(written, select);
+            builder.place_items(written, select);
         }
-        planner.set_sort_keys();
-        let columns = planner.reference_columns(&live, picked)?;
-        for (item, columns) in planner.items.iter_mut().zip(columns) {
+        builder.set_sort_keys();
+        let columns = builder.reference_columns(&live, picked)?;
+        for (item, columns) in builder.items.iter_mut().zip(columns) {
             item.source.columns = columns;
         }
-        Ok((Ok(planner.ordered(sorted)), size))
+        Ok((Ok(builder.ordered(sorted)), size))
     }
 }
 
-/// One SELECT the planner has read.
+/// One SELECT the footprint builder has read.
 pub(crate) struct ReadSelect {
     pub(crate) node: Node,
     /// Its arms' cores.
     pub(crate) cores: Vec<usize>,
-    /// Whether it is volatile (`Planner::select_volatile`).
+    /// Whether it is volatile (`FootprintBuilder::select_volatile`).
     volatile: bool,
 }
 
 /// A statement's cores, their items and the edges between them, as the
 /// `read_` functions find them; each of those gives the reason for a shape
 /// that keeps every table whole.
-pub(crate) struct Planner<'a, 'v> {
+pub(crate) struct FootprintBuilder<'a, 'v> {
     pub(crate) items: Vec<FromItem>,
     /// Each core after the core it sits in.
     pub(crate) cores: Vec<Core>,
@@ -456,10 +456,10 @@ pub(crate) struct Planner<'a, 'v> {
     pub(crate) within: Option<String>,
     /// How many CTEs the WITHs read so far declare, which numbers each.
     pub(crate) declared_ctes: usize,
-    /// Each SELECT the planner has read, in the order it finished reading
+    /// Each SELECT the footprint builder has read, in the order it finished reading
     /// them.
     pub(crate) selects: Vec<ReadSelect>,
-    /// Where the planner reads each view's syntax.
+    /// Where the footprint builder reads each view's syntax.
     pub(crate) views: &'a ViewTrees<'v>,
     /// The names, lowercase, SQLite can report a read through inside the
     /// views the statement reads whole (`whole_view_names.rs`); `None` once
@@ -467,7 +467,7 @@ pub(crate) struct Planner<'a, 'v> {
     pub(crate) whole_names: Option<BTreeSet<String>>,
 }
 
-impl Planner<'_, '_> {
+impl FootprintBuilder<'_, '_> {
     /// Give each ordering of a column in each source's terms how that
     /// column sorts.
     fn set_sort_keys(&mut self) {
@@ -607,7 +607,7 @@ impl Planner<'_, '_> {
         })
     }
 
-    /// Whether `select`, which the planner has read, is volatile: its cores'
+    /// Whether `select`, which the footprint builder has read, is volatile: its cores'
     /// clauses, ORDER BY and LIMIT, or any SELECT it read (its subqueries, and
     /// the subqueries, CTEs and views in its FROM).
     pub(crate) fn select_volatile(&self, select: &Select<'_>) -> bool {
@@ -616,7 +616,7 @@ impl Planner<'_, '_> {
             .iter()
             .rev()
             .find(|read| read.node == node)
-            .expect("the planner reads a SELECT before it asks whether it is volatile")
+            .expect("the footprint builder reads a SELECT before it asks whether it is volatile")
             .volatile
     }
 
@@ -643,14 +643,14 @@ impl Planner<'_, '_> {
 }
 
 /// Why a statement that names a contentful FTS5 table's hidden column stops
-/// (`Planner::names_hidden`).
+/// (`FootprintBuilder::names_hidden`).
 const HIDDEN_COLUMN: Unread = Unread("an FTS5 table's hidden column");
 
 /// Read `select`, which sits in the core `parent`, if any, where its FROM
 /// items can name `ctes`: the cores of its arms.
 pub(crate) fn read_select<'a>(
     connection: &Connection,
-    planner: &mut Planner,
+    builder: &mut FootprintBuilder,
     select: &'a Select<'a>,
     parent: Option<usize>,
     ctes: &Ctes<'a>,
@@ -658,17 +658,17 @@ pub(crate) fn read_select<'a>(
     let inner;
     let ctes = match &select.with {
         Some(with) => {
-            inner = ctes.with(with, parent.is_none(), &mut planner.declared_ctes);
+            inner = ctes.with(with, parent.is_none(), &mut builder.declared_ctes);
             &inner
         }
         None => ctes,
     };
     let arms = std::iter::once(&select.body.select)
         .chain(select.body.compounds.iter().flatten().map(|compound| &compound.select));
-    let read_before = planner.selects.len();
+    let read_before = builder.selects.len();
     let mut cores = Vec::new();
     for arm in arms {
-        match read_core(connection, planner, arm, parent, ctes)? {
+        match read_core(connection, builder, arm, parent, ctes)? {
             Ok(core) => cores.push(core),
             Err(unread) => return Ok(Err(unread)),
         }
@@ -682,20 +682,20 @@ pub(crate) fn read_select<'a>(
     // holds a SELECT or `x IN table`.
     let order = match cores[..] {
         [core] => {
-            if planner.names_hidden(core, &found) {
+            if builder.names_hidden(core, &found) {
                 return Ok(Err(HIDDEN_COLUMN));
             }
-            planner.note_names(core, &found);
-            let refs = planner.column_refs(core, &found);
-            planner.cores[core].clause_refs.extend(refs);
+            builder.note_names(core, &found);
+            let refs = builder.column_refs(core, &found);
+            builder.cores[core].clause_refs.extend(refs);
             Some(core)
         }
         _ => None,
     };
-    if let Err(unread) = read_nested(connection, planner, &found, order, ctes)? {
+    if let Err(unread) = read_nested(connection, builder, &found, order, ctes)? {
         return Ok(Err(unread));
     }
-    let mut volatile = planner.volatile(cores[0], &found);
+    let mut volatile = builder.volatile(cores[0], &found);
     // SQLite resolves LIMIT and OFFSET with no names around them.
     let mut found = Vec::new();
     for limit in select.limit.iter() {
@@ -704,13 +704,13 @@ pub(crate) fn read_select<'a>(
             parts(offset, &mut found);
         }
     }
-    if let Err(unread) = read_nested(connection, planner, &found, None, ctes)? {
+    if let Err(unread) = read_nested(connection, builder, &found, None, ctes)? {
         return Ok(Err(unread));
     }
-    volatile |= planner.volatile(cores[0], &found)
-        || cores.iter().any(|core| planner.cores[*core].volatile)
-        || planner.selects[read_before..].iter().any(|read| read.volatile);
-    planner.selects.push(ReadSelect { node: Node::query(select), cores: cores.clone(), volatile });
+    volatile |= builder.volatile(cores[0], &found)
+        || cores.iter().any(|core| builder.cores[*core].volatile)
+        || builder.selects[read_before..].iter().any(|read| read.volatile);
+    builder.selects.push(ReadSelect { node: Node::query(select), cores: cores.clone(), volatile });
     Ok(Ok(cores))
 }
 
@@ -720,7 +720,7 @@ pub(crate) type Subqueries<'a> = Vec<(&'a Select<'a>, Vec<usize>)>;
 /// Read the SELECTs among `found`, each sitting in `parent`.
 fn read_nested<'a>(
     connection: &Connection,
-    planner: &mut Planner,
+    builder: &mut FootprintBuilder,
     found: &[Part<'a>],
     parent: Option<usize>,
     ctes: &Ctes<'a>,
@@ -730,12 +730,12 @@ fn read_nested<'a>(
         match part {
             Part::Name(_) | Part::Collation | Part::Function(..) | Part::Clock => {}
             Part::Select(select) | Part::Subquery(select) => {
-                let cores = match read_select(connection, planner, select, parent, ctes)? {
+                let cores = match read_select(connection, builder, select, parent, ctes)? {
                     Ok(cores) => cores,
                     Err(unread) => return Ok(Err(unread)),
                 };
                 if let (Some(_), [core]) = (parent, &cores[..]) {
-                    planner.cores[*core].window = read_window(connection, planner, select, *core)?;
+                    builder.cores[*core].window = read_window(connection, builder, select, *core)?;
                 }
                 read.push((*select, cores));
             }
@@ -751,13 +751,13 @@ fn read_nested<'a>(
 /// value reads the subquery's cores for.
 fn read_core<'a>(
     connection: &Connection,
-    planner: &mut Planner,
+    builder: &mut FootprintBuilder,
     select: &'a OneSelect<'a>,
     parent: Option<usize>,
     ctes: &Ctes<'a>,
 ) -> rusqlite::Result<Result<usize, Unread>> {
-    let core = planner.cores.len();
-    planner.cores.push(Core {
+    let core = builder.cores.len();
+    builder.cores.push(Core {
         node: Node::core(select),
         unknown_star: false,
         parent,
@@ -775,15 +775,15 @@ fn read_core<'a>(
             for expr in rows.iter().flat_map(|row| row.iter()) {
                 parts(expr, &mut found);
             }
-            if planner.names_hidden(core, &found) {
+            if builder.names_hidden(core, &found) {
                 return Ok(Err(HIDDEN_COLUMN));
             }
-            planner.note_names(core, &found);
+            builder.note_names(core, &found);
             // VALUES reads every column it writes.
-            planner.cores[core].clause_refs = planner.column_refs(core, &found);
-            let read = read_nested(connection, planner, &found, Some(core), ctes)?;
+            builder.cores[core].clause_refs = builder.column_refs(core, &found);
+            let read = read_nested(connection, builder, &found, Some(core), ctes)?;
             return Ok(read.map(|_| {
-                planner.cores[core].volatile = planner.volatile(core, &found);
+                builder.cores[core].volatile = builder.volatile(core, &found);
                 core
             }));
         }
@@ -795,7 +795,7 @@ fn read_core<'a>(
         if let ResultColumn::Expr(expr, alias) = column {
             parts(expr, &mut found);
             if let Some(As::As(alias) | As::Elided(alias)) = alias {
-                planner.cores[core].aliases.push(alias.0.to_owned());
+                builder.cores[core].aliases.push(alias.0.to_owned());
             }
         }
     }
@@ -804,7 +804,7 @@ fn read_core<'a>(
     if let Some(from) = from {
         if let Err(unread) = crate::from_item::read_from(
             connection,
-            planner,
+            builder,
             from,
             None,
             (core, parent, ctes),
@@ -829,40 +829,40 @@ fn read_core<'a>(
     for definition in window_clause.iter().flat_map(|windows| windows.iter()) {
         window_parts(&definition.window, &mut found);
     }
-    if planner.names_hidden(core, &found) {
+    if builder.names_hidden(core, &found) {
         return Ok(Err(HIDDEN_COLUMN));
     }
-    planner.note_names(core, &found);
-    let subqueries = match read_nested(connection, planner, &found, Some(core), ctes)? {
+    builder.note_names(core, &found);
+    let subqueries = match read_nested(connection, builder, &found, Some(core), ctes)? {
         Ok(subqueries) => subqueries,
         Err(unread) => return Ok(Err(unread)),
     };
-    planner.cores[core].volatile = planner.volatile(core, &found) || planner.reads_whole(core);
+    builder.cores[core].volatile = builder.volatile(core, &found) || builder.reads_whole(core);
     // A `*` over columns sqlive doesn't know reads whatever it spans, and
     // every result column reads what it names then.
-    let (clause_parts, outputs) = match crate::derived::arm_columns(planner, core, select) {
-        Some(outputs) => (result_parts, planner.output_reads(core, &outputs, &subqueries)),
+    let (clause_parts, outputs) = match crate::derived::arm_columns(builder, core, select) {
+        Some(outputs) => (result_parts, builder.output_reads(core, &outputs, &subqueries)),
         None => {
-            planner.cores[core].unknown_star =
+            builder.cores[core].unknown_star =
                 columns.iter().any(|column| !matches!(column, ResultColumn::Expr(..)));
             (0, Vec::new())
         }
     };
-    let refs = planner.column_refs(core, &found[clause_parts..]);
-    planner.cores[core].clause_refs.extend(refs);
-    planner.cores[core].outputs = outputs;
+    let refs = builder.column_refs(core, &found[clause_parts..]);
+    builder.cores[core].clause_refs.extend(refs);
+    builder.cores[core].outputs = outputs;
     let mut read = Vec::new();
     for (condition, place) in conditions {
         let found = match condition {
             Written::Expr(condition) => {
-                read_condition(connection, planner, core, condition, &subqueries)?
+                read_condition(connection, builder, core, condition, &subqueries)?
             }
             Written::Using { left, right } => {
                 for (item, column) in [&left, &right] {
                     let column = ColumnRef::Of(*item, column.clone());
-                    planner.cores[core].clause_refs.push(column);
+                    builder.cores[core].clause_refs.push(column);
                 }
-                planner.using_narrowing(left, right)
+                builder.using_narrowing(left, right)
             }
         };
         read.push((found, place));
@@ -873,21 +873,21 @@ fn read_core<'a>(
         read.into_iter().partition(|(found, _)| found.may_hold_on_nulls());
     for (found, place) in rejecting.into_iter().chain(others) {
         match place {
-            Place::Inner => planner.narrow(found),
-            Place::LeftOn(item) => planner.narrow_on(item, found),
+            Place::Inner => builder.narrow(found),
+            Place::LeftOn(item) => builder.narrow_on(item, found),
         }
     }
-    planner.carry_terms(core);
+    builder.carry_terms(core);
     // What its conditions say of a subquery's, CTE's or view's rows alone
     // narrows that one's own cores. Its equalities with other sources do
     // once the order says which it takes values from.
-    for item in planner.cores[core].items.clone() {
-        let term = planner.items[item].source.term.clone();
-        crate::derived::push_down(planner, item, term, Vec::new());
+    for item in builder.cores[core].items.clone() {
+        let term = builder.items[item].source.term.clone();
+        crate::derived::push_down(builder, item, term, Vec::new());
     }
-    for item in planner.cores[core].items.clone() {
-        if let Some(carried) = planner.items[item].source.carried.clone() {
-            crate::derived::push_carried(planner, item, &carried);
+    for item in builder.cores[core].items.clone() {
+        if let Some(carried) = builder.items[item].source.carried.clone() {
+            crate::derived::push_carried(builder, item, &carried);
         }
     }
     Ok(Ok(core))

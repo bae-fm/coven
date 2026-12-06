@@ -69,7 +69,7 @@ use sqlite3_parser::ast::{
 };
 
 /// A SELECT or one of its cores, by the address of its syntax, which the
-/// planner reads too.
+/// footprint builder reads too.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum Node {
     Query(usize),
@@ -112,7 +112,7 @@ impl UnreportedColumns {
     pub(crate) fn unknown(schema: &SchemaLookups<'_>, why: String) -> rusqlite::Result<Self> {
         tracing::warn!(
             %why,
-            "the planner can't tell which columns a statement's rows depend on, so every \
+            "the footprint builder can't tell which columns a statement's rows depend on, so every \
              column of every table counts as read"
         );
         let mut every = ColumnSet::new();

@@ -37,13 +37,13 @@ pub struct WorkCounts {
     /// query joins: each asks whether a partner row in its scope holds a
     /// changed row's value (§4).
     pub lookup_steps: usize,
-    /// Scope plans built for live queries' statements: what each statement
+    /// Footprints built for live queries' statements: what each statement
     /// lets its live query narrow (§4).
-    pub scope_plans_built: usize,
+    pub footprints_built: usize,
     /// How much of their statements those plans read, all together.
-    pub scope_plan_size: sqlive::ScopePlanSize,
+    pub footprint_size: sqlive::FootprintSize,
     /// How long building those plans took, all together.
-    pub scope_plan_time: std::time::Duration,
+    pub footprint_time: std::time::Duration,
 }
 
 /// The work coven counts beside its connections'.
@@ -89,9 +89,9 @@ impl WorkCounter {
             app_read_statements: connections.app_read_statements,
             app_write_steps: connections.app_write_steps,
             lookup_steps: connections.lookup_steps,
-            scope_plans_built: connections.scope_plans_built,
-            scope_plan_size: connections.scope_plan_size,
-            scope_plan_time: connections.scope_plan_time,
+            footprints_built: connections.footprints_built,
+            footprint_size: connections.footprint_size,
+            footprint_time: connections.footprint_time,
         }
     }
 

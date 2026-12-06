@@ -151,8 +151,8 @@ pub(crate) fn fragment(
     .to_string()
 }
 
-/// A read's statement, request and row, and `plan`, the statement's scope
-/// plan as sqlive encodes it. Its items are `pub` when `exported`, which says
+/// A read's statement, request and row, and `footprint`, the statement's scope
+/// footprint as sqlive encodes it. Its items are `pub` when `exported`, which says
 /// that every module around the call is `pub`, and `pub(crate)` otherwise, so
 /// that a read in a private module has no `pub` item that nothing can reach
 /// (`unreachable_pub`). The row derives what an app needs to keep and compare
@@ -161,12 +161,12 @@ pub(crate) fn read(
     header: &Header,
     sql: &str,
     handle: Handle,
-    plan: &str,
+    footprint: &str,
     fields: &[Field],
     exported: bool,
     macros: &MacrosCrate,
 ) -> String {
-    statement(header, sql, fields, Form::Read { exported, handle, plan }, macros)
+    statement(header, sql, fields, Form::Read { exported, handle, footprint }, macros)
 }
 
 /// A write's statement and parameters, and its row when it returns columns.
@@ -181,8 +181,8 @@ pub(crate) fn write(header: &Header, sql: &str, fields: &[Field], macros: &Macro
 #[derive(Clone, Copy)]
 enum Form<'a> {
     /// A read, whose items are `pub` when `exported`, with the handle that
-    /// runs it and its scope plan.
-    Read { exported: bool, handle: Handle, plan: &'a str },
+    /// runs it and its footprint.
+    Read { exported: bool, handle: Handle, footprint: &'a str },
     /// A write.
     Write,
 }
@@ -232,19 +232,19 @@ fn statement(
         let row_doc = format!("A row of the `{}` {noun}.", header.name);
         let returning = path(macros, "Returning");
         let marker = match form {
-            Form::Read { handle, plan, .. } => {
+            Form::Read { handle, footprint, .. } => {
                 let handle = match handle {
                     Handle::Writer => format_ident!("Writer"),
                     Handle::ReadOnly => format_ident!("ReadOnly"),
                 };
                 let handles = path(macros, "sqlive_reads");
-                let plan = Literal::string(plan);
+                let footprint = Literal::string(footprint);
                 let read_trait = path(macros, "Read");
                 quote! {
                     impl #lifetime #read_trait for #params_name #lifetime {
                         type Handle = #handles::#handle;
 
-                        const PLAN: &'static str = #plan;
+                        const FOOTPRINT: &'static str = #footprint;
                     }
                 }
             }

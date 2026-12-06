@@ -69,13 +69,13 @@ pub enum Error<F, R> {
         /// The broken rule.
         what: &'static str,
     },
-    /// A compiled statement's scope plan was built against a schema that
+    /// A compiled statement's footprint was built against a schema that
     /// shows tables, views or functions otherwise than the open database
-    /// does: the plan could narrow by what the database doesn't hold.
+    /// does: the footprint could narrow by what the database doesn't hold.
     CompiledSchemaDiffers(sqlive_reads::SchemaDiffers),
-    /// A compiled statement's scope plan is no plan this sqlive's compiler
+    /// A compiled statement's footprint is no footprint this sqlive's compiler
     /// writes.
-    UndecodablePlan(sqlive_reads::UndecodablePlan),
+    UndecodableFootprint(sqlive_reads::UndecodableFootprint),
     /// SQLite kept another journal mode instead of WAL.
     WalUnavailable {
         /// The journal mode SQLite selected.
@@ -134,7 +134,7 @@ impl<F: std::fmt::Display, R: std::fmt::Display> std::fmt::Display for Error<F, 
             Self::Host(failure) => failure.fmt(f),
             Self::Invariant { what } => write!(f, "sqlive invariant failed: {what}"),
             Self::CompiledSchemaDiffers(differs) => differs.fmt(f),
-            Self::UndecodablePlan(error) => error.fmt(f),
+            Self::UndecodableFootprint(error) => error.fmt(f),
             Self::WalUnavailable { mode } => {
                 write!(f, "SQLite kept journal mode {mode} instead of WAL")
             }
@@ -161,7 +161,7 @@ impl<F: std::error::Error + 'static, R: std::error::Error + 'static> std::error:
             Self::Host(failure) => failure.source(),
             Self::Thread(error) => Some(error),
             Self::CompiledSchemaDiffers(differs) => Some(differs),
-            Self::UndecodablePlan(error) => Some(error),
+            Self::UndecodableFootprint(error) => Some(error),
             Self::Path { source, .. } => Some(source),
             Self::Rollback { rollback, .. } => Some(rollback),
             _ => None,

@@ -14,10 +14,10 @@
 //! argument or arm makes the comparison narrow nothing. The model states the
 //! rule as `OneOf.readCondition` in `crates/sqlive/proofs`.
 
+use crate::footprint::{FootprintBuilder, PartnerValue, Subqueries};
 use crate::scope_edge::MemberColumn;
 use crate::scope_narrowing::Narrowing;
 use crate::scope_or::{Disjunction, Side};
-use crate::scope_plan::{PartnerValue, Planner, Subqueries};
 use crate::scope_term::{operand, ScopeTerm};
 use crate::sql::unparenthesized;
 use rusqlite::Connection;
@@ -67,7 +67,7 @@ pub(crate) fn constant(expr: &Expr<'_>) -> bool {
     )
 }
 
-impl Planner<'_, '_> {
+impl FootprintBuilder<'_, '_> {
     /// The side a constant gives: the member column equal to it.
     fn constant_side(
         connection: &Connection,

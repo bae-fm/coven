@@ -10,7 +10,7 @@ fn notes() -> TestDatabase {
 }
 
 /// A host statement in a live query's run runs again for the writes that
-/// change the rows its plan names, and for no others.
+/// change the rows its footprint names, and for no others.
 #[tokio::test]
 async fn a_host_statement_narrows_as_an_app_statement_does() {
     let db = notes();
@@ -25,9 +25,9 @@ async fn a_host_statement_narrows_as_an_app_statement_does() {
     db.close();
 }
 
-/// A host statement's plan is built once for the database, for every reader.
+/// A host statement's footprint is built once for the database, for every reader.
 #[test]
-fn readers_share_a_host_statements_plan() {
+fn readers_share_a_host_statements_footprint() {
     let db = notes();
     let counter = crate::ConnectionWorkCounter::new();
     db.track_work(&counter);
@@ -48,7 +48,7 @@ fn readers_share_a_host_statements_plan() {
                 assert_eq!(rows, ["one"]);
             }
         });
-        built.push(counter.take().scope_plans_built);
+        built.push(counter.take().footprints_built);
     }
     assert_eq!(built, [1, 0]);
     db.close();

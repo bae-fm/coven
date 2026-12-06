@@ -1,4 +1,4 @@
-use crate::{MainSchema, ScopePlan};
+use crate::{Footprint, MainSchema};
 use rusqlite::Connection;
 
 const SCHEMA: &str = "CREATE TABLE a(id INTEGER PRIMARY KEY, x INTEGER, y INTEGER);
@@ -6,14 +6,14 @@ CREATE TABLE b(id INTEGER PRIMARY KEY, x INTEGER, y INTEGER);
 CREATE TABLE c(id INTEGER PRIMARY KEY, x INTEGER, y INTEGER);
 CREATE TABLE d(id INTEGER PRIMARY KEY, x INTEGER, y INTEGER);";
 
-/// The qualifiers of `sql`'s sources in the order its plan places them.
+/// The qualifiers of `sql`'s sources in the order its footprint places them.
 fn order(sql: &str) -> Vec<String> {
     let connection = Connection::open_in_memory().unwrap();
     connection.execute_batch(SCHEMA).unwrap();
     let statement = connection.prepare(sql).unwrap();
     let schema = MainSchema::read(&connection).unwrap();
-    let plan = ScopePlan::build(&connection, &schema, sql, &statement).unwrap();
-    let sources = plan.sources.unwrap();
+    let footprint = Footprint::build(&connection, &schema, sql, &statement).unwrap();
+    let sources = footprint.sources.unwrap();
     sources.order.iter().map(|&source| sources.sources[source].qualifier.clone()).collect()
 }
 

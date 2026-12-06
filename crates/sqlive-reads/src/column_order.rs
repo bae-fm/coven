@@ -4,8 +4,8 @@
 //! the changed row's, as it asks for an ORDER BY term that sorts by the
 //! column (SPEC.md section 5).
 
+use crate::footprint::{is_name, FootprintBuilder};
 use crate::from_item::ColumnValue;
-use crate::scope_plan::{is_name, Planner};
 use crate::scope_term::{column_comparison, operand, ScopeTerm};
 use crate::sql::unparenthesized;
 use rusqlite::Connection;
@@ -15,7 +15,7 @@ use sqlite3_parser::ast::{Expr, Operator};
 /// a column of the item against a value, on either side.
 pub(crate) fn column_order(
     connection: &Connection,
-    planner: &Planner,
+    builder: &FootprintBuilder,
     core: usize,
     item: usize,
     condition: &Expr<'_>,
@@ -32,9 +32,9 @@ pub(crate) fn column_order(
     }
     // The side that names such a column of the item, and its affinity.
     let ordered = |named: &Expr<'_>| {
-        let found = is_name(named).then(|| planner.resolve(core, named)).flatten();
+        let found = is_name(named).then(|| builder.resolve(core, named)).flatten();
         let (_, column) = found.filter(|(found, _)| *found == item)?;
-        let affinity = match planner.items[item].columns.value(&column)? {
+        let affinity = match builder.items[item].columns.value(&column)? {
             ColumnValue::Collated(affinity, _) => *affinity,
             ColumnValue::Generated(generated, _) => generated.affinity,
             _ => return None,

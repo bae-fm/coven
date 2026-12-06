@@ -5,7 +5,7 @@ use rusqlite::Connection;
 use sqlite3_parser::ast::Name;
 
 use super::{MainSchema, SchemaLookups};
-use crate::scope_plan::{ScopePlan, ScopePlanSize};
+use crate::footprint::{Footprint, FootprintSize};
 
 /// The statements the traced connection ran.
 static RAN: Mutex<Vec<String>> = Mutex::new(Vec::new());
@@ -53,9 +53,9 @@ fn schema_reads() -> Vec<String> {
 }
 
 /// Reading the schema asks SQLite each question of it once, and building a
-/// plan from the read asks none.
+/// footprint from the read asks none.
 #[test]
-fn building_a_plan_asks_sqlite_nothing_about_the_schema_it_read() {
+fn building_a_footprint_asks_sqlite_nothing_about_the_schema_it_read() {
     let (made, sql) = schema_and_statement();
     let mut connection = Connection::open_in_memory().unwrap();
     connection.execute_batch(&made).unwrap();
@@ -80,8 +80,8 @@ fn building_a_plan_asks_sqlite_nothing_about_the_schema_it_read() {
     read.dedup();
     assert_eq!(read.len(), ran, "a schema statement ran twice: {read:#?}");
 
-    let plan = ScopePlan::build(&connection, &schema, &sql, &statement).unwrap();
-    assert_eq!(plan.size, ScopePlanSize { sources: 101, cores: 22, edges: 138 });
+    let footprint = Footprint::build(&connection, &schema, &sql, &statement).unwrap();
+    assert_eq!(footprint.size, FootprintSize { sources: 101, cores: 22, edges: 138 });
     assert_eq!(schema_reads(), Vec::<String>::new());
 }
 

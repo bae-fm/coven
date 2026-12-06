@@ -140,14 +140,14 @@ fn a_read_report_says_what_the_statement_depends_on() {
     let ReadReport::Entries(entries) =
         probe.read_report("SELECT title FROM issues WHERE id = :issue").unwrap()
     else {
-        panic!("the planner reads the statement")
+        panic!("the footprint builder reads the statement")
     };
     assert_eq!(entries.len(), 1);
     assert_eq!(entries[0].rows, ReadRows::Keyed { column: "id".into() });
     let ReadReport::Entries(entries) =
         probe.read_report("SELECT (SELECT count(*) FROM issues AS every) AS total").unwrap()
     else {
-        panic!("the planner reads the statement")
+        panic!("the footprint builder reads the statement")
     };
     assert!(matches!(entries[0].rows, ReadRows::Whole { .. }));
     assert!(matches!(

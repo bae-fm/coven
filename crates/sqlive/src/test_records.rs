@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex};
 
 /// The work a connection counts: its commits, its reads of the schema
 /// cookie, the steps of the statements it runs for the app and for live
-/// queries' lookups, and the scope plans it builds, with their size and build
+/// queries' lookups, and the footprints it builds, with their size and build
 /// time.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct ConnectionWork {
@@ -33,12 +33,12 @@ pub struct ConnectionWork {
     /// Questions about a changed row that ran past `LOOKUP_STEPS` and
     /// stopped, each of which reran a live query.
     pub stopped_questions: usize,
-    /// Scope plans built for a live query's statement (`scope_plan.rs`).
-    pub scope_plans_built: usize,
-    /// How much of their statements those plans read, all together.
-    pub scope_plan_size: crate::ScopePlanSize,
-    /// How long building those plans took, all together.
-    pub scope_plan_time: std::time::Duration,
+    /// Footprints built for a live query's statement (`footprint.rs`).
+    pub footprints_built: usize,
+    /// How much of their statements those footprints read, all together.
+    pub footprint_size: crate::FootprintSize,
+    /// How long building those footprints took, all together.
+    pub footprint_time: std::time::Duration,
 }
 
 /// Where connections count their work. Clones count into the same place.

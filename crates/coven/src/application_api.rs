@@ -41,7 +41,7 @@ pub use coven_crypto::{
 pub use coven_database::stored_time;
 #[cfg(any(test, feature = "test-utils"))]
 pub use coven_database::test_utils::{
-    record_user_file, ScopePlanSize, StatementLog, WorkCounter, WorkCounts,
+    record_user_file, FootprintSize, StatementLog, WorkCounter, WorkCounts,
 };
 #[cfg(any(test, feature = "test-utils"))]
 pub use coven_database::LiveQueryRuns;
@@ -60,7 +60,7 @@ pub use coven_database::{
     TransferChange, TransferEnd, TransferProgress, TransferWatch, UnsentWork, UserFile, WriteBatch,
     WriteFailure, WriteId, WritePermission, WriteWait, Writer, BOUND_FILE_LIMIT,
 };
-pub use coven_database::{SchemaDiffers, UndecodablePlan};
+pub use coven_database::{SchemaDiffers, UndecodableFootprint};
 #[cfg(any(test, feature = "test-utils"))]
 pub use coven_format::admin::StoreChange;
 pub use coven_schema::{readable_objects_sql, SqlFunction, SQL_FUNCTIONS, WRITER_ONLY};

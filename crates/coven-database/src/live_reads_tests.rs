@@ -7,11 +7,11 @@ use sqlive::CompiledStatement;
 use sqlive_compose::{Read, Returning, Statement};
 use std::sync::OnceLock;
 
-/// `sql` with the scope plan built against `NOTES`, as an app's build
+/// `sql` with the footprint built against `NOTES`, as an app's build
 /// compiles it.
 fn compiled(sql: &'static str) -> CompiledStatement<Writer> {
     let probe = sqlive::SchemaProbe::open(&[NOTES.to_owned()], &[], &[]).unwrap();
-    let plan = probe.compiled_plan(sql).unwrap().unwrap().encode();
+    let plan = probe.compiled_footprint(sql).unwrap().unwrap().encode();
     CompiledStatement::new(sql, Box::leak(plan.into_boxed_str()))
 }
 
@@ -38,7 +38,7 @@ impl Returning for Titled {
 
 impl Read for Titled {
     type Handle = Writer;
-    const PLAN: &'static str = "";
+    const FOOTPRINT: &'static str = "";
 
     fn compiled() -> CompiledStatement<Writer> {
         static COMPILED: OnceLock<CompiledStatement<Writer>> = OnceLock::new();
@@ -67,7 +67,7 @@ impl Returning for Counted {
 
 impl Read for Counted {
     type Handle = Writer;
-    const PLAN: &'static str = "";
+    const FOOTPRINT: &'static str = "";
 
     fn compiled() -> CompiledStatement<Writer> {
         static COMPILED: OnceLock<CompiledStatement<Writer>> = OnceLock::new();

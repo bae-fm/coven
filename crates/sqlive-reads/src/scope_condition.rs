@@ -2,8 +2,8 @@
 //! and the edges of its joins and subqueries (SPEC.md sections 5, 7 and 8).
 
 use crate::column_order::column_order;
+use crate::footprint::{FootprintBuilder, Subqueries};
 use crate::scope_narrowing::Narrowing;
-use crate::scope_plan::{Planner, Subqueries};
 use crate::scope_row::item_row_term;
 use crate::scope_subquery::compared_subquery;
 use crate::scope_term::{term, ScopeTerm};
@@ -17,18 +17,18 @@ use sqlite3_parser::ast::{Expr, Operator};
 /// pair's comparison does too (`crate::row_order`).
 pub(crate) fn read_condition<'a>(
     connection: &Connection,
-    planner: &mut Planner,
+    builder: &mut FootprintBuilder,
     core: usize,
     condition: &'a Expr<'a>,
     subqueries: &Subqueries<'a>,
 ) -> rusqlite::Result<Narrowing> {
-    let mut found = read_whole(connection, planner, core, condition, subqueries)?;
+    let mut found = read_whole(connection, builder, core, condition, subqueries)?;
     if let Some(leading) = crate::row_order::leading_comparison(condition) {
         let mut read = Vec::new();
         parts(&leading, &mut read);
-        if let Some(&[item]) = referenced_items(planner, core, &read).as_deref() {
-            if planner.items[item].core == core {
-                let term = item_term(connection, planner, core, item, &leading, &read)?;
+        if let Some(&[item]) = referenced_items(builder, core, &read).as_deref() {
+            if builder.items[item].core == core {
+                let term = item_term(connection, builder, core, item, &leading, &read)?;
                 found.terms.extend(term.map(|term| (item, term)));
             }
         }
@@ -40,24 +40,24 @@ pub(crate) fn read_condition<'a>(
 /// item of core `core` whose columns it names, when it names no subquery.
 fn item_term(
     connection: &Connection,
-    planner: &Planner,
+    builder: &FootprintBuilder,
     core: usize,
     item: usize,
     condition: &Expr<'_>,
     read: &[Part<'_>],
 ) -> rusqlite::Result<Option<ScopeTerm>> {
     let column = |expr: &Expr<'_>| {
-        let (found, column) = planner.resolve(core, expr)?;
+        let (found, column) = builder.resolve(core, expr)?;
         let affinity =
-            (found == item).then(|| planner.items[item].columns.affinity(&column)).flatten()?;
+            (found == item).then(|| builder.items[item].columns.affinity(&column)).flatten()?;
         Some((column, affinity))
     };
     // What `term` can't read, SQLite judges row by row (`scope_row.rs`).
     let narrowed = match term(connection, &column, condition)? {
         Some(term) => Some(term),
-        None => match item_row_term(planner, core, item, condition, read) {
+        None => match item_row_term(builder, core, item, condition, read) {
             Some(judged) => Some(ScopeTerm::Row(judged)),
-            None => column_order(connection, planner, core, item, condition)?,
+            None => column_order(connection, builder, core, item, condition)?,
         },
     };
     Ok(narrowed)
@@ -66,7 +66,11 @@ fn item_term(
 /// The items whose columns a condition of core `core` made of `read` names,
 /// or `None` when it holds a subquery or a name sqlive can't place, either of
 /// which keeps it from narrowing.
-fn referenced_items(planner: &Planner, core: usize, read: &[Part<'_>]) -> Option<Vec<usize>> {
+fn referenced_items(
+    builder: &FootprintBuilder,
+    core: usize,
+    read: &[Part<'_>],
+) -> Option<Vec<usize>> {
     let mut referenced = Vec::new();
     for part in read {
         let name = match part {
@@ -78,7 +82,7 @@ fn referenced_items(planner: &Planner, core: usize, read: &[Part<'_>]) -> Option
             Part::Collation => continue,
             Part::Select(_) | Part::Subquery(_) | Part::Table(_) => return None,
         };
-        let (item, _) = planner.resolve(core, name)?;
+        let (item, _) = builder.resolve(core, name)?;
         if !referenced.contains(&item) {
             referenced.push(item);
         }
@@ -88,7 +92,7 @@ fn referenced_items(planner: &Planner, core: usize, read: &[Part<'_>]) -> Option
 
 fn read_whole<'a>(
     connection: &Connection,
-    planner: &mut Planner,
+    builder: &mut FootprintBuilder,
     core: usize,
     condition: &'a Expr<'a>,
     subqueries: &Subqueries<'a>,
@@ -98,14 +102,14 @@ fn read_whole<'a>(
         if let Some((_, cores)) = cores {
             // A compound's rows are its arms' rows (`scope_one_of.rs`).
             if let ([value], [_, _, ..]) = (&values[..], &cores[..]) {
-                return planner.compound(connection, core, value, select, cores);
+                return builder.compound(connection, core, value, select, cores);
             }
             let width = values.len();
             let edges = values
                 .into_iter()
                 .enumerate()
                 .filter_map(|(position, value)| {
-                    planner.subquery_edge(core, value, (position, width), select, cores)
+                    builder.subquery_edge(core, value, (position, width), select, cores)
                 })
                 .collect();
             return Ok(Narrowing { edges, ..Narrowing::default() });
@@ -114,7 +118,7 @@ fn read_whole<'a>(
     // A column equal to COALESCE of values narrows by each of them.
     if let Expr::Binary(left, Operator::Equals, right) = crate::sql::unparenthesized(condition) {
         for (member, other) in [(left, right), (right, left)] {
-            if let Some(found) = planner.coalesced(connection, core, member, other, subqueries)? {
+            if let Some(found) = builder.coalesced(connection, core, member, other, subqueries)? {
                 return Ok(found);
             }
         }
@@ -125,24 +129,24 @@ fn read_whole<'a>(
     // other narrows by its sides.
     let or = crate::scope_or::is_or(condition);
     if or && read.iter().any(|part| matches!(part, Part::Select(_) | Part::Subquery(_))) {
-        return crate::scope_or::read_or(connection, planner, core, condition, subqueries);
+        return crate::scope_or::read_or(connection, builder, core, condition, subqueries);
     }
-    let Some(referenced) = referenced_items(planner, core, &read) else {
+    let Some(referenced) = referenced_items(builder, core, &read) else {
         return Ok(Narrowing::default());
     };
     let mut found = Narrowing::default();
     if let [item] = referenced[..] {
-        if planner.items[item].core != core {
+        if builder.items[item].core != core {
             return Ok(Narrowing::default());
         }
-        let term = item_term(connection, planner, core, item, condition, &read)?;
+        let term = item_term(connection, builder, core, item, condition, &read)?;
         found.terms.extend(term.map(|term| (item, term)));
     } else if or {
-        return crate::scope_or::read_or(connection, planner, core, condition, subqueries);
+        return crate::scope_or::read_or(connection, builder, core, condition, subqueries);
     } else if let Expr::Binary(left, Operator::Is, right) = condition {
         // `IS` is `=` that matches a NULL with a NULL.
         for (member, other, first) in [(left, right, false), (right, left, true)] {
-            found.edges.extend(planner.is_edge(core, member, other, first));
+            found.edges.extend(builder.is_edge(core, member, other, first));
         }
     } else if let Expr::Binary(left, Operator::Equals, right) = condition {
         // A row value equality has the truth of its pairs' equalities joined
@@ -158,7 +162,7 @@ fn read_whole<'a>(
             };
         for (left, right) in pairs {
             for (member, other, first) in [(left, right, false), (right, left, true)] {
-                found.edges.extend(planner.edge(core, member, other, first));
+                found.edges.extend(builder.edge(core, member, other, first));
             }
         }
     }

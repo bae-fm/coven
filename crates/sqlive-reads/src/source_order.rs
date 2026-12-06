@@ -1,20 +1,20 @@
 //! The order a statement's sources take values in: each after the sources
 //! whose values its memberships compare with (SPEC.md section 7).
 
+use crate::footprint::{FootprintBuilder, Membership, Sources};
 use crate::scope_edge::{Edge, Nesting};
 use crate::scope_or::{EitherSide, Side};
 use crate::scope_order::SortedLimit;
-use crate::scope_plan::{Membership, Planner, Sources};
 use crate::scope_term::ScopeTerm;
 
-/// A planner's edges by the items they join, each as its position in the
-/// planner's edges, in order.
+/// A footprint builder's edges by the items they join, each as its position in the
+/// footprint builder's edges, in order.
 struct EdgesOfItems {
     /// The edges each item is the member of.
     by_member: Vec<Vec<usize>>,
     /// The edges each item is the partner of.
     by_partner: Vec<Vec<usize>>,
-    /// How many of the planner's edges these hold.
+    /// How many of the footprint builder's edges these hold.
     held: usize,
 }
 
@@ -40,7 +40,7 @@ impl EdgesOfItems {
     }
 }
 
-impl Planner<'_, '_> {
+impl FootprintBuilder<'_, '_> {
     /// Order the items so each comes after the sources it takes values
     /// from. An item that waited goes as soon as it stops waiting, even
     /// before the rest of the core around its own, and of those that stop
@@ -179,7 +179,7 @@ impl Planner<'_, '_> {
     /// a subquery's source not placed yet, which a column compared with a
     /// subquery's value takes (`scope_subquery.rs`), alone or in a side of
     /// an OR, or from a source a derived item's arm passes on, while it or
-    /// the derived item isn't placed (`Planner::passed_edge`), or from an
+    /// the derived item isn't placed (`FootprintBuilder::passed_edge`), or from an
     /// item of a core around its own not placed yet, those whose
     /// every partner waits, which couldn't take their values from a partner
     /// that is placed after them, and those a waiting derived item could

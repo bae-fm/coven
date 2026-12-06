@@ -8,10 +8,10 @@
 //! scope. So the comparison gives the edge `JOIN x ON x.c = col` would, and a
 //! write that changes `col`'s table asks `x`. The edge goes one way: `col`
 //! takes values from `x`, never the reverse, and `x` is placed before `col`'s
-//! source (`Planner::ordered`).
+//! source (`FootprintBuilder::ordered`).
 
+use crate::footprint::{is_name, FootprintBuilder};
 use crate::scope_edge::{Edge, Member, Nesting};
-use crate::scope_plan::{is_name, Planner};
 use crate::sql::unparenthesized;
 use sqlite3_parser::ast::{Expr, OneSelect, Operator, ResultColumn, Select};
 
@@ -47,7 +47,7 @@ fn values<'a>(compared: &'a Expr<'a>) -> Option<Vec<&'a Expr<'a>>> {
     }
 }
 
-impl Planner<'_, '_> {
+impl FootprintBuilder<'_, '_> {
     /// The edge from the column `member_expr` names, written in `core`, to
     /// the source of the column `select` returns at `position` of `width`,
     /// when `cores` are the cores `select` was read as.
@@ -85,11 +85,11 @@ impl Planner<'_, '_> {
     /// The edge from `member` to the source of the core `arm` whose column
     /// `returned` names, when `returned` is a bare column of one of the
     /// arm's own sources, which sqlive can read alone, of the member
-    /// column's affinity or of none (`Planner::partner_column`): the two
+    /// column's affinity or of none (`FootprintBuilder::partner_column`): the two
     /// columns then compare by BINARY as a join's do. When `through`, a
     /// column of a derived source that can't be read alone gives the edge
     /// to the source its arm passes the column on from
-    /// (`Planner::passed_edge`).
+    /// (`FootprintBuilder::passed_edge`).
     pub(crate) fn arm_edge(
         &self,
         arm: usize,

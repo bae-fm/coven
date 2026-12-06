@@ -1,12 +1,12 @@
-//! A FROM item of a statement's core, as the scope planner reads it: a table, a
+//! A FROM item of a statement's core, as the footprint builder reads it: a table, a
 //! contentful FTS5 table, a table function, a view read whole, or a subquery,
 //! CTE or app view read as cores of its own (SPEC.md section 8); and a core's
 //! FROM, whose parenthesized joins' tables are items of the core too.
 
 use crate::derived::{read_derived_item, Ctes, Derived};
+use crate::footprint::{is_name, FootprintBuilder, Object, Place, Source, Unread, Written};
 use crate::read_report::ReadPlace;
 use crate::schema_objects::{DeclaredColumn, SchemaLookups};
-use crate::scope_plan::{is_name, Object, Place, Planner, Source, Unread, Written};
 use crate::scope_row::{row_term, RowExpression};
 use crate::scope_term::Affinity;
 use crate::select_syntax::{conjuncts, parts, text, Functions, Part};
@@ -50,7 +50,7 @@ pub(crate) enum ColumnValue {
     Volatile,
     /// A contentful FTS5 table's hidden column, the one that bears the
     /// table's name or `rank`, whose values depend on rows besides its own:
-    /// a statement that names one narrows nothing (`Planner::names_hidden`).
+    /// a statement that names one narrows nothing (`FootprintBuilder::names_hidden`).
     Hidden,
 }
 
@@ -60,7 +60,7 @@ pub(crate) enum Columns {
     Listed(Vec<Column>),
     /// A table function's, or a SELECT's whose `*` spans one, which sqlive
     /// doesn't know. `volatile` says whether a SELECT's volatile
-    /// (`Planner::select_volatile`), so each of its columns may be; a table
+    /// (`FootprintBuilder::select_volatile`), so each of its columns may be; a table
     /// function's is always false, whatever its arguments read.
     Unknown { volatile: bool },
 }
@@ -138,7 +138,7 @@ impl Columns {
     }
 }
 
-/// What the planner knows of a FROM item while it reads the conditions.
+/// What the footprint builder knows of a FROM item while it reads the conditions.
 pub(crate) struct FromItem {
     pub(crate) source: Source,
     pub(crate) columns: Columns,
@@ -200,7 +200,7 @@ impl FromItem {
 /// can name `ctes`; or why sqlive can't read its rows.
 pub(crate) fn read_item<'a>(
     connection: &Connection,
-    planner: &mut Planner,
+    builder: &mut FootprintBuilder,
     table: &'a SelectTable<'a>,
     left: bool,
     core: usize,
@@ -229,14 +229,14 @@ pub(crate) fn read_item<'a>(
             let qualifier = qualifier(alias, &name.name);
             if name.db_name.is_none() {
                 if let Some(declared) = ctes.named(&name.name) {
-                    // The planner reads a CTE's SQL only when it doesn't
+                    // The footprint builder reads a CTE's SQL only when it doesn't
                     // name itself, and SQLite refuses any other cycle of
                     // CTEs.
                     let inner =
                         ctes.reading(&declared).expect("a CTE is read inside its own SQL only");
-                    if crate::recursive_cte::names_itself(planner, &declared, &inner)? {
+                    if crate::recursive_cte::names_itself(builder, &declared, &inner)? {
                         let (source, columns) = crate::recursive_cte::read_recursive_item(
-                            connection, planner, &declared, &inner, qualifier,
+                            connection, builder, &declared, &inner, qualifier,
                         )?;
                         // A lookup that asks it runs every CTE its SQL can
                         // name.
@@ -248,7 +248,7 @@ pub(crate) fn read_item<'a>(
                     }
                     return read_derived_item(
                         connection,
-                        planner,
+                        builder,
                         crate::derived::Named::Cte(declared, inner),
                         qualifier,
                         parent,
@@ -265,7 +265,7 @@ pub(crate) fn read_item<'a>(
             if !in_main(name) {
                 return Ok(Err(Unread("a table outside the main schema")));
             }
-            let schema = planner.schema;
+            let schema = builder.schema;
             let Some((stored, kind)) = schema.object(&name.name) else {
                 return Ok(Err(Unread(
                     "a name that is no CTE, ordinary table, view or contentful FTS5 table",
@@ -278,31 +278,31 @@ pub(crate) fn read_item<'a>(
             let name = stored.to_ascii_lowercase();
             let object = if kind == "view" {
                 let read = (
-                    planner.items.len(),
-                    planner.cores.len(),
-                    planner.edges.len(),
-                    planner.inlined.len(),
+                    builder.items.len(),
+                    builder.cores.len(),
+                    builder.edges.len(),
+                    builder.inlined.len(),
                 );
                 let why = match read_derived_item(
                     connection,
-                    planner,
+                    builder,
                     crate::derived::Named::View(&stored),
                     qualifier.clone(),
                     parent,
                     ctes,
                 )? {
                     Ok((source, columns, derived)) => {
-                        planner.inlined.push(name);
+                        builder.inlined.push(name);
                         return Ok(Ok(item(source, columns, Some(derived))));
                     }
                     // A view sqlive can't read as cores of its own, as one
                     // with a recursive CTE, is read whole: for its values
                     // alone, and its tables whole.
                     Err(unread) => {
-                        planner.items.truncate(read.0);
-                        planner.cores.truncate(read.1);
-                        planner.edges.truncate(read.2);
-                        planner.inlined.truncate(read.3);
+                        builder.items.truncate(read.0);
+                        builder.cores.truncate(read.1);
+                        builder.edges.truncate(read.2);
+                        builder.inlined.truncate(read.3);
                         unread
                     }
                 };
@@ -311,10 +311,10 @@ pub(crate) fn read_item<'a>(
                 // CTEs and views may share.
                 let found = crate::whole_view_names::whole_view_names(schema, &stored)?;
                 let inside = found.as_ref().ok().cloned();
-                planner.note_read_whole(found);
+                builder.note_read_whole(found);
                 Object::View { name, why: why.0.to_owned(), inside }
             } else {
-                Object::Table { name, within: planner.within.clone() }
+                Object::Table { name, within: builder.within.clone() }
             };
             // An ordinary table, a contentful FTS5 table, whose rows sqlive
             // sees change as its content table's do, or a view read only for
@@ -322,7 +322,7 @@ pub(crate) fn read_item<'a>(
             let stored_from = format!("main.{} AS {qualifier}", crate::sql::identifier(&stored));
             let (columns, from) = if contentful {
                 let name = stored.to_ascii_lowercase();
-                planner.fts5_shadows.extend(
+                builder.fts5_shadows.extend(
                     ["content", "data", "idx", "docsize", "config"]
                         .map(|suffix| format!("{name}_{suffix}")),
                 );
@@ -331,7 +331,7 @@ pub(crate) fn read_item<'a>(
                 (Columns::Listed(columns), from)
             } else {
                 (
-                    columns(connection, schema, planner.functions, &qualifier, &stored, ordinary)?,
+                    columns(connection, schema, builder.functions, &qualifier, &stored, ordinary)?,
                     stored_from,
                 )
             };
@@ -342,7 +342,7 @@ pub(crate) fn read_item<'a>(
                     qualifier,
                     term: None,
                     carried: None,
-                    place: planner.within.clone().map(ReadPlace::Within),
+                    place: builder.within.clone().map(ReadPlace::Within),
                     unread: false,
                     columns: Default::default(),
                     either: Vec::new(),
@@ -364,7 +364,7 @@ pub(crate) fn read_item<'a>(
             }
             // A write's lookup asks the function again, so arguments that give
             // another answer then (a clock, `random()`) leave it unasked.
-            let alone = found.iter().all(|part| part.answers_again(planner.functions));
+            let alone = found.iter().all(|part| part.answers_again(builder.functions));
             let from = alone.then(|| match alias {
                 Some(_) => text(table),
                 None => format!("{} AS {qualifier}", text(table)),
@@ -394,7 +394,7 @@ pub(crate) fn read_item<'a>(
             };
             read_derived_item(
                 connection,
-                planner,
+                builder,
                 crate::derived::Named::Subquery(select),
                 qualifier,
                 parent,
@@ -414,11 +414,11 @@ pub(crate) fn read_item<'a>(
 /// tables, `group` says whether a LEFT JOIN adds the join, which then adds
 /// its first table. A parenthesized join's tables are items of the core too,
 /// joined one after another, where that gives SQLite's rows
-/// (`Planner::group_flattens`). The reason for a shape that keeps every
+/// (`FootprintBuilder::group_flattens`). The reason for a shape that keeps every
 /// table whole.
 pub(crate) fn read_from<'a>(
     connection: &Connection,
-    planner: &mut Planner,
+    builder: &mut FootprintBuilder,
     from: &'a FromClause<'a>,
     group: Option<bool>,
     (core, parent, ctes): (usize, Option<usize>, &Ctes<'a>),
@@ -454,11 +454,11 @@ pub(crate) fn read_from<'a>(
                     "a parenthesized join under an alias, starting with another, or joined by USING",
                 )));
             }
-            let before = planner.cores[core].items.len();
+            let before = builder.cores[core].items.len();
             let held = conditions.len();
             if let Err(unread) = read_from(
                 connection,
-                planner,
+                builder,
                 inner,
                 Some(left),
                 (core, parent, ctes),
@@ -474,18 +474,18 @@ pub(crate) fn read_from<'a>(
             }
             // The items the core gained: the tables in the parentheses. A
             // subquery among them has items of its own, in its own cores,
-            // which the planner numbers among these.
-            let group = &planner.cores[core].items[before..];
+            // which the footprint builder numbers among these.
+            let group = &builder.cores[core].items[before..];
             let first = group[0];
-            if !planner.group_flattens(core, group, left, &conditions[held..], &on) {
+            if !builder.group_flattens(core, group, left, &conditions[held..], &on) {
                 return Ok(Err(Unread(
                     "a parenthesized join whose rows aren't its tables joined in turn",
                 )));
             }
-            if join.is_some() && planner.cores[core].items.len() - before > 1 {
-                for position in before..planner.cores[core].items.len() {
-                    let item = planner.cores[core].items[position];
-                    planner.items[item].grouped = true;
+            if join.is_some() && builder.cores[core].items.len() - before > 1 {
+                for position in before..builder.cores[core].items.len() {
+                    let item = builder.cores[core].items[position];
+                    builder.items[item].grouped = true;
                 }
             }
             let place = if left { Place::LeftOn(first) } else { Place::Inner };
@@ -497,13 +497,13 @@ pub(crate) fn read_from<'a>(
                 parts(arg, found);
             }
         }
-        let item = match read_item(connection, planner, table, left, core, parent, ctes)? {
+        let item = match read_item(connection, builder, table, left, core, parent, ctes)? {
             Ok(item) => item,
             Err(unread) => return Ok(Err(unread)),
         };
-        let place = if left { Place::LeftOn(planner.items.len()) } else { Place::Inner };
-        planner.cores[core].items.push(planner.items.len());
-        planner.items.push(item);
+        let place = if left { Place::LeftOn(builder.items.len()) } else { Place::Inner };
+        builder.cores[core].items.push(builder.items.len());
+        builder.items.push(item);
         match constraint {
             None => {}
             Some(JoinConstraint::On(expr)) => {
@@ -518,16 +518,16 @@ pub(crate) fn read_from<'a>(
                 return Ok(Err(Unread("USING inside a parenthesized join")))
             }
             Some(JoinConstraint::Using(names)) => {
-                let right = planner.items.len() - 1;
+                let right = builder.items.len() - 1;
                 for name in names.iter() {
                     let column = crate::sql::name(name.0).to_ascii_lowercase();
-                    let left = planner.using_left(core, right, &column);
-                    let right_column = planner.items[right].columns.named(&Name(&column));
+                    let left = builder.using_left(core, right, &column);
+                    let right_column = builder.items[right].columns.named(&Name(&column));
                     if let (Some(left), Some(right_column)) = (left, right_column) {
                         let using = Written::Using { left, right: (right, right_column) };
                         conditions.push((using, place));
                     }
-                    planner.items[right].using.push(column);
+                    builder.items[right].using.push(column);
                 }
             }
         }
@@ -535,7 +535,7 @@ pub(crate) fn read_from<'a>(
     Ok(Ok(()))
 }
 
-impl Planner<'_, '_> {
+impl FootprintBuilder<'_, '_> {
     /// Whether a name among `found`, written in `core`, can name a
     /// contentful FTS5 table's hidden column (`ColumnValue::Hidden`): one
     /// that resolves to it, or one sqlive can't resolve that such a column

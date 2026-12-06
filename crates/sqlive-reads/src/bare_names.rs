@@ -8,7 +8,7 @@ use std::collections::BTreeSet;
 use sqlite3_parser::ast::{Expr, FromClause, Name, OneSelect, ResultColumn, Select, SelectTable};
 use sqlite3_parser::Bump;
 
-use crate::compiled_plan::Unanalyzable;
+use crate::compiled_footprint::Unanalyzable;
 use crate::schema_objects::{MainSchema, SchemaLookups};
 use crate::select_syntax::{one_select, order_term, OrderTerm};
 use crate::sql::unparenthesized;

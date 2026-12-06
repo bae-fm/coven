@@ -151,7 +151,7 @@ whether the statement can give NULL in it, the parameters it reads, and whether
 the statement writes. `SchemaProbe::table_columns` lists a table's columns with whether each is `NOT NULL`. `SchemaProbe::read_report`
 returns the `ReadReport` that says what a live query of the statement depends on
 in each table: the rows one value fixes, the rows a lookup finds, or every row,
-with the reason. `SchemaProbe::compiled_plan` builds the statement's scope plan,
+with the reason. `SchemaProbe::compiled_footprint` builds the statement's footprint,
 which the program ships with the statement as a `CompiledStatement` and runs
 with `HostSql::app_query_compiled`, so sqlive builds no plan as the program runs.
 The probe opens no file and runs no SQL but the schema's.

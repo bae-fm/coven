@@ -53,7 +53,7 @@ SELECT (SELECT count(*) FROM c), (SELECT max(x) FROM c)",
     );
 }
 
-/// The parameters the plan numbers, a schema's name, quotes and a column of
+/// The parameters the footprint numbers, a schema's name, quotes and a column of
 /// the table's name leave each place where the SQL writes it, and a column is
 /// counted in characters.
 #[test]

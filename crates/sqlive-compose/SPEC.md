@@ -7,7 +7,7 @@ compiler puts them together into one SQL statement, checks that statement
 against the app's schema, and generates the Rust types its rows decode into. The
 statement is a constant in the app's code, and the app runs it as a live query
 of [sqlive](../sqlive/SPEC.md): a query that runs again when a write changes
-what it read. The compiler also builds the statement's scope plan, which says
+what it read. The compiler also builds the statement's footprint, which says
 what sqlive narrows such a query by, so that sqlive builds none as the app runs.
 A *write* is one INSERT, REPLACE, UPDATE or DELETE that the compiler composes
 and checks the same way, which the app runs in place of SQL text it wrote by
@@ -1109,7 +1109,7 @@ decode real rows.
 
 **Shapes sqlive can't analyze.** The compiler asks sqlive what each composed
 read depends on, with the same report that section 5 quotes: the report of the
-read's scope plan, which the compiler builds and ships with the read (section
+read's footprint, which the compiler builds and ships with the read (section
 9). When sqlive can't analyze one part of a statement, the read depends on every
 row of every table the statement reads. So the build fails and names the reason:
 
@@ -1132,7 +1132,7 @@ causes.
 **What only the writer reads.** The setup step names the views and tables that
 only the writer reads (section 10). A read with no `writer` fails when its
 composed statement reads one of them, itself, through a view of the app's or
-through a fragment it spreads, as building the read's scope plan finds. The
+through a fragment it spreads, as building the read's footprint finds. The
 error names the first the setup step lists among those the
 statement reads:
 
@@ -1285,21 +1285,21 @@ pub trait Returning: Statement {
     fn read(row: &Row<'_>) -> rusqlite::Result<Self::Row>;
 }
 
-/// A generated read, with the scope plan the compiler built of it.
+/// A generated read, with the footprint the compiler built of it.
 pub trait Read: Returning {
     /// The kind of handle that runs the read: `Writer` for a `read!(writer …)`,
     /// and `ReadOnly` for any other.
     type Handle;
-    /// The read's scope plan, built against the app's schema and encoded.
-    const PLAN: &'static str;
-    /// The read's statement with its scope plan.
+    /// The read's footprint, built against the app's schema and encoded.
+    const FOOTPRINT: &'static str;
+    /// The read's statement with its footprint.
     fn compiled() -> CompiledStatement<Self::Handle>;
 }
 ```
 
 `IssuePageParams` implements `Statement` with `IssuePage::SQL` and the
 parameters it binds, `Returning` with `Row = IssuePageRow` and the row's `read`,
-and `Read` with the read's scope plan and `Handle`, sqlive's `Writer` or
+and `Read` with the read's footprint and `Handle`, sqlive's `Writer` or
 `ReadOnly`. The compiler builds the plan as sqlive
 would when a live query first ran the read ([sqlive's
 spec](../sqlive/SPEC.md), section 4), and a store runs the read's `compiled()`
@@ -1454,7 +1454,7 @@ collation, that the schema uses. It also lists the views and tables that only
 the handle that writes the database reads (`writer_only`, section 5). SQLite
 fails to prepare a statement that names an unknown function or collation, so the
 compiler registers a stand-in under each of those names. A store checks each
-read's scope plan against its own schema and functions before it first runs the
+read's footprint against its own schema and functions before it first runs the
 read, and the read fails when one of them shows an object or a function
 otherwise than the compiler's schema did ([sqlive's
 spec](../sqlive/SPEC.md), section 4). The tracker's setup step runs its

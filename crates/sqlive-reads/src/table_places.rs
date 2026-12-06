@@ -3,7 +3,7 @@
 //! offsets, so this finds them with the parser itself: it parses the SQL with
 //! one token that could name the object replaced by a name no SQL writes, and
 //! prints both syntax trees, which print token for token alike. Where the
-//! replaced name prints, the statement's own tree prints the name the planner
+//! replaced name prints, the statement's own tree prints the name the footprint builder
 //! read the FROM item by.
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -17,10 +17,10 @@ use sqlite3_parser::lexer::sql::{Parser, Tokenizer};
 use sqlite3_parser::lexer::Scanner;
 use sqlite3_parser::{Bump, FallibleIterator};
 
+use crate::footprint::FootprintBuilder;
 use crate::read_report::ReadPlace;
-use crate::scope_plan::Planner;
 
-/// Whether a plan finds where the statement's SQL names each table it reads,
+/// Whether a footprint finds where the statement's SQL names each table it reads,
 /// which only a read report shows.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Places {
@@ -28,7 +28,7 @@ pub(crate) enum Places {
     Skip,
 }
 
-impl Planner<'_, '_> {
+impl FootprintBuilder<'_, '_> {
     /// Give each item whose table or view `select` names where `sql`, whose
     /// syntax tree it is, writes that name.
     pub(crate) fn place_items(&mut self, sql: &str, select: &Select<'_>) {
@@ -79,7 +79,7 @@ impl fmt::Display for SqlPosition {
 const MARK: &str = "sqlive__marked_place";
 
 /// Where `sql` writes each name of `select` that `wanted` holds, by the
-/// address of the name's text, which the planner keeps of each FROM item.
+/// address of the name's text, which the footprint builder keeps of each FROM item.
 /// `select` is `sql`'s syntax tree, or that of `sql` with its parameters
 /// numbered, which prints the same names in the same order. A name that
 /// `select` doesn't print, as one a view's SQL writes, has no place.
@@ -96,7 +96,7 @@ fn name_positions(
         .collect();
     let mut found = BTreeMap::new();
     let mut scanner = Scanner::new(Tokenizer::new());
-    // The planner finds places only in SQL the parser read to its end, so
+    // The footprint builder finds places only in SQL the parser read to its end, so
     // each of its tokens reads again.
     while let (_, Some((token, _)), _) =
         scanner.scan(sql.as_bytes()).expect("SQL the parser read tokenizes")

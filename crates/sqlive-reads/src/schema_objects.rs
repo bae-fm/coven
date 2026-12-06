@@ -1,4 +1,4 @@
-//! The main schema's tables and views, as the scope planner looks them up
+//! The main schema's tables and views, as the footprint builder looks them up
 //! (SPEC.md section 8): which object a name names, a table's columns, and a
 //! view's SELECT.
 
@@ -38,7 +38,7 @@ pub const FTS5_CONTENT: &str = "SELECT v.name,c.name FROM pragma_table_list AS v
      WHERE v.schema='main' AND v.type='virtual' AND s.sql LIKE '% USING fts5%'
        AND c.ncol=(SELECT count(*) FROM pragma_table_xinfo(v.name,'main') WHERE hidden=0)+1";
 
-/// The main schema as the scope planner looks it up, for one version of it:
+/// The main schema as the footprint builder looks it up, for one version of it:
 /// the one the connection's schema cookie counted when `read` ran. Its holder
 /// keeps it while the cookie stays, and reads another when the cookie changes.
 ///
@@ -182,7 +182,7 @@ impl MainSchema {
     }
 
     /// The tables `declarations` declare, each one a CREATE TABLE, whose
-    /// rows a host keeps in memory (SPEC.md section 3). The planner reads
+    /// rows a host keeps in memory (SPEC.md section 3). The footprint builder reads
     /// them as it reads the main schema's ordinary tables.
     pub fn of_host_tables(declarations: &[&str]) -> rusqlite::Result<Self> {
         let connection = Connection::open_in_memory()?;
@@ -235,10 +235,10 @@ impl MainSchema {
         self.objects.get(&name.to_ascii_lowercase())
     }
 
-    /// What a compiled plan records of the table or view named `name`, in
+    /// What a compiled footprint records of the table or view named `name`, in
     /// any ASCII letter case: its stored name, its kind as an error names it,
     /// and the SQL that made it, then each of its unique indexes with no
-    /// WHERE, by its columns and their collations. Every other fact a plan
+    /// WHERE, by its columns and their collations. Every other fact a footprint
     /// reads of the object follows from those.
     pub(crate) fn definition(&self, name: &str) -> Option<(String, &'static str, Vec<String>)> {
         let object = self.named(name)?;
@@ -270,7 +270,7 @@ impl MainSchema {
 }
 
 /// The main schema as one analysis of a statement looks names up in it,
-/// with each name it looked up: a compiled plan holds true wherever each of
+/// with each name it looked up: a compiled footprint holds true wherever each of
 /// those names finds what it found here.
 pub(crate) struct SchemaLookups<'s> {
     schema: &'s MainSchema,

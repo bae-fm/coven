@@ -1,5 +1,5 @@
 //! Rule 8: an equality between two items carries a term on one side's
-//! compared column to the other side's column, whichever item the planner
+//! compared column to the other side's column, whichever item the footprint builder
 //! places first: beside the other item's own term, from a table's own term,
 //! and from what a derived item's arms say of the column they pass on, under
 //! a LIMIT, across a compound's arms, or from an arm that groups, which says
@@ -115,7 +115,7 @@ pub(super) fn statement(rng: &mut Rng) -> Query {
     };
     let equality =
         if rng.chance(50) { eq(col("x", member), value) } else { eq(value, col("x", member)) };
-    // `x`'s own term, which makes it the item the planner places first.
+    // `x`'s own term, which makes it the item the footprint builder places first.
     let mut conditions = Vec::new();
     if rng.chance(75) {
         conditions.push(super::term::condition(rng, "x", 1));

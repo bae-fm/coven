@@ -1595,14 +1595,14 @@ pub enum DbError {
     StatementForbidden { operation: &'static str },
     /// SQLite rolled the owned transaction back itself, so it can't go on (E3, E13).
     TransactionEnded,
-    /// A compiled read's scope plan was built against a schema that shows
+    /// A compiled read's footprint was built against a schema that shows
     /// tables, views or functions otherwise than the store's database does,
     /// each of which it names by its kind and name, such as `table tracks`:
     /// the app's build compiled the read against another schema (§4).
     CompiledSchemaDiffers(sqlive::SchemaDiffers),
-    /// A compiled read's scope plan is no plan this coven's sqlive writes:
+    /// A compiled read's footprint is no plan this coven's sqlive writes:
     /// the app's build compiled the read with another version of it (§4).
-    UndecodablePlan(sqlive::UndecodablePlan),
+    UndecodableFootprint(sqlive::UndecodableFootprint),
     /// SQLite kept another journal mode instead of WAL (§4).
     WalUnavailable { mode: String },
     /// An app's SQLite setting is larger than SQLite can hold (E1).
@@ -4007,7 +4007,7 @@ let moved = handle
   test that runs the same read, or the same write beside the same live query,
   over a small table and a large one fails when its steps grow with the table.
   The app's statements count in writes and migrations too. `test_track_work`
-  also counts the scope plans sqlive builds, each of which says what one
+  also counts the footprints sqlive builds, each of which says what one
   statement lets its live query narrow, and the sources, cores and edges they
   hold (`WorkCounts`).
 - *A statement's bound parameters, in tests.* With the test-utils feature,
@@ -4431,7 +4431,7 @@ pub trait SqlRead {
     where
         Q: coven::Read<Handle = Self::Handle>;
     /// Every row of a `CompiledStatement`, mapped by the caller: a read's SQL
-    /// with the scope plan its compiler built, as `coven::Read`'s
+    /// with the footprint its compiler built, as `coven::Read`'s
     /// `compiled` gives it, whose type names the kind of handle that runs it
     /// (sqlive-compose's spec, section 9). sqlive builds no plan for it (sqlive's spec,
     /// section 4). It fails with `CompiledSchemaDiffers` when the store's
@@ -4663,19 +4663,19 @@ pub struct WorkCounts {
     /// Steps of sqlive's lookups judging whether a write changed rows a
     /// live query joins (sqlive's spec, section 7).
     pub lookup_steps: usize,
-    /// Scope plans sqlive built for live queries' statements: what each
+    /// Footprints sqlive built for live queries' statements: what each
     /// statement lets its live query narrow (sqlive's spec, section 4).
-    pub scope_plans_built: usize,
+    pub footprints_built: usize,
     /// How much of their statements those plans read, all together.
-    pub scope_plan_size: ScopePlanSize,
+    pub footprint_size: FootprintSize,
     /// How long building those plans took, all together.
-    pub scope_plan_time: Duration,
+    pub footprint_time: Duration,
 }
 
 /// sqlive's, which coven re-exports with test-utils: how much of a statement
-/// sqlive read to build its scope plan (sqlive's spec, section 12).
+/// sqlive read to build its footprint (sqlive's spec, section 12).
 #[cfg(feature = "test-utils")]
-pub use sqlive::ScopePlanSize;
+pub use sqlive::FootprintSize;
 
 #[cfg(feature = "test-utils")]
 impl CovenHandle {

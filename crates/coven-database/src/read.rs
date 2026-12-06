@@ -43,7 +43,7 @@ impl<'connection, M: Mode> SqlReadContext<'connection, M> {
         self.database.app_query(sqlive::Recorded::Yes, sql, params, map)
     }
 
-    /// Map all result rows of a compiled read, with the scope plan it
+    /// Map all result rows of a compiled read, with the footprint it
     /// brings (`SqlRead::query_compiled`).
     pub fn query_compiled<T, P, F>(
         &self,

@@ -7,9 +7,9 @@
 //! joined tables, and an index serves some of the lookups. sqlive runs each
 //! write's lookups for its joins in that write's own transaction. A marked
 //! query sometimes waits through more writes before it runs. Every other
-//! query that sqlive can analyze runs as a compiled statement, with the plan
-//! a schema probe built and encoded, so a plan read back from its text
-//! narrows as the plan sqlive builds does.
+//! query that sqlive can analyze runs as a compiled statement, with the footprint
+//! a schema probe built and encoded, so a footprint read back from its text
+//! narrows as the footprint sqlive builds does.
 //! The 40 seeds run as four tests of ten seeds each.
 
 use crate::random_scopes::{a_value, b_value, key, query, write, Generated, Rng};

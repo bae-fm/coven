@@ -25,7 +25,7 @@
 //! value in the changed row is IN the values the other source's rows give
 //! (`scope_lookup::joined`), as the statement's equality compares them. The
 //! expression is NULL wherever its columns are, or its table is no LEFT
-//! JOIN's (`Planner::member_expression`), so the equality, as an edge, can
+//! JOIN's (`FootprintBuilder::member_expression`), so the equality, as an edge, can
 //! make a LEFT JOIN inner.
 //!
 //! An ORDER BY term's expression over such columns, or a generated column's,
@@ -36,9 +36,9 @@
 use std::cmp::Ordering;
 use std::sync::Arc;
 
+use crate::footprint::FootprintBuilder;
 use crate::row_scope::RowImage;
 use crate::scope_lookup::{Lookup, QuestionSql};
-use crate::scope_plan::Planner;
 use crate::scope_term::Affinity;
 use crate::select_syntax::{Functions, Part};
 use crate::sql_value::SqlValue as Value;
@@ -48,7 +48,7 @@ use sqlite3_parser::ast::Expr;
 /// value, and what it names, before a run's values.
 #[derive(Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub(crate) struct RowTerm {
-    /// The expression as SQL, its parameters numbered as the plan's
+    /// The expression as SQL, its parameters numbered as the footprint's
     /// statement numbers them.
     pub(crate) sql: String,
     /// The name the SQL gives the row it reads.
@@ -137,18 +137,18 @@ pub(crate) struct RowExpression {
 /// of `core`, a table or a derived item, gives, when SQLite can evaluate it
 /// row by row; `parts` are its parts.
 pub(crate) fn item_row_term(
-    planner: &Planner,
+    builder: &FootprintBuilder,
     core: usize,
     item: usize,
     expr: &Expr<'_>,
     parts: &[Part<'_>],
 ) -> Option<Arc<RowTerm>> {
-    let from = &planner.items[item];
+    let from = &builder.items[item];
     if from.source.table().is_none() && from.derived.is_none() {
         return None;
     }
-    row_term(planner.functions, &from.source.qualifier, expr, parts, &|name| {
-        let (_, column) = planner.resolve(core, name)?;
+    row_term(builder.functions, &from.source.qualifier, expr, parts, &|name| {
+        let (_, column) = builder.resolve(core, name)?;
         let affinity = from.columns.affinity(&column)?;
         Some((column, affinity))
     })
