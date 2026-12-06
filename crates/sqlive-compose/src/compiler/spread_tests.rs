@@ -210,6 +210,10 @@ fn a_spread_that_binds_wrongly_fails() {
         "the spread of comments::UnreadCount binds parent twice"
     );
     assert_eq!(
+        fail("SELECT * FROM @labels::LabelUse(chosen: issues) AS u"),
+        "the spread of labels::LabelUse binds chosen to a value that is not the form it takes"
+    );
+    assert_eq!(
         fail("SELECT * FROM @labels::LabelUse AS u"),
         "the spread of labels::LabelUse binds no rows to its relation chosen"
     );

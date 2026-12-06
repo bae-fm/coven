@@ -321,9 +321,9 @@ fn instantiate(
         })?;
         let bad =
             || Cause::BadArgument { fragment: fragment.clone(), argument: relation.name.clone() };
-        let Expansion { sql: rows, own, .. } = expand(spreads, entries, false, &argument.value)?;
-        written.push(own);
-        let rows = rows_of(&rows).ok_or_else(bad)?;
+        let expansion = expand(spreads, entries, false, &argument.value)?;
+        let rows = rows_of(&argument.value, &expansion).ok_or_else(bad)?;
+        written.push(expansion.own);
         let local = renamed(&prefix, &relation.name);
         let columns: Vec<String> = relation.columns.iter().map(|(name, _)| name.clone()).collect();
         let name = if reads_around(spreads.probe, entries, &rows) {
@@ -381,9 +381,11 @@ fn instantiate(
     Ok((format!("({})", with_ctes(&inline, &remap(&sql, &names))), place, written))
 }
 
-/// The SELECT of a relation's rows, `rows`: the SQL inside a subquery in
-/// parentheses, or one that reads all of the view or entry a spread names.
-fn rows_of(rows: &str) -> Option<String> {
+/// The SELECT of the rows that `value`, a relation's argument, gives once
+/// `expansion` expanded it: the SQL inside a subquery in parentheses, or one
+/// that reads all of the view or entry that a spread, the whole value, names.
+fn rows_of(value: &str, expansion: &Expansion) -> Option<String> {
+    let rows = expansion.sql.as_str();
     let tokens = lex::tokens(rows);
     let first = tokens.first()?;
     if first.is_symbol(rows, '(') {
@@ -391,7 +393,9 @@ fn rows_of(rows: &str) -> Option<String> {
         return (close == tokens.len() - 1)
             .then(|| rows[first.range.end..tokens[close].range.start].trim().to_owned());
     }
-    (tokens.len() == 1 && first.kind == Kind::Word).then(|| format!("SELECT * FROM {rows}"))
+    let one_spread =
+        matches!(expansion.edits.as_slice(), [(range, _)] if *range == (0..value.len()));
+    one_spread.then(|| format!("SELECT * FROM {rows}"))
 }
 
 /// Whether the SELECT `rows` reads a row around the spread, so that it can't
