@@ -985,7 +985,7 @@ An aggregate can depend on the order SQLite reads rows in, with no LIMIT. A
 music app's artist list shows each artist's album count and the title of one
 album: `SELECT b.artist_id, b.title, count(*) FROM albums AS b GROUP BY
 b.artist_id`. `b.title` is no GROUP BY term and sits in no aggregate, so SQLite
-takes it from one of the artist's albums, which the order its footprint reads them in
+takes it from one of the artist's albums, which the order its query plan reads them in
 decides. The app has an index on `albums(artist_id, year)`, so SQLite reads each
 artist's albums by year, and a write that changes only one album's `year` can
 change the title the list shows. `group_concat(b.title, ', ')` joins the titles
