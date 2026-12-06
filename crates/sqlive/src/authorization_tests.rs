@@ -59,6 +59,8 @@ impl Policy for Recording {
 
     fn begin_app_call(&self) {}
 
+    fn begin_host_statement(&self) {}
+
     fn host_object(&self, name: &str) -> bool {
         name.starts_with("host_")
     }

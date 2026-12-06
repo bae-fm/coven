@@ -66,6 +66,9 @@ pub trait Policy: Sized + Send + Sync + 'static {
     fn check_sql(&self, tokens: &[crate::sql::Token]) -> Result<(), Self::Refusal>;
     /// A new app call begins: forget what the last statement left.
     fn begin_app_call(&self);
+    /// One of the host's calls, or one statement of the host's batch,
+    /// begins: forget what the statements before it read.
+    fn begin_host_statement(&self);
     /// Whether `name`, an object of the main schema or a SQL function, is the
     /// host's own: the authorizer judges a trigger or view of the host's as
     /// the host's statement, and the open's check of the schema leaves out
@@ -419,6 +422,8 @@ impl<P: Policy> SqlAuthorization<P> {
         let mut state = lock_unpoisoned(&self.state);
         let previous = state.internal;
         state.internal = true;
+        drop(state);
+        self.policy.begin_host_statement();
         InternalSql { state: &self.state, previous }
     }
 

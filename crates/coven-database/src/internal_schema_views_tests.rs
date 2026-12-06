@@ -642,3 +642,35 @@ async fn an_app_view_over_the_network_counts_no_other_table_of_covens() {
     )
     .await;
 }
+
+/// What coven's statement read through one of coven's views lets none of
+/// its later statements count: the app's trigger that a later statement
+/// fires counts a table of coven's that it reaches through no view, and the
+/// statement is refused.
+#[tokio::test]
+async fn a_coven_statement_lets_no_later_app_trigger_count_a_table_of_covens() {
+    let store = TestStore::new();
+    let db = store.builder(vec![], vec![]).open().await.unwrap();
+    let error = db.inspect_writer(|sql, _| {
+        // A migration's trigger meets the same judgment; a temporary one
+        // skips the migration's own check of it.
+        sql.batch(
+            "CREATE TEMP TRIGGER counted AFTER INSERT ON main.coven_files
+             BEGIN SELECT count(*) FROM _coven_unmetered_only; END",
+        )
+        .unwrap();
+        let statement = "SELECT usable FROM coven_network AS before_the_trigger";
+        sql.query_row(statement, [], |row| row.get::<_, Option<bool>>(0)).unwrap();
+        sql.prepare_host(
+            "INSERT INTO coven_files (id, audience, size, hash, coordinates, namespace)
+             VALUES ('f', 'a', 0, 'h', 'c', 'n')",
+        )
+        .unwrap_err()
+    });
+    assert!(
+        matches!(&error, sqlive::Error::Refused(DbError::InternalTable { table })
+            if table == "_coven_unmetered_only"),
+        "{error:?}"
+    );
+    db.close().await.unwrap();
+}

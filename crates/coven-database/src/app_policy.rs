@@ -31,9 +31,10 @@ struct PolicyState {
     shared: BTreeSet<String>,
     hidden_rowids: BTreeSet<(String, String)>,
     changed_tables: ChangedTables,
-    /// Coven's tables read through one of coven's views since the app's
-    /// latest statement began: by that statement, or by coven's own
-    /// statements since, which compile the app's views too.
+    /// Coven's tables that the statement being prepared, the app's or
+    /// coven's own, reads through one of coven's views. Coven's own statement
+    /// compiles the app's triggers it fires, and its list of the schema's
+    /// tables compiles each of the app's views, all in that one statement.
     through_views: BTreeSet<String>,
     /// The tables, lowercase, the app statement being prepared drops: their
     /// rowid guards go with them (`rowid_policy.rs`).
@@ -234,6 +235,10 @@ impl Policy for CovenPolicy {
         let mut state = lock_unpoisoned(&self.state);
         state.through_views.clear();
         state.dropping.clear();
+    }
+
+    fn begin_host_statement(&self) {
+        lock_unpoisoned(&self.state).through_views.clear();
     }
 
     fn host_object(&self, name: &str) -> bool {

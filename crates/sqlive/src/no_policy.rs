@@ -27,6 +27,8 @@ impl Policy for NoPolicy {
 
     fn begin_app_call(&self) {}
 
+    fn begin_host_statement(&self) {}
+
     fn host_object(&self, _name: &str) -> bool {
         false
     }

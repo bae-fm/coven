@@ -106,7 +106,10 @@ host statement runs, sqlive applies its own rules first. They refuse, with
 Then the host's policy judges every action that passed, the host's own
 statements' included. A host implements `Policy` to refuse what it forbids, such
 as coven refusing app SQL that names its bookkeeping tables, and `NoPolicy` adds
-nothing to sqlive's rules. An app statement `PRAGMA journal_mode = DELETE` fails
+nothing to sqlive's rules. sqlive tells the policy where each statement begins,
+the app's and the host's, each statement of a batch apart, so a policy that
+judges an action by what the same statement read before it reads no other
+statement's actions. An app statement `PRAGMA journal_mode = DELETE` fails
 with `StatementForbidden { operation: "PRAGMA" }` before SQLite runs anything,
 so the app can't take the database out of WAL mode, which readers' snapshots
 rest on. A host that needs a different setting asks for it in `Options`

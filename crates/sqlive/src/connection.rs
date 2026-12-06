@@ -347,14 +347,26 @@ impl<P: Policy> HostSql<P> {
         }
     }
 
-    /// Run the host's own statements in `sql`, one after another. A statement
-    /// the authorizer refuses fails with what refused it.
+    /// Run the host's own statements in `sql`, one after another, each
+    /// judged on its own. A statement the authorizer refuses fails with what
+    /// refused it.
     pub fn batch(&self, sql: &str) -> Result<(), PolicyError<P>> {
-        let ran = {
-            let _scope = self.authorization.internal();
-            self.connection.execute_batch(sql)
-        };
-        self.judged(ran)
+        let mut batch = Batch::new(&self.connection, sql);
+        loop {
+            let ran = {
+                let _scope = self.authorization.internal();
+                batch.next().and_then(|statement| {
+                    let Some(mut statement) = statement else { return Ok(false) };
+                    // One step runs a write, as `execute_batch` steps each
+                    // statement once.
+                    statement.raw_query().next()?;
+                    Ok(true)
+                })
+            };
+            if !self.judged(ran)? {
+                return Ok(());
+            }
+        }
     }
 
     /// The collation a column declares, BINARY when it names none.
