@@ -1010,18 +1010,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "coven-example-notes"
-version = "0.1.0"
-dependencies = [
- "coven",
- "coven-schema",
- "sqlive-compose",
- "tempfile",
- "tokio",
- "uuid",
-]
-
-[[package]]
 name = "coven-format"
 version = "0.1.0"
 dependencies = [
@@ -1396,6 +1384,18 @@ checksum = "8be9f3dfaaffdae2972880079a491a1a8bb7cbed0b8dd7a347f668b4150a3b93"
 dependencies = [
  "event-listener",
  "pin-project-lite",
+]
+
+[[package]]
+name = "example-notes"
+version = "0.1.0"
+dependencies = [
+ "coven",
+ "coven-schema",
+ "sqlive-compose",
+ "tempfile",
+ "tokio",
+ "uuid",
 ]
 
 [[package]]

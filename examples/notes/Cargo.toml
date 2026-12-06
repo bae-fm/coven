@@ -1,5 +1,5 @@
 [package]
-name = "coven-example-notes"
+name = "example-notes"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
