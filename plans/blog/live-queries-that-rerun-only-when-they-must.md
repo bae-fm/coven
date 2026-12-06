@@ -104,7 +104,7 @@ its WHERE, its joins and its ORDER BY … LIMIT window, and keeps nothing but pa
 row. The closest technique is Zero's; the closest library is GRDB, which narrows raw SQL to the
 tables and columns it reads.
 
-The survey also gave us four things to take on before sqlive's first release:
+The survey also gave us three things to take on before sqlive's first release:
 
 - **Index live queries by their constants.** Today each write is judged against every waiting
   query. Electric indexes its shapes by their constant values, so a write is judged only against
@@ -115,8 +115,6 @@ The survey also gave us four things to take on before sqlive's first release:
   rerun is missed. TanStack DB also counts the rows each change reads and runs its tests against
   deliberately broken versions of its engine. Counting unneeded reruns and mutation testing would
   show how precise sqlive is and how strong its tests are.
-- **Judge a transaction's net change.** Oracle sends nothing when two updates in one transaction
-  cancel out.
 
 ## Open questions for the post
 
