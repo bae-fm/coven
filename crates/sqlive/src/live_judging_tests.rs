@@ -49,5 +49,7 @@ mod subquery_window;
 mod term;
 #[path = "live_judging_tests/unique_order.rs"]
 mod unique_order;
+#[path = "live_judging_tests/view_one_row.rs"]
+mod view_one_row;
 #[path = "live_judging_tests/virtual_table.rs"]
 mod virtual_table;

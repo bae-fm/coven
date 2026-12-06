@@ -1016,20 +1016,28 @@ items taken before it:
   both find none: the ORDER BY, or an equality of the WHERE or an inner join's
   ON, covers one of the key's columns; or the join's ON names only the table,
   the items taken before it and rows around the query.
-- A FROM subquery, written in the FROM, adds at most one row when equalities
-  with the columns it returns, and ORDER BY terms that name them, let only one
-  of its rows join. It is one SELECT that calls an aggregate with no GROUP BY;
-  or one whose every GROUP BY term is a column, of the kind the third case of
-  the aggregate rules below allows, that it returns in a column that such an
-  equality covers; or one with no aggregate or window function whose own FROM
-  items each add at most one row by these rules, with its conditions, the
-  equalities with the columns it passes on and the ORDER BY terms that name
-  them.
-  A LEFT JOIN's FROM subquery meets the LEFT JOIN condition above, with the
-  columns of the subquery as the key.
+- A FROM subquery, written in the FROM, or one of the app's views, adds at most
+  one row when equalities with the columns it returns, and ORDER BY terms that
+  name them, let only one of its rows join. It is one SELECT that calls an
+  aggregate with no GROUP BY; or one whose every GROUP BY term is a column, of
+  the kind the third case of the aggregate rules below allows, that it returns
+  in a column that such an equality covers; or one with no aggregate or window
+  function whose own FROM items each add at most one row by these rules, with
+  its conditions, the equalities with the columns it passes on and the ORDER BY
+  terms that name them.
+  A LEFT JOIN's FROM subquery or view meets the LEFT JOIN condition above, with
+  its columns as the key. A view's SELECT sees no row around it, and a view
+  whose CREATE VIEW lists its columns' names returns its SELECT's columns under
+  those names. A music app's import list reads each folder's scan row in a
+  subquery, `(SELECT ... FROM (SELECT 1) AS one LEFT JOIN listed AS scan ON
+  scan.root = p.root AND scan.key = p.path)`, where `listed` is a view over
+  `scan_candidate` whose `root` and `key` pass on that table's primary key. The
+  subquery returns one row at most, so it depends only on the columns the view
+  names, and a rescan that changes only a column the view doesn't name, such as
+  `generation`, doesn't rerun the list.
 
-A view, a CTE and a table function never count as adding at most one row, and a
-FROM that holds a parenthesized join, a RIGHT JOIN or a FULL JOIN leaves its
+A CTE and a table function never count as adding at most one row, and a FROM
+that holds a parenthesized join, a RIGHT JOIN or a FULL JOIN leaves its
 rows tied. A SELECT that calls an aggregate with no GROUP BY returns one row,
 which every order keeps, so a subquery such as `(SELECT count(*) FROM tracks AS
 t WHERE t.release_id = r.id)` depends only on the columns it names too. So does

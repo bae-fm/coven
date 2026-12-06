@@ -3,8 +3,9 @@
 //! a SELECT joins are told apart when each of its FROM items adds one row at
 //! most to each row of those before it. A table adds one at most when the sort
 //! and the equalities with the items told apart before it cover a unique key
-//! of the table, its rowid among them. A FROM subquery adds one at most when
-//! the equalities with the columns it returns let it return one row at most.
+//! of the table, its rowid among them. A FROM subquery, or one of the app's
+//! views, adds one at most when the equalities with the columns it returns
+//! let it return one row at most. A CTE never does.
 //! The model states the rule as `Statement.tellsApart` and
 //! `Statement.oneRow` in `crates/sqlive/proofs/SqliveNarrowing/Tells.lean`,
 //! and `Rules/TellsApart.lean` proves it.
@@ -27,6 +28,9 @@ use sqlite3_parser::ast::{
     Operator, ResultColumn, Select, SelectTable, SortedColumn, UnaryOperator,
 };
 
+#[path = "told_apart/one_row.rs"]
+mod one_row;
+
 /// A FROM item's column: its name, lowercase, when sqlive knows the name
 /// SQLite gives it, and its traits.
 #[derive(Clone)]
@@ -45,7 +49,10 @@ enum Source<'a> {
     Table { name: String, exact: BTreeSet<String> },
     /// A FROM subquery.
     Subquery(&'a Select<'a>),
-    /// A CTE, a view or a table function, whose rows nothing tells apart.
+    /// One of the app's views, by its stored name, whose SELECT tells its
+    /// rows apart as a FROM subquery's does.
+    View(String),
+    /// A CTE or a table function, whose rows nothing tells apart.
     Other,
 }
 
@@ -108,14 +115,6 @@ struct Rows<'a> {
     items: Vec<Item<'a>>,
     equalities: Vec<Equality>,
     left: Vec<LeftJoin>,
-}
-
-/// A column of a subquery: its name, the FROM item's column it passes on when
-/// it is one, and its traits.
-struct Output {
-    name: Option<String>,
-    passes: Option<(usize, String)>,
-    traits: Traits,
 }
 
 /// Reads what tells a SELECT's rows apart, from the connection's schema.
@@ -461,10 +460,18 @@ impl Telling<'_> {
                             let (source, columns) = self.table_item(named, table.to_owned())?;
                             Item { qualifier, columns: Some(columns), source }
                         }
-                        None => {
-                            let columns = match scope.object(name, &["view"]) {
-                                Some(view) => Some(
-                                    self.schema
+                        None => match scope.object(name, &["view"]) {
+                            Some(view) => {
+                                let columns = match self.view_query(scope, view)? {
+                                    Some((_, outputs)) => outputs
+                                        .into_iter()
+                                        .map(|output| ItemColumn {
+                                            name: output.name,
+                                            traits: output.traits,
+                                        })
+                                        .collect(),
+                                    None => self
+                                        .schema
                                         .columns(view)?
                                         .iter()
                                         .map(|column| ItemColumn {
@@ -472,11 +479,12 @@ impl Telling<'_> {
                                             traits: Traits::UNFOLLOWED,
                                         })
                                         .collect(),
-                                ),
-                                None => None,
-                            };
-                            Item { qualifier, columns, source: Source::Other }
-                        }
+                                };
+                                let source = Source::View(view.to_owned());
+                                Item { qualifier, columns: Some(columns), source }
+                            }
+                            None => Item { qualifier, columns: None, source: Source::Other },
+                        },
                     }
                 }
                 SelectTable::Select(select, given) => {
@@ -542,76 +550,6 @@ impl Telling<'_> {
             })
             .collect();
         Ok((Source::Table { name: table, exact }, columns))
-    }
-
-    /// The columns the subquery `select` returns, as its first SELECT names
-    /// them; `None` when sqlive doesn't know how many a `*` adds, or the
-    /// subquery has a WITH of its own, whose names this doesn't resolve.
-    fn outputs(
-        &self,
-        scope: &crate::sql_walk::Scope<'_, '_>,
-        outer: &[OuterItems],
-        select: &Select<'_>,
-    ) -> rusqlite::Result<Option<Vec<Output>>> {
-        if select.with.is_some() {
-            return Ok(None);
-        }
-        let OneSelect::Select { columns, from, .. } = &select.body.select else { return Ok(None) };
-        let Some(items) = self.items(scope, outer, from.as_ref())? else { return Ok(None) };
-        let using = from.iter().flat_map(|from| from.joins.iter().flatten()).any(|join| {
-            matches!(join.constraint, Some(JoinConstraint::Using(_)))
-                || matches!(
-                    join.operator,
-                    JoinOperator::TypedJoin(Some(kind)) if kind.contains(JoinType::NATURAL)
-                )
-        });
-        // A compound compares its rows by what its arms give together.
-        let compound = select.body.compounds.is_some();
-        let mut outputs = Vec::new();
-        for column in columns.iter() {
-            let starred: Vec<usize> = match column {
-                ResultColumn::Expr(expr, given) => {
-                    let passes = match resolve(&items, outer, expr) {
-                        Named::Own(item, column) => Some((item, column)),
-                        Named::Outer(_) | Named::Unfollowed => None,
-                    };
-                    let name = match given {
-                        Some(alias) => Some(crate::sql::alias_name(alias)),
-                        None => qualified_name(expr).map(|(_, column)| column),
-                    };
-                    let traits = self.traits(&items, outer, expr);
-                    outputs.push(Output { name, passes, traits });
-                    continue;
-                }
-                // A `*` over a USING or NATURAL join leaves out columns.
-                ResultColumn::Star | ResultColumn::TableStar(_) if using => return Ok(None),
-                ResultColumn::Star => (0..items.len()).collect(),
-                ResultColumn::TableStar(table) => items
-                    .iter()
-                    .position(|item| {
-                        item.qualifier.is_some_and(|named| Name(named) == Name(table.0))
-                    })
-                    .into_iter()
-                    .collect(),
-            };
-            if starred.is_empty() {
-                return Ok(None);
-            }
-            for place in starred {
-                let Some(columns) = &items[place].columns else { return Ok(None) };
-                outputs.extend(columns.iter().map(|column| Output {
-                    name: column.name.clone(),
-                    passes: column.name.clone().map(|name| (place, name)),
-                    traits: column.traits.clone(),
-                }));
-            }
-        }
-        if compound {
-            for output in &mut outputs {
-                output.traits = Traits::UNFOLLOWED;
-            }
-        }
-        Ok(Some(outputs))
     }
 
     /// What a comparison takes from `expr`, among the FROM's `items` and
@@ -831,7 +769,7 @@ impl Telling<'_> {
                 }
                 Ok(false)
             }
-            Source::Subquery(select) => {
+            Source::Subquery(_) | Source::View(_) => {
                 let fixed: Vec<(&str, &str)> = equalities
                     .iter()
                     .map(|equality| (equality.column.as_str(), equality.collation.as_str()))
@@ -842,107 +780,25 @@ impl Telling<'_> {
                     .filter(|term| term.item == item)
                     .map(|term| (term.column.as_str(), term.collation.as_str()))
                     .collect();
-                Ok(self.one_row(scope, outer, select, &fixed, &compared)?
-                    && decided.is_none_or(|decided| anchored || decided))
+                let one = match &rows.items[item].source {
+                    Source::Subquery(select) => match self.outputs(scope, outer, select)? {
+                        Some(outputs) => {
+                            self.one_row(scope, outer, select, &outputs, &fixed, &compared)?
+                        }
+                        None => false,
+                    },
+                    Source::View(stored) => match self.view_query(scope, stored)? {
+                        Some((select, outputs)) => {
+                            self.one_row(scope, &[], select, &outputs, &fixed, &compared)?
+                        }
+                        None => false,
+                    },
+                    Source::Table { .. } | Source::Other => false,
+                };
+                Ok(one && decided.is_none_or(|decided| anchored || decided))
             }
             Source::Other => Ok(false),
         }
-    }
-
-    /// Whether the subquery `select` returns one row at most for any values,
-    /// none NULL, of its columns `fixed` among rows that tie in a sort of its
-    /// columns `compared`, each compared by its collation: it is one SELECT
-    /// that aggregates with no GROUP BY, or groups by columns that `fixed`
-    /// returns, or neither aggregates nor calls a window function, and the
-    /// sort of the columns `compared` passes on, with equalities with the
-    /// columns `fixed` returns, tells its rows apart.
-    fn one_row(
-        &self,
-        scope: &crate::sql_walk::Scope<'_, '_>,
-        outer: &[OuterItems],
-        select: &Select<'_>,
-        fixed: &[(&str, &str)],
-        compared: &[(&str, &str)],
-    ) -> rusqlite::Result<bool> {
-        if select.body.compounds.is_some() {
-            return Ok(false);
-        }
-        let OneSelect::Select { columns, from, where_clause, group_by, having, .. } =
-            &select.body.select
-        else {
-            return Ok(false);
-        };
-        let Some(outputs) = self.outputs(scope, outer, select)? else { return Ok(false) };
-        let mut found = Vec::new();
-        for column in columns.iter() {
-            if let ResultColumn::Expr(expr, _) = column {
-                parts(expr, &mut found);
-            }
-        }
-        for expr in having.iter().copied() {
-            parts(expr, &mut found);
-        }
-        for term in select.order_by.unwrap_or_default() {
-            parts(&term.expr, &mut found);
-        }
-        let windowed = found.iter().any(Part::windowed);
-        let aggregated =
-            group_by.is_some() || found.iter().any(|part| part.aggregates(self.functions));
-        if aggregated && group_by.is_none() && !windowed {
-            return Ok(true);
-        }
-        let Some(mut rows) = self.rows(scope, outer, from.as_ref(), *where_clause, columns)? else {
-            return Ok(false);
-        };
-        // The FROM item's column each fixed column passes on, with the
-        // collation the equality compares it by.
-        let passed = |&(name, collation): &(&str, &str)| -> Option<((usize, String), String)> {
-            let output = outputs.iter().find(|output| output.name.as_deref() == Some(name))?;
-            Some((output.passes.clone()?, collation.to_owned()))
-        };
-        let sorted: Vec<Sorted> = compared
-            .iter()
-            .filter_map(passed)
-            .map(|((item, column), collation)| Sorted { item, column, collation })
-            .collect();
-        let fixed = fixed.iter().filter_map(passed);
-        if let Some(terms) = group_by {
-            let fixed: Vec<_> = fixed.collect();
-            for term in terms.iter() {
-                let (OrderTerm::Position(expr) | OrderTerm::Alias(expr) | OrderTerm::Expr(expr)) =
-                    order_term(columns, term)
-                else {
-                    return Ok(false);
-                };
-                let Named::Own(item, column) = resolve(&rows.items, outer, expr) else {
-                    return Ok(false);
-                };
-                // A group's key shows one value only where values that
-                // compare equal are the same, and then every collation an
-                // equality compares it by is as fine as the grouping's.
-                if !self.compares_exactly(&rows.items, item, &column)?
-                    || !fixed.iter().any(|((place, passed), collation)| {
-                        (*place, passed) == (item, &column) && at_least_as_fine(collation, BINARY)
-                    })
-                {
-                    return Ok(false);
-                }
-            }
-            return Ok(true);
-        }
-        if aggregated || windowed {
-            return Ok(false);
-        }
-        for ((item, column), collation) in fixed {
-            rows.equalities.push(Equality {
-                item,
-                column,
-                needs: BTreeSet::new(),
-                on: None,
-                collation,
-            });
-        }
-        self.all_told(scope, outer, &rows, &sorted)
     }
 
     /// Whether two values that the column `column` of item `item` holds that

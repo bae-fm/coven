@@ -1,9 +1,10 @@
 //! Rule 7: a LIMIT whose ORDER BY and joins tell its rows apart, by a unique
-//! key of each table and by FROM subqueries that return one row at most to
-//! each, depends only on the columns it names. And the statements that leave
-//! rows tied, which depend on every column of the tables they read: by part of
-//! a key, by a key that can hold NULL, by an equality that converts a key's
-//! values, or by a subquery that can return several rows.
+//! key of each table and by FROM subqueries and the app's views that return
+//! one row at most to each, depends only on the columns it names. And the
+//! statements that leave rows tied, which depend on every column of the
+//! tables they read: by part of a key, by a key that can hold NULL, by an
+//! equality that converts a key's values, or by a subquery or view that can
+//! return several rows.
 
 use super::{
     cmp, col, eq, item, lit, out, pick, select, table, Cond, Core, Item, Join, Limit, Out, Query,
@@ -63,7 +64,7 @@ fn join(rng: &mut Rng, alias: &str, before: &str) -> (Item, &'static str) {
     // `before` can be a FROM subquery, so its columns here are `id` and `a`.
     let other = |column| col(before, column);
     let own = |column| col(alias, column);
-    let (source, mut on, returned): (Source, Vec<Cond>, &'static str) = match rng.below(11) {
+    let (source, mut on, returned): (Source, Vec<Cond>, &'static str) = match rng.below(15) {
         // The whole of the key (a, c), by `c` of the first item.
         0 => {
             (Source::Table(KEYED), vec![eq(own("a"), other("a")), eq(own("c"), col("x", "c"))], "c")
@@ -145,6 +146,14 @@ fn join(rng: &mut Rng, alias: &str, before: &str) -> (Item, &'static str) {
                 "a",
             )
         }
+        // One of the app's views by its `id`: one row of each from a view of
+        // one table or of a LEFT JOIN by a rowid, and several from a join by
+        // a column that repeats.
+        10..=12 => (
+            Source::View(pick(rng, &["tv", "fv", "tuv", "lv"])),
+            vec![eq(own("id"), other("a"))],
+            "a",
+        ),
         // A key the WHERE or the ON names by a constant.
         _ => (
             Source::Table(KEYED),

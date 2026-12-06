@@ -10,7 +10,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use crate::schema_objects::SchemaLookups;
 use crate::select_syntax::{parts, window_parts, Part};
-use crate::view_trees::ViewTrees;
+use crate::view_trees::{ViewTree, ViewTrees};
 use sqlite3_parser::ast::{
     CommonTableExpr, Expr, FromClause, JoinConstraint, OneSelect, QualifiedName, ResultColumn,
     Select, SelectTable, SortedColumn,
@@ -120,7 +120,7 @@ pub(crate) struct Scope<'c, 'v> {
     unread: Option<String>,
 }
 
-impl<'c> Scope<'c, '_> {
+impl<'c, 'v> Scope<'c, 'v> {
     /// The CTE or view whose SQL the walk is reading now.
     pub(crate) fn within(&self) -> Option<Within> {
         self.within.clone()
@@ -129,6 +129,12 @@ impl<'c> Scope<'c, '_> {
     /// Why the parser couldn't read a view the walk met, if it couldn't.
     pub(crate) fn unread(&self) -> Option<&str> {
         self.unread.as_deref()
+    }
+
+    /// The syntax of the view `stored`, or the parser's message when it
+    /// can't read it (`ViewTrees::tree`).
+    pub(crate) fn view_tree(&self, stored: &str) -> rusqlite::Result<Result<ViewTree<'v>, String>> {
+        self.views_read.tree(self.schema, stored)
     }
 
     /// The names, lowercase, of the CTEs and the views the walk met.

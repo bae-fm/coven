@@ -5,8 +5,9 @@ conditions, tell every two of the core's bindings apart (`told_apart.rs`).
 A table item is told apart by a unique key of its table, its rowid among
 them, whose every column the sort compares or an equality with the items told
 apart before it fixes, so that item adds one row at most to each binding of
-those. A FROM subquery is told apart when the columns such equalities fix let
-its query return one row at most. A core's bindings are told apart when every
+those. A FROM subquery written in place, or one of the app's views, is told
+apart when the columns such equalities fix let its query return one row at
+most; a CTE never is. A core's bindings are told apart when every
 one of its items is (`Pick.tellsApart_separates`). -/
 namespace SqliveNarrowing
 
@@ -150,9 +151,9 @@ def Statement.determines (s : Statement) (one : Nat → List Nat → List Nat �
   | .table _ => (s.keysOf i).any fun key =>
       key.all (s.covers k sorted fixed known i) &&
         (!(s.item i).left || key.any (s.anchors k sorted fixed known i) || s.onKnown k known i)
-  | .derived q _ =>
+  | .derived q view =>
     let columns := s.fixedColumns k fixed known i
-    (s.item i).written && one q columns (s.comparedColumns sorted i) &&
+    ((s.item i).written || view) && one q columns (s.comparedColumns sorted i) &&
       (!(s.item i).left || columns.any (s.anchors k [] fixed known i) || s.onKnown k known i)
 
 /-- The items `known`, and those each round of `rounds` adds that the ones

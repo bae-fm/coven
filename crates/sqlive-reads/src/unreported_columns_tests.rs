@@ -193,12 +193,13 @@ const KEYED: &str = "
     CREATE UNIQUE INDEX some_l ON some(l) WHERE x > 0;
     CREATE UNIQUE INDEX some_sum ON some(l + x);
     CREATE TABLE words(id INTEGER PRIMARY KEY, word TEXT, shout TEXT COLLATE NOCASE, x);
-    CREATE VIEW seen AS SELECT words.id, words.word FROM words";
+    CREATE VIEW seen AS SELECT words.id, words.word FROM words;
+    CREATE VIEW renamed(key, text) AS SELECT words.id, words.word FROM words";
 
 /// A query whose ORDER BY and equalities cover a unique key of each FROM item
 /// depends only on the columns it names: by the sort's columns that hold no
 /// NULL, by equalities with the items told apart before, and through a FROM
-/// subquery that such equalities let return one row at most.
+/// subquery or a view that such equalities let return one row at most.
 #[test]
 fn a_query_whose_sort_and_joins_tell_its_rows_apart_reads_only_the_named_columns() {
     let connection = connection();
@@ -228,6 +229,10 @@ fn a_query_whose_sort_and_joins_tell_its_rows_apart_reads_only_the_named_columns
          ORDER BY a.id LIMIT 1",
         "SELECT a.v FROM a JOIN (SELECT b.id AS key, b.w FROM b) AS d ON d.key = a.k \
          ORDER BY a.id LIMIT 1",
+        // A view by the rowid of the table it reads, under the name its
+        // SELECT gives the column or the name its CREATE VIEW lists.
+        "SELECT a.v FROM a JOIN seen AS s ON s.id = a.k ORDER BY a.id LIMIT 1",
+        "SELECT a.v FROM a JOIN renamed AS r ON r.key = a.k ORDER BY a.id LIMIT 1",
         "SELECT a.v FROM a LEFT JOIN (SELECT count(*) AS n FROM b) AS c ON c.n = a.k \
          ORDER BY a.id LIMIT 1",
         // A FROM subquery whose key the sort of a column it passes on covers,
@@ -271,7 +276,7 @@ fn a_query_whose_sort_or_joins_leave_rows_tied_reads_every_column() {
         "SELECT a.v FROM a JOIN b ON b.k = a.k ORDER BY a.id LIMIT 1",
         "SELECT a.v FROM b LEFT JOIN a ON b.id = a.id ORDER BY a.id LIMIT 1",
         "SELECT a.v FROM a RIGHT JOIN b ON b.id = a.k ORDER BY a.id, b.id LIMIT 1",
-        "SELECT a.v FROM a JOIN seen AS s ON s.id = a.k ORDER BY a.id LIMIT 1",
+        "SELECT a.v FROM a JOIN seen AS s ON s.word = a.k ORDER BY a.id LIMIT 1",
         "SELECT a.v FROM a JOIN (SELECT b.k, count(*) AS n FROM b GROUP BY b.k, b.w) AS g \
          ON g.k = a.k ORDER BY a.id LIMIT 1",
         // A sort tells no groups of a FROM subquery apart.
