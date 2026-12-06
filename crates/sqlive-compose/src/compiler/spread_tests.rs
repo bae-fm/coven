@@ -210,10 +210,6 @@ fn a_spread_that_binds_wrongly_fails() {
         "the spread of comments::UnreadCount binds parent twice"
     );
     assert_eq!(
-        fail("SELECT * FROM @labels::LabelUse(chosen: issues) AS u"),
-        "the spread of labels::LabelUse binds chosen to a value that is not the form it takes"
-    );
-    assert_eq!(
         fail("SELECT * FROM @labels::LabelUse AS u"),
         "the spread of labels::LabelUse binds no rows to its relation chosen"
     );
@@ -228,6 +224,19 @@ fn a_spread_that_binds_wrongly_fails() {
     assert_eq!(
         fail("SELECT @parent.id"),
         "Page writes @parent, and only a fragment with a parent row can"
+    );
+}
+
+/// A relation's rows are a subquery in parentheses or a spread, and never a
+/// table's bare name.
+#[test]
+fn a_relation_bound_to_a_tables_name_fails() {
+    assert_eq!(
+        expanded(&registry(), "SELECT * FROM @labels::LabelUse(chosen: issues) AS u")
+            .err()
+            .unwrap()
+            .to_string(),
+        "the spread of labels::LabelUse binds chosen to a value that is not the form it takes"
     );
 }
 
