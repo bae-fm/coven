@@ -7,7 +7,7 @@ use std::ops::Range;
 
 use sqlive_reads::SchemaProbe;
 
-use super::core::{alias_at, matching};
+use super::core::{alias_at, all_from_items, matching, Source};
 use super::entries::{hole, Entries};
 use super::error::Cause;
 use super::lex::{self, Kind, Token};
@@ -65,6 +65,14 @@ pub(crate) enum Place {
         /// The table the fragment's parent row is of.
         table: String,
     },
+}
+
+/// What stands for a spread in the SQL.
+enum Stand {
+    /// The name of a view or a WITH entry, which holds the fragment's rows.
+    Name(String),
+    /// A subquery in parentheses.
+    Subquery(String),
 }
 
 /// A fragment spread where the SQL stands.
@@ -125,7 +133,9 @@ struct Argument {
 }
 
 /// `sql` with each spread replaced as its fragment's class says: a view's
-/// name, the name of a WITH entry that `entries` holds, or a subquery.
+/// name, the name of a WITH entry that `entries` holds, or a subquery. A
+/// name that stands where no FROM item does is a value, which reads it in a
+/// subquery.
 /// `takes_parent` says that the SQL belongs to a fragment that reads a parent
 /// row, so `@parent.column` is its marker for one.
 pub(crate) fn expand(
@@ -136,7 +146,7 @@ pub(crate) fn expand(
 ) -> Result<Expansion, Cause> {
     let concerns = spreads.concerns;
     let tokens = lex::tokens(sql);
-    let mut edits = Vec::new();
+    let mut stands = Vec::new();
     let mut added = Vec::new();
     let mut own = Vec::new();
     let mut placed = Vec::new();
@@ -189,16 +199,53 @@ pub(crate) fn expand(
         }
         let alias = alias_at(sql, &tokens, next, tokens.len()).map(|(alias, _)| alias);
         let first = entries.len();
-        let (text, place, relations) = instantiate(spreads, entries, record, &arguments)?;
-        edits.push((token.range.start..end, text));
+        let (stand, place, relations) = instantiate(spreads, entries, record, &arguments)?;
+        stands.push((token.range.start..end, stand));
         added.push(first..entries.len());
         let written: String = relations.iter().map(|relation| format!(", {relation}")).collect();
         own.push((token.range.start..end, format!("(SELECT 1{written})")));
         placed.push(Placed { alias, record: record.clone(), place });
         index = next;
     }
+    let edits = written(sql, stands);
     let own = lex::apply(sql, &own);
     Ok(Expansion { sql: lex::apply(sql, &edits), placed, edits, added, own })
+}
+
+/// The edits that replace each spread of `sql` with what stands for it, a
+/// name where it is a FROM item, and elsewhere a value: a subquery that reads
+/// the name, or the spread's own subquery.
+fn written(sql: &str, stands: Vec<(Range<usize>, Stand)>) -> Vec<(Range<usize>, String)> {
+    let text = |stand: &Stand| match stand {
+        Stand::Name(text) | Stand::Subquery(text) => text.clone(),
+    };
+    let edits: Vec<_> = stands.iter().map(|(range, stand)| (range.clone(), text(stand))).collect();
+    let named = lex::apply(sql, &edits);
+    let tokens = lex::tokens(&named);
+    let tables: BTreeSet<usize> = all_from_items(&named, &tokens)
+        .into_iter()
+        .filter_map(|item| match item.source {
+            Source::Table { at, .. } => Some(tokens[at].range.start),
+            _ => None,
+        })
+        .collect();
+    // Where the edit stands in `named`, past the edits before it.
+    let mut start = 0;
+    let mut before = 0;
+    let mut written = Vec::new();
+    for (range, stand) in stands {
+        start += range.start - before;
+        before = range.end;
+        let at = start;
+        start += text(&stand).len();
+        let text = match stand {
+            Stand::Name(name) if !tables.contains(&at) => format!("(SELECT * FROM {name})"),
+            Stand::Name(name) => name,
+            Stand::Subquery(subquery) => subquery,
+        };
+        written.push((range, text));
+    }
+    written
 }
 
 fn arguments_of(
@@ -248,7 +295,7 @@ fn arguments_of(
     Ok(arguments)
 }
 
-/// The text that stands for the spread of `record` whose arguments are
+/// What stands for the spread of `record` whose arguments are
 /// `arguments`, how it stands, and the `own` SQL of each relation's argument.
 /// The entries the spread reads go in `entries`.
 fn instantiate(
@@ -256,7 +303,7 @@ fn instantiate(
     entries: &mut Entries,
     record: &Record,
     arguments: &[Argument],
-) -> Result<(String, Place, Vec<String>), Cause> {
+) -> Result<(Stand, Place, Vec<String>), Cause> {
     let fragment = record.path.clone();
     for (position, argument) in arguments.iter().enumerate() {
         let known = argument.name == "parent"
@@ -322,7 +369,7 @@ fn instantiate(
         let bad =
             || Cause::BadArgument { fragment: fragment.clone(), argument: relation.name.clone() };
         let expansion = expand(spreads, entries, false, &argument.value)?;
-        let rows = rows_of(&argument.value, &expansion).ok_or_else(bad)?;
+        let rows = rows_of(&expansion).ok_or_else(bad)?;
         written.push(expansion.own);
         let local = renamed(&prefix, &relation.name);
         let columns: Vec<String> = relation.columns.iter().map(|(name, _)| name.clone()).collect();
@@ -350,7 +397,7 @@ fn instantiate(
         None => Place::Table,
     };
     let body = match &record.class {
-        Class::View { name } => return Ok((name.clone(), place, written)),
+        Class::View { name } => return Ok((Stand::Name(name.clone()), place, written)),
         Class::Entry(body) | Class::Inline(body) => body,
     };
     for need in &body.needs {
@@ -373,29 +420,26 @@ fn instantiate(
         }
         let holes: Vec<String> = body.inline.iter().map(|fresh| fresh.prefix.clone()).collect();
         let name = entries.add(&prefix, None, &remap(&sql, &names), &holes);
-        return Ok((name, place, written));
+        return Ok((Stand::Name(name), place, written));
     }
     for fresh in &body.inline {
         names.insert(fresh.name.to_ascii_lowercase(), entries.fresh(&fresh.prefix));
     }
-    Ok((format!("({})", with_ctes(&inline, &remap(&sql, &names))), place, written))
+    let subquery = format!("({})", with_ctes(&inline, &remap(&sql, &names)));
+    Ok((Stand::Subquery(subquery), place, written))
 }
 
-/// The SELECT of the rows that `value`, a relation's argument, gives once
-/// `expansion` expanded it: the SQL inside a subquery in parentheses, or one
-/// that reads all of the view or entry that a spread, the whole value, names.
-fn rows_of(value: &str, expansion: &Expansion) -> Option<String> {
+/// The SELECT of the rows that a relation's argument gives once `expansion`
+/// expanded it: the SQL inside the subquery in parentheses that the argument
+/// is. A spread that is the whole argument stands as a value, so it is such a
+/// subquery too.
+fn rows_of(expansion: &Expansion) -> Option<String> {
     let rows = expansion.sql.as_str();
     let tokens = lex::tokens(rows);
-    let first = tokens.first()?;
-    if first.is_symbol(rows, '(') {
-        let close = matching(rows, &tokens, 0)?;
-        return (close == tokens.len() - 1)
-            .then(|| rows[first.range.end..tokens[close].range.start].trim().to_owned());
-    }
-    let one_spread =
-        matches!(expansion.edits.as_slice(), [(range, _)] if *range == (0..value.len()));
-    one_spread.then(|| format!("SELECT * FROM {rows}"))
+    let first = tokens.first().filter(|first| first.is_symbol(rows, '('))?;
+    let close = matching(rows, &tokens, 0)?;
+    (close == tokens.len() - 1)
+        .then(|| rows[first.range.end..tokens[close].range.start].trim().to_owned())
 }
 
 /// Whether the SELECT `rows` reads a row around the spread, so that it can't

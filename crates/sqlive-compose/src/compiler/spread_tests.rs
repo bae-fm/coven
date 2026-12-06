@@ -125,6 +125,15 @@ fn a_value_spread_binds_its_parameters_and_its_parent_row() {
 }
 
 #[test]
+fn a_spread_with_parameters_as_a_value_reads_its_entry_in_a_subquery() {
+    assert_eq!(
+        statement("UPDATE issues SET title = @people::Named(name: :me) WHERE id = :issue"),
+        "WITH people__Named__1 AS (SELECT p.id AS person_id FROM people AS p WHERE p.name = :me) \
+         UPDATE issues SET title = (SELECT * FROM people__Named__1) WHERE id = :issue"
+    );
+}
+
+#[test]
 fn spreads_with_the_same_inputs_read_one_entry_and_other_inputs_another() {
     assert_eq!(
         statement(

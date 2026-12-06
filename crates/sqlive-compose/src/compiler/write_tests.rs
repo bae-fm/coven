@@ -152,6 +152,25 @@ sqlive_compose::write!(LabelOpenIssues(project: ProjectId, label: LabelId), r#"
 }
 
 #[test]
+fn a_write_takes_a_value_from_a_fragment_with_parameters() {
+    let lib = r##"
+sqlive_compose::fragment!(NextNumber(project: ProjectId) { next: i64 }, r#"
+    SELECT coalesce(max(i.number) + 1, 1) AS next FROM issues AS i WHERE i.project_id = :project
+"#);
+sqlive_compose::write!(OpenIssue(id: IssueId, project: ProjectId), r#"
+    INSERT INTO issues (id, project_id, number, title, state, author_id, opened_at)
+    VALUES (:id, :project, @crate::NextNumber(project: :project), '', 'open', 'a', 0)
+"#);
+"##;
+    let output = compile_lib(lib).unwrap();
+    let code = code_of(&output, "OpenIssue.rs");
+    assert!(
+        code.contains("VALUES (:id, :project, (SELECT * FROM tracker__NextNumber__1),"),
+        "{code}"
+    );
+}
+
+#[test]
 fn an_update_or_a_delete_names_its_target_as_a_spreads_parent_row() {
     let lib = format!(
         "{}{OPEN_ISSUE_IDS}",

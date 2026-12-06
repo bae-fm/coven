@@ -271,6 +271,31 @@ WITH issues__ProjectsWith__1 AS (
 SELECT project.* FROM issues__ProjectsWith__1 AS project
 ```
 
+A fragment with no parent row that returns one column may also stand where a
+value goes, outside `FROM`, such as the next number of a project's issues in an
+`INSERT`'s `VALUES`. The compiler writes such a spread as a subquery that reads
+the view or the WITH entry:
+
+```rust
+sqlive_compose::fragment!(NextNumber(project: ProjectId) { next: i64 }, r#"
+    SELECT coalesce(max(i.number) + 1, 1) AS next
+    FROM issues AS i WHERE i.project_id = :project
+"#);
+```
+
+```sql
+INSERT INTO issues (id, project_id, number)
+VALUES (:id, :project, @issues::NextNumber(project: :project))
+```
+
+```sql
+WITH issues__NextNumber__1 AS (
+    SELECT coalesce(max(i.number) + 1, 1) AS next
+    FROM issues AS i WHERE i.project_id = :project)
+INSERT INTO issues (id, project_id, number)
+VALUES (:id, :project, (SELECT * FROM issues__NextNumber__1))
+```
+
 An issue need not have an assignee, so a read that shows one uses a `LEFT JOIN`.
 When no row joins, the row type's field is `None`:
 
@@ -1854,7 +1879,7 @@ shape of a JSON document, for a column that the same header declares as
 
 | Marker | Where | Meaning |
 |---|---|---|
-| `@path::Fragment` | in `FROM` or as a result column | Spreads the fragment. The path is the fragment type's Rust path: `crate::…` for this crate, `<dependency>::…` for another. |
+| `@path::Fragment` | in `FROM`, or where a value goes | Spreads the fragment. The path is the fragment type's Rust path: `crate::…` for this crate, `<dependency>::…` for another. |
 | `(name: :parameter)` | after a fragment's path | Binds the fragment's parameter `name` to the statement's `:parameter`. |
 | `(parent: alias)` | after a fragment's path | Takes the parent row from the `FROM` item `alias`. |
 | `(relation: (SELECT …))`, `(relation: @path::Fragment)` | after a fragment's path | Gives the relation its rows. |
