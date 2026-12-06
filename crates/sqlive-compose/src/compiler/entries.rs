@@ -7,6 +7,7 @@ use std::ops::Range;
 
 use super::lex;
 use super::model::{Body, Entry, Fresh};
+use super::spread::first_cte;
 
 /// The WITH entries of one statement, view or fragment, in an order where
 /// each follows the entries it reads, and the names its spreads give the
@@ -128,15 +129,11 @@ impl Entries {
         let mut all = edits.to_vec();
         let mut spreads: Vec<Range<usize>> = edits.iter().map(|(range, _)| range.clone()).collect();
         if !self.list.is_empty() {
-            let tokens = lex::tokens(before);
-            let declared = tokens.first().is_some_and(|first| first.is_word(before, "with"));
-            let recursive =
-                declared && tokens.get(1).is_some_and(|next| next.is_word(before, "recursive"));
-            let at = if declared {
-                tokens.get(if recursive { 2 } else { 1 }).map_or(before.len(), |t| t.range.start)
-            } else {
-                tokens.first().map_or(0, |first| first.range.start)
-            };
+            let first = first_cte(before);
+            let declared = first.is_some();
+            let at = first.unwrap_or_else(|| {
+                lex::tokens(before).first().map_or(0, |token| token.range.start)
+            });
             let last = self.list.len() - 1;
             for (position, entry) in self.list.iter().enumerate() {
                 let open = if position == 0 && !declared { "WITH " } else { "" };

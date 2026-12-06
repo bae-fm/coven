@@ -470,16 +470,23 @@ pub(crate) fn with_ctes(ctes: &[String], body: &str) -> String {
     if ctes.is_empty() {
         return body.trim().to_owned();
     }
-    let tokens = lex::tokens(body);
-    let declared = tokens.first().is_some_and(|first| first.is_word(body, "with"));
-    if !declared {
-        return format!("WITH {} {}", ctes.join(", "), body.trim());
+    match first_cte(body) {
+        Some(at) => {
+            format!("{}{}, {}", body[..at].trim_start(), ctes.join(", "), body[at..].trim())
+        }
+        None => format!("WITH {} {}", ctes.join(", "), body.trim()),
     }
-    let recursive = tokens.get(1).is_some_and(|next| next.is_word(body, "recursive"));
-    let rest_at =
-        tokens.get(if recursive { 2 } else { 1 }).map_or(body.len(), |token| token.range.start);
-    let keyword = if recursive { "WITH RECURSIVE" } else { "WITH" };
-    format!("{keyword} {}, {}", ctes.join(", "), body[rest_at..].trim())
+}
+
+/// Where the first CTE of `sql`'s WITH starts, after `WITH` and `RECURSIVE`,
+/// when `sql` starts with a WITH: CTEs that go before its own go there.
+pub(crate) fn first_cte(sql: &str) -> Option<usize> {
+    let tokens = lex::tokens(sql);
+    if !tokens.first().is_some_and(|first| first.is_word(sql, "with")) {
+        return None;
+    }
+    let recursive = tokens.get(1).is_some_and(|next| next.is_word(sql, "recursive"));
+    Some(tokens.get(if recursive { 2 } else { 1 }).map_or(sql.len(), |token| token.range.start))
 }
 
 /// `sql` of a fragment that reads a parent row of `table`, with each
