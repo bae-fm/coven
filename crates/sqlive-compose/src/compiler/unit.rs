@@ -31,11 +31,13 @@ pub(crate) struct Context<'a> {
 
 /// The Rust of a call, or what it is written from.
 pub(crate) enum Product {
-    /// A fragment: its record, for the crates that spread it, the fields of
-    /// its type, which the compile of the whole crate writes or leaves out,
-    /// and, for a fragment that is a view, the `CREATE VIEW` statement that
-    /// makes the view.
-    Fragment { record: Record, fields: Vec<Field>, view: Option<String> },
+    /// A fragment that is no view: its record, for the crates that spread it,
+    /// and the fields of its type, which the compile of the whole crate writes
+    /// or leaves out.
+    Fragment { record: Record, fields: Vec<Field> },
+    /// A fragment that is a view: as `Fragment`, and the `CREATE VIEW`
+    /// statement that makes the view.
+    View { record: Record, fields: Vec<Field>, create: String },
     /// A read's or a write's Rust, and the fields of its row.
     Statement { code: String, fields: Vec<Field> },
 }
@@ -208,15 +210,7 @@ pub(crate) fn compile(
     .map_err(&fail)?;
     let product = match &header.kind {
         HeaderKind::Fragment { parent, relations } => {
-            let create = view
-                .as_ref()
-                .map(|name| format!("CREATE VIEW {name} AS {};", statement.sql.trim()));
-            let class = match (view, parent) {
-                (Some(name), _) => Class::View { name },
-                (None, Some(_)) => Class::Inline(entries.into_body(&expansion.sql)),
-                (None, None) => Class::Entry(entries.into_body(&expansion.sql)),
-            };
-            let record = Record {
+            let record = |class| Record {
                 path,
                 parameters: header.parameters.clone(),
                 parent: parent.clone(),
@@ -226,7 +220,20 @@ pub(crate) fn compile(
                 required: required(&fields),
                 one_row: outline.one_row(),
             };
-            Product::Fragment { record, fields, view: create }
+            match (view, parent) {
+                (Some(name), _) => {
+                    let create = format!("CREATE VIEW {name} AS {};", statement.sql.trim());
+                    Product::View { record: record(Class::View { name }), fields, create }
+                }
+                (None, Some(_)) => {
+                    let record = record(Class::Inline(entries.into_body(&expansion.sql)));
+                    Product::Fragment { record, fields }
+                }
+                (None, None) => {
+                    let record = record(Class::Entry(entries.into_body(&expansion.sql)));
+                    Product::Fragment { record, fields }
+                }
+            }
         }
         HeaderKind::Read(handle) => {
             let footprint =

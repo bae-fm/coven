@@ -77,14 +77,19 @@ pub fn compile_crate(input: Input<'_>) -> Result<Output, Vec<CompileError>> {
         };
         match unit::compile(&context, call, header) {
             Ok(compiled) => {
-                if let Product::Fragment { record, view, .. } = &compiled.product {
-                    if let Some(create) = view {
+                let record = match &compiled.product {
+                    Product::View { record, create, .. } => {
                         if let Err(error) = views.run(&mut probe, create) {
                             errors.push(error_of(call, &header.name, Cause::Sqlite(error)));
                             failed.insert(position);
                             continue;
                         }
+                        Some(record)
                     }
+                    Product::Fragment { record, .. } => Some(record),
+                    Product::Statement { .. } => None,
+                };
+                if let Some(record) = record {
                     registry.add(record.clone());
                     manifest.fragments.push(record.clone());
                 }
@@ -158,12 +163,12 @@ fn files(
         .map(|(call, header, product)| {
             let (code, fields) = match product {
                 Product::Statement { code, fields } => (code, fields),
-                Product::Fragment { record, fields, .. }
+                Product::Fragment { record, fields } | Product::View { record, fields, .. }
                     if call.exported || named.contains(&record.path) =>
                 {
                     (generate::fragment(header, &fields, call.exported, macros), fields)
                 }
-                Product::Fragment { .. } => (String::new(), Vec::new()),
+                Product::Fragment { .. } | Product::View { .. } => (String::new(), Vec::new()),
             };
             let fragments = fields.iter().filter_map(|field| field.reading.fragment());
             named.extend(fragments.map(|path| registry.key(path)));
