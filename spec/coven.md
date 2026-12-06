@@ -1028,7 +1028,8 @@ how the app receives them.
   name one of the tables the view reads, as long as it reads none of that
   table's columns, such as `SELECT count(*) FROM coven_members, _coven_members`.
   SQLite doesn't say which view such a read belongs to, so coven allows it, and
-  the statement learns how many rows that table holds.
+  the statement learns how many rows that table holds. A view of the app's that
+  reads a view of coven's may do the same, as may a trigger of the app's.
 - **A collation's function panics.** SQLite has no way for a comparison to fail,
   and any answer coven made up could put an index out of order. So the process
   ends, before the transaction that asked could commit.
@@ -1218,7 +1219,10 @@ section 3](../crates/sqlive-compose/SPEC.md#3-three-ways-to-spread-a-fragment)).
 It returns the crate's views as one SQL text, the crate's *view part*. The
 script writes the view part, and the app's migration runs it after the app's
 own SQL, so the store holds the views that the statements name: `examples/notes`
-runs its `schema.sql` and then its view part in its first migration. Each
+runs its `schema.sql` and then its view part in its first migration. The app's
+views read coven's views as a statement does, `coven_network` and
+`coven_upload_pause` among them, whether the compiler or a migration's own SQL
+writes them (Appendix C.1). Each
 view's name starts with the crate's name, and coven refuses an app object whose
 name starts with `coven_` (Appendix C.1), so a crate whose fragments become
 views needs a name that starts with neither `coven-` nor `coven_`.
@@ -12542,7 +12546,8 @@ device consistent with the database.
   table it reads through a column, in a join or a subquery: SQLite names the
   view to the authorizer for each column the view reads, and when a statement
   only counts a table's rows, SQLite reports that table without the view's
-  name. `coven_pins`, `coven_pin_requests`, `coven_moves`,
+  name: with the name of the app's view or trigger that reads the view, or with
+  no name. `coven_pins`, `coven_pin_requests`, `coven_moves`,
   `coven_upload_queue` and `coven_pending` have the same prefix: tables
   coven's triggers keep, from the internal view `_coven_pin_source`, from
   `_coven_pin_requests`, from `_coven_move_files` with each move's state, from

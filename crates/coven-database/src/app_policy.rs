@@ -31,8 +31,9 @@ struct PolicyState {
     shared: BTreeSet<String>,
     hidden_rowids: BTreeSet<(String, String)>,
     changed_tables: ChangedTables,
-    /// Coven's tables the app statement being prepared reads through one of
-    /// coven's views.
+    /// Coven's tables read through one of coven's views since the app's
+    /// latest statement began: by that statement, or by coven's own
+    /// statements since, which compile the app's views too.
     through_views: BTreeSet<String>,
     /// The tables, lowercase, the app statement being prepared drops: their
     /// rowid guards go with them (`rowid_policy.rs`).
@@ -295,6 +296,14 @@ impl PolicyState {
     /// tables it changes.
     fn judge(&mut self, action: &PolicyAction<'_>) -> Result<(), DbError> {
         self.record_mutation(action);
+        // A read under one of coven's views is coven's own, even when the
+        // view runs in the app's view: SQLite then names the app's view for
+        // the count-only read of the same table, which `refusal` judges.
+        if let AuthAction::Read { table_name, .. } = action.action {
+            if action.accessor.is_some_and(crate::internal_schema::app_readable) {
+                self.through_views.insert(table_name.to_ascii_lowercase());
+            }
+        }
         // The policy skips coven's own statements but judges the app's
         // triggers and views that they run, as it does in an app statement
         // (§9.4).
@@ -375,17 +384,16 @@ impl PolicyState {
             // change them. It may read their own columns, each column the
             // views' joins read, and a table the statement reached through a
             // view when it reads no column of that table.
-            // SQLite names no view for that last read, so a statement that
-            // names such a table beside the view could count its rows.
+            // SQLite names no coven view for that last read: it names the
+            // app's view or trigger the coven view runs in, or none at the
+            // top. So a statement, or an app view, that names such a table
+            // beside the coven view could count its rows.
             Read { table_name, .. } if crate::internal_schema::app_readable(table_name) => None,
-            Read { table_name, .. }
-                if action.accessor.is_some_and(crate::internal_schema::app_readable) =>
-            {
-                self.through_views.insert(table_name.to_ascii_lowercase());
+            Read { .. } if action.accessor.is_some_and(crate::internal_schema::app_readable) => {
                 None
             }
             Read { table_name, column_name: "" }
-                if action.accessor.is_none()
+                if !action.accessor.is_some_and(crate::internal_schema::reserved_name)
                     && self.through_views.contains(&table_name.to_ascii_lowercase()) =>
             {
                 None

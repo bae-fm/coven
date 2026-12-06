@@ -590,3 +590,55 @@ fn the_writer_only_objects_are_those_that_read_the_writers_sync_state() {
         assert!(coven_schema::READABLE.contains(&name), "{name}");
     }
 }
+
+/// The rows of the app's view `view`, which the migration `create` makes,
+/// once the store has opened.
+async fn app_view_rows(create: &'static str, view: &str) -> usize {
+    let store = TestStore::new();
+    let db = store
+        .builder(
+            notes(),
+            vec![Migration::addition(1, "notes", NOTES), Migration::addition(2, "view", create)],
+        )
+        .sync_functions(sync_functions())
+        .open()
+        .await
+        .unwrap();
+    let statement = format!("SELECT * FROM {view}");
+    let rows = db
+        .read(move |sql| Ok::<_, DbError>(sql.query(&statement, [], |_| Ok(()))?.len()))
+        .await
+        .unwrap();
+    db.close().await.unwrap();
+    rows
+}
+
+/// An app's view reads `coven_network`, a view of what coven keeps in memory
+/// that joins a table it reads no column of here, as a statement does.
+#[tokio::test]
+async fn an_app_view_reads_the_network() {
+    let create = "CREATE VIEW usable AS SELECT (SELECT usable FROM coven_network) AS usable";
+    let rows = app_view_rows(create, "usable").await;
+    assert_eq!(rows, 1);
+}
+
+/// An app's view reads `coven_upload_pause` as a statement does.
+#[tokio::test]
+async fn an_app_view_reads_the_upload_pause() {
+    let create = "CREATE VIEW held AS SELECT pause.paused FROM coven_upload_pause AS pause";
+    let rows = app_view_rows(create, "held").await;
+    assert_eq!(rows, 1);
+}
+
+/// An app's view that reads `coven_network` may count only the tables that
+/// view reads: counting another table of coven's is refused, as it is in a
+/// statement.
+#[tokio::test]
+async fn an_app_view_over_the_network_counts_no_other_table_of_covens() {
+    crate::app_policy::tests::refused_as_internal(
+        "CREATE VIEW counted AS SELECT (SELECT usable FROM coven_network) AS usable,
+             (SELECT count(*) FROM _coven_rows) AS n;
+         SELECT * FROM counted",
+    )
+    .await;
+}
