@@ -199,7 +199,7 @@ const KEYED: &str = "
 /// A query whose ORDER BY and equalities cover a unique key of each FROM item
 /// depends only on the columns it names: by the sort's columns that hold no
 /// NULL, by equalities with the items told apart before, and through a FROM
-/// subquery or a view that such equalities let return one row at most.
+/// subquery that such equalities let return one row at most.
 #[test]
 fn a_query_whose_sort_and_joins_tell_its_rows_apart_reads_only_the_named_columns() {
     let connection = connection();
@@ -229,10 +229,6 @@ fn a_query_whose_sort_and_joins_tell_its_rows_apart_reads_only_the_named_columns
          ORDER BY a.id LIMIT 1",
         "SELECT a.v FROM a JOIN (SELECT b.id AS key, b.w FROM b) AS d ON d.key = a.k \
          ORDER BY a.id LIMIT 1",
-        // A view by the rowid of the table it reads, under the name its
-        // SELECT gives the column or the name its CREATE VIEW lists.
-        "SELECT a.v FROM a JOIN seen AS s ON s.id = a.k ORDER BY a.id LIMIT 1",
-        "SELECT a.v FROM a JOIN renamed AS r ON r.key = a.k ORDER BY a.id LIMIT 1",
         "SELECT a.v FROM a LEFT JOIN (SELECT count(*) AS n FROM b) AS c ON c.n = a.k \
          ORDER BY a.id LIMIT 1",
         // A FROM subquery whose key the sort of a column it passes on covers,
@@ -249,6 +245,39 @@ fn a_query_whose_sort_and_joins_tell_its_rows_apart_reads_only_the_named_columns
         };
         assert_eq!(found, pairs(&[]), "{sql}");
     }
+}
+
+/// The columns `sql` reads that it doesn't name, over the tables of `KEYED`.
+fn keyed_unreported(sql: &str) -> super::ColumnSet {
+    let connection = connection();
+    connection.execute_batch(KEYED).unwrap();
+    let UnreportedColumns::Known(found) = unreported(&connection, sql) else {
+        panic!("the columns are known: {sql}");
+    };
+    found
+}
+
+/// A view joined by the rowid of the table it reads adds one row at most, so
+/// the query depends only on the columns it names.
+#[test]
+fn a_view_joined_by_its_tables_rowid_reads_only_the_named_columns() {
+    let sql = "SELECT a.v FROM a JOIN seen AS s ON s.id = a.k ORDER BY a.id LIMIT 1";
+    assert_eq!(keyed_unreported(sql), pairs(&[]));
+}
+
+/// A view returns its SELECT's columns under the names its CREATE VIEW lists.
+#[test]
+fn a_view_joined_by_a_name_its_create_view_lists_reads_only_the_named_columns() {
+    let sql = "SELECT a.v FROM a JOIN renamed AS r ON r.key = a.k ORDER BY a.id LIMIT 1";
+    assert_eq!(keyed_unreported(sql), pairs(&[]));
+}
+
+/// A view joined by a column that repeats can add several rows, which leaves
+/// the query's rows tied.
+#[test]
+fn a_view_joined_by_a_column_that_repeats_reads_every_column() {
+    let sql = "SELECT a.v FROM a JOIN seen AS s ON s.word = a.k ORDER BY a.id LIMIT 1";
+    assert!(!keyed_unreported(sql).is_empty());
 }
 
 /// A query reads every column of its tables when a sort or an equality leaves
@@ -276,7 +305,6 @@ fn a_query_whose_sort_or_joins_leave_rows_tied_reads_every_column() {
         "SELECT a.v FROM a JOIN b ON b.k = a.k ORDER BY a.id LIMIT 1",
         "SELECT a.v FROM b LEFT JOIN a ON b.id = a.id ORDER BY a.id LIMIT 1",
         "SELECT a.v FROM a RIGHT JOIN b ON b.id = a.k ORDER BY a.id, b.id LIMIT 1",
-        "SELECT a.v FROM a JOIN seen AS s ON s.word = a.k ORDER BY a.id LIMIT 1",
         "SELECT a.v FROM a JOIN (SELECT b.k, count(*) AS n FROM b GROUP BY b.k, b.w) AS g \
          ON g.k = a.k ORDER BY a.id LIMIT 1",
         // A sort tells no groups of a FROM subquery apart.
