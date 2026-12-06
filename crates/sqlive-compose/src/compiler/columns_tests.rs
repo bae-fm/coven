@@ -497,3 +497,28 @@ sqlive_compose::read!(Shouts, r#"SELECT entry.shout FROM @crate::Entry AS entry"
         ["src/lib.rs:5:1: Shouts computes the column shout, and its header gives shout no type"]
     );
 }
+
+/// A read of one column of a spread whose fragment is a recursive CTE takes
+/// the column's NOT NULL through the CTE, as it does through any query: the
+/// compiler writes the fragment's WITH inside the spread's entry.
+#[test]
+fn a_column_of_a_recursive_fragment_keeps_its_not_null() {
+    let output = compile_lib(
+        r##"
+sqlive_compose::fragment!(Chain(project: ProjectId) { id: String }, r#"
+    WITH RECURSIVE chain(id) AS (
+        SELECT i.id FROM issues AS i WHERE i.project_id = :project
+        UNION
+        SELECT c.issue_id FROM comments AS c JOIN chain ON c.author_id = chain.id)
+    SELECT chain.id FROM chain
+"#);
+sqlive_compose::read!(Chained(project: ProjectId), r#"
+    SELECT work.id FROM @crate::Chain(project: :project) AS work
+"#);
+"##,
+    )
+    .unwrap();
+    let code = code_of(&output, "Chained.rs");
+    assert!(code.contains("WITH tracker__Chain__1 AS (WITH RECURSIVE"), "{code}");
+    assert!(code.contains("pub id : String"), "{code}");
+}

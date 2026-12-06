@@ -82,6 +82,16 @@ fn a_column_that_each_query_passes_on_stays_never_null() {
     ]);
 }
 
+/// A CTE whose SQL has a WITH of its own reads that WITH's CTEs as any query
+/// reads a CTE: none of them is the CTE being read, which would name itself.
+#[test]
+fn a_ctes_own_with_passes_on_never_null() {
+    let sql = "WITH outer_rows AS (\
+               WITH inner_rows(called) AS (SELECT name FROM people) SELECT called FROM inner_rows) \
+               SELECT called FROM outer_rows";
+    assert_eq!(never_null(sql), [true]);
+}
+
 #[test]
 fn a_column_is_null_where_any_query_it_passes_through_gives_null() {
     assert_never_null(&[

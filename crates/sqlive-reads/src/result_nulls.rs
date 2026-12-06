@@ -20,6 +20,8 @@
 //! with no GROUP BY makes a row over no rows. And it says what each SELECT of
 //! the statement's compound can give the column.
 
+use std::cell::Cell;
+
 use rusqlite::Connection;
 use sqlite3_parser::{
     ast::{
@@ -350,7 +352,8 @@ pub(crate) fn statement_nulls(
         _ => return Ok(StatementNulls::Unknown),
     };
     let schema = SchemaLookups::new(schema);
-    let analysis = Analysis { connection, schema: &schema, functions: &functions };
+    let analysis =
+        Analysis { connection, schema: &schema, functions: &functions, numbered: Cell::new(0) };
     let columns = analysis.select(select, &Ctes::default())?;
     Ok(columns.map_or(StatementNulls::Unknown, |columns| {
         StatementNulls::Select(columns.into_iter().map(|column| column.nulls).collect())
@@ -361,6 +364,10 @@ struct Analysis<'c> {
     connection: &'c Connection,
     schema: &'c SchemaLookups<'c>,
     functions: &'c Functions,
+    /// How many CTEs the analysis has numbered: each WITH it reads numbers
+    /// its CTEs after these, so a CTE inside another's SQL never takes the
+    /// number of the one being read, which `Ctes::reading` refuses.
+    numbered: Cell<usize>,
 }
 
 impl Analysis<'_> {
@@ -375,9 +382,10 @@ impl Analysis<'_> {
         let with;
         let ctes = match &select.with {
             Some(declared) => {
-                // Nothing here reads a CTE's number or whether its WITH
-                // stands alone.
-                with = ctes.with(declared, false, &mut 0);
+                // Nothing here reads whether a CTE's WITH stands alone.
+                let mut numbered = self.numbered.get();
+                with = ctes.with(declared, false, &mut numbered);
+                self.numbered.set(numbered);
                 &with
             }
             None => ctes,

@@ -1218,7 +1218,8 @@ relation as a view, which the compiled statements name ([sqlive-compose's spec,
 section 3](../crates/sqlive-compose/SPEC.md#3-three-ways-to-spread-a-fragment)).
 A spread where a value goes, outside `FROM`, such as in an `INSERT`'s `VALUES`,
 reads that view in a subquery, as it reads the WITH entry of a fragment with
-parameters.
+parameters. A column read through such an entry can't be NULL where the
+fragment's column can't, even when the fragment's SQL is a recursive CTE.
 It returns the crate's views as one SQL text, the crate's *view part*. The
 script writes the view part, and the app's migration runs it after the app's
 own SQL, so the store holds the views that the statements name: `examples/notes`

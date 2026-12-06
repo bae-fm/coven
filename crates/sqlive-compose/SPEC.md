@@ -1084,6 +1084,11 @@ FROM (SELECT p.name
 `people.name` is `NOT NULL`, but `assignee` can be NULL: the subquery gives
 NULL for an issue with no assignee.
 
+A CTE that another CTE's SQL declares is one of those queries too. A spread's
+WITH entry holds the WITH of a fragment whose SQL declares CTEs (section 4), so
+a column of the fragment that can't be NULL can't be NULL in a statement that
+reads it through the entry, also when the fragment's SQL is a recursive CTE.
+
 **A `WHERE` that requires a column.** A `SELECT` keeps only the rows that its
 `WHERE` holds true for, so a column holds no NULL in a `SELECT` whose `WHERE`
 requires it `IS NOT NULL`. This holds in each query that the column passes
