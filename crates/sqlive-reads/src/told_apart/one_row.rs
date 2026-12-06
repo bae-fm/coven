@@ -20,16 +20,17 @@ pub(super) struct Output {
 
 impl Telling<'_> {
     /// The SELECT of the view `stored`, with the columns it returns under
-    /// the names its CREATE VIEW gives them; `None` when the parser can't read
+    /// the names its CREATE VIEW gives them, read in `inside`, the scope
+    /// `Scope::view_scope` gives the view; `None` when the parser can't read
     /// the view or sqlive doesn't know its columns.
     pub(super) fn view_query<'v>(
         &self,
-        scope: &crate::sql_walk::Scope<'_, 'v>,
+        inside: &crate::sql_walk::Scope<'_, 'v>,
         stored: &str,
     ) -> rusqlite::Result<Option<(&'v Select<'v>, Vec<Output>)>> {
-        let Ok(tree) = scope.view_tree(stored)? else { return Ok(None) };
+        let Ok(tree) = inside.view_tree(stored)? else { return Ok(None) };
         // A view's SELECT sees no row around it.
-        let Some(mut outputs) = self.outputs(scope, &[], tree.select)? else { return Ok(None) };
+        let Some(mut outputs) = self.outputs(inside, &[], tree.select)? else { return Ok(None) };
         if let Some(columns) = tree.columns {
             let names = crate::sql::column_list_names(columns);
             if names.len() != outputs.len() {

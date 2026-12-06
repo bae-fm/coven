@@ -272,6 +272,15 @@ fn a_view_joined_by_a_name_its_create_view_lists_reads_only_the_named_columns() 
     assert_eq!(keyed_unreported(sql), pairs(&[]));
 }
 
+/// A view's SELECT names the table `words` though the statement has a CTE of
+/// that name.
+#[test]
+fn a_view_reads_its_table_beside_a_cte_of_the_tables_name() {
+    let sql = "WITH words AS (SELECT 1 AS id) \
+               SELECT a.v FROM a JOIN seen AS s ON s.id = a.k ORDER BY a.id LIMIT 1";
+    assert_eq!(keyed_unreported(sql), pairs(&[]));
+}
+
 /// A view joined by a column that repeats can add several rows, which leaves
 /// the query's rows tied.
 #[test]

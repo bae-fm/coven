@@ -131,6 +131,21 @@ impl<'c, 'v> Scope<'c, 'v> {
         self.unread.as_deref()
     }
 
+    /// The scope the SELECT of the view `stored` reads its names in: the
+    /// schema's tables and views, and none of the statement's CTEs, as
+    /// `Walk::view` reads it.
+    pub(crate) fn view_scope(&self, stored: &str) -> Scope<'c, 'v> {
+        Scope {
+            schema: self.schema,
+            views_read: self.views_read,
+            views: BTreeMap::new(),
+            ctes: Vec::new(),
+            defined: Vec::new(),
+            within: Some(Within::View(stored.to_ascii_lowercase())),
+            unread: None,
+        }
+    }
+
     /// The syntax of the view `stored`, or the parser's message when it
     /// can't read it (`ViewTrees::tree`).
     pub(crate) fn view_tree(&self, stored: &str) -> rusqlite::Result<Result<ViewTree<'v>, String>> {

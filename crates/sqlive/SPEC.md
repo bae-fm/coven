@@ -1026,15 +1026,15 @@ items taken before it:
   its conditions, the equalities with the columns it passes on and the ORDER BY
   terms that name them.
   A LEFT JOIN's FROM subquery or view meets the LEFT JOIN condition above, with
-  its columns as the key. A view's SELECT sees no row around it, and a view
-  whose CREATE VIEW lists its columns' names returns its SELECT's columns under
-  those names. A music app's import list reads each folder's scan row in a
-  subquery, `(SELECT ... FROM (SELECT 1) AS one LEFT JOIN listed AS scan ON
-  scan.root = p.root AND scan.key = p.path)`, where `listed` is a view over
-  `scan_candidate` whose `root` and `key` pass on that table's primary key. The
-  subquery returns one row at most, so it depends only on the columns the view
-  names, and a rescan that changes only a column the view doesn't name, such as
-  `generation`, doesn't rerun the list.
+  its columns as the key. A view's SELECT sees no row and no CTE of the
+  statement around it, and a view whose CREATE VIEW lists its columns' names
+  returns its SELECT's columns under those names. A music app's import list
+  reads each folder's scan row in a subquery, `(SELECT ... FROM (SELECT 1) AS
+  one LEFT JOIN listed AS scan ON scan.root = p.root AND scan.key = p.path)`,
+  where `listed` is a view over `scan_candidate` whose `root` and `key` pass on
+  that table's primary key. The subquery returns one row at most, so it depends
+  only on the columns the view names, and a rescan that changes only a column
+  the view doesn't name, such as `generation`, doesn't rerun the list.
 
 A CTE and a table function never count as adding at most one row, and a FROM
 that holds a parenthesized join, a RIGHT JOIN or a FULL JOIN leaves its

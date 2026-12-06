@@ -462,7 +462,8 @@ impl Telling<'_> {
                         }
                         None => match scope.object(name, &["view"]) {
                             Some(view) => {
-                                let columns = match self.view_query(scope, view)? {
+                                let inside = scope.view_scope(view);
+                                let columns = match self.view_query(&inside, view)? {
                                     Some((_, outputs)) => outputs
                                         .into_iter()
                                         .map(|output| ItemColumn {
@@ -787,12 +788,15 @@ impl Telling<'_> {
                         }
                         None => false,
                     },
-                    Source::View(stored) => match self.view_query(scope, stored)? {
-                        Some((select, outputs)) => {
-                            self.one_row(scope, &[], select, &outputs, &fixed, &compared)?
+                    Source::View(stored) => {
+                        let inside = scope.view_scope(stored);
+                        match self.view_query(&inside, stored)? {
+                            Some((select, outputs)) => {
+                                self.one_row(&inside, &[], select, &outputs, &fixed, &compared)?
+                            }
+                            None => false,
                         }
-                        None => false,
-                    },
+                    }
                     Source::Table { .. } | Source::Other => false,
                 };
                 Ok(one && decided.is_none_or(|decided| anchored || decided))
