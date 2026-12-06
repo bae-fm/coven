@@ -1,0 +1,44 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1180 330" role="img" aria-label="An update to album 7 goes through SQLite's pre-update hook, which hands sqlive the row's old and new values; sqlive tests both against the query's condition year = 1999 and skips the rerun when neither matches, or reruns when either does.">
+<defs>
+<marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#0b1f4b"/></marker>
+<marker id="arh" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#e0115f"/></marker>
+</defs>
+<rect width="1180" height="330" fill="#ffffff"/>
+<g font-family="Helvetica, Arial, sans-serif" font-size="13" fill="#0b1f4b">
+<rect x="10" y="110" width="200" height="110" rx="10" fill="none" stroke="#8d9ab8"/>
+<text x="110" y="100" text-anchor="middle" font-weight="bold">1. the write</text>
+<text x="26" y="150" font-family="Menlo, monospace" font-size="12.5">UPDATE albums</text>
+<text x="26" y="170" font-family="Menlo, monospace" font-size="12.5">SET title = 'X'</text>
+<text x="26" y="190" font-family="Menlo, monospace" font-size="12.5">WHERE id = 7</text>
+<line x1="212" y1="165" x2="262" y2="165" stroke="#0b1f4b" marker-end="url(#ar)"/>
+<rect x="266" y="60" width="270" height="210" rx="10" fill="none" stroke="#8d9ab8"/>
+<text x="401" y="50" text-anchor="middle" font-weight="bold">2. SQLite's pre-update hook</text>
+<text x="282" y="88" fill="#4a5a80">just before the change, SQLite hands over:</text>
+<rect x="282" y="102" width="238" height="64" rx="8" fill="none" stroke="#c9d2e6"/>
+<text x="294" y="124" font-weight="bold">old row</text>
+<text x="294" y="148" font-family="Menlo, monospace" font-size="12.5">id 7 · title 'A' · year 2005</text>
+<rect x="282" y="180" width="238" height="64" rx="8" fill="none" stroke="#c9d2e6"/>
+<text x="294" y="202" font-weight="bold">new row</text>
+<text x="294" y="226" font-family="Menlo, monospace" font-size="12.5">id 7 · title 'X' · year 2005</text>
+<line x1="538" y1="165" x2="598" y2="165" stroke="#0b1f4b" marker-end="url(#ar)"/>
+<rect x="602" y="80" width="250" height="170" rx="10" fill="none" stroke="#e0115f" stroke-width="2"/>
+<text x="727" y="70" text-anchor="middle" font-weight="bold" fill="#e0115f">3. sqlive judges, before commit</text>
+<text x="618" y="110" fill="#4a5a80">the live query's plan:</text>
+<text x="618" y="134" font-family="Menlo, monospace" font-size="12.5">table albums</text>
+<text x="618" y="154" font-family="Menlo, monospace" font-size="12.5">condition year = 1999</text>
+<text x="618" y="186" fill="#4a5a80">old row matches? 2005 → no</text>
+<text x="618" y="208" fill="#4a5a80">new row matches? 2005 → no</text>
+<text x="618" y="232" font-weight="bold">neither → skip</text>
+<path d="M854 130 C 900 130, 900 95, 946 95" fill="none" stroke="#0b1f4b" marker-end="url(#ar)"/>
+<path d="M854 200 C 900 200, 900 235, 946 235" fill="none" stroke="#e0115f" marker-end="url(#arh)"/>
+<rect x="950" y="55" width="220" height="80" rx="10" fill="none" stroke="#8d9ab8"/>
+<text x="966" y="84" font-weight="bold">skip</text>
+<text x="966" y="106" fill="#4a5a80">neither row is from 1999:</text>
+<text x="966" y="124" fill="#4a5a80">the query stays as it was</text>
+<rect x="950" y="195" width="220" height="80" rx="10" fill="none" stroke="#e0115f" stroke-width="2"/>
+<text x="966" y="224" font-weight="bold" fill="#e0115f">rerun after commit</text>
+<text x="966" y="246" fill="#4a5a80">old or new row is from 1999:</text>
+<text x="966" y="264" fill="#4a5a80">SQLite runs the query again</text>
+<text x="590" y="312" text-anchor="middle" fill="#4a5a80">This update only renames album 7, so it takes the upper branch.</text>
+</g>
+</svg>

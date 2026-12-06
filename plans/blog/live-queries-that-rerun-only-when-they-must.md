@@ -40,6 +40,35 @@ sqlive works out a scope for each subscribed query: the rows a write must touch 
 sqlive keeps no results. For each query it holds the parameters and, for a window, the last row's
 sort values. When a write does matter, SQLite runs the query again.
 
+## Following one write
+
+Take a table `albums(id, title, year)` and one live query:
+
+```sql
+SELECT title FROM albums WHERE year = 1999
+```
+
+![An update to album 7 goes through SQLite's pre-update hook to sqlive, which tests the old and new rows against year = 1999 and skips or reruns the query](one-write.svg)
+
+1. **When the app is built**, the query's SQL becomes a plan: it reads table `albums`, its
+   condition is `year = 1999`, and it reads the columns `title` and `year`. The plan ships inside
+   the app, so the app never parses that SQL at runtime.
+2. **When a screen subscribes**, sqlive checks that the tables the plan was built against match
+   the open database, runs the query once and sends the rows to the screen. It keeps the query's
+   parameters, not its rows.
+3. **During a write**, such as `UPDATE albums SET title = 'X' WHERE id = 7`, SQLite's pre-update
+   hook hands sqlive each row's old and new values just before SQLite changes the row:
+   `{id 7, title 'A', year 2005}` and `{id 7, title 'X', year 2005}`. sqlive keeps the key and
+   the columns some live query reads or tests.
+4. **A transaction can change one row several times.** sqlive folds those changes into one net
+   change per row: the row as it was before the transaction and as it is at its end.
+5. **Just before the write commits**, sqlive tests each net change against each live query's
+   plan. Album 7 is from 2005 before and after, so neither side matches `year = 1999`, and the
+   query can't have changed. Had album 7 been from 1999, or had the write moved it to or from 1999,
+   one side would match.
+6. **After the commit**, only the queries that matched run again, and their screens get the new
+   rows. Every other query stays as it was.
+
 ## Who else does this
 
 We surveyed the projects that tell an app when a query's result changes. Three groups stand out.
