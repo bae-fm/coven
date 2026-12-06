@@ -224,12 +224,8 @@ impl SchemaFingerprint {
             if name.to_ascii_lowercase().starts_with("sqlite_") {
                 continue;
             }
-            let kind = match kind.as_str() {
-                "table" => EntryKind::Table,
-                "index" => EntryKind::Index,
-                "view" => EntryKind::View,
-                "trigger" => EntryKind::Trigger,
-                other => unreachable!("sqlite_schema holds no type {other}"),
+            let Some(kind) = EntryKind::of_word(&kind) else {
+                unreachable!("sqlite_schema holds no type {kind}")
             };
             let value =
                 EntryValue::Object { table: table.to_ascii_lowercase(), digest: digest(&sql)? };

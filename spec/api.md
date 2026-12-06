@@ -4566,8 +4566,9 @@ pub struct SqlFunction {
 /// own `Setup`: `readable_objects_sql` as its one SQL text, a stand-in for
 /// each function of `SQL_FUNCTIONS`, `WRITER_ONLY` as what only the writer
 /// reads, and no collation. An app's build script appends its schema's SQL,
-/// in the order its migrations run it, with the functions and collations
-/// that SQL names, and compiles against the result, so no app assembles
+/// in the order its migrations run it, with every function and collation
+/// the app registers, which the schema fingerprint the open checks lists
+/// (§4.2), and compiles against the result, so no app assembles
 /// coven's part itself. The setup names no view to read whole: sqlive decides
 /// that from each view's SQL, in the compiler as in a store. `coven-schema`
 /// defines it with its `compiler` feature, which adds sqlive-compose's

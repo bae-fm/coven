@@ -7,8 +7,9 @@ use sqlive_compose::compiler::{Function, Setup};
 /// app SQL may read (`readable_objects_sql`), the SQL functions coven
 /// registers on a store's connection (`SQL_FUNCTIONS`), and the views and
 /// tables only the store's writer reads (`WRITER_ONLY`). A build script adds
-/// its schema's own SQL after coven's, with the functions and collations that
-/// SQL names. coven's SQL names no collation. The compiler takes no list of
+/// its schema's own SQL after coven's, with every function and collation the
+/// app registers, which the schema fingerprint a store's open checks lists.
+/// coven registers no collation. The compiler takes no list of
 /// views to read whole: sqlive decides that from each view's SQL, as it does
 /// in a store.
 pub fn compiler_setup() -> Setup {
