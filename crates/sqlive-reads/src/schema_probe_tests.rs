@@ -51,6 +51,21 @@ fn a_column_names_its_table_column_unless_it_is_computed() {
     );
 }
 
+/// A view that `run` creates counts in its piece alone, and later statements
+/// read through it as through a table: its column keeps its table's NOT NULL.
+#[test]
+fn a_view_run_after_the_schema_is_its_pieces_one_entry_and_statements_read_it() {
+    let mut probe = probe();
+    let piece = probe.run("CREATE VIEW named AS SELECT p.name FROM people AS p;").unwrap();
+    let entries: Vec<Vec<String>> = serde_json::from_str(&piece.encode()).unwrap();
+    let names: Vec<(&str, &str)> =
+        entries.iter().map(|entry| (entry[0].as_str(), entry[1].as_str())).collect();
+    assert_eq!(names, [("view", "named")]);
+    let statement = probe.prepare("SELECT n.name FROM named AS n").unwrap();
+    assert!(statement.columns[0].nulls.as_ref().is_some_and(|nulls| !nulls.nullable()));
+    assert!(!probe.fingerprint().encode().contains("named"));
+}
+
 /// Whether the one column of `sql` never holds NULL, on a
 /// schema of every kind of primary key.
 fn never_null(sql: &str) -> bool {

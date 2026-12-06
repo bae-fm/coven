@@ -1,8 +1,9 @@
 use crate::compiler::{compile_crate, CompileError, Function, Input, Output, Setup};
+use sqlive_reads::{ReadReport, ReadRows, SchemaProbe, StandInFunction};
 use std::collections::BTreeMap;
 
 /// The tables of the tracker.
-const SCHEMA: &str = "
+pub(crate) const SCHEMA: &str = "
 CREATE TABLE people (id TEXT NOT NULL PRIMARY KEY, name TEXT NOT NULL, photo BLOB NOT NULL) STRICT;
 CREATE TABLE projects (id TEXT NOT NULL PRIMARY KEY, name TEXT NOT NULL) STRICT;
 CREATE TABLE issues (
@@ -54,7 +55,7 @@ pub(crate) fn setup() -> Setup {
 
 /// Compile the crate `name` whose files are `files`, given the manifests of
 /// the crates it depends on.
-fn compile(
+pub(crate) fn compile(
     name: &str,
     files: &[(&str, &str)],
     manifests: &[&str],
@@ -91,6 +92,22 @@ pub(crate) fn code_of(output: &super::Output, name: &str) -> String {
     // The generated code is Rust.
     syn::parse_file(text).unwrap();
     text.clone()
+}
+
+/// The composed statement of the read or write whose file is `name`.
+pub(crate) fn statement_of(output: &Output, name: &str) -> String {
+    let file = syn::parse_file(&code_of(output, name)).unwrap();
+    let constant = file.items.iter().find_map(|item| {
+        let syn::Item::Impl(block) = item else { return None };
+        block.items.iter().find_map(|item| match item {
+            syn::ImplItem::Const(constant) if constant.ident == "SQL" => Some(constant),
+            _ => None,
+        })
+    });
+    match &constant.unwrap().expr {
+        syn::Expr::Lit(syn::ExprLit { lit: syn::Lit::Str(text), .. }) => text.value(),
+        _ => panic!("SQL is no string"),
+    }
 }
 
 #[test]
@@ -278,7 +295,7 @@ sqlive_compose::read!(Broken);
     assert!(errors[2].starts_with("src/lib.rs:5:1: "), "{}", errors[2]);
 }
 
-const PEOPLE: &str = r##"
+pub(crate) const PEOPLE: &str = r##"
 sqlive_compose::fragment!(Person { person_id: PersonId }, r#"
     SELECT p.id AS person_id, p.name, p.photo FROM people AS p
 "#);
@@ -302,7 +319,7 @@ sqlive_compose::fragment!(Project { project_id: ProjectId }, r#"
 "##;
 
 /// The manifest of the crate `name` whose `src/lib.rs` is `lib`.
-fn manifest_of(name: &str, lib: &str, manifests: &[&str]) -> String {
+pub(crate) fn manifest_of(name: &str, lib: &str, manifests: &[&str]) -> String {
     compile(name, &[("src/lib.rs", lib)], manifests).unwrap().manifest
 }
 
@@ -342,9 +359,10 @@ sqlive_compose::read!(IssueAssignee(issue: IssueId), r#"
     let assignee = code_of(&output, "IssueAssignee.rs");
     assert!(assignee.contains("pub assignee : Option < people :: Person >"), "{assignee}");
     assert!(assignee.contains("is_null (row , offset + 8usize) ?"), "{assignee}");
-    // The statement joins the fragments' SQL as subqueries.
+    // The statement names the views of the fragments, which read no input.
     let sql = &assignee[assignee.find("pub const SQL").unwrap()..];
-    assert!(sql.contains("FROM (SELECT i.id AS issue_id"), "{sql}");
+    assert!(sql.contains("FROM issues__issue AS issue"), "{sql}");
+    assert!(sql.contains("LEFT JOIN people__person AS assignee"), "{sql}");
     assert!(output.warnings.is_empty(), "{:?}", output.warnings);
 }
 
@@ -390,11 +408,14 @@ sqlive_compose::fragment!(Inner, r#"SELECT p.id AS person_id, p.name FROM people
         .iter()
         .find(|f| f["path"] == "tracker::Outer")
         .unwrap();
-    assert_eq!(
-        outer["sql"],
-        "SELECT inner_one.* FROM (SELECT p.id AS person_id, p.name FROM people AS p) AS inner_one"
-    );
+    assert_eq!(outer["class"], serde_json::json!({ "view": { "name": "tracker__outer" } }));
     assert_eq!(outer["width"], 2);
+    // Each view comes after the view it names.
+    assert_eq!(
+        output.view_part.sql,
+        "CREATE VIEW tracker__inner AS SELECT p.id AS person_id, p.name FROM people AS p;\n\
+         CREATE VIEW tracker__outer AS SELECT inner_one.* FROM tracker__inner AS inner_one;"
+    );
 }
 
 /// A private fragment's type is written only where a read's row names it,
@@ -540,10 +561,16 @@ sqlive_compose::read!(OpenLabelUse(project: ProjectId), r#"
     )
     .unwrap();
     let code = code_of(&output, "OpenLabelUse.rs");
-    assert!(code.contains("WITH labels__LabelUse__chosen (issue_id) AS (SELECT i.id AS issue_id FROM issues AS i WHERE i.project_id = :project AND i.state = 'open')"), "{code}");
-    assert!(code.contains("FROM labels__LabelUse__chosen AS chosen"), "{code}");
-    assert!(code.contains("WITH labels__Named__visible AS"), "{code}");
-    assert!(code.contains("FROM labels__Named__visible"), "{code}");
+    // The relation is an entry that reads the entry of its argument's
+    // fragment, and the fragment's entry reads the relation's.
+    assert!(code.contains("WITH issues__OpenIssueIds__1 AS (SELECT i.id AS issue_id FROM issues AS i WHERE i.project_id = :project AND i.state = 'open'), labels__LabelUse__chosen__1 (issue_id) AS (SELECT * FROM issues__OpenIssueIds__1), labels__LabelUse__1 AS ("), "{code}");
+    assert!(code.contains("FROM labels__LabelUse__chosen__1 AS chosen"), "{code}");
+    assert!(code.contains("FROM labels__LabelUse__1 AS used"), "{code}");
+    // The CTE of a fragment that reads no input is inside its view.
+    assert!(code.contains("JOIN labels__named AS named"), "{code}");
+    let labels_views = compile("labels", &[("src/lib.rs", LABELS)], &[]).unwrap().view_part.sql;
+    assert!(labels_views.contains("WITH labels__Named__visible AS"), "{labels_views}");
+    assert!(labels_views.contains("FROM labels__Named__visible"), "{labels_views}");
     assert!(output.warnings.is_empty(), "{:?}", output.warnings);
     assert!(code.contains("pub used : labels :: LabelUse"), "{code}");
 }
@@ -879,7 +906,8 @@ sqlive_compose::read!(Numbered, r#"SELECT c.id, @people::CommentAuthor(parent: 1
 #[test]
 fn a_manifest_path_that_is_no_rust_path_is_refused_where_the_manifest_is_read() {
     let manifest = r#"{"fragments":[{"path":"people::a b","parameters":[],"parent":null,
-        "relations":[],"sql":"SELECT 1","width":1,"required":[],"one_row":false}]}"#;
+        "relations":[],"class":{"view":{"name":"people__a b"}},"width":1,"required":[],
+        "one_row":false}],"view_parts":[]}"#;
     let errors = messages(compile("app", &[("src/lib.rs", "")], &[manifest]));
     assert_eq!(errors, ["a manifest names a fragment at people::a b, which is no Rust path"]);
 }
@@ -930,4 +958,28 @@ fn texts_after_a_setup_get_pieces_of_their_own() {
     assert_eq!(encoded.len(), 2);
     assert!(encoded[0].starts_with(r#"[["table","drafts","drafts","#), "{}", encoded[0]);
     assert!(encoded[1].starts_with(r#"[["table","watched","watched","#), "{}", encoded[1]);
+}
+
+/// What a statement depends on in each table it reads, without the places.
+fn narrowing(probe: &SchemaProbe, sql: &str) -> Vec<(String, ReadRows)> {
+    let ReadReport::Entries(entries) = probe.read_report(sql).unwrap() else {
+        panic!("sqlive reads {sql}")
+    };
+    let mut rows: Vec<_> = entries.into_iter().map(|entry| (entry.object, entry.rows)).collect();
+    rows.sort_by(|a, b| format!("{a:?}").cmp(&format!("{b:?}")));
+    rows
+}
+
+/// Whether the read `read`, compiled beside `fragment`, depends on the same
+/// rows of each table as `in_place`, the read with the fragment's SQL written
+/// where the spread stands, and reads no table whole.
+pub(crate) fn narrows_as_in_place(fragment: &str, read: &str, in_place: &str) {
+    let output = compile_lib(&format!("{fragment}\n{read}")).unwrap();
+    let fold_case = StandInFunction { name: "fold_case".into(), arguments: 1, deterministic: true };
+    let schema = [SCHEMA.to_owned(), output.view_part.sql.clone()];
+    let probe = SchemaProbe::open(&schema, &[fold_case], &[]).unwrap();
+    let composed = statement_of(&output, "Read.rs");
+    let narrowed = narrowing(&probe, &composed);
+    assert!(narrowed.iter().all(|(_, rows)| !matches!(rows, ReadRows::Whole { .. })));
+    assert_eq!(narrowed, narrowing(&probe, in_place), "{composed}");
 }

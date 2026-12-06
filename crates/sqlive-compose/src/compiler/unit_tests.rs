@@ -214,8 +214,9 @@ sqlive_compose::read!(Counting { n: Option<i64> }, r#"SELECT w.n AS n FROM count
 }
 
 /// Each place a statement reads a table whole is a warning that says where
-/// the call's own SQL writes it, by line and column, or which spread brings
-/// it. A place of the same table that the statement narrows gets none.
+/// the call's own SQL writes it, by line and column, which view it is in, or
+/// which spread brings the WITH entry it is in. A place of the same table
+/// that the statement narrows gets none.
 #[test]
 fn each_place_read_whole_is_a_warning_that_says_where_it_is() {
     let output = compile_lib(
@@ -235,6 +236,10 @@ sqlive_compose::read!(After { total: i64, titles: i64 }, r#"
     WITH spread AS (SELECT t.total FROM @crate::Total AS t)
     SELECT spread.total, (SELECT count(*) FROM issues AS late) AS titles FROM spread
 "#);
+sqlive_compose::fragment!(Since(at: i64) { total: i64 }, r#"SELECT count(*) AS total FROM issues AS counted WHERE :at IS NOT NULL"#);
+sqlive_compose::read!(Entered(at: i64), r#"
+    SELECT s.* FROM @crate::Since(at: :at) AS s
+"#);
 "##,
     )
     .unwrap();
@@ -247,12 +252,14 @@ sqlive_compose::read!(After { total: i64, titles: i64 }, r#"
              nothing narrows `i`",
             "src/lib.rs:8:1: Twice reads every row of issues at line 3, column 29 of its SQL: \
              nothing narrows `i`",
-            "src/lib.rs:12:1: Spreading reads every row of issues in @crate::Total, spread at \
-             line 1, column 17 of its SQL: nothing narrows `counted`",
-            "src/lib.rs:13:1: After reads every row of issues in @crate::Total, spread at \
-             line 2, column 41 of its SQL: nothing narrows `counted`",
+            "src/lib.rs:12:1: Spreading reads every row of issues in `tracker__total`: nothing \
+             narrows `counted`",
             "src/lib.rs:13:1: After reads every row of issues at line 3, column 48 of its SQL: \
              nothing narrows `late`",
+            "src/lib.rs:13:1: After reads every row of issues in `tracker__total`: nothing \
+             narrows `counted`",
+            "src/lib.rs:18:1: Entered reads every row of issues in @crate::Since, spread at line \
+             2, column 21 of its SQL: nothing narrows `counted`",
         ]
     );
 }

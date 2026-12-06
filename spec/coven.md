@@ -1181,7 +1181,8 @@ script gives the compiler the schema as data, its *setup*. It takes coven's part
 from `coven_schema::compiler_setup()` (§4, [api.md E4](api.md#e4-reading)) and
 appends the app's:
 
-- the SQL of each of the app's migrations, in the order the app declares them;
+- the SQL of each of the app's migrations, in the order the app declares them,
+  without the views the compiler writes (below);
 - each SQL function the app registers, with its argument count and whether it
   is deterministic;
 - the name of each collation the app registers.
@@ -1211,21 +1212,43 @@ which also covers fragments that one crate hands to another).
 [`examples/notes`](../examples/notes/build.rs) is a whole app crate that does
 this.
 
+The compiler writes each fragment that reads no parameter, parent row or
+relation as a view, which the compiled statements name ([sqlive-compose's spec,
+section 3](../crates/sqlive-compose/SPEC.md#3-three-ways-to-spread-a-fragment)).
+It returns the crate's views as one SQL text, the crate's *view part*. The
+script writes the view part, and the app's migration runs it after the app's
+own SQL, so the store holds the views that the statements name: `examples/notes`
+runs its `schema.sql` and then its view part in its first migration. Each
+view's name starts with the crate's name, and coven refuses an app object whose
+name starts with `coven_` (Appendix C.1), so a crate whose fragments become
+views needs a name that starts with neither `coven-` nor `coven_`.
+
 **The check at open.** A read's footprint narrows by the columns and keys of
 the schema the build compiled it against, and holds no definition of them. So
-the script also writes the setup's *schema fingerprint*, a text that lists
-every table, index, view, trigger, function and collation the setup makes,
-with a digest of each object's SQL ([sqlive's spec, section
-4](../crates/sqlive/SPEC.md#4-what-a-statement-reads)). The app includes the
-text and passes it to `CovenBuilder::compiled_schema` ([api.md
-E1](api.md#e1-opening)). Each open of the store then checks the store's
-whole schema against it once, before any compiled read runs: a writable open,
-a read-only open and an open that migrates. A store that shows any entry
-otherwise fails the open with `CompiledSchemaDiffers`, which names each one,
-such as `table notes differs` or `index notes_title only in the build`. A
-comment or a change of whitespace in a CREATE text changes nothing. Coven's
-own objects and functions count only when the fingerprint lists them
-(Appendix C.1).
+the script also writes the *schema fingerprint* of the setup and the view part,
+a text that lists every table, index, view, trigger, function and collation the
+setup makes, with a digest of each object's SQL ([sqlive's spec, section
+4](../crates/sqlive/SPEC.md#4-what-a-statement-reads)). The compiler returns
+the setup's fingerprint and the view part's piece of it apart, and the script
+merges the two, since the setup alone lacks the views:
+
+```rust
+fs::write(out.join("views.sql"), &output.view_part.sql)?;
+let mut fingerprint = output.fingerprint;
+fingerprint.merge(&output.view_part.piece)?;
+fs::write(out.join("schema_fingerprint.json"), fingerprint.encode())?;
+```
+
+The app includes the text and passes it to `CovenBuilder::compiled_schema`
+([api.md E1](api.md#e1-opening)). Each open of the store then checks the store's
+whole schema against it once, before any compiled read runs: a writable open, a
+read-only open and an open that migrates. A store that shows any entry otherwise
+fails the open with `CompiledSchemaDiffers`, which names each one, such as
+`table notes differs` or `index notes_title only in the build`. A store whose
+migration leaves out the view part fails the open the same way, and the error
+names each view as only in the build. A comment or a change of whitespace in a CREATE text changes
+nothing. Coven's own objects and functions count only when the fingerprint lists
+them (Appendix C.1).
 
 An open that migrates checks the schema the migrations leave, inside their
 transaction, before the app's before-commit functions run (§9.4), so those
@@ -13829,7 +13852,7 @@ document:
 | `sqlive-reads` | what a SELECT reads, known without running it: the footprint that narrows each table it reads, the compiled footprint that a build ships with a statement, the schema fingerprint that a build ships and a database's open checks its whole schema against, the read report, the values a plan compares, and the schema probe, an in-memory database of a schema's tables that a build tool prepares SQL on and asks what a live query of it depends on. It uses no async runtime | §4 |
 | `sqlive` | SQLite connections judged by a host's policy, their write transactions and what each commit changed, the rows each live query's read depends on as a commit changes them, the live queries and change watches a commit wakes, each database's writer, readers and upkeep threads, the handle whose failure ends every later call, and the error its calls return | §4 |
 | `sqlive-compose-macros` | the `fragment!`, `read!` and `write!` macros, each of which includes the Rust the compiler wrote for its call | [sqlive-compose](../crates/sqlive-compose/SPEC.md) §10 |
-| `sqlive-compose` | an app's reads and writes written as SQL fragments and spreads, and the compiler that an app's build script runs: it composes each read and write into one statement, checks it against the schema through sqlive-reads' schema probe, builds each read's footprint, writes the types of its parameters and rows, and reports each call it compiled with its name, location, SQL and the tables its own SQL reads | [sqlive-compose](../crates/sqlive-compose/SPEC.md) |
+| `sqlive-compose` | an app's reads and writes written as SQL fragments and spreads, and the compiler that an app's build script runs: it composes each read and write into one statement, writes each fragment that reads no input as a view of the app's schema, checks each statement against the schema through sqlive-reads' schema probe, builds each read's footprint, writes the types of its parameters and rows, and reports each call it compiled with its name, location, SQL and the tables its own SQL reads | [sqlive-compose](../crates/sqlive-compose/SPEC.md) |
 | `coven-foundation` | the clock, the id source, atomic file writes, the store's directory and its lock, watching the device's network, reporting a panic in coven's work to the app's bug sink, and a runtime shutting down into a value | §6.7, §7, §10, §19.3, api.md E1, E15 |
 | `coven-crypto` | ciphers, sealed boxes, derived keys, file keys, member keys and their custody | §12 |
 | `coven-merge` | timestamps, the merged state, the removal rules and lost values, as functions with no I/O | §7, §8, §15 |

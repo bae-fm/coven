@@ -1446,8 +1446,10 @@ A lookup also reads each partner that is a subquery once. Its conditions can
 name one subquery many times: a comparison by `IS` names its partner twice, once
 for its values and once for a NULL among them, and each level of a chain of
 lookups names the levels below it again. A relation that sqlive-compose hands a
-fragment is such a subquery, and when the relation is itself a fragment that
-takes its keys through a relation, the subquery holds a `WITH` of its own.
+fragment is a WITH entry of the statement, which sqlive reads as such a
+subquery: a partner that a CTE gives is a subquery that holds the CTE in a
+`WITH` of its own, with each CTE it reads, such as the entry of a fragment that
+gives the relation its keys.
 sqlive writes each such partner once, as a `MATERIALIZED` CTE at the
 head of the lookup, and every condition that names it reads that CTE. A
 lookup that wrote the subquery out at each name would read it once for each,

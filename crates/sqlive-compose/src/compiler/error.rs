@@ -388,6 +388,20 @@ pub enum Cause {
         /// The fragments in the circle, from the first back to it.
         chain: Vec<String>,
     },
+    /// Two dependencies' manifests give one crate's view part otherwise.
+    #[error("the dependencies' manifests give the crate {crate_name} two view parts")]
+    ViewPartsDiffer {
+        /// The crate.
+        crate_name: String,
+    },
+    /// A dependency's view part fails on the schema.
+    #[error("the view part of {crate_name} fails on the schema: {}", sqlite_message(.error))]
+    ViewPart {
+        /// The crate whose view part it is.
+        crate_name: String,
+        /// What SQLite says.
+        error: sqlive_reads::SqliteError,
+    },
     /// A dependency's manifest isn't a manifest.
     #[error("can't read a dependency's manifest: {0}")]
     ManifestRead(serde_json::Error),

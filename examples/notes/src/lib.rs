@@ -2,17 +2,32 @@
 //! statement is a `coven::read!` or `coven::write!` that the build script
 //! checks and compiles, and this crate depends on `coven` alone to run them.
 
-use coven::{CovenError, CovenHandle, CovenResult, LiveQuery, SqlRead, SqlWrite, UuidText};
+use coven::{
+    CovenError, CovenHandle, CovenResult, LiveQuery, Migration, SqlRead, SqlWrite, UuidText,
+};
 
 /// The app's schema, which its one migration runs and its build compiles the
 /// statements against.
 pub const SCHEMA: &str = include_str!("../schema.sql");
 
+/// The views the build wrote of the app's fragments that read no input, which
+/// its one migration runs after `SCHEMA`.
+pub const VIEWS: &str = include_str!(concat!(env!("OUT_DIR"), "/views.sql"));
+
 /// The fingerprint of the schema the build compiled the statements against,
-/// coven's part and `SCHEMA`, which the app opens its store with
+/// coven's part, `SCHEMA` and `VIEWS`, which the app opens its store with
 /// (`CovenBuilder::compiled_schema`).
 pub const SCHEMA_FINGERPRINT: &str =
     include_str!(concat!(env!("OUT_DIR"), "/schema_fingerprint.json"));
+
+/// The app's one migration: its schema, then the views of its fragments.
+pub fn migration() -> Migration {
+    Migration::addition_with(1, "initial", |context| {
+        context.execute_batch(SCHEMA)?;
+        context.execute_batch(VIEWS)?;
+        Ok(())
+    })
+}
 
 coven::fragment!(
     Note,

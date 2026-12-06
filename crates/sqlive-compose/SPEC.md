@@ -118,19 +118,33 @@ sqlive_compose::read!(IssuePage(issue: Option<IssueId>), r#"
 "#);
 ```
 
-The compiler replaces each spread with the fragment's SQL as a subquery:
+None of these fragments reads a value from outside, so the compiler writes each
+as a view of the app's schema, named for its crate and its name in lowercase.
+Each crate's views are its *view part*, which the app runs as part of its schema
+(section 10):
+
+```sql
+-- the view part of issues
+CREATE VIEW issues__issue AS SELECT i.id AS issue_id, i.project_id, i.number, i.title,
+    i.state, i.author_id, i.assignee_id, i.opened_at FROM issues AS i;
+CREATE VIEW issues__project AS SELECT j.id AS project_id, j.name FROM projects AS j;
+-- the view part of people
+CREATE VIEW people__person AS SELECT p.id AS person_id, p.name, p.photo FROM people AS p;
+```
+
+The compiler replaces each spread with the name of its fragment's view:
 
 ```sql
 SELECT issue.*, author.*, project.*
-FROM (SELECT i.id AS issue_id, i.project_id, i.number, i.title, i.state,
-             i.author_id, i.assignee_id, i.opened_at
-      FROM issues AS i) AS issue
-JOIN (SELECT p.id AS person_id, p.name, p.photo
-      FROM people AS p) AS author ON author.person_id = issue.author_id
-JOIN (SELECT j.id AS project_id, j.name
-      FROM projects AS j) AS project ON project.project_id = issue.project_id
+FROM issues__issue AS issue
+JOIN people__person AS author ON author.person_id = issue.author_id
+JOIN issues__project AS project ON project.project_id = issue.project_id
 WHERE issue.issue_id = :issue
 ```
+
+So the SQL of such a fragment appears once in the app's schema, however many
+reads spread it. Section 3 shows where the SQL of a fragment that reads values
+from outside goes.
 
 The compiler also generates the row type, which holds one field for each spread,
 typed as that fragment's type:
@@ -230,9 +244,32 @@ gives the rules in full.
 
 ### As a table
 
-A fragment with no parent row stands wherever SQL allows a subquery in `FROM`.
-The issue page spreads three that way. The spread takes an alias, and the
-statement selects the fragment's columns with `alias.*`.
+A fragment with no parent row stands as a table in `FROM`. The issue page
+spreads three that way. The spread takes an alias, and the statement selects
+the fragment's columns with `alias.*`.
+
+The spread names a table that holds the fragment's SQL once. A fragment with no
+parameter and no relation is a view of the app's schema, as at the top of this
+document. A fragment with parameters or relations can't be a view: SQLite
+refuses a parameter in a view, and each spread can give a relation other rows.
+So the compiler adds the fragment to the statement as a *WITH entry*, named for
+its crate, its name and a number, with the values the spread binds inside it,
+so that SQLite filters by them first. Each spread in the statement that binds
+the same values reads that one entry (section 4). A read of the projects that
+hold an open issue spreads `ProjectsWith`:
+
+```sql
+SELECT project.* FROM @issues::ProjectsWith(state: :state) AS project
+```
+
+```sql
+WITH issues__ProjectsWith__1 AS (
+    SELECT j.id AS project_id, j.name
+    FROM projects AS j
+    WHERE EXISTS (SELECT 1 FROM issues AS i
+                  WHERE i.project_id = j.id AND i.state = :state))
+SELECT project.* FROM issues__ProjectsWith__1 AS project
+```
 
 An issue need not have an assignee, so a read that shows one uses a `LEFT JOIN`.
 When no row joins, the row type's field is `None`:
@@ -435,22 +472,39 @@ sqlive_compose::read!(OpenLabelUse(project: ProjectId), r#"
 "#);
 ```
 
-The compiler gives the fragment the relation as a CTE, whose name holds the
-crate, the fragment and the relation:
+The compiler gives the relation's rows a WITH entry of their own, whose name
+holds the crate, the fragment, the relation and a number, and which lists the
+relation's columns. The fragment's entry reads that entry where its SQL names
+the relation. `OpenIssueIds` reads a parameter, so it is an entry too, and the
+statement takes the three in one WITH, each after the entries it reads:
 
 ```sql
+WITH issues__OpenIssueIds__1 AS (
+         SELECT i.id AS issue_id
+         FROM issues AS i
+         WHERE i.project_id = :project AND i.state = 'open'),
+     labels__LabelUse__chosen__1 (issue_id) AS (
+         SELECT * FROM issues__OpenIssueIds__1),
+     labels__LabelUse__1 AS (
+         SELECT l.id AS label_id, l.name, count(*) AS uses
+         FROM labels__LabelUse__chosen__1 AS chosen
+         JOIN issue_labels AS il ON il.issue_id = chosen.issue_id
+         JOIN labels AS l ON l.id = il.label_id
+         GROUP BY l.id)
 SELECT used.*
-FROM (WITH labels__LabelUse__chosen (issue_id) AS (
-          SELECT i.id AS issue_id
-          FROM issues AS i
-          WHERE i.project_id = :project AND i.state = 'open')
-      SELECT l.id AS label_id, l.name, count(*) AS uses
-      FROM labels__LabelUse__chosen AS chosen
-      JOIN issue_labels AS il ON il.issue_id = chosen.issue_id
-      JOIN labels AS l ON l.id = il.label_id
-      GROUP BY l.id) AS used
+FROM labels__LabelUse__1 AS used
 ORDER BY used.uses DESC, used.label_id
 ```
+
+Two spreads of `LabelUse` whose rows are the same SQL, token by token, read one
+entry for the rows and one for the fragment.
+
+Rows that read a column of a row around the spread, such as a subquery that
+names an alias of the query the spread stands in, can't be an entry at the top
+of the statement, where that row is out of reach. The compiler then keeps the
+spread where it stands, as a subquery in parentheses whose own WITH gives the
+fragment the rows. It tells such rows by preparing them at the top of the
+statement, after its entries: SQLite refuses a name it can't reach there.
 
 ## 4. Fragments inside fragments
 
@@ -525,34 +579,62 @@ sqlive_compose::read!(
 ```
 
 The compiler expands the innermost spreads first. When it compiles the issues
-crate, it puts the SQL of `Person`, `IssueLabels` and `UnreadCount` into
-`IssueListItem`. When it compiles the tracker crate, it puts the expanded
-`IssueListItem` into `IssueList`:
+crate, it puts the name of `Person`'s view and the SQL of `IssueLabels` and
+`UnreadCount`, which read the row of `i`, into `IssueListItem`. `IssueListItem`
+reads a parameter, so when the compiler compiles the tracker crate, it puts the
+expanded `IssueListItem` in a WITH entry of `IssueList`:
 
 ```sql
+WITH issues__IssueListItem__1 AS (
+    SELECT i.id AS issue_id, i.project_id, i.number, i.title, i.state,
+           assignee.*,
+           (SELECT json_group_array(json_object(
+                       'name', l.name,
+                       'hidden', json(iif(l.hidden, 'true', 'false')))
+                       ORDER BY l.name) AS labels
+            FROM issue_labels AS il
+            JOIN labels AS l ON l.id = il.label_id
+            WHERE il.issue_id = i.id) AS labels,
+           (SELECT count(*) AS unread
+            FROM comments AS c
+            WHERE c.issue_id = i.id
+              AND c.written_at > COALESCE((SELECT r.read_at FROM comment_reads AS r
+                                           WHERE r.issue_id = c.issue_id
+                                             AND r.person_id = :me), 0)) AS unread
+    FROM issues AS i
+    LEFT JOIN people__person AS assignee ON assignee.person_id = i.assignee_id)
 SELECT item.*
-FROM (SELECT i.id AS issue_id, i.project_id, i.number, i.title, i.state,
-             assignee.*,
-             (SELECT json_group_array(json_object(
-                         'name', l.name,
-                         'hidden', json(iif(l.hidden, 'true', 'false')))
-                         ORDER BY l.name) AS labels
-              FROM issue_labels AS il
-              JOIN labels AS l ON l.id = il.label_id
-              WHERE il.issue_id = i.id) AS labels,
-             (SELECT count(*) AS unread
-              FROM comments AS c
-              WHERE c.issue_id = i.id
-                AND c.written_at > COALESCE((SELECT r.read_at FROM comment_reads AS r
-                                             WHERE r.issue_id = c.issue_id
-                                               AND r.person_id = :me), 0)) AS unread
-      FROM issues AS i
-      LEFT JOIN (SELECT p.id AS person_id, p.name, p.photo
-                 FROM people AS p) AS assignee
-             ON assignee.person_id = i.assignee_id) AS item
+FROM issues__IssueListItem__1 AS item
 WHERE item.project_id = :project AND item.state = :state
 ORDER BY item.number DESC
 ```
+
+A fragment that reads no value from outside and spreads another such fragment
+becomes a view that names the other's view. Each crate's view part lists its
+views in an order where each comes after the views it names.
+
+The entries that a fragment's spreads add stay apart from its SQL. Each
+fragment that is no view carries its SQL with the WITH entries that SQL reads,
+and a statement that spreads it adds those entries to its own WITH, beside the
+entries of its own spreads. So the entries of one statement count each distinct
+set of values once, however deep the spreads that bind them. A statement that
+spreads `ProjectsWith(state: :state)` and also a fragment whose SQL spreads
+`ProjectsWith` with its own parameter, which the statement binds to `:state`,
+holds one entry for `ProjectsWith`, which both read. A spread that binds
+`:other` instead adds `issues__ProjectsWith__2`. The compiler compares two
+spreads by the values they bind and by the SQL of the rows they give each
+relation, token by token, and never merges two fragments.
+
+A fragment that reads a parent row stays where its spread stands, and so does a
+spread whose relation reads a row around it (section 3), since a WITH entry at
+the top of the statement can't see that row. A spread inside such a fragment
+still adds its entry at the top: a WITH entry is visible in every subquery of
+its statement.
+
+A view holds the entries of its own spreads in its own WITH, since a statement
+that reads the view doesn't reach inside it. Each of their names starts with
+the view's name, such as `issues__open__labels__LabelUse__1` in the view of a
+fragment `Open` of the issues crate.
 
 Every spread binds each of the fragment's parameters to a `:parameter` of the
 statement around it, and the compiler rewrites the fragment's parameter to that
@@ -562,10 +644,14 @@ composed statement reads `:me`. However many fragments need the person, the
 statement has one `:me`, and the request binds that value once.
 
 The compiler also renames each CTE that a fragment declares to
-`<crate>__<fragment>__<cte>`, as it names a relation, so that no two fragments'
-CTEs share a name. The long name also keeps a CTE apart from the names inside a
-view that sqlive reads whole. sqlive can't tell the reads through two equal
-names apart, and then narrows neither ([sqlive's spec, section
+`<crate>__<fragment>__<cte>`, so that no two fragments' CTEs share a name. A
+WITH entry's name ends with a number, which no CTE's name can start with, so no
+CTE takes an entry's name. A view's name joins its crate and its fragment by a
+double underscore, so an app's table takes it only by such a name. The long
+names also keep the names of a statement apart from the names inside a view that
+sqlive reads whole, and the view's name in front of its entries' names does that
+for entries. sqlive can't tell the reads through two equal names apart, and then
+narrows neither ([sqlive's spec, section
 8](../sqlive/SPEC.md#subqueries-in-from-ctes-and-views)).
 
 A crate spreads the fragments of the crates it depends on directly. Within one
@@ -847,7 +933,9 @@ issues/src/lib.rs:40:1: issues::A spreads itself: issues::A, issues::B, issues::
 ```
 
 **Prepare.** SQLite prepares each fragment on its own and each composed read and
-write.
+write. A fragment that reads no value from outside becomes a view of the
+in-memory database once it prepares, so the fragments and statements that the
+compiler prepares after it read the view.
 The compiler prepares a fragment with a parent row with each `@parent.column`
 written as a subquery that reads that column of the parent table, so the
 fragment's own columns keep their tables and types. It prepares a fragment with
@@ -1156,7 +1244,7 @@ SELECT issue.* FROM @issues::Issue AS issue
 ```
 
 ```text
-warning: tracker/src/all_issues.rs:5:1: AllIssues reads every row of issues in @issues::Issue, spread at line 1, column 21 of its SQL: nothing narrows `i`
+warning: tracker/src/all_issues.rs:5:1: AllIssues reads every row of issues in `issues__issue`: nothing narrows `i`
 ```
 
 A line and a column count from 1 in the text of the call's SQL, and a column
@@ -1164,12 +1252,15 @@ counts characters. The warning says where a place is in one of three ways:
 
 - Where the call's own SQL names the table, it gives the line and column of the
   name: `at line 3, column 34 of its SQL`.
-- Where a spread brings the name, in its fragment's SQL or in SQL that its
-  arguments write, it gives the spread's marker and the marker's line and
-  column, as above. So two such places of one spread give two warnings that
-  name the same spread.
-- Where a view's SQL names the table, it gives the view, or the CTE of the
-  view's SQL that names it: ``in `assignees` ``.
+- Where a spread brings the name, in the WITH entry or the subquery of its
+  fragment or in SQL that its arguments write, it gives the spread's marker and
+  the marker's line and column: `in @issues::ProjectsWith, spread at line 1,
+  column 23 of its SQL`. So two such places of one spread give two warnings
+  that name the same spread, and an entry that several spreads read gives its
+  warnings at the first of them.
+- Where a view's SQL names the table, the view of a fragment among them, it
+  gives the view, or the CTE of the view's SQL that names it, as above or
+  ``in `assignees` ``.
 
 A CTE of the SQL that a read runs gives one warning for each place it reads a
 table whole, however many names read the CTE.
@@ -1445,7 +1536,24 @@ crate that isn't one Rust identifier fails the build. When everything passes, it
 - the setup step's schema fingerprint, whole (`fingerprint`) and in pieces
   (`pieces`): one piece of the database before the setup, one for each function
   and each collation, and one for each SQL text ([sqlive's
-  spec](../sqlive/SPEC.md), section 4).
+  spec](../sqlive/SPEC.md), section 4);
+- the crate's *view part* (`view_part`): a `CREATE VIEW` statement for each of
+  its fragments that reads no value from outside, each after the views it
+  names; the view part's piece of the schema fingerprint, which lists those
+  views; and the names of the setup step's functions and collations that the
+  view part calls.
+
+`compile_crate` runs the setup step on its in-memory database, then the view
+part of each crate that the manifests give, in their order. It writes the
+crate's own views as their fragments compile, runs each, and then compiles the
+crate's reads and writes. The program runs the same SQL in its database: it
+runs each crate's view part after its setup and after the view parts of the
+crates that crate depends on. Each crate's build script hands its view part and
+its piece to the program, as it hands on its manifest, and the program merges
+each piece into the fingerprint it passes as its database opens. A database
+without the views, or with other views, then fails to open. A program whose
+database holds only some of its parts registers the functions and collations a
+view part calls along with that view part.
 
 `pieces_after` takes a setup step and SQL texts that run after the setup's own,
 and returns the piece of each of those texts. A program whose database runs a
@@ -1463,8 +1571,9 @@ collation, that the program registers on its database. It also lists the views
 and tables that only the handle that writes the database reads (`writer_only`,
 section 5). SQLite fails to prepare a statement that names an unknown function
 or collation, so the compiler registers a stand-in under each of those names.
-The program passes the setup's fingerprint as its database opens, and the open
-checks the database's whole schema against it before any read runs: the open
+The program passes the setup's fingerprint, with the pieces of the view parts
+merged in, as its database opens, and the open checks the database's whole
+schema against it before any read runs: the open
 fails when the database shows a table, index, view, trigger, function or
 collation otherwise than the compiler's setup did ([sqlive's
 spec](../sqlive/SPEC.md), section 4). So the setup step lists every function
@@ -1488,13 +1597,21 @@ pub fn setup() -> Setup {
 
 **A crate hands its fragments to the crates that spread them** through a
 *manifest*, a JSON text that holds each fragment's Rust path, parameters, parent
-table and relations, its expanded SQL, how many columns it returns, the positions
-of the columns that each of its rows holds a value in, the first of which tells
-a missing row from a row, and whether it always returns one row.
+table and relations, how many columns it returns, the positions of the columns
+that each of its rows holds a value in, the first of which tells a missing row
+from a row, and whether it always returns one row. For each fragment it also
+holds the fragment's class: a view, with the view's name; a WITH entry; or a
+fragment that stays where it stands. A fragment that is no view comes with its
+SQL, every spread expanded, and the WITH entries that SQL reads, each after the
+entries it reads (section 4). The manifest also holds the crate's view part,
+after the view parts of the crates it depends on, by crate. Two manifests that
+give one crate's view part otherwise fail the build.
+
 Because the SQL is expanded already, a crate needs only the manifests of the
 crates it depends on directly: the manifest of `issues` holds `IssueListItem`
-with the SQL of `UnreadCount` inside it, and the tracker crate composes
-`IssueList` without the manifest of `comments`.
+with the SQL of `UnreadCount` inside it, and the view part of `people`, so the
+tracker crate composes `IssueList` without the manifests of `comments` and
+`people`.
 
 Cargo passes on the manifest's path. A crate that sets `links`, as `issues` does
 above, can print metadata from its build script, and Cargo runs that script
@@ -1546,7 +1663,10 @@ fn main() {
     for warning in &output.warnings {
         println!("cargo::warning={}", text_of_warning(warning));
     }
-    // The app passes this text to its database as it opens.
+    // The app runs this crate's view part in its schema, and passes the
+    // fingerprint with each crate's view part merged in as its database opens.
+    fs::write(out.join("views.sql"), &output.view_part.sql).unwrap();
+    fs::write(out.join("view_piece.json"), output.view_part.piece.encode()).unwrap();
     fs::write(out.join("schema_fingerprint.json"), output.fingerprint.encode()).unwrap();
     // Offer this crate's own fragments to the crates that depend on it.
     let manifest = out.join("fragments.json");
@@ -1618,6 +1738,19 @@ sqlive_compose::write!(LabelOpenIssues(project: ProjectId, label: LabelId), r#"
     SELECT open_issue.issue_id, :label
     FROM @issues::OpenIssueIds(project: :project) AS open_issue
 "#);
+```
+
+A write takes the WITH entries of its spreads before its INSERT, REPLACE, UPDATE
+or DELETE, in one WITH with its own CTEs, as a read does:
+
+```sql
+WITH issues__OpenIssueIds__1 AS (
+    SELECT i.id AS issue_id
+    FROM issues AS i
+    WHERE i.project_id = :project AND i.state = 'open')
+INSERT OR IGNORE INTO issue_labels (issue_id, label_id)
+SELECT open_issue.issue_id, :label
+FROM issues__OpenIssueIds__1 AS open_issue
 ```
 
 The table that an UPDATE, a DELETE or an INSERT changes is a `FROM` item for the
@@ -1770,5 +1903,9 @@ rest of the statement, so the compiler warns and the build goes on.
 | `fragment!(Person …)` | `Person`, with `read`, and one struct for each JSON shape |
 | `read!(IssuePage …)` | `IssuePage::SQL`, `IssuePageParams` with its `Statement`, `Returning` and `Read` impls, `IssuePageRow` |
 | `write!(OpenIssue …)` | `OpenIssue::SQL`, `OpenIssueParams` with its `Statement` impl and its `Write` impl, or its `Returning` and `WriteReturning` impls, and `OpenIssueRow` when it returns columns |
-| A CTE or a relation of a fragment | `<crate>__<fragment>__<name>` |
+| A fragment that reads no value from outside | the view `<crate>__<fragment>`, lowercase, in the crate's view part |
+| A fragment with parameters or relations, for the `k`th distinct set of values a statement's spreads bind it to | the WITH entry `<crate>__<fragment>__<k>` |
+| A fragment's relation, for the `k`th distinct rows a statement's spreads give it | the WITH entry `<crate>__<fragment>__<relation>__<k>` |
+| A WITH entry inside a view | the entry's name after `<view>__` |
+| A CTE of a fragment | `<crate>__<fragment>__<name>` |
 | The file of either macro | `OUT_DIR/sqlive_compose/<Name>.rs` |

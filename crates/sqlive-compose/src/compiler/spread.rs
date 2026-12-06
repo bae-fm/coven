@@ -1,13 +1,17 @@
 //! Spreads: the `@path::Fragment` markers of a call's SQL, replaced by the
-//! SQL of the fragments they name (`SPEC.md`, sections 3 and 4).
+//! views, WITH entries or subqueries of the fragments they name (`SPEC.md`,
+//! sections 3 and 4).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
 
+use sqlive_reads::SchemaProbe;
+
 use super::core::{alias_at, matching};
+use super::entries::{hole, Entries};
 use super::error::Cause;
 use super::lex::{self, Kind, Token};
-use super::model::Record;
+use super::model::{Class, Entry, Record};
 use super::rename::renamed;
 
 /// The fragments a call may spread, by the Rust path of their types.
@@ -79,10 +83,20 @@ pub(crate) struct Expansion {
     pub(crate) placed: Vec<Placed>,
     /// Each spread's range in the SQL before, and the text that replaces it.
     pub(crate) edits: Vec<(Range<usize>, String)>,
+    /// For each of `edits`, the positions of the entries its spread added.
+    pub(crate) added: Vec<Range<usize>>,
     /// The SQL before, as a SELECT the parser reads that holds what it
     /// writes and none of its fragments' SQL: each spread is a subquery of
     /// its relations' arguments, and each `@parent.column` is NULL.
     pub(crate) own: String,
+}
+
+/// What expanding a call's spreads reads: the fragments it may spread, the
+/// schema it prepares a relation's rows on, and the name of the call.
+pub(crate) struct Spreads<'a> {
+    pub(crate) registry: &'a Registry,
+    pub(crate) probe: &'a SchemaProbe,
+    pub(crate) concerns: &'a str,
 }
 
 /// The paths the markers of `sql` name, as written, and not `@parent`.
@@ -110,17 +124,20 @@ struct Argument {
     single: Option<Single>,
 }
 
-/// `sql` with each spread replaced by the SQL of its fragment as a subquery.
+/// `sql` with each spread replaced as its fragment's class says: a view's
+/// name, the name of a WITH entry that `entries` holds, or a subquery.
 /// `takes_parent` says that the SQL belongs to a fragment that reads a parent
 /// row, so `@parent.column` is its marker for one.
 pub(crate) fn expand(
-    registry: &Registry,
-    concerns: &str,
+    spreads: &Spreads<'_>,
+    entries: &mut Entries,
     takes_parent: bool,
     sql: &str,
 ) -> Result<Expansion, Cause> {
+    let concerns = spreads.concerns;
     let tokens = lex::tokens(sql);
     let mut edits = Vec::new();
+    let mut added = Vec::new();
     let mut own = Vec::new();
     let mut placed = Vec::new();
     let mut index = 0;
@@ -153,8 +170,8 @@ pub(crate) fn expand(
                 text: token.text(sql).to_owned(),
             });
         }
-        let key = registry.key(written);
-        let record = registry.get(&key).ok_or_else(|| Cause::UnknownFragment {
+        let key = spreads.registry.key(written);
+        let record = spreads.registry.get(&key).ok_or_else(|| Cause::UnknownFragment {
             concerns: concerns.to_owned(),
             path: written.to_owned(),
         })?;
@@ -171,15 +188,17 @@ pub(crate) fn expand(
             next = close + 1;
         }
         let alias = alias_at(sql, &tokens, next, tokens.len()).map(|(alias, _)| alias);
-        let (text, place, relations) = instantiate(registry, concerns, record, &arguments)?;
+        let first = entries.len();
+        let (text, place, relations) = instantiate(spreads, entries, record, &arguments)?;
         edits.push((token.range.start..end, text));
+        added.push(first..entries.len());
         let written: String = relations.iter().map(|relation| format!(", {relation}")).collect();
         own.push((token.range.start..end, format!("(SELECT 1{written})")));
         placed.push(Placed { alias, record: record.clone(), place });
         index = next;
     }
     let own = lex::apply(sql, &own);
-    Ok(Expansion { sql: lex::apply(sql, &edits), placed, edits, own })
+    Ok(Expansion { sql: lex::apply(sql, &edits), placed, edits, added, own })
 }
 
 fn arguments_of(
@@ -229,12 +248,12 @@ fn arguments_of(
     Ok(arguments)
 }
 
-/// The SQL of `record` as a subquery for the spread whose arguments are
-/// `arguments`, the alias that gives its parent row, and the `own` SQL of
-/// each relation's argument.
+/// The text that stands for the spread of `record` whose arguments are
+/// `arguments`, how it stands, and the `own` SQL of each relation's argument.
+/// The entries the spread reads go in `entries`.
 fn instantiate(
-    registry: &Registry,
-    concerns: &str,
+    spreads: &Spreads<'_>,
+    entries: &mut Entries,
     record: &Record,
     arguments: &[Argument],
 ) -> Result<(String, Place, Vec<String>), Cause> {
@@ -286,35 +305,126 @@ fn instantiate(
             }
         }
     }
-    let mut ctes = Vec::new();
+    let prefix = record_prefix(&record.path);
+    // The name each name of the fragment's SQL takes in this spread, by the
+    // name, lowercase.
+    let mut names = BTreeMap::new();
+    // The CTEs of the spread's own WITH, which read a row around it, and
+    // their names, lowercase.
+    let mut inline = Vec::new();
+    let mut inline_names = BTreeSet::new();
     let mut written = Vec::new();
     for relation in &record.relations {
         let argument = find(&relation.name).ok_or_else(|| Cause::MissingRelation {
             fragment: fragment.clone(),
             relation: relation.name.clone(),
         })?;
-        let Expansion { sql: rows, own, .. } = expand(registry, concerns, false, &argument.value)?;
+        let bad =
+            || Cause::BadArgument { fragment: fragment.clone(), argument: relation.name.clone() };
+        let Expansion { sql: rows, own, .. } = expand(spreads, entries, false, &argument.value)?;
         written.push(own);
-        if !rows.trim_start().starts_with('(') {
-            return Err(Cause::BadArgument { fragment, argument: relation.name.clone() });
-        }
-        let columns: Vec<&str> = relation.columns.iter().map(|(name, _)| name.as_str()).collect();
-        ctes.push(format!(
-            "{} ({}) AS {rows}",
-            renamed(&record_prefix(&record.path), &relation.name),
-            columns.join(", ")
-        ));
+        let rows = rows_of(&rows).ok_or_else(bad)?;
+        let local = renamed(&prefix, &relation.name);
+        let columns: Vec<String> = relation.columns.iter().map(|(name, _)| name.clone()).collect();
+        let name = if reads_around(spreads.probe, entries, &rows) {
+            let name = entries.fresh(&local);
+            inline.push(
+                Entry {
+                    prefix: local.clone(),
+                    name: name.clone(),
+                    columns: Some(columns),
+                    sql: rows,
+                }
+                .text(),
+            );
+            inline_names.insert(name.to_ascii_lowercase());
+            name
+        } else {
+            entries.add(&local, Some(columns), &rows, &[])
+        };
+        names.insert(local.to_ascii_lowercase(), name);
     }
-    let body = substitute(&record.sql, &bindings, parent.as_ref().map(|(raw, _, _)| raw.as_str()));
-    let place = match parent {
-        Some((_, parent, table)) => Place::Value { parent, table },
+    let parent_alias = parent.as_ref().map(|(raw, _, _)| raw.as_str());
+    let place = match &parent {
+        Some((_, parent, table)) => Place::Value { parent: parent.clone(), table: table.clone() },
         None => Place::Table,
     };
-    Ok((format!("({})", with_ctes(&ctes, &body)), place, written))
+    let body = match &record.class {
+        Class::View { name } => return Ok((name.clone(), place, written)),
+        Class::Entry(body) | Class::Inline(body) => body,
+    };
+    for need in &body.needs {
+        let sql = remap(&substitute(&need.sql, &bindings, None), &names);
+        let name = if names_any(&sql, &inline_names) {
+            let name = entries.fresh(&need.prefix);
+            let entry = Entry { name: name.clone(), sql, ..need.clone() };
+            inline.push(entry.text());
+            inline_names.insert(name.to_ascii_lowercase());
+            name
+        } else {
+            entries.add(&need.prefix, need.columns.clone(), &sql, &[])
+        };
+        names.insert(need.name.to_ascii_lowercase(), name);
+    }
+    let sql = substitute(&body.sql, &bindings, parent_alias);
+    if matches!(record.class, Class::Entry(_)) && inline.is_empty() {
+        for (index, fresh) in body.inline.iter().enumerate() {
+            names.insert(fresh.name.to_ascii_lowercase(), hole(index));
+        }
+        let holes: Vec<String> = body.inline.iter().map(|fresh| fresh.prefix.clone()).collect();
+        let name = entries.add(&prefix, None, &remap(&sql, &names), &holes);
+        return Ok((name, place, written));
+    }
+    for fresh in &body.inline {
+        names.insert(fresh.name.to_ascii_lowercase(), entries.fresh(&fresh.prefix));
+    }
+    Ok((format!("({})", with_ctes(&inline, &remap(&sql, &names))), place, written))
 }
 
-/// The prefix of the CTE names of the fragment at `path`: its crate and its
-/// name.
+/// The SELECT of a relation's rows, `rows`: the SQL inside a subquery in
+/// parentheses, or one that reads all of the view or entry a spread names.
+fn rows_of(rows: &str) -> Option<String> {
+    let tokens = lex::tokens(rows);
+    let first = tokens.first()?;
+    if first.is_symbol(rows, '(') {
+        let close = matching(rows, &tokens, 0)?;
+        return (close == tokens.len() - 1)
+            .then(|| rows[first.range.end..tokens[close].range.start].trim().to_owned());
+    }
+    (tokens.len() == 1 && first.kind == Kind::Word).then(|| format!("SELECT * FROM {rows}"))
+}
+
+/// Whether the SELECT `rows` reads a row around the spread, so that it can't
+/// be a WITH entry at the top: SQLite fails to prepare it there, after the
+/// entries the statement holds.
+fn reads_around(probe: &SchemaProbe, entries: &Entries, rows: &str) -> bool {
+    let alone = with_ctes(&entries.declared(), &format!("SELECT * FROM ({rows})"));
+    probe.prepare(&alone).is_err()
+}
+
+/// `sql` with each name that `names` gives a new name for replaced by it.
+fn remap(sql: &str, names: &BTreeMap<String, String>) -> String {
+    let tokens = lex::tokens(sql);
+    let edits: Vec<(Range<usize>, String)> = tokens
+        .iter()
+        .filter(|token| token.kind == Kind::Word)
+        .filter_map(|token| {
+            let name = names.get(&token.text(sql).to_ascii_lowercase())?;
+            Some((token.range.clone(), name.clone()))
+        })
+        .collect();
+    lex::apply(sql, &edits)
+}
+
+/// Whether `sql` names one of `names`, which are lowercase.
+fn names_any(sql: &str, names: &BTreeSet<String>) -> bool {
+    lex::tokens(sql).iter().any(|token| {
+        token.kind == Kind::Word && names.contains(&token.text(sql).to_ascii_lowercase())
+    })
+}
+
+/// The prefix of the names of the fragment at `path`, its CTEs' and its WITH
+/// entries': its crate and its name.
 pub(crate) fn record_prefix(path: &str) -> String {
     let crate_name = path.split("::").next().unwrap_or(path);
     let name = path.rsplit("::").next().unwrap_or(path);

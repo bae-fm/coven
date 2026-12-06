@@ -1,16 +1,41 @@
 use super::*;
-use coven::{Coven, Migration, RowIdentity, SyncedTable};
+use coven::{Coven, DbError, RowIdentity, StoreCreationError, SyncedTable};
 
-/// A new store with the app's schema, in a folder of its own.
-async fn store(root: &std::path::Path) -> CovenHandle {
+/// A new store that `migration` makes, in a folder of its own, opened with
+/// the fingerprint of the schema the build compiled against.
+async fn store_of(
+    root: &std::path::Path,
+    migration: Migration,
+) -> Result<CovenHandle, StoreCreationError> {
     Coven::in_memory(root.into())
         .builder()
         .synced_tables(vec![SyncedTable::new("notes", RowIdentity::IndependentUuid)])
-        .migrations(vec![Migration::addition(1, "initial", SCHEMA)])
+        .migrations(vec![migration])
         .compiled_schema(&[SCHEMA_FINGERPRINT])
         .create_store("Household", "Ana's phone", "Ana", |_| "Private".into(), &[], |_, _| Ok(()))
         .await
-        .unwrap()
+}
+
+/// A new store with the app's schema, in a folder of its own.
+async fn store(root: &std::path::Path) -> CovenHandle {
+    store_of(root, migration()).await.unwrap()
+}
+
+/// The build's fingerprint lists the view of the app's fragment, so a store
+/// whose migration runs the schema without the views fails to open.
+#[tokio::test]
+async fn a_store_without_the_fragments_view_is_refused_at_open() {
+    let root = tempfile::tempdir().unwrap();
+    let schema_alone = Migration::addition(1, "initial", SCHEMA);
+    match store_of(root.path(), schema_alone).await {
+        Err(StoreCreationError::Store(CovenError::Database(DbError::CompiledSchemaDiffers(
+            differs,
+        )))) => {
+            assert_eq!(differs.differ, ["view example_notes__note only in the build"]);
+        }
+        Err(other) => panic!("expected the compiled schema to differ, got {other:?}"),
+        Ok(_) => panic!("the store opens"),
+    }
 }
 
 /// The titles of the notes a delivery lists, in its order.

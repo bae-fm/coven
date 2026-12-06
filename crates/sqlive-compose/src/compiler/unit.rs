@@ -8,14 +8,15 @@ use sqlive_reads::{ReadPlace, SqlPosition};
 
 use super::columns;
 use super::core::{self, all_from_items};
+use super::entries::{Entries, Statement};
 use super::error::{Cause, CompileError, Warning, WholePlace};
 use super::generate;
 use super::header::{Handle, Header, HeaderKind};
 use super::lex::{self, Origin};
-use super::model::{Field, MacrosCrate, Reading, Record};
+use super::model::{Class, Field, MacrosCrate, Reading, Record};
 use super::rename;
 use super::source::Call;
-use super::spread::{self, Expansion, Place, Placed, Registry};
+use super::spread::{self, record_prefix, Place, Placed, Registry, Spreads};
 use super::write;
 
 /// What compiling a call needs of the crate it is in.
@@ -30,9 +31,11 @@ pub(crate) struct Context<'a> {
 
 /// The Rust of a call, or what it is written from.
 pub(crate) enum Product {
-    /// A fragment: its record, for the crates that spread it, and the fields
-    /// of its type, which the compile of the whole crate writes or leaves out.
-    Fragment { record: Record, fields: Vec<Field> },
+    /// A fragment: its record, for the crates that spread it, the fields of
+    /// its type, which the compile of the whole crate writes or leaves out,
+    /// and, for a fragment that is a view, the `CREATE VIEW` statement that
+    /// makes the view.
+    Fragment { record: Record, fields: Vec<Field>, view: Option<String> },
     /// A read's or a write's Rust, and the fields of its row.
     Statement { code: String, fields: Vec<Field> },
 }
@@ -48,28 +51,28 @@ pub(crate) struct Compiled {
 
 /// Where a call whose SQL is `written` reads a table or view whole: `place`
 /// is where the SQL the read runs names it, which `renames` and then
-/// `expansion`'s spreads made of `written`.
+/// `statement`'s spreads and entries made of `written`.
 fn whole_place(
     written: &str,
     renames: &[(Range<usize>, String)],
-    expansion: &Expansion,
+    statement: &Statement,
     place: ReadPlace,
 ) -> WholePlace {
     // A rename replaces a CTE's or relation's name with text that starts
     // where the name does.
     let unrenamed = |offset| match lex::origin(renames, offset) {
         Origin::Kept(offset) => offset,
-        Origin::Edit(range) => range.start,
+        Origin::Edit(edit) => renames[edit].0.start,
     };
     let position = |offset| SqlPosition::at(written, offset);
     match place {
         ReadPlace::Within(name) => WholePlace::Named(ReadPlace::Within(name)),
-        ReadPlace::Statement(run) => match lex::origin(&expansion.edits, run.offset) {
+        ReadPlace::Statement(run) => match lex::origin(&statement.edits, run.offset) {
             Origin::Kept(offset) => {
                 WholePlace::Named(ReadPlace::Statement(position(unrenamed(offset))))
             }
-            Origin::Edit(spread) => {
-                let at = unrenamed(spread.start);
+            Origin::Edit(edit) => {
+                let at = unrenamed(statement.spreads[edit].start);
                 let marker = lex::tokens(&written[at..])[0].text(&written[at..]).to_owned();
                 WholePlace::Spread { marker, at: position(at) }
             }
@@ -98,19 +101,36 @@ pub(crate) fn compile(
     let renames = rename::edits(&header.sql, &prefix, &relation_names);
     let renamed = lex::apply(&header.sql, &renames);
     let reads = own_reads(header);
-    let expansion =
-        spread::expand(context.registry, &header.name, header.parent().is_some(), &renamed)
-            .map_err(&fail)?;
-    let sql = expansion.sql.as_str();
     let standing: Vec<String> = header
         .relations()
         .iter()
         .map(|relation| spread::empty_relation(&prefix, relation))
         .collect();
-    let prepared_sql = match header.parent() {
-        Some(table) => spread::with_ctes(&standing, &spread::without_parent(sql, table)),
-        None => spread::with_ctes(&standing, sql),
+    let path = fragment_path(context.crate_name, &call.module, &header.name);
+    let view = (header.is_fragment()
+        && header.parameters.is_empty()
+        && header.parent().is_none()
+        && header.relations().is_empty())
+    .then(|| view_name(&path));
+    let mut entries = match &view {
+        Some(view) => Entries::of_view(view),
+        None => Entries::standing(standing.clone()),
     };
+    let spreads =
+        Spreads { registry: context.registry, probe: context.probe, concerns: &header.name };
+    let expansion = spread::expand(&spreads, &mut entries, header.parent().is_some(), &renamed)
+        .map_err(&fail)?;
+    let statement = entries.statement(&renamed, &expansion.edits, &expansion.added);
+    // A read and a view run with their entries in their WITH; a fragment that
+    // is neither prepares under its relations and the entries it reads.
+    let prepared_sql = match header.parent() {
+        _ if header.is_read() || view.is_some() => statement.sql.clone(),
+        Some(table) => {
+            spread::with_ctes(&entries.declared(), &spread::without_parent(&expansion.sql, table))
+        }
+        None => spread::with_ctes(&entries.declared(), &expansion.sql),
+    };
+    let sql = statement.sql.as_str();
     let tokens = lex::tokens(&prepared_sql);
     check_spreads(&expansion.placed, &all_from_items(&prepared_sql, &tokens)).map_err(&fail)?;
     let prepared =
@@ -161,7 +181,7 @@ pub(crate) fn compile(
                         location: call.location.clone(),
                         concerns: header.name.clone(),
                         table: entry.object,
-                        place: whole_place(&header.sql, &renames, &expansion, place),
+                        place: whole_place(&header.sql, &renames, &statement, place),
                         reason: why.join(", "),
                     });
                 }
@@ -188,17 +208,25 @@ pub(crate) fn compile(
     .map_err(&fail)?;
     let product = match &header.kind {
         HeaderKind::Fragment { parent, relations } => {
+            let create = view
+                .as_ref()
+                .map(|name| format!("CREATE VIEW {name} AS {};", statement.sql.trim()));
+            let class = match (view, parent) {
+                (Some(name), _) => Class::View { name },
+                (None, Some(_)) => Class::Inline(entries.into_body(&expansion.sql)),
+                (None, None) => Class::Entry(entries.into_body(&expansion.sql)),
+            };
             let record = Record {
-                path: fragment_path(context.crate_name, &call.module, &header.name),
+                path,
                 parameters: header.parameters.clone(),
                 parent: parent.clone(),
                 relations: relations.clone(),
-                sql: sql.to_owned(),
+                class,
                 width: prepared.columns.len(),
                 required: required(&fields),
                 one_row: outline.one_row(),
             };
-            Product::Fragment { record, fields }
+            Product::Fragment { record, fields, view: create }
         }
         HeaderKind::Read(handle) => {
             let footprint =
@@ -236,9 +264,12 @@ fn compile_write(
     let crate_path = context.crate_name.replace('-', "_");
     let prefix = format!("{crate_path}__{}", header.name);
     let renamed = rename::rename(&header.sql, &prefix, &[]);
-    let expansion =
-        spread::expand(context.registry, &header.name, false, &renamed).map_err(&fail)?;
-    let sql = expansion.sql.as_str();
+    let mut entries = Entries::new();
+    let spreads =
+        Spreads { registry: context.registry, probe: context.probe, concerns: &header.name };
+    let expansion = spread::expand(&spreads, &mut entries, false, &renamed).map_err(&fail)?;
+    let statement = entries.statement(&renamed, &expansion.edits, &expansion.added);
+    let sql = statement.sql.as_str();
     let tokens = lex::tokens(sql);
     let target = write::target(sql, &tokens)
         .ok_or_else(|| fail(Cause::NotAWrite { concerns: header.name.clone() }))?;
@@ -306,6 +337,12 @@ pub(crate) fn fragment_path(crate_name: &str, module: &[String], name: &str) -> 
         path.push_str(part);
     }
     format!("{path}::{name}")
+}
+
+/// The name of the view that the fragment at `path` is, when it reads no
+/// input: its crate and name, lowercase.
+pub(crate) fn view_name(path: &str) -> String {
+    record_prefix(path).to_ascii_lowercase()
 }
 
 /// Whether each spread sits where its fragment can: a parent row's value

@@ -8,6 +8,7 @@ use super::model::MacrosCrate;
 use super::source::Call;
 use super::spread::{spread_paths, Registry};
 use super::unit::{self, fragment_path, Product};
+use super::view_part::{DependencyViews, OwnViews};
 use super::{generate, model, source, CompiledCall, Input, Output, SchemaFingerprint, Setup};
 
 /// Compile the crate `input` describes, or return every error.
@@ -16,8 +17,9 @@ pub fn compile_crate(input: Input<'_>) -> Result<Output, Vec<CompileError>> {
     let macros = MacrosCrate::new(&input.macros_crate)
         .ok_or_else(|| setup_error(Cause::BadMacrosCrate { name: input.macros_crate.clone() }))?;
     let walked = source::walk(input.source_reader, &macros)?;
-    let probe = input.setup.probe().map_err(|error| setup_error(Cause::Setup(error)))?;
+    let mut probe = input.setup.probe().map_err(|error| setup_error(Cause::Setup(error)))?;
     let mut registry = Registry::new(&input.crate_name);
+    let mut dependency_views = DependencyViews::default();
     for text in &input.manifests {
         let manifest: model::Manifest =
             serde_json::from_str(text).map_err(|error| setup_error(Cause::ManifestRead(error)))?;
@@ -27,7 +29,9 @@ pub fn compile_crate(input: Input<'_>) -> Result<Output, Vec<CompileError>> {
             }
             registry.add(record);
         }
+        dependency_views.add(manifest.view_parts).map_err(setup_error)?;
     }
+    dependency_views.run(&mut probe).map_err(setup_error)?;
     let mut errors = Vec::new();
     let mut calls = Vec::new();
     let mut names: BTreeMap<String, Location> = BTreeMap::new();
@@ -55,6 +59,7 @@ pub fn compile_crate(input: Input<'_>) -> Result<Output, Vec<CompileError>> {
     let mut warnings = Vec::new();
     let mut reported = BTreeMap::new();
     let mut failed: BTreeSet<usize> = order.failed;
+    let mut views = OwnViews::default();
     for &position in &order.compile {
         let (call, header) = calls[position];
         let waits_on_failure =
@@ -72,7 +77,14 @@ pub fn compile_crate(input: Input<'_>) -> Result<Output, Vec<CompileError>> {
         };
         match unit::compile(&context, call, header) {
             Ok(compiled) => {
-                if let Product::Fragment { record, .. } = &compiled.product {
+                if let Product::Fragment { record, view, .. } = &compiled.product {
+                    if let Some(create) = view {
+                        if let Err(error) = views.run(&mut probe, create) {
+                            errors.push(error_of(call, &header.name, Cause::Sqlite(error)));
+                            failed.insert(position);
+                            continue;
+                        }
+                    }
                     registry.add(record.clone());
                     manifest.fragments.push(record.clone());
                 }
@@ -91,6 +103,8 @@ pub fn compile_crate(input: Input<'_>) -> Result<Output, Vec<CompileError>> {
             .sort_by_key(|error| error.location().map(|at| (at.file.clone(), at.line, at.column)));
         return Err(errors);
     }
+    let view_part = views.into_part(&input.setup);
+    manifest.view_parts = dependency_views.with_own(&input.crate_name, &view_part);
     let manifest = serde_json::to_string_pretty(&manifest)
         .map_err(|error| setup_error(Cause::Manifest(error)))?;
     Ok(Output {
@@ -101,6 +115,7 @@ pub fn compile_crate(input: Input<'_>) -> Result<Output, Vec<CompileError>> {
         calls: reported.into_values().collect(),
         pieces: probe.pieces().clone(),
         fingerprint: probe.fingerprint().clone(),
+        view_part,
     })
 }
 
@@ -143,7 +158,7 @@ fn files(
         .map(|(call, header, product)| {
             let (code, fields) = match product {
                 Product::Statement { code, fields } => (code, fields),
-                Product::Fragment { record, fields }
+                Product::Fragment { record, fields, .. }
                     if call.exported || named.contains(&record.path) =>
                 {
                     (generate::fragment(header, &fields, call.exported, macros), fields)

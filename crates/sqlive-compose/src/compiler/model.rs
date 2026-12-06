@@ -91,8 +91,8 @@ pub(crate) struct Record {
     pub(crate) parent: Option<String>,
     /// The relations it reads.
     pub(crate) relations: Vec<Relation>,
-    /// Its SQL with every spread expanded.
-    pub(crate) sql: String,
+    /// How a statement that spreads it holds its SQL.
+    pub(crate) class: Class,
     /// How many columns it returns.
     pub(crate) width: usize,
     /// The positions, in order, of the columns that each of its rows holds a
@@ -110,10 +110,93 @@ impl Record {
     }
 }
 
-/// The text of a crate's manifest: the records of its fragments.
+/// How a statement that spreads a fragment holds the fragment's SQL
+/// (`SPEC.md`, section 4).
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum Class {
+    /// A fragment that reads no parameter, no parent row and no relation is a
+    /// view of the app's schema, with this name, and each spread names it.
+    View {
+        /// The view's name.
+        name: String,
+    },
+    /// A fragment that reads parameters or relations and no parent row is a
+    /// WITH entry of the statement, one for each distinct set of inputs.
+    Entry(Body),
+    /// A fragment that reads a parent row is a subquery where each spread
+    /// stands.
+    Inline(Body),
+}
+
+/// The SQL of a fragment that isn't a view, which each spread fills in.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub(crate) struct Body {
+    /// Its SQL with every spread expanded. It reads each parameter as
+    /// `:name`, each column of its parent row as `@parent.column`, each
+    /// relation by the name `rename::renamed` gives it, and each of `needs`
+    /// and `inline` by its name.
+    pub(crate) sql: String,
+    /// The WITH entries its SQL reads, each after the entries it reads.
+    pub(crate) needs: Vec<Entry>,
+    /// The CTEs its SQL declares inside it, for relations whose rows read a
+    /// row around them, which a spread names afresh.
+    pub(crate) inline: Vec<Fresh>,
+}
+
+/// One WITH entry: a fragment's SQL for one set of inputs, or the rows a
+/// spread gives a relation.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub(crate) struct Entry {
+    /// What its name starts with: the fragment's crate and name, and the
+    /// relation's name for a relation's rows.
+    pub(crate) prefix: String,
+    /// Its name.
+    pub(crate) name: String,
+    /// The names of its columns, which a relation's header lists, or `None`
+    /// for the columns its SQL names.
+    pub(crate) columns: Option<Vec<String>>,
+    /// Its SELECT.
+    pub(crate) sql: String,
+}
+
+impl Entry {
+    /// The entry as a WITH clause lists it.
+    pub(crate) fn text(&self) -> String {
+        match &self.columns {
+            Some(columns) => format!("{} ({}) AS ({})", self.name, columns.join(", "), self.sql),
+            None => format!("{} AS ({})", self.name, self.sql),
+        }
+    }
+}
+
+/// A name that a spread gives afresh: the name and what it starts with.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub(crate) struct Fresh {
+    /// What the name starts with.
+    pub(crate) prefix: String,
+    /// The name.
+    pub(crate) name: String,
+}
+
+/// The text of a crate's manifest: the records of its fragments, and the view
+/// parts that the app runs before a statement of the crate can name its
+/// views.
 #[derive(Debug, Default, serde::Serialize, serde::Deserialize)]
 pub(crate) struct Manifest {
     pub(crate) fragments: Vec<Record>,
+    /// The view part of each crate it depends on, at any depth, and its own
+    /// last, each after the view parts of the crates it depends on.
+    pub(crate) view_parts: Vec<CrateViews>,
+}
+
+/// One crate's view part, as a manifest carries it.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub(crate) struct CrateViews {
+    /// The crate's name.
+    pub(crate) crate_name: String,
+    /// The `CREATE VIEW` statements of its view part.
+    pub(crate) sql: String,
 }
 
 /// The Rust type that a table column of the STRICT type `declared` reads

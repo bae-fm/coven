@@ -174,26 +174,28 @@ pub(crate) fn tokens(sql: &str) -> Vec<Token> {
 }
 
 /// Where the byte at `offset` of `apply`'s result under `edits` comes from.
-pub(crate) enum Origin<'a> {
+pub(crate) enum Origin {
     /// The byte at this offset of the SQL, which no edit replaces.
     Kept(usize),
-    /// The text of the edit that replaces this range of the SQL.
-    Edit(&'a Range<usize>),
+    /// The text of the edit at this position of `edits`.
+    Edit(usize),
 }
 
-/// Where the byte at `offset` of `apply(sql, edits)` comes from.
-pub(crate) fn origin(edits: &[(Range<usize>, String)], offset: usize) -> Origin<'_> {
-    let mut sorted: Vec<&(Range<usize>, String)> = edits.iter().collect();
-    sorted.sort_by_key(|(range, _)| range.start);
+/// Where the byte at `offset` of `apply(sql, edits)` comes from. Edits that
+/// insert at one position write their texts in the order `edits` gives them.
+pub(crate) fn origin(edits: &[(Range<usize>, String)], offset: usize) -> Origin {
+    let mut sorted: Vec<usize> = (0..edits.len()).collect();
+    sorted.sort_by_key(|&edit| edits[edit].0.start);
     // The end of the last edit before `offset`, in the SQL and in the result.
     let (mut replaced, mut written) = (0, 0);
-    for (range, text) in sorted {
+    for edit in sorted {
+        let (range, text) = &edits[edit];
         let start = written + (range.start - replaced);
         if offset < start {
             break;
         }
         if offset < start + text.len() {
-            return Origin::Edit(range);
+            return Origin::Edit(edit);
         }
         (replaced, written) = (range.end, start + text.len());
     }
@@ -201,7 +203,8 @@ pub(crate) fn origin(edits: &[(Range<usize>, String)], offset: usize) -> Origin<
 }
 
 /// Replace each range of `sql` that `edits` names, which don't overlap, in
-/// order of position.
+/// order of position. Edits that insert at one position write their texts in
+/// the order `edits` gives them.
 pub(crate) fn apply(sql: &str, edits: &[(Range<usize>, String)]) -> String {
     let mut sorted: Vec<&(Range<usize>, String)> = edits.iter().collect();
     sorted.sort_by_key(|(range, _)| range.start);

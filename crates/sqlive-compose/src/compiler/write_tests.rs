@@ -138,7 +138,14 @@ sqlive_compose::write!(LabelOpenIssues(project: ProjectId, label: LabelId), r#"
     );
     let output = compile_lib(&lib).unwrap();
     let code = code_of(&output, "LabelOpenIssues.rs");
-    assert!(code.contains("FROM (SELECT i.id AS issue_id FROM issues AS i"), "{code}");
+    // The write takes the fragment's entry in a WITH before it.
+    assert!(
+        code.contains(
+            "WITH tracker__OpenIssueIds__1 AS (SELECT i.id AS issue_id FROM issues AS i WHERE i.project_id = :project AND i.state = 'open') INSERT OR IGNORE INTO issue_labels"
+        ),
+        "{code}"
+    );
+    assert!(code.contains("FROM tracker__OpenIssueIds__1 AS open_issue"), "{code}");
     assert!(code.contains("(\":project\""), "{code}");
     let call = output.calls.iter().find(|call| call.name == "LabelOpenIssues").unwrap();
     assert!(call.reads.is_empty(), "{:?}", call.reads);

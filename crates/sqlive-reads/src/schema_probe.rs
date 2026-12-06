@@ -149,10 +149,10 @@ impl From<rusqlite::Error> for ProbeOpenError {
 /// An in-memory database that holds a schema's tables, views and triggers.
 pub struct SchemaProbe {
     connection: Connection,
-    /// The schema `open` ran, which no later call changes: the probe prepares
-    /// statements and runs none.
+    /// The schema `open` ran, with the SQL each later `run` ran: the probe
+    /// prepares statements and runs no other.
     schema: MainSchema,
-    /// The schema's fingerprint in pieces.
+    /// The fingerprint of the setup `open` ran, in pieces.
     pieces: SetupPieces,
     /// The merge of `pieces`.
     fingerprint: SchemaFingerprint,
@@ -209,7 +209,7 @@ impl SchemaProbe {
     }
 
     /// The fingerprint of the schema `open` ran, in one piece for each part of
-    /// its setup.
+    /// its setup. What `run` adds is in none of them.
     pub fn pieces(&self) -> &SetupPieces {
         &self.pieces
     }
@@ -218,6 +218,17 @@ impl SchemaProbe {
     /// pieces.
     pub fn fingerprint(&self) -> &SchemaFingerprint {
         &self.fingerprint
+    }
+
+    /// Run `sql`, such as the views a compiler writes, after the schema, so
+    /// that later statements may name what it creates, and return its piece:
+    /// each object that `sql` created or changed, as it leaves them.
+    pub fn run(&mut self, sql: &str) -> rusqlite::Result<SchemaFingerprint> {
+        let before = SchemaFingerprint::read_objects(&self.connection)?;
+        self.connection.execute_batch(sql)?;
+        let after = SchemaFingerprint::read_objects(&self.connection)?;
+        self.schema = MainSchema::read(&self.connection)?;
+        Ok(after.changed_since(&before))
     }
 
     /// Prepare `sql` and describe it. SQLite's own error says what it can't

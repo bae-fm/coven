@@ -1,7 +1,8 @@
 //! Compiles the app's `coven::fragment!`, `coven::read!` and `coven::write!`
 //! calls against its schema and coven's objects that app SQL may read, and
-//! writes the fingerprint of that schema, which the app opens its store with
-//! (coven's spec, §4.2).
+//! writes the views of its fragments that read no input, which its migration
+//! runs after its schema, and the fingerprint of that schema with those
+//! views, which the app opens its store with (coven's spec, §4.2).
 
 use sqlive_compose::compiler::{compile_crate, Input};
 use std::path::PathBuf;
@@ -45,7 +46,10 @@ fn main() -> Result<(), Box<dyn Error>> {
     for warning in &output.warnings {
         println!("cargo::warning={warning}");
     }
-    // The app's store holds the whole schema the setup made.
-    fs::write(out.join("schema_fingerprint.json"), output.fingerprint.encode())?;
+    // The app's store holds the whole schema the setup made, and the views.
+    fs::write(out.join("views.sql"), &output.view_part.sql)?;
+    let mut fingerprint = output.fingerprint;
+    fingerprint.merge(&output.view_part.piece)?;
+    fs::write(out.join("schema_fingerprint.json"), fingerprint.encode())?;
     Ok(())
 }

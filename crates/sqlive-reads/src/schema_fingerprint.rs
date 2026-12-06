@@ -282,6 +282,14 @@ impl SchemaFingerprint {
         pieces
     }
 
+    /// The entries of this fingerprint that `earlier` lacks or gives
+    /// otherwise.
+    pub(crate) fn changed_since(&self, earlier: &Self) -> Self {
+        let entries =
+            self.entries.iter().filter(|(key, value)| earlier.entries.get(key) != Some(value));
+        Self { entries: entries.map(|(key, value)| (key.clone(), value.clone())).collect() }
+    }
+
     /// The fingerprint's text, which `decode` reads back.
     pub fn encode(&self) -> String {
         let entries: Vec<Vec<&str>> = self

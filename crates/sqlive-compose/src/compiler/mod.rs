@@ -10,6 +10,7 @@ mod columns;
 mod core;
 mod crate_compile;
 mod crate_report;
+mod entries;
 mod error;
 mod generate;
 mod header;
@@ -21,6 +22,7 @@ mod setup;
 mod source;
 mod spread;
 mod unit;
+mod view_part;
 mod write;
 
 use std::io;
@@ -74,4 +76,25 @@ pub struct Output {
     /// pieces, which a store made of the whole setup checks against as it
     /// opens.
     pub fingerprint: SchemaFingerprint,
+    /// The views of the crate's fragments that read no input, which the app
+    /// runs in its schema after the setup and the view parts of the crates
+    /// it depends on.
+    pub view_part: ViewPart,
+}
+
+/// A crate's view part: a view for each of its fragments that reads no
+/// parameter, no parent row and no relation (`SPEC.md`, section 10).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ViewPart {
+    /// A `CREATE VIEW` statement for each view, each after the views it
+    /// names, or no text when the crate has no such fragment.
+    pub sql: String,
+    /// The views' entries of the schema's fingerprint, which a store that
+    /// runs the view part merges with the pieces of the parts it runs before.
+    pub piece: SchemaFingerprint,
+    /// The setup's functions that the views call, by the names the setup
+    /// gives them, in the setup's order.
+    pub functions: Vec<String>,
+    /// The setup's collations that the views name, in the setup's order.
+    pub collations: Vec<String>,
 }
