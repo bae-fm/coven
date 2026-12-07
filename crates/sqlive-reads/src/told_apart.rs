@@ -467,13 +467,9 @@ impl Telling<'_> {
                         None => match scope.object(name, &["view"]) {
                             Some(view) => {
                                 let columns = match self.view_query(&scope.view(), view)? {
-                                    Some((_, outputs)) => outputs
-                                        .into_iter()
-                                        .map(|output| ItemColumn {
-                                            name: output.name,
-                                            traits: output.traits,
-                                        })
-                                        .collect(),
+                                    Some((_, outputs)) => {
+                                        outputs.into_iter().map(ItemColumn::from).collect()
+                                    }
                                     None => self
                                         .schema
                                         .columns(view)?
@@ -493,13 +489,7 @@ impl Telling<'_> {
                             {
                                 Some((place, tree)) => {
                                     let columns = self.cte_query(&tree, outer)?.map(|outputs| {
-                                        outputs
-                                            .into_iter()
-                                            .map(|output| ItemColumn {
-                                                name: output.name,
-                                                traits: output.traits,
-                                            })
-                                            .collect()
+                                        outputs.into_iter().map(ItemColumn::from).collect()
                                     });
                                     Item { qualifier, columns, source: Source::Cte(place) }
                                 }
@@ -509,12 +499,9 @@ impl Telling<'_> {
                     }
                 }
                 SelectTable::Select(select, given) => {
-                    let columns = self.outputs(scope, outer, select)?.map(|outputs| {
-                        outputs
-                            .into_iter()
-                            .map(|output| ItemColumn { name: output.name, traits: output.traits })
-                            .collect()
-                    });
+                    let columns = self
+                        .outputs(scope, outer, select)?
+                        .map(|outputs| outputs.into_iter().map(ItemColumn::from).collect());
                     Item { qualifier: alias(given), columns, source: Source::Subquery(select) }
                 }
                 SelectTable::TableCall(name, _, given) => Item {

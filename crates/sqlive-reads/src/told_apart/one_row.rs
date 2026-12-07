@@ -19,6 +19,13 @@ pub(super) struct Output {
     pub(super) traits: Traits,
 }
 
+impl From<Output> for super::ItemColumn {
+    /// The column of a FROM item that reads the SELECT that returns `output`.
+    fn from(output: Output) -> Self {
+        Self { name: output.name, traits: output.traits }
+    }
+}
+
 /// `outputs`, a SELECT's columns, under the names `columns` lists for them,
 /// as a CREATE VIEW's or a WITH's list names them; `None` when sqlive doesn't
 /// know the SELECT's columns, or the list names a number of columns other
