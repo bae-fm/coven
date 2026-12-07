@@ -3994,8 +3994,8 @@ let moved = handle
   `readable_objects_sql`, with no connection and no function. A build script
   that compiles the app's statements takes them in `compiler_setup`. The
   `coven-schema` crate depends on no coven crate and no async runtime, so a
-  build script takes it without compiling coven's runtime. coven writes no rows
-  on that connection. Of coven's triggers that keep the six tables an app's
+  build script takes it without compiling coven's runtime. coven writes no other
+  rows on that connection. Of coven's triggers that keep the six tables an app's
   triggers may follow in a store, those that keep `coven_pending` run there too:
   the test writes the rows coven would in the other five. The test gives coven's
   views and `coven_pending` their rows with test writes, each running the
