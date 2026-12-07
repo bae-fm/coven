@@ -7,22 +7,20 @@ use sqlive::rusqlite::{Params, Row};
 use std::{
     any::Any,
     future::Future,
-    marker::PhantomData,
     pin::Pin,
     task::{Context, Poll},
 };
 
 /// SQL access to one read-only snapshot. The connection and internal tables
 /// remain private; even SQL with RETURNING cannot write through this context.
-/// `M` is the kind of handle it reads on, whose compiled reads alone it runs.
-pub struct SqlReadContext<'connection, M: Mode = Writer> {
+/// Every handle's reads run on one, the writer's and a read-only handle's.
+pub struct SqlReadContext<'connection> {
     database: &'connection StoreSql,
-    mode: PhantomData<M>,
 }
 
-impl<'connection, M: Mode> SqlReadContext<'connection, M> {
+impl<'connection> SqlReadContext<'connection> {
     pub(crate) fn new(database: &'connection StoreSql) -> Self {
-        Self { database, mode: PhantomData }
+        Self { database }
     }
 
     /// Map the first result row of an ordinary SQL read.
@@ -47,7 +45,7 @@ impl<'connection, M: Mode> SqlReadContext<'connection, M> {
     /// brings (`SqlRead::query_compiled`).
     pub fn query_compiled<T, P, F>(
         &self,
-        statement: sqlive::CompiledStatement<M>,
+        statement: sqlive::CompiledStatement,
         params: P,
         map: F,
     ) -> sqlive::rusqlite::Result<Vec<T>>
@@ -59,7 +57,7 @@ impl<'connection, M: Mode> SqlReadContext<'connection, M> {
     }
 }
 
-impl SqlReadContext<'_, Writer> {
+impl SqlReadContext<'_> {
     /// What `reads` returns, read once in this snapshot: the reads a live
     /// query runs, run as a one-shot read, which records nothing.
     pub fn reads<S: crate::LiveReads>(&self, reads: &S) -> Result<S::Rows, DbError> {
@@ -85,7 +83,7 @@ enum ReadState<F> {
 
 impl<'a, F, R, E, M: Mode> PendingRead<'a, F, M>
 where
-    F: FnOnce(SqlReadContext<'_, M>) -> Result<R, E> + Send + 'static,
+    F: FnOnce(SqlReadContext<'_>) -> Result<R, E> + Send + 'static,
     R: Send + 'static,
     E: From<DbError> + CarriesBug + Send + 'static,
 {
@@ -111,7 +109,7 @@ impl<F, M: Mode> Unpin for PendingRead<'_, F, M> {}
 
 impl<F, R, E, M: Mode> Future for PendingRead<'_, F, M>
 where
-    F: FnOnce(SqlReadContext<'_, M>) -> Result<R, E> + Send + 'static,
+    F: FnOnce(SqlReadContext<'_>) -> Result<R, E> + Send + 'static,
     R: Send + 'static,
     E: From<DbError> + CarriesBug + Send + 'static,
 {

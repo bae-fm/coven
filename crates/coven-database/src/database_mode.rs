@@ -31,10 +31,14 @@ mod sealed {
 pub trait Mode: sealed::Sealed + Send + Sync + 'static {}
 
 /// The store's one writer, which writes, migrates, transfers files and keeps
-/// their records (§4), and a read-only handle, which reads synced rows and
-/// keeps its own file cache and nothing else (E1): the kinds of handle a
-/// compiled read's type names.
-pub use sqlive::{ReadOnly, Writer};
+/// their records (§4).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Writer {}
+
+/// A read-only handle, which reads synced rows and keeps its own file cache
+/// and nothing else (E1).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ReadOnly {}
 
 impl Mode for Writer {}
 impl Mode for ReadOnly {}

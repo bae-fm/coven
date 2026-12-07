@@ -583,7 +583,7 @@ const STEPS: usize = 12;
 
 /// `sql` with the footprint a schema probe of the test's schema builds of it, as
 /// a compiler ships it, when sqlive can analyze it.
-fn compiled(sql: &str) -> Option<crate::CompiledStatement<crate::Writer>> {
+fn compiled(sql: &str) -> Option<crate::CompiledStatement> {
     let probe = crate::SchemaProbe::open(&[schema_sql()], &[nz()], &["fold".to_owned()]).unwrap();
     crate::tests::compiled(&probe, sql)
 }

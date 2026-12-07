@@ -1,8 +1,7 @@
 //! The `fragment!`, `read!` and `write!` macros of sqlive-compose. Each expands to one
 //! line that includes the Rust the compiler wrote for the call while the app's
 //! build script ran (`sqlive-compose`, section 10 of its spec). The macros
-//! read nothing of the call but its name, which is the generated file's name,
-//! and which a read's `writer` mark may come before.
+//! read nothing of the call but its name, which is the generated file's name.
 
 use proc_macro::TokenStream;
 use proc_macro2::TokenTree;
@@ -42,21 +41,11 @@ fn include_generated(
     quote!(include!(concat!(env!("OUT_DIR"), #file));)
 }
 
-/// The name of the call whose tokens are `input`. As the compiler reads a
-/// header, `writer` before a name marks the call and is not its name; alone,
-/// or before a fragment's `on` or `with` clause, it is the name.
+/// The name of the call whose tokens are `input`: its first token.
 fn name_of(input: proc_macro2::TokenStream) -> Option<proc_macro2::Ident> {
-    let mut tokens = input.into_iter();
-    let Some(TokenTree::Ident(first)) = tokens.next() else {
-        return None;
-    };
-    match tokens.next() {
-        Some(TokenTree::Ident(second))
-            if first == "writer" && second != "on" && second != "with" =>
-        {
-            Some(second)
-        }
-        _ => Some(first),
+    match input.into_iter().next() {
+        Some(TokenTree::Ident(name)) => Some(name),
+        _ => None,
     }
 }
 

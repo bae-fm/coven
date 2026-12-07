@@ -11,7 +11,7 @@ type Row = (String, Option<i64>);
 
 const EFFECT: &str = "SELECT effect,cooling_until FROM coven_retry_effect";
 
-fn effect_row<M: crate::Mode>(sql: crate::SqlReadContext<'_, M>) -> Result<Row, DbError> {
+fn effect_row(sql: crate::SqlReadContext<'_>) -> Result<Row, DbError> {
     Ok(sql.query_row(EFFECT, [], |r| Ok((r.get(0)?, r.get(1)?)))?)
 }
 

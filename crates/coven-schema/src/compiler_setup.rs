@@ -20,12 +20,7 @@ pub fn compiler_setup() -> Setup {
             deterministic: function.deterministic,
         })
         .collect();
-    Setup {
-        sql: vec![crate::readable_objects_sql()],
-        functions,
-        collations: Vec::new(),
-        writer_only: Vec::new(),
-    }
+    Setup { sql: vec![crate::readable_objects_sql()], functions, collations: Vec::new() }
 }
 
 #[cfg(test)]

@@ -748,23 +748,6 @@ meet a third answer, *whole*: the query depends on every row, so a write to any
 issue can run it again. A read therefore compares with the request's parameter
 and uses the root only to return a row.
 
-**The handle that runs a read.** An app can open its database with the handle
-that writes it, or with one that only reads it, and some views are only the
-writer's to read, such as one that shows what the writer's own process is
-doing. So each read names the one kind of handle that runs it. A `read!` is run
-by a read-only handle unless its header starts with `writer`:
-
-```rust
-sqlive_compose::read!(writer SyncStatusRow, r#"
-    SELECT s.state FROM sync_state AS s
-"#);
-```
-
-The build fails when a read with no `writer` reads a view or table that only the
-writer reads (section 8). The generated read's type names its handle, and each
-handle's run method takes the reads of its own kind alone (section 9), so a read
-run on the other handle doesn't compile.
-
 ## 6. Joining spreads
 
 A statement may name a spread's columns in its conditions and its `ORDER BY`, as
@@ -1247,20 +1230,6 @@ compiler asks sqlive before it types the columns, so a shape that sqlive can't
 analyze is the error a call reports, not the column error that the shape also
 causes.
 
-**What only the writer reads.** The setup step names the views and tables that
-only the writer reads (section 10). A read with no `writer` fails when its
-composed statement reads one of them, itself, through a view of the app's or
-through a fragment it spreads, as building the read's footprint finds. The
-error names the first the setup step lists among those the
-statement reads:
-
-```text
-tracker/src/sync_bar.rs:3:1: SyncBar reads sync_state, which only the writer reads: a read the writer runs is `read!(writer SyncBar …)`
-```
-
-A fragment is not checked by itself, since it runs only inside the reads that
-spread it, and neither is a `write!`, which only the writer runs.
-
 **Whole-table reads.** sqlive's report has an entry for each place a statement
 reads a table (sqlive's [SPEC.md](../sqlive/SPEC.md), section 12). For each
 place of a read that the report calls whole, the compiler gives one warning,
@@ -1408,20 +1377,16 @@ pub trait Returning: Statement {
 
 /// A generated read, with the footprint the compiler built of it.
 pub trait Read: Returning {
-    /// The kind of handle that runs the read: `Writer` for a `read!(writer …)`,
-    /// and `ReadOnly` for any other.
-    type Handle;
     /// The read's footprint, built against the app's schema and encoded.
     const FOOTPRINT: &'static [u8];
     /// The read's statement with its footprint.
-    fn compiled() -> CompiledStatement<Self::Handle>;
+    fn compiled() -> CompiledStatement;
 }
 ```
 
 `IssuePageParams` implements `Statement` with `IssuePage::SQL` and the
 parameters it binds, `Returning` with `Row = IssuePageRow` and the row's `read`,
-and `Read` with the read's footprint and `Handle`, sqlive's `Writer` or
-`ReadOnly`. The compiler builds the footprint as sqlive
+and `Read` with the read's footprint. The compiler builds the footprint as sqlive
 would when a live query first ran the read ([sqlive's
 spec](../sqlive/SPEC.md), section 4), and a store runs the read's `compiled()`
 statement, so sqlive builds no footprint as the app runs. `FOOTPRINT` holds the
@@ -1595,10 +1560,9 @@ the read's name, the table, the place and the reason. The build script turns bot
 
 **The setup step** holds the schema's SQL texts, in the order to run, and the
 name, argument count and determinism of each SQL function, and the name of each
-collation, that the program registers on its database. It also lists the views
-and tables that only the handle that writes the database reads (`writer_only`,
-section 5). SQLite fails to prepare a statement that names an unknown function
-or collation, so the compiler registers a stand-in under each of those names.
+collation, that the program registers on its database. SQLite fails to prepare
+a statement that names an unknown function or collation, so the compiler
+registers a stand-in under each of those names.
 The program passes the setup's fingerprint, with the pieces of the view parts
 merged in, as its database opens, and the open checks the database's whole
 schema against it before any read runs: the open
@@ -1618,7 +1582,6 @@ pub fn setup() -> Setup {
         ],
         functions: vec![Function { name: "fold_case".into(), arguments: 1, deterministic: true }],
         collations: vec![],
-        writer_only: vec![],
     }
 }
 ```
@@ -1867,10 +1830,9 @@ never its statements.
 
 ```text
 fragment!(Name <parameters> <parent> <relations> <declarations>, r#"SQL"#);
-read!(<writer> Name <parameters> <declarations>, r#"SQL"#);
+read!(Name <parameters> <declarations>, r#"SQL"#);
 write!(Name <parameters> <declarations>, r#"SQL"#);
 
-writer        writer
 parameters    (name: RustType, …)
 parent        on table
 relations     with relation(column STRICT_TYPE, …), …

@@ -37,10 +37,6 @@ pub trait Returning: Statement {
 
 /// A generated read, with the footprint the compiler built of it.
 pub trait Read: Returning {
-    /// The kind of handle that runs the read: `sqlive_reads::Writer` for one
-    /// the call marks `writer`, and `sqlive_reads::ReadOnly` for any other.
-    type Handle;
-
     /// The read's footprint, built against the app's schema and encoded
     /// (`sqlive_reads::CompiledFootprint`).
     const FOOTPRINT: &'static [u8];
@@ -48,7 +44,7 @@ pub trait Read: Returning {
     /// The read's statement with its footprint, which sqlive runs with no
     /// footprint of its own to build.
     #[must_use]
-    fn compiled() -> CompiledStatement<Self::Handle> {
+    fn compiled() -> CompiledStatement {
         CompiledStatement::new(Self::SQL, Self::FOOTPRINT)
     }
 }

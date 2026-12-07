@@ -7,7 +7,6 @@
 
 use std::collections::BTreeSet;
 use std::fmt;
-use std::marker::PhantomData;
 
 use rusqlite::{Connection, Statement};
 
@@ -17,22 +16,21 @@ use crate::schema_objects::MainSchema;
 use crate::table_places::Places;
 use crate::unreported_columns::UnreportedColumns;
 
-/// A read the compiler of sqlive-compose built: its SQL, its footprint as
-/// the compiler encoded it (`CompiledFootprint::encode`), and `H`, the kind of
-/// handle that runs it (`Writer` or `ReadOnly`).
+/// A read the compiler of sqlive-compose built: its SQL, and its footprint as
+/// the compiler encoded it (`CompiledFootprint::encode`). Any connection to a
+/// database whose schema matches the build's runs it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct CompiledStatement<H> {
+pub struct CompiledStatement {
     /// The statement.
     pub sql: &'static str,
     /// Its footprint, encoded.
     pub footprint: &'static [u8],
-    handle: PhantomData<H>,
 }
 
-impl<H> CompiledStatement<H> {
+impl CompiledStatement {
     /// The read of `sql`, whose footprint `footprint` encodes.
     pub const fn new(sql: &'static str, footprint: &'static [u8]) -> Self {
-        Self { sql, footprint, handle: PhantomData }
+        Self { sql, footprint }
     }
 }
 

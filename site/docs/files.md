@@ -389,7 +389,7 @@ as progress, so after a crash the upload resumes from its confirmed parts.
 
 ```rust
 coven::read!(
-    writer Outbox { sending: bool, bytes_confirmed: Option<i64>, bytes_total: Option<i64> },
+    Outbox { sending: bool, bytes_confirmed: Option<i64>, bytes_total: Option<i64> },
     r#"
     SELECT p.title, u.sending, u.bytes_confirmed, u.bytes_total
     FROM coven_uploads AS u JOIN photos AS p ON u.file = p.file

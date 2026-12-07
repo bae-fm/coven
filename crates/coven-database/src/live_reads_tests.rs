@@ -1,7 +1,7 @@
 use super::{Both, ReadAs};
 use crate::tests::{next_result, TestStore};
 use crate::write::tests::{notes, NOTES};
-use crate::{DbError, Writer};
+use crate::DbError;
 use sqlive::rusqlite::{Row, ToSql};
 use sqlive::CompiledStatement;
 use sqlive_compose::{Read, Returning, Statement};
@@ -9,7 +9,7 @@ use std::sync::OnceLock;
 
 /// `sql` with the footprint built against `NOTES`, as an app's build
 /// compiles it.
-fn compiled(sql: &'static str) -> CompiledStatement<Writer> {
+fn compiled(sql: &'static str) -> CompiledStatement {
     let probe = sqlive::SchemaProbe::open(&[NOTES.to_owned()], &[], &[]).unwrap();
     let plan = probe.compiled_footprint(sql).unwrap().unwrap().encode();
     CompiledStatement::new(sql, plan.leak())
@@ -37,11 +37,10 @@ impl Returning for Titled {
 }
 
 impl Read for Titled {
-    type Handle = Writer;
     const FOOTPRINT: &'static [u8] = b"";
 
-    fn compiled() -> CompiledStatement<Writer> {
-        static COMPILED: OnceLock<CompiledStatement<Writer>> = OnceLock::new();
+    fn compiled() -> CompiledStatement {
+        static COMPILED: OnceLock<CompiledStatement> = OnceLock::new();
         *COMPILED.get_or_init(|| compiled(Self::SQL))
     }
 }
@@ -66,11 +65,10 @@ impl Returning for Counted {
 }
 
 impl Read for Counted {
-    type Handle = Writer;
     const FOOTPRINT: &'static [u8] = b"";
 
-    fn compiled() -> CompiledStatement<Writer> {
-        static COMPILED: OnceLock<CompiledStatement<Writer>> = OnceLock::new();
+    fn compiled() -> CompiledStatement {
+        static COMPILED: OnceLock<CompiledStatement> = OnceLock::new();
         *COMPILED.get_or_init(|| compiled(Self::SQL))
     }
 }

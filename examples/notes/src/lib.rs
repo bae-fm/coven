@@ -48,18 +48,16 @@ impl Note {
     }
 }
 
-// `writer` marks a read that `CovenHandle` runs. A read without it runs on a
-// `CovenReadHandle`.
 coven::read!(
-    writer NoteList,
+    NoteList,
     r#"
     SELECT note.* FROM @crate::Note AS note ORDER BY note.title, note.id
 "#
 );
 
-// The state of sync, a view of coven's that only the store's writer reads.
+// The state of sync, a view of coven's.
 coven::read!(
-    writer SyncLine { state: String },
+    SyncLine { state: String },
     r#"
     SELECT s.state FROM coven_sync_state AS s
 "#

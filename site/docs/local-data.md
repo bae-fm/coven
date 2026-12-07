@@ -139,7 +139,7 @@ let handle = Coven::builder(layout.clone())
 // A migration can declare an index in that order:
 //   CREATE INDEX notes_by_title ON notes(title COLLATE natural_order)
 // The build script names "natural_order" among the setup's collations.
-coven::read!(writer NaturalTitles, r#"
+coven::read!(NaturalTitles, r#"
     SELECT n.title FROM notes AS n ORDER BY n.title COLLATE natural_order
 "#);
 let titles = handle
@@ -198,7 +198,7 @@ let handle = Coven::builder(layout.clone())
 // A migration can declare an index on it:
 //   CREATE INDEX notes_folded ON notes(fold(title))
 // The build script names `fold` among the setup's functions.
-coven::read!(writer TitlesLike(wanted: String), r#"
+coven::read!(TitlesLike(wanted: String), r#"
     SELECT n.title FROM notes AS n WHERE fold(n.title) = fold(:wanted)
 "#);
 let wanted = TitlesLikeParams { wanted: "école".to_owned() };
@@ -331,7 +331,7 @@ coven::write!(AddTag(tag: String), r#"
 coven::write!(TagNote(note: coven::UuidText, tag: String), r#"
     INSERT INTO note_tags (note_id, tag_id) VALUES (:note, :tag)
 "#);
-coven::read!(writer NoteList, r#"
+coven::read!(NoteList, r#"
     SELECT n.id, n.title FROM notes AS n ORDER BY n.title
 "#);
 ```
@@ -339,11 +339,11 @@ coven::read!(writer NoteList, r#"
 The build writes `NoteListParams` and `NoteListRow` for the read, and a
 `…Params` struct for each write. A context runs a statement by that type: a read
 with `fetch` or `fetch_row` (from the `SqlRead` trait), a write with `run`, or
-`run_returning` for one with a RETURNING clause (from `SqlWrite`). A read marked
-`writer` runs on `CovenHandle`; one without the mark runs on a
-[`CovenReadHandle`](rustdoc:struct:coven::CovenReadHandle). A column the app
-computes needs a type in the call's header, as in
-`coven::read!(writer NoteCount { n: i64 }, …)`.
+`run_returning` for one with a RETURNING clause (from `SqlWrite`). A read runs
+on `CovenHandle` and on a
+[`CovenReadHandle`](rustdoc:struct:coven::CovenReadHandle) alike. A column the
+app computes needs a type in the call's header, as in
+`coven::read!(NoteCount { n: i64 }, …)`.
 
 The app's crate depends on `coven`, and its build script on `coven-schema` and
 on `sqlive-compose` with its `compiler` feature; neither compiles an async
@@ -446,7 +446,7 @@ alongside each other and alongside the writer, and a read after an awaited
 write sees that write. SQLite itself refuses writes on these connections.
 
 ```rust
-coven::read!(writer EveryTitle, r#"SELECT n.title FROM notes AS n"#);
+coven::read!(EveryTitle, r#"SELECT n.title FROM notes AS n"#);
 
 let titles: Vec<String> = handle
     .read(|sql| Ok::<_, CovenError>(sql.fetch(&EveryTitleParams {})?))
@@ -514,11 +514,11 @@ another:
 
 ```rust
 // A window: the 100 notes from one title on.
-coven::read!(writer NotesFrom(from: String), r#"
+coven::read!(NotesFrom(from: String), r#"
     SELECT n.id, n.title FROM notes AS n
     WHERE n.title >= :from ORDER BY n.title LIMIT 100
 "#);
-coven::read!(writer NoteCount { n: i64 }, r#"SELECT count(*) AS n FROM notes AS counted"#);
+coven::read!(NoteCount { n: i64 }, r#"SELECT count(*) AS n FROM notes AS counted"#);
 
 let window = |from: &String| Ok(NotesFromParams { from: from.clone() });
 let top = handle.subscribe_reconfigurable::<_, _, CovenError>(String::new(), window);
@@ -588,7 +588,7 @@ old installation that a reset kept. A settings screen sums them in one live
 query:
 
 ```rust
-coven::read!(writer DeviceBytes { bytes: i64 }, r#"
+coven::read!(DeviceBytes { bytes: i64 }, r#"
     SELECT (SELECT coalesce(sum(c.cached + c.pinned + c.pinning), 0) FROM coven_cache_bytes AS c)
          + (SELECT sum(l.bytes) FROM coven_library_bytes AS l)
          + (SELECT coalesce(sum(a.bytes), 0) FROM coven_archive_bytes AS a) AS bytes
@@ -601,7 +601,7 @@ The file views and tables name a file by its id, the id the app's file
 reference columns hold, so a join reads `u.file = p.file`:
 
 ```rust
-coven::read!(writer UploadingFirst, r#"
+coven::read!(UploadingFirst, r#"
     SELECT a.title FROM albums AS a
     ORDER BY EXISTS(SELECT 1 FROM photos AS p JOIN coven_uploads AS u
                     ON u.file = p.file
@@ -627,7 +627,7 @@ written in the Lean proof language. A screen that lists notes under its sync
 line reads both in one live query, so the line never lags the list:
 
 ```rust
-coven::read!(writer SyncLine { state: String }, r#"
+coven::read!(SyncLine { state: String }, r#"
     SELECT s.state FROM coven_sync_state AS s
 "#);
 
@@ -672,7 +672,7 @@ waiting. `coven_sending` holds one row per upload in flight, so counting an
 album's files being sent takes a lookup per file, however long the queue:
 
 ```rust
-coven::read!(writer SendingOfAlbum(album: String) { n: i64 }, r#"
+coven::read!(SendingOfAlbum(album: String) { n: i64 }, r#"
     SELECT count(*) AS n FROM coven_sending AS s JOIN photos AS p ON s.file = p.file
     WHERE p.album_id = :album
 "#);

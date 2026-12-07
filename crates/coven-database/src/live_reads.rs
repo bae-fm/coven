@@ -1,7 +1,7 @@
 //! What a live query reads on each request: compiled statements alone, so no
 //! statement takes its values from another's rows in Rust (§4, api.md E4).
 
-use crate::{DbError, Writer};
+use crate::DbError;
 use sqlive::rusqlite::Row;
 use sqlive::{LiveStatement, Values};
 use sqlive_compose::Read;
@@ -34,14 +34,14 @@ pub(crate) type Run<'a> = &'a mut dyn FnMut(
 ) -> Result<(), DbError>;
 
 /// The statement of `read` with the values it binds.
-fn statement<Q: Read<Handle = Writer>>(read: &Q) -> Result<LiveStatement<'static>, DbError> {
+fn statement<Q: Read>(read: &Q) -> Result<LiveStatement<'static>, DbError> {
     let values = Values::named(&read.params()).map_err(DbError::from)?;
     Ok(LiveStatement::compiled(Q::compiled(), values))
 }
 
 impl<Q> LiveReads for Q
 where
-    Q: Read<Handle = Writer> + Send + Sync + 'static,
+    Q: Read + Send + Sync + 'static,
     Q::Row: Send + 'static,
 {
     type Rows = Vec<Q::Row>;
@@ -64,8 +64,8 @@ pub struct Both<A, B>(pub A, pub B);
 
 impl<A, B> LiveReads for Both<A, B>
 where
-    A: Read<Handle = Writer> + Send + Sync + 'static,
-    B: Read<Handle = Writer> + Send + Sync + 'static,
+    A: Read + Send + Sync + 'static,
+    B: Read + Send + Sync + 'static,
     A::Row: Send + 'static,
     B::Row: Send + 'static,
 {
@@ -186,7 +186,7 @@ impl<R: 'static> ReadAs<R> {
     /// doesn't bind fails the run, as it does for `read` alone.
     pub fn new<Q>(read: Q, row: impl Fn(Q::Row) -> R + Send + Sync + 'static) -> Self
     where
-        Q: Read<Handle = Writer> + Send + Sync + 'static,
+        Q: Read + Send + Sync + 'static,
         Q::Row: Send + 'static,
     {
         Self {
@@ -275,7 +275,7 @@ impl<T: 'static> LiveSql<T> {
     /// `statement`, which a build compiled and binds no value, whose rows
     /// `row` reads.
     pub fn compiled(
-        statement: sqlive::CompiledStatement<Writer>,
+        statement: sqlive::CompiledStatement,
         row: impl Fn(&Row<'_>) -> sqlive::rusqlite::Result<T> + Send + Sync + 'static,
     ) -> Self {
         let values = Values::Positional(Vec::new());
@@ -304,7 +304,7 @@ impl<T: 'static> LiveSql<T> {
 #[cfg(any(test, feature = "test-utils"))]
 enum TestStatement {
     App(String),
-    Compiled(sqlive::CompiledStatement<Writer>),
+    Compiled(sqlive::CompiledStatement),
 }
 
 /// The first of `rows`, or `QueryReturnedNoRows` when there is none.

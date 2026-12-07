@@ -77,7 +77,7 @@ pub(crate) struct TestStatement {
 #[derive(Clone)]
 enum StatementKind {
     App(String),
-    Compiled(crate::CompiledStatement<crate::Writer>),
+    Compiled(crate::CompiledStatement),
     Host(String),
 }
 
@@ -100,10 +100,7 @@ pub(crate) fn app(sql: impl Into<String>, values: Values) -> TestStatement {
 }
 
 /// The compiled read `statement`, bound to `values`.
-pub(crate) fn compiled_read(
-    statement: crate::CompiledStatement<crate::Writer>,
-    values: Values,
-) -> TestStatement {
+pub(crate) fn compiled_read(statement: crate::CompiledStatement, values: Values) -> TestStatement {
     TestStatement { kind: StatementKind::Compiled(statement), values }
 }
 
@@ -142,10 +139,7 @@ pub(crate) fn first<T>(rows: Vec<T>) -> Result<T, QueryError> {
 
 /// `sql` with the footprint `probe` builds of it, as a compiler ships it, when
 /// sqlive can analyze it. The test keeps each for as long as it runs.
-pub(crate) fn compiled(
-    probe: &crate::SchemaProbe,
-    sql: &str,
-) -> Option<crate::CompiledStatement<crate::Writer>> {
+pub(crate) fn compiled(probe: &crate::SchemaProbe, sql: &str) -> Option<crate::CompiledStatement> {
     let footprint = probe.compiled_footprint(sql).unwrap().ok()?.encode();
     let sql: &'static str = Box::leak(sql.to_owned().into_boxed_str());
     Some(crate::CompiledStatement::new(sql, footprint.leak()))

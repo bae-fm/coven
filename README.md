@@ -18,7 +18,7 @@ An app writes its queries as compiled statements. Its build script checks each
 one against the schema as the app compiles, and the app runs it by its type:
 
 ```rust
-coven::read!(writer NoteTitles, r#"
+coven::read!(NoteTitles, r#"
     SELECT n.title FROM notes AS n ORDER BY n.title
 "#);
 

@@ -11,7 +11,7 @@ use super::core::{self, all_from_items};
 use super::entries::{Entries, Statement};
 use super::error::{Cause, CompileError, Warning, WholePlace};
 use super::generate;
-use super::header::{Handle, Header, HeaderKind};
+use super::header::{Header, HeaderKind};
 use super::lex::{self, Origin};
 use super::model::{Class, Field, MacrosCrate, Reading, Record};
 use super::rename;
@@ -23,8 +23,6 @@ use super::write;
 pub(crate) struct Context<'a> {
     pub(crate) crate_name: &'a str,
     pub(crate) probe: &'a sqlive_reads::SchemaProbe,
-    /// The views and tables only the writer reads.
-    pub(crate) writer_only: &'a [String],
     pub(crate) registry: &'a Registry,
     pub(crate) macros: &'a MacrosCrate,
 }
@@ -158,13 +156,6 @@ pub(crate) fn compile(
         let footprint = built.map_err(|sqlive_reads::Unanalyzable { why }| {
             fail(Cause::Unanalyzable { concerns: header.name.clone(), why })
         })?;
-        if header.kind == HeaderKind::Read(Handle::ReadOnly) {
-            if let Some(object) = context.writer_only.iter().find(|object| footprint.reads(object))
-            {
-                let concerns = header.name.clone();
-                return Err(fail(Cause::WriterOnly { concerns, object: object.clone() }));
-            }
-        }
         (footprint.report(), Some(footprint.encode()))
     } else {
         let report =
@@ -235,19 +226,11 @@ pub(crate) fn compile(
                 }
             }
         }
-        HeaderKind::Read(handle) => {
+        HeaderKind::Read => {
             let footprint =
                 footprint.as_deref().expect("a read's footprint is built before its columns");
             let visibility = call.exported;
-            let code = generate::read(
-                header,
-                sql,
-                *handle,
-                footprint,
-                &fields,
-                visibility,
-                context.macros,
-            );
+            let code = generate::read(header, sql, footprint, &fields, visibility, context.macros);
             Product::Statement { code, fields }
         }
         HeaderKind::Write => unreachable!("a write compiles in compile_write"),

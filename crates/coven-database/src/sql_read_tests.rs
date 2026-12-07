@@ -31,15 +31,15 @@ const PANTRY: &str = "SELECT title FROM notes WHERE id = :id";
 
 /// `PANTRY` with the footprint built against `NOTES`, as an app's build
 /// compiles it.
-fn compiled() -> sqlive::CompiledStatement<crate::Writer> {
+fn compiled() -> sqlive::CompiledStatement {
     let probe = sqlive::SchemaProbe::open(&[NOTES.to_owned()], &[], &[]).unwrap();
     let plan = probe.compiled_footprint(PANTRY).unwrap().unwrap().encode();
     sqlive::CompiledStatement::new(PANTRY, plan.leak())
 }
 
 fn compiled_title(
-    sql: &impl SqlRead<Handle = crate::Writer>,
-    statement: sqlive::CompiledStatement<crate::Writer>,
+    sql: &impl SqlRead,
+    statement: sqlive::CompiledStatement,
 ) -> sqlive::rusqlite::Result<Vec<String>> {
     sql.query_compiled(statement, &[(":id", &"pantry")], |r| r.get(0))
 }
@@ -99,11 +99,9 @@ impl sqlive_compose::Returning for TitleOf {
 }
 
 impl sqlive_compose::Read for TitleOf {
-    type Handle = crate::Writer;
-
     const FOOTPRINT: &'static [u8] = b"";
 
-    fn compiled() -> sqlive::CompiledStatement<crate::Writer> {
+    fn compiled() -> sqlive::CompiledStatement {
         compiled()
     }
 }

@@ -5,7 +5,7 @@ use proc_macro2::{Literal, TokenStream};
 use quote::{format_ident, quote};
 use syn::Ident;
 
-use super::header::{FieldType, Handle, Header, Parameter, RustType, Shape};
+use super::header::{FieldType, Header, Parameter, RustType, Shape};
 use super::model::{Field, FieldName, MacrosCrate, Reading};
 
 /// The identifier of a name the header's parser read as one.
@@ -160,13 +160,12 @@ pub(crate) fn fragment(
 pub(crate) fn read(
     header: &Header,
     sql: &str,
-    handle: Handle,
     footprint: &[u8],
     fields: &[Field],
     exported: bool,
     macros: &MacrosCrate,
 ) -> String {
-    statement(header, sql, fields, Form::Read { exported, handle, footprint }, macros)
+    statement(header, sql, fields, Form::Read { exported, footprint }, macros)
 }
 
 /// A write's statement and parameters, and its row when it returns columns.
@@ -180,9 +179,8 @@ pub(crate) fn write(header: &Header, sql: &str, fields: &[Field], macros: &Macro
 /// What a generated statement is.
 #[derive(Clone, Copy)]
 enum Form<'a> {
-    /// A read, whose items are `pub` when `exported`, with the handle that
-    /// runs it and its footprint.
-    Read { exported: bool, handle: Handle, footprint: &'a [u8] },
+    /// A read, whose items are `pub` when `exported`, with its footprint.
+    Read { exported: bool, footprint: &'a [u8] },
     /// A write.
     Write,
 }
@@ -232,18 +230,11 @@ fn statement(
         let row_doc = format!("A row of the `{}` {noun}.", header.name);
         let returning = path(macros, "Returning");
         let marker = match form {
-            Form::Read { handle, footprint, .. } => {
-                let handle = match handle {
-                    Handle::Writer => format_ident!("Writer"),
-                    Handle::ReadOnly => format_ident!("ReadOnly"),
-                };
-                let handles = path(macros, "sqlive_reads");
+            Form::Read { footprint, .. } => {
                 let footprint = Literal::byte_string(footprint);
                 let read_trait = path(macros, "Read");
                 quote! {
                     impl #lifetime #read_trait for #params_name #lifetime {
-                        type Handle = #handles::#handle;
-
                         const FOOTPRINT: &'static [u8] = #footprint;
                     }
                 }

@@ -8,8 +8,7 @@ pub use sqlive_reads::StandInFunction as Function;
 /// run them, and the functions and collations the program registers. SQLite
 /// fails to prepare a statement that names an unknown function or collation,
 /// so the compiler registers a stand-in for each, and the schema's
-/// fingerprint lists each. It also names the views and tables that only the
-/// host's writer reads.
+/// fingerprint lists each.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Setup {
     /// The schema's SQL texts, in the order to run.
@@ -19,10 +18,6 @@ pub struct Setup {
     pub functions: Vec<Function>,
     /// The collations the program registers, by name.
     pub collations: Vec<String>,
-    /// The views and tables that only the handle that writes the database
-    /// reads: a read not marked `writer` that reads one fails, naming the
-    /// first of them it reads.
-    pub writer_only: Vec<String>,
 }
 
 impl Setup {

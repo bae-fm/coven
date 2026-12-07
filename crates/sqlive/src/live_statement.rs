@@ -33,7 +33,7 @@ impl<'a> LiveStatement<'a> {
     /// The app's compiled read `statement`, bound to `values`. A database
     /// whose open passed no check of its schema fails the run with
     /// `CompiledSchemaUnchecked`, as `app_query_compiled` does.
-    pub fn compiled<H>(statement: CompiledStatement<H>, values: Values) -> Self {
+    pub fn compiled(statement: CompiledStatement, values: Values) -> Self {
         Self {
             source: Source::Compiled { sql: statement.sql, footprint: statement.footprint },
             values,

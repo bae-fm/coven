@@ -1,12 +1,12 @@
 //! The writes every app SQL context that writes offers.
 
-use crate::{BulkSqlContext, CommitSql, JoiningWrite, SqlRead, Writer};
+use crate::{BulkSqlContext, CommitSql, JoiningWrite, SqlRead};
 use sqlive::rusqlite::{Params, Result, Row};
 use sqlive_compose::{Write, WriteReturning};
 
 /// SQL writes through any of a write's contexts, so code that writes is
 /// written once for each of them. Each context reads as the writer does.
-pub trait SqlWrite: SqlRead<Handle = Writer> {
+pub trait SqlWrite: SqlRead {
     /// Execute one app statement with parameters.
     fn execute<P: Params>(&self, sql: &str, params: P) -> Result<usize>;
 

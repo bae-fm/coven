@@ -128,7 +128,7 @@ coven::write!(AddTag(tag: String), r#"
 coven::write!(TagNote(note: coven::UuidText, tag: String), r#"
     INSERT INTO note_tags (note_id, tag_id) VALUES (:note, :tag)
 "#);
-coven::read!(writer NoteList, r#"
+coven::read!(NoteList, r#"
     SELECT n.id, n.title FROM notes AS n ORDER BY n.title
 "#);
 ```

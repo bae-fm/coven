@@ -1,6 +1,6 @@
 //! The reads every app SQL context offers.
 
-use crate::{BulkSqlContext, Mode, SqlContext, SqlReadContext, Writer};
+use crate::{BulkSqlContext, SqlContext, SqlReadContext};
 use sqlive::rusqlite::{Params, Row};
 use sqlive::CompiledStatement;
 use sqlive_compose::Read;
@@ -9,10 +9,6 @@ use sqlive_compose::Read;
 /// reads the same way inside a write and outside one is written once. Inside
 /// a write it sees the write's own changes.
 pub trait SqlRead {
-    /// The kind of handle the context reads on, whose compiled reads alone
-    /// it runs.
-    type Handle: Mode;
-
     /// Map the first result row.
     fn query_row<T, P, F>(&self, sql: &str, params: P, map: F) -> sqlive::rusqlite::Result<T>
     where
@@ -29,7 +25,7 @@ pub trait SqlRead {
     /// footprint it brings, as `query_compiled` runs it.
     fn fetch<Q>(&self, statement: &Q) -> sqlive::rusqlite::Result<Vec<Q::Row>>
     where
-        Q: Read<Handle = Self::Handle>,
+        Q: Read,
     {
         self.query_compiled(Q::compiled(), statement.params().as_slice(), Q::read)
     }
@@ -38,7 +34,7 @@ pub trait SqlRead {
     /// it. It fails with `QueryReturnedNoRows` when there is none.
     fn fetch_row<Q>(&self, statement: &Q) -> sqlive::rusqlite::Result<Q::Row>
     where
-        Q: Read<Handle = Self::Handle>,
+        Q: Read,
     {
         let first = self.fetch(statement)?.into_iter().next();
         first.ok_or(sqlive::rusqlite::Error::QueryReturnedNoRows)
@@ -50,7 +46,7 @@ pub trait SqlRead {
     /// fingerprint, whose open so never checked that the footprint holds.
     fn query_compiled<T, P, F>(
         &self,
-        statement: CompiledStatement<Self::Handle>,
+        statement: CompiledStatement,
         params: P,
         map: F,
     ) -> sqlive::rusqlite::Result<Vec<T>>
@@ -59,9 +55,7 @@ pub trait SqlRead {
         F: FnMut(&Row<'_>) -> sqlive::rusqlite::Result<T>;
 }
 
-impl<M: Mode> SqlRead for SqlReadContext<'_, M> {
-    type Handle = M;
-
+impl SqlRead for SqlReadContext<'_> {
     fn query_row<T, P, F>(&self, sql: &str, params: P, map: F) -> sqlive::rusqlite::Result<T>
     where
         P: Params,
@@ -80,7 +74,7 @@ impl<M: Mode> SqlRead for SqlReadContext<'_, M> {
 
     fn query_compiled<T, P, F>(
         &self,
-        statement: CompiledStatement<M>,
+        statement: CompiledStatement,
         params: P,
         map: F,
     ) -> sqlive::rusqlite::Result<Vec<T>>
@@ -93,8 +87,6 @@ impl<M: Mode> SqlRead for SqlReadContext<'_, M> {
 }
 
 impl SqlRead for SqlContext<'_, '_> {
-    type Handle = Writer;
-
     fn query_row<T, P, F>(&self, sql: &str, params: P, map: F) -> sqlive::rusqlite::Result<T>
     where
         P: Params,
@@ -113,7 +105,7 @@ impl SqlRead for SqlContext<'_, '_> {
 
     fn query_compiled<T, P, F>(
         &self,
-        statement: CompiledStatement<Writer>,
+        statement: CompiledStatement,
         params: P,
         map: F,
     ) -> sqlive::rusqlite::Result<Vec<T>>
@@ -126,8 +118,6 @@ impl SqlRead for SqlContext<'_, '_> {
 }
 
 impl SqlRead for BulkSqlContext<'_> {
-    type Handle = Writer;
-
     fn query_row<T, P, F>(&self, sql: &str, params: P, map: F) -> sqlive::rusqlite::Result<T>
     where
         P: Params,
@@ -146,7 +136,7 @@ impl SqlRead for BulkSqlContext<'_> {
 
     fn query_compiled<T, P, F>(
         &self,
-        statement: CompiledStatement<Writer>,
+        statement: CompiledStatement,
         params: P,
         map: F,
     ) -> sqlive::rusqlite::Result<Vec<T>>

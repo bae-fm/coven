@@ -95,10 +95,10 @@ pub use sqlive_reads::sql;
 pub use sqlive_reads::{
     affected, Affinity, Answers, ColumnNulls, ColumnOrigin, ColumnSet, CompiledStatement,
     FootprintSize, Judging, LastRow, Lookup, Lookups, NoAnswer, ProbeOpenError, ProbedColumn,
-    ProbedStatement, ReadCapture, ReadEntry, ReadFrame, ReadOnly, ReadPlace, ReadReport, ReadRows,
-    ReadSet, RowChange, RowCondition, RowImage, RowScope, SchemaProbe, Scopes, SelectNull,
-    SqlPosition, SqlValue, StandInFunction, TableColumn, TableRead, Unanalyzable,
-    UndecodableFootprint, Values, Writer, LOOKUP_STEPS, ROWS_PER_TABLE,
+    ProbedStatement, ReadCapture, ReadEntry, ReadFrame, ReadPlace, ReadReport, ReadRows, ReadSet,
+    RowChange, RowCondition, RowImage, RowScope, SchemaProbe, Scopes, SelectNull, SqlPosition,
+    SqlValue, StandInFunction, TableColumn, TableRead, Unanalyzable, UndecodableFootprint, Values,
+    LOOKUP_STEPS, ROWS_PER_TABLE,
 };
 pub(crate) use sqlive_reads::{
     affected_by, compare, past_row_limit, CompiledFootprint, Footprint, MainSchema, ValueKey,

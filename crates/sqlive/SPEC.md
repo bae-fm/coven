@@ -640,19 +640,13 @@ composes. `SchemaProbe::compiled_footprint` builds the statement's footprint
 (below) against the app's schema, and `CompiledFootprint::encode` gives the
 footprint as bytes, which the program ships beside the statement: the
 footprint's JSON text, compressed as one zstd frame with a checksum of the
-text. A *compiled statement* (`CompiledStatement<H>`) is the SQL with those
+text. A *compiled statement* (`CompiledStatement`) is the SQL with those
 bytes, and the host runs it with `app_query_compiled`, or in a live query's run
 as `LiveStatement::compiled`. sqlive builds no footprint for it. A database
 decompresses and decodes each footprint when its statement first runs, in a
 live query or alone, and keeps what it decoded for the later runs on every
 connection. Two connections that first run one statement at once can each
 decode it, and the database keeps one.
-
-`H` is the kind of handle that runs the statement, `Writer` or `ReadOnly`, the
-two types sqlive gives a host that opens a database to write or only to read.
-`app_query_compiled` takes either kind: a host's own run methods each take the
-statements of one, so that running a statement on a handle of the other kind
-doesn't type-check.
 
 `CompiledFootprint::reads` says whether the statement reads a table or view, itself
 or through a view.

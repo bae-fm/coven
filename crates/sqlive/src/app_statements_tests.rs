@@ -649,7 +649,7 @@ fn a_write_leaves_the_apps_statements_prepared() {
 
 /// `sql` with the footprint sqlive-compose's compiler ships with it, built
 /// against `NOTES`.
-fn compiled(sql: &str) -> crate::CompiledStatement<crate::Writer> {
+fn compiled(sql: &str) -> crate::CompiledStatement {
     let probe = crate::SchemaProbe::open(&[NOTES.to_owned()], &[], &[]).unwrap();
     crate::tests::compiled(&probe, sql).expect("sqlive analyzes the statement")
 }
@@ -657,7 +657,7 @@ fn compiled(sql: &str) -> crate::CompiledStatement<crate::Writer> {
 /// The titles the compiled `statement` reads of note 1 on `reader`.
 fn compiled_titles(
     reader: &crate::HostSql<crate::NoPolicy>,
-    statement: crate::CompiledStatement<crate::Writer>,
+    statement: crate::CompiledStatement,
 ) -> rusqlite::Result<Vec<String>> {
     reader.app_query_compiled(crate::Recorded::Yes, statement, ["1"], |r| r.get(0))
 }
@@ -677,7 +677,7 @@ fn checked_notes() -> TestDatabase {
 fn compiled_footprints_built(
     db: &TestDatabase,
     counter: &crate::ConnectionWorkCounter,
-    statement: crate::CompiledStatement<crate::Writer>,
+    statement: crate::CompiledStatement,
 ) -> usize {
     db.with_database(|database| {
         let (first, second) = (database.reader().unwrap(), database.reader().unwrap());

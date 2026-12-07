@@ -597,10 +597,10 @@ impl<P: Policy> HostSql<P> {
     /// brings: sqlive builds none. A database whose open passed no check of
     /// its schema (`check_compiled_schema`) fails the read with
     /// `CompiledSchemaUnchecked`.
-    pub fn app_query_compiled<T, Q: Params, H>(
+    pub fn app_query_compiled<T, Q: Params>(
         &self,
         recorded: Recorded,
-        statement: CompiledStatement<H>,
+        statement: CompiledStatement,
         params: Q,
         map: impl FnMut(&Row<'_>) -> rusqlite::Result<T>,
     ) -> rusqlite::Result<Vec<T>> {

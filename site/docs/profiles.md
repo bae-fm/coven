@@ -98,7 +98,7 @@ joins the two lists itself:
 use std::collections::HashMap;
 use coven::{DeviceState, MemberId, MemberInfo, SqlRead};
 
-coven::read!(writer Profiles { member_id: coven::UuidText }, r#"
+coven::read!(Profiles { member_id: coven::UuidText }, r#"
     SELECT p.member_id, p.display_name FROM profiles AS p
 "#);
 

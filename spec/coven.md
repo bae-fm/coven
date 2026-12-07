@@ -1144,7 +1144,7 @@ macros and the traits that compiled statements implement, so the app's code name
 Ben's music app reads an album's tracks and retitles one:
 
 ```rust
-coven::read!(writer AlbumTracks(album: String), r#"
+coven::read!(AlbumTracks(album: String), r#"
     SELECT t.id, t.title FROM tracks AS t
     WHERE t.release_id = :album ORDER BY t.position
 "#);
@@ -1169,9 +1169,8 @@ context that reads runs a read with `fetch`, which returns its rows, or
 `fetch_row`, which returns the first of them. Every context that writes runs a
 write with `run`, which returns how many rows it changed, or, for a write with a
 RETURNING clause, `run_returning`, which returns the rows the clause gives
-([api.md E4](api.md#e4-reading)). A read marked `writer` runs on `CovenHandle`'s
-reads, live queries and writes, and a read without the mark on
-`CovenReadHandle`'s, which don't type-check the other's.
+([api.md E4](api.md#e4-reading)). A compiled read runs on `CovenHandle`'s reads,
+live queries and writes and on `CovenReadHandle`'s reads alike.
 
 SQL strings stay the layer under compiled statements: `query`, `query_row`,
 `execute` and `execute_batch` take any SQL, and nothing checks it before it runs.

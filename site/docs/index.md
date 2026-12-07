@@ -128,7 +128,7 @@ use uuid::Uuid;
 coven::write!(AddNote(id: coven::UuidText, title: String), r#"
     INSERT INTO notes (id, title) VALUES (:id, :title)
 "#);
-coven::read!(writer NoteTitles, r#"
+coven::read!(NoteTitles, r#"
     SELECT n.title FROM notes AS n ORDER BY n.title
 "#);
 

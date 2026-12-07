@@ -3598,7 +3598,7 @@ impl CovenWrite<'_> {
         F: FnMut(&Row<'_>) -> rusqlite::Result<T>;
     pub fn query_compiled<T, P, F>(
         &self,
-        statement: CompiledStatement<Writer>,
+        statement: CompiledStatement,
         params: P,
         map: F,
     ) -> rusqlite::Result<Vec<T>>
@@ -3622,7 +3622,7 @@ impl BulkSqlContext<'_> {
         F: FnMut(&Row<'_>) -> rusqlite::Result<T>;
     pub fn query_compiled<T, P, F>(
         &self,
-        statement: CompiledStatement<Writer>,
+        statement: CompiledStatement,
         params: P,
         map: F,
     ) -> rusqlite::Result<Vec<T>>
@@ -3663,7 +3663,7 @@ impl JoiningWrite<'_> {
     /// Runs a compiled read within this write (`SqlRead::query_compiled`).
     pub fn query_compiled<T, P, F>(
         &self,
-        statement: CompiledStatement<Writer>,
+        statement: CompiledStatement,
         params: P,
         map: F,
     ) -> rusqlite::Result<Vec<T>>
@@ -3692,7 +3692,7 @@ impl CommitSql<'_> {
         F: FnMut(&Row<'_>) -> rusqlite::Result<T>;
     pub fn query_compiled<T, P, F>(
         &self,
-        statement: CompiledStatement<Writer>,
+        statement: CompiledStatement,
         params: P,
         map: F,
     ) -> rusqlite::Result<Vec<T>>
@@ -4194,7 +4194,7 @@ Example:
 ```rust
 // The albums still uploading come first, one live query over the app's
 // tables and coven's queue.
-coven::read!(writer AlbumsUploadingFirst, r#"
+coven::read!(AlbumsUploadingFirst, r#"
     SELECT a.title FROM albums AS a
     ORDER BY EXISTS(SELECT 1 FROM photos AS p JOIN coven_uploads AS u
                     ON u.file = p.file
@@ -4206,7 +4206,7 @@ let albums: LiveQuery<_, CovenError> = handle.subscribe(AlbumsUploadingFirstPara
 ```rust
 // How many of an album's photos are going out now: a lookup per file being
 // sent, run again as each upload starts or ends.
-coven::read!(writer AlbumSending(album: String), r#"
+coven::read!(AlbumSending(album: String), r#"
     SELECT count(*) AS n FROM coven_sending AS s JOIN photos AS p ON s.file = p.file
     WHERE p.album_id = :album
 "#);
@@ -4215,7 +4215,7 @@ let mut sending: LiveQuery<_, CovenError> = handle.subscribe(AlbumSendingParams 
 
 ```rust
 // The photos that can't upload, each with its error.
-coven::read!(writer FailingPhotos, r#"
+coven::read!(FailingPhotos, r#"
     SELECT e.record, e.cause, p.title FROM coven_pending AS e
     JOIN photos AS p ON e.file = p.file
 "#);
@@ -4235,15 +4235,13 @@ loop {
 ```
 
 ```rust
-/// SQL access to one read-only database snapshot (§4, E4), on the kind of
-/// handle `M` names.
-pub struct SqlReadContext<'connection, M: Mode = Writer> { /* private fields */ }
+/// SQL access to one read-only database snapshot (§4, E4), on either kind
+/// of handle.
+pub struct SqlReadContext<'connection> { /* private fields */ }
 
 /// Which handle a read or a file stream comes from: the store's one
 /// writer, or a read-only handle (E1). Sealed: these two are the only modes.
 pub trait Mode: Clone + Send + Sync + 'static {}
-/// `Writer` and `ReadOnly` are sqlive's, which a compiled read's type names
-/// (sqlive's spec, section 4); coven re-exports them.
 /// The store's writer: `CovenHandle`'s reads and streams.
 pub enum Writer {}
 /// A read-only handle: `CovenReadHandle`'s reads and streams.
@@ -4256,7 +4254,7 @@ pub struct PendingRead<'a, F, M: Mode = Writer> { /* private fields */ }
 
 impl<F, R, E, M: Mode> Future for PendingRead<'_, F, M>
 where
-    F: FnOnce(SqlReadContext<'_, M>) -> Result<R, E> + Send + 'static,
+    F: FnOnce(SqlReadContext<'_>) -> Result<R, E> + Send + 'static,
     R: Send + 'static,
     E: From<DbError> + coven::task::CarriesBug + Send + 'static,
 {
@@ -4270,8 +4268,8 @@ where
 /// coven re-exports (sqlive's spec, section 3). A `LiveQuery<T, E>` that
 /// coven returns fails with `E`, which its caller names.
 
-/// What a live query reads on each request (sealed): a compiled read of the
-/// writer (`read!`), whose rows it returns; two on one snapshot (`Both`),
+/// What a live query reads on each request (sealed): a compiled read
+/// (`read!`), whose rows it returns; two on one snapshot (`Both`),
 /// which return each one's rows; a read of coven's own tables that coven
 /// gives (`CovenRead`), such as `SyncStatus::live()`; one whose rows read
 /// as another type (`ReadAs`); or one of these only when there is a
@@ -4279,7 +4277,7 @@ where
 pub trait LiveReads: Send + Sync + 'static {
     type Rows: Send + 'static;
 }
-impl<Q: coven::Read<Handle = Writer> + Send + Sync + 'static> LiveReads for Q {
+impl<Q: coven::Read + Send + Sync + 'static> LiveReads for Q {
     type Rows = Vec<Q::Row>;
 }
 /// Two compiled reads that a live query runs on one snapshot: a concern's
@@ -4301,7 +4299,7 @@ pub struct ReadAs<R> { /* private fields */ }
 impl<R> ReadAs<R> {
     /// `read`'s rows, each made an `R` by `row`. A value of `read`'s that
     /// doesn't bind fails the run, as it does for `read` alone.
-    pub fn new<Q: coven::Read<Handle = Writer> + Send + Sync + 'static>(
+    pub fn new<Q: coven::Read + Send + Sync + 'static>(
         read: Q,
         row: impl Fn(Q::Row) -> R + Send + Sync + 'static,
     ) -> ReadAs<R>;
@@ -4409,7 +4407,7 @@ impl CovenWrite<'_> {
     pub fn dismiss_lost_values(&self, values: &[LostValue]) -> Result<(), DbError>;
 }
 
-impl<M: Mode> SqlReadContext<'_, M> {
+impl SqlReadContext<'_> {
     /// Ordinary SQL reads. A read context can't write.
     pub fn query_row<T, P, F>(&self, sql: &str, params: P, map: F) -> rusqlite::Result<T>
     where
@@ -4419,20 +4417,16 @@ impl<M: Mode> SqlReadContext<'_, M> {
     where
         P: Params,
         F: FnMut(&Row<'_>) -> rusqlite::Result<T>;
-    /// Runs a compiled read of the context's own kind of handle: another's
-    /// doesn't type-check.
+    /// Runs a compiled read, on either kind of handle.
     pub fn query_compiled<T, P, F>(
         &self,
-        statement: CompiledStatement<M>,
+        statement: CompiledStatement,
         params: P,
         map: F,
     ) -> rusqlite::Result<Vec<T>>
     where
         P: Params,
         F: FnMut(&Row<'_>) -> rusqlite::Result<T>;
-}
-
-impl SqlReadContext<'_, Writer> {
     /// What `reads` returns, read once in this snapshot: the reads a live
     /// query runs, run as a one-shot read, so a screen's read and its first
     /// value are one value.
@@ -4444,9 +4438,6 @@ impl SqlReadContext<'_, Writer> {
 /// outside one is written once. Inside a write it sees the write's own
 /// changes.
 pub trait SqlRead {
-    /// The kind of handle the context reads on, whose compiled reads alone
-    /// it runs: `Writer` for a write's contexts.
-    type Handle: Mode;
     fn query_row<T, P, F>(&self, sql: &str, params: P, map: F) -> rusqlite::Result<T>
     where
         P: Params,
@@ -4459,16 +4450,15 @@ pub trait SqlRead {
     /// by its own parameters (coven.md §4.2).
     fn fetch<Q>(&self, statement: &Q) -> rusqlite::Result<Vec<Q::Row>>
     where
-        Q: coven::Read<Handle = Self::Handle>;
+        Q: coven::Read;
     /// The first row `fetch` returns, or `QueryReturnedNoRows` when it
     /// returns none.
     fn fetch_row<Q>(&self, statement: &Q) -> rusqlite::Result<Q::Row>
     where
-        Q: coven::Read<Handle = Self::Handle>;
+        Q: coven::Read;
     /// Every row of a `CompiledStatement`, mapped by the caller: a read's SQL
     /// with the footprint its compiler built, as `coven::Read`'s
-    /// `compiled` gives it, whose type names the kind of handle that runs it
-    /// (sqlive-compose's spec, section 9). sqlive builds no footprint for it:
+    /// `compiled` gives it (sqlive-compose's spec, section 9). sqlive builds no footprint for it:
     /// the app carries the footprint compressed, and the store decompresses and
     /// decodes it once, when the statement first runs (sqlive's spec,
     /// section 4). It fails with `CompiledSchemaUnchecked` on a store opened
@@ -4476,7 +4466,7 @@ pub trait SqlRead {
     /// whose open so never checked that the footprint holds.
     fn query_compiled<T, P, F>(
         &self,
-        statement: CompiledStatement<Self::Handle>,
+        statement: CompiledStatement,
         params: P,
         map: F,
     ) -> rusqlite::Result<Vec<T>>
@@ -4484,7 +4474,7 @@ pub trait SqlRead {
         P: Params,
         F: FnMut(&Row<'_>) -> rusqlite::Result<T>;
 }
-impl<M: Mode> SqlRead for SqlReadContext<'_, M> {}
+impl SqlRead for SqlReadContext<'_> {}
 impl SqlRead for CovenWrite<'_> {}
 impl SqlRead for BulkSqlContext<'_> {}
 impl SqlRead for CommitSql<'_> {}
@@ -4493,7 +4483,7 @@ impl SqlRead for MemberWrite<'_> {}
 
 /// The writes every app SQL context that writes offers, so code that writes
 /// is written once for each of them. Each reads as the writer does.
-pub trait SqlWrite: SqlRead<Handle = Writer> {
+pub trait SqlWrite: SqlRead {
     /// Execute one app statement with parameters.
     fn execute<P: Params>(&self, sql: &str, params: P) -> rusqlite::Result<usize>;
     /// Runs a compiled write (`write!`) that returns no rows, and returns
@@ -4519,7 +4509,7 @@ pub use sqlive_compose::{fragment, read, write, Read, Returning, Statement, Writ
 
 impl<'a, F, R, E, M: Mode> PendingRead<'a, F, M>
 where
-    F: FnOnce(SqlReadContext<'_, M>) -> Result<R, E> + Send + 'static,
+    F: FnOnce(SqlReadContext<'_>) -> Result<R, E> + Send + 'static,
     R: Send + 'static,
     E: From<DbError> + coven::task::CarriesBug + Send + 'static,
 {
@@ -4816,7 +4806,7 @@ impl CovenReadHandle {
 
     pub fn read<F, R, E>(&self, read: F) -> PendingRead<'_, F, ReadOnly>
     where
-        F: FnOnce(SqlReadContext<'_, ReadOnly>) -> Result<R, E> + Send + 'static,
+        F: FnOnce(SqlReadContext<'_>) -> Result<R, E> + Send + 'static,
         R: Send + 'static,
         E: From<DbError> + coven::task::CarriesBug + Send + 'static;
     /// The file a row references, by the id the row holds, as
@@ -4851,7 +4841,7 @@ let titles: Vec<Title> = handle
     .process(|titles: Vec<String>| Ok(titles.into_iter().map(Title::new).collect()))
     .await?;
 
-coven::read!(writer NotesByTitle, r#"
+coven::read!(NotesByTitle, r#"
     SELECT n.id, n.title, n.audience FROM notes AS n ORDER BY n.title
 "#);
 let mut notes: LiveQuery<_, CovenError> = handle.subscribe(NotesByTitleParams {});
@@ -7597,7 +7587,7 @@ Example:
 ```rust
 // The outbox as a live query over coven's views (E4): each queued photo,
 // whether it is being sent, and the bytes the provider confirmed.
-coven::read!(writer Outbox, r#"
+coven::read!(Outbox, r#"
     SELECT p.title, u.sending, u.bytes_confirmed, u.bytes_total
     FROM coven_uploads AS u JOIN photos AS p ON u.file = p.file
     ORDER BY u.position
@@ -9517,7 +9507,7 @@ impl Invite {
 
     /// Reads `coven_invites`, in the order the invites were made, for a
     /// one-shot read: `handle.read(Invite::list)`.
-    pub fn list<M: Mode>(sql: SqlReadContext<'_, M>) -> Result<Vec<Invite>, DbError>;
+    pub fn list(sql: SqlReadContext<'_>) -> Result<Vec<Invite>, DbError>;
 
     /// The same list, for a live query: `handle.subscribe(Invite::live())`.
     pub fn live() -> CovenRead<Invite, Vec<Invite>>;
