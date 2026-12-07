@@ -269,6 +269,27 @@ impl StoreDirectories {
         StoreDir::new(self.stores().join(id.to_string()), *id, self.protection, self.bugs.clone())
     }
 
+    /// Publish `files`, a closed store's, as the directory of the store `id`,
+    /// which this installation then opens as its own, as creating a store
+    /// publishes its directory: refuse with
+    /// `DirectoryCreationError::AlreadyExists`, publishing nothing, an id
+    /// that a directory, a deletion's remains or a lock file holds.
+    #[cfg(any(test, feature = "test-utils"))]
+    pub fn publish_store_files(
+        &self,
+        id: StoreId,
+        files: &crate::files::StoreFiles,
+    ) -> Result<StoreDir, DirectoryCreationError> {
+        crate::files::creation::publish(
+            &self.stores(),
+            id,
+            false,
+            self.protection,
+            self.bugs.clone(),
+            |stage| Ok(files.write(stage)?),
+        )
+    }
+
     /// Publish a directory fixture without initializing member custody.
     #[cfg(any(test, feature = "in-memory-keychain"))]
     pub fn create_store_dir(

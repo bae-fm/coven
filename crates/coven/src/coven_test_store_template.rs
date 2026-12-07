@@ -10,7 +10,7 @@ use crate::{
 };
 use coven_crypto::custody::StoreDeviceEntries;
 use coven_foundation::clock::FixedClock;
-use coven_foundation::files::{StoreCopyError, StoreFiles};
+use coven_foundation::files::{DirectoryCreationError, StoreFiles};
 use coven_foundation::id_source::{IdSource, UuidIds};
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
@@ -76,19 +76,23 @@ pub enum TestStoreError {
         "this installation already holds the template store {0}: a test that needs two stores in one installation creates each with create_store"
     )]
     SecondCopy(StoreId),
-    /// Reading or writing the store's files failed.
+    /// Reading the template store's files, or removing its installation,
+    /// failed.
     #[error(transparent)]
     File(#[from] FileError),
+    /// Publishing the copy's directory in the installation failed.
+    #[error(transparent)]
+    Directory(DirectoryCreationError),
     /// Opening the copy failed.
     #[error(transparent)]
     Open(#[from] CovenError),
 }
 
-impl From<StoreCopyError> for TestStoreError {
-    fn from(error: StoreCopyError) -> Self {
+impl From<DirectoryCreationError> for TestStoreError {
+    fn from(error: DirectoryCreationError) -> Self {
         match error {
-            StoreCopyError::Exists(store) => Self::SecondCopy(store),
-            StoreCopyError::File(error) => Self::File(error),
+            DirectoryCreationError::AlreadyExists(store) => Self::SecondCopy(store),
+            error => Self::Directory(error),
         }
     }
 }
@@ -136,7 +140,7 @@ impl TestStoreTemplate {
                 asked: creation.clone(),
             });
         }
-        installation.directories.write_store_files(made.store, &made.files)?;
+        installation.directories.publish_store_files(made.store, &made.files)?;
         installation.keychain.add_store_device_entries(&made.entries);
         Ok(builder(installation).open(made.store, |_| ()).await?)
     }

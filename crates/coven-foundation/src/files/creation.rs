@@ -70,6 +70,24 @@ pub(crate) fn create(
     protection: Protection,
     bugs: crate::task::BugSinkRef,
 ) -> Result<StoreDir, DirectoryCreationError> {
+    publish(root, id, unpublished, protection, bugs, |stage| {
+        let settings = StoreSettings { id, device_id: ids.new_device_id() };
+        Ok(directory::initialize(stage, &settings)?)
+    })
+}
+
+/// Publish the store `id`'s directory under `root`, once `fill` has made
+/// its contents in a stage of its own: refuse an id that a directory, a
+/// deletion's remains or a lock file holds, and keep a directory
+/// `unpublished` hidden behind its bootstrap marker.
+pub(crate) fn publish(
+    root: &Path,
+    id: StoreId,
+    unpublished: bool,
+    protection: Protection,
+    bugs: crate::task::BugSinkRef,
+    fill: impl FnOnce(&Path) -> Result<(), DirectoryCreationError>,
+) -> Result<StoreDir, DirectoryCreationError> {
     create_directory(root)
         .map_err(|source| FileError::at("create stores directory", root, source))?;
     let root = fs::canonicalize(root)
@@ -90,14 +108,11 @@ pub(crate) fn create(
         .prefix(".coven-create-")
         .tempdir_in(&root)
         .map_err(|source| FileError::at("create unpublished store directory", &root, source))?;
-    let settings = StoreSettings { id, device_id: ids.new_device_id() };
     // The stage takes the class before anything is made in it (E1).
     let prepare = protection
         .begin(stage.path())
         .map_err(DirectoryCreationError::from)
-        .and_then(|()| {
-            directory::initialize(stage.path(), &settings).map_err(DirectoryCreationError::from)
-        })
+        .and_then(|()| fill(stage.path()))
         .and_then(|()| {
             if unpublished {
                 super::atomic_file::replace(&super::bootstrap::marker(stage.path()), b"")?;

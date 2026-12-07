@@ -840,8 +840,11 @@ pub enum TestStoreError {
     OtherCreation { made: TestStoreCreation, asked: TestStoreCreation },
     /// The installation holds a copy of the template's store already.
     SecondCopy(StoreId),
-    /// Reading or writing the store's files failed.
+    /// Reading the template store's files, or removing its installation,
+    /// failed.
     File(FileError),
+    /// Publishing the copy's directory in the installation failed.
+    Directory(DirectoryCreationError),
     /// Opening the copy failed.
     Open(CovenError),
 }
