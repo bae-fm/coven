@@ -234,7 +234,7 @@ pub fn read_report(connection: &rusqlite::Connection, sql: &str) -> rusqlite::Re
     let sql = crate::sql::up_to_nul(sql);
     let statement = connection.prepare(sql)?;
     let schema = crate::schema_objects::MainSchema::read(connection)?;
-    let (footprint, _) = Footprint::read(connection, &schema, sql, &statement, Places::Find)?;
+    let footprint = Footprint::read(connection, &schema, sql, &statement, Places::Find)?;
     Ok(ReadReport::of(&footprint))
 }
 

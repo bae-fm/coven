@@ -5,7 +5,6 @@
 //! (`SchemaFingerprint`), so it carries no schema of its own. The program
 //! ships each footprint compressed: its JSON text as one zstd frame.
 
-use std::collections::BTreeSet;
 use std::fmt;
 
 use rusqlite::{Connection, Statement};
@@ -34,13 +33,9 @@ impl CompiledStatement {
     }
 }
 
-/// A statement's footprint as the compiler built it, with the tables and
-/// views the statement reads.
+/// A statement's footprint as the compiler built it.
 pub struct CompiledFootprint {
     footprint: Footprint,
-    /// Each table and view whose name the statement looked up at any depth
-    /// and found, lowercase.
-    reads: BTreeSet<String>,
 }
 
 /// Why sqlive can't analyze a statement, which so has no compiled footprint.
@@ -79,16 +74,14 @@ impl CompiledFootprint {
         sql: &str,
         statement: &Statement<'_>,
     ) -> rusqlite::Result<Result<Self, Unanalyzable>> {
-        let (footprint, looked_up) =
-            Footprint::read(connection, schema, sql, statement, Places::Find)?;
+        let footprint = Footprint::read(connection, schema, sql, statement, Places::Find)?;
         if let ReadReport::Whole { why } = ReadReport::of(&footprint) {
             return Ok(Err(Unanalyzable { why }));
         }
         if let UnreportedColumns::Unknown { why, .. } = &*footprint.unreported {
             return Ok(Err(Unanalyzable { why: why.clone() }));
         }
-        let reads = looked_up.into_iter().filter(|name| schema.holds(name)).collect();
-        Ok(Ok(Self { footprint, reads }))
+        Ok(Ok(Self { footprint }))
     }
 
     /// The footprint as the program ships it, which `decode` reads back: its
@@ -111,13 +104,6 @@ impl CompiledFootprint {
         let text =
             zstd::decode_all(encoded).map_err(|error| UndecodableFootprint(error.to_string()))?;
         serde_json::from_slice(&text).map_err(|error| UndecodableFootprint(error.to_string()))
-    }
-
-    /// Whether the statement reads the table or view `name`, itself or
-    /// through a view: building its footprint looked the name up and found an
-    /// object.
-    pub fn reads(&self, name: &str) -> bool {
-        self.reads.contains(&name.to_ascii_lowercase())
     }
 
     /// What the footprint narrows.

@@ -3,8 +3,7 @@ use crate::{SchemaProbe, StandInFunction};
 
 const SCHEMA: &str = "
     CREATE TABLE releases (id TEXT NOT NULL PRIMARY KEY, title TEXT NOT NULL, year REAL);
-    CREATE TABLE tracks (id TEXT NOT NULL PRIMARY KEY, release_id TEXT NOT NULL, title TEXT);
-    CREATE VIEW titled AS SELECT id, title FROM releases WHERE title <> '';";
+    CREATE TABLE tracks (id TEXT NOT NULL PRIMARY KEY, release_id TEXT NOT NULL, title TEXT);";
 
 const TRACKS_OF: &str = "SELECT t.title FROM tracks AS t JOIN releases AS r ON r.id = t.release_id
      WHERE r.id = :release AND r.year < 1e999";
@@ -86,16 +85,6 @@ fn a_footprints_text_without_compression_fails_to_decode() {
 #[test]
 fn no_bytes_fail_to_decode_as_a_footprint() {
     assert_undecodable(&[]);
-}
-
-/// A compiled footprint says which tables and views its statement reads,
-/// through a view too, and no other.
-#[test]
-fn a_compiled_footprint_names_what_its_statement_reads() {
-    let probe = probe(SCHEMA);
-    let titled = compiled(&probe, "SELECT title FROM titled WHERE id = :id");
-    assert!(titled.reads("titled") && titled.reads("RELEASES"));
-    assert!(!titled.reads("tracks"));
 }
 
 /// A statement sqlive can't analyze has no compiled footprint: neither one

@@ -2,7 +2,6 @@
 //! (SPEC.md section 8): which object a name names, a table's columns, and a
 //! view's SELECT.
 
-use std::cell::RefCell;
 use std::collections::{BTreeSet, HashMap};
 
 use crate::view_trees::ViewTrees;
@@ -235,12 +234,6 @@ impl MainSchema {
         self.objects.get(&name.to_ascii_lowercase())
     }
 
-    /// Whether the schema holds a table or view named `name`, in any ASCII
-    /// letter case.
-    pub(crate) fn holds(&self, name: &str) -> bool {
-        self.named(name).is_some()
-    }
-
     /// Each host table (`of_host_tables`) by its name, as declared, with the
     /// CREATE TABLE that declares it.
     pub(crate) fn host_table_sql(&self) -> impl Iterator<Item = (&str, &str)> {
@@ -253,30 +246,19 @@ impl MainSchema {
     }
 }
 
-/// The main schema as one analysis of a statement looks names up in it,
-/// with each name it looked up, from which a compiled footprint tells which
-/// tables and views its statement reads.
+/// The main schema as one analysis of a statement looks names up in it.
 pub(crate) struct SchemaLookups<'s> {
     schema: &'s MainSchema,
-    /// Each name looked up, ASCII lowercased, whether it found an object or
-    /// not.
-    looked_up: RefCell<BTreeSet<String>>,
 }
 
 impl<'s> SchemaLookups<'s> {
     /// No name of `schema` looked up yet.
     pub(crate) fn new(schema: &'s MainSchema) -> Self {
-        Self { schema, looked_up: RefCell::new(BTreeSet::new()) }
-    }
-
-    /// Each name looked up so far, ASCII lowercased.
-    pub(crate) fn looked_up(&self) -> BTreeSet<String> {
-        self.looked_up.borrow().clone()
+        Self { schema }
     }
 
     /// The table or view named `name`, in any ASCII letter case.
     fn named(&self, name: &str) -> Option<&'s MainObject> {
-        self.looked_up.borrow_mut().insert(name.to_ascii_lowercase());
         self.schema.named(name)
     }
 

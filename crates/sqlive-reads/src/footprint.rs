@@ -101,26 +101,26 @@ impl Footprint {
         sql: &str,
         statement: &Statement<'_>,
     ) -> rusqlite::Result<Self> {
-        Ok(Self::read(connection, schema, sql, statement, Places::Skip)?.0)
+        Self::read(connection, schema, sql, statement, Places::Skip)
     }
 
-    /// The footprint `build` builds, with each name it looked up among the
-    /// main schema's tables and views, lowercase, found or not.
+    /// The footprint `build` builds, with the places its reads need when
+    /// `places` finds them.
     pub(crate) fn read(
         connection: &Connection,
         schema: &MainSchema,
         sql: &str,
         statement: &Statement<'_>,
         places: Places,
-    ) -> rusqlite::Result<(Self, BTreeSet<String>)> {
+    ) -> rusqlite::Result<Self> {
         let schema = &SchemaLookups::new(schema);
-        let unread = |why: &str| -> rusqlite::Result<(Self, BTreeSet<String>)> {
+        let unread = |why: &str| -> rusqlite::Result<Self> {
             let footprint = Self {
                 sources: Err(why.to_owned()),
                 unreported: Arc::new(UnreportedColumns::unknown(schema, why.to_owned())?),
                 size: FootprintSize::default(),
             };
-            Ok((footprint, BTreeSet::new()))
+            Ok(footprint)
         };
         let written = sql;
         let sql = number_parameters(sql, statement)?;
@@ -142,7 +142,7 @@ impl Footprint {
             unreported: Arc::new(unreported),
             size,
         };
-        Ok((footprint, schema.looked_up()))
+        Ok(footprint)
     }
 
     /// Where a run bound to `parameters` finds the row its scope ends at, or

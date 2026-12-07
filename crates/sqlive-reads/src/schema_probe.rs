@@ -314,7 +314,7 @@ impl SchemaProbe {
     pub fn read_report(&self, sql: &str) -> rusqlite::Result<ReadReport> {
         let sql = crate::sql::up_to_nul(sql);
         let statement = self.connection.prepare(sql)?;
-        let (footprint, _) =
+        let footprint =
             Footprint::read(&self.connection, &self.schema, sql, &statement, Places::Find)?;
         Ok(ReadReport::of(&footprint))
     }

@@ -648,9 +648,6 @@ live query or alone, and keeps what it decoded for the later runs on every
 connection. Two connections that first run one statement at once can each
 decode it, and the database keeps one.
 
-`CompiledFootprint::reads` says whether the statement reads a table or view, itself
-or through a view.
-
 A compiled footprint names no definition of what it reads. The footprint
 could narrow by a column or a key the database doesn't hold, so a compiled
 statement runs only on a database whose whole schema the host has checked
