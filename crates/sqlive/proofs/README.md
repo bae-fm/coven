@@ -15,8 +15,7 @@ statements and writes and compares all three.
 
 [Syntax.lean](SqliveNarrowing/Syntax.lean) states a
 statement as the footprint builder numbers it: its FROM items, each with its table's
-unique keys and NOT NULL columns, or whether it is a FROM subquery written in
-place, the SELECT cores that hold them, the queries whose arms the cores are, and the conditions on each core's
+unique keys and NOT NULL columns, the SELECT cores that hold them, the queries whose arms the cores are, and the conditions on each core's
 rows, each in the WHERE or in a LEFT JOIN's ON. A join's USING stands for the
 equality of each column it names with the column of that name of the leftmost
 item before it that has one, as SQLite compares them: where that column is a
@@ -452,7 +451,7 @@ JOIN adds, so where such a part holds, its item has a row.
   `tellsApart_separates`
   ([Rules/TellsApart.lean](SqliveNarrowing/Rules/TellsApart.lean)) proves that two bindings of such a core that tie in
   those expressions are one binding, with `oneRow_sound` for the FROM
-  subqueries, which takes the columns of the subquery the sort compares along
+  subqueries, CTEs and views, which takes the columns of the subquery the sort compares along
   with those the equalities cover. `fullyOrders_sound` proves that a query that aggregates with no
   GROUP BY, and so returns one row, or whose rows its ORDER BY tells apart by
   those rules, each term in a collation that ties no two different values

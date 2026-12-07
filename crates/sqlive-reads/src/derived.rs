@@ -233,7 +233,7 @@ fn passed_value(value: &ColumnValue) -> ColumnValue {
 /// its columns and its cores, or why sqlive can't read its rows.
 pub(crate) fn read_derived_item<'a>(
     connection: &Connection,
-    builder: &mut FootprintBuilder,
+    builder: &mut FootprintBuilder<'_, 'a>,
     named: Named<'a, '_>,
     qualifier: String,
     parent: Option<usize>,
@@ -321,7 +321,7 @@ pub(crate) fn read_derived_item<'a>(
 /// `names`, or as SQLite names its first arm's.
 fn read_derived<'a>(
     connection: &Connection,
-    builder: &mut FootprintBuilder,
+    builder: &mut FootprintBuilder<'_, 'a>,
     select: &'a Select<'a>,
     names: Option<Vec<String>>,
     parent: Option<usize>,

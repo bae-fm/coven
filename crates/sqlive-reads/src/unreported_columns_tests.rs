@@ -289,6 +289,43 @@ fn a_view_joined_by_a_column_that_repeats_reads_every_column() {
     assert!(!keyed_unreported(sql).is_empty());
 }
 
+/// A WITH entry joined by the rowid of the table it reads adds one row at
+/// most, under the name its SELECT gives the column.
+#[test]
+fn a_with_entry_joined_by_its_tables_rowid_reads_only_the_named_columns() {
+    let sql = "WITH listed AS (SELECT words.id, words.word FROM words) \
+               SELECT a.v FROM a JOIN listed AS l ON l.id = a.k ORDER BY a.id LIMIT 1";
+    assert_eq!(keyed_unreported(sql), pairs(&[]));
+}
+
+/// A WITH entry returns its SELECT's columns under the names its WITH lists.
+#[test]
+fn a_with_entry_joined_by_a_name_its_with_lists_reads_only_the_named_columns() {
+    let sql = "WITH listed(key, text) AS (SELECT words.id, words.word FROM words) \
+               SELECT a.v FROM a JOIN listed AS l ON l.key = a.k ORDER BY a.id LIMIT 1";
+    assert_eq!(keyed_unreported(sql), pairs(&[]));
+}
+
+/// A WITH entry's SQL can name the rows of the cores around its WITH: an
+/// equality with a column of the row around the subquery fixes the key, and
+/// that column's collation, written first, decides how SQLite compares them.
+#[test]
+fn a_with_entry_keyed_by_the_row_around_it_reads_only_the_named_columns() {
+    let sql = "SELECT (WITH found AS (SELECT n.x FROM named AS n WHERE w.word = n.name) \
+                       SELECT found.x FROM found) FROM words AS w";
+    assert_eq!(keyed_unreported(sql), pairs(&[]));
+}
+
+/// A recursive WITH entry is a compound, which can return several rows for
+/// any key.
+#[test]
+fn a_recursive_with_entry_reads_every_column() {
+    let sql = "WITH RECURSIVE counted(id) AS (SELECT 1 UNION ALL \
+                   SELECT counted.id + 1 FROM counted WHERE counted.id < 5) \
+               SELECT a.v FROM a JOIN counted AS c ON c.id = a.k ORDER BY a.id LIMIT 1";
+    assert!(!keyed_unreported(sql).is_empty());
+}
+
 /// A query reads every column of its tables when a sort or an equality leaves
 /// some key of a FROM item open: the sort leaves a column of the key out, or
 /// sorts one that can hold NULL in many rows; the comparison converts the

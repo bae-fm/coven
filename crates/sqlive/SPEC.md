@@ -1016,33 +1016,40 @@ items taken before it:
   both find none: the ORDER BY, or an equality of the WHERE or an inner join's
   ON, covers one of the key's columns; or the join's ON names only the table,
   the items taken before it and rows around the query.
-- A FROM subquery, written in the FROM, or one of the app's views, adds at most
-  one row when equalities with the columns it returns, and ORDER BY terms that
-  name them, let only one of its rows join. It is one SELECT that calls an
-  aggregate with no GROUP BY; or one whose every GROUP BY term is a column, of
-  the kind the third case of the aggregate rules below allows, that it returns
-  in a column that such an equality covers; or one with no aggregate or window
-  function whose own FROM items each add at most one row by these rules, with
-  its conditions, the equalities with the columns it passes on and the ORDER BY
-  terms that name them.
-  A LEFT JOIN's FROM subquery or view meets the LEFT JOIN condition above, with
-  its columns as the key. A view's SELECT sees no row and no CTE of the
-  statement around it, and a view whose CREATE VIEW lists its columns' names
-  returns its SELECT's columns under those names. A music app's import list
-  reads each folder's scan row in a subquery, `(SELECT ... FROM (SELECT 1) AS
-  one LEFT JOIN listed AS scan ON scan.root = p.root AND scan.key = p.path)`,
-  where `listed` is a view over `scan_candidate` whose `root` and `key` pass on
-  that table's primary key. The subquery returns one row at most, so it depends
-  only on the columns the view names, and a rescan that changes only a column
-  the view doesn't name, such as `generation`, doesn't rerun the list.
+- A FROM subquery, a CTE or one of the app's views adds at most one row when
+  equalities with the columns it returns, and ORDER BY terms that name them, let
+  only one of its rows join. It is one SELECT that calls an aggregate with no
+  GROUP BY; or one whose every GROUP BY term is a column, of the kind the third
+  case of the aggregate rules below allows, that it returns in a column that
+  such an equality covers; or one with no aggregate or window function whose own
+  FROM items each add at most one row by these rules, with its conditions, the
+  equalities with the columns it passes on and the ORDER BY terms that name
+  them.
+  A LEFT JOIN's FROM subquery, CTE or view meets the LEFT JOIN condition above,
+  with its columns as the key. A view's SELECT sees no row and no CTE of the
+  statement around it. A CTE's SELECT sees the CTEs of its own WITH and of the
+  WITHs around it, and the rows around the query whose WITH declares it. A view
+  or CTE whose CREATE VIEW or WITH lists its columns' names returns its SELECT's
+  columns under those names. A music app's import list reads each folder's scan
+  row in a subquery, `(SELECT ... FROM (SELECT 1) AS one LEFT JOIN listed AS
+  scan ON scan.root = p.root AND scan.key = p.path)`, where `listed` is a view
+  over `scan_candidate` whose `root` and `key` pass on that table's primary key.
+  The subquery returns one row at most, so it depends only on the columns the
+  view names, and a rescan that changes only a column the view doesn't name,
+  such as `generation`, doesn't rerun the list. The same app's artist search
+  ranks the people that match in a CTE over `people`, `WITH ranked AS (SELECT
+  p.id, p.name, ... FROM people AS p WHERE ...)`, and lists the first ones by
+  `ORDER BY ranked.rank, ranked.id LIMIT 20`. The CTE returns one row of each
+  person, so the search depends only on the columns the CTE and the list read,
+  and an edit of where an artist's name came from doesn't rerun it.
 
-A CTE and a table function never count as adding at most one row, and a FROM
-that holds a parenthesized join, a RIGHT JOIN or a FULL JOIN leaves its
-rows tied. A SELECT that calls an aggregate with no GROUP BY returns one row,
-which every order keeps, so a subquery such as `(SELECT count(*) FROM tracks AS
-t WHERE t.release_id = r.id)` depends only on the columns it names too. So does
-a subquery that its equalities let return at most one row, such as `(SELECT
-a.name FROM artists AS a WHERE a.id = b.artist_id)`.
+A table function never counts as adding at most one row, and a FROM that holds a
+parenthesized join, a RIGHT JOIN or a FULL JOIN leaves its rows tied. A SELECT
+that calls an aggregate with no GROUP BY returns one row, which every order
+keeps, so a subquery such as `(SELECT count(*) FROM tracks AS t WHERE
+t.release_id = r.id)` depends only on the columns it names too. So does a
+subquery that its equalities let return at most one row, such as `(SELECT a.name
+FROM artists AS a WHERE a.id = b.artist_id)`.
 
 An aggregate can depend on the order SQLite reads rows in, with no LIMIT. A
 music app's artist list shows each artist's album count and the title of one
@@ -2514,7 +2521,7 @@ the model and states its assumptions.
 | A FROM item that names a CTE reads the innermost CTE of that name visible where it is, and a WITH that doesn't declare the name changes nothing of what it names inside, so an outer CTE's query reads the outer CTEs | `resolve_inner`, `resolve_outer` | `proofs/SqliveNarrowing/Rules/CteNames.lean` | 8 |
 | A full run of a statement with a LIMIT depends only on the rows that sort at or before its last row; an ORDER BY term that is a column or an expression over one table's columns, in any collation that orders values by a key, gives each binding the value its key gives the table's row; a run of terms over one table bounds that table's rows at or before the last row's values of the run, a row that ties with the last row's values counting as at or before them, and a later run's table by those rows or by the rows that join an earlier run's table's rows that sort before that run's values, so each table's bound passes its row in each binding that sorts at or before the last row | `limit_sound`, `sortKey_value`, `termKey_value`, `sortedBefore_passes`, `atOrBefore_passes`, `runBound_passes`, `joined_passes` | `proofs/SqliveNarrowing/Rules/Limit.lean` | 6 |
 | A LIMIT or OFFSET with no ORDER BY can keep any of its rows, as SQLite's plan orders them; a query that aggregates with no GROUP BY, or whose ORDER BY and equalities tell its rows apart, keeps the same rows in every order; an aggregate's column outside every GROUP BY term can show any of its group's rows, `group_concat` with no ORDER BY of its own joins its values in the order SQLite reads them, and `max` and a GROUP BY term each keep the first of the values that compare equal that they read; DISTINCT, UNION, INTERSECT and EXCEPT keep one of each set of rows that compare equal, which the order they read them in decides; `row_number()` numbers rows its window's ORDER BY doesn't tell apart in the order SQLite reads them; any other SELECT gives the same rows in every order; a change to any column of a table that a query whose rows SQLite picks, or a SELECT whose rows follow that order, reads reruns it | `post_picks_any`, `fullyOrders_sound`, `bare_picks_any`, `concat_follows_order`, `max_keeps_first`, `distinct_keeps_first`, `rowNumber_follows_order`, `orderFree_rows_perm`, `picked_column_reruns` | `proofs/SqliveNarrowing/Rules/Pick.lean` | 6 |
-| Two rows a SELECT joins that tie in an ORDER BY are one row when, taken in turn, each FROM item adds at most one row by a unique key that the ORDER BY and the equalities cover, or as a FROM subquery that returns at most one for the values the equalities give among the rows that tie in the columns the ORDER BY compares | `tellsApart_separates` | `proofs/SqliveNarrowing/Rules/TellsApart.lean` | 6 |
+| Two rows a SELECT joins that tie in an ORDER BY are one row when, taken in turn, each FROM item adds at most one row by a unique key that the ORDER BY and the equalities cover, or as a FROM subquery, CTE or view that returns at most one for the values the equalities give among the rows that tie in the columns the ORDER BY compares | `tellsApart_separates` | `proofs/SqliveNarrowing/Rules/TellsApart.lean` | 6 |
 | Where an ORDER BY term's FROM item is a FROM subquery, CTE or view whose one SELECT passes the columns of the run's first terms on from one of its own tables, that table's bound over those terms passes its row in each binding of the SELECT that matters, and so does a table's inside that one; no such bound narrows a table a LEFT JOIN adds | `innerLevels_chain`, `inner_step`, `inner_passes`, `innerScope_left` | `proofs/SqliveNarrowing/Rules/InnerLimit.lean`; `proofs/SqliveNarrowing/LimitTests.lean` | 6 |
 | A statement read whole reruns on every change of a column it reads | `whole_sound` | `proofs/SqliveNarrowing/Rules/Whole.lean` | 4 |
 | A row's update that FTS5 makes as a delete and an insert reruns a statement wherever the update would | `rewrite_reruns` | `proofs/SqliveNarrowing/Rules/Virtual.lean` | 7 |

@@ -110,72 +110,88 @@ pub(crate) struct Scope<'c, 'v> {
     /// item's name means before any table or view of that name, and its place
     /// in `defined`.
     ctes: Vec<(String, usize)>,
-    /// Each CTE the walk has met, by its name, lowercase, with what it reads.
-    /// A CTE can name another defined after it in the same WITH, so the walk
-    /// reads every CTE's SELECT before it follows the CTEs a query names.
-    defined: Vec<(String, Reads)>,
+    /// Each CTE the walk has met, in the order it met them. A CTE can name
+    /// another defined after it in the same WITH, so the walk reads every
+    /// CTE's SELECT before it follows the CTEs a query names.
+    defined: Vec<Defined<'v>>,
+    /// How many cores hold the place the walk is at.
+    depth: usize,
     /// The CTE or view whose SQL the walk is reading now.
     within: Option<Within>,
     /// Why the parser couldn't read a view the walk met.
     unread: Option<String>,
 }
 
-impl<'c, 'v> Scope<'c, 'v> {
-    /// The CTE or view whose SQL the walk is reading now.
-    pub(crate) fn within(&self) -> Option<Within> {
-        self.within.clone()
-    }
+/// A CTE the walk met.
+struct Defined<'v> {
+    /// Its name, lowercase.
+    name: String,
+    /// What it reads.
+    reads: Reads,
+    /// Its syntax, where the walk read it.
+    declared: Option<Declaration<'v>>,
+}
 
-    /// Why the parser couldn't read a view the walk met, if it couldn't.
-    pub(crate) fn unread(&self) -> Option<&str> {
-        self.unread.as_deref()
-    }
+/// A CTE's syntax and where its SQL sits.
+struct Declaration<'v> {
+    cte: &'v CommonTableExpr<'v>,
+    /// The CTEs its SQL can name, those of its own WITH among them, as
+    /// `Scope::ctes` holds them.
+    visible: Vec<(String, usize)>,
+    /// How many cores hold its WITH, whose rows its SQL can name.
+    depth: usize,
+}
 
-    /// The scope the SELECT of the view `stored` reads its names in: the
-    /// schema's tables and views, and none of the statement's CTEs, as
-    /// `Walk::view` reads it.
-    pub(crate) fn view_scope(&self, stored: &str) -> Scope<'c, 'v> {
-        Scope {
-            schema: self.schema,
-            views_read: self.views_read,
-            views: BTreeMap::new(),
-            ctes: Vec::new(),
-            defined: Vec::new(),
-            within: Some(Within::View(stored.to_ascii_lowercase())),
-            unread: None,
-        }
-    }
+/// What a FROM item's name names in one place of the SQL: the innermost CTE
+/// of that name visible there, or else the main schema's table or view.
+#[derive(Clone, Copy)]
+pub(crate) struct NameScope<'s, 'c, 'v> {
+    schema: &'c SchemaLookups<'c>,
+    views_read: &'c ViewTrees<'v>,
+    defined: &'s [Defined<'v>],
+    /// The CTEs visible there, innermost last, as `Scope::ctes` holds them.
+    ctes: &'s [(String, usize)],
+}
 
-    /// The syntax of the view `stored`, or the parser's message when it
-    /// can't read it (`ViewTrees::tree`).
-    pub(crate) fn view_tree(&self, stored: &str) -> rusqlite::Result<Result<ViewTree<'v>, String>> {
-        self.views_read.tree(self.schema, stored)
-    }
+/// A CTE's syntax as a FROM item that names it reads it.
+pub(crate) struct CteTree<'s, 'c, 'v> {
+    /// The names its WITH gives its columns, when it lists them.
+    pub(crate) columns: Option<&'v [sqlite3_parser::ast::IndexedColumn<'v>]>,
+    pub(crate) select: &'v Select<'v>,
+    /// What a name in its SQL names.
+    pub(crate) inside: NameScope<'s, 'c, 'v>,
+    /// How many cores hold its WITH, whose rows its SQL can name.
+    pub(crate) depth: usize,
+}
 
-    /// The names, lowercase, of the CTEs and the views the walk met.
-    pub(crate) fn names(&self) -> BTreeSet<String> {
-        self.defined
-            .iter()
-            .map(|(name, _)| name.clone())
-            .chain(self.views.keys().cloned())
-            .collect()
+impl<'s, 'c, 'v> CteTree<'s, 'c, 'v> {
+    /// Of `outer`, the FROM items of each core around the place a FROM item
+    /// names the CTE, outermost first, those its SQL can name: those of the
+    /// cores around its WITH.
+    pub(crate) fn outer<'o, T>(&self, outer: &'o [T]) -> &'o [T] {
+        &outer[..self.depth.min(outer.len())]
     }
+}
 
-    /// The name, lowercase, of the CTE or view `within`.
-    pub(crate) fn name_of<'s>(&'s self, within: &'s Within) -> &'s str {
-        match within {
-            Within::Cte(place) => &self.defined[*place].0,
-            Within::View(name) => name,
-        }
-    }
-
-    /// The place of the CTE that `name` names where the walk is, the
-    /// innermost of that name.
-    fn cte(&self, name: &QualifiedName<'_>) -> Option<usize> {
+impl<'s, 'c, 'v> NameScope<'s, 'c, 'v> {
+    /// The place of the CTE that `name` names, the innermost of that name.
+    pub(crate) fn cte(&self, name: &QualifiedName<'_>) -> Option<usize> {
         if name.db_name.is_some() {
             return None;
         }
         self.ctes.iter().rev().find(|(cte, _)| name.name == cte.as_str()).map(|(_, place)| *place)
+    }
+
+    /// The syntax of the CTE at `place`; `None` for one whose SQL the walk
+    /// doesn't read (`Walk::name_ctes`).
+    pub(crate) fn cte_tree(&self, place: usize) -> Option<CteTree<'s, 'c, 'v>> {
+        let declared = self.defined[place].declared.as_ref()?;
+        Some(CteTree {
+            columns: declared.cte.columns,
+            select: declared.cte.select,
+            inside: NameScope { ctes: &declared.visible, ..*self },
+            depth: declared.depth,
+        })
     }
 
     /// The stored name of the main schema's object that `name` names, when
@@ -198,6 +214,57 @@ impl<'c, 'v> Scope<'c, 'v> {
         self.schema.object(&name.name)
     }
 
+    /// What a name in the SQL of a view names: no CTE of the statement, as
+    /// `Walk::view` reads it.
+    pub(crate) fn view(&self) -> Self {
+        NameScope { ctes: &[], ..*self }
+    }
+
+    /// The syntax of the view `stored`, or the parser's message when it
+    /// can't read it (`ViewTrees::tree`).
+    pub(crate) fn view_tree(&self, stored: &str) -> rusqlite::Result<Result<ViewTree<'v>, String>> {
+        self.views_read.tree(self.schema, stored)
+    }
+}
+
+impl<'c, 'v> Scope<'c, 'v> {
+    /// The CTE or view whose SQL the walk is reading now.
+    pub(crate) fn within(&self) -> Option<Within> {
+        self.within.clone()
+    }
+
+    /// Why the parser couldn't read a view the walk met, if it couldn't.
+    pub(crate) fn unread(&self) -> Option<&str> {
+        self.unread.as_deref()
+    }
+
+    /// What a FROM item's name names where the walk is.
+    pub(crate) fn name_scope(&self) -> NameScope<'_, 'c, 'v> {
+        NameScope {
+            schema: self.schema,
+            views_read: self.views_read,
+            defined: &self.defined,
+            ctes: &self.ctes,
+        }
+    }
+
+    /// The names, lowercase, of the CTEs and the views the walk met.
+    pub(crate) fn names(&self) -> BTreeSet<String> {
+        self.defined
+            .iter()
+            .map(|defined| defined.name.clone())
+            .chain(self.views.keys().cloned())
+            .collect()
+    }
+
+    /// The name, lowercase, of the CTE or view `within`.
+    pub(crate) fn name_of<'s>(&'s self, within: &'s Within) -> &'s str {
+        match within {
+            Within::Cte(place) => &self.defined[*place].name,
+            Within::View(name) => name,
+        }
+    }
+
     /// The CTEs and views a query that reads `reads` runs: those it reads,
     /// and those each of them reads.
     pub(crate) fn run(&self, reads: &Reads) -> BTreeSet<Within> {
@@ -213,7 +280,7 @@ impl<'c, 'v> Scope<'c, 'v> {
                 continue;
             }
             let read = match &within {
-                Within::Cte(place) => &self.defined[*place].1,
+                Within::Cte(place) => &self.defined[*place].reads,
                 Within::View(view) => &self.views[view],
             };
             waiting.extend(read.ctes.iter().map(|place| Within::Cte(*place)));
@@ -233,7 +300,7 @@ impl<'c, 'v> Scope<'c, 'v> {
             if !followed.insert(place) {
                 continue;
             }
-            let (_, cte) = &self.defined[place];
+            let cte = &self.defined[place].reads;
             tables.extend(cte.tables.iter().cloned());
             waiting.extend(cte.ctes.iter().copied());
         }
@@ -255,6 +322,7 @@ impl<'c, 'v, V: Visit> Walk<'c, 'v, V> {
                 views: BTreeMap::new(),
                 ctes: Vec::new(),
                 defined: Vec::new(),
+                depth: 0,
                 within: None,
                 unread: None,
             },
@@ -269,26 +337,33 @@ impl<'c, 'v, V: Visit> Walk<'c, 'v, V> {
         for name in names {
             places.push(self.scope.defined.len());
             self.scope.ctes.push((name.clone(), self.scope.defined.len()));
-            self.scope.defined.push((name, Reads::default()));
+            self.scope.defined.push(Defined { name, reads: Reads::default(), declared: None });
         }
         places
     }
 
     /// Make `ctes`, the CTEs of one WITH, names a FROM item can name, then
     /// read the SQL of each, which can name them too: their places.
-    pub(crate) fn declare<'s>(
+    pub(crate) fn declare(
         &mut self,
-        ctes: impl IntoIterator<Item = &'s CommonTableExpr<'s>>,
+        ctes: impl IntoIterator<Item = &'v CommonTableExpr<'v>>,
     ) -> rusqlite::Result<Vec<usize>> {
-        let ctes: Vec<&CommonTableExpr<'_>> = ctes.into_iter().collect();
+        let ctes: Vec<&'v CommonTableExpr<'v>> = ctes.into_iter().collect();
         let places = self.name_ctes(
             ctes.iter().map(|cte| crate::sql::name(cte.tbl_name.0).to_ascii_lowercase()),
         );
         for (cte, place) in ctes.iter().zip(&places) {
+            self.scope.defined[*place].declared = Some(Declaration {
+                cte,
+                visible: self.scope.ctes.clone(),
+                depth: self.scope.depth,
+            });
+        }
+        for (cte, place) in ctes.iter().zip(&places) {
             let around = self.scope.within.replace(Within::Cte(*place));
             let reads = self.select(cte.select, false);
             self.scope.within = around;
-            self.scope.defined[*place].1 = reads?;
+            self.scope.defined[*place].reads = reads?;
         }
         Ok(places)
     }
@@ -297,7 +372,7 @@ impl<'c, 'v, V: Visit> Walk<'c, 'v, V> {
     /// `first_row`.
     pub(crate) fn select(
         &mut self,
-        select: &Select<'_>,
+        select: &'v Select<'v>,
         first_row: bool,
     ) -> rusqlite::Result<Reads> {
         let outer = self.scope.ctes.len();
@@ -331,11 +406,12 @@ impl<'c, 'v, V: Visit> Walk<'c, 'v, V> {
     /// Read one core, sorted by `order_by` when it is the query's only one.
     fn core(
         &mut self,
-        core: &OneSelect<'_>,
+        core: &'v OneSelect<'v>,
         order_by: &[SortedColumn<'_>],
     ) -> rusqlite::Result<Reads> {
         let mut reads = Reads::default();
         self.visit.enter(&self.scope, core)?;
+        self.scope.depth += 1;
         match core {
             OneSelect::Values(rows) => {
                 for expr in rows.iter().flat_map(|row| row.iter()) {
@@ -372,14 +448,15 @@ impl<'c, 'v, V: Visit> Walk<'c, 'v, V> {
                 reads.extend(self.parts(&found)?);
             }
         }
+        self.scope.depth -= 1;
         self.visit.leave();
         self.visit.core(&self.scope, core, order_by, &reads)?;
         Ok(reads)
     }
 
     /// Each FROM item, then each join's ON.
-    fn from(&mut self, from: &FromClause<'_>) -> rusqlite::Result<Reads> {
-        let items: Vec<&SelectTable<'_>> = from
+    fn from(&mut self, from: &'v FromClause<'v>) -> rusqlite::Result<Reads> {
+        let items: Vec<&'v SelectTable<'v>> = from
             .select
             .into_iter()
             .chain(from.joins.iter().flatten().map(|join| &join.table))
@@ -397,7 +474,7 @@ impl<'c, 'v, V: Visit> Walk<'c, 'v, V> {
         Ok(reads)
     }
 
-    fn item(&mut self, item: &SelectTable<'_>) -> rusqlite::Result<Reads> {
+    fn item(&mut self, item: &'v SelectTable<'v>) -> rusqlite::Result<Reads> {
         match item {
             SelectTable::Table(name, ..) => self.named(name),
             SelectTable::TableCall(_, args, _) => {
@@ -415,10 +492,11 @@ impl<'c, 'v, V: Visit> Walk<'c, 'v, V> {
     /// The CTE, table or view `name` names, as a FROM item or as the table
     /// of `x IN table` names it.
     fn named(&mut self, name: &QualifiedName<'_>) -> rusqlite::Result<Reads> {
-        if let Some(place) = self.scope.cte(name) {
+        let names = self.scope.name_scope();
+        if let Some(place) = names.cte(name) {
             return Ok(Reads { ctes: BTreeSet::from([place]), ..Reads::default() });
         }
-        match self.scope.main(name) {
+        match names.main(name) {
             Some((table, "table" | "virtual")) => {
                 Ok(Reads { tables: BTreeSet::from([table.to_owned()]), ..Reads::default() })
             }
@@ -457,13 +535,13 @@ impl<'c, 'v, V: Visit> Walk<'c, 'v, V> {
         }
     }
 
-    pub(crate) fn expr(&mut self, expr: &Expr<'_>) -> rusqlite::Result<Reads> {
+    pub(crate) fn expr(&mut self, expr: &'v Expr<'v>) -> rusqlite::Result<Reads> {
         let mut found = Vec::new();
         parts(expr, &mut found);
         self.parts(&found)
     }
 
-    fn parts(&mut self, found: &[Part<'_>]) -> rusqlite::Result<Reads> {
+    fn parts(&mut self, found: &[Part<'v>]) -> rusqlite::Result<Reads> {
         let mut reads = Reads::default();
         for part in found {
             match part {

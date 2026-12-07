@@ -279,7 +279,6 @@ partial def readItem (schema : Schema) (j : Json) (k : Nat) (parent : Option Nat
     | _ => none
   let keys := (table.bind (schema.keys[·]?)).getD []
   let notNull := (table.bind (schema.notNull[·]?)).getD []
-  let written := (field j "query").isSome
   let (kind, columns, names, readable, collations) ← match field j "table", field j "view", field j "cte", field j "query" with
     | some (.str name), _, _, _ =>
       match schema.tables.findIdx? (·.1 == name) with
@@ -315,7 +314,7 @@ partial def readItem (schema : Schema) (j : Json) (k : Nat) (parent : Option Nat
   set { b with
     items := b.items.push
       { core := k, kind, left, columns, collated := collations.map Option.isSome, readable,
-        rowidFirst, keys, notNull, written }
+        rowidFirst, keys, notNull }
     named := b.named.push { alias, columns := names, collations } }
   pure b.items.size
 

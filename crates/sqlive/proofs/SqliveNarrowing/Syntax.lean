@@ -104,9 +104,6 @@ structure Item where
   keys : List (List Nat) := []
   /-- Its table's columns declared NOT NULL. -/
   notNull : List Nat := []
-  /-- Whether it is a FROM subquery written where it is read, not a CTE or one
-  of the app's views. -/
-  written : Bool := false
   deriving Repr, Inhabited
 
 /-- Where a condition is written: the WHERE or an inner join's ON, or the ON

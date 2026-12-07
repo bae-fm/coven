@@ -28,10 +28,10 @@ struct Recursive {
 /// `inner` (`Ctes::reading`). It reads only that SQL, with the CTEs it can
 /// name only named: SQLite runs a CTE that names itself only where its own
 /// SELECT names it.
-pub(crate) fn names_itself(
-    builder: &FootprintBuilder,
-    declared: &Declared<'_>,
-    inner: &Ctes<'_>,
+pub(crate) fn names_itself<'v>(
+    builder: &FootprintBuilder<'_, 'v>,
+    declared: &Declared<'v>,
+    inner: &Ctes<'v>,
 ) -> rusqlite::Result<bool> {
     let mut walk = Walk::new(builder.schema, builder.views, ());
     let names = inner.withs().flatten().map(Declared::name);
@@ -43,11 +43,11 @@ pub(crate) fn names_itself(
 /// The FROM item that reads `declared`, a CTE whose SQL names itself, named
 /// `qualifier`, and its columns; `inner` are the CTEs that SQL can name
 /// (`Ctes::reading`).
-pub(crate) fn read_recursive_item(
+pub(crate) fn read_recursive_item<'v>(
     connection: &Connection,
-    builder: &mut FootprintBuilder,
-    declared: &Declared<'_>,
-    inner: &Ctes<'_>,
+    builder: &mut FootprintBuilder<'_, 'v>,
+    declared: &Declared<'v>,
+    inner: &Ctes<'v>,
     qualifier: String,
 ) -> rusqlite::Result<(Source, Columns)> {
     let recursive = read(builder, declared, inner)?;
@@ -95,10 +95,10 @@ fn position(declared: &Declared<'_>, inner: &Ctes<'_>) -> usize {
 /// What `declared`, a CTE whose SQL names itself, reads, where that SQL can
 /// name `inner`: every CTE it can name read, each WITH's SQL where it can
 /// name what SQLite resolves it to.
-fn read(
-    builder: &FootprintBuilder,
-    declared: &Declared<'_>,
-    inner: &Ctes<'_>,
+fn read<'v>(
+    builder: &FootprintBuilder<'_, 'v>,
+    declared: &Declared<'v>,
+    inner: &Ctes<'v>,
 ) -> rusqlite::Result<Recursive> {
     let at = position(declared, inner);
     let mut walk = Walk::new(builder.schema, builder.views, ());

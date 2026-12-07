@@ -471,7 +471,7 @@ theorem determines_agree (hwf : s.wellFormed = true) (hdb : db.Keyed)
   | derived q' view =>
     rw [hkind] at h
     simp only [Bool.and_eq_true] at h
-    obtain ⟨⟨_, hq'⟩, hnulls⟩ := h
+    obtain ⟨hq', hnulls⟩ := h
     have none_some : ∀ x y : Bind, x ∈ coreBindings s db (evalQuery s db g) outer k →
         y ∈ coreBindings s db (evalQuery s db g) outer k → (∀ j ∈ known, x j = y j) →
         (∀ c, (fixed.contains (i, c) || s.innerEquated k known i c) = true →

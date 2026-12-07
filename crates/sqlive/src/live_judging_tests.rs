@@ -53,3 +53,5 @@ mod unique_order;
 mod view_one_row;
 #[path = "live_judging_tests/virtual_table.rs"]
 mod virtual_table;
+#[path = "live_judging_tests/written_out.rs"]
+mod written_out;

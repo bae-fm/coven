@@ -1,4 +1,4 @@
-//! The columns a FROM subquery or one of the app's views returns, and
+//! The columns a FROM subquery, a CTE or one of the app's views returns, and
 //! whether equalities with them let it return one row at most.
 
 use std::collections::BTreeSet;
@@ -6,8 +6,9 @@ use std::collections::BTreeSet;
 use super::{qualified_name, resolve, Equality, Named, OuterItems, Sorted, Telling};
 use crate::comparison::{at_least_as_fine, Traits, BINARY};
 use crate::select_syntax::{order_term, parts, OrderTerm, Part};
+use crate::sql_walk::{CteTree, NameScope};
 use sqlite3_parser::ast::{
-    JoinConstraint, JoinOperator, JoinType, Name, OneSelect, ResultColumn, Select,
+    IndexedColumn, JoinConstraint, JoinOperator, JoinType, Name, OneSelect, ResultColumn, Select,
 };
 
 /// A column of a subquery: its name, the FROM item's column it passes on when
@@ -18,29 +19,53 @@ pub(super) struct Output {
     pub(super) traits: Traits,
 }
 
+/// `outputs`, a SELECT's columns, under the names `columns` lists for them,
+/// as a CREATE VIEW's or a WITH's list names them; `None` when sqlive doesn't
+/// know the SELECT's columns, or the list names a number of columns other
+/// than the SELECT returns.
+fn listed(
+    outputs: Option<Vec<Output>>,
+    columns: Option<&[IndexedColumn<'_>]>,
+) -> Option<Vec<Output>> {
+    let mut outputs = outputs?;
+    if let Some(columns) = columns {
+        let names = crate::sql::column_list_names(columns);
+        if names.len() != outputs.len() {
+            return None;
+        }
+        for (output, name) in outputs.iter_mut().zip(names) {
+            output.name = Some(name);
+        }
+    }
+    Some(outputs)
+}
+
 impl Telling<'_> {
     /// The SELECT of the view `stored`, with the columns it returns under
-    /// the names its CREATE VIEW gives them, read in `inside`, the scope
-    /// `Scope::view_scope` gives the view; `None` when the parser can't read
-    /// the view or sqlive doesn't know its columns.
+    /// the names its CREATE VIEW gives them, read in `inside`, what names
+    /// name in the view (`NameScope::view`); `None` when the parser can't
+    /// read the view or sqlive doesn't know its columns.
     pub(super) fn view_query<'v>(
         &self,
-        inside: &crate::sql_walk::Scope<'_, 'v>,
+        inside: &NameScope<'_, '_, 'v>,
         stored: &str,
     ) -> rusqlite::Result<Option<(&'v Select<'v>, Vec<Output>)>> {
         let Ok(tree) = inside.view_tree(stored)? else { return Ok(None) };
         // A view's SELECT sees no row around it.
-        let Some(mut outputs) = self.outputs(inside, &[], tree.select)? else { return Ok(None) };
-        if let Some(columns) = tree.columns {
-            let names = crate::sql::column_list_names(columns);
-            if names.len() != outputs.len() {
-                return Ok(None);
-            }
-            for (output, name) in outputs.iter_mut().zip(names) {
-                output.name = Some(name);
-            }
-        }
-        Ok(Some((tree.select, outputs)))
+        let outputs = self.outputs(inside, &[], tree.select)?;
+        Ok(listed(outputs, tree.columns).map(|outputs| (tree.select, outputs)))
+    }
+
+    /// The columns the CTE `tree` returns, under the names its WITH gives
+    /// them, where a FROM item inside the cores of `outer` names it; `None`
+    /// when sqlive doesn't know its columns.
+    pub(super) fn cte_query(
+        &self,
+        tree: &CteTree<'_, '_, '_>,
+        outer: &[OuterItems],
+    ) -> rusqlite::Result<Option<Vec<Output>>> {
+        let outputs = self.outputs(&tree.inside, tree.outer(outer), tree.select)?;
+        Ok(listed(outputs, tree.columns))
     }
 
     /// The columns the subquery `select` returns, as its first SELECT names
@@ -48,7 +73,7 @@ impl Telling<'_> {
     /// subquery has a WITH of its own, whose names this doesn't resolve.
     pub(super) fn outputs(
         &self,
-        scope: &crate::sql_walk::Scope<'_, '_>,
+        scope: &NameScope<'_, '_, '_>,
         outer: &[OuterItems],
         select: &Select<'_>,
     ) -> rusqlite::Result<Option<Vec<Output>>> {
@@ -123,7 +148,7 @@ impl Telling<'_> {
     /// columns `fixed` returns, tells its rows apart.
     pub(super) fn one_row(
         &self,
-        scope: &crate::sql_walk::Scope<'_, '_>,
+        scope: &NameScope<'_, '_, '_>,
         outer: &[OuterItems],
         select: &Select<'_>,
         outputs: &[Output],

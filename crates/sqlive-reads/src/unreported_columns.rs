@@ -129,12 +129,12 @@ impl UnreportedColumns {
 /// with the connection's `functions`, and the SELECTs and cores it runs whose
 /// rows SQLite picks, every column of whose tables it reads; none of those
 /// when the columns are unknown. It reads each view in `views`.
-pub(crate) fn unreported_columns(
+pub(crate) fn unreported_columns<'v>(
     connection: &Connection,
     schema: &SchemaLookups<'_>,
     functions: &Functions,
-    views: &ViewTrees<'_>,
-    select: &Select<'_>,
+    views: &ViewTrees<'v>,
+    select: &'v Select<'v>,
 ) -> rusqlite::Result<(UnreportedColumns, BTreeSet<Node>)> {
     let found = Found {
         telling: Telling { connection, schema, functions },
@@ -193,7 +193,7 @@ impl Visit for Found<'_> {
             OneSelect::Select { from, .. } => from.as_ref(),
             OneSelect::Values(_) => None,
         };
-        let items = self.telling.items(scope, &self.outer, from)?;
+        let items = self.telling.items(&scope.name_scope(), &self.outer, from)?;
         self.outer.push(Telling::outer_items(items));
         Ok(())
     }
@@ -211,7 +211,7 @@ impl Visit for Found<'_> {
         reads: &Reads,
     ) -> rusqlite::Result<()> {
         if (select.limit.is_some() || first_row)
-            && !self.telling.query_tells_apart(scope, &self.outer, select)?
+            && !self.telling.query_tells_apart(&scope.name_scope(), &self.outer, select)?
             || self.compound_follows_order(scope, select)?
         {
             self.picked.push((scope.within(), reads.clone(), Node::query(select)));
@@ -293,7 +293,9 @@ impl Found<'_> {
         item: &SelectTable<'_>,
     ) -> rusqlite::Result<Option<(String, Vec<String>)>> {
         let SelectTable::Table(name, ..) = item else { return Ok(None) };
-        let Some(table) = scope.object(name, &["table", "virtual"]) else { return Ok(None) };
+        let Some(table) = scope.name_scope().object(name, &["table", "virtual"]) else {
+            return Ok(None);
+        };
         let columns = self.columns(table)?;
         Ok(Some((table.to_owned(), columns)))
     }
@@ -325,7 +327,8 @@ impl Found<'_> {
     ) -> rusqlite::Result<Option<bool>> {
         let names = match item {
             SelectTable::Table(name, ..) => {
-                let Some(object) = scope.object(name, &["table", "view", "virtual"]) else {
+                let Some(object) = scope.name_scope().object(name, &["table", "view", "virtual"])
+                else {
                     return Ok(None);
                 };
                 self.columns(object)?
@@ -386,7 +389,8 @@ impl Found<'_> {
         core: &OneSelect<'_>,
     ) -> rusqlite::Result<bool> {
         let OneSelect::Select { columns, from, .. } = core else { return Ok(false) };
-        let Some(items) = self.telling.items(scope, &self.outer, from.as_ref())? else {
+        let Some(items) = self.telling.items(&scope.name_scope(), &self.outer, from.as_ref())?
+        else {
             return Ok(false);
         };
         for column in columns.iter() {
@@ -488,7 +492,7 @@ impl Found<'_> {
             .into_iter()
             .filter_map(|expr| aggregate_call(expr, self.telling.functions))
             .collect();
-        let items = self.telling.items(scope, &self.outer, from.as_ref())?;
+        let items = self.telling.items(&scope.name_scope(), &self.outer, from.as_ref())?;
         // A window numbers or reads the rows of each partition in the order
         // its ORDER BY sorts them, and among those that sort the same in the
         // order SQLite reads them; in a core that aggregates, it reads the
@@ -497,7 +501,7 @@ impl Found<'_> {
         for over in windows {
             let order = window_order(over, definitions);
             let (false, Some(order)) = (aggregated, order) else { return Ok(true) };
-            if !self.telling.core_tells_apart(scope, &self.outer, core, order)? {
+            if !self.telling.core_tells_apart(&scope.name_scope(), &self.outer, core, order)? {
                 return Ok(true);
             }
         }
@@ -532,7 +536,7 @@ impl Found<'_> {
                 ("min" | "max", ..) => return Ok(true),
                 _ => {}
             }
-            if !self.telling.core_tells_apart(scope, &self.outer, core, call.order)? {
+            if !self.telling.core_tells_apart(&scope.name_scope(), &self.outer, core, call.order)? {
                 return Ok(true);
             }
         }

@@ -200,7 +200,7 @@ impl FromItem {
 /// can name `ctes`; or why sqlive can't read its rows.
 pub(crate) fn read_item<'a>(
     connection: &Connection,
-    builder: &mut FootprintBuilder,
+    builder: &mut FootprintBuilder<'_, 'a>,
     table: &'a SelectTable<'a>,
     left: bool,
     core: usize,
@@ -418,7 +418,7 @@ pub(crate) fn read_item<'a>(
 /// table whole.
 pub(crate) fn read_from<'a>(
     connection: &Connection,
-    builder: &mut FootprintBuilder,
+    builder: &mut FootprintBuilder<'_, 'a>,
     from: &'a FromClause<'a>,
     group: Option<bool>,
     (core, parent, ctes): (usize, Option<usize>, &Ctes<'a>),

@@ -365,12 +365,12 @@ impl Sources {
     /// The sources of `select`, whose views are read in `views` and whose
     /// SELECTs and cores `picked` keep rows SQLite picks, and how much of it
     /// the footprint builder read.
-    fn read(
+    fn read<'v>(
         connection: &Connection,
         schema: &SchemaLookups<'_>,
-        select: &Select<'_>,
+        select: &'v Select<'v>,
         functions: &Functions,
-        views: &ViewTrees<'_>,
+        views: &ViewTrees<'v>,
         picked: &BTreeSet<Node>,
         written: Option<&str>,
     ) -> rusqlite::Result<(Result<Self, Unread>, FootprintSize)> {
@@ -643,7 +643,7 @@ const HIDDEN_COLUMN: Unread = Unread("an FTS5 table's hidden column");
 /// items can name `ctes`: the cores of its arms.
 pub(crate) fn read_select<'a>(
     connection: &Connection,
-    builder: &mut FootprintBuilder,
+    builder: &mut FootprintBuilder<'_, 'a>,
     select: &'a Select<'a>,
     parent: Option<usize>,
     ctes: &Ctes<'a>,
@@ -713,7 +713,7 @@ pub(crate) type Subqueries<'a> = Vec<(&'a Select<'a>, Vec<usize>)>;
 /// Read the SELECTs among `found`, each sitting in `parent`.
 fn read_nested<'a>(
     connection: &Connection,
-    builder: &mut FootprintBuilder,
+    builder: &mut FootprintBuilder<'_, 'a>,
     found: &[Part<'a>],
     parent: Option<usize>,
     ctes: &Ctes<'a>,
@@ -744,7 +744,7 @@ fn read_nested<'a>(
 /// value reads the subquery's cores for.
 fn read_core<'a>(
     connection: &Connection,
-    builder: &mut FootprintBuilder,
+    builder: &mut FootprintBuilder<'_, 'a>,
     select: &'a OneSelect<'a>,
     parent: Option<usize>,
     ctes: &Ctes<'a>,

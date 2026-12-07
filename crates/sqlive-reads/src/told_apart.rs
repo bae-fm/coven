@@ -3,9 +3,9 @@
 //! a SELECT joins are told apart when each of its FROM items adds one row at
 //! most to each row of those before it. A table adds one at most when the sort
 //! and the equalities with the items told apart before it cover a unique key
-//! of the table, its rowid among them. A FROM subquery, or one of the app's
-//! views, adds one at most when the equalities with the columns it returns
-//! let it return one row at most. A CTE never does.
+//! of the table, its rowid among them. A FROM subquery, a CTE or one of the
+//! app's views adds one at most when the equalities with the columns it
+//! returns let it return one row at most.
 //! The model states the rule as `Statement.tellsApart` and
 //! `Statement.oneRow` in `crates/sqlive/proofs/SqliveNarrowing/Tells.lean`,
 //! and `Rules/TellsApart.lean` proves it.
@@ -20,7 +20,7 @@ use crate::schema_objects::{SchemaLookups, ROWID_NAMES};
 use crate::scope_term::Affinity;
 use crate::select_syntax::{conjuncts, order_term, parts, Functions, OrderTerm, Part};
 use crate::sql::unparenthesized;
-use crate::sql_walk::{Visit, Walk};
+use crate::sql_walk::{NameScope, Visit, Walk};
 use crate::table_keys::{is_rowid, not_null_columns, unique_keys, ROWID};
 use rusqlite::Connection;
 use sqlite3_parser::ast::{
@@ -52,7 +52,11 @@ enum Source<'a> {
     /// One of the app's views, by its stored name, whose SELECT tells its
     /// rows apart as a FROM subquery's does.
     View(String),
-    /// A CTE or a table function, whose rows nothing tells apart.
+    /// A CTE, by its place among the CTEs the walk met, whose SELECT tells
+    /// its rows apart as a FROM subquery's does.
+    Cte(usize),
+    /// A table function, or a CTE whose SQL sqlive doesn't read, whose rows
+    /// nothing tells apart.
     Other,
 }
 
@@ -243,7 +247,7 @@ impl Telling<'_> {
     /// the equalities of its conditions tell the rows it joins apart.
     pub(crate) fn query_tells_apart(
         &self,
-        scope: &crate::sql_walk::Scope<'_, '_>,
+        scope: &NameScope<'_, '_, '_>,
         outer: &[OuterItems],
         select: &Select<'_>,
     ) -> rusqlite::Result<bool> {
@@ -302,7 +306,7 @@ impl Telling<'_> {
     /// `where_clause` apart: a window's or an aggregate call's ORDER BY.
     pub(crate) fn core_tells_apart(
         &self,
-        scope: &crate::sql_walk::Scope<'_, '_>,
+        scope: &NameScope<'_, '_, '_>,
         outer: &[OuterItems],
         core: &OneSelect<'_>,
         order_by: &[SortedColumn<'_>],
@@ -347,7 +351,7 @@ impl Telling<'_> {
     /// RIGHT or FULL JOIN.
     fn rows<'a>(
         &self,
-        scope: &crate::sql_walk::Scope<'_, '_>,
+        scope: &NameScope<'_, '_, '_>,
         outer: &[OuterItems],
         from: Option<&'a FromClause<'a>>,
         where_clause: Option<&'a Expr<'a>>,
@@ -437,7 +441,7 @@ impl Telling<'_> {
     /// parentheses.
     pub(crate) fn items<'a>(
         &self,
-        scope: &crate::sql_walk::Scope<'_, '_>,
+        scope: &NameScope<'_, '_, '_>,
         outer: &[OuterItems],
         from: Option<&'a FromClause<'a>>,
     ) -> rusqlite::Result<Option<Vec<Item<'a>>>> {
@@ -462,8 +466,7 @@ impl Telling<'_> {
                         }
                         None => match scope.object(name, &["view"]) {
                             Some(view) => {
-                                let inside = scope.view_scope(view);
-                                let columns = match self.view_query(&inside, view)? {
+                                let columns = match self.view_query(&scope.view(), view)? {
                                     Some((_, outputs)) => outputs
                                         .into_iter()
                                         .map(|output| ItemColumn {
@@ -484,7 +487,24 @@ impl Telling<'_> {
                                 let source = Source::View(view.to_owned());
                                 Item { qualifier, columns: Some(columns), source }
                             }
-                            None => Item { qualifier, columns: None, source: Source::Other },
+                            None => match scope
+                                .cte(name)
+                                .and_then(|place| Some((place, scope.cte_tree(place)?)))
+                            {
+                                Some((place, tree)) => {
+                                    let columns = self.cte_query(&tree, outer)?.map(|outputs| {
+                                        outputs
+                                            .into_iter()
+                                            .map(|output| ItemColumn {
+                                                name: output.name,
+                                                traits: output.traits,
+                                            })
+                                            .collect()
+                                    });
+                                    Item { qualifier, columns, source: Source::Cte(place) }
+                                }
+                                None => Item { qualifier, columns: None, source: Source::Other },
+                            },
                         },
                     }
                 }
@@ -676,7 +696,7 @@ impl Telling<'_> {
     /// to each row of those before it, among rows that tie in `sorted`.
     fn all_told(
         &self,
-        scope: &crate::sql_walk::Scope<'_, '_>,
+        scope: &NameScope<'_, '_, '_>,
         outer: &[OuterItems],
         rows: &Rows<'_>,
         sorted: &[Sorted],
@@ -702,7 +722,7 @@ impl Telling<'_> {
     /// tie in `sorted`.
     fn determines(
         &self,
-        scope: &crate::sql_walk::Scope<'_, '_>,
+        scope: &NameScope<'_, '_, '_>,
         outer: &[OuterItems],
         rows: &Rows<'_>,
         sorted: &[Sorted],
@@ -770,7 +790,7 @@ impl Telling<'_> {
                 }
                 Ok(false)
             }
-            Source::Subquery(_) | Source::View(_) => {
+            Source::Subquery(_) | Source::View(_) | Source::Cte(_) => {
                 let fixed: Vec<(&str, &str)> = equalities
                     .iter()
                     .map(|equality| (equality.column.as_str(), equality.collation.as_str()))
@@ -789,7 +809,7 @@ impl Telling<'_> {
                         None => false,
                     },
                     Source::View(stored) => {
-                        let inside = scope.view_scope(stored);
+                        let inside = scope.view();
                         match self.view_query(&inside, stored)? {
                             Some((select, outputs)) => {
                                 self.one_row(&inside, &[], select, &outputs, &fixed, &compared)?
@@ -797,6 +817,20 @@ impl Telling<'_> {
                             None => false,
                         }
                     }
+                    Source::Cte(place) => match scope.cte_tree(*place) {
+                        Some(tree) => match self.cte_query(&tree, outer)? {
+                            Some(outputs) => self.one_row(
+                                &tree.inside,
+                                tree.outer(outer),
+                                tree.select,
+                                &outputs,
+                                &fixed,
+                                &compared,
+                            )?,
+                            None => false,
+                        },
+                        None => false,
+                    },
                     Source::Table { .. } | Source::Other => false,
                 };
                 Ok(one && decided.is_none_or(|decided| anchored || decided))
