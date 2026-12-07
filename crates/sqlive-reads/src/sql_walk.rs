@@ -167,9 +167,9 @@ pub(crate) struct CteTree<'s, 'c, 'v> {
 impl<'s, 'c, 'v> CteTree<'s, 'c, 'v> {
     /// Of `outer`, the FROM items of each core around the place a FROM item
     /// names the CTE, outermost first, those its SQL can name: those of the
-    /// cores around its WITH.
+    /// cores around its WITH, which hold that place too.
     pub(crate) fn outer<'o, T>(&self, outer: &'o [T]) -> &'o [T] {
-        &outer[..self.depth.min(outer.len())]
+        &outer[..self.depth]
     }
 }
 
