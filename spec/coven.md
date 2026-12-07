@@ -763,8 +763,9 @@ test-utils feature, `make_readable_objects` makes every table and view app
 SQL reads, with the tables of coven's own that the views read, and registers
 coven's SQL functions, each as a store makes it
 ([api.md E4](api.md#e4-reading)). The rows coven writes on that connection are
-the one row of each of three tables: the last pass, the network and the sync the
-handle runs, each as a new store has it. A build script that
+the rows of `coven_library_bytes`, at no bytes, and the one row of each of three
+tables: the last pass, the network and the sync the handle runs, each as a new
+store has it. A build script that
 compiles the app's statements against those objects calls `compiler_setup` of
 `coven-schema`, which gives sqlive-compose's compiler everything it must know of
 coven: the SQL that makes the objects and a stand-in for each function coven
