@@ -28,7 +28,7 @@ use crate::from_item::{Columns, FromItem};
 use crate::read_report::ReadPlace;
 use crate::reference_columns::ReferenceColumns;
 use crate::row_scope::Scopes;
-use crate::schema_objects::{MainSchema, SchemaLookups};
+use crate::schema_objects::MainSchema;
 use crate::scope_condition::read_condition;
 use crate::scope_edge::{Edge, MemberValue};
 use crate::scope_narrowing::Narrowing;
@@ -113,7 +113,6 @@ impl Footprint {
         statement: &Statement<'_>,
         places: Places,
     ) -> rusqlite::Result<Self> {
-        let schema = &SchemaLookups::new(schema);
         let unread = |why: &str| -> rusqlite::Result<Self> {
             let footprint = Self {
                 sources: Err(why.to_owned()),
@@ -367,7 +366,7 @@ impl Sources {
     /// the footprint builder read.
     fn read<'v>(
         connection: &Connection,
-        schema: &SchemaLookups<'_>,
+        schema: &MainSchema,
         select: &'v Select<'v>,
         functions: &Functions,
         views: &ViewTrees<'v>,
@@ -435,7 +434,7 @@ pub(crate) struct FootprintBuilder<'a, 'v> {
     /// Each core after the core it sits in.
     pub(crate) cores: Vec<Core>,
     pub(crate) edges: Vec<Edge>,
-    pub(crate) schema: &'a SchemaLookups<'a>,
+    pub(crate) schema: &'a MainSchema,
     /// The connection's functions, which tell an aggregate call from a
     /// scalar one.
     pub(crate) functions: &'a Functions,

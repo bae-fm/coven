@@ -54,7 +54,7 @@
 use std::collections::BTreeSet;
 
 use crate::read_set::ColumnSet;
-use crate::schema_objects::SchemaLookups;
+use crate::schema_objects::MainSchema;
 use crate::select_syntax::{
     aggregate_call, order_term, parts, parts_outside, window_call, AggregateCall, Functions,
     OrderTerm, Part,
@@ -109,7 +109,7 @@ impl UnreportedColumns {
     }
 
     /// Unknown columns, for the reason `why`, which goes to the log.
-    pub(crate) fn unknown(schema: &SchemaLookups<'_>, why: String) -> rusqlite::Result<Self> {
+    pub(crate) fn unknown(schema: &MainSchema, why: String) -> rusqlite::Result<Self> {
         tracing::warn!(
             %why,
             "the footprint builder can't tell which columns a statement's rows depend on, so every \
@@ -131,7 +131,7 @@ impl UnreportedColumns {
 /// when the columns are unknown. It reads each view in `views`.
 pub(crate) fn unreported_columns<'v>(
     connection: &Connection,
-    schema: &SchemaLookups<'_>,
+    schema: &MainSchema,
     functions: &Functions,
     views: &ViewTrees<'v>,
     select: &'v Select<'v>,

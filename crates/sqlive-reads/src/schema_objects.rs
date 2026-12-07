@@ -246,25 +246,11 @@ impl MainSchema {
     }
 }
 
-/// The main schema as one analysis of a statement looks names up in it.
-pub(crate) struct SchemaLookups<'s> {
-    schema: &'s MainSchema,
-}
-
-impl<'s> SchemaLookups<'s> {
-    /// No name of `schema` looked up yet.
-    pub(crate) fn new(schema: &'s MainSchema) -> Self {
-        Self { schema }
-    }
-
-    /// The table or view named `name`, in any ASCII letter case.
-    fn named(&self, name: &str) -> Option<&'s MainObject> {
-        self.schema.named(name)
-    }
-
+/// How the analysis of a statement looks names up in the main schema.
+impl MainSchema {
     /// The table or view named `name`, which the caller knows the schema
     /// holds.
-    fn held(&self, name: &str) -> rusqlite::Result<&'s MainObject> {
+    fn held(&self, name: &str) -> rusqlite::Result<&MainObject> {
         self.named(name).ok_or(rusqlite::Error::QueryReturnedNoRows)
     }
 
@@ -272,7 +258,7 @@ impl<'s> SchemaLookups<'s> {
     /// `view`, or `virtual` for a contentful FTS5 table (`FTS5_CONTENT`),
     /// whose rows its content table holds. Anything else, as another virtual
     /// table, is `None`.
-    pub(crate) fn object(&self, name: &Name<'_>) -> Option<(&'s str, &'static str)> {
+    pub(crate) fn object(&self, name: &Name<'_>) -> Option<(&str, &'static str)> {
         let object = self.named(&crate::sql::name(name.0))?;
         let kind = match &object.kind {
             ObjectKind::View => "view",
@@ -286,8 +272,8 @@ impl<'s> SchemaLookups<'s> {
     }
 
     /// Every table of the main schema but SQLite's own (`MAIN_TABLES`).
-    pub(crate) fn tables(&self) -> impl Iterator<Item = &'s str> {
-        self.schema.main_tables.iter().map(String::as_str)
+    pub(crate) fn tables(&self) -> impl Iterator<Item = &str> {
+        self.main_tables.iter().map(String::as_str)
     }
 
     /// Whether the host keeps the rows of the table `name` in memory.

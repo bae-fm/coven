@@ -6,7 +6,7 @@
 use crate::derived::{read_derived_item, Ctes, Derived};
 use crate::footprint::{is_name, FootprintBuilder, Object, Place, Source, Unread, Written};
 use crate::read_report::ReadPlace;
-use crate::schema_objects::{DeclaredColumn, SchemaLookups};
+use crate::schema_objects::{DeclaredColumn, MainSchema};
 use crate::scope_row::{row_term, RowExpression};
 use crate::scope_term::Affinity;
 use crate::select_syntax::{conjuncts, parts, text, Functions, Part};
@@ -646,7 +646,7 @@ fn in_main(name: &QualifiedName<'_>) -> bool {
 /// content table holds, of no affinity, which compare by BINARY; its hidden
 /// ones, the one that bears the table's name and `rank`, give values that
 /// depend on rows besides their own.
-fn fts5_columns(schema: &SchemaLookups<'_>, table: &str) -> rusqlite::Result<Vec<Column>> {
+fn fts5_columns(schema: &MainSchema, table: &str) -> rusqlite::Result<Vec<Column>> {
     let columns = schema
         .columns(table)?
         .iter()
@@ -688,7 +688,7 @@ fn fts5_content_from(table: &str, qualifier: &str, columns: &[Column]) -> String
 /// `functions` tell whether a generated column's calls repeat.
 pub(crate) fn columns(
     connection: &Connection,
-    schema: &SchemaLookups<'_>,
+    schema: &MainSchema,
     functions: &Functions,
     qualifier: &str,
     table: &str,

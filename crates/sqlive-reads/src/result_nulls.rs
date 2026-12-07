@@ -35,7 +35,7 @@ use sqlite3_parser::{
 use crate::derived::{Ctes, Declared};
 use crate::from_star::{star, StarItem};
 use crate::never_null;
-use crate::schema_objects::{declared_columns, MainSchema, SchemaLookups, ROWID_NAMES};
+use crate::schema_objects::{declared_columns, MainSchema, ROWID_NAMES};
 use crate::schema_probe::table_column_never_null;
 use crate::scope_term::null_test;
 use crate::select_syntax::{
@@ -351,9 +351,7 @@ pub(crate) fn statement_nulls(
         }
         _ => return Ok(StatementNulls::Unknown),
     };
-    let schema = SchemaLookups::new(schema);
-    let analysis =
-        Analysis { connection, schema: &schema, functions: &functions, numbered: Cell::new(0) };
+    let analysis = Analysis { connection, schema, functions: &functions, numbered: Cell::new(0) };
     let columns = analysis.select(select, &Ctes::default())?;
     Ok(columns.map_or(StatementNulls::Unknown, |columns| {
         StatementNulls::Select(columns.into_iter().map(|column| column.nulls).collect())
@@ -362,7 +360,7 @@ pub(crate) fn statement_nulls(
 
 struct Analysis<'c> {
     connection: &'c Connection,
-    schema: &'c SchemaLookups<'c>,
+    schema: &'c MainSchema,
     functions: &'c Functions,
     /// How many CTEs the analysis has numbered: each WITH it reads numbers
     /// its CTEs after these, so a CTE inside another's SQL never takes the

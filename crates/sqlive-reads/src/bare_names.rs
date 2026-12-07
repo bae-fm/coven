@@ -9,7 +9,7 @@ use sqlite3_parser::ast::{Expr, FromClause, Name, OneSelect, ResultColumn, Selec
 use sqlite3_parser::Bump;
 
 use crate::compiled_footprint::Unanalyzable;
-use crate::schema_objects::{MainSchema, SchemaLookups};
+use crate::schema_objects::MainSchema;
 use crate::select_syntax::{one_select, order_term, OrderTerm};
 use crate::sql::unparenthesized;
 use crate::sql_walk::{Reads, Scope, Visit, Walk};
@@ -31,7 +31,6 @@ pub fn bare_column_beside_table_function(
     // The walk looks each FROM item up in a schema with no object, so it
     // reads no view's SQL, which the call didn't write.
     let schema = MainSchema::default();
-    let schema = SchemaLookups::new(&schema);
     let views = ViewTrees::new(&bump);
     let mut walk = Walk::new(&schema, &views, BareNames::default());
     walk.select(select, false)?;
