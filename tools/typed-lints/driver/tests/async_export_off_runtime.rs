@@ -5,8 +5,10 @@
 //! holds. A run the policy names and the crate doesn't define stops the
 //! compile.
 
+mod findings;
 mod support;
 
+use findings::MarkedFindings;
 use support::{Fixture, extern_library, out_dir};
 
 fn compiled_uniffi(out_dir: &std::path::Path) -> Vec<String> {

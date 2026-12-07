@@ -4,8 +4,10 @@
 //! nothing an owner holds, and not the one that holds the capability, a
 //! connection of the fixture's `rusqlite`.
 
+mod findings;
 mod support;
 
+use findings::MarkedFindings;
 use support::{Fixture, extern_library, out_dir};
 
 #[test]

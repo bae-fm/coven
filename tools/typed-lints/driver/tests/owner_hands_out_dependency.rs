@@ -6,9 +6,11 @@
 //! crate's type hands out what that type's methods hand out; and test code
 //! answers to none of them.
 
+mod findings;
 mod support;
 
-use support::{Fixture, assert_findings_marked, extern_library, marked_source, out_dir};
+use findings::{MarkedFindings, assert_findings_marked, marked_source};
+use support::{Fixture, extern_library, out_dir};
 
 #[test]
 fn finds_what_owners_hand_out_and_nothing_else() {

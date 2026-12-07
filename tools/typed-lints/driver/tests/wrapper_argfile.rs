@@ -6,10 +6,12 @@
 //! `fixtures/tasks/` from an argfile and finds what it finds when the
 //! arguments are on the command line.
 
+mod findings;
 mod support;
 
 use std::ffi::OsString;
 
+use findings::MarkedFindings;
 use support::{Fixture, extern_library, out_dir};
 
 #[test]

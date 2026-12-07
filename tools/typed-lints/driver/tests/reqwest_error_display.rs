@@ -2,8 +2,10 @@
 //! `fixtures/reqwest_error_display.rs`: the lint finds what each line ending
 //! in `// finding` prints, and nothing else, and the fixture's mark holds.
 
+mod findings;
 mod support;
 
+use findings::MarkedFindings;
 use support::{Fixture, extern_library, out_dir};
 
 #[test]

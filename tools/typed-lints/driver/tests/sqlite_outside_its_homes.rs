@@ -4,8 +4,10 @@
 //! comment holds, and nothing else, in production code outside the home; it
 //! finds nothing in test code; and the fixture's mark holds.
 
+mod findings;
 mod support;
 
+use findings::MarkedFindings;
 use support::{Fixture, extern_library, out_dir};
 
 fn compiled_rusqlite(out_dir: &std::path::Path) -> Vec<String> {

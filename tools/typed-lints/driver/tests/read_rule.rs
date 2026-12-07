@@ -16,11 +16,13 @@
 //! read rule's shapes, among its inputs in the dep-info cargo reads, so cargo
 //! lints the crate again when the policy changes.
 
+mod findings;
 mod support;
 
 use std::path::Path;
 
-use support::{FIXTURES, Fixture, extern_library, out_dir, slash_path};
+use findings::{MarkedFindings, slash_path};
+use support::{FIXTURES, Fixture, extern_library, out_dir};
 
 /// The read rule's lints, each named as the fixture's comments name it.
 const LINTS: [&str; 13] = [

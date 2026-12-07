@@ -5,8 +5,10 @@
 //! and nothing else; it finds nothing in test code; and the fixture's mark
 //! holds.
 
+mod findings;
 mod support;
 
+use findings::MarkedFindings;
 use support::{Fixture, extern_library, out_dir};
 
 #[test]

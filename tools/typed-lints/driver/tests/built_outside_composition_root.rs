@@ -10,8 +10,10 @@
 //! attribute macro writes, as uniffi writes one that exports a function to
 //! the app, builds nothing by calling a composition root.
 
+mod findings;
 mod support;
 
+use findings::MarkedFindings;
 use support::{Fixture, extern_library, out_dir};
 
 #[test]

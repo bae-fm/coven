@@ -8,9 +8,11 @@
 //! in crates that never depend on each other, it finds the holder in the
 //! first crate that depends on both, and nowhere else.
 
+mod findings;
 mod support;
 
-use support::{Fixture, assert_findings_marked, extern_library, out_dir};
+use findings::{MarkedFindings, assert_findings_marked};
+use support::{Fixture, extern_library, out_dir};
 
 #[test]
 fn finds_what_holds_a_tasks_state_and_nothing_else() {
