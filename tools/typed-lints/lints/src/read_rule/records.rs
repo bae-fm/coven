@@ -1,13 +1,25 @@
 //! The read rule across crates. A compile finds the read code of its own
 //! crate, but a function that other crates can call may be read code only
-//! for them, when a later crate's read code calls it. So each crate's
-//! compile writes a record beside its metadata: for each function other
-//! crates can call that no read code of the crate reaches, what the read
-//! code lints would find if it were read code, in the code it reaches in
-//! the crate that no read code reaches, and what the earlier crates'
-//! records hold for the functions that code calls. A later crate's read
-//! code that calls or passes on such a function gets each of those findings
-//! at the call, under the finding's own lint, so a mark there covers it.
+//! for them, when a later crate's read code calls it, and only a later crate
+//! sees what its read code passes such a function. So each crate's compile
+//! writes a record beside its metadata, for each function other crates can
+//! call:
+//!
+//! - whether it returns what a read returned (`row_flow.rs`), so a later
+//!   crate's call of it is a read;
+//! - when no read code of the crate reaches it, what the read code lints
+//!   would find if it were read code, in the code it reaches in the crate
+//!   that no read code reaches, and what the earlier crates' records hold
+//!   for the functions that code calls;
+//! - what the row work lints find on what a later crate passes one of its
+//!   parameters, where the crate's own reads pass none of it, each with the
+//!   parameter.
+//!
+//! A later crate's read code that calls or passes on such a function gets
+//! each of those findings at the call, under the finding's own lint, so a
+//! mark there covers it: a finding of a parameter only where the call
+//! passes that parameter a read's rows. A function passed on runs on what
+//! the call is given beside it.
 //!
 //! A record names its crate's stable id, which rustc derives from the
 //! crate's name and its build's settings, and each function by the hash of
@@ -30,95 +42,187 @@ use rustc_hir::intravisit::{self, Visitor};
 use rustc_hir::{Expr, ExprKind, HirId};
 use rustc_lint::Lint;
 use rustc_middle::hir::nested_filter::OnlyBodies;
-use rustc_middle::ty::{TyCtxt, TypeckResults, TypingEnv};
+use rustc_middle::ty::{self, TyCtxt, TypeckResults, TypingEnv};
 use rustc_session::config::{OutFileName, OutputType};
 use rustc_span::Span;
 
+use super::flow::{Flow, Origin, Origins};
+use super::row_flow::{args_of, given, passed_on};
 use super::{READ_RULE_LINTS, Search, Setup, resolve_callee};
 use crate::finding::Finding;
 
 /// One finding a record holds: the lint, its message as the crate's own
-/// compile words it, and where it is, as `file:line:column` with the file
-/// relative to the workspace's root.
+/// compile words it, where it is, as `file:line:column` with the file
+/// relative to the workspace's root, and the parameter, by its place among
+/// the function's inputs, whose argument must hold a read's rows for the
+/// finding to hold, or none when it holds at every call.
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) struct Recorded {
     at: String,
     lint: String,
     message: String,
+    parameter: Option<usize>,
 }
 
-/// Where the read rule's checks put a finding: the compile's diagnostics, for
-/// read code, or a record, for code only another crate's read code may run.
+impl Recorded {
+    /// The finding, holding where the parameter `parameter` holds a read's
+    /// rows, or at every call.
+    pub(super) fn given(&self, parameter: Option<usize>) -> Self {
+        Self { parameter, ..self.clone() }
+    }
+}
+
+/// A finding of the read rule's checks, with the origins of the rows it
+/// works on: what a read returned, which the compile reports where read code
+/// does it, or what a later crate passes a function's parameter, which a
+/// record holds.
+pub(super) struct Found {
+    lint: &'static Lint,
+    id: HirId,
+    span: Span,
+    /// The message the compile reports.
+    message: String,
+    /// The finding as a record holds it, with no parameter.
+    recorded: Recorded,
+    pub(super) origins: Origins,
+}
+
+impl Found {
+    /// The finding as the record of the function `function` holds it: at
+    /// every call for what a read returned, else for each parameter of the
+    /// function its rows came from.
+    pub(super) fn recorded_for(&self, function: LocalDefId) -> Vec<Recorded> {
+        if self.origins.has(Origin::Read) {
+            return vec![self.recorded.given(None)];
+        }
+        let mut found = self
+            .origins
+            .iter()
+            .filter_map(|origin| match origin {
+                Origin::Parameter(of, place) if of == function => {
+                    Some(self.recorded.given(Some(place)))
+                }
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        found.sort();
+        found
+    }
+}
+
+/// Where the read rule's checks put a finding: the compile's diagnostics, or
+/// a list the lint pass routes to the diagnostics or a record by the
+/// finding's origins.
 pub(super) struct Reporter<'a, 'tcx> {
     tcx: TyCtxt<'tcx>,
     setup: &'a Setup,
-    recorded: Option<RefCell<Vec<Recorded>>>,
+    found: Option<RefCell<Vec<Found>>>,
 }
 
 impl<'a, 'tcx> Reporter<'a, 'tcx> {
     /// A reporter whose findings are the compile's diagnostics.
     pub(super) fn diagnostics(tcx: TyCtxt<'tcx>, setup: &'a Setup) -> Self {
-        Self { tcx, setup, recorded: None }
+        Self { tcx, setup, found: None }
     }
 
-    /// A reporter that records its findings, for `into_recorded`.
-    pub(super) fn record(tcx: TyCtxt<'tcx>, setup: &'a Setup) -> Self {
-        Self { tcx, setup, recorded: Some(RefCell::default()) }
+    /// A reporter that keeps its findings, for `into_found`.
+    pub(super) fn keep(tcx: TyCtxt<'tcx>, setup: &'a Setup) -> Self {
+        Self { tcx, setup, found: Some(RefCell::default()) }
     }
 
-    /// Reports `message` under `lint` at `span`, in the node `id`.
+    /// Reports `message` under `lint` at `span`, in the node `id`: work on
+    /// what a read returned.
     pub(super) fn report(&self, lint: &'static Lint, id: HirId, span: Span, message: String) {
-        let span = span.source_callsite();
-        match &self.recorded {
-            None => self.tcx.emit_node_span_lint(
-                lint,
-                id,
-                span,
-                Finding { message, help: self.setup.help(lint) },
-            ),
-            Some(recorded) => recorded.borrow_mut().push(Recorded {
-                at: self.place(span),
-                lint: lint.name_lower(),
-                message,
-            }),
+        self.report_from(lint, id, span, message, Origins::read());
+    }
+
+    /// Reports `message` under `lint` at `span`, in the node `id`: work on
+    /// rows of the origins `origins`.
+    pub(super) fn report_from(
+        &self,
+        lint: &'static Lint,
+        id: HirId,
+        span: Span,
+        message: String,
+        origins: Origins,
+    ) {
+        if origins.is_empty() {
+            return;
         }
+        let span = span.source_callsite();
+        let recorded = Recorded {
+            at: self.place(span),
+            lint: lint.name_lower(),
+            message: message.clone(),
+            parameter: None,
+        };
+        self.keep_or_emit(Found { lint, id, span, message, recorded, origins });
     }
 
     /// Reports what an earlier crate's record holds for `callee`, which the
-    /// code of `item` calls or passes on at `span`, in the node `id`.
-    fn helper(&self, item: &str, id: HirId, span: Span, callee: DefId, found: &[Recorded]) {
+    /// code of `item` calls or passes on at `span`, in the node `id`: each
+    /// finding that holds at every call, and each that holds where its
+    /// parameter holds a read's rows, with the origins of the rows
+    /// `argument` says the call passes that parameter.
+    fn helper(
+        &self,
+        item: &str,
+        id: HirId,
+        span: Span,
+        callee: DefId,
+        found: &[Recorded],
+        argument: &dyn Fn(usize) -> Origins,
+    ) {
         let span = span.source_callsite();
-        match &self.recorded {
-            None => {
-                let callee = self.tcx.def_path_str(callee);
-                for finding in found {
-                    let lint = READ_RULE_LINTS
-                        .iter()
-                        .copied()
-                        .find(|lint| lint.name_lower() == finding.lint)
-                        .unwrap_or_else(|| {
-                            self.tcx.dcx().fatal(format!(
-                                "typed lints: the read rule's record of `{callee}` names the \
-                                 lint {}, which this driver does not have",
-                                finding.lint
-                            ))
-                        });
-                    self.tcx.emit_node_span_lint(
-                        lint,
-                        id,
-                        span,
-                        Finding {
-                            message: format!(
-                                "`{item}` calls `{callee}`, where {} at {}",
-                                finding.message, finding.at
-                            ),
-                            help: self.setup.help(lint),
-                        },
-                    );
-                }
+        let named = self.tcx.def_path_str(callee);
+        for finding in found {
+            let origins = match finding.parameter {
+                None => Origins::read(),
+                Some(place) => argument(place),
+            };
+            if origins.is_empty() {
+                continue;
             }
-            Some(recorded) => recorded.borrow_mut().extend(found.iter().cloned()),
+            let lint = READ_RULE_LINTS
+                .iter()
+                .copied()
+                .find(|lint| lint.name_lower() == finding.lint)
+                .unwrap_or_else(|| {
+                    self.tcx.dcx().fatal(format!(
+                        "typed lints: the read rule's record of `{named}` names the lint {}, \
+                         which this driver does not have",
+                        finding.lint
+                    ))
+                });
+            self.keep_or_emit(Found {
+                lint,
+                id,
+                span,
+                message: format!(
+                    "`{item}` calls `{named}`, where {} at {}",
+                    finding.message, finding.at
+                ),
+                recorded: finding.given(None),
+                origins,
+            });
         }
+    }
+
+    fn keep_or_emit(&self, found: Found) {
+        match &self.found {
+            None => self.emit(&found),
+            Some(kept) => kept.borrow_mut().push(found),
+        }
+    }
+
+    /// Reports `found` among the compile's diagnostics.
+    pub(super) fn emit(&self, found: &Found) {
+        self.tcx.emit_node_span_lint(
+            found.lint,
+            found.id,
+            found.span,
+            Finding { message: found.message.clone(), help: self.setup.help(found.lint) },
+        );
     }
 
     /// Where `span` starts, as a record names it: as rustc names it when no
@@ -132,15 +236,23 @@ impl<'a, 'tcx> Reporter<'a, 'tcx> {
         format!("{file}:{}:{}", start.line, start.col_display + 1)
     }
 
-    /// What the reporter, made by `record`, recorded.
-    pub(super) fn into_recorded(self) -> Vec<Recorded> {
-        self.recorded.expect("only a reporter made by `record` records").into_inner()
+    /// What the reporter, made by `keep`, kept.
+    pub(super) fn into_found(self) -> Vec<Found> {
+        self.found.expect("only a reporter made by `keep` keeps findings").into_inner()
     }
 }
 
-/// One crate's record: the findings of each function, by the hash of its
-/// definition's path.
-type CrateRecord = FxHashMap<String, Vec<Recorded>>;
+/// What a crate's record holds for one function: whether it returns what a
+/// read returned, and what the read rule's lints find through it.
+#[derive(Clone, Default)]
+pub(super) struct RecordedFunction {
+    pub(super) returns_rows: bool,
+    pub(super) findings: Vec<Recorded>,
+}
+
+/// One crate's record: each function's, by the hash of its definition's
+/// path.
+type CrateRecord = FxHashMap<String, RecordedFunction>;
 
 /// The earlier crates' records, read as the compile needs them.
 pub(super) struct Records<'tcx> {
@@ -155,7 +267,7 @@ impl<'tcx> Records<'tcx> {
     }
 
     /// What the record of `callee`'s crate holds for it.
-    fn of(&self, callee: DefId) -> Option<Vec<Recorded>> {
+    pub(super) fn of(&self, callee: DefId) -> Option<RecordedFunction> {
         if !self.read.borrow().contains_key(&callee.krate) {
             let record = self.read_record(callee.krate);
             self.read.borrow_mut().insert(callee.krate, record);
@@ -207,15 +319,25 @@ impl<'tcx> Records<'tcx> {
         let mut record = FxHashMap::default();
         for function in list_of(table.get("functions"), "functions") {
             let definition = text_of(&function, "definition");
+            let returns_rows = function
+                .get("returns_rows")
+                .and_then(toml::Value::as_bool)
+                .unwrap_or_else(|| stop("has a function without its returns_rows"));
             let findings = list_of(function.get("findings"), "findings")
                 .iter()
                 .map(|finding| Recorded {
                     at: text_of(finding, "at"),
                     lint: text_of(finding, "lint"),
                     message: text_of(finding, "message"),
+                    parameter: finding.get("parameter").map(|place| {
+                        place
+                            .as_integer()
+                            .and_then(|place| usize::try_from(place).ok())
+                            .unwrap_or_else(|| stop("has a finding whose parameter is no place"))
+                    }),
                 })
                 .collect();
-            record.insert(definition, findings);
+            record.insert(definition, RecordedFunction { returns_rows, findings });
         }
         record
     }
@@ -237,8 +359,8 @@ fn record_file(metadata: &Path) -> PathBuf {
 }
 
 /// Writes the crate's record beside the metadata the compile writes: each
-/// function of `functions` with what read code would find through it.
-pub(super) fn write(tcx: TyCtxt<'_>, functions: &[(LocalDefId, Vec<Recorded>)]) {
+/// function of `functions` with what its record holds.
+pub(super) fn write(tcx: TyCtxt<'_>, functions: &[(LocalDefId, RecordedFunction)]) {
     let OutFileName::Real(metadata) = tcx.output_filenames(()).path(OutputType::Metadata) else {
         tcx.dcx().fatal(
             "typed lints: the read rule writes the crate's record beside its metadata file, and \
@@ -246,19 +368,26 @@ pub(super) fn write(tcx: TyCtxt<'_>, functions: &[(LocalDefId, Vec<Recorded>)]) 
         );
     };
     let mut rows = Vec::new();
-    for (function, findings) in functions {
-        let findings = findings
+    for (function, recorded) in functions {
+        let findings = recorded
+            .findings
             .iter()
             .map(|finding| {
                 let mut row = toml::Table::new();
                 row.insert("lint".into(), finding.lint.clone().into());
                 row.insert("message".into(), finding.message.clone().into());
                 row.insert("at".into(), finding.at.clone().into());
+                if let Some(place) = finding.parameter {
+                    let place =
+                        i64::try_from(place).expect("a function has fewer inputs than that");
+                    row.insert("parameter".into(), place.into());
+                }
                 toml::Value::Table(row)
             })
             .collect::<Vec<_>>();
         let mut row = toml::Table::new();
         row.insert("definition".into(), path_hash(tcx, function.to_def_id()).into());
+        row.insert("returns_rows".into(), recorded.returns_rows.into());
         row.insert("findings".into(), toml::Value::Array(findings));
         rows.push(toml::Value::Table(row));
     }
@@ -279,10 +408,12 @@ pub(super) fn write(tcx: TyCtxt<'_>, functions: &[(LocalDefId, Vec<Recorded>)]) 
 
 /// Reports, for the code `unit` and the closures inside it, but those only a
 /// live query's `process` runs, what the earlier crates' records hold for
-/// each function of theirs it calls or passes on.
+/// each function of theirs it calls or passes on, with `flow`, the flow of
+/// what a read returns in the body around `unit`.
 pub(super) fn check_calls<'tcx>(
     search: &Search<'_, 'tcx>,
     records: &Records<'tcx>,
+    flow: &Flow<'_, 'tcx>,
     unit: LocalDefId,
     process_only: &FxHashSet<LocalDefId>,
     reporter: &Reporter<'_, 'tcx>,
@@ -292,30 +423,41 @@ pub(super) fn check_calls<'tcx>(
     let mut calls = Calls {
         search,
         records,
+        flow,
         reporter,
         typeck: tcx.typeck(unit),
         typing_env: TypingEnv::post_analysis(tcx, root),
+        bounds: tcx.param_env(root),
         process_only,
         item: tcx.def_path_str(root),
     };
     calls.visit_expr(tcx.hir_body_owned_by(unit).value);
 }
 
-struct Calls<'a, 's, 'tcx> {
+struct Calls<'a, 'f, 's, 'tcx> {
     search: &'a Search<'s, 'tcx>,
     records: &'a Records<'tcx>,
+    flow: &'a Flow<'f, 'tcx>,
     reporter: &'a Reporter<'a, 'tcx>,
     typeck: &'tcx TypeckResults<'tcx>,
     typing_env: TypingEnv<'tcx>,
+    bounds: ty::ParamEnv<'tcx>,
     process_only: &'a FxHashSet<LocalDefId>,
     item: String,
 }
 
-impl<'tcx> Calls<'_, '_, 'tcx> {
+impl<'tcx> Calls<'_, '_, '_, 'tcx> {
     /// Reports what the record of `callee`, when an earlier crate of the
     /// workspace defines it, holds for it, at `expr`, which calls or names
-    /// it with the arguments of the node `args_of`.
-    fn call(&self, expr: &Expr<'tcx>, callee: DefId, args_of: HirId) {
+    /// it with the arguments of the node `args_of` and passes each
+    /// parameter what `argument` says.
+    fn call(
+        &self,
+        expr: &Expr<'tcx>,
+        callee: DefId,
+        args_of: HirId,
+        argument: &dyn Fn(usize) -> Origins,
+    ) {
         let tcx = self.search.tcx;
         let callee = resolve_callee(tcx, self.typeck, self.typing_env, callee, args_of);
         if callee.is_local()
@@ -324,8 +466,15 @@ impl<'tcx> Calls<'_, '_, 'tcx> {
         {
             return;
         }
-        if let Some(found) = self.records.of(callee) {
-            self.reporter.helper(&self.item, expr.hir_id, expr.span, callee, &found);
+        if let Some(record) = self.records.of(callee) {
+            self.reporter.helper(
+                &self.item,
+                expr.hir_id,
+                expr.span,
+                callee,
+                &record.findings,
+                argument,
+            );
         }
     }
 
@@ -337,9 +486,40 @@ impl<'tcx> Calls<'_, '_, 'tcx> {
             _ => None,
         }
     }
+
+    /// Reports the call `expr`, of `callee` when it names one, given
+    /// `values`, and each function among `values` it passes on, which runs on
+    /// what the call is given beside it.
+    fn report_call(
+        &mut self,
+        expr: &'tcx Expr<'tcx>,
+        callee: Option<(DefId, HirId)>,
+        values: &[&'tcx Expr<'tcx>],
+    ) {
+        let origins = values.iter().map(|value| self.flow.origins(value)).collect::<Vec<_>>();
+        if let Some((callee, args_of)) = callee {
+            let tcx = self.search.tcx;
+            self.call(expr, callee, args_of, &|place| {
+                origins.get(place).cloned().unwrap_or_else(|| {
+                    tcx.dcx().fatal(format!(
+                        "typed lints: the read rule's record of `{}` names its input {place}, \
+                         which a call of it does not have",
+                        tcx.def_path_str(callee)
+                    ))
+                })
+            });
+        }
+        let beside = passed_on(self.search, self.typeck, self.bounds, values, &origins);
+        for value in values {
+            match self.named(value) {
+                Some(passed) => self.call(value, passed, value.hir_id, &|_| beside.clone()),
+                None => self.visit_expr(value),
+            }
+        }
+    }
 }
 
-impl<'tcx> Visitor<'tcx> for Calls<'_, '_, 'tcx> {
+impl<'tcx> Visitor<'tcx> for Calls<'_, '_, '_, 'tcx> {
     type NestedFilter = OnlyBodies;
 
     fn maybe_tcx(&mut self) -> TyCtxt<'tcx> {
@@ -349,24 +529,23 @@ impl<'tcx> Visitor<'tcx> for Calls<'_, '_, 'tcx> {
     fn visit_expr(&mut self, expr: &'tcx Expr<'tcx>) {
         match expr.kind {
             ExprKind::Closure(closure) if self.process_only.contains(&closure.def_id) => {}
-            ExprKind::Call(function, arguments) => {
-                match self.named(function) {
-                    Some(callee) => self.call(expr, callee, function.hir_id),
-                    None => self.visit_expr(function),
+            ExprKind::Call(function, _) => {
+                let callee = self.named(function).map(|callee| (callee, args_of(expr)));
+                if callee.is_none() {
+                    self.visit_expr(function);
                 }
-                for argument in arguments {
-                    self.visit_expr(argument);
-                }
+                self.report_call(expr, callee, &given(expr));
             }
             ExprKind::MethodCall(..) => {
-                if let Some(callee) = self.typeck.type_dependent_def_id(expr.hir_id) {
-                    self.call(expr, callee, expr.hir_id);
-                }
-                intravisit::walk_expr(self, expr);
+                let callee = self
+                    .typeck
+                    .type_dependent_def_id(expr.hir_id)
+                    .map(|callee| (callee, args_of(expr)));
+                self.report_call(expr, callee, &given(expr));
             }
             ExprKind::Path(_) => {
                 if let Some(callee) = self.named(expr) {
-                    self.call(expr, callee, expr.hir_id);
+                    self.call(expr, callee, expr.hir_id, &|_| Origins::read());
                 }
             }
             _ => intravisit::walk_expr(self, expr),

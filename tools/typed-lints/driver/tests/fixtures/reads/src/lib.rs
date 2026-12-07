@@ -40,7 +40,11 @@ pub fn read_albums(read: &SqlReadContext, at: usize) -> Vec<Album> {
     let _found = albums.iter().any(|album| album.id == 1); // read_pick
     let _many = albums.len() > 2; // read_length_branch read_cutoff
     let _count = albums.len(); // read_aggregate
-    let _by_year: HashMap<i64, Vec<&Album>> = HashMap::new(); // read_group
+    let mut by_year: HashMap<i64, Vec<&Album>> = HashMap::new(); // read_group
+    for album in &albums {
+        by_year.entry(album.year).or_default().push(album); // read_group
+    }
+    let _empty: HashMap<i64, Vec<&Album>> = HashMap::new();
     let _first = if let [first, ..] = albums.as_slice() { first.id } else { 0 }; // read_length_branch
     let mut total = 0;
     for album in &albums {
@@ -312,4 +316,138 @@ pub fn read_singles(read: &SqlReadContext) -> Vec<Single> {
         rows.into_iter().map(|row| Single { id: row.id, year: row.year }).collect();
     singles.retain(|single| single.id > 0); // read_filter
     singles
+}
+
+/// Albums and singles a caller asks about, and those made of other values,
+/// are no read's rows, though a read's rows are albums and singles; asking
+/// a caller's albums about a read's rows makes them none.
+pub fn read_known(
+    read: &SqlReadContext,
+    asked: &[Album],
+    singles: Vec<Single>,
+    ids: &[i64],
+) -> usize {
+    let albums = read.query("SELECT id, year FROM albums", album);
+    let _at = asked.get(albums.len()).is_some(); // read_aggregate
+    let _asked = asked.iter().filter(|album| album.year > 0).count();
+    let _singles = singles.iter().any(|single| single.year > 0);
+    let made: Vec<Album> = ids.iter().map(|id| Album { id: *id, year: 0, cover: None }).collect();
+    let _made = made.iter().any(|album| album.id == 1);
+    albums.capacity()
+}
+
+/// Keeps the recent singles of what it is given: read code passes it the
+/// singles it made of a read's rows, and a caller's own singles.
+fn recent(mut singles: Vec<Single>) -> Vec<Single> {
+    singles.retain(|single| single.year > 1); // read_filter
+    singles
+}
+
+pub fn read_recent(read: &SqlReadContext) -> Vec<Single> {
+    recent(
+        read.statement(&SinglesParams)
+            .into_iter()
+            .map(|row| Single { id: row.id, year: row.year })
+            .collect(),
+    )
+}
+
+/// Asks `recent` about a caller's singles: what it finds there is the read's
+/// above.
+pub fn recent_of(singles: Vec<Single>) -> Vec<Single> {
+    recent(singles)
+}
+
+/// Reads through a read value it holds: its inputs name no read type, and
+/// what its method returns is a read's rows.
+struct Reader<'a> {
+    read: &'a SqlReadContext,
+}
+
+impl Reader<'_> {
+    fn albums(&self) -> Vec<Album> {
+        self.read.query("SELECT id, year FROM albums", album)
+    }
+
+    fn singles(&self) -> Vec<Single> {
+        let mut singles = Vec::new();
+        for row in self.read.statement(&SinglesParams) {
+            singles.push(Single { id: row.id, year: row.year });
+        }
+        singles
+    }
+}
+
+pub fn read_through_reader(read: &SqlReadContext) -> usize {
+    let reader = Reader { read };
+    let albums = reader.albums();
+    let _recent = reader.singles().iter().filter(|single| single.year > 1).count(); // read_filter read_aggregate
+    albums.iter().filter(|album| album.year > 0).count() // read_filter read_aggregate
+}
+
+/// What a statement macro generates for a statement of releases, whose
+/// tracks column holds each release's tracks as JSON text.
+pub struct ReleasesParams;
+
+/// A row of the releases statement.
+pub struct ReleaseRow {
+    pub tracks_json: String,
+}
+
+impl Returning for ReleasesParams {
+    type Row = ReleaseRow;
+
+    fn read(_row: &Row) -> Result<ReleaseRow, ()> {
+        Ok(ReleaseRow { tracks_json: String::new() })
+    }
+}
+
+/// A track a release's tracks column holds.
+pub struct StoredTrack {
+    pub number: i64,
+}
+
+/// The track at `at` in a release's row, which makes a stored track a row
+/// type.
+pub fn track_at(release: &ReleaseRow, at: usize) -> StoredTrack {
+    StoredTrack { number: (release.tracks_json.len() + at) as i64 }
+}
+
+/// Parses a release's tracks column.
+fn tracks_of(json: &str) -> Vec<StoredTrack> {
+    json.split(',').map(|track| StoredTrack { number: track.len() as i64 }).collect()
+}
+
+/// Checks the tracks it is given: read code passes it the tracks of a
+/// release's column.
+fn numbered(tracks: &[StoredTrack]) -> bool {
+    tracks.iter().all(|track| track.number > 0) // read_pick
+}
+
+/// Works on the tracks nested in a release's JSON column, in a closure it
+/// keeps in a local and in a helper.
+pub fn read_release_tracks(read: &SqlReadContext) -> bool {
+    let Some(release) = read.statement(&ReleasesParams).into_iter().next() else {
+        return false;
+    };
+    let tracks = tracks_of(&release.tracks_json);
+    let unnumbered = |tracks: &[StoredTrack]| tracks.iter().any(|track| track.number == 0); // read_pick
+    unnumbered(&tracks) || numbered(&tracks)
+}
+
+/// Fills `into` with singles made of what it is given.
+fn fill(from: &[Single], into: &mut Vec<Single>) {
+    into.extend(from.iter().map(|single| Single { id: single.id, year: single.year }));
+}
+
+/// Works on singles a call filled from a read's rows.
+pub fn read_filled(read: &SqlReadContext) -> usize {
+    let singles: Vec<Single> = read
+        .statement(&SinglesParams)
+        .into_iter()
+        .map(|row| Single { id: row.id, year: row.year })
+        .collect();
+    let mut filled = Vec::new();
+    fill(&singles, &mut filled);
+    filled.iter().filter(|single| single.year > 0).count() // read_filter read_aggregate
 }

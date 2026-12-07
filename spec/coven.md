@@ -14570,10 +14570,15 @@ the same on any platform.
     crates can call that no read code of the crate reaches, what the read
     rule's lints would find in the code it reaches in the crate that no read
     code reaches, and what the earlier crates' records hold for the functions
-    that code calls. A later crate's read code that calls or passes on such a
-    function gets each of those findings at the call, under the finding's own
-    lint, and the finding's mark sits there. A record names its crate by the
-    stable id rustc derives from the crate's name and build settings, and a
+    that code calls. The record also says, for each function other crates
+    can call, whether it returns what a read returned, and what the lints
+    find on what a later crate passes each of its parameters, where the
+    crate's own reads pass it none. A later crate's read code that calls or
+    passes on such a function gets each of those findings at the call, under
+    the finding's own lint, and the finding's mark sits there: a finding of a
+    parameter only at a call that passes that parameter a read's rows. A
+    record names its crate by the stable id rustc derives from the crate's
+    name and build settings, and a
     compile stops when a record it needs is missing or names another id. A
     compile through the driver writes the record before the metadata, and
     cargo compiles a crate again when another wrapper compiled it last, so
@@ -14588,7 +14593,14 @@ the same on any platform.
     the workspace or a tuple, and no column's value, maps rows too, so what
     it makes is a row type: read code that turns a generated statement's
     rows into a type of its own still works on rows. A slice, collection or
-    iterator of a row type holds rows. One
+    iterator of a row type holds rows only where it came from what a read
+    returned: a call of a function that takes a read value or a live query,
+    or of one that returns what a read returned, and what code makes of
+    that, such as a field, a call's result, a literal, what a call fills
+    through `&mut`, and the parameters of the closures and functions code
+    passes it, so rows a JSON column holds count where a helper parses and
+    checks them. A caller's input of the same type, such as the keys a
+    lookup is asked for or the window a long list asks for, holds none. One
     row, one optional value, a range, text and bytes hold no rows. Code that
     only a live query's `process` runs, and no other read code reaches, may
     sort, filter, group, count and pick among the one result `process`

@@ -1,14 +1,18 @@
 //! The read rule's lints run by the driver, as cargo runs it, over the
 //! fixture package `fixtures/reads/`: each lint finds its shape of work on a
 //! read's rows in read code, the rows of a generated statement and the type
-//! read code makes of each among them, and nothing on text, a constant table, one
-//! optional value, values no read returned or a workspace method of the
-//! same name, nothing in code no read reaches, and nothing in what only a
-//! live query's `process` runs; and the fixture's mark holds. A helper of
-//! an earlier crate that no read code of its own crate reaches gets its
-//! findings where a later crate's read code calls it, through a crate
-//! between them too, and a compile stops when the earlier crate's record is
-//! missing. The compile names the fixture's policy file, which states the
+//! read code makes of each among them, where they came from what a read
+//! returned: through helpers, what a function returns, what a call fills
+//! and the rows a JSON column holds. It finds nothing on a caller's input of
+//! a row type, text, a constant table, one optional value, values no read
+//! returned or a workspace method of the same name, nothing in code no read
+//! reaches, and nothing in what only a live query's `process` runs; and the
+//! fixture's mark holds. A helper of an earlier crate gets its findings
+//! where a later crate's read code calls it, through a crate between them
+//! too, and a finding on what a later crate passes a parameter only where
+//! that crate passes it a read's rows; a later crate's work on what an
+//! earlier crate's function returns from a read is found; and a compile
+//! stops when the earlier crate's record is missing. The compile names the fixture's policy file, which states the
 //! read rule's shapes, among its inputs in the dep-info cargo reads, so cargo
 //! lints the crate again when the policy changes.
 

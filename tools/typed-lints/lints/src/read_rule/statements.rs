@@ -23,7 +23,7 @@ use rustc_middle::hir::nested_filter::OnlyBodies;
 use rustc_middle::ty::{ParamEnv, TyCtxt, TypeckResults, TypingEnv};
 use rustc_span::sym;
 
-use super::flow::{Flow, Spread};
+use super::flow::{Flow, Origins, Spread};
 use super::records::Reporter;
 use super::rows::Mappers;
 use super::{READ_KEYED_STATEMENT, READ_QUERY_PER_ROW, Search, callback, library_method};
@@ -43,7 +43,9 @@ pub(super) fn check<'tcx>(
     let root = tcx.typeck_root_def_id(unit.to_def_id());
     let body = tcx.hir_body_owned_by(unit).value;
     let kinds = Kinds { search, typeck, bounds: tcx.param_env(root) };
-    let is_statement = |expr: &Expr<'tcx>| kinds.statement(expr).is_some();
+    let is_statement = |expr: &Expr<'tcx>| {
+        if kinds.statement(expr).is_some() { Origins::read() } else { Origins::default() }
+    };
     let returned = Flow::of(tcx, typeck, body, Spread::Mention, &is_statement);
     let mut statements = Statements {
         tcx,

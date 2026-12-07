@@ -9,10 +9,12 @@
 //! closure of the workspace that takes a row type, through references, and
 //! makes a struct of the workspace or a tuple that is no column's value maps
 //! rows too, so what it makes is a row type: read code that turns a
-//! generated statement's rows into its own type works on rows. A value holds
-//! rows when its type is a slice, collection or iterator whose items are or
-//! hold a row type. Neither one row, one optional value, a range, a text
-//! nor bytes holds rows.
+//! generated statement's rows into its own type works on rows. A value of a
+//! type that is a slice, collection or iterator whose items are or hold a
+//! row type holds rows where it came from what a read returned
+//! (`row_flow.rs`): a caller's input of the same type, such as the keys a
+//! lookup is asked for, holds none. Neither one row, one optional value, a
+//! range, a text nor bytes holds rows.
 
 use clippy_utils::ty::implements_trait_with_env;
 use rustc_attr_ir::LangItem;
@@ -137,8 +139,8 @@ impl<'tcx> RowTypes<'tcx> {
         }
     }
 
-    /// Whether a value of `ty` holds rows: a slice, collection or iterator
-    /// whose items are or hold a row type, behind references.
+    /// Whether a value of `ty` may hold rows: a slice, collection or
+    /// iterator whose items are or hold a row type, behind references.
     pub(super) fn holds_rows(&self, ty: Ty<'tcx>) -> bool {
         let ty = ty.peel_refs();
         if self.is_row(ty) || is_single(self.tcx, ty) {

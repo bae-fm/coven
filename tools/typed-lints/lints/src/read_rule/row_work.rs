@@ -24,19 +24,22 @@
 //!   the row it was given.
 //!
 //! A callback argument is a closure or the path of a function.
+//!
+//! Each finding carries the origins of the rows it works on (`row_flow.rs`):
+//! what a read returned, or what a later crate passes a parameter.
 
 use clippy_utils::higher::ForLoop;
 use rustc_data_structures::fx::FxHashSet;
 use rustc_hir::def::Res;
 use rustc_hir::def_id::LocalDefId;
 use rustc_hir::intravisit::{self, Visitor};
-use rustc_hir::{BinOpKind, Expr, ExprKind, LetStmt, Pat, PatKind};
+use rustc_hir::{BinOpKind, Expr, ExprKind, LetStmt, Node, Pat, PatKind};
 use rustc_lint::Lint;
 use rustc_middle::hir::nested_filter::OnlyBodies;
 use rustc_middle::ty::{self, TyCtxt, TypeckResults, TypingEnv};
 use rustc_span::Symbol;
 
-use super::flow::{Flow, Spread};
+use super::flow::{Flow, Origins, Spread};
 use super::records::Reporter;
 use super::rows::{Made, Mappers, RowTypes, is_collection, peel_result};
 use super::{
@@ -88,11 +91,13 @@ const OPTION_CONSUMERS: [&str; 10] = [
     "is_some",
 ];
 /// Reports the row work in the read code `unit`, with the closures inside
-/// it, but those only a live query's `process` runs.
+/// it, but those only a live query's `process` runs, by `flow`, the flow of
+/// what a read returns in the body around `unit`.
 pub(super) fn check<'tcx>(
     tcx: TyCtxt<'tcx>,
     rows: &RowTypes<'tcx>,
     mappers: &Mappers<'_, 'tcx>,
+    flow: &Flow<'_, 'tcx>,
     unit: LocalDefId,
     process_only: &FxHashSet<LocalDefId>,
     reporter: &Reporter<'_, 'tcx>,
@@ -112,19 +117,23 @@ pub(super) fn check<'tcx>(
             callback(typeck, argument).and_then(|id| mappers.made(id)) == Some(Made::Column)
         }) && is_collection(tcx, typing_env, peel_result(tcx, typeck.expr_ty(expr)))
     };
+    let column_read = |expr: &Expr<'tcx>| {
+        if column_read(expr) { Origins::read() } else { Origins::default() }
+    };
     let column_rows = Flow::of(tcx, typeck, body, Spread::Value, &column_read);
     let mut work = RowWork {
         tcx,
         reporter,
         rows,
         column_rows: &column_rows,
+        flow,
         typing_env,
         process_only,
         item: tcx.def_path_str(root),
         typeck,
         compared_lengths: FxHashSet::default(),
-        row_loops: 0,
-        matched_rows: false,
+        row_loops: Vec::new(),
+        matched_rows: Origins::default(),
     };
     work.visit_expr(body);
 }
@@ -135,6 +144,8 @@ struct RowWork<'a, 'tcx> {
     rows: &'a RowTypes<'tcx>,
     /// What flows from the body's reads of one column.
     column_rows: &'a Flow<'a, 'tcx>,
+    /// What flows from what a read returns, in the body around the unit.
+    flow: &'a Flow<'a, 'tcx>,
     typing_env: TypingEnv<'tcx>,
     process_only: &'a FxHashSet<LocalDefId>,
     /// How findings name the unit: its function's path.
@@ -142,10 +153,10 @@ struct RowWork<'a, 'tcx> {
     typeck: &'tcx TypeckResults<'tcx>,
     /// The `len` calls a comparison already reported.
     compared_lengths: FxHashSet<rustc_hir::HirId>,
-    /// How many loops over rows enclose the code.
-    row_loops: usize,
-    /// Whether the patterns being visited match a value that holds rows.
-    matched_rows: bool,
+    /// The origins of the rows of each loop over rows around the code.
+    row_loops: Vec<Origins>,
+    /// The origins of the rows the patterns being visited match.
+    matched_rows: Origins,
 }
 
 impl<'tcx> RowWork<'_, 'tcx> {
@@ -155,8 +166,9 @@ impl<'tcx> RowWork<'_, 'tcx> {
         expr_id: rustc_hir::HirId,
         span: rustc_span::Span,
         what: String,
+        origins: Origins,
     ) {
-        self.reporter.report(lint, expr_id, span, format!("`{}` {what}", self.item));
+        self.reporter.report_from(lint, expr_id, span, format!("`{}` {what}", self.item), origins);
     }
 
     /// The library method a method call resolves to, by name.
@@ -164,12 +176,17 @@ impl<'tcx> RowWork<'_, 'tcx> {
         library_method(self.tcx, self.typeck, expr).map(|callee| self.tcx.item_name(callee))
     }
 
-    /// Whether the expression's value holds rows: its type holds a row
-    /// type, or it is a collection that flows from a read of one column.
-    fn holds_rows(&self, expr: &'tcx Expr<'tcx>) -> bool {
+    /// The origins of the rows the expression's value holds: its type holds
+    /// a row type and it came from what a read returned, or it is a
+    /// collection that flows from a read of one column.
+    fn holds_rows(&self, expr: &'tcx Expr<'tcx>) -> Origins {
         let ty = self.typeck.expr_ty(expr);
-        self.rows.holds_rows(ty)
-            || self.column_rows.carries(expr) && is_collection(self.tcx, self.typing_env, ty)
+        let mut found =
+            if self.rows.holds_rows(ty) { self.flow.origins(expr) } else { Origins::default() };
+        if is_collection(self.tcx, self.typing_env, ty) {
+            found.add(&self.column_rows.origins(expr));
+        }
+        found
     }
 
     /// Whether an argument is a closure or the path of a function.
@@ -185,26 +202,33 @@ impl<'tcx> RowWork<'_, 'tcx> {
         self.matched_rows = outer;
     }
 
-    /// The `len` of rows an expression is, behind casts.
-    fn rows_len(&self, expr: &'tcx Expr<'tcx>) -> Option<&'tcx Expr<'tcx>> {
+    /// The `len` of rows an expression is, behind casts, with the origins
+    /// of the rows.
+    fn rows_len(&self, expr: &'tcx Expr<'tcx>) -> Option<(&'tcx Expr<'tcx>, Origins)> {
         match expr.kind {
             ExprKind::Cast(inner, _) => self.rows_len(inner),
             ExprKind::MethodCall(_, receiver, [], _)
-                if self.library_method(expr).is_some_and(|name| name.as_str() == "len")
-                    && self.holds_rows(receiver) =>
+                if self.library_method(expr).is_some_and(|name| name.as_str() == "len") =>
             {
-                Some(expr)
+                let origins = self.holds_rows(receiver);
+                (!origins.is_empty()).then_some((expr, origins))
             }
             _ => None,
         }
     }
 
-    /// Whether an expression is `rows.get(key)` with a computed key.
-    fn is_lookup(&self, expr: &Expr<'tcx>) -> bool {
-        matches!(expr.kind, ExprKind::MethodCall(_, receiver, [key], _)
-            if self.library_method(expr).is_some_and(|name| name.as_str() == "get")
-                && self.holds_rows(receiver)
-                && !matches!(key.kind, ExprKind::Lit(_)))
+    /// The origins of the rows of `rows.get(key)` with a computed key, when
+    /// the expression is one.
+    fn lookup(&self, expr: &'tcx Expr<'tcx>) -> Origins {
+        match expr.kind {
+            ExprKind::MethodCall(_, receiver, [key], _)
+                if self.library_method(expr).is_some_and(|name| name.as_str() == "get")
+                    && !matches!(key.kind, ExprKind::Lit(_)) =>
+            {
+                self.holds_rows(receiver)
+            }
+            _ => Origins::default(),
+        }
     }
 
     /// Whether a closure argument maps an optional column of the row it was
@@ -243,48 +267,59 @@ impl<'tcx> RowWork<'_, 'tcx> {
         let count = arguments.len();
         let callback = arguments.iter().any(|argument| self.is_callback(argument));
         let rows = self.holds_rows(receiver);
-        let (lint, what) = if !rows {
-            if OPTION_CONSUMERS.contains(&name) && self.is_lookup(receiver) {
+        let (lint, what, origins) = if rows.is_empty() {
+            let looked_up = self.lookup(receiver);
+            if OPTION_CONSUMERS.contains(&name) && !looked_up.is_empty() {
                 (
                     READ_JOIN,
                     "joins one read's rows to another's by a key or place with `get`".to_string(),
+                    looked_up,
                 )
             } else if name == "and_then" && count == 1 && self.drops_empty_row(&arguments[0]) {
-                (READ_DROP_ROW, "drops the row when an optional column is empty".to_string())
+                (
+                    READ_DROP_ROW,
+                    "drops the row when an optional column is empty".to_string(),
+                    self.flow.origins(receiver),
+                )
             } else {
                 return;
             }
         } else if (SORT_WITHOUT_ARGUMENTS.contains(&name) && count == 0)
             || (SORT_WITH_ARGUMENTS.contains(&name) && count > 0)
         {
-            (READ_SORT, format!("sorts a read's rows with `{name}`"))
+            (READ_SORT, format!("sorts a read's rows with `{name}`"), rows.clone())
         } else if name == "is_empty" && count == 0 {
-            (READ_LENGTH_BRANCH, "tests whether a read returned rows with `is_empty`".to_string())
+            (
+                READ_LENGTH_BRANCH,
+                "tests whether a read returned rows with `is_empty`".to_string(),
+                rows.clone(),
+            )
         } else if name == "len" && count == 0 && !self.compared_lengths.contains(&expr.hir_id) {
-            (READ_AGGREGATE, "counts a read's rows with `len`".to_string())
+            (READ_AGGREGATE, "counts a read's rows with `len`".to_string(), rows.clone())
         } else if (FILTER_WITH_CALLBACK.contains(&name) && callback)
             || (FILTER_WITHOUT_ARGUMENTS.contains(&name) && count == 0)
         {
-            (READ_FILTER, format!("filters a read's rows with `{name}`"))
+            (READ_FILTER, format!("filters a read's rows with `{name}`"), rows.clone())
         } else if GROUP_METHODS.contains(&name)
             || (name == "entry" && count == 1)
             || (name == "counts" && count == 0)
         {
-            (READ_GROUP, format!("groups a read's rows with `{name}`"))
+            (READ_GROUP, format!("groups a read's rows with `{name}`"), rows.clone())
         } else if (AGGREGATE_WITHOUT_ARGUMENTS.contains(&name) && count == 0)
             || (AGGREGATE_WITH_ARGUMENTS.contains(&name) && count > 0)
         {
-            (READ_AGGREGATE, format!("aggregates a read's rows with `{name}`"))
+            (READ_AGGREGATE, format!("aggregates a read's rows with `{name}`"), rows.clone())
         } else if PICK_WITH_CALLBACK.contains(&name) && callback {
-            (READ_PICK, format!("picks among a read's rows with `{name}`"))
+            (READ_PICK, format!("picks among a read's rows with `{name}`"), rows.clone())
         } else {
             return;
         };
-        self.report(lint, expr.hir_id, expr.span, what);
+        self.report(lint, expr.hir_id, expr.span, what, origins);
     }
 
     /// Reports a map or set of rows that a library constructor or `collect`
-    /// makes.
+    /// makes: of a read's rows, or empty for the local it starts to take
+    /// them.
     fn grouped(&self, expr: &'tcx Expr<'tcx>) {
         if !callee(self.typeck, expr).is_some_and(|callee| is_library(self.tcx, callee)) {
             return;
@@ -292,17 +327,23 @@ impl<'tcx> RowWork<'_, 'tcx> {
         let made = self.typeck.expr_ty(expr);
         let ty::Adt(adt, _) = made.kind() else { return };
         let name = self.tcx.item_name(adt.did());
-        if is_library(self.tcx, adt.did())
-            && COLLECTIONS.contains(&name.as_str())
-            && self.holds_rows(expr)
-        {
-            self.report(
-                READ_GROUP,
-                expr.hir_id,
-                expr.span,
-                format!("groups a read's rows into a `{name}`"),
-            );
+        if !is_library(self.tcx, adt.did()) || !COLLECTIONS.contains(&name.as_str()) {
+            return;
         }
+        let mut origins = self.holds_rows(expr);
+        if self.rows.holds_rows(made)
+            && let Node::LetStmt(local) = self.tcx.parent_hir_node(expr.hir_id)
+            && let PatKind::Binding(_, binding, ..) = local.pat.kind
+        {
+            origins.add(&self.flow.held(binding));
+        }
+        self.report(
+            READ_GROUP,
+            expr.hir_id,
+            expr.span,
+            format!("groups a read's rows into a `{name}`"),
+            origins,
+        );
     }
 }
 
@@ -319,15 +360,16 @@ impl<'tcx> Visitor<'tcx> for RowWork<'_, 'tcx> {
         {
             return;
         }
-        if let Some(for_loop) = ForLoop::hir(expr)
-            && self.holds_rows(for_loop.arg)
-        {
-            self.visit_expr(for_loop.arg);
-            self.visit_pat(for_loop.pat);
-            self.row_loops += 1;
-            self.visit_expr(for_loop.body);
-            self.row_loops -= 1;
-            return;
+        if let Some(for_loop) = ForLoop::hir(expr) {
+            let origins = self.holds_rows(for_loop.arg);
+            if !origins.is_empty() {
+                self.visit_expr(for_loop.arg);
+                self.visit_pat(for_loop.pat);
+                self.row_loops.push(origins);
+                self.visit_expr(for_loop.body);
+                self.row_loops.pop();
+                return;
+            }
         }
         match expr.kind {
             ExprKind::Binary(op, left, right) => {
@@ -345,18 +387,22 @@ impl<'tcx> Visitor<'tcx> for RowWork<'_, 'tcx> {
                         .filter_map(|side| self.rows_len(side))
                         .collect::<Vec<_>>();
                     if !lengths.is_empty() {
-                        self.compared_lengths.extend(lengths.iter().map(|len| len.hir_id));
+                        self.compared_lengths.extend(lengths.iter().map(|(len, _)| len.hir_id));
+                        let origins = lengths
+                            .iter()
+                            .fold(Origins::default(), |found, (_, origins)| found.with(origins));
                         self.report(
                             READ_LENGTH_BRANCH,
                             expr.hir_id,
                             expr.span,
                             "compares how many rows a read returned with `len`".to_string(),
+                            origins,
                         );
                     }
                 }
             }
             ExprKind::AssignOp(op, target, _)
-                if self.row_loops > 0
+                if !self.row_loops.is_empty()
                     && matches!(
                         op.node,
                         rustc_hir::AssignOpKind::AddAssign
@@ -370,6 +416,9 @@ impl<'tcx> Visitor<'tcx> for RowWork<'_, 'tcx> {
                     expr.hir_id,
                     expr.span,
                     "adds up a local in a loop over a read's rows".to_string(),
+                    self.row_loops
+                        .iter()
+                        .fold(Origins::default(), |found, origins| found.with(origins)),
                 );
             }
             ExprKind::Let(binding) => {
@@ -410,14 +459,13 @@ impl<'tcx> Visitor<'tcx> for RowWork<'_, 'tcx> {
     }
 
     fn visit_pat(&mut self, pat: &'tcx Pat<'tcx>) {
-        if let PatKind::Slice(..) = pat.kind
-            && (self.matched_rows || self.rows.holds_rows(self.typeck.pat_ty(pat)))
-        {
+        if let PatKind::Slice(..) = pat.kind {
             self.report(
                 READ_LENGTH_BRANCH,
                 pat.hir_id,
                 pat.span,
                 "branches on how many rows a read returned with a slice pattern".to_string(),
+                self.matched_rows.clone(),
             );
         }
         intravisit::walk_pat(self, pat);

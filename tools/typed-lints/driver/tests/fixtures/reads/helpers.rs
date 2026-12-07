@@ -1,8 +1,9 @@
 // Helpers of the read rule's fixture that a later crate's read code calls
-// (`helped.rs`). Read code of this crate reaches only `oldest_first`, so this
-// crate's compile finds the work of that one alone, on the line that ends in
-// a comment naming its lint. It records what read code would find through
-// the others, and the later crate's compile finds that at each call.
+// (`helped.rs`). Read code of this crate passes a read's rows only to
+// `oldest_first`, so this crate's compile finds the work of that one alone,
+// on the line that ends in a comment naming its lint. It records what read
+// code would find through the others, and the later crate's compile finds
+// that at each call that passes a read's rows.
 
 use reads_base::{Row, SqlRead, SqlReadContext};
 
@@ -54,4 +55,27 @@ pub fn read_oldest(sql: &impl SqlRead) -> Vec<Album> {
 pub fn oldest_first(mut albums: Vec<Album>) -> Vec<Album> {
     albums.sort_by_key(|album| album.year); // read_sort
     albums
+}
+
+/// Read code of this crate asks it only about albums it was given, so this
+/// crate finds nothing in it; a later crate that passes it a read's rows
+/// finds its work at the call.
+pub fn youngest_first(mut albums: Vec<Album>) -> Vec<Album> {
+    albums.sort_by_key(|album| -album.year);
+    albums
+}
+
+/// Read code of this crate that hands `youngest_first` the albums its caller
+/// gave it.
+pub fn read_asked(sql: &impl SqlRead, asked: Vec<Album>) -> Vec<Album> {
+    let _ = sql.query_row("SELECT 1", |row| Ok(row.get(0)));
+    youngest_first(asked)
+}
+
+/// Returns what a read returned, through a read value it holds: a later
+/// crate's work on what it returns is work on a read's rows.
+impl Years<'_> {
+    pub fn albums(&self) -> Vec<Album> {
+        self.sql.query("SELECT id, year FROM albums", album)
+    }
 }

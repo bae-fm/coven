@@ -28,11 +28,14 @@
 //! A function other crates can call is read code for them when their read
 //! code calls or passes it on: its crate records what the lints would find
 //! through it, and the later crate reports that at the call
-//! (`read_rule/records.rs`).
+//! (`read_rule/records.rs`). Its crate records too what the lints find on
+//! what a later crate passes its parameters, which the later crate reports
+//! at a call that passes a read's rows.
 //!
 //! The shapes of row work in read code are in `read_rule/row_work.rs`, the
 //! statements read code runs in `read_rule/statements.rs`, what rows are in
-//! `read_rule/rows.rs`, and what flows from a read's result in
+//! `read_rule/rows.rs`, where a read's rows go in the crate in
+//! `read_rule/row_flow.rs`, and what flows from a source in one body in
 //! `read_rule/flow.rs`.
 
 mod cutoffs;
@@ -40,6 +43,7 @@ mod flow;
 mod kept_state;
 mod records;
 mod request_bumps;
+mod row_flow;
 mod row_work;
 mod rows;
 mod statements;
@@ -57,8 +61,10 @@ use crate::owner_rules::impl_type;
 use crate::owners::TypeSet;
 use crate::workspace_bodies::earlier_definitions;
 use crate::workspace_policy::{WorkspaceCrates, WorkspacePolicy, resolve_row};
+use flow::Origin;
 use owner_construction_policy::ReadShapes;
-use records::{Records, Reporter};
+use records::{RecordedFunction, Records, Reporter};
+use row_flow::RowFlow;
 use rows::{Mappers, RowTypes};
 
 /// The crates whose functions do work SQL does, and pass on what they are
@@ -309,47 +315,71 @@ impl<'tcx> LateLintPass<'tcx> for ReadRule {
             TypeSet::resolve(tcx, "read_shapes.kept_state_types", &setup.rows.kept_state_types);
         let kept = kept_state::Kept::new(&search, &kept_types, &setup.value_streams);
         let records = Records::new(tcx);
+        let row_flow = RowFlow::of(&search, &records, &code.exported);
         // Checks the unit, but the closures of `passed_over` in it, and the
         // closures of `reported` for kept state: what only a live query's
         // `process` runs may work on the rows, but keeps no state.
         let check_unit = |unit: LocalDefId,
                           passed_over: &FxHashSet<LocalDefId>,
-                          reported: &FxHashSet<LocalDefId>,
-                          reporter: &Reporter<'_, 'tcx>| {
-            row_work::check(tcx, &rows, &mappers, unit, passed_over, reporter);
-            statements::check(&search, &mappers, unit, passed_over, reporter);
-            cutoffs::check(&search, unit, passed_over, reporter);
-            kept.read_code(unit, reported, reporter);
-            records::check_calls(&search, &records, unit, passed_over, reporter);
+                          reported: &FxHashSet<LocalDefId>| {
+            let reporter = Reporter::keep(tcx, setup);
+            let root = tcx.typeck_root_def_id(unit.to_def_id()).expect_local();
+            row_flow.in_body(root, |flow| {
+                row_work::check(tcx, &rows, &mappers, flow, unit, passed_over, &reporter);
+                records::check_calls(&search, &records, flow, unit, passed_over, &reporter);
+            });
+            statements::check(&search, &mappers, unit, passed_over, &reporter);
+            cutoffs::check(&search, unit, passed_over, &reporter);
+            kept.read_code(unit, reported, &reporter);
+            reporter.into_found()
         };
         let diagnostics = Reporter::diagnostics(tcx, setup);
         kept.holders(&diagnostics);
+        // What read code does to what a read returned is the crate's to
+        // report; what it does to what a later crate passes a parameter is
+        // that crate's, at its call.
+        let mut found = Vec::new();
         for &unit in &code.top {
-            check_unit(unit, &code.process_only, &FxHashSet::default(), &diagnostics);
+            let unit_found = check_unit(unit, &code.process_only, &FxHashSet::default());
+            for finding in unit_found.iter().filter(|finding| finding.origins.has(Origin::Read)) {
+                diagnostics.emit(finding);
+            }
+            found.extend(
+                unit_found.into_iter().filter(|finding| !finding.origins.has(Origin::Read)),
+            );
         }
         for &closure in &code.kept_by_live_queries {
             kept.captures(closure, &diagnostics);
         }
         request_bumps::check(&search, &setup.request_queries, &diagnostics);
 
-        let found = code
+        let helper_found = code
             .helper_top
             .iter()
-            .map(|&unit| {
-                let reporter = Reporter::record(tcx, setup);
-                check_unit(unit, &code.helper_passed_over, &code.read, &reporter);
-                (unit, reporter.into_recorded())
-            })
+            .map(|&unit| (unit, check_unit(unit, &code.helper_passed_over, &code.read)))
             .collect::<FxHashMap<_, _>>();
+        let helpers = code.helpers.iter().cloned().collect::<FxHashMap<_, _>>();
         let functions = code
-            .helpers
+            .exported
             .iter()
-            .filter_map(|(function, units)| {
-                let mut findings =
-                    units.iter().flat_map(|unit| found[unit].iter().cloned()).collect::<Vec<_>>();
+            .filter_map(|&function| {
+                let reached = helpers.get(&function).into_iter().flatten();
+                let mut findings = reached
+                    .flat_map(|unit| &helper_found[unit])
+                    .chain(&found)
+                    .chain(
+                        helper_found
+                            .values()
+                            .flatten()
+                            .filter(|finding| !finding.origins.has(Origin::Read)),
+                    )
+                    .flat_map(|finding| finding.recorded_for(function))
+                    .collect::<Vec<_>>();
                 findings.sort();
                 findings.dedup();
-                (!findings.is_empty()).then_some((*function, findings))
+                let returns_rows = row_flow.returns(function);
+                (returns_rows || !findings.is_empty())
+                    .then_some((function, RecordedFunction { returns_rows, findings }))
             })
             .collect::<Vec<_>>();
         records::write(tcx, &functions);
@@ -375,8 +405,10 @@ struct ReadCode {
     helper_top: Vec<LocalDefId>,
     /// The closures the checks of `helper_top` pass over: those only a live
     /// query's `process` runs when those functions are read code, and those
-    /// that are read code of the crate, whose findings the crate reports.
+    /// that are read code of the crate, which the crate checks as read code.
     helper_passed_over: FxHashSet<LocalDefId>,
+    /// Every function other crates can call, read code or not.
+    exported: Vec<LocalDefId>,
 }
 
 /// What the search for read code knows of the crate.
@@ -463,19 +495,20 @@ impl<'s, 'tcx> Search<'s, 'tcx> {
             general.iter().copied().filter(|&unit| !inside(unit, &general)).collect::<Vec<_>>();
         top.sort_by_key(|unit| tcx.def_span(*unit));
 
-        let mut callable = self
+        let mut every_exported = self
             .candidates
             .iter()
             .copied()
             .filter(|&unit| {
                 matches!(tcx.def_kind(unit), DefKind::Fn | DefKind::AssocFn)
                     && exported.is_reachable(unit)
-                    && !general.contains(&unit)
             })
             .collect::<Vec<_>>();
-        callable.sort_by_key(|unit| tcx.def_span(*unit));
-        let reached = callable
-            .into_iter()
+        every_exported.sort_by_key(|unit| tcx.def_span(*unit));
+        let reached = every_exported
+            .iter()
+            .copied()
+            .filter(|unit| !general.contains(unit))
             .map(|function| {
                 let units = reach(vec![function])
                     .into_iter()
@@ -515,6 +548,7 @@ impl<'s, 'tcx> Search<'s, 'tcx> {
             helpers,
             helper_top,
             helper_passed_over,
+            exported: every_exported,
         }
     }
 

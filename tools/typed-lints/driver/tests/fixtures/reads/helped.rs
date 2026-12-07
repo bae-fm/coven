@@ -3,7 +3,7 @@
 // ends in a comment naming their lints.
 
 use reads_base::{LiveQuery, SqlReadContext};
-use reads_helpers::{Album, Years, album, newest_first, oldest_first};
+use reads_helpers::{Album, Years, album, newest_first, oldest_first, read_asked, youngest_first};
 use reads_relay::newest;
 
 pub fn read_newest(read: &SqlReadContext) -> Vec<Album> {
@@ -47,4 +47,25 @@ pub fn sort_given(albums: Vec<Album>) -> Vec<Album> {
 /// No read code: only a live query's `process` runs the helper.
 pub fn watch(query: LiveQuery<Vec<Album>>) -> Vec<Album> {
     query.process(newest_first)
+}
+
+/// Passes a read's rows to a helper the helpers' own read code asks only
+/// about albums it was given.
+pub fn read_youngest(read: &SqlReadContext) -> Vec<Album> {
+    youngest_first(read.query("SELECT id, year FROM albums", album)) // read_sort
+}
+
+/// Passes a read's rows through the helpers' read code to that helper, and
+/// then albums its own caller gave it, which are no read's rows.
+pub fn read_asked_of(read: &SqlReadContext, given: Vec<Album>) -> Vec<Album> {
+    let _read = read_asked(read, read.query("SELECT id, year FROM albums", album)); // read_sort read_keyed_statement
+    let _given = youngest_first(given.clone());
+    read_asked(read, given)
+}
+
+/// Works on what a helper of the helpers' crate returns, which a read
+/// returned there.
+pub fn read_returned(read: &SqlReadContext) -> usize {
+    let years = Years { sql: read };
+    years.albums().iter().filter(|album| album.year > 0).count() // read_filter read_aggregate
 }
