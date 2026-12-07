@@ -203,7 +203,6 @@ where
     /// handles and event metadata remain.
     pub fn process<P, U>(self, process: P) -> ReconfigurableLiveQuery<Q, U, E>
     where
-        T: Clone + PartialEq,
         P: Fn(&Q, T) -> Result<U, E> + Send + Sync + 'static,
         U: Send + 'static,
     {
@@ -468,10 +467,10 @@ impl<T: Send + 'static, E: CarriesBug + Send + 'static> LiveQuery<T, E> {
     }
 
     /// Process each value after its run has released its connection.
-    /// Equality is tested on the processed value.
+    /// Equality is tested on the processed value alone, so a value that has
+    /// none, such as a compiled read's rows, can become one that has.
     pub fn process<P, U>(self, process: P) -> LiveQuery<U, E>
     where
-        T: Clone + PartialEq,
         P: Fn(T) -> Result<U, E> + Send + Sync + 'static,
         U: Send + 'static,
     {

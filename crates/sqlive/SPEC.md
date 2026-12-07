@@ -415,9 +415,11 @@ impl<T: Send + 'static, E: CarriesBug + Send + 'static> LiveQuery<T, E> {
     /// Whether the database closed, the handle failed or a run's error
     /// carried a bug, and a result said so: the query answers nothing more.
     pub fn has_ended(&self) -> bool;
+    /// Each value made into a `U`, which the query compares in its place, so
+    /// a value that has no equality, such as a compiled read's rows, can
+    /// become one that has.
     pub fn process<P, U>(self, process: P) -> LiveQuery<U, E>
     where
-        T: Clone + PartialEq,
         P: Fn(T) -> Result<U, E> + Send + Sync + 'static,
         U: Send + 'static;
     /// How often this query has run so far, its processed form's runs too.
@@ -463,7 +465,6 @@ where
     /// request handles still work.
     pub fn process<P, U>(self, process: P) -> ReconfigurableLiveQuery<Q, U, E>
     where
-        T: Clone + PartialEq,
         P: Fn(&Q, T) -> Result<U, E> + Send + Sync + 'static,
         U: Send + 'static;
     pub fn requests(&self) -> LiveQueryRequests<Q>;
