@@ -3,7 +3,10 @@
 //! reads and joins and live queries follow, and which only the app's calls
 //! to change their rows write.
 
-use sqlive::rusqlite::{self, types::Value};
+use sqlive::rusqlite::{
+    self,
+    types::{Value, ValueRef},
+};
 use sqlive::SqlValue;
 
 /// The app's host table declarations, each one checked to make one table of
@@ -115,7 +118,9 @@ impl<'a, 'rows> HostTableRows<'a, 'rows> {
     /// primary key's columns in the order the table declares those columns,
     /// if there is one.
     ///
-    /// Panics when the app declares no host table named `table`.
+    /// Panics when the app declares no host table named `table`, or when
+    /// `key` holds another number of values than its primary key has
+    /// columns.
     pub fn delete(&mut self, table: &str, key: &[Value]) {
         self.declared(table);
         let key: Vec<SqlValue> = key.iter().cloned().map(sql_value).collect();
@@ -131,13 +136,7 @@ impl<'a, 'rows> HostTableRows<'a, 'rows> {
 }
 
 fn sql_value(value: Value) -> SqlValue {
-    match value {
-        Value::Null => SqlValue::Null,
-        Value::Integer(value) => SqlValue::Integer(value),
-        Value::Real(value) => SqlValue::Real(value),
-        Value::Text(value) => SqlValue::Text(value.into_bytes()),
-        Value::Blob(value) => SqlValue::Blob(value),
-    }
+    SqlValue::from(ValueRef::from(&value))
 }
 
 #[cfg(test)]
