@@ -252,10 +252,12 @@ impl HostRows<'_> {
     /// columns in the order the table declares those columns, if there is
     /// one.
     ///
-    /// Panics when no host table is named `table`.
+    /// Panics when no host table is named `table`, or when `key` holds
+    /// another number of values than the table's primary key has columns.
     pub fn delete(&mut self, table: &str, key: &[SqlValue]) {
         let place = self.place(table);
         let declared = &self.tables[place];
+        assert_eq!(key.len(), declared.key.len(), "one value per key column of {table}");
         let Ok(found) = declared.find(&self.rows[place], key) else { return };
         let before = Arc::make_mut(&mut self.rows[place]).remove(found);
         self.record(place, key.to_vec(), Some(before), None);

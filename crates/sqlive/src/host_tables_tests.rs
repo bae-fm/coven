@@ -253,3 +253,19 @@ async fn a_failed_lookup_of_a_host_change_fails_the_handle_with_its_cause() {
     assert!(told.is_err(), "{told:?}");
     db.close();
 }
+
+/// A delete names a row by every column of its key, so a key with fewer
+/// values, which would match the first row that shares them, is refused.
+#[test]
+#[should_panic(expected = "one value per key column of sending")]
+fn a_delete_with_too_few_key_values_panics() {
+    let tables = HostTables::new(&DECLARED).unwrap();
+    tables.change(|rows| rows.delete("sending", &[]));
+}
+
+#[test]
+#[should_panic(expected = "one value per key column of sending")]
+fn a_delete_with_too_many_key_values_panics() {
+    let tables = HostTables::new(&DECLARED).unwrap();
+    tables.change(|rows| rows.delete("sending", &[text("a1"), SqlValue::Integer(1)]));
+}
