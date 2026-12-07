@@ -10896,8 +10896,10 @@ pub struct CircleMemberInfo {
   `DbError::MigrationKindMismatch { version }` and rolls back the whole batch;
   local-only changes accept `addition`. Reopening checks historical declarations
   against committed classifications before running new migrations.
-- Coven parses each migration statement once, and finds from it both whether
-  the statement breaks (§18.1) and what it renames or drops. After a run's
+- As a migration statement runs, coven parses it once, and finds from it both
+  whether the statement breaks (§18.1) and what it renames or drops. A run
+  with a breaking migration parses its statements again as it makes its
+  migration write, to match old names to new across the whole run. After a run's
   statements, coven reads the schema SQLite lists once: the run's checks of
   the declarations and keys, and the rest of the open, use that one reading.
   A new store's first run, which makes the whole schema, works the same way.
