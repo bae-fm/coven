@@ -1,0 +1,4 @@
+# The unused-pub fixture's policy: the fakes' feature, and the items that
+# other programs call.
+test_support_features = ["test-utils"]
+entry_points = ["unused_pub_base::called_by_the_app", "unused_pub_user::run"]

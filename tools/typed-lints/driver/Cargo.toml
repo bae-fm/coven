@@ -22,6 +22,13 @@ name = "typed-lints-rustc"
 path = "src/rustc.rs"
 test = false
 
+# The unused-pub check's report, which reads cargo's messages of a
+# workspace's compiles and the record each compile wrote.
+[[bin]]
+name = "typed-lints-unused-pub"
+path = "src/unused_pub.rs"
+test = false
+
 [dependencies]
 clippy_config = { path = "../clippy/clippy_config" }
 clippy_lints = { package = "typed-lints", path = "../lints" }
@@ -31,9 +38,9 @@ rustc_tools_util = { path = "../clippy/rustc_tools_util" }
 # The versions clippy's own manifest names for its driver.
 color-print = "0.3.4"
 anstream = "0.6.18"
-
-[dev-dependencies]
+# The unused-pub report reads cargo's messages, which its tests write too.
 serde_json = "1.0.145"
+unused-pub = { path = "../unused-pub" }
 
 [build-dependencies]
 rustc_tools_util = { path = "../clippy/rustc_tools_util" }

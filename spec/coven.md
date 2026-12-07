@@ -14649,6 +14649,29 @@ the same on any platform.
     increased by one, since a live query runs again when what it read
     changes. A request is a type of the workspace in the first type
     argument of one of the policy's `request_query_types`.
+    The typed lints also find each `pub` item that no crate of the workspace
+    uses. rustc's dead-code lint takes an item that other crates can reach for
+    used, since another crate might use it, but a workspace's crates are used
+    only inside it, so such an item is dead. No compile sees every use: an
+    item's uses come from the crates compiled after it. So each crate's
+    compile writes a second record beside its metadata, with the crate's items
+    that other crates can reach and the workspace's items its code uses.
+    `tools/typed-lints/clippy.sh --unused-pub` compiles every target of the
+    whole workspace, reads the record of each crate that cargo compiled or
+    found unchanged, and lists by crate, file and line each item that no
+    record's code uses, then apart from those each item that only test code
+    uses. A function, method, type, trait, field, variant, constant, static or
+    re-export counts as used when code that does not define it names it in a
+    path, calls it, reads or matches it as a field, or implements it as a
+    trait; a re-export, when a path goes through it. A trait's own methods go
+    with the trait. Building a value reads none of its fields, and code that
+    only defines an item, as its body or its type's impls do, uses none of it.
+    A glob import uses every re-export of the module it imports, since the
+    compile keeps no record of which names came through it. Test support that
+    tests use counts as used, and so do a `#[no_mangle]` function, a binary's
+    `main` and each item the policy's `entry_points` names, which other
+    programs call. The list holds only what one platform's compile sees: an
+    item that only another platform's code uses is in it.
 
 The checker is the first thing built, before any crate, so every rule holds from
 the first line of code.

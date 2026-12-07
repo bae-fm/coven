@@ -235,6 +235,12 @@ pub struct Policy {
     /// typed lint `clippy::async_export_off_runtime` reads.
     #[serde(default)]
     pub async_exports: Option<AsyncExports>,
+    /// Items that other programs call, by the path that defines each, as
+    /// `app_bridge::export::open_library`: the unused-pub check of the typed
+    /// lints counts them as used, though no crate of the workspace uses them.
+    /// A `#[no_mangle]` function and a binary's `main` need no row.
+    #[serde(default)]
+    pub entry_points: BTreeSet<String>,
 }
 
 /// An async function that uniffi exports runs its work on a runtime that its

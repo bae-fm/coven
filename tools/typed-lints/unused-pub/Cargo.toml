@@ -1,0 +1,16 @@
+[package]
+name = "unused-pub"
+version = "0.1.0"
+edition = "2024"
+license = "Apache-2.0"
+publish = false
+
+# The records of which `pub` items a workspace crate declares and which of the
+# workspace's items it uses, which each crate's compile through the typed
+# lints' driver writes (`lints/src/unused_pub.rs`), and the report over all of
+# them that runs after the workspace's compiles
+# (`driver/src/unused_pub.rs`). It links no compiler crate, so the report's
+# program runs without the toolchain's libraries.
+[dependencies]
+serde = { version = "1.0.229", features = ["derive"] }
+toml = "1.1"

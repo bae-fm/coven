@@ -6,6 +6,6 @@
 # coven builds against the compiler. Run cargo here through ./cargo.sh.
 [workspace]
 resolver = "3"
-members = ["lints", "driver"]
+members = ["lints", "driver", "unused-pub"]
 # clippy's crates are dependencies, not members, so clippy lints only these.
 exclude = ["clippy"]

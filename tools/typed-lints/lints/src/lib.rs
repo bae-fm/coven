@@ -20,6 +20,7 @@ extern crate rustc_lint;
 extern crate rustc_middle;
 extern crate rustc_session;
 extern crate rustc_span;
+extern crate rustc_structures;
 
 mod async_export_off_runtime;
 mod crate_graph;
@@ -35,6 +36,7 @@ mod read_rule;
 mod reqwest_error_display;
 mod sqlite_outside_its_homes;
 mod task_state;
+mod unused_pub;
 mod workspace_bodies;
 mod workspace_policy;
 
@@ -86,5 +88,8 @@ pub fn register_lint_passes(store: &mut LintStore, conf: &'static Conf) {
     }));
     store.register_late_lint_pass(Box::new(move |tcx| {
         Box::new(read_rule::ReadRule::new(tcx, workspace_policy::for_compile(policy, tcx)))
+    }));
+    store.register_late_lint_pass(Box::new(move |tcx| {
+        Box::new(unused_pub::UnusedPub::new(workspace_policy::for_compile(policy, tcx)))
     }));
 }
