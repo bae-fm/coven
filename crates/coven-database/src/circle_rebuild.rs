@@ -233,6 +233,7 @@ fn at_version(
         .sqlite_settings(inputs.sqlite.clone())
         .sql_functions(inputs.functions.clone())
         .sync_functions_as_opened(inputs.sync_functions.clone())
+        .host_tables(&inputs.host_tables)
         .clock(clock.clone())
         .id_source(ids.clone())
 }

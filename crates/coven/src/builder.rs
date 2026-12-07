@@ -53,6 +53,9 @@ pub struct CovenBuilder {
     /// The fingerprint texts of the schema the app's build compiled its
     /// statements against, which each open checks the store's schema against.
     compiled_schema: Option<Vec<&'static str>>,
+    /// The app's host table declarations, whose rows each handle keeps in
+    /// memory.
+    host_tables: Vec<&'static str>,
     /// The app's write for a member's device as its registration applies.
     joining_write: Option<Arc<JoiningHook>>,
     /// The app's function that each transaction changing its rows runs last.
@@ -135,6 +138,7 @@ impl CovenBuilder {
             sqlite: SqliteSettings::default(),
             sql_functions: coven_database::SqlFunctions::default(),
             compiled_schema: None,
+            host_tables: Vec::new(),
             joining_write: None,
             before_commit: Vec::new(),
             #[cfg(test)]
@@ -511,7 +515,8 @@ impl CovenBuilder {
             .clock(self.clock.clone())
             .id_source(self.ids.clone())
             .sqlite_settings(self.sqlite.clone())
-            .sql_functions(self.sql_functions.clone());
+            .sql_functions(self.sql_functions.clone())
+            .host_tables(&self.host_tables);
         let database = match &self.compiled_schema {
             Some(texts) => database.compiled_schema(texts),
             None => database,

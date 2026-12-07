@@ -765,7 +765,8 @@ coven's SQL functions, each as a store makes it
 ([api.md E4](api.md#e4-reading)). The rows coven writes on that connection are
 the rows of `coven_library_bytes`, at no bytes, and the one row of each of three
 tables: the last pass, the network and the sync the handle runs, each as a new
-store has it. A build script that
+store has it. It makes the app's host tables too, as ordinary empty tables,
+whose rows Ben's test writes with SQL. A build script that
 compiles the app's statements against those objects calls `compiler_setup` of
 `coven-schema`, which gives sqlive-compose's compiler everything it must know of
 coven: the SQL that makes the objects and a stand-in for each function coven
@@ -1130,6 +1131,26 @@ Coven keeps to that memory rule for its own state: what lasts only as long as th
 process, such as the files being sent, it keeps in memory and shows through its
 views (§4).
 
+An app keeps to the rule the same way, in *host tables* of its own. Ben's music
+app shows which track it plays now beside each album's tracks. As a row of a
+stored table, that track would still show as playing after the app crashed,
+until something cleared the row. So the app declares a host table,
+`now_playing`, with `CovenBuilder::host_tables`: one `CREATE TABLE` with a
+primary key for each, as coven declares its own ([api.md E1](api.md#e1-opening)).
+The table's rows are in the process's memory. Each handle opens with none, and
+they go when the handle closes or the process ends, so no open has a row to
+clear. App SQL reads and joins a host table on every connection of the handle,
+writable and read-only alike: Ben's album screen joins `now_playing` to
+`tracks` in the live query that lists the album. The app puts and deletes rows
+by key with the handle's `change_host_tables`, all at once, and each live query
+that read a row the call changes runs again, as for a write ([sqlive's spec,
+section 3](../crates/sqlive/SPEC.md#tables-the-host-keeps-in-memory)). Nothing
+else changes the rows. SQL writes none, and SQLite runs no trigger on a host
+table. App SQL that makes a table or view with a host table's name fails with
+`StatementForbidden`, since SQLite would read that object in the host table's
+place. A read-only handle's rows are its own: a home-screen widget's handle
+shows the rows the widget put, never the app's.
+
 #### 4.2 Compiled statements
 
 An app writes its queries as *compiled statements*: `coven::read!`,
@@ -1187,8 +1208,10 @@ app may write a string is the app's own rule, which coven doesn't enforce.
 build script depends on two crates that compile no async runtime:
 `sqlive-compose` and `coven-schema`, each with its `compiler` feature. The
 script gives the compiler the schema as data, its *setup*. It takes coven's part
-from `coven_schema::compiler_setup()` (§4, [api.md E4](api.md#e4-reading)) and
-appends the app's:
+from `coven_schema::compiler_setup` (§4, [api.md E4](api.md#e4-reading)),
+passing it the app's host table declarations (§4.1), which the setup makes as
+ordinary empty tables after coven's objects, so the build checks the app's reads
+of them. It appends the rest of the app's part:
 
 - the SQL of each of the app's migrations, in the order the app declares them,
   without the views the compiler writes (below);
@@ -1264,7 +1287,11 @@ fails the open with `CompiledSchemaDiffers`, which names each one, such as
 migration leaves out the view part fails the open the same way, and the error
 names each view as only in the build. A comment or a change of whitespace in a CREATE text changes
 nothing. Coven's own objects and functions count only when the fingerprint lists
-them (Appendix C.1).
+them (Appendix C.1). The app's host tables are in no store's schema, but the
+open counts each as a table its declaration makes, so a builder whose
+declarations differ from the ones the build compiled against fails the open:
+Ben's app that declares `now_playing` with a column the build lacked fails with
+`table now_playing differs`.
 
 An open that migrates checks the schema the migrations leave, inside their
 transaction, before the app's before-commit functions run (§9.4), so those
@@ -12594,12 +12621,17 @@ device consistent with the database.
   object and function whose name starts with `_coven_` or `coven_` and that the
   fingerprint doesn't list. Coven made them, and the app's build never ran the
   SQL that makes them. One the fingerprint lists counts as the app's objects
-  do: the views and functions that `coven_schema::compiler_setup()` gives the
+  do: the views and functions that `coven_schema::compiler_setup` gives the
   build are the same in every store, and a store that holds another version of
   one fails the open.
-- App SQL objects and synced-table declarations may not start with `_coven_` or
-  `coven_`, compared without regard to ASCII case. Reserving both keeps the app's
-  access limited to its own objects and the views. SQL functions such as
+- The app's host tables (§4.1) are in no store's schema either. The open
+  counts each as a table its declaration makes, as the build made it from
+  `coven_schema::compiler_setup`, so declarations that differ from the build's
+  fail the open with `CompiledSchemaDiffers`.
+- App SQL objects, synced-table declarations and host table declarations may
+  not start with `_coven_` or `coven_`, compared without regard to ASCII case.
+  Reserving both keeps the app's access limited to its own objects and the
+  views. SQL functions such as
   `coven_applying()` and `coven_key()` keep their names.
 - Coven's tables are local only; they never sync.
 - Every table coven creates is `STRICT`, so a stored value always has its

@@ -2046,6 +2046,10 @@ pub enum SchemaError {
     /// `coven_moves`, `coven_upload_queue` or `coven_pending` runs before its
     /// change (§9.4).
     TriggerTiming { trigger: String, table: String },
+    /// A host table declaration makes no one table of the main schema with
+    /// a primary key, or names the table with coven's prefix `coven_` or
+    /// `_coven_` (E1). `why` says which, or gives SQLite's error.
+    HostTableDeclaration { declaration: String, why: String },
 }
 
 /// Coven's local tables cannot be used at this version (Appendix C.1, E1).
@@ -2608,6 +2612,25 @@ impl CovenBuilder {
     /// Required.
     pub fn migrations(self, migrations: Vec<Migration>) -> Self;
 
+    /// The app's host tables, each declared by one `CREATE TABLE` with a
+    /// primary key, whose rows the app's process keeps in memory, for facts
+    /// that last only as long as it does (§4.1). Every connection of the
+    /// handle registers them beside coven's own, writable and read-only
+    /// alike, so app SQL reads and joins them, and a live query that read a
+    /// row runs again as `change_host_tables` puts or deletes it. Each handle
+    /// opens with them empty, and only its `change_host_tables` changes their
+    /// rows: SQL writes none, SQLite runs no trigger on them, and app SQL
+    /// that makes a table or view of one's name fails with
+    /// `DbError::StatementForbidden`. coven checks none of a declaration's
+    /// types or constraints on the rows the app puts. A declaration that
+    /// makes anything but one such table, or names it with coven's prefix,
+    /// fails the open with `SchemaError::HostTableDeclaration`. The build
+    /// compiles against the same declarations (`compiler_setup`), and the
+    /// check of the compiled schema counts each as a table, so declarations
+    /// that differ from the build's fail the open with
+    /// `DbError::CompiledSchemaDiffers` (Appendix C.1).
+    pub fn host_tables(self, declarations: &[&'static str]) -> Self;
+
     /// The fingerprint texts of the schema the app's build compiled its
     /// statements against (`read!`, `write!`), as its build script wrote them
     /// from sqlive-compose's compiler: the whole setup's fingerprint, or the
@@ -2995,11 +3018,43 @@ impl CovenHandle {
     /// in one pool; safe at any time, and never waits for a write.
     pub async fn release_memory(&self) -> Result<(), DbError>;
 
+    /// Changes the rows of the app's host tables with `edit`, all at once
+    /// (E1, E4): a read takes every one of the call's changes or none, and
+    /// each live query that read a row it changes runs again, as for a
+    /// write. Nothing is written to the database. A panic in `edit`, a put
+    /// or delete of a table the app didn't declare included, changes no row
+    /// and fails the call with `DbError::Bug` (E15).
+    pub async fn change_host_tables<R>(
+        &self,
+        edit: impl FnOnce(&mut HostTableRows<'_, '_>) -> R + Send + 'static,
+    ) -> Result<R, DbError>
+    where
+        R: Send + 'static;
+
     /// Read committed plaintext records still awaiting upload in application tests.
     #[cfg(feature = "test-utils")]
     pub async fn test_queued_writes(
         &self,
     ) -> Result<Vec<coven_format::write::WriteRecord>, DbError>;
+}
+
+/// The rows of the app's host tables, as one `change_host_tables` call
+/// edits them. It reaches the app's tables alone, never coven's.
+pub struct HostTableRows<'a, 'rows> { /* private */ }
+
+impl HostTableRows<'_, '_> {
+    /// Puts `row`, the values of `table`'s columns in the order its
+    /// declaration gives them, in place of the row with its key if there is
+    /// one, and says whether there was one. coven checks none of the
+    /// declaration's types or constraints. Panics when the app declares no
+    /// host table named `table`, when `row` holds another number of values
+    /// than the table has columns, or when its key holds a NULL.
+    pub fn put(&mut self, table: &str, row: Vec<types::Value>) -> bool;
+
+    /// Deletes the row of `table` whose key is `key`, the values of its
+    /// primary key's columns in the order the table declares them, if there
+    /// is one. Panics when the app declares no host table named `table`.
+    pub fn delete(&mut self, table: &str, key: &[types::Value]);
 }
 
 pub enum IfUnsent { Refuse, Discard }
@@ -3964,6 +4019,15 @@ let moved = handle
   read-only handle runs no sync, so it shows sync not running, nothing moving
   and nothing halted, with the location its own open read and the last pass
   that the writer recorded.
+- The app's own facts that last only as long as its process go in its host
+  tables (E1, [§4.1](coven.md#41-showing-data)). App SQL reads and joins them
+  on every handle, in reads, writes and migrations alike, and a live query
+  that reads one runs again as `change_host_tables` puts or deletes a row it
+  read, as it does for a write. A read takes them as they stood at its
+  snapshot, as it takes coven's tables in memory. Each handle's rows are its
+  own and start empty, so a read-only handle shows only the rows it put
+  itself. SQLite runs no trigger on a host table, so no local trigger
+  follows one.
 - Count what is being sent through `coven_sending`, which holds one row per
   upload in flight and finds each by index. Counting `sending` over
   `coven_uploads` reads every queued file.
@@ -3991,8 +4055,11 @@ let moved = handle
   and views apply and run as in a store, and the app keeps no copy of coven's
   objects or functions that could fall behind them. A build script that checks
   the app's SQL against coven's objects reads the same objects as text from
-  `readable_objects_sql`, with no connection and no function. A build script
-  that compiles the app's statements takes them in `compiler_setup`. The
+  `readable_objects_sql`, with no connection and no function. The function
+  then makes the app's host tables, which the test passes as its builder
+  declares them, as ordinary empty tables, whose rows the test writes with
+  SQL. A build script that compiles the app's statements takes coven's
+  objects and the app's host tables in `compiler_setup`. The
   `coven-schema` crate depends on no coven crate and no async runtime, so a
   build script takes it without compiling coven's runtime. coven writes no other
   rows on that connection. Of coven's triggers that keep the six tables an app's
@@ -4526,10 +4593,15 @@ where
 
 /// Makes every object app SQL reads on `connection`, outside any store, as
 /// every store makes it, and registers coven's SQL functions there with
-/// `device` as this device and sync's computation of the sync state, for a
-/// test that runs the app's schema there (E4).
+/// `device` as this device and sync's computation of the sync state, then
+/// makes the app's `host_tables`, as its builder declares them, as ordinary
+/// empty tables, for a test that runs the app's schema there (E4).
 #[cfg(feature = "test-utils")]
-pub fn make_readable_objects(connection: &rusqlite::Connection, device: DeviceId) -> rusqlite::Result<()>;
+pub fn make_readable_objects(
+    connection: &rusqlite::Connection,
+    device: DeviceId,
+    host_tables: &[&str],
+) -> rusqlite::Result<()>;
 
 /// Returns the SQL that `make_readable_objects` runs to make every object app
 /// SQL reads: the `CREATE` statements of the tables, views and indexes, and
@@ -4559,8 +4631,12 @@ pub struct SqlFunction {
 }
 
 /// Everything sqlive-compose's compiler must know of coven, as the compiler's
-/// own `Setup`: `readable_objects_sql` as its one SQL text, a stand-in for
-/// each function of `SQL_FUNCTIONS`, and no collation. An app's build script appends its schema's SQL,
+/// own `Setup`: one SQL text, `readable_objects_sql` followed by the app's
+/// `host_tables`, as its builder declares them, which the text makes as
+/// ordinary empty tables; a stand-in for each function of `SQL_FUNCTIONS`;
+/// and no collation. Every open of the app's stores has the host tables
+/// beside coven's objects, so the fingerprint piece of that one text lists
+/// both. An app's build script appends its schema's SQL,
 /// in the order its migrations run it, with every function and collation
 /// the app registers, which the schema fingerprint the open checks lists
 /// (§4.2), and compiles against the result, so no app assembles
@@ -4572,7 +4648,7 @@ pub struct SqlFunction {
 /// expression depth limit than coven's, so the build accepts the reads the
 /// app's SQLite prepares.
 #[cfg(feature = "compiler")]
-pub fn compiler_setup() -> sqlive_compose::compiler::Setup;
+pub fn compiler_setup(host_tables: &[&str]) -> sqlive_compose::compiler::Setup;
 
 /// Journals `invite` on a connection `make_readable_objects` prepared, as
 /// creating an invite and its later steps do, returning its operation (E4).
@@ -4795,6 +4871,16 @@ impl CovenReadHandle {
 
     /// The SQLite settings this handle's connections have in effect (E1).
     pub async fn sqlite_settings(&self) -> Result<SqliteSettingsInEffect, DbError>;
+
+    /// Changes the rows of the app's host tables, as
+    /// `CovenHandle::change_host_tables` does. The rows are this handle's
+    /// own: it opens with none, whatever another handle put (E4).
+    pub async fn change_host_tables<R>(
+        &self,
+        edit: impl FnOnce(&mut HostTableRows<'_, '_>) -> R + Send + 'static,
+    ) -> Result<R, DbError>
+    where
+        R: Send + 'static;
 
     /// Closes read and cache connections on all clones, releases their
     /// storage client and their store lock, while the app still holds the

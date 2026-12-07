@@ -257,4 +257,14 @@ pub enum SchemaError {
         /// The table of coven's it follows.
         table: String,
     },
+    /// A declaration of the app's host tables makes no one table of the
+    /// main schema with a primary key, or names the table with coven's
+    /// prefix `coven_` or `_coven_` (E1).
+    #[error("host table declaration {declaration:?} is unusable: {why}")]
+    HostTableDeclaration {
+        /// The declaration as the app gave it.
+        declaration: String,
+        /// What is wrong with it.
+        why: String,
+    },
 }

@@ -4,17 +4,20 @@
 
 /// Make on `connection`, a connection an app's test opened itself outside
 /// any store, every object of coven's that app SQL may read, and register
-/// coven's SQL functions there, with `device` as this device's id, as
+/// coven's SQL functions there, with `device` as this device's id, then make
+/// the app's `host_tables` as ordinary empty tables, as
 /// `coven_database::test_utils::make_readable_objects` says. The sync state
 /// function is sync's own, as every store registers it.
 pub fn make_readable_objects(
     connection: &coven_database::test_utils::Connection,
     device: coven_foundation::id_source::DeviceId,
+    host_tables: &[&str],
 ) -> coven_database::SqliteResult<()> {
     coven_database::test_utils::make_readable_objects(
         connection,
         device,
         &coven_sync::sync_functions(),
+        host_tables,
     )
 }
 

@@ -104,7 +104,7 @@ fn fold(determinism: Determinism) -> SqlFunctions {
 #[tokio::test]
 async fn an_open_names_a_function_the_build_defined_otherwise() {
     let store = TestStore::new();
-    let mut setup = coven_schema::compiler_setup();
+    let mut setup = coven_schema::compiler_setup(&[]);
     setup.sql.push(NOTES.to_owned());
     setup.functions.push(sqlive::StandInFunction {
         name: "fold".into(),
@@ -195,7 +195,7 @@ fn texts<'a>(pieces: impl IntoIterator<Item = &'a sqlive::SchemaFingerprint>) ->
 /// and an object a later text drops is in no piece.
 #[tokio::test]
 async fn a_store_opens_with_the_pieces_of_the_texts_that_made_it() {
-    let mut setup = coven_schema::compiler_setup();
+    let mut setup = coven_schema::compiler_setup(&[]);
     setup.sql.extend([SCRATCH, ALTERS, EXTRA].map(str::to_owned));
     let probe = sqlive::SchemaProbe::open(&setup.sql, &setup.functions, &setup.collations).unwrap();
     let pieces = probe.pieces();
@@ -220,7 +220,7 @@ async fn a_store_opens_with_the_pieces_of_the_texts_that_made_it() {
 /// setup's pieces, lets a store that text also made open.
 #[tokio::test]
 async fn an_extra_texts_piece_lets_its_store_open() {
-    let mut setup = coven_schema::compiler_setup();
+    let mut setup = coven_schema::compiler_setup(&[]);
     setup.sql.push(NOTES.to_owned());
     let probe = sqlive::SchemaProbe::open(&setup.sql, &setup.functions, &setup.collations).unwrap();
     let extra = sqlive_compose::compiler::pieces_after(&setup, &[EXTRA.to_owned()]).unwrap();
@@ -310,4 +310,33 @@ async fn the_main_schema_stays_as_the_open_checked_it() {
         .expect("the statistics are gathered")
         .expect("the store stays open");
     db.close().await.unwrap();
+}
+
+/// The app's host table, as its builder and its build declare it.
+const PLAYING: &str = "CREATE TABLE now_playing(player TEXT NOT NULL PRIMARY KEY, note TEXT)";
+
+/// The fingerprint of a build that compiled `NOTES` against coven's setup
+/// with the app's `host_tables`.
+fn fingerprint_with(host_tables: &[&str]) -> &'static str {
+    let mut setup = coven_schema::compiler_setup(host_tables);
+    setup.sql.push(NOTES.to_owned());
+    let probe = sqlive::SchemaProbe::open(&setup.sql, &setup.functions, &setup.collations).unwrap();
+    Box::leak(probe.fingerprint().encode().into_boxed_str())
+}
+
+/// The open counts each of the app's host tables as a table of its schema,
+/// so a store opens only with the declarations its build compiled against.
+#[tokio::test]
+async fn an_open_checks_the_apps_host_tables_against_the_build() {
+    let store = TestStore::new();
+    let built = fingerprint_with(&[PLAYING]);
+    let declared = |declarations: &[&'static str]| {
+        builder(&store, &[NOTES]).host_tables(declarations).compiled_schema(&[built])
+    };
+    declared(&[PLAYING]).open().await.unwrap().close().await.unwrap();
+    let error = database_error(declared(&[]).open().await.err().unwrap());
+    assert_eq!(differ(error), ["table now_playing only in the build"]);
+    let other = "CREATE TABLE now_playing(player TEXT NOT NULL PRIMARY KEY, track TEXT)";
+    let error = database_error(declared(&[other]).open_read_only().await.err().unwrap());
+    assert_eq!(differ(error), ["table now_playing differs"]);
 }

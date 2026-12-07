@@ -6,6 +6,8 @@
 //! owner. A local write commits its app rows, unsigned record and merge metadata
 //! together on the writer connection.
 
+mod app_host_tables;
+pub use app_host_tables::HostTableRows;
 mod app_policy;
 mod audience_database;
 mod author_judgement;

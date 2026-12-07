@@ -222,7 +222,7 @@ impl TestStore {
 /// The schema fingerprint an app's build writes for its setup: coven's own,
 /// then `sql`.
 pub(crate) fn fingerprint(sql: &[&str]) -> &'static str {
-    let mut setup = coven_schema::compiler_setup();
+    let mut setup = coven_schema::compiler_setup(&[]);
     setup.sql.extend(sql.iter().map(|text| (*text).to_owned()));
     let probe = sqlive::SchemaProbe::open(&setup.sql, &setup.functions, &setup.collations).unwrap();
     Box::leak(probe.fingerprint().encode().into_boxed_str())

@@ -54,13 +54,15 @@ struct Staged {
 impl AudienceDatabase {
     /// Copy the schema `before` and its synced rows out of `live`: tables
     /// first, then the rows, then the indexes, views and triggers, so no
-    /// trigger fires on a copied row.
+    /// trigger fires on a copied row. Its connection reads the app's
+    /// `host_tables`, empty, as every connection to the store does.
     pub(crate) fn stage(
         directory: &StoreDir,
         sqlite: &crate::SqliteSettings,
         functions: &crate::SqlFunctions,
         sync_functions: Option<&crate::SyncFunctions>,
         observer: &crate::store_failure::StoreHandle,
+        host_tables: &crate::app_host_tables::AppHostTables,
         device: coven_foundation::id_source::DeviceId,
         tables: &[SyncedTable],
         live: &StoreSql,
@@ -68,14 +70,14 @@ impl AudienceDatabase {
     ) -> Result<Self, DbError> {
         directory.remove_audience_database()?;
         let before = Schema::read(live, &crate::file_table::registered_columns(live)?)?;
-        let facts = crate::memory_facts::ProcessFacts::new(observer.clone())?;
+        let facts = crate::memory_facts::ProcessFacts::new(observer.clone(), host_tables)?;
         let views = |setup: &Setup<'_, crate::app_policy::CovenPolicy>| {
             crate::coven_functions::register_views(setup, device, &facts, sync_functions)
         };
         let database = StoreSql::open(
             &directory.audience_database_path(),
             false,
-            CovenPolicy::new(tables),
+            CovenPolicy::new(tables).reading_host_tables(host_tables),
             sqlite,
             &crate::app_policy::setup(functions, Some(&views)),
         )?;

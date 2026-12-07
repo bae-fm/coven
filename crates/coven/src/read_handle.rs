@@ -45,6 +45,19 @@ impl CovenReadHandle {
     ) -> Self {
         Self { database, files }
     }
+    /// Change the rows of the app's host tables, as
+    /// `CovenHandle::change_host_tables` does. They are this handle's own:
+    /// it opens with none, whatever another handle put.
+    pub async fn change_host_tables<R>(
+        &self,
+        edit: impl FnOnce(&mut HostTableRows<'_, '_>) -> R + Send + 'static,
+    ) -> Result<R, DbError>
+    where
+        R: Send + 'static,
+    {
+        self.database.change_host_tables(edit).await
+    }
+
     /// The store's current name from this device's committed state (E9).
     pub async fn store_name(&self) -> CovenResult<String> {
         self.database.store_name().await.map_err(CovenError::from)

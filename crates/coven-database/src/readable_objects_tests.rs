@@ -35,14 +35,14 @@ pub(crate) fn sync_functions() -> crate::SyncFunctions {
 /// A connection outside any store, with coven's readable objects made on it.
 fn outside_store() -> Connection {
     let connection = Connection::open_in_memory().unwrap();
-    make_readable_objects(&connection, DEVICE, &sync_functions()).unwrap();
+    make_readable_objects(&connection, DEVICE, &sync_functions(), &[]).unwrap();
     connection
 }
 
 /// The schema a build checks app SQL against, opened from coven's setup of
 /// the compiler.
 pub(crate) fn build_probe() -> sqlive::SchemaProbe {
-    let setup = coven_schema::compiler_setup();
+    let setup = coven_schema::compiler_setup(&[]);
     sqlive::SchemaProbe::open(&setup.sql, &setup.functions, &setup.collations).unwrap()
 }
 
@@ -282,4 +282,17 @@ fn sqlive_reads_no_view_of_covens_whole() {
             assert!(!views.contains(&entry.object.as_str()), "{name}: {report}");
         }
     }
+}
+
+/// The app's host tables are ordinary empty tables outside a store, which
+/// the test writes with SQL and the app's SQL reads as in a store.
+#[test]
+fn the_apps_host_tables_are_made_as_ordinary_tables() {
+    let connection = Connection::open_in_memory().unwrap();
+    let playing = "CREATE TABLE now_playing(player TEXT NOT NULL PRIMARY KEY, note TEXT)";
+    make_readable_objects(&connection, DEVICE, &sync_functions(), &[playing]).unwrap();
+    let count = "SELECT count(*) FROM now_playing";
+    assert_eq!(connection.query_row(count, [], |r| r.get::<_, i64>(0)).unwrap(), 0);
+    connection.execute("INSERT INTO now_playing VALUES('main', 'n1')", []).unwrap();
+    assert_eq!(connection.query_row(count, [], |r| r.get::<_, i64>(0)).unwrap(), 1);
 }

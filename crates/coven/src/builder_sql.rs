@@ -1,6 +1,6 @@
 //! The app's own SQL that a builder opens the store's database with: the
-//! collations and functions it registers, and the fingerprint of the schema
-//! its build compiled its statements against.
+//! collations and functions it registers, its host tables, and the
+//! fingerprint of the schema its build compiled its statements against.
 
 use super::*;
 
@@ -48,6 +48,26 @@ impl CovenBuilder {
     {
         self.sql_functions =
             std::mem::take(&mut self.sql_functions).scalar(name, arguments, determinism, compute);
+        self
+    }
+
+    /// The app's host tables, each declared by one `CREATE TABLE` with a
+    /// primary key, as `coven_schema::MEMORY_TABLES` declares coven's (§4):
+    /// tables whose rows the app's process keeps in memory, for facts that
+    /// last only as long as it does. App SQL reads and joins them on every
+    /// connection of the handle, writable and read-only alike, and a live
+    /// query that reads a row runs again as a change puts or deletes it.
+    /// Each handle starts with them empty, and only its
+    /// `change_host_tables` changes their rows: SQL writes none, SQLite runs
+    /// no trigger on them, and app SQL that makes a table or view of one's
+    /// name fails with `DbError::StatementForbidden`. A declaration that
+    /// makes anything but one such table, or names it with coven's prefix
+    /// `coven_` or `_coven_`, fails the open with
+    /// `SchemaError::HostTableDeclaration`. The build compiles against the
+    /// same declarations (`coven_schema::compiler_setup`), and the open's
+    /// check of the compiled schema counts each as a table (§4.2).
+    pub fn host_tables(mut self, declarations: &[&'static str]) -> Self {
+        self.host_tables = declarations.to_vec();
         self
     }
 

@@ -13,7 +13,8 @@ use crate::{migration::MigrationOperation, AutoVacuum, NewOperation, OpenError, 
 use coven_foundation::progress::{ProgressChannel, ProgressReport, ProgressWatch};
 
 /// What opening the store took that a rebuild needs again: the app's
-/// newest table declarations, migrations, namespaces and SQLite choices (§18.3).
+/// newest table declarations, migrations, namespaces, SQLite choices and
+/// host tables (§18.3).
 #[derive(Clone)]
 pub(crate) struct OpenInputs {
     pub(crate) tables: Vec<SyncedTable>,
@@ -22,6 +23,7 @@ pub(crate) struct OpenInputs {
     pub(crate) sqlite: crate::SqliteSettings,
     pub(crate) functions: crate::SqlFunctions,
     pub(crate) sync_functions: Option<crate::SyncFunctions>,
+    pub(crate) host_tables: Vec<&'static str>,
 }
 
 /// Choices needed to open the database part of a store.
@@ -40,6 +42,8 @@ pub struct DatabaseBuilder {
     functions: crate::SqlFunctions,
     sync_functions: Option<crate::SyncFunctions>,
     compiled_schema: Option<Vec<&'static str>>,
+    /// The app's host table declarations (E1).
+    host_tables: Vec<&'static str>,
     progress: ProgressChannel<OpenStep>,
     #[cfg(test)]
     upkeep_threads: Option<usize>,
@@ -65,6 +69,7 @@ impl DatabaseBuilder {
             functions: crate::SqlFunctions::default(),
             sync_functions: None,
             compiled_schema: None,
+            host_tables: Vec::new(),
             progress: ProgressChannel::new(),
             #[cfg(test)]
             upkeep_threads: None,
@@ -224,6 +229,18 @@ impl DatabaseBuilder {
         self
     }
 
+    /// The app's host tables, each declared by one `CREATE TABLE` with a
+    /// primary key, whose rows this process keeps in memory: every connection
+    /// of the opened store reads them beside coven's, each open starts them
+    /// empty, and only `StoreDatabase::change_host_tables` changes their
+    /// rows (E1). A declaration that makes anything but one such table, or
+    /// names it with coven's prefix, fails the open with
+    /// `SchemaError::HostTableDeclaration`.
+    pub fn host_tables(mut self, declarations: &[&'static str]) -> Self {
+        self.host_tables = declarations.to_vec();
+        self
+    }
+
     /// The sync functions that `open` received, or none, which a rebuild
     /// passes again when it opens its copy of the store.
     pub(crate) fn sync_functions_as_opened(
@@ -286,6 +303,8 @@ impl DatabaseBuilder {
             None => Arc::new(UuidIds),
         };
         let started = clock.elapsed();
+        let host_tables = crate::app_host_tables::AppHostTables::check(&self.host_tables)
+            .map_err(DbError::from)?;
         let open_inputs = OpenInputs {
             tables: tables.clone(),
             migrations: migrations.clone(),
@@ -293,6 +312,7 @@ impl DatabaseBuilder {
             sqlite: self.sqlite.clone(),
             functions: self.functions.clone(),
             sync_functions: self.sync_functions.clone(),
+            host_tables: self.host_tables.clone(),
         };
         let path = self.directory.database_path();
         // Commits are reported here once the writer observes them, after
@@ -300,7 +320,7 @@ impl DatabaseBuilder {
         let observer = store_observer(self.directory.bugs());
         #[cfg(test)]
         observer.refuse_upkeep_thread_after(self.upkeep_threads);
-        let facts = crate::memory_facts::ProcessFacts::new(observer.clone())?;
+        let facts = crate::memory_facts::ProcessFacts::new(observer.clone(), &host_tables)?;
         let views = crate::app_policy::owned_views(
             settings.device_id,
             facts.clone(),
@@ -319,6 +339,7 @@ impl DatabaseBuilder {
         let setup = crate::app_policy::owned_setup(self.functions.clone(), Some(views));
         let rowids = std::sync::Arc::new(crate::sqlite::SharedRowids::new());
         let policy_tables = tables.clone();
+        let policy_host_tables = host_tables.clone();
         let opened = Database::open_with(
             &path,
             observer.clone(),
@@ -326,7 +347,10 @@ impl DatabaseBuilder {
                 settings: self.sqlite.clone(),
                 readers: READERS,
                 prepare_on_reader: false,
-                policy: Arc::new(move || CovenPolicy::sharing(&policy_tables, &rowids)),
+                policy: Arc::new(move || {
+                    CovenPolicy::sharing(&policy_tables, &rowids)
+                        .reading_host_tables(&policy_host_tables)
+                }),
                 setup,
                 capture: Some(recorded),
                 checkpoint_pages: self.sqlite.checkpoint_pages(),
@@ -360,6 +384,7 @@ impl DatabaseBuilder {
                                 &self.functions,
                                 self.sync_functions.as_ref(),
                                 &observer,
+                                &host_tables,
                                 settings.device_id,
                                 &tables,
                                 live,
@@ -502,8 +527,11 @@ impl DatabaseBuilder {
         // A read-only handle transfers nothing: every file reads as waiting.
         // Nor does it watch the network: none is known (api.md E4). Nor does
         // it sync: it shows sync not running, with the location its open
-        // records (`record_location`).
-        let facts = crate::memory_facts::ProcessFacts::new(observer.clone())?;
+        // records (`record_location`). The app's host tables start empty, as
+        // in every open.
+        let host_tables = crate::app_host_tables::AppHostTables::check(&self.host_tables)
+            .map_err(DbError::from)?;
+        let facts = crate::memory_facts::ProcessFacts::new(observer.clone(), &host_tables)?;
         let views = crate::app_policy::owned_views(
             settings.device_id,
             facts.clone(),
@@ -516,6 +544,7 @@ impl DatabaseBuilder {
         };
         let setup = crate::app_policy::owned_setup(self.functions.clone(), Some(views));
         let policy_tables = tables.clone();
+        let policy_host_tables = host_tables.clone();
         let read_rowids = Arc::new(crate::sqlite::SharedRowids::new());
         // The checks run on a reader. The cache connection, writable, opens
         // only once they pass.
@@ -526,7 +555,10 @@ impl DatabaseBuilder {
                 settings: self.sqlite.clone(),
                 readers: READERS,
                 prepare_on_reader: true,
-                policy: Arc::new(move || CovenPolicy::sharing(&policy_tables, &read_rowids)),
+                policy: Arc::new(move || {
+                    CovenPolicy::sharing(&policy_tables, &read_rowids)
+                        .reading_host_tables(&policy_host_tables)
+                }),
                 setup,
                 capture: None,
                 checkpoint_pages: None,
@@ -648,7 +680,12 @@ pub async fn closed_sync_facts<P: crate::PendingValue + Clone + Send + 'static>(
             let _lock = lock;
             let settings = directory.settings()?;
             let observer = store_observer(directory.bugs());
-            let facts = crate::memory_facts::ProcessFacts::new(observer)?;
+            // Only coven's tables are read here, so the app's host tables
+            // aren't needed.
+            let facts = crate::memory_facts::ProcessFacts::new(
+                observer,
+                &crate::app_host_tables::AppHostTables::default(),
+            )?;
             let views = |setup: &Setup<'_, crate::app_policy::CovenPolicy>| {
                 // Sync computes a closed store's state from the facts in
                 // Rust, and no app SQL reads the view here.

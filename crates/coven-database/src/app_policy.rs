@@ -39,6 +39,10 @@ struct PolicyState {
     /// The tables, lowercase, the app statement being prepared drops: their
     /// rowid guards go with them (`rowid_policy.rs`).
     dropping: BTreeSet<String>,
+    /// The app's host tables, lowercase, whose names no table or view of
+    /// app SQL may take: SQLite would read that object in the host table's
+    /// place.
+    host_tables: BTreeSet<String>,
 }
 
 /// The tables whose hidden rowids may have changed since coven last read
@@ -127,8 +131,21 @@ impl CovenPolicy {
                 changed_tables: ChangedTables::None,
                 through_views: BTreeSet::new(),
                 dropping: BTreeSet::new(),
+                host_tables: BTreeSet::new(),
             })),
         }
+    }
+
+    /// The policy of a connection that reads the app's `host_tables`: app
+    /// SQL that makes a table or view of one's name, or renames a table to
+    /// it, fails with `StatementForbidden`.
+    pub(crate) fn reading_host_tables(
+        self,
+        host_tables: &crate::app_host_tables::AppHostTables,
+    ) -> Self {
+        lock_unpoisoned(&self.state).host_tables =
+            host_tables.names().map(str::to_ascii_lowercase).collect();
+        self
     }
 
     /// Whether materialized SQL is running, as `coven_applying()` says.
@@ -179,6 +196,11 @@ pub(crate) enum CovenScope {
     Mutations(Arc<Mutex<BTreeSet<String>>>),
 }
 
+/// The refusal of a table or view that would take an app's host table's
+/// name.
+const HOST_TABLE_NAME: DbError =
+    DbError::StatementForbidden { operation: "naming a table or view after a host table" };
+
 impl Policy for CovenPolicy {
     type Refusal = DbError;
     type Failure = crate::store_failure::StoreFailure;
@@ -200,6 +222,9 @@ impl Policy for CovenPolicy {
                 };
                 if crate::internal_schema::reserved_name(name) {
                     return Err(DbError::InternalTable { table: name.clone() });
+                }
+                if lock_unpoisoned(&self.state).host_tables.contains(&name.to_ascii_lowercase()) {
+                    return Err(HOST_TABLE_NAME);
                 }
             }
         }
@@ -329,6 +354,15 @@ impl PolicyState {
         };
         if let DropTable { table_name } | DropTempTable { table_name } = action.action {
             self.dropping.insert(table_name.to_ascii_lowercase());
+        }
+        if let CreateTable { table_name: name }
+        | CreateTempTable { table_name: name }
+        | CreateView { view_name: name }
+        | CreateTempView { view_name: name } = action.action
+        {
+            if self.host_tables.contains(&name.to_ascii_lowercase()) {
+                return Some(HOST_TABLE_NAME);
+            }
         }
         // Materializing merged rows writes coven's files table as it writes
         // every synced table; nothing else written there comes from app SQL.

@@ -2,14 +2,17 @@
 //! database holds (§4): the stored objects it is sending, those it is
 //! downloading for pins (`transfers_in_flight.rs`), the device-only copies it
 //! is downloading and those it still reserves (`file_database_copies.rs`),
-//! the device's network as it last heard of it (`network_facts.rs`), and the
-//! sync it runs (`sync_run_facts.rs`). Each
-//! fact is a row of a host table (`coven_schema::MEMORY_TABLES`), keyed by
+//! the device's network as it last heard of it (`network_facts.rs`), the
+//! sync it runs (`sync_run_facts.rs`), and the app's own facts, in the host
+//! tables the app declares (`app_host_tables.rs`). Each
+//! fact is a row of a host table (`coven_schema::MEMORY_TABLES`, or the
+//! app's), keyed by
 //! what it is a fact of, which sqlive keeps in memory beside the store's
 //! database: coven's views read the tables, each transaction reads them as its
 //! snapshot saw them, and a change to a row runs again the live queries that
 //! read what its key gives them (sqlive's SPEC.md section 3).
 
+use crate::app_host_tables::{AppHostTables, HostTableRows};
 use crate::database::file_database::copies::{
     self, CopyDownload, CopyNames, CopyPaths, ReservedCopies, ReservedCopy,
 };
@@ -21,12 +24,14 @@ use sqlive::{HostTables, Setup};
 use std::collections::BTreeMap;
 
 /// The facts of one open store and what changes them: the transfers in
-/// flight, the device-only copies, the network and the sync it runs. Clones
-/// share them.
+/// flight, the device-only copies, the network, the sync it runs and the
+/// app's own. Clones share them.
 #[derive(Clone)]
 pub(crate) struct ProcessFacts {
-    /// The facts as app SQL reads them.
+    /// The facts as app SQL reads them, coven's tables and the app's.
     tables: HostTables,
+    /// The app's host tables among `tables`.
+    app: AppHostTables,
     /// The paths of copies reserved to make files device-only, with the
     /// calls reserving them.
     reserved: ReservedCopies,
@@ -39,11 +44,18 @@ pub(crate) struct ProcessFacts {
 }
 
 impl ProcessFacts {
-    /// No transfer in flight, no copy reserved, no network heard of yet and
-    /// no sync run, whose transfers' watches follow `observer`.
-    pub(crate) fn new(observer: StoreHandle) -> sqlive::rusqlite::Result<Self> {
-        let tables = HostTables::new(&coven_schema::MEMORY_TABLES)?;
+    /// No transfer in flight, no copy reserved, no network heard of yet, no
+    /// sync run and no row in the `app`'s host tables, whose transfers'
+    /// watches follow `observer`.
+    pub(crate) fn new(
+        observer: StoreHandle,
+        app: &AppHostTables,
+    ) -> sqlive::rusqlite::Result<Self> {
+        let declarations: Vec<&str> =
+            coven_schema::MEMORY_TABLES.iter().chain(app.declarations()).copied().collect();
+        let tables = HostTables::new(&declarations)?;
         Ok(Self {
+            app: app.clone(),
             reserved: ReservedCopies::new(tables.clone()),
             transfers: TransfersInFlight::new(observer, tables.clone()),
             network: NetworkFacts::new(tables.clone()),
@@ -119,6 +131,15 @@ impl ProcessFacts {
         change: impl FnOnce(crate::RetryState) -> crate::RetryState,
     ) -> Result<crate::RetryState, crate::DbError> {
         self.sync_run.change_retry(change)
+    }
+
+    /// Change the rows of the app's host tables with `edit`, all at once, as
+    /// `HostTables::change` does.
+    pub(crate) fn change_app_tables<R>(
+        &self,
+        edit: impl FnOnce(&mut HostTableRows<'_, '_>) -> R,
+    ) -> R {
+        self.tables.change(|rows| edit(&mut HostTableRows::new(rows, &self.app)))
     }
 
     /// Read the facts' tables on a connection to the store's database.

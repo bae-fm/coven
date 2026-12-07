@@ -24,11 +24,14 @@ use sqlive::rusqlite::Connection;
 /// coven would write in the other followed tables, records a user's
 /// original with `record_user_file`, and records the sync status's location
 /// and last pass with `save_location_outside_store` and
-/// `save_last_pass_outside_store`.
+/// `save_last_pass_outside_store`. It then makes the app's `host_tables`,
+/// each one `CREATE TABLE` as the app's builder declares it, as ordinary
+/// empty tables, whose rows the test writes with SQL.
 pub fn make_readable_objects(
     connection: &Connection,
     device: DeviceId,
     sync_functions: &crate::SyncFunctions,
+    host_tables: &[&str],
 ) -> sqlive::rusqlite::Result<()> {
     let policy = crate::app_policy::CovenPolicy::new(&[]);
     sqlive::Setup::on_test_connection(connection, policy.clone(), |setup| {
@@ -41,11 +44,15 @@ pub fn make_readable_objects(
         crate::coven_functions::register_views(
             setup,
             device,
-            &crate::memory_facts::ProcessFacts::new(observer)?,
+            &crate::memory_facts::ProcessFacts::new(
+                observer,
+                &crate::app_host_tables::AppHostTables::default(),
+            )?,
             Some(sync_functions),
         )
     })?;
-    connection.execute_batch(&coven_schema::readable_objects_sql())
+    connection.execute_batch(&coven_schema::readable_objects_sql())?;
+    host_tables.iter().try_for_each(|declaration| connection.execute_batch(declaration))
 }
 
 /// Record on `connection`, where `make_readable_objects` made coven's

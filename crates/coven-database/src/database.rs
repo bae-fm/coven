@@ -506,6 +506,23 @@ impl<M: Mode> StoreDatabase<M> {
         )
     }
 
+    /// Change the rows of the app's host tables with `edit`, all at once
+    /// (`DatabaseBuilder::host_tables`): a read takes every one of its
+    /// changes or none, and each live query that read a row it changes runs
+    /// again. It writes nothing to the database. A panic in `edit` changes
+    /// no row and fails the call with `DbError::Bug`, as does a put or delete
+    /// of a table the app didn't declare.
+    pub async fn change_host_tables<R>(
+        &self,
+        edit: impl FnOnce(&mut crate::HostTableRows<'_, '_>) -> R + Send + 'static,
+    ) -> Result<R, DbError>
+    where
+        R: Send + 'static,
+    {
+        let facts = self.facts.clone();
+        self.call(move |_| Ok(facts.change_app_tables(edit))).await
+    }
+
     /// Open the local source of a file still on this device only, in `place`
     /// of the app's budget, which the stream holds until its last read ends.
     /// No storage operation occurs. For a file whose record no longer keeps

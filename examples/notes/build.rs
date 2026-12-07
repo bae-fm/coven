@@ -15,7 +15,7 @@ fn main() -> Result<(), Box<dyn Error>> {
 
     // coven's part, then the SQL of the app's migrations in the order the app
     // declares them.
-    let mut setup = coven_schema::compiler_setup();
+    let mut setup = coven_schema::compiler_setup(&[]);
     setup.sql.push(include_str!("schema.sql").to_owned());
 
     let compiled = compile_crate(Input {

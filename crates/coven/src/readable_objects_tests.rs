@@ -4,7 +4,7 @@
 #[test]
 fn the_sync_state_reads_outside_a_store() {
     let connection = coven_database::test_utils::Connection::open_in_memory().unwrap();
-    super::make_readable_objects(&connection, crate::DeviceId(7)).unwrap();
+    super::make_readable_objects(&connection, crate::DeviceId(7), &[]).unwrap();
     let (state, pending): (String, Option<i64>) = connection
         .query_row("SELECT state,pending FROM coven_sync_state", [], |r| Ok((r.get(0)?, r.get(1)?)))
         .unwrap();
@@ -14,7 +14,7 @@ fn the_sync_state_reads_outside_a_store() {
 /// A connection outside any store, with coven's readable objects made on it.
 fn outside_store() -> coven_database::test_utils::Connection {
     let connection = coven_database::test_utils::Connection::open_in_memory().unwrap();
-    super::make_readable_objects(&connection, crate::DeviceId(7)).unwrap();
+    super::make_readable_objects(&connection, crate::DeviceId(7), &[]).unwrap();
     connection
 }
 

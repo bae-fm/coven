@@ -524,6 +524,24 @@ impl CovenHandle {
         self.database.release_memory().await
     }
 
+    /// Change the rows of the app's host tables with `edit`, all at once
+    /// (`CovenBuilder::host_tables`): `put` adds a row or replaces the one
+    /// with its key, and `delete` removes a row by its key. A read takes
+    /// every one of the call's changes or none, and each live query that read
+    /// a row it changes runs again, as for a write. Nothing is written to the
+    /// database, and the rows go when the handle closes or the process ends.
+    /// A panic in `edit`, a put or delete of a table the app didn't declare
+    /// included, changes no row and fails the call with `DbError::Bug`.
+    pub async fn change_host_tables<R>(
+        &self,
+        edit: impl FnOnce(&mut HostTableRows<'_, '_>) -> R + Send + 'static,
+    ) -> Result<R, DbError>
+    where
+        R: Send + 'static,
+    {
+        self.database.change_host_tables(edit).await
+    }
+
     /// Every lost value and removed row, as `_coven_lost` holds them (§8.2, §8.4).
     pub async fn lost_values(&self) -> CovenResult<Vec<LostValue>> {
         self.database.lost_values().await.map_err(CovenError::from)
