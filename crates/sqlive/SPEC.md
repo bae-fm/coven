@@ -925,14 +925,16 @@ that meets that condition reruns it wherever it sorts.
 
 An item a term reads can also be a FROM subquery, CTE or view, whose column the
 term then reads in the same ways: a column it passes on from a table sorts in
-that column's collation. A music app's download list spreads a fragment of the
-queue's rows, which SQLite reads as a FROM subquery, and orders by a column the
-spread returns: `SELECT entry.*, al.* FROM (SELECT q.position, q.album_id,
-q.state FROM downloads AS q) AS entry JOIN albums AS al ON al.id =
-entry.album_id ORDER BY entry.position LIMIT 100`. Each row of such an item is
-made of one row of a table inside it when the item is one SELECT, with no
-LIMIT, OFFSET or window function, that passes each column the run's first terms
-read on from that table, which no LEFT JOIN adds. A SELECT that aggregates
+that column's collation. sqlive-compose writes a spread fragment as one of these:
+a view for a fragment that reads no value from outside, else a CTE or a FROM
+subquery. A music app's download list spreads a fragment of the queue's rows,
+here a FROM subquery, and orders by a column the spread returns: `SELECT
+entry.*, al.* FROM (SELECT q.position, q.album_id, q.state FROM downloads AS q)
+AS entry JOIN albums AS al ON al.id = entry.album_id ORDER BY entry.position
+LIMIT 100`. Each row of such an item is made of one row of a table inside it
+when the item is one SELECT, with no LIMIT, OFFSET or window function, that
+passes each column the run's first terms read on from that table, which no LEFT
+JOIN adds. A SELECT that aggregates
 passes on only the columns its GROUP BY lists. The table takes the run's bound
 over those first terms, and where the run is a later one, the item's joins to
 the earlier runs' tables count as the table's. So here a download queued after
@@ -941,7 +943,12 @@ view, the table inside it takes the bound in turn. Where the ORDER BY has two
 runs over one FROM item, only the first bounds the tables inside it. This
 bound narrows only the writes to the inner table. Where a join narrows another
 table by the inner table's rows, it takes every such row that the conditions
-allow, within the bound or not.
+allow, within the bound or not. So does a table that a subquery in the item's
+own result columns reads. An album grid whose fragment counts each album's
+tracks with `(SELECT count(*) FROM tracks AS t WHERE t.album_id = l.album_id)`
+reruns when a track is added to an album after the window. The same count
+written in the statement's own result columns reruns only for a track of an
+album in the window.
 
 The bound stops before a term that reads the right side of a LEFT JOIN. There, when a write
 adds a row that matches a left row that had no match, SQLite no longer returns
