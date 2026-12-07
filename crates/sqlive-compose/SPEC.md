@@ -255,6 +255,23 @@ sqlive_compose::read!(IssuesByTitle(project: ProjectId) { folded: sql }, r#"
 "#);
 ```
 
+**A complete fragment.** A domain can write its fragments to state every fact
+of what they read, whether or not a caller reads it, and leave each caller to
+write a fragment of its own over them that selects the columns it uses. SQLite
+skips the work of a column that nobody selects for a plain `SELECT` (section
+4), so the facts no caller reads cost nothing. The header marks such a fragment
+`complete`, after its name:
+
+```rust
+sqlive_compose::fragment!(IssueDetails complete { issue_id: IssueId }, r#"
+    SELECT i.id AS issue_id, i.number, i.title, i.opened_at FROM issues AS i
+"#);
+```
+
+A complete fragment's struct allows a field that no code of its crate reads,
+and its record may leave columns out (sections 9 and 12). A read and a write
+are never complete, since what they return is what their caller reads.
+
 ## 3. Three ways to spread a fragment
 
 ### As a table
@@ -1571,7 +1588,9 @@ a row and print it. They derive no `PartialEq`, and a read's row fields are
 code in another crate, so with either rustc can't tell a field that no Rust
 code reads. Without them, rustc's `dead_code` lint names each field that no
 code of the crate reads, and the app removes its column from the SQL or
-declares it for SQL alone (section 2). An app that compares rows, such as a
+declares it for SQL alone (section 2). A complete fragment's struct allows
+`dead_code`, since such a fragment states facts that no code may read
+(section 2). An app that compares rows, such as a
 live query that skips a result equal to its last, compares a value that it
 shapes from them, as `process` gives it ([sqlive's spec](../sqlive/SPEC.md),
 section 3). A call can declare that value as its record, which the compiler
@@ -2118,8 +2137,9 @@ record holds. The field is an `Option` where the spread's field is (section 9).
 A spread whose fragment declares no record can't be such a field, but can be an
 input of a function.
 
-**Every column reaches the record.** Each column and spread of the call's row
-is taken by a field, or is an input of a function. A column that only SQL
+**Every column reaches the record.** Each column and spread of the call's row,
+but of a complete fragment's (section 2), is taken by a field, or is an input
+of a function. A column that only SQL
 reads is declared `column: sql` and has no field to take (section 2). The build
 fails on any other column:
 
@@ -2213,12 +2233,13 @@ takes the name of another struct the compiler writes in its module, such as
 ### Headers
 
 ```text
-fragment!(Name <parameters> <parent> <relations> <declarations> <record>, r#"SQL"#);
+fragment!(Name <complete> <parameters> <parent> <relations> <declarations> <record>, r#"SQL"#);
 read!(Name <parameters> <declarations> <record>, r#"SQL"#);
 write!(Name <parameters> <declarations>, r#"SQL"#);
 choice!(Name { Variant = column, … });
 records!();
 
+complete      complete
 parameters    (name: RustType, …)
 parent        on table
 relations     with relation(column STRICT_TYPE, …), …

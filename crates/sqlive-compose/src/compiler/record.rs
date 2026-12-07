@@ -159,6 +159,10 @@ pub(crate) fn resolve(
     let resolver = Resolver { header, record: &declaration.name, row: fields, krate };
     let resolved =
         resolver.record(declaration.name.clone(), declaration.returns, &declaration.fields)?;
+    // A complete fragment states facts that its record may leave out.
+    if header.is_complete() {
+        return Ok(resolved);
+    }
     for field in fields {
         let name = field.name.as_text();
         let taken = declaration.fields.iter().any(|declared| takes(declared, &name));

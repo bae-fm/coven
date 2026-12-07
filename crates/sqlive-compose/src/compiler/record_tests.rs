@@ -193,3 +193,20 @@ sqlive_compose::read!(Authors record Vec<AuthorRow> { author, title }, r#"
         ["src/lib.rs:2:1: Authors's record AuthorRow takes author.name for name, and people::Person is another crate's fragment, whose columns that crate reads: nest its record"]
     );
 }
+
+#[test]
+fn a_complete_fragment_raises_no_unread_warning_and_its_record_leaves_columns_out() {
+    let complete = CARD
+        .replace("Person { person_id: PersonId }", "Person complete { person_id: PersonId }")
+        .replace("{ id = person_id, name, photo }", "{ id = person_id, name }");
+    let output = compile_lib(&complete).unwrap();
+    let person = code_of(&output, "Person.rs");
+    assert!(
+        person.contains("# [allow (dead_code)] # [derive (Clone , Debug)] pub struct Person"),
+        "{person}"
+    );
+    assert!(person.contains("pub name : String ,"), "{person}");
+    assert!(!person.contains("pub photo"), "{person}");
+    let unmarked = code_of(&compile_lib(CARD).unwrap(), "Person.rs");
+    assert!(!unmarked.contains("allow (dead_code)"), "{unmarked}");
+}

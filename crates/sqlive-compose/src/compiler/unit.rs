@@ -408,7 +408,7 @@ fn compile_query(
     )
     .map_err(&fail)?;
     let query = match &header.kind {
-        HeaderKind::Fragment { parent, relations } => {
+        HeaderKind::Fragment { parent, relations, .. } => {
             let record = |class| Record {
                 path,
                 parameters: header.parameters.clone(),

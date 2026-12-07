@@ -15,6 +15,7 @@ mod keyword {
     syn::custom_keyword!(sql);
     syn::custom_keyword!(record);
     syn::custom_keyword!(checked);
+    syn::custom_keyword!(complete);
 }
 
 /// Which macro a call is.
@@ -214,7 +215,10 @@ impl Source {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum HeaderKind {
     /// A fragment, which may read a parent row of a table and relations.
-    Fragment { parent: Option<String>, relations: Vec<Relation> },
+    /// A fragment, which may read a parent row of a table and relations, and
+    /// is complete when it states every fact of what it reads, whether or not
+    /// a caller reads it.
+    Fragment { parent: Option<String>, relations: Vec<Relation>, complete: bool },
     /// A read.
     Read,
     /// A write.
@@ -241,6 +245,11 @@ impl Header {
             HeaderKind::Fragment { parent, .. } => parent.as_deref(),
             HeaderKind::Read | HeaderKind::Write => None,
         }
+    }
+
+    /// Whether the call is a complete fragment.
+    pub(crate) fn is_complete(&self) -> bool {
+        matches!(self.kind, HeaderKind::Fragment { complete: true, .. })
     }
 
     /// The relations a fragment reads.
@@ -358,6 +367,14 @@ fn choice(input: ParseStream<'_>) -> syn::Result<Choice> {
 
 fn header(kind: CallKind, input: ParseStream<'_>) -> syn::Result<Header> {
     let name: Ident = input.parse()?;
+    let complete = input.peek(keyword::complete);
+    if complete {
+        let mark: keyword::complete = input.parse()?;
+        if kind != CallKind::Fragment {
+            let message = format!("only a fragment is complete, and this is a {}", kind.noun());
+            return Err(syn::Error::new(mark.span, message));
+        }
+    }
     let mut parameters = Vec::new();
     if input.peek(token::Paren) {
         let content;
@@ -435,7 +452,7 @@ fn header(kind: CallKind, input: ParseStream<'_>) -> syn::Result<Header> {
         return Err(input.error("nothing follows the SQL"));
     }
     let kind = match kind {
-        CallKind::Fragment => HeaderKind::Fragment { parent, relations },
+        CallKind::Fragment => HeaderKind::Fragment { parent, relations, complete },
         CallKind::Read => HeaderKind::Read,
         CallKind::Write => HeaderKind::Write,
     };

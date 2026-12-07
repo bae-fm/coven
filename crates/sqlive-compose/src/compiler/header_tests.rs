@@ -189,3 +189,16 @@ fn a_record_has_the_shape_of_its_call() {
         "the record names its field id twice"
     );
 }
+
+#[test]
+fn only_a_fragment_is_complete() {
+    let header = parse(CallKind::Fragment, quote!(Album complete(id: AlbumId), r#"SELECT 1"#));
+    let header = header.unwrap();
+    assert!(header.is_complete());
+    assert_eq!(header.parameters[0].name, "id");
+    assert!(!parse(CallKind::Fragment, quote!(Album, r#"SELECT 1"#)).unwrap().is_complete());
+    assert_eq!(
+        parse(CallKind::Read, quote!(Albums complete, r#"SELECT 1"#)).unwrap_err().to_string(),
+        "only a fragment is complete, and this is a read"
+    );
+}

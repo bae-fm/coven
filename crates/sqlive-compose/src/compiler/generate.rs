@@ -119,7 +119,8 @@ fn visibility(exported: bool) -> TokenStream {
 /// A fragment's type, which reads its columns. Its items are `pub` when
 /// `exported` and `pub(crate)` otherwise, as a read's are (`read`). The fields
 /// are `pub(crate)` either way, and the type derives no `PartialEq`, so rustc
-/// warns on a field that no code of the crate reads.
+/// warns on a field that no code of the crate reads, unless the fragment is
+/// complete.
 pub(crate) fn fragment(
     header: &Header,
     fields: &[Field],
@@ -137,10 +138,14 @@ pub(crate) fn fragment(
     let shapes = shapes(&header.shapes, &visibility, macros);
     // A fragment whose every column is for SQL alone reads none of them.
     let offset = if fields.is_empty() { quote!(_offset) } else { quote!(offset) };
+    // A complete fragment states every fact of what it reads, so a field that
+    // no code of its crate reads is no mistake.
+    let unread = if header.is_complete() { quote!(#[allow(dead_code)]) } else { quote!() };
     quote! {
         #shapes
 
         #[doc = #doc]
+        #unread
         #[derive(Clone, Debug)]
         #visibility struct #name {
             #(pub(crate) #names: #types,)*

@@ -1210,7 +1210,9 @@ The structs the build writes for a read's rows and for its fragments derive no
 `PartialEq`, and their fields are visible only in the crate that writes the
 read, so the compiler's `dead_code` lint names each column that no Rust code
 of the app reads. A column that only SQL reads, such as a key of an `ORDER BY`,
-is declared `column: sql` and gets no field. Without `PartialEq`, a live
+is declared `column: sql` and gets no field, and a fragment marked `complete`,
+which states every fact of what it reads for other fragments to narrow, allows
+a field that no code reads. Without `PartialEq`, a live
 query's rows can't be compared, so the app shapes them into a value it
 compares, with the live query's `process`, before it reads the query's
 results. A read or a fragment can declare that value as its *record*, a struct
