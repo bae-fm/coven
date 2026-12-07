@@ -817,8 +817,11 @@ impl Telling<'_> {
                             None => false,
                         }
                     }
-                    Source::Cte(place) => match scope.cte_tree(*place) {
-                        Some(tree) => match self.cte_query(&tree, outer)? {
+                    Source::Cte(place) => {
+                        // `items` makes a CTE's item only of one whose
+                        // syntax the walk read.
+                        let tree = scope.cte_tree(*place).expect("the walk read the CTE's syntax");
+                        match self.cte_query(&tree, outer)? {
                             Some(outputs) => self.one_row(
                                 &tree.inside,
                                 tree.outer(outer),
@@ -828,9 +831,8 @@ impl Telling<'_> {
                                 &compared,
                             )?,
                             None => false,
-                        },
-                        None => false,
-                    },
+                        }
+                    }
                     Source::Table { .. } | Source::Other => false,
                 };
                 Ok(one && decided.is_none_or(|decided| anchored || decided))
