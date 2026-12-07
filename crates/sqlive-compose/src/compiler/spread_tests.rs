@@ -293,3 +293,131 @@ fn a_parent_column_prepares_as_a_read_of_the_table_and_a_relation_as_no_rows() {
         "p__F__chosen (a, b) AS (SELECT CAST(NULL AS TEXT), CAST(NULL AS INTEGER) WHERE 0)"
     );
 }
+
+mod skipped_columns {
+    //! Which shapes of a fragment SQLite skips the work of when a fragment over
+    //! it selects fewer of its columns (`SPEC.md`, section 4), as the SQLite that
+    //! coven builds plans them. A domain's fragment computes two columns with
+    //! correlated subqueries, a count and a `json_group_array`, and an interface's
+    //! fragment over it selects only `issue_id`, so a plan that skips their work
+    //! runs neither subquery.
+
+    use crate::compiler::crate_compile::tests::{compile_lib, statement_of, SCHEMA};
+    use sqlive_reads::rusqlite::{params_from_iter, types::Null, Connection};
+
+    /// The two columns whose work a narrowed fragment skips.
+    const WORK: &str =
+        "(SELECT count(*) FROM comments AS c WHERE c.issue_id = i.id) AS comment_count, \
+        (SELECT json_group_array(l.name) FROM issue_labels AS il \
+         JOIN labels AS l ON l.id = il.label_id WHERE il.issue_id = i.id) AS labels";
+
+    /// A crate with the fragment `Domain`, whose header declares `declared` and
+    /// whose SQL is `domain`, the fragment `Narrow`, which selects `Domain`'s
+    /// `issue_id` alone, and the read `Read`, whose SQL is `read`.
+    fn crate_of(declared: &str, domain: &str, read: &str) -> String {
+        format!(
+            "sqlive_compose::fragment!(Domain {{ comment_count: i64, labels: String, {declared} }}, r#\"{domain}\"#);
+    sqlive_compose::fragment!(Narrow, r#\"SELECT d.issue_id FROM @crate::Domain AS d\"#);
+    sqlive_compose::read!(Read, r#\"{read}\"#);
+    "
+        )
+    }
+
+    /// As `crate_of`, with each fragment and the read taking a project, so that
+    /// both fragments are WITH entries of the read.
+    fn entries_of(declared: &str, domain: &str) -> String {
+        format!(
+            "sqlive_compose::fragment!(Domain(project: String) {{ comment_count: i64, labels: String, {declared} }}, r#\"{domain}\"#);
+    sqlive_compose::fragment!(Narrow(project: String), r#\"SELECT d.issue_id FROM @crate::Domain(project: :project) AS d\"#);
+    sqlive_compose::read!(Read(project: String), r#\"SELECT n.issue_id FROM @crate::Narrow(project: :project) AS n\"#);
+    "
+        )
+    }
+
+    /// How many correlated subqueries SQLite's plan of the read `Read` of the
+    /// crate whose `src/lib.rs` is `lib` runs.
+    fn subqueries_run(lib: &str) -> usize {
+        let output = compile_lib(lib).unwrap();
+        let connection = Connection::open_in_memory().unwrap();
+        connection.execute_batch(SCHEMA).unwrap();
+        connection.execute_batch(&output.view_part.sql).unwrap();
+        let sql = statement_of(&output, "Read.rs");
+        let mut statement = connection.prepare(&format!("EXPLAIN QUERY PLAN {sql}")).unwrap();
+        let nulls = vec![Null; statement.parameter_count()];
+        let steps = statement.query_map(params_from_iter(nulls), |row| row.get::<_, String>(3));
+        let steps: Vec<String> = steps.unwrap().map(Result::unwrap).collect();
+        steps.iter().filter(|step| step.starts_with("CORRELATED SCALAR SUBQUERY")).count()
+    }
+
+    const NARROW: &str = "SELECT n.issue_id FROM @crate::Narrow AS n";
+
+    #[test]
+    fn a_plain_select_with_a_join_skips_the_unused_columns() {
+        let domain = format!(
+            "SELECT i.id AS issue_id, p.name, {WORK} FROM issues AS i JOIN people AS p ON p.id = i.author_id"
+        );
+        assert_eq!(subqueries_run(&crate_of("", &domain, NARROW)), 0);
+    }
+
+    #[test]
+    fn a_left_join_onto_the_fragment_skips_the_unused_columns() {
+        let domain = format!("SELECT i.id AS issue_id, {WORK} FROM issues AS i");
+        let read = "SELECT j.name, n.issue_id FROM projects AS j LEFT JOIN @crate::Narrow AS n ON n.issue_id = j.id";
+        assert_eq!(subqueries_run(&crate_of("", &domain, read)), 0);
+    }
+
+    #[test]
+    fn a_union_all_skips_the_unused_columns() {
+        let domain = format!(
+            "SELECT i.id AS issue_id, {WORK} FROM issues AS i WHERE i.state = 'open' \
+             UNION ALL SELECT i.id AS issue_id, {WORK} FROM issues AS i WHERE i.state = 'closed'"
+        );
+        assert_eq!(subqueries_run(&crate_of("issue_id: String", &domain, NARROW)), 0);
+    }
+
+    #[test]
+    fn a_limit_inside_the_fragment_skips_the_unused_columns() {
+        let domain =
+            format!("SELECT i.id AS issue_id, {WORK} FROM issues AS i ORDER BY i.number LIMIT 10");
+        assert_eq!(subqueries_run(&crate_of("", &domain, NARROW)), 0);
+    }
+
+    #[test]
+    fn a_group_by_computes_every_column() {
+        let domain = format!(
+            "SELECT i.id AS issue_id, max(i.number) AS top, {WORK} FROM issues AS i GROUP BY i.id"
+        );
+        assert_eq!(subqueries_run(&crate_of("top: i64", &domain, NARROW)), 2);
+    }
+
+    #[test]
+    fn distinct_computes_every_column() {
+        let domain = format!("SELECT DISTINCT i.id AS issue_id, {WORK} FROM issues AS i");
+        assert_eq!(subqueries_run(&crate_of("", &domain, NARROW)), 2);
+    }
+
+    #[test]
+    fn a_window_function_computes_every_column() {
+        let domain = format!(
+            "SELECT i.id AS issue_id, row_number() OVER (ORDER BY i.number) AS place, {WORK} FROM issues AS i"
+        );
+        assert_eq!(subqueries_run(&crate_of("place: i64", &domain, NARROW)), 2);
+    }
+
+    #[test]
+    fn a_with_entry_skips_the_unused_columns_as_a_view_does() {
+        let domain = format!(
+            "SELECT i.id AS issue_id, {WORK} FROM issues AS i WHERE i.project_id = :project"
+        );
+        assert_eq!(subqueries_run(&entries_of("", &domain)), 0);
+    }
+
+    #[test]
+    fn a_with_entry_that_groups_computes_every_column() {
+        let domain = format!(
+            "SELECT i.id AS issue_id, max(i.number) AS top, {WORK} FROM issues AS i \
+             WHERE i.project_id = :project GROUP BY i.id"
+        );
+        assert_eq!(subqueries_run(&entries_of("top: i64", &domain)), 2);
+    }
+}

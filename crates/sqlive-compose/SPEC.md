@@ -679,6 +679,39 @@ for entries. sqlive can't tell the reads through two equal names apart, and then
 narrows neither ([sqlive's spec, section
 8](../sqlive/SPEC.md#subqueries-in-from-ctes-and-views)).
 
+**What SQLite skips.** A fragment over another fragment may select only some of
+its columns, so that a crate writes one fragment that states every fact of a
+thing and each caller's fragment takes the facts it needs. SQLite skips the
+work of the columns that nobody selects for some shapes of the inner fragment
+and not for others. A fragment of the issues crate counts each issue's
+comments:
+
+```rust
+sqlive_compose::fragment!(IssueFacts { comment_count: i64 }, r#"
+    SELECT i.id AS issue_id, i.title,
+           (SELECT count(*) FROM comments AS c WHERE c.issue_id = i.id) AS comment_count
+    FROM issues AS i
+"#);
+
+sqlive_compose::fragment!(IssueTitle, r#"
+    SELECT facts.issue_id, facts.title FROM @crate::IssueFacts AS facts
+"#);
+```
+
+A read of `IssueTitle` never counts comments. SQLite skips an unused column's
+work, whether the inner fragment is a view or a WITH entry, when the inner
+fragment is a plain `SELECT` with or without joins, a `UNION ALL`, or a
+`SELECT` with a `LIMIT`, and when the outer statement joins it with
+`LEFT JOIN`. A correlated subquery that aggregates, such as a `count(*)` or a
+`json_group_array`, is skipped like any other column. SQLite computes every
+column of an inner fragment whose own `SELECT` groups with `GROUP BY`, has
+`DISTINCT` or calls a window function. So a fragment that other fragments
+select from writes an aggregate as a correlated subquery per row, not with
+`GROUP BY`, or leaves the aggregate to a fragment of its own that a read joins
+only when it needs it. sqlive-compose's tests check each
+of these shapes with `EXPLAIN QUERY PLAN` against the SQLite coven builds, so
+a SQLite that plans them otherwise fails a test.
+
 A crate spreads the fragments of the crates it depends on directly. Within one
 crate, fragments may spread each other in any order, but not in a circle: when
 `A` spreads `B` and `B` spreads `A`, the build fails and names both.
