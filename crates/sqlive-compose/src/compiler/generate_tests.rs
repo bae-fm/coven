@@ -107,15 +107,34 @@ fn a_read_in_a_private_module_has_no_pub_item() {
     let private = read(&header, &one(b"{}"), &fields, false, &macros());
     assert_eq!(private.matches("pub").count(), private.matches("pub (crate)").count(), "{private}");
     let exported = read(&header, &one(b"{}"), &fields, true, &macros());
-    assert!(!exported.contains("pub (crate)"), "{exported}");
+    // Only the row's fields stay `pub(crate)` in an exported read.
+    assert_eq!(exported.matches("pub (crate)").count(), 1, "{exported}");
+    assert!(exported.contains("pub (crate) n : i64"), "{exported}");
     syn::parse_file(&private).unwrap();
 }
 
 #[test]
-fn a_row_derives_clone_partial_eq_and_debug() {
+fn a_row_derives_clone_and_debug_and_no_partial_eq() {
     let header = parse(CallKind::Read, quote!(Page, r#"SELECT 1"#)).unwrap();
     let code = read(&header, &one(b"{}"), &[field("n", "i64", Reading::Value, 0)], true, &macros());
-    assert!(code.contains("# [derive (Clone , Debug , PartialEq)] pub struct PageRow"), "{code}");
+    assert!(code.contains("# [derive (Clone , Debug)] pub struct PageRow"), "{code}");
+}
+
+#[test]
+fn a_fragment_derives_no_partial_eq() {
+    let header = parse(CallKind::Fragment, quote!(Thing, r#"SELECT 1"#)).unwrap();
+    let code = fragment(&header, &[field("n", "i64", Reading::Value, 0)], true, &macros());
+    assert!(code.contains("# [derive (Clone , Debug)] pub struct Thing"), "{code}");
+}
+
+#[test]
+fn a_read_whose_columns_are_all_for_sql_is_still_a_read() {
+    let header = parse(CallKind::Read, quote!(Page, r#"SELECT 1"#)).unwrap();
+    let code = read(&header, &one(b"{}"), &[], true, &macros());
+    assert!(code.contains("fn read (_row :"), "{code}");
+    assert!(code.contains("impl :: sqlive_compose :: generated :: Read for PageParams"), "{code}");
+    assert!(!code.contains("generated :: Write"), "{code}");
+    syn::parse_file(&code).unwrap();
 }
 
 #[test]

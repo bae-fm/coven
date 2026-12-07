@@ -106,3 +106,11 @@ fn a_choice_with_no_column_or_a_repeated_variant_is_refused() {
     assert_eq!(error(quote!(Sort { Title = a } more)), "nothing follows the choice's columns");
     assert_eq!(error(quote!(Sort { Title = "a" })), "expected ident");
 }
+
+#[test]
+fn a_column_for_sql_alone_is_declared_sql() {
+    let header =
+        parse(CallKind::Read, quote!(Page { sort_key: sql, other: Sql }, r#"SELECT 1"#)).unwrap();
+    assert_eq!(header.declarations[0].declared, Declared::Sql);
+    assert_eq!(header.declarations[1].declared, Declared::Type(RustType("Sql".into())));
+}

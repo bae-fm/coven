@@ -37,16 +37,14 @@ coven::fragment!(
 "#
 );
 
-impl Note {
+/// A note as the list shows it: the rows of the list's read, shaped into a
+/// value the live query compares with its last.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ListedNote {
     /// The note's id, as the database holds it.
-    pub fn id(&self) -> &str {
-        &self.id
-    }
-
+    pub id: String,
     /// The note's title.
-    pub fn title(&self) -> &str {
-        &self.title
-    }
+    pub title: String,
 }
 
 coven::choice!(NoteOrder { Title = title, Added = id });
@@ -101,8 +99,12 @@ pub async fn retitle(
 
 /// The notes in `order`, by title or in the order they were added, whose ids
 /// are UUIDv7s, as a live query.
-pub fn notes(handle: &CovenHandle, order: NoteOrder) -> LiveQuery<Vec<NoteListRow>, CovenError> {
-    handle.subscribe(NoteListParams { order })
+pub fn notes(handle: &CovenHandle, order: NoteOrder) -> LiveQuery<Vec<ListedNote>, CovenError> {
+    handle.subscribe(NoteListParams { order }).process(|rows: Vec<NoteListRow>| {
+        let listed =
+            rows.into_iter().map(|row| ListedNote { id: row.note.id, title: row.note.title });
+        Ok(listed.collect())
+    })
 }
 
 /// The state of sync now.

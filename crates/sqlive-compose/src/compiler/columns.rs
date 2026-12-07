@@ -46,7 +46,9 @@ pub(crate) fn fields(
         for (position, column) in columns {
             let macros = context.macros;
             let field = column_field(header, span.item, column, position, (sql, tokens), macros)?;
-            push(header, &mut fields, field)?;
+            if let Some(field) = field {
+                push(header, &mut fields, field)?;
+            }
         }
     }
     for declaration in &header.declarations {
@@ -202,7 +204,8 @@ fn null_select(nulls: &ColumnNulls) -> Option<usize> {
         .map(|select| select + 1)
 }
 
-/// The field for the result column `column`, which comes from `item`.
+/// The field for the result column `column`, which comes from `item`, or
+/// none for a column that the header marks for SQL alone.
 fn column_field(
     header: &Header,
     item: &Item,
@@ -210,7 +213,7 @@ fn column_field(
     position: usize,
     (sql, tokens): (&str, &[Token]),
     macros: &MacrosCrate,
-) -> Result<Field, Cause> {
+) -> Result<Option<Field>, Cause> {
     let declared = header.declarations.iter().find(|declaration| declaration.column == column.name);
     let compound = column.nulls.as_ref().filter(|nulls| nulls.selects.len() > 1);
     // SQLite names the origin of a compound's first SELECT only.
@@ -226,6 +229,7 @@ fn column_field(
         Some(nulls) => origin.is_some() && nulls.nullable(),
     };
     let (ty, reading) = match (declared.map(|declaration| &declaration.declared), origin) {
+        (Some(Declared::Sql), _) => return Ok(None),
         (Some(Declared::Json(ty)), _) => {
             if nullable && !ty.is_option() {
                 return Err(Cause::NullableColumn {
@@ -270,7 +274,7 @@ fn column_field(
         }
     };
     let name = field_name(header, &column.name)?;
-    Ok(Field { name, ty, reading, column: position })
+    Ok(Some(Field { name, ty, reading, column: position }))
 }
 
 /// The name of the field for the column or spread `name`.

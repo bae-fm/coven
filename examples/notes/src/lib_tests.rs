@@ -39,8 +39,8 @@ async fn a_store_without_the_fragments_view_is_refused_at_open() {
 }
 
 /// The titles of the notes a delivery lists, in its order.
-fn titles(rows: &[NoteListRow]) -> Vec<&str> {
-    rows.iter().map(|row| row.note.title()).collect()
+fn titles(notes: &[ListedNote]) -> Vec<&str> {
+    notes.iter().map(|note| note.title.as_str()).collect()
 }
 
 /// Compiled writes and reads run on coven's handle: a write counts the rows
@@ -57,7 +57,7 @@ async fn compiled_statements_run_on_a_store() {
     assert_eq!(add_note(&handle, id, "Groceries".into()).await.unwrap(), 1);
     let shown = list.next_inline().await.unwrap().unwrap();
     assert_eq!(titles(&shown), ["Groceries"]);
-    assert_eq!(shown[0].note.id(), id.0.to_string());
+    assert_eq!(shown[0].id, id.0.to_string());
 
     assert_eq!(retitle(&handle, id, "Shopping".into()).await.unwrap(), ["Shopping"]);
     assert_eq!(titles(&list.next_inline().await.unwrap().unwrap()), ["Shopping"]);

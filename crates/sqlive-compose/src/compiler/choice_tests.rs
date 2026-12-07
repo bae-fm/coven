@@ -65,7 +65,7 @@ sqlive_compose::read!(
     assert_eq!(footprints.len(), 2);
     assert_ne!(footprints[0].1, footprints[1].1);
     let code = code_of(&output, "Window.rs");
-    assert!(code.contains("pub key_0 : SortValue"), "{code}");
+    assert!(code.contains("pub (crate) key_0 : SortValue"), "{code}");
     assert!(code_of(&output, "Sort.rs").contains("pub enum Sort"));
     // The report keeps the SQL as its author wrote it.
     assert!(output.calls[0].sql.contains("ORDER BY i.{sort}"), "{}", output.calls[0].sql);

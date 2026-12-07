@@ -1187,7 +1187,11 @@ handle.write(move |sql| {
     Ok::<_, CovenError>(sql.run(&RetitleParams { track, title })?)
 }).await?;
 
-let screen: LiveQuery<_, CovenError> = handle.subscribe(AlbumTracksParams { album });
+let screen: LiveQuery<Vec<(String, String)>, CovenError> = handle
+    .subscribe(AlbumTracksParams { album })
+    .process(|rows: Vec<AlbumTracksRow>| {
+        Ok(rows.into_iter().map(|row| (row.id, row.title)).collect())
+    });
 ```
 
 A live query takes compiled reads alone: one, or two that read one snapshot
@@ -1201,6 +1205,15 @@ write with `run`, which returns how many rows it changed, or, for a write with a
 RETURNING clause, `run_returning`, which returns the rows the clause gives
 ([api.md E4](api.md#e4-reading)). A compiled read runs on `CovenHandle`'s reads,
 live queries and writes and on `CovenReadHandle`'s reads alike.
+
+The structs the build writes for a read's rows and for its fragments derive no
+`PartialEq`, and their fields are visible only in the crate that writes the
+read, so the compiler's `dead_code` lint names each column that no Rust code
+of the app reads. A column that only SQL reads, such as a key of an `ORDER BY`,
+is declared `column: sql` and gets no field. Without `PartialEq`, a live
+query's rows can't be compared, so the app shapes them into a value it
+compares, with the live query's `process`, before it reads the query's
+results.
 
 SQL strings stay the layer under compiled statements: `query`, `query_row`,
 `execute` and `execute_batch` take any SQL, and nothing checks it before it runs.

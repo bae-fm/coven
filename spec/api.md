@@ -4288,7 +4288,12 @@ coven::read!(FailingPhotos, r#"
     SELECT e.record, e.cause, p.title FROM coven_pending AS e
     JOIN photos AS p ON e.file = p.file
 "#);
-let mut failing: LiveQuery<_, CovenError> = handle.subscribe(FailingPhotosParams {});
+// The rows derive no PartialEq, so the query compares what `process` makes.
+let mut failing: LiveQuery<Vec<_>, CovenError> = handle
+    .subscribe(FailingPhotosParams {})
+    .process(|rows: Vec<FailingPhotosRow>| {
+        Ok(rows.into_iter().map(|row| (row.record, row.cause, row.title)).collect())
+    });
 loop {
     failing.changed().await;
     let (failing_next, answer) = tokio::task::spawn_blocking(move || {
@@ -4934,7 +4939,11 @@ let titles: Vec<Title> = handle
 coven::read!(NotesByTitle, r#"
     SELECT n.id, n.title, n.audience FROM notes AS n ORDER BY n.title
 "#);
-let mut notes: LiveQuery<_, CovenError> = handle.subscribe(NotesByTitleParams {});
+let mut notes: LiveQuery<Vec<_>, CovenError> = handle
+    .subscribe(NotesByTitleParams {})
+    .process(|rows: Vec<NotesByTitleRow>| {
+        Ok(rows.into_iter().map(|row| (row.id, row.title, row.audience)).collect())
+    });
 loop {
     notes.changed().await;
     let (notes_next, answer) = tokio::task::spawn_blocking(move || {
@@ -7682,7 +7691,14 @@ coven::read!(Outbox, r#"
     FROM coven_uploads AS u JOIN photos AS p ON u.file = p.file
     ORDER BY u.position
 "#);
-let mut outbox: LiveQuery<_, CovenError> = handle.subscribe(OutboxParams {});
+let mut outbox: LiveQuery<Vec<_>, CovenError> = handle
+    .subscribe(OutboxParams {})
+    .process(|rows: Vec<OutboxRow>| {
+        let shown = rows.into_iter().map(|row| {
+            (row.title, row.sending, row.bytes_confirmed, row.bytes_total)
+        });
+        Ok(shown.collect())
+    });
 loop {
     outbox.changed().await;
     let (outbox_next, answer) = tokio::task::spawn_blocking(move || {

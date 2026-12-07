@@ -175,7 +175,7 @@ fn a_table_functions_column_takes_a_declared_type_that_holds_null() {
         );
         let output = compile_lib(&lib).unwrap_or_else(|errors| panic!("{sql}: {errors:?}"));
         let code = code_of(&output, "Case.rs");
-        assert!(code.contains("pub value : Option < String >"), "{sql}: {code}");
+        assert!(code.contains("pub (crate) value : Option < String >"), "{sql}: {code}");
         assert_eq!(
             messages(compile_lib(&lib.replace("Option<String> }", "String }"))),
             ["src/lib.rs:1:1: value can be NULL, and the header types it String, which holds no NULL"],
@@ -421,7 +421,7 @@ sqlive_compose::read!(Counts, r#"
     )
     .unwrap();
     let code = code_of(&output, "Counts.rs");
-    assert!(code.contains("pub counted : crate :: Counted"), "{code}");
+    assert!(code.contains("pub (crate) counted : crate :: Counted"), "{code}");
 }
 
 #[test]
@@ -476,11 +476,11 @@ sqlive_compose::read!(Window { shout: Title }, r#"
     let code = code_of(&output, "Window.rs");
     for field in [
         // The statement's own types: the fragment declares `number` a `u32`.
-        "pub number : i64",
-        "pub shout : Title",
-        "pub name : Option < String >",
-        "pub entry : crate :: Entry",
-        "pub who : Option < String >",
+        "pub (crate) number : i64",
+        "pub (crate) shout : Title",
+        "pub (crate) name : Option < String >",
+        "pub (crate) entry : crate :: Entry",
+        "pub (crate) who : Option < String >",
     ] {
         assert!(code.contains(field), "{field} in {code}");
     }
@@ -520,5 +520,40 @@ sqlive_compose::read!(Chained(project: ProjectId), r#"
     .unwrap();
     let code = code_of(&output, "Chained.rs");
     assert!(code.contains("WITH tracker__Chain__1 AS (WITH RECURSIVE"), "{code}");
-    assert!(code.contains("pub id : String"), "{code}");
+    assert!(code.contains("pub (crate) id : String"), "{code}");
+}
+
+#[test]
+fn a_column_for_sql_alone_has_no_field() {
+    let output = compile_lib(
+        r##"
+sqlive_compose::fragment!(Keyed { project_id: sql }, r#"
+    SELECT i.id AS issue_id, i.project_id FROM issues AS i
+"#);
+sqlive_compose::read!(Ordered { sort_key: sql }, r#"
+    SELECT keyed.issue_id, upper(keyed.issue_id) AS sort_key
+    FROM @crate::Keyed AS keyed ORDER BY sort_key
+"#);
+"##,
+    )
+    .unwrap();
+    let ordered = code_of(&output, "Ordered.rs");
+    assert!(ordered.contains("pub (crate) issue_id : String"), "{ordered}");
+    // `sort_key` is computed and declares no type, and no field holds it.
+    assert!(!ordered.contains("sort_key :"), "{ordered}");
+    let manifest: serde_json::Value = serde_json::from_str(&output.manifest).unwrap();
+    // The fragment still returns both columns to the SQL that spreads it.
+    assert_eq!(manifest["fragments"][0]["width"], 2);
+    assert_eq!(manifest["fragments"][0]["required"], serde_json::json!([0]));
+}
+
+#[test]
+fn a_column_for_sql_alone_is_one_the_sql_returns() {
+    let errors = messages(compile_lib(
+        r##"sqlive_compose::read!(Ordered { gone: sql }, r#"SELECT i.id FROM issues AS i"#);"##,
+    ));
+    assert_eq!(
+        errors,
+        ["src/lib.rs:1:1: Ordered declares the column gone, which its SQL does not return"]
+    );
 }

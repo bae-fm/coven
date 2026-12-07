@@ -151,9 +151,9 @@ typed as that fragment's type:
 
 ```rust
 pub struct IssuePageRow {
-    pub issue: issues::Issue,
-    pub author: people::Person,
-    pub project: issues::Project,
+    pub(crate) issue: issues::Issue,
+    pub(crate) author: people::Person,
+    pub(crate) project: issues::Project,
 }
 ```
 
@@ -240,6 +240,20 @@ gives a computed column no type. A declaration on a table's column replaces the
 type the schema gives, as `person_id: PersonId` does in `Person`. Section 9
 gives the rules in full.
 
+A column that only SQL reads, such as a key that another statement joins on or
+a term that the statement's own `ORDER BY` names, is declared `column: sql`.
+The compiler gives it no type and no field, so no generated struct holds a
+column that no Rust code reads (section 9):
+
+```rust
+sqlive_compose::read!(IssuesByTitle(project: ProjectId) { folded: sql }, r#"
+    SELECT i.id, i.title, fold_case(i.title) AS folded
+    FROM issues AS i
+    WHERE i.project_id = :project
+    ORDER BY folded, i.id
+"#);
+```
+
 ## 3. Three ways to spread a fragment
 
 ### As a table
@@ -311,8 +325,8 @@ sqlive_compose::read!(IssueAssignee(issue: IssueId), r#"
 
 ```rust
 pub struct IssueAssigneeRow {
-    pub issue: issues::Issue,
-    pub assignee: Option<people::Person>,
+    pub(crate) issue: issues::Issue,
+    pub(crate) assignee: Option<people::Person>,
 }
 ```
 
@@ -752,10 +766,10 @@ sqlive_compose::read!(IssuePage(issue: Option<IssueId>), r#"
 
 ```rust
 pub struct IssuePageRow {
-    pub issue: Option<issues::Issue>,
-    pub author: Option<people::Person>,
-    pub project: Option<issues::Project>,
-    pub assignee: Option<people::Person>,
+    pub(crate) issue: Option<issues::Issue>,
+    pub(crate) author: Option<people::Person>,
+    pub(crate) project: Option<issues::Project>,
+    pub(crate) assignee: Option<people::Person>,
 }
 ```
 
@@ -1423,7 +1437,7 @@ with one field for each column and spread:
 
 ```rust
 /// The columns of `Person`.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug)]
 pub struct Person {
     pub(crate) person_id: PersonId,
     pub(crate) name: String,
@@ -1475,12 +1489,12 @@ pub struct IssuePageParams {
 }
 
 /// A row of the read.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug)]
 pub struct IssuePageRow {
-    pub issue: Option<issues::Issue>,
-    pub author: Option<people::Person>,
-    pub project: Option<issues::Project>,
-    pub assignee: Option<people::Person>,
+    pub(crate) issue: Option<issues::Issue>,
+    pub(crate) author: Option<people::Person>,
+    pub(crate) project: Option<issues::Project>,
+    pub(crate) assignee: Option<people::Person>,
 }
 ```
 
@@ -1550,15 +1564,22 @@ impl Statement for SortedIssuesParams {
 Every method that runs a read or a write takes one parameters value, with or
 without a choice.
 
-The row derives `Clone`, `PartialEq` and `Debug`, so an app can use it as its
-own row type: keep it, compare it and print it. Every type a row holds
-implements those traits too: the fragment structs and JSON document structs
-derive them, and a declared type, such as `IssueState`, implements them itself.
+The row and each fragment struct derive `Clone` and `Debug`, so an app can keep
+a row and print it. They derive no `PartialEq`, and a read's row fields are
+`pub(crate)`, as a fragment's are. A derived `eq` reads every field, and so can
+code in another crate, so with either rustc can't tell a field that no Rust
+code reads. Without them, rustc's `dead_code` lint names each field that no
+code of the crate reads, and the app removes its column from the SQL or
+declares it for SQL alone (section 2). An app that compares rows, such as a
+live query that skips a result equal to its last, compares a value that it
+shapes from them, as `process` gives it ([sqlive's spec](../sqlive/SPEC.md),
+section 3).
 
 **Visibility.** A read's items are `pub` when every module from the crate's
 root to the `read!` call is `pub`, and `pub(crate)` otherwise: the unit struct
-and its `SQL`, the parameters and row structs and their fields, and the structs
-of the read's JSON documents. A choice's enum follows the same rule for its
+and its `SQL`, the parameters struct and its fields, the row struct, and the
+structs of the read's JSON documents. The row's fields are `pub(crate)` either
+way. A choice's enum follows the same rule for its
 `choice!` call. A read in a private module therefore has no `pub`
 item that nothing can reach, and the app needs no `#[expect(unreachable_pub)]`
 for it. A
@@ -1569,7 +1590,7 @@ anyway, so a fragment in a private module has no other crate to reach it.
 
 The row struct has one field for each spread, named by the spread's alias, and
 one for each column that the read itself returns, as `IssueComments` returns
-`id`, `body` and `written_at`.
+`id`, `body` and `written_at`, except a column declared for SQL alone.
 
 **Columns.** A column that comes unchanged from a table takes the Rust type of
 its STRICT type, such as `i64` for `INTEGER` and `String` for `TEXT` (section
@@ -1967,7 +1988,7 @@ pub(crate) struct OpenIssueParams<'p> {
 }
 
 /// A row that the `OpenIssue` write returns.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug)]
 pub(crate) struct OpenIssueRow {
     pub(crate) number: i64,
 }
@@ -1999,12 +2020,14 @@ choice!(Name { Variant = column, … });
 parameters    (name: RustType, …)
 parent        on table
 relations     with relation(column STRICT_TYPE, …), …
-declarations  { column: RustType, …  struct Shape { field: RustType, … } }
+declarations  { column: RustType, column: json<RustType>, column: sql, …
+                struct Shape { field: RustType, … } }
 ```
 
 Every part of a header after the name is optional. A `struct` in the
 declarations is the shape of a JSON document, for a column that the same header
-declares as `json<T>`. Its fields may have the type `hex`. A read's parameter
+declares as `json<T>`. Its fields may have the type `hex`. `column: sql`
+declares a column that only SQL reads, which gets no field. A read's parameter
 whose type is `crate::…::Name` of a `choice!` is its choice parameter. A
 choice lists at least one variant, each once, and each column is one SQL
 identifier.

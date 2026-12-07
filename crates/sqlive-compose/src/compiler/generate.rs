@@ -117,7 +117,8 @@ fn visibility(exported: bool) -> TokenStream {
 
 /// A fragment's type, which reads its columns. Its items are `pub` when
 /// `exported` and `pub(crate)` otherwise, as a read's are (`read`). The fields
-/// are `pub(crate)` either way.
+/// are `pub(crate)` either way, and the type derives no `PartialEq`, so rustc
+/// warns on a field that no code of the crate reads.
 pub(crate) fn fragment(
     header: &Header,
     fields: &[Field],
@@ -133,18 +134,20 @@ pub(crate) fn fragment(
     let row = row_type(macros);
     let result = path(macros, "sqlive_reads::SqliteResult");
     let shapes = shapes(&header.shapes, &visibility, macros);
+    // A fragment whose every column is for SQL alone reads none of them.
+    let offset = if fields.is_empty() { quote!(_offset) } else { quote!(offset) };
     quote! {
         #shapes
 
         #[doc = #doc]
-        #[derive(Clone, Debug, PartialEq)]
+        #[derive(Clone, Debug)]
         #visibility struct #name {
             #(pub(crate) #names: #types,)*
         }
 
         impl #name {
             /// Reads the fragment's columns from `row`, the first at `offset`.
-            #visibility fn read(row: #row, offset: usize) -> #result<Self> {
+            #visibility fn read(row: #row, #offset: usize) -> #result<Self> {
                 Ok(Self { #(#names: #reads,)* })
             }
         }
@@ -195,8 +198,9 @@ pub(crate) struct VariantStatement {
 /// A read's statements, request and row. Its items are `pub` when
 /// `exported`, which says that every module around the call is `pub`, and
 /// `pub(crate)` otherwise, so that a read in a private module has no `pub`
-/// item that nothing can reach (`unreachable_pub`). The row derives what an
-/// app needs to keep and compare it.
+/// item that nothing can reach (`unreachable_pub`). The row's fields are
+/// `pub(crate)` and it derives no `PartialEq`, so rustc warns on a field that
+/// no code of the crate reads.
 pub(crate) fn read(
     header: &Header,
     statements: &ReadStatements,
@@ -328,7 +332,7 @@ fn statement(header: &Header, fields: &[Field], form: Form<'_>, macros: &MacrosC
             (quote!(), sql, Some(footprint))
         }
     };
-    let rows = if fields.is_empty() {
+    let rows = if matches!(form, Form::Write { .. }) && fields.is_empty() {
         let write_trait = path(macros, "Write");
         quote!(impl #lifetime #write_trait for #params_name #lifetime {})
     } else {
@@ -339,6 +343,12 @@ fn statement(header: &Header, fields: &[Field], form: Form<'_>, macros: &MacrosC
         let row = row_type(macros);
         let result = path(macros, "sqlive_reads::SqliteResult");
         let row_doc = format!("A row of the `{}` {noun}.", header.name);
+        // A read whose every column is for SQL alone reads none of them.
+        let (row_name_of_read, offset) = if fields.is_empty() {
+            (quote!(_row), None)
+        } else {
+            (quote!(row), Some(quote!(let offset = 0;)))
+        };
         let returning = path(macros, "Returning");
         let marker = match footprint {
             Some(footprint) => {
@@ -358,19 +368,19 @@ fn statement(header: &Header, fields: &[Field], form: Form<'_>, macros: &MacrosC
         };
         quote! {
             #[doc = #row_doc]
-            #[derive(Clone, Debug, PartialEq)]
+            #[derive(Clone, Debug)]
             #visibility struct #row_name {
                 #(
                     #[allow(missing_docs)]
-                    #visibility #names: #types,
+                    pub(crate) #names: #types,
                 )*
             }
 
             impl #lifetime #returning for #params_name #lifetime {
                 type Row = #row_name;
 
-                fn read(row: #row) -> #result<#row_name> {
-                    let offset = 0;
+                fn read(#row_name_of_read: #row) -> #result<#row_name> {
+                    #offset
                     Ok(#row_name { #(#names: #reads,)* })
                 }
             }

@@ -110,6 +110,9 @@ pub(crate) enum Declared {
     Type(RustType),
     /// A JSON document of the type.
     Json(RustType),
+    /// A column that only SQL reads, such as a key that a join or an ORDER BY
+    /// names, which no Rust field holds: `column: sql`.
+    Sql,
 }
 
 /// A column's declaration.
@@ -414,7 +417,12 @@ fn declaration(input: ParseStream<'_>) -> syn::Result<Declaration> {
         input.parse::<Token![>]>()?;
         Declared::Json(RustType::of(&ty))
     } else {
-        Declared::Type(RustType::of(&input.parse::<Type>()?))
+        let ty = RustType::of(&input.parse::<Type>()?);
+        if ty.0 == "sql" {
+            Declared::Sql
+        } else {
+            Declared::Type(ty)
+        }
     };
     Ok(Declaration { column: column.to_string(), declared })
 }

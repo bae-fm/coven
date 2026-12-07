@@ -188,8 +188,8 @@ sqlive_compose::read!(IssueTitle(issue: IssueId) { opened_at: Timestamp }, r#"
     for part in [
         "pub struct IssueTitleParams { # [allow (missing_docs)] pub issue : IssueId",
         "(\":issue\" , & self . issue as & dyn :: sqlive_compose :: generated :: sqlive_reads :: ToSql)",
-        "pub assignee_id : Option < String >",
-        "pub opened_at : Timestamp",
+        "pub (crate) assignee_id : Option < String >",
+        "pub (crate) opened_at : Timestamp",
         "pub const SQL",
     ] {
         assert!(code.contains(part), "{part} in {code}");
@@ -350,13 +350,13 @@ sqlive_compose::read!(IssueAssignee(issue: IssueId), r#"
     )
     .unwrap();
     let page = code_of(&output, "IssuePage.rs");
-    assert!(page.contains("pub issue : issues :: Issue"), "{page}");
-    assert!(page.contains("pub author : people :: Person"), "{page}");
-    assert!(page.contains("pub project : issues :: Project"), "{page}");
+    assert!(page.contains("pub (crate) issue : issues :: Issue"), "{page}");
+    assert!(page.contains("pub (crate) author : people :: Person"), "{page}");
+    assert!(page.contains("pub (crate) project : issues :: Project"), "{page}");
     assert!(page.contains("issues :: Issue :: read (row , offset) ?"), "{page}");
     assert!(page.contains("people :: Person :: read (row , offset + 8usize) ?"), "{page}");
     let assignee = code_of(&output, "IssueAssignee.rs");
-    assert!(assignee.contains("pub assignee : Option < people :: Person >"), "{assignee}");
+    assert!(assignee.contains("pub (crate) assignee : Option < people :: Person >"), "{assignee}");
     assert!(assignee.contains("is_null (row , offset + 8usize) ?"), "{assignee}");
     // The statement names the views of the fragments, which read no input.
     let sql = &assignee[assignee.find("pub const SQL").unwrap()..];
@@ -385,7 +385,7 @@ sqlive_compose::read!(IssueComments(issue: IssueId) { id: CommentId, written_at:
     )
     .unwrap();
     let code = code_of(&output, "IssueComments.rs");
-    assert!(code.contains("pub author : Option < people :: CommentAuthor >"), "{code}");
+    assert!(code.contains("pub (crate) author : Option < people :: CommentAuthor >"), "{code}");
     assert!(code.contains("WHERE p.id = c.author_id"), "{code}");
 }
 
@@ -571,7 +571,7 @@ sqlive_compose::read!(OpenLabelUse(project: ProjectId), r#"
     assert!(labels_views.contains("WITH labels__Named__visible AS"), "{labels_views}");
     assert!(labels_views.contains("FROM labels__Named__visible"), "{labels_views}");
     assert!(output.warnings.is_empty(), "{:?}", output.warnings);
-    assert!(code.contains("pub used : labels :: LabelUse"), "{code}");
+    assert!(code.contains("pub (crate) used : labels :: LabelUse"), "{code}");
 }
 
 #[test]
@@ -652,7 +652,7 @@ sqlive_compose::read!(
     let code = code_of(&output, "IssueList.rs");
     assert!(code.contains("AND r.person_id = :me), 0)) AS unread"), "{code}");
     assert!(!code.contains(":viewer"), "{code}");
-    assert!(code.contains("pub item : issues :: IssueListItem"), "{code}");
+    assert!(code.contains("pub (crate) item : issues :: IssueListItem"), "{code}");
     // The statement's one parameter is the request's.
     assert!(code.contains("pub me : PersonId"), "{code}");
     assert!(output.warnings.is_empty(), "{:?}", output.warnings);

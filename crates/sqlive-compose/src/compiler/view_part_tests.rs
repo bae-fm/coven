@@ -53,7 +53,7 @@ sqlive_compose::read!(Author(issue: IssueId), r#"SELECT a.* FROM @issues::Author
         statement_of(&tracker, "Author.rs"),
         "SELECT a.* FROM issues__authored AS a WHERE a.issue_id = :issue"
     );
-    assert!(code_of(&tracker, "Author.rs").contains("pub a : issues :: Authored"));
+    assert!(code_of(&tracker, "Author.rs").contains("pub (crate) a : issues :: Authored"));
 }
 
 #[test]
