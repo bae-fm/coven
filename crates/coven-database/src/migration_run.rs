@@ -12,11 +12,13 @@ use coven_foundation::id_source::DeviceId;
 use std::collections::BTreeSet;
 use std::time::SystemTime;
 
-/// What one run changed: each step's outcome and, for a breaking batch, its
-/// empty migration marker.
+/// What one run changed: each step's outcome, for a breaking batch its
+/// empty migration marker, and the schema it reached, with the declared file
+/// columns read as references.
 pub(crate) struct MigrationRun {
     pub(crate) outcomes: Vec<MigrationOutcome>,
     pub(crate) marker: Option<coven_merge::WriteId>,
+    pub(crate) schema: Schema,
 }
 
 /// The device and wall clock authoring a migration's local write, and
@@ -89,6 +91,9 @@ pub(crate) fn run<'a>(
     }
     let mut breaking = declared;
     let mut steps = Vec::new();
+    // The schema as SQLite lists it after the last step: each step reads it
+    // once, and the run's checks read that one listing.
+    let mut listed = None;
     for (ran, migration) in migrations.iter().filter(|m| m.version > current).enumerate() {
         *at = migration;
         if matches!(migration.kind, crate::migration::MigrationKind::Breaking(_)) {
@@ -96,12 +101,14 @@ pub(crate) fn run<'a>(
         }
         let context = MigrationContext::new(database, before, capture);
         database.migrating(|| migration.apply(&context))?;
-        let after = Schema::read(database, &files)?;
+        let step_listed = Schema::listed(database)?;
+        let after = step_listed.clone().with_files(&files);
         let (effects, step_before, step_capture) = context.finish(&after);
         capture = step_capture;
         let changed = capture.take_targets();
         files = crate::file_table::renamed(&files, &effects.names);
-        let after = Schema::read(database, &files)?;
+        let after = step_listed.clone().with_files(&files);
+        listed = Some(step_listed);
         crate::source_names::record(
             database,
             migration.version - 1,
@@ -120,7 +127,10 @@ pub(crate) fn run<'a>(
         before = after;
         progress.done(ran as u64 + 1);
     }
-    let before = Schema::read(database, &crate::file_table::declared(tables))?;
+    // Nothing after the last step's statements changes the main schema.
+    let before = listed
+        .expect("a run has a pending migration")
+        .with_files(&crate::file_table::declared(tables));
     before.validate(tables)?;
     crate::schema::validate_local_keys(database, &before, tables)?;
     crate::sqlite::check_followed_triggers(database)?;
@@ -239,7 +249,12 @@ pub(crate) fn run<'a>(
     }
     if marker.is_none() && !steps.is_empty() {
         // Added columns can change generated values and removal predicates.
-        let schema = crate::write_schema::WriteSchema::read(database, call, tables.to_vec())?;
+        let schema = crate::write_schema::WriteSchema::of(
+            database,
+            call,
+            tables.to_vec(),
+            final_schema.clone(),
+        )?;
         let changed = steps[0].before.changed_tables(&final_schema);
         let refresh: BTreeSet<String> = schema
             .declarations
@@ -259,7 +274,7 @@ pub(crate) fn run<'a>(
         database,
         crate::file_protection::migrate(database, call, tables)?,
     )?;
-    Ok(MigrationRun { outcomes, marker })
+    Ok(MigrationRun { outcomes, marker, schema: final_schema })
 }
 
 /// Refuse, before any statement runs, a rebuild's migration write header that

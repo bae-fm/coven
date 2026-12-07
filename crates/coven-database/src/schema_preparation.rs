@@ -97,6 +97,8 @@ fn check_compiled_schema(
 /// Prepare the app's schema as `preparation` says, reporting a writable
 /// connection's rebuild and migration steps to `progress`. Once the app's
 /// schema is at its newest version, check it against `compiled_schema`.
+/// Return each migration's outcome and the schema the app's declarations
+/// read, which nothing changes afterwards.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn prepare_schema(
     sql: &mut StoreSql,
@@ -107,7 +109,7 @@ pub(crate) fn prepare_schema(
     compiled_schema: Option<&[&'static str]>,
     preparation: Preparation<'_>,
     progress: &mut coven_foundation::progress::ProgressReport<crate::OpenStep>,
-) -> Result<Vec<MigrationOutcome>, OpenError> {
+) -> Result<(Vec<MigrationOutcome>, Schema), OpenError> {
     let supported = validate_versions(migrations)?;
     prepare_internal_schema(sql)?;
     // Rebuild the indexes, or on a read-only connection require them rebuilt,
@@ -136,17 +138,17 @@ pub(crate) fn prepare_schema(
     }
     let (author, operation, audiences, before_commit) = match preparation {
         Preparation::ReadOnly => {
-            checked_schema(sql, tables)?;
+            let schema = checked_schema(sql, tables)?;
             check_compiled_schema(sql, compiled_schema)?;
             sql.refresh_policy(sqlive::Refresh::Changed)?;
-            return Ok(Vec::new());
+            return Ok((Vec::new(), schema));
         }
         Preparation::Writable { .. } if current == supported => {
             let schema = checked_schema(sql, tables)?;
             check_compiled_schema(sql, compiled_schema)?;
             sql.transaction(|db| crate::row_queries::register_schema(db, &schema, tables))?;
             sql.refresh_policy(sqlive::Refresh::Changed)?;
-            return Ok(Vec::new());
+            return Ok((Vec::new(), schema));
         }
         Preparation::Writable { author, operation, audiences, before_commit } => {
             (author, operation, audiences, before_commit)
@@ -173,7 +175,7 @@ pub(crate) fn prepare_schema(
     }
     let result = sql.with_profile(|db| {
         db.transaction(|db| {
-            let crate::migration_run::MigrationRun { outcomes, marker } =
+            let crate::migration_run::MigrationRun { outcomes, marker, schema } =
                 crate::migration_run::run(
                     db, call, tables, migrations, current, supported, author, &mut at, progress,
                 )?;
@@ -194,7 +196,12 @@ pub(crate) fn prepare_schema(
                 // the app writes again. With no store, coven has no shared
                 // version to raise, and an installation that loads its store has
                 // no marker.
-                let schema = crate::write_schema::WriteSchema::read(db, call, tables.to_vec())?;
+                let schema = crate::write_schema::WriteSchema::of(
+                    db,
+                    call,
+                    tables.to_vec(),
+                    schema.clone(),
+                )?;
                 // Coven rebuilds a circle that still waits for its rebuild to
                 // this migration's version, in this migration's transaction.
                 if let Some(marker) = marker {
@@ -216,15 +223,12 @@ pub(crate) fn prepare_schema(
                     crate::raise_capture::journal(db, operation, supported)?;
                 }
             }
-            crate::row_queries::register_schema(
-                db,
-                &Schema::read(db, &crate::file_table::declared(tables))?,
-                tables,
-            )?;
+            // The run's statements made the last change to the main schema.
+            crate::row_queries::register_schema(db, &schema, tables)?;
             db.refresh_policy(sqlive::Refresh::Whole)?;
             // The migrations changed the app's rows (§9.4).
             crate::before_commit::run(db, before_commit)?;
-            Ok(outcomes)
+            Ok((outcomes, schema))
         })
     });
     result.map_err(|source| match source {

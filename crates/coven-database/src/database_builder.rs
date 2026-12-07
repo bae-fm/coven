@@ -363,7 +363,7 @@ impl DatabaseBuilder {
                 coven_foundation::task::operation_step(
                     "preparing the schema and running migrations",
                 );
-                let outcomes = crate::schema_preparation::prepare_schema(
+                let (outcomes, schema) = crate::schema_preparation::prepare_schema(
                     writer,
                     call,
                     &tables,
@@ -401,7 +401,7 @@ impl DatabaseBuilder {
                 let db = &*writer;
                 crate::pending::forget_causes(db)?;
                 let mut write_schema =
-                    crate::write_schema::WriteSchema::read(db, call, tables.clone())?;
+                    crate::write_schema::WriteSchema::of(db, call, tables.clone(), schema)?;
                 write_schema.conversions = crate::migration_receive::read(db, &migrations)?;
                 write_schema.namespaces = self.namespaces;
                 crate::write_schema::prepare_evaluators(db, &write_schema)?;
@@ -565,8 +565,8 @@ impl DatabaseBuilder {
                 statistics: false,
             },
             |first| {
-                crate::store_call::outside_store(|call| {
-                    crate::schema_preparation::prepare_schema(
+                let mut schema = crate::store_call::outside_store(|call| {
+                    let (_, schema) = crate::schema_preparation::prepare_schema(
                         first,
                         call,
                         &tables,
@@ -575,10 +575,13 @@ impl DatabaseBuilder {
                         self.compiled_schema.as_deref(),
                         crate::schema_preparation::Preparation::ReadOnly,
                         &mut ProgressReport::of(&self.progress, clock),
-                    )
-                })?;
-                let mut schema = crate::store_call::outside_store(|call| {
-                    crate::write_schema::WriteSchema::read(first, call, tables.clone())
+                    )?;
+                    Ok::<_, OpenError>(crate::write_schema::WriteSchema::of(
+                        first,
+                        call,
+                        tables.clone(),
+                        schema,
+                    )?)
                 })?;
                 schema.namespaces = self.namespaces;
                 Ok::<_, OpenError>(schema)

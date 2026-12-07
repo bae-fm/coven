@@ -28,6 +28,17 @@ impl WriteSchema {
         declarations: Vec<SyncedTable>,
     ) -> Result<Self, DbError> {
         let schema = Schema::read(db, &crate::file_table::declared(&declarations))?;
+        Self::of(db, call, declarations, schema)
+    }
+
+    /// The write schema of `declarations` over `schema`, the schema
+    /// [`Schema::read`] gives for their file columns.
+    pub(crate) fn of(
+        db: &StoreSql,
+        call: &StoreCall<'_>,
+        declarations: Vec<SyncedTable>,
+        schema: Schema,
+    ) -> Result<Self, DbError> {
         let mut declarations = crate::file_table::synced(&declarations);
         for declaration in &mut declarations {
             let table = &schema.tables[&declaration.name.to_ascii_lowercase()];

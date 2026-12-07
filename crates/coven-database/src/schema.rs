@@ -12,12 +12,13 @@ use sqlive::Affinity;
 #[path = "schema_collation.rs"]
 mod collation;
 
+#[derive(Clone)]
 pub(crate) struct Schema {
     objects: BTreeMap<(String, String), SchemaObject>,
     pub(crate) tables: BTreeMap<String, TableSchema>,
 }
 
-#[derive(Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 struct SchemaObject {
     table: String,
     sql: Option<String>,
@@ -33,7 +34,7 @@ impl SchemaObject {
     }
 }
 
-#[derive(serde::Serialize, serde::Deserialize)]
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub(crate) struct TableSchema {
     pub(crate) name: String,
     pub(crate) sql: String,
@@ -73,7 +74,7 @@ impl TableSchema {
     }
 }
 
-#[derive(serde::Serialize, serde::Deserialize)]
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub(crate) struct SchemaColumn {
     pub(crate) name: String,
     pub(crate) kind: String,
@@ -85,7 +86,7 @@ pub(crate) struct SchemaColumn {
     pub(crate) collation: String,
 }
 
-#[derive(serde::Serialize, serde::Deserialize)]
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub(crate) struct SchemaIndex {
     pub(crate) name: String,
     pub(crate) sql: Option<String>,
@@ -94,7 +95,7 @@ pub(crate) struct SchemaIndex {
     pub(crate) collations: Vec<String>,
 }
 
-#[derive(serde::Serialize, serde::Deserialize)]
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub(crate) struct SchemaForeignKey {
     pub(crate) target: String,
     pub(crate) columns: Vec<String>,
@@ -159,6 +160,13 @@ impl Schema {
     /// into `coven_files` that takes its row out, as restrict does, when its
     /// file is gone. SQLite knows nothing of these keys; coven checks them.
     pub(crate) fn read(db: &StoreSql, files: &[(String, String)]) -> Result<Self, DbError> {
+        Ok(Self::listed(db)?.with_files(files))
+    }
+
+    /// The app's schema and coven's files table as SQLite lists them, with
+    /// no file references: one read serves each set of references
+    /// [`Self::with_files`] then adds.
+    pub(crate) fn listed(db: &StoreSql) -> Result<Self, DbError> {
         let objects = db.query(
             "SELECT type, name, tbl_name, sql FROM main.sqlite_schema WHERE name NOT GLOB 'sqlite_*' AND substr(lower(name),1,7) != '_coven_' ORDER BY type, name",
             [], |row| Ok(((row.get::<_, String>(0)?, row.get::<_, String>(1)?), SchemaObject { table: row.get(2)?, sql: row.get(3)? })),
@@ -186,8 +194,14 @@ impl Schema {
             crate::internal_schema::FILES.into(),
             table(db, crate::internal_schema::FILES, sql, &objects)?,
         );
+        Ok(Self { objects, tables })
+    }
+
+    /// This schema with each of `files`, a table and column, read as a
+    /// reference to a file (§17.2).
+    pub(crate) fn with_files(mut self, files: &[(String, String)]) -> Self {
         for (table_name, column) in files {
-            let Some(table) = tables.get_mut(&table_name.to_ascii_lowercase()) else {
+            let Some(table) = self.tables.get_mut(&table_name.to_ascii_lowercase()) else {
                 continue;
             };
             let Some(column) = table
@@ -200,7 +214,7 @@ impl Schema {
             };
             table.foreign_keys.push(SchemaForeignKey::file(column));
         }
-        Ok(Self { objects, tables })
+        self
     }
 
     pub(crate) fn foreign_key(
