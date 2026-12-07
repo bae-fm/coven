@@ -28,19 +28,39 @@ pub(crate) struct Crate<'a> {
 #[derive(Clone, Debug)]
 pub(crate) struct Resolved {
     pub(crate) name: String,
-    pub(crate) returns: Returns,
+    /// What its function returns of the rows.
+    pub(crate) rows: Rows,
     /// Its fields but the list, which, in a record with a list, make its
     /// head.
     pub(crate) fields: Vec<Typed>,
-    /// The list field's name and the record of each row.
-    pub(crate) list: Option<(String, Box<Resolved>)>,
+}
+
+/// What a resolved record's function returns of the rows.
+#[derive(Clone, Debug)]
+pub(crate) enum Rows {
+    /// A fragment's record: one for each row of the fragment.
+    Each,
+    /// A read's record for each row.
+    Many,
+    /// A read's record of at most one row, or, with a list, of the head of
+    /// the first row and the list of every row: the list field's name and
+    /// the record of each row.
+    AtMostOne { list: Option<(String, Box<Resolved>)> },
 }
 
 impl Resolved {
+    /// Its list field's name and the record of each row, when it has one.
+    pub(crate) fn list(&self) -> Option<&(String, Box<Resolved>)> {
+        match &self.rows {
+            Rows::AtMostOne { list } => list.as_ref(),
+            Rows::Each | Rows::Many => None,
+        }
+    }
+
     /// Each record it declares: itself, and its list's record.
     pub(crate) fn declared(&self) -> Vec<&Resolved> {
         let mut records = vec![self];
-        if let Some((_, item)) = &self.list {
+        if let Some((_, item)) = self.list() {
             records.push(item);
         }
         records
@@ -51,7 +71,7 @@ impl Resolved {
     pub(crate) fn shape(&self, path: &dyn Fn(&str) -> String) -> RecordShape {
         let mut shape: RecordShape =
             self.fields.iter().map(|field| (field.name.clone(), field.ty.0.clone())).collect();
-        if let Some((name, item)) = &self.list {
+        if let Some((name, item)) = self.list() {
             shape.push((name.clone(), format!("Vec<{}>", path(&item.name))));
         }
         shape
@@ -194,7 +214,12 @@ impl Resolver<'_> {
             }
             fields.push(typed);
         }
-        Ok(Resolved { name, returns, fields, list })
+        let rows = match returns {
+            Returns::Each => Rows::Each,
+            Returns::Many => Rows::Many,
+            Returns::AtMostOne => Rows::AtMostOne { list },
+        };
+        Ok(Resolved { name, rows, fields })
     }
 
     /// Whether a head field takes only spreads, which each row repeats.

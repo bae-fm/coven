@@ -6,9 +6,9 @@ use quote::{format_ident, quote};
 use syn::Ident;
 
 use super::choice::ChoiceParameter;
-use super::header::{Choice, FieldType, Header, Parameter, Returns, RustType, Shape};
+use super::header::{Choice, FieldType, Header, Parameter, RustType, Shape};
 use super::model::{Field, FieldName, MacrosCrate, Reading};
-use super::record::{Access, RecordShape, Resolved, Typed, Value};
+use super::record::{Access, RecordShape, Resolved, Rows, Typed, Value};
 
 /// The identifier of a name the header's parser read as one.
 fn ident(name: &str) -> Ident {
@@ -484,8 +484,8 @@ pub(crate) fn read_records(
     let row_name = format_ident!("{}Row", header.name);
     let record = record_path(paths, &resolved.name);
     let result = path(paths.macros, "sqlive_reads::SqliteResult");
-    let (returns, body) = match (resolved.returns, &resolved.list) {
-        (Returns::AtMostOne, Some((list, item))) => {
+    let (returns, body) = match &resolved.rows {
+        Rows::AtMostOne { list: Some((list, item)) } => {
             let item_path = record_path(paths, &item.name);
             let item_build = build(item, paths, Moves::Last);
             // The head clones each value of the first row, and the list then
@@ -503,7 +503,7 @@ pub(crate) fn read_records(
             };
             (quote!(Option<#record>), body)
         }
-        (Returns::AtMostOne, None) => {
+        Rows::AtMostOne { list: None } => {
             let at_most_one = path(paths.macros, "at_most_one");
             let build = build(resolved, paths, Moves::Last);
             let body = quote! {
@@ -512,14 +512,14 @@ pub(crate) fn read_records(
             };
             (quote!(Option<#record>), body)
         }
-        (Returns::Many, _) => {
+        Rows::Many => {
             let build = build(resolved, paths, Moves::Last);
             let body = quote! {
                 rows.into_iter().map(|row| -> #result<#record> { Ok(#build) }).collect()
             };
             (quote!(Vec<#record>), body)
         }
-        (Returns::Each, _) => unreachable!("a read's record is Vec or Option"),
+        Rows::Each => unreachable!("a read's record is Vec or Option"),
     };
     let doc = format!("Builds the record `{}` of the read's rows.", resolved.name);
     quote! {
@@ -620,7 +620,10 @@ fn value(
     moved: &mut dyn Iterator<Item = bool>,
     paths: &RecordPaths<'_>,
 ) -> TokenStream {
-    let mut access = |access: &Access| read_access(access, moved.next().unwrap_or(false));
+    let mut access = |access: &Access| {
+        let moved = moved.next().expect("a move for each access that the record's fields read");
+        read_access(access, moved)
+    };
     let not_null = path(paths.macros, "not_null");
     match &field.value {
         Value::Same(taken) => access(taken),
