@@ -12,7 +12,7 @@ use std::sync::OnceLock;
 fn compiled(sql: &'static str) -> CompiledStatement<Writer> {
     let probe = sqlive::SchemaProbe::open(&[NOTES.to_owned()], &[], &[]).unwrap();
     let plan = probe.compiled_footprint(sql).unwrap().unwrap().encode();
-    CompiledStatement::new(sql, Box::leak(plan.into_boxed_str()))
+    CompiledStatement::new(sql, plan.leak())
 }
 
 /// The ids of the notes titled `title`, as an app's build compiles the read.
@@ -38,7 +38,7 @@ impl Returning for Titled {
 
 impl Read for Titled {
     type Handle = Writer;
-    const FOOTPRINT: &'static str = "";
+    const FOOTPRINT: &'static [u8] = b"";
 
     fn compiled() -> CompiledStatement<Writer> {
         static COMPILED: OnceLock<CompiledStatement<Writer>> = OnceLock::new();
@@ -67,7 +67,7 @@ impl Returning for Counted {
 
 impl Read for Counted {
     type Handle = Writer;
-    const FOOTPRINT: &'static str = "";
+    const FOOTPRINT: &'static [u8] = b"";
 
     fn compiled() -> CompiledStatement<Writer> {
         static COMPILED: OnceLock<CompiledStatement<Writer>> = OnceLock::new();

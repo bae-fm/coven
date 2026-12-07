@@ -161,7 +161,7 @@ pub(crate) fn read(
     header: &Header,
     sql: &str,
     handle: Handle,
-    footprint: &str,
+    footprint: &[u8],
     fields: &[Field],
     exported: bool,
     macros: &MacrosCrate,
@@ -182,7 +182,7 @@ pub(crate) fn write(header: &Header, sql: &str, fields: &[Field], macros: &Macro
 enum Form<'a> {
     /// A read, whose items are `pub` when `exported`, with the handle that
     /// runs it and its footprint.
-    Read { exported: bool, handle: Handle, footprint: &'a str },
+    Read { exported: bool, handle: Handle, footprint: &'a [u8] },
     /// A write.
     Write,
 }
@@ -238,13 +238,13 @@ fn statement(
                     Handle::ReadOnly => format_ident!("ReadOnly"),
                 };
                 let handles = path(macros, "sqlive_reads");
-                let footprint = Literal::string(footprint);
+                let footprint = Literal::byte_string(footprint);
                 let read_trait = path(macros, "Read");
                 quote! {
                     impl #lifetime #read_trait for #params_name #lifetime {
                         type Handle = #handles::#handle;
 
-                        const FOOTPRINT: &'static str = #footprint;
+                        const FOOTPRINT: &'static [u8] = #footprint;
                     }
                 }
             }

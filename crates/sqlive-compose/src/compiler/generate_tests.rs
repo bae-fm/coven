@@ -38,7 +38,7 @@ fn a_read_binds_its_request_by_name() {
         &header,
         "SELECT 1",
         Handle::ReadOnly,
-        "{}",
+        b"{}",
         &[field("n", "i64", Reading::Value, 0)],
         true,
         &macros(),
@@ -55,7 +55,7 @@ fn a_read_implements_the_statement_traits_a_store_takes() {
         &header,
         "SELECT 1",
         Handle::ReadOnly,
-        "the footprint",
+        b"the footprint",
         &[field("n", "i64", Reading::Value, 0)],
         true,
         &macros(),
@@ -65,7 +65,7 @@ fn a_read_implements_the_statement_traits_a_store_takes() {
         "{code}"
     );
     assert!(code.contains("impl :: sqlive_compose :: generated :: Read for PageParams"), "{code}");
-    assert!(code.contains("const FOOTPRINT : & 'static str = \"the footprint\""), "{code}");
+    assert!(code.contains("const FOOTPRINT : & 'static [u8] = b\"the footprint\""), "{code}");
     assert!(code.contains("type Row = PageRow"), "{code}");
     syn::parse_file(&code).unwrap();
 }
@@ -77,7 +77,7 @@ fn a_reads_request_and_row_have_no_functions_beside_the_traits() {
         &header,
         "SELECT 1",
         Handle::ReadOnly,
-        "{}",
+        b"{}",
         &[field("n", "i64", Reading::Value, 0)],
         true,
         &macros(),
@@ -111,9 +111,9 @@ fn a_name_that_cannot_be_an_identifier_is_refused() {
 fn a_read_in_a_private_module_has_no_pub_item() {
     let header = parse(CallKind::Read, quote!(Page(a: i64), r#"SELECT 1"#)).unwrap();
     let fields = [field("n", "i64", Reading::Value, 0)];
-    let private = read(&header, "SELECT 1", Handle::ReadOnly, "{}", &fields, false, &macros());
+    let private = read(&header, "SELECT 1", Handle::ReadOnly, b"{}", &fields, false, &macros());
     assert_eq!(private.matches("pub").count(), private.matches("pub (crate)").count(), "{private}");
-    let exported = read(&header, "SELECT 1", Handle::ReadOnly, "{}", &fields, true, &macros());
+    let exported = read(&header, "SELECT 1", Handle::ReadOnly, b"{}", &fields, true, &macros());
     assert!(!exported.contains("pub (crate)"), "{exported}");
     syn::parse_file(&private).unwrap();
 }
@@ -125,7 +125,7 @@ fn a_row_derives_clone_partial_eq_and_debug() {
         &header,
         "SELECT 1",
         Handle::ReadOnly,
-        "{}",
+        b"{}",
         &[field("n", "i64", Reading::Value, 0)],
         true,
         &macros(),

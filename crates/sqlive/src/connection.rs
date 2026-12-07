@@ -948,7 +948,7 @@ impl<P: Policy> HostSql<P> {
 #[derive(Clone, Copy)]
 enum AppRead<'a> {
     Sql(&'a str),
-    Compiled { sql: &'static str, footprint: &'static str },
+    Compiled { sql: &'static str, footprint: &'static [u8] },
 }
 
 /// What records a write transaction's changes for live queries: the

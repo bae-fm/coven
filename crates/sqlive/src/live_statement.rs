@@ -20,7 +20,7 @@ pub struct LiveStatement<'a> {
 #[derive(Clone, Copy, Debug)]
 enum Source<'a> {
     App(&'a str),
-    Compiled { sql: &'static str, footprint: &'static str },
+    Compiled { sql: &'static str, footprint: &'static [u8] },
     Host(&'a str),
 }
 

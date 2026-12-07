@@ -148,7 +148,7 @@ pub(crate) fn compiled(
 ) -> Option<crate::CompiledStatement<crate::Writer>> {
     let footprint = probe.compiled_footprint(sql).unwrap().ok()?.encode();
     let sql: &'static str = Box::leak(sql.to_owned().into_boxed_str());
-    Some(crate::CompiledStatement::new(sql, Box::leak(footprint.into_boxed_str())))
+    Some(crate::CompiledStatement::new(sql, footprint.leak()))
 }
 
 /// The bugs a test's handle hands its sink.

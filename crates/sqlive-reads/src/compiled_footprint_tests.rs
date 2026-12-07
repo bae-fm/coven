@@ -18,10 +18,10 @@ fn compiled(probe: &SchemaProbe, sql: &str) -> CompiledFootprint {
     probe.compiled_footprint(sql).unwrap().unwrap()
 }
 
-/// A footprint read back from its text narrows as the footprint built: its constants,
-/// an infinity among them, its join and its parameter.
+/// A footprint read back from its encoded bytes narrows as the footprint
+/// built: its constants, an infinity among them, its join and its parameter.
 #[test]
-fn a_footprint_read_back_from_its_text_narrows_as_it_did() {
+fn a_footprint_read_back_from_its_bytes_narrows_as_it_did() {
     let probe = probe(SCHEMA);
     let footprint = compiled(&probe, TRACKS_OF);
     let decoded = CompiledFootprint::decode(&footprint.encode()).unwrap();
@@ -31,6 +31,38 @@ fn a_footprint_read_back_from_its_text_narrows_as_it_did() {
         "releases at line 1, column 38: keyed by id\n\
          tracks at line 1, column 21: keyed by release_id"
     );
+}
+
+/// A footprint's encoded bytes are its JSON text compressed with zstd.
+#[test]
+fn a_footprint_is_encoded_as_compressed_json() {
+    let encoded = compiled(&probe(SCHEMA), TRACKS_OF).encode();
+    let text = zstd::decode_all(&*encoded).unwrap();
+    assert!(text.starts_with(br#"{"sources":"#));
+    assert!(encoded.len() < text.len(), "{} of {}", encoded.len(), text.len());
+}
+
+/// Damaged bytes fail to decode: a changed checksum or content, a cut frame,
+/// the text with no compression, and no bytes at all.
+#[test]
+fn a_damaged_footprint_fails_to_decode() {
+    let encoded = compiled(&probe(SCHEMA), TRACKS_OF).encode();
+    let flipped = |at: usize| {
+        let mut bytes = encoded.clone();
+        bytes[at] ^= 1;
+        bytes
+    };
+    let damaged = [
+        flipped(encoded.len() - 1),
+        flipped(encoded.len() / 2),
+        encoded[..encoded.len() / 2].to_vec(),
+        zstd::decode_all(&*encoded).unwrap(),
+        Vec::new(),
+    ];
+    for bytes in damaged {
+        let error = CompiledFootprint::decode(&bytes).err().expect("damaged bytes");
+        assert!(error.to_string().starts_with("sqlive can't decode a compiled footprint: "));
+    }
 }
 
 /// A compiled footprint says which tables and views its statement reads,

@@ -1609,7 +1609,7 @@ pub enum DbError {
     /// fingerprint: one is no fingerprint this coven's sqlive writes, or two
     /// give one entry otherwise (§4.2).
     UnusableFingerprint(sqlive::UnusableFingerprint),
-    /// A compiled read's footprint is no text this coven's sqlive writes:
+    /// A compiled read's footprint isn't one this coven's sqlive writes:
     /// the app's build compiled the read with another version of it (§4).
     UndecodableFootprint(sqlive::UndecodableFootprint),
     /// SQLite kept another journal mode instead of WAL (§4).
@@ -4457,7 +4457,9 @@ pub trait SqlRead {
     /// Every row of a `CompiledStatement`, mapped by the caller: a read's SQL
     /// with the footprint its compiler built, as `coven::Read`'s
     /// `compiled` gives it, whose type names the kind of handle that runs it
-    /// (sqlive-compose's spec, section 9). sqlive builds no footprint for it (sqlive's spec,
+    /// (sqlive-compose's spec, section 9). sqlive builds no footprint for it:
+    /// the app carries the footprint compressed, and the store decompresses and
+    /// decodes it once, when the statement first runs (sqlive's spec,
     /// section 4). It fails with `CompiledSchemaUnchecked` on a store opened
     /// without the app's schema fingerprint (`CovenBuilder::compiled_schema`),
     /// whose open so never checked that the footprint holds.

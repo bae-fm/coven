@@ -43,7 +43,7 @@ pub trait Read: Returning {
 
     /// The read's footprint, built against the app's schema and encoded
     /// (`sqlive_reads::CompiledFootprint`).
-    const FOOTPRINT: &'static str;
+    const FOOTPRINT: &'static [u8];
 
     /// The read's statement with its footprint, which sqlive runs with no
     /// footprint of its own to build.

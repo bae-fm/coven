@@ -54,7 +54,7 @@ pub(crate) struct KeptStatements {
     /// from then on.
     checked: Arc<AtomicBool>,
     /// The footprints of the compiled statements, decoded, by the address of
-    /// the footprint's text: equal texts at two addresses give equal
+    /// the footprint's bytes: equal bytes at two addresses give equal
     /// footprints. They hold true of the schema the check passed on, which
     /// stays while the database is open, so no schema keys them. No bound
     /// keeps them: an app compiles a fixed set of statements.
@@ -221,15 +221,15 @@ impl KeptStatements {
         SchemaChecked(Arc::clone(&self.checked))
     }
 
-    /// The compiled footprint whose text is `text`, which `decode` decodes
+    /// The compiled footprint whose bytes are `encoded`, which `decode` decodes
     /// when no connection has yet. Two connections that decode one footprint
     /// at once each do, and the first kept is the database's.
     fn compiled(
         &self,
-        text: &'static str,
+        encoded: &'static [u8],
         decode: impl FnOnce() -> rusqlite::Result<Footprint>,
     ) -> rusqlite::Result<Arc<Footprint>> {
-        let address = text.as_ptr() as usize;
+        let address = encoded.as_ptr() as usize;
         if let Some(footprint) = lock_unpoisoned(&self.compiled).get(&address) {
             return Ok(Arc::clone(footprint));
         }
@@ -560,7 +560,7 @@ impl<P: Policy> HostSql<P> {
     /// key the database doesn't hold.
     pub(super) fn compiled_footprint(
         &self,
-        encoded: &'static str,
+        encoded: &'static [u8],
     ) -> rusqlite::Result<Arc<Footprint>> {
         let failed = |error: PolicyError<P>| rusqlite::Error::UserFunctionError(Box::new(error));
         if !self.app_statements.kept.checked.load(Ordering::Acquire) {

@@ -15,9 +15,11 @@ test-utils = []
 [dependencies]
 rusqlite = { workspace = true, features = ["blob", "functions", "collation", "column_metadata"] }
 sqlite3-parser.workspace = true
-# A compiled footprint's text, and a schema fingerprint's.
+# A compiled footprint's JSON, and a schema fingerprint's.
 serde = { workspace = true, features = ["derive", "rc"] }
 serde_json.workspace = true
+# A compiled footprint's compression.
+zstd.workspace = true
 # A schema fingerprint's digest of each object's SQL.
 hex.workspace = true
 sha2.workspace = true

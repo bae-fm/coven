@@ -152,8 +152,9 @@ the statement writes. `SchemaProbe::table_columns` lists a table's columns with 
 returns the `ReadReport` that says what a live query of the statement depends on
 in each table: the rows one value fixes, the rows a lookup finds, or every row,
 with the reason. `SchemaProbe::compiled_footprint` builds the statement's footprint,
-which the program ships with the statement as a `CompiledStatement` and runs
-with `HostSql::app_query_compiled`, so sqlive builds no footprint as the program runs.
+which the program ships compressed with the statement, as a `CompiledStatement`,
+and runs with `HostSql::app_query_compiled`, so sqlive builds no footprint as the
+program runs.
 `SchemaProbe::fingerprint` gives the schema's fingerprint: each table, index,
 view, trigger, function and collation the probe holds. The program ships it too,
 and passes it to `HostSql::check_compiled_schema`, which refuses a database

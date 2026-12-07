@@ -265,7 +265,7 @@ async fn a_before_commit_function_runs_a_compiled_read_in_the_migration() {
     const COUNTED: &str = "SELECT count(*) FROM local_rows";
     let probe = sqlive::SchemaProbe::open(&[NOTES.to_owned()], &[], &[]).unwrap();
     let footprint = probe.compiled_footprint(COUNTED).unwrap().unwrap().encode();
-    let statement = sqlive::CompiledStatement::new(COUNTED, Box::leak(footprint.into_boxed_str()));
+    let statement = sqlive::CompiledStatement::new(COUNTED, footprint.leak());
     let counts = Arc::new(Mutex::new(Vec::new()));
     let seen = Arc::clone(&counts);
     let store = TestStore::new();

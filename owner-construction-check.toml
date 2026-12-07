@@ -1989,6 +1989,17 @@ homes = [
 kind = "content digests (sha2)"
 crates = ["sha2"]
 
+[[capabilities]]
+name = "compression"
+homes = [
+    # Compresses and decompresses a compiled footprint.
+    "crates/sqlive-reads/src/compiled_footprint.rs",
+]
+
+[[capabilities.gates]]
+kind = "compression (zstd)"
+crates = ["zstd"]
+
 # SQLite's homes. The typed lint clippy::sqlite_outside_its_homes keeps
 # rusqlite's items and raw handles in them; the database rule keeps SQL on
 # coven's own tables there.

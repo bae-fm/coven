@@ -33,7 +33,9 @@ fn shipped_footprint(code: &str) -> sqlive_reads::ReadReport {
         .find_map(|item| match item {
             syn::ImplItem::Const(constant) if constant.ident == "FOOTPRINT" => match &constant.expr
             {
-                syn::Expr::Lit(syn::ExprLit { lit: syn::Lit::Str(text), .. }) => Some(text.value()),
+                syn::Expr::Lit(syn::ExprLit { lit: syn::Lit::ByteStr(bytes), .. }) => {
+                    Some(bytes.value())
+                }
                 _ => None,
             },
             _ => None,

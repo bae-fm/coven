@@ -34,7 +34,7 @@ const PANTRY: &str = "SELECT title FROM notes WHERE id = :id";
 fn compiled() -> sqlive::CompiledStatement<crate::Writer> {
     let probe = sqlive::SchemaProbe::open(&[NOTES.to_owned()], &[], &[]).unwrap();
     let plan = probe.compiled_footprint(PANTRY).unwrap().unwrap().encode();
-    sqlive::CompiledStatement::new(PANTRY, Box::leak(plan.into_boxed_str()))
+    sqlive::CompiledStatement::new(PANTRY, plan.leak())
 }
 
 fn compiled_title(
@@ -101,7 +101,7 @@ impl sqlive_compose::Returning for TitleOf {
 impl sqlive_compose::Read for TitleOf {
     type Handle = crate::Writer;
 
-    const FOOTPRINT: &'static str = "";
+    const FOOTPRINT: &'static [u8] = b"";
 
     fn compiled() -> sqlive::CompiledStatement<crate::Writer> {
         compiled()

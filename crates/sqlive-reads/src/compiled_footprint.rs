@@ -2,7 +2,8 @@
 //! that sqlive reads no SQL when a live query first runs the statement
 //! (SPEC.md section 4). The footprint holds true of a database whose open
 //! found its schema to be the one the compiler built it against
-//! (`SchemaFingerprint`), so it carries no schema of its own.
+//! (`SchemaFingerprint`), so it carries no schema of its own. The program
+//! ships each footprint compressed: its JSON text as one zstd frame.
 
 use std::collections::BTreeSet;
 use std::fmt;
@@ -24,13 +25,13 @@ pub struct CompiledStatement<H> {
     /// The statement.
     pub sql: &'static str,
     /// Its footprint, encoded.
-    pub footprint: &'static str,
+    pub footprint: &'static [u8],
     handle: PhantomData<H>,
 }
 
 impl<H> CompiledStatement<H> {
     /// The read of `sql`, whose footprint `footprint` encodes.
-    pub const fn new(sql: &'static str, footprint: &'static str) -> Self {
+    pub const fn new(sql: &'static str, footprint: &'static [u8]) -> Self {
         Self { sql, footprint, handle: PhantomData }
     }
 }
@@ -51,7 +52,12 @@ pub struct Unanalyzable {
     pub why: String,
 }
 
-/// A compiled footprint's text that this sqlive can't decode.
+/// The zstd level a footprint is compressed at. The compiler runs in an app's
+/// build, again after each change of a crate, and zstd's higher levels take
+/// several times as long for a few percent less.
+const COMPRESSION_LEVEL: i32 = 9;
+
+/// A compiled footprint's bytes that this sqlive can't decode.
 #[derive(Debug)]
 pub struct UndecodableFootprint(String);
 
@@ -87,19 +93,26 @@ impl CompiledFootprint {
         Ok(Ok(Self { footprint, reads }))
     }
 
-    /// The footprint's text, which `decode` reads back.
-    pub fn encode(&self) -> String {
-        serde_json::to_string(&self.footprint)
-            .expect("a footprint holds only strings, numbers and lists")
+    /// The footprint as the program ships it, which `decode` reads back: its
+    /// JSON text, compressed as one zstd frame that ends with a checksum of
+    /// the text.
+    pub fn encode(&self) -> Vec<u8> {
+        let text = serde_json::to_vec(&self.footprint)
+            .expect("a footprint holds only strings, numbers and lists");
+        compress(&text).expect("zstd compresses any bytes in memory")
     }
 
-    /// The footprint `text` encodes.
+    /// The footprint `encoded` holds.
     ///
     /// # Errors
     ///
-    /// Fails when `text` is no footprint this sqlive's `encode` writes.
-    pub fn decode(text: &str) -> Result<Footprint, UndecodableFootprint> {
-        serde_json::from_str(text).map_err(|error| UndecodableFootprint(error.to_string()))
+    /// Fails when `encoded` is no footprint this sqlive's `encode` writes:
+    /// no whole zstd frame, a frame whose text doesn't match its checksum, or
+    /// a text that is no footprint.
+    pub fn decode(encoded: &[u8]) -> Result<Footprint, UndecodableFootprint> {
+        let text =
+            zstd::decode_all(encoded).map_err(|error| UndecodableFootprint(error.to_string()))?;
+        serde_json::from_slice(&text).map_err(|error| UndecodableFootprint(error.to_string()))
     }
 
     /// Whether the statement reads the table or view `name`, itself or
@@ -113,6 +126,13 @@ impl CompiledFootprint {
     pub fn report(&self) -> ReadReport {
         ReadReport::of(&self.footprint)
     }
+}
+
+/// `text` as one zstd frame with a checksum.
+fn compress(text: &[u8]) -> std::io::Result<Vec<u8>> {
+    let mut compressor = zstd::bulk::Compressor::new(COMPRESSION_LEVEL)?;
+    compressor.include_checksum(true)?;
+    compressor.compress(text)
 }
 
 /// A float in a footprint's text, as its bits: JSON's numbers hold no infinity.

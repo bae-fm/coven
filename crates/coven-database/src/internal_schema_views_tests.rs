@@ -564,7 +564,7 @@ async fn a_store_finds_what_a_build_found_in_every_readable_table_and_view() {
     for name in coven_schema::READABLE {
         let sql: &'static str = Box::leak(format!("SELECT count(*) FROM {name}").into_boxed_str());
         let footprint = probe.compiled_footprint(sql).unwrap().expect(name).encode();
-        let statement = sqlive::CompiledStatement::new(sql, Box::leak(footprint.into_boxed_str()));
+        let statement = sqlive::CompiledStatement::new(sql, footprint.leak());
         let mut query: crate::LiveQuery<_, DbError> =
             db.subscribe(crate::test_utils::LiveSql::compiled(statement, |r| r.get::<_, i64>(0)));
         let answer = query.next_inline().await.unwrap();

@@ -638,11 +638,15 @@ A build tool can read a statement's SQL instead, before the program runs, as the
 compiler of [sqlive-compose](../sqlive-compose/SPEC.md) does for each read it
 composes. `SchemaProbe::compiled_footprint` builds the statement's footprint
 (below) against the app's schema, and `CompiledFootprint::encode` gives the
-footprint as text, which the program ships beside the statement. A *compiled
-statement* (`CompiledStatement<H>`) is the SQL with that text, and the host runs
-it with `app_query_compiled`, or in a live query's run as
-`LiveStatement::compiled`. sqlive builds no footprint for it, so a live query's
-first run of the statement costs what its later runs do.
+footprint as bytes, which the program ships beside the statement: the
+footprint's JSON text, compressed as one zstd frame with a checksum of the
+text. A *compiled statement* (`CompiledStatement<H>`) is the SQL with those
+bytes, and the host runs it with `app_query_compiled`, or in a live query's run
+as `LiveStatement::compiled`. sqlive builds no footprint for it. A database
+decompresses and decodes each footprint when its statement first runs, in a
+live query or alone, and keeps what it decoded for the later runs on every
+connection. Two connections that first run one statement at once can each
+decode it, and the database keeps one.
 
 `H` is the kind of handle that runs the statement, `Writer` or `ReadOnly`, the
 two types sqlive gives a host that opens a database to write or only to read.
@@ -2452,7 +2456,7 @@ policy refuses with.
 | `CompiledSchemaDiffers` | the program's build compiled against a schema that shows these entries otherwise than the database does | 4 |
 | `CompiledSchemaUnchecked` | a compiled statement ran on a database whose schema no check passed | 4 |
 | `UnusableFingerprint` | the program's fingerprint texts disagree on an entry, or one is no text this sqlive's `SchemaFingerprint::encode` writes | 4 |
-| `UndecodableFootprint` | a compiled statement's footprint is no text this sqlive's `CompiledFootprint::encode` writes | 4 |
+| `UndecodableFootprint` | a compiled statement's footprint isn't one this sqlive's `CompiledFootprint::encode` writes | 4 |
 | `WalUnavailable` | SQLite kept another journal mode instead of WAL | 1 |
 | `SqliteSettingOutOfRange` | a SQLite setting is larger than SQLite can hold | 10 |
 | `Thread` | the system refused a thread of sqlive's own, for upkeep or for judging host tables' changes, so the database did not open | 3, 10 |

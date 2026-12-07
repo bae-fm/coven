@@ -13908,14 +13908,16 @@ document:
 ### F.2 Capabilities
 
 A *capability* is something outside the program's own memory: the network,
-cryptography, content digests, SQLite, the OS keychain, the current time, new
-ids, and files on disk. Each is used directly in one place only:
+cryptography, content digests, compression, SQLite, the OS keychain, the
+current time, new ids, and files on disk. Each is used directly in one place
+only:
 
 ```
 network          coven-storage's providers
 network state    coven-foundation's network watch
 cryptography     coven-crypto
 content digests  coven-crypto and sqlive-reads' schema fingerprint
+compression      sqlive-reads' compiled footprint
 SQLite           coven-database, coven-schema, sqlive and sqlive-reads
 OS keychain      coven-crypto's custody
 current time     coven-foundation's clock
@@ -13945,6 +13947,10 @@ hashes of cryptography. coven-crypto computes the digests coven keeps. The
 schema fingerprint module of sqlive-reads computes its own: it digests the SQL
 of each object in a schema (§4.2), and sqlive-reads depends on no coven crate,
 so it can't reach coven-crypto's.
+
+Compression is zstd, which only the compiled footprint module of sqlive-reads
+uses: it compresses each footprint that an app's build compiles, and
+decompresses it as the app runs.
 
 Everything else reaches a capability through the object that owns it, given to
 it when it is built. The snapshot writer never calls the system clock; it asks

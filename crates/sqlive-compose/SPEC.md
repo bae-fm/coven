@@ -1412,7 +1412,7 @@ pub trait Read: Returning {
     /// and `ReadOnly` for any other.
     type Handle;
     /// The read's footprint, built against the app's schema and encoded.
-    const FOOTPRINT: &'static str;
+    const FOOTPRINT: &'static [u8];
     /// The read's statement with its footprint.
     fn compiled() -> CompiledStatement<Self::Handle>;
 }
@@ -1424,7 +1424,8 @@ and `Read` with the read's footprint and `Handle`, sqlive's `Writer` or
 `ReadOnly`. The compiler builds the footprint as sqlive
 would when a live query first ran the read ([sqlive's
 spec](../sqlive/SPEC.md), section 4), and a store runs the read's `compiled()`
-statement, so sqlive builds no footprint as the app runs. The traits are public
+statement, so sqlive builds no footprint as the app runs. `FOOTPRINT` holds the
+footprint compressed, as sqlive encodes it. The traits are public
 whatever the visibility of the read's items.
 
 The row derives `Clone`, `PartialEq` and `Debug`, so an app can use it as its
