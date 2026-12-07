@@ -1011,6 +1011,11 @@ how the app receives them.
 - **Rowids.** In a table whose rowid isn't its primary key, the app can read the
   rowid but can't change it once the row exists. The rowid is SQLite's private
   address for the row: coven doesn't sync or watch it, and VACUUM can renumber it.
+  Coven reads which tables have such a rowid as each connection opens, and in a
+  migration it reads each table again only after a statement creates or drops
+  it, or creates or drops a virtual table whose shadow tables SQLite names after
+  it. A statement that alters a table makes coven read every table again, since
+  SQLite never reports a renamed table's new name.
 - **SQLite's flags.** Setting one of SQLite's flags also prepares every
   statement again. Coven defers foreign-key checks while it puts back and
   takes out rows (§8.4), so it sets that flag only in a transaction where it

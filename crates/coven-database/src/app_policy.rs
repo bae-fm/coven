@@ -92,11 +92,11 @@ fn changed_table(action: &PolicyAction<'_>) -> Option<TableChange> {
         AuthAction::CreateTempTable { table_name } | AuthAction::DropTempTable { table_name } => {
             (table_name, named("temp", table_name))
         }
-        // A virtual table makes shadow tables the authorizer never sees,
-        // and a renamed table's new name never reaches it either.
-        AuthAction::CreateVtable { table_name, .. }
-        | AuthAction::DropVtable { table_name, .. }
-        | AuthAction::AlterTable { table_name, .. } => (table_name, TableChange::All),
+        // A renamed table's new name never reaches the authorizer.
+        AuthAction::AlterTable { table_name, .. } => (table_name, TableChange::All),
+        // A virtual table has no rowid of its own, and its module creates
+        // and drops its shadow tables with statements of their own, which
+        // the authorizer reports as it does any other table's.
         _ => return None,
     };
     (!crate::internal_schema::reserved_name(table_name) && !table_name.starts_with("sqlite_"))

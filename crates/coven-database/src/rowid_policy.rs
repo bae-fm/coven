@@ -42,13 +42,22 @@ fn guard_rowids(
     let tables = match only {
         None => {
             let mut all = main_tables(shared, sql)?.to_vec();
-            all.extend(table_rowids(sql, None, Some("temp"))?);
+            // The temp schema's tables, by name: listing every table to
+            // find them reads each of main's again.
+            let temporary = sql.query(
+                "SELECT lower(name) FROM temp.sqlite_schema WHERE type='table'",
+                [],
+                |r| r.get::<_, String>(0),
+            )?;
+            for table in temporary {
+                all.extend(table_rowids(sql, Some(("temp", &table)))?);
+            }
             all
         }
         Some(tables) => {
             let mut found = Vec::new();
             for (schema, table) in tables {
-                found.extend(table_rowids(sql, Some((schema, table)), None)?);
+                found.extend(table_rowids(sql, Some((schema, table)))?);
             }
             found
         }
@@ -93,26 +102,28 @@ struct TableRowids {
     oid: bool,
 }
 
-/// The tables whose hidden rowid guards need deciding: those of `named` (a
-/// schema and lowercase name) or, with none, of `schema` or of main and temp.
+/// The tables whose hidden rowid guards need deciding: the one `named`, by
+/// schema and lowercase name, or with none, those of the main schema.
 fn table_rowids(
     sql: &StoreSql,
-    named: Option<(&String, &String)>,
-    schema: Option<&str>,
+    named: Option<(&str, &str)>,
 ) -> Result<Vec<TableRowids>, sqlive::Error<StoreFailure, DbError>> {
+    // `pragma_table_list` given a table's name lists that table alone, where
+    // given NULL it lists every table: one created table is read without
+    // reading the others.
     // A separate primary-key index distinguishes an ordinary rowid from
     // an INTEGER PRIMARY KEY alias, including INTEGER PRIMARY KEY DESC.
     let tables_sql = "SELECT lower(schema),lower(name),
                     EXISTS(SELECT 1 FROM pragma_table_xinfo(t.name,t.schema) WHERE lower(name)='rowid'),
                     EXISTS(SELECT 1 FROM pragma_table_xinfo(t.name,t.schema) WHERE lower(name)='_rowid_'),
                     EXISTS(SELECT 1 FROM pragma_table_xinfo(t.name,t.schema) WHERE lower(name)='oid')
-             FROM pragma_table_list AS t
-             WHERE schema IN ('main','temp') AND type IN ('table','shadow') AND wr=0
+             FROM pragma_table_list(?2) AS t
+             WHERE lower(schema)=coalesce(?1,'main')
+             AND (?2 IS NULL OR lower(name)=?2)
+             AND schema IN ('main','temp') AND type IN ('table','shadow') AND wr=0
              AND name NOT GLOB 'sqlite_*'
              AND (NOT EXISTS (SELECT 1 FROM pragma_table_xinfo(t.name,t.schema) WHERE pk>0)
-                  OR EXISTS (SELECT 1 FROM pragma_index_list(t.name,t.schema) WHERE origin='pk'))
-             AND (?1 IS NULL OR (lower(schema)=?1 AND lower(name)=?2))
-             AND (?3 IS NULL OR schema=?3)";
+                  OR EXISTS (SELECT 1 FROM pragma_index_list(t.name,t.schema) WHERE origin='pk'))";
     let read = |r: &sqlive::rusqlite::Row<'_>| {
         Ok(TableRowids {
             schema: r.get::<_, String>(0)?,
@@ -122,11 +133,8 @@ fn table_rowids(
             oid: r.get::<_, bool>(4)?,
         })
     };
-    let (schema_name, table_name) = match named {
-        Some((schema, table)) => (Some(schema.as_str()), Some(table.as_str())),
-        None => (None, None),
-    };
-    sql.query(tables_sql, [schema_name, table_name, schema], read)
+    let (schema_name, table_name) = named.unzip();
+    sql.query(tables_sql, [schema_name, table_name], read)
 }
 
 /// What the connections of one database read of its main schema's tables, kept
@@ -156,7 +164,7 @@ fn main_tables(
             return Ok(Arc::clone(tables));
         }
     }
-    let tables = Arc::new(table_rowids(sql, None, Some("main"))?);
+    let tables = Arc::new(table_rowids(sql, None)?);
     *kept = Some((cookie, Arc::clone(&tables)));
     Ok(tables)
 }

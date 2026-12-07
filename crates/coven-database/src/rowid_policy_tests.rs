@@ -40,6 +40,37 @@ async fn creating_tables_reads_each_ones_rowid_once() {
     assert!(two_hundred < 3 * hundred, "{hundred} steps for 100 tables, {two_hundred} for 200");
 }
 
+/// Creating or dropping a virtual table reads the rowids of its shadow
+/// tables, one by one as its module creates or drops each, and of no other
+/// table: bae's schema of 200 tables read every table again after each of
+/// its virtual tables.
+#[tokio::test]
+async fn a_virtual_table_reads_only_its_shadow_tables() {
+    let store = TestStore::new();
+    let db = store.builder(notes_tables(), notes_migrations()).open().await.unwrap();
+    let lists = db.inspect_writer(|writer, _| {
+        writer.batch("BEGIN").unwrap();
+        writer
+            .with_profile(|writer| {
+                writer.app_batch("CREATE VIRTUAL TABLE v USING fts5(x); DROP TABLE v")
+            })
+            .unwrap();
+        writer.batch("ROLLBACK").unwrap();
+        // SQLite traces the pragma each table read lists tables with.
+        writer
+            .profiled_statements()
+            .into_iter()
+            .filter(|statement| statement.sql.starts_with("PRAGMA table_list"))
+            .map(|statement| statement.sql)
+            .collect::<Vec<_>>()
+    });
+    db.close().await.unwrap();
+    let shadows = ["config", "content", "data", "docsize", "idx"];
+    let expected: Vec<String> =
+        shadows.iter().map(|shadow| format!("PRAGMA table_list='v_{shadow}'")).collect();
+    assert_eq!(lists, [expected.clone(), expected].concat());
+}
+
 /// Changing `temp_store` drops temporary objects, so the app's SQLite
 /// settings apply before coven's temporary rowid guards, which every
 /// connection keeps, a read-only store's too (§4). The store reports the
