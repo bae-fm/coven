@@ -5,7 +5,7 @@ use proc_macro2::{Literal, TokenStream};
 use quote::{format_ident, quote};
 use syn::Ident;
 
-use super::choice::Value;
+use super::choice::ChoiceParameter;
 use super::header::{Choice, FieldType, Header, Parameter, RustType, Shape};
 use super::model::{Field, FieldName, MacrosCrate, Reading};
 
@@ -176,15 +176,19 @@ pub(crate) fn choice(choice: &Choice, exported: bool) -> String {
     .to_string()
 }
 
-/// One statement of a read: its SQL and footprint, the statement's scope
-/// footprint as sqlive encodes it, under one value of its choice, or the
-/// read's one statement when it takes no choice.
-pub(crate) struct ReadStatement {
-    /// The value of the read's choice parameter.
-    pub(crate) value: Option<Value>,
-    /// The composed statement.
+/// The statements of a read, each SQL text with its footprint, the
+/// statement's scope footprint as sqlive encodes it.
+pub(crate) enum ReadStatements {
+    /// The one statement of a read that takes no choice.
+    One { sql: String, footprint: Vec<u8> },
+    /// A statement for each variant of the read's choice parameter.
+    Chosen { parameter: ChoiceParameter, statements: Vec<VariantStatement> },
+}
+
+/// The statement of a read under one variant of its choice.
+pub(crate) struct VariantStatement {
+    pub(crate) variant: String,
     pub(crate) sql: String,
-    /// Its footprint.
     pub(crate) footprint: Vec<u8>,
 }
 
@@ -195,7 +199,7 @@ pub(crate) struct ReadStatement {
 /// app needs to keep and compare it.
 pub(crate) fn read(
     header: &Header,
-    statements: &[ReadStatement],
+    statements: &ReadStatements,
     fields: &[Field],
     exported: bool,
     macros: &MacrosCrate,
@@ -215,7 +219,7 @@ pub(crate) fn write(header: &Header, sql: &str, fields: &[Field], macros: &Macro
 #[derive(Clone, Copy)]
 enum Form<'a> {
     /// A read, whose items are `pub` when `exported`, with its statements.
-    Read { exported: bool, statements: &'a [ReadStatement] },
+    Read { exported: bool, statements: &'a ReadStatements },
     /// A write, with its statement.
     Write { sql: &'a str },
 }
@@ -228,7 +232,7 @@ enum Texts<'a> {
     One { sql: &'a str, footprint: Option<&'a [u8]> },
     /// A read's statement for each value of its choice parameter, which
     /// binds no value.
-    Chosen { parameter: &'a Parameter, statements: &'a [ReadStatement] },
+    Chosen { parameter: &'a ChoiceParameter, statements: &'a [VariantStatement] },
 }
 
 impl<'a> Form<'a> {
@@ -236,12 +240,10 @@ impl<'a> Form<'a> {
         match self {
             Form::Write { sql } => Texts::One { sql, footprint: None },
             Form::Read { statements, .. } => match statements {
-                [ReadStatement { value: None, sql, footprint }] => {
+                ReadStatements::One { sql, footprint } => {
                     Texts::One { sql, footprint: Some(footprint) }
                 }
-                _ => {
-                    let value = statements.first().and_then(|statement| statement.value.as_ref());
-                    let parameter = &value.expect("a read with a choice has a value").parameter;
+                ReadStatements::Chosen { parameter, statements } => {
                     Texts::Chosen { parameter, statements }
                 }
             },
@@ -263,7 +265,7 @@ fn statement(header: &Header, fields: &[Field], form: Form<'_>, macros: &MacrosC
     let doc = format!("The `{}` {noun}.", header.name);
     let texts = form.texts();
     let choice = match &texts {
-        Texts::Chosen { parameter, .. } => Some(parameter.name.as_str()),
+        Texts::Chosen { parameter, .. } => Some(parameter.0.name.as_str()),
         Texts::One { .. } => None,
     };
     let parameter_names: Vec<Ident> =
@@ -310,12 +312,12 @@ fn statement(header: &Header, fields: &[Field], form: Form<'_>, macros: &MacrosC
             )
         }
         Texts::Chosen { parameter, statements } => {
-            let field = ident(&parameter.name);
+            let field = ident(&parameter.0.name);
             let values: Vec<TokenStream> = statements
                 .iter()
                 .map(|statement| {
-                    let value = statement.value.as_ref().expect("each statement has a value");
-                    value.path().parse().expect("a choice's path and a variant")
+                    let path = parameter.path(&statement.variant);
+                    path.parse().expect("a choice's path and a variant")
                 })
                 .collect();
             let sqls = statements.iter().map(|statement| Literal::string(&statement.sql));

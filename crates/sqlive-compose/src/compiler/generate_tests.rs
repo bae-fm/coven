@@ -1,5 +1,5 @@
-use super::{choice, fragment, read, ReadStatement};
-use crate::compiler::choice::Value;
+use super::{choice, fragment, read, ReadStatements, VariantStatement};
+use crate::compiler::choice::ChoiceParameter;
 use crate::compiler::header::{parse, parse_choice, CallKind, Parameter, RustType};
 use crate::compiler::model::{Field, FieldName, MacrosCrate, Reading};
 use quote::quote;
@@ -14,8 +14,8 @@ fn macros() -> MacrosCrate {
 
 /// The one statement of a read that takes no choice, `SELECT 1` with
 /// `footprint`.
-fn one(footprint: &[u8]) -> Vec<ReadStatement> {
-    vec![ReadStatement { value: None, sql: "SELECT 1".into(), footprint: footprint.to_vec() }]
+fn one(footprint: &[u8]) -> ReadStatements {
+    ReadStatements::One { sql: "SELECT 1".into(), footprint: footprint.to_vec() }
 }
 
 #[test]
@@ -147,13 +147,18 @@ fn a_read_with_a_choice_gives_the_sql_and_footprint_of_the_choices_value() {
     let header =
         parse(CallKind::Read, quote!(Page(sort: crate::Sort, a: i64), r#"SELECT 1"#)).unwrap();
     let parameter = Parameter { name: "sort".into(), ty: RustType("crate::Sort".into()) };
-    let statement = |variant: &str, sql: &str, footprint: &[u8]| ReadStatement {
-        value: Some(Value { parameter: parameter.clone(), variant: variant.into() }),
+    let statement = |variant: &str, sql: &str, footprint: &[u8]| VariantStatement {
+        variant: variant.into(),
         sql: sql.into(),
         footprint: footprint.to_vec(),
     };
-    let statements =
-        [statement("Title", "SELECT t", b"title"), statement("Number", "SELECT n", b"number")];
+    let statements = ReadStatements::Chosen {
+        parameter: ChoiceParameter(parameter),
+        statements: vec![
+            statement("Title", "SELECT t", b"title"),
+            statement("Number", "SELECT n", b"number"),
+        ],
+    };
     let fields = [field("n", "i64", Reading::Value, 0)];
     let code = read(&header, &statements, &fields, true, &macros());
     for part in [

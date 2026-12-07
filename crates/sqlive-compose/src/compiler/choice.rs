@@ -13,36 +13,29 @@ use super::lex::{self, Kind};
 /// The choices of a crate, by the Rust path of their enum.
 pub(crate) type Choices = BTreeMap<String, Choice>;
 
-/// The value of a read's choice parameter.
+/// A read's choice parameter, whose type is the choice's path as the header
+/// writes it.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct Value {
-    /// The parameter, whose type is the choice's path as the header writes
-    /// it.
-    pub(crate) parameter: Parameter,
-    /// The variant.
-    pub(crate) variant: String,
-}
+pub(crate) struct ChoiceParameter(pub(crate) Parameter);
 
-impl Value {
-    /// The value as Rust writes it: the choice's path and the variant.
-    pub(crate) fn path(&self) -> String {
-        format!("{}::{}", self.parameter.ty.0, self.variant)
+impl ChoiceParameter {
+    /// The value `variant` as Rust writes it: the choice's path and the
+    /// variant.
+    pub(crate) fn path(&self, variant: &str) -> String {
+        format!("{}::{variant}", self.0.ty.0)
     }
 
-    /// The value as an error or a warning names it, such as
+    /// The value `variant` as an error or a warning names it, such as
     /// `sort = Sort::Title`.
-    pub(crate) fn label(&self) -> String {
-        let path = &self.parameter.ty.0;
+    pub(crate) fn label(&self, variant: &str) -> String {
+        let path = &self.0.ty.0;
         let choice = path.rsplit_once("::").map_or(path.as_str(), |(_, name)| name);
-        format!("{} = {choice}::{}", self.parameter.name, self.variant)
+        format!("{} = {choice}::{variant}", self.0.name)
     }
 }
 
-/// A call's statement under one value of its choice, or its one statement
-/// when it has none.
-pub(crate) struct Chosen {
-    /// The value of the choice parameter.
-    pub(crate) value: Option<Value>,
+/// A call's SQL as one statement compiles it.
+pub(crate) struct Edited {
     /// The call's header with each marker replaced by its column, and only
     /// the parameters the statement binds.
     pub(crate) header: Header,
@@ -50,11 +43,24 @@ pub(crate) struct Chosen {
     pub(crate) edits: Vec<(Range<usize>, String)>,
 }
 
-impl Chosen {
-    /// The one statement of the call `header`, which takes no choice.
+impl Edited {
+    /// The SQL of the call `header`, which takes no choice, as it writes it.
     pub(crate) fn whole(header: &Header) -> Self {
-        Self { value: None, header: header.clone(), edits: Vec::new() }
+        Self { header: header.clone(), edits: Vec::new() }
     }
+}
+
+/// The statements of a read.
+pub(crate) enum Statements {
+    /// A read that takes no choice has one statement, its SQL as it writes
+    /// it.
+    One,
+    /// A read with a choice has a statement for each variant of the choice.
+    Chosen {
+        parameter: ChoiceParameter,
+        /// Each variant's name and statement, in the choice's order.
+        variants: Vec<(String, Edited)>,
+    },
 }
 
 /// A `{name}` marker of a call's SQL.
@@ -106,13 +112,13 @@ pub(crate) fn refuse(
     }
 }
 
-/// The statements of the read `header`: one for each value of its choice
+/// The statements of the read `header`: one for each variant of its choice
 /// parameter, whose type `choice_of` finds among the crate's choices, or its
 /// one statement when it has none.
 pub(crate) fn statements(
     header: &Header,
     choice_of: impl Fn(&Parameter) -> Option<Choice>,
-) -> Result<Vec<Chosen>, Cause> {
+) -> Result<Statements, Cause> {
     let concerns = || header.name.clone();
     let choices = choices(header, choice_of);
     let markers = markers(&header.sql);
@@ -131,7 +137,7 @@ pub(crate) fn statements(
         return Err(Cause::NotAChoice { concerns: concerns(), parameter: marker.name.clone() });
     }
     let Some((parameter, choice)) = found else {
-        return Ok(vec![Chosen::whole(header)]);
+        return Ok(Statements::One);
     };
     if markers.is_empty() {
         return Err(Cause::UnusedChoice {
@@ -148,7 +154,7 @@ pub(crate) fn statements(
     }
     let parameters: Vec<Parameter> =
         header.parameters.iter().filter(|other| other.name != parameter.name).cloned().collect();
-    let chosen = choice
+    let variants = choice
         .variants
         .iter()
         .map(|variant| {
@@ -157,12 +163,11 @@ pub(crate) fn statements(
                 .map(|marker| (marker.range.clone(), variant.column.clone()))
                 .collect();
             let sql = lex::apply(&header.sql, &edits);
-            let value = Value { parameter: (*parameter).clone(), variant: variant.name.clone() };
             let header = Header { sql, parameters: parameters.clone(), ..header.clone() };
-            Chosen { value: Some(value), header, edits }
+            (variant.name.clone(), Edited { header, edits })
         })
         .collect();
-    Ok(chosen)
+    Ok(Statements::Chosen { parameter: ChoiceParameter((*parameter).clone()), variants })
 }
 
 #[cfg(test)]
