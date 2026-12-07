@@ -14,9 +14,9 @@
 //! transaction's snapshot saw it, and a change runs again each live query
 //! that reads what changed.
 
-use crate::internal_schema::retry_effect::RetryColumns;
+use crate::internal_schema::retry_effect::StoredCooldown;
 use crate::internal_schema::sync_status::columns;
-use crate::{DbError, PassMove, RecordedLocation, RetryState, StoredLocation};
+use crate::{DbError, PassMove, RecordedLocation, RetryState, RetrySync, StoredLocation};
 use coven_foundation::locks::lock_unpoisoned;
 use sqlive::{HostTables, SqlValue};
 use std::sync::{Arc, Mutex};
@@ -40,9 +40,32 @@ struct Shared {
 #[derive(Clone)]
 struct SyncRun {
     location: RecordedLocation<StoredLocation>,
-    retry: RetryColumns,
-    moved: Option<PassMove>,
-    halted: bool,
+    planning: Planning,
+    /// A failure only new credentials, an update or a reset can clear holds
+    /// every pass.
+    held: bool,
+    pass: Pass,
+}
+
+/// Whether a started connection will plan, as the row holds it.
+#[derive(Clone, Copy)]
+enum Planning {
+    /// None will.
+    Stopped,
+    /// One will, and a provider cooldown may hold every pass until its end.
+    Started { cooling_until: Option<StoredCooldown> },
+}
+
+/// What the running pass does, as the row holds it.
+#[derive(Clone, Copy)]
+enum Pass {
+    /// No pass moves.
+    Idle,
+    /// The running pass moved this last.
+    Moved(PassMove),
+    /// A store-wide worker's panic halted sync until the store reopens, so
+    /// no pass moves.
+    Halted,
 }
 
 impl SyncRun {
@@ -52,17 +75,36 @@ impl SyncRun {
             |text: Option<&str>| text.map_or(SqlValue::Null, |text| SqlValue::Text(text.into()));
         let flag = |flag: bool| SqlValue::Integer(flag.into());
         let (storage, stored) = columns(&self.location);
+        let (syncing, cooling_until) = match self.planning {
+            Planning::Stopped => (false, None),
+            Planning::Started { cooling_until } => (true, cooling_until),
+        };
+        let moved = match self.pass {
+            Pass::Moved(moved) => Some(moved.column()),
+            Pass::Idle | Pass::Halted => None,
+        };
         vec![
             SqlValue::Integer(1),
             SqlValue::Text(storage.into()),
             text(stored.map(|stored| stored.provider.as_str())),
             text(stored.map(|stored| stored.location.as_str())),
-            flag(self.retry.syncing),
-            flag(self.retry.held),
-            self.retry.cooling_until.map_or(SqlValue::Null, SqlValue::Integer),
-            text(self.moved.map(PassMove::column)),
-            flag(self.halted),
+            flag(syncing),
+            flag(self.held),
+            cooling_until.map_or(SqlValue::Null, |end| SqlValue::Integer(end.millis())),
+            text(moved),
+            flag(matches!(self.pass, Pass::Halted)),
         ]
+    }
+
+    /// What decides the person's retry, as the row holds it.
+    fn retry(&self) -> RetryState {
+        let sync = match self.planning {
+            Planning::Stopped => RetrySync::Stopped,
+            Planning::Started { cooling_until } => {
+                RetrySync::Started { cooling_until: cooling_until.map(StoredCooldown::time) }
+            }
+        };
+        RetryState { sync, held: self.held }
     }
 }
 
@@ -72,9 +114,9 @@ impl SyncRunFacts {
     pub(crate) fn new(tables: HostTables) -> Self {
         let run = SyncRun {
             location: RecordedLocation::None,
-            retry: RetryColumns::NOT_STARTED,
-            moved: None,
-            halted: false,
+            planning: Planning::Stopped,
+            held: false,
+            pass: Pass::Idle,
         };
         tables.change(|rows| rows.put(TABLE, run.row()));
         Self { shared: Arc::new(Shared { tables, run: Mutex::new(run) }) }
@@ -99,39 +141,47 @@ impl SyncRunFacts {
     /// nothing: the halt's failure stands.
     pub(crate) fn record_moved(&self, moved: PassMove) {
         self.change(|run| {
-            if !run.halted {
-                run.moved = Some(moved);
+            if !matches!(run.pass, Pass::Halted) {
+                run.pass = Pass::Moved(moved);
             }
         });
     }
 
     /// No pass moves: the running one ended, or sync failed outside one.
+    /// After a halt, the halt stands.
     pub(crate) fn pass_ended(&self) {
-        self.change(|run| run.moved = None);
+        self.change(|run| {
+            if !matches!(run.pass, Pass::Halted) {
+                run.pass = Pass::Idle;
+            }
+        });
     }
 
     /// A store-wide worker's panic halted sync until the store reopens, and
     /// nothing moves.
     pub(crate) fn halt(&self) {
-        self.change(|run| {
-            run.moved = None;
-            run.halted = true;
-        });
+        self.change(|run| run.pass = Pass::Halted);
     }
 
     /// Change what decides the person's retry with `change`, which gets the
     /// state as the row holds it, and return the state as the row then holds
     /// it, its cooldown's end rounded up to the millisecond, so a decision
-    /// made from the returned state is the one the row shows.
+    /// made from the returned state is the one the row shows. A cooldown's end
+    /// the row can't hold fails as an invariant and leaves the row as it was.
     pub(crate) fn change_retry(
         &self,
         change: impl FnOnce(RetryState) -> RetryState,
     ) -> Result<RetryState, DbError> {
-        let mut run = lock_unpoisoned(&self.shared.run);
-        let retry = RetryColumns::of(change(run.retry.state()?))?;
-        let state = retry.state()?;
-        run.retry = retry;
-        self.shared.tables.change(|rows| rows.put(TABLE, run.row()));
-        Ok(state)
+        self.change(|run| {
+            let state = change(run.retry());
+            run.planning = match state.sync {
+                RetrySync::Stopped => Planning::Stopped,
+                RetrySync::Started { cooling_until } => Planning::Started {
+                    cooling_until: cooling_until.map(StoredCooldown::of).transpose()?,
+                },
+            };
+            run.held = state.held;
+            Ok(run.retry())
+        })
     }
 }

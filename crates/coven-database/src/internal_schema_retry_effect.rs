@@ -42,15 +42,6 @@ pub enum RetrySync {
     },
 }
 
-/// Milliseconds since the Unix epoch, rounded up so a stored end never comes
-/// before the cooldown's own. A time before the epoch or past SQLite's
-/// integers is an invariant failure.
-fn millis(time: SystemTime) -> Result<i64, DbError> {
-    since_epoch(time, Round::Up).ok_or(DbError::Invariant {
-        what: "a cooldown ends between the Unix epoch and SQLite's last millisecond",
-    })
-}
-
 /// Whether a started connection will plan, from `syncing` and
 /// `cooling_until` as the row holds them.
 pub(crate) fn sync(syncing: bool, cooling_until: Option<i64>) -> Result<RetrySync, DbError> {
@@ -61,31 +52,37 @@ pub(crate) fn sync(syncing: bool, cooling_until: Option<i64>) -> Result<RetrySyn
     })
 }
 
-/// What decides the person's retry, as `_coven_sync_run` holds it.
+/// A cooldown's end as `_coven_sync_run` holds it: whole milliseconds since
+/// the Unix epoch, rounded up so it never comes before the cooldown's own,
+/// with the time those milliseconds name. Both are checked once, as the end
+/// is made, so neither converts again.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct RetryColumns {
-    pub(crate) syncing: bool,
-    pub(crate) held: bool,
-    pub(crate) cooling_until: Option<i64>,
+pub(crate) struct StoredCooldown {
+    millis: i64,
+    time: SystemTime,
 }
 
-impl RetryColumns {
-    /// No connection plans, and nothing holds a pass: how a store opens.
-    pub(crate) const NOT_STARTED: Self = Self { syncing: false, held: false, cooling_until: None };
-
-    /// `state` as the row holds it, its cooldown's end rounded up to the
-    /// millisecond.
-    pub(crate) fn of(state: RetryState) -> Result<Self, DbError> {
-        let (syncing, cooling_until) = match state.sync {
-            RetrySync::Stopped => (false, None),
-            RetrySync::Started { cooling_until } => (true, cooling_until.map(millis).transpose()?),
+impl StoredCooldown {
+    /// The end of a cooldown that ends at `time`. A time before the epoch,
+    /// past SQLite's integers or past what the clock names is an invariant
+    /// failure.
+    pub(crate) fn of(time: SystemTime) -> Result<Self, DbError> {
+        let failure = || DbError::Invariant {
+            what: "a cooldown ends between the Unix epoch and SQLite's last millisecond",
         };
-        Ok(Self { syncing, held: state.held, cooling_until })
+        let millis = since_epoch(time, Round::Up).ok_or_else(failure)?;
+        let time = stored_time(millis).map_err(|_unnamed_by_clock| failure())?;
+        Ok(Self { millis, time })
     }
 
-    /// The state the row holds.
-    pub(crate) fn state(self) -> Result<RetryState, DbError> {
-        Ok(RetryState { sync: sync(self.syncing, self.cooling_until)?, held: self.held })
+    /// The milliseconds the row holds.
+    pub(crate) fn millis(self) -> i64 {
+        self.millis
+    }
+
+    /// The time the milliseconds name.
+    pub(crate) fn time(self) -> SystemTime {
+        self.time
     }
 }
 
