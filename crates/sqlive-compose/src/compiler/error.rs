@@ -356,6 +356,90 @@ pub enum Cause {
         /// The name.
         name: String,
     },
+    /// A fragment or a write declares a choice parameter or writes a
+    /// `{name}` marker.
+    #[error("{concerns} takes a choice, and only a read! takes one")]
+    ChoiceOutsideRead {
+        /// The call's name.
+        concerns: String,
+    },
+    /// A read declares a second choice parameter.
+    #[error("{concerns} takes a second choice, {parameter}, and a read takes one")]
+    SecondChoice {
+        /// The call's name.
+        concerns: String,
+        /// The second choice parameter.
+        parameter: String,
+    },
+    /// A `{name}` marker names no choice parameter of the header.
+    #[error(
+        "{concerns} writes {{{parameter}}}, and {parameter} is no choice parameter of its header: \
+         a choice parameter's type is a choice! of the crate, written from crate::"
+    )]
+    NotAChoice {
+        /// The call's name.
+        concerns: String,
+        /// The name the marker holds.
+        parameter: String,
+    },
+    /// A read declares a choice parameter that its SQL never writes as a
+    /// marker.
+    #[error(
+        "{concerns} declares the choice {parameter}, which its SQL never writes as {{{parameter}}}"
+    )]
+    UnusedChoice {
+        /// The call's name.
+        concerns: String,
+        /// The choice parameter.
+        parameter: String,
+    },
+    /// A read's SQL binds its choice parameter as a value.
+    #[error("{concerns} reads :{parameter}, and the choice {parameter} binds no value: write {{{parameter}}}")]
+    ChoiceBound {
+        /// The call's name.
+        concerns: String,
+        /// The choice parameter.
+        parameter: String,
+    },
+    /// A read fails under one value of its choice.
+    #[error("{concerns} with {value}: {cause}")]
+    UnderChoice {
+        /// The call's name.
+        concerns: String,
+        /// The choice's value, such as `sort = Sort::Title`.
+        value: String,
+        /// Why the read fails with that value.
+        cause: Box<Cause>,
+    },
+    /// A read's column has another Rust type under two values of its choice.
+    #[error(
+        "{concerns} types {column} as {first_type} with {first} and as {second_type} with \
+         {second}, so its header gives {column} one type"
+    )]
+    ChoiceTypesDiffer {
+        /// The call's name.
+        concerns: String,
+        /// The column.
+        column: String,
+        /// The first value.
+        first: String,
+        /// The column's type with the first value.
+        first_type: String,
+        /// The second value.
+        second: String,
+        /// The column's type with the second value.
+        second_type: String,
+    },
+    /// A read returns other columns under two values of its choice.
+    #[error("{concerns} returns other columns with {first} than with {second}")]
+    ChoiceColumnsDiffer {
+        /// The call's name.
+        concerns: String,
+        /// The first value.
+        first: String,
+        /// The second value.
+        second: String,
+    },
     /// The crate the input says the macros are named through is no crate's
     /// name.
     #[error("the macros' crate is named {name:?}, which is no crate's name")]
@@ -526,6 +610,10 @@ pub struct Warning {
     pub place: WholePlace,
     /// sqlive's reasons.
     pub reason: String,
+    /// The values of the read's choice under which it reads the place
+    /// whole, such as `sort = Sort::Title`, or none for a read that takes no
+    /// choice.
+    pub choices: Vec<String>,
 }
 
 impl fmt::Display for Warning {
@@ -534,6 +622,10 @@ impl fmt::Display for Warning {
             formatter,
             "{}: {} reads every row of {} {}: {}",
             self.location, self.concerns, self.table, self.place, self.reason
-        )
+        )?;
+        if !self.choices.is_empty() {
+            write!(formatter, ", with {}", self.choices.join(" or "))?;
+        }
+        Ok(())
     }
 }

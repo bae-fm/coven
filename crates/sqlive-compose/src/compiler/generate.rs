@@ -1,11 +1,12 @@
-//! The Rust that the compiler writes for a call: a fragment's type, or a
-//! read's statement, parameters and row (`SPEC.md`, section 9).
+//! The Rust that the compiler writes for a call: a fragment's type, a read's
+//! statement, parameters and row, or a choice's enum (`SPEC.md`, section 9).
 
 use proc_macro2::{Literal, TokenStream};
 use quote::{format_ident, quote};
 use syn::Ident;
 
-use super::header::{FieldType, Header, Parameter, RustType, Shape};
+use super::choice::Value;
+use super::header::{Choice, FieldType, Header, Parameter, RustType, Shape};
 use super::model::{Field, FieldName, MacrosCrate, Reading};
 
 /// The identifier of a name the header's parser read as one.
@@ -151,21 +152,55 @@ pub(crate) fn fragment(
     .to_string()
 }
 
-/// A read's statement, request and row, and `footprint`, the statement's scope
-/// footprint as sqlive encodes it. Its items are `pub` when `exported`, which says
-/// that every module around the call is `pub`, and `pub(crate)` otherwise, so
-/// that a read in a private module has no `pub` item that nothing can reach
-/// (`unreachable_pub`). The row derives what an app needs to keep and compare
-/// it.
+/// A choice's enum, with a variant for each column it names. Its items are
+/// `pub` when `exported`, as a read's are (`read`).
+pub(crate) fn choice(choice: &Choice, exported: bool) -> String {
+    let visibility = visibility(exported);
+    let name = ident(&choice.name);
+    let doc = format!("The columns that the choice `{}` names.", choice.name);
+    let variants = choice.variants.iter().map(|variant| {
+        let doc = format!("The column `{}`.", variant.column);
+        let variant = ident(&variant.name);
+        quote! {
+            #[doc = #doc]
+            #variant,
+        }
+    });
+    quote! {
+        #[doc = #doc]
+        #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+        #visibility enum #name {
+            #(#variants)*
+        }
+    }
+    .to_string()
+}
+
+/// One statement of a read: its SQL and footprint, the statement's scope
+/// footprint as sqlive encodes it, under one value of its choice, or the
+/// read's one statement when it takes no choice.
+pub(crate) struct ReadStatement {
+    /// The value of the read's choice parameter.
+    pub(crate) value: Option<Value>,
+    /// The composed statement.
+    pub(crate) sql: String,
+    /// Its footprint.
+    pub(crate) footprint: Vec<u8>,
+}
+
+/// A read's statements, request and row. Its items are `pub` when
+/// `exported`, which says that every module around the call is `pub`, and
+/// `pub(crate)` otherwise, so that a read in a private module has no `pub`
+/// item that nothing can reach (`unreachable_pub`). The row derives what an
+/// app needs to keep and compare it.
 pub(crate) fn read(
     header: &Header,
-    sql: &str,
-    footprint: &[u8],
+    statements: &[ReadStatement],
     fields: &[Field],
     exported: bool,
     macros: &MacrosCrate,
 ) -> String {
-    statement(header, sql, fields, Form::Read { exported, footprint }, macros)
+    statement(header, fields, Form::Read { exported, statements }, macros)
 }
 
 /// A write's statement and parameters, and its row when it returns columns.
@@ -173,50 +208,124 @@ pub(crate) fn read(
 /// crate that writes a table's SQL changes it, so no other crate reaches the
 /// write's items.
 pub(crate) fn write(header: &Header, sql: &str, fields: &[Field], macros: &MacrosCrate) -> String {
-    statement(header, sql, fields, Form::Write, macros)
+    statement(header, fields, Form::Write { sql }, macros)
 }
 
 /// What a generated statement is.
 #[derive(Clone, Copy)]
 enum Form<'a> {
-    /// A read, whose items are `pub` when `exported`, with its footprint.
-    Read { exported: bool, footprint: &'a [u8] },
-    /// A write.
-    Write,
+    /// A read, whose items are `pub` when `exported`, with its statements.
+    Read { exported: bool, statements: &'a [ReadStatement] },
+    /// A write, with its statement.
+    Write { sql: &'a str },
 }
 
-/// The unit struct with the statement, the parameters struct, the row struct
-/// when the statement returns columns, and the trait impls of the call.
-fn statement(
-    header: &Header,
-    sql: &str,
-    fields: &[Field],
-    form: Form<'_>,
-    macros: &MacrosCrate,
-) -> String {
+/// The texts of a statement: one SQL text and its footprint, or one of each
+/// for each value of the read's choice.
+enum Texts<'a> {
+    /// The one statement of a read or a write: its SQL and, for a read, its
+    /// footprint.
+    One { sql: &'a str, footprint: Option<&'a [u8]> },
+    /// A read's statement for each value of its choice parameter, which
+    /// binds no value.
+    Chosen { parameter: &'a Parameter, statements: &'a [ReadStatement] },
+}
+
+impl<'a> Form<'a> {
+    fn texts(self) -> Texts<'a> {
+        match self {
+            Form::Write { sql } => Texts::One { sql, footprint: None },
+            Form::Read { statements, .. } => match statements {
+                [ReadStatement { value: None, sql, footprint }] => {
+                    Texts::One { sql, footprint: Some(footprint) }
+                }
+                _ => {
+                    let value = statements.first().and_then(|statement| statement.value.as_ref());
+                    let parameter = &value.expect("a read with a choice has a value").parameter;
+                    Texts::Chosen { parameter, statements }
+                }
+            },
+        }
+    }
+}
+
+/// The unit struct with the statement, when the call has one statement, the
+/// parameters struct, the row struct when the statement returns columns, and
+/// the trait impls of the call.
+fn statement(header: &Header, fields: &[Field], form: Form<'_>, macros: &MacrosCrate) -> String {
     let (visibility, noun) = match form {
         Form::Read { exported, .. } => (visibility(exported), "read"),
-        Form::Write => (visibility(false), "write"),
+        Form::Write { .. } => (visibility(false), "write"),
     };
     let name = ident(&header.name);
     let params_name = format_ident!("{}Params", header.name);
     let row_name = format_ident!("{}Row", header.name);
     let doc = format!("The `{}` {noun}.", header.name);
-    let sql = Literal::string(sql);
+    let texts = form.texts();
+    let choice = match &texts {
+        Texts::Chosen { parameter, .. } => Some(parameter.name.as_str()),
+        Texts::One { .. } => None,
+    };
     let parameter_names: Vec<Ident> =
         header.parameters.iter().map(|parameter| ident(&parameter.name)).collect();
     let parameter_types: Vec<TokenStream> =
         header.parameters.iter().map(|Parameter { ty, .. }| rust_type(ty)).collect();
-    let bound: Vec<String> =
-        header.parameters.iter().map(|parameter| format!(":{}", parameter.name)).collect();
+    let bound: Vec<&Parameter> = header
+        .parameters
+        .iter()
+        .filter(|parameter| Some(parameter.name.as_str()) != choice)
+        .collect();
+    let bound_names: Vec<Ident> = bound.iter().map(|parameter| ident(&parameter.name)).collect();
+    let bound_markers: Vec<String> =
+        bound.iter().map(|parameter| format!(":{}", parameter.name)).collect();
     let lifetime = if header.borrows() { quote!(<'p>) } else { quote!() };
     let to_sql = path(macros, "sqlive_reads::ToSql");
     let statement = path(macros, "Statement");
     let params_doc = match form {
         Form::Read { .. } => format!("What the `{}` read's request binds.", header.name),
-        Form::Write => format!("What the `{}` write binds.", header.name),
+        Form::Write { .. } => format!("What the `{}` write binds.", header.name),
     };
     let shapes = shapes(&header.shapes, &visibility, macros);
+    // The SQL and footprint for the parameters' value, which a statement with
+    // one SQL text keeps as a constant of its unit struct.
+    let (unit, sql, footprint) = match &texts {
+        Texts::One { sql, footprint } => {
+            let text = Literal::string(sql);
+            let unit = quote! {
+                #[doc = #doc]
+                #visibility struct #name;
+
+                impl #name {
+                    /// The composed statement.
+                    #visibility const SQL: &'static str = #text;
+                }
+            };
+            (
+                unit,
+                quote!(#name::SQL),
+                footprint.map(|footprint| {
+                    let footprint = Literal::byte_string(footprint);
+                    quote!(#footprint)
+                }),
+            )
+        }
+        Texts::Chosen { parameter, statements } => {
+            let field = ident(&parameter.name);
+            let values: Vec<TokenStream> = statements
+                .iter()
+                .map(|statement| {
+                    let value = statement.value.as_ref().expect("each statement has a value");
+                    value.path().parse().expect("a choice's path and a variant")
+                })
+                .collect();
+            let sqls = statements.iter().map(|statement| Literal::string(&statement.sql));
+            let footprints =
+                statements.iter().map(|statement| Literal::byte_string(&statement.footprint));
+            let sql = quote!(match self.#field { #(#values => #sqls,)* });
+            let footprint = quote!(match self.#field { #(#values => #footprints,)* });
+            (quote!(), sql, Some(footprint))
+        }
+    };
     let rows = if fields.is_empty() {
         let write_trait = path(macros, "Write");
         quote!(impl #lifetime #write_trait for #params_name #lifetime {})
@@ -229,17 +338,18 @@ fn statement(
         let result = path(macros, "sqlive_reads::SqliteResult");
         let row_doc = format!("A row of the `{}` {noun}.", header.name);
         let returning = path(macros, "Returning");
-        let marker = match form {
-            Form::Read { footprint, .. } => {
-                let footprint = Literal::byte_string(footprint);
+        let marker = match footprint {
+            Some(footprint) => {
                 let read_trait = path(macros, "Read");
                 quote! {
                     impl #lifetime #read_trait for #params_name #lifetime {
-                        const FOOTPRINT: &'static [u8] = #footprint;
+                        fn footprint(&self) -> &'static [u8] {
+                            #footprint
+                        }
                     }
                 }
             }
-            Form::Write => {
+            None => {
                 let write_trait = path(macros, "WriteReturning");
                 quote!(impl #lifetime #write_trait for #params_name #lifetime {})
             }
@@ -269,13 +379,7 @@ fn statement(
     quote! {
         #shapes
 
-        #[doc = #doc]
-        #visibility struct #name;
-
-        impl #name {
-            /// The composed statement.
-            #visibility const SQL: &'static str = #sql;
-        }
+        #unit
 
         #[doc = #params_doc]
         #visibility struct #params_name #lifetime {
@@ -286,10 +390,12 @@ fn statement(
         }
 
         impl #lifetime #statement for #params_name #lifetime {
-            const SQL: &'static str = #name::SQL;
+            fn sql(&self) -> &'static str {
+                #sql
+            }
 
             fn params(&self) -> Vec<(&'static str, &dyn #to_sql)> {
-                vec![#((#bound, &self.#parameter_names as &dyn #to_sql),)*]
+                vec![#((#bound_markers, &self.#bound_names as &dyn #to_sql),)*]
             }
         }
 

@@ -748,6 +748,60 @@ meet a third answer, *whole*: the query depends on every row, so a write to any
 issue can run it again. A read therefore compares with the request's parameter
 and uses the root only to return a row.
 
+**A choice of column.** A parameter binds a value, never a column's name, so a
+list that the person can sort by its number, its opening time or its title
+needs a statement for each column. A *choice* writes those statements from one
+read. The crate declares the choice once, with `choice!`, which names each
+column after a variant:
+
+```rust
+// tracker/src/issue_list.rs
+sqlive_compose::choice!(IssueSort { Number = number, Opened = opened_at, Title = title });
+```
+
+The compiler writes an enum of the variants, which derives `Clone`, `Copy`,
+`Debug`, `PartialEq` and `Eq`:
+
+```rust
+pub enum IssueSort {
+    Number,
+    Opened,
+    Title,
+}
+```
+
+A read takes the choice as a parameter whose type is the choice's path from
+`crate::`, and its SQL writes `{sort}` where the column's name goes:
+
+```rust
+// tracker/src/issue_list.rs
+sqlive_compose::read!(
+    SortedIssues(sort: crate::issue_list::IssueSort, project: ProjectId) { sort_key: SortKey },
+    r#"
+    SELECT i.{sort} AS sort_key, i.id, i.title
+    FROM issues AS i
+    WHERE i.project_id = :project
+    ORDER BY i.{sort}, i.id
+"#);
+```
+
+The compiler composes and checks the read once for each variant, with the
+variant's column in place of each `{sort}`, so `SortedIssues` has three
+statements, each with its own footprint. The choice binds no value: the
+request's `sort` picks which statement runs, and Rust code writes it as any
+other field:
+
+```rust
+let params = SortedIssuesParams { sort: IssueSort::Opened, project };
+```
+
+Each statement is fixed SQL, so a live query of `SortedIssues` depends on the
+rows that a read written for its one column depends on. The read has one row
+type for all its statements. `number` and `title` have different types, so
+the header declares `sort_key`, as it would declare a computed column (section
+9). A choice is a choice of the crate that writes the read, and a read takes
+one. A fragment and a write take none.
+
 ## 6. Joining spreads
 
 A statement may name a spread's columns in its conditions and its `ORDER BY`, as
@@ -877,9 +931,11 @@ several lists needs a form for them.
   Rust code then groups the rows by that column.
 
 **A request that changes the SQL.** SQL fixes its sort direction and the columns
-it compares, so a finite set of choices becomes one read for each, and Rust
-picks one of them by the request. A read that tries to hold both in one text
-loses sqlive's narrowing and SQLite's indexes:
+it compares, so a finite set of choices becomes one statement for each. A
+choice among columns is one read with a choice parameter, whose compiler writes
+a statement for each column (section 5). Any other choice becomes one read for
+each, and Rust picks one of them by the request. A read that tries to hold
+both in one text loses sqlive's narrowing and SQLite's indexes:
 
 ```sql
 -- Reads every issue, whatever :project is.
@@ -908,6 +964,37 @@ build script prints them.
 **The schema.** The compiler opens an in-memory database and runs the app's
 setup step on it (section 10), so every check below runs against the schema that
 the app's migrations build.
+
+**Choices.** A `{name}` marker names a choice parameter of its read's header,
+and each choice parameter has at least one marker. The compiler takes a
+parameter for a choice parameter only when its type is the path of a
+`choice!` of the crate from `crate::`, so a type that a `use` brings in names
+no choice:
+
+```text
+tracker/src/issue_list.rs:8:1: SortedIssues writes {sort}, and sort is no choice parameter of its header: a choice parameter's type is a choice! of the crate, written from crate::
+tracker/src/issue_list.rs:8:1: SortedIssues declares the choice sort, which its SQL never writes as {sort}
+tracker/src/issue_list.rs:8:1: SortedIssues reads :sort, and the choice sort binds no value: write {sort}
+```
+
+A read with a second choice parameter fails, and so does a fragment or a
+write with a choice parameter or a marker.
+
+Every later check runs once for each variant of a read's choice, on the
+statement with the variant's column, and an error names the variant. With
+`Opened = opend_at` in `IssueSort`:
+
+```text
+tracker/src/issue_list.rs:8:1: SortedIssues with sort = IssueSort::Opened: no such column: i.opend_at
+```
+
+The statements of a read give one row type. A column whose Rust type differs
+between two variants fails, unless the header declares its type, and so does a
+column that one variant's statement returns and another's doesn't:
+
+```text
+tracker/src/issue_list.rs:8:1: SortedIssues types sort_key as i64 with sort = IssueSort::Number and as String with sort = IssueSort::Title, so its header gives sort_key one type
+```
 
 **Spreads.** A spread must name a fragment of the crate or of a direct
 dependency. The spread must bind each of the fragment's parameters to a
@@ -1264,6 +1351,16 @@ counts characters. The warning says where a place is in one of three ways:
 A CTE of the SQL that a read runs gives one warning for each place it reads a
 table whole, however many names read the CTE.
 
+A read with a choice gives one warning for each place that any of its
+statements reads whole, and the warning lists each variant whose statement
+does. `SortedIssues` without its `WHERE` warns:
+
+```text
+warning: tracker/src/issue_list.rs:8:1: SortedIssues reads every row of issues at line 3, column 10 of its SQL: nothing narrows `i`, with sort = IssueSort::Number or sort = IssueSort::Opened or sort = IssueSort::Title
+```
+
+A line and a column count in the SQL as the call writes it, with its markers.
+
 A recursive CTE, one whose SQL names itself, reads every row of each table its
 SQL reads, through other CTEs and views too (sqlive's SPEC.md, section 8). The
 compiler gives one warning for each such table at each place that names the
@@ -1361,8 +1458,8 @@ read's parameters and reads its rows through those traits alone:
 ```rust
 /// A statement the compiler generated.
 pub trait Statement {
-    /// The composed statement.
-    const SQL: &'static str;
+    /// The composed statement for these parameters.
+    fn sql(&self) -> &'static str;
     /// The parameters by their names in the statement.
     fn params(&self) -> Vec<(&'static str, &dyn ToSql)>;
 }
@@ -1377,10 +1474,11 @@ pub trait Returning: Statement {
 
 /// A generated read, with the footprint the compiler built of it.
 pub trait Read: Returning {
-    /// The read's footprint, built against the app's schema and encoded.
-    const FOOTPRINT: &'static [u8];
-    /// The read's statement with its footprint.
-    fn compiled() -> CompiledStatement;
+    /// The footprint of the statement that `sql` gives, built against the
+    /// app's schema and encoded.
+    fn footprint(&self) -> &'static [u8];
+    /// The statement with its footprint.
+    fn compiled(&self) -> CompiledStatement;
 }
 ```
 
@@ -1388,10 +1486,36 @@ pub trait Read: Returning {
 parameters it binds, `Returning` with `Row = IssuePageRow` and the row's `read`,
 and `Read` with the read's footprint. The compiler builds the footprint as sqlive
 would when a live query first ran the read ([sqlive's
-spec](../sqlive/SPEC.md), section 4), and a store runs the read's `compiled()`
-statement, so sqlive builds no footprint as the app runs. `FOOTPRINT` holds the
-footprint compressed, as sqlive encodes it. The traits are public
-whatever the visibility of the read's items.
+spec](../sqlive/SPEC.md), section 4), and a store runs the statement that the
+parameters' `compiled()` gives, so sqlive builds no footprint as the app runs.
+`footprint` gives the footprint compressed, as sqlive encodes it. The traits
+are public whatever the visibility of the read's items.
+
+**A read with a choice** has a statement for each variant of its choice
+(section 5), so it has no unit struct and no one `SQL`. Its parameters struct
+holds the choice as a field, and `sql` and `footprint` give the statement and
+footprint of the field's variant. `params` binds every other field:
+
+```rust
+pub struct SortedIssuesParams {
+    pub sort: IssueSort,
+    pub project: ProjectId,
+}
+
+impl Statement for SortedIssuesParams {
+    fn sql(&self) -> &'static str {
+        match self.sort {
+            IssueSort::Number => "SELECT i.number AS sort_key, …",
+            IssueSort::Opened => "SELECT i.opened_at AS sort_key, …",
+            IssueSort::Title => "SELECT i.title AS sort_key, …",
+        }
+    }
+    fn params(&self) -> Vec<(&'static str, &dyn ToSql)> { /* :project */ }
+}
+```
+
+Every method that runs a read or a write takes one parameters value, with or
+without a choice.
 
 The row derives `Clone`, `PartialEq` and `Debug`, so an app can use it as its
 own row type: keep it, compare it and print it. Every type a row holds
@@ -1401,7 +1525,8 @@ derive them, and a declared type, such as `IssueState`, implements them itself.
 **Visibility.** A read's items are `pub` when every module from the crate's
 root to the `read!` call is `pub`, and `pub(crate)` otherwise: the unit struct
 and its `SQL`, the parameters and row structs and their fields, and the structs
-of the read's JSON documents. A read in a private module therefore has no `pub`
+of the read's JSON documents. A choice's enum follows the same rule for its
+`choice!` call. A read in a private module therefore has no `pub`
 item that nothing can reach, and the app needs no `#[expect(unreachable_pub)]`
 for it. A
 fragment follows the same rule for its struct, its `read` and the structs of
@@ -1455,10 +1580,10 @@ can be NULL.
 ## 10. How an app's build runs the compiler
 
 The macros and the compiler are in two crates. `sqlive-compose-macros` holds
-`fragment!`, `read!` and `write!`, because Rust puts procedural macros in a crate
-of their own. `sqlive-compose` re-exports them, so an app writes
-`sqlive_compose::fragment!`, `sqlive_compose::read!` and
-`sqlive_compose::write!`. Another crate can re-export the macros, with
+`fragment!`, `read!`, `write!` and `choice!`, because Rust puts procedural
+macros in a crate of their own. `sqlive-compose` re-exports them, so an app
+writes `sqlive_compose::fragment!`, `sqlive_compose::read!`,
+`sqlive_compose::write!` and `sqlive_compose::choice!`. Another crate can re-export the macros, with
 `sqlive-compose`'s hidden `generated` module beside them, so that an app names
 them through that crate: a coven app writes `coven::read!`. With its `compiler`
 feature, `sqlive-compose` also holds the compiler, which an app's build script
@@ -1489,8 +1614,8 @@ for it:
 include!(concat!(env!("OUT_DIR"), "/sqlive_compose/IssuePage.rs"));
 ```
 
-Each fragment, read and write has a name that no other call of its crate has,
-because the name is the file's name.
+Each fragment, read, write and choice has a name that no other call of its
+crate has, because the name is the file's name.
 
 **The compiler takes and returns values.** The compiler reads no file and no
 environment variable, and opens its in-memory database through sqlive, so it
@@ -1507,19 +1632,21 @@ F.2](../../spec/coven.md#f2-capabilities), itself. Its one entry point is
 - the *setup step*, the schema as data.
 
 `compile_crate` finds the crate's macro calls, those written
-`<macros' crate>::fragment!`, `<macros' crate>::read!` and `<macros'
-crate>::write!`, by walking its modules from `src/lib.rs` with the source
-reader. The code it writes names the statement traits and everything else it
-uses in `::<macros' crate>::generated`, so the crate it compiles needs no
-dependency on `sqlive-compose` when its macros' crate is another one. A macros'
-crate that isn't one Rust identifier fails the build. When everything passes, it returns:
+`<macros' crate>::fragment!`, `<macros' crate>::read!`, `<macros'
+crate>::write!` and `<macros' crate>::choice!`, by walking its modules from
+`src/lib.rs` with the source reader. The code it writes names the statement
+traits and everything else it uses in `::<macros' crate>::generated`, so the
+crate it compiles needs no dependency on `sqlive-compose` when its macros'
+crate is another one. A macros' crate that isn't one Rust identifier fails
+the build. When everything passes, it returns:
 
 - each generated file's name and text;
 - the crate's own fragment manifest, as text;
 - every path the source reader gave a file for, so that Cargo runs the build
   script again when one changes;
 - its warnings;
-- each call it compiled, in the order the walk finds them: which macro it is,
+- each `fragment!`, `read!` and `write!` call it compiled, in the order the walk
+  finds them: which macro it is,
   its name, its location, its SQL as its author wrote it, with the spreads in
   place, and the tables and views its own SQL reads. The reads are the names
   after FROM and JOIN at any depth, lowercase, with a schema's prefix dropped.
@@ -1556,7 +1683,9 @@ builds run, merges that text's piece into the fingerprint it passes.
 When something fails, it returns its errors instead. Each error is a typed
 variant that holds its location, what it concerns and its cause, such as
 SQLite's own error in the example of section 8. A warning holds its location,
-the read's name, the table, the place and the reason. The build script turns both into text.
+the read's name, the table, the place, the reason and, for a read with a
+choice, the variants whose statements read the place whole. The build script
+turns both into text.
 
 **The setup step** holds the schema's SQL texts, in the order to run, and the
 name, argument count and determinism of each SQL function, and the name of each
@@ -1832,6 +1961,7 @@ never its statements.
 fragment!(Name <parameters> <parent> <relations> <declarations>, r#"SQL"#);
 read!(Name <parameters> <declarations>, r#"SQL"#);
 write!(Name <parameters> <declarations>, r#"SQL"#);
+choice!(Name { Variant = column, … });
 
 parameters    (name: RustType, …)
 parent        on table
@@ -1839,9 +1969,12 @@ relations     with relation(column STRICT_TYPE, …), …
 declarations  { column: RustType, …  struct Shape { field: RustType, … } }
 ```
 
-Every part after the name is optional. A `struct` in the declarations is the
-shape of a JSON document, for a column that the same header declares as
-`json<T>`. Its fields may have the type `hex`.
+Every part of a header after the name is optional. A `struct` in the
+declarations is the shape of a JSON document, for a column that the same header
+declares as `json<T>`. Its fields may have the type `hex`. A read's parameter
+whose type is `crate::…::Name` of a `choice!` is its choice parameter. A
+choice lists at least one variant, each once, and each column is one SQL
+identifier.
 
 ### Markers
 
@@ -1852,6 +1985,7 @@ shape of a JSON document, for a column that the same header declares as
 | `(parent: alias)` | after a fragment's path | Takes the parent row from the `FROM` item `alias`. |
 | `(relation: (SELECT …))`, `(relation: @path::Fragment)` | after a fragment's path | Gives the relation its rows. |
 | `@parent.column` | in a fragment with a parent row | Names a column of the parent row. |
+| `{name}` | in a read with the choice parameter `name` | Stands for the column of the choice's variant, in the statement of that variant. |
 
 Arguments in one pair of parentheses are separated by commas.
 
@@ -1892,10 +2026,12 @@ rest of the statement, so the compiler warns and the build goes on.
 |---|---|
 | `fragment!(Person …)` | `Person`, with `read`, and one struct for each JSON shape |
 | `read!(IssuePage …)` | `IssuePage::SQL`, `IssuePageParams` with its `Statement`, `Returning` and `Read` impls, `IssuePageRow` |
+| `read!(SortedIssues(sort: crate::…::IssueSort, …) …)` | `SortedIssuesParams` with its `Statement`, `Returning` and `Read` impls, `SortedIssuesRow`, and no unit struct |
+| `choice!(IssueSort …)` | the enum `IssueSort`, with a variant for each column |
 | `write!(OpenIssue …)` | `OpenIssue::SQL`, `OpenIssueParams` with its `Statement` impl and its `Write` impl, or its `Returning` and `WriteReturning` impls, and `OpenIssueRow` when it returns columns |
 | A fragment that reads no value from outside | the view `<crate>__<fragment>`, lowercase, in the crate's view part |
 | A fragment with parameters or relations, for the `k`th distinct set of values a statement's spreads bind it to | the WITH entry `<crate>__<fragment>__<k>` |
 | A fragment's relation, for the `k`th distinct rows a statement's spreads give it | the WITH entry `<crate>__<fragment>__<relation>__<k>` |
 | A WITH entry inside a view | the entry's name after `<view>__` |
 | A CTE of a fragment | `<crate>__<fragment>__<name>` |
-| The file of either macro | `OUT_DIR/sqlive_compose/<Name>.rs` |
+| The file of each macro | `OUT_DIR/sqlive_compose/<Name>.rs` |

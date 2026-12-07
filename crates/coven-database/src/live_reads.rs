@@ -36,7 +36,7 @@ pub(crate) type Run<'a> = &'a mut dyn FnMut(
 /// The statement of `read` with the values it binds.
 fn statement<Q: Read>(read: &Q) -> Result<LiveStatement<'static>, DbError> {
     let values = Values::named(&read.params()).map_err(DbError::from)?;
-    Ok(LiveStatement::compiled(Q::compiled(), values))
+    Ok(LiveStatement::compiled(read.compiled(), values))
 }
 
 impl<Q> LiveReads for Q

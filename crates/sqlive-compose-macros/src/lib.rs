@@ -1,7 +1,8 @@
-//! The `fragment!`, `read!` and `write!` macros of sqlive-compose. Each expands to one
-//! line that includes the Rust the compiler wrote for the call while the app's
-//! build script ran (`sqlive-compose`, section 10 of its spec). The macros
-//! read nothing of the call but its name, which is the generated file's name.
+//! The `fragment!`, `read!`, `write!` and `choice!` macros of sqlive-compose.
+//! Each expands to one line that includes the Rust the compiler wrote for the
+//! call while the app's build script ran (`sqlive-compose`, section 10 of its
+//! spec). The macros read nothing of the call but its name, which is the
+//! generated file's name.
 
 use proc_macro::TokenStream;
 use proc_macro2::TokenTree;
@@ -26,6 +27,13 @@ pub fn read(input: TokenStream) -> TokenStream {
 #[proc_macro]
 pub fn write(input: TokenStream) -> TokenStream {
     include_generated(input.into(), "write!").into()
+}
+
+/// Declares a choice of columns, which a read's parameter of its type picks
+/// among: `choice!(Name { Variant = column, … })`.
+#[proc_macro]
+pub fn choice(input: TokenStream) -> TokenStream {
+    include_generated(input.into(), "choice!").into()
 }
 
 /// The line that includes the file for the call whose tokens are `input`.

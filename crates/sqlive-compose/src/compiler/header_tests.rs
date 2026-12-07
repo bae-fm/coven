@@ -1,4 +1,4 @@
-use super::{parse, CallKind, Declared, FieldType, RustType};
+use super::{parse, parse_choice, CallKind, Declared, FieldType, RustType, Variant};
 use quote::quote;
 
 #[test]
@@ -84,4 +84,25 @@ fn option_types_are_recognized() {
     );
     assert_eq!(RustType("PersonId".into()).option_inner(), None);
     assert!(RustType("Option<Vec<u8>>".into()).is_option());
+}
+
+#[test]
+fn a_choice_names_a_column_for_each_variant() {
+    let choice =
+        parse_choice(quote!(Sort { Title = title_sort_key, Kind = r#type, Year = type, })).unwrap();
+    assert_eq!(choice.name, "Sort");
+    let variant = |name: &str, column: &str| Variant { name: name.into(), column: column.into() };
+    assert_eq!(
+        choice.variants,
+        [variant("Title", "title_sort_key"), variant("Kind", "type"), variant("Year", "type")]
+    );
+}
+
+#[test]
+fn a_choice_with_no_column_or_a_repeated_variant_is_refused() {
+    let error = |tokens| parse_choice(tokens).unwrap_err().to_string();
+    assert_eq!(error(quote!(Sort {})), "a choice lists at least one column");
+    assert_eq!(error(quote!(Sort { Title = a, Title = b })), "Sort lists Title twice");
+    assert_eq!(error(quote!(Sort { Title = a } more)), "nothing follows the choice's columns");
+    assert_eq!(error(quote!(Sort { Title = "a" })), "expected ident");
 }

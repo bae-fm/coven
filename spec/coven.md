@@ -1139,9 +1139,11 @@ schema doesn't have fails the build, not the screen that reads it, and each read
 brings the footprint that narrows its live query (§4), so sqlive builds none as
 the app runs. The macros and the compiler are sqlive-compose's, whose spec states
 what a call may say, what it compiles to and what fails the build
-([sqlive-compose's spec](../crates/sqlive-compose/SPEC.md)). coven re-exports the
-macros and the traits that compiled statements implement, so the app's code names
-`coven` alone for them.
+([sqlive-compose's spec](../crates/sqlive-compose/SPEC.md)). A read whose sort
+column the person picks takes a `coven::choice!` of columns, and the build
+writes one statement for each column. coven re-exports the macros and the
+traits that compiled statements implement, so the app's code names `coven`
+alone for them.
 
 Ben's music app reads an album's tracks and retitles one:
 
@@ -13873,7 +13875,7 @@ document:
 | `panic-as-error` | catching a panic as a value that names where it began, handing a bug no caller waits for to a sink, finding the bug an error carries, and taking a lock whose holder panicked | api.md E15 |
 | `sqlive-reads` | what a SELECT reads, known without running it: the footprint that narrows each table it reads, the compiled footprint that a build ships with a statement, the schema fingerprint that a build ships and a database's open checks its whole schema against, the read report, the values a plan compares, and the schema probe, an in-memory database of a schema's tables that a build tool prepares SQL on and asks what a live query of it depends on. It uses no async runtime | §4 |
 | `sqlive` | SQLite connections judged by a host's policy, their write transactions and what each commit changed, the rows each live query's read depends on as a commit changes them, the live queries and change watches a commit wakes, each database's writer, readers and upkeep threads, the handle whose failure ends every later call, and the error its calls return | §4 |
-| `sqlive-compose-macros` | the `fragment!`, `read!` and `write!` macros, each of which includes the Rust the compiler wrote for its call | [sqlive-compose](../crates/sqlive-compose/SPEC.md) §10 |
+| `sqlive-compose-macros` | the `fragment!`, `read!`, `write!` and `choice!` macros, each of which includes the Rust the compiler wrote for its call | [sqlive-compose](../crates/sqlive-compose/SPEC.md) §10 |
 | `sqlive-compose` | an app's reads and writes written as SQL fragments and spreads, and the compiler that an app's build script runs: it composes each read and write into one statement, writes each fragment that reads no input as a view of the app's schema, checks each statement against the schema through sqlive-reads' schema probe, builds each read's footprint, writes the types of its parameters and rows, and reports each call it compiled with its name, location, SQL and the tables its own SQL reads | [sqlive-compose](../crates/sqlive-compose/SPEC.md) |
 | `coven-foundation` | the clock, the id source, atomic file writes, the store's directory and its lock, watching the device's network, reporting a panic in coven's work to the app's bug sink, and a runtime shutting down into a value | §6.7, §7, §10, §19.3, api.md E1, E15 |
 | `coven-crypto` | ciphers, sealed boxes, derived keys, file keys, member keys and their custody | §12 |

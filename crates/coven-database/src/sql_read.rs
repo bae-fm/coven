@@ -27,7 +27,7 @@ pub trait SqlRead {
     where
         Q: Read,
     {
-        self.query_compiled(Q::compiled(), statement.params().as_slice(), Q::read)
+        self.query_compiled(statement.compiled(), statement.params().as_slice(), Q::read)
     }
 
     /// The first row of a read the app's build compiled, as `fetch` reads

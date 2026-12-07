@@ -1,6 +1,7 @@
 //! A notes app's queries, written as an app that uses coven writes them: each
 //! statement is a `coven::read!` or `coven::write!` that the build script
 //! checks and compiles, and this crate depends on `coven` alone to run them.
+//! The list's read takes a `coven::choice!` of the column it sorts by.
 
 use coven::{
     CovenError, CovenHandle, CovenResult, LiveQuery, Migration, SqlRead, SqlWrite, UuidText,
@@ -48,10 +49,12 @@ impl Note {
     }
 }
 
+coven::choice!(NoteOrder { Title = title, Added = id });
+
 coven::read!(
-    NoteList,
+    NoteList(order: crate::NoteOrder),
     r#"
-    SELECT note.* FROM @crate::Note AS note ORDER BY note.title, note.id
+    SELECT note.* FROM @crate::Note AS note ORDER BY note.{order}, note.id
 "#
 );
 
@@ -96,9 +99,10 @@ pub async fn retitle(
         .await
 }
 
-/// The notes by title, as a live query.
-pub fn notes(handle: &CovenHandle) -> LiveQuery<Vec<NoteListRow>, CovenError> {
-    handle.subscribe(NoteListParams {})
+/// The notes in `order`, by title or in the order they were added, whose ids
+/// are UUIDv7s, as a live query.
+pub fn notes(handle: &CovenHandle, order: NoteOrder) -> LiveQuery<Vec<NoteListRow>, CovenError> {
+    handle.subscribe(NoteListParams { order })
 }
 
 /// The state of sync now.

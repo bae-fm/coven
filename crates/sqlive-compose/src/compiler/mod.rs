@@ -1,11 +1,13 @@
 //! The compiler an app's build script runs: it finds a crate's `fragment!`,
-//! `read!` and `write!` calls, checks each against the app's schema through sqlive,
-//! and writes the Rust their macros include (`SPEC.md`, section 10).
+//! `read!`, `write!` and `choice!` calls, checks each statement against the
+//! app's schema through sqlive, and writes the Rust their macros include
+//! (`SPEC.md`, section 10).
 //!
 //! The compiler reads no file and no environment variable. It takes a
 //! crate's sources, its dependencies' manifests and the schema's setup as
 //! values, and returns the files, the manifest and the warnings as values.
 
+mod choice;
 mod columns;
 mod core;
 mod crate_compile;
@@ -40,7 +42,7 @@ pub struct Input<'a> {
     pub crate_name: String,
     /// The crate through which the crate's code names the macros, such as
     /// `coven` or `sqlive_compose`. The compiler finds the calls written
-    /// `<macros_crate>::read!`, `fragment!` and `write!`, and the code it
+    /// `<macros_crate>::read!`, `fragment!`, `write!` and `choice!`, and the code it
     /// writes names what it uses in `::<macros_crate>::generated`, so a crate
     /// that depends on that crate needs no other to build it.
     pub macros_crate: String,

@@ -20,8 +20,12 @@ struct Titled {
     title: String,
 }
 
+const TITLED: &str = "SELECT n.id FROM notes AS n WHERE n.title = :title ORDER BY n.id";
+
 impl Statement for Titled {
-    const SQL: &'static str = "SELECT n.id FROM notes AS n WHERE n.title = :title ORDER BY n.id";
+    fn sql(&self) -> &'static str {
+        TITLED
+    }
 
     fn params(&self) -> Vec<(&'static str, &dyn ToSql)> {
         vec![(":title", &self.title)]
@@ -37,19 +41,21 @@ impl Returning for Titled {
 }
 
 impl Read for Titled {
-    const FOOTPRINT: &'static [u8] = b"";
-
-    fn compiled() -> CompiledStatement {
+    fn footprint(&self) -> &'static [u8] {
         static COMPILED: OnceLock<CompiledStatement> = OnceLock::new();
-        *COMPILED.get_or_init(|| compiled(Self::SQL))
+        COMPILED.get_or_init(|| compiled(TITLED)).footprint
     }
 }
 
 /// How many notes there are, as an app's build compiles the read.
 struct Counted;
 
+const COUNTED: &str = "SELECT count(*) FROM notes AS n";
+
 impl Statement for Counted {
-    const SQL: &'static str = "SELECT count(*) FROM notes AS n";
+    fn sql(&self) -> &'static str {
+        COUNTED
+    }
 
     fn params(&self) -> Vec<(&'static str, &dyn ToSql)> {
         Vec::new()
@@ -65,11 +71,9 @@ impl Returning for Counted {
 }
 
 impl Read for Counted {
-    const FOOTPRINT: &'static [u8] = b"";
-
-    fn compiled() -> CompiledStatement {
+    fn footprint(&self) -> &'static [u8] {
         static COMPILED: OnceLock<CompiledStatement> = OnceLock::new();
-        *COMPILED.get_or_init(|| compiled(Self::SQL))
+        COMPILED.get_or_init(|| compiled(COUNTED)).footprint
     }
 }
 

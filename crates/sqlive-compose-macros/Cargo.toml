@@ -4,7 +4,7 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 repository.workspace = true
-description = "The fragment! and read! macros of sqlive-compose."
+description = "The fragment!, read!, write! and choice! macros of sqlive-compose."
 keywords = ["sqlite", "sql", "macro"]
 categories = ["database"]
 

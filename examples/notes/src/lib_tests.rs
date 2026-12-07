@@ -50,7 +50,7 @@ fn titles(rows: &[NoteListRow]) -> Vec<&str> {
 async fn compiled_statements_run_on_a_store() {
     let root = tempfile::tempdir().unwrap();
     let handle = store(root.path()).await;
-    let mut list = notes(&handle);
+    let mut list = notes(&handle, NoteOrder::Title);
     assert!(titles(&list.next_inline().await.unwrap().unwrap()).is_empty());
 
     let id = UuidText(uuid::Uuid::now_v7());
@@ -63,5 +63,21 @@ async fn compiled_statements_run_on_a_store() {
     assert_eq!(titles(&list.next_inline().await.unwrap().unwrap()), ["Shopping"]);
 
     assert!(!sync_state(&handle).await.unwrap().is_empty());
+    handle.close().await.unwrap();
+}
+
+/// The list's one read gives the notes in the order its choice names: by
+/// title, or in the order they were added.
+#[tokio::test]
+async fn the_lists_choice_picks_the_column_it_sorts_by() {
+    let root = tempfile::tempdir().unwrap();
+    let handle = store(root.path()).await;
+    for title in ["Shopping", "Errands"] {
+        add_note(&handle, UuidText(uuid::Uuid::now_v7()), title.into()).await.unwrap();
+    }
+    let mut by_title = notes(&handle, NoteOrder::Title);
+    assert_eq!(titles(&by_title.next_inline().await.unwrap().unwrap()), ["Errands", "Shopping"]);
+    let mut added = notes(&handle, NoteOrder::Added);
+    assert_eq!(titles(&added.next_inline().await.unwrap().unwrap()), ["Shopping", "Errands"]);
     handle.close().await.unwrap();
 }

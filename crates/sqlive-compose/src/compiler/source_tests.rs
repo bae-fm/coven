@@ -1,4 +1,4 @@
-use super::walk;
+use super::{walk, Parsed};
 use crate::compiler::model::MacrosCrate;
 use std::collections::BTreeMap;
 use std::io;
@@ -22,7 +22,7 @@ fn calls_are_found_in_every_module_with_their_place() {
         ),
         ("src/page.rs", "\n  sqlive_compose::read!(Page, r#\"SELECT 1\"#);\nfn not_an_item() { sqlive_compose::read!(Hidden, r#\"SELECT 1\"#); }\n"),
         ("src/nested/mod.rs", "mod deep;\n"),
-        ("src/nested/deep.rs", "sqlive_compose::fragment!(Deep, r#\"SELECT 1\"#);\nother::fragment!(Other, r#\"SELECT 1\"#);\n"),
+        ("src/nested/deep.rs", "sqlive_compose::fragment!(Deep, r#\"SELECT 1\"#);\nother::fragment!(Other, r#\"SELECT 1\"#);\nsqlive_compose::choice!(Sort { Title = title });\n"),
     ]);
     let walked = walk(&reader, &macros("sqlive_compose")).unwrap();
     let found: Vec<_> = walked
@@ -33,16 +33,30 @@ fn calls_are_found_in_every_module_with_their_place() {
                 call.name.as_str(),
                 call.module.join("::"),
                 call.location.to_string(),
-                call.header.as_ref().unwrap().is_read(),
+                match call.parsed.as_ref().unwrap() {
+                    Parsed::Statement(header) => format!("{:?}", header.kind()),
+                    Parsed::Choice(_) => "Choice".to_owned(),
+                },
             )
         })
         .collect();
     assert_eq!(
         found,
         [
-            ("Page", "page".to_owned(), "src/page.rs:2:3".to_owned(), true),
-            ("Deep", "nested::deep".to_owned(), "src/nested/deep.rs:1:1".to_owned(), false),
-            ("C", "inline".to_owned(), "src/lib.rs:4:14".to_owned(), false),
+            ("Page", "page".to_owned(), "src/page.rs:2:3".to_owned(), "Read".to_owned()),
+            (
+                "Deep",
+                "nested::deep".to_owned(),
+                "src/nested/deep.rs:1:1".to_owned(),
+                "Fragment".to_owned()
+            ),
+            (
+                "Sort",
+                "nested::deep".to_owned(),
+                "src/nested/deep.rs:3:1".to_owned(),
+                "Choice".to_owned()
+            ),
+            ("C", "inline".to_owned(), "src/lib.rs:4:14".to_owned(), "Fragment".to_owned()),
         ]
     );
     assert_eq!(
@@ -92,7 +106,7 @@ fn a_call_whose_tokens_are_no_header_keeps_its_error() {
     )
     .unwrap();
     assert_eq!(walked.calls[0].name, "Page");
-    assert!(walked.calls[0].header.is_err());
+    assert!(walked.calls[0].parsed.is_err());
 }
 
 #[test]

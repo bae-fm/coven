@@ -30,13 +30,15 @@ fn shipped_footprint(code: &str) -> sqlive_reads::ReadReport {
         })
         .flatten()
         .find_map(|item| match item {
-            syn::ImplItem::Const(constant) if constant.ident == "FOOTPRINT" => match &constant.expr
-            {
-                syn::Expr::Lit(syn::ExprLit { lit: syn::Lit::ByteStr(bytes), .. }) => {
-                    Some(bytes.value())
+            syn::ImplItem::Fn(function) if function.sig.ident == "footprint" => {
+                match function.block.stmts.first() {
+                    Some(syn::Stmt::Expr(
+                        syn::Expr::Lit(syn::ExprLit { lit: syn::Lit::ByteStr(bytes), .. }),
+                        None,
+                    )) => Some(bytes.value()),
+                    _ => None,
                 }
-                _ => None,
-            },
+            }
             _ => None,
         })
         .expect("a read's code holds its footprint");

@@ -4505,7 +4505,9 @@ impl SqlWrite for MemberWrite<'_> {}
 /// Compiled statements, coven's way to query (E4, coven.md §4.2):
 /// `sqlive-compose`'s macros and the traits of what an app's build compiles of
 /// them (sqlive-compose's spec, sections 9 and 11).
-pub use sqlive_compose::{fragment, read, write, Read, Returning, Statement, Write, WriteReturning};
+pub use sqlive_compose::{
+    choice, fragment, read, write, Read, Returning, Statement, Write, WriteReturning,
+};
 
 impl<'a, F, R, E, M: Mode> PendingRead<'a, F, M>
 where

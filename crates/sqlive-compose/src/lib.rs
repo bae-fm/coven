@@ -1,11 +1,11 @@
 //! Composes an app's reads from SQL fragments while the app compiles
-//! (`SPEC.md`). `fragment!`, `read!` and `write!` are the macros an app writes;
-//! the `compiler` feature adds the compiler its build script runs.
+//! (`SPEC.md`). `fragment!`, `read!`, `write!` and `choice!` are the macros an
+//! app writes; the `compiler` feature adds the compiler its build script runs.
 
 #[cfg(feature = "compiler")]
 pub mod compiler;
 
-pub use sqlive_compose_macros::{fragment, read, write};
+pub use sqlive_compose_macros::{choice, fragment, read, write};
 
 use sqlive_reads::{CompiledStatement, Row, SqliteResult, ToSql};
 
@@ -14,8 +14,9 @@ use sqlive_reads::{CompiledStatement, Row, SqliteResult, ToSql};
 /// `write!`, so that a store takes a generated statement by its type, and no
 /// other string (`SPEC.md`, section 9).
 pub trait Statement {
-    /// The composed statement.
-    const SQL: &'static str;
+    /// The composed statement for these parameters: the one statement of a
+    /// call with no choice, or the statement of the columns its choices name.
+    fn sql(&self) -> &'static str;
 
     /// The parameters by their names in the statement, each with its first
     /// character (`:name`).
@@ -37,15 +38,15 @@ pub trait Returning: Statement {
 
 /// A generated read, with the footprint the compiler built of it.
 pub trait Read: Returning {
-    /// The read's footprint, built against the app's schema and encoded
-    /// (`sqlive_reads::CompiledFootprint`).
-    const FOOTPRINT: &'static [u8];
+    /// The footprint of the statement `sql` gives, built against the app's
+    /// schema and encoded (`sqlive_reads::CompiledFootprint`).
+    fn footprint(&self) -> &'static [u8];
 
-    /// The read's statement with its footprint, which sqlive runs with no
-    /// footprint of its own to build.
+    /// The read's statement for these parameters with its footprint, which
+    /// sqlive runs with no footprint of its own to build.
     #[must_use]
-    fn compiled() -> CompiledStatement {
-        CompiledStatement::new(Self::SQL, Self::FOOTPRINT)
+    fn compiled(&self) -> CompiledStatement {
+        CompiledStatement::new(self.sql(), self.footprint())
     }
 }
 

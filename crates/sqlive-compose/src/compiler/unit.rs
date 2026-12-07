@@ -6,12 +6,13 @@ use std::ops::Range;
 
 use sqlive_reads::{ReadPlace, SqlPosition};
 
+use super::choice::{self, Choices, Chosen, Value};
 use super::columns;
 use super::core::{self, all_from_items};
 use super::entries::{Entries, Statement};
 use super::error::{Cause, CompileError, Warning, WholePlace};
 use super::generate;
-use super::header::{Header, HeaderKind};
+use super::header::{Header, HeaderKind, Parameter};
 use super::lex::{self, Origin};
 use super::model::{Class, Field, MacrosCrate, Reading, Record};
 use super::rename;
@@ -24,6 +25,7 @@ pub(crate) struct Context<'a> {
     pub(crate) crate_name: &'a str,
     pub(crate) probe: &'a sqlive_reads::SchemaProbe,
     pub(crate) registry: &'a Registry,
+    pub(crate) choices: &'a Choices,
     pub(crate) macros: &'a MacrosCrate,
 }
 
@@ -50,20 +52,22 @@ pub(crate) struct Compiled {
 }
 
 /// Where a call whose SQL is `written` reads a table or view whole: `place`
-/// is where the SQL the read runs names it, which `renames` and then
-/// `statement`'s spreads and entries made of `written`.
+/// is where the SQL the read runs names it, which `chosen`'s edits, then
+/// `renames` and then `statement`'s spreads and entries made of `written`.
 fn whole_place(
     written: &str,
+    chosen: &[(Range<usize>, String)],
     renames: &[(Range<usize>, String)],
     statement: &Statement,
     place: ReadPlace,
 ) -> WholePlace {
     // A rename replaces a CTE's or relation's name with text that starts
-    // where the name does.
-    let unrenamed = |offset| match lex::origin(renames, offset) {
+    // where the name does, and a choice's column replaces its marker.
+    let before = |edits: &[(Range<usize>, String)], offset| match lex::origin(edits, offset) {
         Origin::Kept(offset) => offset,
-        Origin::Edit(edit) => renames[edit].0.start,
+        Origin::Edit(edit) => edits[edit].0.start,
     };
+    let unrenamed = |offset| before(chosen, before(renames, offset));
     let position = |offset| SqlPosition::at(written, offset);
     match place {
         ReadPlace::Within(name) => WholePlace::Named(ReadPlace::Within(name)),
@@ -91,16 +95,151 @@ pub(crate) fn compile(
         concerns: header.name.clone(),
         cause,
     };
+    let choice_of = |parameter: &Parameter| {
+        context.choices.get(&context.registry.key(&parameter.ty.0)).cloned()
+    };
+    if header.is_read() {
+        let chosen = choice::statements(header, choice_of).map_err(&fail)?;
+        return compile_read(context, call, header, &chosen);
+    }
+    choice::refuse(header, choice_of).map_err(&fail)?;
     if header.is_write() {
         return compile_write(context, call, header);
     }
+    let (query, warnings) = compile_query(context, call, header, &Chosen::whole(header))?;
+    let Query::Fragment(product) = query else {
+        unreachable!("a fragment compiles to a fragment");
+    };
+    Ok(Compiled { product, warnings, reads: own_reads(header) })
+}
+
+/// What the SQL of a fragment or a read compiles to.
+enum Query {
+    /// A fragment's product.
+    Fragment(Product),
+    /// One statement of a read and the fields of its row.
+    Read { sql: String, footprint: Vec<u8>, fields: Vec<Field> },
+}
+
+/// Compile the read `call`, whose header is `header`, once for each of its
+/// `chosen` statements. Every statement has the row of the first.
+fn compile_read(
+    context: &Context<'_>,
+    call: &Call,
+    header: &Header,
+    chosen: &[Chosen],
+) -> Result<Compiled, CompileError> {
+    let fail = |cause: Cause| CompileError::Call {
+        location: call.location.clone(),
+        concerns: header.name.clone(),
+        cause,
+    };
+    let mut statements: Vec<generate::ReadStatement> = Vec::new();
+    let mut rows: Vec<Vec<Field>> = Vec::new();
+    let mut warnings: Vec<Warning> = Vec::new();
+    let mut reads = BTreeSet::new();
+    for chosen in chosen {
+        let label = chosen.value.as_ref().map(Value::label);
+        let under = |error: CompileError| match (error, &label) {
+            (CompileError::Call { location, concerns, cause }, Some(value)) => {
+                let cause = Cause::UnderChoice {
+                    concerns: concerns.clone(),
+                    value: value.clone(),
+                    cause: Box::new(cause),
+                };
+                CompileError::Call { location, concerns, cause }
+            }
+            (error, _) => error,
+        };
+        let (query, more) = compile_query(context, call, header, chosen).map_err(under)?;
+        let Query::Read { sql, footprint, fields } = query else {
+            unreachable!("a read compiles to a read");
+        };
+        for warning in more {
+            merge_warning(&mut warnings, warning, label.clone());
+        }
+        reads.extend(own_reads(&chosen.header));
+        rows.push(fields);
+        statements.push(generate::ReadStatement { value: chosen.value.clone(), sql, footprint });
+    }
+    let label = |statement: &generate::ReadStatement| {
+        statement.value.as_ref().expect("a read with two statements takes a choice").label()
+    };
+    for (fields, statement) in rows.iter().zip(&statements).skip(1) {
+        let first = (rows[0].as_slice(), label(&statements[0]));
+        same_row(header, first, (fields, label(statement))).map_err(&fail)?;
+    }
+    let fields = rows.into_iter().next().expect("a read has a statement");
+    let code = generate::read(header, &statements, &fields, call.exported, context.macros);
+    Ok(Compiled { product: Product::Statement { code, fields }, warnings, reads })
+}
+
+/// Add `warning`, which a read's statement gives under the choice's value
+/// `label`, to `warnings`: as the value of a warning that another statement
+/// gave of the same place, or as a warning of its own.
+fn merge_warning(warnings: &mut Vec<Warning>, warning: Warning, label: Option<String>) {
+    let same =
+        |other: &&mut Warning| Warning { choices: Vec::new(), ..(*other).clone() } == warning;
+    match warnings.iter_mut().find(same) {
+        Some(other) => other.choices.extend(label),
+        None => warnings.push(Warning { choices: label.into_iter().collect(), ..warning }),
+    }
+}
+
+/// Whether a read's row is the same under two values of its choice, `first`
+/// and `other`, each with the fields of its row and the value's label.
+fn same_row(
+    header: &Header,
+    first: (&[Field], String),
+    other: (&[Field], String),
+) -> Result<(), Cause> {
+    let ((first, first_label), (other, other_label)) = (first, other);
+    let columns_differ = || Cause::ChoiceColumnsDiffer {
+        concerns: header.name.clone(),
+        first: first_label.clone(),
+        second: other_label.clone(),
+    };
+    if first.len() != other.len() {
+        return Err(columns_differ());
+    }
+    for (one, two) in first.iter().zip(other) {
+        if one.name == two.name && one.ty != two.ty {
+            return Err(Cause::ChoiceTypesDiffer {
+                concerns: header.name.clone(),
+                column: one.name.as_text(),
+                first: first_label,
+                first_type: one.ty.0.clone(),
+                second: other_label,
+                second_type: two.ty.0.clone(),
+            });
+        }
+        if one != two {
+            return Err(columns_differ());
+        }
+    }
+    Ok(())
+}
+
+/// Compile the SQL of the fragment or read `call`, whose header is
+/// `written`, as `chosen` gives it.
+fn compile_query(
+    context: &Context<'_>,
+    call: &Call,
+    written: &Header,
+    chosen: &Chosen,
+) -> Result<(Query, Vec<Warning>), CompileError> {
+    let header = &chosen.header;
+    let fail = |cause: Cause| CompileError::Call {
+        location: call.location.clone(),
+        concerns: header.name.clone(),
+        cause,
+    };
     let crate_path = context.crate_name.replace('-', "_");
     let prefix = format!("{crate_path}__{}", header.name);
     let relation_names: Vec<String> =
         header.relations().iter().map(|relation| relation.name.clone()).collect();
     let renames = rename::edits(&header.sql, &prefix, &relation_names);
     let renamed = lex::apply(&header.sql, &renames);
-    let reads = own_reads(header);
     let standing: Vec<String> = header
         .relations()
         .iter()
@@ -174,8 +313,15 @@ pub(crate) fn compile(
                         location: call.location.clone(),
                         concerns: header.name.clone(),
                         table: entry.object,
-                        place: whole_place(&header.sql, &renames, &statement, place),
+                        place: whole_place(
+                            &written.sql,
+                            &chosen.edits,
+                            &renames,
+                            &statement,
+                            place,
+                        ),
                         reason: why.join(", "),
+                        choices: Vec::new(),
                     });
                 }
             }
@@ -199,7 +345,7 @@ pub(crate) fn compile(
         &tokens,
     )
     .map_err(&fail)?;
-    let product = match &header.kind {
+    let query = match &header.kind {
         HeaderKind::Fragment { parent, relations } => {
             let record = |class| Record {
                 path,
@@ -211,7 +357,7 @@ pub(crate) fn compile(
                 required: required(&fields),
                 one_row: outline.one_row(),
             };
-            match (view, parent) {
+            Query::Fragment(match (view, parent) {
                 (Some(name), _) => {
                     let create = format!("CREATE VIEW {name} AS {};", statement.sql.trim());
                     Product::View { record: record(Class::View { name }), fields, create }
@@ -224,18 +370,15 @@ pub(crate) fn compile(
                     let record = record(Class::Entry(entries.into_body(&expansion.sql)));
                     Product::Fragment { record, fields }
                 }
-            }
+            })
         }
         HeaderKind::Read => {
-            let footprint =
-                footprint.as_deref().expect("a read's footprint is built before its columns");
-            let visibility = call.exported;
-            let code = generate::read(header, sql, footprint, &fields, visibility, context.macros);
-            Product::Statement { code, fields }
+            let footprint = footprint.expect("a read's footprint is built before its columns");
+            Query::Read { sql: statement.sql.clone(), footprint, fields }
         }
         HeaderKind::Write => unreachable!("a write compiles in compile_write"),
     };
-    Ok(Compiled { product, warnings, reads })
+    Ok((query, warnings))
 }
 
 /// Compile the write `call`, whose header is `header`. It has no relations

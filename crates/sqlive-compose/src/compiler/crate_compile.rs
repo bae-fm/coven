@@ -2,10 +2,11 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use super::choice::Choices;
 use super::error::{Cause, CompileError, Location};
 use super::header::Header;
 use super::model::MacrosCrate;
-use super::source::Call;
+use super::source::{Call, Parsed};
 use super::spread::{spread_paths, Registry};
 use super::unit::{self, fragment_path, Product};
 use super::view_part::{DependencyViews, OwnViews};
@@ -34,18 +35,28 @@ pub fn compile_crate(input: Input<'_>) -> Result<Output, Vec<CompileError>> {
     dependency_views.run(&mut probe).map_err(setup_error)?;
     let mut errors = Vec::new();
     let mut calls = Vec::new();
+    let mut choices = Choices::new();
+    let mut choice_files = Vec::new();
     let mut names: BTreeMap<String, Location> = BTreeMap::new();
     for call in &walked.calls {
-        match &call.header {
-            Ok(header) => match names.get(&header.name) {
+        match &call.parsed {
+            Ok(parsed) => match names.get(parsed.name()) {
                 Some(other) => errors.push(error_of(
                     call,
-                    &header.name,
-                    Cause::DuplicateName { name: header.name.clone(), other: other.clone() },
+                    parsed.name(),
+                    Cause::DuplicateName { name: parsed.name().to_owned(), other: other.clone() },
                 )),
                 None => {
-                    names.insert(header.name.clone(), call.location.clone());
-                    calls.push((call, header));
+                    names.insert(parsed.name().to_owned(), call.location.clone());
+                    match parsed {
+                        Parsed::Statement(header) => calls.push((call, header)),
+                        Parsed::Choice(choice) => {
+                            let path = fragment_path(&input.crate_name, &call.module, &choice.name);
+                            let code = generate::choice(choice, call.exported);
+                            choice_files.push((format!("{}.rs", choice.name), code));
+                            choices.insert(path, choice.clone());
+                        }
+                    }
                 }
             },
             Err(error) => {
@@ -72,6 +83,7 @@ pub fn compile_crate(input: Input<'_>) -> Result<Output, Vec<CompileError>> {
             crate_name: &input.crate_name,
             probe: &probe,
             registry: &registry,
+            choices: &choices,
             macros: &macros,
         };
         match unit::compile(&context, call, header) {
@@ -111,8 +123,10 @@ pub fn compile_crate(input: Input<'_>) -> Result<Output, Vec<CompileError>> {
     manifest.view_parts = dependency_views.with_own(&input.crate_name, &view_part);
     let manifest = serde_json::to_string_pretty(&manifest)
         .map_err(|error| setup_error(Cause::Manifest(error)))?;
+    let mut files = files(&registry, &macros, products);
+    files.extend(choice_files);
     Ok(Output {
-        files: files(&registry, &macros, products),
+        files,
         manifest,
         read: walked.read,
         warnings,

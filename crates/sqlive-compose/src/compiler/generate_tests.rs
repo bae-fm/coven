@@ -1,5 +1,6 @@
-use super::{fragment, read};
-use crate::compiler::header::{parse, CallKind, RustType};
+use super::{choice, fragment, read, ReadStatement};
+use crate::compiler::choice::Value;
+use crate::compiler::header::{parse, parse_choice, CallKind, Parameter, RustType};
 use crate::compiler::model::{Field, FieldName, MacrosCrate, Reading};
 use quote::quote;
 
@@ -9,6 +10,12 @@ fn field(name: &str, ty: &str, reading: Reading, column: usize) -> Field {
 
 fn macros() -> MacrosCrate {
     MacrosCrate::new("sqlive_compose").unwrap()
+}
+
+/// The one statement of a read that takes no choice, `SELECT 1` with
+/// `footprint`.
+fn one(footprint: &[u8]) -> Vec<ReadStatement> {
+    vec![ReadStatement { value: None, sql: "SELECT 1".into(), footprint: footprint.to_vec() }]
 }
 
 #[test]
@@ -34,8 +41,7 @@ fn a_fragment_reads_each_column_at_its_offset() {
 fn a_read_binds_its_request_by_name() {
     let header =
         parse(CallKind::Read, quote!(Page(a: i64, b: Option<String>), r#"SELECT 1"#)).unwrap();
-    let code =
-        read(&header, "SELECT 1", b"{}", &[field("n", "i64", Reading::Value, 0)], true, &macros());
+    let code = read(&header, &one(b"{}"), &[field("n", "i64", Reading::Value, 0)], true, &macros());
     assert!(code.contains("(\":a\" , & self . a as"), "{code}");
     assert!(code.contains("(\":b\" , & self . b as"), "{code}");
     syn::parse_file(&code).unwrap();
@@ -46,8 +52,7 @@ fn a_read_implements_the_statement_traits_a_store_takes() {
     let header = parse(CallKind::Read, quote!(Page(a: i64), r#"SELECT 1"#)).unwrap();
     let code = read(
         &header,
-        "SELECT 1",
-        b"the footprint",
+        &one(b"the footprint"),
         &[field("n", "i64", Reading::Value, 0)],
         true,
         &macros(),
@@ -57,7 +62,11 @@ fn a_read_implements_the_statement_traits_a_store_takes() {
         "{code}"
     );
     assert!(code.contains("impl :: sqlive_compose :: generated :: Read for PageParams"), "{code}");
-    assert!(code.contains("const FOOTPRINT : & 'static [u8] = b\"the footprint\""), "{code}");
+    assert!(
+        code.contains("fn footprint (& self) -> & 'static [u8] { b\"the footprint\" }"),
+        "{code}"
+    );
+    assert!(code.contains("fn sql (& self) -> & 'static str { Page :: SQL }"), "{code}");
     assert!(code.contains("type Row = PageRow"), "{code}");
     syn::parse_file(&code).unwrap();
 }
@@ -65,8 +74,7 @@ fn a_read_implements_the_statement_traits_a_store_takes() {
 #[test]
 fn a_reads_request_and_row_have_no_functions_beside_the_traits() {
     let header = parse(CallKind::Read, quote!(Page(a: i64), r#"SELECT 1"#)).unwrap();
-    let code =
-        read(&header, "SELECT 1", b"{}", &[field("n", "i64", Reading::Value, 0)], true, &macros());
+    let code = read(&header, &one(b"{}"), &[field("n", "i64", Reading::Value, 0)], true, &macros());
     let file = syn::parse_file(&code).unwrap();
     let inherent: Vec<String> = file
         .items
@@ -96,9 +104,9 @@ fn a_name_that_cannot_be_an_identifier_is_refused() {
 fn a_read_in_a_private_module_has_no_pub_item() {
     let header = parse(CallKind::Read, quote!(Page(a: i64), r#"SELECT 1"#)).unwrap();
     let fields = [field("n", "i64", Reading::Value, 0)];
-    let private = read(&header, "SELECT 1", b"{}", &fields, false, &macros());
+    let private = read(&header, &one(b"{}"), &fields, false, &macros());
     assert_eq!(private.matches("pub").count(), private.matches("pub (crate)").count(), "{private}");
-    let exported = read(&header, "SELECT 1", b"{}", &fields, true, &macros());
+    let exported = read(&header, &one(b"{}"), &fields, true, &macros());
     assert!(!exported.contains("pub (crate)"), "{exported}");
     syn::parse_file(&private).unwrap();
 }
@@ -106,8 +114,7 @@ fn a_read_in_a_private_module_has_no_pub_item() {
 #[test]
 fn a_row_derives_clone_partial_eq_and_debug() {
     let header = parse(CallKind::Read, quote!(Page, r#"SELECT 1"#)).unwrap();
-    let code =
-        read(&header, "SELECT 1", b"{}", &[field("n", "i64", Reading::Value, 0)], true, &macros());
+    let code = read(&header, &one(b"{}"), &[field("n", "i64", Reading::Value, 0)], true, &macros());
     assert!(code.contains("# [derive (Clone , Debug , PartialEq)] pub struct PageRow"), "{code}");
 }
 
@@ -133,4 +140,46 @@ fn a_fragment_in_a_private_module_has_no_pub_item() {
         "{exported}"
     );
     syn::parse_file(&private).unwrap();
+}
+
+#[test]
+fn a_read_with_a_choice_gives_the_sql_and_footprint_of_the_choices_value() {
+    let header =
+        parse(CallKind::Read, quote!(Page(sort: crate::Sort, a: i64), r#"SELECT 1"#)).unwrap();
+    let parameter = Parameter { name: "sort".into(), ty: RustType("crate::Sort".into()) };
+    let statement = |variant: &str, sql: &str, footprint: &[u8]| ReadStatement {
+        value: Some(Value { parameter: parameter.clone(), variant: variant.into() }),
+        sql: sql.into(),
+        footprint: footprint.to_vec(),
+    };
+    let statements =
+        [statement("Title", "SELECT t", b"title"), statement("Number", "SELECT n", b"number")];
+    let fields = [field("n", "i64", Reading::Value, 0)];
+    let code = read(&header, &statements, &fields, true, &macros());
+    for part in [
+        "match self . sort { crate :: Sort :: Title => \"SELECT t\" , crate :: Sort :: Number => \"SELECT n\" , }",
+        "match self . sort { crate :: Sort :: Title => b\"title\" , crate :: Sort :: Number => b\"number\" , }",
+        "pub sort : crate :: Sort",
+        "vec ! [(\":a\" , & self . a as",
+    ] {
+        assert!(code.contains(part), "{part} in {code}");
+    }
+    // The choice binds no value, and the read has no one SQL text to keep.
+    assert!(!code.contains("\":sort\""), "{code}");
+    assert!(!code.contains("struct Page ;"), "{code}");
+    syn::parse_file(&code).unwrap();
+}
+
+#[test]
+fn a_choice_is_an_enum_of_its_columns() {
+    let sort = parse_choice(quote!(Sort { Title = title, Number = number })).unwrap();
+    let exported = choice(&sort, true);
+    assert!(
+        exported.contains(
+            "# [derive (Clone , Copy , Debug , PartialEq , Eq)] pub enum Sort { # [doc = \"The column `title`.\"] Title ,"
+        ),
+        "{exported}"
+    );
+    assert!(choice(&sort, false).contains("pub (crate) enum Sort"));
+    syn::parse_file(&exported).unwrap();
 }

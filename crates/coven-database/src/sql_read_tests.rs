@@ -83,7 +83,9 @@ struct TitleOf {
 }
 
 impl sqlive_compose::Statement for TitleOf {
-    const SQL: &'static str = PANTRY;
+    fn sql(&self) -> &'static str {
+        PANTRY
+    }
 
     fn params(&self) -> Vec<(&'static str, &dyn sqlive::rusqlite::ToSql)> {
         vec![(":id", &self.id)]
@@ -99,10 +101,8 @@ impl sqlive_compose::Returning for TitleOf {
 }
 
 impl sqlive_compose::Read for TitleOf {
-    const FOOTPRINT: &'static [u8] = b"";
-
-    fn compiled() -> sqlive::CompiledStatement {
-        compiled()
+    fn footprint(&self) -> &'static [u8] {
+        compiled().footprint
     }
 }
 

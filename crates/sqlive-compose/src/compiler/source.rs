@@ -6,13 +6,31 @@ use std::io;
 use syn::{Attribute, Expr, Item, Lit, Meta, Visibility};
 
 use super::error::{Cause, CompileError, Location};
-use super::header::{self, CallKind, Header, HeaderError};
+use super::header::{self, CallKind, Choice, Header, HeaderError};
 use super::model::MacrosCrate;
 
 /// A source reader: the text of the file at a path below the crate's folder.
 pub(crate) type Reader<'a> = &'a dyn Fn(&str) -> io::Result<String>;
 
-/// One `fragment!`, `read!` or `write!` call.
+/// What a call declares.
+pub(crate) enum Parsed {
+    /// A `fragment!`, `read!` or `write!` call's header and SQL.
+    Statement(Header),
+    /// A `choice!` call's columns.
+    Choice(Choice),
+}
+
+impl Parsed {
+    /// The call's name.
+    pub(crate) fn name(&self) -> &str {
+        match self {
+            Self::Statement(header) => &header.name,
+            Self::Choice(choice) => &choice.name,
+        }
+    }
+}
+
+/// One `fragment!`, `read!`, `write!` or `choice!` call.
 pub(crate) struct Call {
     /// Where the call is.
     pub(crate) location: Location,
@@ -23,8 +41,8 @@ pub(crate) struct Call {
     pub(crate) exported: bool,
     /// The call's name, which names its file.
     pub(crate) name: String,
-    /// The header and SQL, or why the tokens aren't one.
-    pub(crate) header: Result<Header, HeaderError>,
+    /// What the call declares, or why its tokens declare nothing.
+    pub(crate) parsed: Result<Parsed, HeaderError>,
 }
 
 /// Every call of a crate, and every file read to find them.
@@ -96,11 +114,15 @@ impl Walk<'_> {
                         .iter()
                         .map(|segment| segment.ident.to_string())
                         .collect();
-                    let kind = match segments.iter().map(String::as_str).collect::<Vec<_>>()[..] {
+                    let tokens = item.mac.tokens.clone();
+                    let statement =
+                        |kind| header::parse(kind, tokens.clone()).map(Parsed::Statement);
+                    let parsed = match segments.iter().map(String::as_str).collect::<Vec<_>>()[..] {
                         [krate, name] if self.macros.is(krate) => match name {
-                            "fragment" => CallKind::Fragment,
-                            "read" => CallKind::Read,
-                            "write" => CallKind::Write,
+                            "fragment" => statement(CallKind::Fragment),
+                            "read" => statement(CallKind::Read),
+                            "write" => statement(CallKind::Write),
+                            "choice" => header::parse_choice(tokens.clone()).map(Parsed::Choice),
                             _ => continue,
                         },
                         _ => continue,
@@ -111,15 +133,13 @@ impl Walk<'_> {
                         line: start.line,
                         column: start.column + 1,
                     };
-                    let name =
-                        item.mac.tokens.clone().into_iter().next().map(|token| token.to_string());
-                    let header = header::parse(kind, item.mac.tokens.clone());
+                    let name = tokens.into_iter().next().map(|token| token.to_string());
                     self.calls.push(Call {
                         location,
                         module: module.clone(),
                         exported: self.private == 0,
                         name: name.unwrap_or_default(),
-                        header,
+                        parsed,
                     });
                 }
                 Item::Mod(item) if !is_test_only(&item.attrs) => {

@@ -30,7 +30,7 @@ sqlive_compose::write!(
         "pub (crate) struct MarkReadParams {",
         "pub (crate) issue : IssueId",
         "impl :: sqlive_compose :: generated :: Statement for MarkReadParams",
-        "const SQL : & 'static str = MarkRead :: SQL",
+        "fn sql (& self) -> & 'static str { MarkRead :: SQL }",
         "(\":person\" , & self . person as & dyn :: sqlive_compose :: generated :: sqlive_reads :: ToSql)",
         "impl :: sqlive_compose :: generated :: Write for MarkReadParams { }",
     ] {

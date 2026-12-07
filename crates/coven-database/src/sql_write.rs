@@ -13,13 +13,13 @@ pub trait SqlWrite: SqlRead {
     /// Runs a write the app's build compiled (`write!`) that returns no
     /// rows, and returns how many rows it changed.
     fn run<Q: Write>(&self, statement: &Q) -> Result<usize> {
-        self.execute(Q::SQL, statement.params().as_slice())
+        self.execute(statement.sql(), statement.params().as_slice())
     }
 
     /// Runs a compiled write with a RETURNING clause, and returns every row
     /// the clause gives.
     fn run_returning<Q: WriteReturning>(&self, statement: &Q) -> Result<Vec<Q::Row>> {
-        self.query(Q::SQL, statement.params().as_slice(), |row: &Row<'_>| Q::read(row))
+        self.query(statement.sql(), statement.params().as_slice(), |row: &Row<'_>| Q::read(row))
     }
 }
 

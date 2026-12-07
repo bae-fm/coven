@@ -1,7 +1,9 @@
 //! The header of a `fragment!`, `read!` or `write!` call (`SPEC.md`, section 12): its
-//! name, parameters, parent row, relations and declarations, and its SQL.
+//! name, parameters, parent row, relations and declarations, and its SQL; and
+//! the columns of a `choice!` call.
 
 use proc_macro2::TokenStream;
+use syn::ext::IdentExt;
 use syn::parse::{ParseStream, Parser};
 use syn::punctuated::Punctuated;
 use syn::{braced, parenthesized, token, Ident, LitStr, Token, Type};
@@ -206,6 +208,22 @@ impl Header {
 /// The lifetime a write's parameter may borrow for.
 const BORROW: &str = "'p";
 
+/// One column a choice can name: the variant that names it and the column.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Variant {
+    pub(crate) name: String,
+    pub(crate) column: String,
+}
+
+/// A `choice!` call: the enum a read's parameter takes, whose value names the
+/// column that the read's `{parameter}` markers stand for (`SPEC.md`, section
+/// 5).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Choice {
+    pub(crate) name: String,
+    pub(crate) variants: Vec<Variant>,
+}
+
 /// Why a call's tokens aren't a header.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 #[error("{0}")]
@@ -215,6 +233,50 @@ pub struct HeaderError(String);
 pub(crate) fn parse(kind: CallKind, tokens: TokenStream) -> Result<Header, HeaderError> {
     let parser = |input: ParseStream<'_>| header(kind, input);
     parser.parse2(tokens).map_err(|error| HeaderError(error.to_string()))
+}
+
+/// The choice that the tokens of a `choice!` call hold:
+/// `Name { Variant = column, … }`.
+pub(crate) fn parse_choice(tokens: TokenStream) -> Result<Choice, HeaderError> {
+    choice.parse2(tokens).map_err(|error| HeaderError(error.to_string()))
+}
+
+fn choice(input: ParseStream<'_>) -> syn::Result<Choice> {
+    let name: Ident = input.parse()?;
+    let content;
+    let braces = braced!(content in input);
+    let variants: Punctuated<(Ident, Ident), Token![,]> = content.parse_terminated(
+        |variant| {
+            let name: Ident = variant.parse()?;
+            variant.parse::<Token![=]>()?;
+            Ok((name, Ident::parse_any(variant)?))
+        },
+        Token![,],
+    )?;
+    if input.peek(Token![,]) {
+        input.parse::<Token![,]>()?;
+    }
+    if !input.is_empty() {
+        return Err(input.error("nothing follows the choice's columns"));
+    }
+    if variants.is_empty() {
+        return Err(syn::Error::new(braces.span.join(), "a choice lists at least one column"));
+    }
+    let mut seen: Vec<&Ident> = Vec::new();
+    for (variant, _) in &variants {
+        if seen.contains(&variant) {
+            return Err(syn::Error::new(variant.span(), format!("{name} lists {variant} twice")));
+        }
+        seen.push(variant);
+    }
+    let variants = variants
+        .iter()
+        .map(|(variant, column)| Variant {
+            name: variant.to_string(),
+            column: column.unraw().to_string(),
+        })
+        .collect();
+    Ok(Choice { name: name.to_string(), variants })
 }
 
 fn header(kind: CallKind, input: ParseStream<'_>) -> syn::Result<Header> {
