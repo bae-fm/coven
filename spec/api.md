@@ -3053,7 +3053,9 @@ impl HostTableRows<'_, '_> {
 
     /// Deletes the row of `table` whose key is `key`, the values of its
     /// primary key's columns in the order the table declares them, if there
-    /// is one. Panics when the app declares no host table named `table`.
+    /// is one. Panics when the app declares no host table named `table`, or
+    /// when `key` holds another number of values than the table's primary
+    /// key has columns.
     pub fn delete(&mut self, table: &str, key: &[types::Value]);
 }
 
