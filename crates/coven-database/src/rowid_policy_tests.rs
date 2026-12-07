@@ -42,8 +42,7 @@ async fn creating_tables_reads_each_ones_rowid_once() {
 
 /// Creating or dropping a virtual table reads the rowids of its shadow
 /// tables, one by one as its module creates or drops each, and of no other
-/// table: bae's schema of 200 tables read every table again after each of
-/// its virtual tables.
+/// table.
 #[tokio::test]
 async fn a_virtual_table_reads_only_its_shadow_tables() {
     let store = TestStore::new();
