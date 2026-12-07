@@ -243,7 +243,8 @@ gives the rules in full.
 A column that only SQL reads, such as a key that another statement joins on or
 a term that the statement's own `ORDER BY` names, is declared `column: sql`.
 The compiler gives it no type and no field, so no generated struct holds a
-column that no Rust code reads (section 9):
+column that no Rust code reads (section 9). A `write!` refuses the
+declaration, because only Rust reads the columns that a write returns:
 
 ```rust
 sqlive_compose::read!(IssuesByTitle(project: ProjectId) { folded: sql }, r#"
@@ -2027,7 +2028,8 @@ declarations  { column: RustType, column: json<RustType>, column: sql, …
 Every part of a header after the name is optional. A `struct` in the
 declarations is the shape of a JSON document, for a column that the same header
 declares as `json<T>`. Its fields may have the type `hex`. `column: sql`
-declares a column that only SQL reads, which gets no field. A read's parameter
+declares a column that only SQL reads, which gets no field, in a fragment or
+a read. A read's parameter
 whose type is `crate::…::Name` of a `choice!` is its choice parameter. A
 choice lists at least one variant, each once, and each column is one SQL
 identifier.

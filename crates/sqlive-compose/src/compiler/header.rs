@@ -12,6 +12,7 @@ mod keyword {
     syn::custom_keyword!(on);
     syn::custom_keyword!(with);
     syn::custom_keyword!(json);
+    syn::custom_keyword!(sql);
 }
 
 /// Which macro a call is.
@@ -344,7 +345,7 @@ fn header(kind: CallKind, input: ParseStream<'_>) -> syn::Result<Header> {
             if content.peek(Token![struct]) {
                 shapes.push(shape(&content)?);
             } else {
-                declarations.push(declaration(&content)?);
+                declarations.push(declaration(&content, kind)?);
             }
             if content.peek(Token![,]) {
                 content.parse::<Token![,]>()?;
@@ -407,7 +408,7 @@ fn relation(input: ParseStream<'_>) -> syn::Result<Relation> {
     })
 }
 
-fn declaration(input: ParseStream<'_>) -> syn::Result<Declaration> {
+fn declaration(input: ParseStream<'_>, kind: CallKind) -> syn::Result<Declaration> {
     let column: Ident = input.parse()?;
     input.parse::<Token![:]>()?;
     let declared = if input.peek(keyword::json) && input.peek2(Token![<]) {
@@ -416,13 +417,17 @@ fn declaration(input: ParseStream<'_>) -> syn::Result<Declaration> {
         let ty: Type = input.parse()?;
         input.parse::<Token![>]>()?;
         Declared::Json(RustType::of(&ty))
-    } else {
-        let ty = RustType::of(&input.parse::<Type>()?);
-        if ty.0 == "sql" {
-            Declared::Sql
-        } else {
-            Declared::Type(ty)
+    } else if input.peek(keyword::sql) && !input.peek2(Token![::]) {
+        let sql: keyword::sql = input.parse()?;
+        // A write's RETURNING columns go to Rust, since no SQL reads a
+        // write's rows, and a write with no row runs through `execute`.
+        if kind == CallKind::Write {
+            let message = "a write's columns go to Rust alone, so none is for SQL";
+            return Err(syn::Error::new(sql.span, message));
         }
+        Declared::Sql
+    } else {
+        Declared::Type(RustType::of(&input.parse::<Type>()?))
     };
     Ok(Declaration { column: column.to_string(), declared })
 }

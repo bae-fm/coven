@@ -114,3 +114,11 @@ fn a_column_for_sql_alone_is_declared_sql() {
     assert_eq!(header.declarations[0].declared, Declared::Sql);
     assert_eq!(header.declarations[1].declared, Declared::Type(RustType("Sql".into())));
 }
+
+#[test]
+fn a_write_declares_no_column_for_sql_alone() {
+    let error =
+        parse(CallKind::Write, quote!(Touch { n: sql }, r#"UPDATE t SET n = 1 RETURNING n"#))
+            .unwrap_err();
+    assert_eq!(error.to_string(), "a write's columns go to Rust alone, so none is for SQL");
+}
