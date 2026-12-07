@@ -8,11 +8,7 @@ use crate::store_call::StoreCall;
 use crate::write_encoding::{audience, value};
 use crate::write_rows::{key_columns, AppKey, AppRow, AppValues};
 use crate::{DbError, SyncedTable};
-use sqlite3_parser::{
-    ast::{AlterTableBody, Cmd, ColumnConstraint, CreateTableBody, Stmt},
-    lexer::sql::Parser,
-    Bump, FallibleIterator,
-};
+use sqlite3_parser::ast::{AlterTableBody, Cmd, ColumnConstraint, CreateTableBody, Stmt};
 use sqlive::rusqlite::{params, params_from_iter};
 use sqlive::sql::identifier;
 use std::collections::{BTreeMap, BTreeSet};
@@ -78,13 +74,17 @@ impl<'c> MigrationCapture<'c> {
         std::mem::take(&mut self.targets)
     }
 
-    pub(crate) fn before(&mut self, before: &Schema, sql: &str) -> sqlive::rusqlite::Result<()> {
+    /// Before the statement `sql`, parsed as `command`, runs: capture the
+    /// synced state when the statement breaks, and record the tables it
+    /// writes rows of.
+    pub(crate) fn before(
+        &mut self,
+        before: &Schema,
+        sql: &str,
+        command: &Option<Cmd<'_>>,
+    ) -> sqlive::rusqlite::Result<()> {
         let db = self.database;
-        let bump = Bump::new();
-        let command = Parser::new(&bump, sql.as_bytes())
-            .next()
-            .map_err(|e| sqlive::rusqlite::Error::UserFunctionError(Box::new(e)))?;
-        let named = named_table(&command);
+        let named = named_table(command);
         // The synced tables whose rows this statement may change, lowercase.
         let mut changes = BTreeSet::new();
         let main = |name: &Option<sqlite3_parser::ast::Name<'_>>| {

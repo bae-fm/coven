@@ -235,21 +235,16 @@ impl<'connection> MigrationContext<'connection> {
         run: impl FnOnce() -> sqlive::rusqlite::Result<T>,
     ) -> sqlive::rusqlite::Result<T> {
         let sql = sqlive::sql::up_to_nul(sql);
-        self.before_statement(sql)?;
+        // The capture and the names read the statement parsed once.
+        let bump = sqlite3_parser::Bump::new();
+        let command = crate::migration_names::parse(&bump, sql)?;
+        self.capture.borrow_mut().before(&self.before, sql, &command)?;
         let before = self.database.schema_cookie()?;
         let result = run();
         if self.database.schema_cookie()? != before {
-            self.record(sql)?;
+            self.names.borrow_mut().record(sql, &command);
         }
         result
-    }
-
-    fn before_statement(&self, sql: &str) -> sqlive::rusqlite::Result<()> {
-        self.capture.borrow_mut().before(&self.before, sql)
-    }
-
-    fn record(&self, sql: &str) -> sqlive::rusqlite::Result<()> {
-        self.names.borrow_mut().record(sql)
     }
 
     /// Execute one app statement with parameters.

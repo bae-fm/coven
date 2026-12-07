@@ -64,11 +64,8 @@ impl MigrationNames {
     }
 
     /// Called for an executed statement, never a failed or merely prepared rename.
-    pub(crate) fn record(&mut self, sql: &str) -> sqlive::rusqlite::Result<()> {
-        let bump = Bump::new();
-        let mut parser = Parser::new(&bump, sql.as_bytes());
-        let command =
-            parser.next().map_err(|e| sqlive::rusqlite::Error::UserFunctionError(Box::new(e)))?;
+    /// `command` is `sql` parsed.
+    pub(crate) fn record(&mut self, sql: &str, command: &Option<Cmd<'_>>) {
         match command {
             Some(Cmd::Stmt(Stmt::AlterTable(table, body))) if main(&table.db_name) => {
                 let table = name(table.name.0).to_ascii_lowercase();
@@ -111,7 +108,6 @@ impl MigrationNames {
             _ => {}
         }
         self.statements.push(sql.to_owned());
-        Ok(())
     }
 
     pub(crate) fn through<'a>(
@@ -121,7 +117,8 @@ impl MigrationNames {
     ) -> sqlive::rusqlite::Result<MigrationMatch> {
         let mut names = Self::new(before);
         for statement in statements {
-            names.record(statement)?;
+            let bump = Bump::new();
+            names.record(statement, &parse(&bump, statement)?);
         }
         Ok(names.finish(before, after).names)
     }
@@ -263,4 +260,11 @@ impl MigrationMatch {
 
 fn main(schema: &Option<sqlite3_parser::ast::Name<'_>>) -> bool {
     schema.as_ref().is_none_or(|s| name(s.0).eq_ignore_ascii_case("main"))
+}
+
+/// The first statement of `sql`, parsed into `bump`.
+pub(crate) fn parse<'b>(bump: &'b Bump, sql: &'b str) -> sqlive::rusqlite::Result<Option<Cmd<'b>>> {
+    Parser::new(bump, sql.as_bytes())
+        .next()
+        .map_err(|e| sqlive::rusqlite::Error::UserFunctionError(Box::new(e)))
 }

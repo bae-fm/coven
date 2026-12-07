@@ -10896,6 +10896,8 @@ pub struct CircleMemberInfo {
   `DbError::MigrationKindMismatch { version }` and rolls back the whole batch;
   local-only changes accept `addition`. Reopening checks historical declarations
   against committed classifications before running new migrations.
+- Coven parses each migration statement once, and finds from it both whether
+  the statement breaks (§18.1) and what it renames or drops.
 - A breaking migration's changes to a circle's rows come only from that
   circle's rows and the store's, and its changes to the store's rows only from
   the store's: not from another circle, a local table, or coven's views of
