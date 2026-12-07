@@ -100,6 +100,9 @@ pub(crate) struct Record {
     pub(crate) required: Vec<usize>,
     /// Whether it returns exactly one row for any parent row.
     pub(crate) one_row: bool,
+    /// The path of the record it declares, which its `record` builds and a
+    /// record that nests its spread holds.
+    pub(crate) record: Option<String>,
 }
 
 impl Record {

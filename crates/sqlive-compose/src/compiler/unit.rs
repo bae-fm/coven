@@ -15,6 +15,7 @@ use super::generate::{self, ReadStatements, VariantStatement};
 use super::header::{Header, HeaderKind, Parameter};
 use super::lex::{self, Origin};
 use super::model::{Class, Field, MacrosCrate, Reading, Record};
+use super::record::{self, Resolved};
 use super::rename;
 use super::source::Call;
 use super::spread::{self, record_prefix, Place, Placed, Registry, Spreads};
@@ -27,6 +28,9 @@ pub(crate) struct Context<'a> {
     pub(crate) registry: &'a Registry,
     pub(crate) choices: &'a Choices,
     pub(crate) macros: &'a MacrosCrate,
+    /// The fields of the crate's fragments that have compiled, and the
+    /// records it declares.
+    pub(crate) records: record::Crate<'a>,
 }
 
 /// The Rust of a call, or what it is written from.
@@ -42,6 +46,17 @@ pub(crate) enum Product {
     Statement { code: String, fields: Vec<Field> },
 }
 
+impl Product {
+    /// The fields of the fragment's type or the statement's row.
+    pub(crate) fn fields(&self) -> &[Field] {
+        match self {
+            Product::Fragment { fields, .. }
+            | Product::View { fields, .. }
+            | Product::Statement { fields, .. } => fields,
+        }
+    }
+}
+
 /// What a call compiles to.
 pub(crate) struct Compiled {
     pub(crate) product: Product,
@@ -49,6 +64,8 @@ pub(crate) struct Compiled {
     pub(crate) warnings: Vec<Warning>,
     /// The tables and views the call's own SQL reads.
     pub(crate) reads: BTreeSet<String>,
+    /// The record the call declares, typed.
+    pub(crate) record: Option<Resolved>,
 }
 
 /// Where a call whose SQL is `written` reads a table or view whole: `place`
@@ -98,19 +115,26 @@ pub(crate) fn compile(
     let choice_of = |parameter: &Parameter| {
         context.choices.get(&context.registry.key(&parameter.ty.0)).cloned()
     };
-    if header.is_read() {
+    let mut compiled = if header.is_read() {
         let statements = choice::statements(header, choice_of).map_err(&fail)?;
-        return compile_read(context, call, header, statements);
-    }
-    choice::refuse(header, choice_of).map_err(&fail)?;
-    if header.is_write() {
-        return compile_write(context, call, header);
-    }
-    let (query, warnings) = compile_query(context, call, header, &Edited::whole(header))?;
-    let Query::Fragment(product) = query else {
-        unreachable!("a fragment compiles to a fragment");
+        compile_read(context, call, header, statements)?
+    } else {
+        choice::refuse(header, choice_of).map_err(&fail)?;
+        if header.is_write() {
+            return compile_write(context, call, header);
+        }
+        let (query, warnings) = compile_query(context, call, header, &Edited::whole(header))?;
+        let Query::Fragment(product) = query else {
+            unreachable!("a fragment compiles to a fragment");
+        };
+        Compiled { product, warnings, reads: own_reads(header), record: None }
     };
-    Ok(Compiled { product, warnings, reads: own_reads(header) })
+    if let Some(declaration) = &header.record {
+        let fields = compiled.product.fields();
+        let resolved = record::resolve(header, declaration, fields, &context.records);
+        compiled.record = Some(resolved.map_err(&fail)?);
+    }
+    Ok(compiled)
 }
 
 /// What the SQL of a fragment or a read compiles to.
@@ -144,7 +168,7 @@ fn compile_read(
         }
     };
     let code = generate::read(header, &statements, &fields, call.exported, context.macros);
-    Ok(Compiled { product: Product::Statement { code, fields }, warnings, reads })
+    Ok(Compiled { product: Product::Statement { code, fields }, warnings, reads, record: None })
 }
 
 /// What the variants of a read's choice compile to.
@@ -394,6 +418,10 @@ fn compile_query(
                 width: prepared.columns.len(),
                 required: required(&fields),
                 one_row: outline.one_row(),
+                record: header
+                    .record
+                    .as_ref()
+                    .map(|declaration| context.records.homes[&declaration.name].clone()),
             };
             Query::Fragment(match (view, parent) {
                 (Some(name), _) => {
@@ -463,6 +491,7 @@ fn compile_write(
         product: Product::Statement { code, fields },
         warnings: Vec::new(),
         reads: own_reads(header),
+        record: None,
     })
 }
 

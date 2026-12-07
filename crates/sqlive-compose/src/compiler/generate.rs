@@ -6,8 +6,9 @@ use quote::{format_ident, quote};
 use syn::Ident;
 
 use super::choice::ChoiceParameter;
-use super::header::{Choice, FieldType, Header, Parameter, RustType, Shape};
+use super::header::{Choice, FieldType, Header, Parameter, Returns, RustType, Shape};
 use super::model::{Field, FieldName, MacrosCrate, Reading};
+use super::record::{Access, RecordShape, Resolved, Typed, Value};
 
 /// The identifier of a name the header's parser read as one.
 fn ident(name: &str) -> Ident {
@@ -414,6 +415,283 @@ fn statement(header: &Header, fields: &[Field], form: Form<'_>, macros: &MacrosC
         #rows
     }
     .to_string()
+}
+
+/// A record's struct, `name` with the fields of `shape`, each a name and a
+/// type. It and its fields are `pub` when `exported`.
+pub(crate) fn record_struct(name: &str, shape: &RecordShape, exported: bool) -> String {
+    let visibility = visibility(exported);
+    let doc = format!("The record `{name}`.");
+    let name = ident(name);
+    let names = shape.iter().map(|(field, _)| ident(field));
+    let types = shape.iter().map(|(_, ty)| rust_type(&RustType(ty.clone())));
+    quote! {
+        #[doc = #doc]
+        #[derive(Clone, Debug, PartialEq)]
+        #visibility struct #name {
+            #(
+                #[allow(missing_docs)]
+                #visibility #names: #types,
+            )*
+        }
+    }
+    .to_string()
+}
+
+/// How the code of a record names each record and the fragments whose
+/// records it nests.
+pub(crate) struct RecordPaths<'a> {
+    /// The path of the record of a name.
+    pub(crate) record: &'a dyn Fn(&str) -> String,
+    pub(crate) macros: &'a MacrosCrate,
+}
+
+/// The fragment's `record`, which builds its record from its columns.
+pub(crate) fn fragment_record(
+    header: &Header,
+    resolved: &Resolved,
+    exported: bool,
+    paths: &RecordPaths<'_>,
+) -> String {
+    let visibility = visibility(exported);
+    let name = ident(&header.name);
+    let record = record_path(paths, &resolved.name);
+    let result = path(paths.macros, "sqlive_reads::SqliteResult");
+    let doc = format!("Builds the record `{}` of the fragment's columns.", resolved.name);
+    let build = build(resolved, paths, Moves::Last);
+    quote! {
+        impl #name {
+            #[doc = #doc]
+            // The compiler doesn't know which columns' types are `Copy`.
+            #[allow(clippy::clone_on_copy)]
+            #visibility fn record(self) -> #result<#record> {
+                let row = self;
+                Ok(#build)
+            }
+        }
+    }
+    .to_string()
+}
+
+/// The read row's `records`, which builds the read's record of its rows.
+pub(crate) fn read_records(
+    header: &Header,
+    resolved: &Resolved,
+    exported: bool,
+    paths: &RecordPaths<'_>,
+) -> String {
+    let visibility = visibility(exported);
+    let row_name = format_ident!("{}Row", header.name);
+    let record = record_path(paths, &resolved.name);
+    let result = path(paths.macros, "sqlive_reads::SqliteResult");
+    let (returns, body) = match (resolved.returns, &resolved.list) {
+        (Returns::AtMostOne, Some((list, item))) => {
+            let item_path = record_path(paths, &item.name);
+            let item_build = build(item, paths, Moves::Last);
+            // The head clones each value of the first row, and the list then
+            // takes every row whole.
+            let head = fields(resolved, paths, Moves::None);
+            let list = ident(list);
+            let body = quote! {
+                let item = |row: Self| -> #result<#item_path> { Ok(#item_build) };
+                let mut rows = rows.into_iter();
+                let Some(row) = rows.next() else { return Ok(None) };
+                Ok(Some(#record {
+                    #head
+                    #list: std::iter::once(row).chain(rows).map(item).collect::<#result<_>>()?,
+                }))
+            };
+            (quote!(Option<#record>), body)
+        }
+        (Returns::AtMostOne, None) => {
+            let at_most_one = path(paths.macros, "at_most_one");
+            let build = build(resolved, paths, Moves::Last);
+            let body = quote! {
+                let Some(row) = #at_most_one(rows)? else { return Ok(None) };
+                Ok(Some(#build))
+            };
+            (quote!(Option<#record>), body)
+        }
+        (Returns::Many, _) => {
+            let build = build(resolved, paths, Moves::Last);
+            let body = quote! {
+                rows.into_iter().map(|row| -> #result<#record> { Ok(#build) }).collect()
+            };
+            (quote!(Vec<#record>), body)
+        }
+        (Returns::Each, _) => unreachable!("a read's record is Vec or Option"),
+    };
+    let doc = format!("Builds the record `{}` of the read's rows.", resolved.name);
+    quote! {
+        impl #row_name {
+            #[doc = #doc]
+            // The compiler doesn't know which columns' types are `Copy`.
+            #[allow(clippy::clone_on_copy)]
+            #visibility fn records(rows: Vec<Self>) -> #result<#returns> {
+                #body
+            }
+        }
+    }
+    .to_string()
+}
+
+/// The crate's macro `<crate>_records`, which passes the macro its caller
+/// names each of the crate's `pub` records: its path and its fields' names
+/// and types, `crate::` written `$crate::`.
+pub(crate) fn records_macro(crate_name: &str, records: &[(String, RecordShape)]) -> String {
+    let name = format!("{}_records", crate_name.replace('-', "_"));
+    let mut text = format!(
+        "/// Passes the macro `$callback` each `pub` record of the crate, with \
+         its fields' names and types.\n#[macro_export]\nmacro_rules! {name} {{\n    \
+         ($callback:ident) => {{\n        $callback! {{\n"
+    );
+    for (path, shape) in records {
+        let fields: Vec<String> =
+            shape.iter().map(|(field, ty)| format!("{}: {}", field, in_crate(ty))).collect();
+        text.push_str(&format!("            {} {{ {} }}\n", in_crate(path), fields.join(", ")));
+    }
+    text.push_str("        }\n    };\n}\n");
+    text
+}
+
+/// `text` with each path from `crate::` written from `$crate::`, for a
+/// macro that another crate expands.
+fn in_crate(text: &str) -> String {
+    let mut written = String::new();
+    let mut rest = text;
+    while let Some(at) = rest.find("crate::") {
+        let before = &rest[..at];
+        let starts_path = before
+            .chars()
+            .last()
+            .is_none_or(|last| !last.is_alphanumeric() && last != '_' && last != '$');
+        written.push_str(before);
+        written.push_str(if starts_path { "$crate::" } else { "crate::" });
+        rest = &rest[at + "crate::".len()..];
+    }
+    written.push_str(rest);
+    written
+}
+
+fn record_path(paths: &RecordPaths<'_>, name: &str) -> syn::Path {
+    syn::parse_str(&(paths.record)(name)).expect("a record's path in its crate")
+}
+
+/// Which values of the row a record's code moves.
+#[derive(Clone, Copy)]
+enum Moves {
+    /// Each value at its last use, cloning it before.
+    Last,
+    /// None: the code clones each.
+    None,
+}
+
+/// The record `resolved` built of `row`, with no list.
+fn build(resolved: &Resolved, paths: &RecordPaths<'_>, moves: Moves) -> TokenStream {
+    let record = record_path(paths, &resolved.name);
+    let fields = fields(resolved, paths, moves);
+    quote!(#record { #fields })
+}
+
+/// The record's fields but its list, each `name: value,`.
+fn fields(resolved: &Resolved, paths: &RecordPaths<'_>, moves: Moves) -> TokenStream {
+    let accesses: Vec<&Access> =
+        resolved.fields.iter().flat_map(|field| field.value.accesses()).collect();
+    let moved: Vec<bool> = (0..accesses.len())
+        .map(|at| match moves {
+            Moves::None => false,
+            Moves::Last => !accesses[at + 1..].iter().any(|later| later.overlaps(accesses[at])),
+        })
+        .collect();
+    let mut next = moved.into_iter();
+    let fields = resolved.fields.iter().map(|field| {
+        let name = ident(&field.name);
+        let value = value(field, &resolved.name, &mut next, paths);
+        quote!(#name: #value,)
+    });
+    quote!(#(#fields)*)
+}
+
+/// The value of `field` of the record `record`, each access moved or cloned
+/// as `moved` gives in turn.
+fn value(
+    field: &Typed,
+    record: &str,
+    moved: &mut dyn Iterator<Item = bool>,
+    paths: &RecordPaths<'_>,
+) -> TokenStream {
+    let mut access = |access: &Access| read_access(access, moved.next().unwrap_or(false));
+    let not_null = path(paths.macros, "not_null");
+    match &field.value {
+        Value::Same(taken) => access(taken),
+        Value::NotNull(taken) => {
+            let (index, column) = (taken.index, taken.text.as_str());
+            let read = access(taken);
+            quote!(#not_null(#read, #index, #column)?)
+        }
+        Value::Checked { access: taken, target } => {
+            let checked = path(paths.macros, "checked");
+            let target = rust_type(target);
+            let (index, column) = (taken.index, taken.text.as_str());
+            let read = access(taken);
+            match (taken.ty.is_option(), field.ty.is_option()) {
+                (true, true) => quote!(
+                    #read.map(|value| #checked::<_, #target>(value, #index, #column)).transpose()?
+                ),
+                (true, false) => quote!(
+                    #checked::<_, #target>(#not_null(#read, #index, #column)?, #index, #column)?
+                ),
+                _ => quote!(#checked::<_, #target>(#read, #index, #column)?),
+            }
+        }
+        Value::Nested { access: taken, fragment, required } => {
+            let fragment = fragment_path(fragment);
+            let (index, column) = (taken.index, taken.text.as_str());
+            let read = access(taken);
+            match (taken.root_missing(), required) {
+                (true, true) => quote!(#fragment::record(#not_null(#read, #index, #column)?)?),
+                (true, false) => quote!(#read.map(#fragment::record).transpose()?),
+                (false, _) => quote!(#fragment::record(#read)?),
+            }
+        }
+        Value::Shaped { function, inputs, fallible } => {
+            let function: syn::Path =
+                syn::parse_str(function).expect("a function path the header's parser read");
+            let inputs: Vec<TokenStream> = inputs.iter().map(&mut access).collect();
+            let call = quote!(#function(#(#inputs),*));
+            if *fallible {
+                let failed = path(paths.macros, "shaping_failed");
+                let field = format!("{record}.{}", field.name);
+                quote!(#call.map_err(|error| #failed(#field, error))?)
+            } else {
+                call
+            }
+        }
+    }
+}
+
+/// The expression that reads `access` of `row`: moving it when `moved`,
+/// and cloning it otherwise. A column of a spread whose row can be missing
+/// is always cloned, out of the `Option`.
+fn read_access(access: &Access, moved: bool) -> TokenStream {
+    let root = access.root.name.ident();
+    let clone = |value: TokenStream| if moved { value } else { quote!(#value.clone()) };
+    match &access.column {
+        None => clone(quote!(row.#root)),
+        Some(column) if access.root_missing() => {
+            let column = column.name.ident();
+            let value = quote!(spread.#column.clone());
+            if access.column.as_ref().is_some_and(|column| column.ty.is_option()) {
+                quote!(row.#root.as_ref().and_then(|spread| #value))
+            } else {
+                quote!(row.#root.as_ref().map(|spread| #value))
+            }
+        }
+        Some(column) => {
+            let column = column.name.ident();
+            clone(quote!(row.#root.#column))
+        }
+    }
 }
 
 #[cfg(test)]

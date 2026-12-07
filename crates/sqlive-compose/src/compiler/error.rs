@@ -440,6 +440,103 @@ pub enum Cause {
         /// The second value.
         second: String,
     },
+    /// A record's field takes a value that names no column or spread of the
+    /// call's row.
+    #[error("{concerns}'s record {record} takes {taken} for {field}, and {concerns} returns no column or spread {taken}")]
+    UnknownSource {
+        /// The call's name.
+        concerns: String,
+        /// The record.
+        record: String,
+        /// The field.
+        field: String,
+        /// The source as the declaration writes it.
+        taken: String,
+    },
+    /// A record's field names a column of a spread whose columns are not the
+    /// record's to name.
+    #[error("{concerns}'s record {record} takes {taken} for {field}, and {why}")]
+    SpreadColumn {
+        /// The call's name.
+        concerns: String,
+        /// The record.
+        record: String,
+        /// The field.
+        field: String,
+        /// The source as the declaration writes it.
+        taken: String,
+        /// Why the record can't name it.
+        why: String,
+    },
+    /// A record's field nests a spread whose fragment declares no record.
+    #[error("{concerns}'s record {record} nests the spread {taken} in {field}, and {fragment} declares no record")]
+    NoNestedRecord {
+        /// The call's name.
+        concerns: String,
+        /// The record.
+        record: String,
+        /// The field.
+        field: String,
+        /// The spread's alias.
+        taken: String,
+        /// The spread's fragment.
+        fragment: String,
+    },
+    /// A record's field declares a type that its value can't take.
+    #[error("{concerns}'s record {record} types {field} {declared}, and {taken} is {actual}{}", type_hint(.checked))]
+    FieldType {
+        /// The call's name.
+        concerns: String,
+        /// The record.
+        record: String,
+        /// The field.
+        field: String,
+        /// The type the declaration gives.
+        declared: String,
+        /// The source as the declaration writes it.
+        taken: String,
+        /// The source's type.
+        actual: String,
+        /// Whether the field converts its value with `checked`.
+        checked: bool,
+    },
+    /// A field of a record's head takes a value from a column, which can
+    /// differ between rows.
+    #[error("{concerns}'s record {record} takes its head field {field} from {taken}, which is no spread: the head takes the spreads that each row repeats")]
+    HeadFromColumn {
+        /// The call's name.
+        concerns: String,
+        /// The record.
+        record: String,
+        /// The field.
+        field: String,
+        /// The source as the declaration writes it.
+        taken: String,
+    },
+    /// A column or spread of a call that declares a record reaches no field.
+    #[error("{concerns} returns {column}, which no field of its record {record} takes and no shaping function reads: take it in a field, pass it to a function, or declare it {column}: sql")]
+    UnconsumedColumn {
+        /// The call's name.
+        concerns: String,
+        /// The record.
+        record: String,
+        /// The column or spread.
+        column: String,
+    },
+    /// Two calls of one crate name one record with other fields.
+    #[error("{concerns} gives the record {record} {fields}, and the call at {other} gives it {other_fields}")]
+    RecordsDiffer {
+        /// The call's name.
+        concerns: String,
+        /// The record.
+        record: String,
+        /// The fields this call gives it, with their types.
+        fields: String,
+        /// The other call.
+        other: Location,
+        /// The fields the other call gives it.
+        other_fields: String,
+    },
     /// The crate the input says the macros are named through is no crate's
     /// name.
     #[error("the macros' crate is named {name:?}, which is no crate's name")]
@@ -627,5 +724,14 @@ impl fmt::Display for Warning {
             write!(formatter, ", with {}", self.choices.join(" or "))?;
         }
         Ok(())
+    }
+}
+
+/// What a field that converts its value with `checked` can take.
+fn type_hint(checked: &bool) -> &'static str {
+    if *checked {
+        ": checked converts a value, or an Option of one, to a type, or an Option of one where the value can be NULL"
+    } else {
+        ": a field takes its value's type, or that type without the Option, failing the read on NULL"
     }
 }

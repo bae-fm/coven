@@ -19,6 +19,7 @@ mod header;
 mod json;
 mod lex;
 mod model;
+mod record;
 mod rename;
 mod setup;
 mod source;

@@ -1,4 +1,4 @@
-//! The header of a `fragment!`, `read!` or `write!` call (`SPEC.md`, section 12): its
+//! The header of a `fragment!`, `read!` or `write!` call (`SPEC.md`, section 13): its
 //! name, parameters, parent row, relations and declarations, and its SQL; and
 //! the columns of a `choice!` call.
 
@@ -13,6 +13,8 @@ mod keyword {
     syn::custom_keyword!(with);
     syn::custom_keyword!(json);
     syn::custom_keyword!(sql);
+    syn::custom_keyword!(record);
+    syn::custom_keyword!(checked);
 }
 
 /// Which macro a call is.
@@ -139,6 +141,75 @@ pub(crate) struct Shape {
     pub(crate) fields: Vec<(String, FieldType)>,
 }
 
+/// A record a fragment or a read declares after its declarations: the
+/// struct the compiler generates from its columns (`SPEC.md`, section 12).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct RecordDeclaration {
+    /// The record's name.
+    pub(crate) name: String,
+    /// What the generated function returns of the rows.
+    pub(crate) returns: Returns,
+    /// The record's fields, in order.
+    pub(crate) fields: Vec<RecordField>,
+}
+
+/// What a record's function returns.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Returns {
+    /// A fragment's record: one for each row of the fragment.
+    Each,
+    /// A read's `Vec<Record>`: one for each row.
+    Many,
+    /// A read's `Option<Record>`: none for no row, and a failed read for a
+    /// second row, or, with a list field, the head from the first row and
+    /// the list from every row.
+    AtMostOne,
+}
+
+/// One field of a record.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct RecordField {
+    pub(crate) name: String,
+    /// The type the declaration gives, or none for the type of its source.
+    pub(crate) ty: Option<RustType>,
+    pub(crate) value: FieldValue,
+}
+
+/// Where a record's field takes its value.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum FieldValue {
+    /// A column or spread of the row, unchanged, or with its NULL failing the
+    /// read when the field's type holds none.
+    Source(Source),
+    /// An integer column converted to the field's narrower type: `checked
+    /// column`.
+    Checked(Source),
+    /// What a function returns of columns and spreads of the row:
+    /// `path(input, …)`, or `path(input, …)?` for a function that returns a
+    /// `Result`.
+    Shaped { function: String, inputs: Vec<Source>, fallible: bool },
+    /// A list of records, one from each row: `name: Vec<Item> { … }`.
+    List { record: String, fields: Vec<RecordField> },
+}
+
+/// A column or spread of the row, `name`, or a column of a spread,
+/// `alias.column`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Source {
+    pub(crate) root: String,
+    pub(crate) column: Option<String>,
+}
+
+impl Source {
+    /// The source as the declaration writes it.
+    pub(crate) fn text(&self) -> String {
+        match &self.column {
+            Some(column) => format!("{}.{column}", self.root),
+            None => self.root.clone(),
+        }
+    }
+}
+
 /// What a call is, with what only that kind of call has.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum HeaderKind {
@@ -158,6 +229,8 @@ pub(crate) struct Header {
     pub(crate) parameters: Vec<Parameter>,
     pub(crate) declarations: Vec<Declaration>,
     pub(crate) shapes: Vec<Shape>,
+    /// The record the call declares.
+    pub(crate) record: Option<RecordDeclaration>,
     pub(crate) sql: String,
 }
 
@@ -352,6 +425,7 @@ fn header(kind: CallKind, input: ParseStream<'_>) -> syn::Result<Header> {
             }
         }
     }
+    let record = if input.peek(keyword::record) { Some(record(input, kind)?) } else { None };
     input.parse::<Token![,]>()?;
     let sql: LitStr = input.parse()?;
     if input.peek(Token![,]) {
@@ -365,7 +439,15 @@ fn header(kind: CallKind, input: ParseStream<'_>) -> syn::Result<Header> {
         CallKind::Read => HeaderKind::Read,
         CallKind::Write => HeaderKind::Write,
     };
-    Ok(Header { kind, name: name.to_string(), parameters, declarations, shapes, sql: sql.value() })
+    Ok(Header {
+        kind,
+        name: name.to_string(),
+        parameters,
+        declarations,
+        shapes,
+        record,
+        sql: sql.value(),
+    })
 }
 
 /// Whether a write's parameter type borrows only with the lifetime `'p` (or
@@ -430,6 +512,139 @@ fn declaration(input: ParseStream<'_>, kind: CallKind) -> syn::Result<Declaratio
         Declared::Type(RustType::of(&input.parse::<Type>()?))
     };
     Ok(Declaration { column: column.to_string(), declared })
+}
+
+/// A record declaration: `record Name { … }` in a fragment, and `record
+/// Vec<Name> { … }` or `record Option<Name> { … }` in a read.
+fn record(input: ParseStream<'_>, kind: CallKind) -> syn::Result<RecordDeclaration> {
+    let keyword: keyword::record = input.parse()?;
+    let (name, returns) = match kind {
+        CallKind::Write => {
+            let message = "a write's rows go to the code that runs it, so it declares no record";
+            return Err(syn::Error::new(keyword.span, message));
+        }
+        CallKind::Fragment => (input.parse::<Ident>()?, Returns::Each),
+        CallKind::Read => {
+            let wrapper: Ident = input.parse()?;
+            let returns = match wrapper.to_string().as_str() {
+                "Vec" => Returns::Many,
+                "Option" => Returns::AtMostOne,
+                _ => {
+                    let message = "a read's record is Vec<Name>, one for each row, or Option<Name>, for at most one";
+                    return Err(syn::Error::new(wrapper.span(), message));
+                }
+            };
+            input.parse::<Token![<]>()?;
+            let name: Ident = input.parse()?;
+            input.parse::<Token![>]>()?;
+            (name, returns)
+        }
+    };
+    let fields = record_fields(input, returns == Returns::AtMostOne)?;
+    let mut lists = fields.iter().filter(|field| matches!(field.value, FieldValue::List { .. }));
+    if let Some(second) = lists.nth(1) {
+        let message = format!("{name} has a second list, {}, and a record has one", second.name);
+        return Err(syn::Error::new(name.span(), message));
+    }
+    Ok(RecordDeclaration { name: name.to_string(), returns, fields })
+}
+
+/// The braced fields of a record. A list field is allowed when `takes_list`.
+fn record_fields(input: ParseStream<'_>, takes_list: bool) -> syn::Result<Vec<RecordField>> {
+    let content;
+    braced!(content in input);
+    let mut fields: Vec<RecordField> = Vec::new();
+    while !content.is_empty() {
+        let at = content.span();
+        let field = record_field(&content, takes_list)?;
+        if fields.iter().any(|other| other.name == field.name) {
+            let message = format!("the record names its field {} twice", field.name);
+            return Err(syn::Error::new(at, message));
+        }
+        fields.push(field);
+        if content.is_empty() {
+            break;
+        }
+        content.parse::<Token![,]>()?;
+    }
+    Ok(fields)
+}
+
+fn record_field(input: ParseStream<'_>, takes_list: bool) -> syn::Result<RecordField> {
+    let name = Ident::parse_any(input)?;
+    let ty = if input.peek(Token![:]) {
+        input.parse::<Token![:]>()?;
+        Some(input.parse::<Type>()?)
+    } else {
+        None
+    };
+    if input.peek(token::Brace) {
+        let item = ty.as_ref().map(RustType::of).and_then(|ty| ty.vec_inner());
+        let Some(item) = item.filter(|_| takes_list) else {
+            let message =
+                "only a read's Option<Name> record takes a list, written name: Vec<Item> { … }";
+            return Err(syn::Error::new(name.span(), message));
+        };
+        let fields = record_fields(input, false)?;
+        let value = FieldValue::List { record: item.0, fields };
+        return Ok(RecordField { name: name.unraw().to_string(), ty: None, value });
+    }
+    let ty = ty.as_ref().map(RustType::of);
+    let value = if input.peek(Token![=]) {
+        input.parse::<Token![=]>()?;
+        field_value(input)?
+    } else {
+        FieldValue::Source(Source { root: name.unraw().to_string(), column: None })
+    };
+    let needs_type = matches!(value, FieldValue::Checked(_) | FieldValue::Shaped { .. });
+    if needs_type && ty.is_none() {
+        let message = format!("{name} converts or shapes its value, so it declares its type");
+        return Err(syn::Error::new(name.span(), message));
+    }
+    Ok(RecordField { name: name.unraw().to_string(), ty, value })
+}
+
+/// What follows a field's `=`: a source, `checked` and a source, or a call.
+fn field_value(input: ParseStream<'_>) -> syn::Result<FieldValue> {
+    if input.peek(keyword::checked) && !input.peek2(Token![.]) && !input.peek2(Token![::]) {
+        input.parse::<keyword::checked>()?;
+        return Ok(FieldValue::Checked(source(input)?));
+    }
+    let path: syn::Path = input.parse()?;
+    if input.peek(token::Paren) {
+        let content;
+        parenthesized!(content in input);
+        let inputs: Punctuated<Source, Token![,]> = content.parse_terminated(source, Token![,])?;
+        let fallible = input.peek(Token![?]);
+        if fallible {
+            input.parse::<Token![?]>()?;
+        }
+        let function = quote::ToTokens::to_token_stream(&path).to_string().replace(' ', "");
+        return Ok(FieldValue::Shaped { function, inputs: inputs.into_iter().collect(), fallible });
+    }
+    let Some(root) = path.get_ident() else {
+        return Err(syn::Error::new_spanned(
+            path,
+            "a field's value is a column, alias.column, checked column or a call",
+        ));
+    };
+    Ok(FieldValue::Source(source_after(root, input)?))
+}
+
+/// A column or spread of the row, or a column of a spread.
+fn source(input: ParseStream<'_>) -> syn::Result<Source> {
+    let root = Ident::parse_any(input)?;
+    source_after(&root, input)
+}
+
+fn source_after(root: &Ident, input: ParseStream<'_>) -> syn::Result<Source> {
+    let column = if input.peek(Token![.]) {
+        input.parse::<Token![.]>()?;
+        Some(Ident::parse_any(input)?.unraw().to_string())
+    } else {
+        None
+    };
+    Ok(Source { root: root.unraw().to_string(), column })
 }
 
 fn shape(input: ParseStream<'_>) -> syn::Result<Shape> {

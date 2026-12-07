@@ -75,7 +75,7 @@ pub use coven_sync::{RecordedInvite, RecordedInviteStage, RecordedJoiner};
 #[doc(hidden)]
 pub use sqlive_compose::generated;
 pub use sqlive_compose::{
-    choice, fragment, read, write, Read, Returning, Statement, Write, WriteReturning,
+    choice, fragment, read, records, write, Read, Returning, Statement, Write, WriteReturning,
 };
 
 pub use coven_database::{

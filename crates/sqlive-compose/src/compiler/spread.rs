@@ -26,6 +26,11 @@ impl Registry {
         Self { crate_path: crate_name.replace('-', "_"), records: BTreeMap::new() }
     }
 
+    /// The crate's own name as a path.
+    pub(crate) fn crate_path(&self) -> &str {
+        &self.crate_path
+    }
+
     /// The path that names a fragment in this registry: `crate::…` stands for
     /// this crate's own path.
     pub(crate) fn key(&self, written: &str) -> String {
@@ -42,6 +47,11 @@ impl Registry {
 
     fn get(&self, key: &str) -> Option<&Record> {
         self.records.get(key)
+    }
+
+    /// The path of the record that the fragment at `key` declares.
+    pub(crate) fn record_of(&self, key: &str) -> Option<String> {
+        self.get(key)?.record.clone()
     }
 
     /// How a call's own code writes the path of a fragment type: `crate::…`

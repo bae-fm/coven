@@ -81,3 +81,17 @@ async fn the_lists_choice_picks_the_column_it_sorts_by() {
     assert_eq!(titles(&added.next_inline().await.unwrap().unwrap()), ["Shopping", "Errands"]);
     handle.close().await.unwrap();
 }
+
+/// The macro the build writes of the crate's records passes the list's record
+/// with its fields' names and types, which a crate that mirrors the record
+/// reads: a name or type that differs fails to compile.
+macro_rules! mirror {
+    ($record:path { $($field:ident: $ty:ty),* }) => {
+        fn _mirrored(record: $record) {
+            let $record { $($field),* } = record;
+            $(let _: $ty = $field;)*
+        }
+    };
+}
+
+example_notes_records!(mirror);

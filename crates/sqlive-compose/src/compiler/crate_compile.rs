@@ -4,8 +4,9 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use super::choice::Choices;
 use super::error::{Cause, CompileError, Location};
-use super::header::Header;
-use super::model::MacrosCrate;
+use super::header::{FieldValue, Header};
+use super::model::{Field, MacrosCrate};
+use super::record::{self, RecordShape, Resolved};
 use super::source::{Call, Parsed};
 use super::spread::{spread_paths, Registry};
 use super::unit::{self, fragment_path, Product};
@@ -65,6 +66,10 @@ pub fn compile_crate(input: Input<'_>) -> Result<Output, Vec<CompileError>> {
         }
     }
     let order = order(&input.crate_name, &registry, &calls, &mut errors);
+    let homes = homes(&input.crate_name, &calls);
+    let home_paths: BTreeMap<String, String> =
+        homes.iter().map(|(name, home)| (name.clone(), home.path.clone())).collect();
+    let mut fragment_fields: BTreeMap<String, Vec<Field>> = BTreeMap::new();
     let mut products = Vec::new();
     let mut manifest = model::Manifest::default();
     let mut warnings = Vec::new();
@@ -85,6 +90,11 @@ pub fn compile_crate(input: Input<'_>) -> Result<Output, Vec<CompileError>> {
             registry: &registry,
             choices: &choices,
             macros: &macros,
+            records: record::Crate {
+                registry: &registry,
+                fragment_fields: &fragment_fields,
+                homes: &home_paths,
+            },
         };
         match unit::compile(&context, call, header) {
             Ok(compiled) => {
@@ -101,10 +111,12 @@ pub fn compile_crate(input: Input<'_>) -> Result<Output, Vec<CompileError>> {
                     Product::Statement { .. } => None,
                 };
                 if let Some(record) = record {
+                    let fields = compiled.product.fields().to_vec();
+                    fragment_fields.insert(record.path.clone(), fields);
                     registry.add(record.clone());
                     manifest.fragments.push(record.clone());
                 }
-                products.push((call, header, compiled.product));
+                products.push((call, header, compiled.product, compiled.record));
                 warnings.extend(compiled.warnings);
                 reported.insert(position, CompiledCall::of(call, header, compiled.reads));
             }
@@ -114,6 +126,7 @@ pub fn compile_crate(input: Input<'_>) -> Result<Output, Vec<CompileError>> {
             }
         }
     }
+    check_records(&registry, &home_paths, &products, &mut errors);
     if !errors.is_empty() {
         errors
             .sort_by_key(|error| error.location().map(|at| (at.file.clone(), at.line, at.column)));
@@ -123,7 +136,7 @@ pub fn compile_crate(input: Input<'_>) -> Result<Output, Vec<CompileError>> {
     manifest.view_parts = dependency_views.with_own(&input.crate_name, &view_part);
     let manifest = serde_json::to_string_pretty(&manifest)
         .map_err(|error| setup_error(Cause::Manifest(error)))?;
-    let mut files = files(&registry, &macros, products);
+    let mut files = files(&registry, &macros, &homes, products);
     files.extend(choice_files);
     Ok(Output {
         files,
@@ -158,38 +171,147 @@ pub fn pieces_after(
 }
 
 /// Each call's generated file, from the calls' `products` in the order they
-/// compiled: each fragment before what spreads it.
+/// compiled: each fragment before what spreads it. The last is the crate's
+/// records macro, whose file is `crate-records.rs`, a name that no call's
+/// name gives.
 ///
 /// A fragment's file has its type when other crates can name it, or when a
 /// read's row names it, itself or through the field of a type that is written.
 /// No code names the type of any other fragment, whose file is empty, so a
 /// crate that refuses dead code can spread it in writes and FROM clauses alone.
+/// A record's struct goes in the file of the first call that declares it.
 fn files(
     registry: &Registry,
     macros: &MacrosCrate,
-    products: Vec<(&Call, &Header, Product)>,
+    homes: &BTreeMap<String, Home>,
+    products: Vec<(&Call, &Header, Product, Option<Resolved>)>,
 ) -> Vec<(String, String)> {
+    let record_path = |name: &str| registry.code_path(&homes[name].path);
+    let paths = generate::RecordPaths { record: &record_path, macros };
+    let mut shapes: BTreeMap<&str, RecordShape> = BTreeMap::new();
+    for (_, _, _, resolved) in &products {
+        for record in resolved.iter().flat_map(Resolved::declared) {
+            shapes.entry(&record.name).or_insert_with(|| record.shape(&record_path));
+        }
+    }
     let mut named = BTreeSet::new();
     let mut files: Vec<(String, String)> = products
-        .into_iter()
+        .iter()
         .rev()
-        .map(|(call, header, product)| {
-            let (code, fields) = match product {
-                Product::Statement { code, fields } => (code, fields),
+        .map(|(call, header, product, resolved)| {
+            let (mut code, fields) = match product {
+                Product::Statement { code, fields } => (code.clone(), fields.as_slice()),
                 Product::Fragment { record, fields } | Product::View { record, fields, .. }
                     if call.exported || named.contains(&record.path) =>
                 {
-                    (generate::fragment(header, &fields, call.exported, macros), fields)
+                    (generate::fragment(header, fields, call.exported, macros), fields.as_slice())
                 }
-                Product::Fragment { .. } | Product::View { .. } => (String::new(), Vec::new()),
+                Product::Fragment { .. } | Product::View { .. } => (String::new(), [].as_slice()),
             };
+            if let Some(resolved) = resolved.as_ref().filter(|_| !code.is_empty()) {
+                code.push_str(&if header.is_fragment() {
+                    generate::fragment_record(header, resolved, call.exported, &paths)
+                } else {
+                    generate::read_records(header, resolved, call.exported, &paths)
+                });
+            }
+            for (name, home) in homes {
+                if home.call == call.location {
+                    code.push_str(&generate::record_struct(
+                        name,
+                        &shapes[name.as_str()],
+                        home.exported,
+                    ));
+                }
+            }
             let fragments = fields.iter().filter_map(|field| field.reading.fragment());
             named.extend(fragments.map(|path| registry.key(path)));
             (format!("{}.rs", header.name), code)
         })
         .collect();
     files.reverse();
+    let exported: Vec<(String, RecordShape)> = homes
+        .iter()
+        .filter(|(_, home)| home.exported)
+        .map(|(name, home)| (registry.code_path(&home.path), shapes[name.as_str()].clone()))
+        .collect();
+    let crate_name = registry.crate_path();
+    files.push(("crate-records.rs".to_owned(), generate::records_macro(crate_name, &exported)));
     files
+}
+
+/// Where a record the crate declares is written.
+struct Home {
+    /// The key of the record's path: its crate, the modules of the first call
+    /// that declares it, and its name.
+    path: String,
+    /// The first call that declares it, whose file holds its struct.
+    call: Location,
+    /// Whether any call that declares it is `pub` to other crates, so that
+    /// the record is too.
+    exported: bool,
+}
+
+/// The home of each record that `calls` declare, by its name.
+fn homes(crate_name: &str, calls: &[(&Call, &Header)]) -> BTreeMap<String, Home> {
+    let mut homes: BTreeMap<String, Home> = BTreeMap::new();
+    for (call, header) in calls {
+        let Some(declaration) = &header.record else { continue };
+        let lists = declaration.fields.iter().filter_map(|field| match &field.value {
+            FieldValue::List { record, .. } => Some(record),
+            _ => None,
+        });
+        for name in std::iter::once(&declaration.name).chain(lists) {
+            let home = homes.entry(name.clone()).or_insert_with(|| Home {
+                path: fragment_path(crate_name, &call.module, name),
+                call: call.location.clone(),
+                exported: false,
+            });
+            home.exported |= call.exported;
+        }
+    }
+    homes
+}
+
+/// Whether every call that declares a record gives it the fields and types
+/// of the first that compiled, reporting each that doesn't.
+fn check_records(
+    registry: &Registry,
+    homes: &BTreeMap<String, String>,
+    products: &[(&Call, &Header, Product, Option<Resolved>)],
+    errors: &mut Vec<CompileError>,
+) {
+    let record_path = |name: &str| registry.code_path(&homes[name]);
+    let mut first: BTreeMap<&str, (&Call, RecordShape)> = BTreeMap::new();
+    for (call, header, _, resolved) in products {
+        for record in resolved.iter().flat_map(Resolved::declared) {
+            let shape = record.shape(&record_path);
+            match first.get(record.name.as_str()) {
+                None => {
+                    first.insert(&record.name, (call, shape));
+                }
+                Some((other, other_shape)) if *other_shape != shape => {
+                    let text = |shape: &[(String, String)]| {
+                        let fields: Vec<String> =
+                            shape.iter().map(|(name, ty)| format!("{name}: {ty}")).collect();
+                        format!("{{ {} }}", fields.join(", "))
+                    };
+                    errors.push(error_of(
+                        call,
+                        &header.name,
+                        Cause::RecordsDiffer {
+                            concerns: header.name.clone(),
+                            record: record.name.clone(),
+                            fields: text(&shape),
+                            other: other.location.clone(),
+                            other_fields: text(other_shape),
+                        },
+                    ));
+                }
+                Some(_) => {}
+            }
+        }
+    }
 }
 
 fn error_of(call: &Call, concerns: &str, cause: Cause) -> CompileError {

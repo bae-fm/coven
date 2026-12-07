@@ -1574,7 +1574,8 @@ code of the crate reads, and the app removes its column from the SQL or
 declares it for SQL alone (section 2). An app that compares rows, such as a
 live query that skips a result equal to its last, compares a value that it
 shapes from them, as `process` gives it ([sqlive's spec](../sqlive/SPEC.md),
-section 3).
+section 3). A call can declare that value as its record, which the compiler
+writes and fills (section 12).
 
 **Visibility.** A read's items are `pub` when every module from the crate's
 root to the `read!` call is `pub`, and `pub(crate)` otherwise: the unit struct
@@ -1635,10 +1636,11 @@ can be NULL.
 ## 10. How an app's build runs the compiler
 
 The macros and the compiler are in two crates. `sqlive-compose-macros` holds
-`fragment!`, `read!`, `write!` and `choice!`, because Rust puts procedural
-macros in a crate of their own. `sqlive-compose` re-exports them, so an app
-writes `sqlive_compose::fragment!`, `sqlive_compose::read!`,
-`sqlive_compose::write!` and `sqlive_compose::choice!`. Another crate can re-export the macros, with
+`fragment!`, `read!`, `write!`, `choice!` and `records!`, because Rust puts
+procedural macros in a crate of their own. `sqlive-compose` re-exports them, so
+an app writes `sqlive_compose::fragment!`, `sqlive_compose::read!`,
+`sqlive_compose::write!`, `sqlive_compose::choice!` and
+`sqlive_compose::records!`. Another crate can re-export the macros, with
 `sqlive-compose`'s hidden `generated` module beside them, so that an app names
 them through that crate: a coven app writes `coven::read!`. With its `compiler`
 feature, `sqlive-compose` also holds the compiler, which an app's build script
@@ -1695,7 +1697,8 @@ crate it compiles needs no dependency on `sqlive-compose` when its macros'
 crate is another one. A macros' crate that isn't one Rust identifier fails
 the build. When everything passes, it returns:
 
-- each generated file's name and text;
+- each generated file's name and text, with the crate's records macro in
+  `crate-records.rs` (section 12), a name that no call's name gives;
 - the crate's own fragment manifest, as text;
 - every path the source reader gave a file for, so that Cargo runs the build
   script again when one changes;
@@ -1774,7 +1777,8 @@ pub fn setup() -> Setup {
 *manifest*, a JSON text that holds each fragment's Rust path, parameters, parent
 table and relations, how many columns it returns, the positions of the columns
 that each of its rows holds a value in, the first of which tells a missing row
-from a row, and whether it always returns one row. For each fragment it also
+from a row, whether it always returns one row, and the path of the record it
+declares, which a record that nests its spread holds. For each fragment it also
 holds the fragment's class: a view, with the view's name; a WITH entry; or a
 fragment that stays where it stands. A fragment that is no view comes with its
 SQL, every spread expanded, and the WITH entries that SQL reads, each after the
@@ -1964,7 +1968,7 @@ this order:
    the table the statement changes.
 
 The compiler doesn't ask sqlive what a write depends on, so a write's own SQL
-may hold a shape that section 12 lists, such as a `NATURAL` join. The compiler
+may hold a shape that section 13 lists, such as a `NATURAL` join. The compiler
 checked the fragments it spreads when their crate compiled. It renames a write's
 CTEs to `<crate>__<write>__<cte>`, as it does a read's.
 
@@ -2008,21 +2012,226 @@ exists only when the statement returns columns. A write's items are always
 writes its tables, and it hands other crates functions that take an open write,
 never its statements.
 
-## 12. Reference
+## 12. Records
+
+A row and a fragment's struct keep their fields `pub(crate)` (section 9), so a
+crate that hands a screen's values to another layer, such as the bindings of an
+app's interface, copies them into a struct of its own. A *record* is that struct,
+which the compiler writes from the call's header. Each field names the column
+or spread it takes, and the compiler checks that every column of the call
+reaches a field. So no column reaches the other layer by a copy that someone
+wrote by hand and forgot to remove, and no column is read that no field takes.
+
+The tracker's issue page shows an issue's title and number with its author. The
+people crate declares the author's record on its fragment, and the page's read
+declares its own, which nests the author's:
+
+```rust
+// people/src/lib.rs
+sqlive_compose::fragment!(
+    Person { person_id: PersonId }
+    record PersonCard { id = person_id, name, photo },
+    r#"
+    SELECT p.id AS person_id, p.name, p.photo FROM people AS p
+"#);
+```
+
+```rust
+// tracker/src/issue_page.rs
+sqlive_compose::read!(
+    IssueHeading(issue: IssueId)
+    record Option<IssueHeadingCard> {
+        title,
+        number: u32 = checked number,
+        author,
+    },
+    r#"
+    SELECT i.title, i.number, author.*
+    FROM issues AS i
+    JOIN @people::Person AS author ON author.person_id = i.author_id
+    WHERE i.id = :issue
+"#);
+```
+
+The compiler writes the records beside the call's other items:
+
+```rust
+#[derive(Clone, Debug, PartialEq)]
+pub struct PersonCard {
+    pub id: PersonId,
+    pub name: String,
+    pub photo: Vec<u8>,
+}
+
+impl Person {
+    /// Builds the record `PersonCard` of the fragment's columns.
+    pub fn record(self) -> rusqlite::Result<PersonCard> { /* … */ }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct IssueHeadingCard {
+    pub title: String,
+    pub number: u32,
+    pub author: people::PersonCard,
+}
+
+impl IssueHeadingRow {
+    /// Builds the record `IssueHeadingCard` of the read's rows.
+    pub fn records(rows: Vec<Self>) -> rusqlite::Result<Option<IssueHeadingCard>> { /* … */ }
+}
+```
+
+A live query of the read gives the record as its value, which compares with
+its last value since the record derives `PartialEq`:
+
+```rust
+handle.subscribe(IssueHeadingParams { issue })
+    .process(|rows: Vec<IssueHeadingRow>| Ok(IssueHeadingRow::records(rows)?))
+```
+
+**The declaration.** A record follows the call's declarations, after
+`record`. A fragment's record is one for each of its rows: `record Name { … }`.
+A read's record says what its rows give: `record Vec<Name> { … }` is one record
+for each row, and `record Option<Name> { … }` is the record of at most one row,
+`None` for no row, where a second row fails the read. A write declares no
+record, since its rows go to the code that runs it. Each field is one of these:
+
+- `name` takes the column or spread `name` of the call's row, with its type.
+- `name = other` takes the column or spread `other` under the field's name, as
+  `id = person_id` does.
+- `name = alias.column` takes a column of the spread `alias`, when the spread's
+  fragment is one of the call's own crate. Another crate's fragment keeps its
+  columns to itself (section 9), so a record nests its record instead.
+- `name: Type = column`, where the column is an `Option` of `Type`, takes the
+  value and fails the read on NULL, naming the column.
+- `name: Type = checked column` converts an integer to a narrower type, with
+  Rust's `TryFrom`, and fails the read with the column's name and its value
+  when the value doesn't fit. With `Option<Type>`, NULL stays `None`.
+- `name: Type = path(input, …)` calls a function of the crate on columns and
+  spreads of the row, each passed as an argument of its own, in the order the
+  declaration names them, and takes what it returns. `path(input, …)?` calls a
+  function that returns a `Result`, and its error fails the read.
+
+A field that names a whole spread nests the record of the spread's fragment,
+built by the fragment's `record`, so the fragment's crate decides what the
+record holds. The field is an `Option` where the spread's field is (section 9).
+A spread whose fragment declares no record can't be such a field, but can be an
+input of a function.
+
+**Every column reaches the record.** Each column and spread of the call's row
+is taken by a field, or is an input of a function. A column that only SQL
+reads is declared `column: sql` and has no field to take (section 2). The build
+fails on any other column:
+
+```text
+people/src/lib.rs:2:1: Person returns photo, which no field of its record PersonCard takes and no shaping function reads: take it in a field, pass it to a function, or declare it photo: sql
+```
+
+So each column that a record's call returns reaches a field that the other
+layer can read, or a function that rustc checks reads each of its arguments.
+
+**One record for one list.** A list can read its rows with several reads, such
+as a window from the top and one from a given row. Each of them names the same
+record, and the compiler writes the record's struct once, in the file of the
+first call that names it, in the order the compiler finds the calls. Two calls
+that give one record other fields or types fail the build:
+
+```text
+tracker/src/issue_list.rs:30:1: IssuesFrom gives the record IssueLine { title: String, number: i64 }, and the call at tracker/src/issue_list.rs:12:1 gives it { title: String, number: u32 }
+```
+
+A record's name is unique in its crate, so the struct's path is the module of
+its first call and the name.
+
+**A head and a list.** A short list that is never windowed, such as the
+comments under an issue, can come with the values the page shows once, such as
+the issue. The read joins those values `ON 1`, from spreads that give one row,
+and its `Option` record declares one field of the form `name: Vec<Item> { … }`,
+whose fields make a record of each row. The other fields are the *head*: they
+take their values from the first row, and name only spreads, since each row
+repeats a spread joined `ON 1` and a column can differ between rows. No row
+gives `None`:
+
+```rust
+sqlive_compose::read!(
+    Thread(issue: IssueId)
+    record Option<ThreadPage> { issue, comments: Vec<ThreadComment> { id, body } },
+    r#"
+    SELECT issue.*, c.id, c.body
+    FROM @issues::OpenedIssue(issue: :issue) AS issue JOIN comments AS c ON 1
+    WHERE c.issue_id = :issue
+"#);
+```
+
+A windowed list reads its head with a read of its own, since a window of the
+list holds a part of the rows.
+
+**Failures.** A record's function fails with the errors a read's row fails
+with, so code that reads a row reads a record the same way:
+
+| What fails | Error |
+|---|---|
+| NULL in a field that holds none | `InvalidColumnType`, with the column's place and name |
+| A value that `checked` can't convert | `FromSqlConversionFailure`, with the column's place and an error that names the column and the value |
+| A function's error | `UserFunctionError`, with an error that names the record and field |
+| A second row of an `Option` record without a list | `QueryReturnedMoreThanOneRow` |
+
+**Visibility.** A record and its fields are `pub` when any call that names the
+record is `pub` to other crates (section 9), and `pub(crate)` otherwise, as are
+its fragment's `record` and its read's `records`.
+
+**The records macro.** A crate that hands its records to a crate that declares
+them for another layer, such as a crate of interface bindings, writes
+`records!();` at its root. The macro includes a `macro_rules!` macro that the
+compiler writes for the crate, named `<crate>_records` and exported from the
+crate's root. It passes the macro its caller names each `pub` record of the
+crate, with the record's path and its fields' names and types, each path from
+`crate::` written from `$crate::`:
+
+```rust
+// issues-bindings/src/lib.rs
+macro_rules! mirror {
+    ($($record:path { $($field:ident: $ty:ty),* })*) => { /* … */ };
+}
+issues::issues_records!(mirror);
+```
+
+The other crate expands what it needs from them, such as a declaration of each
+record for its bindings, and nobody writes those declarations by hand. A field's
+type passes as its call writes it, so a record that another crate declares
+names each type by a path that resolves there, such as one from `crate::`.
+
+**Edge cases.** A record of a fragment that no read nests and that no other
+crate can name is dead code, which the app's `dead_code` lint names. Each
+function's code moves each column into its field at its last use and clones it
+before, and the head clones each value of the first row. A record that
+takes the name of another struct the compiler writes in its module, such as
+`<Read>Row`, fails to compile.
+
+## 13. Reference
 
 ### Headers
 
 ```text
-fragment!(Name <parameters> <parent> <relations> <declarations>, r#"SQL"#);
-read!(Name <parameters> <declarations>, r#"SQL"#);
+fragment!(Name <parameters> <parent> <relations> <declarations> <record>, r#"SQL"#);
+read!(Name <parameters> <declarations> <record>, r#"SQL"#);
 write!(Name <parameters> <declarations>, r#"SQL"#);
 choice!(Name { Variant = column, … });
+records!();
 
 parameters    (name: RustType, …)
 parent        on table
 relations     with relation(column STRICT_TYPE, …), …
 declarations  { column: RustType, column: json<RustType>, column: sql, …
                 struct Shape { field: RustType, … } }
+record        record Name { fields }          in a fragment
+              record Vec<Name> { fields }     in a read, a record for each row
+              record Option<Name> { fields }  in a read, at most one row
+fields        name, name = source, name: RustType = source,
+              name: RustType = checked source,
+              name: RustType = path(source, …), name: RustType = path(source, …)?,
+              name: Vec<Item> { fields }      once, in a read's Option record
+source        column, spread, alias.column
 ```
 
 Every part of a header after the name is optional. A `struct` in the
@@ -2086,6 +2295,9 @@ rest of the statement, so the compiler warns and the build goes on.
 | `read!(IssuePage …)` | `IssuePage::SQL`, `IssuePageParams` with its `Statement`, `Returning` and `Read` impls, `IssuePageRow` |
 | `read!(SortedIssues(sort: crate::…::IssueSort, …) …)` | `SortedIssuesParams` with its `Statement`, `Returning` and `Read` impls, `SortedIssuesRow`, and no unit struct |
 | `choice!(IssueSort …)` | the enum `IssueSort`, with a variant for each column |
+| `fragment!(Person … record PersonCard …)` | `PersonCard`, and `Person`'s `record` |
+| `read!(IssueHeading … record Option<IssueHeadingCard> …)` | `IssueHeadingCard`, and `IssueHeadingRow`'s `records` |
+| `records!()` in the crate `issues` | the macro `issues_records`, at the crate's root |
 | `write!(OpenIssue …)` | `OpenIssue::SQL`, `OpenIssueParams` with its `Statement` impl and its `Write` impl, or its `Returning` and `WriteReturning` impls, and `OpenIssueRow` when it returns columns |
 | A fragment that reads no value from outside | the view `<crate>__<fragment>`, lowercase, in the crate's view part |
 | A fragment with parameters or relations, for the `k`th distinct set of values a statement's spreads bind it to | the WITH entry `<crate>__<fragment>__<k>` |
@@ -2093,3 +2305,4 @@ rest of the statement, so the compiler warns and the build goes on.
 | A WITH entry inside a view | the entry's name after `<view>__` |
 | A CTE of a fragment | `<crate>__<fragment>__<name>` |
 | The file of each macro | `OUT_DIR/sqlive_compose/<Name>.rs` |
+| The file of the crate's records macro | `OUT_DIR/sqlive_compose/crate-records.rs` |

@@ -25,6 +25,7 @@ fn record(path: &str, class: Class) -> Record {
         width: 1,
         required: vec![0],
         one_row: false,
+        record: None,
     }
 }
 
@@ -44,6 +45,7 @@ fn registry() -> Registry {
         parent: Some("issues".into()),
         parameters: vec![parameter("viewer")],
         one_row: true,
+        record: None,
         ..record(
             "comments::UnreadCount",
             Class::Inline(body("SELECT count(*) AS unread FROM comments AS c WHERE c.issue_id = @parent.id AND c.author_id = :viewer")),

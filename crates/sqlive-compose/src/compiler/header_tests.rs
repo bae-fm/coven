@@ -122,3 +122,70 @@ fn a_write_declares_no_column_for_sql_alone() {
             .unwrap_err();
     assert_eq!(error.to_string(), "a write's columns go to Rust alone, so none is for SQL");
 }
+
+#[test]
+fn a_record_lists_its_fields_after_the_declarations() {
+    use super::{FieldValue, Returns, Source};
+    let header = parse(
+        CallKind::Read,
+        quote!(
+            Page(album: AlbumId) { key: sql }
+            record Option<AlbumPage> {
+                id = album.album_id,
+                year: Option<i32> = checked year,
+                cover: Option<ImageRef> = crate::shown::cover(release, version)?,
+                tracks: Vec<PageTrack> { title, r#type },
+            },
+            r#"SELECT 1"#
+        ),
+    )
+    .unwrap();
+    let record = header.record.unwrap();
+    assert_eq!((record.name.as_str(), record.returns), ("AlbumPage", Returns::AtMostOne));
+    let source = |root: &str, column: Option<&str>| Source {
+        root: root.into(),
+        column: column.map(Into::into),
+    };
+    assert_eq!(record.fields[0].value, FieldValue::Source(source("album", Some("album_id"))));
+    assert_eq!(record.fields[1].value, FieldValue::Checked(source("year", None)));
+    assert_eq!(
+        record.fields[2].value,
+        FieldValue::Shaped {
+            function: "crate::shown::cover".into(),
+            inputs: vec![source("release", None), source("version", None)],
+            fallible: true,
+        }
+    );
+    let FieldValue::List { record: item, fields } = &record.fields[3].value else {
+        panic!("a list");
+    };
+    assert_eq!((item.as_str(), fields[1].name.as_str()), ("PageTrack", "type"));
+}
+
+#[test]
+fn a_record_has_the_shape_of_its_call() {
+    let error = |kind, tokens| parse(kind, tokens).unwrap_err().to_string();
+    assert_eq!(
+        error(CallKind::Write, quote!(Add record Vec<Added> { id }, r#"SELECT 1"#)),
+        "a write's rows go to the code that runs it, so it declares no record"
+    );
+    assert_eq!(
+        error(CallKind::Read, quote!(Many record Albums { id }, r#"SELECT 1"#)),
+        "a read's record is Vec<Name>, one for each row, or Option<Name>, for at most one"
+    );
+    assert_eq!(
+        error(
+            CallKind::Read,
+            quote!(Many record Vec<Album> { tracks: Vec<Track> { id } }, r#"SELECT 1"#)
+        ),
+        "only a read's Option<Name> record takes a list, written name: Vec<Item> { … }"
+    );
+    assert_eq!(
+        error(CallKind::Fragment, quote!(Album record Card { year = checked year }, r#"SELECT 1"#)),
+        "year converts or shapes its value, so it declares its type"
+    );
+    assert_eq!(
+        error(CallKind::Fragment, quote!(Album record Card { id, id }, r#"SELECT 1"#)),
+        "the record names its field id twice"
+    );
+}
