@@ -42,27 +42,50 @@ fn a_footprint_is_encoded_as_compressed_json() {
     assert!(encoded.len() < text.len(), "{} of {}", encoded.len(), text.len());
 }
 
-/// Damaged bytes fail to decode: a changed checksum or content, a cut frame,
-/// the text with no compression, and no bytes at all.
+/// The bytes a build ships of one statement's footprint.
+fn shipped() -> Vec<u8> {
+    compiled(&probe(SCHEMA), TRACKS_OF).encode()
+}
+
+/// `shipped` with one bit of the byte at `at` changed.
+fn flipped(mut shipped: Vec<u8>, at: usize) -> Vec<u8> {
+    shipped[at] ^= 1;
+    shipped
+}
+
+fn assert_undecodable(bytes: &[u8]) {
+    let error = CompiledFootprint::decode(bytes).err().expect("damaged bytes");
+    assert!(error.to_string().starts_with("sqlive can't decode a compiled footprint: "), "{error}");
+}
+
 #[test]
-fn a_damaged_footprint_fails_to_decode() {
-    let encoded = compiled(&probe(SCHEMA), TRACKS_OF).encode();
-    let flipped = |at: usize| {
-        let mut bytes = encoded.clone();
-        bytes[at] ^= 1;
-        bytes
-    };
-    let damaged = [
-        flipped(encoded.len() - 1),
-        flipped(encoded.len() / 2),
-        encoded[..encoded.len() / 2].to_vec(),
-        zstd::decode_all(&*encoded).unwrap(),
-        Vec::new(),
-    ];
-    for bytes in damaged {
-        let error = CompiledFootprint::decode(&bytes).err().expect("damaged bytes");
-        assert!(error.to_string().starts_with("sqlive can't decode a compiled footprint: "));
-    }
+fn a_footprint_with_a_changed_checksum_fails_to_decode() {
+    let shipped = shipped();
+    let last = shipped.len() - 1;
+    assert_undecodable(&flipped(shipped, last));
+}
+
+#[test]
+fn a_footprint_with_changed_content_fails_to_decode() {
+    let shipped = shipped();
+    let middle = shipped.len() / 2;
+    assert_undecodable(&flipped(shipped, middle));
+}
+
+#[test]
+fn a_cut_footprint_fails_to_decode() {
+    let shipped = shipped();
+    assert_undecodable(&shipped[..shipped.len() / 2]);
+}
+
+#[test]
+fn a_footprints_text_without_compression_fails_to_decode() {
+    assert_undecodable(&zstd::decode_all(&*shipped()).unwrap());
+}
+
+#[test]
+fn no_bytes_fail_to_decode_as_a_footprint() {
+    assert_undecodable(&[]);
 }
 
 /// A compiled footprint says which tables and views its statement reads,
