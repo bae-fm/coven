@@ -17,7 +17,7 @@ impl CovenHandle {
     /// handle session. A `start_sync` asked meanwhile starts after it, and
     /// dropping this future leaves stopping to finish. Stopping changes
     /// nothing the sync state reads; a release failure is recorded as the
-    /// last pass's failure and returned. A failure writing either row has
+    /// last pass's failure and returned. A failure writing the last pass has
     /// failed the handle; stopping goes on and the failure is returned.
     pub async fn stop_sync(&self) -> Result<(), SyncError> {
         self.storage.stop().await
@@ -42,8 +42,7 @@ impl CovenHandle {
     /// while sync is stopped. Otherwise it resolves when the first pass
     /// after the retry ends: `Synced`, or `Failed` with why. A closed handle
     /// answers `NotSyncing`. Dropping the future leaves the retry in place.
-    /// Deciding the answer writes the retry effect's row; a failed write has
-    /// failed the handle, and is returned.
+    /// A handle that a failed write has failed returns that failure.
     pub async fn retry_now(&self) -> Result<RetryAnswer, SyncError> {
         Ok(self.waits.retry_requested().await?)
     }

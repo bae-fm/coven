@@ -46,14 +46,6 @@ use std::{
 };
 use tokio::sync::oneshot;
 
-/// How a step commits: a change of the retry state alone, or a start of
-/// sync, which `coven_sync_status` counts in the same transaction.
-#[derive(Clone, Copy)]
-enum Step {
-    Change,
-    Start,
-}
-
 /// What the first sync pass after the person's retry came to (E5).
 #[derive(Clone, Debug)]
 pub enum RetryOutcome {
@@ -328,16 +320,6 @@ impl RetryWaits {
         change: impl FnOnce(RetryState) -> RetryState + Send + 'static,
         then: impl FnOnce(&Arc<RetryWaits>, &mut RetryRequests, RetryState) -> T + Send + 'static,
     ) -> Result<T, DbError> {
-        self.step_as(Step::Change, change, then).await
-    }
-
-    /// `step`, as `kind` commits it.
-    async fn step_as<T: Send + 'static>(
-        self: &Arc<Self>,
-        kind: Step,
-        change: impl FnOnce(RetryState) -> RetryState + Send + 'static,
-        then: impl FnOnce(&Arc<RetryWaits>, &mut RetryRequests, RetryState) -> T + Send + 'static,
-    ) -> Result<T, DbError> {
         let Some(database) = &self.database else {
             return Err(DbError::Invariant { what: "only a handle that writes the store syncs" });
         };
@@ -351,10 +333,7 @@ impl RetryWaits {
             });
             then(&waits, &mut lock_unpoisoned(&waits.requests), state)
         };
-        let result = match kind {
-            Step::Change => database.change_retry_state(change, then).await,
-            Step::Start => database.start_retry_state(change, then).await,
-        };
+        let result = database.change_retry_state(change, then).await;
         if let Err(error) = &result {
             let waiting = std::mem::take(&mut lock_unpoisoned(&self.requests).waiting);
             answer(waiting, &failed(error));
@@ -424,8 +403,7 @@ impl RetryWaits {
             return Err(crate::SyncError::WorkerFailed(bug));
         }
         Ok(self
-            .step_as(
-                Step::Start,
+            .step(
                 |state| RetryState { sync: RetrySync::Started { cooling_until: None }, ..state },
                 |_, _, _| (),
             )

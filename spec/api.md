@@ -2043,9 +2043,8 @@ pub enum SchemaError {
     /// A shared trigger lacks WHEN NOT coven_applying() (§9.4).
     SharedTriggerGuard { table: String, trigger: String },
     /// A trigger on `coven_files`, `coven_pins`, `coven_pin_requests`,
-    /// `coven_moves`, `coven_upload_queue`, `coven_pending`,
-    /// `coven_sync_status` or `coven_retry_effect` runs before its change
-    /// (§9.4).
+    /// `coven_moves`, `coven_upload_queue` or `coven_pending` runs before its
+    /// change (§9.4).
     TriggerTiming { trigger: String, table: String },
 }
 
@@ -3858,7 +3857,7 @@ let moved = handle
   is on the transfer watches (E7, E8): memory only, keyed by file, with no
   table or live query.
 - This device's open invites are the view `coven_invites` (E10), what the
-  sync state is computed from and what the person's retry would do the tables
+  sync state is computed from and what the person's retry would do the views
   `coven_sync_status` and `coven_retry_effect` (E5), which a live query
   follows like any other.
 - E.g. Ana's app reads `members()` to draw its first list, or subscribes with
@@ -3867,20 +3866,19 @@ let moved = handle
   histories need not match between devices (§10).
 - Offer a removed row elsewhere with the same key (§8.4); copying to a new key
   can produce two rows. Published owner and unique claims follow slot order.
-- *Coven's state in SQL.* App SQL reads eighteen views of coven's own tables
-  and ten tables, `coven_files`, `coven_pins`, `coven_pin_requests`,
-  `coven_moves`, `coven_upload_queue`, `coven_pending`, `coven_sync_status`,
-  `coven_retry_effect`, `coven_library_bytes` and `coven_archive_bytes`, in
-  reads, writes and migrations alike
+- *Coven's state in SQL.* App SQL reads twenty views of coven's own tables
+  and eight tables, `coven_files`, `coven_pins`, `coven_pin_requests`,
+  `coven_moves`, `coven_upload_queue`, `coven_pending`, `coven_library_bytes`
+  and `coven_archive_bytes`, on every handle, in reads, writes and migrations
+  alike
   ([§4](coven.md#4-writing-locally)). They are coven's to define and the app's
   to rely on: the columns below are stable. Each is true in every transaction
   that changes the tables behind it, and a live query that reads one reruns
   when coven changes them. The app can't write them, or name an object of its
   own after one.
 - The app's migrations may declare local triggers on `coven_files`,
-  `coven_pins`, `coven_pin_requests`, `coven_moves`, `coven_upload_queue`,
-  `coven_pending`, `coven_sync_status` and `coven_retry_effect`, AFTER their
-  changes, writing only
+  `coven_pins`, `coven_pin_requests`, `coven_moves`, `coven_upload_queue` and
+  `coven_pending`, AFTER their changes, writing only
   local tables and reading only what app SQL reads
   ([§9.4](coven.md#94-triggers)). A trigger on `coven_files` sees each record
   made, switched to its stored bytes (`UPDATE OF coordinates`) and deleted, on
@@ -3951,9 +3949,21 @@ let moved = handle
   computation of its phase that `uploads()` runs and the Lean model of
   [§17.9](coven.md#179-uploads) checks, so a screen that lists files reads what
   each upload is doing beside its own rows, and its live query runs again as the
-  pause, the network, a send, a retry or a record changes it. A read of either
-  view on a read-only handle fails with `StatementForbidden`, as a read of
-  `coven_sync_status` does (E5), and gives no row.
+  pause, the network, a send, a retry or a record changes it. Both read the
+  sync that the handle runs, through `coven_sync_status` and
+  `coven_retry_effect` (E5), and a live query of either runs again as that
+  changes too.
+- The sync that a handle runs is the same kind of fact as the network: it
+  lasts only as long as the process. `coven_sync_status` shows its location,
+  what its running pass moved and whether a worker's panic halted it, beside
+  how the last pass ended and when sync last finished, which the store's
+  database stores; `coven_retry_effect` shows whether it is started and what
+  stops its passes. coven puts the handle's location in memory as the handle
+  opens, from the settings file and the keychain, and puts each later change
+  in the step that makes it, so a process that ends leaves nothing behind. A
+  read-only handle runs no sync, so it shows sync not running, nothing moving
+  and nothing halted, with the location its own open read and the last pass
+  that the writer recorded.
 - Count what is being sent through `coven_sending`, which holds one row per
   upload in flight and finds each by index. Counting `sending` over
   `coven_uploads` reads every queued file.
@@ -3962,32 +3972,34 @@ let moved = handle
   run wrote names a failure nothing has met since (E5).
 - *The app's schema outside a store, in tests.* With the test-utils feature,
   `make_readable_objects` makes every object app SQL reads, on a connection a
-  test opened itself, outside any store, as every store makes it: the ten
-  tables above, `coven_sync_status` and `coven_retry_effect` with their one
-  row, `coven_library_bytes` with its rows at no bytes, and the eighteen
+  test opened itself, outside any store, as every store makes it: the eight
+  tables above, `coven_library_bytes` with its rows at no bytes, and the twenty
   views. The function also makes the tables of coven's own that the views read
-  or that the test writes below fill, all empty but the table in memory of the
-  network, which has the one row of a network coven has heard nothing of, so
-  `coven_network` has its one row. The function registers coven's SQL
+  or that the test writes below fill, all empty but three: the database's table
+  of the last pass and the last synced time, with its one row from a store's
+  creation; the table in memory of the network, which has the one row of a
+  network coven has heard nothing of, so `coven_network` has its one row; and
+  the table in memory of the sync a handle runs, which has the one row of a
+  handle with no location and sync not running, so `coven_sync_status` and
+  `coven_retry_effect` have their one row. The function registers coven's SQL
   functions there too, `coven_key`, `coven_file_device` and `coven_path_text`
-  among them, with the device the test names as this device. coven transfers
-  no files there and watches no network, so the transfer and network views
-  show what a read-only handle shows. `coven_sync_state` shows the state that
-  sync's own computation, the one every store registers, gives from the facts
-  there. A test that runs the app's schema there calls it first, so the app's
-  triggers and views apply and run as in a store, and the app keeps no copy of
-  coven's objects or functions that could fall behind them. A build script
-  that checks the app's SQL against coven's objects reads the same objects as
-  text from `readable_objects_sql`, with no connection and no function. A
-  build script that compiles the app's statements takes them in
-  `compiler_setup`. The `coven-schema` crate depends on no coven crate and no
-  async runtime, so a build script takes it without compiling coven's
-  runtime. coven writes no rows on that connection. Of
-  coven's triggers that keep the eight tables an app's triggers may follow in
-  a store, those that keep `coven_pending` run there too: the test writes the
-  rows coven would in the other seven. The test gives coven's views and
-  `coven_pending` their rows with test writes, each running the statements
-  coven's own code runs:
+  among them, with the device the test names as this device. coven transfers no
+  files there and watches no network, so the transfer and network views show
+  what a read-only handle shows. `coven_sync_state` shows the state that sync's
+  own computation, the one every store registers, gives from the facts there. A
+  test that runs the app's schema there calls it first, so the app's triggers
+  and views apply and run as in a store, and the app keeps no copy of coven's
+  objects or functions that could fall behind them. A build script that checks
+  the app's SQL against coven's objects reads the same objects as text from
+  `readable_objects_sql`, with no connection and no function. A build script
+  that compiles the app's statements takes them in `compiler_setup`. The
+  `coven-schema` crate depends on no coven crate and no async runtime, so a
+  build script takes it without compiling coven's runtime. coven writes no rows
+  on that connection. Of coven's triggers that keep the six tables an app's
+  triggers may follow in a store, those that keep `coven_pending` run there too:
+  the test writes the rows coven would in the other five. The test gives coven's
+  views and `coven_pending` their rows with test writes, each running the
+  statements coven's own code runs:
   - `record_user_file` takes a file's id, the original's path and
     modification time, and the bytes it holds, and records the original as
     staging it for the cloud does, with the size, content hash and chunk
@@ -4072,7 +4084,7 @@ let moved = handle
 | | `bytes_total` | the whole encrypted size its session sends; NULL with no session |
 | | `sending` | 1 while this process sends it; never stored, so 0 after reopening and on a read-only handle |
 | | `move` | the move its upload belongs to, read as `MoveId`, for `cancel_move`: the id `move_to_cloud` returned, or the move of the write that staged it ([§17.3](coven.md#173-staging-a-file)); files sharing one upload share it. NULL for a bound file's upload, whose move can't be cancelled ([§17.4](coven.md#174-bound-and-trailing-references)) |
-| `coven_upload_phases`: each file waiting in this device's upload queue with what its upload is doing, the phase `uploads()` gives it (E7); coven's own code computes it in the read and never stores it; not readable on a read-only handle | `file` | the file's id, as in `coven_uploads` |
+| `coven_upload_phases`: each file waiting in this device's upload queue with what its upload is doing, the phase `uploads()` gives it (E7); coven's own code computes it in the read and never stores it | `file` | the file's id, as in `coven_uploads` |
 | | `phase` | the phase's kind, in snake case: `uploading`, `stored`, `waiting` or `failed` |
 | | `wait` | while it waits, what for, the first that holds, in snake case: `not_syncing`, `cooling_down`, `sync`, `paused`, `metered`, `keys_changing`, `retrying` or `queued` (E7); NULL otherwise |
 | | `at` | when the wait ends, in milliseconds since the Unix epoch: for `retrying` its retry, as `coven_uploads.retry_at` holds it, and for `cooling_down` the provider's cooldown, as `coven_retry_effect.cooling_until` holds it; NULL otherwise |
@@ -4102,20 +4114,19 @@ let moved = handle
 | `coven_moves`: each file of each move to the cloud that is still moving or has failed ([§17.3](coven.md#173-staging-a-file)), one row per file, since a file is in at most one move; a table, which local triggers can follow: a move's rows appear in the write that records it, a file's as it joins a moving move as a new file over a moving file's bytes, their state changes in the transaction that fails the move, a file's row goes with its record, and the rest go in the write that cancels or switches the move | `move` | the move, read as `MoveId`: the id `move_to_cloud` returned, or the move of the write that staged the file; a bound file's move is listed too, though `cancel_move` refuses it with `MoveBound` ([§17.4](coven.md#174-bound-and-trailing-references)) |
 | | `state` | `moving` while its uploads are queued, `failed` once a changed original failed it: its files stay on this device only, none waits for an upload, and the move's pending record says which original until the app cancels it |
 | | `file` | the file's id; a file a failed move lists stays in it, and `move_to_cloud` refuses it with `FileInMove`, naming the move, until the app cancels the move |
-| `coven_sync_status`: what this installation's sync state is computed from, in one row from the store's creation on, with no storage set up too (E5); a table, which local triggers can follow; not readable on a read-only handle; read the state from `coven_sync_state` | `storage` | `none` with no location recorded, `signed_out` with a location whose credentials this device doesn't hold, `connected` with both |
+| `coven_sync_status`: what this installation's sync state is computed from, in one row, with no storage set up too (E5): how the last pass ended and when sync last finished, which the store's database stores from its creation on, and the sync this handle runs, which it stores in memory from its open on; read the state from `coven_sync_state` | `storage` | `none` with no location recorded, `signed_out` with a location whose credentials this device doesn't hold, `connected` with both |
 | | `provider` | the recorded location's provider by its `CloudProvider` name: `S3`, `Dropbox`, `OneDrive` or `CloudKit`, read as `CloudProvider`; NULL with none |
-| | `location` | the recorded location with its account and folder labels, the `StorageConfig` that `storage_config` returns, read as `StorageConfig`; coven writes it in each step that records the location, and in the connection's step that records a new folder label (E5); NULL with none |
+| | `location` | the recorded location with its account and folder labels, the `StorageConfig` that `storage_config` returns, read as `StorageConfig`; coven puts it as the handle opens, in each step that records the location, and in the connection's step that records a new folder label (E5); NULL with none |
 | | `last_pass` | how the last pass ended, read as `LastPass`; NULL until a pass ends on this device, which counts as synced, since setup, joining and restoring read the store to its end |
-| | `moved` | what a running pass moved last: `read` for a slot it hadn't read, `claimed` for a slot it claimed; NULL while it has moved nothing, and opening writes NULL |
-| | `halted` | 1 once the upload worker's panic has halted sync until the store reopens (E15): no pass writes the row from then on, so the failure the halt wrote stands; opening writes 0 |
+| | `moved` | what this handle's running pass moved last: `read` for a slot it hadn't read, `claimed` for a slot it claimed; NULL while it has moved nothing, and on a read-only handle |
+| | `halted` | 1 once the upload worker's panic has halted this handle's sync until the store reopens (E15): no pass records how it ended from then on, so the failure the halt recorded stands; 0 until then, and on a read-only handle |
 | | `last_synced` | when a pass last reached the end of the sequence, or setup, joining or restoring finished, in milliseconds since the Unix epoch by the store's clock; never earlier than before; NULL until then |
-| | `starts` | how many times sync has started in this installation, the app's starts and the one setup makes alike; each start adds one in the step that starts it, so a trigger hears a start that holds for the reason the last one did, which changes no other column; 0 until sync first starts |
-| `coven_retry_effect`: what the person's retry would do if made now, in one row from the store's creation on (E5); a table, which local triggers can follow; not readable on a read-only handle | `effect` | `pass`, `cooling_down`, `failed` or `not_syncing`, computed from the columns below, read as `RetryEffect` with `RetryEffect::read` once or `RetryEffect::live()` in a live query, or, in an app's own query that joins the view, with `RetryEffect::from_columns(effect, cooling_until)` |
-| | `syncing` | 1 while a started connection will plan |
+| `coven_retry_effect`: what the person's retry would do if made now, in one row, from the sync this handle runs, which it stores in memory from its open on (E5) | `effect` | `pass`, `cooling_down`, `failed` or `not_syncing`, computed from the columns below, read as `RetryEffect` with `RetryEffect::read` once or `RetryEffect::live()` in a live query, or, in an app's own query that joins the view, with `RetryEffect::from_columns(effect, cooling_until)` |
+| | `syncing` | 1 while a started connection will plan; 0 from the handle's open until sync starts, and always on a read-only handle |
 | | `held` | 1 while a failure only new credentials, an update or a reset can clear holds every pass |
 | | `cooling_until` | while syncing, when the provider cooldown holding every pass ends, in milliseconds since the Unix epoch by the store's clock, rounded up; NULL with no cooldown, and while stopped |
-| `coven_sync_state`: the sync state a status screen shows, in one row (E5, [§19.1](coven.md#191-what-the-app-sees)); computed in the read by coven's own code, never stored; not readable on a read-only handle | `state` | the state's kind, in snake case: `not_synced`, `syncing`, `waiting_to_sync`, `synced`, `offline`, `offline_with_unsent_changes`, `signed_out`, `no_access`, `storage_full`, `folder_missing`, `clock_wrong`, `update_needed`, `removed`, `needs_reset` or `failed` |
-| | `last_synced` | when sync last finished, as `coven_sync_status.last_synced` holds it |
+| `coven_sync_state`: the sync state a status screen shows, in one row (E5, [§19.1](coven.md#191-what-the-app-sees)); computed in the read by coven's own code, never stored | `state` | the state's kind, in snake case: `not_synced`, `syncing`, `waiting_to_sync`, `synced`, `offline`, `offline_with_unsent_changes`, `signed_out`, `no_access`, `storage_full`, `folder_missing`, `clock_wrong`, `update_needed`, `removed`, `needs_reset` or `failed` |
+| | `last_synced` | when sync last finished, as `coven_sync_status.last_synced` shows it |
 | | `pending` | the pending record that names the state, by its `coven_pending.position`; NULL when the last pass names it, or nothing does |
 | | `detail` | the whole state, read as `SyncState`: what syncing does, what waiting waits for, the provider, the cause with its error's text, the removal or reset and what is unsent |
 | `coven_pending`: every pending record (§19.1), once for each file it names, or once with no file; a table, which local triggers can follow: a record's rows appear in the transaction that records it, change as what the record says changes, a file's row appears as the record comes to name the file and goes as it stops naming it, and the rest go in the transaction that ends the record | `record` | the record, read as `PendingRecord`, without its cause |
@@ -4538,15 +4549,6 @@ pub fn make_readable_objects(connection: &rusqlite::Connection, device: DeviceId
 /// re-exports it.
 pub fn readable_objects_sql() -> String;
 
-/// The views and tables app SQL reads that only the store's writer reads:
-/// `coven_sync_state`, `coven_upload_phases`, `coven_sync_status` and
-/// `coven_retry_effect` (E5). `compiler_setup` names them as the compiler's
-/// `Setup::writer_only`, so that a read not marked `writer` that reads one
-/// fails the build (sqlive-compose's spec, section 8), and a read-only handle
-/// refuses app SQL that reads one of them (E5). `coven-schema` defines the
-/// list, and `coven` re-exports it.
-pub const WRITER_ONLY: [&str; 4];
-
 /// Every SQL function coven registers on a store's connection, by name, with
 /// its argument count (-1 for any number) and whether it is deterministic:
 /// the functions that `make_readable_objects` registers, which coven's views
@@ -4566,8 +4568,7 @@ pub struct SqlFunction {
 
 /// Everything sqlive-compose's compiler must know of coven, as the compiler's
 /// own `Setup`: `readable_objects_sql` as its one SQL text, a stand-in for
-/// each function of `SQL_FUNCTIONS`, `WRITER_ONLY` as what only the writer
-/// reads, and no collation. An app's build script appends its schema's SQL,
+/// each function of `SQL_FUNCTIONS`, and no collation. An app's build script appends its schema's SQL,
 /// in the order its migrations run it, with every function and collation
 /// the app registers, which the schema fingerprint the open checks lists
 /// (§4.2), and compiles against the result, so no app assembles
@@ -5158,7 +5159,7 @@ loop {
   [§19.1](coven.md#191-what-the-app-sees), its cause where it has one, and
   when sync last finished. `coven_sync_state` (E4) shows it in one row, which
   the app's live query reads beside its own rows: its first value is the
-  current state, read at once from what opening wrote, so the app shows no
+  current state, read at once from what opening recorded, so the app shows no
   placeholder before it. `sync_status()` reads the row once. Coven names the
   states; the app picks the words.
   - Coven's own code, which the view calls, computes the state in the read
@@ -5190,35 +5191,36 @@ loop {
     `coven_pending` keeps beside it. Signed out with no credentials has none.
   - The last synced time is kept across every state and every reopen, and
     never goes backward.
-- The row holds what the loop knows. Opening writes whether storage is set
-  up there, with the recorded location, and that no pass has moved anything,
-  before the handle exists, and keeps the last pass and the last synced time.
-  Setup, joining and restoring write storage set up, with the location, and
-  their finish as the last synced time. A connection that records a new
-  folder label writes the location again. The loop
-  writes what the pass moved as it reads a slot it hadn't or claims one, each
-  time that changes, and how the pass ended as it ends, before its retries
-  hear the answer. The loop, or the attempt to
-  connect, that ends on a failure of its own or a panic, in a pass or
-  outside one, writes the failure as the last pass and that nothing moves,
-  so the state shows it, never syncing. A row that can't be written fails
-  the handle, as a pending record does (below), and the loop ends. Each error
-  is kept as its text, with its typed category beside it (`StatusFailure`),
-  so a state read after its process ended still says why. The row is there
-  from the store's creation on, saying no storage is set up until the first
-  open writes over it, so a read always finds one.
-- The row, like `coven_retry_effect`'s, describes the sync of the handle that
-  holds the store's writer lock. A read-only handle can't tell whether the
-  writer that last wrote it still runs: one that ended mid-pass left its move
-  behind, and no write marks its end. So app SQL on a read-only handle may
-  not read either row, directly, through the app's own view or through
-  `coven_sync_state`: each read fails with `StatementForbidden`; and
-  `CovenReadHandle` has no `sync_status`. A compiled read that reaches one is
-  a writer's read, which no read-only handle's context runs, since
-  sqlive-compose fails the build of any other (`WRITER_ONLY`, E4). So the
-  check as a statement runs stops the SQL that isn't compiled. The
-  app's trigger on them still lets a read-only handle open, since it never
-  runs there.
+- The row shows what the loop knows, in two kinds of fact. How the last
+  pass ended and when sync last finished outlast the process: the store's
+  database stores them, from the store's creation on, so a read always finds
+  them. The rest describe the sync this handle runs, which the handle stores
+  in memory: it starts with no location and sync not running, so a read
+  always finds a row, and ends with the process, so no later open finds a
+  move or a halt that a process which ended left behind. Opening records
+  whether storage is set up there, with the recorded location, before the
+  handle exists. Setup, joining and restoring record storage set up, with
+  the location, and their finish as the last synced time. A connection that
+  records a new folder label records the location again. The loop records
+  what the pass moved as it reads a slot it hadn't or claims one, each time
+  that changes, and how the pass ended as it ends, before its retries hear
+  the answer. The loop, or the attempt to connect, that ends on a failure of
+  its own or a panic, in a pass or outside one, records the failure as the
+  last pass and that nothing moves, so the state shows it, never syncing.
+  Each step records the database's fact first and then the handle's, so a
+  screen never shows the pass's move gone before it shows how the pass
+  ended. A database fact that can't be written fails the handle, as a
+  pending record does (below), and the loop ends. Each error is kept as its
+  text, with its typed category beside it (`StatusFailure`), so a state read
+  after its process ended still says why.
+- Every handle reads the row, and `coven_retry_effect`'s, directly, through
+  the app's own view or through `coven_sync_state`, and each shows the sync
+  its own process runs. A read-only handle runs none, so it shows sync not
+  running, with nothing moving or halted, the location its own open read
+  from the settings file and the keychain, and the last pass and the last
+  synced time that the writer recorded. So a widget that reads the sync line
+  through a read-only handle shows sync not running beside the last synced
+  time while the app's writer syncs.
 - A closed store's state is read under its writer lock, which shows that no
   handle runs its sync (`Coven::closed_sync_status`, E1). It is the state
   opening shows before sync starts, read from the same facts with what opening
@@ -5262,7 +5264,8 @@ loop {
 - `start_sync` starts the loop; its first pass builds the provider client from
   custody credentials, failing and backing off like any pass. Tokens refresh
   on provider rejection (§20.2).
-- `stop_sync` first writes `coven_retry_effect` as not running and answers
+- `stop_sync` first records sync not running, which `coven_retry_effect`
+  shows, and answers
   the waiting retries; then the active pass and transfers finish, the
   providers are released and the location recorded, and it returns. Once it
   has, no pass or upload runs until sync starts again. It holds the store's
@@ -6552,8 +6555,8 @@ impl CovenHandle {
     /// providers are released, and it returns. A `start_sync` asked
     /// meanwhile starts after it; dropping the future leaves it to finish.
     /// A release failure is recorded as the last pass's failure, without a
-    /// pending record, and returned. A failed write of either row has failed
-    /// the handle; stopping goes on and the failure is returned.
+    /// pending record, and returned. A failed write of the last pass has
+    /// failed the handle; stopping goes on and the failure is returned.
     pub async fn stop_sync(&self) -> Result<(), SyncError>;
 
     /// Syncs now instead of at the next idle tick. While idle, coven syncs
@@ -6567,8 +6570,8 @@ impl CovenHandle {
     /// `sync_now` does. Provider cooldowns and failures that never retry
     /// hold. Requests coalesce with network reports (§6.7). The answer
     /// resolves when the first pass after the request ends, or at once as
-    /// `coven_retry_effect` says when no pass runs for it. A failed write of
-    /// that row has failed the handle, and is returned.
+    /// `coven_retry_effect` says when no pass runs for it. A handle that a
+    /// failed write has failed returns that failure.
     pub async fn retry_now(&self) -> Result<RetryAnswer, SyncError>;
 
     /// Idle passes come at most `interval` apart, instead of every 30
@@ -6911,7 +6914,7 @@ impl Future for RetryAnswer {
 }
 
 /// What the person's retry would do if made now, as `coven_retry_effect`
-/// holds it.
+/// shows it.
 pub enum RetryEffect {
     /// A pass runs for the retry, and its end answers it.
     Pass,
@@ -6945,7 +6948,7 @@ impl RetryEffect {
 
 /// The time a stored count of milliseconds since the Unix epoch names, as
 /// `coven_retry_effect.cooling_until` and `coven_sync_status.last_synced`
-/// hold it, for an app's own query that reads them. A count the clock can't
+/// show it, for an app's own query that reads them. A count the clock can't
 /// name is `DamagedDatabase`.
 pub fn stored_time(millis: i64) -> Result<SystemTime, DbError>;
 

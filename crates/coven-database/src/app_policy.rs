@@ -39,11 +39,6 @@ struct PolicyState {
     /// The tables, lowercase, the app statement being prepared drops: their
     /// rowid guards go with them (`rowid_policy.rs`).
     dropping: BTreeSet<String>,
-    /// Whether app SQL may read what only the store's writer reads
-    /// (`coven_schema::WRITER_ONLY`): only on the handle that holds the
-    /// writer lock, whose own sync those rows describe. A read-only handle
-    /// can't tell whether the writer that last wrote them still runs.
-    reads_writer_only: bool,
 }
 
 /// The tables whose hidden rowids may have changed since coven last read
@@ -105,36 +100,17 @@ fn changed_table(action: &PolicyAction<'_>) -> Option<TableChange> {
 }
 
 impl CovenPolicy {
-    /// The policy of a lone connection of the handle that holds the store's
-    /// writer lock: it shares what it reads of the hidden rowids with no
-    /// other connection.
+    /// The policy of a lone connection: it shares what it reads of the
+    /// hidden rowids with no other connection.
     pub(crate) fn new(tables: &[SyncedTable]) -> Self {
         Self::sharing(tables, &Arc::new(crate::sqlite::SharedRowids::new()))
     }
 
-    /// The policy of one connection of the handle that holds the store's
-    /// writer lock, whose database's other connections made their policies
-    /// from `rowids`.
+    /// The policy of one connection of a store's handle, the writer's or a
+    /// read-only one, whose database's other connections made their
+    /// policies from `rowids`.
     pub(crate) fn sharing(
         tables: &[SyncedTable],
-        rowids: &Arc<crate::sqlite::SharedRowids>,
-    ) -> Self {
-        Self::judging(tables, true, rowids)
-    }
-
-    /// The policy of a read-only handle's connection, which may not read what
-    /// only the store's writer reads (`coven_schema::WRITER_ONLY`), and whose
-    /// database's other connections made their policies from `rowids`.
-    pub(crate) fn read_only(
-        tables: &[SyncedTable],
-        rowids: &Arc<crate::sqlite::SharedRowids>,
-    ) -> Self {
-        Self::judging(tables, false, rowids)
-    }
-
-    fn judging(
-        tables: &[SyncedTable],
-        reads_writer_only: bool,
         rowids: &Arc<crate::sqlite::SharedRowids>,
     ) -> Self {
         Self {
@@ -151,7 +127,6 @@ impl CovenPolicy {
                 changed_tables: ChangedTables::None,
                 through_views: BTreeSet::new(),
                 dropping: BTreeSet::new(),
-                reads_writer_only,
             })),
         }
     }
@@ -367,23 +342,6 @@ impl PolicyState {
         {
             return None;
         }
-        // The status and retry rows say what their writer last saw. A
-        // read-only handle can't tell whether that is still so: a writer that
-        // ended mid-pass leaves an unfinished row in `coven_moves` (§19.1).
-        // Coven judges the app's triggers when it compiles them, and they
-        // never run on a read-only handle, which changes no row.
-        if let Read { table_name, .. } = action.action {
-            if !self.reads_writer_only
-                && action.owner == Owner::App
-                && coven_schema::WRITER_ONLY
-                    .iter()
-                    .any(|object| table_name.eq_ignore_ascii_case(object))
-            {
-                return Some(DbError::StatementForbidden {
-                    operation: "reading the writer's sync state through a read-only handle",
-                });
-            }
-        }
         let object = match action.action {
             // App SQL may read coven's views and its pins table, but not
             // change them. It may read their own columns, each column the
@@ -425,9 +383,8 @@ impl PolicyState {
                 Some(table_name)
             }
             // The app's triggers may follow coven_files, coven_pins,
-            // coven_pin_requests, coven_moves, coven_upload_queue,
-            // coven_pending, coven_sync_status and coven_retry_effect, the
-            // tables coven changes row by row (§9.4).
+            // coven_pin_requests, coven_moves, coven_upload_queue and
+            // coven_pending, the tables coven changes row by row (§9.4).
             CreateTrigger { trigger_name, table_name }
             | DropTrigger { trigger_name, table_name }
                 if crate::internal_schema::followed(table_name) =>

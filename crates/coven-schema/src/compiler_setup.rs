@@ -4,9 +4,8 @@
 use sqlive_compose::compiler::{Function, Setup};
 
 /// coven's part of the setup the compiler runs: the SQL that makes each object
-/// app SQL may read (`readable_objects_sql`), the SQL functions coven
-/// registers on a store's connection (`SQL_FUNCTIONS`), and the views and
-/// tables only the store's writer reads (`WRITER_ONLY`). A build script adds
+/// app SQL may read (`readable_objects_sql`), and the SQL functions coven
+/// registers on a store's connection (`SQL_FUNCTIONS`). A build script adds
 /// its schema's own SQL after coven's, with every function and collation the
 /// app registers, which the schema fingerprint a store's open checks lists.
 /// coven registers no collation. The compiler takes no list of
@@ -25,7 +24,7 @@ pub fn compiler_setup() -> Setup {
         sql: vec![crate::readable_objects_sql()],
         functions,
         collations: Vec::new(),
-        writer_only: crate::WRITER_ONLY.iter().map(|name| (*name).to_owned()).collect(),
+        writer_only: Vec::new(),
     }
 }
 

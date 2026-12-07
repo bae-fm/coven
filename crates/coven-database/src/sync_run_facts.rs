@@ -1,0 +1,137 @@
+//! The sync this process runs (§4, §6.7, §19.1): whether a storage location
+//! is recorded on this device and this device holds its credentials, with
+//! the location; whether a started connection will plan, and what holds its
+//! passes; what the running pass moved last; and whether a store-wide
+//! worker's panic halted sync. Nothing about it is stored in the database:
+//! it is the one row of `_coven_sync_run` (`memory_facts.rs`), which this
+//! process puts before any connection reads it, saying no location is
+//! recorded and sync isn't running. Opening puts the location the settings
+//! file and the keychain give, and each later change puts the row in the
+//! step that makes it, so a process that ends, a crash included, leaves no
+//! row behind for the next open to put right. App SQL reads the row through
+//! `coven_sync_status` and `coven_retry_effect`, beside the facts that
+//! outlast the process (`internal_schema_sync_status.rs`), as each
+//! transaction's snapshot saw it, and a change runs again each live query
+//! that reads what changed.
+
+use crate::internal_schema::retry_effect::RetryColumns;
+use crate::internal_schema::sync_status::columns;
+use crate::{DbError, PassMove, RecordedLocation, RetryState, StoredLocation};
+use coven_foundation::locks::lock_unpoisoned;
+use sqlive::{HostTables, SqlValue};
+use std::sync::{Arc, Mutex};
+
+/// The host table of the sync this process runs.
+const TABLE: &str = "_coven_sync_run";
+
+/// The sync one open store runs: one per open store, whose clones share it.
+#[derive(Clone)]
+pub(crate) struct SyncRunFacts {
+    shared: Arc<Shared>,
+}
+
+struct Shared {
+    tables: HostTables,
+    /// The row as `tables` holds it, changed in the same step as the table.
+    run: Mutex<SyncRun>,
+}
+
+/// The facts of `_coven_sync_run`'s row.
+#[derive(Clone)]
+struct SyncRun {
+    location: RecordedLocation<StoredLocation>,
+    retry: RetryColumns,
+    moved: Option<PassMove>,
+    halted: bool,
+}
+
+impl SyncRun {
+    /// The row's values, in the table's columns' order.
+    fn row(&self) -> Vec<SqlValue> {
+        let text =
+            |text: Option<&str>| text.map_or(SqlValue::Null, |text| SqlValue::Text(text.into()));
+        let flag = |flag: bool| SqlValue::Integer(flag.into());
+        let (storage, stored) = columns(&self.location);
+        vec![
+            SqlValue::Integer(1),
+            SqlValue::Text(storage.into()),
+            text(stored.map(|stored| stored.provider.as_str())),
+            text(stored.map(|stored| stored.location.as_str())),
+            flag(self.retry.syncing),
+            flag(self.retry.held),
+            self.retry.cooling_until.map_or(SqlValue::Null, SqlValue::Integer),
+            text(self.moved.map(PassMove::column)),
+            flag(self.halted),
+        ]
+    }
+}
+
+impl SyncRunFacts {
+    /// No location recorded, sync not started, and nothing held, moved or
+    /// halted, put before any connection reads the table.
+    pub(crate) fn new(tables: HostTables) -> Self {
+        let run = SyncRun {
+            location: RecordedLocation::None,
+            retry: RetryColumns::NOT_STARTED,
+            moved: None,
+            halted: false,
+        };
+        tables.change(|rows| rows.put(TABLE, run.row()));
+        Self { shared: Arc::new(Shared { tables, run: Mutex::new(run) }) }
+    }
+
+    /// Change the row with `change`, which returns what to give the caller,
+    /// putting it in the table in the same step.
+    fn change<R>(&self, change: impl FnOnce(&mut SyncRun) -> R) -> R {
+        let mut run = lock_unpoisoned(&self.shared.run);
+        let result = change(&mut run);
+        self.shared.tables.change(|rows| rows.put(TABLE, run.row()));
+        result
+    }
+
+    /// Whether a location is recorded and its credentials held, with the
+    /// location and its labels, is now `location`.
+    pub(crate) fn record_location(&self, location: RecordedLocation<StoredLocation>) {
+        self.change(|run| run.location = location);
+    }
+
+    /// The running pass moved `moved` last. Once a halt holds, it changes
+    /// nothing: the halt's failure stands.
+    pub(crate) fn record_moved(&self, moved: PassMove) {
+        self.change(|run| {
+            if !run.halted {
+                run.moved = Some(moved);
+            }
+        });
+    }
+
+    /// No pass moves: the running one ended, or sync failed outside one.
+    pub(crate) fn pass_ended(&self) {
+        self.change(|run| run.moved = None);
+    }
+
+    /// A store-wide worker's panic halted sync until the store reopens, and
+    /// nothing moves.
+    pub(crate) fn halt(&self) {
+        self.change(|run| {
+            run.moved = None;
+            run.halted = true;
+        });
+    }
+
+    /// Change what decides the person's retry with `change`, which gets the
+    /// state as the row holds it, and return the state as the row then holds
+    /// it, its cooldown's end rounded up to the millisecond, so a decision
+    /// made from the returned state is the one the row shows.
+    pub(crate) fn change_retry(
+        &self,
+        change: impl FnOnce(RetryState) -> RetryState,
+    ) -> Result<RetryState, DbError> {
+        let mut run = lock_unpoisoned(&self.shared.run);
+        let retry = RetryColumns::of(change(run.retry.state()?))?;
+        let state = retry.state()?;
+        run.retry = retry;
+        self.shared.tables.change(|rows| rows.put(TABLE, run.row()));
+        Ok(state)
+    }
+}

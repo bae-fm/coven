@@ -34,14 +34,18 @@ impl CovenBuilder {
         let oauth = self.oauth_exchange();
         let in_directory = directory.clone();
         let bugs = directory.bugs().clone();
-        let (credentials, data) =
+        let (credentials, data, location) =
             crate::task::blocking_completing("read the saved credentials", bugs, move || {
                 let credentials = device_credentials(self.keychain()?, store, in_directory, oauth);
                 let data = credentials.connection()?;
-                Ok::<_, SyncError>((credentials, data))
+                let location = credentials.location()?;
+                Ok::<_, SyncError>((credentials, data, location))
             })
             .await
             .map_err(SyncError::from)??;
+        // The handle runs no sync: its sync status shows the location, with
+        // sync not running (E5).
+        coven_sync::record_read_only_location(&database, location)?;
         let storage: Option<Arc<dyn Storage>> = match data {
             Some(data) => {
                 let storage = connector

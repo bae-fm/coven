@@ -488,16 +488,17 @@ has placed for a move to this device, which files this device keeps
 pinned, how many bytes each namespace's cache holds, what can't proceed, how
 sync is going, how the app's admin operations ended, who the members are, and
 which circles this member is in.
-So the app's SQL can read it through eighteen views, `coven_uploads`,
+So the app's SQL can read it through twenty views, `coven_uploads`,
 `coven_upload_phases`, `coven_sending`, `coven_downloading`,
 `coven_device_only_downloading`, `coven_device_only_placed`,
 `coven_upload_pause`, `coven_network`, `coven_cache_bytes`, `coven_sync_state`,
+`coven_sync_status`, `coven_retry_effect`,
 `coven_invites`, `coven_operations`, `coven_file_reads`, `coven_user_files`,
 `coven_members`, `coven_devices`, `coven_circles` and `coven_circle_members`,
-and ten tables,
+and eight tables,
 `coven_files`, `coven_pins`, `coven_pin_requests`, `coven_moves`,
-`coven_upload_queue`, `coven_pending`, `coven_sync_status`,
-`coven_retry_effect`, `coven_library_bytes` and `coven_archive_bytes`
+`coven_upload_queue`, `coven_pending`, `coven_library_bytes` and
+`coven_archive_bytes`
 ([api.md E4](api.md#e4-reading) lists their columns).
 Ana's photo app lists albums with those still uploading first, as one query:
 
@@ -514,19 +515,26 @@ over coven's own tables, so it is true in every transaction that changes them,
 and a live query that reads one reruns when coven changes what it read. The app
 reads the views and can't write them, and it still can't read coven's tables.
 
-Four of these views and tables show the writer's own sync:
-`coven_sync_status`, `coven_retry_effect`, and the two views that read them,
-`coven_sync_state` and `coven_upload_phases`. Only the writer, the handle that
-holds the store's writer lock, reads them. A read-only handle refuses app SQL
-that reads one of the four (§19.1). The build of an app refuses a compiled read
-of one unless the app marks the read for the writer to run ([sqlive-compose's
-spec, section
-8](../crates/sqlive-compose/SPEC.md#8-what-the-build-checks)). So when Ana adds
-the sync line to a screen that her photo app reads through a read-only handle,
-her build fails and names the view before anyone opens the screen. coven lists
-the four once, in `WRITER_ONLY` ([api.md E4](api.md#e4-reading)). The app's
-build and the read-only handle both check that list, so a change to the list
-changes both.
+Every handle reads every one of these views and tables. Four of them show
+how sync is going: `coven_sync_status`, `coven_retry_effect`, and the two
+views that read them, `coven_sync_state` and `coven_upload_phases`. Two kinds
+of fact make them up. How the last pass ended and when sync last finished
+outlast the process, so the store's database stores them, in the one row of
+`_coven_sync_record`. Every other fact is about the sync that a handle runs
+now: whether a storage location is recorded and this device holds its
+credentials, whether sync is started, what stops its passes, what the running
+pass moved last, and whether a worker's panic halted it. Each handle stores
+those in memory, in the one row of the table `_coven_sync_run`, which coven
+puts before any connection reads it: no location, and sync not running. Its
+open puts the location the settings file and the keychain give, and each
+later change puts the row in the step that makes it. A process that ends, a
+crash included, takes its row with it, so no open has a row to put right, and
+no handle reads a row that a process which ended left behind. A read-only
+handle runs no sync, so it shows sync not running and nothing moving, with its
+own location and the last pass that the writer recorded, as it shows no
+transfers and no network ([api.md E4](api.md#e4-reading)). Ana's photo app
+reads the sync line through either handle, and her build checks the read the
+same way for both.
 
 `coven_files` is coven's own synced table of file records (§17.2): coven writes
 it, and app SQL reads it, as it reads the views. Each change to a record is a
@@ -699,21 +707,20 @@ A read sees the network as it stood at its snapshot, as it sees the files in
 flight, so one row of `coven_upload_phases` never pairs a send that a better
 network let start with the network from before it.
 
-The sync state (§19.1) is one row of `coven_sync_state`: the state's kind,
-when sync last finished, the pending record that names the state, and the
-whole state as coven encodes it. Ana's notes app shows its sync line from the
-same live query as her list of notes, joined to it, so the line and the list
-never disagree, and the query runs again whenever a fact the state reads
-changes: a write queued, a pass ending, an upload starting. The view reads
-those facts from coven's tables and from `coven_sending`, and passes them to
-`_coven_sync_state`, a function of coven's that computes the state in the
-read with the code the model checks (Appendix H.3). The view reads neither
-`coven_downloading` nor `coven_network`: downloads, and the network's hold on
-trailing files, never change the state. A read of the view on a read-only
-handle fails with `StatementForbidden`, as a read of `coven_sync_status`
-does, since the view reads that table (api.md E5). Computing it in SQL instead
-would give the state a second definition, which could drift from the one the
-model proves.
+The sync state (§19.1) is one row of `coven_sync_state`: the state's kind, when
+sync last finished, the pending record that names the state, and the whole state
+as coven encodes it. Ana's notes app shows its sync line from the same live
+query as her list of notes, joined to it, so the line and the list never
+disagree, and the query runs again whenever a fact the state reads changes: a
+write queued, a pass ending, an upload starting. The view reads those facts from
+coven's tables, from the sync the handle runs (§4) and from `coven_sending`, and
+passes them to `_coven_sync_state`, a function of coven's that computes the
+state in the read with the code the model checks (Appendix H.3). The view reads
+neither `coven_downloading` nor `coven_network`: downloads, and the network's
+hold on trailing files, never change the state. A read-only handle reads the
+view as the writer does, and shows its own sync, which it never runs (api.md
+E5). Computing it in SQL instead would give the state a second definition, which
+could drift from the one the model proves.
 
 So are the bytes the provider confirmed. Ben's music app draws each album's
 upload bar as `SUM(bytes_confirmed)` over `SUM(bytes_total)` for its tracks in
@@ -755,12 +762,12 @@ trigger fails, since it reads a view that isn't there. So with coven's
 test-utils feature, `make_readable_objects` makes every table and view app
 SQL reads, with the tables of coven's own that the views read, and registers
 coven's SQL functions, each as a store makes it
-([api.md E4](api.md#e4-reading)). coven writes no rows on that connection.
-A build script that compiles the app's statements against those objects calls
-`compiler_setup` of `coven-schema`, which gives sqlive-compose's compiler
-everything it must know of coven: the SQL that makes the objects, a stand-in
-for each function coven registers, and the views and tables only the writer
-reads. The script adds its own schema's SQL, so no app keeps a copy of coven's
+([api.md E4](api.md#e4-reading)). The one row coven writes on that connection
+is the sync the handle runs, as it is before any sync runs. A build script that
+compiles the app's statements against those objects calls `compiler_setup` of
+`coven-schema`, which gives sqlive-compose's compiler everything it must know of
+coven: the SQL that makes the objects and a stand-in for each function coven
+registers. The script adds its own schema's SQL, so no app keeps a copy of coven's
 part that could fall behind it. `compiler_setup` opens no connection and
 compiles no async runtime. Another build script that checks the app's SQL
 reads the same facts from `readable_objects_sql` and `SQL_FUNCTIONS` of that
@@ -1164,9 +1171,7 @@ write with `run`, which returns how many rows it changed, or, for a write with a
 RETURNING clause, `run_returning`, which returns the rows the clause gives
 ([api.md E4](api.md#e4-reading)). A read marked `writer` runs on `CovenHandle`'s
 reads, live queries and writes, and a read without the mark on
-`CovenReadHandle`'s, which don't type-check the other's. The compiler fails the
-build of an unmarked read that reads a view only the writer reads, such as
-`coven_sync_state`.
+`CovenReadHandle`'s, which don't type-check the other's.
 
 SQL strings stay the layer under compiled statements: `query`, `query_row`,
 `execute` and `execute_batch` take any SQL, and nothing checks it before it runs.
@@ -2014,12 +2019,13 @@ uploads'. A pass runs at once, and the photo uploads.
   answered at once that the cooldown lasts until a given time, that a failure
   only new credentials, an update or a reset can clear holds the pass, or that
   sync isn't running ([api.md E5](api.md#e5-storage-and-sync)). Ben's app
-  follows it with a live query. The row holds what decides it, and each change
-  writes the row in the step that makes it, on the store's writer, where the
+  follows it with a live query. The row shows what decides it, which the
+  handle stores in memory (§4), and each change puts it in the step that makes
+  it, on the store's writer, where the
   retry's answer is decided from the same row, so the offer and the answer
   can't disagree. It changes as sync starts and stops, as a pass fails or
-  succeeds, and as the cooldown begins and ends. The cooldown's end is a write
-  too: coven wakes when it ends and writes it, so Retry Now comes back without
+  succeeds, and as the cooldown begins and ends. The cooldown's end is a change
+  too: coven wakes when it ends and puts it, so Retry Now comes back without
   the app watching a clock.
 - **The answer is about the pass.** Uploads retry on their own schedule, and a
   download when the app next reads or pins its file (§17.7); their failures
@@ -2913,9 +2919,8 @@ to "Shopping". Every change coven makes is ordinary SQL, including a late write
 taking a row back out (§8.4), so a count a local trigger keeps stays right.
 
 A local trigger can also follow `coven_files`, `coven_pins`,
-`coven_pin_requests`, `coven_moves`, `coven_upload_queue`, `coven_pending`,
-`coven_sync_status` and `coven_retry_effect`, the eight of coven's tables it
-may (§4). Ben's music app
+`coven_pin_requests`, `coven_moves`, `coven_upload_queue` and `coven_pending`,
+the six of coven's tables it may (§4). Ben's music app
 counts each album's pinned tracks:
 
 ```sql
@@ -3090,24 +3095,23 @@ doesn't, when the database opens and after migrating.
   trigger's targets are direct changes, even when a foreign-key action fired it,
   unless a step equals a foreign-key action's exact effect.
 - **A trigger on `coven_files`, `coven_pins`, `coven_pin_requests`,
-  `coven_moves`, `coven_upload_queue`, `coven_pending`, `coven_sync_status` or
-  `coven_retry_effect` runs after the change.** Run before it, a trigger
+  `coven_moves`, `coven_upload_queue` or `coven_pending` runs after the
+  change.** Run before it, a trigger
   could skip coven's change with `RAISE(IGNORE)` and leave the table wrong, so
   opening or migrating fails with `TriggerTiming` for one that doesn't say
   `AFTER`. A trigger that names no time runs before.
 - **A trigger on `coven_files`, `coven_pins`, `coven_pin_requests`,
-  `coven_moves`, `coven_upload_queue`, `coven_pending`, `coven_sync_status` or
-  `coven_retry_effect` writes only local tables,** and
+  `coven_moves`, `coven_upload_queue` or `coven_pending` writes only local
+  tables,** and
   so do the triggers it fires in turn: a pin, a pin request, a move, a queued
-  file, a pending record, the sync facts,
-  the retry effect and what a trigger keeps of a record are this device's
-  alone. As a migration ends and as the store opens, coven prepares each
-  change to the eight tables, which compiles every
+  file, a pending record and what a trigger keeps of a record are this
+  device's alone. As a migration ends and as the store opens, coven prepares
+  each change to the six tables, which compiles every
   trigger it would fire. One that writes a synced table fails with
   `TriggerTarget`, and one that writes coven's tables with `InternalTable`.
 - **A trigger on `coven_files`, `coven_pins`, `coven_pin_requests`,
-  `coven_moves`, `coven_upload_queue`, `coven_pending`, `coven_sync_status` or
-  `coven_retry_effect` reads only what app SQL reads.** It runs inside
+  `coven_moves`, `coven_upload_queue` or `coven_pending` reads only what app
+  SQL reads.** It runs inside
   coven's own statements, and as coven applies another device's write, and
   coven judges it there as it judges the app's statements. Otherwise a
   trigger on `coven_pins` could copy `_coven_cache`'s paths into an app table,
@@ -9570,7 +9574,7 @@ Adding the same index or trigger to the existing `notes` table is breaking.
 | changes a file reference's binding or size limit | neither: it changes only how this device sends its own writes, which receivers can't tell (§17.4) |
 | drops or renames a table | breaking, since it may have synced |
 | inserts, updates or deletes rows of synced tables | breaking, even if it only adds tables or columns |
-| changes only local tables that keep their names (their columns, indexes and triggers), views, or the app's triggers on `coven_files`, `coven_pins`, `coven_pin_requests`, `coven_moves`, `coven_upload_queue`, `coven_pending`, `coven_sync_status` and `coven_retry_effect` (§9.4) | neither: they don't sync |
+| changes only local tables that keep their names (their columns, indexes and triggers), views, or the app's triggers on `coven_files`, `coven_pins`, `coven_pin_requests`, `coven_moves`, `coven_upload_queue` and `coven_pending` (§9.4) | neither: they don't sync |
 
 A migration that changes rows is breaking because each device would otherwise
 compute those changes from its own rows, and the devices would disagree.
@@ -10601,27 +10605,28 @@ which state each fact names, and
   clock set back doesn't move it back.
 
 The facts the loop knows are the one row of `coven_sync_status`, which the app's
-live queries and local triggers follow like any table ([api.md
-E5](api.md#e5-storage-and-sync)). Opening writes whether storage is set up
-there, with the location and its labels (§20.2), before the handle exists, so
-the state is ready the moment the store opens and no app shows a placeholder.
-The loop writes the rest in the step that changes it: that the pass moved a
-slot, as it first does, and how the pass
-ended, as it ends. Each start of sync counts in the row too. Dan's app keeps a
-record of his failed start until a later one gets under way; when his next start
-holds for the same refused key, nothing else in the row changes, and without the
-count his app would never hear that start. A failure keeps its error as text,
-which names every cause, so the state still says why after the process that
-wrote it has ended. If the row can't be written, the store's handle fails, as it
-does when a pending record can't be saved (below). The row describes the sync of
-the handle that holds the store's writer lock, so a read-only handle may not
-read it: that handle can't tell whether the writer that last wrote the row still
-runs, and a writer that ended mid-pass left the pass's move behind. The same
-holds for `coven_retry_effect`, what the person's retry would do (§6.7).
-A store that isn't open is read under its writer lock instead, which shows
-that no handle runs its sync. Ana's laptop lists the Household store before
-she opens it, with the state it would show the moment it opened, before sync
-starts, its last synced time, and whether writes or files wait to go out
+live queries follow ([api.md E5](api.md#e5-storage-and-sync)). Two kinds of fact
+make it up (§4). How the last pass ended and when sync last finished outlast the
+process: the store's database stores them. The rest describe the sync that the
+handle runs now, which the handle stores in memory and which ends with its
+process: whether storage is set up there, with the location and its labels
+(§20.2), what the running pass moved last, and whether a worker's panic halted
+sync. Opening puts the location before the handle exists, so the state is ready
+the moment the store opens and no app shows a placeholder. The loop records the
+rest in the step that changes it: that the pass moved a slot, as it first does,
+and how the pass ended, as it ends, the database's fact first, so a screen never
+shows the pass's move gone before it shows how the pass ended. A failure keeps
+its error as text, which names every cause, so the state still says why after
+the process that recorded it has ended. If the database's row can't be written,
+the store's handle fails, as it does when a pending record can't be saved
+(below). Every handle reads the row, and each shows the sync it runs: a
+read-only handle runs none, so it shows sync not running and nothing moving,
+with the location its own open read and the last pass that the writer recorded.
+The same holds for `coven_retry_effect`, what the person's retry would do
+(§6.7). A store that isn't open is read under its writer lock instead, which
+shows that no handle runs its sync. Ana's laptop lists the Household store
+before she opens it, with the state it would show the moment it opened, before
+sync starts, its last synced time, and whether writes or files wait to go out
 ([api.md E1](api.md#e1-opening)). A store open anywhere refuses that read, and
 its handle answers instead: without the lock, a running pass would read as
 stopped.
@@ -11284,9 +11289,9 @@ Dropbox a member who renames a shared folder renames it for themselves alone.
 The Dropbox App folder isn't picked, and has none.
 
 An app shows the location through a live query, as it shows the sync state:
-the one row of `coven_sync_status` (§19.1) holds the location this device
-recorded, with its labels. Coven writes the row in each step that records the location or a
-new label, so Ana's laptop shows Family as soon as its connection records the
+the one row of `coven_sync_status` (§19.1) shows the location this device
+recorded, with its labels. Coven puts the location in each step that records
+it or a new label, so Ana's laptop shows Family as soon as its connection records the
 name. An app that read the location once would show Household until it
 happened to read it again.
 
@@ -12544,7 +12549,8 @@ device consistent with the database.
   `coven_upload_phases`, `coven_sending`, `coven_downloading`,
   `coven_upload_pause`, `coven_network`,
   `coven_device_only_downloading`, `coven_device_only_placed`,
-  `coven_cache_bytes`, `coven_sync_state`, `coven_invites`, `coven_operations`,
+  `coven_cache_bytes`, `coven_sync_state`, `coven_sync_status`,
+  `coven_retry_effect`, `coven_invites`, `coven_operations`,
   `coven_file_reads`, `coven_user_files`, `coven_members`, `coven_devices`, `coven_circles` and
   `coven_circle_members` ([api.md E4](api.md#e4-reading)). Each reads every
   table it reads through a column, in a join or a subquery: SQLite names the
@@ -12556,15 +12562,21 @@ device consistent with the database.
   coven's triggers keep, from the internal view `_coven_pin_source`, from
   `_coven_pin_requests`, from `_coven_move_files` with each move's state, from
   the files each upload stores, and from the internal view
-  `_coven_pending_source` (§4). So do `coven_sync_status`, the one row
-  coven writes as what the sync state is computed from changes (§19.1), and
-  `coven_retry_effect`,
-  the one row coven writes as what the person's retry would do changes
-  (§6.7), and `coven_library_bytes` and `coven_archive_bytes`, the sizes of
-  the store's own files and of the archives that resets kept, which coven writes
-  as each changes (§17.8, §19.3). They are coven's objects: the app's
+  `_coven_pending_source` (§4). So do `coven_library_bytes` and
+  `coven_archive_bytes`, the sizes of the store's own files and of the
+  archives that resets kept, which coven writes as each changes (§17.8,
+  §19.3). They are coven's objects: the app's
   schema, which migrations compare and breaking migrations keep, doesn't hold
   them. It does hold the app's triggers on them (§9.4).
+- `coven_sync_status`, what the sync state is computed from (§19.1), joins
+  two rows: `_coven_sync_record`, a table of the store's database whose one
+  row, from the store's creation on, contains how the last pass ended and
+  when sync last finished, and `_coven_sync_run`, a table the handle stores
+  in memory (§4) whose one row contains the facts of the sync it runs: the
+  location, whether sync is started, what stops its passes, what the running
+  pass moved and whether sync halted. `coven_retry_effect`, what the person's
+  retry would do (§6.7), reads `_coven_sync_run` alone. Neither is a table,
+  so no trigger follows either.
 - `coven_files` is coven's own synced table of file records (§17.2): `id`,
   `audience`, `size`, `hash`, `coordinates` and `namespace`, keyed by the
   file's id. Its rows merge like any synced table's, in the merge records of

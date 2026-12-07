@@ -115,7 +115,7 @@ pub fn record_connected_storage(
 
 /// Save `pass` on `connection`, where `make_readable_objects` made coven's
 /// objects, as how the last pass ended, as a store's loop writes it when a
-/// pass ends, so that `coven_sync_status.last_pass` holds it and
+/// pass ends, so that `coven_sync_status.last_pass` shows it and
 /// `coven_sync_state` computes its state from it beside the pending records
 /// the test saves with `record_pending` (§19.1).
 pub fn record_last_pass(

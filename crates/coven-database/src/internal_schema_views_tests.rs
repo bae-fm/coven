@@ -509,36 +509,22 @@ async fn a_read_of_one_releases_transfers_ignores_another_releases_transfers() {
     db.close().await.unwrap();
 }
 
-/// A build refuses a read-only handle's read of a table or view of
-/// `coven_schema::WRITER_ONLY`, and a read-only handle refuses the same SQL
-/// as it runs. Both read every other table and view app SQL may read.
+/// A read-only handle reads every table and view app SQL may read, as the
+/// writer does (E5).
 #[tokio::test]
-async fn a_read_only_handle_refuses_what_a_build_refuses_it() {
+async fn a_read_only_handle_reads_every_readable_table_and_view() {
     let store = TestStore::new();
     let migrations = || vec![Migration::addition(1, "notes", NOTES)];
     let builder = || store.builder(notes(), migrations()).sync_functions(sync_functions());
     let writer = builder().open().await.unwrap();
     // With sync's computations, so that SQLite can prepare the views that
-    // call them and the policy is what refuses each.
+    // call them.
     let reader = builder().open_read_only().await.unwrap();
-    let probe = build_probe();
     for name in coven_schema::READABLE {
         for statement in [format!("SELECT * FROM {name}"), format!("SELECT count(*) FROM {name}")] {
-            let plan = probe.compiled_footprint(&statement).expect(name).expect(name);
-            let build_refuses = coven_schema::WRITER_ONLY.iter().any(|object| plan.reads(object));
             let sql = statement.clone();
             let answer = reader.read(move |read| Ok(read.query(&sql, [], |_| Ok(()))?)).await;
-            let refusal = match answer.map_err(database_error) {
-                Ok(_) => None,
-                Err(error) => Some(error.to_string()),
-            };
-            let expected = build_refuses.then(|| {
-                DbError::StatementForbidden {
-                    operation: "reading the writer's sync state through a read-only handle",
-                }
-                .to_string()
-            });
-            assert_eq!(refusal, expected, "{statement}");
+            answer.map_err(database_error).unwrap_or_else(|error| panic!("{statement}: {error}"));
         }
     }
     reader.close().await.unwrap();
@@ -571,24 +557,6 @@ async fn a_store_finds_what_a_build_found_in_every_readable_table_and_view() {
         answer.unwrap_or_else(|error| panic!("{name}: {error:?}"));
     }
     db.close().await.unwrap();
-}
-
-/// `coven_schema::WRITER_ONLY` names each view and table app SQL reads that
-/// reaches a table of the writer's own sync, and no other.
-#[test]
-fn the_writer_only_objects_are_those_that_read_the_writers_sync_state() {
-    let probe = build_probe();
-    for name in coven_schema::READABLE {
-        let sql = format!("SELECT * FROM {name}");
-        let plan = probe.compiled_footprint(&sql).expect(name).expect(name);
-        let reaches = [coven_schema::SYNC_STATUS, coven_schema::RETRY_EFFECT]
-            .iter()
-            .any(|table| plan.reads(table));
-        assert_eq!(coven_schema::WRITER_ONLY.contains(&name), reaches, "{name}");
-    }
-    for name in coven_schema::WRITER_ONLY {
-        assert!(coven_schema::READABLE.contains(&name), "{name}");
-    }
 }
 
 /// The rows of the app's view `view`, which the migration `create` makes,

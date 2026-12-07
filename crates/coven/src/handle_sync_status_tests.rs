@@ -576,38 +576,38 @@ async fn the_view_names_the_pending_record_behind_its_state() {
     network.close().await;
 }
 
-/// A read-only handle can't tell whether the writer that last wrote the
-/// sync state's facts still runs, so a read of `coven_sync_state` or of
-/// `coven_upload_phases` there fails, as a read of `coven_sync_status` does,
-/// and gives no row (E4, E5).
+/// A read-only handle reads the sync state, the upload phases and the
+/// facts they come from, as the writer does. The sync it shows is its own,
+/// and it runs none: while Ana's writer syncs, her reader shows sync not
+/// running, with the location its open read from the settings file and the
+/// keychain, and the last pass the writer recorded (E4, E5).
 #[tokio::test]
-async fn a_read_only_handle_cant_read_the_sync_state() {
-    let root = tempfile::tempdir().unwrap();
-    let app = Coven::in_memory(root.path().into());
-    let builder = || app.builder().synced_tables(vec![]).migrations(vec![]);
-    let handle = builder()
-        .create_store("Recipes", "Test device", "Ana", |_| "Private".into(), &[], |_, _| Ok(()))
+async fn a_read_only_handle_reads_the_sync_state_of_its_own_handle() {
+    let network = household().await;
+    let device = &network.devices[0];
+    state(device, |state| *state == SyncState::Synced).await;
+    let reader = network.reopen(device).open_read_only(device.store).await.unwrap();
+    let read = |statement: &'static str| {
+        reader.read(move |sql| {
+            Ok::<_, CovenError>(sql.query(statement, [], |row| row.get::<_, String>(0))?)
+        })
+    };
+    assert_eq!(read("SELECT state FROM coven_sync_state").await.unwrap(), ["synced"]);
+    assert!(read("SELECT phase FROM coven_upload_phases").await.unwrap().is_empty());
+    assert_eq!(read("SELECT effect FROM coven_retry_effect").await.unwrap(), ["not_syncing"]);
+    assert_eq!(read("SELECT provider FROM coven_sync_status").await.unwrap(), ["S3"]);
+    let writer: String = device
+        .handle
+        .read(|sql| {
+            Ok::<_, CovenError>(sql.query_row(
+                "SELECT effect FROM coven_retry_effect",
+                [],
+                |r| r.get(0),
+            )?)
+        })
         .await
         .unwrap();
-    let reader = builder().open_read_only(handle.store_id()).await.unwrap();
-    for statement in ["SELECT state FROM coven_sync_state", "SELECT phase FROM coven_upload_phases"]
-    {
-        let error = reader
-            .read(move |sql| {
-                Ok::<_, CovenError>(sql.query(statement, [], |row| row.get::<_, String>(0))?)
-            })
-            .await
-            .unwrap_err();
-        assert!(
-            matches!(
-                &error,
-                CovenError::Database(DbError::StatementForbidden {
-                    operation: "reading the writer's sync state through a read-only handle",
-                })
-            ),
-            "{statement}: {error:?}"
-        );
-    }
+    assert_eq!(writer, "pass");
     reader.close().await.unwrap();
-    handle.close().await.unwrap();
+    network.close().await;
 }

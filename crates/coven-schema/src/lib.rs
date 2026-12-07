@@ -166,6 +166,7 @@ mod pending;
 mod pin_requests;
 mod pins;
 mod retry_effect;
+#[macro_use]
 mod sync_status;
 mod upload_queue;
 mod views;
@@ -182,16 +183,6 @@ pub use retry_effect::RETRY_EFFECT;
 pub use sync_status::SYNC_STATUS;
 pub use upload_queue::UPLOAD_QUEUE;
 pub use views::{MEMORY_TABLES, READABLE};
-
-/// The views and tables of [`READABLE`] that only the store's writer reads:
-/// the tables that describe the writer's own sync, and the views that read
-/// them (api.md E5). A build that compiles an app's reads names them as the
-/// compiler's `Setup::writer_only`, so a read not marked `writer` that reads
-/// one fails the build, and a read-only handle's policy refuses app SQL that
-/// reads one. The views come first, so a build's failure names the view the
-/// read reads.
-pub const WRITER_ONLY: [&str; 4] =
-    ["coven_sync_state", "coven_upload_phases", SYNC_STATUS, RETRY_EFFECT];
 
 macro_rules! coven_tables {
     ($visit:ident) => {
@@ -231,6 +222,7 @@ macro_rules! coven_tables {
         coven_object_removals_tables!($visit);
         coven_ended_requests_tables!($visit);
         coven_retries_tables!($visit);
+        coven_sync_record_tables!($visit);
     };
 }
 
@@ -260,6 +252,8 @@ pub fn initial_schema() -> String {
     sql.push_str(upload_queue::TRIGGERS);
     sql.push_str(pending::SOURCE);
     sql.push_str(file_database_copies_schema::VIEWS);
+    sql.push_str(sync_status::VIEW);
+    sql.push_str(retry_effect::VIEW);
     sql.push_str(views::SCHEMA);
     sql
 }
@@ -277,21 +271,19 @@ pub struct FollowedTable {
 /// Coven's tables the app's local triggers may follow (§9.4): coven changes
 /// their rows in the statements that change what they say, its files table
 /// as each record is made, stored or deleted here or merged from another
-/// device, its sync status and retry effect as they change, and the app's
-/// AFTER triggers on them write only local tables.
-pub const FOLLOWED: [FollowedTable; 8] = [
+/// device, and the app's AFTER triggers on them write only local tables.
+pub const FOLLOWED: [FollowedTable; 6] = [
     FollowedTable { name: FILES, table: files::TABLE },
     FollowedTable { name: PINS, table: pins::TABLE },
     FollowedTable { name: PIN_REQUESTS, table: pin_requests::TABLE },
     FollowedTable { name: MOVES, table: moves::TABLE },
     FollowedTable { name: UPLOAD_QUEUE, table: upload_queue::TABLE },
     FollowedTable { name: PENDING, table: pending::TABLE },
-    FollowedTable { name: SYNC_STATUS, table: sync_status::TABLE },
-    FollowedTable { name: RETRY_EFFECT, table: retry_effect::TABLE },
 ];
 
 /// Coven's own tables that `readable_objects_sql` makes:
-/// - each table coven's views read;
+/// - each table coven's views read, `_coven_sync_record` among them, with
+///   its one row;
 /// - `_coven_user_chunks`, which `user_file::record_original!` writes when
 ///   it records a user's original;
 /// - `_coven_undoable_files`, which `coven_user_files` reads;
@@ -304,7 +296,7 @@ pub const FOLLOWED: [FollowedTable; 8] = [
 ///   count, and `_coven_copy_sizes` and `_coven_capture_sizes`, whose rows
 ///   the triggers of `coven_library_bytes` count: SQLite makes a trigger
 ///   only on a table that exists.
-pub const OUTSIDE_STORE_TABLES: [&str; 27] = [
+pub const OUTSIDE_STORE_TABLES: [&str; 28] = [
     "_coven_user_files",
     "_coven_user_chunks",
     "_coven_undoable_files",
@@ -332,6 +324,7 @@ pub const OUTSIDE_STORE_TABLES: [&str; 27] = [
     "_coven_copy_sizes",
     "_coven_capture_sizes",
     "_coven_copies",
+    "_coven_sync_record",
 ];
 
 /// The SQL that makes each object app SQL may read as every store makes it,
@@ -365,12 +358,16 @@ pub fn readable_objects_sql() -> String {
         sql.push_str(followed.table);
     }
     sql.push_str(pending::SOURCE);
-    // Outside a store no process fills them: only the network has its row.
+    // Outside a store no process fills them: only the network and the sync
+    // run have their rows.
     for table in MEMORY_TABLES {
         sql.push_str(table);
     }
     sql.push_str(views::NETWORK_NOT_HEARD_OF);
+    sql.push_str(views::SYNC_NOT_RUN);
     sql.push_str(file_database_copies_schema::VIEWS);
+    sql.push_str(sync_status::VIEW);
+    sql.push_str(retry_effect::VIEW);
     sql.push_str(views::SCHEMA);
     sql
 }

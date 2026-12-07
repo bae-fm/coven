@@ -12,11 +12,11 @@
 //! statement reached through a view, so a view never only counts a table's
 //! rows.
 
-/// What app SQL may read of coven's: these views, the files table, the
+/// What app SQL may read of coven's: these views, the views of the sync this
+/// process runs (`sync_status.rs`, `retry_effect.rs`), the files table, the
 /// tables coven keeps for the app's triggers to follow
-/// (`pins.rs`, `pin_requests.rs`, `moves.rs`, `upload_queue.rs`, `pending.rs`,
-/// `sync_status.rs`, `retry_effect.rs`), and the sizes of the store's own
-/// files (`local_bytes_schema.rs`).
+/// (`pins.rs`, `pin_requests.rs`, `moves.rs`, `upload_queue.rs`, `pending.rs`),
+/// and the sizes of the store's own files (`local_bytes_schema.rs`).
 pub const READABLE: [&str; 28] = [
     crate::FILES,
     "coven_file_reads",
@@ -52,12 +52,26 @@ pub const READABLE: [&str; 28] = [
 /// (§4): the stored objects this process is sending and those it is
 /// downloading to keep whole, each with its uploader; the paths of the
 /// device-only copies it is downloading, and of those it still reserves to
-/// switch files to; and the device's network as it last heard of it, one row
-/// from the first it hears. A store's connections read them as host tables,
-/// whose rows this process keeps (`memory_facts.rs`). The text for an app's
-/// build script, and a test outside any store, makes them as ordinary
-/// tables, empty but for the network's row (`NETWORK_NOT_HEARD_OF`).
-pub const MEMORY_TABLES: [&str; 5] = [
+/// switch files to; the device's network as it last heard of it, one row
+/// from the first it hears; and the sync this process runs, one row from
+/// the store's open (`_coven_sync_run`). A store's connections read them as
+/// host tables, whose rows this process keeps (`memory_facts.rs`). The text
+/// for an app's build script, and a test outside any store, makes them as
+/// ordinary tables, empty but for the network's row (`NETWORK_NOT_HEARD_OF`)
+/// and the sync run's (`SYNC_NOT_RUN`).
+///
+/// `_coven_sync_run` says whether a storage location is recorded on this
+/// device and this device holds its credentials (`storage`), with the
+/// location's `provider` and the `location` itself, with its labels;
+/// whether a started connection will plan (`syncing`), whether a failure
+/// only new credentials, an update or a reset can clear holds every pass
+/// (`held`), and when the provider cooldown holding every pass ends
+/// (`cooling_until`, milliseconds since the Unix epoch by the store's
+/// clock); what the running pass moved last (`moved`); and whether a
+/// store-wide worker's panic halted sync until the store reopens (`halted`).
+/// A host table checks none of its constraints: the ones here say what its
+/// row always holds, and an ordinary table outside a store checks them.
+pub const MEMORY_TABLES: [&str; 6] = [
     "CREATE TABLE _coven_sending (
         object BLOB NOT NULL PRIMARY KEY,
         device BLOB NOT NULL
@@ -77,12 +91,33 @@ pub const MEMORY_TABLES: [&str; 5] = [
         usable INTEGER,
         metered INTEGER NOT NULL
     ) STRICT;",
+    "CREATE TABLE _coven_sync_run (
+        id INTEGER PRIMARY KEY NOT NULL CHECK(id=1),
+        storage TEXT NOT NULL CHECK(storage IN ('none','signed_out','connected')),
+        provider TEXT,
+        location TEXT,
+        syncing INTEGER NOT NULL CHECK(syncing IN (0,1)),
+        held INTEGER NOT NULL CHECK(held IN (0,1)),
+        cooling_until INTEGER,
+        moved TEXT CHECK(moved IN ('read','claimed')),
+        halted INTEGER NOT NULL CHECK(halted IN (0,1)),
+        CHECK((storage='none')=(provider IS NULL)),
+        CHECK((storage='none')=(location IS NULL)),
+        CHECK(syncing=1 OR cooling_until IS NULL)
+    ) STRICT;",
 ];
 
 /// The network's row outside any store, where no process keeps the tables:
 /// no usable network known, and none metered, as a store's row starts.
 pub(crate) const NETWORK_NOT_HEARD_OF: &str =
     "INSERT INTO _coven_network(id,usable,metered) VALUES(1,NULL,0);";
+
+/// The sync run's row outside any store, where no process keeps the tables:
+/// no location recorded, sync not started, and nothing held, moved or
+/// halted, as a store's row starts.
+pub(crate) const SYNC_NOT_RUN: &str =
+    "INSERT INTO _coven_sync_run(id,storage,provider,location,syncing,held,cooling_until,moved,
+        halted) VALUES(1,'none',NULL,NULL,0,0,NULL,NULL,0);";
 
 pub(crate) const SCHEMA: &str = concat!(
     // Where a read on this device takes each file's bytes from (§17.7), by
@@ -118,10 +153,9 @@ pub(crate) const SCHEMA: &str = concat!(
     // subquery into the outer SELECT, which would call the function once
     // for each column. The subquery reads the files being sent through
     // `coven_sending`, so a live query of this view runs again as a send
-    // starts or ends. The subquery also reads `coven_sync_status` and
-    // `coven_retry_effect`, so on a read-only handle the policy refuses each
-    // read of this view with `StatementForbidden` (`WRITER_ONLY`), and the
-    // read returns no state.
+    // starts or ends, and reads the sync this process runs through
+    // `coven_sync_status` and `coven_retry_effect`, so it runs again as that
+    // changes too.
     "CREATE VIEW coven_sync_state(state,last_synced,pending,detail) AS
         SELECT x.state->>'$.state',x.last_synced,x.state->>'$.pending',
             x.state->'$.detail'
@@ -166,9 +200,7 @@ pub(crate) const SCHEMA: &str = concat!(
     // `coven_uploads.retry_at` holds it and for a cooldown as
     // `coven_retry_effect.cooling_until` does. OFFSET 0 keeps SQLite from
     // merging either subquery into the SELECT around it, which would call
-    // the function once for each column. The view reads `coven_sync_status`
-    // and `coven_retry_effect`, so on a read-only handle the policy refuses
-    // each read of it with `StatementForbidden` (`WRITER_ONLY`).
+    // the function once for each column.
     "CREATE VIEW coven_upload_phases(file,phase,wait,at,pending) AS
         SELECT y.file,y.phase->>'$.phase',y.phase->>'$.wait',
             CASE y.phase->>'$.wait' WHEN 'retrying' THEN y.retry_at

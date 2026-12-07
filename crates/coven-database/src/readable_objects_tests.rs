@@ -51,10 +51,20 @@ fn readable_names() -> impl Iterator<Item = &'static str> {
     READABLE.into_iter().chain(OUTSIDE_STORE_TABLES)
 }
 
+/// The objects whose rows `the_readable_objects_are_made_as_a_store_holds_them`
+/// counts: each followed table, and the views of the sync status and the
+/// retry effect.
+fn counted() -> impl Iterator<Item = &'static str> {
+    FOLLOWED
+        .iter()
+        .map(|followed| followed.name)
+        .chain([coven_schema::SYNC_STATUS, coven_schema::RETRY_EFFECT])
+}
+
 /// `make_readable_objects` makes each readable object, and each table of
 /// coven's own it makes them with, outside a store as a new store holds it:
-/// its columns, constraints and indexes, and the one row of the sync status
-/// and the retry effect.
+/// its columns, constraints and indexes, the followed tables' rows, and the
+/// one row of the sync status and of the retry effect.
 #[tokio::test]
 async fn the_readable_objects_are_made_as_a_store_holds_them() {
     let outside = outside_store();
@@ -65,9 +75,9 @@ async fn the_readable_objects_are_made_as_a_store_holds_them() {
         let found = statement.query_map([name], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).unwrap();
         objects.extend(found.map(Result::unwrap));
     }
-    for followed in FOLLOWED {
-        let count = format!("SELECT count(*) FROM {}", followed.name);
-        rows.push((followed.name.to_owned(), outside.query_row(&count, [], |r| r.get(0)).unwrap()));
+    for name in counted() {
+        let count = format!("SELECT count(*) FROM {name}");
+        rows.push((name.to_owned(), outside.query_row(&count, [], |r| r.get(0)).unwrap()));
     }
     let outside: Readable = (objects, rows);
 
@@ -81,9 +91,9 @@ async fn the_readable_objects_are_made_as_a_store_holds_them() {
                 sql.query(OBJECTS, [name], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).unwrap(),
             );
         }
-        for followed in FOLLOWED {
-            let count = format!("SELECT count(*) FROM {}", followed.name);
-            rows.push((followed.name.to_owned(), sql.query_row(&count, [], |r| r.get(0)).unwrap()));
+        for name in counted() {
+            let count = format!("SELECT count(*) FROM {name}");
+            rows.push((name.to_owned(), sql.query_row(&count, [], |r| r.get(0)).unwrap()));
         }
         (objects, rows)
     });
@@ -137,6 +147,14 @@ fn every_readable_object_reads_outside_a_store() {
     let state: String =
         outside.query_row("SELECT state FROM coven_sync_state", [], |r| r.get(0)).unwrap();
     assert_eq!(state, "synced");
+    let run: (String, String) = outside
+        .query_row(
+            "SELECT s.storage,r.effect FROM coven_sync_status AS s JOIN coven_retry_effect AS r",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .unwrap();
+    assert_eq!(run, ("none".into(), "not_syncing".into()));
 }
 
 /// An app's trigger on each followed table applies outside a store, and
@@ -148,7 +166,7 @@ fn an_app_trigger_on_each_followed_table_fires_outside_a_store() {
     for followed in FOLLOWED {
         outside
             .execute_batch(&format!(
-                "CREATE TRIGGER heard_{name} AFTER UPDATE ON {name}
+                "CREATE TRIGGER heard_{name} AFTER INSERT ON {name}
                  BEGIN INSERT INTO heard VALUES('{name}'); END;",
                 name = followed.name,
             ))
@@ -156,8 +174,9 @@ fn an_app_trigger_on_each_followed_table_fires_outside_a_store() {
     }
     outside
         .execute_batch(
-            "UPDATE coven_sync_status SET starts=starts+1;
-             UPDATE coven_retry_effect SET syncing=1;",
+            "INSERT INTO coven_files(id,audience,size,hash,coordinates,namespace)
+                 VALUES('f','store',0,NULL,'c','covers');
+             INSERT INTO coven_upload_queue(file,position) VALUES('f',1);",
         )
         .unwrap();
     let heard: Vec<String> = outside
@@ -167,7 +186,7 @@ fn an_app_trigger_on_each_followed_table_fires_outside_a_store() {
         .unwrap()
         .collect::<Result<_, _>>()
         .unwrap();
-    assert_eq!(heard, ["coven_sync_status", "coven_retry_effect"]);
+    assert_eq!(heard, ["coven_files", "coven_upload_queue"]);
 }
 
 /// An app's schema whose trigger joins `coven_user_files` applies outside a

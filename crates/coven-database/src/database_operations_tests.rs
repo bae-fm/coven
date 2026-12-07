@@ -114,15 +114,15 @@ impl StoreDatabase {
         .await
     }
 
-    /// Make every later write of how the passes go fail, as a full disk
-    /// would: their move, their end and the last synced time. Counting a
-    /// start still writes, so the loop starts and its first pass fails.
+    /// Make every later write of how the passes end fail, as a full disk
+    /// would: how the last pass ended and the last synced time. Starting
+    /// writes neither, so the loop starts and its first pass fails.
     pub async fn test_fail_sync_status(&self) -> Result<(), DbError> {
         self.call(move |inner| {
             inner.access.with_writer(|writer, _| {
                 Ok(writer.batch(
                     "CREATE TEMP TRIGGER fail_sync_status
-                     BEFORE UPDATE OF last_pass,moved,last_synced ON coven_sync_status
+                     BEFORE UPDATE OF last_pass,last_synced ON main._coven_sync_record
                      BEGIN SELECT RAISE(ABORT,'injected sync status failure'); END;",
                 )?)
             })
@@ -154,19 +154,6 @@ impl StoreDatabase {
                 } else {
                     "DROP TRIGGER IF EXISTS fail_device_id_in_use;"
                 })?)
-            })
-        })
-        .await
-    }
-
-    /// Make every later write of the retry effect fail, as a full disk would.
-    pub async fn test_fail_retry_effect(&self) -> Result<(), DbError> {
-        self.call(move |inner| {
-            inner.access.with_writer(|writer, _| {
-                Ok(writer.batch(
-                    "CREATE TEMP TRIGGER fail_retry_effect BEFORE UPDATE ON coven_retry_effect
-                     BEGIN SELECT RAISE(ABORT,'injected retry effect failure'); END;",
-                )?)
             })
         })
         .await

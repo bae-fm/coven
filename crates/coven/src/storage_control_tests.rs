@@ -842,14 +842,14 @@ async fn a_start_right_after_a_stop_connects_a_new_client() {
     f.handle.close().await.unwrap();
 }
 
-/// `coven_sync_status.starts` and `last_pass`, as an app reads them now.
-async fn starts_and_last_pass(f: &Fixture) -> (i64, Option<Vec<u8>>) {
+/// `coven_sync_status.last_pass`, as an app reads it now.
+async fn last_pass_now(f: &Fixture) -> Option<Vec<u8>> {
     f.handle
         .read(|sql| {
             Ok::<_, CovenError>(sql.query_row(
-                "SELECT starts,last_pass FROM coven_sync_status",
+                "SELECT last_pass FROM coven_sync_status",
                 [],
-                |r| Ok((r.get(0)?, r.get(1)?)),
+                |r| r.get(0),
             )?)
         })
         .await
@@ -859,28 +859,28 @@ async fn starts_and_last_pass(f: &Fixture) -> (i64, Option<Vec<u8>>) {
 /// Dan's key is refused, so his start fails on a failure only new
 /// credentials clear. He stops sync and starts it again, a new connection,
 /// which tries the key again: it is refused the same way and ends as the
-/// first did, yet it still writes the row, which counts it, so an app's
-/// trigger that clears its record of a failed start hears it (E5).
+/// first did, with the same last pass. His app's live query of the retry
+/// effect still hears the stop and the start, since each changes whether
+/// sync runs (E5).
 #[tokio::test]
-async fn every_start_counts_even_one_held_for_the_reason_the_last_was() {
+async fn a_live_query_hears_a_start_held_for_the_reason_the_last_was() {
     let f = stopped_fixture().await;
-    let (before, _) = starts_and_last_pass(&f).await;
+    let mut effect = f.handle.test_retry_effect();
     *f.connector.failure.lock().unwrap() = Some(StorageFailure::Authentication.into());
     f.handle.start_sync().await.unwrap();
-    assert_eq!(starts_and_last_pass(&f).await.0, before + 1);
     last_pass(&f.handle, failed).await;
-    effect_becomes(&f, RetryEffect::Failed).await;
-    let (_, held) = starts_and_last_pass(&f).await;
+    effect.wait_for(|effect| *effect == RetryEffect::Failed).await;
+    let held = last_pass_now(&f).await;
     let attempts = *f.connector.attempts.borrow();
     f.handle.stop_sync().await.unwrap();
+    effect.wait_for(|effect| *effect == RetryEffect::NotSyncing).await;
     *f.connector.failure.lock().unwrap() = Some(StorageFailure::Authentication.into());
     f.handle.start_sync().await.unwrap();
     // The new connection's attempt is a pass the row lets run, and the
-    // refusal holds it again. Waiting for the attempt skips the effect the
-    // start itself leaves, which still holds from the first failure.
+    // refusal holds it again.
     f.connector.attempts.subscribe().wait_for(|made| *made > attempts).await.unwrap();
-    effect_becomes(&f, RetryEffect::Failed).await;
-    assert_eq!(starts_and_last_pass(&f).await, (before + 2, held));
+    effect.wait_for(|effect| *effect == RetryEffect::Failed).await;
+    assert_eq!(last_pass_now(&f).await, held);
     f.handle.close().await.unwrap();
 }
 

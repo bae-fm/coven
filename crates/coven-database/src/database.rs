@@ -142,6 +142,10 @@ pub struct StoreDatabase<M: Mode = Writer> {
     /// Marks the store's lock closing, for a wait in this process on its
     /// release, once closing begins or the last clone drops.
     closing: Arc<coven_foundation::files::StoreClosingGuard>,
+    /// What this handle keeps in memory that coven's views read (§4): the
+    /// files this process is sending and downloading now, the device's
+    /// network as this process last heard of it, and the sync it runs.
+    facts: crate::memory_facts::ProcessFacts,
     /// What only the writer holds beside it.
     writer: M::WriterParts,
 }
@@ -154,6 +158,7 @@ impl<M: Mode> Clone for StoreDatabase<M> {
             bugs: self.bugs.clone(),
             inner: self.inner.clone(),
             closing: self.closing.clone(),
+            facts: self.facts.clone(),
             writer: self.writer.clone(),
         }
     }
@@ -162,10 +167,6 @@ impl<M: Mode> Clone for StoreDatabase<M> {
 /// What the store's writer holds beside its open store.
 #[derive(Clone)]
 pub struct WriterParts {
-    /// The files this process is sending and downloading now, and the
-    /// device's network as this process last heard of it, which coven's
-    /// views read (§4).
-    facts: crate::memory_facts::ProcessFacts,
     file_tasks: Arc<tokio::sync::RwLock<()>>,
     /// Told when a close finds a call holding the open store and waits for
     /// it to end.
@@ -599,21 +600,21 @@ impl StoreDatabase {
     /// The files this process is sending now: the upload worker marks each
     /// attempt, and coven's views read them (§4, §17.9).
     pub fn uploads_in_flight(&self) -> crate::InFlight {
-        self.writer.facts.uploads()
+        self.facts.uploads()
     }
 
     /// The files this process is downloading to keep whole now: each pin's
     /// download marks its attempt, and `coven_downloading` reads them (§4,
     /// §17.8).
     pub fn downloads_in_flight(&self) -> crate::InFlight {
-        self.writer.facts.downloads()
+        self.facts.downloads()
     }
 
     /// The store's watch says the device's network is now `network`:
     /// coven's views show it, and a live query that read them runs again
     /// (§4, §6.7).
     pub fn record_network(&self, network: coven_foundation::network_watch::NetworkState) {
-        self.writer.facts.record_network(network);
+        self.facts.record_network(network);
     }
 
     /// Run app SQL and coven's steps, and commit its unsigned write record
@@ -846,6 +847,16 @@ impl StoreDatabase {
 }
 
 impl StoreDatabase<ReadOnly> {
+    /// Record, as the handle opens, whether a storage location is recorded
+    /// here and its credentials held, with the location and its labels, as
+    /// the settings file and the keychain give them: `coven_sync_status`
+    /// shows them beside sync not running, which this handle never runs
+    /// (api.md E5). The provider is as sync names it, and the location as
+    /// its settings text.
+    pub fn record_location(&self, location: crate::RecordedLocation<crate::StoredLocation>) {
+        self.facts.record_location(location);
+    }
+
     /// Begin closing every clone of this handle, at once and before its
     /// connections close: every later call fails with `StoreClosed`, a call
     /// already running answers `StoreClosed` too, and a deletion in this

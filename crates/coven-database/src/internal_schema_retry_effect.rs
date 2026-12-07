@@ -1,30 +1,24 @@
-//! What the person's retry would do if made now (§6.7, api.md E5), kept as a
-//! table so the app's live queries and local triggers can follow it (§9.4),
-//! as they follow `coven_sync_status`.
+//! What the person's retry would do if made now (§6.7, api.md E5), which
+//! app SQL reads as `coven_retry_effect`.
 //!
-//! Its one row holds what decides it: whether a started connection will
-//! plan (`syncing`), whether a failure only new credentials, an update or a
-//! reset can clear holds every pass (`held`), and when the provider cooldown
-//! holding every pass ends (`cooling_until`, milliseconds since the Unix
-//! epoch by the store's clock). `effect` is computed from them, so it never
-//! disagrees with them. While sync is stopped no owner would write a
-//! cooldown's end, so the row keeps none: the table refuses one. A held
-//! failure stays across stopping and starting, as the connection's retry
-//! state does. Opening writes the stopped row with nothing held, and each
-//! change writes the row in the step that makes it, on the writer, where
-//! the retry's own answer is decided from the same row
-//! (`StoreDatabase::change_retry_state`).
-//!
-//! Like the sync status, only the handle that holds the store's writer lock
-//! reads it (`app_policy.rs`): a read-only handle can't tell whether the
-//! writer that last wrote it still runs.
+//! What decides it is part of the sync this process runs, in the row of
+//! `_coven_sync_run` (`sync_run_facts.rs`): whether a started connection
+//! will plan (`syncing`), whether a failure only new credentials, an update
+//! or a reset can clear holds every pass (`held`), and when the provider
+//! cooldown holding every pass ends (`cooling_until`, milliseconds since the
+//! Unix epoch by the store's clock). The view computes `effect` from them,
+//! so it never disagrees with them. While sync is stopped no owner would
+//! write a cooldown's end, so the row keeps none. A held failure stays
+//! across stopping and starting, as the connection's retry state does. A
+//! store opens with sync stopped and nothing held, and each change puts the
+//! row in the step that makes it, on the writer, where the retry's own
+//! answer is decided from the same row (`StoreDatabase::change_retry_state`).
 
-use crate::sqlite::StoreSql;
 use crate::stored_millis::{since_epoch, stored_time, Round};
 use crate::DbError;
 use std::time::SystemTime;
 
-/// What decides the person's retry, as `coven_retry_effect` holds it.
+/// What decides the person's retry, as `coven_retry_effect` shows it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct RetryState {
     /// Whether a started connection will plan, and the cooldown holding
@@ -48,12 +42,6 @@ pub enum RetrySync {
     },
 }
 
-impl RetryState {
-    /// The state a store opens in: no connection plans yet, and its owner
-    /// has found nothing holding a pass.
-    pub(crate) const OPENED: Self = Self { sync: RetrySync::Stopped, held: false };
-}
-
 /// Milliseconds since the Unix epoch, rounded up so a stored end never comes
 /// before the cooldown's own. A time before the epoch or past SQLite's
 /// integers is an invariant failure.
@@ -61,16 +49,6 @@ fn millis(time: SystemTime) -> Result<i64, DbError> {
     since_epoch(time, Round::Up).ok_or(DbError::Invariant {
         what: "a cooldown ends between the Unix epoch and SQLite's last millisecond",
     })
-}
-
-/// The state as the row holds it.
-pub(crate) fn read(db: &StoreSql) -> Result<RetryState, DbError> {
-    let (syncing, held, cooling_until) = db.query_row(
-        "SELECT syncing,held,cooling_until FROM coven_retry_effect WHERE singleton=1",
-        [],
-        |row| Ok((row.get::<_, bool>(0)?, row.get::<_, bool>(1)?, row.get::<_, Option<i64>>(2)?)),
-    )?;
-    Ok(RetryState { sync: sync(syncing, cooling_until)?, held })
 }
 
 /// Whether a started connection will plan, from `syncing` and
@@ -83,34 +61,32 @@ pub(crate) fn sync(syncing: bool, cooling_until: Option<i64>) -> Result<RetrySyn
     })
 }
 
-/// Write the state whole, leaving the row alone when it already says this.
-/// The cooldown's end is stored rounded up to the millisecond.
-pub(crate) fn save(db: &StoreSql, state: RetryState) -> Result<(), DbError> {
-    let held = state.held;
-    let (syncing, cooling_until) = match state.sync {
-        RetrySync::Stopped => (false, None),
-        RetrySync::Started { cooling_until } => (true, cooling_until.map(millis).transpose()?),
-    };
-    db.execute(
-        "UPDATE coven_retry_effect SET syncing=?1,held=?2,cooling_until=?3
-         WHERE singleton=1 AND (syncing IS NOT ?1 OR held IS NOT ?2 OR cooling_until IS NOT ?3)",
-        sqlive::rusqlite::params![syncing, held, cooling_until],
-    )?;
-    Ok(())
+/// What decides the person's retry, as `_coven_sync_run` holds it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct RetryColumns {
+    pub(crate) syncing: bool,
+    pub(crate) held: bool,
+    pub(crate) cooling_until: Option<i64>,
 }
 
-/// The state rounded as the row stores it, so a decision made from a state
-/// before it is written matches one made from the row after.
-pub(crate) fn stored(state: RetryState) -> Result<RetryState, DbError> {
-    let sync = match state.sync {
-        RetrySync::Stopped => RetrySync::Stopped,
-        RetrySync::Started { cooling_until } => RetrySync::Started {
-            cooling_until: cooling_until
-                .map(|until| millis(until).and_then(stored_time))
-                .transpose()?,
-        },
-    };
-    Ok(RetryState { sync, ..state })
+impl RetryColumns {
+    /// No connection plans, and nothing holds a pass: how a store opens.
+    pub(crate) const NOT_STARTED: Self = Self { syncing: false, held: false, cooling_until: None };
+
+    /// `state` as the row holds it, its cooldown's end rounded up to the
+    /// millisecond.
+    pub(crate) fn of(state: RetryState) -> Result<Self, DbError> {
+        let (syncing, cooling_until) = match state.sync {
+            RetrySync::Stopped => (false, None),
+            RetrySync::Started { cooling_until } => (true, cooling_until.map(millis).transpose()?),
+        };
+        Ok(Self { syncing, held: state.held, cooling_until })
+    }
+
+    /// The state the row holds.
+    pub(crate) fn state(self) -> Result<RetryState, DbError> {
+        Ok(RetryState { sync: sync(self.syncing, self.cooling_until)?, held: self.held })
+    }
 }
 
 #[cfg(test)]

@@ -119,6 +119,7 @@ mod sqlite;
 mod store_call;
 mod sync_facts;
 mod sync_functions;
+mod sync_run_facts;
 mod transaction_constants;
 pub use sqlive::{set_temporary_directory, CompiledStatement, TemporaryDirectoryError};
 pub use sqlive::{

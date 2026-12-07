@@ -299,16 +299,17 @@ async fn one_cooldown_writes_one_end() {
     database.close().await.unwrap();
 }
 
-/// A step that can't write the row fails the handle, and the retries
-/// waiting then hear that failure instead of waiting for a pass that won't
-/// come.
+/// A write that fails, here the status's, fails the handle, so the next
+/// step fails with it, and the retries waiting then hear that failure
+/// instead of waiting for a pass that won't come.
 #[tokio::test]
-async fn a_step_that_cant_write_answers_the_waiting_retries_with_its_failure() {
+async fn a_step_on_a_failed_handle_answers_the_waiting_retries_with_its_failure() {
     let fixture = Fixture::new();
     let (database, waits) = open(&fixture).await;
     waits.sync_started().await.unwrap();
     let waiting = ask(&waits).await;
-    database.test_fail_retry_effect().await.unwrap();
+    database.test_fail_sync_status().await.unwrap();
+    database.record_last_pass(b"\"Synced\"".to_vec()).await.unwrap_err();
     let error = waits.sync_stopped().await.unwrap_err();
     assert!(matches!(error, DbError::StatePersistence(_)), "{error:?}");
     let answer = waiting.now_or_never();

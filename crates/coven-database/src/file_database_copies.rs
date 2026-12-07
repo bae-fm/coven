@@ -37,7 +37,7 @@ impl FileDatabase {
     /// List a reserved copy's path as downloading until the guard drops or
     /// the copy is placed. The view reads the file from the copy's record.
     pub fn downloading_copy(&self, copy: &FolderCopy) -> Result<CopyDownload, DbError> {
-        self.database.writer.facts.downloading_copy(text(&copy.path)?.to_owned())
+        self.database.facts.downloading_copy(text(&copy.path)?.to_owned())
     }
 
     /// Each file as its record stands, once this device may make it

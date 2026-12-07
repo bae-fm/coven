@@ -222,7 +222,7 @@ action or an app update makes no requests at all.
 When the person pulls to refresh, `handle.retry_now().await?` ends every
 ordinary wait and returns a future that resolves when the pass it runs ends.
 What a retry would do right now is the one row of the `coven_retry_effect`
-table: `pass`, `cooling_down` until `cooling_until`, `failed` for a failure
+view: `pass`, `cooling_down` until `cooling_until`, `failed` for a failure
 only new credentials, an update or a reset can clear, or `not_syncing`. The
 same row decides the retry's answer, so an app that follows it with a live
 query, `handle.subscribe(RetryEffect::live())`, and offers Retry Now only while
@@ -301,10 +301,10 @@ access to storage. A cover whose original went missing while the rest syncs
 shows failed, naming the cover, until it uploads; a missing track shows failed
 in its own phase and leaves the state alone.
 
-Only the handle that runs sync has the state: a widget's read-only handle can't
-tell whether the app that runs sync is still running, so it has no
-`sync_status`, and its SQL can't read the rows the state comes from
-(`StatementForbidden`).
+Each handle shows the sync it runs itself. A widget's read-only handle runs no
+sync and can't tell whether the app that runs sync is still running, so its
+SQL reads `coven_sync_state` as not syncing, with the location it opened and the
+result of the last pass the store recorded.
 
 Anything that can't proceed has one record in `handle.pending()` (live: a
 query over the `coven_pending` view, with each record's error in its `cause`

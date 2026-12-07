@@ -39,7 +39,7 @@ fn database_reason(statement: &Statement, relation: &str) -> Option<&'static str
     let sql = statement.template.as_str();
     match (file, sql, relation) {
         ("coven_uploads", "SELECT * FROM coven_uploads", "l" | "z" | "w" | "n" | "s") => Some(
-            "the view lists every queued file, which its link to its upload enumerates; the pause and setting tables and the network's table in memory hold at most one row each, and the table in memory of files being sent holds one row per upload in flight",
+            "the view lists every queued file, which its link to its upload enumerates; the pause and setting tables and the network's table in memory hold at most one row each, and the table in memory of files being sent holds one row per upload in flight, and the subquery gives one row",
         ),
         ("coven_cache_bytes", "SELECT * FROM coven_cache_bytes", "b" | "coven_cache_bytes") => {
             Some("the view lists every namespace the app declared, each grouped with its partials")
@@ -87,9 +87,9 @@ fn database_reason(statement: &Statement, relation: &str) -> Option<&'static str
         (
             "coven_upload_phases",
             "SELECT * FROM coven_upload_phases",
-            "s" | "r" | "n" | "w" | "z" | "x" | "y",
+            "c" | "u" | "n" | "w" | "z" | "s" | "x" | "y",
         ) => Some(
-            "the status, retry, network, pause, setting and write pause tables, which hold at most one row each, the table in memory of files being sent, one per upload in flight, and the subqueries that give one row and one row per queued file",
+            "the sync record, the table in memory of the sync this process runs, and the network, pause, setting and write pause tables, which hold at most one row each, the table in memory of files being sent, one per upload in flight, and the subqueries that give one row and one row per queued file",
         ),
         ("coven_upload_phases", "SELECT * FROM coven_upload_phases", "l") => {
             Some("the view lists every queued file, which its link to its upload enumerates")
@@ -112,9 +112,14 @@ fn database_reason(statement: &Statement, relation: &str) -> Option<&'static str
         ("coven_upload_queue", "SELECT * FROM coven_upload_queue", "coven_upload_queue") => {
             Some("the table lists every queued file")
         }
-        ("coven_sync_status", "SELECT * FROM coven_sync_status", "coven_sync_status")
-        | ("coven_retry_effect", "SELECT * FROM coven_retry_effect", "coven_retry_effect") => {
-            Some("the table holds one row")
+        ("coven_sync_status", "SELECT * FROM coven_sync_status", "c" | "u") => {
+            Some("the sync record and the table in memory of the sync this process runs hold one row each")
+        }
+        ("internal_schema_sync_status.rs", _, "u") => {
+            Some("the halt check reads the table in memory of the sync this process runs, which holds one row")
+        }
+        ("coven_retry_effect", "SELECT * FROM coven_retry_effect", "u") => {
+            Some("the table in memory of the sync this process runs holds one row")
         }
         ("coven_pending", "SELECT * FROM coven_pending", "coven_pending") => {
             Some("the table lists every pending record")
@@ -211,9 +216,9 @@ fn database_reason(statement: &Statement, relation: &str) -> Option<&'static str
         ) => {
             Some("unfiltered EXISTS stops at the first row; the pause table holds at most one row")
         }
-        ("coven_sync_state", "SELECT * FROM coven_sync_state", "s" | "r" | "x") => {
-            Some("the status and retry tables hold one row each, and the subquery gives one row")
-        }
+        ("coven_sync_state", "SELECT * FROM coven_sync_state", "c" | "u" | "s" | "x") => Some(
+            "the sync record and the table in memory of the sync this process runs hold one row each, the table in memory of files being sent holds one row per upload in flight, and the subquery gives one row",
+        ),
         ("coven_sync_state", "SELECT * FROM coven_sync_state", "w" | "q") => Some(
             "the state counts every waiting write and file: a removed or replaced device says how many it never sent",
         ),

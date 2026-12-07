@@ -298,7 +298,7 @@ async fn a_panicking_upload_worker_answers_app_retries_with_its_bug() {
 #[tokio::test]
 async fn a_panicking_upload_worker_halts_sync() {
     let f = Fixture::new(Provenance::AppProvided).await;
-    crate::record_opened(
+    crate::record_location(
         &f.database,
         coven_database::RecordedLocation::Connected(coven_storage::Storage::config(&*f.storage)),
         None,
@@ -381,14 +381,15 @@ async fn a_bug_an_upload_attempt_records_reaches_the_sink() {
     f.close().await;
 }
 
-/// A write of the retry effect fails, as on a full disk, and fails the
+/// A write of the sync status fails, as on a full disk, and fails the
 /// handle: the upload worker ends on that failure, and Ben's app's early
 /// retry, and any after it, hear it instead of waiting for a run that never
 /// comes.
 #[tokio::test]
 async fn an_upload_worker_ended_by_a_failed_handle_answers_app_retries() {
     let f = Fixture::new(Provenance::AppProvided).await;
-    f.database.test_fail_retry_effect().await.unwrap();
+    f.database.test_fail_sync_status().await.unwrap();
+    f.database.record_last_pass(b"\"Synced\"".to_vec()).await.unwrap_err();
     assert!(f.files.inner.waits.sync_stopped().await.is_err(), "the write failed the handle");
     for _ in 0..2 {
         let answered = tokio::time::timeout(HANG_GUARD, f.files.retry_uploads_now())
@@ -397,7 +398,7 @@ async fn an_upload_worker_ended_by_a_failed_handle_answers_app_retries() {
         let Err(error) = answered else { panic!("the retry heard no failure: {answered:?}") };
         assert!(
             std::iter::successors(Some(&error as &dyn std::error::Error), |e| e.source())
-                .any(|e| e.to_string().contains("injected retry effect failure")),
+                .any(|e| e.to_string().contains("injected sync status failure")),
             "{error:?}"
         );
     }
@@ -802,7 +803,7 @@ async fn the_sync_state_view_runs_again_as_a_transfer_starts_and_ends() {
     use crate::{SyncActivity, SyncState, SyncWait};
     let f = Fixture::new(Provenance::AppProvided).await;
     f.files.stop_background_for_counts().await;
-    crate::record_opened(
+    crate::record_location(
         &f.database,
         coven_database::RecordedLocation::Connected(coven_storage::Storage::config(&*f.storage)),
         None,

@@ -119,8 +119,8 @@ pub use sign_in::{DeviceCredentials, SessionSignIn};
 #[cfg(any(test, feature = "test-utils"))]
 pub use sync_status::record_connected_outside_store;
 pub use sync_status::{
-    record_location, record_opened, sync_status, ResetReason, SyncActivity, SyncCause, SyncState,
-    SyncStatus, SyncWait,
+    record_location, record_read_only_location, sync_status, ResetReason, SyncActivity, SyncCause,
+    SyncState, SyncStatus, SyncWait,
 };
 pub use upload_phase::sync_functions;
 

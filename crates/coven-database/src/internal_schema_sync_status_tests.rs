@@ -3,13 +3,8 @@ use crate::tests::{database_error, TestStore};
 use crate::{DbError, Migration, PassMove, RecordedLocation, StoredLocation, SyncStatusRow};
 use std::time::{Duration, SystemTime};
 
-/// The app's notes, and a local table its trigger keeps: each change coven
-/// writes to the sync status row, in order.
-const LOGGED: &str = "CREATE TABLE notes (id TEXT NOT NULL PRIMARY KEY, title TEXT NOT NULL);
-     CREATE TABLE status_log(id INTEGER PRIMARY KEY, storage TEXT NOT NULL, moved TEXT);
-     CREATE TRIGGER status_logged AFTER UPDATE ON coven_sync_status BEGIN
-         INSERT INTO status_log(storage,moved) VALUES(NEW.storage,NEW.moved);
-     END;";
+/// The app's notes.
+const NOTES: &str = "CREATE TABLE notes (id TEXT NOT NULL PRIMARY KEY, title TEXT NOT NULL)";
 
 fn row(db: &crate::sqlite::StoreSql) -> Result<SyncStatusRow, DbError> {
     crate::internal_schema::sync_status::read(db)
@@ -54,7 +49,7 @@ async fn a_new_store_reads_no_storage_set_up() {
             last_synced: None,
         }
     );
-    db.record_opened(RecordedLocation::SignedOut(stored("Dropbox")), None).await.unwrap();
+    db.record_location(RecordedLocation::SignedOut(stored("Dropbox")), None).await.unwrap();
     assert_eq!(
         rows.next_inline().await.unwrap().unwrap().location,
         RecordedLocation::SignedOut("Dropbox".into())
@@ -85,7 +80,7 @@ async fn a_new_label_rewrites_the_location() {
     };
     let mut locations = db.subscribe::<_, DbError>(location());
     assert_eq!(locations.next_inline().await.unwrap().unwrap(), None);
-    db.record_opened(labelled("Household"), None).await.unwrap();
+    db.record_location(labelled("Household"), None).await.unwrap();
     let household = locations.next_inline().await.unwrap().unwrap();
     assert_eq!(household.as_deref(), Some("{\"Dropbox\":{\"folder\":\"Household\"}}"));
     db.record_location(labelled("Family"), None).await.unwrap();
@@ -96,8 +91,8 @@ async fn a_new_label_rewrites_the_location() {
 
 /// The last synced time never goes backward: a write keeps the later of
 /// the kept time and its own, so a clock set back moves nothing, and a pass
-/// that didn't reach the end leaves it. Ending a pass, or opening, writes
-/// that no pass moved anything (§19.1).
+/// that didn't reach the end leaves it. Ending a pass records that no pass
+/// moves (§19.1).
 #[tokio::test]
 async fn the_last_synced_time_never_goes_backward() {
     let store = TestStore::new();
@@ -124,69 +119,81 @@ async fn the_last_synced_time_never_goes_backward() {
     );
     db.record_location(connected(), Some(at(7_000))).await.unwrap();
     assert_eq!(db.read_committed(row).await.unwrap().last_synced, Some(at(9_000)));
-    db.record_moved(PassMove::Claimed).await.unwrap();
-    db.record_opened(connected(), None).await.unwrap();
-    assert_eq!(db.read_committed(row).await.unwrap().moved, None);
     db.close().await.unwrap();
 }
 
-/// A local trigger on `coven_sync_status` keeps the app's own log of each
-/// change, in the transaction that writes it; a write that changes nothing
-/// leaves the row alone and fires nothing (§9.4).
+/// The facts of the sync a process runs end with it, and the others stay:
+/// a store that its writer closed mid-pass, with a location recorded, opens
+/// with nothing moving and no location until its open records one, and
+/// keeps how the last pass ended and when sync last finished (§19.1).
 #[tokio::test]
-async fn a_local_trigger_follows_each_change_of_the_row() {
+async fn a_reopened_store_keeps_only_the_last_pass_and_sync_time() {
     let store = TestStore::new();
-    let db = store
-        .builder(notes_tables(), vec![Migration::addition(1, "notes", LOGGED)])
-        .open()
-        .await
-        .unwrap();
-    let mut log: crate::LiveQuery<_, DbError> = db.subscribe(crate::test_utils::LiveSql::of(
-        "SELECT storage,moved FROM status_log ORDER BY id",
-        |r| Ok((r.get::<_, String>(0)?, r.get::<_, Option<String>>(1)?)),
-    ));
-    assert!(log.next_inline().await.unwrap().unwrap().is_empty());
-    db.record_opened(connected(), None).await.unwrap();
-    db.record_opened(connected(), None).await.unwrap();
-    db.record_moved(PassMove::Read).await.unwrap();
-    db.record_moved(PassMove::Read).await.unwrap();
+    let db =
+        store.builder(notes_tables(), crate::test_utils::notes_migrations()).open().await.unwrap();
+    db.record_location(connected(), Some(at(5_000))).await.unwrap();
+    db.record_pass_end(b"\"Synced\"".to_vec(), Some(at(6_000))).await.unwrap();
     db.record_moved(PassMove::Claimed).await.unwrap();
-    db.record_pass_end(b"\"Synced\"".to_vec(), None).await.unwrap();
-    db.record_last_pass(b"\"Synced\"".to_vec()).await.unwrap();
-    let mut seen = log.next_inline().await.unwrap().unwrap();
-    while seen.len() < 4 {
-        seen = log.next_inline().await.unwrap().unwrap();
-    }
+    db.close().await.unwrap();
+    let db =
+        store.builder(notes_tables(), crate::test_utils::notes_migrations()).open().await.unwrap();
     assert_eq!(
-        seen,
-        [
-            ("connected".into(), None),
-            ("connected".into(), Some("read".into())),
-            ("connected".into(), Some("claimed".into())),
-            ("connected".into(), None),
-        ]
+        db.read_committed(row).await.unwrap(),
+        SyncStatusRow {
+            location: RecordedLocation::None,
+            last_pass: Some(b"\"Synced\"".to_vec()),
+            moved: None,
+            last_synced: Some(at(6_000)),
+        }
     );
     db.close().await.unwrap();
 }
 
-/// A trigger on `coven_sync_status` writes only local tables, and the app
-/// can't write the table itself (§9.4).
+/// Once a store-wide worker's panic halts sync, its failure stands until
+/// the store reopens: no pass end, last pass or move writes over it, and
+/// the status shows the halt (E15).
 #[tokio::test]
-async fn coven_refuses_a_status_trigger_that_writes_a_synced_table() {
+async fn a_halt_keeps_its_failure_until_the_store_reopens() {
+    let store = TestStore::new();
+    let db =
+        store.builder(notes_tables(), crate::test_utils::notes_migrations()).open().await.unwrap();
+    let halted = |db: &crate::sqlite::StoreSql| {
+        Ok::<_, DbError>(
+            db.query_row("SELECT halted FROM coven_sync_status", [], |r| r.get::<_, bool>(0))?,
+        )
+    };
+    db.record_moved(PassMove::Read).await.unwrap();
+    let failed = br#"{"Failed":{"error":"WorkerFailed"}}"#.to_vec();
+    db.record_halt(failed.clone()).await.unwrap();
+    db.record_moved(PassMove::Claimed).await.unwrap();
+    db.record_pass_end(b"\"Synced\"".to_vec(), Some(at(9_000))).await.unwrap();
+    db.record_last_pass(b"\"Synced\"".to_vec()).await.unwrap();
+    let read = db.read_committed(row).await.unwrap();
+    assert_eq!((read.last_pass, read.moved, read.last_synced), (Some(failed), None, None));
+    assert!(db.read_committed(halted).await.unwrap());
+    db.close().await.unwrap();
+    let db =
+        store.builder(notes_tables(), crate::test_utils::notes_migrations()).open().await.unwrap();
+    assert!(!db.read_committed(halted).await.unwrap());
+    db.record_pass_end(b"\"Synced\"".to_vec(), Some(at(9_000))).await.unwrap();
+    assert_eq!(db.read_committed(row).await.unwrap().last_synced, Some(at(9_000)));
+    db.close().await.unwrap();
+}
+
+/// `coven_sync_status` is a view of coven's: the app can't write it, and
+/// can't follow it with a trigger (§9.4).
+#[tokio::test]
+async fn the_app_cant_write_the_sync_status_or_follow_it() {
     let store = TestStore::new();
     let error = store
         .builder(
             notes_tables(),
             vec![
-                Migration::addition(
-                    1,
-                    "notes",
-                    "CREATE TABLE notes (id TEXT NOT NULL PRIMARY KEY, title TEXT NOT NULL)",
-                ),
+                Migration::addition(1, "notes", NOTES),
                 Migration::addition(
                     2,
                     "follow",
-                    "CREATE TRIGGER titled AFTER UPDATE ON coven_sync_status BEGIN
+                    "CREATE TRIGGER titled INSTEAD OF UPDATE ON coven_sync_status BEGIN
                          UPDATE notes SET title=NEW.storage;
                      END",
                 ),
@@ -196,10 +203,10 @@ async fn coven_refuses_a_status_trigger_that_writes_a_synced_table() {
         .await
         .err()
         .expect("the trigger is refused");
-    let expected = DbError::TriggerTarget { trigger: "titled".into(), table: "notes".into() };
+    let expected = DbError::InternalTable { table: "coven_sync_status".into() };
     assert_eq!(database_error(error).to_string(), expected.to_string());
     let db = store
-        .builder(notes_tables(), vec![Migration::addition(1, "notes", LOGGED)])
+        .builder(notes_tables(), vec![Migration::addition(1, "notes", NOTES)])
         .open()
         .await
         .unwrap();
@@ -207,55 +214,59 @@ async fn coven_refuses_a_status_trigger_that_writes_a_synced_table() {
         .await
         .unwrap_err();
     assert!(
-        matches!(&error, DbError::InternalTable { table } if table == "coven_sync_status"),
+        matches!(
+            &error,
+            DbError::Sqlite(sqlive::rusqlite::Error::SqliteFailure(_, Some(message)))
+                if message == "cannot modify coven_sync_status because it is a view"
+        ),
         "{error:?}"
     );
     db.close().await.unwrap();
 }
 
-/// A read-only handle can't tell whether the writer that last wrote the
-/// row still runs: a writer that ended mid-pass left its move behind. So
-/// app SQL there may not read the row, directly or through the app's view,
-/// while the app's trigger on it, which never runs on a read-only handle,
-/// still lets the handle open (E5).
+/// A read-only handle reads `coven_sync_status` as any handle does,
+/// directly and through the app's view. It shows the sync of its own
+/// process, which runs none there: nothing moves while the writer's pass
+/// moves a slot, with the location its open recorded, and the last pass
+/// the writer committed (E5).
 #[tokio::test]
-async fn a_read_only_handle_cant_read_the_sync_status() {
+async fn a_read_only_handle_reads_its_own_sync_status() {
     let store = TestStore::new();
     let migrations = || {
         vec![
-            Migration::addition(1, "notes", LOGGED),
+            Migration::addition(1, "notes", NOTES),
             Migration::addition(
                 2,
                 "view",
-                "CREATE VIEW sync_state AS SELECT storage FROM coven_sync_status",
+                "CREATE VIEW sync_state AS SELECT storage,moved,last_pass FROM coven_sync_status",
             ),
         ]
     };
     let writer = store.builder(notes_tables(), migrations()).open().await.unwrap();
+    writer.record_location(connected(), None).await.unwrap();
+    writer.record_last_pass(b"\"Synced\"".to_vec()).await.unwrap();
     writer.record_moved(PassMove::Read).await.unwrap();
     assert_eq!(writer.read_committed(row).await.unwrap().moved, Some(PassMove::Read));
     let reader = store.builder(notes_tables(), migrations()).open_read_only().await.unwrap();
-    for statement in ["SELECT storage FROM coven_sync_status", "SELECT storage FROM sync_state"] {
-        let error = reader
-            .read(move |sql| Ok(sql.query_row(statement, [], |r| r.get::<_, String>(0))?))
+    reader.record_location(RecordedLocation::SignedOut(stored("S3")));
+    for statement in [
+        "SELECT storage,moved,last_pass FROM coven_sync_status",
+        "SELECT storage,moved,last_pass FROM sync_state",
+    ] {
+        let read = reader
+            .read(move |sql| {
+                Ok::<_, DbError>(sql.query_row(statement, [], |r| {
+                    Ok((
+                        r.get::<_, String>(0)?,
+                        r.get::<_, Option<String>>(1)?,
+                        r.get::<_, Option<Vec<u8>>>(2)?,
+                    ))
+                })?)
+            })
             .await
-            .unwrap_err();
-        assert_eq!(
-            database_error(error).to_string(),
-            DbError::StatementForbidden {
-                operation: "reading the writer's sync state through a read-only handle",
-            }
-            .to_string(),
-            "{statement}"
-        );
+            .unwrap();
+        assert_eq!(read, ("signed_out".into(), None, Some(b"\"Synced\"".to_vec())), "{statement}");
     }
-    let notes: i64 = reader
-        .read(|sql| {
-            Ok::<_, DbError>(sql.query_row("SELECT count(*) FROM notes", [], |r| r.get(0))?)
-        })
-        .await
-        .unwrap();
-    assert_eq!(notes, 0);
     reader.close().await.unwrap();
     writer.close().await.unwrap();
 }

@@ -62,12 +62,11 @@ pub struct AccessKeyUsed {
 /// Where a setup call reports its steps, for the handle to forward to the app.
 pub(crate) type SetupProgress = tokio::sync::watch::Sender<Option<Progress<StorageSetupStep>>>;
 
-/// Write what the sync state starts from as a store opens: whether a
-/// storage location is recorded here and its credentials held, that no pass
-/// moves, and, for a store joining or restoring read to its end, when sync
-/// finished (E5); then end each invite whose lifetime ended while it was
-/// closed (§13.2). Opening writes them before the handle exists, so no app
-/// reads a move a process that closed left behind, or an invite that has
+/// Record, as a store opens, whether a storage location is recorded here
+/// and its credentials held, and, for a store joining or restoring read to
+/// its end, when sync finished (E5); then end each invite whose lifetime
+/// ended while it was closed (§13.2). Opening records them before the
+/// handle exists, so no app reads a location missing, or an invite that has
 /// expired.
 pub(crate) async fn record_opened(
     database: &coven_database::StoreDatabase,
@@ -75,7 +74,7 @@ pub(crate) async fn record_opened(
     location: coven_database::RecordedLocation<StorageConfig>,
     finished: Option<std::time::SystemTime>,
 ) -> Result<(), SyncError> {
-    coven_sync::record_opened(database, location, finished).await?;
+    coven_sync::record_location(database, location, finished).await?;
     coven_sync::InviteExpiry::opened(database, clock.now()).await.map_err(SyncError::from)?;
     // No screen shows a pairing a closed handle or a crash left.
     coven_sync::pairings_opened(database).await.map_err(SyncError::from)

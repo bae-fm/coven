@@ -4,19 +4,14 @@ use crate::tests::{database_error, TestStore};
 use crate::{DbError, Migration};
 use std::time::{Duration, SystemTime};
 
-/// The app's notes, and a local table its trigger keeps: each retry effect
-/// coven writes, in order.
-const LOGGED: &str = "CREATE TABLE notes (id TEXT NOT NULL PRIMARY KEY, title TEXT NOT NULL);
-     CREATE TABLE effect_log(id INTEGER PRIMARY KEY, effect TEXT NOT NULL);
-     CREATE TRIGGER effect_logged AFTER UPDATE ON coven_retry_effect BEGIN
-         INSERT INTO effect_log(effect) VALUES(NEW.effect);
-     END;";
+/// The app's notes.
+const NOTES: &str = "CREATE TABLE notes (id TEXT NOT NULL PRIMARY KEY, title TEXT NOT NULL)";
 
 type Row = (String, Option<i64>);
 
 const EFFECT: &str = "SELECT effect,cooling_until FROM coven_retry_effect";
 
-fn effect_row(sql: crate::SqlReadContext<'_>) -> Result<Row, DbError> {
+fn effect_row<M: crate::Mode>(sql: crate::SqlReadContext<'_, M>) -> Result<Row, DbError> {
     Ok(sql.query_row(EFFECT, [], |r| Ok((r.get(0)?, r.get(1)?)))?)
 }
 
@@ -39,7 +34,7 @@ fn stopped(held: bool) -> RetryState {
 }
 
 /// The effect is computed from the row's state as each change commits, and
-/// a live query on the table sees each one in order: not syncing, a pass, a
+/// a live query of the view sees each one in order: not syncing, a pass, a
 /// cooldown with its end, a held failure over the cooldown, and stopping,
 /// which drops the cooldown and keeps the failure (E4, E5).
 #[tokio::test]
@@ -64,7 +59,7 @@ async fn a_live_query_follows_each_retry_effect_as_it_changes() {
 
 /// A cooldown's end is stored rounded up to the millisecond, never before
 /// the cooldown's own end, and the state the change returns is the one the
-/// row holds; `then` sees the state `change` was given (§6.7).
+/// row holds (§6.7).
 #[tokio::test]
 async fn the_committed_state_is_the_stored_one() {
     let store = TestStore::new();
@@ -85,11 +80,11 @@ async fn the_committed_state_is_the_stored_one() {
     db.close().await.unwrap();
 }
 
-/// Opening writes the stopped row with nothing held: a writer that ended
-/// while syncing left its row behind, and no connection plans in the next
-/// process until sync starts there.
+/// The retry state is the process's own: a store that a writer closed while
+/// syncing opens with sync stopped and nothing held, since no row outlasts
+/// the process, and no connection plans until sync starts there.
 #[tokio::test]
-async fn opening_writes_not_syncing() {
+async fn a_reopened_store_shows_sync_not_running() {
     let store = TestStore::new();
     let db =
         store.builder(notes_tables(), crate::test_utils::notes_migrations()).open().await.unwrap();
@@ -103,78 +98,61 @@ async fn opening_writes_not_syncing() {
     db.close().await.unwrap();
 }
 
-/// A local trigger on `coven_retry_effect` keeps the app's own log of each
-/// effect, in the transaction that writes it; a state written again
-/// unchanged leaves the row alone and fires nothing (§9.4).
+/// `coven_retry_effect` is a view of coven's: the app can't write it, and
+/// can't follow it with a trigger (§9.4).
 #[tokio::test]
-async fn a_local_trigger_follows_each_retry_effect_as_it_changes() {
+async fn the_app_cant_write_the_retry_effect_or_follow_it() {
     let store = TestStore::new();
+    let error = store
+        .builder(
+            notes_tables(),
+            vec![
+                Migration::addition(1, "notes", NOTES),
+                Migration::addition(
+                    2,
+                    "follow",
+                    "CREATE TRIGGER effect_logged INSTEAD OF UPDATE ON coven_retry_effect BEGIN
+                         SELECT 1;
+                     END",
+                ),
+            ],
+        )
+        .open()
+        .await
+        .err()
+        .expect("the trigger is refused");
+    let expected = DbError::InternalTable { table: "coven_retry_effect".into() };
+    assert_eq!(database_error(error).to_string(), expected.to_string());
     let db = store
-        .builder(notes_tables(), vec![Migration::addition(1, "notes", LOGGED)])
+        .builder(notes_tables(), vec![Migration::addition(1, "notes", NOTES)])
         .open()
         .await
         .unwrap();
-    let mut log = crate::test_utils::Followed::<_, DbError>::new(db.subscribe(
-        crate::test_utils::LiveSql::of("SELECT effect FROM effect_log ORDER BY id", |r| {
-            r.get::<_, String>(0)
-        }),
-    ));
-    assert!(log.next().await.is_empty());
-    for state in [syncing(false, None), syncing(false, None), syncing(true, None)] {
-        change(&db, state).await;
-    }
-    let seen = log.wait_for(|seen| seen.len() >= 2).await;
-    assert_eq!(seen, ["pass", "failed"]);
-    db.close().await.unwrap();
-}
-
-/// While sync is stopped no owner would write a cooldown's end: the table
-/// refuses a cooldown beside it, and the app can't write the table (§9.4).
-#[tokio::test]
-async fn the_table_refuses_a_cooldown_while_stopped_and_any_app_write() {
-    let store = TestStore::new();
-    let db = store
-        .builder(notes_tables(), vec![Migration::addition(1, "notes", LOGGED)])
-        .open()
-        .await
-        .unwrap();
-    let refused = db.commit_writer(|sql, _| {
-        sql.execute("UPDATE coven_retry_effect SET cooling_until=1 WHERE singleton=1", [])
-    });
-    assert!(matches!(refused, Err(sqlive::Error::Sqlite(_))), "{refused:?}");
     let error =
         crate::write::tests::sql(&db, "UPDATE coven_retry_effect SET syncing=1").await.unwrap_err();
     assert!(
-        matches!(&error, DbError::InternalTable { table } if table == "coven_retry_effect"),
+        matches!(
+            &error,
+            DbError::Sqlite(sqlive::rusqlite::Error::SqliteFailure(_, Some(message)))
+                if message == "cannot modify coven_retry_effect because it is a view"
+        ),
         "{error:?}"
     );
     db.close().await.unwrap();
 }
 
-/// A read-only handle can't tell whether the writer that last wrote the
-/// row still runs, so app SQL there may not read it (E5).
+/// A read-only handle reads `coven_retry_effect` as any handle does, and it
+/// shows the sync of the handle's own process, which runs none there: not
+/// syncing, while the writer syncs (E5).
 #[tokio::test]
-async fn a_read_only_handle_cant_read_the_retry_effect() {
+async fn a_read_only_handle_reads_its_own_retry_effect() {
     let store = TestStore::new();
-    let migrations = || vec![Migration::addition(1, "notes", LOGGED)];
+    let migrations = || vec![Migration::addition(1, "notes", NOTES)];
     let writer = store.builder(notes_tables(), migrations()).open().await.unwrap();
     change(&writer, syncing(false, None)).await;
     let reader = store.builder(notes_tables(), migrations()).open_read_only().await.unwrap();
-    let error = reader
-        .read(|sql| {
-            Ok(sql.query_row("SELECT effect FROM coven_retry_effect", [], |r| {
-                r.get::<_, String>(0)
-            })?)
-        })
-        .await
-        .unwrap_err();
-    assert_eq!(
-        database_error(error).to_string(),
-        DbError::StatementForbidden {
-            operation: "reading the writer's sync state through a read-only handle",
-        }
-        .to_string()
-    );
+    assert_eq!(writer.read(effect_row).await.unwrap(), ("pass".into(), None));
+    assert_eq!(reader.read(effect_row).await.unwrap(), ("not_syncing".into(), None));
     reader.close().await.unwrap();
     writer.close().await.unwrap();
 }

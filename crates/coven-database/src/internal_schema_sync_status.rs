@@ -1,47 +1,39 @@
 //! What this installation's sync state is computed from that the sync loop
-//! knows (§19.1, api.md E4, E5), kept as a table so the app's live queries
-//! and local triggers can follow it (§9.4), as they follow `coven_pins`.
+//! knows (§19.1, api.md E4, E5), which app SQL reads as `coven_sync_status`,
+//! so the app's live queries follow it.
 //!
-//! It has one row from the store's creation on, which says no storage is set
-//! up until the first open writes over it, so a read always finds one. Each
-//! fact is written in the step that changes it: opening writes whether a
+//! Two kinds of fact make up its row. Those of the sync this process runs
+//! are the row of `_coven_sync_run` (`sync_run_facts.rs`): whether a
 //! location is recorded and this device holds its credentials (`storage`,
 //! with the location's `provider` and the `location` itself, with its
-//! labels) and that no pass moves; a connection that records a new label of
-//! the location writes it again; setup, joining
-//! and restoring write storage set up and their finish as the last synced
-//! time; each start of sync adds one to `starts`, so even a start that ends
-//! the way the last one did writes the row; a store-wide worker's panic
-//! halts sync until the store reopens (`halted`), after which no pass writes
-//! the row; the loop writes what its pass moved last, a slot it read or one it claimed (`moved`) and how the
-//! pass ended (`last_pass`, which sync encodes as JSON and the app reads as
-//! `LastPass`), with a synced pass's finish as `last_synced`, in milliseconds
-//! since the Unix epoch by the store's clock. That time never goes backward:
-//! a write keeps the later of it and the new one, so a clock set back moves
-//! nothing.
+//! labels), what the running pass moved last, a slot it read or one it
+//! claimed (`moved`), and whether a store-wide worker's panic halted sync
+//! until the store reopens (`halted`). Opening puts the location, a
+//! connection that records a new label of the location puts it again, and
+//! setup, joining and restoring put storage set up.
 //!
-//! Only the handle that holds the store's writer lock reads it: a read-only
-//! handle can't tell whether that writer still runs, so app SQL there may not
-//! read the table (`app_policy.rs`).
+//! Those that outlast the process are the row of `_coven_sync_record`, which
+//! every store holds from its creation on: how the last pass ended
+//! (`last_pass`, which sync encodes as JSON and the app reads as `LastPass`),
+//! and when sync last finished (`last_synced`, in milliseconds since the Unix
+//! epoch by the store's clock): a synced pass's finish, or setup's, joining's
+//! or restoring's. That time never goes backward: a write keeps the later of
+//! it and the new one, so a clock set back moves nothing. Once a halt holds,
+//! no pass writes the row: the halt's failure stands.
+//!
+//! Each fact is written in the step that changes it, the database's first
+//! and then the process's, so a live query that runs between them sees the
+//! pass's end before it sees that nothing moves.
 
 use crate::sqlite::StoreSql;
 use crate::DbError;
 use std::time::SystemTime;
 
-/// Records the location, for `save_location` and its outside-store form.
-const SAVE_LOCATION: &str = "UPDATE coven_sync_status SET storage=?1,provider=?2,location=?5,
-             moved=CASE WHEN ?4 THEN NULL ELSE moved END,
-             halted=CASE WHEN ?4 THEN 0 ELSE halted END,
-             last_synced=CASE WHEN ?3 IS NULL THEN last_synced
-                 ELSE max(coalesce(last_synced,?3),?3) END
-         WHERE singleton=1 AND (storage IS NOT ?1 OR provider IS NOT ?2 OR location IS NOT ?5
-             OR (?4 AND (moved IS NOT NULL OR halted=1))
-             OR (?3 IS NOT NULL AND (last_synced IS NULL OR last_synced<?3)))";
-
 /// Records how the last pass ended, for `save_last_pass` and its
-/// outside-store form.
-const SAVE_LAST_PASS: &str = "UPDATE coven_sync_status SET last_pass=?1,moved=NULL
-         WHERE singleton=1 AND halted=0 AND (last_pass IS NOT ?1 OR moved IS NOT NULL)";
+/// outside-store form: nothing once a halt holds.
+const SAVE_LAST_PASS: &str = "UPDATE _coven_sync_record SET last_pass=?1
+         WHERE singleton=1 AND last_pass IS NOT ?1
+             AND NOT (SELECT u.halted FROM _coven_sync_run AS u)";
 
 /// Whether a storage location is recorded on this device, and whether this
 /// device holds credentials for it (§19.1), with the location's provider.
@@ -96,7 +88,7 @@ pub enum PassMove {
 }
 
 impl PassMove {
-    fn column(self) -> &'static str {
+    pub(crate) fn column(self) -> &'static str {
         match self {
             Self::Read => "read",
             Self::Claimed => "claimed",
@@ -112,7 +104,7 @@ impl PassMove {
     }
 }
 
-/// A recorded location as `coven_sync_status` keeps it: its provider's
+/// A recorded location as `coven_sync_status` shows it: its provider's
 /// name, which the sync state reads, and the location with its labels, as
 /// the text the app reads as `StorageConfig` (api.md E4).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -149,7 +141,9 @@ fn millis(time: SystemTime) -> Result<i64, DbError> {
 }
 
 /// The `storage` column of `location`, with what it stores of the location.
-fn columns(location: &RecordedLocation<StoredLocation>) -> (&'static str, Option<&StoredLocation>) {
+pub(crate) fn columns(
+    location: &RecordedLocation<StoredLocation>,
+) -> (&'static str, Option<&StoredLocation>) {
     match location {
         RecordedLocation::None => ("none", None),
         RecordedLocation::SignedOut(stored) => ("signed_out", Some(stored)),
@@ -161,8 +155,7 @@ fn columns(location: &RecordedLocation<StoredLocation>) -> (&'static str, Option
 #[cfg(test)]
 pub(crate) fn read(db: &StoreSql) -> Result<SyncStatusRow, DbError> {
     db.query_row(
-        "SELECT storage,provider,last_pass,moved,last_synced FROM coven_sync_status
-         WHERE singleton=1",
+        "SELECT storage,provider,last_pass,moved,last_synced FROM coven_sync_status",
         [],
         |row| Ok(decode(row, 0)),
     )?
@@ -193,69 +186,42 @@ pub(crate) fn decode(
     })
 }
 
-/// Save `$location` on `$db`, a store's open write or a test's connection
-/// outside any store, with `$finished` in milliseconds and whether `$opening`.
-/// Both expand this one body, so a test records a location as a store does.
-macro_rules! save_location_row {
-    ($db:expr, $location:expr, $finished:expr, $opening:expr) => {{
-        let (storage, stored) = columns($location);
-        let provider = stored.map(|stored| stored.provider.as_str());
-        let recorded = stored.map(|stored| stored.location.as_str());
-        let finished: Option<i64> = $finished;
-        $db.execute(
-            SAVE_LOCATION,
-            sqlive::rusqlite::params![storage, provider, finished, $opening, recorded],
-        )?;
-        Ok::<(), DbError>(())
-    }};
-}
-
-/// Write whether a location is recorded and its credentials held, with the
-/// location and its labels, and, when `finished` names one, that sync
-/// finished then. Opening also writes that no pass moves and that no halt
-/// holds. A row that already says this is left alone.
-pub(crate) fn save_location(
-    db: &StoreSql,
-    location: &RecordedLocation<StoredLocation>,
-    finished: Option<SystemTime>,
-    opening: bool,
-) -> Result<(), DbError> {
-    let finished = finished.map(millis).transpose()?;
-    save_location_row!(db, location, finished, opening)
-}
-
-/// Write what the running pass moved last, when that changes it.
-pub(crate) fn save_moved(db: &StoreSql, moved: PassMove) -> Result<(), DbError> {
+/// Write that sync finished at `finished`, unless it last finished later.
+pub(crate) fn save_finished(db: &StoreSql, finished: SystemTime) -> Result<(), DbError> {
     db.execute(
-        "UPDATE coven_sync_status SET moved=?1 WHERE singleton=1 AND halted=0 AND moved IS NOT ?1",
-        [moved.column()],
+        "UPDATE _coven_sync_record SET last_synced=?1
+         WHERE singleton=1 AND (last_synced IS NULL OR last_synced<?1)",
+        [millis(finished)?],
     )?;
     Ok(())
 }
 
-/// Write that sync started once more.
-pub(crate) fn save_start(db: &StoreSql) -> Result<(), DbError> {
-    db.execute("UPDATE coven_sync_status SET starts=starts+1 WHERE singleton=1", [])?;
-    Ok(())
-}
-
 /// Write how the last pass ended, as sync encodes it, when sync failed
-/// outside a pass's end, and that nothing moves: a loop that ends in a pass
-/// that moved a slot shows its failure, never syncing. Once a halt holds,
-/// it writes nothing: the halt's failure stands.
+/// outside a pass's end. Once a halt holds, it writes nothing: the halt's
+/// failure stands.
 pub(crate) fn save_last_pass(db: &StoreSql, last_pass: &[u8]) -> Result<(), DbError> {
     db.execute(SAVE_LAST_PASS, [last_pass])?;
     Ok(())
 }
 
 /// Write `location` as the recorded location on `connection`, a test's
-/// connection outside any store, as `save_location` does.
+/// connection outside any store, where `_coven_sync_run` is an ordinary
+/// table that no process keeps.
 #[cfg(any(test, feature = "test-utils"))]
 pub fn save_location_outside_store(
     connection: &sqlive::rusqlite::Connection,
     location: &RecordedLocation<StoredLocation>,
 ) -> Result<(), DbError> {
-    save_location_row!(connection, location, None, false)
+    let (storage, stored) = columns(location);
+    connection.execute(
+        "UPDATE _coven_sync_run SET storage=?1,provider=?2,location=?3 WHERE id=1",
+        sqlive::rusqlite::params![
+            storage,
+            stored.map(|stored| stored.provider.as_str()),
+            stored.map(|stored| stored.location.as_str()),
+        ],
+    )?;
+    Ok(())
 }
 
 /// Write `last_pass` as how the last pass ended on `connection`, a test's
@@ -269,20 +235,19 @@ pub fn save_last_pass_outside_store(
     Ok(())
 }
 
-/// Write that a store-wide worker's panic halted sync until the store
-/// reopens, with its failure as how the last pass ended, and that nothing
-/// moves: from here no pass writes the row.
+/// Write a store-wide worker's failure, as sync encodes it, as how the last
+/// pass ended, as a halt does.
 pub(crate) fn save_halt(db: &StoreSql, last_pass: &[u8]) -> Result<(), DbError> {
     db.execute(
-        "UPDATE coven_sync_status SET last_pass=?1,moved=NULL,halted=1 WHERE singleton=1",
+        "UPDATE _coven_sync_record SET last_pass=?1 WHERE singleton=1 AND last_pass IS NOT ?1",
         [last_pass],
     )?;
     Ok(())
 }
 
-/// Write how the running pass ended and that it moves no more, and, when
-/// `finished` names one, that it reached the end of the sequence then. A
-/// pass that ends after a halt writes nothing: the halt's failure stands.
+/// Write how the running pass ended, and, when `finished` names one, that
+/// it reached the end of the sequence then. A pass that ends after a halt
+/// writes nothing: the halt's failure stands.
 pub(crate) fn save_pass_end(
     db: &StoreSql,
     last_pass: &[u8],
@@ -290,11 +255,12 @@ pub(crate) fn save_pass_end(
 ) -> Result<(), DbError> {
     let finished = finished.map(millis).transpose()?;
     db.execute(
-        "UPDATE coven_sync_status SET last_pass=?1,moved=NULL,
+        "UPDATE _coven_sync_record SET last_pass=?1,
              last_synced=CASE WHEN ?2 IS NULL THEN last_synced
                  ELSE max(coalesce(last_synced,?2),?2) END
-         WHERE singleton=1 AND halted=0 AND (last_pass IS NOT ?1 OR moved IS NOT NULL
-             OR (?2 IS NOT NULL AND (last_synced IS NULL OR last_synced<?2)))",
+         WHERE singleton=1 AND NOT (SELECT u.halted FROM _coven_sync_run AS u)
+             AND (last_pass IS NOT ?1
+                 OR (?2 IS NOT NULL AND (last_synced IS NULL OR last_synced<?2)))",
         sqlive::rusqlite::params![last_pass, finished],
     )?;
     Ok(())

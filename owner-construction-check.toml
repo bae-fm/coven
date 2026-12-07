@@ -594,6 +594,7 @@ table_macros = [
     "coven_source_names_tables",
     "coven_write_boundaries_tables",
     "coven_retries_tables",
+    "coven_sync_record_tables",
     "coven_uploads_tables",
     "coven_device_reset_tables",
     "coven_file_columns_tables",
@@ -817,6 +818,17 @@ homes = [
 ]
 tables = [
     "_coven_retries",
+]
+
+[[database.domains]]
+name = "sync record"
+owner = "coven_database::database::StoreDatabase"
+homes = [
+    "crates/coven-database/src/internal_schema_sync_status.rs",
+    "crates/coven-schema/src/sync_status.rs",
+]
+tables = [
+    "_coven_sync_record",
 ]
 
 [[database.domains]]
@@ -1403,8 +1415,6 @@ tables = [
 "crates/coven-database/src/app_policy.rs" = [
     "CovenPolicy::new",
     "CovenPolicy::sharing",
-    "CovenPolicy::read_only",
-    "CovenPolicy::judging",
     "CovenPolicy::refresh",
 ]
 # Each call on the store runs on the blocking pool to its end, even once its
@@ -1514,6 +1524,9 @@ tables = [
 # One per open store, whose row the connections read and the store's network
 # follower tells (§4, §6.7).
 "crates/coven-database/src/network_facts.rs" = ["NetworkFacts::new"]
+# One per open store, whose row the connections read and its open, sync
+# loop and retry steps change (§4, §6.7, §19.1).
+"crates/coven-database/src/sync_run_facts.rs" = ["SyncRunFacts::new"]
 # One per open store: its tables in memory, which its connections read at
 # each snapshot, and what changes them (§4).
 "crates/coven-database/src/memory_facts.rs" = ["ProcessFacts::new"]

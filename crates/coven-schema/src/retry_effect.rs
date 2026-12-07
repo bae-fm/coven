@@ -1,20 +1,18 @@
-//! The SQL of the table "coven_retry_effect", whose rows coven-database reads and writes
-//! (`internal_schema_retry_effect.rs`).
+//! The SQL of the view "coven_retry_effect", over the facts of the sync this
+//! process runs, which coven-database keeps (`internal_schema_retry_effect.rs`).
 
-/// The retry effect table, which the app's triggers may follow.
+/// The retry effect view, which app SQL reads.
 pub const RETRY_EFFECT: &str = "coven_retry_effect";
 
-/// The table and its one row, as every store holds them from its creation.
-pub(crate) const TABLE: &str = "CREATE TABLE coven_retry_effect (
-        singleton INTEGER PRIMARY KEY NOT NULL CHECK(singleton=1),
-        syncing INTEGER NOT NULL CHECK(syncing IN (0,1)),
-        held INTEGER NOT NULL CHECK(held IN (0,1)),
-        cooling_until INTEGER,
-        effect TEXT NOT NULL GENERATED ALWAYS AS (CASE
-            WHEN syncing=0 THEN 'not_syncing'
-            WHEN held=1 THEN 'failed'
-            WHEN cooling_until IS NOT NULL THEN 'cooling_down'
-            ELSE 'pass' END) STORED,
-        CHECK(syncing=1 OR cooling_until IS NULL)
-    ) STRICT;
-    INSERT INTO coven_retry_effect(singleton,syncing,held,cooling_until) VALUES(1,0,0,NULL);";
+/// What the person's retry would do if made now (§6.7), in one row, from
+/// the host table `_coven_sync_run` (`MEMORY_TABLES`): whether a started
+/// connection will plan, whether a failure holds every pass, when the
+/// provider cooldown holding every pass ends, and `effect`, computed from
+/// them.
+pub(crate) const VIEW: &str = "CREATE VIEW coven_retry_effect(syncing,held,cooling_until,effect) AS
+        SELECT u.syncing,u.held,u.cooling_until,CASE
+            WHEN u.syncing=0 THEN 'not_syncing'
+            WHEN u.held=1 THEN 'failed'
+            WHEN u.cooling_until IS NOT NULL THEN 'cooling_down'
+            ELSE 'pass' END
+        FROM _coven_sync_run AS u;";

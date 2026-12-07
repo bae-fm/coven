@@ -375,11 +375,6 @@ impl DatabaseBuilder {
                 crate::file_removals::finish_at_open(writer, call, &self.directory)?;
                 let db = &*writer;
                 crate::pending::forget_causes(db)?;
-                // No connection plans until sync starts in this process.
-                crate::internal_schema::retry_effect::save(
-                    db,
-                    crate::internal_schema::retry_effect::RetryState::OPENED,
-                )?;
                 let mut write_schema =
                     crate::write_schema::WriteSchema::read(db, call, tables.clone())?;
                 write_schema.conversions = crate::migration_receive::read(db, &migrations)?;
@@ -450,8 +445,8 @@ impl DatabaseBuilder {
         let store = StoreDatabase {
             observer: observer.clone(),
             closing: Arc::new(lock.closing_guard()),
+            facts: facts.clone(),
             writer: WriterParts {
-                facts: facts.clone(),
                 file_tasks: Arc::new(tokio::sync::RwLock::new(())),
                 #[cfg(test)]
                 close_waits: Arc::new(Mutex::new(None)),
@@ -505,7 +500,9 @@ impl DatabaseBuilder {
         // Only the cache connection commits, and nothing subscribes to it.
         let observer = store_observer(self.directory.bugs());
         // A read-only handle transfers nothing: every file reads as waiting.
-        // Nor does it watch the network: none is known (api.md E4).
+        // Nor does it watch the network: none is known (api.md E4). Nor does
+        // it sync: it shows sync not running, with the location its open
+        // records (`record_location`).
         let facts = crate::memory_facts::ProcessFacts::new(observer.clone())?;
         let views = crate::app_policy::owned_views(
             settings.device_id,
@@ -529,7 +526,7 @@ impl DatabaseBuilder {
                 settings: self.sqlite.clone(),
                 readers: READERS,
                 prepare_on_reader: true,
-                policy: Arc::new(move || CovenPolicy::read_only(&policy_tables, &read_rowids)),
+                policy: Arc::new(move || CovenPolicy::sharing(&policy_tables, &read_rowids)),
                 setup,
                 capture: None,
                 checkpoint_pages: None,
@@ -558,6 +555,7 @@ impl DatabaseBuilder {
         Ok(StoreDatabase {
             observer: observer.clone(),
             closing: Arc::new(lock.closing_guard()),
+            facts,
             writer: (),
             bugs: self.directory.bugs().clone(),
             inner: Arc::new(RwLock::new(Some(DatabaseAccess {

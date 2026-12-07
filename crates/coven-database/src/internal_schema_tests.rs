@@ -89,9 +89,9 @@ async fn only_the_spec_tables_are_created() {
             }
         }
         // What the app's SQL reads (Appendix C.1): the views, the files
-        // table, the pins, pin requests, moves, queue, pending records,
-        // sync status and retry effect coven keeps as tables, which the
-        // app's triggers may follow, and the sizes of the store's own files.
+        // table, the pins, pin requests, moves, queue and pending records
+        // coven keeps as tables, which the app's triggers may follow, and
+        // the sizes of the store's own files.
         assert_eq!(
             views,
             [
@@ -102,8 +102,6 @@ async fn only_the_spec_tables_are_created() {
                 ("table".into(), "coven_pending".into()),
                 ("table".into(), "coven_pin_requests".into()),
                 ("table".into(), "coven_pins".into()),
-                ("table".into(), "coven_retry_effect".into()),
-                ("table".into(), "coven_sync_status".into()),
                 ("table".into(), "coven_upload_queue".into()),
                 ("view".into(), "coven_cache_bytes".into()),
                 ("view".into(), "coven_circle_members".into()),
@@ -117,8 +115,10 @@ async fn only_the_spec_tables_are_created() {
                 ("view".into(), "coven_members".into()),
                 ("view".into(), "coven_network".into()),
                 ("view".into(), "coven_operations".into()),
+                ("view".into(), "coven_retry_effect".into()),
                 ("view".into(), "coven_sending".into()),
                 ("view".into(), "coven_sync_state".into()),
+                ("view".into(), "coven_sync_status".into()),
                 ("view".into(), "coven_upload_pause".into()),
                 ("view".into(), "coven_upload_phases".into()),
                 ("view".into(), "coven_uploads".into()),
@@ -129,8 +129,8 @@ async fn only_the_spec_tables_are_created() {
             .query(
                 "SELECT name FROM sqlite_schema WHERE type='table'
                  AND name NOT IN('coven_files','coven_pins','coven_pin_requests','coven_moves',
-                     'coven_upload_queue','coven_pending','coven_sync_status','coven_retry_effect',
-                     'coven_library_bytes','coven_archive_bytes')
+                     'coven_upload_queue','coven_pending','coven_library_bytes',
+                     'coven_archive_bytes')
                  ORDER BY name",
                 [],
                 |r| r.get::<_, String>(0),
@@ -225,6 +225,7 @@ async fn only_the_spec_tables_are_created() {
                 "_coven_sql_versions",
                 "_coven_store",
                 "_coven_stored_files",
+                "_coven_sync_record",
                 "_coven_table_origins",
                 "_coven_undoable_files",
                 "_coven_unmetered_only",

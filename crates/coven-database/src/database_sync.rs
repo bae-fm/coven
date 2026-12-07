@@ -1,7 +1,7 @@
 //! Database operations used by synchronization, on the retained connections.
 
 use super::{Mode, StoreDatabase};
-use crate::internal_schema::retry_effect::{self, RetryState};
+use crate::internal_schema::retry_effect::RetryState;
 use crate::sqlite::StoreSql;
 use crate::store_call::StoreCall;
 use crate::DbError;
@@ -319,46 +319,43 @@ impl StoreDatabase {
         self.read_committed(crate::file_queue::state).await
     }
 
-    /// Record, as the store opens, whether a storage location is recorded
-    /// here and its credentials held, and that no pass moves, keeping how the
-    /// last pass ended and when sync last finished; `finished`, for a store
-    /// joining or restoring read to its end, is when (api.md E5). The
-    /// provider is as sync names it, and the location as its settings text.
-    /// A failure fails this handle with its cause, as losing a pending record
-    /// does.
-    pub async fn record_opened(
-        &self,
-        location: crate::RecordedLocation<crate::StoredLocation>,
-        finished: Option<std::time::SystemTime>,
-    ) -> Result<(), DbError> {
-        self.save_sync_status(move |db, _| {
-            crate::internal_schema::sync_status::save_location(db, &location, finished, true)
-        })
-        .await
-    }
-
     /// Record whether a storage location is recorded here and its
-    /// credentials held, with the location and its labels, as setup, a
-    /// change of credentials, a connection's new label or releasing a
-    /// connection finds it; `finished`, for setup, is when it read the store
-    /// to its end. A failure fails this handle, as `record_opened`'s does.
+    /// credentials held, with the location and its labels, as opening,
+    /// setup, a change of credentials, a connection's new label or releasing
+    /// a connection finds it (api.md E5); `finished`, for setup and for a
+    /// store joining or restoring read to its end, is when it read the store
+    /// to its end, which becomes the last synced time unless that is later.
+    /// The provider is as sync names it, and the location as its settings
+    /// text. A failure fails this handle with its cause, as losing a pending
+    /// record does.
     pub async fn record_location(
         &self,
         location: crate::RecordedLocation<crate::StoredLocation>,
         finished: Option<std::time::SystemTime>,
     ) -> Result<(), DbError> {
-        self.save_sync_status(move |db, _| {
-            crate::internal_schema::sync_status::save_location(db, &location, finished, false)
+        self.call(move |inner| {
+            inner.access.with_writer(|writer, _| {
+                if let Some(finished) = finished {
+                    crate::pending::state_transaction(writer, |db| {
+                        crate::internal_schema::sync_status::save_finished(db, finished)
+                    })?;
+                }
+                inner.facts.record_location(location);
+                Ok(())
+            })
         })
         .await
     }
 
     /// Record what the running pass moved last: a slot it read that it
-    /// hadn't, or one it claimed. A failure fails this handle, as
-    /// `record_opened`'s does.
+    /// hadn't, or one it claimed, on the writer, as every status step is.
+    /// Once a halt holds, it records nothing.
     pub async fn record_moved(&self, moved: crate::PassMove) -> Result<(), DbError> {
-        self.save_sync_status(move |db, _| {
-            crate::internal_schema::sync_status::save_moved(db, moved)
+        self.call(move |inner| {
+            inner.access.with_writer(|_, _| {
+                inner.facts.record_moved(moved);
+                Ok(())
+            })
         })
         .await
     }
@@ -366,103 +363,84 @@ impl StoreDatabase {
     /// Record how the last pass ended, as sync encodes it, when sync failed
     /// outside a pass's end: starting, stopping, or a local failure or panic
     /// of the loop's, in a pass or outside one; and that nothing moves. A
-    /// failure fails this handle, as `record_opened`'s does.
+    /// failure fails this handle, as `record_location`'s does.
     pub async fn record_last_pass(&self, last_pass: Vec<u8>) -> Result<(), DbError> {
-        self.save_sync_status(move |db, _| {
-            crate::internal_schema::sync_status::save_last_pass(db, &last_pass)
-        })
+        self.save_sync_status(
+            move |db| crate::internal_schema::sync_status::save_last_pass(db, &last_pass),
+            crate::memory_facts::ProcessFacts::pass_ended,
+        )
         .await
     }
 
     /// Record that a store-wide worker's panic halted sync until the store
     /// reopens, with its failure, as sync encodes it, as how the last pass
-    /// ended, and that nothing moves: from here no pass writes the row. A
-    /// failure fails this handle, as `record_opened`'s does.
+    /// ended, and that nothing moves: from here no pass records how it
+    /// ended. A failure fails this handle, as `record_location`'s does.
     pub async fn record_halt(&self, last_pass: Vec<u8>) -> Result<(), DbError> {
-        self.save_sync_status(move |db, _| {
-            crate::internal_schema::sync_status::save_halt(db, &last_pass)
-        })
+        self.save_sync_status(
+            move |db| crate::internal_schema::sync_status::save_halt(db, &last_pass),
+            crate::memory_facts::ProcessFacts::halt,
+        )
         .await
     }
 
     /// Record how the running pass ended, as sync encodes it, and that it
     /// moves no more; `finished`, for a pass that reached the end of the
     /// sequence, is when, which becomes the last synced time unless that is
-    /// later. A failure fails this handle, as `record_opened`'s does.
+    /// later. A failure fails this handle, as `record_location`'s does.
     pub async fn record_pass_end(
         &self,
         last_pass: Vec<u8>,
         finished: Option<std::time::SystemTime>,
     ) -> Result<(), DbError> {
-        self.save_sync_status(move |db, _| {
-            crate::internal_schema::sync_status::save_pass_end(db, &last_pass, finished)
-        })
+        self.save_sync_status(
+            move |db| crate::internal_schema::sync_status::save_pass_end(db, &last_pass, finished),
+            crate::memory_facts::ProcessFacts::pass_ended,
+        )
         .await
     }
 
-    /// Write `coven_sync_status` in the step that changes it, on the writer.
+    /// Write the sync status's facts that outlast the process with `save`,
+    /// then those of the sync this process runs with `run`, in one step on
+    /// the writer: no other status write comes between them.
     async fn save_sync_status(
         &self,
-        save: impl FnOnce(&StoreSql, &StoreCall<'_>) -> Result<(), DbError> + Send + 'static,
+        save: impl FnOnce(&StoreSql) -> Result<(), DbError> + Send + 'static,
+        run: impl FnOnce(&crate::memory_facts::ProcessFacts) + Send + 'static,
     ) -> Result<(), DbError> {
         self.call(move |inner| {
-            inner.access.with_writer(|writer, call| {
-                crate::pending::state_transaction(writer, |db| save(db, call))
+            inner.access.with_writer(|writer, _| {
+                crate::pending::state_transaction(writer, save)?;
+                run(&inner.facts);
+                Ok(())
             })
         })
         .await
     }
 
-    /// Change what decides the person's retry, `coven_retry_effect`'s row,
-    /// then run `then` with the state as committed, in one step on the
-    /// writer: no other change to the state, and no other `then`, comes
-    /// between them, so a decision `then` makes from the state is the one
-    /// the row shows. `change` gets the state as the row holds it; `then`
-    /// runs only once the change commits. A failed write fails this handle
-    /// with its cause, as losing a pending record does.
+    /// Change what decides the person's retry, the retry columns of
+    /// `_coven_sync_run`'s row, then run `then` with the state as changed,
+    /// in one step on the writer: no other change to the state, and no other
+    /// `then`, comes between them, so a decision `then` makes from the state
+    /// is the one `coven_retry_effect` shows. `change` gets the state as the
+    /// row holds it.
     pub async fn change_retry_state<T: Send + 'static>(
         &self,
         change: impl FnOnce(RetryState) -> RetryState + Send + 'static,
         then: impl FnOnce(RetryState) -> T + Send + 'static,
     ) -> Result<T, DbError> {
-        self.retry_step(change, then, |_| Ok(())).await
-    }
-
-    /// Change the retry state as sync starts, as `change_retry_state` does,
-    /// and count the start in `coven_sync_status.starts` in the same
-    /// transaction: every start writes the row, even one that holds for the
-    /// reason the last one did.
-    pub async fn start_retry_state<T: Send + 'static>(
-        &self,
-        change: impl FnOnce(RetryState) -> RetryState + Send + 'static,
-        then: impl FnOnce(RetryState) -> T + Send + 'static,
-    ) -> Result<T, DbError> {
-        self.retry_step(change, then, crate::internal_schema::sync_status::save_start).await
-    }
-
-    async fn retry_step<T: Send + 'static>(
-        &self,
-        change: impl FnOnce(RetryState) -> RetryState + Send + 'static,
-        then: impl FnOnce(RetryState) -> T + Send + 'static,
-        also: fn(&StoreSql) -> Result<(), DbError>,
-    ) -> Result<T, DbError> {
         self.call(move |inner| {
-            inner.access.with_writer(|writer, _| {
-                let state = crate::pending::state_transaction(writer, |db| {
-                    let state = retry_effect::stored(change(retry_effect::read(db)?))?;
-                    retry_effect::save(db, state)?;
-                    also(db)?;
-                    Ok(state)
-                })?;
+            inner.access.with_writer(|_, _| {
+                let state = inner.facts.change_retry(change)?;
                 Ok(then(state))
             })
         })
         .await
     }
 
-    /// Record the provider cooldown's wait, and change the retry state as
-    /// `change_retry_state` does, in one transaction: the cooldown that
-    /// holds every pass and the effect it gives a retry commit together.
+    /// Record the provider cooldown's wait, then change the retry state as
+    /// `change_retry_state` does, in one step on the writer: the wait commits
+    /// first, so the effect never shows a cooldown that a failed write lost.
     pub async fn record_cooldown(
         &self,
         wait: crate::RetryWait,
@@ -471,10 +449,10 @@ impl StoreDatabase {
         self.call(move |inner| {
             inner.access.with_writer(|writer, _| {
                 crate::pending::state_transaction(writer, |db| {
-                    crate::retry::save(db, crate::RetrySubject::Provider, &wait)?;
-                    let state = retry_effect::stored(change(retry_effect::read(db)?))?;
-                    retry_effect::save(db, state)
-                })
+                    crate::retry::save(db, crate::RetrySubject::Provider, &wait)
+                })?;
+                inner.facts.change_retry(change)?;
+                Ok(())
             })
         })
         .await

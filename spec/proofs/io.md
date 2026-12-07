@@ -188,16 +188,17 @@ the request at once and the next pass answers it. `effect_steady` proves only
 starting, stopping and a change of hold change the effect.
 
 The model's atomicity is the store's. Rust keeps whether a started connection
-will plan, whether a failure holds the pass and the cooldown's end as the row
-of `coven_retry_effect`, which computes the effect from them. Each event that
-changes them commits that row and acts on the requests in one step on the
-SQLite writer, which runs one step at a time; a request, a pass beginning and
-an attempt handing its requests back read the row in such a step too. So each
-event happens at once, as one step of the model, and the effect an app reads
-is the one that answers. A pass begins only when the row lets it, as `begin`
-requires. A cooldown's end is a write as well, the model's `held none`: the
-first step after the cooldown ends writes it, the owner's when it wakes for it,
-and until then the row says the cooldown holds. The failure objects a held
+will plan, whether a failure holds the pass and the cooldown's end in the
+handle's memory, as the row of `_coven_sync_run` that `coven_retry_effect`
+reads and computes the effect from. Each event that changes them puts that
+row and acts on the requests in one step on the store's writer, which runs
+one step at a time; a request, a pass beginning and an attempt handing its
+requests back read the row in such a step too. So each event happens at
+once, as one step of the model, and the effect an app reads is the one that
+answers. A pass begins only when the row lets it, as `begin` requires. A
+cooldown's end is a change as well, the model's `held none`: the first step
+after the cooldown ends puts it, the owner's when it wakes for it, and until
+then the row says the cooldown holds. The failure objects a held
 answer carries stay in memory beside the row, written in the same step. The
 model leaves out what a pass does, keeping only how it ends.
 `retry_waits::retry_answer::tests::io_differential_retry_answer` drives the

@@ -41,8 +41,9 @@ pub struct RetryWaits {
     clock: ClockRef,
     /// Absent for a read-only handle, whose cooldowns last for its session.
     database: Option<StoreDatabase>,
-    /// Shared with the writer's steps that write `coven_retry_effect`,
-    /// which read the live cooldown as they commit (`retry_answer.rs`).
+    /// Shared with the writer's steps that change what `coven_retry_effect`
+    /// shows, which read the live cooldown as they change it
+    /// (`retry_answer.rs`).
     state: Arc<Mutex<WaitSchedule>>,
     /// What each waiting operation's wait names, and whether it changed.
     evidence: Mutex<operation_evidence::OperationEvidence>,

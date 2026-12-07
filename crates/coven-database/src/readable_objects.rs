@@ -7,10 +7,11 @@ use sqlive::rusqlite::Connection;
 
 /// Make on `connection`, a connection an app's test opened itself outside
 /// any store, every object of coven's that app SQL may read, as every store
-/// makes it: the tables the app's local triggers may follow,
-/// `coven_sync_status` and `coven_retry_effect` with their one row, and
-/// coven's views. The function also makes the tables of coven's own that
-/// the views read or that the outside-store writes fill, all empty
+/// makes it: the tables the app's local triggers may follow, and coven's
+/// views. The function also makes the tables of coven's own that the views
+/// read or that the outside-store writes fill, all empty but for the one row
+/// of `_coven_sync_record` and, as ordinary tables, those of the tables a
+/// store keeps in memory, `_coven_network`'s and `_coven_sync_run`'s
 /// (`coven_schema::readable_objects_sql`). The function registers coven's SQL functions, with
 /// `device` as this device's id and `sync_functions` as the computations of
 /// the sync state and of each upload's phase, which the coven crate passes
@@ -20,8 +21,10 @@ use sqlive::rusqlite::Connection;
 /// apply and run as in a store. coven writes no rows on that connection.
 /// coven's triggers that keep `coven_pending` run there, and the test saves
 /// pending records with `save_outside_store`. The test writes the rows that
-/// coven would write in the other followed tables, and records a user's
-/// original with `record_user_file`.
+/// coven would write in the other followed tables, records a user's
+/// original with `record_user_file`, and records the sync status's location
+/// and last pass with `save_location_outside_store` and
+/// `save_last_pass_outside_store`.
 pub fn make_readable_objects(
     connection: &Connection,
     device: DeviceId,

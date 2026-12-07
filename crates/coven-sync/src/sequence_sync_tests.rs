@@ -290,7 +290,7 @@ impl Group {
         let directory =
             StoreDirectories::new(temp.path().into(), self.bugs.clone()).store_dir(&self.store);
         // As coven's opening does with storage set up, before any loop runs.
-        crate::record_opened(
+        crate::record_location(
             &database,
             coven_database::RecordedLocation::Connected(coven_storage::Storage::config(&storage)),
             None,

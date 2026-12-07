@@ -63,7 +63,7 @@ pub use coven_database::{
 pub use coven_database::{SchemaDiffers, UndecodableFootprint, UnusableFingerprint};
 #[cfg(any(test, feature = "test-utils"))]
 pub use coven_format::admin::StoreChange;
-pub use coven_schema::{readable_objects_sql, SqlFunction, SQL_FUNCTIONS, WRITER_ONLY};
+pub use coven_schema::{readable_objects_sql, SqlFunction, SQL_FUNCTIONS};
 #[cfg(any(test, feature = "test-utils"))]
 pub use coven_sync::{RecordedInvite, RecordedInviteStage, RecordedJoiner};
 /// Compiled statements, coven's way to query (§4, E4): the macros an app

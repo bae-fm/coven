@@ -742,23 +742,12 @@ fn named_provider(name: &str) -> Result<CloudProvider, DbError> {
     name.parse().map_err(|_unknown| DbError::DamagedDatabase)
 }
 
-/// Write, as the store opens, whether a storage location is recorded here
-/// and its credentials held, with the location and its labels, and that no
-/// pass moves; `finished`, for a store joining or restoring read to its end,
-/// is when (E5). A failure fails the store's handle with its cause.
-pub async fn record_opened(
-    database: &coven_database::StoreDatabase,
-    location: RecordedLocation<coven_storage::StorageConfig>,
-    finished: Option<SystemTime>,
-) -> Result<(), SyncError> {
-    Ok(database.record_opened(stored(location)?, finished).await?)
-}
-
 /// Write whether a storage location is recorded here and its credentials
-/// held, with the location and its labels, as setup, a change of
+/// held, with the location and its labels, as opening, setup, a change of
 /// credentials, a connection's new label or releasing a connection finds
-/// it; `finished`, for setup, is when it read the store to its end. A
-/// failure fails the store's handle with its cause.
+/// it; `finished`, for setup and for a store joining or restoring read to
+/// its end, is when it read the store to its end (E5). A failure fails the
+/// store's handle with its cause.
 pub async fn record_location(
     database: &coven_database::StoreDatabase,
     location: RecordedLocation<coven_storage::StorageConfig>,
@@ -767,7 +756,18 @@ pub async fn record_location(
     Ok(database.record_location(stored(location)?, finished).await?)
 }
 
-/// `location` as `coven_sync_status` keeps it: its provider's name and the
+/// Record, as a read-only handle opens, whether a storage location is
+/// recorded here and its credentials held, with the location and its
+/// labels, as the settings file and the keychain give them (E5).
+pub fn record_read_only_location(
+    database: &coven_database::StoreDatabase<coven_database::ReadOnly>,
+    location: RecordedLocation<coven_storage::StorageConfig>,
+) -> Result<(), SyncError> {
+    database.record_location(stored(location)?);
+    Ok(())
+}
+
+/// `location` as `coven_sync_status` shows it: its provider's name and the
 /// location's settings text.
 fn stored(
     location: RecordedLocation<coven_storage::StorageConfig>,
@@ -782,7 +782,7 @@ fn stored(
 
 /// Write that `location` is recorded on `connection`, a test's connection
 /// outside any store, with this device holding its credentials, as
-/// `record_opened` writes it.
+/// `record_location` records it.
 #[cfg(any(test, feature = "test-utils"))]
 pub fn record_connected_outside_store(
     connection: &coven_database::test_utils::Connection,

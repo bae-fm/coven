@@ -77,7 +77,8 @@ async fn the_upload_read_does_not_scan_the_queue() {
         .map(String::as_str)
         .filter(|line| line.starts_with("SCAN") && !line.starts_with("SCAN (subquery"))
         .collect();
-    // `s` and `r` are the status and retry rows, one each; `w` and `q` count
+    // `c` is the sync record's one row, and `u` the sync run's, which the
+    // views of the status and of the retry effect each read; `w` and `q` count
     // the send queue and the upload queue; `f` is the id-ordered walk under
     // LIMIT 1 over the unstored bound uploads alone, `p` first the pending
     // records with an object, then every record the state reads, and the other
@@ -88,8 +89,9 @@ async fn the_upload_read_does_not_scan_the_queue() {
     assert_eq!(
         scans,
         [
-            "SCAN s",
-            "SCAN r",
+            "SCAN c",
+            "SCAN u VIRTUAL TABLE INDEX 0:",
+            "SCAN u VIRTUAL TABLE INDEX 0:",
             "SCAN w USING COVERING INDEX sqlite_autoindex__coven_uploads_1",
             "SCAN q USING COVERING INDEX _coven_file_uploads_move",
             "SCAN p USING INDEX _coven_pending_object",

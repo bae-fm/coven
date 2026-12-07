@@ -175,7 +175,8 @@ mod fixture {
                 | "_coven_upload_pause"
                 | "_coven_unmetered_only"
                 | "_coven_write_pause"
-                | "_coven_claim_journal" => {
+                | "_coven_claim_journal"
+                | "_coven_sync_record" => {
                     assert_eq!(count, 1)
                 }
                 _ => assert!(count >= 4096, "populate {table} before explaining its queries"),
