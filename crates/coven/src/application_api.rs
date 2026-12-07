@@ -9,6 +9,8 @@ pub use crate::builder::{
 pub use crate::coven::{
     ClosedSyncStatus, Coven, ListedStore, StoreInfo, StoreListError, Unfinished,
 };
+#[cfg(any(test, feature = "test-utils"))]
+pub use crate::coven::{TestStoreCreation, TestStoreError, TestStoreTemplate};
 pub use crate::coven_error::{CovenError, CovenResult};
 pub use crate::coven_write::CovenWrite;
 #[cfg(feature = "dev-tools")]

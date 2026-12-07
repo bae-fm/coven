@@ -329,6 +329,35 @@ impl Keychain {
         Ok(coven_foundation::files::write_atomic(path, &bytes)?)
     }
 
+    /// This keychain's device-only entries of `store`: its device id, store
+    /// keys, member keys and every other entry of the store that never
+    /// leaves the device, which `add_store_device_entries` writes into
+    /// another keychain. Panics if this is a native keychain.
+    pub fn store_device_entries(&self, store: StoreId) -> StoreDeviceEntries {
+        let suffix = account("", store);
+        StoreDeviceEntries(self.with_memory(|memory| {
+            memory
+                .device
+                .iter()
+                .filter(|(account, _)| account.ends_with(&suffix))
+                .map(|(account, bytes)| {
+                    (account.clone(), SecretBytes::new(bytes.as_bytes().to_vec()))
+                })
+                .collect()
+        }))
+    }
+
+    /// Write `entries`, which `store_device_entries` read, as this keychain's
+    /// device-only entries: this device then holds the store's keys as the
+    /// device they were read from does. Panics if this is a native keychain.
+    pub fn add_store_device_entries(&self, entries: &StoreDeviceEntries) {
+        self.with_memory(|memory| {
+            for (account, bytes) in &entries.0 {
+                memory.device.insert(account.clone(), SecretBytes::new(bytes.as_bytes().to_vec()));
+            }
+        });
+    }
+
     /// Another device of the same person: its own empty device-only entries.
     /// With iCloud Keychain it has the same person entries, as iCloud
     /// Keychain carries them between the person's devices; with Block Store
@@ -490,6 +519,10 @@ fn encode_device_entries(entries: &BTreeMap<String, SecretBytes>) -> Zeroizing<V
     }
     encoded
 }
+
+/// One store's device-only entries of an in-memory keychain, each account
+/// and its bytes.
+pub struct StoreDeviceEntries(Vec<(String, SecretBytes)>);
 
 /// Read what `encode_device_entries` wrote.
 fn decode_device_entries(

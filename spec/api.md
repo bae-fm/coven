@@ -777,6 +777,75 @@ impl Coven {
     pub fn fail_next_keychain_operation(&self);
 }
 
+/// A store a test process makes once and copies for each test that asks for
+/// it, a static of the app's tests (test-utils). The first copy makes the
+/// store as `create_store` does, in an installation of its own, with random
+/// ids and on a clock a millisecond after the Unix epoch, so every clock a
+/// test runs later and each write the test makes is newer than the store's
+/// first; then it closes the store and keeps its files and its device-only
+/// keychain entries in memory. Every copy writes those into the test's
+/// installation and opens the copy as `open` does, with every check an open
+/// runs. Every copy is the same store, with the same store, member and
+/// device ids and keys: an installation takes one copy at most, and a test
+/// that needs two stores in one installation, or identities of its own,
+/// creates each with `create_store`.
+#[cfg(feature = "test-utils")]
+pub struct TestStoreTemplate { /* private */ }
+
+/// What a template store is made from: the arguments of `create_store` that
+/// every copy gives again.
+#[cfg(feature = "test-utils")]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TestStoreCreation {
+    pub name: String,
+    pub device_name: String,
+    pub person: String,
+    pub circles: Vec<String>,
+}
+
+#[cfg(feature = "test-utils")]
+impl TestStoreTemplate {
+    /// A template no copy has made yet.
+    pub const fn new() -> Self;
+
+    /// Open, in `installation`, a copy of the template's store, through
+    /// `builder`, which configures a builder over an installation as the app
+    /// does. The first call makes the store with `creation`, `circle_name`
+    /// and `creating`, and a call made meanwhile waits for it; a later call's
+    /// `circle_name` and `creating` don't run. A `creation` other than the
+    /// first call's fails with `TestStoreError::OtherCreation`, and an
+    /// installation that holds a copy already with
+    /// `TestStoreError::SecondCopy`, before either writes anything.
+    pub async fn copy<C, F>(
+        &self,
+        installation: &Coven,
+        builder: impl Fn(&Coven) -> CovenBuilder,
+        creation: &TestStoreCreation,
+        circle_name: C,
+        creating: F,
+    ) -> Result<CovenHandle, TestStoreError>
+    where
+        C: FnOnce(MemberId) -> String + Send + 'static,
+        F: FnOnce(&MemberWrite<'_>, &[CircleId]) -> CovenResult<()> + Send + 'static;
+}
+
+/// Why a copy of a template store did not open.
+#[cfg(feature = "test-utils")]
+pub enum TestStoreError {
+    /// Making the template store failed.
+    Creation(StoreCreationError),
+    /// Closing the template store once made failed.
+    Close(SyncError),
+    /// The template was made from other arguments than this copy gives.
+    OtherCreation { made: TestStoreCreation, asked: TestStoreCreation },
+    /// The installation holds a copy of the template's store already.
+    SecondCopy(StoreId),
+    /// Reading or writing the store's files failed.
+    File(FileError),
+    /// Opening the copy failed.
+    Open(CovenError),
+}
+
 /// Application storage fixtures, available with coven's test-utils feature.
 /// MemoryStorage implements StorageConnector: pass Arc<MemoryStorage> to the builder.
 /// Its builder configures the provider location, clock, transfers and listing pages.

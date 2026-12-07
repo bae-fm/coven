@@ -36,6 +36,8 @@ mod replacement;
 mod set_aside;
 mod settings;
 #[cfg(any(test, feature = "test-utils"))]
+mod store_copy;
+#[cfg(any(test, feature = "test-utils"))]
 mod tree_copy;
 
 #[cfg(any(test, feature = "in-memory-keychain"))]
@@ -82,5 +84,7 @@ pub use reached::when_reached;
 pub use relative_path::{RelativePath, RelativePathError};
 pub use replacement::ReplacementStore;
 pub use settings::{SettingsError, StoreSettings};
+#[cfg(any(test, feature = "test-utils"))]
+pub use store_copy::{StoreCopyError, StoreFiles};
 #[cfg(any(test, feature = "test-utils"))]
 pub use tree_copy::{copy_tree, copy_tree_keeping, files_under};

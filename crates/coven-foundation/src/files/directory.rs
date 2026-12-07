@@ -166,7 +166,7 @@ pub enum StagingFolderError {
 /// cache, settings and sibling locks. It never exposes the directory as a raw path.
 #[derive(Clone)]
 pub struct StoreDir {
-    path: PathBuf,
+    pub(super) path: PathBuf,
     id: StoreId,
     /// The bootstrap lock of the bootstrap that gave the directory out, which
     /// opens the unpublished store while that bootstrap holds it.

@@ -429,6 +429,12 @@ mod device_secrets;
 #[path = "test_utils.rs"]
 mod test_utils;
 
+#[cfg(any(test, feature = "test-utils"))]
+#[path = "coven_test_store_template.rs"]
+mod test_store_template;
+#[cfg(any(test, feature = "test-utils"))]
+pub use test_store_template::{TestStoreCreation, TestStoreError, TestStoreTemplate};
+
 #[cfg(test)]
 #[path = "coven_tests.rs"]
 mod tests;
