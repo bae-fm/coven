@@ -7,10 +7,9 @@ use std::fmt;
 
 use super::core;
 use super::header::{CallKind, Declared, Header};
-use super::lex::{self, Kind, Token};
+use super::lex::{self, Token};
 use super::model::Manifest;
 use super::source::Call;
-use super::spread::Registry;
 use super::{Cause, CompileError, Location};
 
 /// One `fragment!`, `read!` or `write!` call that compiled.
@@ -51,15 +50,14 @@ pub struct ReportedSpread {
 }
 
 impl CompiledCall {
-    /// The report of `call`, whose header is `header`, whose path is `path`
-    /// and whose own SQL reads `reads`; `registry` names the fragments it
-    /// spreads.
+    /// The report of `call`, whose header is `header` and whose path is
+    /// `path`, whose own SQL reads `reads` and writes `spreads`.
     pub(crate) fn of(
         call: &Call,
         header: &Header,
         path: String,
         reads: BTreeSet<String>,
-        registry: &Registry,
+        spreads: Vec<ReportedSpread>,
     ) -> Self {
         let sql_alone = header
             .declarations
@@ -75,32 +73,10 @@ impl CompiledCall {
             location: call.location.clone(),
             sql: header.sql.clone(),
             reads,
-            spreads: spreads(&header.sql, registry),
+            spreads,
             sql_alone,
         }
     }
-}
-
-/// The spreads `sql` writes, each with the alias after its marker and the
-/// parentheses of its arguments.
-fn spreads(sql: &str, registry: &Registry) -> Vec<ReportedSpread> {
-    let tokens = lex::tokens(sql);
-    let mut found = Vec::new();
-    for (index, token) in tokens.iter().enumerate() {
-        let text = token.text(sql);
-        if token.kind != Kind::Marker || text == "@parent" {
-            continue;
-        }
-        let mut next = index + 1;
-        if tokens.get(next).is_some_and(|token| token.is_symbol(sql, '(')) {
-            let close = core::matching(sql, &tokens, next)
-                .expect("a spread's arguments close in SQL that compiled");
-            next = close + 1;
-        }
-        let alias = core::alias_at(sql, &tokens, next, tokens.len()).map(|(alias, _)| alias);
-        found.push(ReportedSpread { fragment: registry.key(&text[1..]), alias });
-    }
-    found
 }
 
 /// A fragment's column declared for SQL alone that no statement of the

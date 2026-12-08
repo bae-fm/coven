@@ -9,6 +9,7 @@ use sqlive_reads::{ReadPlace, SqlPosition};
 use super::choice::{self, ChoiceParameter, Choices, Edited, Statements};
 use super::columns;
 use super::core::{self, all_from_items};
+use super::crate_report::ReportedSpread;
 use super::entries::{Entries, Statement};
 use super::error::{Cause, CompileError, Warning, WholePlace};
 use super::generate::{self, ReadStatements, VariantStatement};
@@ -64,6 +65,8 @@ pub(crate) struct Compiled {
     pub(crate) warnings: Vec<Warning>,
     /// The tables and views the call's own SQL reads.
     pub(crate) reads: BTreeSet<String>,
+    /// Each spread the call's own SQL writes.
+    pub(crate) spreads: Vec<ReportedSpread>,
     /// The record the call declares, typed.
     pub(crate) record: Option<Resolved>,
 }
@@ -123,11 +126,12 @@ pub(crate) fn compile(
         if header.is_write() {
             return compile_write(context, call, header);
         }
-        let (query, warnings) = compile_query(context, call, header, &Edited::whole(header))?;
+        let (query, warnings, spreads) =
+            compile_query(context, call, header, &Edited::whole(header))?;
         let Query::Fragment(product) = query else {
             unreachable!("a fragment compiles to a fragment");
         };
-        Compiled { product, warnings, reads: own_reads(header), record: None }
+        Compiled { product, warnings, reads: own_reads(header), spreads, record: None }
     };
     if let Some(declaration) = &header.record {
         let fields = compiled.product.fields();
@@ -153,22 +157,25 @@ fn compile_read(
     header: &Header,
     statements: Statements,
 ) -> Result<Compiled, CompileError> {
-    let (statements, fields, warnings, reads) = match statements {
+    let (statements, fields, warnings, reads, spreads) = match statements {
         Statements::One => {
-            let (query, warnings) = compile_query(context, call, header, &Edited::whole(header))?;
+            let (query, warnings, spreads) =
+                compile_query(context, call, header, &Edited::whole(header))?;
             let Query::Read { sql, footprint, fields } = query else {
                 unreachable!("a read compiles to a read");
             };
-            (ReadStatements::One { sql, footprint }, fields, warnings, own_reads(header))
+            let statements = ReadStatements::One { sql, footprint };
+            (statements, fields, warnings, own_reads(header), spreads)
         }
         Statements::Chosen { parameter, variants } => {
             let compiled = compile_variants(context, call, header, &parameter, variants)?;
-            let Variants { statements, fields, warnings, reads } = compiled;
-            (ReadStatements::Chosen { parameter, statements }, fields, warnings, reads)
+            let Variants { statements, fields, warnings, reads, spreads } = compiled;
+            (ReadStatements::Chosen { parameter, statements }, fields, warnings, reads, spreads)
         }
     };
     let code = generate::read(header, &statements, &fields, call.exported, context.macros);
-    Ok(Compiled { product: Product::Statement { code, fields }, warnings, reads, record: None })
+    let product = Product::Statement { code, fields };
+    Ok(Compiled { product, warnings, reads, spreads, record: None })
 }
 
 /// What the variants of a read's choice compile to.
@@ -180,6 +187,9 @@ struct Variants {
     warnings: Vec<Warning>,
     /// The tables and views the statements' own SQL reads.
     reads: BTreeSet<String>,
+    /// The spreads of the first variant's statement, which every variant's
+    /// statement writes, since a choice edits no spread.
+    spreads: Vec<ReportedSpread>,
 }
 
 /// Compile the read `call`, whose header is `header`, once for each of
@@ -202,6 +212,7 @@ fn compile_variants(
     let mut first: Option<(Vec<Field>, String)> = None;
     let mut warnings: Vec<Warning> = Vec::new();
     let mut reads = BTreeSet::new();
+    let mut spreads = Vec::new();
     for (variant, edited) in variants {
         let label = parameter.label(&variant);
         let under = |error: CompileError| match error {
@@ -215,7 +226,8 @@ fn compile_variants(
             }
             CompileError::Crate { cause } => CompileError::Crate { cause },
         };
-        let (query, more) = compile_query(context, call, header, &edited).map_err(under)?;
+        let (query, more, variant_spreads) =
+            compile_query(context, call, header, &edited).map_err(under)?;
         let Query::Read { sql, footprint, fields } = query else {
             unreachable!("a read compiles to a read");
         };
@@ -224,7 +236,10 @@ fn compile_variants(
                 let first = (row.as_slice(), first_label.clone());
                 same_row(header, first, (&fields, label.clone())).map_err(&fail)?;
             }
-            None => first = Some((fields, label.clone())),
+            None => {
+                first = Some((fields, label.clone()));
+                spreads = variant_spreads;
+            }
         }
         for warning in more {
             merge_warning(&mut warnings, warning, label.clone());
@@ -233,7 +248,7 @@ fn compile_variants(
         statements.push(VariantStatement { variant, sql, footprint });
     }
     let (fields, _) = first.expect("a choice lists at least one variant");
-    Ok(Variants { statements, fields, warnings, reads })
+    Ok(Variants { statements, fields, warnings, reads, spreads })
 }
 
 /// Add `warning`, which a read's statement gives under the choice's value
@@ -289,7 +304,7 @@ fn compile_query(
     call: &Call,
     written: &Header,
     edited: &Edited,
-) -> Result<(Query, Vec<Warning>), CompileError> {
+) -> Result<(Query, Vec<Warning>, Vec<ReportedSpread>), CompileError> {
     let header = &edited.header;
     let fail = |cause: Cause| CompileError::Call {
         location: call.location.clone(),
@@ -444,7 +459,18 @@ fn compile_query(
         }
         HeaderKind::Write => unreachable!("a write compiles in compile_write"),
     };
-    Ok((query, warnings))
+    Ok((query, warnings, reported(&expansion.placed)))
+}
+
+/// The spreads `placed`, as the call's report gives them.
+fn reported(placed: &[Placed]) -> Vec<ReportedSpread> {
+    placed
+        .iter()
+        .map(|spread| ReportedSpread {
+            fragment: spread.record.path.clone(),
+            alias: spread.alias.clone(),
+        })
+        .collect()
 }
 
 /// Compile the write `call`, whose header is `header`. It has no relations
@@ -491,6 +517,7 @@ fn compile_write(
         product: Product::Statement { code, fields },
         warnings: Vec::new(),
         reads: own_reads(header),
+        spreads: reported(&expansion.placed),
         record: None,
     })
 }

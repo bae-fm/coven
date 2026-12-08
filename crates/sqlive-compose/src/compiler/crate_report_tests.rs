@@ -79,24 +79,41 @@ sqlive_compose::read!(Authors, r#"
     )
 }
 
+/// The people crate's manifest.
+fn people() -> String {
+    compile("people", &[("src/lib.rs", PEOPLE)], &[]).unwrap().manifest
+}
+
+/// The messages of the columns for SQL alone that the workspace of the
+/// crates whose manifests are `manifests` reads nowhere.
+fn unread(manifests: &[String]) -> Vec<String> {
+    unread_sql_columns(manifests).unwrap().iter().map(ToString::to_string).collect()
+}
+
 #[test]
 fn a_column_for_sql_alone_that_no_statement_of_the_workspace_names_is_reported() {
-    let people = compile("people", &[("src/lib.rs", PEOPLE)], &[]).unwrap().manifest;
-    let unread = |manifests: &[String]| -> Vec<String> {
-        unread_sql_columns(manifests).unwrap().iter().map(ToString::to_string).collect()
-    };
     assert_eq!(
-        unread(std::slice::from_ref(&people)),
+        unread(&[people()]),
         ["src/lib.rs:5:1: people::Named declares person_id for SQL alone, and no statement names it: remove the column, or give it a field"]
     );
-    // A crate that spreads `Everyone`, which passes `Named`'s columns on,
-    // names the column through it, and a column of the same name of another
-    // spread names nothing.
-    let tracker = |column: &str| {
-        compile("tracker", &[("src/lib.rs", &authors(column))], &[&people]).unwrap().manifest
-    };
-    assert!(unread(&[people.clone(), tracker("person_id")]).is_empty());
-    assert_eq!(unread(&[people.clone(), tracker("name")]).len(), 1);
+}
+
+#[test]
+fn a_statement_names_a_column_through_a_fragment_that_passes_it_on() {
+    let people = people();
+    let tracker = compile("tracker", &[("src/lib.rs", &authors("person_id"))], &[&people]).unwrap();
+    assert!(unread(&[people, tracker.manifest]).is_empty());
+}
+
+#[test]
+fn a_column_of_the_same_name_of_another_spread_names_nothing() {
+    let people = people();
+    let tracker = compile("tracker", &[("src/lib.rs", &authors("name"))], &[&people]).unwrap();
+    assert_eq!(unread(&[people, tracker.manifest]).len(), 1);
+}
+
+#[test]
+fn a_text_that_is_no_manifest_fails_the_check() {
     assert!(unread_sql_columns(&["no manifest".to_owned()]).is_err());
 }
 

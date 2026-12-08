@@ -119,7 +119,7 @@ pub fn compile_crate(input: Input<'_>) -> Result<Output, Vec<CompileError>> {
                 products.push((call, header, compiled.product, compiled.record));
                 warnings.extend(compiled.warnings);
                 let path = fragment_path(&input.crate_name, &call.module, &header.name);
-                let report = CompiledCall::of(call, header, path, compiled.reads, &registry);
+                let report = CompiledCall::of(call, header, path, compiled.reads, compiled.spreads);
                 reported.insert(position, report);
             }
             Err(error) => {
