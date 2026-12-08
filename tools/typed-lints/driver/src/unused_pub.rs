@@ -8,9 +8,8 @@
 //! fresh, and prints each `pub` item no crate of the workspace uses, by
 //! crate, file and line (the `unused-pub` crate).
 //!
-//! It exits with 0 once it has printed the list, empty or not: the
-//! workspaces still hold such items, and the list reports them without
-//! failing the build. It exits with 1 when the build failed, and 2 when a
+//! It exits with 0 once it has printed the list, empty or not: the list
+//! reports and fails nothing. It exits with 1 when the build failed, and 2 when a
 //! workspace crate's record is missing or unreadable, as it is when the
 //! crate compiled without the typed lints' driver.
 
@@ -102,11 +101,10 @@ fn main() -> ExitCode {
 }
 
 /// The crate's name and the record file of the compile that the artifact
-/// message `message` names, when it is a workspace crate's and no build
-/// script's: the record is beside the compile's metadata,
-/// `lib<crate>-<hash>.rmeta`, whatever the files the compile wrote are
-/// named, as a procedural macro's library is. A message without what cargo
-/// writes in every artifact message is an error.
+/// message `message` names, when it is a workspace crate's, a build script's
+/// among them: cargo compiles a workspace member's build script through the
+/// wrapper too, and it uses the workspace's items as other code does. A
+/// message without what cargo writes in every artifact message is an error.
 fn workspace_record(root: &Path, message: &Value) -> Result<Option<(String, PathBuf)>, String> {
     let field = |value: &Value, what: &str| -> Result<String, String> {
         value.as_str().map(str::to_string).ok_or_else(|| format!("names no {what}: {message}"))
@@ -115,19 +113,10 @@ fn workspace_record(root: &Path, message: &Value) -> Result<Option<(String, Path
     let manifest = manifest
         .canonicalize()
         .map_err(|error| format!("names the manifest {}: {error}", manifest.display()))?;
-    let kinds = message["target"]["kind"]
-        .as_array()
-        .ok_or_else(|| format!("names no target kind: {message}"))?;
-    if !manifest.starts_with(root) || kinds.iter().any(|kind| kind == "custom-build") {
+    if !manifest.starts_with(root) {
         return Ok(None);
     }
     let crate_name = field(&message["target"]["name"], "target")?.replace('-', "_");
     let file = PathBuf::from(field(&message["filenames"][0], "file")?);
-    let stem = file
-        .file_stem()
-        .and_then(|stem| stem.to_str())
-        .ok_or_else(|| format!("names the file {}, which has no name", file.display()))?;
-    let stem = stem.strip_prefix("lib").unwrap_or(stem);
-    let metadata = file.with_file_name(format!("lib{stem}.rmeta"));
-    Ok(Some((crate_name, record_file(&metadata))))
+    Ok(Some((crate_name, record_file(&file))))
 }

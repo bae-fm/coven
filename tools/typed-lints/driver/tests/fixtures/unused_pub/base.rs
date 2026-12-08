@@ -26,6 +26,8 @@ pub fn used_by_another_crate() {
 
 pub fn used_inside_its_crate() {}
 
+pub fn used_by_a_build_script() {}
+
 pub fn used_by_no_crate() {} // unused
 
 pub fn used_only_by_tests() {} // tests only

@@ -2,11 +2,11 @@
 //! each crate's compile through the driver, as cargo runs it, writes its
 //! record, and the report, given cargo's messages of those compiles, names
 //! each `pub` item of the earlier crate that no crate uses and each that
-//! only tests use, and nothing else: no item another crate uses, its own
-//! crate uses, test support that tests use, or an item the policy names as
-//! an entry point or that keeps its symbol's name, or a field whose name a
-//! macro outside the workspace writes. A compile whose record is missing
-//! stops the report.
+//! only tests use, and nothing else: no item another crate or a build
+//! script uses, or its own crate uses, no test support that tests use, no
+//! item the policy names as an entry point or that keeps its symbol's name,
+//! and no field whose name a macro outside the workspace writes. A compile
+//! whose record is missing stops the report.
 
 mod support;
 
@@ -16,6 +16,7 @@ use std::process::{Command, Output, Stdio};
 use std::sync::OnceLock;
 
 use support::{FIXTURES, Fixture, extern_library, out_dir};
+use unused_pub::record_file;
 
 /// The report, as cargo's messages run it.
 const REPORT: &str = env!("CARGO_BIN_EXE_typed-lints-unused-pub");
@@ -30,6 +31,13 @@ const OUTSIDE: Fixture<'static> = Fixture {
     source: "unused_pub_outside.rs",
     crate_name: "unused_pub_outside",
     manifest_dir: ".",
+};
+/// A build script, which cargo compiles through the driver as it does the
+/// workspace's crates.
+const BUILD_SCRIPT: Fixture<'static> = Fixture {
+    source: "unused_pub/build.rs",
+    crate_name: "build_script_build",
+    manifest_dir: "unused_pub",
 };
 const USER: Fixture<'static> = Fixture {
     source: "unused_pub/user.rs",
@@ -51,6 +59,7 @@ fn compiled() -> &'static [(&'static str, PathBuf)] {
         BASE.compile(&out_dir, base_arguments);
         let base = extern_library("unused_pub_base", &out_dir);
         USER.compile(&out_dir, &base);
+        BUILD_SCRIPT.compile(&out_dir, &base);
         let mut tests = base;
         tests
             .extend(["--test", "-C", "extra-filename=-tests", "--emit=metadata"].map(String::from));
@@ -59,6 +68,8 @@ fn compiled() -> &'static [(&'static str, PathBuf)] {
             ("unused_pub_base", out_dir.join("libunused_pub_base.rlib")),
             ("unused_pub_user", out_dir.join("libunused_pub_user.rlib")),
             ("unused_pub_user", out_dir.join("libunused_pub_user-tests.rmeta")),
+            // cargo names a build script's program, beside its metadata.
+            ("build-script-build", out_dir.join("build_script_build")),
         ]
     })
 }
@@ -73,7 +84,7 @@ fn messages(artifacts: &[(&str, PathBuf)]) -> String {
             serde_json::json!({
                 "reason": "compiler-artifact",
                 "manifest_path": manifest,
-                "target": { "kind": ["lib"], "name": name },
+                "target": { "kind": [kind_of(name)], "name": name },
                 "filenames": [file],
             })
             .to_string()
@@ -81,6 +92,11 @@ fn messages(artifacts: &[(&str, PathBuf)]) -> String {
         .collect::<Vec<_>>();
     lines.push(serde_json::json!({ "reason": "build-finished", "success": true }).to_string());
     lines.join("\n") + "\n"
+}
+
+/// The kind of target cargo's message names for the target `name`.
+fn kind_of(name: &str) -> &'static str {
+    if name == "build-script-build" { "custom-build" } else { "lib" }
 }
 
 /// Runs the report over the fixture's workspace with `messages` as input.
@@ -151,14 +167,8 @@ fn stops_when_a_compiles_record_is_missing() {
         .iter()
         .map(|(name, file)| {
             let copy = out_dir.join(file.file_name().expect("a compile's file has a name"));
-            let record = |file: &Path| {
-                file.with_file_name(format!(
-                    "{}.unused-pub.toml",
-                    file.file_stem().and_then(|stem| stem.to_str()).expect("a UTF-8 name")
-                ))
-            };
             if *name != "unused_pub_user" || file.extension() != Some("rlib".as_ref()) {
-                std::fs::copy(record(file), record(&copy)).expect("the record copies");
+                std::fs::copy(record_file(file), record_file(&copy)).expect("the record copies");
             }
             (*name, copy)
         })

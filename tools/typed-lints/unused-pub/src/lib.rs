@@ -74,9 +74,16 @@ impl fmt::Display for RecordError {
     }
 }
 
-/// The record file beside the metadata file `metadata`.
-pub fn record_file(metadata: &Path) -> PathBuf {
-    metadata.with_extension("unused-pub.toml")
+/// The record file of the compile that wrote `file`, its metadata file or
+/// another: the record is beside the metadata file,
+/// `lib<crate>-<hash>.unused-pub.toml` beside `lib<crate>-<hash>.rmeta`,
+/// whatever the compile's other files are named, as a procedural macro's
+/// library and a build script's program (`build_script_build`, with no
+/// `lib`) are.
+pub fn record_file(file: &Path) -> PathBuf {
+    let stem = file.file_stem().expect("a compile's file has a name").to_string_lossy();
+    let stem = stem.strip_prefix("lib").unwrap_or(&stem);
+    file.with_file_name(format!("lib{stem}.unused-pub.toml"))
 }
 
 impl Record {
