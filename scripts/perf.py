@@ -245,8 +245,12 @@ def chosen(names: list[str]) -> list[Scenario]:
 
 
 def run_once(scenario: Scenario) -> tuple[int, str]:
+    # BUILDS_CARGO_HOST=local keeps the run on this Mac: builds may place a
+    # release test on another host, and the numbers are compared with, and
+    # accepted into, this machine's baseline.
     process = subprocess.run(
         [str(ROOT / "scripts" / "cargo.sh"), *scenario.cargo],
+        env={**os.environ, "BUILDS_CARGO_HOST": "local"},
         cwd=ROOT,
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,
