@@ -134,7 +134,8 @@ pub use coven_storage::providers::{DropboxName, DropboxShare, DropboxShareJob, S
 pub use coven_storage::providers::{EmptiedS3Bucket, EmptyS3BucketError};
 #[cfg(any(test, feature = "test-utils"))]
 pub use coven_storage::test_utils::{
-    BodyFailure, Faults, MemoryProvider, MemoryRequest, MemoryStorage, MemoryStorageBuilder,
+    BodyFailure, Faults, MemoryLocations, MemoryProvider, MemoryRequest, MemoryStorage,
+    MemoryStorageBuilder,
 };
 #[cfg(any(test, feature = "test-utils"))]
 pub use coven_storage::Storage;

@@ -322,7 +322,9 @@ impl MemoryStorage {
     ) -> Result<Self, StorageError> {
         crate::ConnectionCredentials { location: config.clone(), credentials: auth.credentials() }
             .validate()?;
-        if !config.same_location(&self.provider.config) {
+        if !config.same_location(&self.provider.config)
+            && !config.same_s3_bucket(&self.provider.config)
+        {
             return Err(StorageFailure::InvalidConfiguration
                 .with_source("memory connector location mismatch"));
         }
@@ -976,3 +978,7 @@ pub use connector::{conforming_detection, DETECTED_S3_SETTINGS};
 #[path = "memory_storage_builder.rs"]
 mod builder;
 pub use builder::MemoryStorageBuilder;
+
+#[path = "memory_locations.rs"]
+mod locations;
+pub use locations::MemoryLocations;

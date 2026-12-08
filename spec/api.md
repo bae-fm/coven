@@ -853,6 +853,9 @@ pub enum TestStoreError {
 /// MemoryStorage implements StorageConnector: pass Arc<MemoryStorage> to the builder.
 /// Its builder configures the provider location, clock, transfers and listing pages.
 /// Clones retain objects; for_device gives another connection to those objects.
+/// MemoryLocations is a StorageConnector that gives each location it is asked
+/// for its own in-memory storage, and every call that names a location reaches
+/// the same objects.
 /// Faults and BodyFailure inject request and response-body failures, and
 /// MemoryRequest records the attempted calls. Storage supplies reads and listings.
 /// hold_creations, gate_creations, gate_parts and gate_reads take the test's
@@ -865,8 +868,8 @@ pub enum TestStoreError {
 /// stored, so the request trace can't tell that.
 #[cfg(feature = "test-utils")]
 pub use coven_storage::test_utils::{
-    BodyFailure, Faults, MemoryProvider, MemoryRequest, MemoryStorage,
-    MemoryStorageBuilder,
+    BodyFailure, Faults, MemoryLocations, MemoryProvider, MemoryRequest,
+    MemoryStorage, MemoryStorageBuilder,
 };
 #[cfg(feature = "test-utils")]
 pub use coven_storage::Storage;
