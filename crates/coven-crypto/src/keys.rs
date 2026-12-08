@@ -99,6 +99,7 @@ impl CircleKey {
     }
 
     /// Import a circle key opened from custody or a member's sealed copy.
+    #[cfg(any(test, feature = "test-utils"))]
     pub fn from_bytes(circle: CircleId, id: KeyId, bytes: [u8; 32]) -> Self {
         Self { circle, key: StoreKey::from_bytes(id, bytes) }
     }

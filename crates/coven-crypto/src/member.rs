@@ -393,6 +393,7 @@ impl MemberIdentity {
     }
 
     /// Whether some held pair is exactly `keys`.
+    #[cfg(any(test, feature = "test-utils"))]
     pub fn holds(&self, keys: &MemberPublicKeys) -> bool {
         self.held().any(|held| held.public_keys() == *keys)
     }
@@ -435,6 +436,7 @@ impl MemberIdentity {
 
     /// This identity without its candidate: a self-replacement cancelled
     /// before reserving anything never sent a copy to it.
+    #[cfg(any(test, feature = "test-utils"))]
     pub fn without_candidate(&self) -> Self {
         let mut next = self.clone();
         next.candidate = None;

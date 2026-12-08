@@ -17,22 +17,8 @@ pub fn gcs_request_signature(secret: &str, date: &str, region: &str, message: &[
     v4_signature(("GOOG4", "goog4_request"), secret, [date, region, "storage"], message)
 }
 
-/// AWS Signature Version 4 over a request's string to sign. The signing key
-/// derives from the secret through the date, region and service scope;
-/// intermediate keys and the prefixed secret are erased on drop.
-pub fn aws_request_signature(
-    secret: &str,
-    date: &str,
-    region: &str,
-    service: &str,
-    message: &[u8],
-) -> [u8; 32] {
-    v4_signature(("AWS4", "aws4_request"), secret, [date, region, service], message)
-}
-
-/// The V4 scheme both services share: the signing key chains an HMAC from
-/// the prefixed secret through each scope part and the scope's terminator,
-/// then signs `message`. Only the prefix and terminator name the service.
+/// The V4 scheme: the signing key chains an HMAC from the prefixed secret
+/// through each scope part and the scope's terminator, then signs `message`.
 fn v4_signature(
     (prefix, terminator): (&str, &str),
     secret: &str,

@@ -36,12 +36,6 @@ pub(crate) fn secret_bytes() -> Result<zeroize::Zeroizing<[u8; 32]>, CryptoError
     Ok(bytes)
 }
 
-/// A fresh random secret of 32 bytes as lowercase hex, for a credential coven
-/// sets but nobody keeps, such as a service's parent user (Appendix E.12).
-pub fn random_secret() -> Result<crate::SecretText, CryptoError> {
-    Ok(crate::SecretText::new(hex::encode(secret_bytes()?.as_ref())))
-}
-
 fn fill_with(
     bytes: &mut [u8],
     source: impl FnOnce(&mut [u8]) -> Result<(), getrandom::Error>,

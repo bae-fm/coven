@@ -14,7 +14,6 @@ mod keys;
 mod member;
 mod object_digest;
 mod randomness;
-pub use randomness::random_secret;
 #[cfg(any(test, feature = "test-utils"))]
 pub use randomness::refuse_randomness;
 mod s3_signing;
@@ -40,7 +39,7 @@ pub use member::{
     KEY_BOX_TAG_LEN, SIGNATURE_LEN,
 };
 pub use object_digest::{ObjectDigest, ObjectHasher};
-pub use s3_signing::{aws_request_signature, gcs_request_signature, s3_request_hash};
+pub use s3_signing::{gcs_request_signature, s3_request_hash};
 pub use secret::{SecretBytes, SecretText};
 
 #[cfg(test)]
