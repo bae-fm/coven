@@ -16,7 +16,7 @@ fn finds_the_methods_that_take_a_capability_or_a_handle_and_nothing_else() {
     let out_dir = out_dir("method_takes_capability");
     let base =
         Fixture { source: "owners/base.rs", crate_name: "owners_base", manifest_dir: "owners" };
-    base.compile(&out_dir, ["--cap-lints=allow"]);
+    base.compile(&out_dir, ["--cap-lints=allow"], &[]);
     let fixture = Fixture {
         source: "owners/parameters.rs",
         crate_name: "owners_parameters",
@@ -24,6 +24,6 @@ fn finds_the_methods_that_take_a_capability_or_a_handle_and_nothing_else() {
     };
     let test_builds = ["--cfg", "feature=\"test-utils\""].map(String::from);
     let arguments = extern_library("owners_base", &out_dir).into_iter().chain(test_builds);
-    let diagnostics = fixture.compile(&out_dir, arguments);
+    let diagnostics = fixture.compile(&out_dir, arguments, &[]);
     fixture.assert_findings("clippy::method_takes_capability", &diagnostics);
 }

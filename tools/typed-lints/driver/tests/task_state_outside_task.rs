@@ -18,13 +18,13 @@ use support::{Fixture, extern_library, out_dir};
 fn finds_what_holds_a_tasks_state_and_nothing_else() {
     let out_dir = out_dir("task_state_outside_task");
     let base = Fixture { source: "tasks/base.rs", crate_name: "tasks_base", manifest_dir: "tasks" };
-    let diagnostics = base.compile(&out_dir, [] as [&str; 0]);
+    let diagnostics = base.compile(&out_dir, [] as [&str; 0], &[]);
     base.assert_findings("clippy::task_state_outside_task", &diagnostics);
     let fixture =
         Fixture { source: "tasks/src/lib.rs", crate_name: "tasks", manifest_dir: "tasks" };
     let test_builds = ["--cfg", "feature=\"test-utils\""].map(String::from);
     let arguments = extern_library("tasks_base", &out_dir).into_iter().chain(test_builds);
-    let diagnostics = fixture.compile(&out_dir, arguments);
+    let diagnostics = fixture.compile(&out_dir, arguments, &[]);
     fixture.assert_findings("clippy::task_state_outside_task", &diagnostics);
 }
 
@@ -50,7 +50,7 @@ fn finds_a_holder_and_task_of_crates_apart_in_the_first_crate_that_sees_both() {
         let arguments = dependencies
             .iter()
             .flat_map(|dependency| extern_library(&format!("apart_{dependency}"), &out_dir));
-        let diagnostics = fixture.compile(&out_dir, arguments);
+        let diagnostics = fixture.compile(&out_dir, arguments, &[]);
         assert_findings_marked(LINT, &diagnostics, marked);
     }
 }

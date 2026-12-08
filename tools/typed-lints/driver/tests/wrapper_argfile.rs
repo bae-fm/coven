@@ -18,7 +18,7 @@ use support::{Fixture, extern_library, out_dir};
 fn a_compile_whose_arguments_are_in_an_argfile_reads_the_earlier_crates_bodies() {
     let out_dir = out_dir("wrapper_argfile");
     let base = Fixture { source: "tasks/base.rs", crate_name: "tasks_base", manifest_dir: "tasks" };
-    base.compile(&out_dir, [] as [&str; 0]);
+    base.compile(&out_dir, [] as [&str; 0], &[]);
     let fixture =
         Fixture { source: "tasks/src/lib.rs", crate_name: "tasks", manifest_dir: "tasks" };
     let test_builds = ["--cfg", "feature=\"test-utils\""].map(String::from);
@@ -33,7 +33,7 @@ fn a_compile_whose_arguments_are_in_an_argfile_reads_the_earlier_crates_bodies()
     std::fs::write(&argfile, lines).expect("the argfile is written");
     let mut argfile_argument = OsString::from("@");
     argfile_argument.push(&argfile);
-    let output = fixture.run_with([argfile_argument]);
+    let output = fixture.run_with([argfile_argument], &[]);
 
     let diagnostics = String::from_utf8(output.stderr).expect("rustc writes UTF-8");
     assert!(output.status.success(), "the compile from an argfile failed:\n{diagnostics}");

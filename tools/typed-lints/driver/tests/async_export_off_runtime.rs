@@ -13,7 +13,7 @@ use support::{Fixture, extern_library, out_dir};
 
 fn compiled_uniffi(out_dir: &std::path::Path) -> Vec<String> {
     let uniffi = Fixture { source: "uniffi.rs", crate_name: "uniffi", manifest_dir: "." };
-    uniffi.compile(out_dir, ["--cap-lints=allow"]);
+    uniffi.compile(out_dir, ["--cap-lints=allow"], &[]);
     extern_library("uniffi", out_dir)
 }
 
@@ -30,7 +30,7 @@ fn finds_each_async_export_off_the_owned_runtime_and_nothing_else() {
     let out_dir = out_dir("async_export_off_runtime");
     let uniffi = compiled_uniffi(&out_dir);
     let bridge = bridge("async_exports");
-    let diagnostics = bridge.compile(&out_dir, uniffi);
+    let diagnostics = bridge.compile(&out_dir, uniffi, &[]);
     bridge.assert_findings("clippy::async_export_off_runtime", &diagnostics);
 }
 
@@ -38,7 +38,7 @@ fn finds_each_async_export_off_the_owned_runtime_and_nothing_else() {
 fn a_run_the_crate_does_not_define_stops_the_compile() {
     let out_dir = out_dir("async_export_off_runtime_stale");
     let uniffi = compiled_uniffi(&out_dir);
-    let output = bridge("stale_run").run(&out_dir, uniffi);
+    let output = bridge("stale_run").run(&out_dir, uniffi, &[]);
     let diagnostics = String::from_utf8(output.stderr).expect("rustc writes UTF-8");
     assert!(!output.status.success(), "the compile went on:\n{diagnostics}");
     assert!(

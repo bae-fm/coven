@@ -16,13 +16,13 @@ use support::{Fixture, extern_library, out_dir};
 fn finds_what_owners_hand_out_and_nothing_else() {
     let out_dir = out_dir("owner_hands_out_dependency");
     let rusqlite = Fixture { source: "rusqlite.rs", crate_name: "rusqlite", manifest_dir: "." };
-    rusqlite.compile(&out_dir, ["--cap-lints=allow"]);
+    rusqlite.compile(&out_dir, ["--cap-lints=allow"], &[]);
     let base = Fixture {
         source: "dependencies/base.rs",
         crate_name: "dependencies_base",
         manifest_dir: "dependencies",
     };
-    let diagnostics = base.compile(&out_dir, extern_library("rusqlite", &out_dir));
+    let diagnostics = base.compile(&out_dir, extern_library("rusqlite", &out_dir), &[]);
     base.assert_findings("clippy::owner_hands_out_dependency", &diagnostics);
     let fixture = Fixture {
         source: "dependencies/src/lib.rs",
@@ -33,7 +33,7 @@ fn finds_what_owners_hand_out_and_nothing_else() {
         .into_iter()
         .chain(extern_library("dependencies_base", &out_dir))
         .chain(["--cfg", "feature=\"test-utils\""].map(String::from));
-    let diagnostics = fixture.compile(&out_dir, arguments);
+    let diagnostics = fixture.compile(&out_dir, arguments, &[]);
     for (lint, marked) in [
         (
             "clippy::owner_hands_out_dependency",

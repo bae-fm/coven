@@ -45,10 +45,10 @@ const LINTS: [&str; 13] = [
 fn finds_each_shape_of_the_read_rule_and_nothing_else() {
     let out_dir = out_dir("read_rule");
     let base = Fixture { source: "reads/base.rs", crate_name: "reads_base", manifest_dir: "reads" };
-    base.compile(&out_dir, [] as [&str; 0]);
+    base.compile(&out_dir, [] as [&str; 0], &[]);
     let fixture =
         Fixture { source: "reads/src/lib.rs", crate_name: "reads", manifest_dir: "reads" };
-    let diagnostics = fixture.compile(&out_dir, extern_library("reads_base", &out_dir));
+    let diagnostics = fixture.compile(&out_dir, extern_library("reads_base", &out_dir), &[]);
     for lint in LINTS {
         fixture.assert_findings(lint, &diagnostics);
     }
@@ -80,7 +80,7 @@ fn finds_what_an_earlier_crates_helper_does_where_read_code_calls_it() {
     let out_dir = out_dir("read_rule_helpers");
     for package in HELPER_CRATES {
         let (fixture, arguments) = helper_crate(package, &out_dir);
-        let diagnostics = fixture.compile(&out_dir, arguments);
+        let diagnostics = fixture.compile(&out_dir, arguments, &[]);
         if fixture.crate_name != "reads_base" {
             for lint in LINTS {
                 fixture.assert_findings(lint, &diagnostics);
@@ -95,12 +95,12 @@ fn stops_a_compile_whose_earlier_crate_has_no_record() {
     let [base, helpers, relay, helped] = HELPER_CRATES;
     for package in [base, helpers, relay] {
         let (fixture, arguments) = helper_crate(package, &out_dir);
-        fixture.compile(&out_dir, arguments);
+        fixture.compile(&out_dir, arguments, &[]);
     }
     std::fs::remove_file(out_dir.join("libreads_helpers.read-rule.toml"))
         .expect("the helpers' compile wrote its record");
     let (fixture, arguments) = helper_crate(helped, &out_dir);
-    let output = fixture.run(&out_dir, arguments);
+    let output = fixture.run(&out_dir, arguments, &[]);
     let diagnostics = String::from_utf8(output.stderr).expect("rustc writes UTF-8");
     assert!(!output.status.success(), "the compile went on without the record:\n{diagnostics}");
     assert!(
@@ -123,7 +123,7 @@ pub fn dep_info_names_input(dep_info: &str, input: &Path) -> bool {
 fn names_the_workspaces_policy_file_among_the_compiles_inputs() {
     let out_dir = out_dir("read_rule_policy_input");
     let base = Fixture { source: "reads/base.rs", crate_name: "reads_base", manifest_dir: "reads" };
-    base.compile(&out_dir, ["--emit=dep-info,metadata"]);
+    base.compile(&out_dir, ["--emit=dep-info,metadata"], &[]);
     let dep_info = std::fs::read_to_string(out_dir.join("reads_base.d"))
         .expect("the compile wrote its dep-info");
     let policy = Path::new(FIXTURES).join("reads/owner-construction-check.toml");

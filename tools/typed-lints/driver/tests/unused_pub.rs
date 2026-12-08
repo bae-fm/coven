@@ -70,18 +70,18 @@ fn compiled() -> &'static [(&'static str, PathBuf)] {
         let out_dir = out_dir("unused_pub");
         let roots = std::env::join_paths(roots()).expect("the roots join");
         let env = [("TYPED_LINTS_UNUSED_PUB_ROOTS", roots.as_os_str())];
-        OUTSIDE.compile(&out_dir, [] as [&str; 0]);
+        OUTSIDE.compile(&out_dir, [] as [&str; 0], &[]);
         let mut base_arguments = extern_library("unused_pub_outside", &out_dir);
         base_arguments.extend(["--cfg", "feature=\"test-utils\""].map(String::from));
-        BASE.compile_with_env(&out_dir, base_arguments, &env);
+        BASE.compile(&out_dir, base_arguments, &env);
         let base = extern_library("unused_pub_base", &out_dir);
-        USER.compile_with_env(&out_dir, &base, &env);
-        BUILD_SCRIPT.compile_with_env(&out_dir, &base, &env);
-        OTHER.compile_with_env(&out_dir, &base, &env);
+        USER.compile(&out_dir, &base, &env);
+        BUILD_SCRIPT.compile(&out_dir, &base, &env);
+        OTHER.compile(&out_dir, &base, &env);
         let mut tests = base;
         tests
             .extend(["--test", "-C", "extra-filename=-tests", "--emit=metadata"].map(String::from));
-        USER.compile_with_env(&out_dir, tests, &env);
+        USER.compile(&out_dir, tests, &env);
         vec![
             ("unused_pub_base", out_dir.join("libunused_pub_base.rlib")),
             ("unused_pub_user", out_dir.join("libunused_pub_user.rlib")),
