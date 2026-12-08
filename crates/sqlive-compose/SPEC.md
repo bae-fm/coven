@@ -387,8 +387,12 @@ pub struct IssueAssigneeRow {
 
 The generated reader tells a missing row from a row by the fragment's first
 column that can't be NULL (section 8): the field is `None` when that column is
-NULL. A fragment with no such column gives the reader nothing to test, so a
-`LEFT JOIN` spread of one fails the build.
+NULL. A column declared for SQL alone (section 2) can be that column too: the
+reader reads it to test the row and gives it no field. Such a column tells a
+missing row only when the compiler knows that it can't be NULL, which it knows
+of a table's column and of a scalar subquery that never gives NULL, and never
+of a column the SQL computes. A fragment with no such column gives the reader
+nothing to test, so a `LEFT JOIN` spread of one fails the build.
 
 ### As a value from a parent row
 

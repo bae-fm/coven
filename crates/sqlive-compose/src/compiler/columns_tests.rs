@@ -542,9 +542,36 @@ sqlive_compose::read!(Ordered { sort_key: sql }, r#"
     // `sort_key` is computed and declares no type, and no field holds it.
     assert!(!ordered.contains("sort_key :"), "{ordered}");
     let manifest: serde_json::Value = serde_json::from_str(&output.manifest).unwrap();
-    // The fragment still returns both columns to the SQL that spreads it.
+    // The fragment still returns both columns to the SQL that spreads it,
+    // and each row holds a value in both, which can tell a missing row.
     assert_eq!(manifest["fragments"][0]["width"], 2);
+    assert_eq!(manifest["fragments"][0]["required"], serde_json::json!([0, 1]));
+}
+
+#[test]
+fn a_column_for_sql_alone_tells_a_missing_row() {
+    let lib = r##"
+sqlive_compose::fragment!(Assigned { issue_id: sql }, r#"
+    SELECT i.id AS issue_id, i.assignee_id FROM issues AS i
+"#);
+sqlive_compose::read!(Assignments, r#"
+    SELECT p.name, assigned.* FROM people AS p
+    LEFT JOIN @crate::Assigned AS assigned ON assigned.assignee_id = p.id
+"#);
+"##;
+    let output = compile_lib(lib).unwrap();
+    let manifest: serde_json::Value = serde_json::from_str(&output.manifest).unwrap();
     assert_eq!(manifest["fragments"][0]["required"], serde_json::json!([0]));
+    let code = code_of(&output, "Assignments.rs");
+    assert!(code.contains("pub (crate) assigned : Option < crate :: Assigned >"), "{code}");
+    assert!(code.contains("is_null (row , offset + 1usize) ?"), "{code}");
+    // A computed column for SQL alone declares no type that says it holds a
+    // value, so it tells nothing.
+    let computed = lib.replace("i.id AS issue_id", "upper(i.id) AS issue_id");
+    assert_eq!(
+        messages(compile_lib(&computed)),
+        ["src/lib.rs:5:1: Assignments spreads tracker::Assigned where its row can be missing, and it has no NOT NULL column to tell"]
+    );
 }
 
 #[test]

@@ -23,7 +23,29 @@ struct Span<'a> {
     spread: Option<(&'a Placed, &'a str)>,
 }
 
-/// Each field of the call's type, in the order of the result items.
+/// The typed columns of a call's statement.
+pub(crate) struct Typed {
+    /// Each field of the call's type, in the order of the result items.
+    pub(crate) fields: Vec<Field>,
+    /// The positions, among the result columns, of the columns for SQL alone
+    /// that hold a value in each row, which can tell a missing row from a
+    /// row though no field holds them.
+    pub(crate) sql_alone_held: Vec<usize>,
+}
+
+/// What one result column gives the call's type.
+enum Column {
+    /// A field.
+    Field(Field),
+    /// No field, since the column is for SQL alone, and whether each row
+    /// holds a value in it: a table's column or a scalar subquery that
+    /// can't be NULL. A computed column for SQL alone declares no type that
+    /// would say, so it counts as one that can be NULL.
+    SqlAlone { held: bool },
+}
+
+/// The typed columns of the call's statement, in the order of the result
+/// items.
 pub(crate) fn fields(
     header: &Header,
     core: &Core,
@@ -32,9 +54,10 @@ pub(crate) fn fields(
     context: &Context<'_>,
     sql: &str,
     tokens: &[Token],
-) -> Result<Vec<Field>, Cause> {
+) -> Result<Typed, Cause> {
     let spans = spans(header, core, prepared.columns.len(), placed)?;
     let mut fields: Vec<Field> = Vec::new();
+    let mut sql_alone_held = Vec::new();
     for span in &spans {
         if let Some((spread, alias)) = span.spread {
             let columns = &prepared.columns[span.start..span.start + span.width];
@@ -45,9 +68,10 @@ pub(crate) fn fields(
         let columns = prepared.columns.iter().enumerate().skip(span.start).take(span.width);
         for (position, column) in columns {
             let macros = context.macros;
-            let field = column_field(header, span.item, column, position, (sql, tokens), macros)?;
-            if let Some(field) = field {
-                push(header, &mut fields, field)?;
+            match column_field(header, span.item, column, position, (sql, tokens), macros)? {
+                Column::Field(field) => push(header, &mut fields, field)?,
+                Column::SqlAlone { held: true } => sql_alone_held.push(position),
+                Column::SqlAlone { held: false } => {}
             }
         }
     }
@@ -59,7 +83,7 @@ pub(crate) fn fields(
             });
         }
     }
-    Ok(fields)
+    Ok(Typed { fields, sql_alone_held })
 }
 
 fn push(header: &Header, fields: &mut Vec<Field>, field: Field) -> Result<(), Cause> {
@@ -204,8 +228,8 @@ fn null_select(nulls: &ColumnNulls) -> Option<usize> {
         .map(|select| select + 1)
 }
 
-/// The field for the result column `column`, which comes from `item`, or
-/// none for a column that the header marks for SQL alone.
+/// What the result column `column`, which comes from `item`, gives: its
+/// field, or none for a column that the header marks for SQL alone.
 fn column_field(
     header: &Header,
     item: &Item,
@@ -213,7 +237,7 @@ fn column_field(
     position: usize,
     (sql, tokens): (&str, &[Token]),
     macros: &MacrosCrate,
-) -> Result<Option<Field>, Cause> {
+) -> Result<Column, Cause> {
     let declared = header.declarations.iter().find(|declaration| declaration.column == column.name);
     let compound = column.nulls.as_ref().filter(|nulls| nulls.selects.len() > 1);
     // SQLite names the origin of a compound's first SELECT only.
@@ -229,7 +253,10 @@ fn column_field(
         Some(nulls) => origin.is_some() && nulls.nullable(),
     };
     let (ty, reading) = match (declared.map(|declaration| &declaration.declared), origin) {
-        (Some(Declared::Sql), _) => return Ok(None),
+        (Some(Declared::Sql), _) => {
+            let told = origin.is_some() || item.kind == ItemKind::Subquery;
+            return Ok(Column::SqlAlone { held: told && !nullable });
+        }
         (Some(Declared::Json(ty)), _) => {
             if nullable && !ty.is_option() {
                 return Err(Cause::NullableColumn {
@@ -274,7 +301,7 @@ fn column_field(
         }
     };
     let name = field_name(header, &column.name)?;
-    Ok(Some(Field { name, ty, reading, column: position }))
+    Ok(Column::Field(Field { name, ty, reading, column: position }))
 }
 
 /// The name of the field for the column or spread `name`.

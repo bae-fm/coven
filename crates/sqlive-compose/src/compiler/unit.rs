@@ -412,7 +412,7 @@ fn compile_query(
             width: prepared.columns.len(),
         }));
     }
-    let fields = columns::fields(
+    let typed = columns::fields(
         header,
         &outline,
         &prepared,
@@ -422,6 +422,7 @@ fn compile_query(
         &tokens,
     )
     .map_err(&fail)?;
+    let fields = typed.fields;
     let query = match &header.kind {
         HeaderKind::Fragment { parent, relations, .. } => {
             let record = |class| Record {
@@ -431,7 +432,7 @@ fn compile_query(
                 relations: relations.clone(),
                 class,
                 width: prepared.columns.len(),
-                required: required(&fields),
+                required: required(&fields, &typed.sql_alone_held),
                 one_row: outline.one_row(),
                 record: header
                     .record
@@ -516,7 +517,8 @@ fn compile_write(
         .map_err(&fail)?;
     let returning = write::returning(sql, &tokens, target.item);
     let fields = columns::fields(header, &returning, &prepared, &[], context, sql, &tokens)
-        .map_err(&fail)?;
+        .map_err(&fail)?
+        .fields;
     let code = generate::write(header, sql, &fields, context.macros);
     Ok(Compiled {
         product: Product::Statement { code, fields },
@@ -545,8 +547,8 @@ fn own_reads(header: &Header) -> BTreeSet<String> {
 
 /// The positions, among a fragment's columns, of those that each of its rows
 /// holds a value in.
-fn required(fields: &[Field]) -> Vec<usize> {
-    let mut required = Vec::new();
+fn required(fields: &[Field], sql_alone_held: &[usize]) -> Vec<usize> {
+    let mut required = sql_alone_held.to_vec();
     for field in fields {
         match &field.reading {
             _ if field.ty.is_option() => {}
@@ -557,6 +559,7 @@ fn required(fields: &[Field]) -> Vec<usize> {
             Reading::MissingSpread { .. } => {}
         }
     }
+    required.sort_unstable();
     required
 }
 

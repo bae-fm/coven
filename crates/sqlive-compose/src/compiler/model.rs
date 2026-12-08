@@ -97,7 +97,8 @@ pub(crate) struct Record {
     /// How many columns it returns.
     pub(crate) width: usize,
     /// The positions, in order, of the columns that each of its rows holds a
-    /// value in: those its type reads into a field that holds no NULL.
+    /// value in: those its type reads into a field that holds no NULL, and
+    /// those for SQL alone that can't be NULL, which have no field.
     pub(crate) required: Vec<usize>,
     /// Whether it returns exactly one row for any parent row.
     pub(crate) one_row: bool,
