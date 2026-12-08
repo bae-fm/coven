@@ -128,18 +128,10 @@ pub(crate) fn under_cfgs(code: String, cfgs: &[syn::Attribute]) -> String {
     let mut file = syn::parse_file(&code).expect("generated code is Rust");
     for item in &mut file.items {
         let attributes = match item {
-            syn::Item::Const(item) => &mut item.attrs,
             syn::Item::Enum(item) => &mut item.attrs,
-            syn::Item::Fn(item) => &mut item.attrs,
             syn::Item::Impl(item) => &mut item.attrs,
-            syn::Item::Macro(item) => &mut item.attrs,
-            syn::Item::Mod(item) => &mut item.attrs,
-            syn::Item::Static(item) => &mut item.attrs,
             syn::Item::Struct(item) => &mut item.attrs,
-            syn::Item::Trait(item) => &mut item.attrs,
-            syn::Item::Type(item) => &mut item.attrs,
-            syn::Item::Use(item) => &mut item.attrs,
-            other => unreachable!("the compiler generates no such item: {}", quote!(#other)),
+            other => unreachable!("a call's file holds no such item: {}", quote!(#other)),
         };
         attributes.splice(0..0, cfgs.iter().cloned());
     }
