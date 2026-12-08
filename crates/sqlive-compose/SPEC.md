@@ -1630,7 +1630,11 @@ anyway, so a fragment in a private module has no other crate to reach it.
 
 The row struct has one field for each spread, named by the spread's alias, and
 one for each column that the read itself returns, as `IssueComments` returns
-`id`, `body` and `written_at`, except a column declared for SQL alone.
+`id`, `body` and `written_at`, except a column declared for SQL alone. A
+fragment or a read whose every column is declared for SQL alone, such as one
+that only other statements' SQL or SQLite's planner reads, has a struct with
+no field, and its reader names the row it reads nothing of `_row`, and a
+fragment's offset `_offset`, so rustc warns on no unused argument.
 
 **Columns.** A column that comes unchanged from a table takes the Rust type of
 its STRICT type, such as `i64` for `INTEGER` and `String` for `TEXT` (section

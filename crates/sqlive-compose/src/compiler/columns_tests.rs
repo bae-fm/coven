@@ -548,6 +548,26 @@ sqlive_compose::read!(Ordered { sort_key: sql }, r#"
 }
 
 #[test]
+fn a_reader_of_no_field_names_its_row_unused() {
+    let output = compile_lib(
+        r##"
+pub mod laid {
+    sqlive_compose::fragment!(Laid { issue_id: sql, project_id: sql }, r#"
+        SELECT i.id AS issue_id, i.project_id FROM issues AS i
+    "#);
+    sqlive_compose::read!(Planned { id: sql }, r#"SELECT i.id FROM issues AS i"#);
+}
+"##,
+    )
+    .unwrap();
+    let laid = code_of(&output, "Laid.rs");
+    assert!(laid.contains("fn read (_row : & :: sqlive_compose"), "{laid}");
+    assert!(laid.contains("_offset : usize"), "{laid}");
+    let planned = code_of(&output, "Planned.rs");
+    assert!(planned.contains("fn read (_row : & :: sqlive_compose"), "{planned}");
+}
+
+#[test]
 fn a_column_for_sql_alone_is_one_the_sql_returns() {
     let errors = messages(compile_lib(
         r##"sqlive_compose::read!(Ordered { gone: sql }, r#"SELECT i.id FROM issues AS i"#);"##,

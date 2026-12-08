@@ -137,7 +137,11 @@ pub(crate) fn fragment(
     let result = path(macros, "sqlive_reads::SqliteResult");
     let shapes = shapes(&header.shapes, &visibility, macros);
     // A fragment whose every column is for SQL alone reads none of them.
-    let offset = if fields.is_empty() { quote!(_offset) } else { quote!(offset) };
+    let (row_name, offset) = if fields.is_empty() {
+        (quote!(_row), quote!(_offset))
+    } else {
+        (quote!(row), quote!(offset))
+    };
     // A complete fragment states every fact of what it reads, so a field that
     // no code of its crate reads is no mistake.
     let unread = if header.is_complete() { quote!(#[allow(dead_code)]) } else { quote!() };
@@ -153,7 +157,7 @@ pub(crate) fn fragment(
 
         impl #name {
             /// Reads the fragment's columns from `row`, the first at `offset`.
-            #visibility fn read(row: #row, #offset: usize) -> #result<Self> {
+            #visibility fn read(#row_name: #row, #offset: usize) -> #result<Self> {
                 Ok(Self { #(#names: #reads,)* })
             }
         }
