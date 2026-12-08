@@ -12,7 +12,7 @@ use std::sync::Arc;
 /// A device's provider sign-in and HTTP connection, injected into its provider.
 /// A token is used until the provider rejects it with HTTP 401; the request
 /// then refreshes once through the sign-in's custody and is retried once (§20.2).
-pub struct OAuthSession {
+pub(crate) struct OAuthSession {
     client: super::http_client::HttpClient,
     provider: CloudProvider,
     tokens: HeldTokens,
@@ -36,7 +36,7 @@ impl OAuthSession {
         Ok(Self { client, provider, tokens: HeldTokens::new(tokens, custody), clock })
     }
     /// Resolve the signed-in account through the provider's own identity API.
-    pub async fn account(&self) -> Result<String, StorageError> {
+    pub(crate) async fn account(&self) -> Result<String, StorageError> {
         let api = super::oauth_api(self.provider).expect("checked OAuth provider");
         self.account_at(api).await
     }
@@ -74,7 +74,7 @@ impl OAuthSession {
     }
     /// The signed-in account's id and primary address, from the provider's
     /// own identity API.
-    pub async fn identity(&self) -> Result<crate::ProviderAccount, StorageError> {
+    pub(crate) async fn identity(&self) -> Result<crate::ProviderAccount, StorageError> {
         let api = super::oauth_api(self.provider).expect("checked OAuth provider");
         self.identity_at(api).await
     }
@@ -117,7 +117,7 @@ impl OAuthSession {
         Ok(crate::ProviderAccount { id: id.map(str::to_owned), address })
     }
     /// Install tokens after their owner committed them to custody.
-    pub async fn set_tokens(&self, tokens: OAuthTokens) {
+    pub(crate) async fn set_tokens(&self, tokens: OAuthTokens) {
         self.tokens.install(tokens).await;
     }
     pub(crate) fn provider(&self) -> CloudProvider {

@@ -9456,16 +9456,11 @@ pub enum OAuthError {
     Storage(StorageError),
 }
 
-/// An original checked OAuth error callback, retained as the cause of Denied
-/// or StorageError::Provider. Display and Debug show only its OAuth `error`
-/// code; the rest of the callback is omitted because the provider may echo
-/// secrets in any field.
+/// A checked OAuth error callback, the cause of Denied or
+/// StorageError::Provider. It keeps only the callback's OAuth `error` code,
+/// which Display and Debug show, because the provider may echo secrets in any
+/// other field.
 pub struct OAuthRedirectError { /* private */ }
-
-impl OAuthRedirectError {
-    /// Inspect the unmodified callback explicitly, including provider extensions.
-    pub fn callback(&self) -> &str;
-}
 
 impl CovenHandle {
     /// Shows this member's code again: stable id, current private pair, store
@@ -10294,8 +10289,8 @@ impl OAuthAccess {
   `InvalidConfiguration`; `server_error` and `temporarily_unavailable` are
   retryable `Network` failures. Only an `access_denied` redirect is `Denied`;
   native cancellation stays `Cancelled`. Other redirect errors are `Refused`.
-  Token failures retain the original `ProviderResponse`; redirect failures
-  retain the original `OAuthRedirectError`, including denial. Each prints
+  Token failures retain the original `ProviderResponse`; redirect failures,
+  denial included, keep an `OAuthRedirectError` with the redirect's error code. Each prints
   only the status and the OAuth error code, never a description or other
   provider-supplied detail.
 - Refresh and S3 key replacement leave restore codes untouched. Restore

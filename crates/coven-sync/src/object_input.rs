@@ -297,7 +297,7 @@ impl ObjectInput {
                 .with_source("read differs from the retained object observation")
                 .into());
         }
-        if read.bytes.len() as u64 != range.len() {
+        if read.bytes.len() as u64 != range.byte_count() {
             return Err(StorageFailure::Protocol
                 .with_source("range response has the wrong length")
                 .into());

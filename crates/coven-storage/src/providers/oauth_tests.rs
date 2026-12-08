@@ -120,7 +120,6 @@ async fn redirect_provider_errors_keep_their_classification_and_original_callbac
             assert_eq!(requests.len(), 1);
             let url = url::Url::parse(&requests[0]).unwrap();
             let params: BTreeMap<_, _> = url.query_pairs().into_owned().collect();
-            assert_eq!(original.callback(), presenter.reply.replace("STATE", &params["state"]));
             assert!(!format!("{original} {original:?}").contains(&params["state"]));
         }
     }

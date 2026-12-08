@@ -323,6 +323,7 @@ impl UploadSession {
     }
     /// Maximum part size. After resuming a partial part, send only the bytes
     /// remaining to the next part boundary (or the end of the object).
+    #[cfg(any(test, feature = "test-utils"))]
     pub fn part_size(&self) -> usize {
         self.part_size
     }

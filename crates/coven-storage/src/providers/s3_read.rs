@@ -49,7 +49,7 @@ impl S3Storage {
         let metadata = metadata::get(self, path, &response, complete_size)?;
         let length =
             u64::try_from(length).map_err(|error| StorageFailure::Protocol.with_source(error))?;
-        if length != range.map_or(complete_size, ByteRange::len) {
+        if length != range.map_or(complete_size, ByteRange::byte_count) {
             return Err(
                 StorageFailure::Protocol.with_source("S3 content length disagrees with its range")
             );

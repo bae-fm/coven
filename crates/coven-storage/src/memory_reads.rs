@@ -166,7 +166,7 @@ impl MemoryProvider {
                 return Err((*failure).into());
             }
             let object = state.objects.get(path).ok_or(StorageFailure::NotFound)?;
-            let metadata = object.metadata(path, self.time_resolution);
+            let metadata = object.metadata(path);
             metadata.read_length(path, range)?;
             let start = range.map_or(0, ByteRange::start) as usize;
             let end = range.map_or(metadata.size, ByteRange::end) as usize;

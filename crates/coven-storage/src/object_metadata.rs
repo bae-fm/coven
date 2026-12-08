@@ -41,7 +41,7 @@ impl StoredObject {
         self.check(path)?;
         match range {
             Some(range) if range.end() > self.size => Err(StorageFailure::InvalidRange.into()),
-            Some(range) => Ok(range.len()),
+            Some(range) => Ok(range.byte_count()),
             None => Ok(self.size),
         }
     }

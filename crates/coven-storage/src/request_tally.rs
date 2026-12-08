@@ -82,6 +82,7 @@ impl RequestCounts {
     }
 
     /// Every kind's totals added together.
+    #[cfg(any(test, feature = "test-utils"))]
     pub fn total(&self) -> RequestTotal {
         self.0.iter().fold(RequestTotal::default(), |sum, kind| RequestTotal {
             count: sum.count + kind.count,

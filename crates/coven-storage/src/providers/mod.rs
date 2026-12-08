@@ -10,7 +10,8 @@ pub use oauth_folders::{DropboxName, DropboxShare, DropboxShareJob, StorageFolde
 mod object_metadata;
 mod onedrive_item;
 mod pagination;
-pub use http::{OAuthSession, ProviderResponse};
+use http::OAuthSession;
+pub use http::ProviderResponse;
 pub use oauth::{
     DropboxClients, OAuthClients, OAuthError, OAuthExchange, OAuthFlow, OAuthPresenter,
     OAuthRedirectError, OAuthTokenRefresh,

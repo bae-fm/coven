@@ -184,7 +184,7 @@ async fn io_differential_retained_ranges_and_refusal_eviction() {
             let fetched: u64 = storage.request_trace()[before..]
                 .iter()
                 .map(|request| match request {
-                    MemoryRequest::Read(_, Some(range)) => range.len(),
+                    MemoryRequest::Read(_, Some(range)) => range.byte_count(),
                     request => panic!("unexpected request {request:?}"),
                 })
                 .sum();

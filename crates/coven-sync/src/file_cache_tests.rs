@@ -762,7 +762,10 @@ async fn the_cached_chunk_a_fetch_stops_at_outlasts_older_entries() {
     assert_eq!(stream.read_at(0, 3 * CHUNK as u64).await.unwrap(), vec![71; CHUNK * 3]);
     let ranges = f.storage.ranges().await;
     assert_eq!(
-        ranges[before..].iter().map(|range| (range.start(), range.len())).collect::<Vec<_>>(),
+        ranges[before..]
+            .iter()
+            .map(|range| (range.start(), range.byte_count()))
+            .collect::<Vec<_>>(),
         [(11, 2 * (CHUNK as u64 + 16))]
     );
     assert!(f.files.inner.database.cached(&other, 0).await.unwrap().is_none());

@@ -31,13 +31,9 @@ impl ByteRange {
     pub fn end(self) -> u64 {
         self.end
     }
-    /// Number of requested bytes.
-    pub fn len(self) -> u64 {
+    /// Number of requested bytes, never zero.
+    pub fn byte_count(self) -> u64 {
         self.end - self.start
-    }
-    /// A validated range is never empty.
-    pub fn is_empty(self) -> bool {
-        false
     }
     pub(crate) fn header(self) -> String {
         format!("bytes={}-{}", self.start, self.end - 1)

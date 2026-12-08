@@ -472,9 +472,9 @@ async fn ranges_authenticate_cache_batch_and_fail_offline() {
     let ranges = f.storage.ranges().await;
     assert_eq!(ranges.len(), 2);
     assert_eq!(ranges[0].start(), 0);
-    assert_eq!(ranges[0].len(), 11);
+    assert_eq!(ranges[0].byte_count(), 11);
     assert_eq!(ranges[1].start(), 11 + 4 * (CHUNK as u64 + 16));
-    assert_eq!(ranges[1].len(), CHUNK as u64 + 16);
+    assert_eq!(ranges[1].byte_count(), CHUNK as u64 + 16);
     let requests = f.storage.request_count();
     assert_eq!(
         stream.read_at(CHUNK as u64 * 4 + 7, 9).await.unwrap(),
@@ -483,7 +483,7 @@ async fn ranges_authenticate_cache_batch_and_fail_offline() {
     assert_eq!(f.storage.request_count(), requests);
     stream.read_at(CHUNK as u64 * 10, CHUNK as u64 * 25).await.unwrap();
     let ranges = f.storage.ranges().await;
-    assert!(ranges.iter().all(|range| range.len() <= 1024 * 1024));
+    assert!(ranges.iter().all(|range| range.byte_count() <= 1024 * 1024));
     assert_eq!(ranges.len(), 4); // 15 chunks, then ten chunks.
     f.storage.set_online(false);
     let Err(FileReadError::Storage(error)) = stream.read_at(0, 1).await else {
@@ -737,7 +737,7 @@ async fn a_first_read_from_zero_fetches_the_header_with_the_first_chunks() {
     assert_eq!(stream.read_at(0, 1).await.unwrap(), [93]);
     let ranges = f.storage.ranges().await;
     assert_eq!(ranges.len(), 1);
-    assert_eq!((ranges[0].start(), ranges[0].len()), (0, 11 + 1 + 16));
+    assert_eq!((ranges[0].start(), ranges[0].byte_count()), (0, 11 + 1 + 16));
     for index in [-1, 0] {
         assert!(f.files.inner.database.cached(&file, index).await.unwrap().is_some());
     }

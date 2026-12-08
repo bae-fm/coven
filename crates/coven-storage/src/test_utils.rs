@@ -40,13 +40,16 @@ struct Object {
     stored_at: coven_format::value::StorageTime,
     revision: u64,
 }
+/// The tick the memory provider reports its storage times on.
+const TIME_RESOLUTION: Duration = Duration::from_nanos(1);
+
 impl Object {
-    fn metadata(&self, path: &ObjectPath, time_resolution: Duration) -> StoredObject {
+    fn metadata(&self, path: &ObjectPath) -> StoredObject {
         StoredObject {
             path: path.clone(),
             size: self.bytes.len() as u64,
             stored_at: self.stored_at,
-            time_resolution,
+            time_resolution: TIME_RESOLUTION,
             object_id: path.as_str().into(),
             revision: self.revision.to_string(),
             replace_token: self.revision.to_string(),
@@ -136,12 +139,6 @@ impl MemoryState {
 pub struct RequestWatch(tokio::sync::watch::Receiver<u64>);
 
 impl RequestWatch {
-    /// How many requests have been attempted, which later waits count on
-    /// from.
-    pub fn current(&mut self) -> u64 {
-        *self.0.borrow_and_update()
-    }
-
     /// Resolves once another request is attempted; an error once the
     /// provider is gone.
     pub async fn changed(&mut self) -> Result<(), tokio::sync::watch::error::RecvError> {
@@ -209,7 +206,6 @@ pub struct MemoryProvider {
     peak_requests: Arc<std::sync::atomic::AtomicUsize>,
     account: Account,
     clock: ClockRef,
-    time_resolution: Duration,
     tokens: Arc<Mutex<Option<Arc<crate::HeldTokens>>>>,
     s3_key: Arc<Mutex<Option<S3Credentials>>>,
     state: Arc<Mutex<MemoryState>>,
@@ -299,7 +295,6 @@ impl MemoryStorage {
             peak_requests: owner.provider.peak_requests.clone(),
             account: Account::Recipient(email.to_ascii_lowercase()),
             clock: owner.provider.clock.clone(),
-            time_resolution: owner.provider.time_resolution,
             tokens: Arc::new(Mutex::new(None)),
             s3_key: Arc::new(Mutex::new(None)),
             state: owner.provider.state.clone(),
@@ -371,10 +366,6 @@ impl MemoryStorage {
     /// The key currently installed on this simulated provider connection.
     pub async fn s3_credentials(&self) -> Option<S3Credentials> {
         self.provider.s3_key.lock().await.clone()
-    }
-    /// The most recently installed S3 access-key id, without exposing its secret.
-    pub async fn s3_access_key_id(&self) -> Option<String> {
-        self.s3_credentials().await.map(|key| key.access_key_id)
     }
     /// Opened ranged responses, in order.
     pub async fn ranges(&self) -> Vec<ByteRange> {
@@ -659,7 +650,7 @@ impl ProviderOps for MemoryProvider {
             bytes: bytes.into(),
             stored_at: self.storage_time()?,
         };
-        let created = object.metadata(path, self.time_resolution);
+        let created = object.metadata(path);
         state.objects.insert(path.clone(), object);
         if std::mem::replace(&mut state.faults.lose_completion_reply, false)
             || state.faults.lose_reply_at.remove(path)
@@ -715,7 +706,7 @@ impl ProviderOps for MemoryProvider {
         if let Some(failure) = state.faults.status_failures.get(path) {
             return Err((*failure).into());
         }
-        Ok(state.objects.get(path).map(|object| object.metadata(path, self.time_resolution)))
+        Ok(state.objects.get(path).map(|object| object.metadata(path)))
     }
     async fn stream_object(
         &self,
@@ -750,7 +741,7 @@ impl ProviderOps for MemoryProvider {
                         now.duration_since(object.stored_at).is_some_and(|age| age > lag)
                     })
             })
-            .map(|(path, object)| object.metadata(path, self.time_resolution))
+            .map(|(path, object)| object.metadata(path))
             .collect::<Vec<_>>();
         drop(state);
         self.further_pages(MemoryRequest::List(prefix.clone()), objects.len()).await?;
