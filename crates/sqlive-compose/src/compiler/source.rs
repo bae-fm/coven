@@ -41,6 +41,10 @@ pub(crate) struct Call {
     pub(crate) exported: bool,
     /// The call's name, which names its file.
     pub(crate) name: String,
+    /// The call's `#[cfg(…)]` attributes, which every item of its file
+    /// carries too, so that a tool reading the compiled items sees under
+    /// which configuration the call compiles.
+    pub(crate) cfgs: Vec<Attribute>,
     /// What the call declares, or why its tokens declare nothing.
     pub(crate) parsed: Result<Parsed, HeaderError>,
 }
@@ -139,6 +143,12 @@ impl Walk<'_> {
                         module: module.clone(),
                         exported: self.private == 0,
                         name: name.unwrap_or_default(),
+                        cfgs: item
+                            .attrs
+                            .iter()
+                            .filter(|attribute| attribute.path().is_ident("cfg"))
+                            .cloned()
+                            .collect(),
                         parsed,
                     });
                 }

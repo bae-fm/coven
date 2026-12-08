@@ -1846,6 +1846,11 @@ it, and the line of the call's macro path, as in `{"file": "src/issues.rs",
 call that declared it: coven's unused-pub check reports a generated item at its
 call.
 
+Each item of a call's file carries the call's own `#[cfg(…)]` attributes. The
+call's `cfg` already decides whether the items compile, but rustc keeps no trace
+of it on what the call expands to, so a tool that reads the compiled items, such
+as coven's unused-pub check, reads the `cfg` on each item.
+
 **The compiler takes and returns values.** The compiler reads no file and no
 environment variable, and opens its in-memory database through sqlive, so it
 uses none of the capabilities in [coven's spec,

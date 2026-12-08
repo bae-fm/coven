@@ -53,7 +53,10 @@ pub fn compile_crate(input: Input<'_>) -> Result<Output, Vec<CompileError>> {
                         Parsed::Statement(header) => calls.push((call, header)),
                         Parsed::Choice(choice) => {
                             let path = fragment_path(&input.crate_name, &call.module, &choice.name);
-                            let code = generate::choice(choice, call.exported);
+                            let code = generate::under_cfgs(
+                                generate::choice(choice, call.exported),
+                                &call.cfgs,
+                            );
                             choice_files.push((format!("{}.rs", choice.name), code));
                             choice_files.push(call_file(&choice.name, &call.location));
                             choices.insert(path, choice.clone());
@@ -233,6 +236,7 @@ fn files(
             }
             let fragments = fields.iter().filter_map(|field| field.reading.fragment());
             named.extend(fragments.map(|path| registry.key(path)));
+            let code = generate::under_cfgs(code, &call.cfgs);
             [call_file(&header.name, &call.location), (format!("{}.rs", header.name), code)]
         })
         .collect();

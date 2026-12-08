@@ -1,5 +1,6 @@
 use super::{choice, fragment, read, ReadStatements, VariantStatement};
 use crate::compiler::choice::ChoiceParameter;
+use crate::compiler::crate_compile::tests::{code_of, compile_lib};
 use crate::compiler::header::{parse, parse_choice, CallKind, Parameter, RustType};
 use crate::compiler::model::{Field, FieldName, MacrosCrate, Reading};
 use quote::quote;
@@ -206,4 +207,45 @@ fn a_choice_is_an_enum_of_its_columns() {
     );
     assert!(choice(&sort, false).contains("pub (crate) enum Sort"));
     syn::parse_file(&exported).unwrap();
+}
+
+#[test]
+fn each_item_of_a_calls_file_carries_the_calls_cfg() {
+    let output = compile_lib(
+        r##"
+#[cfg(any(test, feature = "test-utils"))]
+#[doc = "Not a cfg."]
+sqlive_compose::read!(IssueTitle(issue: IssueId), r#"
+    SELECT i.title FROM issues AS i WHERE i.id = :issue
+"#);
+sqlive_compose::read!(ProjectName(project: String), r#"
+    SELECT p.name FROM projects AS p WHERE p.id = :project
+"#);
+"##,
+    )
+    .unwrap();
+    let cfgs_of = |name: &str| -> Vec<Vec<String>> {
+        let file = syn::parse_file(&code_of(&output, name)).unwrap();
+        file.items
+            .iter()
+            .map(|item| {
+                let attributes = match item {
+                    syn::Item::Struct(item) => &item.attrs,
+                    syn::Item::Impl(item) => &item.attrs,
+                    _ => panic!("a read generates structs and impls"),
+                };
+                attributes
+                    .iter()
+                    .filter(|attribute| attribute.path().is_ident("cfg"))
+                    .map(|attribute| quote!(#attribute).to_string())
+                    .collect()
+            })
+            .collect()
+    };
+    let cfgd = cfgs_of("IssueTitle.rs");
+    assert!(!cfgd.is_empty());
+    for cfgs in cfgd {
+        assert_eq!(cfgs, ["# [cfg (any (test , feature = \"test-utils\"))]"]);
+    }
+    assert!(cfgs_of("ProjectName.rs").iter().all(Vec::is_empty));
 }

@@ -116,6 +116,36 @@ fn visibility(exported: bool) -> TokenStream {
     }
 }
 
+/// `code` with `cfgs`, its call's `#[cfg(…)]` attributes, on each of its
+/// items. The call's own `cfg` already decides whether the items compile:
+/// rustc keeps no trace of a macro call's `cfg` on what the call expands to,
+/// so the items carry it for a tool that reads them, such as coven's
+/// unused-pub check.
+pub(crate) fn under_cfgs(code: String, cfgs: &[syn::Attribute]) -> String {
+    if cfgs.is_empty() || code.is_empty() {
+        return code;
+    }
+    let mut file = syn::parse_file(&code).expect("generated code is Rust");
+    for item in &mut file.items {
+        let attributes = match item {
+            syn::Item::Const(item) => &mut item.attrs,
+            syn::Item::Enum(item) => &mut item.attrs,
+            syn::Item::Fn(item) => &mut item.attrs,
+            syn::Item::Impl(item) => &mut item.attrs,
+            syn::Item::Macro(item) => &mut item.attrs,
+            syn::Item::Mod(item) => &mut item.attrs,
+            syn::Item::Static(item) => &mut item.attrs,
+            syn::Item::Struct(item) => &mut item.attrs,
+            syn::Item::Trait(item) => &mut item.attrs,
+            syn::Item::Type(item) => &mut item.attrs,
+            syn::Item::Use(item) => &mut item.attrs,
+            other => unreachable!("the compiler generates no such item: {}", quote!(#other)),
+        };
+        attributes.splice(0..0, cfgs.iter().cloned());
+    }
+    quote!(#file).to_string()
+}
+
 /// A fragment's type, which reads its columns. Its items are `pub` when
 /// `exported` and `pub(crate)` otherwise, as a read's are (`read`). The fields
 /// are `pub(crate)` either way, and the type derives no `PartialEq`, so rustc
