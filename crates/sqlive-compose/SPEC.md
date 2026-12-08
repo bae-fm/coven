@@ -1396,9 +1396,10 @@ so a later statement of the same write can see a child before its parent.
 The subquery finds the row when its `SELECT` returns the row whatever else the
 database contains. A query returns one of those rows in these cases:
 
-- A `FROM` item that reads the row's table returns it. A CTE, or a subquery in
-  `FROM`, returns the rows its `SELECT` returns, under the CTE's column list
-  where it has one. The probe takes a CTE that reads itself, a view and a table
+- A `FROM` item that reads the row's table returns it. A CTE, a subquery in
+  `FROM` or a view returns the rows its `SELECT` returns, under its column list
+  where it has one. A view's SQL names no row around the subquery. The probe
+  takes a CTE that reads itself, a view its parser can't read and a table
   function to return none of them.
 - A `SELECT` returns a row when, for one such row of each of its `FROM` items,
   every term that `AND` joins in its `ON`s and its `WHERE` is true. A term is

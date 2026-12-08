@@ -727,6 +727,38 @@ sqlive_compose::fragment!(Comment { number: i64 }, r#"
 }
 
 #[test]
+fn a_subquery_that_finds_its_row_through_a_view_takes_the_type_its_header_gives() {
+    let lib = r##"
+sqlive_compose::fragment!(Numbered with chosen(id TEXT, issue_id TEXT, written_at INTEGER) {
+    comment_id: sql, number: i64
+}, r#"
+    SELECT r.id AS comment_id,
+           row_number() OVER (PARTITION BY r.issue_id ORDER BY r.written_at) AS number
+    FROM chosen AS r
+"#);
+sqlive_compose::fragment!(Written { id: sql, issue_id: sql, written_at: sql }, r#"
+    SELECT o.id, o.issue_id, o.written_at FROM comments AS o
+"#);
+sqlive_compose::fragment!(Comment { number: i64 }, r#"
+    SELECT c.id,
+           (SELECT n.number
+            FROM @crate::Numbered(chosen: (SELECT w.* FROM @crate::Written AS w
+                                           WHERE w.issue_id = c.issue_id)) AS n
+            WHERE n.comment_id = c.id) AS number,
+           (SELECT p.name FROM people AS p WHERE p.id = c.author_id) AS name
+    FROM comments AS c
+"#);
+"##;
+    assert_eq!(types_of(lib, "Comment"), ["id: String", "number: i64", "name: String"]);
+    let filtered = lib.replace("FROM comments AS o\n", "FROM comments AS o WHERE o.body <> ''\n");
+    assert_ne!(filtered, lib);
+    assert_eq!(
+        messages(compile_lib(&filtered)),
+        ["src/lib.rs:12:1: number can be NULL, and the header types it i64, which holds no NULL"]
+    );
+}
+
+#[test]
 fn two_columns_with_one_name_fail() {
     let output =
         compile_lib(r##"sqlive_compose::fragment!(Same { a: i64 }, r#"SELECT 1 AS a, 2 AS a"#);"##);

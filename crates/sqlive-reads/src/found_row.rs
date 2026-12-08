@@ -11,7 +11,7 @@
 //! keys on, and coven keeps them holding by each commit.
 //!
 //! A query holds such a row when it can't leave it out: its FROM items read
-//! the row's table, or queries that hold the row, and each term of its WHERE
+//! the row's table, or queries that hold the row, views among them, and each term of its WHERE
 //! and of its joins is an equality between two columns that equal the same
 //! column of the item around, one that holds no NULL.
 
@@ -335,6 +335,22 @@ impl Analysis<'_> {
         }
     }
 
+    /// The rows the rules know the view `stored` holds: those its SELECT
+    /// holds, under its column list where it has one. A view's SQL names no
+    /// row around the subquery.
+    fn held_view(&self, stored: &str, walk: &Walk<'_>) -> rusqlite::Result<Vec<Held>> {
+        let scope = Scope { between: Vec::new(), sees_around: false };
+        let read = self.schema.read_view(stored, |names, select| {
+            let names = names.map(crate::sql::column_list_names);
+            let rows = self.held(select, &Ctes::default(), walk, &scope)?;
+            Ok(rows.into_iter().map(|row| renamed(row, names.as_deref())).collect())
+        })?;
+        Ok(read.unwrap_or_else(|why| {
+            tracing::debug!(view = stored, %why, "the parser can't read a view's rows");
+            Vec::new()
+        }))
+    }
+
     /// The rows the rules know the FROM item `table` holds.
     fn held_item<'a>(
         &self,
@@ -364,6 +380,9 @@ impl Analysis<'_> {
                         .into_iter()
                         .map(|row| renamed(row, names.as_deref()))
                         .collect());
+                }
+                if let Some((stored, "view")) = self.schema.object(&name.name) {
+                    return self.held_view(stored, walk);
                 }
                 let Some((stored, "table")) = self.schema.object(&name.name) else {
                     return Ok(Vec::new());

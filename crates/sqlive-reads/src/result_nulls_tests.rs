@@ -33,7 +33,10 @@ CREATE TABLE cards (
     tag TEXT NOT NULL REFERENCES tags (name),
     FOREIGN KEY (list_id, board_id) REFERENCES lists (id, board_id)
 ) STRICT;
-CREATE TABLE stickers (id TEXT NOT NULL PRIMARY KEY, board_id TEXT NOT NULL REFERENCES boards (gone)) STRICT;";
+CREATE TABLE stickers (id TEXT NOT NULL PRIMARY KEY, board_id TEXT NOT NULL REFERENCES boards (gone)) STRICT;
+CREATE VIEW board_rows AS SELECT x.id, x.title FROM boards AS x;
+CREATE VIEW titled_boards AS SELECT x.id, x.title FROM boards AS x WHERE x.title <> '';
+CREATE VIEW list_rows AS SELECT l.id, l.board_id, l.position FROM lists AS l;";
 
 /// Whether the probe says of each column of `sql` that no row of the
 /// statement holds NULL in it.
@@ -256,6 +259,34 @@ fn a_subquery_finds_the_row_around_it_through_a_join_on_a_two_column_key() {
                       WHERE placed.card_id = c.id)
                FROM cards AS c";
     assert_eq!(first_column_selects(sql), [SelectNull::Never]);
+}
+
+#[test]
+fn a_subquery_finds_the_row_around_it_through_a_view() {
+    let sql = "SELECT (SELECT r.title FROM board_rows AS r WHERE r.id = b.id) FROM boards AS b";
+    assert_eq!(first_column_selects(sql), [SelectNull::Never]);
+}
+
+#[test]
+fn a_subquery_finds_the_row_around_it_through_a_views_column_list() {
+    let sql = "SELECT (SELECT n.called FROM named AS n WHERE n.person = p.id) FROM people AS p";
+    assert_eq!(first_column_selects(sql), [SelectNull::Never]);
+}
+
+#[test]
+fn a_subquery_finds_the_parent_of_the_row_around_it_through_a_view_in_a_cte() {
+    let sql = "SELECT (WITH mine(id, board_id, position) AS (
+                          SELECT r.* FROM list_rows AS r WHERE r.board_id = c.board_id)
+                      SELECT m.position FROM mine AS m
+                      WHERE m.id = c.list_id AND m.board_id = c.board_id)
+               FROM cards AS c";
+    assert_eq!(first_column_selects(sql), [SelectNull::Never]);
+}
+
+#[test]
+fn a_subquery_through_a_view_that_can_leave_its_row_out_can_give_null() {
+    let sql = "SELECT (SELECT r.title FROM titled_boards AS r WHERE r.id = b.id) FROM boards AS b";
+    assert_eq!(first_column_selects(sql), [SelectNull::Value]);
 }
 
 #[test]
