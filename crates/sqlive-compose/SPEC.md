@@ -267,7 +267,22 @@ result column that returns it, as in its own `ORDER BY`, or when a
 statement that spreads the fragment names it, as `alias.column` of the
 spread's alias or as a bare name. A fragment that returns a spread's columns
 with `alias.*` or `*` returns the column too, so a statement that names it of
-that fragment names it:
+that fragment names it. Some spreads hand on their columns with no name:
+
+- A spread that stands as a value, such as `SET number = @issues::NextNumber`
+  or `json(@labels::IssueLabels(parent: i))`, gives its column by its place, and so
+  does a spread that a relation's argument holds, at any depth, whose columns
+  the relation takes in order under its own names. Such a spread names every
+  column of its fragment.
+- A CTE or a subquery that selects a spread's columns with `alias.*` or `*`,
+  such as `WITH picks AS (SELECT picked.* FROM @issues::Picked AS picked)`,
+  passes them on under its own alias, so a statement whose SQL names the
+  column under any qualifier, as `pick.issue_id`, names it. When a spread's
+  argument in that statement selects with `*`, such as
+  `chosen: (SELECT * FROM picks)`, the CTE's columns reach a relation in order,
+  and the statement names every column the star passes on.
+
+The check reports a column that none of these names:
 
 ```text
 issues/src/lib.rs:40:1: issues::RankedIssues declares rank for SQL alone, and no statement names it: remove the column, or give it a field
@@ -1755,9 +1770,10 @@ the build. When everything passes, it returns:
   or DELETE changes, so a tool that checks which tables a crate's calls read
   takes the compiler's own list and finds the calls, reads the SQL and names the
   tables by no rule of its own. Each call also gives its Rust path from its
-  crate's name, each spread its SQL writes, with the fragment's path and the
-  spread's alias, and, of a fragment, the columns its header declares for SQL
-  alone. A module marked
+  crate's name, each spread its SQL writes, with the fragment's path, the
+  spread's alias and whether it stands as a FROM item, each spread a
+  relation's argument writes, and, of a fragment, the columns its header
+  declares for SQL alone. A module marked
   `#[cfg(test)]` is not walked, and its calls are not reported;
 - the setup step's schema fingerprint, whole (`fingerprint`) and in pieces
   (`pieces`): one piece of the database before the setup, one for each function

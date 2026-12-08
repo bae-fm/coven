@@ -19,7 +19,7 @@ use super::model::{Class, Field, MacrosCrate, Reading, Record};
 use super::record::{self, Resolved};
 use super::rename;
 use super::source::Call;
-use super::spread::{self, record_prefix, Place, Placed, Registry, Spreads};
+use super::spread::{self, record_prefix, Expansion, Place, Placed, Registry, Spreads};
 use super::write;
 
 /// What compiling a call needs of the crate it is in.
@@ -459,18 +459,23 @@ fn compile_query(
         }
         HeaderKind::Write => unreachable!("a write compiles in compile_write"),
     };
-    Ok((query, warnings, reported(&expansion.placed)))
+    Ok((query, warnings, reported(&expansion)))
 }
 
-/// The spreads `placed`, as the call's report gives them.
-fn reported(placed: &[Placed]) -> Vec<ReportedSpread> {
-    placed
-        .iter()
-        .map(|spread| ReportedSpread {
-            fragment: spread.record.path.clone(),
-            alias: spread.alias.clone(),
-        })
-        .collect()
+/// The spreads of `expansion`, as the call's report gives them: those it
+/// placed, then those its relations' arguments spread.
+fn reported(expansion: &Expansion) -> Vec<ReportedSpread> {
+    let placed = expansion.placed.iter().map(|spread| ReportedSpread {
+        fragment: spread.record.path.clone(),
+        alias: spread.alias.clone(),
+        in_from: spread.in_from,
+    });
+    let in_arguments = expansion.in_arguments.iter().map(|fragment| ReportedSpread {
+        fragment: fragment.clone(),
+        alias: None,
+        in_from: false,
+    });
+    placed.chain(in_arguments).collect()
 }
 
 /// Compile the write `call`, whose header is `header`. It has no relations
@@ -517,7 +522,7 @@ fn compile_write(
         product: Product::Statement { code, fields },
         warnings: Vec::new(),
         reads: own_reads(header),
-        spreads: reported(&expansion.placed),
+        spreads: reported(&expansion),
         record: None,
     })
 }

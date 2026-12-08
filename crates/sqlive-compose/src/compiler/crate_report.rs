@@ -7,7 +7,7 @@ use std::fmt;
 
 use super::core;
 use super::header::{CallKind, Declared, Header};
-use super::lex::{self, Token};
+use super::lex::{self, Kind, Token};
 use super::model::Manifest;
 use super::source::Call;
 use super::{Cause, CompileError, Location};
@@ -47,6 +47,9 @@ pub struct ReportedSpread {
     /// The name the SQL gives its rows, lowercase: none for a spread that
     /// stands as a relation's rows.
     pub alias: Option<String>,
+    /// Whether it stands as a FROM item. Elsewhere, as a value or as a
+    /// relation's rows, the SQL around it takes its columns by position.
+    pub in_from: bool,
 }
 
 impl CompiledCall {
@@ -159,8 +162,22 @@ fn named(
     }
     for call in calls {
         for spread in call.spreads.iter().filter(|spread| spread.fragment == fragment.path) {
+            // A value or a relation's rows takes every column by position.
+            if !spread.in_from {
+                return true;
+            }
             let tokens = lex::tokens(&call.sql);
-            if names_of_spread(&call.sql, &tokens, spread.alias.as_deref(), column) {
+            let alias = spread.alias.as_deref();
+            if names_of_spread(&call.sql, &tokens, alias, column) {
+                return true;
+            }
+            // A CTE or a subquery that selects the spread's columns with a
+            // star passes them on under its own alias, or by position into a
+            // relation's rows when a spread's argument selects a star.
+            if stars_inside(&call.sql, &tokens, alias)
+                && (star_in_argument(&call.sql, &tokens)
+                    || tokens.iter().any(|token| is_name(&call.sql, token, column)))
+            {
                 return true;
             }
             let passes_on = call.kind == CallKind::Fragment
@@ -209,6 +226,44 @@ fn names_of_spread(sql: &str, tokens: &[Token], alias: Option<&str>, column: &st
                 alias.is_some() && qualifier.as_deref() == alias
             }
         }
+    })
+}
+
+/// Whether `sql` selects with a star below its own result columns: `alias.*`
+/// of the spread `alias` anywhere, or a `*` after a `SELECT` that isn't the
+/// statement's first, as in a CTE or a subquery.
+fn stars_inside(sql: &str, tokens: &[Token], alias: Option<&str>) -> bool {
+    let first_select = tokens.iter().position(|token| token.is_word(sql, "select"));
+    tokens.iter().enumerate().any(|(index, token)| {
+        if !token.is_symbol(sql, '*') || index == 0 {
+            return false;
+        }
+        let before = &tokens[index - 1];
+        if before.is_symbol(sql, '.') {
+            let qualifier = index.checked_sub(2).and_then(|at| tokens[at].name(sql));
+            return alias.is_some() && qualifier.as_deref() == alias;
+        }
+        let select = ["select", "distinct", "all"].iter().any(|word| before.is_word(sql, word));
+        select && Some(index - 1) != first_select
+    })
+}
+
+/// Whether a spread's arguments in `sql` select with a star, as a
+/// relation's rows such as `(SELECT * FROM picks)`.
+fn star_in_argument(sql: &str, tokens: &[Token]) -> bool {
+    tokens.iter().enumerate().any(|(index, token)| {
+        let opens = tokens.get(index + 1).is_some_and(|open| open.is_symbol(sql, '('));
+        if token.kind != Kind::Marker || !opens {
+            return false;
+        }
+        let close = core::matching(sql, tokens, index + 1)
+            .expect("a spread's arguments close in SQL that compiled");
+        (index + 2..close).any(|at| {
+            tokens[at].is_symbol(sql, '*')
+                && ["select", "distinct", "all"]
+                    .iter()
+                    .any(|word| tokens[at - 1].is_word(sql, word))
+        })
     })
 }
 

@@ -93,6 +93,10 @@ pub(crate) struct Placed {
     pub(crate) record: Record,
     /// How it stands.
     pub(crate) place: Place,
+    /// Whether it stands as a FROM item, whose columns a statement names by
+    /// the spread's alias. Elsewhere, as a value or as a relation's rows, the
+    /// SQL around it takes its columns by position.
+    pub(crate) in_from: bool,
 }
 
 /// A call's SQL with its spreads expanded.
@@ -107,6 +111,17 @@ pub(crate) struct Expansion {
     /// writes and none of its fragments' SQL: each spread is a subquery of
     /// its relations' arguments, and each `@parent.column` is NULL.
     pub(crate) own: String,
+    /// The path of each fragment that a relation's argument spreads, at any
+    /// depth, whose columns the relation takes by position.
+    pub(crate) in_arguments: Vec<String>,
+}
+
+/// What a spread's relations' arguments write.
+struct Arguments {
+    /// The own SQL of each argument (`Expansion::own`).
+    own: Vec<String>,
+    /// The path of each fragment they spread, at any depth.
+    fragments: Vec<String>,
 }
 
 /// What expanding a call's spreads reads: the fragments it may spread, the
@@ -159,7 +174,8 @@ pub(crate) fn expand(
     let mut stands = Vec::new();
     let mut added = Vec::new();
     let mut own = Vec::new();
-    let mut placed = Vec::new();
+    let mut spread = Vec::new();
+    let mut in_arguments = Vec::new();
     let mut index = 0;
     while index < tokens.len() {
         let token = &tokens[index];
@@ -210,22 +226,33 @@ pub(crate) fn expand(
         let alias = alias_at(sql, &tokens, next, tokens.len()).map(|(alias, _)| alias);
         let first = entries.len();
         let (stand, place, relations) = instantiate(spreads, entries, record, &arguments)?;
+        in_arguments.extend(relations.fragments);
+        let relations = relations.own;
         stands.push((token.range.start..end, stand));
         added.push(first..entries.len());
         let written: String = relations.iter().map(|relation| format!(", {relation}")).collect();
         own.push((token.range.start..end, format!("(SELECT 1{written})")));
-        placed.push(Placed { alias, record: record.clone(), place });
+        spread.push((alias, record.clone(), place));
         index = next;
     }
-    let edits = written(sql, stands);
+    let (edits, in_from) = written(sql, stands);
+    let placed = spread
+        .into_iter()
+        .zip(in_from)
+        .map(|((alias, record, place), in_from)| Placed { alias, record, place, in_from })
+        .collect();
     let own = lex::apply(sql, &own);
-    Ok(Expansion { sql: lex::apply(sql, &edits), placed, edits, added, own })
+    Ok(Expansion { sql: lex::apply(sql, &edits), placed, edits, added, own, in_arguments })
 }
 
 /// The edits that replace each spread of `sql` with what stands for it, a
 /// name where it is a FROM item, and elsewhere a value: a subquery that reads
-/// the name, or the spread's own subquery.
-fn written(sql: &str, stands: Vec<(Range<usize>, Stand)>) -> Vec<(Range<usize>, String)> {
+/// the name, or the spread's own subquery. With them, whether each spread
+/// stands as a FROM item.
+fn written(
+    sql: &str,
+    stands: Vec<(Range<usize>, Stand)>,
+) -> (Vec<(Range<usize>, String)>, Vec<bool>) {
     let text = |stand: &Stand| match stand {
         Stand::Name(text) | Stand::Subquery(text) => text.clone(),
     };
@@ -243,11 +270,13 @@ fn written(sql: &str, stands: Vec<(Range<usize>, Stand)>) -> Vec<(Range<usize>, 
     let mut start = 0;
     let mut before = 0;
     let mut written = Vec::new();
+    let mut in_from = Vec::new();
     for (range, stand) in stands {
         start += range.start - before;
         before = range.end;
         let at = start;
         start += text(&stand).len();
+        in_from.push(tables.contains(&at));
         let text = match stand {
             Stand::Name(name) if !tables.contains(&at) => format!("(SELECT * FROM {name})"),
             Stand::Name(name) => name,
@@ -255,7 +284,7 @@ fn written(sql: &str, stands: Vec<(Range<usize>, Stand)>) -> Vec<(Range<usize>, 
         };
         written.push((range, text));
     }
-    written
+    (written, in_from)
 }
 
 fn arguments_of(
@@ -313,7 +342,7 @@ fn instantiate(
     entries: &mut Entries,
     record: &Record,
     arguments: &[Argument],
-) -> Result<(Stand, Place, Vec<String>), Cause> {
+) -> Result<(Stand, Place, Arguments), Cause> {
     let fragment = record.path.clone();
     for (position, argument) in arguments.iter().enumerate() {
         let known = argument.name == "parent"
@@ -371,6 +400,7 @@ fn instantiate(
     let mut inline = Vec::new();
     let mut inline_names = BTreeSet::new();
     let mut written = Vec::new();
+    let mut fragments = Vec::new();
     for relation in &record.relations {
         let argument = find(&relation.name).ok_or_else(|| Cause::MissingRelation {
             fragment: fragment.clone(),
@@ -381,6 +411,8 @@ fn instantiate(
         let expansion = expand(spreads, entries, false, &argument.value)?;
         let rows = rows_of(&expansion).ok_or_else(bad)?;
         written.push(expansion.own);
+        fragments.extend(expansion.placed.iter().map(|placed| placed.record.path.clone()));
+        fragments.extend(expansion.in_arguments.iter().cloned());
         let local = renamed(&prefix, &relation.name);
         let columns: Vec<String> = relation.columns.iter().map(|(name, _)| name.clone()).collect();
         let name = if reads_around(spreads.probe, entries, &rows) {
@@ -406,8 +438,9 @@ fn instantiate(
         Some((_, parent, table)) => Place::Value { parent: parent.clone(), table: table.clone() },
         None => Place::Table,
     };
+    let given = Arguments { own: written, fragments };
     let body = match &record.class {
-        Class::View { name } => return Ok((Stand::Name(name.clone()), place, written)),
+        Class::View { name } => return Ok((Stand::Name(name.clone()), place, given)),
         Class::Entry(body) | Class::Inline(body) => body,
     };
     for need in &body.needs {
@@ -430,13 +463,13 @@ fn instantiate(
         }
         let holes: Vec<String> = body.inline.iter().map(|fresh| fresh.prefix.clone()).collect();
         let name = entries.add(&prefix, None, &remap(&sql, &names), &holes);
-        return Ok((Stand::Name(name), place, written));
+        return Ok((Stand::Name(name), place, given));
     }
     for fresh in &body.inline {
         names.insert(fresh.name.to_ascii_lowercase(), entries.fresh(&fresh.prefix));
     }
     let subquery = format!("({})", with_ctes(&inline, &remap(&sql, &names)));
-    Ok((Stand::Subquery(subquery), place, written))
+    Ok((Stand::Subquery(subquery), place, given))
 }
 
 /// The SELECT of the rows that a relation's argument gives once `expansion`

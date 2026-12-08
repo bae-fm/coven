@@ -62,7 +62,11 @@ fn each_call_reports_its_spreads_and_its_columns_for_sql_alone() {
     assert_eq!(everyone.path, "tracker::Everyone");
     assert_eq!(
         everyone.spreads,
-        [ReportedSpread { fragment: "tracker::Named".into(), alias: Some("named".into()) }]
+        [ReportedSpread {
+            fragment: "tracker::Named".into(),
+            alias: Some("named".into()),
+            in_from: true,
+        }]
     );
     assert_eq!(output.calls[1].sql_alone, ["person_id"]);
 }
@@ -123,4 +127,66 @@ fn a_complete_fragments_columns_for_sql_alone_are_skipped() {
     let people = compile("people", &[("src/lib.rs", &complete)], &[]).unwrap();
     assert!(people.calls[1].sql_alone.is_empty());
     assert!(unread_sql_columns(&[people.manifest]).unwrap().is_empty());
+}
+
+/// The columns for SQL alone that no statement of the one crate whose
+/// `src/lib.rs` is `lib` names.
+fn unread_in(lib: &str) -> Vec<String> {
+    unread(&[compile("tracker", &[("src/lib.rs", lib)], &[]).unwrap().manifest])
+}
+
+#[test]
+fn a_value_spread_names_its_fragments_column() {
+    let lib = r##"
+sqlive_compose::fragment!(NextNumber { next: sql }, r#"
+    SELECT coalesce(max(i.number) + 1, 1) AS next FROM issues AS i
+"#);
+sqlive_compose::write!(Renumber(id: String), r#"
+    UPDATE issues SET number = @crate::NextNumber WHERE id = :id
+"#);
+"##;
+    assert!(unread_in(lib).is_empty());
+}
+
+#[test]
+fn a_relations_rows_name_their_fragments_columns() {
+    let lib = r##"
+sqlive_compose::fragment!(Chosen { issue_id: sql }, r#"SELECT i.id AS issue_id FROM issues AS i"#);
+sqlive_compose::fragment!(Counted with chosen(issue_id TEXT) { uses: i64 }, r#"
+    SELECT count(*) AS uses FROM chosen
+"#);
+sqlive_compose::read!(ChosenCount, r#"
+    SELECT counted.* FROM @crate::Counted(chosen: @crate::Chosen) AS counted
+"#);
+"##;
+    assert!(unread_in(lib).is_empty());
+}
+
+#[test]
+fn a_cte_over_a_spread_passes_its_columns_on_under_its_own_alias() {
+    let lib = r##"
+sqlive_compose::fragment!(Picked { issue_id: sql }, r#"SELECT i.id AS issue_id, i.title FROM issues AS i"#);
+sqlive_compose::read!(PickedTitles, r#"
+    WITH picks AS (SELECT picked.* FROM @crate::Picked AS picked)
+    SELECT i.title FROM issues AS i JOIN picks AS pick ON pick.issue_id = i.id
+"#);
+"##;
+    assert!(unread_in(lib).is_empty());
+    let unnamed = lib.replace("pick.issue_id = i.id", "pick.title = i.title");
+    assert_eq!(unread_in(&unnamed).len(), 1);
+}
+
+#[test]
+fn a_cte_over_a_spread_passes_its_columns_on_into_a_relations_rows() {
+    let lib = r##"
+sqlive_compose::fragment!(Picked { issue_id: sql }, r#"SELECT i.id AS issue_id FROM issues AS i"#);
+sqlive_compose::fragment!(Counted with chosen(id TEXT) { uses: i64 }, r#"
+    SELECT count(*) AS uses FROM chosen
+"#);
+sqlive_compose::read!(PickedCount, r#"
+    WITH picks AS (SELECT picked.* FROM @crate::Picked AS picked)
+    SELECT counted.* FROM @crate::Counted(chosen: (SELECT * FROM picks)) AS counted
+"#);
+"##;
+    assert!(unread_in(lib).is_empty());
 }
