@@ -26,8 +26,8 @@ use std::cell::Cell;
 use rusqlite::Connection;
 use sqlite3_parser::{
     ast::{
-        As, Cmd, Expr, FromClause, JoinConstraint, JoinOperator, JoinType, Literal, Name,
-        OneSelect, QualifiedName, ResultColumn, Select, SelectTable, Stmt,
+        Cmd, Expr, FromClause, JoinConstraint, JoinOperator, JoinType, Literal, Name, OneSelect,
+        QualifiedName, ResultColumn, Select, SelectTable, Stmt,
     },
     lexer::sql::Parser,
     Bump, FallibleIterator,
@@ -669,12 +669,6 @@ impl Analysis<'_> {
         ctes: &Ctes<'a>,
         items: &mut Vec<Item>,
     ) -> rusqlite::Result<()> {
-        let alias_or = |alias: &Option<As<'_>>, name: Option<&Name<'_>>| {
-            alias
-                .as_ref()
-                .map(crate::sql::alias_name)
-                .or_else(|| name.map(|name| crate::sql::name(name.0).to_ascii_lowercase()))
-        };
         let derived = |qualifier, columns| Item {
             qualifier,
             columns,
@@ -686,8 +680,8 @@ impl Analysis<'_> {
             stored: None,
         };
         match table {
-            SelectTable::Table(name, alias, _) => {
-                let qualifier = alias_or(alias, Some(&name.name));
+            SelectTable::Table(name, _, _) => {
+                let qualifier = qualifier(table);
                 let cte = name.db_name.is_none().then(|| ctes.named(&name.name)).flatten();
                 let item = match cte {
                     Some(declared) => derived(qualifier, self.cte(declared, ctes)?),
@@ -695,21 +689,21 @@ impl Analysis<'_> {
                 };
                 items.push(item);
             }
-            SelectTable::TableCall(name, _, alias) => {
+            SelectTable::TableCall(name, _, _) => {
                 // A table function's arguments choose its rows, and any of
                 // its columns can be NULL.
                 let columns = self.any_nulls(&crate::sql::name(name.name.0))?;
-                items.push(derived(alias_or(alias, Some(&name.name)), columns));
+                items.push(derived(qualifier(table), columns));
             }
-            SelectTable::Select(select, alias) => {
+            SelectTable::Select(select, _) => {
                 let columns = self.select(select, ctes)?;
-                items.push(derived(alias_or(alias, None), columns));
+                items.push(derived(qualifier(table), columns));
             }
-            SelectTable::Sub(inner, alias) => {
+            SelectTable::Sub(inner, _) => {
                 let first = items.len();
                 self.from(inner, ctes, items)?;
                 // Under an alias, the join's rows are a subquery's.
-                if let Some(alias) = alias_or(alias, None) {
+                if let Some(alias) = qualifier(table) {
                     let columns = star_columns(&items[first..]);
                     items.truncate(first);
                     items.push(derived(Some(alias), columns));
@@ -820,6 +814,20 @@ impl Analysis<'_> {
         }
         Ok(item)
     }
+}
+
+/// The name, lowercase, that qualifies the columns of the FROM item `table`:
+/// its alias, or else the name of the table or table function it reads.
+fn qualifier(table: &SelectTable<'_>) -> Option<String> {
+    let (alias, name) = match table {
+        SelectTable::Table(name, alias, _) => (alias, Some(&name.name)),
+        SelectTable::TableCall(name, _, alias) => (alias, Some(&name.name)),
+        SelectTable::Select(_, alias) | SelectTable::Sub(_, alias) => (alias, None),
+    };
+    alias
+        .as_ref()
+        .map(crate::sql::alias_name)
+        .or_else(|| name.map(|name| crate::sql::name(name.0).to_ascii_lowercase()))
 }
 
 /// `columns` under `names`, a column list that SQLite holds to their length.

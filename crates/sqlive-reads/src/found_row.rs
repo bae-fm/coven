@@ -20,7 +20,7 @@ use sqlite3_parser::ast::{
     ResultColumn, Select, SelectTable,
 };
 
-use super::{column_name, Analysis};
+use super::{column_name, qualifier, Analysis};
 use crate::derived::Ctes;
 use crate::schema_objects::DeclaredForeignKey;
 use crate::schema_probe::{schema_column, table_column_never_null};
@@ -395,19 +395,6 @@ impl Analysis<'_> {
             SelectTable::TableCall(..) | SelectTable::Sub(..) => Ok(Vec::new()),
         }
     }
-}
-
-/// The name, lowercase, that qualifies the columns of the FROM item `table`.
-fn qualifier(table: &SelectTable<'_>) -> Option<String> {
-    let (alias, name) = match table {
-        SelectTable::Table(name, alias, _) => (alias, Some(&name.name)),
-        SelectTable::TableCall(name, _, alias) => (alias, Some(&name.name)),
-        SelectTable::Select(_, alias) | SelectTable::Sub(_, alias) => (alias, None),
-    };
-    alias
-        .as_ref()
-        .map(crate::sql::alias_name)
-        .or_else(|| name.map(|name| crate::sql::name(name.0).to_ascii_lowercase()))
 }
 
 /// `row` under the names of a CTE's column list, when it has one.
