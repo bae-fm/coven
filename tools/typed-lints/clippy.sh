@@ -118,4 +118,6 @@ export RUSTC_WORKSPACE_WRAPPER="$wrapper" CLIPPY_ARGS="$clippy_args"
 {
     scripts/cargo.sh check "${cargo_args[@]}" "$messages"
     (cd "$app" && scripts/cargo.sh check --workspace --all-targets "${patches[@]}" "$messages")
+    # The roots go in the order of the builds: the report reads each build's
+    # records of the crates under its own root.
 } | "$report" "$PWD" "$app"

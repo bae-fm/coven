@@ -10,31 +10,29 @@
 //!
 //! Several roots take the crates of each of those workspaces as one
 //! workspace's. The input is then the messages of one build of each whole
-//! workspace, one after the other, each with the roots in
+//! workspace, in the order of the roots, each with the roots in
 //! `TYPED_LINTS_UNUSED_PUB_ROOTS`, as `clippy.sh --unused-pub --with <root>`
 //! runs them: a build of an app that compiles coven's crates from a local
 //! checkout compiles only the libraries the app uses, and coven's own build
-//! records the uses of its tests and tools.
-//!
-//! A crate's record comes from whichever build recorded it. cargo runs the
-//! typed lints' wrapper only on a build's workspace members, so the app's
-//! build compiles coven's crates without it and writes them no records;
-//! coven's own build records each of them. A crate that no build recorded
-//! stops the report.
+//! records the uses of its tests and tools. Each build records only its own
+//! workspace's crates, since cargo runs the typed lints' wrapper only on a
+//! build's workspace members, so the report reads a build's records of the
+//! crates under that build's root alone: the app's build compiles coven's
+//! crates without the wrapper, and coven's own build records them.
 //!
 //! It exits with 0 once it has printed the list, empty or not: the list
 //! reports and fails nothing. It exits with 1 when a build failed or the
-//! input holds fewer builds than roots, as when a build stopped before it
-//! started, and 2 when a workspace crate's record is missing or unreadable,
-//! as it is when the crate compiled without the typed lints' driver.
+//! input holds another number of builds than roots, as when a build stopped
+//! before it started, and 2 when a workspace crate's record is missing or
+//! unreadable, as it is when the crate compiled without the typed lints'
+//! driver.
 
-use std::collections::BTreeMap;
-use std::io::{BufRead, ErrorKind};
+use std::io::BufRead;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use serde_json::Value;
-use unused_pub::{Record, RecordError, Verdict, findings, record_file};
+use unused_pub::{Record, Verdict, findings, record_file};
 
 fn main() -> ExitCode {
     let arguments = std::env::args_os().skip(1).collect::<Vec<_>>();
@@ -55,7 +53,7 @@ fn main() -> ExitCode {
             }
         }
     }
-    let mut compiles = Vec::new();
+    let mut records = Vec::new();
     // Whether each build finished, and every one succeeded.
     let mut builds = 0;
     let mut succeeded = true;
@@ -71,8 +69,8 @@ fn main() -> ExitCode {
                     eprint!("{rendered}");
                 }
             }
-            Some("compiler-artifact") => match workspace_compile(&roots, &message) {
-                Ok(compile) => compiles.extend(compile),
+            Some("compiler-artifact") => match own_record(roots.get(builds), &message) {
+                Ok(record) => records.extend(record),
                 Err(error) => {
                     eprintln!("typed lints: cargo's artifact message {error}");
                     return ExitCode::from(2);
@@ -85,16 +83,24 @@ fn main() -> ExitCode {
             _ => {}
         }
     }
-    if builds < roots.len() || !succeeded {
+    if builds != roots.len() || !succeeded {
         return ExitCode::FAILURE;
     }
-    let read = match read_records(compiles) {
-        Ok(read) => read,
-        Err(error) => {
-            eprintln!("typed lints: {error}");
-            return ExitCode::from(2);
+    let mut read = Vec::new();
+    for (crate_name, file) in records {
+        match Record::read(&file) {
+            Ok(record) => read.push(record),
+            Err(error) => {
+                eprintln!(
+                    "typed lints: the unused-pub record of the crate {crate_name} ({}) {error}: \
+                     lint the workspace with the typed lints' driver, as \
+                     tools/typed-lints/clippy.sh does",
+                    file.display()
+                );
+                return ExitCode::from(2);
+            }
         }
-    };
+    }
     let findings = findings(&read);
     let mut crate_name = None;
     for finding in &findings {
@@ -119,61 +125,18 @@ fn main() -> ExitCode {
     ExitCode::SUCCESS
 }
 
-/// A compile of a workspace crate that a build compiled or found fresh.
-struct Compile {
-    /// What the compile builds: the package's manifest, the target's kinds
-    /// and name, and whether it is the target's tests. Two builds that
-    /// compile one crate give the same unit.
-    unit: (PathBuf, String, String, bool),
-    /// The crate's name, as Rust names it.
-    crate_name: String,
-    /// The record file of the compile.
-    record: PathBuf,
-}
-
-/// The records of `compiles`: for each unit, the record of each compile that
-/// wrote one. A unit that no compile recorded, or a record that can't be
-/// read, is an error.
-fn read_records(compiles: Vec<Compile>) -> Result<Vec<Record>, String> {
-    let mut units: BTreeMap<_, Vec<Compile>> = BTreeMap::new();
-    for compile in compiles {
-        units.entry(compile.unit.clone()).or_default().push(compile);
-    }
-    let mut read = Vec::new();
-    for compiles in units.into_values() {
-        let before = read.len();
-        for compile in &compiles {
-            match Record::read(&compile.record) {
-                Ok(record) => read.push(record),
-                Err(RecordError::Read(error)) if error.kind() == ErrorKind::NotFound => {}
-                Err(error) => {
-                    return Err(format!(
-                        "the unused-pub record of the crate {} ({}) {error}",
-                        compile.crate_name,
-                        compile.record.display()
-                    ));
-                }
-            }
-        }
-        if read.len() == before {
-            let compile = &compiles[0];
-            return Err(format!(
-                "no build recorded the crate {} ({} has no unused-pub record): lint the \
-                 workspace with the typed lints' driver, as tools/typed-lints/clippy.sh does",
-                compile.crate_name,
-                compile.record.display()
-            ));
-        }
-    }
-    Ok(read)
-}
-
-/// The compile that the artifact message `message` names, when it is of the
-/// crate of a workspace under one of `roots`, a build script's among them:
-/// cargo compiles a workspace member's build script through the wrapper too,
-/// and it uses the workspace's items as other code does. A message without
-/// what cargo writes in every artifact message is an error.
-fn workspace_compile(roots: &[PathBuf], message: &Value) -> Result<Option<Compile>, String> {
+/// The crate's name and the record file of the compile that the artifact
+/// message `message` names, when it is the crate of the workspace under
+/// `root`, the root of the build the message is part of, a build script's
+/// among them: cargo compiles a workspace member's build script through the
+/// wrapper too, and it uses the workspace's items as other code does. None
+/// for a message of a build past the last root. A message without what cargo
+/// writes in every artifact message is an error.
+fn own_record(
+    root: Option<&PathBuf>,
+    message: &Value,
+) -> Result<Option<(String, PathBuf)>, String> {
+    let Some(root) = root else { return Ok(None) };
     let field = |value: &Value, what: &str| -> Result<String, String> {
         value.as_str().map(str::to_string).ok_or_else(|| format!("names no {what}: {message}"))
     };
@@ -181,21 +144,10 @@ fn workspace_compile(roots: &[PathBuf], message: &Value) -> Result<Option<Compil
     let manifest = manifest
         .canonicalize()
         .map_err(|error| format!("names the manifest {}: {error}", manifest.display()))?;
-    if !roots.iter().any(|root| manifest.starts_with(root)) {
+    if !manifest.starts_with(root) {
         return Ok(None);
     }
-    let name = field(&message["target"]["name"], "target")?;
-    let kinds = message["target"]["kind"]
-        .as_array()
-        .map(|kinds| kinds.iter().filter_map(Value::as_str).collect::<Vec<_>>().join(","))
-        .ok_or_else(|| format!("names no target's kinds: {message}"))?;
-    let test = message["profile"]["test"]
-        .as_bool()
-        .ok_or_else(|| format!("names no profile: {message}"))?;
+    let crate_name = field(&message["target"]["name"], "target")?.replace('-', "_");
     let file = PathBuf::from(field(&message["filenames"][0], "file")?);
-    Ok(Some(Compile {
-        crate_name: name.replace('-', "_"),
-        unit: (manifest, kinds, name, test),
-        record: record_file(&file),
-    }))
+    Ok(Some((crate_name, record_file(&file))))
 }

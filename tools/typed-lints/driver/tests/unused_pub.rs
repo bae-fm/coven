@@ -7,11 +7,11 @@
 //! or its own crate uses, no test support that tests use, no item the policy
 //! names as an entry point or that keeps its symbol's name, and no field
 //! whose name a macro outside the workspaces writes. An item of a file that a
-//! build generated for a call is named at the call. A crate's record comes
-//! from the build that recorded it, as coven's build records the coven
-//! crates that an app's build compiles without the driver. A crate that no
-//! build recorded stops the report, and so does input with no build of one
-//! of the workspaces.
+//! build generated for a call is named at the call. The report reads a
+//! build's records of its own workspace's crates alone, as coven's build
+//! records the coven crates that an app's build compiles without the driver.
+//! A compile whose record is missing stops the report, and so does input
+//! with no build of one of the workspaces.
 
 mod support;
 
@@ -96,8 +96,8 @@ fn compiled() -> &'static [(&'static str, PathBuf)] {
 }
 
 /// cargo's messages of `builds`, each the artifacts of one build, one
-/// build after the other, as `--message-format=json` writes them, each
-/// finished.
+/// build after the other in the order of the roots, as
+/// `--message-format=json` writes them, each finished.
 fn messages(builds: &[Vec<(&str, PathBuf)>]) -> String {
     let mut lines = Vec::new();
     for build in builds {
@@ -107,7 +107,6 @@ fn messages(builds: &[Vec<(&str, PathBuf)>]) -> String {
                 "reason": "compiler-artifact",
                 "manifest_path": manifest,
                 "target": { "kind": [kind_of(name)], "name": name },
-                "profile": { "test": is_tests(file) },
                 "filenames": [file],
             });
             lines.push(message.to_string());
@@ -131,12 +130,6 @@ fn by_workspace<'a>(artifacts: &[(&'a str, PathBuf)]) -> Vec<Vec<(&'a str, PathB
         })
         .filter(|build| !build.is_empty())
         .collect()
-}
-
-/// Whether `file` is from a compile of a crate's tests, which `compiled`
-/// names with `-tests`.
-fn is_tests(file: &Path) -> bool {
-    file.file_stem().is_some_and(|stem| stem.to_string_lossy().ends_with("-tests"))
 }
 
 /// The fixture workspace whose build compiles the crate `name`.
@@ -229,7 +222,7 @@ fn stops_when_a_compiles_record_is_missing() {
     let stderr = String::from_utf8(output.stderr).expect("the report writes UTF-8");
     assert_eq!(output.status.code(), Some(2), "{stderr}");
     assert!(
-        stderr.contains("no build recorded the crate unused_pub_user"),
+        stderr.contains("the unused-pub record of the crate unused_pub_user"),
         "the report stopped for another reason:\n{stderr}"
     );
 }
@@ -250,7 +243,7 @@ fn stops_when_a_workspace_has_no_build() {
 }
 
 #[test]
-fn reads_a_crate_from_the_build_that_recorded_it() {
+fn reads_a_build_s_records_of_its_own_workspace_alone() {
     // The second workspace's build compiles the base too, as an app's build
     // compiles coven's crates: outside its workspace, so with no record.
     let out_dir = out_dir("unused_pub_unwrapped");
