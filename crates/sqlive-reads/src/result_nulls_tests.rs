@@ -30,7 +30,8 @@ CREATE TABLE cards (
     owner_id TEXT NOT NULL REFERENCES people (id) DEFERRABLE INITIALLY DEFERRED,
     tag TEXT NOT NULL REFERENCES tags (name),
     FOREIGN KEY (list_id, board_id) REFERENCES lists (id, board_id)
-) STRICT;";
+) STRICT;
+CREATE TABLE stickers (id TEXT NOT NULL PRIMARY KEY, board_id TEXT NOT NULL REFERENCES boards (gone)) STRICT;";
 
 /// Whether the probe says of each column of `sql` that no row of the
 /// statement holds NULL in it.
@@ -275,6 +276,8 @@ fn a_subquery_that_can_miss_the_row_around_it_can_give_null() {
          FROM boards AS b"
             .to_owned(),
         picked.replace("x.title", "x.note"),
+        "SELECT (SELECT b.title FROM boards AS b WHERE b.id = s.board_id) FROM stickers AS s"
+            .to_owned(),
     ] {
         assert_eq!(first_column_selects(&sql), [SelectNull::Value], "{sql}");
     }

@@ -187,6 +187,14 @@ impl Analysis<'_> {
         if parent_columns.len() != key.columns.len() {
             return Ok(None);
         }
+        // SQLite accepts a key that names a parent column the parent lacks,
+        // and refuses only a write that the key checks.
+        let declared = self.schema.columns(parent)?;
+        let lacks =
+            |name: &String| !declared.iter().any(|column| column.name.eq_ignore_ascii_case(name));
+        if parent_columns.iter().any(lacks) {
+            return Ok(None);
+        }
         for (child, referenced) in key.columns.iter().zip(&parent_columns) {
             let (Some(child), Some(referenced)) = (
                 schema_column(self.connection, table, child)?,
