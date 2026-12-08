@@ -1247,8 +1247,9 @@ The setup lists every function and collation the app registers, and not only
 those its SQL names, since the open checks the store against the setup's
 fingerprint (below), which lists each one.
 
-It calls `compile_crate` with that setup, the crate's name and `coven` as the
-macros' crate, which says that the crate writes its calls as `coven::read!`:
+It calls `compile_crate` with that setup, the crate's name, `coven` as the
+macros' crate, which says that the crate writes its calls as `coven::read!`, and
+`Views::InSchema`, since the app runs the crate's view part in its schema:
 
 ```rust
 let compiled = compile_crate(Input {
@@ -1257,6 +1258,7 @@ let compiled = compile_crate(Input {
     source_reader: &|path| fs::read_to_string(root.join(path)),
     manifests: Vec::new(),
     setup,
+    views: Views::InSchema,
 });
 ```
 

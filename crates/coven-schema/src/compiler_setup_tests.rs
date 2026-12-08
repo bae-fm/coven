@@ -1,4 +1,4 @@
-use sqlive_compose::compiler::{compile_crate, CompileError, Input};
+use sqlive_compose::compiler::{compile_crate, CompileError, Input, Views};
 
 use super::compiler_setup;
 
@@ -20,6 +20,7 @@ fn compile_with(host_tables: &[&str], lib: &str) -> Result<(), Vec<String>> {
         source_reader: &reader,
         manifests: Vec::new(),
         setup: compiler_setup(host_tables),
+        views: Views::InSchema,
     });
     compiled.map(drop).map_err(|errors| errors.iter().map(CompileError::to_string).collect())
 }

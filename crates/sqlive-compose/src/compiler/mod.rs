@@ -54,6 +54,20 @@ pub struct Input<'a> {
     pub manifests: Vec<String>,
     /// The schema's setup.
     pub setup: Setup,
+    /// Whether the app's schema runs the crate's view part.
+    pub views: Views,
+}
+
+/// Whether an app's schema runs a crate's view part (`SPEC.md`, section 10).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Views {
+    /// The app's schema runs the crate's view part, so each of its fragments
+    /// that reads no value from outside is a view.
+    InSchema,
+    /// No schema lists the crate, as for an interface's crate: each of its
+    /// fragments that reads no value from outside is a WITH entry of the
+    /// statements that spread it, and its view part is empty.
+    Absent,
 }
 
 /// What a crate compiles to.

@@ -21,10 +21,14 @@ use super::rename;
 use super::source::Call;
 use super::spread::{self, record_prefix, Expansion, Place, Placed, Registry, Spreads};
 use super::write;
+use super::Views;
 
 /// What compiling a call needs of the crate it is in.
 pub(crate) struct Context<'a> {
     pub(crate) crate_name: &'a str,
+    /// Whether the app's schema runs the crate's view part, which holds its
+    /// fragments that read no value from outside.
+    pub(crate) views: Views,
     pub(crate) probe: &'a sqlive_reads::SchemaProbe,
     pub(crate) registry: &'a Registry,
     pub(crate) choices: &'a Choices,
@@ -324,6 +328,7 @@ fn compile_query(
         .collect();
     let path = fragment_path(context.crate_name, &call.module, &header.name);
     let view = (header.is_fragment()
+        && context.views == Views::InSchema
         && header.parameters.is_empty()
         && header.parent().is_none()
         && header.relations().is_empty())

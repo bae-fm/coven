@@ -4,7 +4,7 @@
 //! runs after its schema, and the fingerprint of that schema with those
 //! views, which the app opens its store with (coven's spec, §4.2).
 
-use sqlive_compose::compiler::{compile_crate, unread_sql_columns, Input};
+use sqlive_compose::compiler::{compile_crate, unread_sql_columns, Input, Views};
 use std::path::PathBuf;
 use std::{env, error::Error, fs};
 
@@ -24,6 +24,8 @@ fn main() -> Result<(), Box<dyn Error>> {
         source_reader: &|path| fs::read_to_string(root.join(path)),
         manifests: Vec::new(),
         setup,
+        // The app runs this crate's view part in its schema.
+        views: Views::InSchema,
     });
     let output = match compiled {
         Ok(output) => output,

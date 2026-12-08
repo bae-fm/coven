@@ -1,4 +1,4 @@
-use crate::compiler::{compile_crate, CompileError, Function, Input, Output, Setup};
+use crate::compiler::{compile_crate, CompileError, Function, Input, Output, Setup, Views};
 use sqlive_reads::{ReadReport, ReadRows, SchemaProbe, StandInFunction};
 use std::collections::BTreeMap;
 
@@ -70,6 +70,7 @@ pub(crate) fn compile(
         source_reader: &reader,
         manifests: manifests.iter().map(|manifest| (*manifest).to_owned()).collect(),
         setup: setup(),
+        views: Views::InSchema,
     })
 }
 
@@ -133,6 +134,7 @@ coven::write!(Rename(id: PersonId, name: String), r#"
             },
             manifests: Vec::new(),
             setup: setup(),
+            views: Views::InSchema,
         })
     };
     let output = compiled("coven").unwrap();
@@ -892,6 +894,7 @@ fn a_compile_gives_the_setups_fingerprint_whole_and_in_pieces() {
         source_reader: &|_| Ok(String::new()),
         manifests: Vec::new(),
         setup: split,
+        views: Views::InSchema,
     })
     .unwrap();
     let pieces = &output.pieces;

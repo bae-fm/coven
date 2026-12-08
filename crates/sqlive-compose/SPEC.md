@@ -143,8 +143,12 @@ WHERE issue.issue_id = :issue
 ```
 
 So the SQL of such a fragment appears once in the app's schema, however many
-reads spread it. Section 3 shows where the SQL of a fragment that reads values
-from outside goes.
+reads spread it. A crate that no schema lists, such as an interface's crate
+that spreads fragments of its own over the domains' fragments, says so in its
+build, and the compiler writes each of its fragments that reads no value from
+outside as a WITH entry of the statements that spread it instead, as it does a
+fragment with parameters (sections 4 and 10). Section 3 shows where the SQL
+of a fragment that reads values from outside goes.
 
 The compiler also generates the row type, which holds one field for each spread,
 typed as that fragment's type:
@@ -1767,7 +1771,12 @@ F.2](../../spec/coven.md#f2-capabilities), itself. Its one entry point is
 - a *source reader*, a function that the build script hands in, which takes a
   module file's path and returns the file's text;
 - the fragment manifest of each crate the crate depends on directly, as text;
-- the *setup step*, the schema as data.
+- the *setup step*, the schema as data;
+- whether the app's schema runs the crate's view part (`views`):
+  `Views::InSchema` for a crate that the schema lists, or
+  `Views::Absent` for a crate that no schema lists, such as an interface's
+  crate, which a domain's schema can't name without depending on it. One
+  switch covers every fragment of the crate.
 
 `compile_crate` finds the crate's macro calls, those written
 `<macros' crate>::fragment!`, `<macros' crate>::read!`, `<macros'
@@ -1806,7 +1815,9 @@ the build. When everything passes, it returns:
 - the crate's *view part* (`view_part`): a `CREATE VIEW` statement for each of
   its fragments that reads no value from outside, each after the views it
   names, and the view part's piece of the schema fingerprint, which lists those
-  views.
+  views. A crate whose view part is `Views::Absent` has no views: each such
+  fragment is a WITH entry of the statements that spread it, in its own crate
+  and in the crates that depend on it, and its view part is empty.
 
 `compile_crate` runs the setup step on its in-memory database, then the view
 part of each crate that the manifests give, in their order. It writes the
@@ -1893,7 +1904,7 @@ them in the environment variable `DEP_<LINKS>_<KEY>`. So the build script of
 
 ```rust
 // tracker/build.rs
-use sqlive_compose::compiler::{compile_crate, Input};
+use sqlive_compose::compiler::{compile_crate, Input, Views};
 use std::{env, fs, path::PathBuf};
 
 fn main() {
@@ -1918,6 +1929,7 @@ fn main() {
         source_reader: &|path| fs::read_to_string(root.join(path)),
         manifests,
         setup: tracker_schema::setup(),
+        views: Views::InSchema,
     }) {
         Ok(output) => output,
         Err(errors) => {
@@ -2399,7 +2411,7 @@ rest of the statement, so the compiler warns and the build goes on.
 | `read!(IssueHeading … record Option<IssueHeadingCard> …)` | `IssueHeadingCard`, and `IssueHeadingRow`'s `records` |
 | `records!()` in the crate `issues` | the macro `issues_records`, at the crate's root |
 | `write!(OpenIssue …)` | `OpenIssue::SQL`, `OpenIssueParams` with its `Statement` impl and its `Write` impl, or its `Returning` and `WriteReturning` impls, and `OpenIssueRow` when it returns columns |
-| A fragment that reads no value from outside | the view `<crate>__<fragment>`, lowercase, in the crate's view part |
+| A fragment that reads no value from outside | the view `<crate>__<fragment>`, lowercase, in the crate's view part, or, in a crate whose view part is `Views::Absent`, the WITH entry `<crate>__<fragment>__1` |
 | A fragment with parameters or relations, for the `k`th distinct set of values a statement's spreads bind it to | the WITH entry `<crate>__<fragment>__<k>` |
 | A fragment's relation, for the `k`th distinct rows a statement's spreads give it | the WITH entry `<crate>__<fragment>__<relation>__<k>` |
 | A WITH entry inside a view | the entry's name after `<view>__` |

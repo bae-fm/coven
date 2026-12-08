@@ -87,6 +87,7 @@ pub fn compile_crate(input: Input<'_>) -> Result<Output, Vec<CompileError>> {
         }
         let context = unit::Context {
             crate_name: &input.crate_name,
+            views: input.views,
             probe: &probe,
             registry: &registry,
             choices: &choices,
