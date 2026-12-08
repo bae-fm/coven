@@ -230,7 +230,7 @@ struct SubscriptionState {
 impl Drop for SubscriptionState {
     fn drop(&mut self) {
         // A dropped live query delivers nothing more.
-        lock_unpoisoned(&self.entry.tracked).owing.settle();
+        lock_unpoisoned(&self.entry.tracked).owing.end();
         lock_unpoisoned(&self.refiling).dropped.insert(self.id);
     }
 }
@@ -318,7 +318,9 @@ impl CommitSubscription {
     /// no result.
     pub(crate) fn delivered(&self, ended: bool) {
         let mut tracked = lock_unpoisoned(&self.shared.entry.tracked);
-        if ended || !self.shared.entry.marked() {
+        if ended {
+            tracked.owing.end();
+        } else if !self.shared.entry.marked() {
             tracked.owing.settle();
         }
     }

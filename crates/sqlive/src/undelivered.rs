@@ -59,12 +59,25 @@ impl Owing {
         }
     }
 
-    /// The query's run returned, or the query ended: count it no more.
+    /// The query's run returned: count it no more, until a write marks it
+    /// again.
     pub(crate) fn settle(&mut self) {
         #[cfg(debug_assertions)]
         if let (Some(count), true) = (&self.count, self.owed) {
             self.owed = false;
             count.fetch_sub(1, Ordering::Relaxed);
+        }
+    }
+
+    /// The query ended or was dropped, and delivers nothing more: count it
+    /// no more, whatever a write marks later. A write that took the
+    /// subscription from the handle's filing before it dropped still tells
+    /// it of its commit.
+    pub(crate) fn end(&mut self) {
+        self.settle();
+        #[cfg(debug_assertions)]
+        {
+            self.count = None;
         }
     }
 }
