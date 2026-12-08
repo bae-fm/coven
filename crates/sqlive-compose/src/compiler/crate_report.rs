@@ -175,13 +175,7 @@ fn named(
                 return true;
             }
             let passes_on = call.kind == CallKind::Fragment
-                && core::outline(&call.sql, &tokens).items.iter().any(|item| match &item.kind {
-                    core::ItemKind::Star => true,
-                    core::ItemKind::QualifiedStar(qualifier) => {
-                        spread.alias.as_deref() == Some(qualifier.to_ascii_lowercase().as_str())
-                    }
-                    _ => false,
-                });
+                && selects_all_of(&core::outline(&call.sql, &tokens), alias);
             if passes_on && named(calls, call, column, seen) {
                 return true;
             }
@@ -232,12 +226,7 @@ fn passed_on_names(sql: &str, tokens: &[Token], alias: Option<&str>, column: &st
     let Some(at) = spread_at(sql, tokens, alias) else { return false };
     let Some((open, close)) = enclosing_query(sql, tokens, at) else { return false };
     let inner = &sql[tokens[open + 1].range.start..tokens[close].range.start];
-    let passes =
-        core::outline(inner, &lex::tokens(inner)).items.iter().any(|item| match &item.kind {
-            core::ItemKind::Star => true,
-            core::ItemKind::QualifiedStar(qualifier) => qualifier.eq_ignore_ascii_case(alias),
-            _ => false,
-        });
+    let passes = selects_all_of(&core::outline(inner, &lex::tokens(inner)), Some(alias));
     let Some(name) = passes.then(|| query_name(sql, tokens, open, close)).flatten() else {
         return false;
     };
@@ -254,6 +243,18 @@ fn passed_on_names(sql: &str, tokens: &[Token], alias: Option<&str>, column: &st
             && tokens[index - 2].name(sql).is_some_and(|qualifier| readers.contains(&qualifier))
     });
     qualified || argument_selects_all_of(sql, tokens, &name)
+}
+
+/// Whether the query of `outline` selects every column of the spread
+/// `alias`, with `*` or `alias.*`.
+fn selects_all_of(outline: &core::Core, alias: Option<&str>) -> bool {
+    outline.items.iter().any(|item| match &item.kind {
+        core::ItemKind::Star => true,
+        core::ItemKind::QualifiedStar(qualifier) => {
+            alias.is_some_and(|alias| qualifier.eq_ignore_ascii_case(alias))
+        }
+        _ => false,
+    })
 }
 
 /// The index of the marker of the spread whose alias is `alias`.
