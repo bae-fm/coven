@@ -8,9 +8,11 @@
 //! fresh, and prints each `pub` item no crate of the workspace uses, by
 //! crate, file and line (the `unused-pub` crate).
 //!
-//! It exits with 0 when it finds none, 1 when it finds some or the build
-//! failed, and 2 when a workspace crate's record is missing or unreadable,
-//! as it is when the crate compiled without the typed lints' driver.
+//! It exits with 0 once it has printed the list, empty or not: the
+//! workspaces still hold such items, and the list reports them without
+//! failing the build. It exits with 1 when the build failed, and 2 when a
+//! workspace crate's record is missing or unreadable, as it is when the
+//! crate compiled without the typed lints' driver.
 
 use std::io::BufRead;
 use std::path::{Path, PathBuf};
@@ -96,7 +98,7 @@ fn main() -> ExitCode {
         count(Verdict::Unused),
         count(Verdict::OnlyTests)
     );
-    ExitCode::FAILURE
+    ExitCode::SUCCESS
 }
 
 /// The crate's name and the record file of the compile that the artifact

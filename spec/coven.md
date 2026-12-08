@@ -14671,7 +14671,11 @@ the same on any platform.
     tests use counts as used, and so do a `#[no_mangle]` function, a binary's
     `main` and each item the policy's `entry_points` names, which other
     programs call. The list holds only what one platform's compile sees: an
-    item that only another platform's code uses is in it.
+    item that only another platform's code uses is in it. CI's run of every
+    check prints the list and fails on none of it. The commit hook runs no
+    such list: it needs a compile of every crate above the one a commit
+    changes, which takes over a minute and a half on a warm build when the
+    commit changes `coven-foundation`.
 
 The checker is the first thing built, before any crate, so every rule holds from
 the first line of code.

@@ -96,7 +96,7 @@ fn names_each_pub_item_no_crate_uses_and_each_only_tests_use() {
     let output = report(&messages(compiled()));
     let stdout = String::from_utf8(output.stdout).expect("the report writes UTF-8");
     let stderr = String::from_utf8(output.stderr).expect("the report writes UTF-8");
-    assert_eq!(output.status.code(), Some(1), "{stdout}{stderr}");
+    assert_eq!(output.status.code(), Some(0), "{stdout}{stderr}");
 
     let mut found = stdout
         .lines()

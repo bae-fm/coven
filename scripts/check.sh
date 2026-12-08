@@ -176,9 +176,16 @@ code_checks() {
     local packages
     packages=$(cargo_packages)
 
-    step "cargo clippy, with the typed lints, --all-targets --all-features ($packages)"
+    # A run over every crate also lists the `pub` items no crate of the
+    # workspace uses (clippy.sh --unused-pub): only a compile of every crate
+    # sees every use. The list fails nothing.
+    local unused_pub=
+    if [ "$packages" = --workspace ]; then
+        unused_pub=--unused-pub
+    fi
+    step "cargo clippy, with the typed lints, --all-targets --all-features ($packages) $unused_pub"
     # shellcheck disable=SC2086
-    tools/typed-lints/clippy.sh $packages --all-targets --all-features -- -D warnings
+    tools/typed-lints/clippy.sh $packages --all-targets --all-features $unused_pub -- -D warnings
 
     step "cargo doc (broken links denied)"
     # shellcheck disable=SC2086
