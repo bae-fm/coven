@@ -2,6 +2,7 @@
 //! crates hand to the crates that spread their fragments, and the typed
 //! fields the generated code reads.
 
+use super::crate_report::CompiledCall;
 use super::header::{Parameter, Relation, RustType};
 
 /// How a field reads its column.
@@ -191,6 +192,9 @@ pub(crate) struct Manifest {
     /// The view part of each crate it depends on, at any depth, and its own
     /// last, each after the view parts of the crates it depends on.
     pub(crate) view_parts: Vec<CrateViews>,
+    /// Each of the crate's own calls as the compiler reports it, which the
+    /// check of a workspace's columns for SQL alone reads.
+    pub(crate) calls: Vec<CompiledCall>,
 }
 
 /// One crate's view part, as a manifest carries it.

@@ -31,7 +31,7 @@ mod write;
 use std::io;
 
 pub use crate_compile::{compile_crate, pieces_after};
-pub use crate_report::CompiledCall;
+pub use crate_report::{unread_sql_columns, CompiledCall, ReportedSpread, UnreadSqlColumn};
 pub use error::{Cause, CompileError, Location, Warning, WholePlace};
 pub use header::{CallKind, HeaderError};
 pub use setup::{Function, Setup};

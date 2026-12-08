@@ -1,4 +1,5 @@
-use crate::compiler::crate_compile::tests::compile_lib;
+use super::{unread_sql_columns, ReportedSpread};
+use crate::compiler::crate_compile::tests::{compile, compile_lib};
 use crate::compiler::CallKind;
 
 #[test]
@@ -41,4 +42,68 @@ sqlive_compose::read!(
     );
     assert_eq!(output.calls[0].sql, "SELECT p.id AS person_id, p.name FROM people AS p");
     assert!(output.calls[1].sql.contains("JOIN @tracker::Person AS author"));
+}
+
+/// The people crate's fragments: `Person` keeps its id for SQL alone, which
+/// its own `ORDER BY` names, and `Named` keeps one that only other
+/// statements can name.
+const PEOPLE: &str = r##"
+sqlive_compose::fragment!(Person { person_id: sql }, r#"
+    SELECT p.id AS person_id, p.name FROM people AS p ORDER BY person_id LIMIT 10
+"#);
+sqlive_compose::fragment!(Named { person_id: sql }, r#"SELECT p.id AS person_id, p.name FROM people AS p"#);
+sqlive_compose::fragment!(Everyone, r#"SELECT named.* FROM @crate::Named AS named"#);
+"##;
+
+#[test]
+fn each_call_reports_its_spreads_and_its_columns_for_sql_alone() {
+    let output = compile_lib(PEOPLE).unwrap();
+    let everyone = &output.calls[2];
+    assert_eq!(everyone.path, "tracker::Everyone");
+    assert_eq!(
+        everyone.spreads,
+        [ReportedSpread { fragment: "tracker::Named".into(), alias: Some("named".into()) }]
+    );
+    assert_eq!(output.calls[1].sql_alone, ["person_id"]);
+}
+
+/// The tracker crate's read of the authors, which spreads `Everyone` and
+/// joins on the column `column` of it.
+fn authors(column: &str) -> String {
+    format!(
+        r##"
+sqlive_compose::read!(Authors, r#"
+    SELECT i.title FROM issues AS i JOIN @people::Everyone AS who ON who.{column} = i.author_id
+"#);
+"##
+    )
+}
+
+#[test]
+fn a_column_for_sql_alone_that_no_statement_of_the_workspace_names_is_reported() {
+    let people = compile("people", &[("src/lib.rs", PEOPLE)], &[]).unwrap().manifest;
+    let unread = |manifests: &[String]| -> Vec<String> {
+        unread_sql_columns(manifests).unwrap().iter().map(ToString::to_string).collect()
+    };
+    assert_eq!(
+        unread(std::slice::from_ref(&people)),
+        ["src/lib.rs:5:1: people::Named declares person_id for SQL alone, and no statement names it: remove the column, or give it a field"]
+    );
+    // A crate that spreads `Everyone`, which passes `Named`'s columns on,
+    // names the column through it, and a column of the same name of another
+    // spread names nothing.
+    let tracker = |column: &str| {
+        compile("tracker", &[("src/lib.rs", &authors(column))], &[&people]).unwrap().manifest
+    };
+    assert!(unread(&[people.clone(), tracker("person_id")]).is_empty());
+    assert_eq!(unread(&[people.clone(), tracker("name")]).len(), 1);
+    assert!(unread_sql_columns(&["no manifest".to_owned()]).is_err());
+}
+
+#[test]
+fn a_complete_fragments_columns_for_sql_alone_are_skipped() {
+    let complete = PEOPLE.replace("fragment!(Named {", "fragment!(Named complete {");
+    let people = compile("people", &[("src/lib.rs", &complete)], &[]).unwrap();
+    assert!(people.calls[1].sql_alone.is_empty());
+    assert!(unread_sql_columns(&[people.manifest]).unwrap().is_empty());
 }

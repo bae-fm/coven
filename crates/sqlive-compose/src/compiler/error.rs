@@ -9,7 +9,7 @@ use super::header::HeaderError;
 
 /// Where a macro call is: the file's path in its crate, and the call's line
 /// and column, from 1.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Location {
     /// The file's path as the source reader gets it, below the crate's
     /// folder, which the crate's name stands for.

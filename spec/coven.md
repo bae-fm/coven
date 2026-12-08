@@ -1268,6 +1268,12 @@ which also covers fragments that one crate hands to another).
 [`examples/notes`](../examples/notes/build.rs) is a whole app crate that does
 this.
 
+A fragment's column for SQL alone is for the statements that spread the
+fragment, which other crates can write, so no crate's build checks that a
+statement names it. The app's workspace runs `unread_sql_columns` over every
+crate's fragments manifest as a step after its crates' builds, and an app of one
+crate runs it in its build script.
+
 The compiler writes each fragment that reads no parameter, parent row or
 relation as a view, which the compiled statements name ([sqlive-compose's spec,
 section 3](../crates/sqlive-compose/SPEC.md#3-three-ways-to-spread-a-fragment)).

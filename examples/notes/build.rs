@@ -4,7 +4,7 @@
 //! runs after its schema, and the fingerprint of that schema with those
 //! views, which the app opens its store with (coven's spec, §4.2).
 
-use sqlive_compose::compiler::{compile_crate, Input};
+use sqlive_compose::compiler::{compile_crate, unread_sql_columns, Input};
 use std::path::PathBuf;
 use std::{env, error::Error, fs};
 
@@ -45,6 +45,12 @@ fn main() -> Result<(), Box<dyn Error>> {
     }
     for warning in &output.warnings {
         println!("cargo::warning={warning}");
+    }
+    // The app is a workspace of one crate, so its build is the step after
+    // every crate's build that checks each column a fragment declares for SQL
+    // alone against the statements of the whole workspace.
+    for unread in unread_sql_columns(std::slice::from_ref(&output.manifest))? {
+        println!("cargo::error={unread}");
     }
     // The app's store holds the whole schema the setup made, and the views.
     fs::write(out.join("views.sql"), &output.view_part.sql)?;

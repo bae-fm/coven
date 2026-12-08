@@ -255,6 +255,24 @@ sqlive_compose::read!(IssuesByTitle(project: ProjectId) { folded: sql }, r#"
 "#);
 ```
 
+A fragment's column for SQL alone is for the statements that spread the
+fragment, and those can be in any crate that depends on the fragment's crate,
+which the fragment's crate's build never sees. So no crate's build checks
+that a statement names it. One check of the whole workspace does, as a step
+after every crate has built: it takes the calls that each crate's fragments
+manifest carries (section 10) and fails on each such column that no statement
+names.
+A statement names the column when the fragment's own SQL names it outside the
+result column that returns it, as in its own `ORDER BY`, or when a
+statement that spreads the fragment names it, as `alias.column` of the
+spread's alias or as a bare name. A fragment that returns a spread's columns
+with `alias.*` or `*` returns the column too, so a statement that names it of
+that fragment names it:
+
+```text
+issues/src/lib.rs:40:1: issues::RankedIssues declares rank for SQL alone, and no statement names it: remove the column, or give it a field
+```
+
 **A complete fragment.** A domain can write its fragments to state every fact
 of what they read, whether or not a caller reads it, and leave each caller to
 write a fragment of its own over them that selects the columns it uses. SQLite
@@ -269,7 +287,8 @@ sqlive_compose::fragment!(IssueDetails complete { issue_id: IssueId }, r#"
 ```
 
 A complete fragment's struct allows a field that no code of its crate reads,
-and its record may leave columns out (sections 9 and 12). A read and a write
+its record may leave columns out (sections 9 and 12), and the workspace check
+above skips its columns for SQL alone. A read and a write
 are never complete, since what they return is what their caller reads.
 
 ## 3. Three ways to spread a fragment
@@ -1731,7 +1750,10 @@ the build. When everything passes, it returns:
   what the fragments it spreads read and the table that a write's INSERT, UPDATE
   or DELETE changes, so a tool that checks which tables a crate's calls read
   takes the compiler's own list and finds the calls, reads the SQL and names the
-  tables by no rule of its own. A module marked
+  tables by no rule of its own. Each call also gives its Rust path from its
+  crate's name, each spread its SQL writes, with the fragment's path and the
+  spread's alias, and, of a fragment, the columns its header declares for SQL
+  alone. A module marked
   `#[cfg(test)]` is not walked, and its calls are not reported;
 - the setup step's schema fingerprint, whole (`fingerprint`) and in pieces
   (`pieces`): one piece of the database before the setup, one for each function
@@ -1751,6 +1773,13 @@ crates that crate depends on. Each crate's build script hands its view part and
 its piece to the program, as it hands on its manifest, and the program merges
 each piece into the fingerprint it passes as its database opens. A database
 without the views, or with other views, then fails to open.
+
+`unread_sql_columns` takes the fragments manifest of every crate of a
+workspace, and returns each column for SQL alone of a fragment that is not
+complete that no statement names (section 2), with the fragment's location.
+The workspace runs it as a step of its own after its crates' builds. A
+workspace of one crate, such as coven's notes example, runs it in that crate's
+build script, over the crate's own manifest.
 
 `pieces_after` takes a setup step and SQL texts that run after the setup's own,
 and returns the piece of each of those texts. A program whose database runs a
@@ -1801,7 +1830,8 @@ declares, which a record that nests its spread holds. For each fragment it also
 holds the fragment's class: a view, with the view's name; a WITH entry; or a
 fragment that stays where it stands. A fragment that is no view comes with its
 SQL, every spread expanded, and the WITH entries that SQL reads, each after the
-entries it reads (section 4). The manifest also holds the crate's view part,
+entries it reads (section 4). The manifest also holds the crate's own calls,
+as the compiler reports them (above), and the crate's view part,
 after the view parts of the crates it depends on, by crate. Two manifests that
 give one crate's view part otherwise fail the build.
 

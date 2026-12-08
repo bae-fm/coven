@@ -906,7 +906,7 @@ sqlive_compose::read!(Numbered, r#"SELECT c.id, @people::CommentAuthor(parent: 1
 fn a_manifest_path_that_is_no_rust_path_is_refused_where_the_manifest_is_read() {
     let manifest = r#"{"fragments":[{"path":"people::a b","parameters":[],"parent":null,
         "relations":[],"class":{"view":{"name":"people__a b"}},"width":1,"required":[],
-        "one_row":false}],"view_parts":[]}"#;
+        "one_row":false}],"view_parts":[],"calls":[]}"#;
     let errors = messages(compile("app", &[("src/lib.rs", "")], &[manifest]));
     assert_eq!(errors, ["a manifest names a fragment at people::a b, which is no Rust path"]);
 }

@@ -118,7 +118,9 @@ pub fn compile_crate(input: Input<'_>) -> Result<Output, Vec<CompileError>> {
                 }
                 products.push((call, header, compiled.product, compiled.record));
                 warnings.extend(compiled.warnings);
-                reported.insert(position, CompiledCall::of(call, header, compiled.reads));
+                let path = fragment_path(&input.crate_name, &call.module, &header.name);
+                let report = CompiledCall::of(call, header, path, compiled.reads, &registry);
+                reported.insert(position, report);
             }
             Err(error) => {
                 errors.push(error);
@@ -134,6 +136,8 @@ pub fn compile_crate(input: Input<'_>) -> Result<Output, Vec<CompileError>> {
     }
     let view_part = views.into_part();
     manifest.view_parts = dependency_views.with_own(&input.crate_name, &view_part);
+    let calls: Vec<CompiledCall> = reported.into_values().collect();
+    manifest.calls = calls.clone();
     let manifest = serde_json::to_string_pretty(&manifest)
         .map_err(|error| setup_error(Cause::Manifest(error)))?;
     let mut files = files(&registry, &macros, &homes, products);
@@ -143,7 +147,7 @@ pub fn compile_crate(input: Input<'_>) -> Result<Output, Vec<CompileError>> {
         manifest,
         read: walked.read,
         warnings,
-        calls: reported.into_values().collect(),
+        calls,
         pieces: probe.pieces().clone(),
         fingerprint: probe.fingerprint().clone(),
         view_part,
