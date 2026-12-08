@@ -28,6 +28,7 @@ mod domain_owners;
 mod finding;
 mod kept_arguments;
 mod made_here;
+mod metadata_record;
 mod method_takes_capability;
 mod owner_dependencies;
 mod owner_rules;

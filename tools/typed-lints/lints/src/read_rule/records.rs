@@ -43,13 +43,13 @@ use rustc_hir::{Expr, ExprKind, HirId};
 use rustc_lint::Lint;
 use rustc_middle::hir::nested_filter::OnlyBodies;
 use rustc_middle::ty::{self, TyCtxt, TypeckResults, TypingEnv};
-use rustc_session::config::{OutFileName, OutputType};
 use rustc_span::Span;
 
 use super::flow::{Flow, Origin, Origins};
 use super::row_flow::{args_of, given, passed_on};
 use super::{READ_RULE_LINTS, Search, Setup, resolve_callee};
 use crate::finding::Finding;
+use crate::metadata_record;
 
 /// One finding a record holds: the lint, its message as the crate's own
 /// compile words it, where it is, as `file:line:column` with the file
@@ -361,12 +361,6 @@ fn record_file(metadata: &Path) -> PathBuf {
 /// Writes the crate's record beside the metadata the compile writes: each
 /// function of `functions` with what its record holds.
 pub(super) fn write(tcx: TyCtxt<'_>, functions: &[(LocalDefId, RecordedFunction)]) {
-    let OutFileName::Real(metadata) = tcx.output_filenames(()).path(OutputType::Metadata) else {
-        tcx.dcx().fatal(
-            "typed lints: the read rule writes the crate's record beside its metadata file, and \
-             this compile writes its metadata to the standard output",
-        );
-    };
     let mut rows = Vec::new();
     for (function, recorded) in functions {
         let findings = recorded
@@ -394,16 +388,7 @@ pub(super) fn write(tcx: TyCtxt<'_>, functions: &[(LocalDefId, RecordedFunction)
     let mut table = toml::Table::new();
     table.insert("crate".into(), crate_id(tcx, LOCAL_CRATE).into());
     table.insert("functions".into(), toml::Value::Array(rows));
-    let file = record_file(&metadata);
-    let written = file.with_extension("toml.partial");
-    if let Err(error) =
-        std::fs::write(&written, table.to_string()).and_then(|()| std::fs::rename(&written, &file))
-    {
-        tcx.dcx().fatal(format!(
-            "typed lints: the read rule could not write the crate's record {}: {error}",
-            file.display()
-        ));
-    }
+    metadata_record::write(tcx, "the read rule", record_file, &table.to_string());
 }
 
 /// Reports, for the code `unit` and the closures inside it, but those only a

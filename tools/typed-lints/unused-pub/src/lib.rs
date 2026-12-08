@@ -80,13 +80,9 @@ pub fn record_file(metadata: &Path) -> PathBuf {
 }
 
 impl Record {
-    /// Writes the record to `file` whole: a reader finds the last record or
-    /// this one, never part of one.
-    pub fn write(&self, file: &Path) -> std::io::Result<()> {
-        let text = toml::to_string(self).map_err(std::io::Error::other)?;
-        let written = file.with_extension("toml.partial");
-        std::fs::write(&written, text)?;
-        std::fs::rename(&written, file)
+    /// The record as its file holds it.
+    pub fn text(&self) -> String {
+        toml::to_string(self).expect("a record has only text, numbers and lists")
     }
 
     /// Reads the record in `file`.

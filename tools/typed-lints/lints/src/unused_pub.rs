@@ -37,12 +37,13 @@ use rustc_hir::{
 };
 use rustc_lint::{LateContext, LateLintPass, impl_lint_pass};
 use rustc_middle::hir::nested_filter::OnlyBodies;
+use rustc_middle::middle::resolve::ModChild;
 use rustc_middle::ty::{Ty, TyCtxt, TypeckResults};
-use rustc_session::config::{OutFileName, OutputType};
 use rustc_span::{Span, Symbol};
 use rustc_structures::CrateType;
 use unused_pub::{Item, Record, record_file};
 
+use crate::metadata_record;
 use crate::owner_rules::implemented_type;
 use crate::workspace_policy::{WorkspaceCrates, WorkspacePolicy, resolve_row};
 
@@ -90,7 +91,7 @@ impl<'tcx> LateLintPass<'tcx> for UnusedPub<'_> {
             uses.record.items = reachable_items(tcx, workspace);
             uses.record.entry_points = entry_points(tcx, workspace);
         }
-        write(tcx, &uses.record);
+        metadata_record::write(tcx, "the unused-pub check", record_file, &uses.record.text());
     }
 }
 
@@ -169,11 +170,13 @@ fn place(tcx: TyCtxt<'_>, workspace: &WorkspacePolicy, span: Span) -> (String, u
 fn reachable_items(tcx: TyCtxt<'_>, workspace: &WorkspacePolicy) -> Vec<Item> {
     let visibilities = tcx.effective_visibilities(());
     let crates = WorkspaceCrates::new(workspace);
-    let item = |id: LocalDefId, name: String| {
+    // The report names an item by its key, and a re-export by its source.
+    let item = |id: LocalDefId, name: Option<String>| {
         let (file, line) = place(tcx, workspace, tcx.def_span(id));
+        let key = key(tcx, id.to_def_id());
         Item {
-            key: key(tcx, id.to_def_id()),
-            name,
+            name: name.unwrap_or_else(|| key.clone()),
+            key,
             file,
             line,
             test_support: workspace.is_test_code(tcx, tcx.local_def_id_to_hir_id(id)),
@@ -194,8 +197,7 @@ fn reachable_items(tcx: TyCtxt<'_>, workspace: &WorkspacePolicy) -> Vec<Item> {
             && !is_positional_field(tcx, id)
             && !named_outside_workspace(tcx, &crates, id);
         if is_item {
-            let name = format!("{} {}", tcx.def_descr(id.to_def_id()), path(tcx, id.to_def_id()));
-            items.push(item(id, name));
+            items.push(item(id, None));
         }
     }
     let mut reexports = FxHashSet::default();
@@ -221,7 +223,7 @@ fn reachable_items(tcx: TyCtxt<'_>, workspace: &WorkspacePolicy) -> Vec<Item> {
                     ),
                     path(tcx, module.to_def_id())
                 );
-                items.push(item(local, name));
+                items.push(item(local, Some(name)));
             }
         }
     }
@@ -291,23 +293,6 @@ fn entry_points(
         entries.extend(found.into_iter().filter(|id| id.is_local()));
     }
     entries.into_iter().filter_map(|id| item_of(tcx, id)).map(|id| key(tcx, id)).collect()
-}
-
-/// Writes the record beside the metadata the compile writes.
-fn write(tcx: TyCtxt<'_>, record: &Record) {
-    let OutFileName::Real(metadata) = tcx.output_filenames(()).path(OutputType::Metadata) else {
-        tcx.dcx().fatal(
-            "typed lints: the unused-pub check writes the crate's record beside its metadata \
-             file, and this compile writes its metadata to the standard output",
-        );
-    };
-    let file = record_file(&metadata);
-    if let Err(error) = record.write(&file) {
-        tcx.dcx().fatal(format!(
-            "typed lints: the unused-pub check could not write the crate's record {}: {error}",
-            file.display()
-        ));
-    }
 }
 
 /// The walk over the crate's code that records the workspace's items it
@@ -414,15 +399,10 @@ impl<'tcx> Uses<'_, 'tcx> {
     /// its child `name`: each `use` item on the way from the child's
     /// definition.
     fn through(&mut self, module: DefId, name: Symbol) {
-        let tcx = self.tcx;
-        let children = match module.as_local() {
-            Some(local) => tcx.module_children_local(local),
-            None => tcx.module_children(module),
-        };
-        let reexports = children
+        let reexports = module_children(self.tcx, module)
             .iter()
             .filter(|child| child.ident.name == name)
-            .flat_map(|child| child.reexport_chain.iter().filter_map(|reexport| reexport.id()))
+            .flat_map(reexports)
             .collect::<Vec<_>>();
         for reexport in reexports {
             self.uses(reexport);
@@ -435,14 +415,10 @@ impl<'tcx> Uses<'_, 'tcx> {
         if !self.crates.declares(self.tcx, module) {
             return;
         }
-        let tcx = self.tcx;
-        let children = match module.as_local() {
-            Some(local) => tcx.module_children_local(local),
-            None => tcx.module_children(module),
-        };
-        let names = children.iter().map(|child| child.ident.name).collect::<Vec<_>>();
-        for name in names {
-            self.through(module, name);
+        let reexports =
+            module_children(self.tcx, module).iter().flat_map(reexports).collect::<Vec<_>>();
+        for reexport in reexports {
+            self.uses(reexport);
         }
     }
 
@@ -527,6 +503,20 @@ impl<'tcx> Visitor<'tcx> for Uses<'_, 'tcx> {
         }
         intravisit::walk_pat(self, pat);
     }
+}
+
+/// The items a module holds or brings in, by the names it gives them.
+fn module_children(tcx: TyCtxt<'_>, module: DefId) -> &[ModChild] {
+    match module.as_local() {
+        Some(local) => tcx.module_children_local(local),
+        None => tcx.module_children(module),
+    }
+}
+
+/// The `use` items a module's child `child` goes through, from its
+/// definition to the module.
+fn reexports(child: &ModChild) -> impl Iterator<Item = DefId> + '_ {
+    child.reexport_chain.iter().filter_map(|reexport| reexport.id())
 }
 
 /// The enum variant a struct pattern's path names, if it names one.
