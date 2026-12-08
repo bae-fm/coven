@@ -72,11 +72,6 @@ impl<V> History<V> {
             _ => Ok(None),
         }
     }
-
-    /// Writes by their device and number; this is a set, not an arrival order.
-    pub fn writes(&self) -> &BTreeMap<WriteId, Write<V>> {
-        &self.writes
-    }
 }
 
 impl<V> WriteOracle for History<V> {
