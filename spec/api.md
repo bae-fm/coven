@@ -4529,6 +4529,14 @@ impl CovenHandle {
         S: LiveReads,
         E: From<DbError> + coven::task::CarriesBug + Send + 'static;
 
+    /// In debug builds, how many of the store's live queries a write has
+    /// marked to run again whose run has not yet returned its result
+    /// (sqlive's spec, section 3). A write's call returns before its
+    /// changes reach the live queries, so an app's test that waits until
+    /// every write has reached its screens waits until this is zero.
+    #[cfg(debug_assertions)]
+    pub fn undelivered_live_queries(&self) -> usize;
+
     /// Every lost value and removed row, as `_coven_lost` holds them (§8.2, §8.4).
     /// References show what was written, even if their parents were deleted.
     pub async fn lost_values(&self) -> CovenResult<Vec<LostValue>>;

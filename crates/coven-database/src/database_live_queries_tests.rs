@@ -952,3 +952,7 @@ async fn a_request_with_nothing_to_read_reads_nothing() {
     assert_eq!(named, Some(("Plan".to_owned(), vec!["a".to_owned(), "b".to_owned()])));
     db.close().await.unwrap();
 }
+
+#[cfg(debug_assertions)]
+#[path = "database_live_queries_tests/undelivered.rs"]
+mod undelivered;

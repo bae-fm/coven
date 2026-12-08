@@ -7,6 +7,7 @@ use crate::commit_scope::CommitScope;
 use crate::database_changes::DatabaseChanges;
 use crate::kept_counts::KeptCounts;
 use crate::read_index::{ReadIndex, SubscriptionId};
+use crate::undelivered::{Owing, Undelivered};
 use crate::{affected, Answers, EngineFailure, Error, Judging, Lookups, ReadSet, RowChange};
 use crate::{affected_by, past_row_limit};
 use panic_as_error::locks::lock_unpoisoned;
@@ -122,9 +123,12 @@ impl Tracking {
 
 /// A subscription's tracking, and how many times it began or finished a
 /// run: a write judged against one count's reads can't stand for another's.
+/// Beside them, whether a write's mark counts it as owing a result, which
+/// changes under the same lock as the mark.
 struct Tracked {
     tracking: Tracking,
     epoch: u64,
+    owing: Owing,
 }
 
 impl Tracked {
@@ -198,6 +202,7 @@ impl Entry {
                 .expect("judging without lookups can't fail"),
         };
         if found {
+            tracked.owing.mark();
             self.state.send_modify(|state| state.changed = true);
         }
     }
@@ -224,6 +229,8 @@ struct SubscriptionState {
 
 impl Drop for SubscriptionState {
     fn drop(&mut self) {
+        // A dropped live query delivers nothing more.
+        lock_unpoisoned(&self.entry.tracked).owing.settle();
         lock_unpoisoned(&self.refiling).dropped.insert(self.id);
     }
 }
@@ -239,11 +246,13 @@ pub struct CommitSubscription {
 impl CommitSubscription {
     /// A new subscription to the handle whose state is `handle`, which
     /// commits made within `outside` don't reach, and whose runs may not
-    /// read the tables `unrecorded` names (`Handle::subscribe_outside`).
+    /// read the tables `unrecorded` names (`Handle::subscribe_outside`),
+    /// and which `owing` counts while a write's mark waits for a run.
     fn new(
         handle: &Mutex<ObserverState>,
         outside: Option<CommitScope>,
         unrecorded: Arc<UnrecordedTables>,
+        owing: Owing,
     ) -> Self {
         let (shared, receiver) = with_locked(handle, |state| {
             let failure = if state.closed { None } else { state.failure.clone() };
@@ -253,6 +262,7 @@ impl CommitSubscription {
                 tracked: Mutex::new(Tracked {
                     tracking: Tracking::Waiting(Arc::new(Vec::new())),
                     epoch: 0,
+                    owing,
                 }),
                 state: sender,
                 outside,
@@ -301,6 +311,16 @@ impl CommitSubscription {
             tracked.set(Tracking::Reading { commits: Vec::new(), previous });
         });
         self.shared.entry.state.send_modify(|state| state.changed = false);
+    }
+
+    /// A run of the live query returned its result, or the query ended:
+    /// unless a write marked the query again since the run began, it owes
+    /// no result.
+    pub(crate) fn delivered(&self, ended: bool) {
+        let mut tracked = lock_unpoisoned(&self.shared.entry.tracked);
+        if ended || !self.shared.entry.marked() {
+            tracked.owing.settle();
+        }
     }
 
     /// Count the notices naming `table` that this subscription kept since
@@ -357,6 +377,9 @@ impl CommitSubscription {
                     return Some(std::mem::take(commits));
                 }
                 tracked.set(Tracking::Waiting(Arc::clone(&reads)));
+                if changed {
+                    tracked.owing.mark();
+                }
                 self.shared.entry.state.send_modify(|state| state.changed = changed);
                 None
             });
@@ -629,6 +652,8 @@ pub struct Handle<F> {
     bugs: BugSinkRef,
     /// The tables whose changes no write records.
     unrecorded: Arc<UnrecordedTables>,
+    /// The live queries a write marked whose run hasn't returned yet.
+    undelivered: Undelivered,
     /// How many more of the databases' upkeep threads start before the
     /// handle refuses the next, when a test asked for that.
     #[cfg(any(test, feature = "test-utils"))]
@@ -654,6 +679,7 @@ impl<F: Clone + Send + Sync + 'static> Handle<F> {
             })),
             bugs,
             unrecorded: Arc::new(UnrecordedTables::new(unrecorded.iter().map(String::as_str))),
+            undelivered: Undelivered::default(),
             #[cfg(any(test, feature = "test-utils"))]
             upkeep_threads: Arc::new(Mutex::new(None)),
             failure: PhantomData,
@@ -700,7 +726,24 @@ impl<F: Clone + Send + Sync + 'static> Handle<F> {
     /// database has closed, a new subscription reports that it closed, as a
     /// call to the database does, not the failure it may have closed with.
     pub fn subscribe_outside(&self, outside: Option<CommitScope>) -> CommitSubscription {
-        CommitSubscription::new(&self.state, outside, Arc::clone(&self.unrecorded))
+        let owing = Owing::new(None);
+        CommitSubscription::new(&self.state, outside, Arc::clone(&self.unrecorded), owing)
+    }
+
+    /// Observe every commit for a live query, which the handle counts among
+    /// its undelivered results while a write's mark waits for a run.
+    pub(crate) fn subscribe_live_query(&self) -> CommitSubscription {
+        let owing = Owing::new(Some(self.undelivered.clone()));
+        CommitSubscription::new(&self.state, None, Arc::clone(&self.unrecorded), owing)
+    }
+
+    /// In debug builds, how many of this handle's live queries a write has
+    /// marked to run again whose run has not yet returned its result: a
+    /// test that waits for every change to reach the screens waits until
+    /// it is zero (section 3).
+    #[cfg(debug_assertions)]
+    pub fn undelivered_live_queries(&self) -> usize {
+        crate::undelivered::count(&self.undelivered)
     }
 
     /// Watch `reads` from now on; `first` reports the state now as their

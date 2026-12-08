@@ -314,6 +314,18 @@ An async program awaits `changed` and runs `run_changed` on a blocking thread,
 which leaves no thread waiting when a write leaves the result equal. A program
 with no runtime calls `next_blocking` alone.
 
+A write marks the queries it changes as it commits, and each one runs again
+later, on the thread that asks for its result. So a write's call returns before
+its change reaches the program. A test that acts as a person does and then
+checks what the screen shows has to wait for those results. In debug builds,
+`Handle::undelivered_live_queries` counts the live queries a write has marked
+whose run has not returned its result yet. A query counts from the mark until
+a run that began after it returns, even a run whose result equals the last
+and so delivers nothing. A write that commits while that run reads marks the query again, so
+it stays counted. A query counts no more once the program drops it or it ends.
+A write that changes nothing a query read never counts it, and neither does a
+new request. A release build counts nothing.
+
 A query's errors are results of its error type and don't end it, except three:
 the one saying the database closed, the one saying its handle fails every call,
 and one that carries a bug, as a run that panicked does with `Error::Bug`. After
@@ -478,6 +490,13 @@ impl<Q: Clone + PartialEq> LiveQueryRequests<Q> {
     /// Replace the request, returning the revision whose result will answer
     /// it. Fails once the query is dropped.
     pub fn set(&self, request: Q) -> Result<LiveQueryRevision, LiveQueryClosed>;
+}
+
+impl<F: Clone + Send + Sync + 'static> Handle<F> {
+    /// In debug builds, how many of the handle's live queries a write has
+    /// marked to run again whose run has not yet returned its result.
+    #[cfg(debug_assertions)]
+    pub fn undelivered_live_queries(&self) -> usize;
 }
 ```
 

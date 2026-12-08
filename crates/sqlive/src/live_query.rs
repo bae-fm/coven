@@ -143,7 +143,7 @@ where
         handle: &Handle<F>,
         bugs: BugSinkRef,
     ) -> Self {
-        let commits = handle.subscribe();
+        let commits = handle.subscribe_live_query();
         let failed = Handle::failed(failed);
         Self {
             lifetime: QueryLifetime(Arc::new(RequestState {
@@ -331,9 +331,6 @@ where
         };
         #[cfg(any(test, feature = "test-utils"))]
         self.runs.count(cause, equal);
-        if cause == LiveQueryCause::Write && equal {
-            return None;
-        }
         // A failure while the database is closed or the handle failed is the
         // last result: answering again would only repeat it. So is a bug,
         // after which the query watches nothing more.
@@ -342,6 +339,12 @@ where
             self.commits.stop();
         }
         self.ended = bug || (result.is_err() && self.commits.state().stopped());
+        // The run's result returns now, or equals the last and has nothing
+        // new to deliver.
+        self.commits.delivered(self.ended);
+        if cause == LiveQueryCause::Write && equal {
+            return None;
+        }
         Some(ReconfigurableLiveQueryEvent { request, revision, cause, result })
     }
 

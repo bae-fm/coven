@@ -495,6 +495,15 @@ impl CovenHandle {
         self.database.subscribe_reconfigurable(initial_request, reads)
     }
 
+    /// In debug builds, how many of the store's live queries a write has
+    /// marked to run again whose run has not yet returned its result. An
+    /// app's test that waits until every write has reached its screens waits
+    /// until it is zero (E4).
+    #[cfg(debug_assertions)]
+    pub fn undelivered_live_queries(&self) -> usize {
+        self.database.undelivered_live_queries()
+    }
+
     /// The SQLite settings the store's connections have in effect (§4).
     pub async fn sqlite_settings(&self) -> Result<SqliteSettingsInEffect, DbError> {
         self.database.sqlite_settings().await

@@ -53,6 +53,7 @@ mod sqlite_temporary;
 mod test_records;
 #[cfg(any(test, feature = "test-utils"))]
 pub mod triggered_inserts;
+mod undelivered;
 mod upkeep;
 mod wal_checkpoints;
 

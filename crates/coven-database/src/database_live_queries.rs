@@ -88,6 +88,14 @@ impl StoreDatabase {
         )
     }
 
+    /// In debug builds, how many of the store's live queries a write has
+    /// marked to run again whose run has not yet returned its result (sqlive's
+    /// `Handle::undelivered_live_queries`).
+    #[cfg(debug_assertions)]
+    pub fn undelivered_live_queries(&self) -> usize {
+        self.observer.undelivered_live_queries()
+    }
+
     /// Observe the decoded lost cells and removed rows.
     pub fn subscribe_lost_values<E>(&self) -> LiveQuery<Vec<LostValue>, E>
     where
