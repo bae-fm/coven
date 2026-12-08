@@ -14680,7 +14680,9 @@ the same on any platform.
     names in a file beside the generated one. `tools/typed-lints/clippy.sh
     --unused-pub --with <app root>` takes coven's workspace and an app's as
     one. After coven's own build, the script builds the app's whole
-    workspace with each of coven's crates taken from this checkout. Both
+    workspace with the run's cargo arguments, so `--all-features` compiles
+    the code behind the app's features too, and with each of coven's crates
+    taken from this checkout. Both
     builds name both roots in `TYPED_LINTS_UNUSED_PUB_ROOTS`, so each compile
     counts the uses of both workspaces' items. The report
     (`typed-lints-unused-pub <root>...`) reads the messages of both builds

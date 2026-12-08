@@ -21,9 +21,9 @@
 # With --with <app root> too, the check takes coven's workspace and the app's
 # as one: an app that uses coven's crates and has its own scripts/cargo.sh,
 # built with the same toolchain. After coven's own build, the app's
-# workspace builds (`check --workspace --all-targets`, without this run's
-# other cargo arguments) with each of coven's crates taken from this
-# checkout, so its compiles run through the driver too. Both builds name both
+# workspace builds with this run's cargo arguments, so `--all-features`
+# compiles the code behind the app's features too, and with each of coven's
+# crates taken from this checkout. Both builds name both
 # roots in TYPED_LINTS_UNUSED_PUB_ROOTS, so each compile counts the uses of
 # both workspaces' items, and the report reads both builds' messages: the
 # app's build compiles only the coven libraries the app uses, and coven's
@@ -117,7 +117,7 @@ export TYPED_LINTS_UNUSED_PUB_ROOTS="$PWD$separator$app"
 export RUSTC_WORKSPACE_WRAPPER="$wrapper" CLIPPY_ARGS="$clippy_args"
 {
     scripts/cargo.sh check "${cargo_args[@]}" "$messages"
-    (cd "$app" && scripts/cargo.sh check --workspace --all-targets "${patches[@]}" "$messages")
+    (cd "$app" && scripts/cargo.sh check "${cargo_args[@]}" "${patches[@]}" "$messages")
     # The roots go in the order of the builds: the report reads each build's
     # records of the crates under its own root.
 } | "$report" "$PWD" "$app"
