@@ -221,11 +221,10 @@ fn identity_custody_keeps_retired_and_candidate_pairs() {
     assert_eq!(restored.keys().public_keys(), new.public_keys());
     assert!(restored.holds(&old.public_keys()));
     assert!(identity.activate(&other.public_keys()).is_none());
-    // A losing candidate stays held; a cancelled one never sent a copy.
+    // A losing candidate stays held.
     let lost = identity.with_candidate(other.clone()).retire_candidate();
     assert!(lost.candidate().is_none());
     assert!(lost.holds(&new.public_keys()) && lost.holds(&other.public_keys()));
-    assert!(!identity.without_candidate().holds(&new.public_keys()));
     // A credential held twice, or an unknown candidate flag, is refused.
     let mut twice = b"CVMI\x01".to_vec();
     twice.extend_from_slice(member.0.as_bytes());

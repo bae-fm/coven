@@ -434,15 +434,6 @@ impl MemberIdentity {
         next
     }
 
-    /// This identity without its candidate: a self-replacement cancelled
-    /// before reserving anything never sent a copy to it.
-    #[cfg(any(test, feature = "test-utils"))]
-    pub fn without_candidate(&self) -> Self {
-        let mut next = self.clone();
-        next.candidate = None;
-        next
-    }
-
     /// Encode the id and every held private pair for identity custody: the
     /// active pair, the retired ones, then the candidate if any. This custody
     /// encoding is not a restore code (D13).

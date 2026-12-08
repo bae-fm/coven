@@ -1263,6 +1263,7 @@ impl CircleKey {
     pub fn generate(circle: CircleId, id: KeyId) -> Result<Self, CryptoError>;
 
     /// Import a circle key opened from custody or a member's sealed copy.
+    #[cfg(feature = "test-utils")]
     pub fn from_bytes(circle: CircleId, id: KeyId, bytes: [u8; 32]) -> Self;
 
     /// The circle whose rows this key protects; file keys travel inside those rows.
@@ -1397,10 +1398,8 @@ impl ByteRange {
     pub fn start(self) -> u64;
     /// The first byte excluded; a read refuses an end beyond the object.
     pub fn end(self) -> u64;
-    /// The number of requested bytes.
-    pub fn len(self) -> u64;
-    /// Always false for a validated range.
-    pub fn is_empty(self) -> bool;
+    /// The number of requested bytes, never zero.
+    pub fn byte_count(self) -> u64;
 }
 
 /// A provider time: Unix seconds and a nanosecond fraction. It keeps
@@ -10691,6 +10690,7 @@ impl MemberIdentity {
     pub fn credential(&self, sealing: &SealingKey) -> Option<&MemberKeys>;
 
     /// Whether some held pair is exactly `keys`.
+    #[cfg(feature = "test-utils")]
     pub fn holds(&self, keys: &MemberPublicKeys) -> bool;
 
     /// This identity keeping `candidate` for a self-replacement. A candidate
@@ -10707,9 +10707,6 @@ impl MemberIdentity {
     /// became current leaves its copies, so its pair stays held (§12.4).
     pub fn retire_candidate(&self) -> Self;
 
-    /// This identity without its candidate: a self-replacement cancelled
-    /// before reserving anything never sent a copy to it.
-    pub fn without_candidate(&self) -> Self;
 }
 
 impl StoreKeyring {

@@ -12,7 +12,6 @@ pub struct Passphrase(Zeroizing<String>);
 
 impl Passphrase {
     /// Take ownership of a passphrase and erase its allocation on drop.
-    #[cfg(any(test, feature = "test-utils"))]
     pub fn new(secret: String) -> Self {
         Self(Zeroizing::new(secret))
     }
