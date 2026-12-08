@@ -241,7 +241,8 @@ type the schema gives, as `person_id: PersonId` does in `Person`. Section 9
 gives the rules in full.
 
 A column that only SQL reads, such as a key that another statement joins on or
-a term that the statement's own `ORDER BY` names, is declared `column: sql`.
+a term that the statement's own `ORDER BY` names, is declared `column: sql`,
+and so is a value spread's column under its alias.
 The compiler gives it no type and no field, so no generated struct holds a
 column that no Rust code reads (section 9). A `write!` refuses the
 declaration, because only Rust reads the columns that a write returns:
@@ -1652,7 +1653,11 @@ anyway, so a fragment in a private module has no other crate to reach it.
 
 The row struct has one field for each spread, named by the spread's alias, and
 one for each column that the read itself returns, as `IssueComments` returns
-`id`, `body` and `written_at`, except a column declared for SQL alone. A
+`id`, `body` and `written_at`, except a column declared for SQL alone. A value
+spread's alias names its column, so a declaration of that alias for SQL alone,
+such as `label_count: sql` for `@issues::LabelCount(parent: i) AS label_count`,
+leaves the spread with no field, and the column is a scalar subquery for SQL
+alone (section 3). A
 fragment or a read whose every column is declared for SQL alone, such as one
 that only other statements' SQL or SQLite's planner reads, has a struct with
 no field, and its reader names the row it reads nothing of `_row`, and a

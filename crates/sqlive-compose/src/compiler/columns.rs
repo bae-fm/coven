@@ -58,8 +58,15 @@ pub(crate) fn fields(
     let spans = spans(header, core, prepared.columns.len(), placed)?;
     let mut fields: Vec<Field> = Vec::new();
     let mut sql_alone_held = Vec::new();
+    // A value spread declared for SQL alone is one column for SQL alone.
+    let for_sql = |(spread, alias): (&Placed, &str)| {
+        matches!(spread.place, Place::Value { .. })
+            && header.declarations.iter().any(|declaration| {
+                declaration.column == alias && declaration.declared == Declared::Sql
+            })
+    };
     for span in &spans {
-        if let Some((spread, alias)) = span.spread {
+        if let Some((spread, alias)) = span.spread.filter(|&spread| !for_sql(spread)) {
             let columns = &prepared.columns[span.start..span.start + span.width];
             let field = spread_field(header, columns, span, (spread, alias), context.registry)?;
             push(header, &mut fields, field)?;

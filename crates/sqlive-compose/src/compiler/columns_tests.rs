@@ -549,6 +549,31 @@ sqlive_compose::read!(Ordered { sort_key: sql }, r#"
 }
 
 #[test]
+fn a_value_spread_for_sql_alone_has_no_field() {
+    let output = compile_lib(
+        r##"
+sqlive_compose::fragment!(LabelCount on issues { n: i64 }, r#"
+    SELECT count(*) AS n FROM issue_labels AS il WHERE il.issue_id = @parent.id
+"#);
+sqlive_compose::fragment!(Labeled { label_count: sql }, r#"
+    SELECT i.id AS issue_id, @crate::LabelCount(parent: i) AS label_count
+    FROM issues AS i ORDER BY label_count
+"#);
+"##,
+    )
+    .unwrap();
+    let labeled = code_of(&output, "Labeled.rs");
+    assert!(labeled.contains("pub (crate) issue_id : String"), "{labeled}");
+    assert!(!labeled.contains("label_count :"), "{labeled}");
+    let manifest: serde_json::Value = serde_json::from_str(&output.manifest).unwrap();
+    let labeled = &manifest["fragments"][1];
+    assert_eq!(labeled["width"], 2);
+    // A count gives a value for every issue, so its column can tell a
+    // missing row as any scalar subquery that never gives NULL does.
+    assert_eq!(labeled["required"], serde_json::json!([0, 1]));
+}
+
+#[test]
 fn a_column_for_sql_alone_tells_a_missing_row() {
     let lib = r##"
 sqlive_compose::fragment!(Assigned { issue_id: sql }, r#"
