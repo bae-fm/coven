@@ -43,14 +43,23 @@ pub(crate) enum Rows {
     /// A read's record for each row.
     Many,
     /// A read's record of at most one row, or, with a list, of the head of
-    /// the first row and the list of every row: the list field's name and
-    /// the record of each row.
-    AtMostOne { list: Option<(String, Box<Resolved>)> },
+    /// the first row and the list of every row.
+    AtMostOne { list: Option<List> },
+}
+
+/// A record's list field, which holds a record of each row.
+#[derive(Clone, Debug)]
+pub(crate) struct List {
+    pub(crate) name: String,
+    /// Its place among the record's fields, as the header declares them.
+    pub(crate) at: usize,
+    /// The record of each row.
+    pub(crate) item: Box<Resolved>,
 }
 
 impl Resolved {
-    /// Its list field's name and the record of each row, when it has one.
-    pub(crate) fn list(&self) -> Option<&(String, Box<Resolved>)> {
+    /// Its list field, when it has one.
+    pub(crate) fn list(&self) -> Option<&List> {
         match &self.rows {
             Rows::AtMostOne { list } => list.as_ref(),
             Rows::Each | Rows::Many => None,
@@ -60,8 +69,8 @@ impl Resolved {
     /// Each record it declares: itself, and its list's record.
     pub(crate) fn declared(&self) -> Vec<&Resolved> {
         let mut records = vec![self];
-        if let Some((_, item)) = self.list() {
-            records.push(item);
+        if let Some(list) = self.list() {
+            records.push(&list.item);
         }
         records
     }
@@ -71,8 +80,8 @@ impl Resolved {
     pub(crate) fn shape(&self, path: &dyn Fn(&str) -> String) -> RecordShape {
         let mut shape: RecordShape =
             self.fields.iter().map(|field| (field.name.clone(), field.ty.0.clone())).collect();
-        if let Some((name, item)) = self.list() {
-            shape.push((name.clone(), format!("Vec<{}>", path(&item.name))));
+        if let Some(list) = self.list() {
+            shape.insert(list.at, (list.name.clone(), format!("Vec<{}>", path(&list.item.name))));
         }
         shape
     }
@@ -205,11 +214,11 @@ impl Resolver<'_> {
         let has_list = declared.iter().any(|field| matches!(field.value, FieldValue::List { .. }));
         let mut fields = Vec::new();
         let mut list = None;
-        for field in declared {
+        for (at, field) in declared.iter().enumerate() {
             if let FieldValue::List { record, fields: item } = &field.value {
                 let item =
                     Resolver { record, ..*self }.record(record.clone(), Returns::Each, item)?;
-                list = Some((field.name.clone(), Box::new(item)));
+                list = Some(List { name: field.name.clone(), at, item: Box::new(item) });
                 continue;
             }
             let typed = self.field(field)?;

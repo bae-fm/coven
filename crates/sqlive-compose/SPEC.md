@@ -2250,6 +2250,11 @@ sqlive_compose::read!(
 "#);
 ```
 
+The record's struct declares its fields in the order the header names them,
+the list in its place among the head's fields, and the records macro passes
+them in that order. A binding that writes a record's constructor from its
+fields, such as one with a label for each, keeps the order the header gives.
+
 A windowed list reads its head with a read of its own, since a window of the
 list holds a part of the rows.
 

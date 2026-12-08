@@ -8,7 +8,7 @@ use syn::Ident;
 use super::choice::ChoiceParameter;
 use super::header::{Choice, FieldType, Header, Parameter, RustType, Shape};
 use super::model::{Field, FieldName, MacrosCrate, Reading};
-use super::record::{Access, RecordShape, Resolved, Rows, Typed, Value};
+use super::record::{Access, List, RecordShape, Resolved, Rows, Typed, Value};
 
 /// The identifier of a name the header's parser read as one.
 fn ident(name: &str) -> Ident {
@@ -494,7 +494,7 @@ pub(crate) fn read_records(
     let record = record_path(paths, &resolved.name);
     let result = path(paths.macros, "sqlive_reads::SqliteResult");
     let (returns, body) = match &resolved.rows {
-        Rows::AtMostOne { list: Some((list, item)) } => {
+        Rows::AtMostOne { list: Some(List { name: list, item, .. }) } => {
             let item_path = record_path(paths, &item.name);
             let item_build = build(item, paths, Moves::Last);
             // The head clones each value of the first row, and the list then

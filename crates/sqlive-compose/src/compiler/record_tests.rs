@@ -176,6 +176,27 @@ fn a_head_comes_from_the_first_row_and_the_list_from_every_row() {
 }
 
 #[test]
+fn a_records_fields_keep_the_order_its_header_names_them_in() {
+    let lib = HEAD.replace(
+        "{ issue, comments: Vec<ThreadComment> { id, body } }",
+        "{ comments: Vec<ThreadComment> { id, body }, issue }",
+    );
+    let output = compile_lib(&lib).unwrap();
+    let code = code_of(&output, "Thread.rs");
+    let page = &code[code.find("pub struct ThreadPage").unwrap()..];
+    let comments = page.find("pub comments :").unwrap();
+    let issue = page.find("pub issue :").unwrap();
+    assert!(comments < issue, "{page}");
+    let (_, records) = output.files.iter().find(|(name, _)| name == "crate-records.rs").unwrap();
+    assert!(
+        records.contains(
+            "$crate::ThreadPage { comments: Vec<$crate::ThreadComment>, issue: $crate::OpenedIssue }"
+        ),
+        "{records}"
+    );
+}
+
+#[test]
 fn a_record_nests_another_crates_record_and_names_none_of_its_columns() {
     let people = manifest_of("people", &CARD[..CARD.find("sqlive_compose::read!").unwrap()], &[]);
     let lib = r##"
