@@ -234,25 +234,36 @@ sqlive_compose::read!(Commented, r#"
     assert_eq!(unread(&[manifest]).len(), 1);
 }
 
-#[test]
-fn a_cte_passes_a_spreads_columns_on_in_each_form_sqlite_takes() {
+/// Checks that a statement names `Picked`'s column through the CTE `picks`
+/// written as `form`, and that a statement naming another column of the
+/// CTE doesn't.
+fn assert_cte_passes_on(form: &str) {
     let lib = r##"
 sqlive_compose::fragment!(Picked { issue_id: sql }, r#"SELECT i.id AS issue_id, i.title FROM issues AS i"#);
 sqlive_compose::read!(PickedTitles, r#"
     WITH picks AS (SELECT picked.* FROM @crate::Picked AS picked)
     SELECT i.title FROM issues AS i JOIN picks AS pick ON pick.issue_id = i.id
 "#);
-"##;
-    for form in
-        ["picks AS MATERIALIZED (", "picks AS NOT MATERIALIZED (", "picks AS not materialized ("]
-    {
-        let written = lib.replace("picks AS (", form);
-        assert!(unread_in(&written).is_empty(), "{form}");
-        let unnamed = written.replace("pick.issue_id = i.id", "pick.title = i.title");
-        assert_eq!(unread_in(&unnamed).len(), 1, "{form}");
-    }
-    let recursive = lib.replace("WITH picks", "WITH RECURSIVE picks");
-    assert!(unread_in(&recursive).is_empty());
+"##
+    .replace("WITH picks AS (", form);
+    assert!(unread_in(&lib).is_empty());
+    let unnamed = lib.replace("pick.issue_id = i.id", "pick.title = i.title");
+    assert_eq!(unread_in(&unnamed).len(), 1);
+}
+
+#[test]
+fn a_materialized_cte_passes_a_spreads_columns_on() {
+    assert_cte_passes_on("WITH picks AS MATERIALIZED (");
+}
+
+#[test]
+fn a_cte_that_is_not_materialized_passes_a_spreads_columns_on() {
+    assert_cte_passes_on("WITH picks AS not materialized (");
+}
+
+#[test]
+fn a_recursive_cte_passes_a_spreads_columns_on() {
+    assert_cte_passes_on("WITH RECURSIVE picks AS (");
 }
 
 #[test]
