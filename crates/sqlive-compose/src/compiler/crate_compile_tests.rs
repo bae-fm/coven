@@ -197,8 +197,9 @@ sqlive_compose::read!(IssueTitle(issue: IssueId) { opened_at: Timestamp }, r#"
     assert!(output.warnings.is_empty());
 }
 
-#[test]
-fn each_calls_file_has_a_file_beside_it_naming_the_call() {
+/// The place that the file beside `call`'s generated file names, in a
+/// crate whose `src/issues.rs` holds a choice, a fragment and a read.
+fn call_place(call: &str) -> serde_json::Value {
     let output = compile(
         "tracker",
         &[
@@ -218,13 +219,25 @@ sqlive_compose::read!(IssueTitle(issue: IssueId), r#"
         &[],
     )
     .unwrap();
-    for (call, line) in [("Sort", 2), ("Person", 3), ("IssueTitle", 5)] {
-        assert!(output.files.iter().any(|(name, _)| *name == format!("{call}.rs")));
-        let (_, text) =
-            output.files.iter().find(|(name, _)| *name == format!("{call}.call.json")).unwrap();
-        let place: serde_json::Value = serde_json::from_str(text).unwrap();
-        assert_eq!(place, serde_json::json!({ "file": "src/issues.rs", "line": line }), "{call}");
-    }
+    assert!(output.files.iter().any(|(name, _)| *name == format!("{call}.rs")));
+    let (_, text) =
+        output.files.iter().find(|(name, _)| *name == format!("{call}.call.json")).unwrap();
+    serde_json::from_str(text).unwrap()
+}
+
+#[test]
+fn a_choices_file_has_a_file_beside_it_naming_the_call() {
+    assert_eq!(call_place("Sort"), serde_json::json!({ "file": "src/issues.rs", "line": 2 }));
+}
+
+#[test]
+fn a_fragments_file_has_a_file_beside_it_naming_the_call() {
+    assert_eq!(call_place("Person"), serde_json::json!({ "file": "src/issues.rs", "line": 3 }));
+}
+
+#[test]
+fn a_reads_file_has_a_file_beside_it_naming_the_call() {
+    assert_eq!(call_place("IssueTitle"), serde_json::json!({ "file": "src/issues.rs", "line": 5 }));
 }
 
 #[test]
