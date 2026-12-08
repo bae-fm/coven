@@ -19,13 +19,7 @@ impl MemoryLocations {
 
     fn at(&self, config: &StorageConfig) -> Result<MemoryStorage, StorageError> {
         let mut locations = self.locations.lock().expect("the lookup of a location never panics");
-        // Setup names one bucket with and without the profile that detection
-        // adds, so an S3 bucket is one location whatever profile names it.
-        let same = |storage: &&MemoryStorage| {
-            config.same_location(&storage.provider.config)
-                || config.same_s3_bucket(&storage.provider.config)
-        };
-        if let Some(found) = locations.iter().find(same) {
+        if let Some(found) = locations.iter().find(|storage| storage.serves(config)) {
             return Ok(found.clone());
         }
         let made =

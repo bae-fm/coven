@@ -313,6 +313,12 @@ impl MemoryStorage {
         device.peak_requests = Arc::new(std::sync::atomic::AtomicUsize::new(0));
         Self::from_memory(Arc::new(device))
     }
+    /// Whether `config` names this storage's location: the same location, or
+    /// the same S3 bucket under another profile, as setup names a bucket
+    /// before and after detection adds the profile.
+    pub(crate) fn serves(&self, config: &StorageConfig) -> bool {
+        config.same_location(&self.provider.config) || config.same_s3_bucket(&self.provider.config)
+    }
     /// Construct a candidate device connection whose credentials can be inspected
     /// independently from the source's credentials and durable provider objects.
     pub async fn connect_device(
@@ -322,9 +328,7 @@ impl MemoryStorage {
     ) -> Result<Self, StorageError> {
         crate::ConnectionCredentials { location: config.clone(), credentials: auth.credentials() }
             .validate()?;
-        if !config.same_location(&self.provider.config)
-            && !config.same_s3_bucket(&self.provider.config)
-        {
+        if !self.serves(&config) {
             return Err(StorageFailure::InvalidConfiguration
                 .with_source("memory connector location mismatch"));
         }
