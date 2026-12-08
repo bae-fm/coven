@@ -233,3 +233,36 @@ sqlive_compose::read!(Commented, r#"
     assert!(manifest.contains(r#""in_from": true"#), "{manifest}");
     assert_eq!(unread(&[manifest]).len(), 1);
 }
+
+#[test]
+fn a_cte_passes_a_spreads_columns_on_in_each_form_sqlite_takes() {
+    let lib = r##"
+sqlive_compose::fragment!(Picked { issue_id: sql }, r#"SELECT i.id AS issue_id, i.title FROM issues AS i"#);
+sqlive_compose::read!(PickedTitles, r#"
+    WITH picks AS (SELECT picked.* FROM @crate::Picked AS picked)
+    SELECT i.title FROM issues AS i JOIN picks AS pick ON pick.issue_id = i.id
+"#);
+"##;
+    for form in
+        ["picks AS MATERIALIZED (", "picks AS NOT MATERIALIZED (", "picks AS not materialized ("]
+    {
+        let written = lib.replace("picks AS (", form);
+        assert!(unread_in(&written).is_empty(), "{form}");
+        let unnamed = written.replace("pick.issue_id = i.id", "pick.title = i.title");
+        assert_eq!(unread_in(&unnamed).len(), 1, "{form}");
+    }
+    let recursive = lib.replace("WITH picks", "WITH RECURSIVE picks");
+    assert!(unread_in(&recursive).is_empty());
+}
+
+#[test]
+fn a_ctes_column_list_takes_a_spreads_columns_in_order() {
+    let lib = r##"
+sqlive_compose::fragment!(Picked { issue_id: sql }, r#"SELECT i.id AS issue_id, i.title FROM issues AS i"#);
+sqlive_compose::read!(PickedTitles, r#"
+    WITH picks (id, title) AS MATERIALIZED (SELECT picked.* FROM @crate::Picked AS picked)
+    SELECT i.title FROM issues AS i JOIN picks AS pick ON pick.title = i.title
+"#);
+"##;
+    assert!(unread_in(lib).is_empty());
+}

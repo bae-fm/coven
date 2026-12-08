@@ -258,6 +258,68 @@ fn is_subquery(sql: &str, mut expression: &[Token]) -> bool {
     false
 }
 
+/// A CTE the SQL declares, in any form SQLite takes: `name AS (...)`, with a
+/// column list after its name, and with `MATERIALIZED` or `NOT MATERIALIZED`
+/// before its body.
+pub(crate) struct Cte {
+    pub(crate) name: String,
+    /// The index of the token that holds its name.
+    pub(crate) at: usize,
+    /// Whether it names its columns in a list after its name, which take the
+    /// body's columns in order.
+    pub(crate) columns: bool,
+    /// The indices of the tokens of its body, inside its parentheses.
+    pub(crate) body: Range<usize>,
+    /// Whether its WITH clause is RECURSIVE, so the body may name the CTE.
+    pub(crate) recursive: bool,
+}
+
+/// The CTEs the SQL declares, at any depth.
+pub(crate) fn ctes(sql: &str, tokens: &[Token]) -> Vec<Cte> {
+    let mut declared = Vec::new();
+    for (start, token) in tokens.iter().enumerate() {
+        if !token.is_word(sql, "with") {
+            continue;
+        }
+        let mut at = start + 1;
+        let recursive = tokens.get(at).is_some_and(|next| next.is_word(sql, "recursive"));
+        if recursive {
+            at += 1;
+        }
+        while let Some(name) = tokens.get(at).and_then(|name| name.name(sql)) {
+            let name_at = at;
+            at += 1;
+            let columns = tokens.get(at).is_some_and(|next| next.is_symbol(sql, '('));
+            if columns {
+                let Some(close) = matching(sql, tokens, at) else { return declared };
+                at = close + 1;
+            }
+            if !tokens.get(at).is_some_and(|next| next.is_word(sql, "as")) {
+                break;
+            }
+            at += 1;
+            while tokens
+                .get(at)
+                .is_some_and(|next| next.is_word(sql, "not") || next.is_word(sql, "materialized"))
+            {
+                at += 1;
+            }
+            if !tokens.get(at).is_some_and(|next| next.is_symbol(sql, '(')) {
+                break;
+            }
+            let Some(close) = matching(sql, tokens, at) else { return declared };
+            declared.push(Cte { name, at: name_at, columns, body: at + 1..close, recursive });
+            at = close + 1;
+            if tokens.get(at).is_some_and(|next| next.is_symbol(sql, ',')) {
+                at += 1;
+            } else {
+                break;
+            }
+        }
+    }
+    declared
+}
+
 /// The index of the SELECT whose core is the statement's first: after a WITH
 /// clause's CTEs, the first SELECT outside parentheses.
 fn main_select(sql: &str, tokens: &[Token]) -> Option<usize> {

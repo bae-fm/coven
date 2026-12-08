@@ -280,7 +280,12 @@ that fragment names it. Some spreads hand on their columns with no name:
   `WITH picks AS (SELECT picked.* FROM @issues::Picked AS picked)`. A
   statement names the column through it as a column of the CTE's or the
   subquery's name, or of an alias of a `FROM` item that reads it, as
-  `pick.issue_id` after `JOIN picks AS pick`. When a spread's argument in that
+  `pick.issue_id` after `JOIN picks AS pick`. A CTE passes them on in each
+  form SQLite takes: under `WITH RECURSIVE`, and with `MATERIALIZED` or
+  `NOT MATERIALIZED` before its body. A CTE that lists its columns after its
+  name, such as `picks (id, title) AS (...)`, takes the spread's columns in
+  order under the list's names, as a relation does, so the spread names every
+  column of its fragment. When a spread's argument in that
   statement selects every column of the CTE with `*`, such as
   `chosen: (SELECT * FROM picks)`, the CTE's columns reach a relation in order,
   and the statement names every column the star passes on. A `*` in a query

@@ -220,15 +220,19 @@ fn names_of_spread(sql: &str, tokens: &[Token], alias: Option<&str>, column: &st
 /// Whether `sql` names `column` of the spread `alias` through the CTE or
 /// subquery around the spread, when that query selects the spread's columns
 /// with `alias.*` or `*`: as a column of what reads the CTE or subquery, or
-/// by position, where a spread's argument selects the CTE's rows with `*`.
+/// by position, into a CTE's column list or where a spread's argument
+/// selects the CTE's rows with `*`.
 fn passed_on_names(sql: &str, tokens: &[Token], alias: Option<&str>, column: &str) -> bool {
     let Some(alias) = alias else { return false };
     let Some(at) = spread_at(sql, tokens, alias) else { return false };
     let Some((open, close)) = enclosing_query(sql, tokens, at) else { return false };
     let inner = &sql[tokens[open + 1].range.start..tokens[close].range.start];
     let passes = selects_all_of(&core::outline(inner, &lex::tokens(inner)), Some(alias));
-    let Some(name) = passes.then(|| query_name(sql, tokens, open, close)).flatten() else {
-        return false;
+    let name = match passes.then(|| query_name(sql, tokens, open, close)).flatten() {
+        None => return false,
+        // A column list takes every column by position, as a relation does.
+        Some(Passed::InOrder) => return true,
+        Some(Passed::Named(name)) => name,
     };
     let mut readers: Vec<String> = core::all_from_items(sql, tokens)
         .into_iter()
@@ -282,14 +286,23 @@ fn enclosing_query(sql: &str, tokens: &[Token], at: usize) -> Option<(usize, usi
     })
 }
 
-/// The name of the query in the parentheses from `open` to `close`: the
-/// CTE's name before `AS (`, or the subquery's alias after it.
-fn query_name(sql: &str, tokens: &[Token], open: usize, close: usize) -> Option<String> {
-    let as_before = open.checked_sub(1).is_some_and(|before| tokens[before].is_word(sql, "as"));
-    if as_before {
-        return open.checked_sub(2).and_then(|name| tokens[name].name(sql));
+/// How the query around a spread passes the spread's columns on.
+enum Passed {
+    /// Under their own names, as columns of the query's name.
+    Named(String),
+    /// In order, into a CTE's column list, under the list's names.
+    InOrder,
+}
+
+/// How the query in the parentheses from `open` to `close` passes its
+/// columns on: a CTE's, in any form SQLite takes, or a subquery's by its
+/// alias.
+fn query_name(sql: &str, tokens: &[Token], open: usize, close: usize) -> Option<Passed> {
+    let cte = core::ctes(sql, tokens).into_iter().find(|cte| cte.body.start == open + 1);
+    if let Some(cte) = cte {
+        return Some(if cte.columns { Passed::InOrder } else { Passed::Named(cte.name) });
     }
-    core::alias_at(sql, tokens, close + 1, tokens.len()).map(|(alias, _)| alias)
+    core::alias_at(sql, tokens, close + 1, tokens.len()).map(|(alias, _)| Passed::Named(alias))
 }
 
 /// Whether a spread's argument in `sql` selects every column of the CTE

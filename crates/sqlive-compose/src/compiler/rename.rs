@@ -5,19 +5,8 @@
 use std::collections::BTreeSet;
 use std::ops::Range;
 
-use super::core::{all_from_items, matching, Source};
-use super::lex::{self, Token};
-
-/// A CTE the SQL declares.
-struct Declared {
-    name: String,
-    /// The index of the token that holds its name.
-    at: usize,
-    /// The indices of the tokens of its body, inside its parentheses.
-    body: Range<usize>,
-    /// Whether its WITH clause is RECURSIVE, so the body may name the CTE.
-    recursive: bool,
-}
+use super::core::{all_from_items, ctes, Source};
+use super::lex;
 
 /// The name that `prefix` gives the CTE or relation `name`.
 pub(crate) fn renamed(prefix: &str, name: &str) -> String {
@@ -34,7 +23,7 @@ pub(crate) fn rename(sql: &str, prefix: &str, relations: &[String]) -> String {
 /// The edits by which `rename` renames.
 pub(crate) fn edits(sql: &str, prefix: &str, relations: &[String]) -> Vec<(Range<usize>, String)> {
     let tokens = lex::tokens(sql);
-    let declared = declarations(sql, &tokens);
+    let declared = ctes(sql, &tokens);
     let names = renamed_names(sql, relations);
     if names.is_empty() {
         return Vec::new();
@@ -66,55 +55,9 @@ pub(crate) fn edits(sql: &str, prefix: &str, relations: &[String]) -> Vec<(Range
 /// depth, and `relations`.
 pub(crate) fn renamed_names(sql: &str, relations: &[String]) -> BTreeSet<String> {
     let tokens = lex::tokens(sql);
-    let mut names: BTreeSet<String> =
-        declarations(sql, &tokens).into_iter().map(|cte| cte.name).collect();
+    let mut names: BTreeSet<String> = ctes(sql, &tokens).into_iter().map(|cte| cte.name).collect();
     names.extend(relations.iter().map(|relation| relation.to_ascii_lowercase()));
     names
-}
-
-/// The CTEs the SQL declares, at any depth.
-fn declarations(sql: &str, tokens: &[Token]) -> Vec<Declared> {
-    let mut declared = Vec::new();
-    for (start, token) in tokens.iter().enumerate() {
-        if !token.is_word(sql, "with") {
-            continue;
-        }
-        let mut at = start + 1;
-        let recursive = tokens.get(at).is_some_and(|next| next.is_word(sql, "recursive"));
-        if recursive {
-            at += 1;
-        }
-        while let Some(name) = tokens.get(at).and_then(|name| name.name(sql)) {
-            let name_at = at;
-            at += 1;
-            if tokens.get(at).is_some_and(|next| next.is_symbol(sql, '(')) {
-                let Some(close) = matching(sql, tokens, at) else { return declared };
-                at = close + 1;
-            }
-            if !tokens.get(at).is_some_and(|next| next.is_word(sql, "as")) {
-                break;
-            }
-            at += 1;
-            while tokens
-                .get(at)
-                .is_some_and(|next| next.is_word(sql, "not") || next.is_word(sql, "materialized"))
-            {
-                at += 1;
-            }
-            if !tokens.get(at).is_some_and(|next| next.is_symbol(sql, '(')) {
-                break;
-            }
-            let Some(close) = matching(sql, tokens, at) else { return declared };
-            declared.push(Declared { name, at: name_at, body: at + 1..close, recursive });
-            at = close + 1;
-            if tokens.get(at).is_some_and(|next| next.is_symbol(sql, ',')) {
-                at += 1;
-            } else {
-                break;
-            }
-        }
-    }
-    declared
 }
 
 #[cfg(test)]
