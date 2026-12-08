@@ -168,6 +168,7 @@ fn place(tcx: TyCtxt<'_>, workspace: &WorkspacePolicy, span: Span) -> (String, u
 /// where it is: the re-exports among them by the `use` item that makes each.
 fn reachable_items(tcx: TyCtxt<'_>, workspace: &WorkspacePolicy) -> Vec<Item> {
     let visibilities = tcx.effective_visibilities(());
+    let crates = WorkspaceCrates::new(workspace);
     let item = |id: LocalDefId, name: String| {
         let (file, line) = place(tcx, workspace, tcx.def_span(id));
         Item {
@@ -190,7 +191,8 @@ fn reachable_items(tcx: TyCtxt<'_>, workspace: &WorkspacePolicy) -> Vec<Item> {
         }
         let is_item = item_of(tcx, id.to_def_id()) == Some(id.to_def_id())
             && tcx.def_kind(id) != DefKind::Use
-            && !is_positional_field(tcx, id);
+            && !is_positional_field(tcx, id)
+            && !named_outside_workspace(tcx, &crates, id);
         if is_item {
             let name = format!("{} {}", tcx.def_descr(id.to_def_id()), path(tcx, id.to_def_id()));
             items.push(item(id, name));
@@ -233,6 +235,20 @@ fn reachable_items(tcx: TyCtxt<'_>, workspace: &WorkspacePolicy) -> Vec<Item> {
 fn local_definitions(tcx: TyCtxt<'_>) -> impl Iterator<Item = LocalDefId> {
     let count = tcx.definitions_untracked().num_definitions();
     (0..count).map(|index| LocalDefId { local_def_index: DefIndex::from_usize(index) })
+}
+
+/// Whether a macro that no crate of the workspace defines wrote the name of
+/// `id`, as uniffi's `export` writes the fields of a callback's table: the
+/// workspace has nothing to remove. A name someone wrote in a macro's call,
+/// such as a static's in `thread_local!`, is the workspace's.
+fn named_outside_workspace(tcx: TyCtxt<'_>, crates: &WorkspaceCrates<'_>, id: LocalDefId) -> bool {
+    let Some(name) = tcx.def_ident_span(id) else { return false };
+    name.from_expansion()
+        && name
+            .ctxt()
+            .outer_expn_data()
+            .macro_def_id
+            .is_some_and(|definer| !crates.declares(tcx, definer))
 }
 
 /// Whether `id` is a field with no name, of a tuple struct or variant: a

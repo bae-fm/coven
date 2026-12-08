@@ -4,8 +4,9 @@
 //! each `pub` item of the earlier crate that no crate uses and each that
 //! only tests use, and nothing else: no item another crate uses, its own
 //! crate uses, test support that tests use, or an item the policy names as
-//! an entry point or that keeps its symbol's name. A compile whose record is
-//! missing stops the report.
+//! an entry point or that keeps its symbol's name, or a field whose name a
+//! macro outside the workspace writes. A compile whose record is missing
+//! stops the report.
 
 mod support;
 
@@ -24,6 +25,12 @@ const BASE: Fixture<'static> = Fixture {
     crate_name: "unused_pub_base",
     manifest_dir: "unused_pub",
 };
+/// A crate outside the workspace, whose macro the base calls.
+const OUTSIDE: Fixture<'static> = Fixture {
+    source: "unused_pub_outside.rs",
+    crate_name: "unused_pub_outside",
+    manifest_dir: ".",
+};
 const USER: Fixture<'static> = Fixture {
     source: "unused_pub/user.rs",
     crate_name: "unused_pub_user",
@@ -38,7 +45,10 @@ fn compiled() -> &'static [(&'static str, PathBuf)] {
     static COMPILED: OnceLock<Vec<(&'static str, PathBuf)>> = OnceLock::new();
     COMPILED.get_or_init(|| {
         let out_dir = out_dir("unused_pub");
-        BASE.compile(&out_dir, ["--cfg", "feature=\"test-utils\""]);
+        OUTSIDE.compile(&out_dir, [] as [&str; 0]);
+        let mut base_arguments = extern_library("unused_pub_outside", &out_dir);
+        base_arguments.extend(["--cfg", "feature=\"test-utils\""].map(String::from));
+        BASE.compile(&out_dir, base_arguments);
         let base = extern_library("unused_pub_base", &out_dir);
         USER.compile(&out_dir, &base);
         let mut tests = base;

@@ -90,3 +90,5 @@ pub fn fake() {}
 
 #[cfg(feature = "test-utils")]
 pub fn unused_fake() {} // unused
+
+unused_pub_outside::table!(Table); // unused

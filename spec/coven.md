@@ -14670,7 +14670,10 @@ the same on any platform.
     compile keeps no record of which names came through it. Test support that
     tests use counts as used, and so do a `#[no_mangle]` function, a binary's
     `main` and each item the policy's `entry_points` names, which other
-    programs call. The list holds only what one platform's compile sees: an
+    programs call. An item whose name a macro from outside the workspace
+    writes, as uniffi's macros write the fields of a callback's table, is in
+    no list: the workspace has nothing to remove. The list holds only what
+    one platform's compile sees: an
     item that only another platform's code uses is in it. CI's run of every
     check prints the list and fails on none of it. The commit hook runs no
     such list: it needs a compile of every crate above the one a commit
