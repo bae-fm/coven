@@ -14686,7 +14686,10 @@ the same on any platform.
     (`typed-lints-unused-pub <root>...`) reads the messages of both builds
     and the records of every crate of either workspace: the app's build
     compiles only the coven libraries that the app uses, and coven's own
-    build records the uses of coven's tests and tools. The list names each
+    build records the uses of coven's tests and tools. The report reads each
+    crate's record from whichever build wrote it: cargo runs the driver only
+    on a build's workspace members, so the app's build writes no record of
+    coven's crates, and coven's own build records them. The list names each
     item's file relative to the root of its own workspace. The list holds only what
     one platform's compile sees: an
     item that only another platform's code uses is in it. CI's run of every

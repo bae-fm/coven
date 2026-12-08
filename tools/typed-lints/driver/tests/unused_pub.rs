@@ -7,9 +7,11 @@
 //! or its own crate uses, no test support that tests use, no item the policy
 //! names as an entry point or that keeps its symbol's name, and no field
 //! whose name a macro outside the workspaces writes. An item of a file that a
-//! build generated for a call is named at the call. A compile whose record
-//! is missing stops the report, and so does input with no build of one of
-//! the workspaces.
+//! build generated for a call is named at the call. A crate's record comes
+//! from the build that recorded it, as coven's build records the coven
+//! crates that an app's build compiles without the driver. A crate that no
+//! build recorded stops the report, and so does input with no build of one
+//! of the workspaces.
 
 mod support;
 
@@ -93,32 +95,48 @@ fn compiled() -> &'static [(&'static str, PathBuf)] {
     })
 }
 
-/// cargo's messages of the builds of the fixture's workspaces that compiled
-/// `artifacts`, as `--message-format=json` writes them: one build of each
-/// workspace that holds an artifact, one after the other, each finished.
-fn messages(artifacts: &[(&str, PathBuf)]) -> String {
+/// cargo's messages of `builds`, each the artifacts of one build, one
+/// build after the other, as `--message-format=json` writes them, each
+/// finished.
+fn messages(builds: &[Vec<(&str, PathBuf)>]) -> String {
     let mut lines = Vec::new();
-    for workspace in ["unused_pub", "unused_pub_other"] {
-        let manifest = Path::new(FIXTURES).join(workspace).join("Cargo.toml");
-        let built = artifacts.iter().filter(|(name, _)| workspace_of(name) == workspace);
-        let mut build = built
-            .map(|(name, file)| {
-                serde_json::json!({
-                    "reason": "compiler-artifact",
-                    "manifest_path": manifest,
-                    "target": { "kind": [kind_of(name)], "name": name },
-                    "filenames": [file],
-                })
-                .to_string()
-            })
-            .collect::<Vec<_>>();
-        if build.is_empty() {
-            continue;
+    for build in builds {
+        for (name, file) in build {
+            let manifest = Path::new(FIXTURES).join(workspace_of(name)).join("Cargo.toml");
+            let message = serde_json::json!({
+                "reason": "compiler-artifact",
+                "manifest_path": manifest,
+                "target": { "kind": [kind_of(name)], "name": name },
+                "profile": { "test": is_tests(file) },
+                "filenames": [file],
+            });
+            lines.push(message.to_string());
         }
-        build.push(serde_json::json!({ "reason": "build-finished", "success": true }).to_string());
-        lines.extend(build);
+        lines.push(serde_json::json!({ "reason": "build-finished", "success": true }).to_string());
     }
     lines.join("\n") + "\n"
+}
+
+/// The builds of the fixture's workspaces that compiled `artifacts`: one
+/// build of each workspace that holds an artifact.
+fn by_workspace<'a>(artifacts: &[(&'a str, PathBuf)]) -> Vec<Vec<(&'a str, PathBuf)>> {
+    ["unused_pub", "unused_pub_other"]
+        .into_iter()
+        .map(|workspace| {
+            artifacts
+                .iter()
+                .filter(|(name, _)| workspace_of(name) == workspace)
+                .cloned()
+                .collect::<Vec<_>>()
+        })
+        .filter(|build| !build.is_empty())
+        .collect()
+}
+
+/// Whether `file` is from a compile of a crate's tests, which `compiled`
+/// names with `-tests`.
+fn is_tests(file: &Path) -> bool {
+    file.file_stem().is_some_and(|stem| stem.to_string_lossy().ends_with("-tests"))
 }
 
 /// The fixture workspace whose build compiles the crate `name`.
@@ -151,7 +169,7 @@ fn report(messages: &str) -> Output {
 
 #[test]
 fn names_each_pub_item_no_crate_uses_and_each_only_tests_use() {
-    let output = report(&messages(compiled()));
+    let output = report(&messages(&by_workspace(compiled())));
     let stdout = String::from_utf8(output.stdout).expect("the report writes UTF-8");
     let stderr = String::from_utf8(output.stderr).expect("the report writes UTF-8");
     assert_eq!(output.status.code(), Some(0), "{stdout}{stderr}");
@@ -207,11 +225,11 @@ fn stops_when_a_compiles_record_is_missing() {
             (*name, copy)
         })
         .collect::<Vec<_>>();
-    let output = report(&messages(&artifacts));
+    let output = report(&messages(&by_workspace(&artifacts)));
     let stderr = String::from_utf8(output.stderr).expect("the report writes UTF-8");
     assert_eq!(output.status.code(), Some(2), "{stderr}");
     assert!(
-        stderr.contains("the unused-pub record of the crate unused_pub_user"),
+        stderr.contains("no build recorded the crate unused_pub_user"),
         "the report stopped for another reason:\n{stderr}"
     );
 }
@@ -225,8 +243,25 @@ fn stops_when_a_workspace_has_no_build() {
         .filter(|(name, _)| workspace_of(name) == "unused_pub")
         .cloned()
         .collect::<Vec<_>>();
-    let output = report(&messages(&first));
+    let output = report(&messages(&by_workspace(&first)));
     let stdout = String::from_utf8(output.stdout).expect("the report writes UTF-8");
     assert_eq!(output.status.code(), Some(1), "{stdout}");
     assert!(stdout.is_empty(), "the report printed a list:\n{stdout}");
+}
+
+#[test]
+fn reads_a_crate_from_the_build_that_recorded_it() {
+    // The second workspace's build compiles the base too, as an app's build
+    // compiles coven's crates: outside its workspace, so with no record.
+    let out_dir = out_dir("unused_pub_unwrapped");
+    let base = out_dir.join("libunused_pub_base.rlib");
+    std::fs::copy(&compiled()[0].1, &base).expect("the base copies");
+    let mut builds = by_workspace(compiled());
+    builds[1].insert(0, ("unused_pub_base", base));
+    let output = report(&messages(&builds));
+    let stdout = String::from_utf8(output.stdout).expect("the report writes UTF-8");
+    let stderr = String::from_utf8(output.stderr).expect("the report writes UTF-8");
+    assert_eq!(output.status.code(), Some(0), "{stdout}{stderr}");
+    let recorded = report(&messages(&by_workspace(compiled())));
+    assert_eq!(stdout, String::from_utf8(recorded.stdout).expect("the report writes UTF-8"));
 }
