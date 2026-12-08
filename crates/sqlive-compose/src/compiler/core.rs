@@ -25,8 +25,8 @@ pub(crate) enum Source {
     Table { name: String, at: usize },
     /// A table that a schema's name qualifies.
     Qualified { name: String },
-    /// A subquery or a table function.
-    Derived,
+    /// A subquery or a table function, whose first token is `at`.
+    Derived { at: usize },
     /// A join in parentheses, with the items it joins.
     Parenthesized(Vec<FromItem>),
 }
@@ -36,7 +36,7 @@ impl FromItem {
     pub(crate) fn table(&self) -> Option<&str> {
         match &self.source {
             Source::Table { name, .. } | Source::Qualified { name } => Some(name),
-            Source::Derived | Source::Parenthesized(_) => None,
+            Source::Derived { .. } | Source::Parenthesized(_) => None,
         }
     }
 }
@@ -237,7 +237,7 @@ pub(crate) fn outline(sql: &str, tokens: &[Token]) -> Core {
 }
 
 /// Whether the token at `index` is a parenthesis that opens a query.
-fn opens_query(sql: &str, tokens: &[Token], index: usize) -> bool {
+pub(crate) fn opens_query(sql: &str, tokens: &[Token], index: usize) -> bool {
     tokens[index].is_symbol(sql, '(')
         && tokens.get(index + 1).is_some_and(|next| {
             ["select", "with", "values"].iter().any(|word| next.is_word(sql, word))
@@ -440,7 +440,7 @@ pub(crate) fn from_item(
     index: usize,
     end: usize,
 ) -> (FromItem, Option<usize>) {
-    let mut item = FromItem { qualifier: None, alias: None, source: Source::Derived };
+    let mut item = FromItem { qualifier: None, alias: None, source: Source::Derived { at: index } };
     let token = &tokens[index];
     let mut next = index + 1;
     if token.is_symbol(sql, '(') {

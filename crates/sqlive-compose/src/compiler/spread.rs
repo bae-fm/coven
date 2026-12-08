@@ -262,7 +262,7 @@ fn written(
     let tables: BTreeSet<usize> = all_from_items(&named, &tokens)
         .into_iter()
         .filter_map(|item| match item.source {
-            Source::Table { at, .. } => Some(tokens[at].range.start),
+            Source::Table { at, .. } | Source::Derived { at } => Some(tokens[at].range.start),
             _ => None,
         })
         .collect();

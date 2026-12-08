@@ -274,13 +274,16 @@ that fragment names it. Some spreads hand on their columns with no name:
   does a spread that a relation's argument holds, at any depth, whose columns
   the relation takes in order under its own names. Such a spread names every
   column of its fragment.
-- A CTE or a subquery that selects a spread's columns with `alias.*` or `*`,
-  such as `WITH picks AS (SELECT picked.* FROM @issues::Picked AS picked)`,
-  passes them on under its own alias, so a statement whose SQL names the
-  column under any qualifier, as `pick.issue_id`, names it. When a spread's
-  argument in that statement selects with `*`, such as
+- The innermost CTE or subquery around a spread passes the spread's columns
+  on when it selects them with `alias.*` or `*`, such as
+  `WITH picks AS (SELECT picked.* FROM @issues::Picked AS picked)`. A
+  statement names the column through it as a column of the CTE's or the
+  subquery's name, or of an alias of a `FROM` item that reads it, as
+  `pick.issue_id` after `JOIN picks AS pick`. When a spread's argument in that
+  statement selects every column of the CTE with `*`, such as
   `chosen: (SELECT * FROM picks)`, the CTE's columns reach a relation in order,
-  and the statement names every column the star passes on.
+  and the statement names every column the star passes on. A `*` in a query
+  around no spread passes nothing on.
 
 The check reports a column that none of these names:
 

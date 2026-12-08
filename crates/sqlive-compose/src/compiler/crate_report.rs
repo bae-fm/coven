@@ -171,13 +171,7 @@ fn named(
             if names_of_spread(&call.sql, &tokens, alias, column) {
                 return true;
             }
-            // A CTE or a subquery that selects the spread's columns with a
-            // star passes them on under its own alias, or by position into a
-            // relation's rows when a spread's argument selects a star.
-            if stars_inside(&call.sql, &tokens, alias)
-                && (star_in_argument(&call.sql, &tokens)
-                    || tokens.iter().any(|token| is_name(&call.sql, token, column)))
-            {
+            if passed_on_names(&call.sql, &tokens, alias, column) {
                 return true;
             }
             let passes_on = call.kind == CallKind::Fragment
@@ -229,28 +223,78 @@ fn names_of_spread(sql: &str, tokens: &[Token], alias: Option<&str>, column: &st
     })
 }
 
-/// Whether `sql` selects with a star below its own result columns: `alias.*`
-/// of the spread `alias` anywhere, or a `*` after a `SELECT` that isn't the
-/// statement's first, as in a CTE or a subquery.
-fn stars_inside(sql: &str, tokens: &[Token], alias: Option<&str>) -> bool {
-    let first_select = tokens.iter().position(|token| token.is_word(sql, "select"));
-    tokens.iter().enumerate().any(|(index, token)| {
-        if !token.is_symbol(sql, '*') || index == 0 {
+/// Whether `sql` names `column` of the spread `alias` through the CTE or
+/// subquery around the spread, when that query selects the spread's columns
+/// with `alias.*` or `*`: as a column of what reads the CTE or subquery, or
+/// by position, where a spread's argument selects the CTE's rows with `*`.
+fn passed_on_names(sql: &str, tokens: &[Token], alias: Option<&str>, column: &str) -> bool {
+    let Some(alias) = alias else { return false };
+    let Some(at) = spread_at(sql, tokens, alias) else { return false };
+    let Some((open, close)) = enclosing_query(sql, tokens, at) else { return false };
+    let inner = &sql[tokens[open + 1].range.start..tokens[close].range.start];
+    let passes =
+        core::outline(inner, &lex::tokens(inner)).items.iter().any(|item| match &item.kind {
+            core::ItemKind::Star => true,
+            core::ItemKind::QualifiedStar(qualifier) => qualifier.eq_ignore_ascii_case(alias),
+            _ => false,
+        });
+    let Some(name) = passes.then(|| query_name(sql, tokens, open, close)).flatten() else {
+        return false;
+    };
+    let mut readers: Vec<String> = core::all_from_items(sql, tokens)
+        .into_iter()
+        .filter(|item| item.table() == Some(name.as_str()))
+        .filter_map(|item| item.qualifier)
+        .collect();
+    readers.push(name.clone());
+    let qualified = tokens.iter().enumerate().any(|(index, token)| {
+        is_name(sql, token, column)
+            && index >= 2
+            && tokens[index - 1].is_symbol(sql, '.')
+            && tokens[index - 2].name(sql).is_some_and(|qualifier| readers.contains(&qualifier))
+    });
+    qualified || argument_selects_all_of(sql, tokens, &name)
+}
+
+/// The index of the marker of the spread whose alias is `alias`.
+fn spread_at(sql: &str, tokens: &[Token], alias: &str) -> Option<usize> {
+    (0..tokens.len()).find(|&index| {
+        if tokens[index].kind != Kind::Marker {
             return false;
         }
-        let before = &tokens[index - 1];
-        if before.is_symbol(sql, '.') {
-            let qualifier = index.checked_sub(2).and_then(|at| tokens[at].name(sql));
-            return alias.is_some() && qualifier.as_deref() == alias;
+        let mut next = index + 1;
+        if tokens.get(next).is_some_and(|token| token.is_symbol(sql, '(')) {
+            let close = core::matching(sql, tokens, next)
+                .expect("a spread's arguments close in SQL that compiled");
+            next = close + 1;
         }
-        let select = ["select", "distinct", "all"].iter().any(|word| before.is_word(sql, word));
-        select && Some(index - 1) != first_select
+        core::alias_at(sql, tokens, next, tokens.len()).is_some_and(|(found, _)| found == alias)
     })
 }
 
-/// Whether a spread's arguments in `sql` select with a star, as a
-/// relation's rows such as `(SELECT * FROM picks)`.
-fn star_in_argument(sql: &str, tokens: &[Token]) -> bool {
+/// The parentheses of the innermost query around the token at `at`, a CTE's
+/// or a subquery's, when one is around it.
+fn enclosing_query(sql: &str, tokens: &[Token], at: usize) -> Option<(usize, usize)> {
+    (0..at).rev().filter(|&open| core::opens_query(sql, tokens, open)).find_map(|open| {
+        let close = core::matching(sql, tokens, open)?;
+        (close > at).then_some((open, close))
+    })
+}
+
+/// The name of the query in the parentheses from `open` to `close`: the
+/// CTE's name before `AS (`, or the subquery's alias after it.
+fn query_name(sql: &str, tokens: &[Token], open: usize, close: usize) -> Option<String> {
+    let as_before = open.checked_sub(1).is_some_and(|before| tokens[before].is_word(sql, "as"));
+    if as_before {
+        return open.checked_sub(2).and_then(|name| tokens[name].name(sql));
+    }
+    core::alias_at(sql, tokens, close + 1, tokens.len()).map(|(alias, _)| alias)
+}
+
+/// Whether a spread's argument in `sql` selects every column of the CTE
+/// `name` with `*`, as a relation's rows that take them in order, such as
+/// `chosen: (SELECT * FROM picks)`.
+fn argument_selects_all_of(sql: &str, tokens: &[Token], name: &str) -> bool {
     tokens.iter().enumerate().any(|(index, token)| {
         let opens = tokens.get(index + 1).is_some_and(|open| open.is_symbol(sql, '('));
         if token.kind != Kind::Marker || !opens {
@@ -258,11 +302,13 @@ fn star_in_argument(sql: &str, tokens: &[Token]) -> bool {
         }
         let close = core::matching(sql, tokens, index + 1)
             .expect("a spread's arguments close in SQL that compiled");
-        (index + 2..close).any(|at| {
-            tokens[at].is_symbol(sql, '*')
-                && ["select", "distinct", "all"]
-                    .iter()
-                    .any(|word| tokens[at - 1].is_word(sql, word))
+        (index + 2..close).filter(|&open| core::opens_query(sql, tokens, open)).any(|open| {
+            let Some(end) = core::matching(sql, tokens, open) else { return false };
+            let inner = &sql[tokens[open + 1].range.start..tokens[end].range.start];
+            let inner_tokens = lex::tokens(inner);
+            let outline = core::outline(inner, &inner_tokens);
+            let star = outline.items.iter().any(|item| item.kind == core::ItemKind::Star);
+            star && outline.from.iter().any(|item| item.table() == Some(name))
         })
     })
 }

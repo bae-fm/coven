@@ -190,3 +190,46 @@ sqlive_compose::read!(PickedCount, r#"
 "##;
     assert!(unread_in(lib).is_empty());
 }
+
+#[test]
+fn a_plain_star_in_the_first_cte_passes_its_spreads_columns_on() {
+    let lib = r##"
+sqlive_compose::fragment!(Picked { issue_id: sql }, r#"SELECT i.id AS issue_id, i.title FROM issues AS i"#);
+sqlive_compose::read!(PickedTitles, r#"
+    WITH picks AS (SELECT * FROM @crate::Picked AS picked)
+    SELECT i.title FROM issues AS i JOIN picks AS pick ON pick.issue_id = i.id
+"#);
+"##;
+    assert!(unread_in(lib).is_empty());
+}
+
+#[test]
+fn a_star_in_a_query_around_no_spread_names_nothing() {
+    let lib = r##"
+sqlive_compose::fragment!(Picked { issue_id: sql }, r#"SELECT i.id AS issue_id, i.title FROM issues AS i"#);
+sqlive_compose::read!(PickedTitles, r#"
+    SELECT picked.title FROM @crate::Picked AS picked
+    WHERE EXISTS (SELECT * FROM issue_labels AS l WHERE l.issue_id = picked.title)
+"#);
+"##;
+    assert_eq!(unread_in(lib).len(), 1);
+}
+
+#[test]
+fn a_spread_that_stands_in_a_from_clause_as_a_subquery_is_in_from() {
+    let lib = r##"
+sqlive_compose::fragment!(Picks with chosen(issue_id TEXT) { issue_id: sql }, r#"
+    SELECT chosen.issue_id FROM chosen
+"#);
+sqlive_compose::read!(Commented, r#"
+    SELECT i.id FROM issues AS i WHERE EXISTS (
+        SELECT 1 FROM @crate::Picks(chosen: (
+            SELECT c.issue_id FROM comments AS c WHERE c.issue_id = i.id
+        )) AS pick
+    )
+"#);
+"##;
+    let manifest = compile("tracker", &[("src/lib.rs", lib)], &[]).unwrap().manifest;
+    assert!(manifest.contains(r#""in_from": true"#), "{manifest}");
+    assert_eq!(unread(&[manifest]).len(), 1);
+}
