@@ -1,3 +1,5 @@
+use std::sync::{LazyLock, Mutex};
+
 use crate::{ColumnNulls, ProbedColumn, SchemaProbe, SelectNull};
 
 /// Where the probe says `column`, of a statement it reads, can be NULL.
@@ -206,81 +208,147 @@ fn a_scalar_subquery_that_returns_one_row_holds_what_it_selects() {
     ]);
 }
 
+/// One probe of the schema, which every test of a subquery's row reads.
+static PROBE: LazyLock<Mutex<SchemaProbe>> =
+    LazyLock::new(|| Mutex::new(SchemaProbe::open(&[SCHEMA.to_owned()], &[], &[]).unwrap()));
+
 /// What the probe says each SELECT of `sql` can give its first column.
 fn first_column_selects(sql: &str) -> Vec<SelectNull> {
-    let probe = SchemaProbe::open(&[SCHEMA.to_owned()], &[], &[]).unwrap();
-    let statement = probe.prepare(sql).unwrap();
+    let statement = PROBE.lock().unwrap().prepare(sql).unwrap();
     nulls(&statement.columns[0]).selects.clone()
 }
 
+/// A subquery over `boards AS b` that picks the title of `b`'s own row.
+const PICKED: &str = "SELECT (SELECT x.title FROM boards AS x WHERE x.id = b.id) FROM boards AS b";
+
 #[test]
-fn a_subquery_that_finds_the_row_around_it_holds_what_it_selects() {
-    use SelectNull::{Computed, Never};
-    for (sql, expected) in [
-        ("SELECT (SELECT x.title FROM boards AS x WHERE x.id = b.id) FROM boards AS b", Never),
-        ("SELECT (SELECT b.title FROM boards AS b WHERE b.id = l.board_id) FROM lists AS l", Never),
-        (
-            "SELECT (WITH mine(key, called) AS (SELECT x.id, x.title FROM boards AS x
-                                                 WHERE b.id = x.id)
-                     SELECT s.called FROM (SELECT m.key, m.called FROM mine AS m) AS s
-                     WHERE s.key = b.id)
-             FROM boards AS b",
-            Never,
-        ),
-        (
-            "SELECT (SELECT placed.position FROM (
-                         WITH of_board AS (SELECT l.id, l.board_id, l.position FROM lists AS l
-                                           WHERE l.board_id = c.board_id),
-                              on_board AS (SELECT k.* FROM cards AS k
-                                           WHERE k.board_id = c.board_id)
-                         SELECT k.id AS card_id, l.position
-                         FROM on_board AS k
-                         JOIN of_board AS l ON l.id = k.list_id AND l.board_id = k.board_id
-                     ) AS placed
-                     WHERE placed.card_id = c.id)
-             FROM cards AS c",
-            Never,
-        ),
-        (
-            "SELECT (SELECT s.n FROM (SELECT x.id, row_number() OVER (ORDER BY x.title) AS n
-                                      FROM boards AS x) AS s
-                     WHERE s.id = b.id)
-             FROM boards AS b",
-            Computed,
-        ),
-    ] {
-        assert_eq!(first_column_selects(sql), [expected], "{sql}");
-    }
+fn a_subquery_that_picks_the_row_around_it_holds_its_not_null_column() {
+    assert_eq!(first_column_selects(PICKED), [SelectNull::Never]);
 }
 
 #[test]
-fn a_subquery_that_can_miss_the_row_around_it_can_give_null() {
-    let picked = "SELECT (SELECT x.title FROM boards AS x WHERE x.id = b.id) FROM boards AS b";
-    for sql in [
-        "SELECT (SELECT x.title FROM boards AS x WHERE x.note = b.note) FROM boards AS b"
-            .to_owned(),
-        "SELECT (SELECT p.name FROM people AS p WHERE p.id = c.owner_id) FROM cards AS c"
-            .to_owned(),
-        "SELECT (SELECT t.color FROM tags AS t WHERE t.name = c.tag) FROM cards AS c".to_owned(),
-        picked.replace("x.id = b.id", "x.id = b.id AND x.title <> ''"),
-        picked.replace("x.id = b.id", "x.id = b.title"),
-        picked.replace("x.id = b.id", "x.id = b.id LIMIT 1 OFFSET 1"),
-        picked.replace("x.id = b.id", "x.id = b.id GROUP BY x.id"),
-        picked.replace("x.id = b.id", "x.id = b.id INTERSECT SELECT 'a'"),
-        picked
-            .replace("x.id = b.id", "x.id = b.id AND y.id = x.id")
-            .replace("boards AS x", "boards AS x LEFT JOIN boards AS y ON 1"),
-        picked.replace("FROM boards AS b", "FROM people AS p LEFT JOIN boards AS b ON b.id = p.id"),
+fn a_subquery_that_picks_the_parent_of_the_row_around_it_holds_its_not_null_column() {
+    let sql = "SELECT (SELECT b.title FROM boards AS b WHERE b.id = l.board_id) FROM lists AS l";
+    assert_eq!(first_column_selects(sql), [SelectNull::Never]);
+}
+
+#[test]
+fn a_subquery_finds_the_row_around_it_through_a_cte_and_a_subquery_in_from() {
+    let sql = "SELECT (WITH mine(key, called) AS (SELECT x.id, x.title FROM boards AS x
+                                                  WHERE b.id = x.id)
+                      SELECT s.called FROM (SELECT m.key, m.called FROM mine AS m) AS s
+                      WHERE s.key = b.id)
+               FROM boards AS b";
+    assert_eq!(first_column_selects(sql), [SelectNull::Never]);
+}
+
+#[test]
+fn a_subquery_finds_the_row_around_it_through_a_join_on_a_two_column_key() {
+    let sql = "SELECT (SELECT placed.position FROM (
+                          WITH of_board AS (SELECT l.id, l.board_id, l.position FROM lists AS l
+                                            WHERE l.board_id = c.board_id),
+                               on_board AS (SELECT k.* FROM cards AS k
+                                            WHERE k.board_id = c.board_id)
+                          SELECT k.id AS card_id, l.position
+                          FROM on_board AS k
+                          JOIN of_board AS l ON l.id = k.list_id AND l.board_id = k.board_id
+                      ) AS placed
+                      WHERE placed.card_id = c.id)
+               FROM cards AS c";
+    assert_eq!(first_column_selects(sql), [SelectNull::Never]);
+}
+
+#[test]
+fn a_subquery_that_finds_the_row_around_it_gives_its_computed_value() {
+    let sql = "SELECT (SELECT s.n FROM (SELECT x.id, row_number() OVER (ORDER BY x.title) AS n
+                                       FROM boards AS x) AS s
+                      WHERE s.id = b.id)
+               FROM boards AS b";
+    assert_eq!(first_column_selects(sql), [SelectNull::Computed]);
+}
+
+#[test]
+fn a_subquery_that_picks_by_a_column_that_can_be_null_can_give_null() {
+    let sql = "SELECT (SELECT x.title FROM boards AS x WHERE x.note = b.note) FROM boards AS b";
+    assert_eq!(first_column_selects(sql), [SelectNull::Value]);
+}
+
+#[test]
+fn a_subquery_through_a_deferred_key_can_give_null() {
+    let sql = "SELECT (SELECT p.name FROM people AS p WHERE p.id = c.owner_id) FROM cards AS c";
+    assert_eq!(first_column_selects(sql), [SelectNull::Value]);
+}
+
+#[test]
+fn a_subquery_through_a_key_of_two_collations_can_give_null() {
+    let sql = "SELECT (SELECT t.color FROM tags AS t WHERE t.name = c.tag) FROM cards AS c";
+    assert_eq!(first_column_selects(sql), [SelectNull::Value]);
+}
+
+#[test]
+fn a_subquery_through_a_key_that_names_a_missing_column_can_give_null() {
+    let sql = "SELECT (SELECT b.title FROM boards AS b WHERE b.id = s.board_id) FROM stickers AS s";
+    assert_eq!(first_column_selects(sql), [SelectNull::Value]);
+}
+
+#[test]
+fn a_subquery_with_another_where_term_can_give_null() {
+    let sql = PICKED.replace("x.id = b.id", "x.id = b.id AND x.title <> ''");
+    assert_eq!(first_column_selects(&sql), [SelectNull::Value]);
+}
+
+#[test]
+fn a_subquery_that_compares_two_columns_of_the_row_around_it_can_give_null() {
+    let sql = PICKED.replace("x.id = b.id", "x.id = b.title");
+    assert_eq!(first_column_selects(&sql), [SelectNull::Value]);
+}
+
+#[test]
+fn a_subquery_with_a_limit_can_give_null() {
+    let sql = PICKED.replace("x.id = b.id", "x.id = b.id LIMIT 1 OFFSET 1");
+    assert_eq!(first_column_selects(&sql), [SelectNull::Value]);
+}
+
+#[test]
+fn a_subquery_with_a_group_by_can_give_null() {
+    let sql = PICKED.replace("x.id = b.id", "x.id = b.id GROUP BY x.id");
+    assert_eq!(first_column_selects(&sql), [SelectNull::Value]);
+}
+
+#[test]
+fn a_subquery_with_a_compound_can_give_null() {
+    let sql = PICKED.replace("x.id = b.id", "x.id = b.id INTERSECT SELECT 'a'");
+    assert_eq!(first_column_selects(&sql), [SelectNull::Value]);
+}
+
+#[test]
+fn a_subquery_with_a_left_join_inside_can_give_null() {
+    let sql = PICKED
+        .replace("x.id = b.id", "x.id = b.id AND y.id = x.id")
+        .replace("boards AS x", "boards AS x LEFT JOIN boards AS y ON 1");
+    assert_eq!(first_column_selects(&sql), [SelectNull::Value]);
+}
+
+#[test]
+fn a_subquery_whose_row_around_a_left_join_pads_can_give_null() {
+    let sql =
+        PICKED.replace("FROM boards AS b", "FROM people AS p LEFT JOIN boards AS b ON b.id = p.id");
+    assert_eq!(first_column_selects(&sql), [SelectNull::Value]);
+}
+
+#[test]
+fn a_subquery_that_reuses_the_alias_of_the_row_around_it_can_give_null() {
+    let sql =
         "SELECT (SELECT s.title FROM (SELECT x.title FROM boards AS x WHERE x.id = b.id) AS s,
-                 boards AS b)
-         FROM boards AS b"
-            .to_owned(),
-        picked.replace("x.title", "x.note"),
-        "SELECT (SELECT b.title FROM boards AS b WHERE b.id = s.board_id) FROM stickers AS s"
-            .to_owned(),
-    ] {
-        assert_eq!(first_column_selects(&sql), [SelectNull::Value], "{sql}");
-    }
+                      boards AS b)
+               FROM boards AS b";
+    assert_eq!(first_column_selects(sql), [SelectNull::Value]);
+}
+
+#[test]
+fn a_subquery_that_picks_a_column_that_can_be_null_can_give_null() {
+    let sql = PICKED.replace("x.title", "x.note");
+    assert_eq!(first_column_selects(&sql), [SelectNull::Value]);
 }
 
 #[test]
