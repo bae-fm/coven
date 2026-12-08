@@ -329,7 +329,8 @@ the fragment's columns with `alias.*`.
 
 The spread names a table that holds the fragment's SQL once. A fragment with no
 parameter and no relation is a view of the app's schema, as at the top of this
-document. A fragment with parameters or relations can't be a view: SQLite
+document, unless its crate has no view part (section 10). A fragment with
+parameters or relations can't be a view: SQLite
 refuses a parameter in a view, and each spread can give a relation other rows.
 So the compiler adds the fragment to the statement as a *WITH entry*, named for
 its crate, its name and a number, with the values the spread binds inside it,
@@ -718,8 +719,9 @@ ORDER BY item.number DESC
 ```
 
 A fragment that reads no value from outside and spreads another such fragment
-becomes a view that names the other's view. Each crate's view part lists its
-views in an order where each comes after the views it names.
+becomes a view that names the other's view, in a crate with a view part.
+Each crate's view part lists its views in an order where each comes after the
+views it names.
 
 The entries that a fragment's spreads add stay apart from its SQL. Each
 fragment that is no view carries its SQL with the WITH entries that SQL reads,
@@ -1144,9 +1146,9 @@ issues/src/lib.rs:40:1: issues::A spreads itself: issues::A, issues::B, issues::
 ```
 
 **Prepare.** SQLite prepares each fragment on its own and each composed read and
-write. A fragment that reads no value from outside becomes a view of the
-in-memory database once it prepares, so the fragments and statements that the
-compiler prepares after it read the view.
+write. A fragment that reads no value from outside, in a crate with a view
+part, becomes a view of the in-memory database once it prepares, so the
+fragments and statements that the compiler prepares after it read the view.
 The compiler prepares a fragment with a parent row with each `@parent.column`
 written as a subquery that reads that column of the parent table, so the
 fragment's own columns keep their tables and types. It prepares a fragment with
