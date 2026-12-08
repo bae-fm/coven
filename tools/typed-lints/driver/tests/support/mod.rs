@@ -8,7 +8,7 @@ use std::process::{Command, Output};
 
 /// The driver as cargo runs it on the workspace's crates: through its
 /// wrapper, which has rustc write each function's MIR into the metadata.
-pub const DRIVER: &str = env!("CARGO_BIN_EXE_typed-lints-rustc");
+const DRIVER: &str = env!("CARGO_BIN_EXE_typed-lints-rustc");
 pub const FIXTURES: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures");
 
 /// A fixture crate: its source, under `tests/fixtures`, and the folder the
@@ -46,10 +46,21 @@ impl Fixture<'_> {
     /// Runs the driver with `arguments` after `rustc`, as cargo runs a
     /// workspace wrapper (`<driver> rustc <args>`).
     pub fn run_with(&self, arguments: impl IntoIterator<Item = impl AsRef<OsStr>>) -> Output {
+        self.run_with_env(arguments, &[])
+    }
+
+    /// Runs the driver as `run_with` does, with the environment variables
+    /// `env` set.
+    fn run_with_env(
+        &self,
+        arguments: impl IntoIterator<Item = impl AsRef<OsStr>>,
+        env: &[(&str, &OsStr)],
+    ) -> Output {
         Command::new(DRIVER)
             .arg("rustc")
             .args(arguments)
             .env("CARGO_MANIFEST_DIR", Path::new(FIXTURES).join(self.manifest_dir))
+            .envs(env.iter().copied())
             .output()
             .expect("the driver runs")
     }
@@ -69,9 +80,26 @@ impl Fixture<'_> {
         out_dir: &Path,
         extra: impl IntoIterator<Item = impl AsRef<OsStr>>,
     ) -> String {
-        let output = self.run(out_dir, extra);
+        Self::succeeded(self.crate_name, self.run(out_dir, extra))
+    }
+
+    /// The diagnostics of a compile that succeeds, as `compile` gives them,
+    /// with the environment variables `env` set.
+    #[allow(dead_code, reason = "each test file compiles this module, and few set variables")]
+    pub fn compile_with_env(
+        &self,
+        out_dir: &Path,
+        extra: impl IntoIterator<Item = impl AsRef<OsStr>>,
+        env: &[(&str, &OsStr)],
+    ) -> String {
+        Self::succeeded(self.crate_name, self.run_with_env(self.arguments(out_dir, extra), env))
+    }
+
+    /// The diagnostics of the compile of the crate `crate_name` that wrote
+    /// `output`, which must have succeeded.
+    fn succeeded(crate_name: &str, output: Output) -> String {
         let diagnostics = String::from_utf8(output.stderr).expect("rustc writes UTF-8");
-        assert!(output.status.success(), "{} did not compile:\n{diagnostics}", self.crate_name);
+        assert!(output.status.success(), "{crate_name} did not compile:\n{diagnostics}");
         diagnostics
     }
 }

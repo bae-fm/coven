@@ -6,15 +6,21 @@
 //! error, as cargo would, and once the build has finished, reads the record
 //! beside each workspace crate's metadata that the build compiled or found
 //! fresh, and prints each `pub` item no crate of the workspace uses, by
-//! crate, file and line (the `unused-pub` crate). Several roots take the
-//! crates of each of those workspaces as one workspace's, as a build that
-//! compiles another workspace's crates from a local checkout, with their
-//! roots in `TYPED_LINTS_UNUSED_PUB_ROOTS`, records them.
+//! crate, file and line (the `unused-pub` crate).
+//!
+//! Several roots take the crates of each of those workspaces as one
+//! workspace's. The input is then the messages of one build of each whole
+//! workspace, one after the other, each with the roots in
+//! `TYPED_LINTS_UNUSED_PUB_ROOTS`, as `clippy.sh --unused-pub --with <root>`
+//! runs them: a build of an app that compiles coven's crates from a local
+//! checkout compiles only the libraries the app uses, and coven's own build
+//! records the uses of its tests and tools.
 //!
 //! It exits with 0 once it has printed the list, empty or not: the list
-//! reports and fails nothing. It exits with 1 when the build failed, and 2 when a
-//! workspace crate's record is missing or unreadable, as it is when the
-//! crate compiled without the typed lints' driver.
+//! reports and fails nothing. It exits with 1 when a build failed or the
+//! input holds fewer builds than roots, as when a build stopped before it
+//! started, and 2 when a workspace crate's record is missing or unreadable,
+//! as it is when the crate compiled without the typed lints' driver.
 
 use std::io::BufRead;
 use std::path::{Path, PathBuf};
@@ -43,7 +49,9 @@ fn main() -> ExitCode {
         }
     }
     let mut records = Vec::new();
-    let mut succeeded = false;
+    // Whether each build finished, and every one succeeded.
+    let mut builds = 0;
+    let mut succeeded = true;
     for line in std::io::stdin().lock().lines() {
         let line = line.expect("cargo writes its messages in UTF-8");
         let Ok(message) = serde_json::from_str::<Value>(&line) else {
@@ -63,11 +71,14 @@ fn main() -> ExitCode {
                     return ExitCode::from(2);
                 }
             },
-            Some("build-finished") => succeeded = message["success"] == true,
+            Some("build-finished") => {
+                builds += 1;
+                succeeded &= message["success"] == true;
+            }
             _ => {}
         }
     }
-    if !succeeded {
+    if builds < roots.len() || !succeeded {
         return ExitCode::FAILURE;
     }
     let mut read = Vec::new();

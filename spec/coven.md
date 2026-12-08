@@ -14675,13 +14675,17 @@ the same on any platform.
     no list: the workspace has nothing to remove. An item of a file that a
     build generated for a call, as sqlive-compose's build generates one for
     each `fragment!` and `read!`, is listed at the call, which sqlive-compose
-    names in a file beside the generated one. The check can take the crates of
-    several workspaces as one, such as an app's workspace that builds coven's
-    crates from a local checkout: each compile counts the uses of the items of
-    every workspace whose root `TYPED_LINTS_UNUSED_PUB_ROOTS` names, the
-    report (`typed-lints-unused-pub <root>...`) reads the records of every
-    one of those workspaces' crates, and the list names each item's file
-    relative to the root of its own workspace. The list holds only what
+    names in a file beside the generated one. `tools/typed-lints/clippy.sh
+    --unused-pub --with <app root>` takes coven's workspace and an app's as
+    one. After coven's own build, the script builds the app's whole
+    workspace with each of coven's crates taken from this checkout. Both
+    builds name both roots in `TYPED_LINTS_UNUSED_PUB_ROOTS`, so each compile
+    counts the uses of both workspaces' items. The report
+    (`typed-lints-unused-pub <root>...`) reads the messages of both builds
+    and the records of every crate of either workspace: the app's build
+    compiles only the coven libraries that the app uses, and coven's own
+    build records the uses of coven's tests and tools. The list names each
+    item's file relative to the root of its own workspace. The list holds only what
     one platform's compile sees: an
     item that only another platform's code uses is in it. CI's run of every
     check prints the list and fails on none of it. The commit hook runs no

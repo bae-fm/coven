@@ -8,17 +8,17 @@
 //! names as an entry point or that keeps its symbol's name, and no field
 //! whose name a macro outside the workspaces writes. An item of a file that a
 //! build generated for a call is named at the call. A compile whose record
-//! is missing stops the report.
+//! is missing stops the report, and so does input with no build of one of
+//! the workspaces.
 
 mod support;
 
-use std::ffi::OsStr;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use std::sync::OnceLock;
 
-use support::{DRIVER, FIXTURES, Fixture, extern_library, out_dir};
+use support::{FIXTURES, Fixture, extern_library, out_dir};
 use unused_pub::record_file;
 
 /// The report, as cargo's messages run it.
@@ -59,26 +59,6 @@ fn roots() -> [PathBuf; 2] {
     ["unused_pub", "unused_pub_other"].map(|root| Path::new(FIXTURES).join(root))
 }
 
-/// Compiles `fixture` with `extra` arguments, as `Fixture::compile` does, in
-/// a run that takes both workspaces as one: with their roots in
-/// `TYPED_LINTS_UNUSED_PUB_ROOTS`.
-fn compile(
-    fixture: &Fixture<'_>,
-    out_dir: &Path,
-    extra: impl IntoIterator<Item = impl AsRef<OsStr>>,
-) {
-    let roots = std::env::join_paths(roots()).expect("the roots join");
-    let output = Command::new(DRIVER)
-        .arg("rustc")
-        .args(fixture.arguments(out_dir, extra))
-        .env("CARGO_MANIFEST_DIR", Path::new(FIXTURES).join(fixture.manifest_dir))
-        .env("TYPED_LINTS_UNUSED_PUB_ROOTS", roots)
-        .output()
-        .expect("the driver runs");
-    let diagnostics = String::from_utf8(output.stderr).expect("rustc writes UTF-8");
-    assert!(output.status.success(), "{} did not compile:\n{diagnostics}", fixture.crate_name);
-}
-
 /// The fixture's crates, compiled once for every test of the file, as a
 /// run that takes both workspaces as one compiles them: the base with its
 /// fakes' feature, the user, the user's tests, and the second workspace's
@@ -88,18 +68,20 @@ fn compiled() -> &'static [(&'static str, PathBuf)] {
     static COMPILED: OnceLock<Vec<(&'static str, PathBuf)>> = OnceLock::new();
     COMPILED.get_or_init(|| {
         let out_dir = out_dir("unused_pub");
+        let roots = std::env::join_paths(roots()).expect("the roots join");
+        let env = [("TYPED_LINTS_UNUSED_PUB_ROOTS", roots.as_os_str())];
         OUTSIDE.compile(&out_dir, [] as [&str; 0]);
         let mut base_arguments = extern_library("unused_pub_outside", &out_dir);
         base_arguments.extend(["--cfg", "feature=\"test-utils\""].map(String::from));
-        compile(&BASE, &out_dir, base_arguments);
+        BASE.compile_with_env(&out_dir, base_arguments, &env);
         let base = extern_library("unused_pub_base", &out_dir);
-        compile(&USER, &out_dir, &base);
-        compile(&BUILD_SCRIPT, &out_dir, &base);
-        compile(&OTHER, &out_dir, &base);
+        USER.compile_with_env(&out_dir, &base, &env);
+        BUILD_SCRIPT.compile_with_env(&out_dir, &base, &env);
+        OTHER.compile_with_env(&out_dir, &base, &env);
         let mut tests = base;
         tests
             .extend(["--test", "-C", "extra-filename=-tests", "--emit=metadata"].map(String::from));
-        compile(&USER, &out_dir, tests);
+        USER.compile_with_env(&out_dir, tests, &env);
         vec![
             ("unused_pub_base", out_dir.join("libunused_pub_base.rlib")),
             ("unused_pub_user", out_dir.join("libunused_pub_user.rlib")),
@@ -111,26 +93,37 @@ fn compiled() -> &'static [(&'static str, PathBuf)] {
     })
 }
 
-/// cargo's messages of a build that compiled `artifacts`, as
-/// `--message-format=json` writes them, and finished.
+/// cargo's messages of the builds of the fixture's workspaces that compiled
+/// `artifacts`, as `--message-format=json` writes them: one build of each
+/// workspace that holds an artifact, one after the other, each finished.
 fn messages(artifacts: &[(&str, PathBuf)]) -> String {
-    let mut lines = artifacts
-        .iter()
-        .map(|(name, file)| {
-            let workspace =
-                if *name == "unused_pub_other" { "unused_pub_other" } else { "unused_pub" };
-            let manifest = Path::new(FIXTURES).join(workspace).join("Cargo.toml");
-            serde_json::json!({
-                "reason": "compiler-artifact",
-                "manifest_path": manifest,
-                "target": { "kind": [kind_of(name)], "name": name },
-                "filenames": [file],
+    let mut lines = Vec::new();
+    for workspace in ["unused_pub", "unused_pub_other"] {
+        let manifest = Path::new(FIXTURES).join(workspace).join("Cargo.toml");
+        let built = artifacts.iter().filter(|(name, _)| workspace_of(name) == workspace);
+        let mut build = built
+            .map(|(name, file)| {
+                serde_json::json!({
+                    "reason": "compiler-artifact",
+                    "manifest_path": manifest,
+                    "target": { "kind": [kind_of(name)], "name": name },
+                    "filenames": [file],
+                })
+                .to_string()
             })
-            .to_string()
-        })
-        .collect::<Vec<_>>();
-    lines.push(serde_json::json!({ "reason": "build-finished", "success": true }).to_string());
+            .collect::<Vec<_>>();
+        if build.is_empty() {
+            continue;
+        }
+        build.push(serde_json::json!({ "reason": "build-finished", "success": true }).to_string());
+        lines.extend(build);
+    }
     lines.join("\n") + "\n"
+}
+
+/// The fixture workspace whose build compiles the crate `name`.
+fn workspace_of(name: &str) -> &'static str {
+    if name == "unused_pub_other" { "unused_pub_other" } else { "unused_pub" }
 }
 
 /// The kind of target cargo's message names for the target `name`.
@@ -221,4 +214,19 @@ fn stops_when_a_compiles_record_is_missing() {
         stderr.contains("the unused-pub record of the crate unused_pub_user"),
         "the report stopped for another reason:\n{stderr}"
     );
+}
+
+#[test]
+fn stops_when_a_workspace_has_no_build() {
+    // The second workspace's build stopped before it started, as cargo does
+    // when it can't read the workspace: its messages hold no build.
+    let first = compiled()
+        .iter()
+        .filter(|(name, _)| workspace_of(name) == "unused_pub")
+        .cloned()
+        .collect::<Vec<_>>();
+    let output = report(&messages(&first));
+    let stdout = String::from_utf8(output.stdout).expect("the report writes UTF-8");
+    assert_eq!(output.status.code(), Some(1), "{stdout}");
+    assert!(stdout.is_empty(), "the report printed a list:\n{stdout}");
 }
