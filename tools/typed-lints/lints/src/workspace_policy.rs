@@ -33,22 +33,37 @@ use rustc_span::{FileName, Span, Symbol, sym};
 use crate::owner_rules::implemented_type;
 
 /// Which crates the compile loads are the workspace's: those whose root file
-/// is inside the workspace, as asked so far.
+/// is inside the workspace, or inside one of the other roots the check takes
+/// with it, as asked so far.
 pub(crate) struct WorkspaceCrates<'w> {
     workspace: &'w WorkspacePolicy,
+    /// More workspace roots, with every link followed, whose crates count as
+    /// the workspace's.
+    others: &'w [PathBuf],
     known: RefCell<FxHashMap<CrateNum, bool>>,
 }
 
 impl<'w> WorkspaceCrates<'w> {
     pub(crate) fn new(workspace: &'w WorkspacePolicy) -> Self {
-        Self { workspace, known: RefCell::default() }
+        Self::with_roots(workspace, &[])
+    }
+
+    /// The crates of the workspace and of the workspaces whose roots, with
+    /// every link followed, are `others`.
+    pub(crate) fn with_roots(workspace: &'w WorkspacePolicy, others: &'w [PathBuf]) -> Self {
+        Self { workspace, others, known: RefCell::default() }
     }
 
     /// Whether `id` is declared in one of the workspace's crates.
     pub(crate) fn declares(&self, tcx: TyCtxt<'_>, id: DefId) -> bool {
         id.is_local()
             || *self.known.borrow_mut().entry(id.krate).or_insert_with(|| {
-                self.workspace.holds_file(tcx, tcx.def_span(id.krate.as_def_id()))
+                let file = self.workspace.source_file(tcx, tcx.def_span(id.krate.as_def_id()));
+                file.is_some_and(|file| {
+                    std::iter::once(&self.workspace.root)
+                        .chain(self.others)
+                        .any(|root| file.starts_with(root))
+                })
             })
     }
 }
@@ -170,6 +185,13 @@ impl WorkspacePolicy {
         )
     }
 
+    /// The file `path` below the folder of the crate's package, relative to
+    /// the workspace's root as the policy names files.
+    pub(crate) fn package_file(&self, path: &str) -> String {
+        self.relative(&self.package.join(path))
+            .expect("the crate's package is inside its workspace's root")
+    }
+
     /// Whether the crate being compiled reads the policy's `path`, a source
     /// file relative to the workspace's root, as one of its own.
     pub(crate) fn compiles(&self, tcx: TyCtxt<'_>, path: &str) -> bool {
@@ -190,7 +212,7 @@ impl WorkspacePolicy {
     /// for code no file holds, such as what a procedural macro writes from
     /// nothing it was given. A source file the compile read that can't be
     /// found again stops the compile.
-    fn source_file(&self, tcx: TyCtxt<'_>, span: Span) -> Option<PathBuf> {
+    pub(crate) fn source_file(&self, tcx: TyCtxt<'_>, span: Span) -> Option<PathBuf> {
         self.file_on_disk(tcx, tcx.sess.source_map().span_to_filename(span.source_callsite()))
     }
 

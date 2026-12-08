@@ -1,0 +1,3 @@
+# The root of a second workspace, whose crate other.rs uses an item of the
+# unused-pub fixture's workspace: the check takes the crates of both as one.
+[workspace]

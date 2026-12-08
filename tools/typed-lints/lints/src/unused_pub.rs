@@ -25,8 +25,18 @@
 //! Code that only defines the item is no use of it: its own body, a type's
 //! impls, a trait's own methods. Each use is production code's or test
 //! code's, as the policy counts test code.
+//!
+//! The workspace's items are those of its own crates and of the crates of
+//! each workspace root that `TYPED_LINTS_UNUSED_PUB_ROOTS` names, so a run
+//! that builds another workspace's crates from a local checkout counts the
+//! uses of both. An item of a file that a build generated for a call, as
+//! sqlive-compose's build does for each `fragment!` and `read!`, is at the
+//! call (`unused_pub::declaring_call`).
+
+use std::path::PathBuf;
 
 use clippy_utils::paths::{PathNS, lookup_path_str};
+use rustc_ast as ast;
 use rustc_data_structures::fx::FxHashSet;
 use rustc_hir::def::{CtorKind, DefKind, Res};
 use rustc_hir::def_id::{DefId, DefIndex, LOCAL_CRATE, LocalDefId};
@@ -35,28 +45,70 @@ use rustc_hir::{
     BodyId, Expr, ExprKind, HirId, ItemKind, OwnerId, OwnerNode, Pat, PatKind, Path, PathSegment,
     QPath, UseKind, UseTree,
 };
-use rustc_lint::{LateContext, LateLintPass, impl_lint_pass};
+use rustc_lint::{
+    EarlyContext, EarlyLintPass, LateContext, LateLintPass, LintContext, impl_lint_pass,
+};
 use rustc_middle::hir::nested_filter::OnlyBodies;
 use rustc_middle::middle::resolve::ModChild;
 use rustc_middle::ty::{Ty, TyCtxt, TypeckResults};
 use rustc_span::{Span, Symbol};
 use rustc_structures::CrateType;
-use unused_pub::{Item, Record, record_file};
+use unused_pub::{Item, Record, declaring_call, record_file};
 
 use crate::metadata_record;
 use crate::owner_rules::implemented_type;
 use crate::workspace_policy::{WorkspaceCrates, WorkspacePolicy, resolve_row};
 
+/// The variable that names the roots of the workspaces whose crates a run of
+/// the check takes as one, separated as the platform separates `PATH`'s
+/// folders. A compile counts its own workspace's crates whether the variable
+/// names its root or not.
+const ROOTS: &str = "TYPED_LINTS_UNUSED_PUB_ROOTS";
+
+/// The roots that `ROOTS` names, with every link followed: none when it is
+/// not set.
+fn roots(tcx: TyCtxt<'_>) -> Vec<PathBuf> {
+    let Some(roots) = std::env::var_os(ROOTS) else { return Vec::new() };
+    std::env::split_paths(&roots)
+        .map(|root| {
+            root.canonicalize().unwrap_or_else(|error| {
+                tcx.dcx().fatal(format!(
+                    "typed lints: the workspace root {} that {ROOTS} names: {error}",
+                    root.display()
+                ))
+            })
+        })
+        .collect()
+}
+
 /// The pass, which writes the crate's record once the crate is checked.
 pub(crate) struct UnusedPub<'w> {
     workspace: Option<&'w WorkspacePolicy>,
+    /// The roots of the workspaces whose crates the check takes with this
+    /// one's (`ROOTS`).
+    roots: Vec<PathBuf>,
 }
 
 impl_lint_pass!(UnusedPub<'_> => []);
 
 impl<'w> UnusedPub<'w> {
-    pub(crate) fn new(workspace: Option<&'w WorkspacePolicy>) -> Self {
-        Self { workspace }
+    pub(crate) fn new(tcx: TyCtxt<'_>, workspace: Option<&'w WorkspacePolicy>) -> Self {
+        Self { workspace, roots: roots(tcx) }
+    }
+}
+
+/// The pass, run before macro expansion, that names `ROOTS` among the
+/// compile's inputs, which rustc writes into the dep-info that cargo reads:
+/// cargo checks the crate again when the roots change, since its record
+/// counts the uses of their items.
+pub(crate) struct RootsInput;
+
+impl_lint_pass!(RootsInput => []);
+
+impl EarlyLintPass for RootsInput {
+    fn check_crate(&mut self, cx: &EarlyContext<'_>, _: &ast::Crate) {
+        let value = std::env::var(ROOTS).ok().map(|value| Symbol::intern(&value));
+        cx.sess().env_depinfo.borrow_mut().insert((Symbol::intern(ROOTS), value));
     }
 }
 
@@ -70,7 +122,7 @@ impl<'tcx> LateLintPass<'tcx> for UnusedPub<'_> {
         let mut uses = Uses {
             tcx,
             workspace,
-            crates: WorkspaceCrates::new(workspace),
+            crates: WorkspaceCrates::with_roots(workspace, &self.roots),
             tests,
             owner_is_test: false,
             own: FxHashSet::default(),
@@ -88,7 +140,7 @@ impl<'tcx> LateLintPass<'tcx> for UnusedPub<'_> {
             uses.visit_owner(owner);
         }
         if !tests && !tcx.crate_types().contains(&CrateType::ProcMacro) {
-            uses.record.items = reachable_items(tcx, workspace);
+            uses.record.items = reachable_items(tcx, workspace, &self.roots);
             uses.record.entry_points = entry_points(tcx, workspace);
         }
         metadata_record::write(tcx, "the unused-pub check", record_file, &uses.record.text());
@@ -154,10 +206,19 @@ fn path(tcx: TyCtxt<'_>, id: DefId) -> String {
 
 /// Where `span` starts, as the report names it: the file relative to the
 /// workspace's root, or as rustc names it when no file of the workspace
-/// holds it, and the line.
+/// holds it, and the line. Code in a file that the build generated for a
+/// call is at the call.
 fn place(tcx: TyCtxt<'_>, workspace: &WorkspacePolicy, span: Span) -> (String, usize) {
     let source_map = tcx.sess.source_map();
     let span = span.source_callsite();
+    if let Some(file) = workspace.source_file(tcx, span) {
+        let call = declaring_call(&file).unwrap_or_else(|error| {
+            tcx.dcx().fatal(format!("typed lints: the unused-pub check: {error}"))
+        });
+        if let Some(call) = call {
+            return (workspace.package_file(&call.file), call.line);
+        }
+    }
     let line = source_map.lookup_char_pos(span.lo()).line;
     let file = workspace.relative_path(tcx, span).unwrap_or_else(|| {
         source_map.span_to_filename(span).prefer_local_unconditionally().to_string()
@@ -167,9 +228,9 @@ fn place(tcx: TyCtxt<'_>, workspace: &WorkspacePolicy, span: Span) -> (String, u
 
 /// The crate's items that other crates can reach, each with its key and
 /// where it is: the re-exports among them by the `use` item that makes each.
-fn reachable_items(tcx: TyCtxt<'_>, workspace: &WorkspacePolicy) -> Vec<Item> {
+fn reachable_items(tcx: TyCtxt<'_>, workspace: &WorkspacePolicy, roots: &[PathBuf]) -> Vec<Item> {
     let visibilities = tcx.effective_visibilities(());
-    let crates = WorkspaceCrates::new(workspace);
+    let crates = WorkspaceCrates::with_roots(workspace, roots);
     // The report names an item by its key, and a re-export by its source.
     let item = |id: LocalDefId, name: Option<String>| {
         let (file, line) = place(tcx, workspace, tcx.def_span(id));

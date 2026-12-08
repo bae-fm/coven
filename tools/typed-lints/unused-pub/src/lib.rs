@@ -10,6 +10,11 @@
 //! report reads every record of the build and names each `pub` item that
 //! no record's code uses.
 //!
+//! The check can take the crates of several workspaces as one, as when a
+//! workspace builds another's crates from a local checkout: each compile
+//! then counts the uses of every one of those workspaces' items, and the
+//! report reads every one of their records.
+//!
 //! A record names an item by a key that every compile that sees the item
 //! gives it alike: what it is and its path from its crate's root, as
 //! `function coven_foundation::clock::now` or `method
@@ -47,7 +52,9 @@ pub struct Item {
     pub key: String,
     /// How the report names it.
     pub name: String,
-    /// The file that declares it, relative to the workspace's root.
+    /// The file that declares it, relative to the root of the workspace that
+    /// holds it. An item of a file that a build generated is in the file of
+    /// the call that generated it (`declaring_call`).
     pub file: String,
     /// The line that declares it.
     pub line: usize,
@@ -84,6 +91,32 @@ pub fn record_file(file: &Path) -> PathBuf {
     let stem = file.file_stem().expect("a compile's file has a name").to_string_lossy();
     let stem = stem.strip_prefix("lib").unwrap_or(&stem);
     file.with_file_name(format!("lib{stem}.unused-pub.toml"))
+}
+
+/// The call, in a crate's source, that a build generated a file for: the
+/// file below the crate's folder and the line.
+#[derive(Deserialize)]
+pub struct DeclaringCall {
+    pub file: String,
+    pub line: usize,
+}
+
+/// The call that the build generated the source file `file` for, which
+/// sqlive-compose names in `<name>.call.json` beside the file it generates
+/// for a call, `<name>.rs`; none for a file with no such file beside it.
+pub fn declaring_call(file: &Path) -> Result<Option<DeclaringCall>, String> {
+    if file.extension().is_none_or(|extension| extension != "rs") {
+        return Ok(None);
+    }
+    let call_file = file.with_extension("call.json");
+    let text = match std::fs::read_to_string(&call_file) {
+        Ok(text) => text,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(format!("{}: {error}", call_file.display())),
+    };
+    serde_json::from_str(&text)
+        .map(Some)
+        .map_err(|error| format!("{} names no call: {error}", call_file.display()))
 }
 
 impl Record {

@@ -1,21 +1,24 @@
-//! The unused-pub check over the fixture workspace `fixtures/unused_pub/`:
-//! each crate's compile through the driver, as cargo runs it, writes its
-//! record, and the report, given cargo's messages of those compiles, names
-//! each `pub` item of the earlier crate that no crate uses and each that
-//! only tests use, and nothing else: no item another crate or a build
-//! script uses, or its own crate uses, no test support that tests use, no
-//! item the policy names as an entry point or that keeps its symbol's name,
-//! and no field whose name a macro outside the workspace writes. A compile
-//! whose record is missing stops the report.
+//! The unused-pub check over the fixture workspaces `fixtures/unused_pub/`
+//! and `fixtures/unused_pub_other/`, which it takes as one: each crate's
+//! compile through the driver, as cargo runs it, writes its record, and the
+//! report, given cargo's messages of those compiles, names each `pub` item
+//! that no crate of either uses and each that only tests use, and nothing
+//! else: no item another crate, of either workspace, or a build script uses,
+//! or its own crate uses, no test support that tests use, no item the policy
+//! names as an entry point or that keeps its symbol's name, and no field
+//! whose name a macro outside the workspaces writes. An item of a file that a
+//! build generated for a call is named at the call. A compile whose record
+//! is missing stops the report.
 
 mod support;
 
+use std::ffi::OsStr;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use std::sync::OnceLock;
 
-use support::{FIXTURES, Fixture, extern_library, out_dir};
+use support::{DRIVER, FIXTURES, Fixture, extern_library, out_dir};
 use unused_pub::record_file;
 
 /// The report, as cargo's messages run it.
@@ -44,11 +47,43 @@ const USER: Fixture<'static> = Fixture {
     crate_name: "unused_pub_user",
     manifest_dir: "unused_pub",
 };
+/// A crate of the second workspace, which uses an item of the first.
+const OTHER: Fixture<'static> = Fixture {
+    source: "unused_pub_other/other.rs",
+    crate_name: "unused_pub_other",
+    manifest_dir: "unused_pub_other",
+};
 
-/// The fixture's crates, compiled once for every test of the file: the
-/// base with its fakes' feature, the user, and the user's tests. Each is
-/// its crate's name and the file its compile wrote, which the record is
-/// beside.
+/// The roots of the workspaces the check takes as one.
+fn roots() -> [PathBuf; 2] {
+    ["unused_pub", "unused_pub_other"].map(|root| Path::new(FIXTURES).join(root))
+}
+
+/// Compiles `fixture` with `extra` arguments, as `Fixture::compile` does, in
+/// a run that takes both workspaces as one: with their roots in
+/// `TYPED_LINTS_UNUSED_PUB_ROOTS`.
+fn compile(
+    fixture: &Fixture<'_>,
+    out_dir: &Path,
+    extra: impl IntoIterator<Item = impl AsRef<OsStr>>,
+) {
+    let roots = std::env::join_paths(roots()).expect("the roots join");
+    let output = Command::new(DRIVER)
+        .arg("rustc")
+        .args(fixture.arguments(out_dir, extra))
+        .env("CARGO_MANIFEST_DIR", Path::new(FIXTURES).join(fixture.manifest_dir))
+        .env("TYPED_LINTS_UNUSED_PUB_ROOTS", roots)
+        .output()
+        .expect("the driver runs");
+    let diagnostics = String::from_utf8(output.stderr).expect("rustc writes UTF-8");
+    assert!(output.status.success(), "{} did not compile:\n{diagnostics}", fixture.crate_name);
+}
+
+/// The fixture's crates, compiled once for every test of the file, as a
+/// run that takes both workspaces as one compiles them: the base with its
+/// fakes' feature, the user, the user's tests, and the second workspace's
+/// crate. Each is its crate's name and the file its compile wrote, which the
+/// record is beside.
 fn compiled() -> &'static [(&'static str, PathBuf)] {
     static COMPILED: OnceLock<Vec<(&'static str, PathBuf)>> = OnceLock::new();
     COMPILED.get_or_init(|| {
@@ -56,20 +91,22 @@ fn compiled() -> &'static [(&'static str, PathBuf)] {
         OUTSIDE.compile(&out_dir, [] as [&str; 0]);
         let mut base_arguments = extern_library("unused_pub_outside", &out_dir);
         base_arguments.extend(["--cfg", "feature=\"test-utils\""].map(String::from));
-        BASE.compile(&out_dir, base_arguments);
+        compile(&BASE, &out_dir, base_arguments);
         let base = extern_library("unused_pub_base", &out_dir);
-        USER.compile(&out_dir, &base);
-        BUILD_SCRIPT.compile(&out_dir, &base);
+        compile(&USER, &out_dir, &base);
+        compile(&BUILD_SCRIPT, &out_dir, &base);
+        compile(&OTHER, &out_dir, &base);
         let mut tests = base;
         tests
             .extend(["--test", "-C", "extra-filename=-tests", "--emit=metadata"].map(String::from));
-        USER.compile(&out_dir, tests);
+        compile(&USER, &out_dir, tests);
         vec![
             ("unused_pub_base", out_dir.join("libunused_pub_base.rlib")),
             ("unused_pub_user", out_dir.join("libunused_pub_user.rlib")),
             ("unused_pub_user", out_dir.join("libunused_pub_user-tests.rmeta")),
             // cargo names a build script's program, beside its metadata.
             ("build-script-build", out_dir.join("build_script_build")),
+            ("unused_pub_other", out_dir.join("libunused_pub_other.rlib")),
         ]
     })
 }
@@ -77,10 +114,12 @@ fn compiled() -> &'static [(&'static str, PathBuf)] {
 /// cargo's messages of a build that compiled `artifacts`, as
 /// `--message-format=json` writes them, and finished.
 fn messages(artifacts: &[(&str, PathBuf)]) -> String {
-    let manifest = Path::new(FIXTURES).join("unused_pub/Cargo.toml");
     let mut lines = artifacts
         .iter()
         .map(|(name, file)| {
+            let workspace =
+                if *name == "unused_pub_other" { "unused_pub_other" } else { "unused_pub" };
+            let manifest = Path::new(FIXTURES).join(workspace).join("Cargo.toml");
             serde_json::json!({
                 "reason": "compiler-artifact",
                 "manifest_path": manifest,
@@ -99,10 +138,10 @@ fn kind_of(name: &str) -> &'static str {
     if name == "build-script-build" { "custom-build" } else { "lib" }
 }
 
-/// Runs the report over the fixture's workspace with `messages` as input.
+/// Runs the report over the fixture's workspaces with `messages` as input.
 fn report(messages: &str) -> Output {
     let mut child = Command::new(REPORT)
-        .arg(Path::new(FIXTURES).join("unused_pub"))
+        .args(roots())
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -142,8 +181,10 @@ fn names_each_pub_item_no_crate_uses_and_each_only_tests_use() {
     found.sort();
 
     let mut expected = Vec::new();
-    for source in ["base.rs", "user.rs"] {
-        let text = std::fs::read_to_string(Path::new(FIXTURES).join("unused_pub").join(source))
+    for (workspace, source) in
+        [("unused_pub", "base.rs"), ("unused_pub", "user.rs"), ("unused_pub_other", "other.rs")]
+    {
+        let text = std::fs::read_to_string(Path::new(FIXTURES).join(workspace).join(source))
             .expect("the fixture reads");
         for (number, line) in (1..).zip(text.lines()) {
             for verdict in ["unused", "tests only"] {

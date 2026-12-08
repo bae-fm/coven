@@ -1,12 +1,15 @@
-//! The unused-pub check's report: `typed-lints-unused-pub <workspace root>`
-//! reads, on its standard input, the messages of a `cargo check
+//! The unused-pub check's report: `typed-lints-unused-pub <workspace
+//! root>...` reads, on its standard input, the messages of a `cargo check
 //! --message-format=json-diagnostic-rendered-ansi` of the whole workspace
 //! through the typed lints' wrapper, as `tools/typed-lints/clippy.sh
 //! --unused-pub` runs it. It writes each diagnostic's text to its standard
 //! error, as cargo would, and once the build has finished, reads the record
 //! beside each workspace crate's metadata that the build compiled or found
 //! fresh, and prints each `pub` item no crate of the workspace uses, by
-//! crate, file and line (the `unused-pub` crate).
+//! crate, file and line (the `unused-pub` crate). Several roots take the
+//! crates of each of those workspaces as one workspace's, as a build that
+//! compiles another workspace's crates from a local checkout, with their
+//! roots in `TYPED_LINTS_UNUSED_PUB_ROOTS`, records them.
 //!
 //! It exits with 0 once it has printed the list, empty or not: the list
 //! reports and fails nothing. It exits with 1 when the build failed, and 2 when a
@@ -22,17 +25,23 @@ use unused_pub::{Record, Verdict, findings, record_file};
 
 fn main() -> ExitCode {
     let arguments = std::env::args_os().skip(1).collect::<Vec<_>>();
-    let [root] = arguments.as_slice() else {
-        eprintln!("usage: typed-lints-unused-pub <workspace root> < <cargo's JSON messages>");
+    if arguments.is_empty() {
+        eprintln!("usage: typed-lints-unused-pub <workspace root>... < <cargo's JSON messages>");
         return ExitCode::from(2);
-    };
-    let root = match Path::new(root).canonicalize() {
-        Ok(root) => root,
-        Err(error) => {
-            eprintln!("typed lints: the workspace's root {}: {error}", Path::new(root).display());
-            return ExitCode::from(2);
+    }
+    let mut roots = Vec::new();
+    for root in &arguments {
+        match Path::new(root).canonicalize() {
+            Ok(root) => roots.push(root),
+            Err(error) => {
+                eprintln!(
+                    "typed lints: the workspace's root {}: {error}",
+                    Path::new(root).display()
+                );
+                return ExitCode::from(2);
+            }
         }
-    };
+    }
     let mut records = Vec::new();
     let mut succeeded = false;
     for line in std::io::stdin().lock().lines() {
@@ -47,7 +56,7 @@ fn main() -> ExitCode {
                     eprint!("{rendered}");
                 }
             }
-            Some("compiler-artifact") => match workspace_record(&root, &message) {
+            Some("compiler-artifact") => match workspace_record(&roots, &message) {
                 Ok(record) => records.extend(record),
                 Err(error) => {
                     eprintln!("typed lints: cargo's artifact message {error}");
@@ -101,11 +110,15 @@ fn main() -> ExitCode {
 }
 
 /// The crate's name and the record file of the compile that the artifact
-/// message `message` names, when it is a workspace crate's, a build script's
-/// among them: cargo compiles a workspace member's build script through the
-/// wrapper too, and it uses the workspace's items as other code does. A
-/// message without what cargo writes in every artifact message is an error.
-fn workspace_record(root: &Path, message: &Value) -> Result<Option<(String, PathBuf)>, String> {
+/// message `message` names, when it is the crate of a workspace under one of
+/// `roots`, a build script's among them: cargo compiles a workspace member's
+/// build script through the wrapper too, and it uses the workspace's items as
+/// other code does. A message without what cargo writes in every artifact
+/// message is an error.
+fn workspace_record(
+    roots: &[PathBuf],
+    message: &Value,
+) -> Result<Option<(String, PathBuf)>, String> {
     let field = |value: &Value, what: &str| -> Result<String, String> {
         value.as_str().map(str::to_string).ok_or_else(|| format!("names no {what}: {message}"))
     };
@@ -113,7 +126,7 @@ fn workspace_record(root: &Path, message: &Value) -> Result<Option<(String, Path
     let manifest = manifest
         .canonicalize()
         .map_err(|error| format!("names the manifest {}: {error}", manifest.display()))?;
-    if !manifest.starts_with(root) {
+    if !roots.iter().any(|root| manifest.starts_with(root)) {
         return Ok(None);
     }
     let crate_name = field(&message["target"]["name"], "target")?.replace('-', "_");

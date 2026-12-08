@@ -69,6 +69,7 @@ pub fn register_lint_passes(store: &mut LintStore, conf: &'static Conf) {
     store.register_pre_expansion_lint_pass(Box::new(move || {
         Box::new(workspace_policy::PolicyInput::new(policy))
     }));
+    store.register_pre_expansion_lint_pass(Box::new(|| Box::new(unused_pub::RootsInput)));
     store.register_late_lint_pass(Box::new(|tcx| {
         Box::new(reqwest_error_display::ReqwestErrorDisplay::new(tcx))
     }));
@@ -91,6 +92,6 @@ pub fn register_lint_passes(store: &mut LintStore, conf: &'static Conf) {
         Box::new(read_rule::ReadRule::new(tcx, workspace_policy::for_compile(policy, tcx)))
     }));
     store.register_late_lint_pass(Box::new(move |tcx| {
-        Box::new(unused_pub::UnusedPub::new(workspace_policy::for_compile(policy, tcx)))
+        Box::new(unused_pub::UnusedPub::new(tcx, workspace_policy::for_compile(policy, tcx)))
     }));
 }

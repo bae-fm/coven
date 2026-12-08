@@ -1,0 +1,2 @@
+# The second workspace's policy: the item that other programs call.
+entry_points = ["unused_pub_other::run"]

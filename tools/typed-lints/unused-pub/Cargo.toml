@@ -13,4 +13,7 @@ publish = false
 # program runs without the toolchain's libraries.
 [dependencies]
 serde = { version = "1.0.229", features = ["derive"] }
+# The file beside a generated file that names the call that generated it,
+# which sqlive-compose writes in JSON.
+serde_json = "1"
 toml = "1.1"

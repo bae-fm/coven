@@ -2,7 +2,8 @@
 //! comment says `unused` declares an item no crate uses, and one whose
 //! comment says `tests only` an item only test code uses: a comment that
 //! ends the line, or a block comment inside it when it ends in an opening
-//! brace.
+//! brace. An item of the file the build generated for a call is at the
+//! call.
 
 mod inner {
     pub struct Reexported;
@@ -94,3 +95,7 @@ pub fn fake() {}
 pub fn unused_fake() {} // unused
 
 unused_pub_outside::table!(Table); // unused
+
+pub fn used_by_another_workspace() {}
+
+include!("generated/Generated.rs"); // unused

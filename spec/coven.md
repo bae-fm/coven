@@ -14672,7 +14672,16 @@ the same on any platform.
     `main` and each item the policy's `entry_points` names, which other
     programs call. An item whose name a macro from outside the workspace
     writes, as uniffi's macros write the fields of a callback's table, is in
-    no list: the workspace has nothing to remove. The list holds only what
+    no list: the workspace has nothing to remove. An item of a file that a
+    build generated for a call, as sqlive-compose's build generates one for
+    each `fragment!` and `read!`, is listed at the call, which sqlive-compose
+    names in a file beside the generated one. The check can take the crates of
+    several workspaces as one, such as an app's workspace that builds coven's
+    crates from a local checkout: each compile counts the uses of the items of
+    every workspace whose root `TYPED_LINTS_UNUSED_PUB_ROOTS` names, the
+    report (`typed-lints-unused-pub <root>...`) reads the records of every
+    one of those workspaces' crates, and the list names each item's file
+    relative to the root of its own workspace. The list holds only what
     one platform's compile sees: an
     item that only another platform's code uses is in it. CI's run of every
     check prints the list and fails on none of it. The commit hook runs no
