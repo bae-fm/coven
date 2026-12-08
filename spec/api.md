@@ -4658,7 +4658,11 @@ impl SqlWrite for MemberWrite<'_> {}
 
 /// Compiled statements, coven's way to query (E4, coven.md §4.2):
 /// `sqlive-compose`'s macros and the traits of what an app's build compiles of
-/// them (sqlive-compose's spec, sections 9, 11 and 12).
+/// them (sqlive-compose's spec, sections 9, 11 and 12). A generated row type
+/// gives a column no `Option` where the compiler tells that it holds no NULL,
+/// as of a scalar subquery that picks a `NOT NULL` column of a row around it,
+/// or of that row's parent through a foreign key (sqlive-compose's spec,
+/// section 8).
 pub use sqlive_compose::{
     choice, fragment, read, records, write, Read, Returning, Statement, Write, WriteReturning,
 };

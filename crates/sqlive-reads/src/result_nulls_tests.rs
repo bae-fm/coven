@@ -14,7 +14,23 @@ CREATE VIEW named (person, called) AS SELECT id, name FROM people;
 CREATE VIEW assigned AS SELECT i.title, p.name FROM issues AS i LEFT JOIN people AS p ON p.id = i.assignee_id;
 CREATE VIEW assigned_back AS SELECT i.title, p.name FROM people AS p RIGHT JOIN issues AS i ON p.id = i.assignee_id;
 CREATE VIEW counted AS WITH RECURSIVE c(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM c WHERE n < 3) SELECT n FROM c;
-CREATE VIRTUAL TABLE docs USING fts5(body);";
+CREATE VIRTUAL TABLE docs USING fts5(body);
+CREATE TABLE boards (id TEXT NOT NULL PRIMARY KEY, title TEXT NOT NULL, note TEXT) STRICT;
+CREATE TABLE lists (
+    id TEXT NOT NULL,
+    board_id TEXT NOT NULL REFERENCES boards (id),
+    position INTEGER NOT NULL,
+    PRIMARY KEY (id, board_id)
+) STRICT;
+CREATE TABLE tags (name TEXT NOT NULL COLLATE NOCASE PRIMARY KEY, color TEXT NOT NULL) STRICT;
+CREATE TABLE cards (
+    id TEXT NOT NULL PRIMARY KEY,
+    board_id TEXT NOT NULL,
+    list_id TEXT NOT NULL,
+    owner_id TEXT NOT NULL REFERENCES people (id) DEFERRABLE INITIALLY DEFERRED,
+    tag TEXT NOT NULL REFERENCES tags (name),
+    FOREIGN KEY (list_id, board_id) REFERENCES lists (id, board_id)
+) STRICT;";
 
 /// Whether the probe says of each column of `sql` that no row of the
 /// statement holds NULL in it.
@@ -187,6 +203,81 @@ fn a_scalar_subquery_that_returns_one_row_holds_what_it_selects() {
         ),
         ("SELECT s.column1 FROM (VALUES ((SELECT count(*) FROM people))) AS s", &[true]),
     ]);
+}
+
+/// What the probe says each SELECT of `sql` can give its first column.
+fn first_column_selects(sql: &str) -> Vec<SelectNull> {
+    let probe = SchemaProbe::open(&[SCHEMA.to_owned()], &[], &[]).unwrap();
+    let statement = probe.prepare(sql).unwrap();
+    nulls(&statement.columns[0]).selects.clone()
+}
+
+#[test]
+fn a_subquery_that_finds_the_row_around_it_holds_what_it_selects() {
+    use SelectNull::{Computed, Never};
+    for (sql, expected) in [
+        ("SELECT (SELECT x.title FROM boards AS x WHERE x.id = b.id) FROM boards AS b", Never),
+        ("SELECT (SELECT b.title FROM boards AS b WHERE b.id = l.board_id) FROM lists AS l", Never),
+        (
+            "SELECT (WITH mine(key, called) AS (SELECT x.id, x.title FROM boards AS x
+                                                 WHERE b.id = x.id)
+                     SELECT s.called FROM (SELECT m.key, m.called FROM mine AS m) AS s
+                     WHERE s.key = b.id)
+             FROM boards AS b",
+            Never,
+        ),
+        (
+            "SELECT (SELECT placed.position FROM (
+                         WITH of_board AS (SELECT l.id, l.board_id, l.position FROM lists AS l
+                                           WHERE l.board_id = c.board_id),
+                              on_board AS (SELECT k.* FROM cards AS k
+                                           WHERE k.board_id = c.board_id)
+                         SELECT k.id AS card_id, l.position
+                         FROM on_board AS k
+                         JOIN of_board AS l ON l.id = k.list_id AND l.board_id = k.board_id
+                     ) AS placed
+                     WHERE placed.card_id = c.id)
+             FROM cards AS c",
+            Never,
+        ),
+        (
+            "SELECT (SELECT s.n FROM (SELECT x.id, row_number() OVER (ORDER BY x.title) AS n
+                                      FROM boards AS x) AS s
+                     WHERE s.id = b.id)
+             FROM boards AS b",
+            Computed,
+        ),
+    ] {
+        assert_eq!(first_column_selects(sql), [expected], "{sql}");
+    }
+}
+
+#[test]
+fn a_subquery_that_can_miss_the_row_around_it_can_give_null() {
+    let picked = "SELECT (SELECT x.title FROM boards AS x WHERE x.id = b.id) FROM boards AS b";
+    for sql in [
+        "SELECT (SELECT x.title FROM boards AS x WHERE x.note = b.note) FROM boards AS b"
+            .to_owned(),
+        "SELECT (SELECT p.name FROM people AS p WHERE p.id = c.owner_id) FROM cards AS c"
+            .to_owned(),
+        "SELECT (SELECT t.color FROM tags AS t WHERE t.name = c.tag) FROM cards AS c".to_owned(),
+        picked.replace("x.id = b.id", "x.id = b.id AND x.title <> ''"),
+        picked.replace("x.id = b.id", "x.id = b.title"),
+        picked.replace("x.id = b.id", "x.id = b.id LIMIT 1 OFFSET 1"),
+        picked.replace("x.id = b.id", "x.id = b.id GROUP BY x.id"),
+        picked.replace("x.id = b.id", "x.id = b.id INTERSECT SELECT 'a'"),
+        picked
+            .replace("x.id = b.id", "x.id = b.id AND y.id = x.id")
+            .replace("boards AS x", "boards AS x LEFT JOIN boards AS y ON 1"),
+        picked.replace("FROM boards AS b", "FROM people AS p LEFT JOIN boards AS b ON b.id = p.id"),
+        "SELECT (SELECT s.title FROM (SELECT x.title FROM boards AS x WHERE x.id = b.id) AS s,
+                 boards AS b)
+         FROM boards AS b"
+            .to_owned(),
+        picked.replace("x.title", "x.note"),
+    ] {
+        assert_eq!(first_column_selects(&sql), [SelectNull::Value], "{sql}");
+    }
 }
 
 #[test]

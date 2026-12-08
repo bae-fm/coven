@@ -332,8 +332,10 @@ impl SchemaProbe {
 }
 
 /// What the main schema declares of a table's column.
-struct SchemaColumn {
-    declared_type: Option<String>,
+pub(crate) struct SchemaColumn {
+    pub(crate) declared_type: Option<String>,
+    /// The name of the collation that compares its values.
+    pub(crate) collation: Option<String>,
     not_null: bool,
     primary_key: bool,
 }
@@ -341,7 +343,7 @@ struct SchemaColumn {
 /// What the main schema declares of the column `column` of `table`, which may
 /// be one of the rowid's names, or `None` when the schema holds no such table:
 /// SQLite names a table function and its column as a column's origin too.
-fn schema_column(
+pub(crate) fn schema_column(
     connection: &Connection,
     table: &str,
     column: &str,
@@ -349,10 +351,15 @@ fn schema_column(
     if !connection.table_exists(Some("main"), table)? {
         return Ok(None);
     }
-    let (declared, _, not_null, primary_key, _) =
+    let (declared, collation, not_null, primary_key, _) =
         connection.column_metadata(Some("main"), table, column)?;
-    let declared_type = declared.map(|declared| declared.to_string_lossy().into_owned());
-    Ok(Some(SchemaColumn { declared_type, not_null, primary_key }))
+    let text = |name: &std::ffi::CStr| name.to_string_lossy().into_owned();
+    Ok(Some(SchemaColumn {
+        declared_type: declared.map(text),
+        collation: collation.map(text),
+        not_null,
+        primary_key,
+    }))
 }
 
 /// Whether no row of `table` holds NULL in its column `column`, which may be

@@ -40,7 +40,8 @@ enum Column {
     /// No field, since the column is for SQL alone, and whether each row
     /// holds a value in it: a table's column or a scalar subquery that
     /// can't be NULL. A computed column for SQL alone declares no type that
-    /// would say, so it counts as one that can be NULL.
+    /// would say, so it counts as one that can be NULL, and so does a scalar
+    /// subquery that finds a row whose value is computed.
     SqlAlone { held: bool },
 }
 
@@ -224,9 +225,9 @@ fn check_later_selects(
     Ok(())
 }
 
-/// The first SELECT of a compound, counted from 1, that can give NULL in the
-/// column of `nulls`: all but a computed value, whose header type says whether
-/// it can be.
+/// The first SELECT, counted from 1, that can give NULL in the column of
+/// `nulls`: all but a computed value, whose header type says whether it can
+/// be.
 fn null_select(nulls: &ColumnNulls) -> Option<usize> {
     nulls
         .selects
@@ -249,26 +250,28 @@ fn column_field(
     let compound = column.nulls.as_ref().filter(|nulls| nulls.selects.len() > 1);
     // SQLite names the origin of a compound's first SELECT only.
     let origin = if compound.is_some() { None } else { column.origin.as_ref() };
-    let null_select = compound.and_then(null_select);
+    let compound_null = compound.and_then(null_select);
     let nullable = match &column.nulls {
         // Of a statement the probe can't read, any column can be NULL.
         None => true,
-        Some(_) if compound.is_some() => null_select.is_some(),
+        Some(_) if compound.is_some() => compound_null.is_some(),
         // The probe reads a scalar subquery, whose header type must hold what
-        // it can give, and no other computed column's.
-        Some(nulls) if item.kind == ItemKind::Subquery => nulls.nullable(),
+        // it can give, and no other computed column's: a subquery that finds
+        // a row whose value is computed leaves the header's type to say.
+        Some(nulls) if item.kind == ItemKind::Subquery => null_select(nulls).is_some(),
         Some(nulls) => origin.is_some() && nulls.nullable(),
     };
     let (ty, reading) = match (declared.map(|declaration| &declaration.declared), origin) {
         (Some(Declared::Sql), _) => {
             let told = origin.is_some() || item.kind == ItemKind::Subquery;
-            return Ok(Column::SqlAlone { held: told && !nullable });
+            let held = column.nulls.as_ref().is_some_and(|nulls| !nulls.nullable());
+            return Ok(Column::SqlAlone { held: told && held });
         }
         (Some(Declared::Json(ty)), _) => {
             if nullable && !ty.is_option() {
                 return Err(Cause::NullableColumn {
                     column: column.name.clone(),
-                    select: null_select,
+                    select: compound_null,
                     declared: format!("json<{}>", ty.0),
                 });
             }
@@ -281,7 +284,7 @@ fn column_field(
             if nullable && !ty.is_option() {
                 return Err(Cause::NullableColumn {
                     column: column.name.clone(),
-                    select: null_select,
+                    select: compound_null,
                     declared: ty.0.clone(),
                 });
             }

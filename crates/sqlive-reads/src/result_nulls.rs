@@ -11,9 +11,10 @@
 //! it keeps, no aggregate without a GROUP BY makes a row over no rows, and
 //! each SELECT of a compound holds none. A scalar
 //! subquery returns NULL when it returns no row, so it holds no NULL only
-//! where it returns one whose value never is (`never_null`). Of the other
-//! computed expressions, the analysis takes each but a literal to be one that
-//! can give NULL.
+//! where it returns one whose value never is: an aggregate's one row
+//! (`never_null`), or a row it finds of a row around it (`found_row`). Of the
+//! other computed expressions, the analysis takes each but a literal to be
+//! one that can give NULL.
 //!
 //! It also says of each column whether the statement can give no row of the
 //! FROM item the column comes from: a join pads that item, or an aggregate
@@ -42,6 +43,7 @@ use crate::select_syntax::{
     aggregate_owners, conjuncts, parts, result_expressions, Functions, Part,
 };
 use crate::sql::unparenthesized;
+use found_row::Around;
 
 /// Where a statement can give NULL in one of its result columns.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -80,8 +82,10 @@ pub enum SelectNull {
     /// requires `IS NOT NULL`, a literal other than NULL, or a scalar subquery
     /// that never gives NULL.
     Never,
-    /// A computed value other than a literal and a scalar subquery, which can
-    /// be NULL as far as the probe can tell: the probe reads no computation.
+    /// A computed value other than a literal and a scalar subquery, or a
+    /// scalar subquery that finds a row whose value is computed: it can be
+    /// NULL as far as the probe can tell, since the probe reads no
+    /// computation.
     Computed,
     /// Always NULL: the literal NULL.
     Literal,
@@ -112,7 +116,8 @@ impl SelectNull {
         }
     }
 
-    /// What the computed expression `expr` can give.
+    /// What the computed expression `expr` can give, where nothing says
+    /// whether a scalar subquery finds a row.
     fn of_computed(expr: &Expr<'_>, functions: &Functions) -> Self {
         match unparenthesized(expr) {
             Expr::Literal(Literal::Numeric(_) | Literal::String(_) | Literal::Blob(_)) => {
@@ -164,6 +169,9 @@ struct Item {
     /// Whether a RIGHT or FULL JOIN joins it, after which SQLite can read the
     /// bare name of a column in `using` from this item.
     right_joined: bool,
+    /// The table it reads, as the schema stores its name, when it reads an
+    /// ordinary table of the schema.
+    stored: Option<String>,
 }
 
 impl Item {
@@ -447,11 +455,18 @@ impl Analysis<'_> {
                 item.padded = true;
             }
         }
+        let around: Vec<Around> = items
+            .iter()
+            .filter(|item| !item.padded)
+            .filter_map(|item| {
+                Some(Around { qualifier: item.qualifier.clone()?, table: item.stored.clone()? })
+            })
+            .collect();
         let mut columns = Vec::new();
         for result in results.iter() {
             match result {
                 ResultColumn::Expr(expr, alias) => {
-                    let mut column = self.expression(&items, expr);
+                    let mut column = self.expression(&items, &around, ctes, expr)?;
                     if let Some(alias) = alias {
                         column.name = Some(crate::sql::alias_name(alias));
                     }
@@ -533,12 +548,19 @@ impl Analysis<'_> {
     }
 
     /// The column that the result expression `expr` of a core whose FROM items
-    /// are `items` gives.
-    fn expression(&self, items: &[Item], expr: &Expr<'_>) -> Column {
+    /// are `items` gives, where `around` are the items that read schema
+    /// tables and that the core never pads, and its SQL can name `ctes`.
+    fn expression<'a>(
+        &self,
+        items: &[Item],
+        around: &[Around],
+        ctes: &Ctes<'a>,
+        expr: &'a Expr<'a>,
+    ) -> rusqlite::Result<Column> {
         let Some((qualifier, name)) = column_name(expr) else {
-            return Column::new(None, SelectNull::of_computed(expr, self.functions));
+            return Ok(Column::new(None, self.computed(expr, around, ctes)?));
         };
-        match reference(items, qualifier, &name) {
+        let column = match reference(items, qualifier, &name) {
             Reference::Listed { item, column } => {
                 let item = &items[item];
                 item.read(&item.listed().expect("the item lists the column")[column])
@@ -553,7 +575,31 @@ impl Analysis<'_> {
                 Column::new(Some(name), SelectNull::Never)
             }
             Reference::Outside => Column::new(Some(name), SelectNull::Value),
+        };
+        Ok(column)
+    }
+
+    /// What the computed result expression `expr` of a core can give, where
+    /// `around` are the core's items that read schema tables and that it
+    /// never pads, and its SQL can name `ctes`. A scalar subquery that finds
+    /// a row (`found_row`) gives what its SELECT gives its one column.
+    fn computed<'a>(
+        &self,
+        expr: &'a Expr<'a>,
+        around: &[Around],
+        ctes: &Ctes<'a>,
+    ) -> rusqlite::Result<SelectNull> {
+        let null = SelectNull::of_computed(expr, self.functions);
+        let Expr::Subquery(select) = unparenthesized(expr) else { return Ok(null) };
+        if null == SelectNull::Never || !self.finds(select, around, ctes)? {
+            return Ok(null);
         }
+        let Some(columns) = self.select(select, ctes)? else { return Ok(SelectNull::Value) };
+        let [column] = &columns[..] else { return Ok(SelectNull::Value) };
+        Ok(match SelectNull::through(&column.nulls.selects) {
+            null @ (SelectNull::Never | SelectNull::Computed) => null,
+            _ => SelectNull::Value,
+        })
     }
 
     /// Adds the items of `from`, a core's FROM or the tables of a join in
@@ -637,6 +683,7 @@ impl Analysis<'_> {
             number: 0,
             using: Vec::new(),
             right_joined: false,
+            stored: None,
         };
         match table {
             SelectTable::Table(name, alias, _) => {
@@ -723,6 +770,7 @@ impl Analysis<'_> {
             number: 0,
             using: Vec::new(),
             right_joined: false,
+            stored: None,
         };
         if name.db_name.as_ref().is_some_and(|database| *database != "main") {
             return Ok(item);
@@ -752,6 +800,9 @@ impl Analysis<'_> {
             return Ok(item);
         }
         let ordinary = kind == "table";
+        if ordinary && !self.schema.is_host_table(stored) {
+            item.stored = Some(stored.to_owned());
+        }
         let mut columns = Vec::new();
         for column in self.schema.columns(stored)? {
             // A table's hidden columns are its generated ones, which a `*`
@@ -784,6 +835,9 @@ fn renamed(mut columns: Vec<Column>, names: Option<Vec<String>>) -> Vec<Column> 
 fn star_columns(items: &[Item]) -> Option<Vec<Column>> {
     Some(star(items)?.into_iter().map(|(at, column)| items[at].read(column)).collect())
 }
+
+#[path = "found_row.rs"]
+mod found_row;
 
 #[cfg(test)]
 #[path = "result_nulls_tests.rs"]

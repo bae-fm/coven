@@ -8,8 +8,9 @@ use crate::view_trees::ViewTrees;
 use rusqlite::{ffi, Connection};
 use sqlite3_parser::{
     ast::{
-        Cmd, ColumnConstraint, CreateTableBody, Expr, IndexedColumn, Name, NamedColumnConstraint,
-        Select, Stmt,
+        Cmd, ColumnConstraint, CreateTableBody, DeferSubclause, Expr, IndexedColumn,
+        InitDeferredPred, Name, NamedColumnConstraint, NamedTableConstraint, Select, Stmt,
+        TableConstraint,
     },
     lexer::sql::Parser,
     Bump, FallibleIterator,
@@ -373,6 +374,86 @@ impl MainSchema {
         };
         Ok(result)
     }
+}
+
+/// A foreign key as a table's CREATE TABLE declares it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct DeclaredForeignKey {
+    /// The child columns, lowercase, in order.
+    pub(crate) columns: Vec<String>,
+    /// The parent table, as the key names it.
+    pub(crate) parent: String,
+    /// The parent columns, lowercase, in order, or `None` where the key
+    /// references the parent's primary key.
+    pub(crate) parent_columns: Option<Vec<String>>,
+    /// Whether SQLite checks the key only at commit: it is declared
+    /// `DEFERRABLE INITIALLY DEFERRED`.
+    pub(crate) deferred: bool,
+}
+
+impl MainSchema {
+    /// The foreign keys of the table `stored`, as the parser reads its CREATE
+    /// TABLE, or the parser's message when it can't: `PRAGMA
+    /// foreign_key_list` doesn't say whether a key is deferred.
+    pub(crate) fn foreign_keys(
+        &self,
+        stored: &str,
+    ) -> rusqlite::Result<Result<Vec<DeclaredForeignKey>, String>> {
+        let sql = self.sql(stored)?;
+        let bump = Bump::new();
+        let mut parser = Parser::new(&bump, sql.as_bytes());
+        let (columns, constraints) = match parser.next() {
+            Ok(Some(Cmd::Stmt(Stmt::CreateTable {
+                body: CreateTableBody::ColumnsAndConstraints { columns, constraints, .. },
+                ..
+            }))) => (columns, constraints),
+            Ok(_) => {
+                return Ok(Err(format!("table {stored} holds no CREATE TABLE the parser reads")))
+            }
+            Err(error) => return Ok(Err(format!("table {stored}: {error}"))),
+        };
+        let names = |columns: &[IndexedColumn<'_>]| crate::sql::column_list_names(columns);
+        let mut keys: Vec<DeclaredForeignKey> = Vec::new();
+        for column in columns.iter() {
+            let name = crate::sql::name(column.col_name.0).to_ascii_lowercase();
+            for NamedColumnConstraint { constraint, .. } in column.constraints {
+                match constraint {
+                    ColumnConstraint::ForeignKey { clause, defer_clause } => {
+                        keys.push(DeclaredForeignKey {
+                            columns: vec![name.clone()],
+                            parent: crate::sql::name(clause.tbl_name.0),
+                            parent_columns: clause.columns.map(names),
+                            deferred: defer_clause.as_ref().is_some_and(deferred),
+                        });
+                    }
+                    // SQLite gives a DEFERRABLE clause of its own to the
+                    // key the table declared last.
+                    ColumnConstraint::Defer(clause) => {
+                        if let Some(key) = keys.last_mut() {
+                            key.deferred = deferred(clause);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+        for NamedTableConstraint { constraint, .. } in constraints.unwrap_or_default() {
+            if let TableConstraint::ForeignKey { columns, clause, defer_clause } = constraint {
+                keys.push(DeclaredForeignKey {
+                    columns: names(columns),
+                    parent: crate::sql::name(clause.tbl_name.0),
+                    parent_columns: clause.columns.map(names),
+                    deferred: defer_clause.as_ref().is_some_and(deferred),
+                });
+            }
+        }
+        Ok(Ok(keys))
+    }
+}
+
+/// Whether `clause` makes SQLite check its key only at commit.
+fn deferred(clause: &DeferSubclause) -> bool {
+    clause.deferrable && clause.init_deferred == Some(InitDeferredPred::InitiallyDeferred)
 }
 
 /// The columns SQLite gives `name`, a table, view or table function, in

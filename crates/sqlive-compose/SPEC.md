@@ -1221,8 +1221,9 @@ A column that can be NULL needs an `Option`. A table's column can be NULL when
 the table doesn't declare it `NOT NULL` and it isn't the rowid, and when a
 query that the column passes through gives NULL of its own (below). A scalar
 subquery as a result column can be NULL unless the compiler can tell that it
-never is (below). A declaration that gives such a column a type other than an
-`Option` fails:
+never is, or that it finds a row whose computed value the header types
+(below). A declaration that gives such a column a type other than an `Option`
+fails:
 
 ```rust
 sqlive_compose::fragment!(Assignee { assignee_id: PersonId }, r#"
@@ -1342,10 +1343,92 @@ passes through.
     NULL, as `/` by zero and infinity minus infinity do);
   - such a value in parentheses, or another subquery that never gives NULL.
 
-The compiler takes every other scalar subquery to be one that can give NULL. It
-checks no computed column other than a scalar subquery and, in a compound, the
-literal `NULL`: elsewhere the header's type says whether the column can be
-NULL.
+A subquery also returns a row when it picks a row around it, or that row's
+parent. A comment shows its number among its issue's comments, which a
+relation fragment counts, and the name of its author:
+
+```rust
+// comments/src/lib.rs
+sqlive_compose::fragment!(
+    Numbered with chosen(id TEXT, issue_id TEXT, written_at INTEGER) {
+        comment_id: sql,
+        number: i64
+    },
+    r#"
+    SELECT r.id AS comment_id,
+           row_number() OVER (PARTITION BY r.issue_id ORDER BY r.written_at) AS number
+    FROM chosen AS r
+"#);
+
+sqlive_compose::fragment!(NumberedComment { number: i64 }, r#"
+    SELECT c.id,
+           (SELECT n.number
+            FROM @crate::Numbered(chosen: (SELECT o.id, o.issue_id, o.written_at
+                                           FROM comments AS o
+                                           WHERE o.issue_id = c.issue_id)) AS n
+            WHERE n.comment_id = c.id) AS number,
+           (SELECT p.name FROM people AS p WHERE p.id = c.author_id) AS author
+    FROM comments AS c
+"#);
+```
+
+Both subqueries find a row for every comment. `Numbered` gets every comment of
+`c`'s issue, `c` among them, and the first subquery picks `c`'s own row.
+`comments.author_id` is a foreign key to `people`, so the person it names
+exists. `author` is `people.name`, which is `NOT NULL`, so its field is a
+`String`. `number` is a value the SQL computes, so the header's type says
+whether it can be NULL, as for any computed column. With one more term in the
+relation's `WHERE`, such as `o.body <> ''`, `Numbered` can leave `c` out, and
+`number: i64` fails the build.
+
+The probe looks for such a row among the rows around the subquery. A `FROM`
+item of the `SELECT` whose result column the subquery is gives such rows when it
+reads a table of the schema and no join gives it NULL: its own row, and its
+parent through each foreign key of its table whose child columns are all
+`NOT NULL`, where each child column has the declared type and the collation of
+the parent column it names. A key with no parent columns names the parent's
+primary key. A foreign key proves its parent because sqlive turns foreign keys
+on for every connection (sqlive's [SPEC.md](../sqlive/SPEC.md), section 10), and
+coven's merge leaves every key satisfied at each commit. A key declared
+`DEFERRABLE INITIALLY DEFERRED` doesn't count: SQLite checks it only at commit,
+so a later statement of the same write can see a child before its parent.
+
+The subquery finds the row when its `SELECT` returns the row whatever else the
+database contains. A query returns one of those rows in these cases:
+
+- A `FROM` item that reads the row's table returns it. A CTE, or a subquery in
+  `FROM`, returns the rows its `SELECT` returns, under the CTE's column list
+  where it has one. The probe takes a CTE that reads itself, a view and a table
+  function to return none of them.
+- A `SELECT` returns a row when, for one such row of each of its `FROM` items,
+  every term that `AND` joins in its `ON`s and its `WHERE` is true. A term is
+  true when it is `x = y`, in either order, and `x` and `y` each equal the same
+  `NOT NULL` column of the item around the subquery: each is a column of those
+  rows that equals it, or the item's own column, qualified by the item's alias
+  or its table's name. Any other term makes the probe take the `SELECT` to
+  return none of them.
+- The probe also takes a `SELECT` to return none of them when it has no `FROM`,
+  a compound operator, `LIMIT`, `DISTINCT`, `GROUP BY`, `HAVING` or an
+  aggregate over its own rows, or when it joins with anything but a comma,
+  `JOIN` or `INNER JOIN`, or with `USING` or `NATURAL`. A window function is no
+  aggregate.
+- A result column that names a column equal to one of the item's columns, bare
+  or through `*` or `alias.*`, equals that column too.
+
+A bare name never names the item around the subquery, and neither does a
+qualified name when a `FROM` item of a query between the name and that item has
+the same alias.
+
+Such a subquery gives what its `SELECT` gives its column, taken through the
+queries above: no NULL from a column that holds none, a computed value whose
+header type says whether it can be NULL, and a value that can be NULL
+otherwise. A `RETURNING` and a row of a `VALUES` have no `FROM` item around a
+subquery, so there only the first form counts.
+
+The compiler takes every scalar subquery that neither form covers to be one
+that can give NULL. It checks no computed column other than a scalar subquery
+and, in a compound, the literal `NULL`: elsewhere the header's type says
+whether the column can be NULL.
 
 **Compounds.** Each `SELECT` of a statement's compound gives the result columns
 values of its own, so the compiler checks them all. A column that the header
@@ -1704,7 +1787,9 @@ count, 0 when it has no comments. `IssueLabels` gathers labels into an array,
 `[]` when there are none. With a `HAVING count(*) > 0`, the same `SELECT` would
 return no row for an issue without labels, and the field would be an `Option`.
 `CommentAuthor` selects a person by key with no aggregate, so its field is an
-`Option`, even though a foreign key says that the person exists.
+`Option`. A foreign key says that the person exists, but the compiler types a
+spread from the fragment's own SQL, and the parent row a spread gives can be
+missing where a join gives it NULL.
 
 **JSON documents.** A shape that the header declares becomes a struct with
 `Deserialize`, and the column's field holds it. `labels: json<Vec<Label>>` in
