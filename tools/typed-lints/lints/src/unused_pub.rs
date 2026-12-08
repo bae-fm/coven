@@ -33,11 +33,13 @@
 //! sqlive-compose's build does for each `fragment!` and `read!`, is at the
 //! call (`unused_pub::declaring_call`).
 
+use std::env::VarError;
 use std::path::PathBuf;
 
 use clippy_utils::paths::{PathNS, lookup_path_str};
 use rustc_ast as ast;
 use rustc_data_structures::fx::FxHashSet;
+use rustc_errors::DiagCtxtHandle;
 use rustc_hir::def::{CtorKind, DefKind, Res};
 use rustc_hir::def_id::{DefId, DefIndex, LOCAL_CRATE, LocalDefId};
 use rustc_hir::intravisit::{self, Visitor};
@@ -65,10 +67,23 @@ use crate::workspace_policy::{WorkspaceCrates, WorkspacePolicy, resolve_row};
 /// names its root or not.
 const ROOTS: &str = "TYPED_LINTS_UNUSED_PUB_ROOTS";
 
+/// The value of `ROOTS`, none when it is not set. A value that is not
+/// UTF-8, which the dep-info can't hold, stops the compile.
+fn roots_value(dcx: DiagCtxtHandle<'_>) -> Option<String> {
+    match std::env::var(ROOTS) {
+        Ok(value) => Some(value),
+        Err(VarError::NotPresent) => None,
+        Err(VarError::NotUnicode(value)) => dcx.fatal(format!(
+            "typed lints: {ROOTS} names roots that are not UTF-8: {}",
+            value.display()
+        )),
+    }
+}
+
 /// The roots that `ROOTS` names, with every link followed: none when it is
 /// not set.
 fn roots(tcx: TyCtxt<'_>) -> Vec<PathBuf> {
-    let Some(roots) = std::env::var_os(ROOTS) else { return Vec::new() };
+    let Some(roots) = roots_value(tcx.dcx()) else { return Vec::new() };
     std::env::split_paths(&roots)
         .map(|root| {
             root.canonicalize().unwrap_or_else(|error| {
@@ -107,7 +122,7 @@ impl_lint_pass!(RootsInput => []);
 
 impl EarlyLintPass for RootsInput {
     fn check_crate(&mut self, cx: &EarlyContext<'_>, _: &ast::Crate) {
-        let value = std::env::var(ROOTS).ok().map(|value| Symbol::intern(&value));
+        let value = roots_value(cx.sess().dcx()).map(|value| Symbol::intern(&value));
         cx.sess().env_depinfo.borrow_mut().insert((Symbol::intern(ROOTS), value));
     }
 }
