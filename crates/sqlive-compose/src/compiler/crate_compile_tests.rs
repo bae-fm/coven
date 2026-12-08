@@ -198,6 +198,36 @@ sqlive_compose::read!(IssueTitle(issue: IssueId) { opened_at: Timestamp }, r#"
 }
 
 #[test]
+fn each_calls_file_has_a_file_beside_it_naming_the_call() {
+    let output = compile(
+        "tracker",
+        &[
+            ("src/lib.rs", "mod issues;\n"),
+            (
+                "src/issues.rs",
+                r##"
+sqlive_compose::choice!(Sort { Title = title });
+sqlive_compose::fragment!(Person, r#"SELECT p.name FROM people AS p"#);
+
+sqlive_compose::read!(IssueTitle(issue: IssueId), r#"
+    SELECT i.title FROM issues AS i WHERE i.id = :issue
+"#);
+"##,
+            ),
+        ],
+        &[],
+    )
+    .unwrap();
+    for (call, line) in [("Sort", 2), ("Person", 3), ("IssueTitle", 5)] {
+        assert!(output.files.iter().any(|(name, _)| *name == format!("{call}.rs")));
+        let (_, text) =
+            output.files.iter().find(|(name, _)| *name == format!("{call}.call.json")).unwrap();
+        let place: serde_json::Value = serde_json::from_str(text).unwrap();
+        assert_eq!(place, serde_json::json!({ "file": "src/issues.rs", "line": line }), "{call}");
+    }
+}
+
+#[test]
 fn a_read_of_every_row_of_a_table_warns() {
     let output = compile_lib(
         r##"

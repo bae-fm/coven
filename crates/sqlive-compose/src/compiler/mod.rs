@@ -59,7 +59,9 @@ pub struct Input<'a> {
 /// What a crate compiles to.
 #[derive(Debug)]
 pub struct Output {
-    /// Each generated file's name and text.
+    /// Each generated file's name and text: each call's Rust, `<Name>.rs`,
+    /// with `<Name>.call.json` beside it, which names the file and line of
+    /// the call, and the crate's records macro.
     pub files: Vec<(String, String)>,
     /// The crate's own manifest, as text.
     pub manifest: String,

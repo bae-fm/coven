@@ -55,6 +55,7 @@ pub fn compile_crate(input: Input<'_>) -> Result<Output, Vec<CompileError>> {
                             let path = fragment_path(&input.crate_name, &call.module, &choice.name);
                             let code = generate::choice(choice, call.exported);
                             choice_files.push((format!("{}.rs", choice.name), code));
+                            choice_files.push(call_file(&choice.name, &call.location));
                             choices.insert(path, choice.clone());
                         }
                     }
@@ -174,7 +175,8 @@ pub fn pieces_after(
     Ok(probe.pieces().sql[setup.sql.len()..].to_vec())
 }
 
-/// Each call's generated file, from the calls' `products` in the order they
+/// Each call's generated file, with the file that names where the call is
+/// beside it (`call_file`), from the calls' `products` in the order they
 /// compiled: each fragment before what spreads it. The last is the crate's
 /// records macro, whose file is `crate-records.rs`, a name that no call's
 /// name gives.
@@ -202,7 +204,7 @@ fn files(
     let mut files: Vec<(String, String)> = products
         .iter()
         .rev()
-        .map(|(call, header, product, resolved)| {
+        .flat_map(|(call, header, product, resolved)| {
             let (mut code, fields) = match product {
                 Product::Statement { code, fields } => (code.clone(), fields.as_slice()),
                 Product::Fragment { record, fields } | Product::View { record, fields, .. }
@@ -230,7 +232,7 @@ fn files(
             }
             let fragments = fields.iter().filter_map(|field| field.reading.fragment());
             named.extend(fragments.map(|path| registry.key(path)));
-            (format!("{}.rs", header.name), code)
+            [call_file(&header.name, &call.location), (format!("{}.rs", header.name), code)]
         })
         .collect();
     files.reverse();
@@ -242,6 +244,16 @@ fn files(
     let crate_name = registry.crate_path();
     files.push(("crate-records.rs".to_owned(), generate::records_macro(crate_name, &exported)));
     files
+}
+
+/// The file beside the call `name`'s generated file that names where the call
+/// is, `<name>.call.json`: `{"file": "src/issues.rs", "line": 12}`, the file
+/// below the crate's folder as the source reader got it, and the line of the
+/// call's macro path. A tool that finds an item in the generated file, as
+/// coven's unused-pub check does, names the call that declared it.
+fn call_file(name: &str, location: &Location) -> (String, String) {
+    let place = serde_json::json!({ "file": location.file, "line": location.line });
+    (format!("{name}.call.json"), place.to_string())
 }
 
 /// Where a record the crate declares is written.

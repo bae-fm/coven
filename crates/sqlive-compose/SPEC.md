@@ -1748,6 +1748,13 @@ include!(concat!(env!("OUT_DIR"), "/sqlive_compose/IssuePage.rs"));
 Each fragment, read, write and choice has a name that no other call of its
 crate has, because the name is the file's name.
 
+Beside each call's file, the compiler writes `<Name>.call.json`, which names
+where the call is: the file below the crate's folder, as the source reader got
+it, and the line of the call's macro path, as in `{"file": "src/issues.rs",
+"line": 12}`. A tool that finds an item in a generated file can then name the
+call that declared it: coven's unused-pub check reports a generated item at its
+call.
+
 **The compiler takes and returns values.** The compiler reads no file and no
 environment variable, and opens its in-memory database through sqlive, so it
 uses none of the capabilities in [coven's spec,
@@ -2398,4 +2405,5 @@ rest of the statement, so the compiler warns and the build goes on.
 | A WITH entry inside a view | the entry's name after `<view>__` |
 | A CTE of a fragment | `<crate>__<fragment>__<name>` |
 | The file of each macro | `OUT_DIR/sqlive_compose/<Name>.rs` |
+| The file that names where each macro's call is | `OUT_DIR/sqlive_compose/<Name>.call.json` |
 | The file of the crate's records macro | `OUT_DIR/sqlive_compose/crate-records.rs` |
