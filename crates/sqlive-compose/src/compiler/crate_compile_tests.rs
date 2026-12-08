@@ -53,11 +53,22 @@ pub(crate) fn setup() -> Setup {
 }
 
 /// Compile the crate `name` whose files are `files`, given the manifests of
-/// the crates it depends on.
+/// the crates it depends on, for an app whose schema runs its view part.
 pub(crate) fn compile(
     name: &str,
     files: &[(&str, &str)],
     manifests: &[&str],
+) -> Result<Output, Vec<CompileError>> {
+    compile_with_views(name, files, manifests, Views::InSchema)
+}
+
+/// As `compile`, for a crate whose view part the app's schema runs when
+/// `views` says so.
+pub(crate) fn compile_with_views(
+    name: &str,
+    files: &[(&str, &str)],
+    manifests: &[&str],
+    views: Views,
 ) -> Result<Output, Vec<CompileError>> {
     let files: BTreeMap<String, String> =
         files.iter().map(|(path, text)| ((*path).to_owned(), (*text).to_owned())).collect();
@@ -70,7 +81,7 @@ pub(crate) fn compile(
         source_reader: &reader,
         manifests: manifests.iter().map(|manifest| (*manifest).to_owned()).collect(),
         setup: setup(),
-        views: Views::InSchema,
+        views,
     })
 }
 

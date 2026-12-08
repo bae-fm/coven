@@ -3,10 +3,10 @@
 //! fingerprint.
 
 use crate::compiler::crate_compile::tests::{
-    code_of, compile, compile_lib, manifest_of, narrows_as_in_place, setup, statement_of, PEOPLE,
-    SCHEMA,
+    code_of, compile, compile_lib, compile_with_views, manifest_of, narrows_as_in_place,
+    statement_of, PEOPLE, SCHEMA,
 };
-use crate::compiler::{compile_crate, CompileError, Input, Output, SchemaFingerprint, Views};
+use crate::compiler::{SchemaFingerprint, Views};
 
 /// Each entry of a fingerprint, by its kind and name.
 fn entries_of(piece: &SchemaFingerprint) -> Vec<(String, String)> {
@@ -82,28 +82,6 @@ fn a_read_through_a_view_narrows_as_the_sql_in_place_does() {
     );
 }
 
-/// As `compile`, for a crate whose view part the app's schema runs when
-/// `views` says so.
-fn compile_with_views(
-    name: &str,
-    lib: &str,
-    manifests: &[&str],
-    views: Views,
-) -> Result<Output, Vec<CompileError>> {
-    let reader = |path: &str| match path {
-        "src/lib.rs" => Ok(lib.to_owned()),
-        _ => Err(std::io::Error::from(std::io::ErrorKind::NotFound)),
-    };
-    compile_crate(Input {
-        crate_name: name.to_owned(),
-        macros_crate: "sqlive_compose".into(),
-        source_reader: &reader,
-        manifests: manifests.iter().map(|manifest| (*manifest).to_owned()).collect(),
-        setup: setup(),
-        views,
-    })
-}
-
 /// An interface's crate, which spreads a fragment of its own over another
 /// crate's, and which no schema lists.
 const INTERFACE: &str = r##"
@@ -114,8 +92,13 @@ sqlive_compose::read!(Names, r#"SELECT named.* FROM @crate::Named AS named ORDER
 #[test]
 fn a_crate_with_no_view_part_spreads_its_fragments_as_with_entries() {
     let people = compile("people", &[("src/lib.rs", PEOPLE)], &[]).unwrap();
-    let interface =
-        compile_with_views("subsonic", INTERFACE, &[&people.manifest], Views::Absent).unwrap();
+    let interface = compile_with_views(
+        "subsonic",
+        &[("src/lib.rs", INTERFACE)],
+        &[&people.manifest],
+        Views::Absent,
+    )
+    .unwrap();
     assert_eq!(interface.view_part.sql, "");
     let manifest: serde_json::Value = serde_json::from_str(&interface.manifest).unwrap();
     assert!(manifest["fragments"][0]["class"].get("entry").is_some(), "{manifest}");
@@ -144,7 +127,9 @@ fn a_crate_with_no_view_part_spreads_its_fragments_as_with_entries() {
 #[test]
 fn a_crate_whose_schema_runs_its_view_part_spreads_its_fragments_as_views() {
     let people = manifest_of("people", PEOPLE, &[]);
-    let interface = compile_with_views("subsonic", INTERFACE, &[&people], Views::InSchema).unwrap();
+    let interface =
+        compile_with_views("subsonic", &[("src/lib.rs", INTERFACE)], &[&people], Views::InSchema)
+            .unwrap();
     assert!(interface.view_part.sql.starts_with("CREATE VIEW subsonic__named AS"));
     assert!(statement_of(&interface, "Names.rs").contains("FROM subsonic__named AS named"));
 }
