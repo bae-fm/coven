@@ -9,31 +9,51 @@
 mod findings;
 mod support;
 
+use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
+
 use findings::{MarkedFindings, assert_findings_marked, marked_source};
 use support::{Fixture, extern_library, out_dir};
+
+const BASE: Fixture<'static> = Fixture {
+    source: "dependencies/base.rs",
+    crate_name: "dependencies_base",
+    manifest_dir: "dependencies",
+};
+const FIXTURE: Fixture<'static> = Fixture {
+    source: "dependencies/src/lib.rs",
+    crate_name: "dependencies",
+    manifest_dir: "dependencies",
+};
+
+/// The folder of the rusqlite fixture library, compiled once for the file's
+/// tests.
+fn rusqlite() -> &'static Path {
+    static COMPILED: OnceLock<PathBuf> = OnceLock::new();
+    COMPILED.get_or_init(|| {
+        let out_dir = out_dir("owner_hands_out_dependency_rusqlite");
+        let rusqlite = Fixture { source: "rusqlite.rs", crate_name: "rusqlite", manifest_dir: "." };
+        rusqlite.compile(&out_dir, ["--cap-lints=allow"], &[]);
+        out_dir
+    })
+}
+
+/// The diagnostics of the fixture's compile against the base compiled into
+/// `out_dir`.
+fn compile_fixture(out_dir: &Path) -> String {
+    let arguments = extern_library("rusqlite", rusqlite())
+        .into_iter()
+        .chain(extern_library("dependencies_base", out_dir))
+        .chain(["--cfg", "feature=\"test-utils\""].map(String::from));
+    FIXTURE.compile(out_dir, arguments, &[])
+}
 
 #[test]
 fn finds_what_owners_hand_out_and_nothing_else() {
     let out_dir = out_dir("owner_hands_out_dependency");
-    let rusqlite = Fixture { source: "rusqlite.rs", crate_name: "rusqlite", manifest_dir: "." };
-    rusqlite.compile(&out_dir, ["--cap-lints=allow"], &[]);
-    let base = Fixture {
-        source: "dependencies/base.rs",
-        crate_name: "dependencies_base",
-        manifest_dir: "dependencies",
-    };
-    let diagnostics = base.compile(&out_dir, extern_library("rusqlite", &out_dir), &[]);
-    base.assert_findings("clippy::owner_hands_out_dependency", &diagnostics);
-    let fixture = Fixture {
-        source: "dependencies/src/lib.rs",
-        crate_name: "dependencies",
-        manifest_dir: "dependencies",
-    };
-    let arguments = extern_library("rusqlite", &out_dir)
-        .into_iter()
-        .chain(extern_library("dependencies_base", &out_dir))
-        .chain(["--cfg", "feature=\"test-utils\""].map(String::from));
-    let diagnostics = fixture.compile(&out_dir, arguments, &[]);
+    let diagnostics = BASE.compile(&out_dir, extern_library("rusqlite", rusqlite()), &[]);
+    BASE.assert_findings("clippy::owner_hands_out_dependency", &diagnostics);
+    let diagnostics = compile_fixture(&out_dir);
     for (lint, marked) in [
         (
             "clippy::owner_hands_out_dependency",
@@ -54,26 +74,10 @@ fn finds_what_owners_hand_out_and_nothing_else() {
 #[test]
 fn an_earlier_crate_whose_paths_are_remapped_to_its_compile_folder_is_the_workspaces() {
     let out_dir = out_dir("owner_hands_out_dependency_remapped");
-    let rusqlite = Fixture { source: "rusqlite.rs", crate_name: "rusqlite", manifest_dir: "." };
-    rusqlite.compile(&out_dir, ["--cap-lints=allow"], &[]);
-    let base = Fixture {
-        source: "dependencies/base.rs",
-        crate_name: "dependencies_base",
-        manifest_dir: "dependencies",
-    };
     let remap = format!("--remap-path-prefix={}=.", env!("CARGO_MANIFEST_DIR"));
-    let arguments = extern_library("rusqlite", &out_dir).into_iter().chain([remap]);
-    base.compile(&out_dir, arguments, &[]);
-    let fixture = Fixture {
-        source: "dependencies/src/lib.rs",
-        crate_name: "dependencies",
-        manifest_dir: "dependencies",
-    };
-    let arguments = extern_library("rusqlite", &out_dir)
-        .into_iter()
-        .chain(extern_library("dependencies_base", &out_dir))
-        .chain(["--cfg", "feature=\"test-utils\""].map(String::from));
-    let diagnostics = fixture.compile(&out_dir, arguments, &[]);
+    let arguments = extern_library("rusqlite", rusqlite()).into_iter().chain([remap]);
+    BASE.compile(&out_dir, arguments, &[]);
+    let diagnostics = compile_fixture(&out_dir);
     assert_findings_marked(
         "clippy::handle_not_from_its_owner",
         &diagnostics,
