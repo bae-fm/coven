@@ -28,7 +28,7 @@ use rustc_hir::def_id::{CRATE_DEF_ID, CrateNum, DefId, LOCAL_CRATE};
 use rustc_hir::{HirId, ItemKind, Node, find_attr};
 use rustc_lint::{EarlyContext, EarlyLintPass, LintContext, impl_lint_pass};
 use rustc_middle::ty::TyCtxt;
-use rustc_span::{FileName, Span, Symbol, sym};
+use rustc_span::{FileName, SourceFile, Span, Symbol, sym};
 
 use crate::owner_rules::implemented_type;
 
@@ -197,7 +197,7 @@ impl WorkspacePolicy {
     pub(crate) fn compiles(&self, tcx: TyCtxt<'_>, path: &str) -> bool {
         let files = tcx.sess.source_map().files();
         files.iter().filter(|file| file.cnum == LOCAL_CRATE).any(|file| {
-            self.file_on_disk(tcx, file.name.clone())
+            self.file_on_disk(tcx, file)
                 .is_some_and(|file| self.relative(&file).as_deref() == Some(path))
         })
     }
@@ -213,13 +213,29 @@ impl WorkspacePolicy {
     /// nothing it was given. A source file the compile read that can't be
     /// found again stops the compile.
     pub(crate) fn source_file(&self, tcx: TyCtxt<'_>, span: Span) -> Option<PathBuf> {
-        self.file_on_disk(tcx, tcx.sess.source_map().span_to_filename(span.source_callsite()))
+        let file = tcx.sess.source_map().lookup_source_file(span.source_callsite().lo());
+        self.file_on_disk(tcx, &file)
     }
 
-    /// The file on disk the source map's `name` stands for, as `source_file`
-    /// finds it.
-    fn file_on_disk(&self, tcx: TyCtxt<'_>, name: FileName) -> Option<PathBuf> {
-        let local = name.into_local_path()?;
+    /// The file on disk the source map's `file` stands for, as `source_file`
+    /// finds it. Another crate's file that its compile remapped to a path
+    /// relative to the folder it ran in, as `--remap-path-prefix=<folder>=.`
+    /// does, has no path on disk in that crate's metadata: it is the file at
+    /// that path in this compile's folder, which cargo runs every workspace
+    /// crate's compile in, when that file holds the bytes the compile read.
+    fn file_on_disk(&self, tcx: TyCtxt<'_>, file: &SourceFile) -> Option<PathBuf> {
+        let FileName::Real(_) = &file.name else {
+            return None;
+        };
+        let Some(local) = file.name.clone().into_local_path() else {
+            let remapped = PathBuf::from(file.name.prefer_local_unconditionally().to_string());
+            if remapped.is_absolute() {
+                return None;
+            }
+            let candidate = self.working_folder.join(remapped).canonicalize().ok()?;
+            let text = std::fs::read_to_string(&candidate).ok()?;
+            return file.src_hash.matches(&text).then_some(candidate);
+        };
         let absolute = if local.is_absolute() { local } else { self.working_folder.join(local) };
         let canonical = absolute.canonicalize().unwrap_or_else(|error| {
             tcx.dcx().fatal(format!("typed lints: {}: {error}", absolute.display()))

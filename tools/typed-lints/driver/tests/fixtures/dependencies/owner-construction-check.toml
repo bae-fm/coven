@@ -7,6 +7,8 @@ capability_types = [
     "dependencies::Permit",
     "dependencies::Connector",
     "dependencies::Dialer",
+    "dependencies_base::Library",
+    "dependencies::handles::Services",
 ]
 internal_dependency_types = ["dependencies::Database"]
 non_owner_types = ["dependencies::Transfer"]
@@ -19,8 +21,10 @@ shared_pointer_types = ["std::sync::Arc"]
 [handles]
 "dependencies::handles::Requests" = "dependencies::handles::Query"
 "dependencies::shared::Watch" = "dependencies::shared::Status"
+"dependencies_base::hub::HubWatch" = "dependencies_base::hub::Hub"
 
 [composition_roots]
+"base.rs" = ["Library::hub"]
 "src/lib.rs" = ["Owner::open", "Connector::connect"]
 "src/shared.rs" = ["Broadcast::open"]
 

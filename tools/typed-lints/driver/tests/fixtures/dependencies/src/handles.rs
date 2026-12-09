@@ -76,3 +76,15 @@ impl Stranger {
         Requests { state: Arc::new(State { clock: Clock::new() }) }
     }
 }
+
+// What holds the owner in another crate, behind that crate's private type
+// and a shared pointer, asks the owner for the handle.
+pub struct Services {
+    library: dependencies_base::Library,
+}
+
+impl Services {
+    pub fn watch(&self) -> dependencies_base::HubWatch {
+        self.library.hub().watch()
+    }
+}
