@@ -16,6 +16,7 @@
 
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 
 use clippy_utils::is_in_test_function;
 use clippy_utils::paths::{PathNS, lookup_path_str};
@@ -83,6 +84,9 @@ pub(crate) struct WorkspacePolicy {
     working_folder: PathBuf,
     /// The name of the package of the crate being compiled, as cargo names it.
     package_name: Option<String>,
+    /// Each file of another crate whose compile remapped its path, by the
+    /// crate and that path, with the file on disk it is, checked once.
+    remapped: Mutex<FxHashMap<(CrateNum, String), Option<PathBuf>>>,
 }
 
 /// What the driver found when it looked for the workspace's policy: none
@@ -116,6 +120,7 @@ pub(crate) fn read() -> PolicyRead {
         working_folder,
         file,
         package_name: std::env::var("CARGO_PKG_NAME").ok(),
+        remapped: Mutex::default(),
     }))
 }
 
@@ -228,19 +233,41 @@ impl WorkspacePolicy {
             return None;
         };
         let Some(local) = file.name.clone().into_local_path() else {
-            let remapped = PathBuf::from(file.name.prefer_local_unconditionally().to_string());
-            if remapped.is_absolute() {
-                return None;
-            }
-            let candidate = self.working_folder.join(remapped).canonicalize().ok()?;
-            let text = std::fs::read_to_string(&candidate).ok()?;
-            return file.src_hash.matches(&text).then_some(candidate);
+            let key = (file.cnum, file.name.prefer_local_unconditionally().to_string());
+            let mut remapped = self.remapped.lock().expect("no lint panics holding the files");
+            return remapped
+                .entry(key)
+                .or_insert_with_key(|(_, name)| self.remapped_on_disk(tcx, file, name))
+                .clone();
         };
         let absolute = if local.is_absolute() { local } else { self.working_folder.join(local) };
         let canonical = absolute.canonicalize().unwrap_or_else(|error| {
             tcx.dcx().fatal(format!("typed lints: {}: {error}", absolute.display()))
         });
         Some(canonical)
+    }
+
+    /// The file at `name`, the path another crate's compile remapped
+    /// `file`'s to, in this compile's folder, when it holds the bytes that
+    /// compile read: none for a path remapped elsewhere, such as an absolute
+    /// one, a file not there or a file of other bytes. A file there that
+    /// can't be read stops the compile.
+    fn remapped_on_disk(&self, tcx: TyCtxt<'_>, file: &SourceFile, name: &str) -> Option<PathBuf> {
+        let remapped = Path::new(name);
+        if remapped.is_absolute() {
+            return None;
+        }
+        let candidate = self.working_folder.join(remapped);
+        let fatal = |error: std::io::Error| -> ! {
+            tcx.dcx().fatal(format!("typed lints: {}: {error}", candidate.display()))
+        };
+        let canonical = match candidate.canonicalize() {
+            Ok(canonical) => canonical,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return None,
+            Err(error) => fatal(error),
+        };
+        let text = std::fs::read_to_string(&canonical).unwrap_or_else(|error| fatal(error));
+        file.src_hash.matches(&text).then_some(canonical)
     }
 
     /// Whether the source file `span` is written in is inside the workspace:
