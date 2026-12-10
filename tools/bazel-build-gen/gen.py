@@ -797,6 +797,29 @@ def modules_outside_src(name):
     return sorted(found)
 
 
+MODULE_DECLARATION = re.compile(
+    r'^[ \t]*(?:#\[path\s*=\s*"([^"]+)"\]\s*)?(?:pub(?:\([^)]*\))?\s+)?mod\s+(\w+)\s*;', re.MULTILINE
+)
+
+
+def module_files(root, folder):
+    """The files of the modules that the file `root` declares, and of theirs:
+    its submodules without a #[path] are in `folder`."""
+    found = []
+    for named, module in MODULE_DECLARATION.findall(root.read_text(encoding="utf-8")):
+        if named:
+            path = Path(os.path.normpath(root.parent / named))
+        else:
+            path = folder / f"{module}.rs"
+            if not path.is_file():
+                path = folder / module / "mod.rs"
+        if not path.is_file():
+            sys.exit(f"{root}: no file for the module {module}")
+        inner = path.parent if path.name == "mod.rs" or named else path.with_suffix("")
+        found += [path] + module_files(path, inner)
+    return found
+
+
 class Package:
     """One member crate's BUILD file as it is written."""
 
@@ -852,12 +875,14 @@ class Package:
         if self.name in S.BUILD_SCRIPT_ENV:
             env = S.BUILD_SCRIPT_ENV[self.name] + " | " + env
         src = rel(self.package, self.build_script["src_path"])
+        script = Path(self.build_script["src_path"])
+        srcs = [src] + sorted(rel(self.package, path) for path in module_files(script, script.parent))
         self.load("@rules_rust//cargo:defs.bzl", "cargo_build_script")
         return rule(
             "cargo_build_script",
             [
                 ("name", json.dumps(target)),
-                ("srcs", json.dumps([src])),
+                ("srcs", json.dumps(srcs)),
                 ("crate_root", json.dumps(src)),
                 # What the script's include_str! reads as it compiles.
                 ("compile_data", 'glob(["**"], exclude = ["BUILD.bazel", "**/*.rs"])'),
