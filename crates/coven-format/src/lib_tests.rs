@@ -62,7 +62,10 @@ const GENERATED_FIXTURES: [&str; 32] = [
 /// and the bytes it checks are the same on every platform.
 #[cfg(not(windows))]
 fn generator_reproduces_every_fixture_it_writes() {
-    let fixtures = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("fixtures");
+    // The crate's folder as the test runs: cargo and Bazel both set it, and
+    // the folder the crate compiled in may be gone (a Bazel sandbox).
+    let manifest_dir = std::env::var_os("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR");
+    let fixtures = std::path::Path::new(&manifest_dir).join("fixtures");
     let out = tempfile::tempdir().unwrap();
     let run = std::process::Command::new("python3")
         .arg(fixtures.join("generate-deterministic.py"))

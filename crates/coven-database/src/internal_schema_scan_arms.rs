@@ -67,7 +67,10 @@ fn each(names: &Names) -> Vec<Option<&str>> {
 
 fn arms() -> Vec<Arm> {
     let mut arms = Vec::new();
-    let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    // The crate's folder as the test runs: cargo and Bazel both set it, and
+    // the folder the crate compiled in may be gone (a Bazel sandbox).
+    let src =
+        Path::new(&std::env::var_os("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR")).join("src");
     for entry in std::fs::read_dir(&src).unwrap() {
         let path = entry.unwrap().path();
         let name = path.file_name().unwrap().to_str().unwrap().to_owned();

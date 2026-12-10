@@ -467,7 +467,9 @@ mod source {
 
     fn sources() -> BTreeMap<String, Source> {
         let mut sources = BTreeMap::new();
-        for entry in std::fs::read_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join("src")).unwrap() {
+        // The crate's folder as the test runs (internal_schema_scan_arms.rs).
+        let manifest_dir = std::env::var_os("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR");
+        for entry in std::fs::read_dir(Path::new(&manifest_dir).join("src")).unwrap() {
             let path = entry.unwrap().path();
             let name = path.file_name().unwrap().to_str().unwrap();
             // The scan reasons are this test's own table, not shipping SQL.
