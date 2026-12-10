@@ -381,21 +381,25 @@ lean_proof() {
     fi
 }
 
-# The BUILDS_CARGO_LEAN value that names a proof package's runner for the
-# differential that reads it from the variable: the machine that runs the
-# tests builds the runner, up to date, and sets the variable to its path there
-# (scripts/cargo.sh).
-runner() {
-    local variable=$1 package=$2 exe=$3
-    echo "$variable=$(proof_dir "$package"):$exe"
+# Builds a proof package's executable with lake and runs the rest of the
+# arguments with <variable> set to its path, for the differential that reads
+# it: with_runner <variable> <package> <exe> <command>...
+with_runner() {
+    local variable=$1 package=$2 exe=$3 path
+    shift 3
+    # lake query builds the executable and prints its path.
+    path=$(cd "$(proof_dir "$package")" && lake query "$exe")
+    (
+        export "$variable=$path"
+        "$@"
+    )
 }
 
 # Run exactly the named ignored tests of one package: cargo flags, `--`, then
 # full test paths, and `--nocapture` to show each one's output. They are built
 # with the whole workspace, as the code checks build it, so a run that checks
 # both, or restores CI's saved build, compiles them once. A test the package
-# lacks would run nothing, so each one must be listed. BUILDS_CARGO_LEAN names
-# the runner the tests run; only the run builds it, not the listing.
+# lacks would run nothing, so each one must be listed.
 exact_ignored() {
     local package=$1 flags=() tests=() output=() filter listed test
     shift
@@ -416,7 +420,7 @@ exact_ignored() {
     done
     filter="package($package) & ($(printf 'test(=%s) | ' "${tests[@]}"))"
     filter="${filter% | )})"
-    listed=$(env -u BUILDS_CARGO_LEAN scripts/cargo.sh nextest list --workspace ${flags[@]+"${flags[@]}"} --run-ignored only \
+    listed=$(scripts/cargo.sh nextest list --workspace ${flags[@]+"${flags[@]}"} --run-ignored only \
         -E "$filter" --message-format oneline | tr -d '\r')
     for test in "${tests[@]}"; do
         if ! printf '%s\n' "$listed" | grep -qE " ${test//./\\.}\$"; then
@@ -442,7 +446,7 @@ proofs() {
 
     if proof_selected sequence || crate_selected coven-merge; then
         step "Rust / Lean sequence causality"
-        BUILDS_CARGO_LEAN="$(runner COVEN_SEQUENCE_LEAN sequence sequenceRunner)" exact_ignored coven-merge --all-features -- --nocapture \
+        with_runner COVEN_SEQUENCE_LEAN sequence sequenceRunner exact_ignored coven-merge --all-features -- --nocapture \
             sequence::tests::differential::sequence_past_exhaustive_0_matches_lean \
             sequence::tests::differential::sequence_past_exhaustive_1_matches_lean \
             sequence::tests::differential::sequence_past_exhaustive_2_matches_lean \
@@ -454,7 +458,7 @@ proofs() {
     fi
     if proof_selected sequence || crate_selected coven-database; then
         step "Rust / Lean sequence settlement, first-slot claims and cut-off"
-        BUILDS_CARGO_LEAN="$(runner COVEN_SEQUENCE_LEAN sequence sequenceRunner)" exact_ignored coven-database --all-features -- --nocapture \
+        with_runner COVEN_SEQUENCE_LEAN sequence sequenceRunner exact_ignored coven-database --all-features -- --nocapture \
             claim::tests::sequence_settlement_slot_1_matches_lean \
             claim::tests::sequence_settlement_slot_2_matches_lean \
             claim::tests::sequence_settlement_slot_3_matches_lean \
@@ -471,7 +475,7 @@ proofs() {
     fi
     if proof_selected sequence || crate_selected coven-sync; then
         step "Rust / Lean sequence floor checks, authenticated settlement, administration, circles, keys and invites"
-        BUILDS_CARGO_LEAN="$(runner COVEN_SEQUENCE_LEAN sequence sequenceRunner)" exact_ignored coven-sync --all-features -- --nocapture \
+        with_runner COVEN_SEQUENCE_LEAN sequence sequenceRunner exact_ignored coven-sync --all-features -- --nocapture \
             sequence_sync::tests::differential::sequence_floor_exhaustive_matches_lean \
             sequence_sync::tests::differential::sequence_floor_seeded_matches_lean \
             sequence_sync::sequence_read::tests::sequence_read_pass_1_write_matches_lean \
@@ -533,18 +537,18 @@ proofs() {
 
     if proof_selected merge || crate_selected coven-merge; then
         step "Rust / Lean merge and circle-entry differentials"
-        BUILDS_CARGO_LEAN="$(runner COVEN_MERGE_LEAN merge mergeRunner)" exact_ignored coven-merge --all-features -- \
+        with_runner COVEN_MERGE_LEAN merge mergeRunner exact_ignored coven-merge --all-features -- \
             tests::differential::lean_differential \
             tests::differential::entry_differential_histories \
             tests::differential::entry_differential_agreement
         step "Rust / Lean data dependency"
-        BUILDS_CARGO_LEAN="$(runner COVEN_RECEIVE_LEAN merge receiveRunner)" exact_ignored coven-merge --all-features -- \
+        with_runner COVEN_RECEIVE_LEAN merge receiveRunner exact_ignored coven-merge --all-features -- \
             dependency::tests::mg_differential_data_dependency
     fi
 
     if proof_selected merge || crate_selected coven-database; then
         step "Rust / Lean composite references, frozen losses and owner permissions"
-        BUILDS_CARGO_LEAN="$(runner COVEN_MERGE_LEAN merge mergeRunner)" exact_ignored coven-database --all-features -- \
+        with_runner COVEN_MERGE_LEAN merge mergeRunner exact_ignored coven-database --all-features -- \
             download::tests::streams::composite_reference_differential \
             migration_hidden::tests::freeze_differential_histories \
             migration_hidden::tests::freeze_differential_agreement \
@@ -558,26 +562,26 @@ proofs() {
 
     if proof_selected storage || crate_selected coven-database; then
         step "Rust / Lean authorship multiproofs"
-        BUILDS_CARGO_LEAN="$(runner COVEN_AUTHORSHIP_LEAN storage authorshipRunner)" exact_ignored coven-database --all-features -- \
+        with_runner COVEN_AUTHORSHIP_LEAN storage authorshipRunner exact_ignored coven-database --all-features -- \
             authorship::tests::multiproofs_match_the_storage_model \
             authorship::tests::retained_openings_match_the_cell_proof_model
         step "Rust / Lean hybrid timestamps"
-        BUILDS_CARGO_LEAN="$(runner COVEN_CLOCK_LEAN storage clockRunner)" exact_ignored coven-database --all-features -- \
+        with_runner COVEN_CLOCK_LEAN storage clockRunner exact_ignored coven-database --all-features -- \
             write_encoding::tests::lean_differential_clocks
     fi
 
     if proof_selected queue || crate_selected coven-database; then
         step "Rust / Lean authored source evidence and data validity"
-        BUILDS_CARGO_LEAN="$(runner COVEN_AUTHORED_LEAN queue authoredRunner)" exact_ignored coven-database --all-features -- \
+        with_runner COVEN_AUTHORED_LEAN queue authoredRunner exact_ignored coven-database --all-features -- \
             write_sources::tests::authored_sources_differential
         step "Rust / Lean conversion across breaking changes and additions"
-        BUILDS_CARGO_LEAN="$(runner COVEN_CONVERSION_LEAN queue conversionRunner)" exact_ignored coven-database --all-features -- \
+        with_runner COVEN_CONVERSION_LEAN queue conversionRunner exact_ignored coven-database --all-features -- \
             migration_receive::tests::conversion_chain_matches_lean
     fi
 
     if proof_selected io || crate_selected coven-sync; then
         step "Rust / Lean downloads, what a read settles, kept pins, retained ranges, retry evidence, network reports, the answer to a retry, removed-device file listings, the sync state and each upload's phase"
-        BUILDS_CARGO_LEAN="$(runner COVEN_IO_LEAN io ioRunner)" exact_ignored coven-sync --all-features -- \
+        with_runner COVEN_IO_LEAN io ioRunner exact_ignored coven-sync --all-features -- \
             files::tests::cache::retries::io_differential_download \
             files::tests::cache::retries::io_differential_read_settles \
             files::tests::keep::io_differential_keep \
@@ -593,29 +597,29 @@ proofs() {
 
     if proof_selected io || crate_selected coven-database; then
         step "Rust / Lean write-queue wakes"
-        BUILDS_CARGO_LEAN="$(runner COVEN_IO_LEAN io ioRunner)" exact_ignored coven-database --all-features -- \
+        with_runner COVEN_IO_LEAN io ioRunner exact_ignored coven-database --all-features -- \
             database::changes::tests::io_differential_wakes
     fi
 
     if proof_selected storage || crate_selected coven-sync; then
         step "Rust / Lean file attachment, upload completion and status"
-        BUILDS_CARGO_LEAN="$(runner COVEN_FILES_LEAN storage filesRunner)" exact_ignored coven-sync --all-features -- \
+        with_runner COVEN_FILES_LEAN storage filesRunner exact_ignored coven-sync --all-features -- \
             files::tests::uploads::differential::st_differential_files \
             files::tests::status::st_differential_file_status
         step "Rust / Lean upload sessions"
-        BUILDS_CARGO_LEAN="$(runner COVEN_UPLOAD_SESSION_LEAN storage uploadSessionRunner)" exact_ignored coven-sync --all-features -- \
+        with_runner COVEN_UPLOAD_SESSION_LEAN storage uploadSessionRunner exact_ignored coven-sync --all-features -- \
             files::tests::abandoned_tests::sessions::upload_sessions_match_the_storage_model
     fi
 
     if proof_selected storage || crate_selected coven-storage; then
         step "Rust / Lean conditional floor pointer replacement"
-        BUILDS_CARGO_LEAN="$(runner COVEN_FLOOR_UPLOAD_LEAN storage floorUploadRunner)" exact_ignored coven-storage --all-features -- \
+        with_runner COVEN_FLOOR_UPLOAD_LEAN storage floorUploadRunner exact_ignored coven-storage --all-features -- \
             connection::test_utils::memory_upload::tests::conditional_floor_upload_matches_lean
         step "Rust / Lean floor pointer and bodies"
-        BUILDS_CARGO_LEAN="$(runner COVEN_FLOOR_POINTER_LEAN storage floorPointerRunner)" exact_ignored coven-storage --all-features -- \
+        with_runner COVEN_FLOOR_POINTER_LEAN storage floorPointerRunner exact_ignored coven-storage --all-features -- \
             connection::test_utils::memory_upload::tests::floor_pointer_matches_lean
         step "Rust / Lean provider create-once tests"
-        BUILDS_CARGO_LEAN="$(runner COVEN_CREATE_LEAN storage createRunner)" exact_ignored coven-storage --all-features -- \
+        with_runner COVEN_CREATE_LEAN storage createRunner exact_ignored coven-storage --all-features -- \
             providers::s3::tests::location_marker_tests::location_claims_match_lean \
             providers::dropbox::tests::location_tests::location_claims_match_lean \
             providers::onedrive::tests::location_tests::location_claims_match_lean \
@@ -625,7 +629,7 @@ proofs() {
     fi
     if proof_selected sqlive || crate_selected sqlive; then
         step "Rust / Lean / SQLite live query narrowing"
-        BUILDS_CARGO_LEAN="$(runner SQLIVE_NARROWING_LEAN sqlive narrowingRunner)" exact_ignored sqlive --all-features -- --nocapture \
+        with_runner SQLIVE_NARROWING_LEAN sqlive narrowingRunner exact_ignored sqlive --all-features -- --nocapture \
             connection::live_judging::tests::narrowing_model::term_matches_lean \
             connection::live_judging::tests::narrowing_model::unique_order_matches_lean \
             connection::live_judging::tests::narrowing_model::edge_matches_lean \

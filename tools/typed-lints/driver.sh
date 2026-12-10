@@ -1,7 +1,6 @@
 #!/bin/sh
 # Points tools/typed-lints/built at the typed lints' driver for this
-# checkout's sources and toolchain. clippy.sh names this in
-# BUILDS_CARGO_BEFORE, so it runs on the machine that runs cargo. With the
+# checkout's sources and toolchain. clippy.sh runs this before cargo. With the
 # `builds` tool, `builds tool` keeps one driver per key on each machine,
 # copying it from another machine that has it or building it (tool.sh); when
 # a commit hook's check runs it, `builds tool` only points the link at the

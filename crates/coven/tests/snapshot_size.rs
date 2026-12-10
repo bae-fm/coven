@@ -8,8 +8,8 @@
 //! writes past each edit.
 //! The measurements run explicitly:
 //!
-//!   scripts/cargo.sh test -p coven --all-features --test snapshot_size -- \
-//!     --ignored --nocapture --test-threads 1
+//!   builds bazel test //crates/coven:test_snapshot_size --test_output=all \
+//!     --test_arg=--ignored --test_arg=--nocapture --test_arg=--test-threads=1
 //!
 //! `a_large_value_in_a_snapshot_costs` writes a note of 1 MiB and replaces it
 //! by one of 4 MiB, each in a write of its own with a sync pass after it, so

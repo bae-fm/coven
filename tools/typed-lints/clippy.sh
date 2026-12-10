@@ -66,8 +66,8 @@ if [ -n "$app" ] && [ "$unused_pub" = 0 ]; then
     exit 2
 fi
 if [ "$unused_pub" = 0 ]; then
-    BUILDS_CARGO_BEFORE=tools/typed-lints/driver.sh \
-        RUSTC_WORKSPACE_WRAPPER="$wrapper" CLIPPY_ARGS="$clippy_args" \
+    tools/typed-lints/driver.sh
+    RUSTC_WORKSPACE_WRAPPER="$wrapper" CLIPPY_ARGS="$clippy_args" \
         exec scripts/cargo.sh check "${cargo_args[@]}"
 fi
 if [ "$workspace" = 0 ] || [ "$all_targets" = 0 ]; then
