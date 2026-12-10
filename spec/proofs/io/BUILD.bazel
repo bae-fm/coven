@@ -1,0 +1,55 @@
+load("@bazel_skylib//rules:build_test.bzl", "build_test")
+load("//bazel:check_srcs.bzl", "check_srcs")
+load("//bazel:lean.bzl", "lake_package", "lean_differential_test")
+
+check_srcs()
+
+# The Lean proof of file IO, retries and wakes.
+lake_package(
+    name = "io",
+    srcs = glob(["lakefile.toml", "lake-manifest.json", "lean-toolchain", "**/*.lean"]),
+    deps = ["//spec/proofs/sequence", "//spec/proofs/storage"],
+    exes = ["ioRunner"],
+    lib = "CovenIO",
+    visibility = ["//visibility:public"],
+)
+
+build_test(
+    name = "build",
+    targets = [":io"],
+    size = "small",
+)
+
+# coven-sync's tests against ioRunner.
+lean_differential_test(
+    name = "coven-sync_ioRunner",
+    cases = [
+        "files::tests::cache::retries::io_differential_download",
+        "files::tests::cache::retries::io_differential_read_settles",
+        "files::tests::keep::io_differential_keep",
+        "object_input::tests::io_differential_retained_ranges_and_refusal_eviction",
+        "retry_waits::tests::io_differential_waiting",
+        "connection_retry::tests::io_differential_network_reports",
+        "retry_waits::retry_answer::tests::io_differential_retry_answer",
+        "sequence_sync::sequence_retry::tests::io_differential_waiting_evidence",
+        "sequence_sync::sequence_files::tests::io_differential_file_scan",
+        "sync_status::tests::io_differential_sync_state",
+        "sync_status::tests::io_differential_upload_phase",
+    ],
+    package = "crates/coven-sync",
+    runner = ":ioRunner",
+    tests = "//crates/coven-sync:unit_tests",
+    variable = "COVEN_IO_LEAN",
+)
+
+# coven-database's tests against ioRunner.
+lean_differential_test(
+    name = "coven-database_ioRunner",
+    cases = [
+        "database::changes::tests::io_differential_wakes",
+    ],
+    package = "crates/coven-database",
+    runner = ":ioRunner",
+    tests = "//crates/coven-database:unit_tests",
+    variable = "COVEN_IO_LEAN",
+)

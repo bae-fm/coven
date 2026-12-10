@@ -1,0 +1,45 @@
+load("@bazel_skylib//rules:build_test.bzl", "build_test")
+load("//bazel:check_srcs.bzl", "check_srcs")
+load("//bazel:lean.bzl", "lake_package", "lean_differential_test")
+
+check_srcs()
+
+# The Lean proof of queued originals and conversion.
+lake_package(
+    name = "queue",
+    srcs = glob(["lakefile.toml", "lake-manifest.json", "lean-toolchain", "**/*.lean"]),
+    deps = ["//spec/proofs/merge"],
+    exes = ["authoredRunner", "conversionRunner"],
+    lib = "CovenQueue",
+    visibility = ["//visibility:public"],
+)
+
+build_test(
+    name = "build",
+    targets = [":queue"],
+    size = "small",
+)
+
+# coven-database's tests against authoredRunner.
+lean_differential_test(
+    name = "coven-database_authoredRunner",
+    cases = [
+        "write_sources::tests::authored_sources_differential",
+    ],
+    package = "crates/coven-database",
+    runner = ":authoredRunner",
+    tests = "//crates/coven-database:unit_tests",
+    variable = "COVEN_AUTHORED_LEAN",
+)
+
+# coven-database's tests against conversionRunner.
+lean_differential_test(
+    name = "coven-database_conversionRunner",
+    cases = [
+        "migration_receive::tests::conversion_chain_matches_lean",
+    ],
+    package = "crates/coven-database",
+    runner = ":conversionRunner",
+    tests = "//crates/coven-database:unit_tests",
+    variable = "COVEN_CONVERSION_LEAN",
+)

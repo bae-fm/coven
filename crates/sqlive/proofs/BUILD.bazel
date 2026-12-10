@@ -1,0 +1,58 @@
+load("@bazel_skylib//rules:build_test.bzl", "build_test")
+load("//bazel:check_srcs.bzl", "check_srcs")
+load("//bazel:lean.bzl", "lake_package", "lean_differential_test")
+
+check_srcs()
+
+# The Lean proof of sqlive's narrowing and its JSON runner.
+lake_package(
+    name = "proofs",
+    srcs = glob(["lakefile.toml", "lake-manifest.json", "lean-toolchain", "**/*.lean"]),
+    exes = ["narrowingRunner"],
+    lib = "SqliveNarrowing",
+    visibility = ["//visibility:public"],
+)
+
+build_test(
+    name = "build",
+    targets = [":proofs"],
+    size = "small",
+)
+
+# sqlive's tests against narrowingRunner.
+lean_differential_test(
+    name = "sqlive_narrowingRunner",
+    cases = [
+        "connection::live_judging::tests::narrowing_model::term_matches_lean",
+        "connection::live_judging::tests::narrowing_model::unique_order_matches_lean",
+        "connection::live_judging::tests::narrowing_model::edge_matches_lean",
+        "connection::live_judging::tests::narrowing_model::row_edge_matches_lean",
+        "connection::live_judging::tests::narrowing_model::row_member_matches_lean",
+        "connection::live_judging::tests::narrowing_model::nonstrict_edge_matches_lean",
+        "connection::live_judging::tests::narrowing_model::is_edge_matches_lean",
+        "connection::live_judging::tests::narrowing_model::or_matches_lean",
+        "connection::live_judging::tests::narrowing_model::one_of_matches_lean",
+        "connection::live_judging::tests::narrowing_model::subquery_edge_matches_lean",
+        "connection::live_judging::tests::narrowing_model::subquery_window_matches_lean",
+        "connection::live_judging::tests::narrowing_model::row_subquery_edge_matches_lean",
+        "connection::live_judging::tests::narrowing_model::push_down_matches_lean",
+        "connection::live_judging::tests::narrowing_model::group_key_matches_lean",
+        "connection::live_judging::tests::narrowing_model::view_matches_lean",
+        "connection::live_judging::tests::narrowing_model::nested_derived_matches_lean",
+        "connection::live_judging::tests::narrowing_model::cte_names_match_lean",
+        "connection::live_judging::tests::narrowing_model::limit_matches_lean",
+        "connection::live_judging::tests::narrowing_model::using_matches_lean",
+        "connection::live_judging::tests::narrowing_model::parenthesized_matches_lean",
+        "connection::live_judging::tests::narrowing_model::whole_matches_lean",
+        "connection::live_judging::tests::narrowing_model::aggregate_matches_lean",
+        "connection::live_judging::tests::narrowing_model::window_matches_lean",
+        "connection::live_judging::tests::narrowing_model::distinct_matches_lean",
+        "connection::live_judging::tests::narrowing_model::carry_matches_lean",
+        "connection::live_judging::tests::narrowing_model::mixed_shapes_match_lean",
+        "connection::live_judging::tests::narrowing_model::net_change_matches_lean",
+    ],
+    package = "crates/sqlive",
+    runner = ":narrowingRunner",
+    tests = "//crates/sqlive:unit_tests",
+    variable = "SQLIVE_NARROWING_LEAN",
+)

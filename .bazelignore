@@ -1,0 +1,9 @@
+target
+target-ra
+tools/typed-lints
+spec/proofs/io/.lake
+spec/proofs/merge/.lake
+spec/proofs/queue/.lake
+spec/proofs/sequence/.lake
+spec/proofs/storage/.lake
+crates/sqlive/proofs/.lake

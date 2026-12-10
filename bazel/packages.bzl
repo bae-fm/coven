@@ -1,0 +1,33 @@
+# Written by coven's tools/bazel-build-gen/gen.py from the Cargo manifests; do not edit.
+"""Every Bazel package of the workspace, for the top package's source aggregates."""
+
+PACKAGES = [
+    "",
+    "bazel",
+    "crates/coven",
+    "crates/coven-crypto",
+    "crates/coven-database",
+    "crates/coven-format",
+    "crates/coven-foundation",
+    "crates/coven-merge",
+    "crates/coven-schema",
+    "crates/coven-storage",
+    "crates/coven-sync",
+    "crates/panic-as-error",
+    "crates/sqlive",
+    "crates/sqlive-compose",
+    "crates/sqlive-compose-macros",
+    "crates/sqlive-reads",
+    "crates/sqlive/proofs",
+    "crates/windows-reserved-names",
+    "examples/notes",
+    "scripts",
+    "spec/proofs/io",
+    "spec/proofs/merge",
+    "spec/proofs/queue",
+    "spec/proofs/sequence",
+    "spec/proofs/storage",
+    "tools/bazel-build-gen",
+    "tools/owner-construction-check",
+    "tools/owner-construction-policy",
+]

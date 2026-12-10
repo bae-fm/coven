@@ -1,0 +1,74 @@
+load("@rules_shell//shell:sh_test.bzl", "sh_test")
+load("//bazel:check_srcs.bzl", "check_srcs", "source_aggregates")
+load("//bazel:format.bzl", "format_binary")
+
+exports_files([
+    ".config/nextest.toml",
+    "Cargo.toml",
+    "Cargo.lock",
+    "cargo-bazel-lock.json",
+    "clippy.toml",
+    "deny.toml",
+    "owner-construction-check.toml",
+    "rustfmt.toml",
+])
+
+check_srcs()
+
+source_aggregates()
+
+# bazel run //:format -- [--check] <file>...: rustfmt, and the BUILD
+# generator for the files the BUILD files come from (bazel/format.py).
+format_binary(
+    name = "format",
+    generator = "//tools/bazel-build-gen:gen.py",
+    tool = "//bazel:format_tool",
+)
+
+# The owner-construction checker (Appendix F.1 dependencies, F.2 and F.3
+# capabilities and owners, F.5 conventions) over the workspace.
+sh_test(
+    name = "ownership",
+    srcs = ["//bazel:ownership.sh"],
+    args = ["$(rootpath //tools/owner-construction-check:owner-construction-check)"],
+    data = [
+        "Cargo.lock",
+        ":srcs_rs",
+        ":srcs_sql",
+        ":srcs_toml",
+        "//tools/owner-construction-check",
+    ],
+    size = "small",
+    tags = ["check"],
+)
+
+# cargo deny check advisories bans licenses: the crates Appendix F.1 refuses
+# and the licenses coven accepts. The advisories change daily and come over
+# the network, so the test runs each time and no result is cached;
+# cargo-deny keeps its advisories in the worker's temporary space
+# (bazel/deny.sh).
+sh_test(
+    name = "deny",
+    srcs = ["//bazel:deny.sh"],
+    args = [
+        "$(rootpath @cargo_deny//:cargo-deny)",
+        "$(rootpath @rules_rust//rust/toolchain:current_cargo_files)",
+        "$(rootpath @rules_rust//rust/toolchain:current_rustc_files)",
+    ],
+    data = [
+        "Cargo.lock",
+        "deny.toml",
+        ":srcs_cargo_roots",
+        ":srcs_toml",
+        "@cargo_deny//:cargo-deny",
+        "@rules_rust//rust/toolchain:current_cargo_files",
+        "@rules_rust//rust/toolchain:current_rustc_files",
+        "@rules_rust//rust/toolchain:current_rustc_lib_files",
+    ],
+    size = "medium",
+    tags = [
+        "check",
+        "external",
+        "requires-network",
+    ],
+)

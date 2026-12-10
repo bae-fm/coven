@@ -1,0 +1,162 @@
+# Written by coven's tools/bazel-build-gen/gen.py from the Cargo manifests; do not edit.
+
+load("//bazel:check_srcs.bzl", "check_srcs")
+load("@bazel_skylib//rules:build_test.bzl", "build_test")
+load("@rules_rust//cargo:defs.bzl", "cargo_build_script", "extract_cargo_lints")
+load("@rules_rust//rust:defs.bzl", "rust_doc", "rust_doc_test", "rust_library", "rust_test")
+
+package(default_visibility = ["//visibility:public"])
+
+check_srcs()
+
+extract_cargo_lints(
+    name = "lints",
+    manifest = "Cargo.toml",
+    workspace = "//:Cargo.toml",
+)
+
+filegroup(
+    name = "files",
+    srcs = glob(["**"], exclude = ["BUILD.bazel"]),
+)
+
+cargo_build_script(
+    name = "build_script",
+    srcs = ["build.rs"],
+    crate_root = "build.rs",
+    compile_data = glob(["**"], exclude = ["BUILD.bazel", "**/*.rs"]),
+    edition = "2021",
+    pkg_name = "example-notes",
+    version = "0.1.0",
+    crate_features = [],
+    deps = [
+        "//crates/coven-schema:coven-schema",
+        "//crates/sqlive-compose:sqlive-compose",
+    ],
+    proc_macro_deps = [],
+    aliases = {},
+    link_deps = [],
+    data = glob(["**"], exclude = ["BUILD.bazel"]),
+    build_script_env = {},
+    rustc_flags = [],
+)
+
+rust_library(
+    name = "example-notes",
+    crate_name = "example_notes",
+    srcs = glob(["src/**/*.rs"]),
+    crate_root = "src/lib.rs",
+    edition = "2021",
+    version = "0.1.0",
+    compile_data = glob(["**"], exclude = ["BUILD.bazel", "**/*.rs"]),
+    rustc_env = {"CARGO_PKG_NAME": "example-notes"},
+    rustc_flags = [],
+    crate_features = [],
+    deps = [
+        "//crates/coven:coven",
+    ] + [
+        ":build_script",
+    ],
+    proc_macro_deps = [],
+    aliases = {},
+    lint_config = ":lints",
+)
+
+rust_test(
+    name = "unit_tests",
+    crate = ":example-notes",
+    crate_features = [],
+    deps = [
+        "//crates/coven:coven",
+        "@crates//:tempfile-3.27.0",
+        "@crates//:tokio-1.54.1",
+        "@crates//:uuid-1.27.0",
+    ],
+    proc_macro_deps = [],
+    aliases = {},
+    data = [
+        "//crates/coven:files",
+        ":files",
+    ],
+    lint_config = ":lints",
+    size = "medium",
+)
+
+rust_doc_test(
+    name = "doc_tests",
+    crate = ":example-notes",
+    deps = [
+        "//crates/coven:coven",
+        "@crates//:tempfile-3.27.0",
+        "@crates//:tokio-1.54.1",
+        "@crates//:uuid-1.27.0",
+    ],
+    size = "medium",
+)
+
+cargo_build_script(
+    name = "build_script_production",
+    srcs = ["build.rs"],
+    crate_root = "build.rs",
+    compile_data = glob(["**"], exclude = ["BUILD.bazel", "**/*.rs"]),
+    edition = "2021",
+    pkg_name = "example-notes",
+    version = "0.1.0",
+    crate_features = [],
+    deps = [
+        "//crates/coven-schema:coven-schema_production",
+        "//crates/sqlive-compose:sqlive-compose_production",
+    ],
+    proc_macro_deps = [],
+    aliases = {},
+    link_deps = [],
+    data = glob(["**"], exclude = ["BUILD.bazel"]),
+    build_script_env = {},
+    rustc_flags = [],
+    tags = ["manual", "noclippy"],
+)
+
+rust_library(
+    name = "example-notes_production",
+    crate_name = "example_notes",
+    srcs = glob(["src/**/*.rs"]),
+    crate_root = "src/lib.rs",
+    edition = "2021",
+    version = "0.1.0",
+    compile_data = glob(["**"], exclude = ["BUILD.bazel", "**/*.rs"]),
+    rustc_env = {"CARGO_PKG_NAME": "example-notes"},
+    rustc_flags = [],
+    crate_features = [],
+    deps = [
+        "//crates/coven:coven_production",
+    ] + [
+        ":build_script_production",
+    ],
+    proc_macro_deps = [],
+    aliases = {},
+    lint_config = ":lints",
+    tags = ["manual", "noclippy"],
+)
+
+rust_doc(
+    name = "doc",
+    crate = ":example-notes",
+    rustdoc_flags = ["-Drustdoc::broken_intra_doc_links", "-Dwarnings"],
+    tags = ["manual"],
+)
+
+build_test(
+    name = "doc_check",
+    targets = [":doc"],
+    size = "small",
+    tags = ["check"],
+)
+
+build_test(
+    name = "production_build",
+    targets = [
+        "//examples/notes:example-notes_production",
+    ],
+    size = "small",
+    tags = ["check"],
+)

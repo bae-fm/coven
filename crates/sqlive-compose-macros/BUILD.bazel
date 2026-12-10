@@ -1,0 +1,65 @@
+# Written by coven's tools/bazel-build-gen/gen.py from the Cargo manifests; do not edit.
+
+load("//bazel:check_srcs.bzl", "check_srcs")
+load("@rules_rust//cargo:defs.bzl", "extract_cargo_lints")
+load("@rules_rust//rust:defs.bzl", "rust_proc_macro", "rust_test")
+load("@bazel_skylib//rules:build_test.bzl", "build_test")
+
+package(default_visibility = ["//visibility:public"])
+
+check_srcs()
+
+extract_cargo_lints(
+    name = "lints",
+    manifest = "Cargo.toml",
+    workspace = "//:Cargo.toml",
+)
+
+filegroup(
+    name = "files",
+    srcs = glob(["**"], exclude = ["BUILD.bazel"]),
+)
+
+rust_proc_macro(
+    name = "sqlive-compose-macros",
+    crate_name = "sqlive_compose_macros",
+    srcs = glob(["src/**/*.rs"]),
+    crate_root = "src/lib.rs",
+    edition = "2021",
+    version = "0.1.0",
+    compile_data = glob(["**"], exclude = ["BUILD.bazel", "**/*.rs"]),
+    rustc_env = {"CARGO_PKG_NAME": "sqlive-compose-macros"},
+    rustc_flags = [],
+    crate_features = [],
+    deps = [
+        "@crates//:proc-macro2-1.0.107",
+        "@crates//:quote-1.0.47",
+        "@crates//:syn-3.0.6",
+    ],
+    proc_macro_deps = [],
+    aliases = {},
+    lint_config = ":lints",
+)
+
+rust_test(
+    name = "unit_tests",
+    crate = ":sqlive-compose-macros",
+    crate_features = [],
+    deps = [],
+    proc_macro_deps = [],
+    aliases = {},
+    data = [
+        ":files",
+    ],
+    lint_config = ":lints",
+    size = "medium",
+)
+
+build_test(
+    name = "production_build",
+    targets = [
+        "//crates/sqlive-compose-macros:sqlive-compose-macros",
+    ],
+    size = "small",
+    tags = ["check"],
+)

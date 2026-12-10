@@ -1,0 +1,157 @@
+# Written by coven's tools/bazel-build-gen/gen.py from the Cargo manifests; do not edit.
+
+load("//bazel:check_srcs.bzl", "check_srcs")
+load("@bazel_skylib//rules:build_test.bzl", "build_test")
+load("@rules_rust//cargo:defs.bzl", "extract_cargo_lints")
+load("@rules_rust//rust:defs.bzl", "rust_doc", "rust_doc_test", "rust_library", "rust_test")
+
+package(default_visibility = ["//visibility:public"])
+
+check_srcs()
+
+extract_cargo_lints(
+    name = "lints",
+    manifest = "Cargo.toml",
+    workspace = "//:Cargo.toml",
+)
+
+filegroup(
+    name = "files",
+    srcs = glob(["**"], exclude = ["BUILD.bazel"]),
+)
+
+rust_library(
+    name = "coven-crypto",
+    crate_name = "coven_crypto",
+    srcs = glob(["src/**/*.rs"]),
+    crate_root = "src/lib.rs",
+    edition = "2021",
+    version = "0.1.0",
+    compile_data = glob(["**"], exclude = ["BUILD.bazel", "**/*.rs"]) + ["//crates/coven-format:files"],
+    rustc_env = {"CARGO_PKG_NAME": "coven-crypto"},
+    rustc_flags = [],
+    crate_features = [
+        "in-memory-keychain",
+        "test-utils",
+    ],
+    deps = [
+        "//crates/coven-foundation:coven-foundation",
+        "@crates//:apple-native-keyring-store-1.0.2",
+        "@crates//:argon2-0.6.0",
+        "@crates//:chacha20-0.10.2",
+        "@crates//:chacha20poly1305-0.11.0",
+        "@crates//:ed25519-dalek-3.0.0",
+        "@crates//:getrandom-0.4.3",
+        "@crates//:hex-0.4.3",
+        "@crates//:hkdf-0.13.0",
+        "@crates//:hmac-0.13.0",
+        "@crates//:keyring-core-1.0.0",
+        "@crates//:security-framework-3.7.0",
+        "@crates//:serde-1.0.229",
+        "@crates//:sha2-0.11.0",
+        "@crates//:subtle-2.6.1",
+        "@crates//:thiserror-2.0.21",
+        "@crates//:tracing-0.1.44",
+        "@crates//:uuid-1.27.0",
+        "@crates//:x25519-dalek-3.0.0",
+        "@crates//:zeroize-1.9.0",
+    ],
+    proc_macro_deps = [],
+    aliases = {},
+    lint_config = ":lints",
+)
+
+rust_test(
+    name = "unit_tests",
+    crate = ":coven-crypto",
+    crate_features = [
+        "in-memory-keychain",
+        "test-utils",
+    ],
+    deps = [
+        "//crates/coven-foundation:coven-foundation",
+        "@crates//:serde_json-1.0.157",
+        "@crates//:tempfile-3.27.0",
+    ],
+    proc_macro_deps = [],
+    aliases = {},
+    data = [
+        "//crates/coven-foundation:files",
+        ":files",
+    ],
+    lint_config = ":lints",
+    size = "medium",
+)
+
+rust_doc_test(
+    name = "doc_tests",
+    crate = ":coven-crypto",
+    deps = [
+        "//crates/coven-foundation:coven-foundation",
+        "@crates//:serde_json-1.0.157",
+        "@crates//:tempfile-3.27.0",
+    ],
+    size = "medium",
+)
+
+rust_library(
+    name = "coven-crypto_production",
+    crate_name = "coven_crypto",
+    srcs = glob(["src/**/*.rs"]),
+    crate_root = "src/lib.rs",
+    edition = "2021",
+    version = "0.1.0",
+    compile_data = glob(["**"], exclude = ["BUILD.bazel", "**/*.rs"]) + ["//crates/coven-format:files"],
+    rustc_env = {"CARGO_PKG_NAME": "coven-crypto"},
+    rustc_flags = [],
+    crate_features = [],
+    deps = [
+        "//crates/coven-foundation:coven-foundation_production",
+        "@crates//:apple-native-keyring-store-1.0.2",
+        "@crates//:argon2-0.6.0",
+        "@crates//:chacha20-0.10.2",
+        "@crates//:chacha20poly1305-0.11.0",
+        "@crates//:ed25519-dalek-3.0.0",
+        "@crates//:getrandom-0.4.3",
+        "@crates//:hex-0.4.3",
+        "@crates//:hkdf-0.13.0",
+        "@crates//:hmac-0.13.0",
+        "@crates//:keyring-core-1.0.0",
+        "@crates//:security-framework-3.7.0",
+        "@crates//:serde-1.0.229",
+        "@crates//:sha2-0.11.0",
+        "@crates//:subtle-2.6.1",
+        "@crates//:thiserror-2.0.21",
+        "@crates//:tracing-0.1.44",
+        "@crates//:uuid-1.27.0",
+        "@crates//:x25519-dalek-3.0.0",
+        "@crates//:zeroize-1.9.0",
+    ],
+    proc_macro_deps = [],
+    aliases = {},
+    lint_config = ":lints",
+    tags = ["manual", "noclippy"],
+)
+
+rust_doc(
+    name = "doc",
+    crate = ":coven-crypto",
+    rustdoc_flags = ["-Drustdoc::broken_intra_doc_links", "-Dwarnings"],
+    tags = ["manual"],
+)
+
+build_test(
+    name = "doc_check",
+    targets = [":doc"],
+    size = "small",
+    tags = ["check"],
+)
+
+build_test(
+    name = "production_build",
+    targets = [
+        "//crates/coven-crypto:coven-crypto_production",
+    ],
+    size = "small",
+    tags = ["check"],
+)

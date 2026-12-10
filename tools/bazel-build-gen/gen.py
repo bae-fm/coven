@@ -1,0 +1,1336 @@
+"""Writes the Bazel files of a Rust workspace from its Cargo manifests.
+
+Usage: python3 gen.py [--check] [--root DIR]
+
+coven's and bae's workspaces both build with it: bae runs this file at the
+coven revision it pins. DIR is the workspace's top (default: the folder that
+`bazel run` started in, else the current one). The workspace describes itself
+in bazel/build_gen_config.py, which this script runs with the names below
+defined (Config, Variant); every name it may define is in `Settings`.
+
+Every member crate's BUILD.bazel, the crate universes' manifests and the
+crate_universe calls (bazel/crates.MODULE.bazel) come from cargo's own
+resolution, so the Bazel build compiles what cargo compiles:
+
+- `cargo metadata` gives each crate's targets and its declared dependencies.
+- `cargo tree` gives, for each build configuration, the features cargo turns
+  on in every crate and the dependencies it activates, on each target triple
+  of the configuration.
+
+A configuration (`Config`) is one cargo command whose resolution a Bazel
+configuration builds: the first is the workspace's tests, and bae's bridge
+scripts are others. A member crate's attributes select on the configuration
+(<config package>:<name>); a crate the configuration does not build is
+incompatible with it. A configuration other than the first reads its
+third-party crates from a crate_universe repository of its own, whose
+manifest this script writes with exactly the features cargo turned on.
+
+A variant (`Variant`) is one more cargo command whose libraries and binaries
+build beside the first configuration's, as targets named <target>_<variant>,
+from the same crate universe: coven's build without test code. A crate whose
+features and member dependencies are the first configuration's builds no
+variant target of its own.
+
+A crate listed in FEATURE_OFF_TESTS gets its tests again without its own
+features (`cargo test -p <crate> --no-default-features`), with its member
+dependencies as the first configuration builds them.
+
+Every package's BUILD.bazel calls check_srcs() (CHECK_SRCS_LOAD), and
+bazel/packages.bzl lists every package, so the top package can gather each
+kind of source file from all of them.
+
+With --check, writes nothing and fails when a file differs from what it would
+write.
+"""
+
+import json
+import os
+import re
+import runpy
+import shutil
+import subprocess
+import sys
+import tempfile
+import tomllib
+from dataclasses import dataclass, field
+from pathlib import Path
+
+HOST = "aarch64-apple-darwin"
+HEADER = "# Written by coven's tools/bazel-build-gen/gen.py from the Cargo manifests; do not edit.\n"
+CARGO = os.environ.get("CARGO", "cargo")
+RUSTC = os.environ.get("RUSTC", "rustc")
+
+
+@dataclass
+class Config:
+    """One cargo command whose resolution a Bazel configuration builds."""
+
+    name: str
+    triples: list
+    # cargo tree's package selection and features.
+    selection: list
+    edges: str = "normal,build"
+    cfgs: list = field(default_factory=list)
+    what: str = ""
+    # The crate_universe repository of its third-party crates.
+    universe: str = "crates"
+    # The folder of the universe's generated manifest, for a universe other
+    # than the workspace's own.
+    universe_folder: str = ""
+
+
+@dataclass
+class Variant:
+    """One more cargo command whose libraries and binaries build as targets
+    of their own, named <target>_<name>."""
+
+    name: str
+    selection: list
+    edges: str = "normal,build"
+    what: str = ""
+    triples: list = field(default_factory=lambda: [HOST])
+    cfgs: list = field(default_factory=list)
+
+
+@dataclass
+class Settings:
+    """What a workspace's bazel/build_gen_config.py may define."""
+
+    # The configurations; the first is the workspace's tests on this Mac.
+    CONFIGS: list
+    VARIANTS: list = field(default_factory=list)
+    # The package of the configurations' config_settings, when there are
+    # several.
+    CONFIG_PACKAGE: str = "//bazel/config"
+    # Crate name -> "all" (every test) or "doc" (the doctests): the tests that
+    # run again without the crate's features. A function of the generator's
+    # globals may compute it.
+    FEATURE_OFF_TESTS: object = field(default_factory=dict)
+    # Crate name -> Starlark expressions for its build script.
+    BUILD_SCRIPT_ENV: dict = field(default_factory=dict)
+    BUILD_SCRIPT_DATA: dict = field(default_factory=dict)
+    # Build dependency name -> a Starlark expression of what it reads, added to
+    # the data of every build script that uses it.
+    BUILD_DEPENDENCY_DATA: dict = field(default_factory=dict)
+    # Crate name -> Starlark text appended to its BUILD file.
+    EXTRA: dict = field(default_factory=dict)
+    # Crate name -> labels its tests read besides its own and its member
+    # dependencies' files.
+    TEST_DATA: dict = field(default_factory=dict)
+    # Labels every test reads.
+    TEST_DATA_ALL: list = field(default_factory=list)
+    # Crate name -> {variable: Starlark value} of its tests' environment.
+    TEST_ENV: dict = field(default_factory=dict)
+    # Crate name -> {"lib" or "unit_tests": cores}: the cpu_count NativeLink
+    # holds the crate's library compiles (every variant) or its unit tests'
+    # compile to (/Volumes/Builds/nativelink/CLIENT.md, "Ask cpu_count");
+    # one core when the table names none.
+    CPU_COUNT: dict = field(default_factory=dict)
+    # Bazel's size of a crate's unit and integration test targets, which
+    # sets their timeout; TEST_SIZE when the crate has none here.
+    TEST_SIZES: dict = field(default_factory=dict)
+    TEST_SIZE: str = "medium"
+    # rustc flags of every test, with {test} for the test target's name.
+    TEST_RUSTC_FLAGS: list = field(default_factory=list)
+    # Starlark text of filegroups every crate package declares, with {name}
+    # for the crate's name.
+    CRATE_FILEGROUPS: str = ""
+    # rustdoc's flags for a check of each library's documentation, or None
+    # for no such check.
+    RUSTDOC_CHECK_FLAGS: object = None
+    # The .bzl file and macro that declare each package's check sources.
+    CHECK_SRCS_LOAD: tuple = ("//bazel:check_srcs.bzl", "check_srcs")
+    # A function (gen globals) -> {path: text} of more generated files.
+    EXTRA_FILES: object = None
+
+
+# --- the workspace -----------------------------------------------------------------
+def workspace_root():
+    args = sys.argv[1:]
+    if "--root" in args:
+        return Path(args[args.index("--root") + 1]).resolve()
+    return Path(os.environ.get("BUILD_WORKSPACE_DIRECTORY") or os.getcwd()).resolve()
+
+
+ROOT = workspace_root()
+CONFIG_FILE = ROOT / "bazel" / "build_gen_config.py"
+_settings = runpy.run_path(str(CONFIG_FILE), init_globals={"Config": Config, "Variant": Variant, "HOST": HOST, "ROOT": ROOT})
+S = Settings(**{k: v for k, v in _settings.items() if k in Settings.__dataclass_fields__})
+CONFIGS = S.CONFIGS
+DEV = CONFIGS[0]
+
+
+def run(args, env=None):
+    result = subprocess.run(
+        args, cwd=ROOT, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True
+    )
+    if result.returncode != 0:
+        sys.exit(f"{' '.join(args)} failed:\n{result.stderr}")
+    return result.stdout
+
+
+# --- cfg expressions -----------------------------------------------------------
+_CFG_CACHE = {}
+
+
+def triple_cfg(triple, extra):
+    """The cfg names and key/value pairs rustc sets for a triple."""
+    key = (triple, tuple(extra))
+    if key in _CFG_CACHE:
+        return _CFG_CACHE[key]
+    names, pairs = set(extra), set()
+    for line in run([RUSTC, "--print", "cfg", "--target", triple]).splitlines():
+        if "=" in line:
+            k, value = line.split("=", 1)
+            pairs.add((k, value.strip('"')))
+        else:
+            names.add(line)
+    _CFG_CACHE[key] = (names, pairs)
+    return names, pairs
+
+
+def eval_cfg(expr, triple, cfg):
+    if expr is None:
+        return True
+    if not expr.startswith("cfg("):
+        return expr == triple
+    names, pairs = cfg
+    tokens = re.findall(r'[A-Za-z_][A-Za-z0-9_]*|"[^"]*"|[(),=]', expr[4:-1])
+    pos = 0
+
+    def parse():
+        nonlocal pos
+        name = tokens[pos]
+        pos += 1
+        if name in ("all", "any", "not") and pos < len(tokens) and tokens[pos] == "(":
+            pos += 1
+            values = []
+            while tokens[pos] != ")":
+                values.append(parse())
+                if tokens[pos] == ",":
+                    pos += 1
+            pos += 1
+            if name == "all":
+                return all(values)
+            if name == "any":
+                return any(values)
+            return not values[0]
+        if pos < len(tokens) and tokens[pos] == "=":
+            value = tokens[pos + 1].strip('"')
+            pos += 2
+            return (name, value) in pairs
+        return name in names
+
+    return parse()
+
+
+# --- cargo's resolution ----------------------------------------------------------
+META = json.loads(
+    run([CARGO, "metadata", "--format-version", "1", "--offline", "--locked", "--all-features"])
+)
+PACKAGES = {p["id"]: p for p in META["packages"]}
+MEMBERS = {PACKAGES[i]["name"]: PACKAGES[i] for i in META["workspace_members"]}
+MEMBER_IDS = {p["id"] for p in MEMBERS.values()}
+NODES = {n["id"]: n for n in META["resolve"]["nodes"]}
+BY_NAME_VERSION = {}
+for _package in META["packages"]:
+    _key = (_package["name"], _package["version"])
+    if _key in BY_NAME_VERSION:
+        sys.exit(f"two packages are {_key}: cargo tree cannot tell them apart")
+    BY_NAME_VERSION[_key] = _package["id"]
+
+
+def package_dir(name):
+    """A member's folder from the workspace's top: its Bazel package."""
+    return Path(MEMBERS[name]["manifest_path"]).parent.relative_to(ROOT).as_posix()
+
+
+def member_label(name, target=None):
+    return f"//{package_dir(name)}:{target or name}"
+
+
+def lib_target(package):
+    for target in package["targets"]:
+        if {"lib", "proc-macro", "rlib", "staticlib", "cdylib"} & set(target["kind"]):
+            return target
+    return None
+
+
+def is_proc_macro(package_id):
+    lib = lib_target(PACKAGES[package_id])
+    return lib is not None and "proc-macro" in lib["kind"]
+
+
+TREE_LINE = re.compile(r"^(\d+)\|(\S+) v(\S+)(?: \(.*?\))*\|([^|]*)\|")
+
+
+@dataclass
+class Resolution:
+    """What cargo builds for one configuration on one triple."""
+
+    # (package id, built for the host) -> features.
+    units: dict
+    # package id -> the package ids of its activated dependencies.
+    edges: dict
+
+
+def resolve(config, triple):
+    env = dict(os.environ)
+    if config.cfgs:
+        env["RUSTFLAGS"] = " ".join(f"--cfg {c}" for c in config.cfgs)
+    out = run(
+        [CARGO, "tree", "--offline", "--locked", "--target", triple, "-e", config.edges]
+        + config.selection
+        + ["--prefix", "depth", "--format", "|{p}|{f}|", "--charset", "ascii"],
+        env=env,
+    )
+    host_cfg = triple_cfg(HOST, [])
+    target_cfg = triple_cfg(triple, config.cfgs)
+    units, edges = {}, {}
+    # (package id, built for the host) of the line at each depth.
+    stack = []
+    for line in out.splitlines():
+        if not line.strip():
+            continue
+        match = TREE_LINE.match(line)
+        if not match:
+            sys.exit(f"cannot read cargo tree line: {line}")
+        depth, name, version, features = match.groups()
+        depth = int(depth)
+        package_id = BY_NAME_VERSION[(name, version)]
+        del stack[depth:]
+        if depth == 0:
+            host = is_proc_macro(package_id)
+        else:
+            parent, parent_host = stack[depth - 1]
+            edges.setdefault(parent, set()).add(package_id)
+            kinds = edge_kinds(parent, package_id, triple, host_cfg if parent_host else target_cfg, host_cfg)
+            host = parent_host or is_proc_macro(package_id) or kinds == {"build"}
+        stack.append((package_id, host))
+        unit = units.setdefault((package_id, host), set())
+        unit.update(f for f in features.split(",") if f)
+    return Resolution(units, edges)
+
+
+def edge_kinds(parent, child, triple, parent_cfg, host_cfg):
+    """The kinds (normal, build, dev) of the active dependency of parent on child."""
+    kinds = set()
+    for dep in NODES[parent]["deps"]:
+        if dep["pkg"] != child:
+            continue
+        for kind in dep["dep_kinds"]:
+            name = kind["kind"] or "normal"
+            cfg = host_cfg if name == "build" else parent_cfg
+            if eval_cfg(kind["target"], triple, cfg):
+                kinds.add(name)
+    return kinds
+
+
+def active_optional(package, features):
+    """The keys of the optional dependencies that the features turn on."""
+    on = set()
+    for feature in features:
+        items = package["features"].get(feature)
+        if items is None:
+            on.add(feature)
+            continue
+        for item in items:
+            if item.startswith("dep:"):
+                on.add(item[4:])
+            elif "/" in item and not item.split("/", 1)[0].endswith("?"):
+                on.add(item.split("/", 1)[0])
+    return on
+
+
+def declaration(package, dep_id, kind, target):
+    """The manifest entry of package's dependency on dep_id of a kind and
+    target."""
+    name = PACKAGES[dep_id]["name"]
+    for declared in package["dependencies"]:
+        if declared["name"] == name and declared["kind"] == kind and declared.get("target") == target:
+            return declared
+    sys.exit(f"{package['name']} declares no {kind or 'normal'} dependency on {name} for {target}")
+
+
+# --- one configuration's view of the members ---------------------------------------
+@dataclass
+class MemberBuild:
+    features: list
+    # kind -> list of (package id, extern name)
+    deps: dict
+
+
+def member_build(package, features, active, triple, cfgs, for_host):
+    """The dependencies of one member crate built with these features."""
+    host_cfg = triple_cfg(HOST, [])
+    target_cfg = triple_cfg(triple, cfgs)
+    deps = {"normal": [], "build": [], "dev": []}
+    optional_on = active_optional(package, features)
+    for dep in NODES[package["id"]]["deps"]:
+        if dep["pkg"] not in active:
+            continue
+        for kind in dep["dep_kinds"]:
+            kind_name = kind["kind"] or "normal"
+            cfg = host_cfg if (kind_name == "build" or for_host) else target_cfg
+            declared = declaration(package, dep["pkg"], kind["kind"], kind["target"])
+            if declared["optional"] and (declared.get("rename") or declared["name"]) not in optional_on:
+                continue
+            if eval_cfg(kind["target"], triple, cfg):
+                entry = (dep["pkg"], dep["name"])
+                if entry not in deps[kind_name]:
+                    deps[kind_name].append(entry)
+    return MemberBuild(sorted(features), deps)
+
+
+def member_builds(config):
+    """Each member crate the configuration builds, by name."""
+    per_triple = []
+    for triple in config.triples:
+        resolution = resolve(config, triple)
+        builds = {}
+        for name, package in MEMBERS.items():
+            units = [u for u in resolution.units if u[0] == package["id"]]
+            if not units:
+                continue
+            features = set()
+            for unit in units:
+                features |= resolution.units[unit]
+            for_host = all(u[1] for u in units)
+            active = resolution.edges.get(package["id"], set())
+            builds[name] = member_build(package, features, active, triple, config.cfgs, for_host)
+        per_triple.append((triple, builds, resolution))
+    first_triple, first, _ = per_triple[0]
+    for triple, builds, _ in per_triple[1:]:
+        if builds != first:
+            sys.exit(
+                f"configuration {config.name}: cargo builds the members differently on "
+                f"{first_triple} and {triple}; give each triple its own configuration"
+            )
+    return first, per_triple
+
+
+# --- the other configurations' universes --------------------------------------------
+ROOT_MANIFEST = tomllib.loads((ROOT / "Cargo.toml").read_text())
+PATCHED = set(ROOT_MANIFEST.get("patch", {}).get("crates-io", {}))
+
+
+def toml_string(value):
+    return json.dumps(value)
+
+
+def dependency_line(package_id, features):
+    package = PACKAGES[package_id]
+    name, version = package["name"], package["version"]
+    key = re.sub(r"[^A-Za-z0-9_-]", "_", f"{name}-{version}")
+    fields = [f"package = {toml_string(name)}"]
+    source = package.get("source") or ""
+    if source.startswith("git+") and name not in PATCHED:
+        url, _, rest = source[4:].partition("?")
+        query = rest.split("#", 1)[0]
+        fields.append(f"git = {toml_string(url)}")
+        for part in query.split("&"):
+            if part:
+                k, v = part.split("=", 1)
+                fields.append(f"{k} = {toml_string(v)}")
+    else:
+        fields.append(f'version = "={version}"')
+    fields.append("default-features = false")
+    named = sorted(f for f in features if f != "default")
+    if "default" in features:
+        fields[-1] = "default-features = true"
+    if named:
+        fields.append("features = [" + ", ".join(toml_string(f) for f in named) + "]")
+    return f"{key} = {{ {', '.join(fields)} }}"
+
+
+def patch_table():
+    lines = []
+    for name, spec in ROOT_MANIFEST.get("patch", {}).get("crates-io", {}).items():
+        parts = ", ".join(f"{k} = {toml_string(v)}" for k, v in spec.items())
+        lines.append(f"{name} = {{ {parts} }}")
+    return lines
+
+
+def universe_tables(per_config, universe):
+    """Each triple's third-party crates, with the features cargo turns on in
+    each, over the configurations that read the universe."""
+    tables = {}
+    for config in CONFIGS:
+        if config.universe != universe:
+            continue
+        for triple, _, resolution in per_config[config.name]:
+            for (package_id, host), features in resolution.units.items():
+                if package_id in MEMBER_IDS:
+                    continue
+                table = tables.setdefault(HOST if host else triple, {})
+                table.setdefault(package_id, set()).update(features)
+    return tables
+
+
+def universe_manifest(tables, universe):
+    """The manifest that names each third-party crate of a universe's
+    configurations, with its features, under the triple it is built for."""
+    out = [
+        HEADER,
+        f"# The third-party crates of the {universe} configurations, each with the",
+        "# features cargo turns on, under the triple cargo builds it for: a build",
+        "# script's and a proc macro's crates under the host's.",
+        "",
+        "[package]",
+        f'name = "{universe.replace("_", "-")}-universe"',
+        'version = "0.0.0"',
+        'edition = "2021"',
+        "publish = false",
+        "",
+        "[lib]",
+        'path = "lib.rs"',
+        "",
+        "[workspace]",
+        "",
+    ]
+    for triple in sorted(tables):
+        out.append(f"[target.{triple}.dependencies]")
+        for package_id in sorted(tables[triple], key=lambda i: (PACKAGES[i]["name"], PACKAGES[i]["version"])):
+            out.append(dependency_line(package_id, tables[triple][package_id]))
+        out.append("")
+    out.append("[patch.crates-io]")
+    out.extend(patch_table())
+    out.append("")
+    return "\n".join(out)
+
+
+def universe_lock(manifest_text):
+    """The Cargo.lock cargo writes for a universe manifest, from the
+    workspace's own lock, so every version stays the workspace's."""
+    with tempfile.TemporaryDirectory() as folder:
+        folder = Path(folder)
+        (folder / "Cargo.toml").write_text(manifest_text)
+        (folder / "lib.rs").write_text("")
+        shutil.copy(ROOT / "Cargo.lock", folder / "Cargo.lock")
+        run([CARGO, "metadata", "--format-version", "1", "--offline", "--manifest-path", str(folder / "Cargo.toml")])
+        return (folder / "Cargo.lock").read_text()
+
+
+# --- Starlark ----------------------------------------------------------------------
+def starlark_list(items, indent):
+    if not items:
+        return "[]"
+    pad = " " * (indent + 4)
+    return "[\n" + "".join(f"{pad}{item},\n" for item in items) + " " * indent + "]"
+
+
+def by_config(values, indent, default=None):
+    """A select over the configurations, or the value itself when every
+    configuration that builds the crate has the same one. values maps a
+    configuration's name to a rendered value."""
+    distinct = set(values.values())
+    if len(distinct) == 1 and (len(values) == len(CONFIGS) or default is None):
+        return next(iter(distinct)).replace("\n    ", "\n")
+    pad = " " * (indent + 4)
+    lines = ["select({"]
+    for config in CONFIGS:
+        if config.name in values:
+            lines.append(f'{pad}"{S.CONFIG_PACKAGE}:{config.name}": {values[config.name]},')
+    if default is not None:
+        lines.append(f'{pad}"//conditions:default": {default},')
+    lines.append(" " * indent + "})")
+    return "\n".join(lines)
+
+
+def compatibility(configs_building):
+    if len(configs_building) == len(CONFIGS):
+        return None
+    pad = " " * 8
+    lines = ["select({"]
+    for config in CONFIGS:
+        if config.name in configs_building:
+            lines.append(f'{pad}"{S.CONFIG_PACKAGE}:{config.name}": [],')
+    lines.append(f'{pad}"//conditions:default": ["@platforms//:incompatible"],')
+    lines.append("    })")
+    return "\n".join(lines)
+
+
+def third_party_label(universe, package_id):
+    package = PACKAGES[package_id]
+    return f'"@{universe}//:{package["name"]}-{package["version"]}"'
+
+
+def dep_label(config, package_id):
+    if package_id in MEMBER_IDS:
+        return json.dumps(member_label(PACKAGES[package_id]["name"]))
+    return third_party_label(config.universe, package_id)
+
+
+def extern_name(package_id):
+    lib = lib_target(PACKAGES[package_id])
+    return lib["name"].replace("-", "_")
+
+
+def split_deps(entries, label):
+    """deps, proc_macro_deps and aliases of a list of (package id, extern name),
+    with label(package id) naming each dependency."""
+    deps, macros, aliases = [], [], {}
+    for package_id, name in entries:
+        dep = label(package_id)
+        (macros if is_proc_macro(package_id) else deps).append(dep)
+        if name != extern_name(package_id):
+            aliases[dep] = name
+    return sorted(set(deps)), sorted(set(macros)), aliases
+
+
+def render_aliases(aliases):
+    if not aliases:
+        return "{}"
+    return "{" + ", ".join(f"{k}: {json.dumps(v)}" for k, v in sorted(aliases.items())) + "}"
+
+
+def rel(package, path):
+    return Path(path).relative_to(Path(package["manifest_path"]).parent).as_posix()
+
+
+def rule(kind, attrs):
+    lines = [f"{kind}("]
+    for key, value in attrs:
+        if value is None:
+            continue
+        lines.append(f"    {key} = {value},")
+    lines.append(")\n")
+    return "\n".join(lines)
+
+
+def features_list(features, indent):
+    return starlark_list([json.dumps(f) for f in features], indent)
+
+
+# --- the configurations' attributes of a member ------------------------------------
+def config_attrs(name, builds, kinds, self_dep=None):
+    """The configuration-selected crate_features, deps, proc_macro_deps,
+    aliases and link_deps of a crate target whose deps are the member's deps
+    of `kinds`."""
+    features, deps, macros, aliases, links = {}, {}, {}, {}, {}
+    for config in CONFIGS:
+        build = builds[config.name].get(name)
+        if build is None:
+            continue
+        # The normal dependencies whose build scripts hand this crate's build
+        # script their `links` metadata (DEP_<links>_<key>).
+        linked = sorted({dep_label(config, p) for p, _ in build.deps["normal"] if PACKAGES[p].get("links")})
+        links[config.name] = starlark_list(linked, 8)
+        entries = [e for kind in kinds for e in build.deps[kind]]
+        if self_dep is not None:
+            entries = [e for e in entries if e[0] != MEMBERS[name]["id"]]
+        d, m, a = split_deps(entries, lambda p, c=config: dep_label(c, p))
+        if self_dep is not None:
+            d = sorted(set(d + [self_dep]))
+        features[config.name] = features_list(build.features, 8)
+        deps[config.name] = starlark_list(d, 8)
+        macros[config.name] = starlark_list(m, 8)
+        aliases[config.name] = render_aliases(a)
+    return {
+        "crate_features": by_config(features, 4, "[]"),
+        "deps": by_config(deps, 4, "[]"),
+        "proc_macro_deps": by_config(macros, 4, "[]"),
+        "aliases": by_config(aliases, 4, "{}"),
+        "link_deps": by_config(links, 4, "[]"),
+    }
+
+
+def cfg_flags(builds, name):
+    values = {}
+    for config in CONFIGS:
+        if name in builds[config.name]:
+            flags = [json.dumps(f) for c in config.cfgs for f in ("--cfg", c)]
+            values[config.name] = starlark_list(flags, 8)
+    return by_config(values, 4, "[]")
+
+
+def cfg_env(builds, name):
+    values = {}
+    for config in CONFIGS:
+        if name in builds[config.name]:
+            env = {f"CARGO_CFG_{c.upper()}": "" for c in config.cfgs}
+            values[config.name] = json.dumps(env)
+    return by_config(values, 4, "{}")
+
+
+# --- variants --------------------------------------------------------------------
+class VariantBuilds:
+    """One variant's build of each member, and the label of each member's
+    library in it: the first configuration's own when the variant builds the
+    crate the same way."""
+
+    def __init__(self, variant, dev_builds):
+        self.variant = variant
+        self.builds, _ = member_builds(variant)
+        self.dev = dev_builds
+        self.labels = {}
+
+    def own(self, name):
+        """Whether the variant builds the member differently from the first
+        configuration, itself or through a member dependency."""
+        return self.label(name) != member_label(name)
+
+    def label(self, name):
+        if name in self.labels:
+            return self.labels[name]
+        self.labels[name] = member_label(name)
+        build, dev = self.builds.get(name), self.dev.get(name)
+        if build is None:
+            return self.labels[name]
+        same = dev is not None and build.features == dev.features and {
+            k: sorted(build.deps[k]) for k in ("normal", "build")
+        } == {k: sorted(dev.deps[k]) for k in ("normal", "build")}
+        member_deps = [PACKAGES[p]["name"] for k in ("normal", "build") for p, _ in build.deps[k] if p in MEMBER_IDS]
+        if not same or any(self.label(d) != member_label(d) for d in member_deps):
+            self.labels[name] = member_label(name, f"{name}_{self.variant.name}")
+        return self.labels[name]
+
+    def dep_label(self, package_id):
+        if package_id in MEMBER_IDS:
+            return json.dumps(self.label(PACKAGES[package_id]["name"]))
+        return third_party_label(DEV.universe, package_id)
+
+
+# --- BUILD files -------------------------------------------------------------------
+def test_data(name, dev):
+    labels = {'":files"'} | {json.dumps(label) for label in S.TEST_DATA_ALL}
+    for kind in ("normal", "dev"):
+        for package_id, _ in dev.deps[kind]:
+            if package_id in MEMBER_IDS:
+                labels.add(json.dumps(member_label(PACKAGES[package_id]["name"], "files")))
+    labels |= {json.dumps(label) for label in S.TEST_DATA.get(name, [])}
+    return starlark_list(sorted(labels), 4)
+
+
+def test_rustc_flags(test):
+    if not S.TEST_RUSTC_FLAGS:
+        return None
+    return "[" + ", ".join(json.dumps(f.format(test=test)) for f in S.TEST_RUSTC_FLAGS) + "]"
+
+
+def test_env(name):
+    env = S.TEST_ENV.get(name)
+    if not env:
+        return None
+    return "{" + ", ".join(f"{json.dumps(k)}: {v}" for k, v in sorted(env.items())) + "}"
+
+
+def integration_srcs(package, target, tests):
+    """A tests/ target's root and the files of the folders under tests/ that
+    no other target's root is in, which the targets share; an integration
+    test in a folder of its own takes the folder."""
+    root = rel(package, target["src_path"])
+    folder = str(Path(root).parent)
+    if folder != "tests":
+        return f'glob(["{folder}/**/*.rs"])'
+    others = sorted({str(Path(rel(package, t["src_path"])).parent) for t in tests} - {"tests"})
+    exclude = f", exclude = {json.dumps([f'{o}/**' for o in others])}" if others else ""
+    return f'{json.dumps([root])} + glob(["tests/*/**/*.rs"]{exclude}, allow_empty = True)'
+
+
+INCLUDE = re.compile(r'include_(?:str|bytes)!\(\s*"([^"]+)"')
+
+
+def bazel_package_of(path):
+    """The nearest folder at or above a workspace path holding a BUILD.bazel."""
+    folder = path.parent
+    while folder != Path("."):
+        if (ROOT / folder / "BUILD.bazel").exists() or any(package_dir(n) == folder.as_posix() for n in MEMBERS):
+            return folder.as_posix()
+        folder = folder.parent
+    return ""
+
+
+def foreign_includes(name):
+    """The labels of the files outside the crate's folder that its sources
+    include_str! or include_bytes!: a member's files, or the file itself,
+    which its package exports."""
+    crate = Path(package_dir(name))
+    labels = set()
+    for source in sorted((ROOT / crate).rglob("*.rs")):
+        for included in INCLUDE.findall(source.read_text(encoding="utf-8")):
+            path = Path(os.path.normpath(source.parent / included)).relative_to(ROOT)
+            if path.is_relative_to(crate):
+                continue
+            package = bazel_package_of(path)
+            member = next((n for n in MEMBERS if package_dir(n) == package), None)
+            if member:
+                labels.add(member_label(member, "files"))
+            else:
+                labels.add(f"//{package}:{path.relative_to(package).as_posix() if package else path.as_posix()}")
+    return sorted(labels)
+
+
+def exec_properties(name, kind):
+    cores = S.CPU_COUNT.get(name, {}).get(kind)
+    return json.dumps({"cpu_count": str(cores)}) if cores else None
+
+
+# clippy lints the build with every feature (cargo clippy --all-features): the
+# builds without them and the variants are compiled, and not linted again.
+MANUAL_UNLINTED = '["manual", "noclippy"]'
+# The runs without a crate's features are whole suites that only CI makes.
+CI_ONLY_UNLINTED = '["ci-only", "noclippy"]'
+
+
+MODULE_PATH = re.compile(r'#\[path\s*=\s*"([^"]+)"\]')
+
+
+def modules_outside_src(name):
+    """The crate's files outside src/ that a module of src/ names with
+    #[path], as paths in the crate."""
+    crate = ROOT / package_dir(name)
+    found = set()
+    for source in sorted((crate / "src").rglob("*.rs")):
+        for named in MODULE_PATH.findall(source.read_text(encoding="utf-8")):
+            path = Path(os.path.normpath(source.parent / named))
+            if path.is_relative_to(crate / "src"):
+                continue
+            if not path.is_relative_to(crate):
+                sys.exit(f"{source}: #[path] names {named}, outside the crate")
+            found.add(path.relative_to(crate).as_posix())
+    return sorted(found)
+
+
+class Package:
+    """One member crate's BUILD file as it is written."""
+
+    def __init__(self, name, builds, variants, feature_off):
+        self.name = name
+        self.package = MEMBERS[name]
+        self.builds = builds
+        self.variants = variants
+        self.feature_off = feature_off.get(name)
+        self.loads = set()
+        self.body = []
+        self.lib = lib_target(self.package)
+        self.build_script = next((t for t in self.package["targets"] if "custom-build" in t["kind"]), None)
+        self.bins = [t for t in self.package["targets"] if t["kind"] == ["bin"]]
+        self.tests = [t for t in self.package["targets"] if t["kind"] == ["test"]]
+        self.dev = builds[DEV.name].get(name)
+        configs_building = {c.name for c in CONFIGS if name in builds[c.name]}
+        self.compatible = compatibility(configs_building)
+        self.dev_only = compatibility({DEV.name})
+        self.compile_data = 'glob(["**"], exclude = ["BUILD.bazel", "**/*.rs"])'
+        self.srcs = 'glob(["src/**/*.rs"])'
+        outside = modules_outside_src(name)
+        if outside:
+            self.srcs += " + " + json.dumps(outside)
+        included = foreign_includes(name)
+        if included:
+            self.compile_data += " + " + json.dumps(included)
+
+    def load(self, path, symbol):
+        self.loads.add((path, symbol))
+
+    def common(self, rustc_flags):
+        return [
+            ("edition", json.dumps(self.package["edition"])),
+            ("version", json.dumps(self.package["version"])),
+            ("compile_data", self.compile_data),
+            ("rustc_env", json.dumps({"CARGO_PKG_NAME": self.name})),
+            ("rustc_flags", rustc_flags),
+        ]
+
+    def build_script_rule(self, target, attrs, compatible, tags=None):
+        build_dep_names = set()
+        for config in CONFIGS:
+            build = self.builds[config.name].get(self.name)
+            if build:
+                build_dep_names |= {PACKAGES[p]["name"] for p, _ in build.deps["build"]}
+        data = 'glob(["**"], exclude = ["BUILD.bazel"])'
+        for expression in sorted({S.BUILD_DEPENDENCY_DATA[d] for d in build_dep_names & set(S.BUILD_DEPENDENCY_DATA)}):
+            data += " + " + expression
+        if self.name in S.BUILD_SCRIPT_DATA:
+            data += " + " + S.BUILD_SCRIPT_DATA[self.name]
+        env = cfg_env(self.builds, self.name)
+        if self.name in S.BUILD_SCRIPT_ENV:
+            env = S.BUILD_SCRIPT_ENV[self.name] + " | " + env
+        src = rel(self.package, self.build_script["src_path"])
+        self.load("@rules_rust//cargo:defs.bzl", "cargo_build_script")
+        return rule(
+            "cargo_build_script",
+            [
+                ("name", json.dumps(target)),
+                ("srcs", json.dumps([src])),
+                ("crate_root", json.dumps(src)),
+                # What the script's include_str! reads as it compiles.
+                ("compile_data", 'glob(["**"], exclude = ["BUILD.bazel", "**/*.rs"])'),
+                ("edition", json.dumps(self.package["edition"])),
+                ("pkg_name", json.dumps(self.name)),
+                ("version", json.dumps(self.package["version"])),
+                ("crate_features", attrs["crate_features"]),
+                ("deps", attrs["deps"]),
+                ("proc_macro_deps", attrs["proc_macro_deps"]),
+                ("aliases", attrs["aliases"]),
+                ("link_deps", attrs["link_deps"]),
+                ("data", data),
+                ("links", json.dumps(self.package["links"]) if self.package.get("links") else None),
+                ("build_script_env", env),
+                ("rustc_flags", cfg_flags(self.builds, self.name)),
+                ("tags", tags),
+                ("target_compatible_with", compatible),
+            ],
+        )
+
+    def lib_kind(self):
+        return "rust_proc_macro" if "proc-macro" in self.lib["kind"] else "rust_library"
+
+    def lib_rule(self, target, attrs, extra_deps, compatible, tags=None, kind=None):
+        kind = kind or self.lib_kind()
+        self.load("@rules_rust//rust:defs.bzl", kind)
+        deps = attrs["deps"]
+        if extra_deps:
+            deps = f"{deps} + {starlark_list(extra_deps, 4)}"
+        return rule(
+            kind,
+            [
+                ("name", json.dumps(target)),
+                ("crate_name", json.dumps(self.lib["name"].replace("-", "_"))),
+                ("srcs", self.srcs),
+                ("crate_root", json.dumps(rel(self.package, self.lib["src_path"]))),
+            ]
+            + self.common(cfg_flags(self.builds, self.name))
+            + [
+                ("crate_features", attrs["crate_features"]),
+                ("deps", deps),
+                ("proc_macro_deps", attrs["proc_macro_deps"]),
+                ("aliases", attrs["aliases"]),
+                ("lint_config", '":lints"'),
+                ("exec_properties", exec_properties(self.name, "lib")),
+                ("tags", tags),
+                ("target_compatible_with", compatible),
+            ],
+        )
+
+    def bin_rule(self, target, bin_name, attrs, extra_deps, compatible, tags=None):
+        self.load("@rules_rust//rust:defs.bzl", "rust_binary")
+        deps = attrs["deps"]
+        if extra_deps:
+            deps = f"{deps} + {starlark_list(extra_deps, 4)}"
+        return rule(
+            "rust_binary",
+            [
+                ("name", json.dumps(target)),
+                ("crate_name", json.dumps(bin_name.replace("-", "_"))),
+                ("srcs", self.srcs),
+                ("crate_root", json.dumps(rel(self.package, next(t for t in self.bins if t["name"] == bin_name)["src_path"]))),
+            ]
+            + self.common(cfg_flags(self.builds, self.name))
+            + [
+                ("crate_features", attrs["crate_features"]),
+                ("deps", deps),
+                ("proc_macro_deps", attrs["proc_macro_deps"]),
+                ("aliases", attrs["aliases"]),
+                ("lint_config", '":lints"'),
+                ("tags", tags),
+                ("target_compatible_with", compatible),
+            ],
+        )
+
+    def test_rule(self, target, attrs, tags=None):
+        self.load("@rules_rust//rust:defs.bzl", "rust_test")
+        return rule(
+            "rust_test",
+            attrs
+            + [
+                ("data", test_data(self.name, self.dev)),
+                ("env", test_env(self.name)),
+                ("rustc_flags", test_rustc_flags(target)),
+                ("lint_config", '":lints"'),
+                ("size", json.dumps(S.TEST_SIZES.get(self.name, S.TEST_SIZE))),
+                ("tags", tags),
+                ("target_compatible_with", self.dev_only),
+            ],
+        )
+
+    def unit_tests(self, target, crate, features, tags=None):
+        d, m, a = split_deps(
+            [e for e in self.dev.deps["dev"] if e[0] != self.package["id"]], lambda p: dep_label(DEV, p)
+        )
+        return self.test_rule(
+            target,
+            [
+                ("name", json.dumps(target)),
+                ("crate", json.dumps(":" + crate)),
+                ("exec_properties", exec_properties(self.name, "unit_tests")),
+                # rust_test takes its crate's sources and dependencies, not
+                # its features.
+                ("crate_features", features_list(features, 4)),
+                ("deps", starlark_list(d, 4)),
+                ("proc_macro_deps", starlark_list(m, 4)),
+                ("aliases", render_aliases(a)),
+            ],
+            tags,
+        )
+
+    def integration_test(self, target, test, features, lib_label, extra_deps, tags=None):
+        entries = [e for kind in ("normal", "dev") for e in self.dev.deps[kind] if e[0] != self.package["id"]]
+        d, m, a = split_deps(entries, lambda p: dep_label(DEV, p))
+        if lib_label:
+            d = sorted(set(d + [lib_label]))
+        d = d + extra_deps
+        return self.test_rule(
+            target,
+            [
+                ("name", json.dumps(target)),
+                ("crate_name", json.dumps(test["name"].replace("-", "_"))),
+                ("srcs", integration_srcs(self.package, test, self.tests)),
+                ("crate_root", json.dumps(rel(self.package, test["src_path"]))),
+                ("edition", json.dumps(self.package["edition"])),
+                ("version", json.dumps(self.package["version"])),
+                ("compile_data", self.compile_data),
+                ("rustc_env", json.dumps({"CARGO_PKG_NAME": self.name})),
+                ("crate_features", features_list(features, 4)),
+                ("deps", starlark_list(d, 4)),
+                ("proc_macro_deps", starlark_list(m, 4)),
+                ("aliases", render_aliases(a)),
+            ],
+            tags,
+        )
+
+    def doc_tests(self, target, crate, tags=None):
+        self.load("@rules_rust//rust:defs.bzl", "rust_doc_test")
+        d, m, a = split_deps(
+            [e for e in self.dev.deps["dev"] if e[0] != self.package["id"]], lambda p: dep_label(DEV, p)
+        )
+        return rule(
+            "rust_doc_test",
+            [
+                ("name", json.dumps(target)),
+                ("crate", json.dumps(":" + crate)),
+                ("deps", starlark_list(d + m, 4)),
+                ("size", '"medium"'),
+                ("tags", tags),
+                ("target_compatible_with", self.dev_only),
+            ],
+        )
+
+    def render(self):
+        name = self.name
+        load_path, macro = S.CHECK_SRCS_LOAD
+        self.load(load_path, macro)
+        self.body.append(f"{macro}()\n")
+        if S.CRATE_FILEGROUPS:
+            self.body.append(S.CRATE_FILEGROUPS.format(name=name).lstrip("\n"))
+        self.load("@rules_rust//cargo:defs.bzl", "extract_cargo_lints")
+        # The workspace's lints, which rustc applies to every target of the
+        # crate and clippy adds its own to.
+        self.body.append(
+            rule("extract_cargo_lints", [("name", '"lints"'), ("manifest", '"Cargo.toml"'), ("workspace", '"//:Cargo.toml"')])
+        )
+        self.body.append(rule("filegroup", [("name", '"files"'), ("srcs", 'glob(["**"], exclude = ["BUILD.bazel"])')]))
+
+        script = []
+        if self.build_script:
+            self.body.append(self.build_script_rule("build_script", config_attrs(name, self.builds, ["build"]), self.compatible))
+            script = ['":build_script"']
+        lib_attrs = config_attrs(name, self.builds, ["normal"])
+        self_label = f'":{name}"' if self.lib else None
+        if self.lib:
+            self.body.append(self.lib_rule(name, lib_attrs, script, self.compatible))
+            # The crate's other library kinds, which a packaging rule names.
+            for kind, rule_kind, suffix in (("staticlib", "rust_static_library", "_static"), ("cdylib", "rust_shared_library", "_shared")):
+                if kind in self.lib["kind"]:
+                    self.body.append(self.lib_rule(self.lib["name"] + suffix, lib_attrs, script, self.compatible, tags='["manual"]', kind=rule_kind))
+        for target in self.bins:
+            attrs = config_attrs(name, self.builds, ["normal"], self_dep=self_label) if self.lib else lib_attrs
+            self.body.append(self.bin_rule(target["name"], target["name"], attrs, script, self.compatible))
+
+        if self.dev is not None:
+            self.render_tests()
+        for variant in self.variants:
+            self.render_variant(variant)
+        if self.lib and S.RUSTDOC_CHECK_FLAGS is not None and self.dev is not None and "proc-macro" not in self.lib["kind"]:
+            self.render_rustdoc()
+        if name in S.EXTRA:
+            self.body.append(S.EXTRA[name].lstrip("\n"))
+        header = HEADER + "\n"
+        by_file = {}
+        for path, symbol in sorted(self.loads):
+            by_file.setdefault(path, []).append(symbol)
+        for path, symbols in sorted(by_file.items()):
+            header += f"load({json.dumps(path)}, " + ", ".join(json.dumps(s) for s in sorted(symbols)) + ")\n"
+        header += '\npackage(default_visibility = ["//visibility:public"])\n\n'
+        return header + "\n".join(self.body)
+
+    def render_tests(self):
+        name, dev = self.name, self.dev
+        script = ['":build_script"'] if self.build_script else []
+        self_label = f'":{name}"' if self.lib else None
+        if self.lib:
+            self.body.append(self.unit_tests("unit_tests", name, dev.features))
+            if "proc-macro" not in self.lib["kind"]:
+                self.body.append(self.doc_tests("doc_tests", name))
+        # A binary's own tests, which cargo test runs as it runs a library's.
+        for target in self.bins:
+            test = "unit_tests" if not self.lib and len(self.bins) == 1 else f"{target['name']}_unit_tests"
+            self.body.append(self.unit_tests(test, target["name"], dev.features))
+        for test in self.tests:
+            if set(test.get("required-features", [])) <= set(dev.features):
+                self.body.append(self.integration_test("test_" + test["name"], test, dev.features, self_label, script))
+        if self.feature_off is None or not self.lib:
+            return
+        # The crate again without its features, its member dependencies as the
+        # tests above build them.
+        off = f"{name}_no_features"
+        attrs = dict(config_attrs(name, self.builds, ["normal"]))
+        off_build = member_build(self.package, [], self.active_without_features(), HOST, [], False)
+        d, m, a = split_deps(off_build.deps["normal"], lambda p: dep_label(DEV, p))
+        attrs.update(
+            crate_features="[]",
+            deps=starlark_list(d, 4),
+            proc_macro_deps=starlark_list(m, 4),
+            aliases=render_aliases(a),
+        )
+        off_script = []
+        if self.build_script:
+            b = dict(config_attrs(name, self.builds, ["build"]))
+            b["crate_features"] = "[]"
+            self.body.append(self.build_script_rule("build_script_no_features", b, self.dev_only, tags=MANUAL_UNLINTED))
+            off_script = ['":build_script_no_features"']
+        self.body.append(self.lib_rule(off, attrs, off_script, self.dev_only, tags=MANUAL_UNLINTED))
+        if self.feature_off == "all":
+            self.body.append(self.unit_tests("unit_tests_no_features", off, [], CI_ONLY_UNLINTED))
+            for test in self.tests:
+                if not test.get("required-features"):
+                    self.body.append(
+                        self.integration_test(f"test_{test['name']}_no_features", test, [], f'":{off}"', off_script, CI_ONLY_UNLINTED)
+                    )
+        self.body.append(self.doc_tests("doc_tests_no_features", off, CI_ONLY_UNLINTED))
+
+    def active_without_features(self):
+        """The member's dependencies cargo activates for it with no features of
+        its own: the non-optional ones."""
+        return {
+            dep["pkg"]
+            for dep in NODES[self.package["id"]]["deps"]
+            for kind in dep["dep_kinds"]
+            if not declaration(self.package, dep["pkg"], kind["kind"], kind["target"])["optional"]
+        }
+
+    def render_variant(self, variant):
+        name = self.name
+        if not variant.own(name):
+            return
+        build = variant.builds[name]
+        suffix = "_" + variant.variant.name
+        features = features_list(build.features, 4)
+        script = []
+        if self.build_script:
+            d, m, a = split_deps(build.deps["build"], variant.dep_label)
+            b = {
+                "crate_features": features,
+                "deps": starlark_list(d, 4),
+                "proc_macro_deps": starlark_list(m, 4),
+                "aliases": render_aliases(a),
+                "link_deps": starlark_list(
+                    sorted({variant.dep_label(p) for p, _ in build.deps["normal"] if PACKAGES[p].get("links")}), 4
+                ),
+            }
+            self.body.append(self.build_script_rule("build_script" + suffix, b, self.dev_only, tags=MANUAL_UNLINTED))
+            script = [f'":build_script{suffix}"']
+        d, m, a = split_deps(build.deps["normal"], variant.dep_label)
+        attrs = {"crate_features": features, "deps": starlark_list(d, 4), "proc_macro_deps": starlark_list(m, 4), "aliases": render_aliases(a)}
+        if self.lib:
+            self.body.append(self.lib_rule(name + suffix, attrs, script, self.dev_only, tags=MANUAL_UNLINTED))
+        for target in self.bins:
+            bin_attrs = dict(attrs)
+            if self.lib:
+                entries = [e for e in build.deps["normal"] if e[0] != self.package["id"]]
+                d, m, a = split_deps(entries, variant.dep_label)
+                bin_attrs.update(deps=starlark_list(sorted(set(d + [f'":{name}{suffix}"'])), 4))
+            self.body.append(self.bin_rule(target["name"] + suffix, target["name"], bin_attrs, script, self.dev_only, tags=MANUAL_UNLINTED))
+
+    def render_rustdoc(self):
+        self.load("@rules_rust//rust:defs.bzl", "rust_doc")
+        self.load("@bazel_skylib//rules:build_test.bzl", "build_test")
+        self.body.append(
+            rule(
+                "rust_doc",
+                [
+                    ("name", '"doc"'),
+                    ("crate", json.dumps(":" + self.name)),
+                    ("rustdoc_flags", json.dumps(S.RUSTDOC_CHECK_FLAGS)),
+                    ("tags", '["manual"]'),
+                ],
+            )
+        )
+        self.body.append(
+            rule(
+                "build_test",
+                [("name", '"doc_check"'), ("targets", '[":doc"]'), ("size", '"small"'), ("tags", '["check"]')],
+            )
+        )
+
+
+def production_checks(variants):
+    """Each member's build_test of its targets in every variant."""
+    out = {}
+    for name in MEMBERS:
+        targets = []
+        for variant in variants:
+            if name not in variant.builds:
+                continue
+            package = MEMBERS[name]
+            if lib_target(package):
+                targets.append(variant.label(name))
+            for target in package["targets"]:
+                if target["kind"] == ["bin"]:
+                    suffix = f"_{variant.variant.name}" if variant.own(name) else ""
+                    targets.append(member_label(name, target["name"] + suffix))
+        if targets:
+            out[name] = targets
+    return out
+
+
+def crates_module():
+    """bazel/crates.MODULE.bazel: one crate_universe repository per universe."""
+    out = [HEADER, 'crate = use_extension("@rules_rust//crate_universe:extensions.bzl", "crate")', ""]
+    seen = []
+    for config in CONFIGS:
+        if config.universe in seen:
+            continue
+        seen.append(config.universe)
+        triples = sorted(set(t for c in CONFIGS if c.universe == config.universe for t in c.triples) | {HOST})
+        out.append(f"# The third-party crates of {config.what}.")
+        out.append("crate.from_cargo(")
+        out.append(f'    name = "{config.universe}",')
+        if config is DEV:
+            # crate_universe finds the members through the workspace's manifest.
+            manifests = ["//:Cargo.toml"]
+            out.append('    cargo_lockfile = "//:Cargo.lock",')
+            out.append('    lockfile = "//:cargo-bazel-lock.json",')
+        else:
+            folder = "//" + config.universe_folder
+            manifests = [f"{folder}:Cargo.toml"]
+            out.append(f'    cargo_lockfile = "{folder}:Cargo.lock",')
+            out.append(f'    lockfile = "{folder}:cargo-bazel-lock.json",')
+        out.append("    manifests = " + starlark_list([json.dumps(m) for m in manifests], 4) + ",")
+        out.append("    supported_platform_triples = " + starlark_list([json.dumps(t) for t in triples], 4) + ",")
+        out.append(")")
+        out.append(f'use_repo(crate, "{config.universe}")')
+        out.append("")
+    return "\n".join(out)
+
+
+def config_build():
+    """The flag that names the configuration a crate builds in, and a setting
+    for each value."""
+    out = [
+        HEADER,
+        'load("@bazel_skylib//rules:common_settings.bzl", "string_flag")',
+        "",
+        'package(default_visibility = ["//visibility:public"])',
+        "",
+        "# The cargo command whose resolution the Rust crates build with: the",
+        f"# first, {DEV.name}, is the workspace's tests.",
+        "string_flag(",
+        '    name = "bridge",',
+        f'    build_setting_default = "{DEV.name}",',
+        "    values = " + starlark_list([json.dumps(c.name) for c in CONFIGS], 4) + ",",
+        ")",
+        "",
+    ]
+    for config in CONFIGS:
+        out += [
+            f"# {config.what}",
+            "config_setting(",
+            f"    name = {json.dumps(config.name)},",
+            f'    flag_values = {{":bridge": {json.dumps(config.name)}}},',
+            ")",
+            "",
+        ]
+    return "\n".join(out)
+
+
+def bazel_packages(written):
+    """Every Bazel package of the workspace, written here or by hand, outside
+    the folders .bazelignore names."""
+    ignored = []
+    ignore_file = ROOT / ".bazelignore"
+    if ignore_file.exists():
+        ignored = [line.strip().rstrip("/") for line in ignore_file.read_text().splitlines() if line.strip() and not line.startswith("#")]
+    listed = run(["git", "ls-files", "--cached", "--others", "--exclude-standard", "*BUILD.bazel"]).split()
+    packages = set()
+    for path in listed + written:
+        package = Path(path).parent.as_posix()
+        package = "" if package == "." else package
+        if any(package == i or package.startswith(i + "/") for i in ignored):
+            continue
+        if path in written or (ROOT / path).exists():
+            packages.add(package)
+    return sorted(packages)
+
+
+def main():
+    check = "--check" in sys.argv[1:]
+    builds, per_config = {}, {}
+    for config in CONFIGS:
+        builds[config.name], per_config[config.name] = member_builds(config)
+    variants = [VariantBuilds(v, builds[DEV.name]) for v in S.VARIANTS]
+    feature_off = S.FEATURE_OFF_TESTS(globals()) if callable(S.FEATURE_OFF_TESTS) else S.FEATURE_OFF_TESTS
+    files = {}
+    checks = production_checks(variants) if variants else {}
+    for name in sorted(MEMBERS):
+        text = Package(name, builds, variants, feature_off).render()
+        if name in checks:
+            text += "\n" + rule(
+                "build_test",
+                [
+                    ("name", json.dumps("_".join(v.name for v in S.VARIANTS) + "_build")),
+                    ("targets", starlark_list([json.dumps(t) for t in checks[name]], 4)),
+                    ("size", '"small"'),
+                    ("tags", '["check"]'),
+                ],
+            )
+            if 'load("@bazel_skylib//rules:build_test.bzl"' not in text:
+                text = _add_load(text, "@bazel_skylib//rules:build_test.bzl", "build_test")
+        files[Path(package_dir(name)) / "BUILD.bazel"] = text
+    for universe in sorted({c.universe for c in CONFIGS[1:] if c.universe != DEV.universe}):
+        config = next(c for c in CONFIGS if c.universe == universe)
+        folder = Path(config.universe_folder)
+        manifest = universe_manifest(universe_tables(per_config, universe), universe)
+        files[folder / "Cargo.toml"] = manifest
+        files[folder / "Cargo.lock"] = universe_lock(manifest)
+        files[folder / "lib.rs"] = "// The manifest needs a target; nothing builds it.\n"
+        files[folder / "BUILD.bazel"] = (
+            HEADER + '\nexports_files(["Cargo.toml", "Cargo.lock", "cargo-bazel-lock.json"])\n'
+        )
+    files[Path("bazel/crates.MODULE.bazel")] = crates_module()
+    if len(CONFIGS) > 1:
+        files[Path(S.CONFIG_PACKAGE.lstrip("/")) / "BUILD.bazel"] = config_build()
+    if S.EXTRA_FILES:
+        files.update({Path(p): t for p, t in S.EXTRA_FILES(globals()).items()})
+    packages = bazel_packages([p.as_posix() for p in files if p.name == "BUILD.bazel"])
+    files[Path("bazel/packages.bzl")] = (
+        HEADER
+        + '"""Every Bazel package of the workspace, for the top package\'s source aggregates."""\n\n'
+        + "PACKAGES = "
+        + starlark_list([json.dumps(p) for p in packages], 0)
+        + "\n"
+    )
+    stale = []
+    for path, text in files.items():
+        target = ROOT / path
+        current = target.read_text() if target.exists() else None
+        if current == text:
+            continue
+        stale.append(str(path))
+        if not check:
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(text)
+    if check and stale:
+        sys.exit(
+            "These Bazel files differ from the Cargo manifests; run "
+            "bazel run //:format on a Cargo.toml:\n  " + "\n  ".join(stale)
+        )
+
+
+def _add_load(text, path, symbol):
+    """text with one more load statement before its package() call."""
+    return text.replace("\npackage(", f'load("{path}", "{symbol}")\n\npackage(', 1)
+
+
+if __name__ == "__main__":
+    main()

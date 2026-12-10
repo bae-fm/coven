@@ -1,0 +1,18 @@
+load("@rules_python//python:py_binary.bzl", "py_binary")
+load(":check_srcs.bzl", "check_srcs")
+
+check_srcs()
+
+exports_files([
+    "crates.MODULE.bazel",
+    "deny.sh",
+    "ownership.sh",
+    "run_ignored_tests.sh",
+])
+
+py_binary(
+    name = "format_tool",
+    srcs = ["format.py"],
+    main = "format.py",
+    visibility = ["//:__pkg__"],
+)

@@ -1,0 +1,6 @@
+load("//bazel:check_srcs.bzl", "check_srcs")
+
+check_srcs()
+
+# bae runs this file at the coven revision it pins.
+exports_files(["gen.py"])

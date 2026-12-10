@@ -1,0 +1,111 @@
+load("@bazel_skylib//rules:build_test.bzl", "build_test")
+load("//bazel:check_srcs.bzl", "check_srcs")
+load("//bazel:lean.bzl", "lake_package", "lean_differential_test")
+
+check_srcs()
+
+# The Lean proof of storage publication, files and clocks.
+lake_package(
+    name = "storage",
+    srcs = glob(["lakefile.toml", "lake-manifest.json", "lean-toolchain", "**/*.lean"]),
+    exes = ["clockRunner", "createRunner", "filesRunner", "authorshipRunner", "floorUploadRunner", "floorPointerRunner", "uploadSessionRunner"],
+    lib = "CovenStorage",
+    visibility = ["//visibility:public"],
+)
+
+build_test(
+    name = "build",
+    targets = [":storage"],
+    size = "small",
+)
+
+# coven-database's tests against authorshipRunner.
+lean_differential_test(
+    name = "coven-database_authorshipRunner",
+    cases = [
+        "authorship::tests::multiproofs_match_the_storage_model",
+        "authorship::tests::retained_openings_match_the_cell_proof_model",
+    ],
+    package = "crates/coven-database",
+    runner = ":authorshipRunner",
+    tests = "//crates/coven-database:unit_tests",
+    variable = "COVEN_AUTHORSHIP_LEAN",
+)
+
+# coven-database's tests against clockRunner.
+lean_differential_test(
+    name = "coven-database_clockRunner",
+    cases = [
+        "write_encoding::tests::lean_differential_clocks",
+    ],
+    package = "crates/coven-database",
+    runner = ":clockRunner",
+    tests = "//crates/coven-database:unit_tests",
+    variable = "COVEN_CLOCK_LEAN",
+)
+
+# coven-sync's tests against filesRunner.
+lean_differential_test(
+    name = "coven-sync_filesRunner",
+    cases = [
+        "files::tests::uploads::differential::st_differential_files",
+        "files::tests::status::st_differential_file_status",
+    ],
+    package = "crates/coven-sync",
+    runner = ":filesRunner",
+    tests = "//crates/coven-sync:unit_tests",
+    variable = "COVEN_FILES_LEAN",
+)
+
+# coven-sync's tests against uploadSessionRunner.
+lean_differential_test(
+    name = "coven-sync_uploadSessionRunner",
+    cases = [
+        "files::tests::abandoned_tests::sessions::upload_sessions_match_the_storage_model",
+    ],
+    package = "crates/coven-sync",
+    runner = ":uploadSessionRunner",
+    tests = "//crates/coven-sync:unit_tests",
+    variable = "COVEN_UPLOAD_SESSION_LEAN",
+)
+
+# coven-storage's tests against floorUploadRunner.
+lean_differential_test(
+    name = "coven-storage_floorUploadRunner",
+    cases = [
+        "connection::test_utils::memory_upload::tests::conditional_floor_upload_matches_lean",
+    ],
+    package = "crates/coven-storage",
+    runner = ":floorUploadRunner",
+    tests = "//crates/coven-storage:unit_tests",
+    variable = "COVEN_FLOOR_UPLOAD_LEAN",
+)
+
+# coven-storage's tests against floorPointerRunner.
+lean_differential_test(
+    name = "coven-storage_floorPointerRunner",
+    cases = [
+        "connection::test_utils::memory_upload::tests::floor_pointer_matches_lean",
+    ],
+    package = "crates/coven-storage",
+    runner = ":floorPointerRunner",
+    tests = "//crates/coven-storage:unit_tests",
+    variable = "COVEN_FLOOR_POINTER_LEAN",
+)
+
+# coven-storage's tests against createRunner.
+lean_differential_test(
+    name = "coven-storage_createRunner",
+    cases = [
+        "providers::s3::tests::location_marker_tests::location_claims_match_lean",
+        "providers::dropbox::tests::location_tests::location_claims_match_lean",
+        "providers::onedrive::tests::location_tests::location_claims_match_lean",
+        "providers::s3::tests::gcs::lean_differential_s3_create",
+        "providers::onedrive::tests::upload_tests::lean_differential_onedrive_create",
+        "providers::onedrive::tests::upload_tests::lean_differential_onedrive_records_before_initiation",
+    ],
+    package = "crates/coven-storage",
+    runner = ":createRunner",
+    tests = "//crates/coven-storage:unit_tests",
+    variable = "COVEN_CREATE_LEAN",
+)

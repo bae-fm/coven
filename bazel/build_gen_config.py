@@ -1,0 +1,87 @@
+"""coven's workspace as tools/bazel-build-gen/gen.py builds it (the names
+gen.py's Settings lists). gen.py defines Config, Variant, HOST and ROOT."""
+
+import os
+import re
+
+# scripts/check.sh's code checks: every crate's tests with every feature.
+CONFIGS = [
+    Config(  # noqa: F821
+        "dev",
+        [HOST],  # noqa: F821
+        ["--workspace", "--all-features"],
+        edges="normal,build,dev",
+        what="cargo test --workspace --all-features on this Mac",
+    ),
+]
+
+# scripts/check.sh's build without test code: every library and binary with
+# the features the workspace's own crates turn on, so an item only test code
+# or a test-only feature uses is dead.
+VARIANTS = [
+    Variant("production", ["--workspace"], what="cargo check --workspace"),  # noqa: F821
+]
+
+# scripts/check.sh's doc step: -Dwarnings also denies a public doc's link to a
+# private item (rustdoc::private_intra_doc_links).
+RUSTDOC_CHECK_FLAGS = ["-Drustdoc::broken_intra_doc_links", "-Dwarnings"]
+
+
+def FEATURE_OFF_TESTS(gen):
+    """The crates whose build without their features compiles something the
+    build with them all does not, each with the tests that build changes:
+    `all`, or `doc` when the only such code is a `cfg_attr(not(feature …),
+    doc = …)` example (scripts/check.sh's feature_off_tests). That code is a
+    `not(…)` cfg naming a feature, a `cfg!` naming one, or a feature that
+    turns on a feature of a dependency outside the workspace."""
+    members = gen["MEMBERS"]
+    off = {}
+    for name, package in sorted(members.items()):
+        features = package["features"]
+        if not features:
+            continue
+        code = examples = False
+        for enabled in (entry for entries in features.values() for entry in entries):
+            dependency = enabled.removeprefix("dep:").split("/")[0].rstrip("?")
+            if dependency not in members and dependency not in features:
+                code = True
+        for directory, _, files in os.walk(os.path.dirname(package["manifest_path"])):
+            for file_name in (f for f in files if f.endswith(".rs")):
+                with open(os.path.join(directory, file_name), encoding="utf-8") as file:
+                    text = file.read()
+                for negation in re.finditer(r"\bnot\(", text):
+                    depth, end = 1, negation.end()
+                    while depth and end < len(text):
+                        depth += {"(": 1, ")": -1}.get(text[end], 0)
+                        end += 1
+                    if "feature" not in text[negation.start():end]:
+                        continue
+                    if re.search(r"cfg_attr\(\s*\Z", text[:negation.start()]) and re.match(r"\s*,\s*doc\s*=", text[end:]):
+                        examples = True
+                    else:
+                        code = True
+                if re.search(r"cfg!\([^;]*feature", text):
+                    code = True
+        if code or examples:
+            off[name] = "all" if code else "doc"
+    return off
+
+
+# Bazel's size of each crate's test targets: large (15 minutes) for the
+# crates whose whole suites CI measured in many minutes (.github/workflows/
+# ci.yml: coven-database's run without features alone took 18 minutes on a
+# macOS runner), medium (5 minutes) for the rest.
+TEST_SIZES = {
+    name: "large"
+    for name in ("coven", "coven-database", "coven-format", "coven-storage", "coven-sync", "sqlive")
+}
+
+# The cores NativeLink holds each compile to, from the action log's peaks
+# (/Volumes/Builds/nativelink/CLIENT.md, "Ask cpu_count").
+CPU_COUNT = {
+    "coven": {"lib": 2},
+    "coven-database": {"unit_tests": 2},
+    "coven-sync": {"lib": 2},
+    "sqlive-compose": {"lib": 4},
+    "sqlive-reads": {"lib": 4},
+}

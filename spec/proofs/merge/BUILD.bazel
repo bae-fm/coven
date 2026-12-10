@@ -1,0 +1,67 @@
+load("@bazel_skylib//rules:build_test.bzl", "build_test")
+load("//bazel:check_srcs.bzl", "check_srcs")
+load("//bazel:lean.bzl", "lake_package", "lean_differential_test")
+
+check_srcs()
+
+# The Lean proof of the merge.
+lake_package(
+    name = "merge",
+    srcs = glob(["lakefile.toml", "lake-manifest.json", "lean-toolchain", "**/*.lean"]),
+    deps = ["//spec/proofs/storage"],
+    exes = ["mergeRunner", "receiveRunner"],
+    lib = "CovenMerge",
+    visibility = ["//visibility:public"],
+)
+
+build_test(
+    name = "build",
+    targets = [":merge"],
+    size = "small",
+)
+
+# coven-merge's tests against mergeRunner.
+lean_differential_test(
+    name = "coven-merge_mergeRunner",
+    cases = [
+        "tests::differential::lean_differential",
+        "tests::differential::entry_differential_histories",
+        "tests::differential::entry_differential_agreement",
+    ],
+    package = "crates/coven-merge",
+    runner = ":mergeRunner",
+    tests = "//crates/coven-merge:unit_tests",
+    variable = "COVEN_MERGE_LEAN",
+)
+
+# coven-merge's tests against receiveRunner.
+lean_differential_test(
+    name = "coven-merge_receiveRunner",
+    cases = [
+        "dependency::tests::mg_differential_data_dependency",
+    ],
+    package = "crates/coven-merge",
+    runner = ":receiveRunner",
+    tests = "//crates/coven-merge:unit_tests",
+    variable = "COVEN_RECEIVE_LEAN",
+)
+
+# coven-database's tests against mergeRunner.
+lean_differential_test(
+    name = "coven-database_mergeRunner",
+    cases = [
+        "download::tests::streams::composite_reference_differential",
+        "migration_hidden::tests::freeze_differential_histories",
+        "migration_hidden::tests::freeze_differential_agreement",
+        "execution_capture::tests::lean::captured_actions_are_the_models_consequences",
+        "author_judgement::tests::local_admission_matches_the_model",
+        "judge_view::tests::receipt_matches_the_model",
+        "judge_view::tests::cascade_delete_old_matches_the_model",
+        "judge_view::tests::classification_matches_the_model",
+        "judge::place::tests::model::places_match_the_model",
+    ],
+    package = "crates/coven-database",
+    runner = ":mergeRunner",
+    tests = "//crates/coven-database:unit_tests",
+    variable = "COVEN_MERGE_LEAN",
+)

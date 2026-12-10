@@ -1,0 +1,120 @@
+"""coven's crates, proofs and checks, built by Bazel."""
+
+module(name = "coven")
+
+bazel_dep(name = "apple_support", version = "2.13.0")
+bazel_dep(name = "rules_rust", version = "0.75.0")
+bazel_dep(name = "platforms", version = "1.1.0")
+bazel_dep(name = "rules_cc", version = "0.2.29")
+bazel_dep(name = "bazel_skylib", version = "1.9.2")
+bazel_dep(name = "rules_python", version = "2.5.2")
+bazel_dep(name = "rules_shell", version = "0.6.1")
+bazel_dep(name = "aspect_rules_lint", version = "2.9.1")
+
+# rules_lint's dependencies ask for a rules_go that uses CcInfo, which Bazel 9
+# removed; this version no longer does.
+bazel_dep(name = "rules_go", version = "0.65.0")
+
+# A hermetic Python for the checkers and the BUILD generator (tomllib needs
+# 3.11).
+python = use_extension("@rules_python//python/extensions:python.bzl", "python")
+python.toolchain(
+    is_default = True,
+    python_version = "3.13",
+)
+
+# The Xcode cc toolchain: cc-built dependencies and rustc's linker go through
+# it, against the SDK of the Xcode xcode-select names.
+apple_cc_configure = use_extension("@apple_support//crosstool:setup.bzl", "apple_cc_configure_extension")
+use_repo(apple_cc_configure, "local_config_apple_cc", "local_config_apple_cc_toolchains")
+
+register_toolchains("@local_config_apple_cc_toolchains//:all")
+
+# rust-toolchain.toml's channel, pinned by checksum. bae's MODULE.bazel pins
+# the same release.
+rust = use_extension("@rules_rust//rust:extensions.bzl", "rust")
+rust.toolchain(
+    edition = "2021",
+    # rustfmt from the same release, not rules_rust's default nightly, so
+    # //:format and the format tests format as rust-toolchain.toml's does.
+    rustfmt_version = "1.100.1",
+    sha256s = {
+        "cargo-1.100.1-aarch64-apple-darwin.tar.xz": "cac3f5071773bce283547d7077c6503762d416f30eaf6cfdb0fca7664bd1887f",
+        "clippy-1.100.1-aarch64-apple-darwin.tar.xz": "0eb73a6b5b7c6cbf44da39f0da017b23442a500b4ba565ea880af48df10bde82",
+        "llvm-tools-1.100.1-aarch64-apple-darwin.tar.xz": "82033b7ab7a1dfbf4a34e7520cc8d1c743561db5ddd26b0c555bf624dc30790f",
+        "rust-std-1.100.1-aarch64-apple-darwin.tar.xz": "8095a1b29a4ea8cc9233515a47aacc7708c2ff79a5b9b914242ce4dff1627b84",
+        "rustc-1.100.1-aarch64-apple-darwin.tar.xz": "48a4996564c1abca4cc127fb6c4a074fa3f30a5a4e28541352410507dd994201",
+        "rustfmt-1.100.1-aarch64-apple-darwin.tar.xz": "714c9d5f41eaaaf4b436b0880eec137a19daf98966514eeba435fdb040ea18e1",
+    },
+    versions = ["1.100.1"],
+)
+use_repo(rust, "rust_toolchains")
+
+register_toolchains("@rust_toolchains//:all")
+
+# Every third-party crate, from Cargo.lock (tools/bazel-build-gen writes the
+# call).
+include("//bazel:crates.MODULE.bazel")
+
+crate = use_extension("@rules_rust//crate_universe:extensions.bzl", "crate")
+
+# bindgen (libsqlite3-sys's preupdate-hook bindings) loads Xcode's libclang
+# and parses against the macOS SDK. Xcode's paths are not hermetic: they are
+# those of the Xcode at the default location, the same on every Mac.
+LIBCLANG_PATH = "/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/lib"
+
+MACOS_SDK = "/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk"
+
+# sqlite3-parser's build script compiles the lemon parser generator for the
+# host and runs it. Bazel hands a build script the target's C flags, so the
+# host compile gets the host's compiler and SDK of its own.
+crate.annotation(
+    build_script_env = {
+        "HOST_CC": "/usr/bin/clang",
+        "HOST_CFLAGS": "-isysroot " + MACOS_SDK,
+    },
+    crate = "sqlite3-parser",
+)
+
+# .cargo/config.toml's [env]: SQLite as coven builds it.
+crate.annotation(
+    build_script_env = {
+        "BINDGEN_EXTRA_CLANG_ARGS": "-isysroot " + MACOS_SDK,
+        "LIBCLANG_PATH": LIBCLANG_PATH,
+        "LIBSQLITE3_FLAGS": "SQLITE_DEFAULT_MEMSTATUS=0 -USQLITE_TEMP_STORE -DSQLITE_TEMP_STORE=1 -DSQLITE_STMTJRNL_SPILL=126976 -DSQLITE_ENABLE_MEMORY_MANAGEMENT -DSQLITE_MAX_EXPR_DEPTH=4000",
+    },
+    # The build script finds its bundled sqlite3.h through
+    # env!("CARGO_MANIFEST_DIR"), read when the script compiles: the compile's
+    # sandbox, gone when the script runs. "." is the folder the script runs in.
+    build_script_rustc_env = {"CARGO_MANIFEST_DIR": "."},
+    crate = "libsqlite3-sys",
+)
+
+# The Lean release every proof package's lean-toolchain file names, by
+# checksum of its darwin_aarch64 tarball (bazel/lean.bzl).
+lean = use_extension("//bazel:lean.bzl", "lean")
+lean.toolchain(
+    lean_toolchain_files = [
+        "//crates/sqlive/proofs:lean-toolchain",
+        "//spec/proofs/io:lean-toolchain",
+        "//spec/proofs/merge:lean-toolchain",
+        "//spec/proofs/queue:lean-toolchain",
+        "//spec/proofs/sequence:lean-toolchain",
+        "//spec/proofs/storage:lean-toolchain",
+    ],
+    sha256s = {
+        "4.34.1": "65f22a4f047738ec742667b3247e836a86ebf06eabc12655c3dee00637e37866",
+    },
+)
+use_repo(lean, "lean_toolchain")
+
+http_archive = use_repo_rule("@bazel_tools//tools/build_defs/repo:http.bzl", "http_archive")
+
+# cargo-deny, at the version CI installs (.github/workflows/ci.yml).
+http_archive(
+    name = "cargo_deny",
+    build_file_content = 'exports_files(["cargo-deny"])',
+    sha256 = "be6fd555e910ac360e25cbef4f16ead47d87d2545fa07aa27223ef0f9af1a02c",
+    strip_prefix = "cargo-deny-0.19.9-aarch64-apple-darwin",
+    url = "https://github.com/EmbarkStudios/cargo-deny/releases/download/0.19.9/cargo-deny-0.19.9-aarch64-apple-darwin.tar.gz",
+)

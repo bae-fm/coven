@@ -1,0 +1,41 @@
+load("@rules_python//python:py_test.bzl", "py_test")
+load("//bazel:check_srcs.bzl", "check_srcs")
+
+check_srcs()
+
+# The spec and the crates' SPEC.md files against spec/WRITING.md, and the
+# proofs' write-ups against their Lean files; every file they link to is
+# data.
+py_test(
+    name = "spec_readability",
+    srcs = ["check-spec.py"],
+    data = [
+        "//:srcs_lean",
+        "//:srcs_md",
+        "//:srcs_rs",
+    ],
+    main = "check-spec.py",
+    size = "small",
+    tags = ["check"],
+)
+
+py_test(
+    name = "check_spec_test",
+    srcs = ["check_spec_tests.py"],
+    data = ["check-spec.py"],
+    main = "check_spec_tests.py",
+    size = "small",
+    tags = ["checker-test"],
+)
+
+py_test(
+    name = "perf_test",
+    srcs = ["perf_tests.py"],
+    data = [
+        "perf.py",
+        "perf.sh",
+    ],
+    main = "perf_tests.py",
+    size = "small",
+    tags = ["checker-test"],
+)
