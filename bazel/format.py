@@ -3,11 +3,13 @@
 Usage: bazel run //:format -- [--check] <file>...
 
 Each path is relative to the workspace's top. A Rust file goes through
-rustfmt, with rustfmt.toml. A file the Bazel build files come from (a
-Cargo.toml, Cargo.lock, a Rust file, the BUILD generator or its settings)
-also runs the BUILD generator (tools/bazel-build-gen), so the generated files
-stay current: a Rust file's `not(feature …)` cfgs and include_str! paths
-change what it writes. A file no step takes is left alone.
+rustfmt, with rustfmt.toml. A file the Bazel build files come from also
+runs the BUILD generator (tools/bazel-build-gen), so the generated files stay
+current, whether the file changed, was added or is gone: a Cargo.toml,
+Cargo.lock, a Rust file (its `not(feature …)` cfgs, #[path] modules and
+include_str! paths change what it writes), a BUILD.bazel or .bazelignore
+(they make the package list), and the generator or its settings. A file no
+step takes is left alone.
 
 Without --check, it changes the files in place and prints each file it
 changed, generated ones included, one path per line, for the commit hook to
@@ -28,7 +30,7 @@ GENERATOR = Path(os.environ["BUILD_GEN"]).resolve()
 def generator_input(path):
     return (
         path.endswith(".rs")
-        or Path(path).name in ("Cargo.toml", "Cargo.lock")
+        or Path(path).name in ("Cargo.toml", "Cargo.lock", "BUILD.bazel", ".bazelignore")
         or path.startswith("tools/bazel-build-gen/")
         or path == "bazel/build_gen_config.py"
     )
@@ -85,7 +87,8 @@ def main():
         else:
             subprocess.run(generate, cwd=root, check=True)
             after = changed_files(root)
-            changes += [path for path, text in after.items() if before.get(path) != text]
+            # A file the generator put back as git has it leaves the list.
+            changes += [path for path in before.keys() | after.keys() if before.get(path) != after.get(path)]
 
     for path in sorted(set(changes)):
         print(path)
