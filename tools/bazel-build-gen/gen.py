@@ -143,6 +143,8 @@ class Settings:
     # rustdoc's flags for a check of each library's documentation, or None
     # for no such check.
     RUSTDOC_CHECK_FLAGS: object = None
+    # The .bzl file whose rust_test every test target calls.
+    RUST_TEST_LOAD: str = "@rules_rust//rust:defs.bzl"
     # The .bzl file and macro that declare each package's check sources.
     CHECK_SRCS_LOAD: tuple = ("//bazel:check_srcs.bzl", "check_srcs")
     # A function (gen globals) -> {path: text} of more generated files.
@@ -959,7 +961,7 @@ class Package:
         )
 
     def test_rule(self, target, attrs, tags=None):
-        self.load("@rules_rust//rust:defs.bzl", "rust_test")
+        self.load(S.RUST_TEST_LOAD, "rust_test")
         return rule(
             "rust_test",
             attrs
