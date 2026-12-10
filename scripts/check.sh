@@ -1,10 +1,12 @@
 #!/bin/bash
 # Every check of Appendix F.6, in order. CI runs the code checks on every platform
-# and the proofs once, on Linux: a proof checks the same everywhere.
+# and the proofs once, on Linux: a proof checks the same everywhere. It builds
+# with cargo, which scripts/cargo.sh runs only where CI is set: elsewhere Bazel
+# builds and checks coven (CLAUDE.md).
 #
 #   scripts/check.sh                  everything
 #   scripts/check.sh code             the code checks only
-#   scripts/check.sh android          clippy for Android, which no CI runner hosts:
+#   scripts/check.sh android          clippy for Android, which CI runs on Linux:
 #                                     it needs an Android NDK (ANDROID_NDK_HOME,
 #                                     ANDROID_NDK_LATEST_HOME, or the newest under
 #                                     ANDROID_HOME's or ~/Library/Android/sdk's ndk)
@@ -14,8 +16,8 @@
 #                                     the crates that depend on them, changed proof
 #                                     packages and the packages that require them,
 #                                     and every differential whose Lean package or
-#                                     Rust crate is in either set. Local work uses
-#                                     it; CI runs everything on every push.
+#                                     Rust crate is in either set. CI runs
+#                                     everything on every push.
 set -euo pipefail
 
 base=
