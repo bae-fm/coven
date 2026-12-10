@@ -1274,8 +1274,7 @@ def crates_of(paths):
     for path in paths:
         folder = Path(path)
         for name in MEMBERS:
-            crate = Path(package_dir(name))
-            if crate == Path(".") or folder.is_relative_to(crate):
+            if folder.is_relative_to(package_dir(name)):
                 names.add(name)
     return names
 
