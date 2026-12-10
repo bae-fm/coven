@@ -224,7 +224,8 @@ def lean_differential_test(name, tests, runner, variable, cases, package, size =
     against a Lean executable `runner`, whose path the tests read from
     `variable`. package is the crate's folder, the tests' CARGO_MANIFEST_DIR.
     The exhaustive differentials run for minutes, so the default size is
-    large."""
+    large, and they ask NativeLink for 4 cores: the worker runs that many
+    test threads (RUST_TEST_THREADS)."""
     sh_test(
         name = name,
         srcs = ["//bazel:run_ignored_tests.sh"],
@@ -234,6 +235,7 @@ def lean_differential_test(name, tests, runner, variable, cases, package, size =
             variable: "$(rootpath %s)" % runner,
             "CARGO_MANIFEST_DIR": package,
         },
+        exec_properties = {"cpu_count": "4"},
         size = size,
         **kwargs
     )
