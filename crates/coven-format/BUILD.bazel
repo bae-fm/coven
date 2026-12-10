@@ -64,11 +64,13 @@ rust_test(
     proc_macro_deps = [],
     aliases = {},
     data = [
+        "//bazel:libsodium",
         "//crates/coven-crypto:files",
         "//crates/coven-foundation:files",
         "//crates/coven-merge:files",
         ":files",
     ],
+    env = {"COVEN_LIBSODIUM": "$(rootpath //bazel:libsodium)"},
     lint_config = ":lints",
     size = "large",
 )

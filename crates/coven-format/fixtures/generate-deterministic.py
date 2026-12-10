@@ -18,6 +18,7 @@ import ctypes as c
 import ctypes.util
 import hashlib
 import hmac
+import os
 import sys
 from pathlib import Path
 
@@ -648,7 +649,9 @@ def confirmation_numbers(sodium):
 
 
 def load_sodium():
-    library = ctypes.util.find_library("sodium")
+    # COVEN_LIBSODIUM names the library to load: Bazel's test passes the
+    # build's own copy.
+    library = os.environ.get("COVEN_LIBSODIUM") or ctypes.util.find_library("sodium")
     # On macOS ctypes searches /usr/local/lib but not Apple-silicon Homebrew's
     # /opt/homebrew/lib, so only Homebrew's own Python finds libsodium there.
     homebrew = Path("/opt/homebrew/lib/libsodium.dylib")

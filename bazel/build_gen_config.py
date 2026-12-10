@@ -85,3 +85,8 @@ CPU_COUNT = {
     "sqlive-compose": {"lib": 4},
     "sqlive-reads": {"lib": 4},
 }
+
+# coven-format's fixture test runs its Python generator, which seals with
+# libsodium: the build's copy, not the machine's.
+TEST_DATA = {"coven-format": ["//bazel:libsodium"]}
+TEST_ENV = {"coven-format": {"COVEN_LIBSODIUM": '"$(rootpath //bazel:libsodium)"'}}

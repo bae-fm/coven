@@ -1,3 +1,4 @@
+load("@rules_cc//cc:cc_shared_library.bzl", "cc_shared_library")
 load("@rules_python//python:py_binary.bzl", "py_binary")
 load(":check_srcs.bzl", "check_srcs")
 
@@ -15,4 +16,14 @@ py_binary(
     srcs = ["format.py"],
     main = "format.py",
     visibility = ["//:__pkg__"],
+)
+
+# libsodium as a library Python loads: coven-format's fixture generator
+# (crates/coven-format/fixtures/generate-deterministic.py) seals with it, and
+# its test names this copy in COVEN_LIBSODIUM, so no Mac needs Homebrew's.
+cc_shared_library(
+    name = "libsodium",
+    shared_lib_name = "libsodium.dylib",
+    visibility = ["//crates/coven-format:__pkg__"],
+    deps = ["@libsodium"],
 )
