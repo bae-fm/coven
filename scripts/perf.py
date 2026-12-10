@@ -6,9 +6,12 @@
     scripts/perf.sh accept [scenario...]
 
 A scenario is one of the workspace's ignored measurements (the `SCENARIOS`
-table: its cargo command and how perf.py reads its numbers). They run on a
-person's machine on demand, in the release profile, on an otherwise idle
-machine; no runner holds them and GitHub never does.
+table: its Bazel test target and the test it runs, and how perf.py reads its
+numbers). They run on a person's machine on demand, built as cargo's release
+profile builds (`--config=perf`), on an otherwise idle machine; no runner
+holds them and GitHub never does. `bazel run` builds the target, on NativeLink,
+and runs it on this machine. perf.py runs Bazel as `builds bazel`, or as the
+command BAZEL names.
 
 `run` runs each scenario's command `--repeat` times (3 by default). A number's
 value is the median over those runs, its spread is (largest - smallest) /
@@ -71,21 +74,20 @@ COST = re.compile(r"^COST metric=(\S+) value=(\S+) unit=(\S+)$")
 @dataclass(frozen=True)
 class Scenario:
     name: str
-    # The arguments to scripts/cargo.sh.
-    cargo: tuple[str, ...]
+    # The arguments to `bazel run`: the configuration, the test target and the
+    # test binary's own arguments.
+    bazel: tuple[str, ...]
     summary: str
 
 
-def test_command(
-    target: tuple[str, ...], filter_: str, package: str = "coven-database"
-) -> tuple[str, ...]:
+def test_command(target: str, filter_: str, package: str = "coven-database") -> tuple[str, ...]:
     return (
-        "test", "--release", "-p", package, "--features", "test-utils", *target,
+        "--config=perf", f"//crates/{package}:{target}",
         "--", *([filter_] if filter_ else []), "--ignored", "--nocapture", "--test-threads", "1",
     )  # fmt: skip
 
 
-LIB = ("--lib",)
+LIB = "unit_tests"
 
 SCENARIOS: tuple[Scenario, ...] = (
     Scenario(
@@ -160,22 +162,22 @@ SCENARIOS: tuple[Scenario, ...] = (
     ),
     Scenario(
         "insert-cost",
-        test_command(("--test", "insert_cost"), ""),
+        test_command("test_insert_cost", ""),
         "a synced insert, a release import and joined live queries",
     ),
     Scenario(
         "restore-plain",
-        test_command(("--test", "restore_cost"), "a_restore_without_triggers_with_a_floor_costs", "coven"),
+        test_command("test_restore_cost", "a_restore_without_triggers_with_a_floor_costs", "coven"),
         "restoring a 39,000-track store from a floor, tables without triggers",
     ),
     Scenario(
         "restore-projections",
-        test_command(("--test", "restore_cost"), "a_restore_with_triggers_and_a_floor_costs", "coven"),
+        test_command("test_restore_cost", "a_restore_with_triggers_and_a_floor_costs", "coven"),
         "restoring the same store into tables with listing and search triggers",
     ),
     Scenario(
         "bulk-write-cost",
-        test_command(("--test", "bulk_write_cost"), ""),
+        test_command("test_bulk_write_cost", ""),
         "filling and clearing a device-local table through a write and a bulk write",
     ),
 )
@@ -244,13 +246,15 @@ def chosen(names: list[str]) -> list[Scenario]:
     return [known[name] for name in names] if names else list(SCENARIOS)
 
 
+def bazel() -> list[str]:
+    return os.environ.get("BAZEL", "builds bazel").split()
+
+
 def run_once(scenario: Scenario) -> tuple[int, str]:
-    # BUILDS_CARGO_HOST=local keeps the run on this Mac: builds may place a
-    # release test on another host, and the numbers are compared with, and
-    # accepted into, this machine's baseline.
+    # `bazel run` runs the test on this machine, whose baseline the numbers
+    # are compared with and accepted into.
     process = subprocess.run(
-        [str(ROOT / "scripts" / "cargo.sh"), *scenario.cargo],
-        env={**os.environ, "BUILDS_CARGO_HOST": "local"},
+        [*bazel(), "run", *scenario.bazel],
         cwd=ROOT,
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,
@@ -264,7 +268,7 @@ def run_once(scenario: Scenario) -> tuple[int, str]:
 def command_list(_: argparse.Namespace) -> int:
     for scenario in SCENARIOS:
         print(f"{scenario.name:26} {scenario.summary}")
-        print(f"{'':26} scripts/cargo.sh {' '.join(scenario.cargo)}")
+        print(f"{'':26} {' '.join(bazel())} run {' '.join(scenario.bazel)}")
     return 0
 
 
@@ -295,7 +299,7 @@ def command_run(args: argparse.Namespace) -> int:
             logs.append(output)
             if status != 0:
                 sys.stderr.write(output[-4000:])
-                sys.exit(f"{scenario.name}: cargo exited {status}")
+                sys.exit(f"{scenario.name}: bazel run exited {status}")
             runs.append(parse_numbers(output))
         LAST_RUN.parent.mkdir(parents=True, exist_ok=True)
         (LAST_RUN.parent / f"{scenario.name}.log").write_text("\n".join(logs))

@@ -69,3 +69,11 @@ build:check --output_groups=+clippy_checks
 build:check --@rules_rust//rust/settings:clippy.toml=//:clippy.toml
 build:check --@rules_rust//rust/settings:clippy_flag=-Dwarnings
 test:check --test_tag_filters=check
+
+# The timed scenarios (scripts/perf.sh) build as cargo's release profile does:
+# every crate at opt-level 3 with debug assertions off. A crate's later flag
+# wins, so these override the lines above.
+build:perf --compilation_mode=opt
+build:perf --@rules_rust//rust/settings:per_crate_rustc_flag=external/rules_rust++crate+crates__@-Cdebug-assertions=off
+build:perf --@rules_rust//rust/settings:per_crate_rustc_flag=crates/@-Copt-level=3
+build:perf --@rules_rust//rust/settings:per_crate_rustc_flag=crates/@-Cdebug-assertions=off
