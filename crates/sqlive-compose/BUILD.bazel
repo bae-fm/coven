@@ -38,7 +38,7 @@ rust_library(
         "@crates//:hex-0.4.3",
         "@crates//:proc-macro2-1.0.107",
         "@crates//:quote-1.0.47",
-        "@crates//:serde-1.0.229",
+        "@crates//:serde-1.0.230",
         "@crates//:serde_json-1.0.157",
         "@crates//:syn-3.0.6",
         "@crates//:thiserror-2.0.21",
@@ -90,7 +90,7 @@ rust_library(
     deps = [
         "//crates/sqlive-reads:sqlive-reads",
         "@crates//:hex-0.4.3",
-        "@crates//:serde-1.0.229",
+        "@crates//:serde-1.0.230",
         "@crates//:serde_json-1.0.157",
     ],
     proc_macro_deps = [
@@ -145,7 +145,7 @@ rust_library(
         "@crates//:hex-0.4.3",
         "@crates//:proc-macro2-1.0.107",
         "@crates//:quote-1.0.47",
-        "@crates//:serde-1.0.229",
+        "@crates//:serde-1.0.230",
         "@crates//:serde_json-1.0.157",
         "@crates//:syn-3.0.6",
         "@crates//:thiserror-2.0.21",

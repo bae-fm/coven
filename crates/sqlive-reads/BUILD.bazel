@@ -36,7 +36,7 @@ rust_library(
     deps = [
         "@crates//:hex-0.4.3",
         "@crates//:rusqlite-0.42.0",
-        "@crates//:serde-1.0.229",
+        "@crates//:serde-1.0.230",
         "@crates//:serde_json-1.0.157",
         "@crates//:sha2-0.11.0",
         "@crates//:sqlite3-parser-0.17.0",
@@ -90,7 +90,7 @@ rust_library(
     deps = [
         "@crates//:hex-0.4.3",
         "@crates//:rusqlite-0.42.0",
-        "@crates//:serde-1.0.229",
+        "@crates//:serde-1.0.230",
         "@crates//:serde_json-1.0.157",
         "@crates//:sha2-0.11.0",
         "@crates//:sqlite3-parser-0.17.0",

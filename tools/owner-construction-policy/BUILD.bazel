@@ -34,7 +34,7 @@ rust_library(
         "test-utils",
     ],
     deps = [
-        "@crates//:serde-1.0.229",
+        "@crates//:serde-1.0.230",
         "@crates//:thiserror-2.0.21",
         "@crates//:toml-1.1.6+spec-1.1.0",
     ],
@@ -78,7 +78,7 @@ rust_library(
     rustc_flags = [],
     crate_features = [],
     deps = [
-        "@crates//:serde-1.0.229",
+        "@crates//:serde-1.0.230",
         "@crates//:thiserror-2.0.21",
         "@crates//:toml-1.1.6+spec-1.1.0",
     ],
