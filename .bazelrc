@@ -56,6 +56,7 @@ common:remote --remote_default_exec_properties=xcode_build=27B52
 common:remote --remote_default_exec_properties=cpu_count=1
 common:remote --remote_default_exec_properties=pool=main
 common:remote --remote_timeout=3600
+common:remote --remote_max_connections=8
 common:remote --jobs=64
 common:remote --remote_local_fallback=false
 common:remote --spawn_strategy=remote
