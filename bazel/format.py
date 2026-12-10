@@ -3,13 +3,14 @@
 Usage: bazel run //:format -- [--check] <file>...
 
 Each path is relative to the workspace's top. A Rust file goes through
-rustfmt, with rustfmt.toml. A file the Bazel build files come from also
-runs the BUILD generator (tools/bazel-build-gen), so the generated files stay
-current, whether the file changed, was added or is gone: a Cargo.toml,
-Cargo.lock, a Rust file (its `not(feature …)` cfgs, #[path] modules and
-include_str! paths change what it writes), a BUILD.bazel or .bazelignore
-(they make the package list), and the generator or its settings. A file no
-step takes is left alone.
+rustfmt, with rustfmt.toml. A file that can change the Bazel build files
+also runs the BUILD generator (tools/bazel-build-gen), so they stay current.
+A Cargo.toml, Cargo.lock, BUILD.bazel or .bazelignore (they make the crates'
+targets and the package list), or the generator or its settings, rewrites
+every file it writes. A Rust file that is new, gone, or holds an
+include_str!, a #[path] module or a `not(feature …)` cfg, which the
+generator reads, rewrites only its own crate's BUILD file (--crates-of). A
+file no step takes is left alone.
 
 Without --check, it changes the files in place and prints each file it
 changed, generated ones included, one path per line, for the commit hook to
@@ -20,6 +21,7 @@ RUSTFMT, CARGO and RUSTC name the toolchain's programs (bazel/format.bzl).
 """
 
 import os
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -27,13 +29,34 @@ from pathlib import Path
 GENERATOR = Path(os.environ["BUILD_GEN"]).resolve()
 
 
-def generator_input(path):
+# What in a Rust file the generator reads: the files it includes, the modules
+# it names by path, and the code a crate compiles only without a feature.
+GENERATOR_READS = re.compile(r"include_(?:str|bytes)!|#\[path\b|not\(feature")
+
+
+def workspace_input(path):
+    """Whether the file can change every crate's Bazel files: a manifest, the
+    lock, a BUILD file or .bazelignore (they make the package list), or the
+    generator and its settings."""
     return (
-        path.endswith(".rs")
-        or Path(path).name in ("Cargo.toml", "Cargo.lock", "BUILD.bazel", ".bazelignore")
+        Path(path).name in ("Cargo.toml", "Cargo.lock", "BUILD.bazel", ".bazelignore")
         or path.startswith("tools/bazel-build-gen/")
         or path == "bazel/build_gen_config.py"
     )
+
+
+def crate_input(root, path):
+    """Whether a Rust file can change its own crate's BUILD file: it is new or
+    gone, or it holds what the generator reads."""
+    if not path.endswith(".rs"):
+        return False
+    full = root / path
+    if not full.is_file():
+        return True
+    in_head = subprocess.run(
+        ["git", "cat-file", "-e", f"HEAD:{path}"], cwd=root, stderr=subprocess.DEVNULL
+    ).returncode == 0
+    return not in_head or GENERATOR_READS.search(full.read_text(encoding="utf-8")) is not None
 
 
 def changed_files(root):
@@ -74,9 +97,13 @@ def main():
             subprocess.run(command + rust, cwd=root, check=True)
         changes += [os.path.relpath(path, root) for path in would]
 
-    if any(generator_input(f) for f in files):
+    whole = any(workspace_input(f) for f in files)
+    crates = [f for f in files if crate_input(root, f)]
+    if whole or crates:
         before = changed_files(root)
         generate = [sys.executable, str(GENERATOR), "--root", str(root)]
+        if not whole:
+            generate += ["--crates-of"] + crates
         if check:
             result = subprocess.run(generate + ["--check"], cwd=root, stderr=subprocess.PIPE, text=True)
             lines = result.stderr.splitlines()

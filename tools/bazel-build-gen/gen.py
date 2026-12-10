@@ -1,6 +1,6 @@
 """Writes the Bazel files of a Rust workspace from its Cargo manifests.
 
-Usage: python3 gen.py [--check] [--root DIR]
+Usage: python3 gen.py [--check] [--root DIR] [--crates-of FILE...]
 
 coven's and bae's workspaces both build with it: bae runs this file at the
 coven revision it pins. DIR is the workspace's top (default: the folder that
@@ -38,6 +38,11 @@ dependencies as the first configuration builds them.
 Every package's BUILD.bazel calls check_srcs() (CHECK_SRCS_LOAD), and
 bazel/packages.bzl lists every package, so the top package can gather each
 kind of source file from all of them.
+
+With --crates-of, it writes only the BUILD.bazel of each member crate that
+holds one of the named files, reading no other crate's sources: a change to a
+crate's Rust files changes no other file this script writes. It still asks
+cargo to resolve the whole workspace.
 
 With --check, writes nothing and fails when a file differs from what it would
 write.
@@ -1263,8 +1268,31 @@ def bazel_packages(written):
     return sorted(packages)
 
 
+def crates_of(paths):
+    """The member crates whose folders hold the named workspace paths."""
+    names = set()
+    for path in paths:
+        folder = Path(path)
+        for name in MEMBERS:
+            crate = Path(package_dir(name))
+            if crate == Path(".") or folder.is_relative_to(crate):
+                names.add(name)
+    return names
+
+
+# The crates whose files this run writes: every member, or the crates of
+# --crates-of. FEATURE_OFF_TESTS reads only these crates' sources.
+SELECTED = dict(MEMBERS)
+
+
 def main():
-    check = "--check" in sys.argv[1:]
+    global SELECTED
+    args = sys.argv[1:]
+    check = "--check" in args
+    partial = "--crates-of" in args
+    if partial:
+        named = [a for a in args[args.index("--crates-of") + 1 :] if not a.startswith("--")]
+        SELECTED = {name: MEMBERS[name] for name in sorted(crates_of(named))}
     builds, per_config = {}, {}
     for config in CONFIGS:
         builds[config.name], per_config[config.name] = member_builds(config)
@@ -1272,7 +1300,7 @@ def main():
     feature_off = S.FEATURE_OFF_TESTS(globals()) if callable(S.FEATURE_OFF_TESTS) else S.FEATURE_OFF_TESTS
     files = {}
     checks = production_checks(variants) if variants else {}
-    for name in sorted(MEMBERS):
+    for name in sorted(SELECTED):
         text = Package(name, builds, variants, feature_off).render()
         if name in checks:
             text += "\n" + rule(
@@ -1287,7 +1315,8 @@ def main():
             if 'load("@bazel_skylib//rules:build_test.bzl"' not in text:
                 text = _add_load(text, "@bazel_skylib//rules:build_test.bzl", "build_test")
         files[Path(package_dir(name)) / "BUILD.bazel"] = text
-    for universe in sorted({c.universe for c in CONFIGS[1:] if c.universe != DEV.universe}):
+    universes = set() if partial else {c.universe for c in CONFIGS[1:] if c.universe != DEV.universe}
+    for universe in sorted(universes):
         config = next(c for c in CONFIGS if c.universe == universe)
         folder = Path(config.universe_folder)
         manifest = universe_manifest(universe_tables(per_config, universe), universe)
@@ -1297,19 +1326,8 @@ def main():
         files[folder / "BUILD.bazel"] = (
             HEADER + '\nexports_files(["Cargo.toml", "Cargo.lock", "cargo-bazel-lock.json"])\n'
         )
-    files[Path("bazel/crates.MODULE.bazel")] = crates_module()
-    if len(CONFIGS) > 1:
-        files[Path(S.CONFIG_PACKAGE.lstrip("/")) / "BUILD.bazel"] = config_build()
-    if S.EXTRA_FILES:
-        files.update({Path(p): t for p, t in S.EXTRA_FILES(globals()).items()})
-    packages = bazel_packages([p.as_posix() for p in files if p.name == "BUILD.bazel"])
-    files[Path("bazel/packages.bzl")] = (
-        HEADER
-        + '"""Every Bazel package of the workspace, for the top package\'s source aggregates."""\n\n'
-        + "PACKAGES = "
-        + starlark_list([json.dumps(p) for p in packages], 0)
-        + "\n"
-    )
+    if not partial:
+        workspace_files(files)
     stale = []
     for path, text in files.items():
         target = ROOT / path
@@ -1325,6 +1343,25 @@ def main():
             "These Bazel files differ from the Cargo manifests; run "
             "bazel run //:format on a Cargo.toml:\n  " + "\n  ".join(stale)
         )
+
+
+def workspace_files(files):
+    """Adds the files that come from every crate: the crate_universe calls,
+    the configuration package, the settings' extra files and the package
+    list."""
+    files[Path("bazel/crates.MODULE.bazel")] = crates_module()
+    if len(CONFIGS) > 1:
+        files[Path(S.CONFIG_PACKAGE.lstrip("/")) / "BUILD.bazel"] = config_build()
+    if S.EXTRA_FILES:
+        files.update({Path(p): t for p, t in S.EXTRA_FILES(globals()).items()})
+    packages = bazel_packages([p.as_posix() for p in files if p.name == "BUILD.bazel"])
+    files[Path("bazel/packages.bzl")] = (
+        HEADER
+        + '"""Every Bazel package of the workspace, for the top package\'s source aggregates."""\n\n'
+        + "PACKAGES = "
+        + starlark_list([json.dumps(p) for p in packages], 0)
+        + "\n"
+    )
 
 
 def _add_load(text, path, symbol):

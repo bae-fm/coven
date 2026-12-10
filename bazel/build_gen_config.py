@@ -36,7 +36,9 @@ def FEATURE_OFF_TESTS(gen):
     turns on a feature of a dependency outside the workspace."""
     members = gen["MEMBERS"]
     off = {}
-    for name, package in sorted(members.items()):
+    # Only the crates the run writes: a run for one crate's files reads no
+    # other crate's sources.
+    for name, package in sorted(gen["SELECTED"].items()):
         features = package["features"]
         if not features:
             continue
