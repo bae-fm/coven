@@ -14726,6 +14726,12 @@ each crate's build without test code (check 7), the rules of F.1 to F.5
 tests of the check scripts, which Bazel also has as targets tagged
 `checker-test`.
 
+A workspace that takes coven's Bazel module, as bae does, writes its own Bazel
+build files with the same generator, at the coven revision it takes. Its
+`bazel/build_gen_config.py` states what differs between the workspaces: the
+cargo commands its builds resolve, what its build scripts and tests read, and
+which of the generator's targets it builds.
+
 ---
 
 ## Appendix G. What's proved
