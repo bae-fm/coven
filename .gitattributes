@@ -1,0 +1,26 @@
+# Files a generator writes whole, which `builds review` gives no reviewer.
+# tools/bazel-build-gen/gen.py writes these from the Cargo manifests; a new
+# crate adds its BUILD.bazel here.
+/bazel/crates.MODULE.bazel linguist-generated
+/bazel/packages.bzl linguist-generated
+/crates/coven-crypto/BUILD.bazel linguist-generated
+/crates/coven-database/BUILD.bazel linguist-generated
+/crates/coven-format/BUILD.bazel linguist-generated
+/crates/coven-foundation/BUILD.bazel linguist-generated
+/crates/coven-merge/BUILD.bazel linguist-generated
+/crates/coven-schema/BUILD.bazel linguist-generated
+/crates/coven-storage/BUILD.bazel linguist-generated
+/crates/coven-sync/BUILD.bazel linguist-generated
+/crates/coven/BUILD.bazel linguist-generated
+/crates/panic-as-error/BUILD.bazel linguist-generated
+/crates/sqlive-compose-macros/BUILD.bazel linguist-generated
+/crates/sqlive-compose/BUILD.bazel linguist-generated
+/crates/sqlive-reads/BUILD.bazel linguist-generated
+/crates/sqlive/BUILD.bazel linguist-generated
+/crates/windows-reserved-names/BUILD.bazel linguist-generated
+/examples/notes/BUILD.bazel linguist-generated
+/tools/owner-construction-check/BUILD.bazel linguist-generated
+/tools/owner-construction-policy/BUILD.bazel linguist-generated
+# Cargo and Lake write these locks.
+/tools/typed-lints/crates.Cargo.lock linguist-generated
+lake-manifest.json linguist-generated
