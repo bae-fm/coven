@@ -14719,7 +14719,7 @@ The pre-commit hook formats the staged files with `bazel run //:format`, which
 runs rustfmt and, when a staged file is one the Bazel build files come from,
 the generator that writes them (`tools/bazel-build-gen`). It then runs `bazel
 test --config=check` over the targets the staged files reach: clippy with
-warnings denied over each of them, the docs with broken links denied (check 6),
+warnings denied and rustfmt's check over each of them, the docs with broken links denied (check 6),
 each crate's build without test code (check 7), the rules of F.1 to F.5
 (`//:ownership`), the advisories, licenses and bans of `deny.toml`
 (`//:deny`), and the spec's own checks. It runs no other tests: CI runs the

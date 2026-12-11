@@ -5,8 +5,6 @@ startup --output_user_root=/Volumes/Builds/bazel/root
 startup --max_idle_secs=900
 
 common --repository_cache=/Volumes/Builds/bazel/repo-cache
-# rules_lint's modules report their use to Aspect unless told not to.
-common --repo_env=ASPECT_TOOLS_TELEMETRY=-all
 # No bazel-* links in the checkout.
 common --experimental_convenience_symlinks=ignore
 
@@ -63,13 +61,16 @@ common:remote --spawn_strategy=remote
 
 # The commit hook's and landing's checks (the check convention): clippy with
 # the typed lints over every Rust target, with clippy.toml and warnings denied,
-# and the tests tagged `check`. The lints read the bodies of the workspace's
+# rustfmt over every Rust target's sources, and the tests tagged `check`. The lints read the bodies of the workspace's
 # earlier crates from their metadata, so each of those compiles writes every
 # function's MIR there, as unoptimized as the lints' own compiles leave it;
 # RUSTC_BOOTSTRAP opens that unstable option to the stable toolchain. These
 # compiles are their own cache entries, apart from the plain build's.
 build:check --aspects=//tools/typed-lints:aspect.bzl%typed_lints_aspect
 build:check --output_groups=+clippy_checks
+build:check --aspects=@rules_rust//rust:defs.bzl%rustfmt_aspect
+build:check --output_groups=+rustfmt_checks
+build:check --@rules_rust//rust/settings:rustfmt.toml=//:rustfmt.toml
 build:check --@rules_rust//rust/settings:extra_rustc_env=RUSTC_BOOTSTRAP=1
 build:check --@rules_rust//rust/settings:per_crate_rustc_flag=crates/@-Zalways-encode-mir
 build:check --@rules_rust//rust/settings:per_crate_rustc_flag=crates/@-Zmir-opt-level=0

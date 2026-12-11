@@ -9,14 +9,9 @@ bazel_dep(name = "rules_cc", version = "0.2.29")
 bazel_dep(name = "bazel_skylib", version = "1.9.2")
 bazel_dep(name = "rules_python", version = "2.5.2")
 bazel_dep(name = "rules_shell", version = "0.6.1")
-bazel_dep(name = "aspect_rules_lint", version = "2.9.1")
 
 # coven-format's fixture generator seals with libsodium (bazel/BUILD.bazel).
 bazel_dep(name = "libsodium", version = "1.0.22")
-
-# rules_lint's dependencies ask for a rules_go that uses CcInfo, which Bazel 9
-# removed; this version no longer does.
-bazel_dep(name = "rules_go", version = "0.65.0")
 
 # A hermetic Python for the checkers and the BUILD generator (tomllib needs
 # 3.11).
