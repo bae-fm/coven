@@ -5,7 +5,7 @@ module(name = "coven")
 bazel_dep(name = "apple_support", version = "2.13.0")
 bazel_dep(name = "rules_rust", version = "0.75.0")
 bazel_dep(name = "platforms", version = "1.1.0")
-bazel_dep(name = "toolchains_llvm", version = "1.14.0")
+bazel_dep(name = "toolchains_llvm", version = "1.14.0", dev_dependency = True)
 bazel_dep(name = "rules_cc", version = "0.2.29")
 bazel_dep(name = "bazel_skylib", version = "1.9.2")
 bazel_dep(name = "rules_python", version = "2.5.2")
@@ -29,6 +29,10 @@ use_repo(apple_cc_configure, "local_config_apple_cc", "local_config_apple_cc_too
 
 register_toolchains("@local_config_apple_cc_toolchains//:all")
 
+# The Linux platforms and C toolchains below are for coven's own builds: only the
+# root module may use the llvm extension, so a workspace that takes this module
+# (bae) declares its own.
+#
 # The Mac first, since a step runs on the first platform that has its
 # toolchains: Linux takes only the steps whose toolchains run nowhere else, and
 # every step of a build with `--config=box` (.bazelrc), which names it first.
@@ -38,6 +42,7 @@ register_execution_platforms(
     "@bazel_tools//tools:host_platform",
     "//bazel/platforms:linux_arm64",
     "//bazel/platforms:linux_x86_64",
+    dev_dependency = True,
 )
 
 # The C toolchain for Linux targets, which Xcode's is not for: clang and lld
@@ -69,7 +74,7 @@ http_archive = use_repo_rule("@bazel_tools//tools/build_defs/repo:http.bzl", "ht
     ]
 ]
 
-llvm = use_extension("@toolchains_llvm//toolchain/extensions:llvm.bzl", "llvm")
+llvm = use_extension("@toolchains_llvm//toolchain/extensions:llvm.bzl", "llvm", dev_dependency = True)
 
 [
     (
@@ -104,6 +109,7 @@ use_repo(llvm, "llvm_linux_aarch64", "llvm_linux_x86_64")
 register_toolchains(
     "@llvm_linux_aarch64//:cc-toolchain-aarch64-linux",
     "@llvm_linux_x86_64//:cc-toolchain-x86_64-linux",
+    dev_dependency = True,
 )
 
 # rust-toolchain.toml's channel, pinned by checksum. bae's MODULE.bazel pins
