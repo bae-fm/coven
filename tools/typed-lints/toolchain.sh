@@ -19,8 +19,7 @@ case "$host" in
 *windows*) exe=.exe ;;
 *) exe= ;;
 esac
-# One folder per toolchain channel (1.100.0), the name the `installed` line of
-# .build-dirs keeps while a checkout's rust-toolchain.toml names it.
+# One folder per toolchain channel (1.100.0).
 clippy_home="${XDG_CACHE_HOME:-$HOME/.cache}/typed-lints/${toolchain%-"$host"}"
 clippy_commit=$(cat clippy/.rust-commit 2>/dev/null || true)
 has_rustc_dev() {

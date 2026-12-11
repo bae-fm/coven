@@ -9,7 +9,7 @@
 # rustup's rustc-dev component from the toolchain's library folder, which
 # prepare-build.sh puts in place. A build that fails without one of them fails
 # within seconds, in the first crate that names them, and then this names
-# the missing path and `builds setup`, which runs prepare-build.sh.
+# the missing path and prepare-build.sh.
 set -eu
 cd "$(dirname "$0")/../.."
 subcommand=$1
@@ -21,12 +21,12 @@ RUSTC_BOOTSTRAP=1 scripts/cargo.sh "$subcommand" \
 [ "$status" = 0 ] && exit 0
 
 if [ ! -f tools/typed-lints/clippy/Cargo.toml ]; then
-    echo "typed lints: clippy's source is missing at tools/typed-lints/clippy; run \`builds setup\` (tools/typed-lints/prepare-build.sh fetches it)" >&2
+    echo "typed lints: clippy's source is missing at tools/typed-lints/clippy; run tools/typed-lints/prepare-build.sh, which fetches it" >&2
 fi
 version=$(rustc -vV)
 host=$(printf '%s\n' "$version" | sed -n 's/^host: //p')
 library="$(rustc --print sysroot)/lib/rustlib/$host/lib"
 if ! ls "$library"/librustc_middle-* >/dev/null 2>&1; then
-    echo "typed lints: the compiler crates are missing from $library; run \`builds setup\` (tools/typed-lints/prepare-build.sh installs rustup's rustc-dev component)" >&2
+    echo "typed lints: the compiler crates are missing from $library; run tools/typed-lints/prepare-build.sh, which installs rustup's rustc-dev component" >&2
 fi
 exit "$status"

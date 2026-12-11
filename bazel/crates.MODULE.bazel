@@ -1,6 +1,6 @@
 # Written by coven's tools/bazel-build-gen/gen.py from the Cargo manifests; do not edit.
 
-crate = use_extension("@rules_rust//crate_universe:extensions.bzl", "crate")
+crate = use_extension("@rules_rust//crate_universe:extensions.bzl", "crate", dev_dependency = True)
 
 # The third-party crates of cargo test --workspace --all-features on this Mac.
 crate.from_cargo(

@@ -1,0 +1,69 @@
+"""What the typed lints' driver builds from besides coven's own sources."""
+
+http_archive = use_repo_rule("@bazel_tools//tools/build_defs/repo:http.bzl", "http_archive")
+
+# The compiler's crates of the toolchain MODULE.bazel pins (rustup's rustc-dev
+# component), which the driver links. rules_rust fetches them only for a
+# nightly toolchain.
+http_archive(
+    name = "rustc_dev",
+    build_file_content = """filegroup(name = "libs", srcs = glob(["*.rlib", "*.rmeta", "*.dylib"]), visibility = ["//visibility:public"])""",
+    sha256 = "2a11cbf5d155d4efa91672daab5f88b5b203d4c2abd7c0370f351f01a26981f3",
+    strip_prefix = "rustc-dev-1.100.1-aarch64-apple-darwin/rustc-dev/lib/rustlib/aarch64-apple-darwin/lib",
+    url = "https://static.rust-lang.org/dist/rustc-dev-1.100.1-aarch64-apple-darwin.tar.xz",
+)
+
+# clippy's source as of the commit that toolchain's rustc was built from
+# (toolchain.sh), which is the only source that compiles against its crates.
+# The release's source tarball holds it.
+http_archive(
+    name = "clippy_src",
+    build_file = "//tools/typed-lints:clippy.BUILD.bazel",
+    sha256 = "0478d9d8c0e462dfc51bc277c77dab80de8f93d83a39ad8f258bf92e6678a5ad",
+    strip_prefix = "rustc-1.100.1-src/src/tools/clippy",
+    url = "https://static.rust-lang.org/dist/rustc-1.100.1-src.tar.xz",
+)
+
+# The crates.io crates of the driver, the lints and the policy they read, at
+# the versions tools/typed-lints/Cargo.lock names.
+typed_lints_crate = use_extension("@rules_rust//crate_universe:extensions.bzl", "crate")
+
+[
+    typed_lints_crate.spec(
+        default_features = default_features,
+        features = features,
+        package = package,
+        repositories = ["typed_lints_crates"],
+        version = "=" + version,
+    )
+    for package, version, default_features, features in [
+        ("anstream", "0.6.21", True, []),
+        ("arrayvec", "0.7.8", False, []),
+        ("cargo-platform", "0.3.3", True, []),
+        ("cargo_metadata", "0.23.1", True, []),
+        ("color-print", "0.3.7", True, []),
+        ("itertools", "0.15.0", True, []),
+        ("memchr", "2.8.3", True, []),
+        ("quine-mc_cluskey", "0.2.4", True, []),
+        ("regex-syntax", "0.8.12", True, []),
+        ("rustc_apfloat", "0.2.3", True, []),
+        ("semver", "1.0.28", True, []),
+        ("serde", "1.0.229", True, ["derive"]),
+        ("serde_json", "1.0.154", True, []),
+        ("thiserror", "2.0.21", True, []),
+        ("toml", "1.2.1", True, ["preserve_order"]),
+        ("unicode-normalization", "0.1.26", True, []),
+        ("unicode-script", "0.5.9", False, []),
+        ("url", "2.5.8", True, []),
+    ]
+]
+
+typed_lints_crate.from_specs(
+    name = "typed_lints_crates",
+    cargo_lockfile = "//tools/typed-lints:crates.Cargo.lock",
+    lockfile = "//tools/typed-lints:crates.cargo-bazel-lock.json",
+    supported_platform_triples = [
+        "aarch64-apple-darwin",
+    ],
+)
+use_repo(typed_lints_crate, "typed_lints_crates")

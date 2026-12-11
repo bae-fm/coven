@@ -1218,7 +1218,10 @@ def production_checks(variants):
 
 def crates_module():
     """bazel/crates.MODULE.bazel: one crate_universe repository per universe."""
-    out = [HEADER, 'crate = use_extension("@rules_rust//crate_universe:extensions.bzl", "crate")', ""]
+    # A dev dependency: a module that takes this one, as bae takes coven's for
+    # its typed lints, gets none of these universes, which would collide with
+    # its own of the same names.
+    out = [HEADER, 'crate = use_extension("@rules_rust//crate_universe:extensions.bzl", "crate", dev_dependency = True)', ""]
     seen = []
     for config in CONFIGS:
         if config.universe in seen:

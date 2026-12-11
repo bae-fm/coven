@@ -1,22 +1,22 @@
 #!/bin/bash
 # Runs clippy, with the typed lints beside clippy's own, over coven's
 # workspace: `tools/typed-lints/clippy.sh <cargo args> [-- <clippy args>]`,
-# as `cargo clippy` takes them. It does what cargo-clippy does with
+# as `cargo clippy` takes them. CI runs it (scripts/check.sh); elsewhere Bazel
+# runs the typed lints (`--config=check`, aspect.bzl), and a run by hand, such
+# as the unused-pub check's, takes `CI=1`, without which scripts/cargo.sh
+# refuses to build. It does what cargo-clippy does with
 # clippy-driver: runs `cargo check` with the typed lints' driver as the
 # workspace's rustc wrapper and the clippy arguments in CLIPPY_ARGS, which the
 # driver reads. The wrapper is typed-lints-rustc, which runs the driver with
 # rustc writing every function's MIR into each workspace crate's metadata
-# (driver/src/rustc.rs). cargo may run on another build machine: driver.sh
-# runs first on whichever machine runs it and points tools/typed-lints/built
-# at the driver there.
+# (driver/src/rustc.rs). It builds the driver first, in target/typed-lints.
 #
 # With --unused-pub, which needs --workspace and --all-targets, the unused-pub
 # check's report runs after the compile: it reads the record each workspace
 # crate's compile wrote beside its metadata and names each `pub` item no crate
 # of the workspace uses (driver/src/unused_pub.rs). It reads cargo's messages
 # of the build, which name each crate's metadata file whether cargo compiled
-# the crate or found it fresh, so cargo runs on this machine, where the
-# records are: `builds cargo` runs a command that sets --message-format here.
+# the crate or found it fresh.
 #
 # With --with <app root> too, the check takes coven's workspace and the app's
 # as one: an app that uses coven's crates and has its own scripts/cargo.sh,
@@ -60,13 +60,21 @@ for arg in "$@"; do
     clippy_args+="${arg}__CLIPPY_HACKERY__"
 done
 
-wrapper="$PWD/tools/typed-lints/built/typed-lints-rustc$exe"
+built="$PWD/target/typed-lints/release"
+wrapper="$built/typed-lints-rustc$exe"
+# The driver builds as a plain compile, never under itself, into
+# target/typed-lints whatever target folder the caller's cargo takes.
+build_driver() {
+    tools/typed-lints/prepare-build.sh
+    env -u RUSTC_WORKSPACE_WRAPPER -u CLIPPY_ARGS -u CARGO_TARGET_DIR \
+        tools/typed-lints/cargo.sh build --quiet --release -p typed-lints-driver
+}
 if [ -n "$app" ] && [ "$unused_pub" = 0 ]; then
     echo "tools/typed-lints/clippy.sh: --with takes an app into the unused-pub check: give --unused-pub" >&2
     exit 2
 fi
 if [ "$unused_pub" = 0 ]; then
-    tools/typed-lints/driver.sh
+    build_driver
     RUSTC_WORKSPACE_WRAPPER="$wrapper" CLIPPY_ARGS="$clippy_args" \
         exec scripts/cargo.sh check "${cargo_args[@]}"
 fi
@@ -75,8 +83,8 @@ if [ "$workspace" = 0 ] || [ "$all_targets" = 0 ]; then
     exit 2
 fi
 # The report starts with cargo, so the driver is in place before either.
-tools/typed-lints/driver.sh
-report="$PWD/tools/typed-lints/built/typed-lints-unused-pub$exe"
+build_driver
+report="$built/typed-lints-unused-pub$exe"
 messages=--message-format=json-diagnostic-rendered-ansi
 if [ -z "$app" ]; then
     RUSTC_WORKSPACE_WRAPPER="$wrapper" CLIPPY_ARGS="$clippy_args" \
@@ -106,9 +114,8 @@ case "$exe" in
 .exe) separator=";" ;;
 *) separator=":" ;;
 esac
-# The app's build runs with --locked (`builds cargo`), so its Cargo.lock
-# names the patched sources first, and the app's own lock goes back once the
-# build ends.
+# The app's Cargo.lock names the patched sources first, so that a build with
+# --locked takes them, and the app's own lock goes back once the build ends.
 lock=$(mktemp)
 cp "$app/Cargo.lock" "$lock"
 trap 'cp "$lock" "$app/Cargo.lock" && rm -f "$lock"' EXIT

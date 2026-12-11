@@ -1,0 +1,5 @@
+load("@coven//tools/typed-lints:defs.bzl", "clippy_targets")
+
+package(default_visibility = ["@coven//tools/typed-lints:__pkg__"])
+
+clippy_targets()

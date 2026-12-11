@@ -1,0 +1,73 @@
+load("@rules_rust//rust:defs.bzl", "rust_library")
+load("//bazel:check_srcs.bzl", "check_srcs")
+load(":defs.bzl", "rustc_private_library")
+
+# The checked workspace's TOML files, its manifests and policy among them,
+# which the lints find the workspace by. A repo that takes the typed lints from
+# coven's module names its own.
+label_flag(
+    name = "manifests",
+    build_setting_default = "//:srcs_toml",
+    visibility = ["//visibility:public"],
+)
+
+exports_files([
+    "clippy.BUILD.bazel",
+    "crates.Cargo.lock",
+    "crates.cargo-bazel-lock.json",
+])
+
+check_srcs()
+
+# The lints. They take `clippy_lints`'s place in the driver, so no clippy
+# aspect lints them there: CI's `./cargo.sh clippy` does.
+rustc_private_library(
+    name = "lints",
+    srcs = glob(["lints/src/**/*.rs"]),
+    crate_name = "typed_lints",
+    crate_root = "lints/src/lib.rs",
+    edition = "2024",
+    version = "0.1.0",
+    deps = [
+        ":policy",
+        ":unused-pub",
+        "@clippy_src//:clippy_config",
+        "@clippy_src//:clippy_lints",
+        "@clippy_src//:clippy_utils",
+        "@typed_lints_crates//:cargo-platform",
+        "@typed_lints_crates//:toml",
+    ],
+    tags = ["noclippy"],
+    visibility = ["@clippy_src//:__pkg__"],
+)
+
+rust_library(
+    name = "unused-pub",
+    srcs = glob(["unused-pub/src/**/*.rs"]),
+    crate_name = "unused_pub",
+    crate_root = "unused-pub/src/lib.rs",
+    edition = "2024",
+    tags = ["noclippy"],
+    version = "0.1.0",
+    deps = [
+        "@typed_lints_crates//:serde",
+        "@typed_lints_crates//:serde_json",
+        "@typed_lints_crates//:toml",
+    ],
+)
+
+# coven's policy model as the lints take it, from the same crates.io crates as
+# clippy's.
+rust_library(
+    name = "policy",
+    srcs = ["//tools/owner-construction-policy:check_srcs_rs"],
+    crate_name = "owner_construction_policy",
+    edition = "2021",
+    tags = ["noclippy"],
+    version = "0.1.0",
+    deps = [
+        "@typed_lints_crates//:serde",
+        "@typed_lints_crates//:thiserror",
+        "@typed_lints_crates//:toml",
+    ],
+)

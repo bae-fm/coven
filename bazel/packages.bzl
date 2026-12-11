@@ -30,4 +30,5 @@ PACKAGES = [
     "tools/bazel-build-gen",
     "tools/owner-construction-check",
     "tools/owner-construction-policy",
+    "tools/typed-lints",
 ]

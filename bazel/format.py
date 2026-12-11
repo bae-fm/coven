@@ -3,7 +3,7 @@
 Usage: bazel run //:format -- [--check] <file>...
 
 Each path is relative to the workspace's top. A Rust file goes through
-rustfmt, with rustfmt.toml. A file that can change the Bazel build files
+rustfmt, with the nearest rustfmt.toml above it. A file that can change the Bazel build files
 also runs the BUILD generator (tools/bazel-build-gen), so they stay current.
 A Cargo.toml, Cargo.lock, BUILD.bazel or .bazelignore (they make the crates'
 targets and the package list), or the generator or its settings, rewrites
@@ -86,7 +86,7 @@ def main():
 
     rust = [f for f in files if f.endswith(".rs") and (root / f).is_file()]
     if rust:
-        command = [os.environ["RUSTFMT"], "--config-path", str(root / "rustfmt.toml")]
+        command = [os.environ["RUSTFMT"]]
         listed = subprocess.run(
             command + ["--check", "-l"] + rust, cwd=root, stdout=subprocess.PIPE, text=True
         )

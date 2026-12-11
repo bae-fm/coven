@@ -27,8 +27,8 @@
 //! sees it. A compile that needs an earlier crate's record stops when the
 //! record is missing or names another crate's id: the findings would go
 //! unchecked or be another build's. Every compile of a crate through the
-//! driver writes the record, during analysis and so before its metadata,
-//! and cargo compiles a crate again when its last compile went through
+//! driver writes the record, empty where the policy states no read rule,
+//! during analysis and so before its metadata, and cargo compiles a crate again when its last compile went through
 //! another wrapper, so the record cargo finds beside a crate's metadata is
 //! that compile's.
 

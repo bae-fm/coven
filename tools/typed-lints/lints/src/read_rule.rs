@@ -187,6 +187,9 @@ shape_lints! {
 /// The lint's pass: the policy's read rule, when the workspace has one.
 pub(crate) struct ReadRule {
     setup: Option<Setup>,
+    /// Whether the crate is of a workspace with a policy, whose every compile
+    /// writes the read rule's record.
+    in_workspace: bool,
 }
 
 impl_lint_pass!(ReadRule => [
@@ -268,7 +271,7 @@ impl ReadRule {
                 ),
             })
         });
-        Self { setup }
+        Self { setup, in_workspace: workspace.is_some() }
     }
 }
 
@@ -292,10 +295,13 @@ impl Setup {
 
 impl<'tcx> LateLintPass<'tcx> for ReadRule {
     fn check_crate(&mut self, cx: &LateContext<'tcx>) {
+        let tcx = cx.tcx;
         let Some(setup) = &self.setup else {
+            if self.in_workspace {
+                records::write(tcx, &[]);
+            }
             return;
         };
-        let tcx = cx.tcx;
         let mappers = Mappers {
             tcx,
             statement_rows: &setup.statement_rows,

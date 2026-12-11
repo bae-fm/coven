@@ -14469,14 +14469,15 @@ the same on any platform.
     check 1, from a build of clippy's own driver that adds them. So they build
     against the toolchain's compiler crates and the source of the toolchain's
     clippy, and live in `tools/typed-lints`, a workspace of their own that no
-    crate of coven's builds against. A machine's setup installs those compiler
-    crates and fetches clippy's source once per toolchain
-    (`tools/typed-lints/prepare-build.sh`). The driver builds once for each
-    toolchain and version of the lints' sources on each machine, and every
-    checkout with the same sources runs that build (`tools/typed-lints/tool.sh`).
-    The lints run where cargo builds, in CI's run of every check
-    (`scripts/check.sh`): elsewhere Bazel builds coven, and `scripts/cargo.sh`
-    refuses cargo's build commands, so the commit hook runs none of them. The first lint,
+    crate of coven's builds against.
+    The lints run in two builds. Bazel's check configuration (`--config=check`,
+    which the commit hook and landing run) fetches the compiler crates and
+    clippy's source, builds the driver, and runs it on each crate as an action
+    of its own (`tools/typed-lints/aspect.bzl`). CI's run of every check
+    (`scripts/check.sh`) builds with cargo: `tools/typed-lints/prepare-build.sh`
+    installs the compiler crates and fetches clippy's source once per
+    toolchain, and `tools/typed-lints/clippy.sh` builds the driver and runs it
+    with cargo. The first lint,
     `clippy::reqwest_error_display`, finds code that prints a `reqwest::Error`
     with `Display` or `Debug`: the error's text leaves out the cause below it,
     and its URL can hold a path or a query.
@@ -14518,14 +14519,18 @@ the same on any platform.
     caller's to give, so a callback that takes a capability gives the method
     none, and one that returns a capability gives it one.
     A lint that reads function bodies reads those of the workspace's earlier
-    crates too, from their metadata. `tools/typed-lints/clippy.sh` runs the
-    driver through a wrapper that has rustc write every function's MIR into
-    each workspace crate's metadata (`-Zalways-encode-mir`), in the lints'
-    compile and never in another build, and such a lint stops a compile
-    without it. The wrapper finds the crate it compiles in the arguments
-    cargo passes, whether on the command line or in the argfile
-    (`rustc @<file>`) that cargo writes when the command line is too long
-    for the system, as a crate's often is on Windows.
+    crates too, from their metadata, where rustc writes every function's MIR
+    only under `-Zalways-encode-mir`, and such a lint stops a compile without
+    it. Bazel's check configuration passes the flag to every compile of a
+    workspace crate. A Bazel build compiles in the workspace's top folder and
+    puts the third-party crates' sources below its `external` folder, so the
+    lints count no crate there as the workspace's.
+    `tools/typed-lints/clippy.sh` runs the driver through a wrapper that adds
+    the flag, in the lints' compile and never in another build. The wrapper
+    finds the crate it compiles in the arguments cargo passes, whether on the
+    command line or in the argfile (`rustc @<file>`) that cargo writes when
+    the command line is too long for the system, as a crate's often is on
+    Windows.
     `clippy::task_state_outside_task` holds F.3's rule that one
     operation owns its state: it finds where a task is built with a new
     shared pointer in a field, in every body of the workspace the compile
@@ -14589,7 +14594,9 @@ the same on any platform.
     compile stops when a record it needs is missing or names another id. A
     compile through the driver writes the record before the metadata, and
     cargo compiles a crate again when another wrapper compiled it last, so
-    the record beside a crate's metadata is always the same compile's. A row
+    the record beside a crate's metadata is always the same compile's. Bazel's
+    check configuration has each library's lint action declare its record, which
+    the lint actions of the crates that depend on it take as an input. A row
     mapper
     is a function or closure whose inputs name the row a statement hands its
     mapper. When the mapper's result implements one of the policy's
@@ -14674,7 +14681,8 @@ the same on any platform.
     no list: the workspace has nothing to remove. An item of a file that a
     build generated for a call, as sqlive-compose's build generates one for
     each `fragment!` and `read!`, is listed at the call, which sqlive-compose
-    names in a file beside the generated one. In CI, where cargo builds,
+    names in a file beside the generated one. Only `clippy.sh`'s cargo build
+    runs this check.
     `tools/typed-lints/clippy.sh --unused-pub --with <app root>` takes coven's
     workspace and an app's as one. After coven's own build, the script builds the app's whole
     workspace with the run's cargo arguments, so `--all-features` compiles

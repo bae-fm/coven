@@ -24,7 +24,8 @@ KINDS = {
 def check_srcs():
     """Declares check_srcs_<kind>: the package's files of each kind; and,
     for a package with Rust files, format_test: rustfmt --check over them,
-    with rustfmt.toml, which rustfmt finds above them."""
+    with the nearest rustfmt.toml above each, the package's own or the
+    workspace's."""
     for kind, patterns in KINDS.items():
         native.filegroup(
             name = "check_srcs_" + kind,
@@ -34,7 +35,7 @@ def check_srcs():
     if native.glob(KINDS["rs"], allow_empty = True):
         format_test(
             name = "format_test",
-            srcs = [":check_srcs_rs", "//:rustfmt.toml"],
+            srcs = [":check_srcs_rs", "//:rustfmt.toml"] + native.glob(["rustfmt.toml"], allow_empty = True),
             disable_git_attribute_checks = True,
             rust = "@rules_rust//tools/upstream_wrapper:rustfmt",
             size = "small",

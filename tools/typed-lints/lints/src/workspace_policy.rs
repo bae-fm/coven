@@ -34,8 +34,8 @@ use rustc_span::{FileName, SourceFile, Span, Symbol, sym};
 use crate::owner_rules::implemented_type;
 
 /// Which crates the compile loads are the workspace's: those whose root file
-/// is inside the workspace, or inside one of the other roots the check takes
-/// with it, as asked so far.
+/// is inside the workspace (`inside`), or inside one of the other roots the
+/// check takes with it, as asked so far.
 pub(crate) struct WorkspaceCrates<'w> {
     workspace: &'w WorkspacePolicy,
     /// More workspace roots, with every link followed, whose crates count as
@@ -63,7 +63,7 @@ impl<'w> WorkspaceCrates<'w> {
                 file.is_some_and(|file| {
                     std::iter::once(&self.workspace.root)
                         .chain(self.others)
-                        .any(|root| file.starts_with(root))
+                        .any(|root| inside(root, &file))
                 })
             })
     }
@@ -158,6 +158,13 @@ impl EarlyLintPass for PolicyInput {
             cx.sess().file_depinfo.borrow_mut().insert(file);
         }
     }
+}
+
+/// Whether `file` is a file of the workspace whose root is `root`: below it,
+/// and not below its `external` folder, where a Bazel build, which compiles in
+/// the workspace's top folder, puts the third-party crates' sources.
+fn inside(root: &Path, file: &Path) -> bool {
+    file.starts_with(root) && !file.starts_with(root.join("external"))
 }
 
 /// Whether the `Cargo.toml` in `folder` has the table `table`.
@@ -275,7 +282,7 @@ impl WorkspacePolicy {
     /// remapped paths. A file the compile read that can't be found again
     /// stops the compile (`source_file`).
     pub(crate) fn holds_file(&self, tcx: TyCtxt<'_>, span: Span) -> bool {
-        self.source_file(tcx, span).is_some_and(|file| file.starts_with(&self.root))
+        self.source_file(tcx, span).is_some_and(|file| inside(&self.root, &file))
     }
 
     /// The workspace's root, with every link followed.
@@ -288,7 +295,7 @@ impl WorkspacePolicy {
     /// file, inside the workspace, whose `Cargo.toml` has a `[package]`
     /// table.
     pub(crate) fn package_folder(&self, tcx: TyCtxt<'_>, span: Span) -> Option<PathBuf> {
-        let file = self.source_file(tcx, span)?;
+        let file = self.source_file(tcx, span).filter(|file| inside(&self.root, file))?;
         file.ancestors()
             .skip(1)
             .take_while(|folder| folder.starts_with(&self.root))

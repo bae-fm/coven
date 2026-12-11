@@ -59,7 +59,12 @@ register_toolchains("@rust_toolchains//:all")
 # call).
 include("//bazel:crates.MODULE.bazel")
 
-crate = use_extension("@rules_rust//crate_universe:extensions.bzl", "crate")
+# As bazel/crates.MODULE.bazel, whose universes these annotations are of.
+crate = use_extension("@rules_rust//crate_universe:extensions.bzl", "crate", dev_dependency = True)
+
+# The typed lints' driver: the compiler's crates, clippy's source and the
+# crates.io crates it takes (tools/typed-lints).
+include("//tools/typed-lints:typed_lints.MODULE.bazel")
 
 # bindgen (libsqlite3-sys's preupdate-hook bindings) loads Xcode's libclang
 # and parses against the macOS SDK. Xcode's paths are not hermetic: they are
@@ -77,6 +82,7 @@ crate.annotation(
         "HOST_CFLAGS": "-isysroot " + MACOS_SDK,
     },
     crate = "sqlite3-parser",
+    repositories = ["crates"],
 )
 
 # .cargo/config.toml's [env]: SQLite as coven builds it.
@@ -91,6 +97,7 @@ crate.annotation(
     # sandbox, gone when the script runs. "." is the folder the script runs in.
     build_script_rustc_env = {"CARGO_MANIFEST_DIR": "."},
     crate = "libsqlite3-sys",
+    repositories = ["crates"],
 )
 
 # The Lean release every proof package's lean-toolchain file names, by

@@ -1,6 +1,6 @@
 target
 target-ra
-tools/typed-lints
+tools/typed-lints/clippy
 spec/proofs/io/.lake
 spec/proofs/merge/.lake
 spec/proofs/queue/.lake

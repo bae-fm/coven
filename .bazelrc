@@ -61,11 +61,25 @@ common:remote --jobs=64
 common:remote --remote_local_fallback=false
 common:remote --spawn_strategy=remote
 
-# The commit hook's and landing's checks (the check convention): clippy over
-# every Rust target, with clippy.toml and warnings denied, and the tests
-# tagged `check`.
-build:check --aspects=@rules_rust//rust:defs.bzl%rust_clippy_aspect
+# The commit hook's and landing's checks (the check convention): clippy with
+# the typed lints over every Rust target, with clippy.toml and warnings denied,
+# and the tests tagged `check`. The lints read the bodies of the workspace's
+# earlier crates from their metadata, so each of those compiles writes every
+# function's MIR there, as unoptimized as the lints' own compiles leave it;
+# RUSTC_BOOTSTRAP opens that unstable option to the stable toolchain. These
+# compiles are their own cache entries, apart from the plain build's.
+build:check --aspects=//tools/typed-lints:aspect.bzl%typed_lints_aspect
 build:check --output_groups=+clippy_checks
+build:check --@rules_rust//rust/settings:extra_rustc_env=RUSTC_BOOTSTRAP=1
+build:check --@rules_rust//rust/settings:per_crate_rustc_flag=crates/@-Zalways-encode-mir
+build:check --@rules_rust//rust/settings:per_crate_rustc_flag=crates/@-Zmir-opt-level=0
+build:check --@rules_rust//rust/settings:per_crate_rustc_flag=crates/@-Zmir-enable-passes=-CheckNull,-CheckAlignment
+build:check --@rules_rust//rust/settings:per_crate_rustc_flag=tools/@-Zalways-encode-mir
+build:check --@rules_rust//rust/settings:per_crate_rustc_flag=tools/@-Zmir-opt-level=0
+build:check --@rules_rust//rust/settings:per_crate_rustc_flag=tools/@-Zmir-enable-passes=-CheckNull,-CheckAlignment
+build:check --@rules_rust//rust/settings:per_crate_rustc_flag=examples/@-Zalways-encode-mir
+build:check --@rules_rust//rust/settings:per_crate_rustc_flag=examples/@-Zmir-opt-level=0
+build:check --@rules_rust//rust/settings:per_crate_rustc_flag=examples/@-Zmir-enable-passes=-CheckNull,-CheckAlignment
 build:check --@rules_rust//rust/settings:clippy.toml=//:clippy.toml
 build:check --@rules_rust//rust/settings:clippy_flag=-Dwarnings
 test:check --test_tag_filters=check
