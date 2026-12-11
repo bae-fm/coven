@@ -120,7 +120,15 @@ def _lint(ctx, crate_info, dependency_records, dependency_sources):
     )
     if crate_info.is_test:
         args.rustc_flags.add("--test")
-    args.rustc_flags.add_all(lint_flags + ctx.attr._clippy_flag[ClippyFlagsInfo].clippy_flags)
+    # As rules_rust's clippy aspect: the flags of both settings after the
+    # target's own, and warnings denied when nothing names a flag.
+    flags = (lint_flags +
+             ctx.attr._clippy_flags[ClippyFlagsInfo].clippy_flags +
+             ctx.attr._clippy_flag[ClippyFlagsInfo].clippy_flags)
+    if flags or lint_files:
+        args.rustc_flags.add_all(flags)
+    else:
+        args.rustc_flags.add("-Dwarnings")
 
     marker = ctx.actions.declare_file(ctx.label.name + ".clippy.ok", sibling = crate_info.output)
     args.process_wrapper_flags.add("--touch-file", marker)
@@ -190,6 +198,7 @@ typed_lints_aspect = aspect(
     fragments = ["cpp"],
     attrs = {
         "_clippy_flag": attr.label(default = Label("@rules_rust//rust/settings:clippy_flag")),
+        "_clippy_flags": attr.label(default = Label("@rules_rust//rust/settings:clippy_flags")),
         "_config": attr.label(
             allow_single_file = True,
             default = Label("@rules_rust//rust/settings:clippy.toml"),

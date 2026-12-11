@@ -185,11 +185,14 @@ shape_lints! {
 }
 
 /// The lint's pass: the policy's read rule, when the workspace has one.
-pub(crate) struct ReadRule {
-    setup: Option<Setup>,
-    /// Whether the crate is of a workspace with a policy, whose every compile
-    /// writes the read rule's record.
-    in_workspace: bool,
+pub(crate) enum ReadRule {
+    /// The crate is of no workspace with a policy.
+    Outside,
+    /// The workspace's policy states no read rule: the crate's compile writes
+    /// an empty record.
+    NoReadRule,
+    /// The crate is checked against the workspace's read rule.
+    Checked(Box<Setup>),
 }
 
 impl_lint_pass!(ReadRule => [
@@ -199,7 +202,7 @@ impl_lint_pass!(ReadRule => [
 ]);
 
 /// The read rule's rows, resolved in the compile.
-struct Setup {
+pub(crate) struct Setup {
     workspace: &'static WorkspacePolicy,
     rows: &'static ReadShapes,
     /// The help a row work finding gives: the rule, and what to do instead.
@@ -222,56 +225,55 @@ struct Setup {
 
 impl ReadRule {
     pub(crate) fn new(tcx: TyCtxt<'_>, workspace: Option<&'static WorkspacePolicy>) -> Self {
-        let setup = workspace.and_then(|workspace| {
-            let rows = workspace.policy.read_shapes.as_ref()?;
-            let resolve = |row: &str, paths: &std::collections::BTreeSet<String>| {
-                paths
-                    .iter()
-                    .flat_map(|path| resolve_row(tcx, row, path, PathNS::Type))
-                    .collect::<FxHashSet<_>>()
-            };
-            let live_types = resolve("read_shapes.live_query_types", &rows.live_query_types);
-            let mut read_types = resolve("read_shapes.read_types", &rows.read_types);
-            read_types.extend(live_types.iter().copied());
-            Some(Setup {
-                workspace,
+        let Some(workspace) = workspace else {
+            return Self::Outside;
+        };
+        let Some(rows) = workspace.policy.read_shapes.as_ref() else {
+            return Self::NoReadRule;
+        };
+        let resolve = |row: &str, paths: &std::collections::BTreeSet<String>| {
+            paths
+                .iter()
+                .flat_map(|path| resolve_row(tcx, row, path, PathNS::Type))
+                .collect::<FxHashSet<_>>()
+        };
+        let live_types = resolve("read_shapes.live_query_types", &rows.live_query_types);
+        let mut read_types = resolve("read_shapes.read_types", &rows.read_types);
+        read_types.extend(live_types.iter().copied());
+        Self::Checked(Box::new(Setup {
+            workspace,
+            rows,
+            row_work_help: help(
                 rows,
-                row_work_help: help(
-                    rows,
-                    "the statement filters, sorts, joins, groups, counts and sums, in the same \
-                     query or its own live query beside it; a read returns what the screen shows",
-                ),
-                statement_help: help(
-                    rows,
-                    "one statement reads what the read needs, with a join or a subquery, instead \
-                     of a statement for each row or for each key an earlier statement returned",
-                ),
-                kept_help: help(
-                    rows,
-                    "a read starts from the database every time; it keeps nothing between reads",
-                ),
-                cutoff_help: help(
-                    rows,
-                    "a read has one path; the statement picks what it returns, with no limit \
-                     that picks between two",
-                ),
-                bump_help: help(
-                    rows,
-                    "a live query runs again when what it read changes; nothing counts up to \
-                     make it run",
-                ),
-                read_types,
-                live_types,
-                statement_rows: resolve("read_shapes.statement_rows", &rows.statement_rows),
-                column_values: resolve("read_shapes.column_values", &rows.column_values),
-                value_streams: resolve("read_shapes.value_stream_types", &rows.value_stream_types),
-                request_queries: resolve(
-                    "read_shapes.request_query_types",
-                    &rows.request_query_types,
-                ),
-            })
-        });
-        Self { setup, in_workspace: workspace.is_some() }
+                "the statement filters, sorts, joins, groups, counts and sums, in the same \
+                 query or its own live query beside it; a read returns what the screen shows",
+            ),
+            statement_help: help(
+                rows,
+                "one statement reads what the read needs, with a join or a subquery, instead \
+                 of a statement for each row or for each key an earlier statement returned",
+            ),
+            kept_help: help(
+                rows,
+                "a read starts from the database every time; it keeps nothing between reads",
+            ),
+            cutoff_help: help(
+                rows,
+                "a read has one path; the statement picks what it returns, with no limit \
+                 that picks between two",
+            ),
+            bump_help: help(
+                rows,
+                "a live query runs again when what it read changes; nothing counts up to \
+                 make it run",
+            ),
+            read_types,
+            live_types,
+            statement_rows: resolve("read_shapes.statement_rows", &rows.statement_rows),
+            column_values: resolve("read_shapes.column_values", &rows.column_values),
+            value_streams: resolve("read_shapes.value_stream_types", &rows.value_stream_types),
+            request_queries: resolve("read_shapes.request_query_types", &rows.request_query_types),
+        }))
     }
 }
 
@@ -296,11 +298,10 @@ impl Setup {
 impl<'tcx> LateLintPass<'tcx> for ReadRule {
     fn check_crate(&mut self, cx: &LateContext<'tcx>) {
         let tcx = cx.tcx;
-        let Some(setup) = &self.setup else {
-            if self.in_workspace {
-                records::write(tcx, &[]);
-            }
-            return;
+        let setup = match self {
+            Self::Outside => return,
+            Self::NoReadRule => return records::write(tcx, &[]),
+            Self::Checked(setup) => setup,
         };
         let mappers = Mappers {
             tcx,
