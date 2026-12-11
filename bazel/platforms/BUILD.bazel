@@ -1,0 +1,52 @@
+load("//bazel:check_srcs.bzl", "check_srcs")
+
+package(default_visibility = ["//visibility:public"])
+
+check_srcs()
+
+# The Linux workers, with the properties NativeLink matches a worker by. The
+# host platform has none, so the Mac's actions keep .bazelrc's.
+platform(
+    name = "linux_arm64",
+    constraint_values = [
+        "@platforms//os:linux",
+        "@platforms//cpu:aarch64",
+    ],
+    exec_properties = {
+        "OSFamily": "linux",
+        "cpu_arch": "arm64",
+        "cpu_count": "1",
+        "pool": "main",
+    },
+)
+
+platform(
+    name = "linux_x86_64",
+    constraint_values = [
+        "@platforms//os:linux",
+        "@platforms//cpu:x86_64",
+    ],
+    exec_properties = {
+        "OSFamily": "linux",
+        "cpu_arch": "x86_64",
+        "cpu_count": "1",
+        "pool": "main",
+    },
+)
+
+# What a build for each Linux platform selects its platform-specific files by.
+config_setting(
+    name = "is_linux_aarch64",
+    constraint_values = [
+        "@platforms//os:linux",
+        "@platforms//cpu:aarch64",
+    ],
+)
+
+config_setting(
+    name = "is_linux_x86_64",
+    constraint_values = [
+        "@platforms//os:linux",
+        "@platforms//cpu:x86_64",
+    ],
+)

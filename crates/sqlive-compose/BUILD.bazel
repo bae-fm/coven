@@ -32,16 +32,39 @@ rust_library(
     crate_features = [
         "compiler",
     ],
-    deps = [
-        "//crates/sqlive-reads:sqlive-reads",
-        "@crates//:hex-0.4.3",
-        "@crates//:proc-macro2-1.0.107",
-        "@crates//:quote-1.0.47",
-        "@crates//:serde-1.0.230",
-        "@crates//:serde_json-1.0.157",
-        "@crates//:syn-3.0.6",
-        "@crates//:thiserror-2.0.21",
-    ],
+    deps = select({
+        "//bazel/config:dev": [
+            "//crates/sqlive-reads:sqlive-reads",
+            "@crates//:hex-0.4.3",
+            "@crates//:proc-macro2-1.0.107",
+            "@crates//:quote-1.0.47",
+            "@crates//:serde-1.0.230",
+            "@crates//:serde_json-1.0.157",
+            "@crates//:syn-3.0.6",
+            "@crates//:thiserror-2.0.21",
+        ],
+        "//bazel/config:linux_aarch64": [
+            "//crates/sqlive-reads:sqlive-reads",
+            "@crates_linux_aarch64//:hex-0.4.3",
+            "@crates_linux_aarch64//:proc-macro2-1.0.107",
+            "@crates_linux_aarch64//:quote-1.0.47",
+            "@crates_linux_aarch64//:serde-1.0.230",
+            "@crates_linux_aarch64//:serde_json-1.0.157",
+            "@crates_linux_aarch64//:syn-3.0.6",
+            "@crates_linux_aarch64//:thiserror-2.0.21",
+        ],
+        "//bazel/config:linux_x86_64": [
+            "//crates/sqlive-reads:sqlive-reads",
+            "@crates_linux_x86_64//:hex-0.4.3",
+            "@crates_linux_x86_64//:proc-macro2-1.0.107",
+            "@crates_linux_x86_64//:quote-1.0.47",
+            "@crates_linux_x86_64//:serde-1.0.230",
+            "@crates_linux_x86_64//:serde_json-1.0.157",
+            "@crates_linux_x86_64//:syn-3.0.6",
+            "@crates_linux_x86_64//:thiserror-2.0.21",
+        ],
+        "//conditions:default": [],
+    }),
     proc_macro_deps = [
         "//crates/sqlive-compose-macros:sqlive-compose-macros",
     ],
@@ -98,6 +121,10 @@ rust_library(
     lint_config = ":lints",
     exec_properties = {"cpu_count": "4"},
     tags = ["manual", "noclippy"],
+    target_compatible_with = select({
+        "//bazel/config:dev": [],
+        "//conditions:default": ["@platforms//:incompatible"],
+    }),
 )
 
 rust_test(
@@ -154,6 +181,10 @@ rust_library(
     lint_config = ":lints",
     exec_properties = {"cpu_count": "4"},
     tags = ["manual", "noclippy"],
+    target_compatible_with = select({
+        "//bazel/config:dev": [],
+        "//conditions:default": ["@platforms//:incompatible"],
+    }),
 )
 
 rust_doc(

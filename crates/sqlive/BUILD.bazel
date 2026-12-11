@@ -36,16 +36,39 @@ rust_library(
         "profiles",
         "test-utils",
     ],
-    deps = [
-        "//crates/panic-as-error:panic-as-error",
-        "//crates/sqlive-reads:sqlive-reads",
-        "@crates//:futures-lite-2.6.1",
-        "@crates//:rusqlite-0.42.0",
-        "@crates//:sqlite3-parser-0.17.0",
-        "@crates//:thiserror-2.0.21",
-        "@crates//:tokio-1.54.1",
-        "@crates//:tracing-0.1.44",
-    ],
+    deps = select({
+        "//bazel/config:dev": [
+            "//crates/panic-as-error:panic-as-error",
+            "//crates/sqlive-reads:sqlive-reads",
+            "@crates//:futures-lite-2.6.1",
+            "@crates//:rusqlite-0.42.0",
+            "@crates//:sqlite3-parser-0.17.0",
+            "@crates//:thiserror-2.0.21",
+            "@crates//:tokio-1.54.1",
+            "@crates//:tracing-0.1.44",
+        ],
+        "//bazel/config:linux_aarch64": [
+            "//crates/panic-as-error:panic-as-error",
+            "//crates/sqlive-reads:sqlive-reads",
+            "@crates_linux_aarch64//:futures-lite-2.6.1",
+            "@crates_linux_aarch64//:rusqlite-0.42.0",
+            "@crates_linux_aarch64//:sqlite3-parser-0.17.0",
+            "@crates_linux_aarch64//:thiserror-2.0.21",
+            "@crates_linux_aarch64//:tokio-1.54.1",
+            "@crates_linux_aarch64//:tracing-0.1.44",
+        ],
+        "//bazel/config:linux_x86_64": [
+            "//crates/panic-as-error:panic-as-error",
+            "//crates/sqlive-reads:sqlive-reads",
+            "@crates_linux_x86_64//:futures-lite-2.6.1",
+            "@crates_linux_x86_64//:rusqlite-0.42.0",
+            "@crates_linux_x86_64//:sqlite3-parser-0.17.0",
+            "@crates_linux_x86_64//:thiserror-2.0.21",
+            "@crates_linux_x86_64//:tokio-1.54.1",
+            "@crates_linux_x86_64//:tracing-0.1.44",
+        ],
+        "//conditions:default": [],
+    }),
     proc_macro_deps = [],
     aliases = {},
     lint_config = ":lints",
@@ -58,12 +81,27 @@ rust_test(
         "profiles",
         "test-utils",
     ],
-    deps = [
-        "@crates//:rusqlite-0.42.0",
-        "@crates//:serde_json-1.0.157",
-        "@crates//:tempfile-3.27.0",
-        "@crates//:tokio-1.54.1",
-    ],
+    deps = select({
+        "//bazel/config:dev": [
+            "@crates//:rusqlite-0.42.0",
+            "@crates//:serde_json-1.0.157",
+            "@crates//:tempfile-3.27.0",
+            "@crates//:tokio-1.54.1",
+        ],
+        "//bazel/config:linux_aarch64": [
+            "@crates_linux_aarch64//:rusqlite-0.42.0",
+            "@crates_linux_aarch64//:serde_json-1.0.157",
+            "@crates_linux_aarch64//:tempfile-3.27.0",
+            "@crates_linux_aarch64//:tokio-1.54.1",
+        ],
+        "//bazel/config:linux_x86_64": [
+            "@crates_linux_x86_64//:rusqlite-0.42.0",
+            "@crates_linux_x86_64//:serde_json-1.0.157",
+            "@crates_linux_x86_64//:tempfile-3.27.0",
+            "@crates_linux_x86_64//:tokio-1.54.1",
+        ],
+        "//conditions:default": [],
+    }),
     proc_macro_deps = [],
     aliases = {},
     data = [
@@ -78,12 +116,27 @@ rust_test(
 rust_doc_test(
     name = "doc_tests",
     crate = ":sqlive",
-    deps = [
-        "@crates//:rusqlite-0.42.0",
-        "@crates//:serde_json-1.0.157",
-        "@crates//:tempfile-3.27.0",
-        "@crates//:tokio-1.54.1",
-    ],
+    deps = select({
+        "//bazel/config:dev": [
+            "@crates//:rusqlite-0.42.0",
+            "@crates//:serde_json-1.0.157",
+            "@crates//:tempfile-3.27.0",
+            "@crates//:tokio-1.54.1",
+        ],
+        "//bazel/config:linux_aarch64": [
+            "@crates_linux_aarch64//:rusqlite-0.42.0",
+            "@crates_linux_aarch64//:serde_json-1.0.157",
+            "@crates_linux_aarch64//:tempfile-3.27.0",
+            "@crates_linux_aarch64//:tokio-1.54.1",
+        ],
+        "//bazel/config:linux_x86_64": [
+            "@crates_linux_x86_64//:rusqlite-0.42.0",
+            "@crates_linux_x86_64//:serde_json-1.0.157",
+            "@crates_linux_x86_64//:tempfile-3.27.0",
+            "@crates_linux_x86_64//:tokio-1.54.1",
+        ],
+        "//conditions:default": [],
+    }),
     size = "medium",
 )
 
@@ -114,18 +167,37 @@ rust_library(
     aliases = {},
     lint_config = ":lints",
     tags = ["manual", "noclippy"],
+    target_compatible_with = select({
+        "//bazel/config:dev": [],
+        "//conditions:default": ["@platforms//:incompatible"],
+    }),
 )
 
 rust_test(
     name = "unit_tests_no_features",
     crate = ":sqlive_no_features",
     crate_features = [],
-    deps = [
-        "@crates//:rusqlite-0.42.0",
-        "@crates//:serde_json-1.0.157",
-        "@crates//:tempfile-3.27.0",
-        "@crates//:tokio-1.54.1",
-    ],
+    deps = select({
+        "//bazel/config:dev": [
+            "@crates//:rusqlite-0.42.0",
+            "@crates//:serde_json-1.0.157",
+            "@crates//:tempfile-3.27.0",
+            "@crates//:tokio-1.54.1",
+        ],
+        "//bazel/config:linux_aarch64": [
+            "@crates_linux_aarch64//:rusqlite-0.42.0",
+            "@crates_linux_aarch64//:serde_json-1.0.157",
+            "@crates_linux_aarch64//:tempfile-3.27.0",
+            "@crates_linux_aarch64//:tokio-1.54.1",
+        ],
+        "//bazel/config:linux_x86_64": [
+            "@crates_linux_x86_64//:rusqlite-0.42.0",
+            "@crates_linux_x86_64//:serde_json-1.0.157",
+            "@crates_linux_x86_64//:tempfile-3.27.0",
+            "@crates_linux_x86_64//:tokio-1.54.1",
+        ],
+        "//conditions:default": [],
+    }),
     proc_macro_deps = [],
     aliases = {},
     data = [
@@ -141,12 +213,27 @@ rust_test(
 rust_doc_test(
     name = "doc_tests_no_features",
     crate = ":sqlive_no_features",
-    deps = [
-        "@crates//:rusqlite-0.42.0",
-        "@crates//:serde_json-1.0.157",
-        "@crates//:tempfile-3.27.0",
-        "@crates//:tokio-1.54.1",
-    ],
+    deps = select({
+        "//bazel/config:dev": [
+            "@crates//:rusqlite-0.42.0",
+            "@crates//:serde_json-1.0.157",
+            "@crates//:tempfile-3.27.0",
+            "@crates//:tokio-1.54.1",
+        ],
+        "//bazel/config:linux_aarch64": [
+            "@crates_linux_aarch64//:rusqlite-0.42.0",
+            "@crates_linux_aarch64//:serde_json-1.0.157",
+            "@crates_linux_aarch64//:tempfile-3.27.0",
+            "@crates_linux_aarch64//:tokio-1.54.1",
+        ],
+        "//bazel/config:linux_x86_64": [
+            "@crates_linux_x86_64//:rusqlite-0.42.0",
+            "@crates_linux_x86_64//:serde_json-1.0.157",
+            "@crates_linux_x86_64//:tempfile-3.27.0",
+            "@crates_linux_x86_64//:tokio-1.54.1",
+        ],
+        "//conditions:default": [],
+    }),
     size = "medium",
     tags = ["ci-only", "noclippy"],
 )
@@ -178,6 +265,10 @@ rust_library(
     aliases = {},
     lint_config = ":lints",
     tags = ["manual", "noclippy"],
+    target_compatible_with = select({
+        "//bazel/config:dev": [],
+        "//conditions:default": ["@platforms//:incompatible"],
+    }),
 )
 
 rust_doc(

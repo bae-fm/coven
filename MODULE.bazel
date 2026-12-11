@@ -5,6 +5,7 @@ module(name = "coven")
 bazel_dep(name = "apple_support", version = "2.13.0")
 bazel_dep(name = "rules_rust", version = "0.75.0")
 bazel_dep(name = "platforms", version = "1.1.0")
+bazel_dep(name = "toolchains_llvm", version = "1.14.0")
 bazel_dep(name = "rules_cc", version = "0.2.29")
 bazel_dep(name = "bazel_skylib", version = "1.9.2")
 bazel_dep(name = "rules_python", version = "2.5.2")
@@ -28,6 +29,83 @@ use_repo(apple_cc_configure, "local_config_apple_cc", "local_config_apple_cc_too
 
 register_toolchains("@local_config_apple_cc_toolchains//:all")
 
+# The Mac first, since a step runs on the first platform that has its
+# toolchains: Linux takes only the steps whose toolchains run nowhere else, and
+# every step of a build with `--config=box` (.bazelrc), which names it first.
+# The host platform goes by the label Bazel itself appends it under: by
+# another, Bazel lists it twice and crashes.
+register_execution_platforms(
+    "@bazel_tools//tools:host_platform",
+    "//bazel/platforms:linux_arm64",
+    "//bazel/platforms:linux_x86_64",
+)
+
+# The C toolchain for Linux targets, which Xcode's is not for: clang and lld
+# against a pinned Debian sysroot, run on Linux. Only the targets for Linux
+# are registered, so Xcode's stays the one toolchain for Apple targets.
+http_archive = use_repo_rule("@bazel_tools//tools/build_defs/repo:http.bzl", "http_archive")
+
+# Chromium's bullseye sysroots, which its server names by checksum.
+[
+    http_archive(
+        name = "linux_%s_sysroot" % name,
+        # The systemd units, which nothing compiles or links against, have
+        # names that are no Bazel labels (they hold a backslash).
+        build_file_content = """filegroup(
+    name = "sysroot",
+    srcs = glob(
+        ["*/**"],
+        exclude = ["lib/systemd/**"],
+    ),
+    visibility = ["//visibility:public"],
+)""",
+        sha256 = sha256,
+        type = "tar.xz",
+        url = "https://commondatastorage.googleapis.com/chrome-linux-sysroot/" + sha256,
+    )
+    for name, sha256 in [
+        ("arm64", "278c36fe3a785d7f89fbe3f46956899a3bd49fe665f68dc667d6f626a951fcd6"),
+        ("x86_64", "f851add76bdae472fb6c94b4f920bc4a132d85ac607951391297f636af7e934e"),
+    ]
+]
+
+llvm = use_extension("@toolchains_llvm//toolchain/extensions:llvm.bzl", "llvm")
+
+[
+    (
+        llvm.toolchain(
+            name = "llvm_linux_" + arch,
+            distribution = distribution,
+            exec_arch = arch,
+            exec_os = "linux",
+            llvm_version = "22.1.8",
+            # The sysroot has libstdc++.so and no libstdc++.a, which the
+            # toolchain's default links.
+            stdlib = {"linux-" + arch: "dynamic-stdc++"},
+            # A build script's cc-rs compile links its program in the same
+            # command, and clang looks for `ld`, which a worker lacks: lld,
+            # which the distribution carries.
+            extra_compile_flags = {"linux-" + arch: ["-fuse-ld=lld", "-Wno-unused-command-line-argument"]},
+        ),
+        llvm.sysroot(
+            name = "llvm_linux_" + arch,
+            label = "@linux_%s_sysroot//:sysroot" % sysroot,
+            targets = ["linux-" + arch],
+        ),
+    )
+    for arch, sysroot, distribution in [
+        ("aarch64", "arm64", "LLVM-22.1.8-Linux-ARM64.tar.xz"),
+        ("x86_64", "x86_64", "LLVM-22.1.8-Linux-X64.tar.xz"),
+    ]
+]
+
+use_repo(llvm, "llvm_linux_aarch64", "llvm_linux_x86_64")
+
+register_toolchains(
+    "@llvm_linux_aarch64//:cc-toolchain-aarch64-linux",
+    "@llvm_linux_x86_64//:cc-toolchain-x86_64-linux",
+)
+
 # rust-toolchain.toml's channel, pinned by checksum. bae's MODULE.bazel pins
 # the same release.
 rust = use_extension("@rules_rust//rust:extensions.bzl", "rust")
@@ -37,6 +115,18 @@ rust.toolchain(
     # //:format and the format tests format as rust-toolchain.toml's does.
     rustfmt_version = "1.100.1",
     sha256s = {
+        "cargo-1.100.1-aarch64-unknown-linux-gnu.tar.xz": "c1996df187de68a3b637a211424ad17988c78eed483199067333081f38989ee9",
+        "clippy-1.100.1-aarch64-unknown-linux-gnu.tar.xz": "36a39a923464d01444ec50b61704abbeefff2f226ad1b0b12e3081f6852aad9c",
+        "llvm-tools-1.100.1-aarch64-unknown-linux-gnu.tar.xz": "9d5ffafd47bbdc409ec6e8ae7c8ed12f9b056da495d4af9d1d0ebd9f7e6ca9fa",
+        "rust-std-1.100.1-aarch64-unknown-linux-gnu.tar.xz": "0d3133492cb063e54073458f05dc59d7ec05a944f6942f47854b6aef74b6ec26",
+        "rustc-1.100.1-aarch64-unknown-linux-gnu.tar.xz": "1c195c642704e29d908f784e4df6b3fd90bc792f8ac8a1b222b1dfa36c8f9e40",
+        "rustfmt-1.100.1-aarch64-unknown-linux-gnu.tar.xz": "c6a64e6b7fd254fb1aa30c64dc41df583f55a3366f42831b1a2d3103701eeea4",
+        "cargo-1.100.1-x86_64-unknown-linux-gnu.tar.xz": "f0a81f7ea2e3238e85fadb3b9f5bc03111ed368697a04dd350567f6ed836d638",
+        "clippy-1.100.1-x86_64-unknown-linux-gnu.tar.xz": "b52b5e99cefde12a46f861c39f335a4fc441e5c56bddf1f4884536ebf29a6fd7",
+        "llvm-tools-1.100.1-x86_64-unknown-linux-gnu.tar.xz": "0b5daa0ac9606041741552495a5bd8824623afe723a05d7f5deb657264c696bd",
+        "rust-std-1.100.1-x86_64-unknown-linux-gnu.tar.xz": "27c6ff8ce7d6a968dc98c74e0c214a92a1e7b61d7c2b027189040bc649a4bdc1",
+        "rustc-1.100.1-x86_64-unknown-linux-gnu.tar.xz": "e8e8f0a79da23a7526aea34f2da59e96ea8f51e4ef5e5a3831f71f41e63a495e",
+        "rustfmt-1.100.1-x86_64-unknown-linux-gnu.tar.xz": "26c96dbf9253c9be9c340233d91ca9e385095335fd8a97a2698373e188620461",
         "cargo-1.100.1-aarch64-apple-darwin.tar.xz": "cac3f5071773bce283547d7077c6503762d416f30eaf6cfdb0fca7664bd1887f",
         "clippy-1.100.1-aarch64-apple-darwin.tar.xz": "0eb73a6b5b7c6cbf44da39f0da017b23442a500b4ba565ea880af48df10bde82",
         "llvm-tools-1.100.1-aarch64-apple-darwin.tar.xz": "82033b7ab7a1dfbf4a34e7520cc8d1c743561db5ddd26b0c555bf624dc30790f",
@@ -46,7 +136,11 @@ rust.toolchain(
     },
     versions = ["1.100.1"],
 )
-use_repo(rust, "rust_toolchains")
+use_repo(
+    rust,
+    "rust_macos_aarch64__aarch64-apple-darwin__stable_tools",
+    "rust_toolchains",
+)
 
 register_toolchains("@rust_toolchains//:all")
 
@@ -95,6 +189,34 @@ crate.annotation(
     repositories = ["crates"],
 )
 
+# The same crates in each Linux universe, which a build for Linux compiles with
+# the Linux toolchains of the module above: libclang, its headers and the
+# sysroot come from them as inputs of the build script, which no apparent name
+# reaches from a crate's repository, at the folders the repositories have in
+# the execution root.
+[
+    crate.annotation(
+        build_script_data = [
+            "@@+http_archive+linux_%s_sysroot//:sysroot" % sysroot,
+            "@@toolchains_llvm++llvm+llvm_linux_%s_llvm//:include" % arch,
+            "@@toolchains_llvm++llvm+llvm_linux_%s_llvm//:libclang" % arch,
+            "@@toolchains_llvm++llvm+llvm_linux_%s_llvm//:runtime_shared_libraries" % arch,
+        ],
+        build_script_env = {
+            "BINDGEN_EXTRA_CLANG_ARGS": "--target=%s-unknown-linux-gnu --sysroot=$${pwd}/external/+http_archive+linux_%s_sysroot -resource-dir $${pwd}/external/toolchains_llvm++llvm+llvm_linux_%s_llvm/lib/clang/22" % (arch, sysroot, arch),
+            "LIBCLANG_PATH": "$${pwd}/external/toolchains_llvm++llvm+llvm_linux_%s_llvm/lib" % arch,
+            "LIBSQLITE3_FLAGS": "SQLITE_DEFAULT_MEMSTATUS=0 -USQLITE_TEMP_STORE -DSQLITE_TEMP_STORE=1 -DSQLITE_STMTJRNL_SPILL=126976 -DSQLITE_ENABLE_MEMORY_MANAGEMENT -DSQLITE_MAX_EXPR_DEPTH=4000",
+        },
+        build_script_rustc_env = {"CARGO_MANIFEST_DIR": "."},
+        crate = "libsqlite3-sys",
+        repositories = ["crates_linux_" + arch],
+    )
+    for arch, sysroot in [
+        ("aarch64", "arm64"),
+        ("x86_64", "x86_64"),
+    ]
+]
+
 # The Lean release every proof package's lean-toolchain file names, by
 # checksum of its darwin_aarch64 tarball, and the packages' import graph
 # (bazel/lean_extension.bzl).
@@ -114,9 +236,22 @@ lean.toolchain(
 )
 use_repo(lean, "lean_graph", "lean_toolchain")
 
-http_archive = use_repo_rule("@bazel_tools//tools/build_defs/repo:http.bzl", "http_archive")
+# cargo-deny, at the version CI installs (.github/workflows/ci.yml), for the
+# Macs and for Linux (`--config=box` in .bazelrc).
+[
+    http_archive(
+        name = "cargo_deny_linux_" + arch,
+        build_file_content = 'exports_files(["cargo-deny"])',
+        sha256 = sha256,
+        strip_prefix = "cargo-deny-0.19.9-%s-unknown-linux-musl" % arch,
+        url = "https://github.com/EmbarkStudios/cargo-deny/releases/download/0.19.9/cargo-deny-0.19.9-%s-unknown-linux-musl.tar.gz" % arch,
+    )
+    for arch, sha256 in [
+        ("aarch64", "32580dcc2bc13fbeeb7c50edc38ef99c3b9ce9569a1d07a96e11b3b941f3e72e"),
+        ("x86_64", "f1f8eedc2a3ac297c540873f93785d4104b102c0079506b2a6b3221b7ec956af"),
+    ]
+]
 
-# cargo-deny, at the version CI installs (.github/workflows/ci.yml).
 http_archive(
     name = "cargo_deny",
     build_file_content = 'exports_files(["cargo-deny"])',

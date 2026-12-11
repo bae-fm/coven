@@ -1,0 +1,38 @@
+# Written by coven's tools/bazel-build-gen/gen.py from the Cargo manifests; do not edit.
+
+load("@bazel_skylib//rules:common_settings.bzl", "string_flag")
+load("//bazel:check_srcs.bzl", "check_srcs")
+
+package(default_visibility = ["//visibility:public"])
+
+# The cargo command whose resolution the Rust crates build with: the
+# first, dev, is the workspace's tests.
+string_flag(
+    name = "bridge",
+    build_setting_default = "dev",
+    values = [
+        "dev",
+        "linux_aarch64",
+        "linux_x86_64",
+    ],
+)
+
+# cargo test --workspace --all-features on this Mac
+config_setting(
+    name = "dev",
+    flag_values = {":bridge": "dev"},
+)
+
+# cargo test --workspace --all-features on Linux for aarch64
+config_setting(
+    name = "linux_aarch64",
+    flag_values = {":bridge": "linux_aarch64"},
+)
+
+# cargo test --workspace --all-features on Linux for x86_64
+config_setting(
+    name = "linux_x86_64",
+    flag_values = {":bridge": "linux_x86_64"},
+)
+
+check_srcs()

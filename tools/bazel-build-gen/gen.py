@@ -89,6 +89,10 @@ class Config:
     # The folder of the universe's generated manifest, for a universe other
     # than the workspace's own.
     universe_folder: str = ""
+    # Whether the configuration builds the workspace's tests too, as the first
+    # one does: each test target then selects its attributes on the
+    # configurations that test.
+    tests: bool = False
 
 
 @dataclass
@@ -182,6 +186,7 @@ _settings = runpy.run_path(str(CONFIG_FILE), init_globals={"Config": Config, "Va
 S = Settings(**{k: v for k, v in _settings.items() if k in Settings.__dataclass_fields__})
 CONFIGS = S.CONFIGS
 DEV = CONFIGS[0]
+TEST_CONFIGS = [c for c in CONFIGS if c is DEV or c.tests]
 
 
 def run(args, env=None):
@@ -580,6 +585,15 @@ def by_config(values, indent, default=None):
     return "\n".join(lines)
 
 
+def by_test_config(values, default):
+    """A select over the configurations that test, or the value itself when
+    only the first does. values maps a configuration's name to a rendered
+    value."""
+    if len(TEST_CONFIGS) == 1:
+        return values[DEV.name].replace("\n    ", "\n")
+    return by_config(values, 4, default)
+
+
 def compatibility(configs_building):
     if len(configs_building) == len(CONFIGS):
         return None
@@ -744,12 +758,13 @@ def check_srcs_call():
     return f"{S.CHECK_SRCS_LOAD[1]}()\n"
 
 
-def test_data(name, dev):
+def test_data(name, builds):
     labels = {'":files"'} | {json.dumps(label) for label in S.TEST_DATA_ALL}
-    for kind in ("normal", "dev"):
-        for package_id, _ in dev.deps[kind]:
-            if package_id in MEMBER_IDS:
-                labels.add(json.dumps(member_label(PACKAGES[package_id]["name"], "files")))
+    for build in builds:
+        for kind in ("normal", "dev"):
+            for package_id, _ in build.deps[kind]:
+                if package_id in MEMBER_IDS:
+                    labels.add(json.dumps(member_label(PACKAGES[package_id]["name"], "files")))
     labels |= {json.dumps(label) for label in S.TEST_DATA.get(name, [])}
     return starlark_list(sorted(labels), 4)
 
@@ -927,6 +942,8 @@ class Package:
         self.bins = [t for t in self.package["targets"] if t["kind"] == ["bin"]]
         self.tests = [t for t in self.package["targets"] if t["kind"] == ["test"]]
         self.dev = builds[DEV.name].get(name)
+        self.tested = {c.name: builds[c.name][name] for c in TEST_CONFIGS if name in builds[c.name]}
+        self.tests_compatible = compatibility(set(self.tested))
         configs_building = {c.name for c in CONFIGS if name in builds[c.name]}
         self.compatible = compatibility(configs_building)
         self.dev_only = compatibility({DEV.name})
@@ -1120,20 +1137,37 @@ class Package:
             "rust_test",
             attrs
             + [
-                ("data", test_data(self.name, self.dev)),
+                ("data", test_data(self.name, list(self.tested.values()))),
                 ("env", test_env(self.name)),
                 ("rustc_flags", test_rustc_flags(target)),
                 ("lint_config", '":lints"'),
                 ("size", json.dumps(S.TEST_SIZES.get(self.name, S.TEST_SIZE))),
                 ("tags", tags),
-                ("target_compatible_with", self.dev_only),
+                ("target_compatible_with", self.tests_compatible),
             ],
         )
 
+    def test_attrs(self, kinds, features, extra_deps=()):
+        """The crate_features, deps, proc_macro_deps and aliases of a test
+        target whose dependencies are the member's of `kinds`, selected on the
+        configurations that test when there are several. `features` is None
+        for the features each configuration's build turns on."""
+        values = {"crate_features": {}, "deps": {}, "proc_macro_deps": {}, "aliases": {}}
+        for config in TEST_CONFIGS:
+            build = self.tested.get(config.name)
+            if build is None:
+                continue
+            entries = [e for kind in kinds for e in build.deps[kind] if e[0] != self.package["id"]]
+            d, m, a = split_deps(entries, lambda p, c=config: dep_label(c, p))
+            values["crate_features"][config.name] = features_list(build.features if features is None else features, 8)
+            values["deps"][config.name] = starlark_list(sorted(set(d + list(extra_deps))), 8)
+            values["proc_macro_deps"][config.name] = starlark_list(m, 8)
+            values["aliases"][config.name] = render_aliases(a)
+        defaults = {"crate_features": "[]", "deps": "[]", "proc_macro_deps": "[]", "aliases": "{}"}
+        return {key: by_test_config(values[key], defaults[key]) for key in values}
+
     def unit_tests(self, target, crate, features, tags=None):
-        d, m, a = split_deps(
-            [e for e in self.dev.deps["dev"] if e[0] != self.package["id"]], lambda p: dep_label(DEV, p)
-        )
+        attrs = self.test_attrs(["dev"], features)
         return self.test_rule(
             target,
             [
@@ -1144,20 +1178,16 @@ class Package:
                 ("exec_properties", exec_properties(self.name, "unit_tests")),
                 # rust_test takes its crate's sources and dependencies, not
                 # its features.
-                ("crate_features", features_list(features, 4)),
-                ("deps", starlark_list(d, 4)),
-                ("proc_macro_deps", starlark_list(m, 4)),
-                ("aliases", render_aliases(a)),
+                ("crate_features", attrs["crate_features"]),
+                ("deps", attrs["deps"]),
+                ("proc_macro_deps", attrs["proc_macro_deps"]),
+                ("aliases", attrs["aliases"]),
             ],
             tags,
         )
 
     def integration_test(self, target, test, features, lib_label, extra_deps, tags=None):
-        entries = [e for kind in ("normal", "dev") for e in self.dev.deps[kind] if e[0] != self.package["id"]]
-        d, m, a = split_deps(entries, lambda p: dep_label(DEV, p))
-        if lib_label:
-            d = sorted(set(d + [lib_label]))
-        d = d + extra_deps
+        attrs = self.test_attrs(["normal", "dev"], features, ([lib_label] if lib_label else []) + list(extra_deps))
         return self.test_rule(
             target,
             [
@@ -1169,28 +1199,33 @@ class Package:
                 ("version", json.dumps(self.package["version"])),
                 ("compile_data", compile_data(self.included.integration_tests)),
                 ("rustc_env", json.dumps({"CARGO_PKG_NAME": self.name})),
-                ("crate_features", features_list(features, 4)),
-                ("deps", starlark_list(d, 4)),
-                ("proc_macro_deps", starlark_list(m, 4)),
-                ("aliases", render_aliases(a)),
+                ("crate_features", attrs["crate_features"]),
+                ("deps", attrs["deps"]),
+                ("proc_macro_deps", attrs["proc_macro_deps"]),
+                ("aliases", attrs["aliases"]),
             ],
             tags,
         )
 
     def doc_tests(self, target, crate, tags=None):
         self.load("@rules_rust//rust:defs.bzl", "rust_doc_test")
-        d, m, a = split_deps(
-            [e for e in self.dev.deps["dev"] if e[0] != self.package["id"]], lambda p: dep_label(DEV, p)
-        )
+        deps = {}
+        for config in TEST_CONFIGS:
+            build = self.tested.get(config.name)
+            if build is not None:
+                d, m, _ = split_deps(
+                    [e for e in build.deps["dev"] if e[0] != self.package["id"]], lambda p, c=config: dep_label(c, p)
+                )
+                deps[config.name] = starlark_list(d + m, 8)
         return rule(
             "rust_doc_test",
             [
                 ("name", json.dumps(target)),
                 ("crate", json.dumps(":" + crate)),
-                ("deps", starlark_list(d + m, 4)),
+                ("deps", by_test_config(deps, "[]")),
                 ("size", '"medium"'),
                 ("tags", tags),
-                ("target_compatible_with", self.dev_only),
+                ("target_compatible_with", self.tests_compatible),
             ],
         )
 
@@ -1244,16 +1279,16 @@ class Package:
         script = ['":build_script"'] if self.build_script else []
         self_label = f'":{name}"' if self.lib else None
         if self.lib:
-            self.body.append(self.unit_tests("unit_tests", name, dev.features))
+            self.body.append(self.unit_tests("unit_tests", name, None))
             if S.DOC_TESTS and "proc-macro" not in self.lib["kind"]:
                 self.body.append(self.doc_tests("doc_tests", name))
         # A binary's own tests, which cargo test runs as it runs a library's.
         for target in self.bins if S.BINARY_TESTS else []:
             test = "unit_tests" if not self.lib and len(self.bins) == 1 else f"{target['name']}_unit_tests"
-            self.body.append(self.unit_tests(test, target["name"], dev.features))
+            self.body.append(self.unit_tests(test, target["name"], None))
         for test in self.tests:
             if set(test.get("required-features", [])) <= set(dev.features):
-                self.body.append(self.integration_test("test_" + test["name"], test, dev.features, self_label, script))
+                self.body.append(self.integration_test("test_" + test["name"], test, None, self_label, script))
         if self.feature_off is None or not self.lib:
             return
         # The crate again without its features, its member dependencies as the

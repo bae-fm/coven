@@ -32,11 +32,24 @@ rust_library(
     crate_features = [
         "test-utils",
     ],
-    deps = [
-        "//crates/coven-foundation:coven-foundation",
-        "@crates//:rusqlite-0.42.0",
-        "@crates//:thiserror-2.0.21",
-    ],
+    deps = select({
+        "//bazel/config:dev": [
+            "//crates/coven-foundation:coven-foundation",
+            "@crates//:rusqlite-0.42.0",
+            "@crates//:thiserror-2.0.21",
+        ],
+        "//bazel/config:linux_aarch64": [
+            "//crates/coven-foundation:coven-foundation",
+            "@crates_linux_aarch64//:rusqlite-0.42.0",
+            "@crates_linux_aarch64//:thiserror-2.0.21",
+        ],
+        "//bazel/config:linux_x86_64": [
+            "//crates/coven-foundation:coven-foundation",
+            "@crates_linux_x86_64//:rusqlite-0.42.0",
+            "@crates_linux_x86_64//:thiserror-2.0.21",
+        ],
+        "//conditions:default": [],
+    }),
     proc_macro_deps = [],
     aliases = {},
     lint_config = ":lints",
@@ -48,10 +61,21 @@ rust_test(
     crate_features = [
         "test-utils",
     ],
-    deps = [
-        "@crates//:serde_json-1.0.157",
-        "@crates//:uuid-1.27.0",
-    ],
+    deps = select({
+        "//bazel/config:dev": [
+            "@crates//:serde_json-1.0.157",
+            "@crates//:uuid-1.27.0",
+        ],
+        "//bazel/config:linux_aarch64": [
+            "@crates_linux_aarch64//:serde_json-1.0.157",
+            "@crates_linux_aarch64//:uuid-1.27.0",
+        ],
+        "//bazel/config:linux_x86_64": [
+            "@crates_linux_x86_64//:serde_json-1.0.157",
+            "@crates_linux_x86_64//:uuid-1.27.0",
+        ],
+        "//conditions:default": [],
+    }),
     proc_macro_deps = [],
     aliases = {},
     data = [
@@ -65,10 +89,21 @@ rust_test(
 rust_doc_test(
     name = "doc_tests",
     crate = ":coven-merge",
-    deps = [
-        "@crates//:serde_json-1.0.157",
-        "@crates//:uuid-1.27.0",
-    ],
+    deps = select({
+        "//bazel/config:dev": [
+            "@crates//:serde_json-1.0.157",
+            "@crates//:uuid-1.27.0",
+        ],
+        "//bazel/config:linux_aarch64": [
+            "@crates_linux_aarch64//:serde_json-1.0.157",
+            "@crates_linux_aarch64//:uuid-1.27.0",
+        ],
+        "//bazel/config:linux_x86_64": [
+            "@crates_linux_x86_64//:serde_json-1.0.157",
+            "@crates_linux_x86_64//:uuid-1.27.0",
+        ],
+        "//conditions:default": [],
+    }),
     size = "medium",
 )
 
@@ -83,14 +118,33 @@ rust_test(
     crate_features = [
         "test-utils",
     ],
-    deps = [
-        "//crates/coven-foundation:coven-foundation",
-        ":coven-merge",
-        "@crates//:rusqlite-0.42.0",
-        "@crates//:serde_json-1.0.157",
-        "@crates//:thiserror-2.0.21",
-        "@crates//:uuid-1.27.0",
-    ],
+    deps = select({
+        "//bazel/config:dev": [
+            "//crates/coven-foundation:coven-foundation",
+            ":coven-merge",
+            "@crates//:rusqlite-0.42.0",
+            "@crates//:serde_json-1.0.157",
+            "@crates//:thiserror-2.0.21",
+            "@crates//:uuid-1.27.0",
+        ],
+        "//bazel/config:linux_aarch64": [
+            "//crates/coven-foundation:coven-foundation",
+            ":coven-merge",
+            "@crates_linux_aarch64//:rusqlite-0.42.0",
+            "@crates_linux_aarch64//:serde_json-1.0.157",
+            "@crates_linux_aarch64//:thiserror-2.0.21",
+            "@crates_linux_aarch64//:uuid-1.27.0",
+        ],
+        "//bazel/config:linux_x86_64": [
+            "//crates/coven-foundation:coven-foundation",
+            ":coven-merge",
+            "@crates_linux_x86_64//:rusqlite-0.42.0",
+            "@crates_linux_x86_64//:serde_json-1.0.157",
+            "@crates_linux_x86_64//:thiserror-2.0.21",
+            "@crates_linux_x86_64//:uuid-1.27.0",
+        ],
+        "//conditions:default": [],
+    }),
     proc_macro_deps = [],
     aliases = {},
     data = [
@@ -120,6 +174,10 @@ rust_library(
     aliases = {},
     lint_config = ":lints",
     tags = ["manual", "noclippy"],
+    target_compatible_with = select({
+        "//bazel/config:dev": [],
+        "//conditions:default": ["@platforms//:incompatible"],
+    }),
 )
 
 rust_doc(

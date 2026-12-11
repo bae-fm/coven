@@ -1,8 +1,10 @@
-"""//:format's program: bazel/format.py with the registered Rust toolchain's
-rustfmt, cargo and rustc, and the BUILD generator."""
+"""//:format's program: bazel/format.py with the Mac's Rust toolchain's
+rustfmt, cargo and rustc, and the BUILD generator. The program runs on the Mac
+in a `--config=box` build too, which compiles for Linux, so it names that
+toolchain rather than resolving one."""
 
 def _format_impl(ctx):
-    toolchain = ctx.toolchains["@rules_rust//rust:toolchain_type"]
+    toolchain = ctx.attr.toolchain[platform_common.ToolchainInfo]
     tool = ctx.attr.tool[DefaultInfo]
     script = ctx.actions.declare_file(ctx.label.name + ".sh")
 
@@ -35,9 +37,13 @@ def _format_impl(ctx):
 format_binary = rule(
     implementation = _format_impl,
     executable = True,
+    exec_compatible_with = ["@platforms//os:macos"],
     attrs = {
         "generator": attr.label(allow_single_file = True, mandatory = True),
-        "tool": attr.label(executable = True, cfg = "target", mandatory = True),
+        "tool": attr.label(executable = True, cfg = "exec", mandatory = True),
+        "toolchain": attr.label(
+            default = "@rust_macos_aarch64__aarch64-apple-darwin__stable_tools//:rust_toolchain",
+            providers = [platform_common.ToolchainInfo],
+        ),
     },
-    toolchains = ["@rules_rust//rust:toolchain_type"],
 )

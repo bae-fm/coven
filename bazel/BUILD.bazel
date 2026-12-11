@@ -13,6 +13,7 @@ exports_files([
 
 py_binary(
     name = "format_tool",
+    exec_compatible_with = ["@platforms//os:macos"],
     srcs = ["format.py"],
     main = "format.py",
     visibility = ["//:__pkg__"],

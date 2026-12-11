@@ -33,14 +33,33 @@ rust_binary(
     rustc_env = {"CARGO_PKG_NAME": "owner-construction-check"},
     rustc_flags = [],
     crate_features = [],
-    deps = [
-        "//tools/owner-construction-policy:owner-construction-policy",
-        "@crates//:proc-macro2-1.0.107",
-        "@crates//:quote-1.0.47",
-        "@crates//:syn-3.0.6",
-        "@crates//:thiserror-2.0.21",
-        "@crates//:toml-1.1.6+spec-1.1.0",
-    ],
+    deps = select({
+        "//bazel/config:dev": [
+            "//tools/owner-construction-policy:owner-construction-policy",
+            "@crates//:proc-macro2-1.0.107",
+            "@crates//:quote-1.0.47",
+            "@crates//:syn-3.0.6",
+            "@crates//:thiserror-2.0.21",
+            "@crates//:toml-1.1.6+spec-1.1.0",
+        ],
+        "//bazel/config:linux_aarch64": [
+            "//tools/owner-construction-policy:owner-construction-policy",
+            "@crates_linux_aarch64//:proc-macro2-1.0.107",
+            "@crates_linux_aarch64//:quote-1.0.47",
+            "@crates_linux_aarch64//:syn-3.0.6",
+            "@crates_linux_aarch64//:thiserror-2.0.21",
+            "@crates_linux_aarch64//:toml-1.1.6+spec-1.1.0",
+        ],
+        "//bazel/config:linux_x86_64": [
+            "//tools/owner-construction-policy:owner-construction-policy",
+            "@crates_linux_x86_64//:proc-macro2-1.0.107",
+            "@crates_linux_x86_64//:quote-1.0.47",
+            "@crates_linux_x86_64//:syn-3.0.6",
+            "@crates_linux_x86_64//:thiserror-2.0.21",
+            "@crates_linux_x86_64//:toml-1.1.6+spec-1.1.0",
+        ],
+        "//conditions:default": [],
+    }),
     proc_macro_deps = [],
     aliases = {},
     lint_config = ":lints",
@@ -88,6 +107,10 @@ rust_binary(
     aliases = {},
     lint_config = ":lints",
     tags = ["manual", "noclippy"],
+    target_compatible_with = select({
+        "//bazel/config:dev": [],
+        "//conditions:default": ["@platforms//:incompatible"],
+    }),
 )
 
 build_test(

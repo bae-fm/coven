@@ -148,7 +148,8 @@ def _lint(ctx, crate_info, dependency_records, dependency_sources):
     # process wrapper sets the variable from a file: macOS drops it from the
     # environment of the system's shell, which runs an action on NativeLink.
     libraries = ctx.actions.declare_file(ctx.label.name + ".typed-lints.env", sibling = crate_info.output)
-    ctx.actions.write(libraries, "DYLD_FALLBACK_LIBRARY_PATH=${{pwd}}/{}/lib\n".format(toolchain.sysroot))
+    variable = "LD_LIBRARY_PATH" if "linux" in toolchain.exec_triple.str else "DYLD_FALLBACK_LIBRARY_PATH"
+    ctx.actions.write(libraries, "{}=${{pwd}}/{}/lib\n".format(variable, toolchain.sysroot))
     args.process_wrapper_flags.add("--env-file", libraries)
 
     ctx.actions.run(

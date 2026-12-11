@@ -33,25 +33,64 @@ rust_library(
         "in-memory-keychain",
         "test-utils",
     ],
-    deps = [
-        "//crates/panic-as-error:panic-as-error",
-        "//crates/windows-reserved-names:windows-reserved-names",
-        "@crates//:block2-0.6.2",
-        "@crates//:futures-lite-2.6.1",
-        "@crates//:icu_casemap-2.4.0",
-        "@crates//:icu_normalizer-2.4.0",
-        "@crates//:icu_segmenter-2.4.0",
-        "@crates//:libc-0.2.190",
-        "@crates//:rusqlite-0.42.0",
-        "@crates//:rustix-1.1.6",
-        "@crates//:serde-1.0.230",
-        "@crates//:serde_json-1.0.157",
-        "@crates//:tempfile-3.27.0",
-        "@crates//:thiserror-2.0.21",
-        "@crates//:tokio-1.54.1",
-        "@crates//:tracing-0.1.44",
-        "@crates//:uuid-1.27.0",
-    ],
+    deps = select({
+        "//bazel/config:dev": [
+            "//crates/panic-as-error:panic-as-error",
+            "//crates/windows-reserved-names:windows-reserved-names",
+            "@crates//:block2-0.6.2",
+            "@crates//:futures-lite-2.6.1",
+            "@crates//:icu_casemap-2.4.0",
+            "@crates//:icu_normalizer-2.4.0",
+            "@crates//:icu_segmenter-2.4.0",
+            "@crates//:libc-0.2.190",
+            "@crates//:rusqlite-0.42.0",
+            "@crates//:rustix-1.1.6",
+            "@crates//:serde-1.0.230",
+            "@crates//:serde_json-1.0.157",
+            "@crates//:tempfile-3.27.0",
+            "@crates//:thiserror-2.0.21",
+            "@crates//:tokio-1.54.1",
+            "@crates//:tracing-0.1.44",
+            "@crates//:uuid-1.27.0",
+        ],
+        "//bazel/config:linux_aarch64": [
+            "//crates/panic-as-error:panic-as-error",
+            "//crates/windows-reserved-names:windows-reserved-names",
+            "@crates_linux_aarch64//:futures-lite-2.6.1",
+            "@crates_linux_aarch64//:icu_casemap-2.4.0",
+            "@crates_linux_aarch64//:icu_normalizer-2.4.0",
+            "@crates_linux_aarch64//:icu_segmenter-2.4.0",
+            "@crates_linux_aarch64//:rusqlite-0.42.0",
+            "@crates_linux_aarch64//:rustix-1.1.6",
+            "@crates_linux_aarch64//:serde-1.0.230",
+            "@crates_linux_aarch64//:serde_json-1.0.157",
+            "@crates_linux_aarch64//:tempfile-3.27.0",
+            "@crates_linux_aarch64//:thiserror-2.0.21",
+            "@crates_linux_aarch64//:tokio-1.54.1",
+            "@crates_linux_aarch64//:tracing-0.1.44",
+            "@crates_linux_aarch64//:uuid-1.27.0",
+            "@crates_linux_aarch64//:zbus-5.19.0",
+        ],
+        "//bazel/config:linux_x86_64": [
+            "//crates/panic-as-error:panic-as-error",
+            "//crates/windows-reserved-names:windows-reserved-names",
+            "@crates_linux_x86_64//:futures-lite-2.6.1",
+            "@crates_linux_x86_64//:icu_casemap-2.4.0",
+            "@crates_linux_x86_64//:icu_normalizer-2.4.0",
+            "@crates_linux_x86_64//:icu_segmenter-2.4.0",
+            "@crates_linux_x86_64//:rusqlite-0.42.0",
+            "@crates_linux_x86_64//:rustix-1.1.6",
+            "@crates_linux_x86_64//:serde-1.0.230",
+            "@crates_linux_x86_64//:serde_json-1.0.157",
+            "@crates_linux_x86_64//:tempfile-3.27.0",
+            "@crates_linux_x86_64//:thiserror-2.0.21",
+            "@crates_linux_x86_64//:tokio-1.54.1",
+            "@crates_linux_x86_64//:tracing-0.1.44",
+            "@crates_linux_x86_64//:uuid-1.27.0",
+            "@crates_linux_x86_64//:zbus-5.19.0",
+        ],
+        "//conditions:default": [],
+    }),
     proc_macro_deps = [],
     aliases = {},
     lint_config = ":lints",
@@ -67,9 +106,18 @@ rust_test(
         "in-memory-keychain",
         "test-utils",
     ],
-    deps = [
-        "@crates//:tokio-1.54.1",
-    ],
+    deps = select({
+        "//bazel/config:dev": [
+            "@crates//:tokio-1.54.1",
+        ],
+        "//bazel/config:linux_aarch64": [
+            "@crates_linux_aarch64//:tokio-1.54.1",
+        ],
+        "//bazel/config:linux_x86_64": [
+            "@crates_linux_x86_64//:tokio-1.54.1",
+        ],
+        "//conditions:default": [],
+    }),
     proc_macro_deps = [],
     aliases = {},
     data = [
@@ -84,9 +132,18 @@ rust_test(
 rust_doc_test(
     name = "doc_tests",
     crate = ":coven-foundation",
-    deps = [
-        "@crates//:tokio-1.54.1",
-    ],
+    deps = select({
+        "//bazel/config:dev": [
+            "@crates//:tokio-1.54.1",
+        ],
+        "//bazel/config:linux_aarch64": [
+            "@crates_linux_aarch64//:tokio-1.54.1",
+        ],
+        "//bazel/config:linux_x86_64": [
+            "@crates_linux_x86_64//:tokio-1.54.1",
+        ],
+        "//conditions:default": [],
+    }),
     size = "medium",
 )
 
@@ -123,6 +180,10 @@ rust_library(
     aliases = {},
     lint_config = ":lints",
     tags = ["manual", "noclippy"],
+    target_compatible_with = select({
+        "//bazel/config:dev": [],
+        "//conditions:default": ["@platforms//:incompatible"],
+    }),
 )
 
 rust_test(
@@ -132,9 +193,18 @@ rust_test(
         "//:.config/nextest.toml",
     ],
     crate_features = [],
-    deps = [
-        "@crates//:tokio-1.54.1",
-    ],
+    deps = select({
+        "//bazel/config:dev": [
+            "@crates//:tokio-1.54.1",
+        ],
+        "//bazel/config:linux_aarch64": [
+            "@crates_linux_aarch64//:tokio-1.54.1",
+        ],
+        "//bazel/config:linux_x86_64": [
+            "@crates_linux_x86_64//:tokio-1.54.1",
+        ],
+        "//conditions:default": [],
+    }),
     proc_macro_deps = [],
     aliases = {},
     data = [
@@ -150,9 +220,18 @@ rust_test(
 rust_doc_test(
     name = "doc_tests_no_features",
     crate = ":coven-foundation_no_features",
-    deps = [
-        "@crates//:tokio-1.54.1",
-    ],
+    deps = select({
+        "//bazel/config:dev": [
+            "@crates//:tokio-1.54.1",
+        ],
+        "//bazel/config:linux_aarch64": [
+            "@crates_linux_aarch64//:tokio-1.54.1",
+        ],
+        "//bazel/config:linux_x86_64": [
+            "@crates_linux_x86_64//:tokio-1.54.1",
+        ],
+        "//conditions:default": [],
+    }),
     size = "medium",
     tags = ["ci-only", "noclippy"],
 )
@@ -190,6 +269,10 @@ rust_library(
     aliases = {},
     lint_config = ":lints",
     tags = ["manual", "noclippy"],
+    target_compatible_with = select({
+        "//bazel/config:dev": [],
+        "//conditions:default": ["@platforms//:incompatible"],
+    }),
 )
 
 rust_doc(

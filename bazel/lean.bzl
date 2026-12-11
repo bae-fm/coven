@@ -13,6 +13,10 @@ executables (lean_differential_test).
 load("@lean_graph//:graph.bzl", "GRAPH")
 load("@rules_shell//shell:sh_test.bzl", "sh_test")
 
+# The Lean release is for macOS, so its steps run on a Mac whichever platform
+# the build is for (a `--config=box` build prefers Linux).
+_MAC = ["@platforms//os:macos"]
+
 # --- a module --------------------------------------------------------------------------
 
 LeanModuleInfo = provider(
@@ -85,6 +89,7 @@ def _lean_module_impl(ctx):
 
 _lean_module = rule(
     implementation = _lean_module_impl,
+    exec_compatible_with = _MAC,
     doc = "One Lean module's compile; the target's name is the module's.",
     attrs = {
         "deps": attr.label_list(providers = [LeanModuleInfo], doc = "The modules it imports."),
@@ -119,6 +124,7 @@ def _lean_exe_impl(ctx):
 
 _lean_exe = rule(
     implementation = _lean_exe_impl,
+    exec_compatible_with = _MAC,
     executable = True,
     attrs = {
         "root": attr.label(providers = [LeanModuleInfo], mandatory = True, doc = "The module with its main."),
@@ -199,6 +205,7 @@ def _lean_checks_impl(ctx):
 
 _lean_checks = rule(
     implementation = _lean_checks_impl,
+    exec_compatible_with = _MAC,
     doc = "scripts/check.sh's checks of a package's proofs (lean_proof).",
     attrs = {
         "axioms": attr.label(providers = [LeanModuleInfo], mandatory = True, doc = "The library's Axioms module."),
@@ -259,5 +266,7 @@ def lean_differential_test(name, tests, runner, variable, cases, package, size =
         },
         shard_count = min(len(cases), 50),
         size = size,
+        # The runner is a macOS program, so the test is for a Mac target.
+        target_compatible_with = ["@platforms//os:macos"],
         **kwargs
     )

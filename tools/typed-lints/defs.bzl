@@ -3,8 +3,13 @@ from."""
 
 load("@rules_rust//rust:defs.bzl", "rust_binary", "rust_library")
 
-# The folder of the compiler's crates, where rustc finds them by name.
+# The folder of the compiler's crates, where rustc finds them by name, for the
+# platform the crate is built to run on.
 _RUSTC_DEV = Label("@rustc_dev//:BUILD.bazel").workspace_root
+_RUSTC_DEV_LINUX = {
+    arch: Label("@rustc_dev_linux_%s//:BUILD.bazel" % arch).workspace_root
+    for arch in ("aarch64", "x86_64")
+}
 
 def rustc_private(**kwargs):
     """The attributes of a crate that links the compiler's crates: the unstable
@@ -18,9 +23,17 @@ def rustc_private(**kwargs):
     """
     return dict(
         kwargs,
-        compile_data = ["@rustc_dev//:libs"],
+        compile_data = select({
+            Label("//bazel/platforms:is_linux_aarch64"): ["@rustc_dev_linux_aarch64//:libs"],
+            Label("//bazel/platforms:is_linux_x86_64"): ["@rustc_dev_linux_x86_64//:libs"],
+            "//conditions:default": ["@rustc_dev//:libs"],
+        }),
         rustc_env = {"CARGO_PKG_NAME": kwargs["name"], "RUSTC_BOOTSTRAP": "1"},
-        rustc_flags = ["-L" + _RUSTC_DEV],
+        rustc_flags = select({
+            Label("//bazel/platforms:is_linux_aarch64"): ["-L" + _RUSTC_DEV_LINUX["aarch64"]],
+            Label("//bazel/platforms:is_linux_x86_64"): ["-L" + _RUSTC_DEV_LINUX["x86_64"]],
+            "//conditions:default": ["-L" + _RUSTC_DEV],
+        }),
     )
 
 def rustc_private_library(**kwargs):

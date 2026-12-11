@@ -13,6 +13,22 @@ http_archive(
     url = "https://static.rust-lang.org/dist/rustc-dev-1.100.1-aarch64-apple-darwin.tar.xz",
 )
 
+# The same crates for each Linux platform, which the driver links when it is
+# built to run there (`--config=box` in .bazelrc).
+[
+    http_archive(
+        name = "rustc_dev_linux_" + arch,
+        build_file_content = """filegroup(name = "libs", srcs = glob(["*.rlib", "*.rmeta", "*.so"]), visibility = ["//visibility:public"])""",
+        sha256 = sha256,
+        strip_prefix = "rustc-dev-1.100.1-%s-unknown-linux-gnu/rustc-dev/lib/rustlib/%s-unknown-linux-gnu/lib" % (arch, arch),
+        url = "https://static.rust-lang.org/dist/rustc-dev-1.100.1-%s-unknown-linux-gnu.tar.xz" % arch,
+    )
+    for arch, sha256 in [
+        ("aarch64", "fdefc03c5d7de282cfc969fb66688cd6a597a9d92ee362dfea61b1db5c528b6e"),
+        ("x86_64", "eda675e63abe4ad453af4342d9df1d06de52acf63d6d0f783632f5ddde7da068"),
+    ]
+]
+
 # clippy's source as of the commit that toolchain's rustc was built from
 # (toolchain.sh), which is the only source that compiles against its crates.
 # The release's source tarball holds it.
@@ -64,6 +80,8 @@ typed_lints_crate.from_specs(
     lockfile = "//tools/typed-lints:crates.cargo-bazel-lock.json",
     supported_platform_triples = [
         "aarch64-apple-darwin",
+        "aarch64-unknown-linux-gnu",
+        "x86_64-unknown-linux-gnu",
     ],
 )
 use_repo(typed_lints_crate, "typed_lints_crates")

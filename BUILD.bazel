@@ -42,6 +42,16 @@ sh_test(
     tags = ["check"],
 )
 
+# cargo-deny for the platform the build is for.
+alias(
+    name = "cargo_deny",
+    actual = select({
+        "//bazel/platforms:is_linux_aarch64": "@cargo_deny_linux_aarch64//:cargo-deny",
+        "//bazel/platforms:is_linux_x86_64": "@cargo_deny_linux_x86_64//:cargo-deny",
+        "//conditions:default": "@cargo_deny//:cargo-deny",
+    }),
+)
+
 # cargo deny check advisories bans licenses: the crates Appendix F.1 refuses
 # and the licenses coven accepts. The advisories change daily and come over
 # the network, so the test runs each time and no result is cached;
@@ -51,7 +61,7 @@ sh_test(
     name = "deny",
     srcs = ["//bazel:deny.sh"],
     args = [
-        "$(rootpath @cargo_deny//:cargo-deny)",
+        "$(rootpath :cargo_deny)",
         "$(rootpath @rules_rust//rust/toolchain:current_cargo_files)",
         "$(rootpath @rules_rust//rust/toolchain:current_rustc_files)",
     ],
@@ -60,7 +70,7 @@ sh_test(
         "deny.toml",
         ":srcs_cargo_roots",
         ":srcs_toml",
-        "@cargo_deny//:cargo-deny",
+        ":cargo_deny",
         "@rules_rust//rust/toolchain:current_cargo_files",
         "@rules_rust//rust/toolchain:current_rustc_files",
         "@rules_rust//rust/toolchain:current_rustc_lib_files",

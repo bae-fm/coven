@@ -83,6 +83,10 @@ rust_library(
     aliases = {},
     lint_config = ":lints",
     tags = ["manual", "noclippy"],
+    target_compatible_with = select({
+        "//bazel/config:dev": [],
+        "//conditions:default": ["@platforms//:incompatible"],
+    }),
 )
 
 rust_doc(

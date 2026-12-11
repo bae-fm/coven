@@ -1,11 +1,17 @@
 {
-  "checksum": "b77ad39879d55305490d59b42cd803de7e81cfe630ff278ed95be6106b99a27a",
+  "checksum": "a38bca10d39619f3002b1087ae465884a91a597d5b2bc7380c1f62e152489ce0",
   "conditions": {
     "aarch64-apple-darwin": [
       "aarch64-apple-darwin"
     ],
+    "aarch64-unknown-linux-gnu": [
+      "aarch64-unknown-linux-gnu"
+    ],
     "cfg(any())": [],
-    "cfg(windows)": []
+    "cfg(windows)": [],
+    "x86_64-unknown-linux-gnu": [
+      "x86_64-unknown-linux-gnu"
+    ]
   },
   "crates": {
     "anstream 0.6.21": {

@@ -15,3 +15,33 @@ crate.from_cargo(
     ],
 )
 use_repo(crate, "crates")
+
+# The third-party crates of cargo test --workspace --all-features on Linux for aarch64.
+crate.from_cargo(
+    name = "crates_linux_aarch64",
+    cargo_lockfile = "//bazel/linux-arm64-crates:Cargo.lock",
+    lockfile = "//bazel/linux-arm64-crates:cargo-bazel-lock.json",
+    manifests = [
+        "//bazel/linux-arm64-crates:Cargo.toml",
+    ],
+    supported_platform_triples = [
+        "aarch64-apple-darwin",
+        "aarch64-unknown-linux-gnu",
+    ],
+)
+use_repo(crate, "crates_linux_aarch64")
+
+# The third-party crates of cargo test --workspace --all-features on Linux for x86_64.
+crate.from_cargo(
+    name = "crates_linux_x86_64",
+    cargo_lockfile = "//bazel/linux-x86_64-crates:Cargo.lock",
+    lockfile = "//bazel/linux-x86_64-crates:cargo-bazel-lock.json",
+    manifests = [
+        "//bazel/linux-x86_64-crates:Cargo.toml",
+    ],
+    supported_platform_triples = [
+        "aarch64-apple-darwin",
+        "x86_64-unknown-linux-gnu",
+    ],
+)
+use_repo(crate, "crates_linux_x86_64")

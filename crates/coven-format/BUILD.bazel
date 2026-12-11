@@ -37,17 +37,42 @@ rust_library(
     crate_features = [
         "test-utils",
     ],
-    deps = [
-        "//crates/coven-crypto:coven-crypto",
-        "//crates/coven-foundation:coven-foundation",
-        "//crates/coven-merge:coven-merge",
-        "@crates//:hex-0.4.3",
-        "@crates//:rusqlite-0.42.0",
-        "@crates//:serde-1.0.230",
-        "@crates//:thiserror-2.0.21",
-        "@crates//:uuid-1.27.0",
-        "@crates//:zeroize-1.9.0",
-    ],
+    deps = select({
+        "//bazel/config:dev": [
+            "//crates/coven-crypto:coven-crypto",
+            "//crates/coven-foundation:coven-foundation",
+            "//crates/coven-merge:coven-merge",
+            "@crates//:hex-0.4.3",
+            "@crates//:rusqlite-0.42.0",
+            "@crates//:serde-1.0.230",
+            "@crates//:thiserror-2.0.21",
+            "@crates//:uuid-1.27.0",
+            "@crates//:zeroize-1.9.0",
+        ],
+        "//bazel/config:linux_aarch64": [
+            "//crates/coven-crypto:coven-crypto",
+            "//crates/coven-foundation:coven-foundation",
+            "//crates/coven-merge:coven-merge",
+            "@crates_linux_aarch64//:hex-0.4.3",
+            "@crates_linux_aarch64//:rusqlite-0.42.0",
+            "@crates_linux_aarch64//:serde-1.0.230",
+            "@crates_linux_aarch64//:thiserror-2.0.21",
+            "@crates_linux_aarch64//:uuid-1.27.0",
+            "@crates_linux_aarch64//:zeroize-1.9.0",
+        ],
+        "//bazel/config:linux_x86_64": [
+            "//crates/coven-crypto:coven-crypto",
+            "//crates/coven-foundation:coven-foundation",
+            "//crates/coven-merge:coven-merge",
+            "@crates_linux_x86_64//:hex-0.4.3",
+            "@crates_linux_x86_64//:rusqlite-0.42.0",
+            "@crates_linux_x86_64//:serde-1.0.230",
+            "@crates_linux_x86_64//:thiserror-2.0.21",
+            "@crates_linux_x86_64//:uuid-1.27.0",
+            "@crates_linux_x86_64//:zeroize-1.9.0",
+        ],
+        "//conditions:default": [],
+    }),
     proc_macro_deps = [],
     aliases = {},
     lint_config = ":lints",
@@ -89,12 +114,27 @@ rust_test(
     crate_features = [
         "test-utils",
     ],
-    deps = [
-        "//crates/coven-crypto:coven-crypto",
-        "//crates/coven-foundation:coven-foundation",
-        "//crates/coven-merge:coven-merge",
-        "@crates//:tempfile-3.27.0",
-    ],
+    deps = select({
+        "//bazel/config:dev": [
+            "//crates/coven-crypto:coven-crypto",
+            "//crates/coven-foundation:coven-foundation",
+            "//crates/coven-merge:coven-merge",
+            "@crates//:tempfile-3.27.0",
+        ],
+        "//bazel/config:linux_aarch64": [
+            "//crates/coven-crypto:coven-crypto",
+            "//crates/coven-foundation:coven-foundation",
+            "//crates/coven-merge:coven-merge",
+            "@crates_linux_aarch64//:tempfile-3.27.0",
+        ],
+        "//bazel/config:linux_x86_64": [
+            "//crates/coven-crypto:coven-crypto",
+            "//crates/coven-foundation:coven-foundation",
+            "//crates/coven-merge:coven-merge",
+            "@crates_linux_x86_64//:tempfile-3.27.0",
+        ],
+        "//conditions:default": [],
+    }),
     proc_macro_deps = [],
     aliases = {},
     data = [
@@ -112,12 +152,27 @@ rust_test(
 rust_doc_test(
     name = "doc_tests",
     crate = ":coven-format",
-    deps = [
-        "//crates/coven-crypto:coven-crypto",
-        "//crates/coven-foundation:coven-foundation",
-        "//crates/coven-merge:coven-merge",
-        "@crates//:tempfile-3.27.0",
-    ],
+    deps = select({
+        "//bazel/config:dev": [
+            "//crates/coven-crypto:coven-crypto",
+            "//crates/coven-foundation:coven-foundation",
+            "//crates/coven-merge:coven-merge",
+            "@crates//:tempfile-3.27.0",
+        ],
+        "//bazel/config:linux_aarch64": [
+            "//crates/coven-crypto:coven-crypto",
+            "//crates/coven-foundation:coven-foundation",
+            "//crates/coven-merge:coven-merge",
+            "@crates_linux_aarch64//:tempfile-3.27.0",
+        ],
+        "//bazel/config:linux_x86_64": [
+            "//crates/coven-crypto:coven-crypto",
+            "//crates/coven-foundation:coven-foundation",
+            "//crates/coven-merge:coven-merge",
+            "@crates_linux_x86_64//:tempfile-3.27.0",
+        ],
+        "//conditions:default": [],
+    }),
     size = "medium",
 )
 
@@ -151,6 +206,10 @@ rust_library(
     aliases = {},
     lint_config = ":lints",
     tags = ["manual", "noclippy"],
+    target_compatible_with = select({
+        "//bazel/config:dev": [],
+        "//conditions:default": ["@platforms//:incompatible"],
+    }),
 )
 
 rust_doc(

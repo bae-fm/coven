@@ -30,9 +30,18 @@ rust_library(
     rustc_env = {"CARGO_PKG_NAME": "panic-as-error"},
     rustc_flags = [],
     crate_features = [],
-    deps = [
-        "@crates//:tracing-0.1.44",
-    ],
+    deps = select({
+        "//bazel/config:dev": [
+            "@crates//:tracing-0.1.44",
+        ],
+        "//bazel/config:linux_aarch64": [
+            "@crates_linux_aarch64//:tracing-0.1.44",
+        ],
+        "//bazel/config:linux_x86_64": [
+            "@crates_linux_x86_64//:tracing-0.1.44",
+        ],
+        "//conditions:default": [],
+    }),
     proc_macro_deps = [],
     aliases = {},
     lint_config = ":lints",
@@ -42,9 +51,18 @@ rust_test(
     name = "unit_tests",
     crate = ":panic-as-error",
     crate_features = [],
-    deps = [
-        "@crates//:futures-lite-2.6.1",
-    ],
+    deps = select({
+        "//bazel/config:dev": [
+            "@crates//:futures-lite-2.6.1",
+        ],
+        "//bazel/config:linux_aarch64": [
+            "@crates_linux_aarch64//:futures-lite-2.6.1",
+        ],
+        "//bazel/config:linux_x86_64": [
+            "@crates_linux_x86_64//:futures-lite-2.6.1",
+        ],
+        "//conditions:default": [],
+    }),
     proc_macro_deps = [],
     aliases = {},
     data = [
@@ -57,9 +75,18 @@ rust_test(
 rust_doc_test(
     name = "doc_tests",
     crate = ":panic-as-error",
-    deps = [
-        "@crates//:futures-lite-2.6.1",
-    ],
+    deps = select({
+        "//bazel/config:dev": [
+            "@crates//:futures-lite-2.6.1",
+        ],
+        "//bazel/config:linux_aarch64": [
+            "@crates_linux_aarch64//:futures-lite-2.6.1",
+        ],
+        "//bazel/config:linux_x86_64": [
+            "@crates_linux_x86_64//:futures-lite-2.6.1",
+        ],
+        "//conditions:default": [],
+    }),
     size = "medium",
 )
 
