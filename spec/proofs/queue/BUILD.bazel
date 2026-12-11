@@ -7,9 +7,10 @@ check_srcs()
 # The Lean proof of queued originals and conversion.
 lake_package(
     name = "queue",
-    srcs = glob(["lakefile.toml", "lake-manifest.json", "lean-toolchain", "**/*.lean"]),
-    deps = ["//spec/proofs/merge"],
-    exes = ["authoredRunner", "conversionRunner"],
+    exes = {
+        "authoredRunner": "AuthoredRunner",
+        "conversionRunner": "ConversionRunner",
+    },
     lib = "CovenQueue",
     visibility = ["//visibility:public"],
 )

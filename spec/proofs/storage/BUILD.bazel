@@ -7,8 +7,15 @@ check_srcs()
 # The Lean proof of storage publication, files and clocks.
 lake_package(
     name = "storage",
-    srcs = glob(["lakefile.toml", "lake-manifest.json", "lean-toolchain", "**/*.lean"]),
-    exes = ["clockRunner", "createRunner", "filesRunner", "authorshipRunner", "floorUploadRunner", "floorPointerRunner", "uploadSessionRunner"],
+    exes = {
+        "clockRunner": "ClockRunner",
+        "createRunner": "CreateRunner",
+        "filesRunner": "FilesRunner",
+        "authorshipRunner": "AuthorshipRunner",
+        "floorUploadRunner": "FloorUploadRunner",
+        "floorPointerRunner": "FloorPointerRunner",
+        "uploadSessionRunner": "UploadSessionRunner",
+    },
     lib = "CovenStorage",
     visibility = ["//visibility:public"],
 )

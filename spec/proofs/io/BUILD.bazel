@@ -7,9 +7,9 @@ check_srcs()
 # The Lean proof of file IO, retries and wakes.
 lake_package(
     name = "io",
-    srcs = glob(["lakefile.toml", "lake-manifest.json", "lean-toolchain", "**/*.lean"]),
-    deps = ["//spec/proofs/sequence", "//spec/proofs/storage"],
-    exes = ["ioRunner"],
+    exes = {
+        "ioRunner": "IORunner",
+    },
     lib = "CovenIO",
     visibility = ["//visibility:public"],
 )

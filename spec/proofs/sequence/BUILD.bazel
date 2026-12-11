@@ -7,8 +7,9 @@ check_srcs()
 # The Lean proof of the store sequence and its JSON runner.
 lake_package(
     name = "sequence",
-    srcs = glob(["lakefile.toml", "lake-manifest.json", "lean-toolchain", "**/*.lean"]),
-    exes = ["sequenceRunner"],
+    exes = {
+        "sequenceRunner": "SequenceRunner",
+    },
     lib = "CovenSequence",
     visibility = ["//visibility:public"],
 )

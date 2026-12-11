@@ -7,10 +7,12 @@ check_srcs()
 # The Lean proof of the merge.
 lake_package(
     name = "merge",
-    srcs = glob(["lakefile.toml", "lake-manifest.json", "lean-toolchain", "**/*.lean"]),
-    deps = ["//spec/proofs/storage"],
-    exes = ["mergeRunner", "receiveRunner"],
+    exes = {
+        "mergeRunner": "MergeRunner",
+        "receiveRunner": "ReceiveRunner",
+    },
     lib = "CovenMerge",
+    lean_options = ["-Dlinter.unusedSectionVars=false"],
     visibility = ["//visibility:public"],
 )
 

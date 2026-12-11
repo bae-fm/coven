@@ -7,8 +7,9 @@ check_srcs()
 # The Lean proof of sqlive's narrowing and its JSON runner.
 lake_package(
     name = "proofs",
-    srcs = glob(["lakefile.toml", "lake-manifest.json", "lean-toolchain", "**/*.lean"]),
-    exes = ["narrowingRunner"],
+    exes = {
+        "narrowingRunner": "NarrowingRunner",
+    },
     lib = "SqliveNarrowing",
     visibility = ["//visibility:public"],
 )

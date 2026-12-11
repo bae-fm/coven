@@ -101,8 +101,9 @@ crate.annotation(
 )
 
 # The Lean release every proof package's lean-toolchain file names, by
-# checksum of its darwin_aarch64 tarball (bazel/lean.bzl).
-lean = use_extension("//bazel:lean.bzl", "lean")
+# checksum of its darwin_aarch64 tarball, and the packages' import graph
+# (bazel/lean_extension.bzl).
+lean = use_extension("//bazel:lean_extension.bzl", "lean")
 lean.toolchain(
     lean_toolchain_files = [
         "//crates/sqlive/proofs:lean-toolchain",
@@ -116,7 +117,7 @@ lean.toolchain(
         "4.34.1": "65f22a4f047738ec742667b3247e836a86ebf06eabc12655c3dee00637e37866",
     },
 )
-use_repo(lean, "lean_toolchain")
+use_repo(lean, "lean_graph", "lean_toolchain")
 
 http_archive = use_repo_rule("@bazel_tools//tools/build_defs/repo:http.bzl", "http_archive")
 

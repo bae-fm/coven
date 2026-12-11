@@ -1,223 +1,245 @@
 """The Lean proofs as Bazel actions.
 
-The toolchain is the Lean release that every package's lean-toolchain file
-names, pinned by checksum (lean_toolchain). Each Lake package builds in one
-action (lake_package): its files and its required packages' files and build
-folders are the inputs, its build folder and executables the outputs. A
-Lean differential runs a crate's ignored Rust tests against one of those
+Each module compiles in one action, whose inputs are its source file and the
+.olean files of the modules it imports, directly or through others, so an edit
+compiles again only the modules whose inputs it changes. The imports come from
+@lean_graph (bazel/lean_extension.bzl). An executable compiles the C of the
+modules it imports and links them. A package's checks of its proofs, for
+`sorry` and for axioms, are actions of their own over the compiles' output. A
+Lean differential runs a crate's ignored Rust tests against one of the
 executables (lean_differential_test).
 """
 
+load("@lean_graph//:graph.bzl", "GRAPH")
 load("@rules_shell//shell:sh_test.bzl", "sh_test")
 
-# --- the toolchain -----------------------------------------------------------------
+# --- a module --------------------------------------------------------------------------
 
-_TOOLCHAIN_BUILD = """
-package(default_visibility = ["//visibility:public"])
-
-# Everything lake and lean read: the binaries, the core library's .olean
-# files and the static libraries and linker an executable links with. src/ is
-# the core library's Lean source, which no build reads.
-filegroup(
-    name = "toolchain",
-    srcs = glob(["**"], exclude = ["src/**", "BUILD.bazel", "WORKSPACE"]),
-)
-
-exports_files(["bin/lake", "bin/lean"])
-"""
-
-def _lean_release_impl(rctx):
-    rctx.download_and_extract(
-        url = "https://github.com/leanprover/lean4/releases/download/v{v}/lean-{v}-darwin_aarch64.tar.zst".format(v = rctx.attr.version),
-        sha256 = rctx.attr.sha256,
-        stripPrefix = "lean-{}-darwin_aarch64".format(rctx.attr.version),
-    )
-    rctx.file("BUILD.bazel", _TOOLCHAIN_BUILD)
-
-_lean_release = repository_rule(
-    implementation = _lean_release_impl,
-    attrs = {
-        "sha256": attr.string(mandatory = True),
-        "version": attr.string(mandatory = True),
-    },
-)
-
-_PREFIX = "leanprover/lean4:v"
-
-def _lean_impl(module_ctx):
-    versions = {}
-    sha256s = {}
-    for module in module_ctx.modules:
-        for tag in module.tags.toolchain:
-            sha256s.update(tag.sha256s)
-            for file in tag.lean_toolchain_files:
-                line = module_ctx.read(file).strip()
-                if not line.startswith(_PREFIX):
-                    fail("%s names %s, not a release of %s" % (file, line, _PREFIX))
-                versions.setdefault(line[len(_PREFIX):], []).append(str(file))
-    if len(versions) != 1:
-        fail("the lean-toolchain files name different Lean releases: %s" % versions)
-    version = versions.keys()[0]
-    if version not in sha256s:
-        fail("MODULE.bazel pins no checksum of Lean %s, which the lean-toolchain files name" % version)
-    _lean_release(name = "lean_toolchain", version = version, sha256 = sha256s[version])
-    return module_ctx.extension_metadata(reproducible = True)
-
-lean = module_extension(
-    implementation = _lean_impl,
-    tag_classes = {
-        "toolchain": tag_class(attrs = {
-            # Every package's lean-toolchain file.
-            "lean_toolchain_files": attr.label_list(allow_files = True),
-            # The release's darwin_aarch64 tarball's checksum, by version.
-            "sha256s": attr.string_dict(),
-        }),
-    },
-)
-
-# --- a package's build ---------------------------------------------------------------
-
-LakePackageInfo = provider(
-    doc = "A Lake package's files and build folder, with those of the packages it requires.",
+LeanModuleInfo = provider(
+    doc = "A module's compiled files, with those of every module it imports.",
     fields = {
-        # depset of structs (path, srcs, build): each package of the closure.
-        "packages": "depset",
+        "oleans": "depset of .olean files",
+        "roots": "depset of the folders LEAN_PATH names to find them",
+        "objects": "depset of object files",
+        "log": "what lean printed while compiling this module alone",
+        "src": "this module's source file",
     },
 )
 
-_SCRIPT = """#!/bin/bash
-# Builds one Lake package in a folder of its own, from copies of its files and
-# of its required packages' files and build folders, so Lake finds them where
-# their lakefiles' relative paths put them.
-set -euo pipefail
-exec_root=$PWD
-work=$(mktemp -d "${{TMPDIR:-/tmp}}/lake.XXXXXX")
-trap 'rm -rf "$work"' EXIT
-export HOME="$work/home"
-mkdir -p "$HOME"
-export PATH="$exec_root/{bin}:/usr/bin:/bin"
-# Each required package's files and build folder: <path> <build folder> <files...> --
-while [ $# -gt 0 ] && [ "$1" != "--self" ]; do
-    path=$1 build=$2
-    shift 2
-    mkdir -p "$work/$path/.lake"
-    while [ "$1" != -- ]; do
-        mkdir -p "$work/$(dirname "$1")"
-        cp -p "$exec_root/$1" "$work/$1"
-        shift
-    done
-    shift
-    cp -Rp "$exec_root/$build" "$work/$path/.lake/build"
-    chmod -R u+w "$work/$path/.lake"
-done
-shift
-path=$1 out=$2 log=$3 lib=$4
-shift 4
-while [ "$1" != -- ]; do
-    mkdir -p "$work/$(dirname "$1")"
-    cp -p "$exec_root/$1" "$work/$1"
-    shift
-done
-shift
-cd "$work/$path"
-lake build 2>&1 | tee "$exec_root/$log"
-# Every module is imported by the package's root, so none can drop out of the
-# build; no `sorry`, and no axiom beyond Lean's own (scripts/check.sh's
-# lean_proof).
-for module in "$lib"/*.lean; do
-    module=$(basename "$module" .lean)
-    if [ "$module" != Axioms ] && ! grep -qxF "import $lib.$module" "$lib.lean"; then
-        echo "$path/$lib.lean does not import $lib.$module" >&2
-        exit 1
-    fi
-done
-if grep -E 'declaration uses .sorry.' "$exec_root/$log" >&2; then
-    echo "$path has an unfinished step" >&2
-    exit 1
-fi
-if grep -rnE '^[[:space:]]*axiom[[:space:]]' "$lib" "$lib.lean"; then
-    echo "$path declares an axiom of its own" >&2
-    exit 1
-fi
-axioms=$(lake env lean "$lib/Axioms.lean" 2>&1) || {{
-    printf '%s\\n' "$axioms" >&2
-    echo "$path/$lib/Axioms.lean failed" >&2
-    exit 1
-}}
-foreign=$(printf '%s' "$axioms" | tr '\\n' ' ' | grep -oE '\\[[^]]*\\]' | tr -d '[]' | tr ',' '\\n' |
-    sed 's/^[[:space:]]*//; s/[[:space:]]*$//' | grep -v '^$' | grep -vxE 'propext|Classical\\.choice|Quot\\.sound' || true)
-if [ -n "$foreign" ]; then
-    printf '%s\\n' "$axioms" >&2
-    echo "$path depends on axioms beyond Lean's own: $foreign" >&2
-    exit 1
-fi
-cp -Rp .lake/build/. "$exec_root/$out"
-for exe in "$@"; do
-    cp -p ".lake/build/bin/$exe" "$exec_root/$(dirname "$out")/$exe"
-done
-"""
+def _lean_module_impl(ctx):
+    path = ctx.label.name.replace(".", "/")
+    olean = ctx.actions.declare_file("lean/" + path + ".olean")
+    log = ctx.actions.declare_file("lean/" + path + ".log")
+    c = ctx.actions.declare_file("lean/" + path + ".c")
+    object = ctx.actions.declare_file("lean/" + path + ".o")
+    root = olean.path[:-len("/" + path + ".olean")]
+    oleans = depset(transitive = [dep[LeanModuleInfo].oleans for dep in ctx.attr.deps])
+    roots = depset([root], transitive = [dep[LeanModuleInfo].roots for dep in ctx.attr.deps])
+    toolchain = ctx.attr._toolchain[DefaultInfo].files
 
-def _lake_package_impl(ctx):
-    path = ctx.label.package
-    build = ctx.actions.declare_directory(ctx.label.name + ".lake")
-    log = ctx.actions.declare_file(ctx.label.name + ".log")
-    exes = [ctx.actions.declare_file(exe) for exe in ctx.attr.exes]
-    required = depset(transitive = [dep[LakePackageInfo].packages for dep in ctx.attr.deps])
-    script = ctx.actions.declare_file(ctx.label.name + ".sh")
-    lake = ctx.file._lake
-    ctx.actions.write(script, _SCRIPT.format(bin = lake.dirname), is_executable = True)
+    # One thread: the action asks for one core.
     args = ctx.actions.args()
-    inputs = []
-    for package in required.to_list():
-        args.add(package.path)
-        args.add(package.build.path)
-        args.add_all(package.srcs)
-        args.add("--")
-        inputs.append(package.build)
-        inputs.extend(package.srcs)
-    args.add("--self")
-    args.add(path)
-    args.add(build.path)
-    args.add(log.path)
-    args.add(ctx.attr.lib)
-    args.add_all(ctx.files.srcs)
-    args.add("--")
-    args.add_all(ctx.attr.exes)
-    ctx.actions.run(
-        executable = script,
+    args.add(log)
+    args.add(ctx.file._lean)
+    args.add("-j1")
+    args.add_all(ctx.attr.lean_options)
+    args.add("-R", ctx.label.package)
+    args.add("-o", olean)
+    args.add("-c", c)
+    args.add(ctx.file.src)
+    ctx.actions.run_shell(
+        command = """log=$1; shift; "$@" > "$log" 2>&1 || { cat "$log" >&2; exit 1; }""",
         arguments = [args],
-        inputs = depset(inputs + ctx.files.srcs, transitive = [ctx.attr._toolchain[DefaultInfo].files]),
-        outputs = [build, log] + exes,
-        mnemonic = "LakeBuild",
-        progress_message = "lake build %s" % path,
+        env = {"LEAN_PATH": ":".join(roots.to_list())},
+        inputs = depset([ctx.file.src], transitive = [oleans, toolchain]),
+        outputs = [olean, c, log],
+        mnemonic = "LeanCompile",
+        progress_message = "lean %s" % ctx.file.src.short_path,
     )
-    this = struct(path = path, srcs = ctx.files.srcs, build = build)
+
+    # Only an executable's link asks for the object file, so a module no
+    # executable imports never compiles its C.
+    compile = ctx.actions.args()
+    compile.add("-c")
+    compile.add("-o", object)
+    compile.add(c)
+    compile.add_all(["-O3", "-DNDEBUG"])
+    ctx.actions.run(
+        executable = ctx.file._leanc,
+        arguments = [compile],
+        inputs = depset([c], transitive = [toolchain]),
+        outputs = [object],
+        mnemonic = "LeanCCompile",
+        progress_message = "leanc %s" % ctx.file.src.short_path,
+    )
     return [
-        DefaultInfo(files = depset([build, log] + exes)),
-        OutputGroupInfo(**{exe: depset([f]) for exe, f in zip(ctx.attr.exes, exes)}),
-        LakePackageInfo(packages = depset([this], transitive = [required])),
+        DefaultInfo(files = depset([olean, log])),
+        LeanModuleInfo(
+            oleans = depset([olean], transitive = [oleans]),
+            roots = roots,
+            objects = depset([object], transitive = [dep[LeanModuleInfo].objects for dep in ctx.attr.deps]),
+            log = log,
+            src = ctx.file.src,
+        ),
     ]
 
-_lake_package = rule(
-    implementation = _lake_package_impl,
-    doc = "One Lake package's `lake build`, and scripts/check.sh's checks of its proofs.",
+_lean_module = rule(
+    implementation = _lean_module_impl,
+    doc = "One Lean module's compile; the target's name is the module's.",
     attrs = {
-        "deps": attr.label_list(providers = [LakePackageInfo], doc = "The packages its lakefile requires."),
-        "exes": attr.string_list(doc = "The lean_exe targets whose executables are outputs."),
-        "lib": attr.string(mandatory = True, doc = "The proof library, whose root imports every module."),
-        "srcs": attr.label_list(allow_files = True, mandatory = True),
-        "_lake": attr.label(default = "@lean_toolchain//:bin/lake", allow_single_file = True),
+        "deps": attr.label_list(providers = [LeanModuleInfo], doc = "The modules it imports."),
+        "lean_options": attr.string_list(),
+        "src": attr.label(allow_single_file = True, mandatory = True),
+        "_lean": attr.label(default = "@lean_toolchain//:bin/lean", allow_single_file = True),
+        "_leanc": attr.label(default = "@lean_toolchain//:bin/leanc", allow_single_file = True),
         "_toolchain": attr.label(default = "@lean_toolchain//:toolchain"),
     },
 )
 
-def lake_package(name, exes = [], visibility = None, **kwargs):
-    """A Lake package's build, and a target named after each executable it
-    builds. Lake builds modules side by side: NativeLink holds the action to
-    3 cores (/Volumes/Builds/nativelink/CLIENT.md, "Ask cpu_count")."""
-    _lake_package(name = name, exes = exes, visibility = visibility, exec_properties = {"cpu_count": "3"}, **kwargs)
-    for exe in exes:
-        native.filegroup(name = exe, srcs = [":" + name], output_group = exe, visibility = visibility)
+# --- an executable ---------------------------------------------------------------------
+
+def _lean_exe_impl(ctx):
+    exe = ctx.actions.declare_file(ctx.label.name)
+    objects = ctx.attr.root[LeanModuleInfo].objects
+    output = ctx.actions.args()
+    output.add("-o", exe)
+    args = ctx.actions.args()
+    args.add_all(objects)
+    args.use_param_file("@%s", use_always = True)
+    args.set_param_file_format("multiline")
+    ctx.actions.run(
+        executable = ctx.file._leanc,
+        arguments = [output, args],
+        inputs = depset(transitive = [objects, ctx.attr._toolchain[DefaultInfo].files]),
+        outputs = [exe],
+        mnemonic = "LeanLink",
+        progress_message = "leanc -o %s" % exe.short_path,
+    )
+    return [DefaultInfo(files = depset([exe]), executable = exe)]
+
+_lean_exe = rule(
+    implementation = _lean_exe_impl,
+    executable = True,
+    attrs = {
+        "root": attr.label(providers = [LeanModuleInfo], mandatory = True, doc = "The module with its main."),
+        "_leanc": attr.label(default = "@lean_toolchain//:bin/leanc", allow_single_file = True),
+        "_toolchain": attr.label(default = "@lean_toolchain//:toolchain"),
+    },
+)
+
+# --- the checks of a package's proofs ----------------------------------------------------
+
+_SORRY_CHECK = """
+out=$1
+shift
+# Lean warns of each declaration a `sorry` or `admit` leaves unfinished.
+if grep -HE 'declaration uses .sorry.' "$@" >&2; then
+    echo "the proof has an unfinished step" >&2
+    exit 1
+fi
+touch "$out"
+"""
+
+_AXIOM_CHECK = """
+out=$1 printed=$2 missing=$3
+shift 3
+# $lib.lean imports every module in $lib/, so Axioms.lean can name any result.
+if [ -n "$missing" ]; then
+    echo "the proof's root does not import: $missing" >&2
+    exit 1
+fi
+if grep -nHE '^[[:space:]]*axiom[[:space:]]' "$@" >&2; then
+    echo "the proof declares an axiom of its own" >&2
+    exit 1
+fi
+# `#print axioms` for each main result, as compiling Axioms.lean printed them:
+# every axiom named must be one of Lean's own.
+foreign=$(tr '\\n' ' ' < "$printed" | grep -oE '\\[[^]]*\\]' | tr -d '[]' | tr ',' '\\n' |
+    sed 's/^[[:space:]]*//; s/[[:space:]]*$//' | grep -v '^$' | grep -vxE 'propext|Classical\\.choice|Quot\\.sound' || true)
+if [ -n "$foreign" ]; then
+    cat "$printed" >&2
+    echo "the proof depends on axioms beyond Lean's own: $foreign" >&2
+    exit 1
+fi
+touch "$out"
+"""
+
+def _lean_checks_impl(ctx):
+    modules = [module[LeanModuleInfo] for module in ctx.attr.modules]
+    logs = [module.log for module in modules]
+    sources = [module.src for module in modules]
+    sorry = ctx.actions.declare_file(ctx.label.name + ".sorry")
+    args = ctx.actions.args()
+    args.add(sorry)
+    args.add_all(logs)
+    ctx.actions.run_shell(
+        command = _SORRY_CHECK,
+        arguments = [args],
+        inputs = logs,
+        outputs = [sorry],
+        mnemonic = "LeanSorryCheck",
+        progress_message = "checking %s for sorry" % ctx.label.package,
+    )
+    axioms = ctx.actions.declare_file(ctx.label.name + ".axioms")
+    printed = ctx.attr.axioms[LeanModuleInfo].log
+    args = ctx.actions.args()
+    args.add(axioms)
+    args.add(printed)
+    args.add(" ".join(ctx.attr.missing))
+    args.add_all(sources)
+    ctx.actions.run_shell(
+        command = _AXIOM_CHECK,
+        arguments = [args],
+        inputs = sources + [printed],
+        outputs = [axioms],
+        mnemonic = "LeanAxiomCheck",
+        progress_message = "checking the axioms of %s" % ctx.label.package,
+    )
+    return [DefaultInfo(files = depset([sorry, axioms]))]
+
+_lean_checks = rule(
+    implementation = _lean_checks_impl,
+    doc = "scripts/check.sh's checks of a package's proofs (lean_proof).",
+    attrs = {
+        "axioms": attr.label(providers = [LeanModuleInfo], mandatory = True, doc = "The library's Axioms module."),
+        "missing": attr.string_list(doc = "The library's modules that its root does not import."),
+        "modules": attr.label_list(providers = [LeanModuleInfo], mandatory = True),
+    },
+)
+
+# --- a package -------------------------------------------------------------------------
+
+def lake_package(name, lib, exes = {}, lean_options = [], visibility = None):
+    """A Lake package: a target for each of its modules, named as the module;
+    one for each executable; and `name`, which builds them all and checks the
+    proofs. exes maps each executable to its root module, and lean_options is
+    lakefile.toml's leanOptions as `-D` flags."""
+    package = native.package_name()
+    modules = GRAPH[package]
+    for module, imports in modules.items():
+        _lean_module(
+            name = module,
+            src = module.replace(".", "/") + ".lean",
+            deps = [":" + other if of == package else "//%s:%s" % (of, other) for of, other in imports],
+            lean_options = lean_options,
+            visibility = ["//visibility:public"],
+        )
+    for exe, root in exes.items():
+        _lean_exe(name = exe, root = ":" + root, visibility = visibility)
+    imported = {other: True for _, other in modules[lib]}
+    _lean_checks(
+        name = name + "_checks",
+        axioms = ":%s.Axioms" % lib,
+        missing = [
+            module
+            for module in modules
+            if module.startswith(lib + ".") and module.count(".") == 1 and module != lib + ".Axioms" and module not in imported
+        ],
+        modules = [":" + module for module in modules],
+    )
+    native.filegroup(name = name, srcs = [":" + name + "_checks"] + [":" + exe for exe in exes], visibility = visibility)
+
+# --- a differential ----------------------------------------------------------------------
 
 def lean_differential_test(name, tests, runner, variable, cases, package, size = "large", **kwargs):
     """Runs the named ignored tests of a crate's Rust test binary `tests`
