@@ -2,14 +2,38 @@
 # Runs exactly the named ignored tests of a Rust test binary:
 #   run_ignored_tests.sh <test binary> <test path>...
 # A name the binary lacks would run nothing, so each must be listed.
+# --test_filter keeps the names that contain it, and a shard of the test runs
+# every TEST_TOTAL_SHARDS-th kept name, from its index on.
 set -euo pipefail
 binary=$1
 shift
 listed=$("$binary" --list --ignored --format terse)
+kept=()
 for test in "$@"; do
     if ! grep -qxF "$test: test" <<< "$listed"; then
         echo "$binary has no ignored test $test" >&2
         exit 1
     fi
+    if [[ $test == *"${TESTBRIDGE_TEST_ONLY:-}"* ]]; then
+        kept+=("$test")
+    fi
 done
-exec "$binary" --ignored --exact "$@"
+if [ ${#kept[@]} -eq 0 ]; then
+    echo "no test's name contains ${TESTBRIDGE_TEST_ONLY:-}" >&2
+    exit 1
+fi
+if [ -n "${TEST_TOTAL_SHARDS:-}" ]; then
+    # Tells Bazel that this script splits the tests between the shards.
+    touch "$TEST_SHARD_STATUS_FILE"
+    shard=()
+    for ((i = TEST_SHARD_INDEX; i < ${#kept[@]}; i += TEST_TOTAL_SHARDS)); do
+        shard+=("${kept[i]}")
+    done
+    # A filter can leave a shard without a name, and no name would run every
+    # ignored test.
+    if [ ${#shard[@]} -eq 0 ]; then
+        exit 0
+    fi
+    kept=("${shard[@]}")
+fi
+exec "$binary" --ignored --exact "${kept[@]}"
