@@ -24,7 +24,6 @@ cargo_build_script(
     name = "build_script",
     srcs = ["build.rs"],
     crate_root = "build.rs",
-    compile_data = glob(["**"], exclude = ["BUILD.bazel", "**/*.rs"]),
     edition = "2021",
     pkg_name = "coven-sync",
     version = "0.1.0",
@@ -35,7 +34,6 @@ cargo_build_script(
     proc_macro_deps = [],
     aliases = {},
     link_deps = [],
-    data = glob(["**"], exclude = ["BUILD.bazel"]),
     build_script_env = {},
     rustc_flags = [],
 )
@@ -47,7 +45,6 @@ rust_library(
     crate_root = "src/lib.rs",
     edition = "2021",
     version = "0.1.0",
-    compile_data = glob(["**"], exclude = ["BUILD.bazel", "**/*.rs"]) + ["//crates/coven-format:files"],
     rustc_env = {"CARGO_PKG_NAME": "coven-sync"},
     rustc_flags = [],
     crate_features = [
@@ -84,6 +81,12 @@ rust_library(
 rust_test(
     name = "unit_tests",
     crate = ":coven-sync",
+    compile_data = [
+        "//crates/coven-format:fixtures/sealed-creation.hex",
+        "//crates/coven-format:fixtures/sealed-floor-pointer.hex",
+        "//crates/coven-format:fixtures/sealed-floor.hex",
+        "//crates/coven-format:fixtures/sealed-store-key.hex",
+    ],
     crate_features = [
         "test-utils",
     ],
@@ -134,7 +137,6 @@ cargo_build_script(
     name = "build_script_no_features",
     srcs = ["build.rs"],
     crate_root = "build.rs",
-    compile_data = glob(["**"], exclude = ["BUILD.bazel", "**/*.rs"]),
     edition = "2021",
     pkg_name = "coven-sync",
     version = "0.1.0",
@@ -143,7 +145,6 @@ cargo_build_script(
     proc_macro_deps = [],
     aliases = {},
     link_deps = [],
-    data = glob(["**"], exclude = ["BUILD.bazel"]),
     build_script_env = {},
     rustc_flags = [],
     tags = ["manual", "noclippy"],
@@ -156,7 +157,6 @@ rust_library(
     crate_root = "src/lib.rs",
     edition = "2021",
     version = "0.1.0",
-    compile_data = glob(["**"], exclude = ["BUILD.bazel", "**/*.rs"]) + ["//crates/coven-format:files"],
     rustc_env = {"CARGO_PKG_NAME": "coven-sync"},
     rustc_flags = [],
     crate_features = [],
@@ -192,6 +192,12 @@ rust_library(
 rust_test(
     name = "unit_tests_no_features",
     crate = ":coven-sync_no_features",
+    compile_data = [
+        "//crates/coven-format:fixtures/sealed-creation.hex",
+        "//crates/coven-format:fixtures/sealed-floor-pointer.hex",
+        "//crates/coven-format:fixtures/sealed-floor.hex",
+        "//crates/coven-format:fixtures/sealed-store-key.hex",
+    ],
     crate_features = [],
     deps = [
         "//crates/coven-crypto:coven-crypto",
@@ -242,7 +248,6 @@ cargo_build_script(
     name = "build_script_production",
     srcs = ["build.rs"],
     crate_root = "build.rs",
-    compile_data = glob(["**"], exclude = ["BUILD.bazel", "**/*.rs"]),
     edition = "2021",
     pkg_name = "coven-sync",
     version = "0.1.0",
@@ -251,7 +256,6 @@ cargo_build_script(
     proc_macro_deps = [],
     aliases = {},
     link_deps = [],
-    data = glob(["**"], exclude = ["BUILD.bazel"]),
     build_script_env = {},
     rustc_flags = [],
     tags = ["manual", "noclippy"],
@@ -264,7 +268,6 @@ rust_library(
     crate_root = "src/lib.rs",
     edition = "2021",
     version = "0.1.0",
-    compile_data = glob(["**"], exclude = ["BUILD.bazel", "**/*.rs"]) + ["//crates/coven-format:files"],
     rustc_env = {"CARGO_PKG_NAME": "coven-sync"},
     rustc_flags = [],
     crate_features = [],

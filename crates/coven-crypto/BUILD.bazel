@@ -27,7 +27,6 @@ rust_library(
     crate_root = "src/lib.rs",
     edition = "2021",
     version = "0.1.0",
-    compile_data = glob(["**"], exclude = ["BUILD.bazel", "**/*.rs"]) + ["//crates/coven-format:files"],
     rustc_env = {"CARGO_PKG_NAME": "coven-crypto"},
     rustc_flags = [],
     crate_features = [
@@ -64,6 +63,9 @@ rust_library(
 rust_test(
     name = "unit_tests",
     crate = ":coven-crypto",
+    compile_data = [
+        "//crates/coven-format:fixtures/confirmation-numbers.txt",
+    ],
     crate_features = [
         "in-memory-keychain",
         "test-utils",
@@ -101,7 +103,6 @@ rust_library(
     crate_root = "src/lib.rs",
     edition = "2021",
     version = "0.1.0",
-    compile_data = glob(["**"], exclude = ["BUILD.bazel", "**/*.rs"]) + ["//crates/coven-format:files"],
     rustc_env = {"CARGO_PKG_NAME": "coven-crypto"},
     rustc_flags = [],
     crate_features = [],

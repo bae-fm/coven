@@ -27,7 +27,6 @@ rust_library(
     crate_root = "src/lib.rs",
     edition = "2021",
     version = "0.1.0",
-    compile_data = glob(["**"], exclude = ["BUILD.bazel", "**/*.rs"]) + ["//:.config/nextest.toml"],
     rustc_env = {"CARGO_PKG_NAME": "coven-foundation"},
     rustc_flags = [],
     crate_features = [
@@ -61,6 +60,9 @@ rust_library(
 rust_test(
     name = "unit_tests",
     crate = ":coven-foundation",
+    compile_data = [
+        "//:.config/nextest.toml",
+    ],
     crate_features = [
         "in-memory-keychain",
         "test-utils",
@@ -95,7 +97,6 @@ rust_library(
     crate_root = "src/lib.rs",
     edition = "2021",
     version = "0.1.0",
-    compile_data = glob(["**"], exclude = ["BUILD.bazel", "**/*.rs"]) + ["//:.config/nextest.toml"],
     rustc_env = {"CARGO_PKG_NAME": "coven-foundation"},
     rustc_flags = [],
     crate_features = [],
@@ -127,6 +128,9 @@ rust_library(
 rust_test(
     name = "unit_tests_no_features",
     crate = ":coven-foundation_no_features",
+    compile_data = [
+        "//:.config/nextest.toml",
+    ],
     crate_features = [],
     deps = [
         "@crates//:tokio-1.54.1",
@@ -160,7 +164,6 @@ rust_library(
     crate_root = "src/lib.rs",
     edition = "2021",
     version = "0.1.0",
-    compile_data = glob(["**"], exclude = ["BUILD.bazel", "**/*.rs"]) + ["//:.config/nextest.toml"],
     rustc_env = {"CARGO_PKG_NAME": "coven-foundation"},
     rustc_flags = [],
     crate_features = [],

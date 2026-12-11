@@ -31,6 +31,10 @@ from the same crate universe: coven's build without test code. A crate whose
 features and member dependencies are the first configuration's builds no
 variant target of its own.
 
+A target's inputs are what it reads: the files its sources include_str! or
+include_bytes!, a uniffi crate's Cargo.toml, and what the settings add. A
+build script's data is only what the settings name.
+
 A library built as a staticlib or a cdylib too gets those as targets that
 link its rlib, so the crate compiles once.
 
@@ -124,9 +128,12 @@ class Settings:
     # Crate name -> Starlark expressions for its build script.
     BUILD_SCRIPT_ENV: dict = field(default_factory=dict)
     BUILD_SCRIPT_DATA: dict = field(default_factory=dict)
-    # Build dependency name -> a Starlark expression of what it reads, added to
+    # Build dependency name -> Starlark expressions of what it reads, added to
     # the data of every build script that uses it.
     BUILD_DEPENDENCY_DATA: dict = field(default_factory=dict)
+    # Build dependency name -> labels of what the code it generates includes,
+    # added to the compile data of every crate whose build script uses it.
+    BUILD_DEPENDENCY_COMPILE_DATA: dict = field(default_factory=dict)
     # Crate name -> Starlark text appended to its BUILD file.
     EXTRA: dict = field(default_factory=dict)
     # Crate name -> labels its tests read besides its own and its member
@@ -786,24 +793,62 @@ def bazel_package_of(path):
     return ""
 
 
-def foreign_includes(name):
-    """The labels of the files outside the crate's folder that its sources
-    include_str! or include_bytes!: a member's files, or the file itself,
-    which its package exports."""
+def included_labels(name, sources):
+    """The labels of the files that the sources include_str! or include_bytes!:
+    a file of the crate's own package by its path in it, another by its
+    package's label."""
     crate = Path(package_dir(name))
     labels = set()
-    for source in sorted((ROOT / crate).rglob("*.rs")):
+    for source in sources:
         for included in INCLUDE.findall(source.read_text(encoding="utf-8")):
             path = Path(os.path.normpath(source.parent / included)).relative_to(ROOT)
-            if path.is_relative_to(crate):
-                continue
             package = bazel_package_of(path)
-            member = next((n for n in MEMBERS if package_dir(n) == package), None)
-            if member:
-                labels.add(member_label(member, "files"))
-            else:
-                labels.add(f"//{package}:{path.relative_to(package).as_posix() if package else path.as_posix()}")
-    return sorted(labels)
+            inside = path.relative_to(package).as_posix() if package else path.as_posix()
+            labels.add(inside if package == crate.as_posix() else f"//{package}:{inside}")
+    return labels
+
+
+@dataclass
+class Included:
+    """The labels of the files a crate's sources include, by the targets that
+    compile those sources."""
+
+    # The library and the binaries.
+    lib: list
+    # The unit tests, besides the library's.
+    unit_tests: list
+    integration_tests: list
+    build_script: list
+
+
+def included_files(name, build_script):
+    """A crate's included files. build_script is its build script's files. A
+    *tests.rs file is a unit test's module, and the files under tests/ are the
+    integration tests'. cargo's benches and examples build no target."""
+    crate = ROOT / package_dir(name)
+    lib, unit, integration = [], [], []
+    for source in sorted(crate.rglob("*.rs")):
+        top = source.relative_to(crate).parts[0]
+        if source in build_script or top in ("benches", "examples"):
+            continue
+        if top == "tests":
+            integration.append(source)
+        elif source.name.endswith("tests.rs"):
+            unit.append(source)
+        else:
+            lib.append(source)
+    lib_labels = included_labels(name, lib)
+    return Included(
+        sorted(lib_labels),
+        sorted(included_labels(name, unit) - lib_labels),
+        sorted(included_labels(name, integration)),
+        sorted(included_labels(name, build_script)),
+    )
+
+
+def compile_data(labels):
+    """The compile_data attribute that names the labels, or none."""
+    return starlark_list([json.dumps(label) for label in labels], 4) if labels else None
 
 
 def exec_properties(name, kind):
@@ -885,14 +930,35 @@ class Package:
         configs_building = {c.name for c in CONFIGS if name in builds[c.name]}
         self.compatible = compatibility(configs_building)
         self.dev_only = compatibility({DEV.name})
-        self.compile_data = 'glob(["**"], exclude = ["BUILD.bazel", "**/*.rs"])'
         self.srcs = 'glob(["src/**/*.rs"])'
         outside = modules_outside_src(name)
         if outside:
             self.srcs += " + " + json.dumps(outside)
-        included = foreign_includes(name)
-        if included:
-            self.compile_data += " + " + json.dumps(included)
+        self.script_files = []
+        if self.build_script:
+            script = Path(self.build_script["src_path"])
+            self.script_files = [script] + sorted(module_files(script, script.parent))
+        self.included = included_files(name, self.script_files)
+        # What the build dependencies' generated code includes, and uniffi's
+        # macros, which read the crate's Cargo.toml.
+        build_deps = self.build_dependencies()
+        added = [
+            label
+            for dependency in sorted(build_deps & set(S.BUILD_DEPENDENCY_COMPILE_DATA))
+            for label in S.BUILD_DEPENDENCY_COMPILE_DATA[dependency]
+        ]
+        if any(dependency["name"] == "uniffi" for dependency in self.package["dependencies"]):
+            added = ["Cargo.toml"] + added
+        self.lib_inputs = list(dict.fromkeys(added + self.included.lib))
+
+    def build_dependencies(self):
+        """The names of the crate's build dependencies in any configuration."""
+        names = set()
+        for config in CONFIGS:
+            build = self.builds[config.name].get(self.name)
+            if build:
+                names |= {PACKAGES[p]["name"] for p, _ in build.deps["build"]}
+        return names
 
     def load(self, path, symbol):
         self.loads.add((path, symbol))
@@ -901,28 +967,25 @@ class Package:
         return [
             ("edition", json.dumps(self.package["edition"])),
             ("version", json.dumps(self.package["version"])),
-            ("compile_data", self.compile_data),
+            ("compile_data", compile_data(self.lib_inputs)),
             ("rustc_env", json.dumps({"CARGO_PKG_NAME": self.name})),
             ("rustc_flags", rustc_flags),
         ]
 
     def build_script_rule(self, target, attrs, compatible, tags=None):
-        build_dep_names = set()
-        for config in CONFIGS:
-            build = self.builds[config.name].get(self.name)
-            if build:
-                build_dep_names |= {PACKAGES[p]["name"] for p, _ in build.deps["build"]}
-        data = 'glob(["**"], exclude = ["BUILD.bazel"])'
-        for expression in sorted({S.BUILD_DEPENDENCY_DATA[d] for d in build_dep_names & set(S.BUILD_DEPENDENCY_DATA)}):
-            data += " + " + expression
+        reads = [
+            expression
+            for dependency in sorted(self.build_dependencies() & set(S.BUILD_DEPENDENCY_DATA))
+            for expression in S.BUILD_DEPENDENCY_DATA[dependency]
+        ]
         if self.name in S.BUILD_SCRIPT_DATA:
-            data += " + " + S.BUILD_SCRIPT_DATA[self.name]
+            reads.append(S.BUILD_SCRIPT_DATA[self.name])
+        data = " + ".join(dict.fromkeys(reads)) or None
         env = cfg_env(self.builds, self.name)
         if self.name in S.BUILD_SCRIPT_ENV:
             env = S.BUILD_SCRIPT_ENV[self.name] + " | " + env
         src = rel(self.package, self.build_script["src_path"])
-        script = Path(self.build_script["src_path"])
-        srcs = [src] + sorted(rel(self.package, path) for path in module_files(script, script.parent))
+        srcs = [rel(self.package, path) for path in self.script_files]
         self.load("@rules_rust//cargo:defs.bzl", "cargo_build_script")
         return rule(
             "cargo_build_script",
@@ -930,8 +993,7 @@ class Package:
                 ("name", json.dumps(target)),
                 ("srcs", json.dumps(srcs)),
                 ("crate_root", json.dumps(src)),
-                # What the script's include_str! reads as it compiles.
-                ("compile_data", 'glob(["**"], exclude = ["BUILD.bazel", "**/*.rs"])'),
+                ("compile_data", compile_data(self.included.build_script)),
                 ("edition", json.dumps(self.package["edition"])),
                 ("pkg_name", json.dumps(self.name)),
                 ("version", json.dumps(self.package["version"])),
@@ -1077,6 +1139,8 @@ class Package:
             [
                 ("name", json.dumps(target)),
                 ("crate", json.dumps(":" + crate)),
+                # Besides the library's, which the test takes with `crate`.
+                ("compile_data", compile_data(self.included.unit_tests)),
                 ("exec_properties", exec_properties(self.name, "unit_tests")),
                 # rust_test takes its crate's sources and dependencies, not
                 # its features.
@@ -1103,7 +1167,7 @@ class Package:
                 ("crate_root", json.dumps(rel(self.package, test["src_path"]))),
                 ("edition", json.dumps(self.package["edition"])),
                 ("version", json.dumps(self.package["version"])),
-                ("compile_data", self.compile_data),
+                ("compile_data", compile_data(self.included.integration_tests)),
                 ("rustc_env", json.dumps({"CARGO_PKG_NAME": self.name})),
                 ("crate_features", features_list(features, 4)),
                 ("deps", starlark_list(d, 4)),

@@ -27,7 +27,9 @@ rust_binary(
     crate_root = "src/main.rs",
     edition = "2021",
     version = "0.1.0",
-    compile_data = glob(["**"], exclude = ["BUILD.bazel", "**/*.rs"]),
+    compile_data = [
+        "src/policy_fixture.toml",
+    ],
     rustc_env = {"CARGO_PKG_NAME": "owner-construction-check"},
     rustc_flags = [],
     crate_features = [],
@@ -68,7 +70,9 @@ rust_binary(
     crate_root = "src/main.rs",
     edition = "2021",
     version = "0.1.0",
-    compile_data = glob(["**"], exclude = ["BUILD.bazel", "**/*.rs"]),
+    compile_data = [
+        "src/policy_fixture.toml",
+    ],
     rustc_env = {"CARGO_PKG_NAME": "owner-construction-check"},
     rustc_flags = [],
     crate_features = [],

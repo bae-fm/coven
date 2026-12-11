@@ -27,7 +27,6 @@ rust_library(
     crate_root = "src/lib.rs",
     edition = "2021",
     version = "0.1.0",
-    compile_data = glob(["**"], exclude = ["BUILD.bazel", "**/*.rs"]) + ["//crates/coven-format:files"],
     rustc_env = {"CARGO_PKG_NAME": "coven-database"},
     rustc_flags = [],
     crate_features = [
@@ -58,6 +57,17 @@ rust_library(
 rust_test(
     name = "unit_tests",
     crate = ":coven-database",
+    compile_data = [
+        "//crates/coven-format:fixtures/file-reference.txt",
+        "//crates/coven-format:fixtures/sealed-circle-announcement.hex",
+        "//crates/coven-format:fixtures/sealed-creation.hex",
+        "//crates/coven-format:fixtures/sealed-refused-writes-slot.hex",
+        "//crates/coven-format:fixtures/sealed-reset-ignored-writes-slot.hex",
+        "//crates/coven-format:fixtures/sealed-store-key.hex",
+        "//crates/coven-format:fixtures/sealed-writes-slot.hex",
+        "//crates/coven-format:fixtures/snapshot-claims.hex",
+        "//crates/coven-format:fixtures/snapshot-settlement-claims.hex",
+    ],
     exec_properties = {"cpu_count": "2"},
     crate_features = [
         "test-utils",
@@ -115,7 +125,6 @@ rust_test(
     crate_root = "tests/bulk_write_cost.rs",
     edition = "2021",
     version = "0.1.0",
-    compile_data = glob(["**"], exclude = ["BUILD.bazel", "**/*.rs"]) + ["//crates/coven-format:files"],
     rustc_env = {"CARGO_PKG_NAME": "coven-database"},
     crate_features = [
         "test-utils",
@@ -164,7 +173,6 @@ rust_test(
     crate_root = "tests/insert_cost.rs",
     edition = "2021",
     version = "0.1.0",
-    compile_data = glob(["**"], exclude = ["BUILD.bazel", "**/*.rs"]) + ["//crates/coven-format:files"],
     rustc_env = {"CARGO_PKG_NAME": "coven-database"},
     crate_features = [
         "test-utils",
@@ -213,7 +221,6 @@ rust_test(
     crate_root = "tests/sequence_claims.rs",
     edition = "2021",
     version = "0.1.0",
-    compile_data = glob(["**"], exclude = ["BUILD.bazel", "**/*.rs"]) + ["//crates/coven-format:files"],
     rustc_env = {"CARGO_PKG_NAME": "coven-database"},
     crate_features = [
         "test-utils",
@@ -262,7 +269,6 @@ rust_test(
     crate_root = "tests/sequence_rules.rs",
     edition = "2021",
     version = "0.1.0",
-    compile_data = glob(["**"], exclude = ["BUILD.bazel", "**/*.rs"]) + ["//crates/coven-format:files"],
     rustc_env = {"CARGO_PKG_NAME": "coven-database"},
     crate_features = [
         "test-utils",
@@ -311,7 +317,6 @@ rust_test(
     crate_root = "tests/temporary_storage.rs",
     edition = "2021",
     version = "0.1.0",
-    compile_data = glob(["**"], exclude = ["BUILD.bazel", "**/*.rs"]) + ["//crates/coven-format:files"],
     rustc_env = {"CARGO_PKG_NAME": "coven-database"},
     crate_features = [
         "test-utils",
@@ -360,7 +365,6 @@ rust_library(
     crate_root = "src/lib.rs",
     edition = "2021",
     version = "0.1.0",
-    compile_data = glob(["**"], exclude = ["BUILD.bazel", "**/*.rs"]) + ["//crates/coven-format:files"],
     rustc_env = {"CARGO_PKG_NAME": "coven-database"},
     rustc_flags = [],
     crate_features = [],
@@ -390,6 +394,17 @@ rust_library(
 rust_test(
     name = "unit_tests_no_features",
     crate = ":coven-database_no_features",
+    compile_data = [
+        "//crates/coven-format:fixtures/file-reference.txt",
+        "//crates/coven-format:fixtures/sealed-circle-announcement.hex",
+        "//crates/coven-format:fixtures/sealed-creation.hex",
+        "//crates/coven-format:fixtures/sealed-refused-writes-slot.hex",
+        "//crates/coven-format:fixtures/sealed-reset-ignored-writes-slot.hex",
+        "//crates/coven-format:fixtures/sealed-store-key.hex",
+        "//crates/coven-format:fixtures/sealed-writes-slot.hex",
+        "//crates/coven-format:fixtures/snapshot-claims.hex",
+        "//crates/coven-format:fixtures/snapshot-settlement-claims.hex",
+    ],
     exec_properties = {"cpu_count": "2"},
     crate_features = [],
     deps = [
@@ -447,7 +462,6 @@ rust_library(
     crate_root = "src/lib.rs",
     edition = "2021",
     version = "0.1.0",
-    compile_data = glob(["**"], exclude = ["BUILD.bazel", "**/*.rs"]) + ["//crates/coven-format:files"],
     rustc_env = {"CARGO_PKG_NAME": "coven-database"},
     rustc_flags = [],
     crate_features = [],

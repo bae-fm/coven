@@ -92,3 +92,6 @@ CPU_COUNT = {
 # libsodium: the build's copy, not the machine's.
 TEST_DATA = {"coven-format": ["//bazel:libsodium"]}
 TEST_ENV = {"coven-format": {"COVEN_LIBSODIUM": '"$(rootpath //bazel:libsodium)"'}}
+
+# sqlive-compose's build step reads the crate's Rust sources.
+BUILD_DEPENDENCY_DATA = {"sqlive-compose": ['glob(["**/*.rs"])']}

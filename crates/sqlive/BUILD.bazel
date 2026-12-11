@@ -27,7 +27,9 @@ rust_library(
     crate_root = "src/lib.rs",
     edition = "2021",
     version = "0.1.0",
-    compile_data = glob(["**"], exclude = ["BUILD.bazel", "**/*.rs"]),
+    compile_data = [
+        "README.md",
+    ],
     rustc_env = {"CARGO_PKG_NAME": "sqlive"},
     rustc_flags = [],
     crate_features = [
@@ -92,7 +94,9 @@ rust_library(
     crate_root = "src/lib.rs",
     edition = "2021",
     version = "0.1.0",
-    compile_data = glob(["**"], exclude = ["BUILD.bazel", "**/*.rs"]),
+    compile_data = [
+        "README.md",
+    ],
     rustc_env = {"CARGO_PKG_NAME": "sqlive"},
     rustc_flags = [],
     crate_features = [],
@@ -154,7 +158,9 @@ rust_library(
     crate_root = "src/lib.rs",
     edition = "2021",
     version = "0.1.0",
-    compile_data = glob(["**"], exclude = ["BUILD.bazel", "**/*.rs"]),
+    compile_data = [
+        "README.md",
+    ],
     rustc_env = {"CARGO_PKG_NAME": "sqlive"},
     rustc_flags = [],
     crate_features = [],
