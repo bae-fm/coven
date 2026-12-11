@@ -14477,7 +14477,9 @@ the same on any platform.
     (`scripts/check.sh`) builds with cargo: `tools/typed-lints/prepare-build.sh`
     installs the compiler crates and fetches clippy's source once per
     toolchain, and `tools/typed-lints/clippy.sh` builds the driver and runs it
-    with cargo. The first lint,
+    with cargo. An app that runs these lints in its own check configuration,
+    as bae does, takes them from coven's Bazel module at the coven revision it
+    pins. The first lint,
     `clippy::reqwest_error_display`, finds code that prints a `reqwest::Error`
     with `Display` or `Debug`: the error's text leaves out the cause below it,
     and its URL can hold a path or a query.
