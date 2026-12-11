@@ -54,6 +54,10 @@ common:remote --remote_default_exec_properties=xcode_build=27B52
 common:remote --remote_default_exec_properties=cpu_count=1
 common:remote --remote_default_exec_properties=pool=main
 common:remote --remote_timeout=3600
+# A build waits out a restart of the server: Bazel calls again for about four
+# minutes. Its defaults give up after about three seconds.
+common:remote --remote_retries=30
+common:remote --remote_retry_max_delay=10s
 common:remote --remote_max_connections=8
 common:remote --jobs=64
 common:remote --remote_local_fallback=false
