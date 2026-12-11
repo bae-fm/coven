@@ -1248,8 +1248,12 @@ those its SQL names, since the open checks the store against the setup's
 fingerprint (below), which lists each one.
 
 It calls `compile_crate` with that setup, the crate's name, `coven` as the
-macros' crate, which says that the crate writes its calls as `coven::read!`, and
-`Views::InSchema`, since the app runs the crate's view part in its schema:
+macros' crate, which says that the crate writes its calls as `coven::read!`,
+`Views::InSchema`, since the app runs the crate's view part in its schema, and
+`cfgs`, the `cfg` names that the setup's builds decide, with whether they set
+them. The compiler skips a call whose `#[cfg]` is false by those names, so an
+app whose schema differs between its builds can write a call that reads a table
+only one of those schemas has:
 
 ```rust
 let compiled = compile_crate(Input {
@@ -1259,6 +1263,7 @@ let compiled = compile_crate(Input {
     manifests: Vec::new(),
     setup,
     views: Views::InSchema,
+    cfgs: BTreeMap::new(),
 });
 ```
 

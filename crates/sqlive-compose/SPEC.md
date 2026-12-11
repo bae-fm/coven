@@ -1869,7 +1869,10 @@ F.2](../../spec/coven.md#f2-capabilities), itself. Its one entry point is
   `Views::InSchema` for a crate that the schema lists, or
   `Views::Absent` for a crate that no schema lists, such as an interface's
   crate, which a domain's schema can't name without depending on it. One
-  switch covers every fragment of the crate.
+  switch covers every fragment of the crate;
+- the `cfg` names that the setup step's builds decide (`cfgs`), each with
+  whether they set it, such as `desktop` for an app whose schema differs
+  between its desktop and phone builds.
 
 `compile_crate` finds the crate's macro calls, those written
 `<macros' crate>::fragment!`, `<macros' crate>::read!`, `<macros'
@@ -1878,7 +1881,22 @@ crate>::write!` and `<macros' crate>::choice!`, by walking its modules from
 traits and everything else it uses in `::<macros' crate>::generated`, so the
 crate it compiles needs no dependency on `sqlive-compose` when its macros'
 crate is another one. A macros' crate that isn't one Rust identifier fails
-the build. When everything passes, it returns:
+the build.
+
+**The compiler skips a call that the setup's builds don't compile.** The
+`#[cfg(…)]` attributes of a call, and of the modules around it, decide that.
+Of the names in them, the builds decide those in `cfgs`. Every other
+predicate stays open, such as `test`, a feature or `target_os`. `all`, `any`
+and `not` give true or false where the decided names settle it, whatever the
+open predicates are. The compiler skips a call only when one of its attributes
+is false. So for builds that don't set `desktop`, `compile_crate` skips a call
+under `desktop` or `all(desktop, test)`, and compiles a call under
+`any(desktop, test)` or under no `cfg`. A call it skips reads no table,
+declares no fragment or record, and adds nothing to the manifest or the files.
+A build script that checks a crate against several schemas calls
+`compile_crate` once for each, with that schema's `cfgs`.
+
+When everything passes, it returns:
 
 - each generated file's name and text, with the crate's records macro in
   `crate-records.rs` (section 12), a name that no call's name gives;
@@ -1998,7 +2016,7 @@ them in the environment variable `DEP_<LINKS>_<KEY>`. So the build script of
 ```rust
 // tracker/build.rs
 use sqlive_compose::compiler::{compile_crate, Input, Views};
-use std::{env, fs, path::PathBuf};
+use std::{collections::BTreeMap, env, fs, path::PathBuf};
 
 fn main() {
     let root = PathBuf::from(env::var("CARGO_MANIFEST_DIR").unwrap());
@@ -2023,6 +2041,8 @@ fn main() {
         manifests,
         setup: tracker_schema::setup(),
         views: Views::InSchema,
+        // The tracker has one schema, so no `cfg` leaves a call out of it.
+        cfgs: BTreeMap::new(),
     }) {
         Ok(output) => output,
         Err(errors) => {

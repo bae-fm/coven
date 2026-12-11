@@ -6,7 +6,7 @@
 
 use sqlive_compose::compiler::{compile_crate, unread_sql_columns, Input, Views};
 use std::path::PathBuf;
-use std::{env, error::Error, fs};
+use std::{collections::BTreeMap, env, error::Error, fs};
 
 fn main() -> Result<(), Box<dyn Error>> {
     let root = PathBuf::from(env::var("CARGO_MANIFEST_DIR")?);
@@ -26,6 +26,8 @@ fn main() -> Result<(), Box<dyn Error>> {
         setup,
         // The app runs this crate's view part in its schema.
         views: Views::InSchema,
+        // The app has one schema, so no `cfg` leaves a call out of it.
+        cfgs: BTreeMap::new(),
     });
     let output = match compiled {
         Ok(output) => output,

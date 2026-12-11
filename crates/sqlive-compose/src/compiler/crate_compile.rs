@@ -2,6 +2,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use super::cfg;
 use super::choice::Choices;
 use super::error::{Cause, CompileError, Location};
 use super::header::{FieldValue, Header};
@@ -39,7 +40,11 @@ pub fn compile_crate(input: Input<'_>) -> Result<Output, Vec<CompileError>> {
     let mut choices = Choices::new();
     let mut choice_files = Vec::new();
     let mut names: BTreeMap<String, Location> = BTreeMap::new();
-    for call in &walked.calls {
+    let built = walked
+        .calls
+        .iter()
+        .filter(|call| cfg::may_compile(&input.cfgs, call.module_cfgs.iter().chain(&call.cfgs)));
+    for call in built {
         match &call.parsed {
             Ok(parsed) => match names.get(parsed.name()) {
                 Some(other) => errors.push(error_of(

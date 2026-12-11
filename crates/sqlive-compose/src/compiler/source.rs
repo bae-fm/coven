@@ -45,6 +45,9 @@ pub(crate) struct Call {
     /// carries too, so that a tool reading the compiled items sees under
     /// which configuration the call compiles.
     pub(crate) cfgs: Vec<Attribute>,
+    /// The `#[cfg(…)]` attributes of the modules around the call, which
+    /// decide with `cfgs` whether a build compiles it.
+    pub(crate) module_cfgs: Vec<Attribute>,
     /// What the call declares, or why its tokens declare nothing.
     pub(crate) parsed: Result<Parsed, HeaderError>,
 }
@@ -64,6 +67,7 @@ pub(crate) fn walk(reader: Reader<'_>, macros: &MacrosCrate) -> Result<Walked, V
         read: Vec::new(),
         errors: Vec::new(),
         private: 0,
+        cfgs: Vec::new(),
     };
     walk.file("src/lib.rs", "src", &mut Vec::new());
     if walk.errors.is_empty() {
@@ -81,6 +85,9 @@ struct Walk<'a> {
     errors: Vec<CompileError>,
     /// How many of the modules around the walk's place are not `pub`.
     private: usize,
+    /// The `cfg` attributes of the modules around the walk's place, outermost
+    /// first.
+    cfgs: Vec<Attribute>,
 }
 
 impl Walk<'_> {
@@ -97,7 +104,12 @@ impl Walk<'_> {
         };
         self.read.push(path.to_owned());
         match syn::parse_file(&text) {
-            Ok(file) => self.items(&file.items, path, dir, module),
+            Ok(file) => {
+                let around = self.cfgs.len();
+                self.cfgs.extend(cfg_attributes(&file.attrs));
+                self.items(&file.items, path, dir, module);
+                self.cfgs.truncate(around);
+            }
             Err(error) => {
                 self.fail(Cause::SourceSyntax {
                     path: path.to_owned(),
@@ -143,12 +155,8 @@ impl Walk<'_> {
                         module: module.clone(),
                         exported: self.private == 0,
                         name: name.unwrap_or_default(),
-                        cfgs: item
-                            .attrs
-                            .iter()
-                            .filter(|attribute| attribute.path().is_ident("cfg"))
-                            .cloned()
-                            .collect(),
+                        cfgs: cfg_attributes(&item.attrs).collect(),
+                        module_cfgs: self.cfgs.clone(),
                         parsed,
                     });
                 }
@@ -157,12 +165,15 @@ impl Walk<'_> {
                     module.push(name.clone());
                     let hidden = !matches!(item.vis, Visibility::Public(_));
                     self.private += usize::from(hidden);
+                    let around = self.cfgs.len();
+                    self.cfgs.extend(cfg_attributes(&item.attrs));
                     match &item.content {
                         Some((_, items)) => {
                             self.items(items, file, &format!("{dir}/{name}"), module);
                         }
                         None => self.module_file(&item.attrs, &name, file, dir, module),
                     }
+                    self.cfgs.truncate(around);
                     self.private -= usize::from(hidden);
                     module.pop();
                 }
@@ -198,6 +209,11 @@ impl Walk<'_> {
             _ => self.file(&flat, &child_dir, module),
         }
     }
+}
+
+/// The `#[cfg(…)]` attributes among `attributes`.
+fn cfg_attributes(attributes: &[Attribute]) -> impl Iterator<Item = Attribute> + '_ {
+    attributes.iter().filter(|attribute| attribute.path().is_ident("cfg")).cloned()
 }
 
 /// Whether `attributes` hold `#[cfg(test)]`.

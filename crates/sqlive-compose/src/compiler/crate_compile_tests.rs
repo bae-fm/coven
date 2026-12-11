@@ -82,6 +82,7 @@ pub(crate) fn compile_with_views(
         manifests: manifests.iter().map(|manifest| (*manifest).to_owned()).collect(),
         setup: setup(),
         views,
+        cfgs: BTreeMap::new(),
     })
 }
 
@@ -146,6 +147,7 @@ coven::write!(Rename(id: PersonId, name: String), r#"
             manifests: Vec::new(),
             setup: setup(),
             views: Views::InSchema,
+            cfgs: BTreeMap::new(),
         })
     };
     let output = compiled("coven").unwrap();
@@ -906,6 +908,7 @@ fn a_compile_gives_the_setups_fingerprint_whole_and_in_pieces() {
         manifests: Vec::new(),
         setup: split,
         views: Views::InSchema,
+        cfgs: BTreeMap::new(),
     })
     .unwrap();
     let pieces = &output.pieces;

@@ -7,6 +7,7 @@
 //! crate's sources, its dependencies' manifests and the schema's setup as
 //! values, and returns the files, the manifest and the warnings as values.
 
+mod cfg;
 mod choice;
 mod columns;
 mod core;
@@ -28,6 +29,7 @@ mod unit;
 mod view_part;
 mod write;
 
+use std::collections::BTreeMap;
 use std::io;
 
 pub use crate_compile::{compile_crate, pieces_after};
@@ -56,6 +58,10 @@ pub struct Input<'a> {
     pub setup: Setup,
     /// Whether the app's schema runs the crate's view part.
     pub views: Views,
+    /// Each `cfg` name that `setup`'s builds decide, with whether they set
+    /// it. A call that these names alone leave out of the build is not
+    /// compiled (`SPEC.md`, section 10).
+    pub cfgs: BTreeMap<String, bool>,
 }
 
 /// Whether an app's schema runs a crate's view part (`SPEC.md`, section 10).
@@ -85,7 +91,8 @@ pub struct Output {
     pub warnings: Vec<Warning>,
     /// Each `fragment!`, `read!` and `write!` call the compiler found and compiled, in
     /// the order the walk finds them: the crate's modules from `src/lib.rs`,
-    /// leaving out the modules that `#[cfg(test)]` marks.
+    /// leaving out the modules that `#[cfg(test)]` marks and the calls that
+    /// `Input::cfgs` leaves out of the build.
     pub calls: Vec<CompiledCall>,
     /// The fingerprint of the schema the setup made, in one piece for each
     /// part of the setup: a store made of some of those parts checks against
