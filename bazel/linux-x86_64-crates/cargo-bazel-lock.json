@@ -1,5 +1,5 @@
 {
-  "checksum": "16254643da76da6d414a37f68133ec2892c47fb4d19b1777e3d7416d022782b7",
+  "checksum": "ecde279ffefc03d22e72fdfe466b15d8136f9f1b0fdf4d1b392c24996d6f6cce",
   "conditions": {
     "aarch64-apple-darwin": [
       "aarch64-apple-darwin"
@@ -1539,9 +1539,14 @@
     },
     "aws-smithy-async 1.3.0": {
       "common_attrs": {
-        "crate_features": [
-          "rt-tokio"
-        ],
+        "crate_features": {
+          "common": [],
+          "selects": {
+            "x86_64-unknown-linux-gnu": [
+              "rt-tokio"
+            ]
+          }
+        },
         "deps": [
           {
             "id": "futures-util 0.3.34",
@@ -1973,12 +1978,18 @@
     },
     "aws-smithy-runtime-api 1.19.0": {
       "common_attrs": {
-        "crate_features": [
-          "client",
-          "default",
-          "http-1x",
-          "http-auth"
-        ],
+        "crate_features": {
+          "common": [
+            "client",
+            "default",
+            "http-auth"
+          ],
+          "selects": {
+            "x86_64-unknown-linux-gnu": [
+              "http-1x"
+            ]
+          }
+        },
         "deps": [
           {
             "id": "aws-smithy-async 1.3.0",
@@ -2132,11 +2143,17 @@
     },
     "aws-smithy-types 1.8.1": {
       "common_attrs": {
-        "crate_features": [
-          "byte-stream-poll-next",
-          "http-body-1-x",
-          "rt-tokio"
-        ],
+        "crate_features": {
+          "common": [
+            "http-body-1-x"
+          ],
+          "selects": {
+            "x86_64-unknown-linux-gnu": [
+              "byte-stream-poll-next",
+              "rt-tokio"
+            ]
+          }
+        },
         "deps": {
           "common": [
             {
@@ -2150,10 +2167,6 @@
             {
               "id": "bytes-utils 0.1.4",
               "target": "bytes_utils"
-            },
-            {
-              "id": "futures-core 0.3.34",
-              "target": "futures_core"
             },
             {
               "alias": "http_1x",
@@ -2192,14 +2205,6 @@
             {
               "id": "time 0.3.55",
               "target": "time"
-            },
-            {
-              "id": "tokio 1.54.1",
-              "target": "tokio"
-            },
-            {
-              "id": "tokio-util 0.7.19",
-              "target": "tokio_util"
             }
           ],
           "selects": {
@@ -2207,6 +2212,20 @@
               {
                 "id": "serde 1.0.230",
                 "target": "serde"
+              }
+            ],
+            "x86_64-unknown-linux-gnu": [
+              {
+                "id": "futures-core 0.3.34",
+                "target": "futures_core"
+              },
+              {
+                "id": "tokio 1.54.1",
+                "target": "tokio"
+              },
+              {
+                "id": "tokio-util 0.7.19",
+                "target": "tokio_util"
               }
             ]
           }
@@ -2802,14 +2821,9 @@
     },
     "bitflags 2.13.2": {
       "common_attrs": {
-        "crate_features": {
-          "common": [],
-          "selects": {
-            "x86_64-unknown-linux-gnu": [
-              "std"
-            ]
-          }
-        },
+        "crate_features": [
+          "std"
+        ],
         "edition": "2021"
       },
       "library_target_name": "bitflags",
@@ -2909,19 +2923,30 @@
     },
     "block-buffer 0.12.1": {
       "common_attrs": {
-        "crate_features": [
-          "zeroize"
-        ],
-        "deps": [
-          {
-            "id": "hybrid-array 0.4.15",
-            "target": "hybrid_array"
-          },
-          {
-            "id": "zeroize 1.9.0",
-            "target": "zeroize"
+        "crate_features": {
+          "common": [],
+          "selects": {
+            "x86_64-unknown-linux-gnu": [
+              "zeroize"
+            ]
           }
-        ],
+        },
+        "deps": {
+          "common": [
+            {
+              "id": "hybrid-array 0.4.15",
+              "target": "hybrid_array"
+            }
+          ],
+          "selects": {
+            "x86_64-unknown-linux-gnu": [
+              {
+                "id": "zeroize 1.9.0",
+                "target": "zeroize"
+              }
+            ]
+          }
+        },
         "edition": "2024"
       },
       "library_target_name": "block_buffer",
@@ -3037,17 +3062,11 @@
     },
     "bumpalo 3.20.3": {
       "common_attrs": {
-        "crate_features": {
-          "common": [
-            "default"
-          ],
-          "selects": {
-            "x86_64-unknown-linux-gnu": [
-              "boxed",
-              "collections"
-            ]
-          }
-        },
+        "crate_features": [
+          "boxed",
+          "collections",
+          "default"
+        ],
         "edition": "2021"
       },
       "library_target_name": "bumpalo",
@@ -4092,9 +4111,29 @@
           "selects": {
             "aarch64-apple-darwin": [
               {
+                "alias": "async_io_2_6_0",
+                "id": "async-io 2.6.0",
+                "target": "async_io"
+              },
+              {
                 "alias": "autocfg_1_5_1",
                 "id": "autocfg 1.5.1",
                 "target": "autocfg"
+              },
+              {
+                "alias": "aws_lc_rs_1_18_1",
+                "id": "aws-lc-rs 1.18.1",
+                "target": "aws_lc_rs"
+              },
+              {
+                "alias": "aws_lc_sys_0_45_0",
+                "id": "aws-lc-sys 0.45.0",
+                "target": "aws_lc_sys"
+              },
+              {
+                "alias": "aws_types_1_6_0",
+                "id": "aws-types 1.6.0",
+                "target": "aws_types"
               },
               {
                 "alias": "bindgen_0_73_2",
@@ -4132,9 +4171,24 @@
                 "target": "cmake"
               },
               {
+                "alias": "crc32fast_1_5_2",
+                "id": "crc32fast 1.5.2",
+                "target": "crc32fast"
+              },
+              {
+                "alias": "crossbeam_utils_0_8_23",
+                "id": "crossbeam-utils 0.8.23",
+                "target": "crossbeam_utils"
+              },
+              {
                 "alias": "crunchy_0_2_4",
                 "id": "crunchy 0.2.4",
                 "target": "crunchy"
+              },
+              {
+                "alias": "curve25519_dalek_5_1_0",
+                "id": "curve25519-dalek 5.1.0",
+                "target": "curve25519_dalek"
               },
               {
                 "alias": "dunce_1_0_5",
@@ -4172,8 +4226,18 @@
                 "target": "fs_extra"
               },
               {
+                "alias": "generic_array_0_14_7",
+                "id": "generic-array 0.14.7",
+                "target": "generic_array"
+              },
+              {
                 "alias": "getrandom_0_2_17",
                 "id": "getrandom 0.2.17",
+                "target": "getrandom"
+              },
+              {
+                "alias": "getrandom_0_4_3",
+                "id": "getrandom 0.4.3",
                 "target": "getrandom"
               },
               {
@@ -4185,6 +4249,36 @@
                 "alias": "hashbrown_0_17_1",
                 "id": "hashbrown 0.17.1",
                 "target": "hashbrown"
+              },
+              {
+                "alias": "httparse_1_10_1",
+                "id": "httparse 1.10.1",
+                "target": "httparse"
+              },
+              {
+                "alias": "icu_casemap_data_2_4_0",
+                "id": "icu_casemap_data 2.4.0",
+                "target": "icu_casemap_data"
+              },
+              {
+                "alias": "icu_locale_fallback_data_2_4_0",
+                "id": "icu_locale_fallback_data 2.4.0",
+                "target": "icu_locale_fallback_data"
+              },
+              {
+                "alias": "icu_normalizer_data_2_4_0",
+                "id": "icu_normalizer_data 2.4.0",
+                "target": "icu_normalizer_data"
+              },
+              {
+                "alias": "icu_properties_data_2_4_0",
+                "id": "icu_properties_data 2.4.0",
+                "target": "icu_properties_data"
+              },
+              {
+                "alias": "icu_segmenter_data_2_4_0",
+                "id": "icu_segmenter_data 2.4.0",
+                "target": "icu_segmenter_data"
               },
               {
                 "alias": "indexmap_2_14_2",
@@ -4207,6 +4301,11 @@
                 "target": "libloading"
               },
               {
+                "alias": "libsqlite3_sys_0_40_0",
+                "id": "libsqlite3-sys 0.40.0",
+                "target": "libsqlite3_sys"
+              },
+              {
                 "alias": "memchr_2_8_3",
                 "id": "memchr 2.8.3",
                 "target": "memchr"
@@ -4220,6 +4319,11 @@
                 "alias": "nom_7_1_3",
                 "id": "nom 7.1.3",
                 "target": "nom"
+              },
+              {
+                "alias": "num_traits_0_2_19",
+                "id": "num-traits 0.2.19",
+                "target": "num_traits"
               },
               {
                 "alias": "once_cell_1_21_4",
@@ -4272,6 +4376,16 @@
                 "target": "rustc_version"
               },
               {
+                "alias": "rustix_1_1_6",
+                "id": "rustix 1.1.6",
+                "target": "rustix"
+              },
+              {
+                "alias": "rustls_0_23_46",
+                "id": "rustls 0.23.46",
+                "target": "rustls"
+              },
+              {
                 "alias": "semver_1_0_28",
                 "id": "semver 1.0.28",
                 "target": "semver"
@@ -4287,9 +4401,19 @@
                 "target": "serde_core"
               },
               {
+                "alias": "serde_json_1_0_157",
+                "id": "serde_json 1.0.157",
+                "target": "serde_json"
+              },
+              {
                 "alias": "shlex_2_0_1",
                 "id": "shlex 2.0.1",
                 "target": "shlex"
+              },
+              {
+                "alias": "sqlite3_parser_0_17_0",
+                "id": "sqlite3-parser 0.17.0",
+                "target": "sqlite3_parser"
               },
               {
                 "alias": "syn_2_0_119",
@@ -4305,6 +4429,16 @@
                 "alias": "synstructure_0_14_0",
                 "id": "synstructure 0.14.0",
                 "target": "synstructure"
+              },
+              {
+                "alias": "thiserror_1_0_69",
+                "id": "thiserror 1.0.69",
+                "target": "thiserror"
+              },
+              {
+                "alias": "thiserror_2_0_21",
+                "id": "thiserror 2.0.21",
+                "target": "thiserror"
               },
               {
                 "alias": "tiny_keccak_2_0_2",
@@ -4355,6 +4489,26 @@
                 "alias": "zcheapstr_1_1_0",
                 "id": "zcheapstr 1.1.0",
                 "target": "zcheapstr"
+              },
+              {
+                "alias": "zerocopy_0_8_59",
+                "id": "zerocopy 0.8.59",
+                "target": "zerocopy"
+              },
+              {
+                "alias": "zmij_1_0_23",
+                "id": "zmij 1.0.23",
+                "target": "zmij"
+              },
+              {
+                "alias": "zstd_safe_8_4_0",
+                "id": "zstd-safe 8.4.0",
+                "target": "zstd_safe"
+              },
+              {
+                "alias": "zstd_sys_2_2_0_zstd_1_6_0",
+                "id": "zstd-sys 2.2.0+zstd.1.6.0",
+                "target": "zstd_sys"
               },
               {
                 "alias": "zvariant_5_15_0",
@@ -6308,37 +6462,49 @@
     },
     "digest 0.11.3": {
       "common_attrs": {
-        "crate_features": [
-          "alloc",
-          "block-api",
-          "default",
-          "mac",
-          "oid",
-          "zeroize"
-        ],
-        "deps": [
-          {
-            "id": "block-buffer 0.12.1",
-            "target": "block_buffer"
-          },
-          {
-            "id": "const-oid 0.10.2",
-            "target": "const_oid"
-          },
-          {
-            "alias": "common",
-            "id": "crypto-common 0.2.2",
-            "target": "crypto_common"
-          },
-          {
-            "id": "ctutils 0.4.8",
-            "target": "ctutils"
-          },
-          {
-            "id": "zeroize 1.9.0",
-            "target": "zeroize"
+        "crate_features": {
+          "common": [
+            "block-api"
+          ],
+          "selects": {
+            "x86_64-unknown-linux-gnu": [
+              "alloc",
+              "default",
+              "mac",
+              "oid",
+              "zeroize"
+            ]
           }
-        ],
+        },
+        "deps": {
+          "common": [
+            {
+              "id": "block-buffer 0.12.1",
+              "target": "block_buffer"
+            },
+            {
+              "alias": "common",
+              "id": "crypto-common 0.2.2",
+              "target": "crypto_common"
+            }
+          ],
+          "selects": {
+            "x86_64-unknown-linux-gnu": [
+              {
+                "id": "const-oid 0.10.2",
+                "target": "const_oid"
+              },
+              {
+                "id": "ctutils 0.4.8",
+                "target": "ctutils"
+              },
+              {
+                "id": "zeroize 1.9.0",
+                "target": "zeroize"
+              }
+            ]
+          }
+        },
         "edition": "2024"
       },
       "library_target_name": "digest",
@@ -6707,10 +6873,16 @@
     },
     "errno 0.3.14": {
       "common_attrs": {
-        "crate_features": [
-          "default",
-          "std"
-        ],
+        "crate_features": {
+          "common": [
+            "std"
+          ],
+          "selects": {
+            "x86_64-unknown-linux-gnu": [
+              "default"
+            ]
+          }
+        },
         "deps": {
           "common": [],
           "selects": {
@@ -7147,11 +7319,16 @@
     },
     "futures-core 0.3.34": {
       "common_attrs": {
-        "crate_features": [
-          "alloc",
-          "default",
-          "std"
-        ],
+        "crate_features": {
+          "common": [],
+          "selects": {
+            "x86_64-unknown-linux-gnu": [
+              "alloc",
+              "default",
+              "std"
+            ]
+          }
+        },
         "edition": "2018"
       },
       "library_target_name": "futures_core",
@@ -7181,10 +7358,16 @@
     },
     "futures-io 0.3.34": {
       "common_attrs": {
-        "crate_features": [
-          "default",
-          "std"
-        ],
+        "crate_features": {
+          "common": [
+            "std"
+          ],
+          "selects": {
+            "x86_64-unknown-linux-gnu": [
+              "default"
+            ]
+          }
+        },
         "edition": "2018"
       },
       "library_target_name": "futures_io",
@@ -7214,37 +7397,48 @@
     },
     "futures-lite 2.6.1": {
       "common_attrs": {
-        "crate_features": [
-          "alloc",
-          "default",
-          "fastrand",
-          "futures-io",
-          "parking",
-          "race",
-          "std"
-        ],
-        "deps": [
-          {
-            "id": "fastrand 2.5.0",
-            "target": "fastrand"
-          },
-          {
-            "id": "futures-core 0.3.34",
-            "target": "futures_core"
-          },
-          {
-            "id": "futures-io 0.3.34",
-            "target": "futures_io"
-          },
-          {
-            "id": "parking 2.2.1",
-            "target": "parking"
-          },
-          {
-            "id": "pin-project-lite 0.2.19",
-            "target": "pin_project_lite"
+        "crate_features": {
+          "common": [],
+          "selects": {
+            "x86_64-unknown-linux-gnu": [
+              "alloc",
+              "default",
+              "fastrand",
+              "futures-io",
+              "parking",
+              "race",
+              "std"
+            ]
           }
-        ],
+        },
+        "deps": {
+          "common": [
+            {
+              "id": "futures-core 0.3.34",
+              "target": "futures_core"
+            },
+            {
+              "id": "pin-project-lite 0.2.19",
+              "target": "pin_project_lite"
+            }
+          ],
+          "selects": {
+            "x86_64-unknown-linux-gnu": [
+              {
+                "id": "fastrand 2.5.0",
+                "target": "fastrand"
+              },
+              {
+                "id": "futures-io 0.3.34",
+                "target": "futures_io"
+              },
+              {
+                "id": "parking 2.2.1",
+                "target": "parking"
+              }
+            ]
+          }
+        },
         "edition": "2021"
       },
       "library_target_name": "futures_lite",
@@ -7351,10 +7545,15 @@
     },
     "futures-task 0.3.34": {
       "common_attrs": {
-        "crate_features": [
-          "alloc",
-          "std"
-        ],
+        "crate_features": {
+          "common": [],
+          "selects": {
+            "x86_64-unknown-linux-gnu": [
+              "alloc",
+              "std"
+            ]
+          }
+        },
         "edition": "2018"
       },
       "library_target_name": "futures_task",
@@ -7384,40 +7583,56 @@
     },
     "futures-util 0.3.34": {
       "common_attrs": {
-        "crate_features": [
-          "alloc",
-          "async-await",
-          "async-await-macro",
-          "default",
-          "futures-macro",
-          "slab",
-          "std"
-        ],
-        "deps": [
-          {
-            "id": "futures-core 0.3.34",
-            "target": "futures_core"
-          },
-          {
-            "id": "futures-task 0.3.34",
-            "target": "futures_task"
-          },
-          {
-            "id": "pin-project-lite 0.2.19",
-            "target": "pin_project_lite"
-          },
-          {
-            "id": "slab 0.4.12",
-            "target": "slab"
+        "crate_features": {
+          "common": [],
+          "selects": {
+            "x86_64-unknown-linux-gnu": [
+              "alloc",
+              "async-await",
+              "async-await-macro",
+              "default",
+              "futures-macro",
+              "slab",
+              "std"
+            ]
           }
-        ],
+        },
+        "deps": {
+          "common": [
+            {
+              "id": "futures-core 0.3.34",
+              "target": "futures_core"
+            },
+            {
+              "id": "futures-task 0.3.34",
+              "target": "futures_task"
+            },
+            {
+              "id": "pin-project-lite 0.2.19",
+              "target": "pin_project_lite"
+            }
+          ],
+          "selects": {
+            "x86_64-unknown-linux-gnu": [
+              {
+                "id": "slab 0.4.12",
+                "target": "slab"
+              }
+            ]
+          }
+        },
         "edition": "2018",
-        "proc_macro_deps": [
-          {
-            "id": "futures-macro 0.3.34",
-            "target": "futures_macro"
+        "proc_macro_deps": {
+          "common": [],
+          "selects": {
+            "x86_64-unknown-linux-gnu": [
+              {
+                "id": "futures-macro 0.3.34",
+                "target": "futures_macro"
+              }
+            ]
           }
-        ]
+        }
       },
       "library_target_name": "futures_util",
       "license": "MIT OR Apache-2.0",
@@ -10748,11 +10963,17 @@
     },
     "num-integer 0.1.47": {
       "common_attrs": {
-        "crate_features": [
-          "default",
-          "i128",
-          "std"
-        ],
+        "crate_features": {
+          "common": [
+            "default",
+            "std"
+          ],
+          "selects": {
+            "x86_64-unknown-linux-gnu": [
+              "i128"
+            ]
+          }
+        },
         "deps": [
           {
             "id": "num-traits 0.2.19",
@@ -12863,6 +13084,17 @@
             }
           ],
           "selects": {
+            "aarch64-apple-darwin": [
+              {
+                "alias": "libc_errno",
+                "id": "errno 0.3.14",
+                "target": "errno"
+              },
+              {
+                "id": "libc 0.2.190",
+                "target": "libc"
+              }
+            ],
             "cfg(all(any(target_os = \"linux\", target_os = \"android\"), any(rustix_use_libc, miri, not(all(target_os = \"linux\", any(target_endian = \"little\", any(target_arch = \"s390x\", target_arch = \"powerpc\")), any(target_arch = \"arm\", all(target_arch = \"aarch64\", target_pointer_width = \"64\"), target_arch = \"riscv64\", all(rustix_use_experimental_asm, target_arch = \"powerpc\"), all(rustix_use_experimental_asm, target_arch = \"powerpc64\"), all(rustix_use_experimental_asm, target_arch = \"s390x\"), all(rustix_use_experimental_asm, target_arch = \"mips\"), all(rustix_use_experimental_asm, target_arch = \"mips32r6\"), all(rustix_use_experimental_asm, target_arch = \"mips64\"), all(rustix_use_experimental_asm, target_arch = \"mips64r6\"), target_arch = \"x86\", all(target_arch = \"x86_64\", target_pointer_width = \"64\")))))))": [
               {
                 "id": "linux-raw-sys 0.12.1",
@@ -13699,19 +13931,13 @@
     "serde_core 1.0.230": {
       "build_script_attrs": {},
       "common_attrs": {
-        "crate_features": {
-          "common": [
-            "rc",
-            "result",
-            "std"
-          ],
-          "selects": {
-            "x86_64-unknown-linux-gnu": [
-              "alloc",
-              "default"
-            ]
-          }
-        },
+        "crate_features": [
+          "alloc",
+          "default",
+          "rc",
+          "result",
+          "std"
+        ],
         "edition": "2021",
         "extra_deps": [
           ":build_script_build"
@@ -14737,12 +14963,18 @@
     },
     "subtle 2.6.1": {
       "common_attrs": {
-        "crate_features": [
-          "const-generics",
-          "default",
-          "i128",
-          "std"
-        ],
+        "crate_features": {
+          "common": [
+            "const-generics"
+          ],
+          "selects": {
+            "x86_64-unknown-linux-gnu": [
+              "default",
+              "i128",
+              "std"
+            ]
+          }
+        },
         "edition": "2018"
       },
       "library_target_name": "subtle",
@@ -15486,52 +15718,69 @@
     },
     "tokio 1.54.1": {
       "common_attrs": {
-        "crate_features": [
-          "bytes",
-          "default",
-          "fs",
-          "io-util",
-          "libc",
-          "macros",
-          "mio",
-          "net",
-          "rt",
-          "rt-multi-thread",
-          "socket2",
-          "sync",
-          "test-util",
-          "time",
-          "tokio-macros"
-        ],
-        "deps": [
-          {
-            "id": "bytes 1.12.1",
-            "target": "bytes"
-          },
-          {
-            "id": "libc 0.2.190",
-            "target": "libc"
-          },
-          {
-            "id": "mio 1.2.4",
-            "target": "mio"
-          },
-          {
-            "id": "pin-project-lite 0.2.19",
-            "target": "pin_project_lite"
-          },
-          {
-            "id": "socket2 0.6.5",
-            "target": "socket2"
+        "crate_features": {
+          "common": [
+            "default",
+            "sync"
+          ],
+          "selects": {
+            "x86_64-unknown-linux-gnu": [
+              "bytes",
+              "fs",
+              "io-util",
+              "libc",
+              "macros",
+              "mio",
+              "net",
+              "rt",
+              "rt-multi-thread",
+              "socket2",
+              "test-util",
+              "time",
+              "tokio-macros"
+            ]
           }
-        ],
+        },
+        "deps": {
+          "common": [
+            {
+              "id": "pin-project-lite 0.2.19",
+              "target": "pin_project_lite"
+            }
+          ],
+          "selects": {
+            "x86_64-unknown-linux-gnu": [
+              {
+                "id": "bytes 1.12.1",
+                "target": "bytes"
+              },
+              {
+                "id": "libc 0.2.190",
+                "target": "libc"
+              },
+              {
+                "id": "mio 1.2.4",
+                "target": "mio"
+              },
+              {
+                "id": "socket2 0.6.5",
+                "target": "socket2"
+              }
+            ]
+          }
+        },
         "edition": "2021",
-        "proc_macro_deps": [
-          {
-            "id": "tokio-macros 2.7.2",
-            "target": "tokio_macros"
+        "proc_macro_deps": {
+          "common": [],
+          "selects": {
+            "x86_64-unknown-linux-gnu": [
+              {
+                "id": "tokio-macros 2.7.2",
+                "target": "tokio_macros"
+              }
+            ]
           }
-        ]
+        }
       },
       "library_target_name": "tokio",
       "license": "MIT",
@@ -16142,27 +16391,39 @@
     },
     "tracing 0.1.44": {
       "common_attrs": {
-        "crate_features": [
-          "attributes",
-          "default",
-          "log",
-          "std",
-          "tracing-attributes"
-        ],
-        "deps": [
-          {
-            "id": "log 0.4.34",
-            "target": "log"
-          },
-          {
-            "id": "pin-project-lite 0.2.19",
-            "target": "pin_project_lite"
-          },
-          {
-            "id": "tracing-core 0.1.36",
-            "target": "tracing_core"
+        "crate_features": {
+          "common": [
+            "attributes",
+            "default",
+            "std",
+            "tracing-attributes"
+          ],
+          "selects": {
+            "x86_64-unknown-linux-gnu": [
+              "log"
+            ]
           }
-        ],
+        },
+        "deps": {
+          "common": [
+            {
+              "id": "pin-project-lite 0.2.19",
+              "target": "pin_project_lite"
+            },
+            {
+              "id": "tracing-core 0.1.36",
+              "target": "tracing_core"
+            }
+          ],
+          "selects": {
+            "x86_64-unknown-linux-gnu": [
+              {
+                "id": "log 0.4.34",
+                "target": "log"
+              }
+            ]
+          }
+        },
         "edition": "2018",
         "proc_macro_deps": [
           {
@@ -18786,17 +19047,28 @@
     },
     "zeroize 1.9.0": {
       "common_attrs": {
-        "crate_features": [
-          "alloc",
-          "default",
-          "serde"
-        ],
-        "deps": [
-          {
-            "id": "serde 1.0.230",
-            "target": "serde"
+        "crate_features": {
+          "common": [
+            "alloc",
+            "default"
+          ],
+          "selects": {
+            "x86_64-unknown-linux-gnu": [
+              "serde"
+            ]
           }
-        ],
+        },
+        "deps": {
+          "common": [],
+          "selects": {
+            "x86_64-unknown-linux-gnu": [
+              {
+                "id": "serde 1.0.230",
+                "target": "serde"
+              }
+            ]
+          }
+        },
         "edition": "2024"
       },
       "library_target_name": "zeroize",

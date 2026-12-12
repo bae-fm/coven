@@ -484,9 +484,21 @@ def patch_table():
     return lines
 
 
+def has_build_script(package_id):
+    return any("custom-build" in t["kind"] for t in PACKAGES[package_id]["targets"])
+
+
 def universe_tables(per_config, universe):
     """Each triple's third-party crates, with the features cargo turns on in
-    each, over the configurations that read the universe."""
+    each, over the configurations that read the universe.
+
+    crate_universe gives a build script the features and build dependencies of
+    its crate on the triple that compiles the script, which is the platform the
+    compile runs on. A crate with a build script is listed under each exec
+    triple that is none of the universe's targets too, with the features it has
+    on the targets: there the script would otherwise have none."""
+    targets = {t for c in CONFIGS if c.universe == universe for t in c.triples}
+    exec_only = [t for t in [HOST, *S.EXEC_TRIPLES] if t not in targets]
     tables = {}
     for config in CONFIGS:
         if config.universe != universe:
@@ -495,7 +507,13 @@ def universe_tables(per_config, universe):
             for (package_id, host), features in resolution.units.items():
                 if package_id in MEMBER_IDS:
                     continue
-                for table_triple in [HOST, *S.EXEC_TRIPLES] if host else [triple]:
+                if host:
+                    table_triples = [HOST, *S.EXEC_TRIPLES]
+                elif has_build_script(package_id):
+                    table_triples = [triple, *exec_only]
+                else:
+                    table_triples = [triple]
+                for table_triple in table_triples:
                     table = tables.setdefault(table_triple, {})
                     table.setdefault(package_id, set()).update(features)
     return tables
