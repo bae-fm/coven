@@ -38,6 +38,10 @@ VARIANTS = [
     Variant("production", ["--workspace"], what="cargo check --workspace"),  # noqa: F821
 ]
 
+# The runs without features and the production build checks, which only the
+# Mac's configuration builds (bazel/mac.bzl).
+FIRST_CONFIG_TEST_LOAD = "//bazel:mac.bzl"
+
 # scripts/check.sh's doc step: -Dwarnings also denies a public doc's link to a
 # private item (rustdoc::private_intra_doc_links).
 RUSTDOC_CHECK_FLAGS = ["-Drustdoc::broken_intra_doc_links", "-Dwarnings"]

@@ -11,7 +11,7 @@ executables (lean_differential_test).
 """
 
 load("@lean_graph//:graph.bzl", "GRAPH")
-load("@rules_shell//shell:sh_test.bzl", "sh_test")
+load("//bazel:mac.bzl", "mac_sh_test")
 
 # The Lean release is for macOS, so its steps run on a Mac whichever platform
 # the build is for (a `--config=box` build prefers Linux).
@@ -255,7 +255,8 @@ def lean_differential_test(name, tests, runner, variable, cases, package, size =
     Each case is a shard of its own, up to Bazel's 50 shards, so the cases run
     side by side across the workers. The exhaustive differentials run for
     minutes, so the default size is large."""
-    sh_test(
+    # The runner is a macOS program, so the test builds and runs on the Mac.
+    mac_sh_test(
         name = name,
         srcs = ["//bazel:run_ignored_tests.sh"],
         args = ["$(rootpath %s)" % tests] + cases,
@@ -266,7 +267,5 @@ def lean_differential_test(name, tests, runner, variable, cases, package, size =
         },
         shard_count = min(len(cases), 50),
         size = size,
-        # The runner is a macOS program, so the test is for a Mac target.
-        target_compatible_with = ["@platforms//os:macos"],
         **kwargs
     )

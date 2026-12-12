@@ -166,6 +166,11 @@ class Settings:
     RUSTDOC_CHECK_FLAGS: object = None
     # The .bzl file whose rust_test every test target calls.
     RUST_TEST_LOAD: str = "@rules_rust//rust:defs.bzl"
+    # The .bzl file whose mac_rust_test, mac_rust_doc_test and mac_build_test
+    # the tests call that only the first configuration builds (the runs without
+    # a crate's features and the variants' build checks), so that they build
+    # for it whatever platform a command names; None for the usual rules.
+    FIRST_CONFIG_TEST_LOAD: object = None
     # The .bzl file and macro that declare each package's check sources.
     CHECK_SRCS_LOAD: tuple = ("//bazel:check_srcs.bzl", "check_srcs")
     # The triples of the platforms that compile a universe's crates besides
@@ -1155,10 +1160,17 @@ class Package:
             ],
         )
 
-    def test_rule(self, target, attrs, tags=None):
-        self.load(S.RUST_TEST_LOAD, "rust_test")
+    def test_kind(self, kind, load, first_config):
+        """The rule of a test of `kind`, loaded from `load` unless only the
+        first configuration builds it (FIRST_CONFIG_TEST_LOAD)."""
+        if first_config and S.FIRST_CONFIG_TEST_LOAD is not None:
+            kind, load = "mac_" + kind, S.FIRST_CONFIG_TEST_LOAD
+        self.load(load, kind)
+        return kind
+
+    def test_rule(self, target, attrs, tags=None, first_config=False):
         return rule(
-            "rust_test",
+            self.test_kind("rust_test", S.RUST_TEST_LOAD, first_config),
             attrs
             + [
                 ("data", test_data(self.name, list(self.tested.values()))),
@@ -1190,7 +1202,7 @@ class Package:
         defaults = {"crate_features": "[]", "deps": "[]", "proc_macro_deps": "[]", "aliases": "{}"}
         return {key: by_test_config(values[key], defaults[key]) for key in values}
 
-    def unit_tests(self, target, crate, features, tags=None):
+    def unit_tests(self, target, crate, features, tags=None, first_config=False):
         attrs = self.test_attrs(["dev"], features)
         return self.test_rule(
             target,
@@ -1208,9 +1220,10 @@ class Package:
                 ("aliases", attrs["aliases"]),
             ],
             tags,
+            first_config,
         )
 
-    def integration_test(self, target, test, features, lib_label, extra_deps, tags=None):
+    def integration_test(self, target, test, features, lib_label, extra_deps, tags=None, first_config=False):
         attrs = self.test_attrs(["normal", "dev"], features, ([lib_label] if lib_label else []) + list(extra_deps))
         return self.test_rule(
             target,
@@ -1229,10 +1242,10 @@ class Package:
                 ("aliases", attrs["aliases"]),
             ],
             tags,
+            first_config,
         )
 
-    def doc_tests(self, target, crate, tags=None):
-        self.load("@rules_rust//rust:defs.bzl", "rust_doc_test")
+    def doc_tests(self, target, crate, tags=None, first_config=False):
         deps = {}
         for config in TEST_CONFIGS:
             build = self.tested.get(config.name)
@@ -1242,7 +1255,7 @@ class Package:
                 )
                 deps[config.name] = starlark_list(d + m, 8)
         return rule(
-            "rust_doc_test",
+            self.test_kind("rust_doc_test", "@rules_rust//rust:defs.bzl", first_config),
             [
                 ("name", json.dumps(target)),
                 ("crate", json.dumps(":" + crate)),
@@ -1335,14 +1348,16 @@ class Package:
             off_script = ['":build_script_no_features"']
         self.body.append(self.lib_rule(off, attrs, off_script, self.dev_only, tags=MANUAL_UNLINTED))
         if self.feature_off == "all":
-            self.body.append(self.unit_tests("unit_tests_no_features", off, [], CI_ONLY_UNLINTED))
+            self.body.append(self.unit_tests("unit_tests_no_features", off, [], CI_ONLY_UNLINTED, first_config=True))
             for test in self.tests:
                 if not test.get("required-features"):
                     self.body.append(
-                        self.integration_test(f"test_{test['name']}_no_features", test, [], f'":{off}"', off_script, CI_ONLY_UNLINTED)
+                        self.integration_test(
+                            f"test_{test['name']}_no_features", test, [], f'":{off}"', off_script, CI_ONLY_UNLINTED, first_config=True
+                        )
                     )
         if S.DOC_TESTS:
-            self.body.append(self.doc_tests("doc_tests_no_features", off, CI_ONLY_UNLINTED))
+            self.body.append(self.doc_tests("doc_tests_no_features", off, CI_ONLY_UNLINTED, first_config=True))
 
     def active_without_features(self):
         """The member's dependencies cargo activates for it with no features of
@@ -1548,8 +1563,11 @@ def main():
     for name in sorted(SELECTED):
         text = Package(name, builds, variants, feature_off).render()
         if name in checks:
+            kind, load = "build_test", "@bazel_skylib//rules:build_test.bzl"
+            if S.FIRST_CONFIG_TEST_LOAD is not None:
+                kind, load = "mac_build_test", S.FIRST_CONFIG_TEST_LOAD
             text += "\n" + rule(
-                "build_test",
+                kind,
                 [
                     ("name", json.dumps("_".join(v.name for v in S.VARIANTS) + "_build")),
                     ("targets", starlark_list([json.dumps(t) for t in checks[name]], 4)),
@@ -1557,8 +1575,8 @@ def main():
                     ("tags", '["check"]'),
                 ],
             )
-            if 'load("@bazel_skylib//rules:build_test.bzl"' not in text:
-                text = _add_load(text, "@bazel_skylib//rules:build_test.bzl", "build_test")
+            if f"load({json.dumps(load)}" not in text or f'"{kind}"' not in text:
+                text = _add_load(text, load, kind)
         files[Path(package_dir(name)) / "BUILD.bazel"] = text
     universes = set() if partial else {c.universe for c in CONFIGS[1:] if c.universe != DEV.universe}
     for universe in sorted(universes):
@@ -1613,7 +1631,11 @@ def workspace_files(files):
 
 
 def _add_load(text, path, symbol):
-    """text with one more load statement before its package() call."""
+    """text with `symbol` loaded from `path`: in its load of that file, or in
+    one more load statement before its package() call."""
+    loaded = f'load("{path}", '
+    if loaded in text:
+        return text.replace(loaded, f'{loaded}"{symbol}", ', 1)
     return text.replace("\npackage(", f'load("{path}", "{symbol}")\n\npackage(', 1)
 
 

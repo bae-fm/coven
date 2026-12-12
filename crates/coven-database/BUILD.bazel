@@ -1,6 +1,7 @@
 # Written by coven's tools/bazel-build-gen/gen.py from the Cargo manifests; do not edit.
 
 load("//bazel:check_srcs.bzl", "check_srcs")
+load("//bazel:mac.bzl", "mac_build_test", "mac_rust_doc_test", "mac_rust_test")
 load("@bazel_skylib//rules:build_test.bzl", "build_test")
 load("@rules_rust//cargo:defs.bzl", "extract_cargo_lints")
 load("@rules_rust//rust:defs.bzl", "rust_doc", "rust_doc_test", "rust_library", "rust_test")
@@ -711,7 +712,7 @@ rust_library(
     }),
 )
 
-rust_test(
+mac_rust_test(
     name = "unit_tests_no_features",
     crate = ":coven-database_no_features",
     compile_data = [
@@ -783,7 +784,7 @@ rust_test(
     tags = ["ci-only", "noclippy"],
 )
 
-rust_doc_test(
+mac_rust_doc_test(
     name = "doc_tests_no_features",
     crate = ":coven-database_no_features",
     deps = select({
@@ -880,7 +881,7 @@ build_test(
     tags = ["check"],
 )
 
-build_test(
+mac_build_test(
     name = "production_build",
     targets = [
         "//crates/coven-database:coven-database_production",

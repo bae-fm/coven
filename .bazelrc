@@ -63,16 +63,16 @@ common:remote --jobs=64
 common:remote --remote_local_fallback=false
 common:remote --spawn_strategy=remote
 
-# A test or a check, while a cloud box is connected, builds and runs on the Linux
-# platform (builds bazel adds this config); an app's build stays on the Macs.
-# These lines name the platform of the connected box, x86-64.
-# The extra execution platform comes before the registered ones, so every step
-# that can run on Linux does, and the target platform is Linux, so the tests
-# are Linux binaries that run there. Code that only builds on macOS
+# A test or a check builds and runs on the Linux platform of a cloud box (builds
+# bazel adds this config, whether or not a box is connected); any other build
+# stays on the Macs. These lines name the platform of the boxes, x86-64. The
+# extra execution platform comes before the registered ones, so every step that
+# can run on Linux does, and the target platform is Linux, so the tests are
+# Linux binaries that run there. Code that only builds on macOS
 # (cfg(target_os = "macos")) is not in such a build: the Macs' builds of it and
-# the macOS jobs of CI check it. Nor are the production-build checks, which
-# exist for the Mac configuration only, or the Lean differential tests, which
-# run a macOS program. The Lean compiles themselves run on a Mac.
+# the macOS jobs of CI check it. The tests that only a Mac builds or runs (the
+# production build checks, the runs without features and the Lean differentials)
+# build for the Mac (bazel/mac.bzl).
 build:box --platforms=//bazel/platforms:linux_x86_64
 build:box --//bazel/config:bridge=linux_x86_64
 build:box --extra_execution_platforms=//bazel/platforms:linux_x86_64

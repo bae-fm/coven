@@ -4,6 +4,7 @@ load("//bazel:check_srcs.bzl", "check_srcs")
 load("@bazel_skylib//rules:build_test.bzl", "build_test")
 load("@rules_rust//cargo:defs.bzl", "extract_cargo_lints")
 load("@rules_rust//rust:defs.bzl", "rust_doc", "rust_doc_test", "rust_library", "rust_test")
+load("//bazel:mac.bzl", "mac_build_test")
 
 package(default_visibility = ["//visibility:public"])
 
@@ -161,7 +162,7 @@ build_test(
     tags = ["check"],
 )
 
-build_test(
+mac_build_test(
     name = "production_build",
     targets = [
         "//crates/sqlive-reads:sqlive-reads_production",
