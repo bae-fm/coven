@@ -2,7 +2,7 @@
 
 use coven_crypto::SecretText;
 use coven_foundation::id_source::{InviteId, MemberId};
-use std::time::{Duration, SystemTime};
+use std::time::Duration;
 
 pub use coven_database::{
     Circle, CircleMemberInfo, DeviceInfo, DeviceState, MemberInfo, OperationId,
@@ -163,28 +163,6 @@ impl InviteLifetime {
             Self::ThirtyDays => 30 * 86_400,
         })
     }
-}
-
-/// One of this device's open invites (§13.2).
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Invite {
-    /// The one-time request path's identity.
-    pub id: InviteId,
-    /// The invite's operation, which names its pending record in
-    /// `coven_pending` while its check or its grant waits or is refused.
-    pub operation: coven_database::OperationId,
-    /// The stable member id the invite fixed.
-    pub member: MemberId,
-    /// Whether the invite admits a new person or a member's new keys.
-    pub admits: coven_format::codes::InviteAdmits,
-    /// The access the invite grants: the account shared with, or the id of
-    /// the S3 key it carries, never its secret (§14.3).
-    pub access: coven_format::MemberAccess,
-    /// The invite's lifetime after creation, on the inviting device's clock.
-    pub expires_at: SystemTime,
-    /// Where the invite is: granting its access, waiting for its request or
-    /// the app's decision, or approving its request.
-    pub stage: InviteStage,
 }
 
 /// Where one of this device's open invites is (§13.2).

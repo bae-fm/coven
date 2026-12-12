@@ -12,7 +12,7 @@ use coven_format::{
     admin::StoreChange,
     sealed_key::{CopyBox, KeyCopyPrefix},
     sealed_slot::{BoxPlace, SlotObjectPrefix},
-    sequence::{SlotFrame, SlotHeader, SnapshotAnnouncement},
+    sequence::{Purpose, SlotFrame, SlotHeader, SnapshotAnnouncement},
     MemberAccess,
 };
 use coven_foundation::id_source::{CircleId, DeviceId, InviteId, KeyId, MemberId};
@@ -305,6 +305,78 @@ impl History {
         }) || self
             .open_invite_shares()
             .any(|share| MemberAccess::same_account(&share.account, account))
+    }
+
+    pub(crate) fn usable(&self, announcement: &SnapshotAnnouncement) -> bool {
+        self.usable_at(announcement, u64::MAX)
+    }
+
+    pub(crate) fn usable_at(&self, announcement: &SnapshotAnnouncement, through: u64) -> bool {
+        let boundaries: Vec<_> = self
+            .boundaries
+            .iter()
+            .filter(|boundary| {
+                boundary.boundary.entry().get() <= through
+                    && boundary.boundary.snapshot().audience == announcement.snapshot.audience
+            })
+            .collect();
+        let selected = match announcement.purpose {
+            Purpose::Ordinary => true,
+            Purpose::Raise(version) => boundaries
+                .iter()
+                .rev()
+                .find_map(|coverage| match &coverage.boundary {
+                    coven_database::Boundary::SchemaChange(current) => {
+                        Some(current.number == version && current.snapshot == announcement.snapshot)
+                    }
+                    _ => None,
+                })
+                .unwrap_or(false),
+            Purpose::Reset => boundaries
+                .iter()
+                .rev()
+                .find_map(|coverage| match &coverage.boundary {
+                    coven_database::Boundary::Reset { snapshot, .. } => {
+                        Some(snapshot == &announcement.snapshot)
+                    }
+                    _ => None,
+                })
+                .unwrap_or(false),
+        };
+        selected
+            && boundaries.iter().all(|coverage| {
+                coverage.boundary.entry().get() <= announcement.covers
+                    || (announcement.purpose != Purpose::Ordinary
+                        && coverage.boundary.snapshot() == &announcement.snapshot)
+            })
+    }
+
+    /// Whether this device, `own` of `member`, deletes `uploader`'s stored
+    /// files and snapshots: its own, and those of a device gone for good
+    /// that is its member's. When the gone device's member has no device
+    /// left that isn't gone, removed or not, every active admin's devices
+    /// delete them instead: a store always keeps an admin (§10.1), and every
+    /// member's provider access reaches the store's objects (§17.10).
+    pub(crate) fn deletes_for(&self, own: DeviceId, member: MemberId, uploader: DeviceId) -> bool {
+        if own == uploader {
+            return true;
+        }
+        let Some(device) = self.state.devices.get(&uploader) else {
+            return false;
+        };
+        if self.gone_for_good(uploader).is_none() {
+            return false;
+        }
+        let member_left =
+            self.state.devices.iter().any(|(id, value)| {
+                value.member == device.member && self.gone_for_good(*id).is_none()
+            });
+        device.member == member || (!member_left && self.state.active_admin(&member))
+    }
+
+    /// The latest counted entry that stopped `device` for good (§14.1).
+    pub(crate) fn latest_stop(&self, device: DeviceId) -> Option<Slot> {
+        self.stops(device).next_back().map(|(slot, _)| slot)
     }
 
     pub(crate) fn belonged(&self, audience: &Audience, member: &MemberId, through: u64) -> bool {
@@ -862,6 +934,11 @@ pub(crate) fn introductions(change: &StoreChange) -> Vec<(Audience, KeyId, [u8; 
         _ => Vec::new(),
     }
 }
+
+#[path = "history_access.rs"]
+mod access;
+#[path = "history_consume.rs"]
+mod consume;
 
 #[cfg(test)]
 #[path = "history_tests.rs"]

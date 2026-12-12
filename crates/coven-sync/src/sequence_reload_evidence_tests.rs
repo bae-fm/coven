@@ -1,5 +1,6 @@
 use super::*;
 use crate::sequence_sync::tests::*;
+use coven_format::sequence::Purpose;
 use coven_merge::slot;
 use coven_storage::Storage;
 use std::time::UNIX_EPOCH;

@@ -63,8 +63,7 @@ mod upload_phase;
 pub use files::{
     ConnectionComing, DeviceOnlyError, DeviceOnlyStep, DrainOutcome, FileRangeStream,
     FileReadError, FileStatus, FileStream, Files, FilesMode, PinProgress, QueuedUpload,
-    ReadProgress, TransferLimits, UploadPhase, UploadProgress, UploadQueue, UploadSettings,
-    UploadWait,
+    ReadProgress, TransferLimits, UploadProgress, UploadQueue, UploadSettings,
 };
 pub use retry_waits::{
     NetworkOwner, PassRequests, RetryAnswer, RetryEffect, RetryOutcome, RetryWaits,
@@ -100,17 +99,19 @@ pub use pending::{
     RequiredUpdate, Retry,
 };
 pub use refusal::Refusal;
-pub use restore_codes::{location_code, read_connection, read_location, RestoreCodes};
+pub use restore_codes::{
+    location_code, read_connection, read_location, RestoreCodes, StorageCommit, StorageRollback,
+};
 pub use saved_code::{
     follow_name, read_saved_code, replacement_code, SavedName, UnreadableSavedCode,
 };
 pub use sequence_state::{ProviderCheckPermit, SequenceState, SequenceStatus};
 pub use sequence_sync::sequence_invites::expiry::InviteExpiry;
-pub use sequence_sync::sequence_invites::NewInvite;
 #[cfg(any(test, feature = "test-utils"))]
 pub use sequence_sync::sequence_invites::{
     invite_operation, RecordedInvite, RecordedInviteStage, RecordedJoiner,
 };
+pub use sequence_sync::sequence_invites::{Invite, NewInvite};
 pub use sequence_sync::sequence_join::{ApprovalWaits, JoinOutcome, JoinPoll};
 #[cfg(any(test, feature = "test-utils"))]
 pub use sequence_sync::sequence_operations::change_operation;
@@ -123,7 +124,7 @@ pub use sync_status::{
     record_location, record_read_only_location, sync_status, ResetReason, SyncActivity, SyncCause,
     SyncState, SyncStatus, SyncWait,
 };
-pub use upload_phase::sync_functions;
+pub use upload_phase::{sync_functions, UploadPhase, UploadWait};
 
 #[cfg(test)]
 #[path = "lib_tests.rs"]
@@ -138,8 +139,3 @@ mod tests;
 // crates/coven-sync/build.rs fails the build when CONST_RANDOM_SEED fixes this draw.
 pub const BUILD: coven_database::BuildId =
     coven_database::BuildId(const_random::const_random!(u128));
-
-/// Compensation retained until setup has committed its keys and applied origin.
-pub type StorageRollback = Box<dyn FnOnce() -> Result<(), SyncError> + Send>;
-/// Credential and settings commit performed after remote setup has succeeded.
-pub type StorageCommit = Box<dyn FnOnce() -> Result<StorageRollback, SyncError> + Send>;

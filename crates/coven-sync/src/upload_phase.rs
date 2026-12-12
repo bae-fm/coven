@@ -6,10 +6,106 @@
 //! `coven_upload_phases` view shows it through `_coven_upload_phase`
 //! (`upload_phase_row`), so an app's live query reads the same phase.
 
-use crate::files::{UploadPhase, UploadWait};
 use crate::sync_status::{Facts, Progress, Upload};
+use crate::PendingReason;
 use crate::{PendingRecord, SyncWait};
 use coven_database::{DbError, TransferHolds, UploadPhaseFacts, UploadPhaseRow};
+use std::time::SystemTime;
+
+/// What a queued upload is doing, bound and trailing alike: the sync state
+/// names bound files only, so what a trailing file waits for, and its
+/// failure, are shown here (§17.9, §19.1). Whether it is sending is
+/// persisted nowhere: a reopened store starts with every file waiting.
+#[derive(Clone, Debug, PartialEq)]
+pub enum UploadPhase {
+    /// An attempt is sending it now, in one request or in parts.
+    Uploading,
+    /// Storage holds its bytes; it waits for the rest of its move (§17.3).
+    Stored,
+    /// Not being sent, for this reason.
+    Waiting(UploadWait),
+    /// Its pending record names a failure only a person clears, or one that
+    /// never clears: a file whose original is missing or changed, coven's
+    /// copy failing its check, stored bytes lost or refused, a full account.
+    Failed(PendingRecord),
+}
+
+/// What a queued upload waits for, the first that holds (§17.9).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum UploadWait {
+    /// Sync isn't running (`start_sync`, `stop_sync`).
+    NotSyncing,
+    /// The provider asked every request to wait until then (§6.7).
+    CoolingDown {
+        /// When the cooldown ends, by the store's clock.
+        until: SystemTime,
+    },
+    /// A slot can't apply yet, so no transfer goes out until it does (§5.4).
+    Sync,
+    /// The app paused uploads, and the file's reference trails
+    /// (`set_uploads_paused`, §17.4).
+    Paused,
+    /// The network is metered, or may be, since the platform stopped
+    /// answering after opening (E5); the app moves files only on unmetered
+    /// networks (`set_unmetered_only`, §17.9), and the file's reference
+    /// trails.
+    Metered,
+    /// A self-replacement of this member's keys pauses writes, and the
+    /// file's reference trails (§12.3).
+    KeysChanging,
+    /// Its last attempt failed, and it retries then, or at the person's
+    /// retry (§6.7).
+    Retrying {
+        /// When its backoff ends, by the store's clock.
+        at: SystemTime,
+    },
+    /// Its turn hasn't come.
+    Queued,
+}
+
+impl UploadPhase {
+    /// The phase's kind, in snake case, as `coven_upload_phases.phase`
+    /// holds it.
+    pub fn kind(&self) -> &'static str {
+        match self {
+            Self::Uploading => "uploading",
+            Self::Stored => "stored",
+            Self::Waiting(_) => "waiting",
+            Self::Failed(_) => "failed",
+        }
+    }
+}
+
+impl UploadWait {
+    /// The wait's kind, in snake case, as `coven_upload_phases.wait` holds
+    /// it.
+    pub fn kind(self) -> &'static str {
+        match self {
+            Self::NotSyncing => "not_syncing",
+            Self::CoolingDown { .. } => "cooling_down",
+            Self::Sync => "sync",
+            Self::Paused => "paused",
+            Self::Metered => "metered",
+            Self::KeysChanging => "keys_changing",
+            Self::Retrying { .. } => "retrying",
+            Self::Queued => "queued",
+        }
+    }
+}
+
+/// Whether `reason` names the original at `path`: a move's record shows as
+/// the phase of the upload that uploads the original it names.
+pub(crate) fn names_original(reason: &PendingReason, path: Option<&std::path::Path>) -> bool {
+    matches!(reason, PendingReason::Original { path: named, .. } if Some(named.as_path()) == path)
+}
+
+/// Whether the setting to move files only on unmetered networks holds an
+/// upload on a metered network: the trailing ones, as the pause holds them,
+/// since every later write waits for a bound one (§17.4). The Lean model's
+/// `Upload.heldOnMetered`; the views' `coven_uploads.metered` says the same.
+pub(crate) fn held_on_metered(bound: bool) -> bool {
+    !bound
+}
 
 impl SyncWait {
     /// What the same hold shows as an upload's wait: only what holds every
@@ -75,10 +171,7 @@ fn upload_phase<'a, R>(
                 held
             } else if holds.paused && !upload.bound {
                 UploadWait::Paused
-            } else if holds.unmetered_only
-                && holds.metered
-                && crate::files::held_on_metered(upload.bound)
-            {
+            } else if holds.unmetered_only && holds.metered && held_on_metered(upload.bound) {
                 UploadWait::Metered
             } else if holds.keys_changing && !upload.bound {
                 UploadWait::KeysChanging
@@ -98,9 +191,9 @@ fn upload_phase<'a, R>(
 fn upload_phase_row(facts: UploadPhaseFacts<PendingRecord>) -> Result<UploadPhaseRow, DbError> {
     let last = crate::sync_status::last_pass(facts.last_pass)?;
     let original = facts.original.as_deref();
-    let record = facts.own.or_else(|| {
-        facts.moving.filter(|(_, record)| crate::files::names_original(&record.reason, original))
-    });
+    let record = facts
+        .own
+        .or_else(|| facts.moving.filter(|(_, record)| names_original(&record.reason, original)));
     let upload = Upload {
         progress: if facts.sending {
             Progress::Moving

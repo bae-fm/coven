@@ -1,7 +1,9 @@
 //! The upload queue as the app observes it (E7): the committed queue, with
 //! the uploads this process is sending now, and what each upload is doing.
 
-use crate::{PendingReason, PendingRecord};
+use crate::upload_phase::names_original;
+use crate::PendingRecord;
+use crate::UploadPhase;
 pub use coven_database::UploadProgress;
 use coven_database::{DbError, QueueFacts};
 use coven_foundation::id_source::FileId;
@@ -31,86 +33,6 @@ pub struct QueuedUpload {
     pub progress: Option<UploadProgress>,
     /// Enqueue time.
     pub queued_at: SystemTime,
-}
-/// What a queued upload is doing, bound and trailing alike: the sync state
-/// names bound files only, so what a trailing file waits for, and its
-/// failure, are shown here (§17.9, §19.1). Whether it is sending is
-/// persisted nowhere: a reopened store starts with every file waiting.
-#[derive(Clone, Debug, PartialEq)]
-pub enum UploadPhase {
-    /// An attempt is sending it now, in one request or in parts.
-    Uploading,
-    /// Storage holds its bytes; it waits for the rest of its move (§17.3).
-    Stored,
-    /// Not being sent, for this reason.
-    Waiting(UploadWait),
-    /// Its pending record names a failure only a person clears, or one that
-    /// never clears: a file whose original is missing or changed, coven's
-    /// copy failing its check, stored bytes lost or refused, a full account.
-    Failed(PendingRecord),
-}
-
-/// What a queued upload waits for, the first that holds (§17.9).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum UploadWait {
-    /// Sync isn't running (`start_sync`, `stop_sync`).
-    NotSyncing,
-    /// The provider asked every request to wait until then (§6.7).
-    CoolingDown {
-        /// When the cooldown ends, by the store's clock.
-        until: SystemTime,
-    },
-    /// A slot can't apply yet, so no transfer goes out until it does (§5.4).
-    Sync,
-    /// The app paused uploads, and the file's reference trails
-    /// (`set_uploads_paused`, §17.4).
-    Paused,
-    /// The network is metered, or may be, since the platform stopped
-    /// answering after opening (E5); the app moves files only on unmetered
-    /// networks (`set_unmetered_only`, §17.9), and the file's reference
-    /// trails.
-    Metered,
-    /// A self-replacement of this member's keys pauses writes, and the
-    /// file's reference trails (§12.3).
-    KeysChanging,
-    /// Its last attempt failed, and it retries then, or at the person's
-    /// retry (§6.7).
-    Retrying {
-        /// When its backoff ends, by the store's clock.
-        at: SystemTime,
-    },
-    /// Its turn hasn't come.
-    Queued,
-}
-
-impl UploadPhase {
-    /// The phase's kind, in snake case, as `coven_upload_phases.phase`
-    /// holds it.
-    pub fn kind(&self) -> &'static str {
-        match self {
-            Self::Uploading => "uploading",
-            Self::Stored => "stored",
-            Self::Waiting(_) => "waiting",
-            Self::Failed(_) => "failed",
-        }
-    }
-}
-
-impl UploadWait {
-    /// The wait's kind, in snake case, as `coven_upload_phases.wait` holds
-    /// it.
-    pub fn kind(self) -> &'static str {
-        match self {
-            Self::NotSyncing => "not_syncing",
-            Self::CoolingDown { .. } => "cooling_down",
-            Self::Sync => "sync",
-            Self::Paused => "paused",
-            Self::Metered => "metered",
-            Self::KeysChanging => "keys_changing",
-            Self::Retrying { .. } => "retrying",
-            Self::Queued => "queued",
-        }
-    }
 }
 
 impl UploadQueue {
@@ -157,10 +79,4 @@ impl UploadQueue {
         }
         Ok(Self { paused: queue.paused, files })
     }
-}
-
-/// Whether `reason` names the original at `path`: a move's record shows as
-/// the phase of the upload that uploads the original it names.
-pub(crate) fn names_original(reason: &PendingReason, path: Option<&std::path::Path>) -> bool {
-    matches!(reason, PendingReason::Original { path: named, .. } if Some(named.as_path()) == path)
 }

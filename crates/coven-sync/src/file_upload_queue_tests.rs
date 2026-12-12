@@ -4,6 +4,8 @@
 //! live query that runs again as the pause, the network or a send changes it.
 
 use super::*;
+use crate::UploadPhase;
+use crate::UploadWait;
 use coven_database::test_utils::Followed;
 use coven_foundation::id_source::FileId;
 use coven_storage::test_utils::Faults;

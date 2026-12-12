@@ -14,7 +14,7 @@ use coven_crypto::{MemberIdentity, StoreKeyring};
 use coven_database::{
     IncomingSlot, LoadStep, OperationUpdate, SlotContent, SnapshotReload, SnapshotSource,
 };
-use coven_format::sequence::{Purpose, SlotFrame, SnapshotAnnouncement};
+use coven_format::sequence::{SlotFrame, SnapshotAnnouncement};
 use coven_foundation::progress::ProgressReport;
 use coven_merge::{Audience, Slot, SlotRange};
 use coven_storage::ObjectPath;
@@ -851,52 +851,6 @@ pub(crate) fn retained_slot(
         header: received.header,
         digest: received.digest,
         content,
-    }
-}
-
-impl History {
-    pub(crate) fn usable(&self, announcement: &SnapshotAnnouncement) -> bool {
-        self.usable_at(announcement, u64::MAX)
-    }
-
-    pub(crate) fn usable_at(&self, announcement: &SnapshotAnnouncement, through: u64) -> bool {
-        let boundaries: Vec<_> = self
-            .boundaries
-            .iter()
-            .filter(|boundary| {
-                boundary.boundary.entry().get() <= through
-                    && boundary.boundary.snapshot().audience == announcement.snapshot.audience
-            })
-            .collect();
-        let selected = match announcement.purpose {
-            Purpose::Ordinary => true,
-            Purpose::Raise(version) => boundaries
-                .iter()
-                .rev()
-                .find_map(|coverage| match &coverage.boundary {
-                    coven_database::Boundary::SchemaChange(current) => {
-                        Some(current.number == version && current.snapshot == announcement.snapshot)
-                    }
-                    _ => None,
-                })
-                .unwrap_or(false),
-            Purpose::Reset => boundaries
-                .iter()
-                .rev()
-                .find_map(|coverage| match &coverage.boundary {
-                    coven_database::Boundary::Reset { snapshot, .. } => {
-                        Some(snapshot == &announcement.snapshot)
-                    }
-                    _ => None,
-                })
-                .unwrap_or(false),
-        };
-        selected
-            && boundaries.iter().all(|coverage| {
-                coverage.boundary.entry().get() <= announcement.covers
-                    || (announcement.purpose != Purpose::Ordinary
-                        && coverage.boundary.snapshot() == &announcement.snapshot)
-            })
     }
 }
 

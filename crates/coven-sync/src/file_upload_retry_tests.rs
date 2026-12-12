@@ -3,6 +3,8 @@
 
 use super::*;
 use crate::PendingReason;
+use crate::UploadPhase;
+use crate::UploadWait;
 use coven_database::RetrySubject;
 use coven_foundation::clock::HANG_GUARD;
 use coven_foundation::clock::{Clock, FixedClock};

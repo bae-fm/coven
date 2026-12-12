@@ -3,6 +3,8 @@
 //! the app keeps files off stops new starts (§17.9, E7).
 
 use super::*;
+use crate::UploadPhase;
+use crate::UploadWait;
 use coven_foundation::clock::HANG_GUARD;
 use coven_foundation::files::FileLease;
 use coven_storage::test_utils::MemoryRequest;

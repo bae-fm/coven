@@ -34,6 +34,7 @@ mod file_upload_queue;
 mod file_upload_retry;
 #[path = "file_upload_settings.rs"]
 mod file_upload_settings;
+use crate::upload_phase::held_on_metered;
 use crate::SyncError;
 pub use coven_database::PinProgress;
 use coven_database::{DbError, FileDatabase, Mode, ReadOnly, Writer};
@@ -51,8 +52,7 @@ pub use file_storage::ConnectionComing;
 pub(crate) use file_storage::StorageState;
 pub(crate) use file_upload_connections::SpareConnection;
 pub use file_upload_pool::DrainOutcome;
-pub(crate) use file_upload_queue::names_original;
-pub use file_upload_queue::{QueuedUpload, UploadPhase, UploadProgress, UploadQueue, UploadWait};
+pub use file_upload_queue::{QueuedUpload, UploadProgress, UploadQueue};
 pub use file_upload_settings::UploadSettings;
 use std::{
     collections::BTreeMap,
@@ -738,14 +738,6 @@ pub(crate) enum TrailingHold {
     /// The network is metered and the app moves files only on unmetered
     /// networks.
     Metered,
-}
-
-/// Whether the setting to move files only on unmetered networks holds an
-/// upload on a metered network: the trailing ones, as the pause holds them,
-/// since every later write waits for a bound one (§17.4). The Lean model's
-/// `Upload.heldOnMetered`; the views' `coven_uploads.metered` says the same.
-pub(crate) fn held_on_metered(bound: bool) -> bool {
-    !bound
 }
 
 #[cfg(test)]

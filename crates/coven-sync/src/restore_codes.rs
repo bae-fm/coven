@@ -14,6 +14,11 @@ use coven_storage::{
 };
 use std::sync::Arc;
 
+/// Compensation retained until setup has committed its keys and applied origin.
+pub type StorageRollback = Box<dyn FnOnce() -> Result<(), SyncError> + Send>;
+/// Credential and settings commit performed after remote setup has succeeded.
+pub type StorageCommit = Box<dyn FnOnce() -> Result<StorageRollback, SyncError> + Send>;
+
 /// This member's restore code from the applied `state`: their stable id and
 /// the held pair it binds now, the store id and `storage` (§13.1).
 pub(crate) fn member_code(

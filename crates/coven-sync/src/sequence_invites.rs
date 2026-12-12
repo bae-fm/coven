@@ -7,14 +7,13 @@ use crate::operation_outcome::EntryOutcome;
 use crate::sequence_sync::sequence_operations::SequenceOperation;
 use crate::sequence_sync::OperationState;
 use crate::{
-    Invite, InviteAccess, InviteLifetime, InviteOutcome, JoinRequest, OperationKind,
-    OperationRejection, PendingReason, PendingRecord, PendingSubject, ProviderAccessAction,
-    SyncError,
+    InviteAccess, InviteLifetime, InviteOutcome, JoinRequest, OperationKind, OperationRejection,
+    PendingReason, PendingRecord, PendingSubject, ProviderAccessAction, SyncError,
 };
 use approval::Child;
 use coven_crypto::{ConfirmationNumber, InviteSecret, MemberIdentity, SecretText, StoreKeyring};
 use coven_database::{
-    operation_kind, DbError, Journal, NewOperation, OperationId, OperationRecord, SqlContext,
+    operation_kind, Journal, NewOperation, OperationId, OperationRecord, SqlContext,
 };
 use coven_format::{
     admin::{MemberRole, StoreChange},
@@ -261,94 +260,6 @@ impl InviteWork {
             provider_account_email: self.account().map(str::to_owned),
             record: bytes.to_vec(),
         })
-    }
-}
-
-impl Invite {
-    /// The statement that lists `coven_invites`, in the order the invites were
-    /// made: the `invite` and `operation` columns [`Self::from_columns`]
-    /// decodes. An app composes it into its own reads.
-    pub const LIST: &'static str = "SELECT invite,operation FROM coven_invites ORDER BY operation";
-
-    /// Decode one invite from the `invite` and `operation` columns of a
-    /// `coven_invites` row. `Invite::list` decodes its rows with this.
-    pub fn from_columns(invite: &[u8], operation: OperationId) -> Result<Self, SyncError> {
-        let work: InviteWork = serde_json::from_slice(invite)?;
-        let shown = |code: &SecretText| code.as_str().to_owned();
-        let stage = match &work.state {
-            InviteState::Requested | InviteState::Sharing { .. } | InviteState::Grant => {
-                crate::InviteStage::Granting
-            }
-            InviteState::Waiting { code, request } => crate::InviteStage::Waiting {
-                code: shown(code),
-                request: request.as_deref().map(|bytes| work.present_request(bytes)).transpose()?,
-            },
-            InviteState::Approving { code, request, binding } => crate::InviteStage::Approving {
-                code: shown(code),
-                request: work.present_request(request)?,
-                binding: *binding,
-            },
-            InviteState::Settled { .. } => {
-                return Err(coven_database::DbError::Invariant {
-                    what: "coven_invites lists invites that haven't ended",
-                }
-                .into())
-            }
-        };
-        Ok(work.shown(operation, stage))
-    }
-
-    /// Read `coven_invites` in a one-shot read: `handle.read(Invite::list)`.
-    /// This device's invites that haven't ended, in the order they were
-    /// made (§13.2).
-    pub fn list(sql: coven_database::SqlReadContext<'_>) -> Result<Vec<Self>, DbError> {
-        Ok(sql.query(Self::LIST, [], Self::listed)?)
-    }
-
-    /// `coven_invites` as a live query follows it:
-    /// `handle.subscribe(Invite::live())`, which `list` reads once.
-    pub fn live() -> coven_database::CovenRead<Self, Vec<Self>> {
-        coven_database::CovenRead::new(Self::LIST, coven_database::unbound, Self::listed)
-    }
-
-    /// The invite a row of `LIST` holds.
-    fn listed(row: &coven_database::Row<'_>) -> coven_database::SqliteResult<Self> {
-        let data: Vec<u8> = row.get(0)?;
-        Self::from_columns(&data, OperationId(row.get(1)?)).map_err(|error| {
-            coven_database::SqliteError::FromSqlConversionFailure(
-                0,
-                coven_database::types::Type::Blob,
-                Box::new(error),
-            )
-        })
-    }
-
-    /// The code the invite shows.
-    #[cfg(any(test, feature = "test-utils"))]
-    pub fn shown_code(&self) -> &str {
-        match &self.stage {
-            crate::InviteStage::Granting => panic!("the invite shows no code before its grant"),
-            crate::InviteStage::Waiting { code, .. }
-            | crate::InviteStage::Approving { code, .. } => code,
-        }
-    }
-
-    /// The checked request, waiting for the app or being approved.
-    #[cfg(any(test, feature = "test-utils"))]
-    pub fn shown_request(&self) -> Option<&JoinRequest> {
-        match &self.stage {
-            crate::InviteStage::Granting => None,
-            crate::InviteStage::Waiting { request, .. } => request.as_ref(),
-            crate::InviteStage::Approving { request, .. } => Some(request),
-        }
-    }
-
-    /// Follow `coven_invites` with a live query, as an app does.
-    #[cfg(any(test, feature = "test-utils"))]
-    pub fn follow(
-        database: &coven_database::StoreDatabase,
-    ) -> coven_database::test_utils::Followed<Vec<Self>, DbError> {
-        coven_database::test_utils::Followed::new(database.subscribe(Self::live()))
     }
 }
 
@@ -967,6 +878,10 @@ pub(crate) fn decode_request(
 #[cfg(test)]
 #[path = "sequence_invites_tests.rs"]
 pub(crate) mod tests;
+
+#[path = "sequence_invite_listing.rs"]
+mod listing;
+pub use listing::Invite;
 
 #[path = "sequence_invite_request.rs"]
 mod request;
