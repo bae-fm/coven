@@ -65,8 +65,7 @@ common:remote --spawn_strategy=remote
 
 # A test or a check, while a cloud box is connected, builds and runs on the Linux
 # platform (builds bazel adds this config); an app's build stays on the Macs.
-# These lines name the platform of the connected box, arm64; for an x86-64 box
-# they are linux_x86_64 and bridge=linux_x86_64.
+# These lines name the platform of the connected box, x86-64.
 # The extra execution platform comes before the registered ones, so every step
 # that can run on Linux does, and the target platform is Linux, so the tests
 # are Linux binaries that run there. Code that only builds on macOS
@@ -74,9 +73,9 @@ common:remote --spawn_strategy=remote
 # the macOS jobs of CI check it. Nor are the production-build checks, which
 # exist for the Mac configuration only, or the Lean differential tests, which
 # run a macOS program. The Lean compiles themselves run on a Mac.
-build:box --platforms=//bazel/platforms:linux_arm64
-build:box --//bazel/config:bridge=linux_aarch64
-build:box --extra_execution_platforms=//bazel/platforms:linux_arm64
+build:box --platforms=//bazel/platforms:linux_x86_64
+build:box --//bazel/config:bridge=linux_x86_64
+build:box --extra_execution_platforms=//bazel/platforms:linux_x86_64
 
 # The commit hook's and landing's checks (the check convention): clippy with
 # the typed lints over every Rust target, with clippy.toml and warnings denied,
