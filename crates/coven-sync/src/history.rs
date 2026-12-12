@@ -291,7 +291,7 @@ impl History {
             .collect();
         accounts
             .iter()
-            .map(|account| crate::sequence_sync::account_change(account, false, false))
+            .map(|account| crate::account_change::account_change(account, false, false))
             .collect()
     }
 

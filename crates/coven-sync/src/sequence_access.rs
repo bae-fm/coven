@@ -94,7 +94,7 @@ impl History {
             // that first learns of an account never grants it itself.
             changes.push(ProviderAccessChange {
                 initially_granted: true,
-                ..crate::sequence_sync::account_change(&account, intended, false)?
+                ..crate::account_change::account_change(&account, intended, false)?
             });
         }
         Ok(changes)

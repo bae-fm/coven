@@ -1,5 +1,6 @@
 //! The shared store sequence, durable operations, snapshots and file transfers.
 
+mod account_change;
 mod chunk_reader;
 mod circle_effects;
 mod creation;

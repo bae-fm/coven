@@ -13,10 +13,7 @@ use coven_crypto::{
     custody::{KeySession, PersonEntries},
     MemberIdentity, StoreKeyring,
 };
-use coven_database::operation_kind;
-use coven_database::{
-    IncomingSlot, LoadStep, NewOperation, ProviderAccessChange, SlotContent, StoreDatabase,
-};
+use coven_database::{IncomingSlot, LoadStep, SlotContent, StoreDatabase};
 use coven_format::{
     floor::OriginalSlot,
     sealed_slot::SlotKind,
@@ -878,27 +875,6 @@ impl History {
             && boundary.is_none_or(|at| announcement.covers >= at)
             && announcement.breaking_version <= reached
     }
-}
-
-/// The journal row and intention for one provider account; the caller sets
-/// whether history already shows it granted.
-pub(crate) fn account_change(
-    account: &str,
-    intended: bool,
-    needs_invitation: bool,
-) -> Result<ProviderAccessChange, SyncError> {
-    Ok(ProviderAccessChange {
-        operation: NewOperation {
-            kind: operation_kind::PROVIDER_ACCESS.into(),
-            data: serde_json::to_vec(account)?,
-            started_by: operation_kind::COVEN.into(),
-            pauses_writes: false,
-        },
-        account: account.to_owned(),
-        intended,
-        initially_granted: false,
-        needs_invitation,
-    })
 }
 
 #[path = "operation_state.rs"]

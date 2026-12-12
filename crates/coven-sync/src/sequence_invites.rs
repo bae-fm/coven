@@ -737,7 +737,7 @@ impl SequenceSync {
     ) -> Result<(), SyncError> {
         work.state = InviteState::Grant;
         let changes = match work.account() {
-            Some(account) => vec![crate::sequence_sync::account_change(account, true, true)?],
+            Some(account) => vec![crate::account_change::account_change(account, true, true)?],
             None => Vec::new(),
         };
         let update = work.update(record)?;
