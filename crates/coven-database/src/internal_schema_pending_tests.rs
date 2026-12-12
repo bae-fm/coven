@@ -1,7 +1,8 @@
 use crate::file_write::tests::{namespaces, tables, SCHEMA};
 use crate::tests::TestStore;
 use crate::{
-    DbError, FileDatabase, FileWork, Migration, MoveId, PendingValue, Provenance, StoreDatabase,
+    BuildId, DbError, FileDatabase, FileWork, Migration, MoveId, PendingValue, Provenance,
+    StoreDatabase,
 };
 use coven_foundation::id_source::{DeviceId, FileId, ObjectId};
 use serde::{Deserialize, Serialize};
@@ -59,8 +60,7 @@ impl PendingValue for Record {
     fn ends_when_covered(&self) -> bool {
         false
     }
-    const BUILD: u128 = 1;
-    fn can_retry(&self, _: u128, _: u32) -> bool {
+    fn can_retry(&self, _: BuildId, _: BuildId, _: u32) -> bool {
         false
     }
     fn cause(&self) -> Option<&str> {
@@ -102,7 +102,7 @@ async fn stage(db: &StoreDatabase, id: &'static str, bytes: &'static [u8]) -> Fi
 }
 
 fn save(db: &StoreDatabase, record: Record) {
-    db.inspect_writer(|sql, _| crate::pending::save(sql, &record).unwrap());
+    db.inspect_writer(|sql, call| crate::pending::save(sql, call, &record).unwrap());
 }
 
 fn clear(db: &StoreDatabase, about: About) {

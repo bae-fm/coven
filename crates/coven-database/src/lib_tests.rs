@@ -181,7 +181,9 @@ impl TestStore {
         tables: Vec<SyncedTable>,
         migrations: Vec<Migration>,
     ) -> DatabaseBuilder {
-        DatabaseBuilder::new(self.directory.clone()).synced_tables(tables).migrations(migrations)
+        DatabaseBuilder::new(self.directory.clone(), crate::test_utils::BUILD)
+            .synced_tables(tables)
+            .migrations(migrations)
     }
 
     pub(crate) async fn schema(
@@ -309,8 +311,12 @@ pub(crate) fn database_error(error: OpenError) -> DbError {
 async fn required_builder_choices_are_typed() {
     let store = TestStore::new();
     for (builder, expected) in [
-        (DatabaseBuilder::new(store.directory.clone()), "synced_tables"),
-        (DatabaseBuilder::new(store.directory.clone()).synced_tables(vec![]), "migrations"),
+        (DatabaseBuilder::new(store.directory.clone(), crate::test_utils::BUILD), "synced_tables"),
+        (
+            DatabaseBuilder::new(store.directory.clone(), crate::test_utils::BUILD)
+                .synced_tables(vec![]),
+            "migrations",
+        ),
     ] {
         assert!(
             matches!(builder.open().await.err().unwrap(), OpenError::MissingConfiguration { field } if field == expected)

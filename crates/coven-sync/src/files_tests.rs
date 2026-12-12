@@ -443,7 +443,7 @@ fn builder(
     clock: &ClockRef,
     namespaces: &[Namespace],
 ) -> DatabaseBuilder {
-    DatabaseBuilder::new(directory.clone())
+    DatabaseBuilder::new(directory.clone(), coven_database::test_utils::BUILD)
         .sync_functions(crate::sync_functions())
         .id_source(ids.clone())
         .clock(clock.clone())

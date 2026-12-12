@@ -11,6 +11,7 @@
 //! (§17.7).
 
 use crate::sqlite::StoreSql;
+use crate::store_call::StoreCall;
 use crate::{DbError, OperationId};
 use std::time::{Duration, SystemTime};
 
@@ -228,11 +229,12 @@ pub(crate) fn save(db: &StoreSql, subject: RetrySubject, wait: &RetryWait) -> Re
 /// or with none, in the caller's transaction.
 pub(crate) fn save_failure<P: crate::PendingValue>(
     db: &StoreSql,
+    call: &StoreCall<'_>,
     record: &P,
     subject: RetrySubject,
     wait: Option<&RetryWait>,
 ) -> Result<(), DbError> {
-    crate::pending::save(db, record)?;
+    crate::pending::save(db, call, record)?;
     set(db, subject, wait)
 }
 

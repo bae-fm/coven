@@ -252,7 +252,7 @@ impl FileDatabase {
         upload: i64,
         record: P,
     ) -> Result<(), DbError> {
-        self.run(move |db, _, _, _, _| {
+        self.run(move |db, call, _, _, _| {
             crate::pending::state_transaction(db, |db| {
                 let Some(of) = record.move_of() else {
                     return Err(DbError::Invariant {
@@ -268,7 +268,7 @@ impl FileDatabase {
                     return Ok(());
                 }
                 crate::file_moves::end_unswitched(db, of, crate::file_moves::MoveState::Failed)?;
-                crate::pending::save(db, &record)
+                crate::pending::save(db, call, &record)
             })
         })
         .await
@@ -399,7 +399,7 @@ impl FileDatabase {
         P: crate::PendingValue,
         E: From<DbError> + CarriesBug + Send + 'static,
     {
-        self.run(move |db, _, _, _, _| {
+        self.run(move |db, call, _, _, _| {
             crate::pending::state_transaction(db, |db| {
                 let Some(id) = file_queue::upload_of(db, file)? else {
                     return Ok(Ok(None));
@@ -411,7 +411,7 @@ impl FileDatabase {
                     Ok(wait) => wait,
                     Err(refused) => return Ok(Err(refused)),
                 };
-                crate::pending::save(db, &record)?;
+                crate::pending::save(db, call, &record)?;
                 crate::retry::save(db, subject, &wait)?;
                 Ok(Ok(Some((subject, wait))))
             })
@@ -508,7 +508,7 @@ impl FileDatabase {
         record: P,
         retry: Option<crate::RetryWait>,
     ) -> Result<(), DbError> {
-        self.run(move |db, _, _, _, _| {
+        self.run(move |db, call, _, _, _| {
             db.transaction(|db| {
                 if !db.query_row(
                     "SELECT EXISTS(SELECT 1 FROM _coven_file_uploads WHERE id=?1)",
@@ -521,6 +521,7 @@ impl FileDatabase {
                 }
                 crate::retry::save_failure(
                     db,
+                    call,
                     &record,
                     crate::RetrySubject::Upload(id),
                     retry.as_ref(),

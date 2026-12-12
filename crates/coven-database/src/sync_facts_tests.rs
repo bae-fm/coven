@@ -1,7 +1,7 @@
 use crate::tests::TestStore;
 use crate::{
-    DbError, FileColumn, FileDatabase, FileWork, Migration, Namespace, PendingValue, Place,
-    Provenance, RowIdentity, StoreDatabase, SyncedTable,
+    BuildId, DbError, FileColumn, FileDatabase, FileWork, Migration, Namespace, PendingValue,
+    Place, Provenance, RowIdentity, StoreDatabase, SyncedTable,
 };
 use coven_foundation::id_source::{DeviceId, FileId, ObjectId};
 use serde::{Deserialize, Serialize};
@@ -151,8 +151,7 @@ impl PendingValue for Record {
     fn ends_when_covered(&self) -> bool {
         false
     }
-    const BUILD: u128 = 1;
-    fn can_retry(&self, _: u128, _: u32) -> bool {
+    fn can_retry(&self, _: BuildId, _: BuildId, _: u32) -> bool {
         false
     }
     fn cause(&self) -> Option<&str> {
@@ -217,7 +216,7 @@ async fn the_facts_list_the_first_sending_the_first_waiting_and_each_record() {
         crate::TransferProgress { bytes_transferred: 0, bytes_total: 1 },
     );
     let record = upload_record(&queue[4]);
-    db.inspect_writer(|sql, _| crate::pending::save(sql, &record).unwrap());
+    db.inspect_writer(|sql, call| crate::pending::save(sql, call, &record).unwrap());
     let facts = read_facts(&db).await;
     let listed: Vec<_> = facts
         .uploads
@@ -268,7 +267,7 @@ async fn a_trailing_upload_and_the_records_about_it_leave_the_facts() {
     let own = upload_record(&uploads[0]);
     let moving = Record::Move(uploads[0].of);
     for record in [&own, &moving] {
-        db.inspect_writer(|sql, _| crate::pending::save(sql, record).unwrap());
+        db.inspect_writer(|sql, call| crate::pending::save(sql, call, record).unwrap());
     }
     let sending = &uploads[1];
     let _attempt = db.uploads_in_flight().start(
@@ -311,7 +310,7 @@ async fn a_bound_upload_and_its_records_stay_in_the_facts_beside_a_trailing_one(
         Record::Move(bound.of),
     ];
     for record in &records {
-        db.inspect_writer(|sql, _| crate::pending::save(sql, record).unwrap());
+        db.inspect_writer(|sql, call| crate::pending::save(sql, call, record).unwrap());
     }
     let facts = read_facts(&db).await;
     let listed: Vec<Record> = facts.records.iter().map(|(_, record)| record.clone()).collect();

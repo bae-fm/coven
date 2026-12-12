@@ -169,14 +169,17 @@ impl<L> DatabaseAccess<L> {
     fn inspect_writer<T>(&self, inspect: impl FnOnce(&mut StoreSql, &StoreCall<'_>) -> T) -> T {
         self.database.host(|writer| {
             let device = writer.observes_commits().then_some(self.device);
-            inspect(writer, &crate::store_call::StoreCall::new(device, &self.tests))
+            inspect(
+                writer,
+                &crate::store_call::StoreCall::new(device, Some(self.build), &self.tests),
+            )
         })
     }
 
     /// Run `inspect` on each reader in turn, as a call on it would see it.
     fn inspect_readers(&self, inspect: impl Fn(&mut StoreSql, &StoreCall<'_>)) {
         self.database.each_reader(|reader| {
-            inspect(reader, &crate::store_call::StoreCall::new(None, &self.tests));
+            inspect(reader, &crate::store_call::StoreCall::new(None, None, &self.tests));
         });
     }
 }

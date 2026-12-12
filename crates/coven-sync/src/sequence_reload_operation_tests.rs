@@ -266,7 +266,7 @@ async fn open_migrated(
     let directory =
         StoreDirectories::new(temp.path().into(), coven_foundation::task::HeardBugs::shared())
             .store_dir(&group.store);
-    let database = DatabaseBuilder::new(directory)
+    let database = DatabaseBuilder::new(directory, coven_database::test_utils::BUILD)
         .synced_tables(pin_tables())
         .migrations(vec![
             Migration::addition(1, "notes", "CREATE TABLE notes(id TEXT PRIMARY KEY NOT NULL,title TEXT NOT NULL);
@@ -365,7 +365,7 @@ async fn circle_device(group: &Group, seed: u8) -> Device {
         MemberId(group.ids.new_id()),
         coven_format::test_utils::keys_from_seed(seed),
     );
-    let database = DatabaseBuilder::new(directory)
+    let database = DatabaseBuilder::new(directory, coven_database::test_utils::BUILD)
         .synced_tables(vec![
             SyncedTable::new("notes", RowIdentity::SharedKey),
             SyncedTable::new("pins", RowIdentity::SharedKey)

@@ -22,10 +22,10 @@ impl crate::StoreDatabase {
         changes: Vec<ProviderAccessChange>,
     ) -> Result<OperationId, DbError> {
         self.call(move |inner| {
-            inner.access.with_writer(|db, _| {
+            inner.access.with_writer(|db, call| {
                 db.transaction(|db| {
                     let id = crate::operation::insert(db, &operation)?;
-                    adopt::<P>(db, &changes)?;
+                    adopt::<P>(db, call, &changes)?;
                     Ok(id)
                 })
             })
@@ -44,13 +44,13 @@ impl crate::StoreDatabase {
         child: Option<OperationId>,
     ) -> Result<(), DbError> {
         self.call(move |inner| {
-            inner.access.with_writer(|db, _| {
+            inner.access.with_writer(|db, call| {
                 db.transaction(|db| {
                     crate::operation::advance(db, &update)?;
                     if let Some(child) = child {
                         crate::operation::finish_with_outcome(db, child, None)?;
                     }
-                    adopt::<P>(db, &changes)
+                    adopt::<P>(db, call, &changes)
                 })
             })
         })
@@ -64,7 +64,9 @@ impl crate::StoreDatabase {
         changes: Vec<ProviderAccessChange>,
     ) -> Result<(), DbError> {
         self.call(move |inner| {
-            inner.access.with_writer(|db, _| db.transaction(|db| retake::<P>(db, &changes)))
+            inner
+                .access
+                .with_writer(|db, call| db.transaction(|db| retake::<P>(db, call, &changes)))
         })
         .await
     }
@@ -77,7 +79,7 @@ impl crate::StoreDatabase {
         id: OperationId,
     ) -> Result<bool, DbError> {
         self.call(move |inner| {
-            inner.access.with_writer(|db, _| {
+            inner.access.with_writer(|db, call| {
                 db.transaction(|db| {
                     let state = read(db, &account)?.ok_or(DbError::OperationChanged(id))?;
                     if state.request.as_ref().map(|r| r.operation) != Some(id) {
@@ -91,7 +93,11 @@ impl crate::StoreDatabase {
                     crate::provider_access::fix_target(db, &account)?;
                     crate::operation::set_step(db, id, crate::provider_access::REQUEST_FIXED_STEP)?;
                     crate::retry::clear(db, crate::RetrySubject::Operation(id))?;
-                    crate::pending::save(db, &P::provider_access(id, account, state.intended))?;
+                    crate::pending::save(
+                        db,
+                        call,
+                        &P::provider_access(id, account, state.intended),
+                    )?;
                     Ok(state.intended)
                 })
             })
@@ -119,7 +125,7 @@ impl crate::StoreDatabase {
             data,
         };
         self.call(move |inner| {
-            inner.access.with_writer(|db, _| {
+            inner.access.with_writer(|db, call| {
                 db.transaction(|db| {
                     let state = read(db, &account)?.ok_or(DbError::OperationChanged(update.id))?;
                     let request = state.request.ok_or(DbError::OperationChanged(update.id))?;
@@ -133,12 +139,13 @@ impl crate::StoreDatabase {
                         crate::provider_access::requeue(db, &account, update.id)?;
                         crate::pending::save(
                             db,
+                            call,
                             &P::provider_access(update.id, account, state.intended),
                         )?;
                         return Ok(false);
                     }
                     crate::operation::advance(db, &update)?;
-                    crate::pending::save(db, &pending)?;
+                    crate::pending::save(db, call, &pending)?;
                     Ok(true)
                 })
             })
@@ -186,7 +193,7 @@ impl crate::StoreDatabase {
         invitation: Option<SecretBytes>,
     ) -> Result<bool, DbError> {
         self.call(move |inner| {
-            inner.access.with_writer(|db, _| {
+            inner.access.with_writer(|db, call| {
                 db.transaction(|db| {
                     let state = read(db, &account)?.ok_or(DbError::OperationChanged(id))?;
                     if state.request
@@ -200,7 +207,11 @@ impl crate::StoreDatabase {
                         Ok(true)
                     } else {
                         crate::provider_access::requeue(db, &account, id)?;
-                        crate::pending::save(db, &P::provider_access(id, account, state.intended))?;
+                        crate::pending::save(
+                            db,
+                            call,
+                            &P::provider_access(id, account, state.intended),
+                        )?;
                         Ok(false)
                     }
                 })

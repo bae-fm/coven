@@ -1,4 +1,5 @@
 use super::*;
+use coven_database::test_utils::BUILD;
 use coven_merge::slot;
 
 #[test]
@@ -45,8 +46,8 @@ fn cleanup_retains_both_causes_and_obeys_the_unfinished_causes_retry_gate() {
             }
         );
         assert_eq!(reopened.retry(), retry);
-        assert_eq!(reopened.can_retry(PendingRecord::BUILD, 2), before);
-        assert_eq!(reopened.can_retry(PendingRecord::BUILD, 3), after);
+        assert_eq!(reopened.can_retry(BUILD, BUILD, 2), before);
+        assert_eq!(reopened.can_retry(BUILD, BUILD, 3), after);
     }
 }
 
@@ -136,7 +137,7 @@ fn local_failures_retry_slots_and_passes_as_they_clear() {
         ] {
             let record = PendingRecord::new(subject.clone(), PendingReason::Failed(failure));
             assert_eq!(record.retry(), retry, "{record:?}");
-            assert_eq!(record.can_retry(PendingRecord::BUILD, 1), retry == Retry::Automatic);
+            assert_eq!(record.can_retry(BUILD, BUILD, 1), retry == Retry::Automatic);
         }
     }
 }
@@ -175,7 +176,7 @@ fn uploads_retry_by_themselves_and_downloads_on_the_apps_next_call() {
         let downloaded = PendingRecord::new(download.clone(), reason);
         assert_eq!(uploaded.retry(), uploads, "{uploaded:?}");
         assert_eq!(downloaded.retry(), downloads, "{downloaded:?}");
-        assert!(!downloaded.can_retry(PendingRecord::BUILD, 1));
+        assert!(!downloaded.can_retry(BUILD, BUILD, 1));
     }
     let source = PendingReason::FileUnavailable(FileMissingReason::Source(
         crate::FileSourceFailure::Missing,
@@ -261,7 +262,7 @@ async fn a_refused_slot_is_rechecked_once_by_another_build() {
     let n = ana.database().applied_slot().await.unwrap();
     let path = ObjectPath::slot(group.store, n.try_into().unwrap());
     let subject = PendingSubject::Slot(slot(n));
-    let another = !PendingRecord::BUILD;
+    let another = BuildId(!BUILD.0);
     let blocked = |result: Result<crate::SequenceStatus, crate::SyncError>| {
         matches!(result, Err(crate::SyncError::Pending(record))
             if record.subject == subject && matches!(record.reason, PendingReason::Refused(_)))
@@ -369,7 +370,7 @@ async fn a_slot_garbled_on_the_way_is_read_again_not_refused() {
         .record_pending(PendingRecord::new(subject.clone(), PendingReason::Refused(wrong)))
         .await
         .unwrap();
-    cal.database().set_pending_build(!PendingRecord::BUILD).await.unwrap();
+    cal.database().set_pending_build(BuildId(!BUILD.0)).await.unwrap();
     let cal = group.reopen(cal).await;
     let failed = cal.sync.pass().await.unwrap_err();
     assert!(

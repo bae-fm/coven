@@ -215,21 +215,27 @@ impl Fixture {
             StoreDirectories::new(temp.path().into(), coven_foundation::task::HeardBugs::shared())
                 .create_store_dir(store(), &SequentialIds::new())
                 .unwrap();
-        let db = coven_database::DatabaseBuilder::new(directory.clone())
-            .synced_tables(vec![])
-            .migrations(vec![])
-            .open()
-            .await
-            .unwrap();
+        let db = coven_database::DatabaseBuilder::new(
+            directory.clone(),
+            coven_database::test_utils::BUILD,
+        )
+        .synced_tables(vec![])
+        .migrations(vec![])
+        .open()
+        .await
+        .unwrap();
         Self { _temp: temp, directory, db }
     }
     pub(crate) async fn reopen(&mut self) {
         self.db.close().await.unwrap();
-        self.db = coven_database::DatabaseBuilder::new(self.directory.clone())
-            .synced_tables(vec![])
-            .migrations(vec![])
-            .open()
-            .await
-            .unwrap();
+        self.db = coven_database::DatabaseBuilder::new(
+            self.directory.clone(),
+            coven_database::test_utils::BUILD,
+        )
+        .synced_tables(vec![])
+        .migrations(vec![])
+        .open()
+        .await
+        .unwrap();
     }
 }

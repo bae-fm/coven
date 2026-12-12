@@ -73,7 +73,7 @@ impl RebuildDatabase {
         let closed = database.close().await;
         let result = match closed {
             Err(error) => Err(RebuildError::from(error)),
-            Ok(()) => DatabaseBuilder::new(self.scratch.clone())
+            Ok(()) => DatabaseBuilder::new(self.scratch.clone(), self.inputs.build)
                 .synced_tables(self.inputs.tables.clone())
                 .migrations(self.inputs.migrations.clone())
                 .namespaces(self.inputs.namespaces.clone())

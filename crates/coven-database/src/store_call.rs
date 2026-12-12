@@ -1,9 +1,10 @@
-//! Coven's state for one call on a connection: this device, the
+//! Coven's state for one call on a connection: this device, this build, the
 //! transaction's constants and the test records. Coven makes one at the
 //! start of each call and passes it beside the connection, so the constants
 //! live as long as the call.
 
 use crate::transaction_constants::TransactionConstants;
+use crate::BuildId;
 use coven_foundation::id_source::DeviceId;
 
 /// Coven's state for one call on a connection, beside the connection.
@@ -11,6 +12,9 @@ pub(crate) struct StoreCall<'a> {
     /// This device, on the store's writer once it observes commits; none on
     /// every other connection.
     device: Option<DeviceId>,
+    /// The build that opened the store, on the store's writer; none on every
+    /// other connection, which saves and retries no pending record.
+    build: Option<BuildId>,
     constants: TransactionConstants,
     /// The change the running transaction makes to the records it takes
     /// off this device's bytes, which a reset may undo (§17.11).
@@ -105,15 +109,20 @@ impl TestRecords {
 type WriteCheckpoints = Box<dyn Fn(crate::test_utils::WriteCheckpoint) + Send>;
 
 /// Run `run` with the state of one call on a connection that serves no open
-/// store's calls: no device, and test records of its own.
+/// store's calls: no device, no build, and test records of its own.
 pub(crate) fn outside_store<R>(run: impl FnOnce(&StoreCall<'_>) -> R) -> R {
-    run(&StoreCall::new(None, &TestRecords::new()))
+    run(&StoreCall::new(None, None, &TestRecords::new()))
 }
 
 impl<'a> StoreCall<'a> {
-    pub(crate) fn new(device: Option<DeviceId>, tests: &'a TestRecords) -> Self {
+    pub(crate) fn new(
+        device: Option<DeviceId>,
+        build: Option<BuildId>,
+        tests: &'a TestRecords,
+    ) -> Self {
         Self {
             device,
+            build,
             constants: TransactionConstants::default(),
             reset_change: std::cell::Cell::new(None),
             tests,
@@ -138,6 +147,12 @@ impl<'a> StoreCall<'a> {
 
     pub(crate) fn local_device(&self) -> Option<DeviceId> {
         self.device
+    }
+
+    /// The build that opened the store, which the calls that save or retry
+    /// pending records run on the writer to read.
+    pub(crate) fn build(&self) -> BuildId {
+        self.build.expect("only a store's writer saves or retries pending records")
     }
 
     #[cfg(any(test, feature = "test-utils"))]

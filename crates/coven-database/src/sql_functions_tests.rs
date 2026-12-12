@@ -268,7 +268,7 @@ fn panicking_collation_writer() {
     let runtime = tokio::runtime::Runtime::new().unwrap();
     let database = runtime
         .block_on(
-            crate::DatabaseBuilder::new(layout.store_dir(&store))
+            crate::DatabaseBuilder::new(layout.store_dir(&store), crate::test_utils::BUILD)
                 .synced_tables(notes())
                 .migrations(vec![Migration::addition(1, "notes", ORDERED_NOTES)])
                 .sql_functions(SqlFunctions::default().collation(
@@ -681,7 +681,7 @@ fn panicking_function_writer() {
     let runtime = tokio::runtime::Runtime::new().unwrap();
     let database = runtime
         .block_on(
-            crate::DatabaseBuilder::new(layout.store_dir(&store))
+            crate::DatabaseBuilder::new(layout.store_dir(&store), crate::test_utils::BUILD)
                 .synced_tables(notes())
                 .migrations(vec![Migration::addition(1, "notes", FOLDED_NOTES)])
                 .sql_functions(SqlFunctions::default().scalar(

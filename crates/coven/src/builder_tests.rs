@@ -234,7 +234,7 @@ async fn app_reopening_resumes_operations_and_files_using_one_storage_capability
     handle.members().await.unwrap();
     handle.close().await.unwrap();
     let database = || {
-        DatabaseBuilder::new(directory.clone())
+        DatabaseBuilder::new(directory.clone(), coven_sync::BUILD)
             .synced_tables(tables())
             .migrations(updated())
             .clock(clock.clone())
@@ -477,7 +477,7 @@ mod recovery {
             assert_eq!(recovered.test_sync_status().latest().await.state, SyncState::Synced);
             assert_eq!(recovered.test_retry_effect().latest().await, RetryEffect::NotSyncing);
             recovered.close().await.unwrap();
-            let database = DatabaseBuilder::new(directory.clone())
+            let database = DatabaseBuilder::new(directory.clone(), coven_sync::BUILD)
                 .synced_tables(recovery_tables())
                 .migrations(recovery_migrations())
                 .open()

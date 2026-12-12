@@ -261,7 +261,8 @@ impl InputDatabase {
     fn with_writer<R>(&self, run: impl FnOnce(&mut StoreSql, &StoreCall<'_>) -> R) -> R {
         let database = read_unpoisoned(&self.database);
         let database = database.as_ref().expect("the store keeps its input database open");
-        database.host(|writer| run(writer, &crate::store_call::StoreCall::new(None, &self.tests)))
+        database
+            .host(|writer| run(writer, &crate::store_call::StoreCall::new(None, None, &self.tests)))
     }
 }
 

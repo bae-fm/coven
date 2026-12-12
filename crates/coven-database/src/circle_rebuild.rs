@@ -226,7 +226,7 @@ fn at_version(
     clock: &ClockRef,
     ids: &IdSourceRef,
 ) -> DatabaseBuilder {
-    DatabaseBuilder::new(scratch.clone())
+    DatabaseBuilder::new(scratch.clone(), inputs.build)
         .synced_tables(inputs.migrations[first].starts_from.clone())
         .migrations(inputs.migrations[..first].to_vec())
         .namespaces(inputs.namespaces.clone())

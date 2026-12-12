@@ -1,6 +1,7 @@
 //! Account intentions, confirmed provider state and their durable request (§14.2).
 
 use crate::sqlite::StoreSql;
+use crate::store_call::StoreCall;
 use crate::{DbError, NewOperation, OperationId, PendingValue};
 use coven_crypto::SecretBytes;
 
@@ -104,6 +105,7 @@ pub(crate) fn confirm(
 /// Called inside the same transaction as membership or an invitation change.
 pub(crate) fn adopt<P: PendingValue>(
     db: &StoreSql,
+    call: &StoreCall<'_>,
     changes: &[ProviderAccessChange],
 ) -> Result<(), DbError> {
     for change in changes {
@@ -159,7 +161,11 @@ pub(crate) fn adopt<P: PendingValue>(
                 id
             }
         };
-        crate::pending::save(db, &P::provider_access(id, change.account.clone(), change.intended))?;
+        crate::pending::save(
+            db,
+            call,
+            &P::provider_access(id, change.account.clone(), change.intended),
+        )?;
     }
     Ok(())
 }
@@ -174,6 +180,7 @@ pub(crate) fn adopt<P: PendingValue>(
 /// that request's reply may precede the confirmation.
 pub(crate) fn retake<P: PendingValue>(
     db: &StoreSql,
+    call: &StoreCall<'_>,
     changes: &[ProviderAccessChange],
 ) -> Result<(), DbError> {
     for change in changes {
@@ -199,7 +206,7 @@ pub(crate) fn retake<P: PendingValue>(
             [&change.account],
         )?;
     }
-    adopt::<P>(db, changes)
+    adopt::<P>(db, call, changes)
 }
 
 #[cfg(test)]

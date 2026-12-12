@@ -1,5 +1,6 @@
 //! Write gates for audiences whose replacement data has not committed.
 use crate::sqlite::StoreSql;
+use crate::store_call::StoreCall;
 use crate::{DbError, PendingValue};
 use coven_merge::Audience;
 use sqlive::rusqlite::params;
@@ -7,6 +8,7 @@ use std::collections::BTreeSet;
 
 pub(crate) fn require_reload<P: PendingValue>(
     db: &StoreSql,
+    call: &StoreCall<'_>,
     audience: &Audience,
 ) -> Result<(), DbError> {
     let record = P::reload(audience.clone());
@@ -16,7 +18,7 @@ pub(crate) fn require_reload<P: PendingValue>(
          ON CONFLICT(audience) DO UPDATE SET subject=excluded.subject,marker=NULL",
         params![audience, subject],
     )?;
-    crate::pending::save(db, &record)
+    crate::pending::save(db, call, &record)
 }
 
 /// `audience` waits for its rebuild, which runs under the migration write
@@ -24,10 +26,11 @@ pub(crate) fn require_reload<P: PendingValue>(
 /// they are cleared together.
 pub(crate) fn require_rebuild<P: PendingValue>(
     db: &StoreSql,
+    call: &StoreCall<'_>,
     audience: &Audience,
     marker: coven_merge::WriteId,
 ) -> Result<(), DbError> {
-    require_reload::<P>(db, audience)?;
+    require_reload::<P>(db, call, audience)?;
     db.execute(
         "UPDATE _coven_data_reloads SET marker=?2 WHERE audience=?1",
         params![audience, coven_format::merge_fields::encode_write_id(&marker)?],

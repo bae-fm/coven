@@ -206,7 +206,7 @@ async fn pinned_last_claims_settle_lost_replies_for_every_slot_kind() {
         .create_store_dir(coven_format::test_utils::STORE_ID, &FixtureDevice(SequentialIds::new()))
         .unwrap();
         let device = directory.settings().unwrap().device_id;
-        let database = DatabaseBuilder::new(directory)
+        let database = DatabaseBuilder::new(directory, crate::test_utils::BUILD)
             .synced_tables(vec![])
             .migrations(vec![Migration::addition(
                 1,

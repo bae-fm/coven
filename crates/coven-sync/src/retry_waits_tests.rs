@@ -33,12 +33,15 @@ impl Fixture {
     }
 
     pub(crate) async fn open(&self) -> (StoreDatabase, RetryWaits) {
-        let database = coven_database::DatabaseBuilder::new(self.directory.clone())
-            .synced_tables(vec![])
-            .migrations(vec![coven_database::Migration::addition(1, "local", "SELECT 1")])
-            .open()
-            .await
-            .unwrap();
+        let database = coven_database::DatabaseBuilder::new(
+            self.directory.clone(),
+            coven_database::test_utils::BUILD,
+        )
+        .synced_tables(vec![])
+        .migrations(vec![coven_database::Migration::addition(1, "local", "SELECT 1")])
+        .open()
+        .await
+        .unwrap();
         let waits = RetryWaits::open(database.clone(), self.clock.clone()).await.unwrap();
         (database, waits)
     }

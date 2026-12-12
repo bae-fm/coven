@@ -34,7 +34,7 @@ async fn each_network_that_appears_is_one_report() {
         StoreDirectories::new(root.path().to_owned(), coven_foundation::task::HeardBugs::shared())
             .create_store_dir(StoreId(uuid::Uuid::from_u128(1)), ids.as_ref())
             .unwrap();
-    let database = DatabaseBuilder::new(directory)
+    let database = DatabaseBuilder::new(directory, coven_database::test_utils::BUILD)
         .id_source(ids)
         .clock(clock.clone())
         .synced_tables(test_utils::notes_tables())

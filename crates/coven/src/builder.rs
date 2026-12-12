@@ -506,7 +506,7 @@ impl CovenBuilder {
             .migrations
             .clone()
             .ok_or(CovenError::MissingConfiguration { field: "migrations" })?;
-        let database = DatabaseBuilder::new(directory)
+        let database = DatabaseBuilder::new(directory, coven_sync::BUILD)
             .migration_operation(coven_sync::SequenceSync::migration_operation)
             .sync_functions(coven_sync::sync_functions())
             .synced_tables(tables)

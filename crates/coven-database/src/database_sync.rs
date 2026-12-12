@@ -461,13 +461,15 @@ impl StoreDatabase {
     /// Record one local first unmet condition, replacing its previous reason.
     pub async fn record_pending<P: crate::PendingValue>(&self, record: P) -> Result<(), DbError> {
         self.call(move |inner| {
-            inner.access.with_writer(|writer, _| {
+            inner.access.with_writer(|writer, call| {
                 if let Some(id) = record.operation() {
                     if crate::operation::find(writer, id)?.is_none() {
                         return Err(DbError::OperationChanged(id));
                     }
                 }
-                crate::pending::state_transaction(writer, |db| crate::pending::save(db, &record))
+                crate::pending::state_transaction(writer, |db| {
+                    crate::pending::save(db, call, &record)
+                })
             })
         })
         .await
@@ -607,7 +609,7 @@ impl StoreDatabase {
             if unchanged {
                 return Ok(());
             }
-            inner.access.with_writer(|writer, _| {
+            inner.access.with_writer(|writer, call| {
                 let previous: Vec<_> =
                     crate::pending::read::<P>(writer)?.into_iter().filter(|r| scanned(r)).collect();
                 if previous.iter().map(encode).collect::<Result<BTreeSet<_>, _>>()? == next {
@@ -620,7 +622,7 @@ impl StoreDatabase {
                         }
                     }
                     for record in &records {
-                        crate::pending::save(db, record)?;
+                        crate::pending::save(db, call, record)?;
                     }
                     Ok(())
                 })
@@ -648,7 +650,7 @@ impl StoreDatabase {
     /// Make every pending record one `build` recorded, as a store opened by
     /// another build of coven finds the records an earlier one wrote (§19.1).
     #[cfg(any(test, feature = "test-utils"))]
-    pub async fn set_pending_build(&self, build: u128) -> Result<(), DbError> {
+    pub async fn set_pending_build(&self, build: crate::BuildId) -> Result<(), DbError> {
         self.call(move |inner| {
             inner.access.with_writer(|writer, _| {
                 crate::pending::state_transaction(writer, |db| crate::pending::set_build(db, build))

@@ -138,7 +138,7 @@ async fn a_reload_replaces_a_rebuild_wait() {
     db.inspect_writer_schema(|connection, call, schema| {
         begin::<Record>(connection, call, schema, std::time::SystemTime::now(), &[garden()])
             .unwrap();
-        crate::reload_gate::require_reload::<Record>(connection, &garden()).unwrap();
+        crate::reload_gate::require_reload::<Record>(connection, call, &garden()).unwrap();
     });
     assert!(db.rebuilds_waiting().await.unwrap().is_empty());
     assert_eq!(db.reloading_audiences().await.unwrap(), [garden()].into());

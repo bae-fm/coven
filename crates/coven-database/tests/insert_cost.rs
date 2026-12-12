@@ -39,7 +39,7 @@ async fn open(directory: &tempfile::TempDir) -> StoreDatabase {
         StoreDirectories::new(directory.path().into(), coven_foundation::task::HeardBugs::shared())
             .create_store_dir(StoreId(ids.new_id()), &ids)
             .unwrap();
-    DatabaseBuilder::new(store)
+    DatabaseBuilder::new(store, coven_database::test_utils::BUILD)
         .synced_tables(vec![SyncedTable::new("scans", RowIdentity::SharedKey)])
         .migrations(vec![Migration::addition(1, "scans", TRIGGERED)])
         .open()
@@ -101,7 +101,7 @@ async fn open_library(directory: &tempfile::TempDir) -> StoreDatabase {
     // Apps supply time-ordered ids (bae's are UUIDv7), and sequential ids give
     // the store's indexes the same locality: 263 against 258 microseconds a
     // row. The bench measures the shape apps run, not coven's random default.
-    DatabaseBuilder::new(store)
+    DatabaseBuilder::new(store, coven_database::test_utils::BUILD)
         .id_source(ids.clone())
         .synced_tables(vec![
             SyncedTable::new("albums", RowIdentity::SharedKey),

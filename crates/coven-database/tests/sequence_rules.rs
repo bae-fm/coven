@@ -61,8 +61,7 @@ impl PendingValue for Pending {
     fn ends_when_covered(&self) -> bool {
         false
     }
-    const BUILD: u128 = 0;
-    fn can_retry(&self, _: u128, _: u32) -> bool {
+    fn can_retry(&self, _: BuildId, _: BuildId, _: u32) -> bool {
         false
     }
     fn cause(&self) -> Option<&str> {
@@ -96,7 +95,7 @@ async fn open_table(table: SyncedTable) -> (tempfile::TempDir, StoreDatabase) {
         StoreDirectories::new(dir.path().into(), coven_foundation::task::HeardBugs::shared())
             .create_store_dir(StoreId(ids.new_id()), &ids)
             .unwrap();
-    let db = DatabaseBuilder::new(store)
+    let db = DatabaseBuilder::new(store, coven_database::test_utils::BUILD)
         .synced_tables(vec![table])
         .migrations(vec![Migration::addition(
             1,

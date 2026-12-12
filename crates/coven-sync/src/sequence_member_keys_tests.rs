@@ -405,7 +405,7 @@ async fn a_self_replacement_waits_for_a_held_write_until_its_file_is_stored() {
     use coven_foundation::id_source::{IdSource, MemberId};
     let group = Group::new();
     let (temp, directory) = group.directory();
-    let database = DatabaseBuilder::new(directory)
+    let database = DatabaseBuilder::new(directory, coven_database::test_utils::BUILD)
         .synced_tables(vec![SyncedTable::new("covers", RowIdentity::SharedKey)
             .file_column(FileColumn::new("file").bound())])
         .namespaces(vec![Namespace::new("covers", Provenance::AppProvided, 1 << 20)])
@@ -495,7 +495,7 @@ async fn a_trailing_upload_stored_during_a_self_replacement_waits_for_its_pause(
     let group = Group::new();
     let (temp, directory) = group.directory();
     let builder = |directory| {
-        DatabaseBuilder::new(directory)
+        DatabaseBuilder::new(directory, coven_database::test_utils::BUILD)
             .synced_tables(vec![SyncedTable::new("photos", RowIdentity::SharedKey)
                 .file_column(FileColumn::new("file"))])
             .namespaces(vec![Namespace::new("photos", Provenance::AppProvided, 1 << 20)])

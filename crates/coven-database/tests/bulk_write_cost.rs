@@ -28,7 +28,7 @@ async fn open(directory: &tempfile::TempDir) -> StoreDatabase {
         StoreDirectories::new(directory.path().into(), coven_foundation::task::HeardBugs::shared())
             .create_store_dir(StoreId(ids.new_id()), &ids)
             .unwrap();
-    DatabaseBuilder::new(store)
+    DatabaseBuilder::new(store, coven_database::test_utils::BUILD)
         .synced_tables(vec![SyncedTable::new("notes", RowIdentity::SharedKey)])
         .migrations(vec![Migration::addition(1, "schema", SCHEMA)])
         .open()

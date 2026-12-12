@@ -155,7 +155,7 @@ async fn file_devices(group: &Group, seeds: &[u8]) -> Vec<Device> {
     let mut devices = Vec::new();
     for seed in seeds {
         let (temp, directory) = group.directory();
-        let database = DatabaseBuilder::new(directory)
+        let database = DatabaseBuilder::new(directory, coven_database::test_utils::BUILD)
             .synced_tables(vec![
                 SyncedTable::new("notes", RowIdentity::SharedKey),
                 SyncedTable::new("files", RowIdentity::SharedKey)
@@ -283,7 +283,7 @@ async fn a_pass_sends_its_writes_while_their_file_upload_is_held() {
     use coven_foundation::id_source::{IdSource, MemberId};
     let group = Group::new();
     let (temp, directory) = group.directory();
-    let database = DatabaseBuilder::new(directory)
+    let database = DatabaseBuilder::new(directory, coven_database::test_utils::BUILD)
         .synced_tables(vec![
             SyncedTable::new("photos", RowIdentity::SharedKey).file_column(FileColumn::new("file"))
         ])

@@ -19,10 +19,10 @@ impl StoreDatabase {
         P::Subject: Send + 'static,
     {
         self.call(move |inner| {
-            inner.access.with_writer(|writer, _| {
+            inner.access.with_writer(|writer, call| {
                 crate::pending::state_transaction(writer, |db| {
                     if let Some(record) = record {
-                        crate::pending::save(db, &record)?;
+                        crate::pending::save(db, call, &record)?;
                     } else {
                         crate::pending::clear(db, &connection)?;
                     }
@@ -68,9 +68,15 @@ impl StoreDatabase {
             let id = record
                 .operation()
                 .ok_or(DbError::Invariant { what: "an operation retry names its journal row" })?;
-            inner.access.with_writer(|writer, _| {
+            inner.access.with_writer(|writer, call| {
                 crate::pending::state_transaction(writer, |db| {
-                    retry::save_failure(db, &record, RetrySubject::Operation(id), wait.as_ref())
+                    retry::save_failure(
+                        db,
+                        call,
+                        &record,
+                        RetrySubject::Operation(id),
+                        wait.as_ref(),
+                    )
                 })
             })
         })
@@ -94,13 +100,19 @@ impl StoreDatabase {
             let id = record
                 .operation()
                 .ok_or(DbError::Invariant { what: "an operation retry names its journal row" })?;
-            inner.access.with_writer(|writer, _| {
+            inner.access.with_writer(|writer, call| {
                 crate::pending::state_transaction(writer, |db| {
                     if crate::operation::find(db, id)?.is_none_or(|row| row.last_step != step) {
                         return Ok(false);
                     }
-                    retry::save_failure(db, &record, RetrySubject::Operation(id), wait.as_ref())
-                        .map(|()| true)
+                    retry::save_failure(
+                        db,
+                        call,
+                        &record,
+                        RetrySubject::Operation(id),
+                        wait.as_ref(),
+                    )
+                    .map(|()| true)
                 })
             })
         })

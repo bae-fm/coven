@@ -15,7 +15,7 @@ impl StoreDatabase {
         provider_access: Vec<ProviderAccessChange>,
     ) -> Result<(), DbError> {
         self.call(move |inner| {
-            inner.access.with_writer(|writer, _| {
+            inner.access.with_writer(|writer, call| {
                 writer.transaction(|db| {
                     if crate::device_reset::read(db)? == Some(reset) {
                         return Ok(());
@@ -23,7 +23,7 @@ impl StoreDatabase {
                     for operation in &operations {
                         crate::operation::insert(db, operation)?;
                     }
-                    crate::provider_access::adopt::<P>(db, &provider_access)?;
+                    crate::provider_access::adopt::<P>(db, call, &provider_access)?;
                     crate::device_reset::record(db, &reset)
                 })
             })

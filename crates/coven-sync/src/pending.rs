@@ -2,7 +2,7 @@
 
 use super::pending_encoding as encoding;
 use crate::{OperationId, OperationKind, Refusal};
-use coven_database::PendingValue;
+use coven_database::{BuildId, PendingValue};
 use coven_format::{admin::SnapshotId, path::ObjectPath};
 use coven_foundation::id_source::{DeviceId, FileId, KeyId, MemberId, ObjectId};
 use coven_merge::{Audience, Slot, WriteId};
@@ -689,20 +689,12 @@ impl PendingValue for PendingRecord {
             PendingReason::Refused(_) | PendingReason::WritesRefused { .. }
         )
     }
-    /// Drawn at random each time this crate compiles. Every refusal is made
-    /// here, from checks in this crate and in the crates it depends on, so a
-    /// change to any of that code, or to a dependency, compiles this crate
-    /// again and draws another. A version number would not do: development
-    /// never moves it, so a refusal a since-fixed bug made would never be
-    /// rechecked.
-    // crates/coven-sync/build.rs fails the build when CONST_RANDOM_SEED fixes this draw.
-    const BUILD: u128 = const_random::const_random!(u128);
     /// A refusal is a verdict on bytes that never change, judged against
     /// what never changes either: only another build can judge it
     /// differently, and each other build checks it once (§19.1).
-    fn can_retry(&self, recorded_build: u128, schema_version: u32) -> bool {
+    fn can_retry(&self, recorded: BuildId, current: BuildId, schema_version: u32) -> bool {
         match self.reason.retry_cause() {
-            PendingReason::Refused(_) => recorded_build != Self::BUILD,
+            PendingReason::Refused(_) => recorded != current,
             PendingReason::UpdateRequired(RequiredUpdate::AppSchema { version }) => {
                 schema_version >= *version
             }

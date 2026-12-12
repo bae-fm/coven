@@ -7,6 +7,11 @@ use coven_foundation::id_source::{DeviceId, FileId, ObjectId};
 use serde::{de::DeserializeOwned, Serialize};
 use std::sync::Arc;
 
+/// One build of coven, as a pending record names the build that recorded it.
+/// Sync draws one at each compilation and the store opens with it (§19.1).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct BuildId(pub u128);
+
 /// Which of this device's work on a file's stored bytes a record is about.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FileWork {
@@ -57,13 +62,10 @@ pub trait PendingValue: Serialize + DeserializeOwned + Send + 'static {
     /// loaded snapshot's do, also end this observation: true for a write that
     /// waits, false for a verdict on its bytes, which loading never clears (§19.1).
     fn ends_when_covered(&self) -> bool;
-    /// The build of coven that judges these records, which every record
-    /// saved names: one draws its own at each compilation, so a change to the
-    /// code that judges gives another (§19.1).
-    const BUILD: u128;
     /// Whether automatic work can retry, given the build that recorded this
-    /// record and the app's installed schema version.
-    fn can_retry(&self, recorded_build: u128, schema_version: u32) -> bool;
+    /// record, the build that opened the store and the app's installed schema
+    /// version.
+    fn can_retry(&self, recorded: BuildId, current: BuildId, schema_version: u32) -> bool;
     /// The text of the error behind this record, which `_coven_pending`
     /// keeps beside it in the same write: none when no error was met in
     /// this run, or when an app call received it.
@@ -109,7 +111,7 @@ struct StoredRecord {
     slot_key: Option<Vec<u8>>,
     object: Option<(String, DeviceId, ObjectId)>,
     /// The build of coven that recorded it.
-    build: u128,
+    build: BuildId,
     moved: Option<i64>,
     pin: Option<String>,
     cause: Option<String>,
@@ -135,7 +137,7 @@ impl StoredRecord {
                     ))
                 }
             },
-            build: u128::from_be_bytes(row.get(7)?),
+            build: BuildId(u128::from_be_bytes(row.get(7)?)),
             moved: row.get(8)?,
             pin: row.get(9)?,
             cause: row.get(10)?,
@@ -177,11 +179,11 @@ pub(crate) fn positioned<P: PendingValue>(db: &StoreSql) -> Result<Vec<(i64, P)>
 }
 
 /// Save `$record` on `$db`, a store's open write or a test's connection
-/// outside any store. Both expand this one body, so a test records a
-/// pending record as a store does.
+/// outside any store, as recorded by the build `$build`. Both expand this one
+/// body, so a test records a pending record as a store does.
 macro_rules! save_record {
-    ($db:expr, $record:expr) => {{
-        let (db, record) = ($db, $record);
+    ($db:expr, $build:expr, $record:expr) => {{
+        let (db, build, record): (_, BuildId, _) = ($db, $build, $record);
         let subject = SubjectKey::of(record.subject())?;
         let value = serde_json::to_vec(record).map_err(DbError::StateEncoding)?;
         let (work, device, object) = match stored_object(record) {
@@ -197,24 +199,30 @@ macro_rules! save_record {
              WHERE ?5 IS NOT 'download' OR EXISTS(SELECT 1 FROM _coven_stored_files AS s WHERE s.device=?6 AND s.object=?7)
              ON CONFLICT(subject) DO UPDATE SET value=excluded.value,operation=excluded.operation,slot_key=excluded.slot_key,work=excluded.work,device=excluded.device,object=excluded.object,build=excluded.build,move=excluded.move,pin=excluded.pin,cause=excluded.cause
              WHERE value!=excluded.value OR build!=excluded.build OR cause IS NOT excluded.cause",
-            sqlive::rusqlite::params![subject, value, record.operation().map(|id| id.0), stored_slot_key(record), work, device, object, P::BUILD.to_be_bytes(), record.move_of(), record.pin_of(), record.cause()],
+            sqlive::rusqlite::params![subject, value, record.operation().map(|id| id.0), stored_slot_key(record), work, device, object, build.0.to_be_bytes(), record.move_of(), record.pin_of(), record.cause()],
         )?;
         Ok::<(), DbError>(())
     }};
 }
 
-pub(crate) fn save<P: PendingValue>(db: &StoreSql, record: &P) -> Result<(), DbError> {
-    pending_change(db, || save_record!(db, record))
+pub(crate) fn save<P: PendingValue>(
+    db: &StoreSql,
+    call: &StoreCall<'_>,
+    record: &P,
+) -> Result<(), DbError> {
+    pending_change(db, || save_record!(db, call.build(), record))
 }
 
 /// Save `record` on `connection`, a test's connection outside any store, as
-/// `save` does, so that coven's triggers show it in `coven_pending`.
+/// `save` does in a store that `build` opened, so that coven's triggers show
+/// it in `coven_pending`.
 #[cfg(any(test, feature = "test-utils"))]
 pub fn save_outside_store<P: PendingValue>(
     connection: &sqlive::rusqlite::Connection,
+    build: BuildId,
     record: &P,
 ) -> Result<(), DbError> {
-    save_record!(connection, record)
+    save_record!(connection, build, record)
 }
 
 /// Opening clears every record's cause: a cause names an error the run that
@@ -325,18 +333,20 @@ pub(crate) fn retry<P: PendingValue>(
 ) -> Result<bool, DbError> {
     match stored(db, subject)? {
         None => Ok(true),
-        Some(stored) => Ok(stored
-            .decode::<P>()?
-            .can_retry(stored.build, crate::transaction_constants::schema_version(db, call)?)),
+        Some(stored) => Ok(stored.decode::<P>()?.can_retry(
+            stored.build,
+            call.build(),
+            crate::transaction_constants::schema_version(db, call)?,
+        )),
     }
 }
 
 /// Make every record one `build` recorded, as a store opened by another
 /// build of coven finds the records an earlier one wrote.
 #[cfg(any(test, feature = "test-utils"))]
-pub(crate) fn set_build(db: &StoreSql, build: u128) -> Result<(), DbError> {
+pub(crate) fn set_build(db: &StoreSql, build: BuildId) -> Result<(), DbError> {
     pending_change(db, || {
-        db.execute("UPDATE _coven_pending SET build=?1", [build.to_be_bytes()])?;
+        db.execute("UPDATE _coven_pending SET build=?1", [build.0.to_be_bytes()])?;
         Ok(())
     })
 }

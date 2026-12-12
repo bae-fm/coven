@@ -10,6 +10,9 @@ pub use crate::internal_schema::sync_status::{
 pub use crate::live_reads::LiveSql;
 pub use crate::operation::{finish_outside_store, journal_outside_store, OutcomeListing};
 pub use crate::pending::save_outside_store;
+
+/// The build a test opens its stores with and saves pending records as.
+pub const BUILD: crate::BuildId = crate::BuildId(1);
 pub use readable_objects::{make_readable_objects, record_user_file};
 /// The connection an app's test opens outside any store, for the coven crate
 /// to name in its own `make_readable_objects`.

@@ -62,7 +62,7 @@ impl FileDatabase {
         retry: Option<crate::RetryWait>,
     ) -> Result<(), DbError> {
         let (id, file) = (request.id, request.file);
-        self.run(move |db, _, _, _, _| {
+        self.run(move |db, call, _, _, _| {
             crate::pending::state_transaction(db, |db| {
                 if record.pin_of() != Some(file) {
                     return Err(DbError::Invariant {
@@ -78,6 +78,7 @@ impl FileDatabase {
                 }
                 crate::retry::save_failure(
                     db,
+                    call,
                     &record,
                     crate::RetrySubject::Pin(id),
                     retry.as_ref(),

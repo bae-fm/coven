@@ -24,11 +24,13 @@ pub(crate) struct OpenInputs {
     pub(crate) functions: crate::SqlFunctions,
     pub(crate) sync_functions: Option<crate::SyncFunctions>,
     pub(crate) host_tables: Vec<&'static str>,
+    pub(crate) build: crate::BuildId,
 }
 
 /// Choices needed to open the database part of a store.
 pub struct DatabaseBuilder {
     directory: StoreDir,
+    build: crate::BuildId,
     tables: Option<Vec<SyncedTable>>,
     namespaces: Vec<crate::Namespace>,
     migrations: Option<Vec<Migration>>,
@@ -52,10 +54,12 @@ pub struct DatabaseBuilder {
 }
 
 impl DatabaseBuilder {
-    /// Begin an open using a directory supplied by the store layout.
-    pub fn new(directory: StoreDir) -> Self {
+    /// Begin an open using a directory supplied by the store layout, by the
+    /// build of coven `build`, which its pending records name (§19.1).
+    pub fn new(directory: StoreDir, build: crate::BuildId) -> Self {
         Self {
             directory,
+            build,
             tables: None,
             namespaces: Vec::new(),
             migrations: None,
@@ -313,6 +317,7 @@ impl DatabaseBuilder {
             functions: self.functions.clone(),
             sync_functions: self.sync_functions.clone(),
             host_tables: self.host_tables.clone(),
+            build: self.build,
         };
         let path = self.directory.database_path();
         // Commits are reported here once the writer observes them, after
@@ -357,7 +362,7 @@ impl DatabaseBuilder {
                 statistics: true,
             },
             |writer| -> Result<_, OpenError> {
-                let call = &crate::store_call::StoreCall::new(None, &opening);
+                let call = &crate::store_call::StoreCall::new(None, Some(self.build), &opening);
                 let mut progress = ProgressReport::of(&self.progress, clock.clone());
                 let migrating = clock.elapsed();
                 coven_foundation::task::operation_step(
@@ -488,6 +493,7 @@ impl DatabaseBuilder {
                     write_schema,
                     directory: self.directory,
                     device: settings.device_id,
+                    build: self.build,
                     lock,
                     tests: crate::store_call::TestRecords::new(),
                     #[cfg(test)]
@@ -600,6 +606,7 @@ impl DatabaseBuilder {
                 write_schema: schema,
                 directory: self.directory,
                 device: settings.device_id,
+                build: self.build,
                 tests: crate::store_call::TestRecords::new(),
                 #[cfg(test)]
                 local_open_gate: Mutex::new(None),

@@ -105,12 +105,11 @@ impl PendingValue for Record {
     fn ends_when_covered(&self) -> bool {
         !matches!(self.reason, Reason::Refused | Reason::WritesRefused)
     }
-    const BUILD: u128 = 1;
-    fn can_retry(&self, build: u128, schema: u32) -> bool {
+    fn can_retry(&self, recorded: BuildId, current: BuildId, schema: u32) -> bool {
         match self.reason {
             Reason::Missing | Reason::Original { .. } => true,
             Reason::WritesRefused => false,
-            Reason::Refused => build != Self::BUILD,
+            Reason::Refused => recorded != current,
             Reason::Update(required) => schema >= required,
         }
     }
@@ -165,7 +164,7 @@ async fn reopening_preserves_conditions_and_a_build_change_rearms_without_erasin
     assert_eq!(db.pending::<Record>().await.unwrap(), std::slice::from_ref(&pending));
     assert!(!db.pending_can_retry::<Record>(1.into()).await.unwrap());
     // A database whose records another build of coven recorded.
-    db.set_pending_build(2).await.unwrap();
+    db.set_pending_build(BuildId(2)).await.unwrap();
     db.close().await.unwrap();
     let db = store.builder(vec![], vec![]).open().await.unwrap();
     assert_eq!(db.pending::<Record>().await.unwrap(), std::slice::from_ref(&pending));
@@ -515,7 +514,7 @@ async fn a_pending_subject_accepts_one_local_record_without_an_observer_identity
             sql.execute(
                 "INSERT INTO _coven_pending(subject,value,build) VALUES(?1,?2,?3)
                  ON CONFLICT(subject) DO UPDATE SET value=excluded.value",
-                (&subject, &value, Record::BUILD.to_be_bytes()),
+                (&subject, &value, crate::test_utils::BUILD.0.to_be_bytes()),
             )
             .unwrap();
         }

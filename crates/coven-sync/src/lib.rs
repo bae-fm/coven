@@ -129,6 +129,16 @@ pub use upload_phase::sync_functions;
 #[path = "lib_tests.rs"]
 mod tests;
 
+/// This build of coven, which the store opens with and every pending record
+/// names (§19.1). Drawn at random each time this crate compiles. Every refusal
+/// is made here, from checks in this crate and in the crates it depends on, so
+/// a change to any of that code, or to a dependency, compiles this crate again
+/// and draws another. A version number would not do: development never moves
+/// it, so a refusal a since-fixed bug made would never be rechecked.
+// crates/coven-sync/build.rs fails the build when CONST_RANDOM_SEED fixes this draw.
+pub const BUILD: coven_database::BuildId =
+    coven_database::BuildId(const_random::const_random!(u128));
+
 /// Compensation retained until setup has committed its keys and applied origin.
 pub type StorageRollback = Box<dyn FnOnce() -> Result<(), SyncError> + Send>;
 /// Credential and settings commit performed after remote setup has succeeded.

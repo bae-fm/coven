@@ -300,6 +300,7 @@ fn crashing_local_write() {
                 crate::task::HeardBugs::shared(),
             )
             .store_dir(&store),
+            coven_sync::BUILD,
         )
         .synced_tables(tables())
         .namespaces(namespaces())

@@ -237,6 +237,8 @@ pub struct DatabaseAccess<L> {
     write_schema: crate::write_schema::WriteSchema,
     directory: StoreDir,
     device: DeviceId,
+    /// The build of coven that opened the store (§19.1).
+    build: crate::BuildId,
     lock: L,
     /// What coven's tests read back of the calls on these connections.
     tests: crate::store_call::TestRecords,

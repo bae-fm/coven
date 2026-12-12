@@ -556,7 +556,7 @@ async fn folders_device(group: &Group, seed: u8) -> Device {
     use coven_database::{DatabaseBuilder, Migration, RowIdentity, SyncedTable};
     use coven_foundation::id_source::{IdSource, MemberId};
     let (temp, directory) = group.directory();
-    let database = DatabaseBuilder::new(directory)
+    let database = DatabaseBuilder::new(directory, coven_database::test_utils::BUILD)
         .synced_tables(vec![
             SyncedTable::new("folders", RowIdentity::SharedKey),
             SyncedTable::new("notes", RowIdentity::SharedKey),

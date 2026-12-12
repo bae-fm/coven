@@ -139,7 +139,7 @@ pub use file_hashes::{FileHasher, FileHashes};
 pub use file_moves::MoveId;
 pub use file_pins::PinRequest;
 pub use file_write::{DeviceOnlyCopy, Journal, MoveFile};
-pub use pending::{FileWork, PendingValue};
+pub use pending::{BuildId, FileWork, PendingValue};
 mod file_protection;
 mod memory_facts;
 mod network_facts;

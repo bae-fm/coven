@@ -149,7 +149,7 @@ fn crashing_file_writer() {
     let runtime = tokio::runtime::Runtime::new().unwrap();
     let db = runtime
         .block_on(
-            DatabaseBuilder::new(layout.store_dir(&store))
+            DatabaseBuilder::new(layout.store_dir(&store), crate::test_utils::BUILD)
                 .synced_tables(tables())
                 .namespaces(namespaces(Provenance::AppProvided))
                 .migrations(vec![Migration::addition(1, "files", SCHEMA)])

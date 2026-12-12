@@ -552,7 +552,7 @@ fn crashing_writer() {
     let runtime = tokio::runtime::Runtime::new().unwrap();
     let database = runtime
         .block_on(
-            crate::DatabaseBuilder::new(layout.store_dir(&store))
+            crate::DatabaseBuilder::new(layout.store_dir(&store), crate::test_utils::BUILD)
                 .synced_tables(tables())
                 .migrations(migrations())
                 .open(),
@@ -670,7 +670,7 @@ fn crashing_removal_writer() {
     let runtime = tokio::runtime::Runtime::new().unwrap();
     let db = runtime
         .block_on(
-            crate::DatabaseBuilder::new(layout.store_dir(&store))
+            crate::DatabaseBuilder::new(layout.store_dir(&store), crate::test_utils::BUILD)
                 .synced_tables(vec![SyncedTable::new("notes", crate::RowIdentity::SharedKey)])
                 .migrations(vec![crate::Migration::addition(1, "schema", CRASH_SCHEMA)])
                 .open(),

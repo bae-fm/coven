@@ -175,7 +175,7 @@ fn apply_in<P: crate::PendingValue>(
                     rebuilding.push(audience.clone());
                 } else {
                     authenticate()?;
-                    crate::reload_gate::require_reload::<P>(db, audience)?;
+                    crate::reload_gate::require_reload::<P>(db, call, audience)?;
                     return Ok(crate::ApplyOutcome::Waiting(crate::WriteWait::Reload(
                         audience.clone(),
                     )));
@@ -224,7 +224,7 @@ fn apply_in<P: crate::PendingValue>(
                             raises,
                         )?;
                     }
-                    crate::provider_access::adopt::<P>(db, &effect.provider_access)?;
+                    crate::provider_access::adopt::<P>(db, call, &effect.provider_access)?;
                     touched.extend(newly_deleted_rows(db, &old, &effect.state)?);
                     if let Some(boundary) = effect.boundary {
                         crate::write_boundary::record(db, &boundary)?;
@@ -386,7 +386,7 @@ pub(crate) fn stage_writes<P: crate::PendingValue>(
         if let Some((cutoff, cause)) = cutoff {
             db.execute("INSERT INTO _coven_write_refusals(slot,cutoff) VALUES(?1,?2) ON CONFLICT(slot) DO NOTHING",
                 sqlive::rusqlite::params![slot.get().to_be_bytes(), cutoff.get().to_be_bytes()])?;
-            crate::pending::save(db, &P::writes_refused(slot, cutoff, cause))?;
+            crate::pending::save(db, call, &P::writes_refused(slot, cutoff, cause))?;
         }
         if let Staging::Reload(coverage) = &staging {
             for audience in write.unopened_audiences() {

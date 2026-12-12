@@ -266,7 +266,7 @@ impl StoreDatabase {
         pending: P,
     ) -> Result<(), DbError> {
         self.call(move |inner| {
-            inner.access.with_writer(|writer, _| {
+            inner.access.with_writer(|writer, call| {
                 if pending.operation() != Some(update.id) {
                     return Err(DbError::Invariant {
                         what: "an operation's condition names its journal row",
@@ -274,7 +274,7 @@ impl StoreDatabase {
                 }
                 writer.transaction(|db| {
                     crate::operation::advance(db, &update)?;
-                    crate::pending::save(db, &pending)
+                    crate::pending::save(db, call, &pending)
                 })
             })
         })

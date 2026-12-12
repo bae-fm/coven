@@ -205,7 +205,7 @@ async fn dropped_bootstrap_reopen_waits_for_the_active_read_to_finish() {
     );
     let id = coven_foundation::id_source::StoreId(uuid::Uuid::from_u128(1));
     let pending = layout.begin_bootstrap(id, &UuidIds).await.unwrap();
-    let database = DatabaseBuilder::new(pending.directory())
+    let database = DatabaseBuilder::new(pending.directory(), crate::test_utils::BUILD)
         .synced_tables(vec![])
         .migrations(vec![])
         .open()
@@ -238,7 +238,7 @@ async fn dropped_bootstrap_reopen_waits_for_the_active_read_to_finish() {
     crate::tests::until_waiting(&mut reopen, waits).await;
     release.send(()).unwrap();
     let resumed = reopen.await.unwrap();
-    let database = DatabaseBuilder::new(resumed.directory())
+    let database = DatabaseBuilder::new(resumed.directory(), crate::test_utils::BUILD)
         .synced_tables(vec![])
         .migrations(vec![])
         .open()
@@ -440,7 +440,7 @@ fn read_only_process() {
     let directory = layout.store_dir(&store_id);
     let runtime = tokio::runtime::Runtime::new().unwrap();
     assert!(matches!(
-        runtime.block_on(DatabaseBuilder::new(directory.clone())
+        runtime.block_on(DatabaseBuilder::new(directory.clone(), crate::test_utils::BUILD)
             .synced_tables(notes_tables()).migrations(notes_migrations()).open()),
         Err(OpenError::Lock(StoreLockError::AlreadyOpen(id))) if id == store_id
     ));
@@ -452,7 +452,7 @@ fn read_only_process() {
     ));
     let db = runtime
         .block_on(
-            DatabaseBuilder::new(directory)
+            DatabaseBuilder::new(directory, crate::test_utils::BUILD)
                 .synced_tables(notes_tables())
                 .migrations(notes_migrations())
                 .open_read_only(),

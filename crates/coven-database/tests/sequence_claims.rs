@@ -11,7 +11,7 @@ use coven_foundation::{
 };
 
 fn builder(directory: coven_foundation::files::StoreDir) -> DatabaseBuilder {
-    DatabaseBuilder::new(directory)
+    DatabaseBuilder::new(directory, coven_database::test_utils::BUILD)
         .synced_tables(vec![coven_database::SyncedTable::new(
             "items",
             coven_database::RowIdentity::SharedKey,

@@ -573,7 +573,8 @@ refusal another build with the same number recorded (`shared_key_strands`).
 The model takes a build to be distinct from every build whose code differs.
 Rust draws a fresh random build identity each time it compiles `coven-sync`,
 where every refusal is made, from its own checks and those of the crates below
-it: a change to any of that code, or to a dependency, compiles it again.
+it: a change to any of that code, or to a dependency, compiles it again. A store
+opens with the identity, and the database records and compares it.
 `pending::tests::a_refused_slot_is_rechecked_once_by_another_build` runs a
 device whose slot was refused over bytes that check out: the same build keeps
 the slot refused, another build applies it.

@@ -43,7 +43,7 @@ impl<L> DatabaseAccess<L> {
         reader: &sqlive::Reader<'_, crate::app_policy::CovenPolicy>,
         run: impl FnOnce(&StoreSql, &StoreCall<'_>) -> R,
     ) -> R {
-        reader.host(|reader| run(reader, &StoreCall::new(None, &self.tests)))
+        reader.host(|reader| run(reader, &StoreCall::new(None, None, &self.tests)))
     }
 
     pub(super) fn with_writer<R, E: From<DbError>>(
@@ -57,7 +57,7 @@ impl<L> DatabaseAccess<L> {
                 return Err(DbError::from(error).into());
             }
             let device = writer.observes_commits().then_some(self.device);
-            let call = StoreCall::new(device, &self.tests);
+            let call = StoreCall::new(device, Some(self.build), &self.tests);
             #[cfg(any(test, feature = "test-utils"))]
             let run = |writer, call| coven_foundation::test_work::writing(|| run(writer, call));
             run(writer, &call)
