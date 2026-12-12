@@ -168,6 +168,10 @@ class Settings:
     RUST_TEST_LOAD: str = "@rules_rust//rust:defs.bzl"
     # The .bzl file and macro that declare each package's check sources.
     CHECK_SRCS_LOAD: tuple = ("//bazel:check_srcs.bzl", "check_srcs")
+    # The triples of the platforms that compile a universe's crates besides
+    # the host, such as a Linux worker's: a build script's and a proc macro's
+    # crates build for each, since they run where the compile does.
+    EXEC_TRIPLES: list = field(default_factory=list)
     # A function (gen globals) -> {path: text} of more generated files.
     EXTRA_FILES: object = None
 
@@ -491,8 +495,9 @@ def universe_tables(per_config, universe):
             for (package_id, host), features in resolution.units.items():
                 if package_id in MEMBER_IDS:
                     continue
-                table = tables.setdefault(HOST if host else triple, {})
-                table.setdefault(package_id, set()).update(features)
+                for table_triple in [HOST, *S.EXEC_TRIPLES] if host else [triple]:
+                    table = tables.setdefault(table_triple, {})
+                    table.setdefault(package_id, set()).update(features)
     return tables
 
 
@@ -503,7 +508,8 @@ def universe_manifest(tables, universe):
         HEADER,
         f"# The third-party crates of the {universe} configurations, each with the",
         "# features cargo turns on, under the triple cargo builds it for: a build",
-        "# script's and a proc macro's crates under the host's.",
+        "# script's and a proc macro's crates under the host's and each other",
+        "# platform's that compiles them.",
         "",
         "[package]",
         f'name = "{universe.replace("_", "-")}-universe"',
@@ -1416,7 +1422,7 @@ def crates_module():
         if config.universe in seen:
             continue
         seen.append(config.universe)
-        triples = sorted(set(t for c in CONFIGS if c.universe == config.universe for t in c.triples) | {HOST})
+        triples = sorted(set(t for c in CONFIGS if c.universe == config.universe for t in c.triples) | {HOST, *S.EXEC_TRIPLES})
         read_by = [c.what for c in CONFIGS if c.universe == config.universe]
         out.append("# The third-party crates of " + ";\n# and of ".join(read_by) + ".")
         out.append("crate.from_cargo(")

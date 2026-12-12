@@ -2,7 +2,8 @@
 
 # The third-party crates of the crates_linux_x86_64 configurations, each with the
 # features cargo turns on, under the triple cargo builds it for: a build
-# script's and a proc macro's crates under the host's.
+# script's and a proc macro's crates under the host's and each other
+# platform's that compiles them.
 
 [package]
 name = "crates-linux-x86-64-universe"
