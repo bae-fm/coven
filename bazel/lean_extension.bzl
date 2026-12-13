@@ -30,6 +30,10 @@ def _lean_release_impl(rctx):
     )
     rctx.file("BUILD.bazel", _TOOLCHAIN_BUILD)
 
+    # The release is a download pinned by its checksum, so Bazel's shared
+    # contents cache keeps one copy for every checkout's output base.
+    return rctx.repo_metadata(reproducible = True)
+
 _lean_release = repository_rule(
     implementation = _lean_release_impl,
     attrs = {
