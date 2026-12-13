@@ -45,17 +45,14 @@ fn arm(rng: &mut Rng, alias: &str, passed: &'static str) -> Core {
 
 /// What the partner reads.
 enum PartnerSource {
-    Table(&'static str),
+    Table { name: &'static str, condition: Cond },
     Subquery(Query),
     Cte(Query),
 }
 
-/// The partner `y`: what it reads, the conditions on its rows, its columns,
-/// and the column the equality compares.
+/// The partner `y`: what it reads and the column the equality compares.
 struct Partner {
     source: PartnerSource,
-    conditions: Vec<Cond>,
-    columns: &'static [&'static str],
     compared: &'static str,
 }
 
@@ -65,9 +62,10 @@ fn partner(rng: &mut Rng) -> Partner {
     if rng.chance(40) {
         let compared = pick(rng, &COLUMNS);
         return Partner {
-            source: PartnerSource::Table(pick(rng, &TABLES)),
-            conditions: vec![on_column(rng, "y", compared)],
-            columns: &COLUMNS,
+            source: PartnerSource::Table {
+                name: pick(rng, &TABLES),
+                condition: on_column(rng, "y", compared),
+            },
             compared,
         };
     }
@@ -104,15 +102,21 @@ fn partner(rng: &mut Rng) -> Partner {
     };
     let source =
         if rng.chance(50) { PartnerSource::Cte(query) } else { PartnerSource::Subquery(query) };
-    Partner { source, conditions: Vec::new(), columns: &DERIVED, compared }
+    Partner { source, compared }
 }
 
 pub(super) fn statement(rng: &mut Rng) -> Query {
-    let Partner { source, conditions: partner_conditions, columns, compared } = partner(rng);
-    let (source, with) = match source {
-        PartnerSource::Table(table) => (Source::Table(table), Vec::new()),
-        PartnerSource::Subquery(query) => (Source::Query(Box::new(query)), Vec::new()),
-        PartnerSource::Cte(query) => (Source::Cte("e".to_owned()), vec![("e".to_owned(), query)]),
+    let Partner { source, compared } = partner(rng);
+    let (source, with, partner_condition, columns) = match source {
+        PartnerSource::Table { name, condition } => {
+            (Source::Table(name), Vec::new(), Some(condition), &COLUMNS[..])
+        }
+        PartnerSource::Subquery(query) => {
+            (Source::Query(Box::new(query)), Vec::new(), None, &DERIVED[..])
+        }
+        PartnerSource::Cte(query) => {
+            (Source::Cte("e".to_owned()), vec![("e".to_owned(), query)], None, &DERIVED[..])
+        }
     };
     let member = pick(rng, &COLUMNS);
     let value = if rng.chance(15) {
@@ -136,7 +140,7 @@ pub(super) fn statement(rng: &mut Rng) -> Query {
         let join = if rng.chance(20) { Join::Left } else { Join::Inner };
         vec![x, item("y", source, join, vec![equality])]
     };
-    conditions.extend(partner_conditions);
+    conditions.extend(partner_condition);
     let mut select_ = super::term::columns("x");
     select_.push(out(col("y", columns[columns.len() - 1])));
     Query {
