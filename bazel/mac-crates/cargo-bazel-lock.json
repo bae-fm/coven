@@ -1,5 +1,5 @@
 {
-  "checksum": "50055384f98770d2ab38c9744d030d6f56b020cbb5e046f623c0f1f5c35ca7f8",
+  "checksum": "0cfc5ebf07a8d1bf6aca505f80cd96ca11c63dd1b71e459b2503f8e98fe197e2",
   "conditions": {
     "aarch64-apple-darwin": [
       "aarch64-apple-darwin"
@@ -2431,30 +2431,19 @@
     },
     "block-buffer 0.12.1": {
       "common_attrs": {
-        "crate_features": {
-          "common": [],
-          "selects": {
-            "aarch64-apple-darwin": [
-              "zeroize"
-            ]
+        "crate_features": [
+          "zeroize"
+        ],
+        "deps": [
+          {
+            "id": "hybrid-array 0.4.15",
+            "target": "hybrid_array"
+          },
+          {
+            "id": "zeroize 1.9.0",
+            "target": "zeroize"
           }
-        },
-        "deps": {
-          "common": [
-            {
-              "id": "hybrid-array 0.4.15",
-              "target": "hybrid_array"
-            }
-          ],
-          "selects": {
-            "aarch64-apple-darwin": [
-              {
-                "id": "zeroize 1.9.0",
-                "target": "zeroize"
-              }
-            ]
-          }
-        },
+        ],
         "edition": "2024"
       },
       "library_target_name": "block_buffer",
@@ -4911,6 +4900,11 @@
                 "target": "hashbrown"
               },
               {
+                "alias": "hex_0_4_3",
+                "id": "hex 0.4.3",
+                "target": "hex"
+              },
+              {
                 "alias": "httparse_1_10_1",
                 "id": "httparse 1.10.1",
                 "target": "httparse"
@@ -5031,6 +5025,11 @@
                 "target": "regex_syntax"
               },
               {
+                "alias": "rusqlite_0_42_0",
+                "id": "rusqlite 0.42.0",
+                "target": "rusqlite"
+              },
+              {
                 "alias": "rustc_hash_2_1_3",
                 "id": "rustc-hash 2.1.3",
                 "target": "rustc_hash"
@@ -5069,6 +5068,11 @@
                 "alias": "serde_json_1_0_157",
                 "id": "serde_json 1.0.157",
                 "target": "serde_json"
+              },
+              {
+                "alias": "sha2_0_11_0",
+                "id": "sha2 0.11.0",
+                "target": "sha2"
               },
               {
                 "alias": "shlex_2_0_1",
@@ -5126,6 +5130,11 @@
                 "target": "toml_parser"
               },
               {
+                "alias": "tracing_0_1_44",
+                "id": "tracing 0.1.44",
+                "target": "tracing"
+              },
+              {
                 "alias": "unicode_ident_1_0_26",
                 "id": "unicode-ident 1.0.26",
                 "target": "unicode_ident"
@@ -5164,6 +5173,11 @@
                 "alias": "zmij_1_0_23",
                 "id": "zmij 1.0.23",
                 "target": "zmij"
+              },
+              {
+                "alias": "zstd_0_14_5",
+                "id": "zstd 0.14.5",
+                "target": "zstd"
               },
               {
                 "alias": "zstd_safe_8_4_0",
@@ -5900,15 +5914,15 @@
       "common_attrs": {
         "crate_features": {
           "common": [
-            "block-api"
+            "alloc",
+            "block-api",
+            "default",
+            "oid",
+            "zeroize"
           ],
           "selects": {
             "aarch64-apple-darwin": [
-              "alloc",
-              "default",
-              "mac",
-              "oid",
-              "zeroize"
+              "mac"
             ]
           }
         },
@@ -5919,24 +5933,24 @@
               "target": "block_buffer"
             },
             {
+              "id": "const-oid 0.10.2",
+              "target": "const_oid"
+            },
+            {
               "alias": "common",
               "id": "crypto-common 0.2.2",
               "target": "crypto_common"
+            },
+            {
+              "id": "zeroize 1.9.0",
+              "target": "zeroize"
             }
           ],
           "selects": {
             "aarch64-apple-darwin": [
               {
-                "id": "const-oid 0.10.2",
-                "target": "const_oid"
-              },
-              {
                 "id": "ctutils 0.4.8",
                 "target": "ctutils"
-              },
-              {
-                "id": "zeroize 1.9.0",
-                "target": "zeroize"
               }
             ]
           }
@@ -13653,10 +13667,15 @@
     },
     "smallvec 1.16.2": {
       "common_attrs": {
-        "crate_features": [
-          "const_generics",
-          "const_new"
-        ],
+        "crate_features": {
+          "common": [],
+          "selects": {
+            "aarch64-apple-darwin": [
+              "const_generics",
+              "const_new"
+            ]
+          }
+        },
         "edition": "2018"
       },
       "library_target_name": "smallvec",
@@ -15369,39 +15388,27 @@
     },
     "tracing 0.1.44": {
       "common_attrs": {
-        "crate_features": {
-          "common": [
-            "attributes",
-            "default",
-            "std",
-            "tracing-attributes"
-          ],
-          "selects": {
-            "aarch64-apple-darwin": [
-              "log"
-            ]
+        "crate_features": [
+          "attributes",
+          "default",
+          "log",
+          "std",
+          "tracing-attributes"
+        ],
+        "deps": [
+          {
+            "id": "log 0.4.34",
+            "target": "log"
+          },
+          {
+            "id": "pin-project-lite 0.2.19",
+            "target": "pin_project_lite"
+          },
+          {
+            "id": "tracing-core 0.1.36",
+            "target": "tracing_core"
           }
-        },
-        "deps": {
-          "common": [
-            {
-              "id": "pin-project-lite 0.2.19",
-              "target": "pin_project_lite"
-            },
-            {
-              "id": "tracing-core 0.1.36",
-              "target": "tracing_core"
-            }
-          ],
-          "selects": {
-            "aarch64-apple-darwin": [
-              {
-                "id": "log 0.4.34",
-                "target": "log"
-              }
-            ]
-          }
-        },
+        ],
         "edition": "2018",
         "proc_macro_deps": [
           {

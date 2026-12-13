@@ -471,11 +471,16 @@ def member_builds(config):
     return first, per_triple
 
 
-def check_exec_builds(per_config, dev_builds):
-    """Exits when a member crate that some configuration builds for the host
-    builds differently on an exec triple: the exec configuration there builds
-    it as the first configuration does, whose resolution cargo made for the
-    host."""
+def exec_member_dependencies(per_config, dev_builds):
+    """The third-party dependencies of workspace build tools on each exec triple.
+
+    Bazel selects the first configuration's member targets in the exec
+    configuration, so follow those targets' dependencies. Cargo may expand a
+    tool under a workspace root and abbreviate its subtree at the build edge.
+    The units marked as host units therefore miss dependencies of these tools.
+    """
+    if not S.EXEC_TRIPLES:
+        return {}
     tools = {
         PACKAGES[package_id]["name"]
         for resolutions in per_config.values()
@@ -483,18 +488,37 @@ def check_exec_builds(per_config, dev_builds):
         for package_id, host in resolution.units
         if host and package_id in MEMBER_IDS
     }
+    member_tools = tools & dev_builds.keys()
+    pending = list(member_tools)
+    dependencies = set()
+    while pending:
+        build = dev_builds[pending.pop()]
+        for package_id, _ in build.deps["normal"] + build.deps["build"]:
+            if package_id not in MEMBER_IDS:
+                dependencies.add(package_id)
+                continue
+            name = PACKAGES[package_id]["name"]
+            if name not in member_tools:
+                member_tools.add(name)
+                pending.append(name)
 
     def compiled(build):
         return build and (build.features, sorted(build.deps["normal"]), sorted(build.deps["build"]))
 
+    tables = {}
     for triple in S.EXEC_TRIPLES:
-        builds, _ = triple_builds(DEV, triple, host=triple)
-        for name in sorted(tools):
+        builds, resolution = triple_builds(DEV, triple, host=triple)
+        for name in sorted(tools | member_tools):
             if compiled(builds.get(name)) != compiled(dev_builds.get(name)):
                 sys.exit(
                     f"{name}, which builds for the host, builds differently on {triple} than "
                     f"in configuration {DEV.name}, as which the exec configuration there builds it"
                 )
+        table = tables[triple] = {}
+        for (package_id, _), features in resolution.units.items():
+            if package_id in dependencies:
+                table.setdefault(package_id, set()).update(features)
+    return tables
 
 
 # --- the universes -----------------------------------------------------------------
@@ -550,12 +574,13 @@ def universe_readers(universe):
     return readers + (S.VARIANTS if universe == DEV.universe else [])
 
 
-def universe_tables(per_config, universe):
+def universe_tables(per_config, universe, exec_dependencies):
     """Each triple's third-party crates, with the features cargo turns on in
     each, over the configurations and variants that read the universe. In the
     first universe, the tables of the host and of each exec triple also list
-    the host units of every other configuration: its build tools. per_config
-    maps each configuration's and variant's name to its resolutions.
+    the host units of every other configuration and the third-party crates
+    the first configuration's workspace build tools use. per_config maps
+    each configuration's and variant's name to its resolutions.
 
     Every other universe takes its build tools from the first, so it keeps the
     table of a target triple of its own to what it builds there: its host units
@@ -588,6 +613,11 @@ def universe_tables(per_config, universe):
                 for table_triple in table_triples:
                     table = tables.setdefault(table_triple, {})
                     table.setdefault(package_id, set()).update(features)
+    if universe == DEV.universe:
+        for triple, dependencies in exec_dependencies.items():
+            table = tables.setdefault(triple, {})
+            for package_id, features in dependencies.items():
+                table.setdefault(package_id, set()).update(features)
     return tables
 
 
@@ -1704,7 +1734,7 @@ def main():
     builds, per_config = {}, {}
     for config in [*CONFIGS, *S.VARIANTS]:
         builds[config.name], per_config[config.name] = member_builds(config)
-    check_exec_builds(per_config, builds[DEV.name])
+    exec_dependencies = exec_member_dependencies(per_config, builds[DEV.name])
     variants = [VariantBuilds(v, builds[v.name], builds[DEV.name]) for v in S.VARIANTS]
     feature_off = S.FEATURE_OFF_TESTS(globals()) if callable(S.FEATURE_OFF_TESTS) else S.FEATURE_OFF_TESTS
     files = {}
@@ -1730,7 +1760,7 @@ def main():
     tables = {}
     for config in [] if partial else universes():
         universe, folder = config.universe, Path(config.universe_folder)
-        tables[universe] = universe_tables(per_config, universe)
+        tables[universe] = universe_tables(per_config, universe, exec_dependencies)
         manifest = universe_manifest(tables[universe], universe)
         files[folder / "Cargo.toml"] = manifest
         files[folder / "Cargo.lock"] = universe_lock(manifest)
