@@ -36,11 +36,36 @@ pub enum DropboxName {
     },
 }
 
+/// A shared folder Dropbox made: its id and its setup location, both from
+/// Dropbox's answer.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DropboxSharedFolder {
+    shared_folder_id: String,
+    folder: StorageFolder,
+}
+
+impl DropboxSharedFolder {
+    /// The shared folder's id.
+    pub fn shared_folder_id(&self) -> &str {
+        &self.shared_folder_id
+    }
+
+    /// The folder's name and setup location.
+    pub fn folder(&self) -> &StorageFolder {
+        &self.folder
+    }
+
+    /// The folder's name and setup location, taken from the shared folder.
+    pub fn into_folder(self) -> StorageFolder {
+        self.folder
+    }
+}
+
 /// What Dropbox answered a request to make a shared folder.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum DropboxShare {
     /// The folder is made and shared.
-    Shared(StorageFolder),
+    Shared(DropboxSharedFolder),
     /// Dropbox runs the request as the job with this id.
     Job(String),
     /// A shared folder already has the name.
@@ -51,7 +76,7 @@ pub enum DropboxShare {
 #[derive(Debug)]
 pub enum DropboxShareJob {
     /// It made and shared the folder.
-    Shared(StorageFolder),
+    Shared(DropboxSharedFolder),
     /// It failed, with the failure Dropbox names.
     Failed(StorageError),
     /// Dropbox no longer knows the job, so it can't say how it ended.
@@ -237,7 +262,7 @@ impl OAuthFolders {
         loop {
             let value = self.request(Method::POST, &url, Body::Json(body)).await?;
             for item in http::array(&value, "entries")? {
-                folders.push(dropbox_folder(item)?);
+                folders.push(dropbox_folder(item)?.into_folder());
             }
             match http::page_cursor(&value)? {
                 None => return Ok(folders),
@@ -332,7 +357,7 @@ impl OAuthFolders {
         &self,
         name: &str,
         shared_folder_id: &str,
-    ) -> Result<Option<StorageFolder>, StorageError> {
+    ) -> Result<Option<DropboxSharedFolder>, StorageError> {
         let path = self.dropbox_new_folder(name)?;
         let metadata = http::endpoint(&self.api, &["sharing", "get_folder_metadata"], &[])?;
         let body = Body::Json(json!({ "shared_folder_id": shared_folder_id }));
@@ -368,9 +393,10 @@ impl OAuthFolders {
 
 /// The shared folder Dropbox's metadata `item` describes, as a setup
 /// location.
-fn dropbox_folder(item: &Value) -> Result<StorageFolder, StorageError> {
+fn dropbox_folder(item: &Value) -> Result<DropboxSharedFolder, StorageError> {
     let id = http::string(item, "shared_folder_id")?;
-    StorageFolder::dropbox_shared(http::string(item, "name")?, id)
+    let folder = StorageFolder::dropbox_shared(http::string(item, "name")?, id)?;
+    Ok(DropboxSharedFolder { shared_folder_id: id.to_owned(), folder })
 }
 
 fn onedrive_parent(parent: &StorageConfig) -> Result<(&str, &str), StorageError> {

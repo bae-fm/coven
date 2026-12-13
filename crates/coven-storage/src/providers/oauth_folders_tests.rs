@@ -52,7 +52,7 @@ fn shared() -> Response<ReplyBody> {
 
 fn named(ended: Result<DropboxShareJob, StorageError>) -> String {
     match ended.unwrap() {
-        DropboxShareJob::Shared(folder) => folder.name,
+        DropboxShareJob::Shared(shared) => shared.into_folder().name,
         other => panic!("a completed job, not {other:?}"),
     }
 }

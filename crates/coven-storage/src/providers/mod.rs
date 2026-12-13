@@ -6,7 +6,9 @@ mod http_body;
 mod http_client;
 mod oauth;
 mod oauth_folders;
-pub use oauth_folders::{DropboxName, DropboxShare, DropboxShareJob, StorageFolder};
+pub use oauth_folders::{
+    DropboxName, DropboxShare, DropboxShareJob, DropboxSharedFolder, StorageFolder,
+};
 mod object_metadata;
 mod onedrive_item;
 mod pagination;

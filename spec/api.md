@@ -967,10 +967,25 @@ pub enum DropboxName {
 }
 
 #[cfg(feature = "test-utils")]
+/// A shared folder Dropbox made: its id and its setup location, both from
+/// Dropbox's answer.
+pub struct DropboxSharedFolder { /* private fields */ }
+
+#[cfg(feature = "test-utils")]
+impl DropboxSharedFolder {
+    /// The shared folder's id.
+    pub fn shared_folder_id(&self) -> &str;
+    /// The folder's name and setup location.
+    pub fn folder(&self) -> &StorageFolder;
+    /// The folder's name and setup location, taken from the shared folder.
+    pub fn into_folder(self) -> StorageFolder;
+}
+
+#[cfg(feature = "test-utils")]
 /// What Dropbox answered a request to make a shared folder.
 pub enum DropboxShare {
     /// The folder is made and shared.
-    Shared(StorageFolder),
+    Shared(DropboxSharedFolder),
     /// Dropbox runs the request as the job with this id.
     Job(String),
     /// A shared folder already has the name.
@@ -981,7 +996,7 @@ pub enum DropboxShare {
 /// How following a sharing job ended.
 pub enum DropboxShareJob {
     /// It made and shared the folder.
-    Shared(StorageFolder),
+    Shared(DropboxSharedFolder),
     /// It failed, with the failure Dropbox names.
     Failed(StorageError),
     /// Dropbox no longer knows the job, so it can't say how it ended.
@@ -1082,7 +1097,7 @@ pub trait StorageConnector: Send + Sync {
         _shared_folder_id: &str,
         _auth: ProviderAuth,
         _cooldown: Arc<dyn Cooldown>,
-    ) -> Result<Option<StorageFolder>, StorageError> {
+    ) -> Result<Option<DropboxSharedFolder>, StorageError> {
         Err(StorageFailure::ProviderUnavailable.into())
     }
 

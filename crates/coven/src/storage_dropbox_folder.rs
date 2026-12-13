@@ -7,7 +7,9 @@
 use super::*;
 use coven_crypto::custody::StoreKeychain;
 use coven_database::StoreDatabase;
-use coven_storage::providers::{DropboxName, DropboxShare, DropboxShareJob, StorageFolder};
+use coven_storage::providers::{
+    DropboxName, DropboxShare, DropboxShareJob, DropboxSharedFolder, StorageFolder,
+};
 use coven_sync::{DropboxFolderJournal, DropboxFolderStep};
 use std::collections::HashMap;
 
@@ -235,7 +237,7 @@ impl StorageConnections {
             .untouched_dropbox_folder(row.name(), &id, auth, self.waits.clone())
             .await?;
         match untouched {
-            Some(folder) => self.folder_made(row, folder).await,
+            Some(shared) => self.folder_made(row, shared).await,
             None => Err(name_taken()),
         }
     }
@@ -252,7 +254,7 @@ impl StorageConnections {
         let shared =
             self.connector.share_dropbox_folder(row.name(), auth.clone(), self.waits.clone()).await;
         match shared {
-            Ok(DropboxShare::Shared(folder)) => self.folder_made(&mut row, folder).await,
+            Ok(DropboxShare::Shared(shared)) => self.folder_made(&mut row, shared).await,
             Ok(DropboxShare::Job(job)) => {
                 self.keep_job(&mut row, job.clone(), &auth).await?;
                 self.follow_job(&mut row, &job, auth).await?.ok_or_else(|| {
@@ -312,7 +314,7 @@ impl StorageConnections {
         auth: ProviderAuth,
     ) -> Result<Option<StorageFolder>, StorageSetupError> {
         match self.connector.follow_dropbox_share(job, auth, self.waits.clone()).await? {
-            DropboxShareJob::Shared(folder) => self.folder_made(row, folder).await.map(Some),
+            DropboxShareJob::Shared(shared) => self.folder_made(row, shared).await.map(Some),
             DropboxShareJob::Failed(failure) => {
                 row.end(&self.database).await.map_err(setup_error)?;
                 self.forget_unneeded_sign_in().await.map_err(setup_error)?;
@@ -326,27 +328,19 @@ impl StorageConnections {
         }
     }
 
-    /// Journal `folder` as what `row`'s request made.
+    /// Journal `shared` as what `row`'s request made.
     async fn folder_made(
         &self,
         row: &mut DropboxFolderJournal,
-        folder: StorageFolder,
+        shared: DropboxSharedFolder,
     ) -> Result<StorageFolder, StorageSetupError> {
-        let StorageConfig::Dropbox {
-            location: DropboxLocation::SharedFolder { namespace_id }, ..
-        } = &folder.storage
-        else {
-            return Err(StorageFailure::Protocol
-                .with_source("a new Dropbox folder is a shared folder")
-                .into());
-        };
         let step = DropboxFolderStep::Made {
-            shared_folder_id: namespace_id.clone(),
-            folder_name: folder.name.clone(),
+            shared_folder_id: shared.shared_folder_id().to_owned(),
+            folder_name: shared.folder().name.clone(),
         };
         row.advance(&self.database, step).await.map_err(setup_error)?;
         self.forget_unneeded_sign_in().await.map_err(setup_error)?;
-        Ok(folder)
+        Ok(shared.into_folder())
     }
 
     /// Delete the kept sign-in once no row has a job to follow.

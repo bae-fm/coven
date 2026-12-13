@@ -96,7 +96,7 @@ impl StorageConnector for Connector {
         shared_folder_id: &str,
         auth: ProviderAuth,
         cooldown: Arc<dyn coven_storage::Cooldown>,
-    ) -> Result<Option<StorageFolder>, StorageError> {
+    ) -> Result<Option<coven_storage::providers::DropboxSharedFolder>, StorageError> {
         self.native.untouched_dropbox_folder(name, shared_folder_id, auth, cooldown).await
     }
     async fn connect(

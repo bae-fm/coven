@@ -129,7 +129,9 @@ pub use coven_storage::providers::{
     StorageFolder,
 };
 #[cfg(any(test, feature = "test-utils"))]
-pub use coven_storage::providers::{DropboxName, DropboxShare, DropboxShareJob, StorageConnector};
+pub use coven_storage::providers::{
+    DropboxName, DropboxShare, DropboxShareJob, DropboxSharedFolder, StorageConnector,
+};
 #[cfg(feature = "dev-tools")]
 pub use coven_storage::providers::{EmptiedS3Bucket, EmptyS3BucketError};
 #[cfg(any(test, feature = "test-utils"))]

@@ -2,7 +2,8 @@
 
 use super::{
     http_client::HttpClient, oauth_folders::OAuthFolders, DropboxName, DropboxShare,
-    DropboxShareJob, DropboxStorage, OAuthSession, OneDriveStorage, S3Storage, StorageFolder,
+    DropboxShareJob, DropboxSharedFolder, DropboxStorage, OAuthSession, OneDriveStorage, S3Storage,
+    StorageFolder,
 };
 use crate::{
     ProviderAuth, ProviderOps, S3Credentials, S3DetectionRun, S3DetectionRuns, StorageConfig,
@@ -117,7 +118,7 @@ pub trait StorageConnector: Send + Sync {
         _shared_folder_id: &str,
         _auth: ProviderAuth,
         _cooldown: Arc<dyn crate::Cooldown>,
-    ) -> Result<Option<StorageFolder>, StorageError> {
+    ) -> Result<Option<DropboxSharedFolder>, StorageError> {
         Err(StorageFailure::ProviderUnavailable.into())
     }
 
@@ -367,7 +368,7 @@ impl StorageConnector for ProviderConnector {
         shared_folder_id: &str,
         auth: ProviderAuth,
         cooldown: Arc<dyn crate::Cooldown>,
-    ) -> Result<Option<StorageFolder>, StorageError> {
+    ) -> Result<Option<DropboxSharedFolder>, StorageError> {
         self.with_folders(auth, cooldown, |folders| async move {
             folders.untouched_dropbox_folder(name, shared_folder_id).await
         })
