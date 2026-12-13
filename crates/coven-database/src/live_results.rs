@@ -4,21 +4,21 @@ use crate::{DbError, LiveQuery};
 use coven_foundation::task::{blocking_completing, Bug, CarriesBug};
 
 /// A live query's next answer from the blocking pool.
-pub enum LiveResult<Q, T, E> {
+pub enum LiveResult<T, E> {
     /// The query answered and can run again.
-    Next(Q, Result<T, E>),
+    Next(LiveQuery<T, E>, Result<T, E>),
     /// The query failed and ended.
     Failed(E),
     /// The query had already ended.
     Ended,
 }
 
-struct RunError<Q, E> {
-    query: Q,
+struct RunError<T, E> {
+    query: LiveQuery<T, E>,
     error: E,
 }
 
-impl<Q, E: CarriesBug> CarriesBug for RunError<Q, E> {
+impl<T, E: CarriesBug> CarriesBug for RunError<T, E> {
     fn bug(&self) -> Option<&Bug> {
         self.error.bug()
     }
@@ -32,7 +32,7 @@ impl<Q, E: CarriesBug> CarriesBug for RunError<Q, E> {
 /// Dropping this future loses the query, since the pool's thread holds it. A
 /// run that has already started ends on its own thread, and a bug in its
 /// result goes to the store's bug sink (E15).
-pub async fn next_result<T, E>(mut query: LiveQuery<T, E>) -> LiveResult<LiveQuery<T, E>, T, E>
+pub async fn next_result<T, E>(mut query: LiveQuery<T, E>) -> LiveResult<T, E>
 where
     T: Clone + PartialEq + Send + 'static,
     E: From<DbError> + CarriesBug + Send + 'static,
