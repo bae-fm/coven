@@ -606,8 +606,8 @@ pass it in the database the write leaves. The promise `Kept` counts a
 binding as one that matters only when it passes its windows
 (`Footprint.windowPasses`), so the restriction carries, for each query a
 binding fails the windows of, what `window_queryRows` takes
-(`Restriction.windows`). `agree_of_kept` takes it for each such query and
-the old argument for the rest.
+(`Restriction.windows`). `agree_of_kept` applies `window_queryRows` there
+and `queryRows_restricted` where every binding passes the window test.
 
 The promise rests on what makes a row pass the scope the footprint builder gives an
 item. [Scopes.lean](SqliveNarrowing/Scopes.lean)

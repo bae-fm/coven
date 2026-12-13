@@ -103,8 +103,11 @@ host statement runs, sqlive applies its own rules first. They refuse, with
   about as it prepares it, such as `VACUUM` or a comment alone, since sqlive
   can't judge it.
 
-Then the host's policy judges every action that passed, the host's own
-statements' included. A host implements `Policy` to refuse what it forbids, such
+Then the host's policy judges every action that passed, including actions
+from the host's own statements. When the host runs one statement through
+`query`, `query_row`, `for_each` or `execute`, sqlive also refuses it if
+SQLite asks the authorizer nothing about it. A host implements `Policy` to
+refuse what it forbids, such
 as coven refusing app SQL that names its bookkeeping tables, and `NoPolicy` adds
 nothing to sqlive's rules. sqlive tells the policy where each statement begins,
 the app's and the host's, each statement of a batch apart, so a policy that
@@ -1020,10 +1023,11 @@ items taken before it:
   no key. A table's rowid is its INTEGER PRIMARY KEY column, or `rowid` where
   no column has that name.
 - An ORDER BY term covers a column that it names, by the column's name, by its
-  result column's alias or by its position, when the column is the rowid or is
-  declared NOT NULL and the term compares by BINARY or by the key's collation.
-  A unique index lets many rows hold NULL, so an ORDER BY over `id INT PRIMARY
-  KEY`, which isn't the rowid, leaves them tied.
+  result column's alias or by its position, when the column is the rowid or
+  SQLite reports it as NOT NULL and the term compares by BINARY or by the
+  key's collation. SQLite reports each primary key column of a WITHOUT ROWID
+  table as NOT NULL. A unique index lets many rows hold NULL, so an ORDER BY
+  over a nullable `id INT PRIMARY KEY` leaves those rows tied.
 - An equality covers a column that it compares by `=` with a value that the
   items taken before, the row around the query, or neither give, as a column
   of such an item, a parameter or a constant does. It compares by BINARY or by
@@ -1242,10 +1246,10 @@ table, which has no row for that track, so it would never find the `'plain'`
 cover, and a new `'plain'` cover would not rerun the page. So over a LEFT
 JOIN's table, sqlive narrows by an expression built only of columns,
 constants, parameters, arithmetic, comparisons, `||`, the bit operators,
-`NOT`, the signs, CAST, COLLATE, `LIKE`, `GLOB`, `->`, `->>` and the built-in
+`NOT`, the signs, CAST, `LIKE`, `GLOB`, `->`, `->>` and the built-in
 functions that return NULL whenever an argument is NULL, such as `lower`,
 `substr`, `length`, `abs`, `round` and `json_extract`. An expression with any
-other part narrows nothing there: CASE, `iif`, `nullif`, `IS`, `IS NULL`, AND,
+other part narrows nothing there: COLLATE, CASE, `iif`, `nullif`, `IS`, `IS NULL`, AND,
 OR, BETWEEN, an IN list, `quote`, `typeof`, `hex`, `concat`, `printf`, a
 COALESCE inside another expression, and every function the host registers,
 whose NULLs sqlive can't know. The album page reads `covers` whole. The same
@@ -1341,7 +1345,8 @@ that compares a column with a value, then a table function or a subquery that
 no condition passes into, then one whose only conditions SQLite judges
 (section 5), and then any other, each time the first in FROM. A subquery in
 FROM, a CTE or a view that conditions pass into goes where its tables would,
-written out: it has a condition of its own only when a table it reads has one.
+written out. The source has a condition of its own when a table it reads has
+one or one of its SELECT arms has no FROM items.
 So `FROM albums AS a LEFT JOIN (SELECT * FROM releases) AS r ON r.album_id =
 a.id` looks `albums` up first, and a release added to an album the query
 doesn't show doesn't rerun it. One with a SELECT that reads no table, such as a
@@ -1378,10 +1383,11 @@ its own that compares a column with a value, or a partner placed already, and
 one of them takes values from a table that waits. A subquery in FROM, a CTE
 or a view passes the values it takes into
 the tables it reads (section 8), so while it waits, so do those tables: placed
-before it, they would take none. In a group, it counts as having a condition of
-its own only when a table it reads has one, or when no condition passes into
-it, as into one with a LIMIT. A table that a waiting table takes its values
-from, such as the subquery's table in `a.x IN (SELECT c.y FROM c)`, never waits
+before it, they would take none. In a group, the source has a condition of
+its own when a table it reads has one, when one of its SELECT arms has no
+FROM items, or when no condition passes into it, as into one with a LIMIT.
+A table that a waiting table takes its values from, such as the subquery's
+table in `a.x IN (SELECT c.y FROM c)`, never waits
 for it: it comes first even with no condition of its own. A table that takes
 its values through a FROM subquery or CTE that a lookup can't read alone
 (section 8) comes after the subquery or CTE and after the table that gives the
@@ -1584,8 +1590,9 @@ as an album's second doesn't rerun the grid. One added before the
 album's first release does, and so do deleting the first release and moving a
 release to another album where it sorts first. A release whose `album_id` is
 NULL sits in no window, since `=` holds of no NULL. To judge a write, sqlive
-asks SQLite for the first LIMIT rows of the changed row's window, in the
-subquery's order, and whether the changed row sorts before the last of them.
+asks SQLite whether fewer than LIMIT rows of the changed row's window sort
+before it. The last qualifying row passes, as does any row in a window with
+fewer than LIMIT rows.
 The question reads the database a lookup reads, so the run keeps no value.
 
 The subquery is one SELECT of one table, with a LIMIT whose value is a positive
@@ -1597,8 +1604,8 @@ one of its columns with a value of the query around it that sqlive reads as a
 join's. The rows those conditions keep for a row around the subquery are then
 exactly that row's window. Each ORDER BY term is an expression over the table's
 columns of the first kind, written out rather than as a position, with no
-COLLATE and no NULLS FIRST or LAST. The window narrows only the table's own
-scope, not the rows another table's lookup reads. The cover above,
+COLLATE and no NULLS FIRST or LAST. Only changes to the window's own table
+test the window. A lookup tests the partner's other conditions. The cover above,
 `cover.id = (SELECT r.id ... ORDER BY r.album_order, r.id LIMIT 1)`, takes its
 value from the row the subquery returns, which sits inside the album's window,
 so `releases` narrows to each album's first release there too: a release that
@@ -2467,7 +2474,7 @@ policy refuses with.
 | `Sqlite` | SQLite refused or failed a statement, with its error | 1 |
 | `DamagedDatabase` | a statement met damage SQLite reports (`SQLITE_CORRUPT`, `SQLITE_NOTADB`) | 10 |
 | `Refused` | the host's policy, or one of the host's SQL functions, refused a statement | 1 |
-| `StatementForbidden` | app SQL tried transaction control, a PRAGMA, ATTACH, loading an extension, changing the schema outside a migration, `ANALYZE` in a write, writing in a read, or a statement SQLite asks the authorizer nothing about; or any statement tried to change the main schema once a check passed | 1 |
+| `StatementForbidden` | App SQL tried transaction control, a PRAGMA, ATTACH, loading an extension, changing the schema outside a migration, `ANALYZE` in a write, or writing in a read. SQLite asked the authorizer nothing about an app statement or a host statement run on its own, or a statement tried to change the main schema once a check passed. | 1 |
 | `TransactionEnded` | SQLite rolled the transaction back itself, so it can't go on | 2 |
 | `Closed` | the handle closed the database | 3 |
 | `Bug` | the call's work panicked, a bug, which the caller reports | 2 |
