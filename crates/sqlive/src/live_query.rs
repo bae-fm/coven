@@ -318,17 +318,18 @@ where
                 .unwrap_or_else(|bug| Err((self.failed)(Stop::Bug(bug))))
         };
         self.current = Some((request.clone(), revision));
-        let equal = match &result {
-            Ok(value) => self.previous.as_ref() == Some(value),
-            Err(_) => false,
-        };
         // An error keeps its typed sources, which need have no value
-        // equality or Clone. A failed run is delivered and breaks the chain
-        // of equal successful results; it never terminates the subscription.
-        self.previous = match &result {
-            Ok(value) => Some(value.clone()),
-            Err(_) => None,
+        // equality or Clone. A panic comparing or cloning a successful
+        // result ends the query with a bug, as a panic in its read does.
+        let compared = caught_sync("compare live query results", || match &result {
+            Ok(value) => (self.previous.as_ref() == Some(value), Some(value.clone())),
+            Err(_) => (false, None),
+        });
+        let (result, equal, previous) = match compared {
+            Ok((equal, previous)) => (result, equal, previous),
+            Err(bug) => (Err((self.failed)(Stop::Bug(bug))), false, None),
         };
+        self.previous = previous;
         #[cfg(any(test, feature = "test-utils"))]
         self.runs.count(cause, equal);
         // A failure while the database is closed or the handle failed is the

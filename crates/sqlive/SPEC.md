@@ -328,13 +328,12 @@ it stays counted. A query counts no more once the program drops it or it ends.
 A write that changes nothing a query read never counts it, and neither does a
 new request. A release build counts nothing.
 
-A query's errors are results of its error type and don't end it, except three:
-the one saying the database closed, the one saying its handle fails every call,
-and one that carries a bug, as a run that panicked does with `Error::Bug`. After
-one of those, `next_blocking` and `run_changed` return `None` and never repeat
-it, so a loop over the query ends. sqlive doesn't know what a run that panicked
-read, so no commit could tell whether to run it again. The error type says
-whether it carries a bug (`CarriesBug`).
+A query returns errors of its error type. The query ends after it reports a
+closed database, a failed handle or a bug. A panic in the run or when sqlive
+compares or clones its result returns `Error::Bug`. After the query ends,
+`next_blocking` and `run_changed` return `None`. A run that panics may leave
+its reads unknown, so no commit could tell whether to run it again. The
+error type says whether it carries a bug (`CarriesBug`).
 
 The run holds its read snapshot and a reader connection while its statements
 run. `process` maps each result to the program's types after the run releases

@@ -11451,13 +11451,12 @@ forever.
   answer, is never the app's to report. `CarriesBug::bug` finds the bug an
   error carries, itself or through the failure it keeps, and none in
   `WorkerFailed` or `StoreFailed`.
-- A live query whose run panics returns its `DbError::Bug` once, then
-  `None`, as for a closed store. What the run read is unknown, so no commit
-  could tell whether to run it again.
-- The blocking runner drops the query after a task panic, including a panic
-  when comparing results. The caller receives the bug once. A shutdown that
-  drops the task before it starts also ends the subscription and returns
-  `DbError::Shutdown`.
+- A live query ends when its run panics or sqlive panics while comparing or
+  cloning its result. `next_blocking` returns `DbError::Bug` once, then `None`,
+  as for a closed store.
+- Coven's blocking runner also drops the query after a task panic and returns
+  the bug. A shutdown that drops the task before it starts ends the
+  subscription and returns `DbError::Shutdown`.
 - The calls that run as their own task, above, run with `spawn_completing`,
   as do stopping sync, `rotate_key` and an administrative operation's
   submission. A caller still waiting gets the bug in the call's error. Once

@@ -15,6 +15,46 @@ use std::sync::{Arc, Mutex, RwLock};
 /// The error a test's call fails with.
 pub(crate) type TestError = PolicyError<NoPolicy>;
 
+#[test]
+fn a_comparison_panic_ends_a_blocking_live_query() {
+    #[derive(Clone)]
+    struct Value;
+
+    impl PartialEq for Value {
+        fn eq(&self, _other: &Self) -> bool {
+            panic!("comparing live results failed")
+        }
+    }
+
+    let bugs = Arc::<HeardBugs>::default();
+    let handle = Handle::<HandleFailure>::new(bugs.clone(), Vec::new());
+    let mut query = LiveQuery::new(ReconfigurableLiveQuery::new(
+        (),
+        Arc::new(|(), commits| {
+            commits.finish(vec![crate::TableRead::new(
+                "items".into(),
+                BTreeSet::new(),
+                crate::RowScope::All,
+                false,
+            )]);
+            Ok(Value)
+        }),
+        QueryError,
+        &handle,
+        bugs,
+    ));
+    assert!(matches!(query.next_blocking(), Some(Ok(Value))));
+    let changes =
+        vec![crate::RowChange { table: "items".into(), column: String::new(), rows: None }];
+    let judged = handle.judge(changes, None, &mut |_| panic!("the query has no lookup")).unwrap();
+    handle.commit(judged, None);
+
+    assert!(matches!(query.next_blocking(), Some(Err(QueryError(crate::Error::Bug(_))))));
+    assert!(query.next_blocking().is_none());
+    #[cfg(debug_assertions)]
+    assert_eq!(handle.undelivered_live_queries(), 0);
+}
+
 /// The error a test's live query fails with: sqlive's own, which may carry
 /// the bug of a run that panicked.
 #[derive(Debug)]
