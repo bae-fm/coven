@@ -44,11 +44,12 @@ fn followed(
 
 /// A phase's kind and its wait's, in the names the view gives them.
 fn names(phase: &UploadPhase) -> (&'static str, Option<&'static str>) {
-    let wait = match phase {
-        UploadPhase::Waiting(wait) => Some(wait.kind()),
-        UploadPhase::Uploading | UploadPhase::Stored | UploadPhase::Failed(_) => None,
-    };
-    (phase.kind(), wait)
+    match phase {
+        UploadPhase::Waiting(wait) => ("waiting", Some(wait.kind())),
+        UploadPhase::Uploading => ("uploading", None),
+        UploadPhase::Stored => ("stored", None),
+        UploadPhase::Failed(_) => ("failed", None),
+    }
 }
 
 impl Fixture {
@@ -174,11 +175,7 @@ async fn the_view_shows_each_phase_that_uploads_gives_and_follows_it() {
     let files = f.files.clone();
     let drain = tokio::spawn(async move { files.inner.drain_uploads_retrying().await });
     starting.await.unwrap();
-    shown
-        .wait_for(|rows| {
-            rows.get(&cover).is_some_and(|row| row.phase == UploadPhase::Uploading.kind())
-        })
-        .await;
+    shown.wait_for(|rows| rows.get(&cover).is_some_and(|row| row.phase == "uploading")).await;
     assert_eq!(
         f.phases().await,
         BTreeMap::from([

@@ -7707,12 +7707,6 @@ pub enum UploadPhase {
     Failed(PendingRecord),
 }
 
-impl UploadPhase {
-    /// The phase's kind, in snake case, as `coven_upload_phases.phase`
-    /// holds it (E4).
-    pub fn kind(&self) -> &'static str;
-}
-
 /// What a queued upload waits for, the first that holds (§17.9).
 pub enum UploadWait {
     /// Sync isn't running (`start_sync`, `stop_sync`).

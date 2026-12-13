@@ -4,7 +4,7 @@
 pub use coven_database::UploadProgress;
 use coven_database::{DbError, QueueFacts};
 use coven_foundation::id_source::FileId;
-use coven_sync_base::upload_phase::names_original;
+use coven_sync_base::upload_phase::upload_record;
 use coven_sync_base::PendingRecord;
 use coven_sync_base::UploadPhase;
 use std::time::SystemTime;
@@ -47,13 +47,16 @@ impl UploadQueue {
         let mut files = Vec::new();
         for upload in queue.uploads {
             let recorded = recorded.iter().find(|recorded| recorded.upload == upload.id);
-            let record = recorded.and_then(|recorded| {
-                recorded.own.clone().or_else(|| {
-                    recorded.moving.clone().filter(|record| {
-                        names_original(&record.reason, recorded.original.as_deref())
-                    })
+            let record = recorded
+                .and_then(|recorded| {
+                    upload_record(
+                        recorded.own.as_ref(),
+                        recorded.moving.as_ref(),
+                        recorded.original.as_deref(),
+                        |record| record,
+                    )
                 })
-            });
+                .cloned();
             let sending = upload.files.iter().any(|file| queue.sending.contains(file));
             let phase = state.upload_phase(
                 &holds,

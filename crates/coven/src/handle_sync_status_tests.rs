@@ -48,11 +48,13 @@ async fn phases(device: &Device) -> Vec<UploadPhase> {
     let mut given: Vec<(FileId, String, Option<String>)> = files
         .iter()
         .map(|file| {
-            let wait = match &file.phase {
-                UploadPhase::Waiting(wait) => Some(wait.kind().to_owned()),
-                UploadPhase::Uploading | UploadPhase::Stored | UploadPhase::Failed(_) => None,
+            let (phase, wait) = match &file.phase {
+                UploadPhase::Waiting(wait) => ("waiting", Some(wait.kind().to_owned())),
+                UploadPhase::Uploading => ("uploading", None),
+                UploadPhase::Stored => ("stored", None),
+                UploadPhase::Failed(_) => ("failed", None),
             };
-            (file.file, file.phase.kind().to_owned(), wait)
+            (file.file, phase.to_owned(), wait)
         })
         .collect();
     given.sort();
