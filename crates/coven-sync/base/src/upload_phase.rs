@@ -63,19 +63,6 @@ pub enum UploadWait {
     Queued,
 }
 
-impl UploadPhase {
-    /// The phase's kind, in snake case, as `coven_upload_phases.phase`
-    /// holds it.
-    pub fn kind(&self) -> &'static str {
-        match self {
-            Self::Uploading => "uploading",
-            Self::Stored => "stored",
-            Self::Waiting(_) => "waiting",
-            Self::Failed(_) => "failed",
-        }
-    }
-}
-
 impl UploadWait {
     /// The wait's kind, in snake case, as `coven_upload_phases.wait` holds
     /// it.
@@ -93,10 +80,20 @@ impl UploadWait {
     }
 }
 
-/// Whether `reason` names the original at `path`: a move's record shows as
-/// the phase of the upload that uploads the original it names.
-pub fn names_original(reason: &PendingReason, path: Option<&std::path::Path>) -> bool {
-    matches!(reason, PendingReason::Original { path: named, .. } if Some(named.as_path()) == path)
+/// A queued upload's own record, or its move's record when it names the
+/// original the upload sends. The reader keeps any data beside the record.
+pub fn upload_record<R>(
+    own: Option<R>,
+    moving: Option<R>,
+    original: Option<&std::path::Path>,
+    record_of: impl Fn(&R) -> &PendingRecord,
+) -> Option<R> {
+    own.or_else(|| {
+        moving.filter(|record| {
+            matches!(&record_of(record).reason, PendingReason::Original { path, .. }
+                if Some(path.as_path()) == original)
+        })
+    })
 }
 
 /// Whether the setting to move files only on unmetered networks holds an
@@ -190,10 +187,8 @@ fn upload_phase<'a, R>(
 /// its move's when that names the original the upload uploads.
 fn upload_phase_row(facts: UploadPhaseFacts<PendingRecord>) -> Result<UploadPhaseRow, DbError> {
     let last = crate::sync_status::last_pass(facts.last_pass)?;
-    let original = facts.original.as_deref();
-    let record = facts
-        .own
-        .or_else(|| facts.moving.filter(|(_, record)| names_original(&record.reason, original)));
+    let record =
+        upload_record(facts.own, facts.moving, facts.original.as_deref(), |(_, record)| record);
     let upload = Upload {
         progress: if facts.sending {
             Progress::Moving
