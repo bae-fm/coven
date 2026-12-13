@@ -389,9 +389,9 @@ pub(super) async fn publish(
         return combine(Err(error.into()), close(database).await);
     }
     match replacement.publish() {
-        Ok(()) => Ok(owners.into_handle(database, waits, configured, false)),
+        Ok(()) => Ok(owners.into_handle(database, waits, configured, false, None)),
         Err(error) if error.published_unsynced() => Err(BootstrapError::Published {
-            handle: owners.into_handle(database, waits, configured, false),
+            handle: owners.into_handle(database, waits, configured, false, None),
             source: Box::new(error.into()),
         }),
         Err(error) => combine(Err(error.into()), close(database).await),

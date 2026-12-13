@@ -772,8 +772,8 @@ impl OpeningStore {
         let finishing = Box::pin(crate::storage::settle_opened(&database, &owners.keychain))
             .await
             .map_err(CovenError::from)?;
-        // A Dropbox sharing job a close or a crash left is followed again
-        // once the handle exists (§20.3).
+        // The new connection follows the Dropbox sharing jobs a close or
+        // crash left (§20.3).
         let folders = Box::pin(crate::storage::settle_opened_folders(&database, &owners.keychain))
             .await
             .map_err(CovenError::from)?;
@@ -782,9 +782,7 @@ impl OpeningStore {
         Box::pin(crate::storage::record_opened(&database, &owners.clock, location, None))
             .await
             .map_err(CovenError::from)?;
-        let handle = owners.into_handle(database, waits, configured, finishing);
-        handle.resume_dropbox_folders(folders);
-        Ok(handle)
+        Ok(owners.into_handle(database, waits, configured, finishing, Some(folders)))
     }
 }
 
@@ -853,6 +851,7 @@ impl OpeningOwners {
         waits: Arc<coven_sync::RetryWaits>,
         configured: bool,
         setup_finishing: bool,
+        folders: Option<crate::storage::OpenedFolders>,
     ) -> CovenHandle {
         let files = coven_sync::Files::new(
             coven_database::FileDatabase::new(database.clone()),
@@ -884,7 +883,7 @@ impl OpeningOwners {
             self.identity.clone(),
             self.credentials.clone(),
         );
-        let storage = crate::storage::StorageConnections::new(
+        let storage = Arc::new(crate::storage::StorageConnections::new(
             database.clone(),
             files.clone(),
             self.identity,
@@ -907,7 +906,10 @@ impl OpeningOwners {
             self.device,
             self.ids,
             self.clock,
-        );
+        ));
+        if let Some(folders) = folders {
+            storage.resume_folder_creations(folders);
+        }
         CovenHandle::new(
             database,
             self.custody,
@@ -917,7 +919,7 @@ impl OpeningOwners {
             self.state,
             codes,
             Arc::new(network),
-            Arc::new(storage),
+            storage,
             self.directory,
             self.keychain,
             self.device,

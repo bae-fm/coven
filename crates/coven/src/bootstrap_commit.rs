@@ -142,7 +142,7 @@ pub(super) async fn publish_bootstrap(
         &owners,
         pending,
     )?;
-    let handle = owners.into_handle(database, waits, true, false);
+    let handle = owners.into_handle(database, waits, true, false, None);
     let cleanup = directory
         .owned_file(StoreFile::Bootstrap)
         .remove_with_temporaries()
