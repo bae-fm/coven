@@ -87,10 +87,20 @@ fn check_paths(
     if policy.selects(Rule::Conventions) {
         findings.extend(find_convention_violations(&workspace.files, policy.api_crate.as_deref()));
     }
+    let members = workspace
+        .manifests
+        .iter()
+        .map(|manifest| manifest.relative_path.trim_end_matches("Cargo.toml"))
+        .collect::<Vec<_>>();
+    // A finding is in the innermost member whose directory holds its file.
     findings.retain(|finding| {
         roots.is_empty()
             || finding.path == "Cargo.toml"
-            || roots.iter().any(|root| finding.path.starts_with(root))
+            || members
+                .iter()
+                .filter(|member| finding.path.starts_with(**member))
+                .max_by_key(|member| member.len())
+                .is_some_and(|member| roots.contains(member))
     });
     findings.sort();
     findings.dedup();

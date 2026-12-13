@@ -199,6 +199,23 @@ fn package_selection_uses_manifest_names_and_directory_boundaries() {
 }
 
 #[test]
+fn selecting_a_package_leaves_out_the_members_inside_it() {
+    let mut workspace = workspace(vec![
+        RustFile::fixture("tools/outer/src/main.rs", "pub(in crate::sources) fn read() {}"),
+        RustFile::fixture("tools/outer/inner/src/main.rs", "pub(in crate::sources) fn read() {}"),
+    ]);
+    workspace.manifests =
+        vec![member("tools/outer", "outer"), member("tools/outer/inner", "inner")];
+    let policy = policy(r#"tools = ["outer", "inner"]"#);
+    for (package, path) in
+        [("outer", "tools/outer/src/main.rs"), ("inner", "tools/outer/inner/src/main.rs")]
+    {
+        let selected = check_selected(&workspace, &policy, &[package.into()]).unwrap();
+        assert_eq!(selected.0.iter().map(|f| f.path.as_str()).collect::<Vec<_>>(), [path]);
+    }
+}
+
+#[test]
 fn an_unknown_package_is_an_error() {
     let (workspace, policy) = (workspace(Vec::new()), policy(""));
     let result = check_selected(&workspace, &policy, &["missing".into()]);

@@ -117,7 +117,7 @@ fn members_anywhere_give_their_files_a_package() {
 fn members_are_directories_that_hold_one_package_each() {
     for (members, files) in [
         ("[\"crates/*\"]", &[][..]),
-        ("[\"app\", \"app/inner\"]", &[("app/Cargo.toml", "[package]\nname = \"app\"")][..]),
+        ("[\".\", \"app\"]", &[("app/Cargo.toml", "[package]\nname = \"app\"")][..]),
         (
             "[\"app\"]",
             &[("app/Cargo.toml", "[package]\nname = \"app\""), ("app/fuzz/Cargo.toml", "")][..],
@@ -132,6 +132,23 @@ fn members_are_directories_that_hold_one_package_each() {
         }
         assert!(load(&fixture.0, &BTreeMap::new(), &[]).is_err(), "{members} {files:?}");
     }
+}
+
+#[test]
+fn a_file_belongs_to_the_innermost_member_that_holds_it() {
+    let fixture = Fixture::new("nested");
+    fixture.write("Cargo.toml", "[workspace]\nmembers = [\"app/part\", \"app\"]\n");
+    fixture.write("app/Cargo.toml", "[package]\nname = \"app\"\n");
+    fixture.write("app/src/lib.rs", "");
+    fixture.write("app/part/Cargo.toml", "[package]\nname = \"app-part\"\n");
+    fixture.write("app/part/src/lib.rs", "");
+    let workspace = load(&fixture.0, &BTreeMap::new(), &[]).expect("load the fixture workspace");
+    let files = workspace
+        .files
+        .iter()
+        .map(|file| (file.relative_path.as_str(), file.package.as_str()))
+        .collect::<Vec<_>>();
+    assert_eq!(files, [("app/part/src/lib.rs", "app-part"), ("app/src/lib.rs", "app")]);
 }
 
 /// Source code names a dependency by its library, which a package may name

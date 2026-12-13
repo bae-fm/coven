@@ -2,7 +2,7 @@
 //! Rust file under it parsed and tagged with its package, each SQL file under
 //! it, every member manifest, and the workspace manifest's dependency table.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use crate::crate_dependencies::{dependency_entries, dependency_package};
@@ -90,8 +90,8 @@ pub(crate) enum LoadError {
     MemberPattern { path: PathBuf, member: String },
     #[error("{} has no [package] name", path.display())]
     UnnamedPackage { path: PathBuf },
-    #[error("workspace member {inner} lies inside member {outer}")]
-    NestedMember { outer: String, inner: String },
+    #[error("{}: the member at the workspace root must be its only member", path.display())]
+    RootMemberAmongOthers { path: PathBuf },
     #[error("{} has no Cargo.toml", path.display())]
     MissingManifest { path: PathBuf },
     #[error("{} is a crate outside the workspace inside one of its members", path.display())]
@@ -130,21 +130,20 @@ pub(crate) fn load(
             .collect::<Result<Vec<_>, _>>()?,
         _ => Vec::new(),
     };
-    // A file belongs to the one member whose directory holds it.
-    for outer in &members {
-        for inner in &members {
-            if inner != outer && (outer == "." || inner.starts_with(&format!("{outer}/"))) {
-                return Err(LoadError::NestedMember { outer: outer.clone(), inner: inner.clone() });
-            }
-        }
+    if members.len() > 1 && members.iter().any(|member| member == ".") {
+        return Err(LoadError::RootMemberAmongOthers { path: workspace_manifest });
     }
     let workspace_dependencies = match workspace_table.remove("dependencies") {
         Some(toml::Value::Table(dependencies)) => dependencies,
         _ => toml::Table::new(),
     };
     let mut paths = Paths::default();
-    for member in &members {
-        collect_paths(&root.join(member), &mut paths)?;
+    // A member may lie inside another's directory. Its files are its own, so
+    // the walk of the outer one passes it over.
+    let member_directories =
+        members.iter().map(|member| root.join(member)).collect::<BTreeSet<_>>();
+    for member in &member_directories {
+        collect_paths(member, &member_directories, &mut paths)?;
     }
     let Paths { rust: mut rust_paths, sql: mut sql_paths, manifests: mut manifest_paths } = paths;
     rust_paths.sort();
@@ -164,7 +163,6 @@ pub(crate) fn load(
         .collect::<Result<Vec<_>, LoadError>>()?;
     let mut workspace =
         Workspace { files: Vec::new(), sql_files: Vec::new(), manifests, workspace_dependencies };
-    // Each member's root directory, package name and dependency names.
     let mut packages = Vec::new();
     for member in &members {
         let relative_path = format!("{member}/Cargo.toml");
@@ -196,10 +194,7 @@ pub(crate) fn load(
         .into_iter()
         .map(|path| {
             let relative_path = relative(root, &path)?;
-            let (package_root, package, extern_crates) = packages
-                .iter()
-                .find(|(package_root, _, _)| relative_path.starts_with(package_root.as_str()))
-                .expect("every source lies under the member it was collected from");
+            let (package_root, package, extern_crates) = member_of(&packages, &relative_path);
             let source = read(&path)?;
             let syntax = syn::parse_file(&source)
                 .map_err(|source| LoadError::ParseFile { path: path.clone(), source })?;
@@ -218,10 +213,7 @@ pub(crate) fn load(
         .into_iter()
         .map(|path| {
             let relative_path = relative(root, &path)?;
-            let (package_root, package, _) = packages
-                .iter()
-                .find(|(package_root, _, _)| relative_path.starts_with(package_root.as_str()))
-                .expect("every source lies under the member it was collected from");
+            let (package_root, package, _) = member_of(&packages, &relative_path);
             Ok(SqlFile {
                 relative_path,
                 package_root: package_root.clone(),
@@ -232,6 +224,18 @@ pub(crate) fn load(
         .collect::<Result<Vec<_>, LoadError>>()?;
     mark_test_modules(&mut workspace.files, test_support_features);
     Ok(workspace)
+}
+
+/// A member's root directory, package name and dependency names.
+type Package = (String, String, BTreeMap<String, String>);
+
+/// The member a file belongs to: the innermost one whose directory holds it.
+fn member_of<'a>(packages: &'a [Package], relative_path: &str) -> &'a Package {
+    packages
+        .iter()
+        .filter(|(package_root, _, _)| relative_path.starts_with(package_root.as_str()))
+        .max_by_key(|(package_root, _, _)| package_root.len())
+        .expect("every source lies under the member it was collected from")
 }
 
 impl Manifest {
@@ -277,7 +281,12 @@ struct Paths {
     manifests: Vec<PathBuf>,
 }
 
-fn collect_paths(directory: &Path, paths: &mut Paths) -> Result<(), LoadError> {
+/// The files under `directory`, but for those of `members` inside it.
+fn collect_paths(
+    directory: &Path,
+    members: &BTreeSet<PathBuf>,
+    paths: &mut Paths,
+) -> Result<(), LoadError> {
     let entries = std::fs::read_dir(directory)
         .map_err(|source| LoadError::ReadDirectory { path: directory.to_path_buf(), source })?;
     for entry in entries {
@@ -291,7 +300,9 @@ fn collect_paths(directory: &Path, paths: &mut Paths) -> Result<(), LoadError> {
             {
                 continue;
             }
-            collect_paths(&path, paths)?;
+            if !members.contains(&path) {
+                collect_paths(&path, members, paths)?;
+            }
         } else if path.extension().is_some_and(|extension| extension == "rs") {
             paths.rust.push(path);
         } else if path.extension().is_some_and(|extension| extension == "sql") {
