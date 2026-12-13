@@ -1,6 +1,25 @@
+load("@rules_python//python:py_test.bzl", "py_test")
 load("//bazel:check_srcs.bzl", "check_srcs")
 
 check_srcs()
 
 # bae runs this file at the coven revision it pins.
 exports_files(["gen.py"])
+
+py_test(
+    name = "gen_test",
+    srcs = ["gen_tests.py"],
+    args = [
+        "$(rootpath @rules_rust//rust/toolchain:current_cargo_files)",
+        "$(rootpath @rules_rust//rust/toolchain:current_rustc_files)",
+    ],
+    data = [
+        "gen.py",
+        "@rules_rust//rust/toolchain:current_cargo_files",
+        "@rules_rust//rust/toolchain:current_rustc_files",
+        "@rules_rust//rust/toolchain:current_rustc_lib_files",
+    ],
+    main = "gen_tests.py",
+    size = "small",
+    tags = ["checker-test"],
+)
