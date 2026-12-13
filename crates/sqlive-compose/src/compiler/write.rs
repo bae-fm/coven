@@ -388,7 +388,7 @@ fn read_assignment(
     } else {
         without_parentheses(sql, tokens, value.clone())
     };
-    if starts_query(sql, &tokens[contents.clone()]) {
+    if contents.start > value.start && starts_query(sql, &tokens[contents.clone()]) {
         return Err("a row assignment takes its values from a subquery");
     }
     if scalar {

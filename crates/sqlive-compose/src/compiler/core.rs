@@ -244,7 +244,10 @@ pub(crate) fn opens_query(sql: &str, tokens: &[Token], index: usize) -> bool {
 /// Whether the first token starts a SELECT, WITH or VALUES query.
 pub(crate) fn starts_query(sql: &str, tokens: &[Token]) -> bool {
     tokens.first().is_some_and(|token| {
-        ["select", "with", "values"].iter().any(|word| token.is_word(sql, word))
+        token.is_word(sql, "select")
+            || token.is_word(sql, "values")
+            || (token.is_word(sql, "with")
+                && top_level_word(sql, &tokens[1..], &["select", "values"]).is_some())
     })
 }
 
@@ -336,13 +339,22 @@ pub(crate) fn ctes(sql: &str, tokens: &[Token]) -> Vec<Cte> {
 /// The index of the SELECT whose core is the statement's first: after a WITH
 /// clause's CTEs, the first SELECT outside parentheses.
 fn main_select(sql: &str, tokens: &[Token]) -> Option<usize> {
+    top_level_word(sql, tokens, &["select"])
+}
+
+/// Find the first of `words` outside parentheses, before a closing
+/// parenthesis that ends the expression around these tokens.
+fn top_level_word(sql: &str, tokens: &[Token], words: &[&str]) -> Option<usize> {
     let mut depth = 0usize;
     for (index, token) in tokens.iter().enumerate() {
         if token.is_symbol(sql, '(') {
             depth += 1;
         } else if token.is_symbol(sql, ')') {
-            depth = depth.saturating_sub(1);
-        } else if depth == 0 && token.is_word(sql, "select") {
+            if depth == 0 {
+                break;
+            }
+            depth -= 1;
+        } else if depth == 0 && words.iter().any(|word| token.is_word(sql, word)) {
             return Some(index);
         }
     }

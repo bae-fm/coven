@@ -341,23 +341,55 @@ fn a_row_assignment_from_a_collated_subquery_reports_unsupported_bindings() {
 }
 
 #[test]
+fn a_row_assignment_accepts_an_unquoted_column_named_with() {
+    compile_write_on(
+        "CREATE TABLE people (name TEXT NOT NULL, with TEXT NOT NULL)",
+        "Save, r#\"UPDATE people SET (name) = with\"#",
+    )
+    .unwrap();
+}
+
+#[test]
+fn a_row_assignment_accepts_a_collated_column_of_a_table_aliased_with() {
+    compile_write_on(
+        "CREATE TABLE people (name TEXT NOT NULL)",
+        "Save, r#\"UPDATE people AS with SET (name) = with.name COLLATE BINARY\"#",
+    )
+    .unwrap();
+}
+
+#[test]
+fn a_row_assignment_from_a_cte_subquery_reports_unsupported_bindings() {
+    let message = failure(
+        "Bad(a: Option<String>), r#\"UPDATE people SET (name) =
+         (WITH selected(name) AS (SELECT :a) SELECT name FROM selected) COLLATE BINARY\"#",
+    );
+    assert!(message.contains("a row assignment takes its values from a subquery"), "{message}");
+}
+
+#[test]
 fn an_insert_accepts_a_non_ascii_symbol_in_an_unquoted_column_name() {
-    let lib = r##"sqlive_compose::write!(Save(value: String), r#"
-        INSERT INTO entries (✓) VALUES (:value)
-    "#);"##;
+    compile_write_on(
+        "CREATE TABLE entries (✓ TEXT NOT NULL)",
+        "Save(value: String), r#\"INSERT INTO entries (✓) VALUES (:value)\"#",
+    )
+    .unwrap();
+}
+
+fn compile_write_on(
+    schema: &str,
+    declaration: &str,
+) -> Result<crate::compiler::Output, Vec<crate::compiler::CompileError>> {
+    let lib = format!("sqlive_compose::write!({declaration});");
     crate::compiler::compile_crate(crate::compiler::Input {
         crate_name: "tracker".into(),
         macros_crate: "sqlive_compose".into(),
-        source_reader: &|_| Ok(lib.to_owned()),
+        source_reader: &|_| Ok(lib.clone()),
         manifests: Vec::new(),
-        setup: crate::compiler::Setup {
-            sql: vec!["CREATE TABLE entries (✓ TEXT NOT NULL)".into()],
-            ..Default::default()
-        },
+        setup: crate::compiler::Setup { sql: vec![schema.to_owned()], ..Default::default() },
         views: crate::compiler::Views::InSchema,
         cfgs: Default::default(),
     })
-    .unwrap();
 }
 
 #[test]
