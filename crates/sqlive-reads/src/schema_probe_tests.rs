@@ -75,9 +75,12 @@ fn never_null(sql: &str) -> bool {
         CREATE TABLE backwards (id INTEGER PRIMARY KEY DESC, name TEXT);
         CREATE TABLE paired (first INTEGER, second INTEGER, PRIMARY KEY (first, second));
         CREATE TABLE named (rowid TEXT, name TEXT);
-        CREATE TABLE aliased (rowid INTEGER PRIMARY KEY, oid TEXT);
         CREATE VIRTUAL TABLE docs USING fts5(body);";
     let probe = SchemaProbe::open(&[schema.to_owned()], &[], &[]).unwrap();
+    first_column_never_null(&probe, sql)
+}
+
+fn first_column_never_null(probe: &SchemaProbe, sql: &str) -> bool {
     let statement = probe.prepare(sql).unwrap();
     assert!(statement.columns[0].origin.is_some(), "{sql}");
     statement.columns[0].nulls.as_ref().is_some_and(|nulls| !nulls.nullable())
@@ -91,8 +94,6 @@ fn the_rowid_never_holds_null_under_any_of_its_names() {
         "SELECT _rowid_ FROM paired",
         "SELECT oid FROM loose",
         "SELECT rowid FROM docs",
-        "SELECT rowid FROM aliased",
-        "SELECT _rowid_ FROM aliased",
     ] {
         assert!(never_null(sql), "{sql}");
     }
@@ -105,11 +106,30 @@ fn a_primary_key_that_is_not_the_rowid_can_hold_null() {
         "SELECT id FROM backwards",
         "SELECT first FROM paired",
         "SELECT rowid FROM named",
-        "SELECT oid FROM aliased",
         "SELECT kind FROM verdicts",
     ] {
         assert!(!never_null(sql), "{sql}");
     }
+}
+
+fn probe_rowid_aliases() -> SchemaProbe {
+    let schema = "CREATE TABLE aliased (rowid INTEGER PRIMARY KEY, oid TEXT)";
+    SchemaProbe::open(&[schema.to_owned()], &[], &[]).unwrap()
+}
+
+#[test]
+fn an_integer_primary_key_named_rowid_never_holds_null() {
+    assert!(first_column_never_null(&probe_rowid_aliases(), "SELECT rowid FROM aliased"));
+}
+
+#[test]
+fn an_unshadowed_alias_for_an_integer_primary_key_never_holds_null() {
+    assert!(first_column_never_null(&probe_rowid_aliases(), "SELECT _rowid_ FROM aliased"));
+}
+
+#[test]
+fn a_column_that_shadows_a_rowid_alias_can_hold_null() {
+    assert!(!first_column_never_null(&probe_rowid_aliases(), "SELECT oid FROM aliased"));
 }
 
 #[test]
