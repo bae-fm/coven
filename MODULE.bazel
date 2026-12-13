@@ -144,7 +144,8 @@ register_toolchains("@rust_toolchains//:all")
 # call).
 include("//bazel:crates.MODULE.bazel")
 
-# As bazel/crates.MODULE.bazel, whose universes these annotations are of.
+# The annotations of the third-party crates of bazel/crates.MODULE.bazel's
+# universes, which UNIVERSES names: the typed lints' universe takes none.
 crate = use_extension("@rules_rust//crate_universe:extensions.bzl", "crate", dev_dependency = True)
 
 # The typed lints' driver: the compiler's crates, clippy's source and the
@@ -158,54 +159,80 @@ LIBCLANG_PATH = "/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefa
 
 MACOS_SDK = "/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk"
 
+UNIVERSES = [
+    "crates",
+    "crates_linux_x86_64",
+]
+
+# What libsqlite3-sys's build script reads for bindgen on each triple that
+# compiles it. A build for Linux compiles with the Linux toolchain of the
+# module above: libclang, its headers and the sysroot come from it as inputs of
+# the build script, which no apparent name reaches from a crate's repository,
+# at the folders the repositories have in the execution root.
+BINDGEN_TRIPLES = {
+    "aarch64-apple-darwin": dict(
+        data = [],
+        env = {
+            "BINDGEN_EXTRA_CLANG_ARGS": "-isysroot " + MACOS_SDK,
+            "LIBCLANG_PATH": LIBCLANG_PATH,
+        },
+    ),
+    "x86_64-unknown-linux-gnu": dict(
+        data = [
+            "@@+http_archive+linux_x86_64_sysroot//:sysroot",
+            "@@toolchains_llvm++llvm+llvm_linux_x86_64_llvm//:include",
+            "@@toolchains_llvm++llvm+llvm_linux_x86_64_llvm//:libclang",
+            "@@toolchains_llvm++llvm+llvm_linux_x86_64_llvm//:runtime_shared_libraries",
+        ],
+        env = {
+            "BINDGEN_EXTRA_CLANG_ARGS": "--target=x86_64-unknown-linux-gnu --sysroot=$${pwd}/external/+http_archive+linux_x86_64_sysroot -resource-dir $${pwd}/external/toolchains_llvm++llvm+llvm_linux_x86_64_llvm/lib/clang/22",
+            "LIBCLANG_PATH": "$${pwd}/external/toolchains_llvm++llvm+llvm_linux_x86_64_llvm/lib",
+        },
+    ),
+}
+
 # sqlite3-parser's build script compiles the lemon parser generator for the
-# host and runs it. Bazel hands a build script the target's C flags, so the
-# host compile gets the host's compiler and SDK of its own.
-crate.annotation(
+# host and runs it. Bazel hands a build script the target's C flags, so on a
+# Mac the host compile gets the host's compiler and SDK of its own.
+crate.annotation_select(
     build_script_env = {
         "HOST_CC": "/usr/bin/clang",
         "HOST_CFLAGS": "-isysroot " + MACOS_SDK,
     },
     crate = "sqlite3-parser",
-    repositories = ["crates"],
+    repositories = UNIVERSES,
+    triples = ["aarch64-apple-darwin"],
 )
 
-# .cargo/config.toml's [env]: SQLite as coven builds it.
-crate.annotation(
-    build_script_env = {
-        "BINDGEN_EXTRA_CLANG_ARGS": "-isysroot " + MACOS_SDK,
-        "LIBCLANG_PATH": LIBCLANG_PATH,
-        "LIBSQLITE3_FLAGS": "SQLITE_DEFAULT_MEMSTATUS=0 -USQLITE_TEMP_STORE -DSQLITE_TEMP_STORE=1 -DSQLITE_STMTJRNL_SPILL=126976 -DSQLITE_ENABLE_MEMORY_MANAGEMENT -DSQLITE_MAX_EXPR_DEPTH=4000",
-    },
-    # The build script finds its bundled sqlite3.h through
-    # env!("CARGO_MANIFEST_DIR"), read when the script compiles: the compile's
-    # sandbox, gone when the script runs. "." is the folder the script runs in.
-    build_script_rustc_env = {"CARGO_MANIFEST_DIR": "."},
-    crate = "libsqlite3-sys",
-    repositories = ["crates"],
-)
+# .cargo/config.toml's [env]: SQLite as coven builds it. One annotation for each
+# universe: rules_rust gives the universes of one annotation one dictionary,
+# which an annotation_select then fails to add to twice.
+[
+    crate.annotation(
+        build_script_env = {
+            "LIBSQLITE3_FLAGS": "SQLITE_DEFAULT_MEMSTATUS=0 -USQLITE_TEMP_STORE -DSQLITE_TEMP_STORE=1 -DSQLITE_STMTJRNL_SPILL=126976 -DSQLITE_ENABLE_MEMORY_MANAGEMENT -DSQLITE_MAX_EXPR_DEPTH=4000",
+        },
+        # The build script finds its bundled sqlite3.h through
+        # env!("CARGO_MANIFEST_DIR"), read when the script compiles: the
+        # compile's sandbox, gone when the script runs. "." is the folder the
+        # script runs in.
+        build_script_rustc_env = {"CARGO_MANIFEST_DIR": "."},
+        crate = "libsqlite3-sys",
+        repositories = [universe],
+    )
+    for universe in UNIVERSES
+]
 
-# The same crate in the Linux universe, which a build for Linux compiles with
-# the Linux toolchain of the module above: libclang, its headers and the sysroot
-# come from it as inputs of the build script, which no apparent name reaches
-# from a crate's repository, at the folders the repositories have in the
-# execution root.
-crate.annotation(
-    build_script_data = [
-        "@@+http_archive+linux_x86_64_sysroot//:sysroot",
-        "@@toolchains_llvm++llvm+llvm_linux_x86_64_llvm//:include",
-        "@@toolchains_llvm++llvm+llvm_linux_x86_64_llvm//:libclang",
-        "@@toolchains_llvm++llvm+llvm_linux_x86_64_llvm//:runtime_shared_libraries",
-    ],
-    build_script_env = {
-        "BINDGEN_EXTRA_CLANG_ARGS": "--target=x86_64-unknown-linux-gnu --sysroot=$${pwd}/external/+http_archive+linux_x86_64_sysroot -resource-dir $${pwd}/external/toolchains_llvm++llvm+llvm_linux_x86_64_llvm/lib/clang/22",
-        "LIBCLANG_PATH": "$${pwd}/external/toolchains_llvm++llvm+llvm_linux_x86_64_llvm/lib",
-        "LIBSQLITE3_FLAGS": "SQLITE_DEFAULT_MEMSTATUS=0 -USQLITE_TEMP_STORE -DSQLITE_TEMP_STORE=1 -DSQLITE_STMTJRNL_SPILL=126976 -DSQLITE_ENABLE_MEMORY_MANAGEMENT -DSQLITE_MAX_EXPR_DEPTH=4000",
-    },
-    build_script_rustc_env = {"CARGO_MANIFEST_DIR": "."},
-    crate = "libsqlite3-sys",
-    repositories = ["crates_linux_x86_64"],
-)
+[
+    crate.annotation_select(
+        build_script_data = BINDGEN_TRIPLES[triple]["data"],
+        build_script_env = BINDGEN_TRIPLES[triple]["env"],
+        crate = "libsqlite3-sys",
+        repositories = UNIVERSES,
+        triples = [triple],
+    )
+    for triple in BINDGEN_TRIPLES
+]
 
 # The Lean release every proof package's lean-toolchain file names, by
 # checksum of its darwin_aarch64 tarball, and the packages' import graph

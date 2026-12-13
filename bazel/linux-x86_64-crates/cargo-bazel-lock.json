@@ -1,5 +1,5 @@
 {
-  "checksum": "5b6b8444c0ee6bfaf80666e5ef75e8d454d1250584ccd6662528a9e68eb47816",
+  "checksum": "abfd51c31c8bc0292cf5cc98e056e5a39b9dc62135747f81f925f959b04baa01",
   "conditions": {
     "aarch64-apple-darwin": [
       "aarch64-apple-darwin"
@@ -10236,16 +10236,31 @@
     "libsqlite3-sys 0.40.0": {
       "build_script_attrs": {
         "build_script_env": {
-          "BINDGEN_EXTRA_CLANG_ARGS": "--target=x86_64-unknown-linux-gnu --sysroot=$${pwd}/external/+http_archive+linux_x86_64_sysroot -resource-dir $${pwd}/external/toolchains_llvm++llvm+llvm_linux_x86_64_llvm/lib/clang/22",
-          "LIBCLANG_PATH": "$${pwd}/external/toolchains_llvm++llvm+llvm_linux_x86_64_llvm/lib",
-          "LIBSQLITE3_FLAGS": "SQLITE_DEFAULT_MEMSTATUS=0 -USQLITE_TEMP_STORE -DSQLITE_TEMP_STORE=1 -DSQLITE_STMTJRNL_SPILL=126976 -DSQLITE_ENABLE_MEMORY_MANAGEMENT -DSQLITE_MAX_EXPR_DEPTH=4000"
+          "common": {
+            "LIBSQLITE3_FLAGS": "SQLITE_DEFAULT_MEMSTATUS=0 -USQLITE_TEMP_STORE -DSQLITE_TEMP_STORE=1 -DSQLITE_STMTJRNL_SPILL=126976 -DSQLITE_ENABLE_MEMORY_MANAGEMENT -DSQLITE_MAX_EXPR_DEPTH=4000"
+          },
+          "selects": {
+            "aarch64-apple-darwin": {
+              "BINDGEN_EXTRA_CLANG_ARGS": "-isysroot /Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk",
+              "LIBCLANG_PATH": "/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/lib"
+            },
+            "x86_64-unknown-linux-gnu": {
+              "BINDGEN_EXTRA_CLANG_ARGS": "--target=x86_64-unknown-linux-gnu --sysroot=$${pwd}/external/+http_archive+linux_x86_64_sysroot -resource-dir $${pwd}/external/toolchains_llvm++llvm+llvm_linux_x86_64_llvm/lib/clang/22",
+              "LIBCLANG_PATH": "$${pwd}/external/toolchains_llvm++llvm+llvm_linux_x86_64_llvm/lib"
+            }
+          }
         },
-        "data": [
-          "@@+http_archive+linux_x86_64_sysroot//:sysroot",
-          "@@toolchains_llvm++llvm+llvm_linux_x86_64_llvm//:include",
-          "@@toolchains_llvm++llvm+llvm_linux_x86_64_llvm//:libclang",
-          "@@toolchains_llvm++llvm+llvm_linux_x86_64_llvm//:runtime_shared_libraries"
-        ],
+        "data": {
+          "common": [],
+          "selects": {
+            "x86_64-unknown-linux-gnu": [
+              "@@+http_archive+linux_x86_64_sysroot//:sysroot",
+              "@@toolchains_llvm++llvm+llvm_linux_x86_64_llvm//:include",
+              "@@toolchains_llvm++llvm+llvm_linux_x86_64_llvm//:libclang",
+              "@@toolchains_llvm++llvm+llvm_linux_x86_64_llvm//:runtime_shared_libraries"
+            ]
+          }
+        },
         "deps": [
           {
             "id": "bindgen 0.73.2",
@@ -14912,6 +14927,15 @@
     },
     "sqlite3-parser 0.17.0": {
       "build_script_attrs": {
+        "build_script_env": {
+          "common": {},
+          "selects": {
+            "aarch64-apple-darwin": {
+              "HOST_CC": "/usr/bin/clang",
+              "HOST_CFLAGS": "-isysroot /Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk"
+            }
+          }
+        },
         "deps": [
           {
             "id": "cc 1.6.0",
