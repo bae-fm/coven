@@ -1,0 +1,33 @@
+[package]
+name = "coven-sync-objects"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[features]
+test-utils = ["coven-database/test-utils", "coven-foundation/test-utils", "coven-sync-base/test-utils"]
+
+[dependencies]
+serde_json.workspace = true
+coven-foundation.workspace = true
+coven-crypto.workspace = true
+coven-merge.workspace = true
+coven-format.workspace = true
+coven-database.workspace = true
+coven-storage.workspace = true
+tracing.workspace = true
+zeroize.workspace = true
+uuid = { workspace = true, features = ["serde"] }
+coven-sync-base.workspace = true
+
+[dev-dependencies]
+coven-merge = { workspace = true, features = ["test-utils"] }
+coven-crypto = { workspace = true, features = ["test-utils"] }
+coven-database = { workspace = true, features = ["test-utils"] }
+coven-storage = { workspace = true, features = ["test-utils"] }
+coven-foundation = { workspace = true, features = ["test-utils"] }
+coven-sync-base = { workspace = true, features = ["test-utils"] }
+uuid.workspace = true
+
+[lints]
+workspace = true

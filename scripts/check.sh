@@ -475,9 +475,31 @@ proofs() {
             sequence_apply::tests::sequence_rows_seeded_3_match_lean \
             sequence_apply::tests::sequence_rows_directed_match_lean
     fi
-    if proof_selected sequence || crate_selected coven-sync; then
-        step "Rust / Lean sequence floor checks, authenticated settlement, administration, circles, keys and invites"
-        with_runner COVEN_SEQUENCE_LEAN sequence sequenceRunner exact_ignored coven-sync --all-features -- --nocapture \
+    if proof_selected sequence || crate_selected coven-sync-objects; then
+        step "Rust / Lean sequence circle lifecycles and key selection"
+        with_runner COVEN_SEQUENCE_LEAN sequence sequenceRunner exact_ignored coven-sync-objects --all-features -- --nocapture \
+            own_removal::tests::circle_lifecycle_pairs_0_match_lean \
+            own_removal::tests::circle_lifecycle_pairs_1_match_lean \
+            own_removal::tests::circle_lifecycle_pairs_2_match_lean \
+            own_removal::tests::circle_lifecycle_pairs_3_match_lean \
+            own_removal::tests::circle_lifecycle_seeded_0_matches_lean \
+            own_removal::tests::circle_lifecycle_seeded_1_matches_lean \
+            own_removal::tests::circle_lifecycle_seeded_2_matches_lean \
+            own_removal::tests::circle_lifecycle_seeded_3_matches_lean \
+            history::tests::sequence_key_selection_0_matches_lean \
+            history::tests::sequence_key_selection_1_matches_lean \
+            history::tests::sequence_key_selection_2_matches_lean \
+            history::tests::sequence_key_selection_3_matches_lean \
+            history::tests::sequence_key_selection_4_matches_lean \
+            history::tests::sequence_key_selection_5_matches_lean \
+            history::tests::sequence_key_selection_6_matches_lean \
+            history::tests::sequence_key_selection_7_matches_lean \
+            history::tests::sequence_key_selection_8_matches_lean
+    fi
+
+    if proof_selected sequence || crate_selected coven-sync-sequence; then
+        step "Rust / Lean sequence floor checks, authenticated settlement, administration, circle permissions, keys and invites"
+        with_runner COVEN_SEQUENCE_LEAN sequence sequenceRunner exact_ignored coven-sync-sequence --all-features -- --nocapture \
             sequence_sync::tests::differential::sequence_floor_exhaustive_matches_lean \
             sequence_sync::tests::differential::sequence_floor_seeded_matches_lean \
             sequence_sync::sequence_read::tests::sequence_read_pass_1_write_matches_lean \
@@ -496,36 +518,19 @@ proofs() {
             sequence_sync::sequence_claim::tests::differential::sequence_kept_settlement_exhaustive_matches_lean \
             sequence_sync::sequence_claim::tests::differential::sequence_kept_settlement_seeded_matches_lean \
             sequence_sync::sequence_read::tests::sequence_settle_floor_matches_lean \
-            effects::tests::sequence_differential::sequence_admin_pairs_0_match_lean \
-            effects::tests::sequence_differential::sequence_admin_pairs_1_match_lean \
-            effects::tests::sequence_differential::sequence_admin_pairs_2_match_lean \
-            effects::tests::sequence_differential::sequence_admin_pairs_3_match_lean \
-            effects::tests::sequence_differential::sequence_admin_pairs_4_match_lean \
-            effects::tests::sequence_differential::sequence_admin_pairs_5_match_lean \
-            effects::tests::sequence_differential::sequence_admin_pairs_6_match_lean \
-            effects::tests::sequence_differential::sequence_admin_pairs_7_match_lean \
-            effects::tests::sequence_differential::sequence_admin_directed_matches_lean \
-            effects::tests::sequence_differential::sequence_admin_seeded_0_matches_lean \
-            effects::tests::sequence_differential::sequence_admin_seeded_1_matches_lean \
-            effects::tests::sequence_differential::sequence_admin_seeded_2_matches_lean \
-            effects::tests::sequence_differential::sequence_admin_seeded_3_matches_lean \
-            circle_effects::tests::circle_lifecycle_pairs_0_match_lean \
-            circle_effects::tests::circle_lifecycle_pairs_1_match_lean \
-            circle_effects::tests::circle_lifecycle_pairs_2_match_lean \
-            circle_effects::tests::circle_lifecycle_pairs_3_match_lean \
-            circle_effects::tests::circle_lifecycle_seeded_0_matches_lean \
-            circle_effects::tests::circle_lifecycle_seeded_1_matches_lean \
-            circle_effects::tests::circle_lifecycle_seeded_2_matches_lean \
-            circle_effects::tests::circle_lifecycle_seeded_3_matches_lean \
-            history::tests::sequence_key_selection_0_matches_lean \
-            history::tests::sequence_key_selection_1_matches_lean \
-            history::tests::sequence_key_selection_2_matches_lean \
-            history::tests::sequence_key_selection_3_matches_lean \
-            history::tests::sequence_key_selection_4_matches_lean \
-            history::tests::sequence_key_selection_5_matches_lean \
-            history::tests::sequence_key_selection_6_matches_lean \
-            history::tests::sequence_key_selection_7_matches_lean \
-            history::tests::sequence_key_selection_8_matches_lean \
+            operation_steps::admin::tests::sequence_admin_pairs_0_match_lean \
+            operation_steps::admin::tests::sequence_admin_pairs_1_match_lean \
+            operation_steps::admin::tests::sequence_admin_pairs_2_match_lean \
+            operation_steps::admin::tests::sequence_admin_pairs_3_match_lean \
+            operation_steps::admin::tests::sequence_admin_pairs_4_match_lean \
+            operation_steps::admin::tests::sequence_admin_pairs_5_match_lean \
+            operation_steps::admin::tests::sequence_admin_pairs_6_match_lean \
+            operation_steps::admin::tests::sequence_admin_pairs_7_match_lean \
+            operation_steps::admin::tests::sequence_admin_directed_matches_lean \
+            operation_steps::admin::tests::sequence_admin_seeded_0_matches_lean \
+            operation_steps::admin::tests::sequence_admin_seeded_1_matches_lean \
+            operation_steps::admin::tests::sequence_admin_seeded_2_matches_lean \
+            operation_steps::admin::tests::sequence_admin_seeded_3_matches_lean \
             sequence_sync::sequence_operations::tests::sequence_authored_circle_permission_matches_lean \
             sequence_sync::sequence_keys::tests::key_custody_preparation_matches_lean \
             sequence_sync::sequence_member_keys::tests::member_replacement_binding_matches_lean \
@@ -581,20 +586,30 @@ proofs() {
             migration_receive::tests::conversion_chain_matches_lean
     fi
 
-    if proof_selected io || crate_selected coven-sync; then
-        step "Rust / Lean downloads, what a read settles, kept pins, retained ranges, retry evidence, network reports, the answer to a retry, removed-device file listings, the sync state and each upload's phase"
-        with_runner COVEN_IO_LEAN io ioRunner exact_ignored coven-sync --all-features -- \
-            files::tests::cache::retries::io_differential_download \
-            files::tests::cache::retries::io_differential_read_settles \
-            files::tests::keep::io_differential_keep \
+    if proof_selected io || crate_selected coven-sync-base; then
+        step "Rust / Lean retained ranges, retry evidence, network reports, the answer to a retry, the sync state and each upload's phase"
+        with_runner COVEN_IO_LEAN io ioRunner exact_ignored coven-sync-base --all-features -- \
             object_input::tests::io_differential_retained_ranges_and_refusal_eviction \
             retry_waits::tests::io_differential_waiting \
             connection_retry::tests::io_differential_network_reports \
             retry_waits::retry_answer::tests::io_differential_retry_answer \
-            sequence_sync::sequence_retry::tests::io_differential_waiting_evidence \
-            sequence_sync::sequence_files::tests::io_differential_file_scan \
             sync_status::tests::io_differential_sync_state \
             sync_status::tests::io_differential_upload_phase
+    fi
+
+    if proof_selected io || crate_selected coven-sync-files; then
+        step "Rust / Lean downloads, what a read settles and kept pins"
+        with_runner COVEN_IO_LEAN io ioRunner exact_ignored coven-sync-files --all-features -- \
+            files::tests::cache::retries::io_differential_download \
+            files::tests::cache::retries::io_differential_read_settles \
+            files::tests::keep::io_differential_keep
+    fi
+
+    if proof_selected io || crate_selected coven-sync-sequence; then
+        step "Rust / Lean waiting evidence and removed-device file listings"
+        with_runner COVEN_IO_LEAN io ioRunner exact_ignored coven-sync-sequence --all-features -- \
+            sequence_sync::sequence_retry::tests::io_differential_waiting_evidence \
+            sequence_sync::sequence_files::tests::io_differential_file_scan
     fi
 
     if proof_selected io || crate_selected coven-database; then
@@ -603,13 +618,13 @@ proofs() {
             database::changes::tests::io_differential_wakes
     fi
 
-    if proof_selected storage || crate_selected coven-sync; then
+    if proof_selected storage || crate_selected coven-sync-files; then
         step "Rust / Lean file attachment, upload completion and status"
-        with_runner COVEN_FILES_LEAN storage filesRunner exact_ignored coven-sync --all-features -- \
+        with_runner COVEN_FILES_LEAN storage filesRunner exact_ignored coven-sync-files --all-features -- \
             files::tests::uploads::differential::st_differential_files \
             files::tests::status::st_differential_file_status
         step "Rust / Lean upload sessions"
-        with_runner COVEN_UPLOAD_SESSION_LEAN storage uploadSessionRunner exact_ignored coven-sync --all-features -- \
+        with_runner COVEN_UPLOAD_SESSION_LEAN storage uploadSessionRunner exact_ignored coven-sync-files --all-features -- \
             files::tests::abandoned_tests::sessions::upload_sessions_match_the_storage_model
     fi
 

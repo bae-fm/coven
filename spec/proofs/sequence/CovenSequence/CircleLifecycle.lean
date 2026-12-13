@@ -3,11 +3,11 @@
 
 The admin entries that run a circle (§15.5, §15.8, §15.9), and the store's
 removal of a member, decided as Rust's `checked_change` decides them
-(`crates/coven-sync/src/effects.rs`, with `circle_effects.rs`). The state is what those checks read and
-change: each member id's standing in the store, each circle's name and members,
+(`crates/coven-sync/base/src/effects.rs`, with `circle_effects.rs`). The state
+is what those checks read and change: each member id's standing in the store, each circle's name and members,
 and the slot that deleted it. `Model`'s ledger keeps circles abstract (`aux`);
-this model is concrete and stands alone, and the Rust test
-`circle_lifecycle_matches_lean` runs the same histories through both.
+this model is concrete and stands alone, and the Rust tests
+`own_removal::tests::circle_lifecycle_*` run the same histories through both.
 
 - A circle's name is its creation's, then each valid rename's in slot order
   (`name_is_latest_rename`).

@@ -1,0 +1,36 @@
+[package]
+name = "coven-sync-files"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[features]
+test-utils = ["coven-database/test-utils", "coven-foundation/test-utils", "coven-sync-base/test-utils"]
+
+[dependencies]
+futures-util.workspace = true
+tokio = { workspace = true, features = ["rt", "sync", "time", "macros"] }
+coven-foundation.workspace = true
+coven-crypto.workspace = true
+coven-format.workspace = true
+coven-database.workspace = true
+coven-storage.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+coven-sync-base.workspace = true
+
+[dev-dependencies]
+coven-merge = { workspace = true, features = ["test-utils"] }
+coven-crypto = { workspace = true, features = ["test-utils"] }
+coven-database = { workspace = true, features = ["test-utils"] }
+coven-storage = { workspace = true, features = ["test-utils"] }
+coven-foundation = { workspace = true, features = ["test-utils"] }
+coven-sync-base = { workspace = true, features = ["test-utils"] }
+tokio = { workspace = true, features = ["rt-multi-thread", "macros", "time"] }
+tempfile.workspace = true
+uuid.workspace = true
+async-trait.workspace = true
+serde_json.workspace = true
+
+[lints]
+workspace = true

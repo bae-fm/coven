@@ -10772,10 +10772,10 @@ read, never a refusal.
   installs, with the fix, applies it, though coven's version number stayed the
   same. A recheck that refuses again records its own build, so reopening under
   the same build doesn't repeat it, and nothing loops. A build is one
-  compilation of `coven-sync`, where every refusal is made, from its own checks
-  and those of the crates below it: each compilation draws a new random
-  identity, which the store opens with, and a change to any of that code, or to
-  a dependency, compiles it again. A compilation with `CONST_RANDOM_SEED` set,
+  compilation of `coven-sync`, whose internal crates (F.1) and the crates below
+  them make every refusal: each compilation draws a new random identity, which
+  the store opens with, and a change to any of that code, or to a dependency,
+  compiles it again. A compilation with `CONST_RANDOM_SEED` set,
   which would draw the same identity every time, fails. A number builds share,
   such as the package version, would leave a device stuck on a refusal the fix
   never rechecks (Appendix G.7).
@@ -13936,7 +13936,7 @@ How the Rust is organised, and the rules a checker enforces on it.
 
 ### F.1 Crates
 
-Coven is a Cargo workspace of fifteen crates, each owning one part of this
+Coven is a Cargo workspace of nineteen crates, each owning one part of this
 document:
 
 | Crate | Owns | Sections |
@@ -13954,13 +13954,22 @@ document:
 | `coven-schema` | coven's local schema as SQL text: the `CREATE` statements of every table, view and trigger, each in the file of the domain that writes the table, and the text of the objects app SQL may read; and, with its `compiler` feature, what sqlive-compose's compiler must know of coven. It holds no connection and no runtime, so a build script takes it without compiling async code | §4, §9, api.md E4 |
 | `coven-database` | coven's policy for its SQLite connections, coven's internal tables, applying the merge's results, triggers, migrations | §4, §9, §18 |
 | `coven-storage` | each provider, and the operations coven needs from it, including upload sessions | §20, Appendix E |
-| `coven-sync` | the sequence, members, circles, snapshots, files and the cache, operations, recovery | §5, §6, §10, §11, §13 to §19 |
+| `coven-sync-base` | what the parts of sync share: errors, pending records and retry waits, the sync status, what an operation waits for, bytes kept from storage, and the writing of sealed objects | §5, §6, §10, §11, §19 |
+| `coven-sync-files` | file transfers, pins, the cache and uploads | §17 |
+| `coven-sync-objects` | reading slots, floors and snapshots, and the history the sequence's admin entries make | §5, §12, §13, §16 |
+| `coven-sync-sequence` | the sync loop, the store's creation, operations, joining, keys, sign-in and restore codes | §5, §6, §10, §11, §13 to §19 |
+| `coven-sync` | the one crate that code outside sync depends on: it re-exports the four crates above and draws the build identity | §19.1 |
 | `coven` | the API, and nothing else | api.md |
 
 - Each crate depends only on crates above it in the table, except that
   `coven-database` and `coven-storage` never depend on each other. So the
-  database never reaches storage, and storage never reads the database;
-  `coven-sync` is where the two meet.
+  database never reaches storage, and storage never reads the database; the
+  sync crates are where the two meet.
+- `coven-sync` compiles as four internal crates, so that a change to one
+  recompiles only that crate and the crates that use it: `coven-sync-files` and
+  `coven-sync-objects` depend on `coven-sync-base` and not on each other, and
+  `coven-sync-sequence` depends on all three. Only `coven-sync` and these four
+  depend on an internal crate, and `deny.toml` refuses every other dependency.
 - `sqlive-compose` depends on `sqlive-reads` and on no coven crate.
   `coven-database`'s SQL contexts run the statements its traits describe, and
   `coven` re-exports its macros and those traits, so an app's code names `coven`

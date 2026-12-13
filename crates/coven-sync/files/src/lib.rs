@@ -1,0 +1,11 @@
+//! A store's files: their uploads, downloads, cache and device-only
+//! copies.
+
+mod files;
+pub mod recorded_upload;
+
+pub use files::{
+    ConnectionComing, DeviceOnlyError, DeviceOnlyStep, DrainOutcome, FileRangeStream,
+    FileReadError, FileStatus, FileStream, Files, FilesMode, PinProgress, QueuedUpload,
+    ReadProgress, TransferLimits, UploadProgress, UploadQueue, UploadSettings,
+};

@@ -97,7 +97,18 @@ def FEATURE_OFF_TESTS(gen):
 # macOS runner), medium (5 minutes) for the rest.
 TEST_SIZES = {
     name: "large"
-    for name in ("coven", "coven-database", "coven-format", "coven-storage", "coven-sync", "sqlive")
+    for name in (
+        "coven",
+        "coven-database",
+        "coven-format",
+        "coven-storage",
+        "coven-sync",
+        "coven-sync-base",
+        "coven-sync-files",
+        "coven-sync-objects",
+        "coven-sync-sequence",
+        "sqlive",
+    )
 }
 
 # The cores NativeLink holds each compile to, from the action log's peaks
@@ -105,7 +116,7 @@ TEST_SIZES = {
 CPU_COUNT = {
     "coven": {"lib": 2},
     "coven-database": {"unit_tests": 2},
-    "coven-sync": {"lib": 2},
+    "coven-sync-sequence": {"lib": 2},
     "sqlive-compose": {"lib": 4},
     "sqlive-reads": {"lib": 4},
 }

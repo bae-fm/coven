@@ -591,7 +591,7 @@ member id and preserve recovery for an active member without devices.
 
 [`CircleLifecycle`](sequence/CovenSequence/CircleLifecycle.lean) decides the
 admin entries that run a circle, and the store's removal of a member, as
-Rust's `checked_change` decides them (`crates/coven-sync/src/effects.rs`,
+Rust's `checked_change` decides them (`crates/coven-sync/base/src/effects.rs`,
 whose circle effects are in `circle_effects.rs`). It
 stands alone rather than filling `Model`'s `aux`. Its state is each member
 id's standing (never added, a member, removed), each circle's name and
@@ -2504,8 +2504,8 @@ and settlement comparisons also include deterministic seeded cases.
   implementation; Rust avoids claiming a new slot for them.
   Registration targets the slot author in Rust's
   format, so cross-device registrations are tested in the Lean JSON tests.
-- `coven-sync`'s `circle_effects::tests::circle_lifecycle_*_match_lean` tests
-  run `checked_change` over circle histories from a store with two admins
+- `coven-sync-objects`'s `own_removal::tests::circle_lifecycle_*_match_lean`
+  tests run `checked_change` over circle histories from a store with two admins
   and a member, each with a device, and an id never added, and compares each
   slot's verdict, circle names, members, deletion slots and member standing
   with `circleLifecycle`. Every pair of entries over two circles and four ids
@@ -2520,7 +2520,7 @@ and settlement comparisons also include deterministic seeded cases.
   authentication across two credential replacements. JSON tests also vary
   authored-read prefixes, candidate keys and membership to check that those
   inputs affect the result.
-- `coven-sync`'s `history::tests::sequence_key_selection_*_matches_lean`, one
+- `coven-sync-objects`'s `history::tests::sequence_key_selection_*_matches_lean`, one
   test for each of nine histories, compare
   the actual history selectors, acceptance and exposure over custody subsets,
   introduction prefixes, opposite id/introduction ordering, repeated copies,

@@ -488,9 +488,9 @@ bytes (`refusal_judges_stored`): a slot whose stored bytes pass is never refused
 and every later check of the kept copy refuses it again
 (`one_read_refuses_honest`); with the second read the next pass applies it
 (`fault_recovers`).
-`pending::tests::a_slot_garbled_on_the_way_is_read_again_not_refused` garbles
-a read on its way: the pass fails as a read and the next applies the slot, and a
-garbled copy an earlier build refused is applied after another build rechecks
+`sequence_sync::slot_reading::tests::a_slot_garbled_on_the_way_is_read_again_not_refused`
+garbles a read on its way: the pass fails as a read and the next applies the
+slot, and a garbled copy an earlier build refused is applied after another build rechecks
 it.
 
 A snapshot is kept nowhere whole: its body streams once, and its announcement
@@ -572,10 +572,10 @@ refusal another build with the same number recorded (`shared_key_strands`).
 
 The model takes a build to be distinct from every build whose code differs.
 Rust draws a fresh random build identity each time it compiles `coven-sync`,
-where every refusal is made, from its own checks and those of the crates below
-it: a change to any of that code, or to a dependency, compiles it again. A store
-opens with the identity, and the database records and compares it.
-`pending::tests::a_refused_slot_is_rechecked_once_by_another_build` runs a
+whose internal crates and the crates below them make every refusal: a change to
+any of that code, or to a dependency, compiles it again. A store opens with the
+identity, and the database records and compares it.
+`sequence_sync::slot_reading::tests::a_refused_slot_is_rechecked_once_by_another_build` runs a
 device whose slot was refused over bytes that check out: the same build keeps
 the slot refused, another build applies it.
 

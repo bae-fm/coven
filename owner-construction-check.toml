@@ -40,6 +40,10 @@ crate_order = [
     "coven-schema",
     "coven-database",
     "coven-storage",
+    "coven-sync-base",
+    "coven-sync-files",
+    "coven-sync-objects",
+    "coven-sync-sequence",
     "coven-sync",
     "coven",
 ]
@@ -166,11 +170,11 @@ non_owner_types = [
     "coven::builder::bootstrap::error::BootstrapError",
     "coven::error::StoreCreationError",
     "coven_crypto::custody::CustodyChoice",
-    "coven_sync::sequence_sync::sync_loop::Command",
-    "coven_sync::sequence_sync::sequence_operations::Request",
+    "coven_sync_sequence::sequence_sync::sync_loop::Command",
+    "coven_sync_sequence::sequence_sync::sequence_operations::Request",
     # An approved join request's admission as its operation journals it: the
     # entry and the joiner's own copy, kept as written.
-    "coven_sync::sequence_sync::sequence_copies::ApprovedAdmission",
+    "coven_sync_sequence::sequence_sync::sequence_copies::ApprovedAdmission",
     # What stops a connection's lookups that run too long, shared with
     # that connection's progress handler; it lives with the connection.
     "sqlive::connection::live_judging::LookupLimit",
@@ -191,8 +195,8 @@ task_types = [
     # How often one loop has polled everything it waits on and found nothing
     # ready, shared by its task and its owner for a test to wait on, and
     # what the task holds while it runs.
-    "coven_sync::parks::Parks",
-    "coven_sync::parks::LoopRunning",
+    "coven_sync_base::parks::Parks",
+    "coven_sync_base::parks::LoopRunning",
     # What one S3 detection read from its responses' headers, shared with
     # the interceptor each of its requests carries (§20.7).
     "coven_storage::providers::s3::detect::headers::HeaderCapture",
@@ -232,7 +236,7 @@ task_types = [
     # its bootstrap lock, for that one call.
     "coven_foundation::files::bootstrap::BootstrapStore",
     "coven_foundation::files::replacement::ReplacementStore",
-    "coven_sync::files::file_read::OpenFile",
+    "coven_sync_files::files::file_read::OpenFile",
     "coven_database::file_ref::local_file::LocalFileReader",
     "coven_foundation::files::atomic_file::LockedWriter",
     # The files one commit records, and each folder they were made in,
@@ -249,20 +253,20 @@ task_types = [
     # A connection one upload attempt took beside its own for a part it
     # sends together, held until the part ends; and what that attempt's
     # parts in flight have moved, which each tells as its bytes go (§17.9).
-    "coven_sync::files::file_upload_connections::SpareConnection",
-    "coven_sync::recorded_upload::together::PartsMoving",
+    "coven_sync_files::files::file_upload_connections::SpareConnection",
+    "coven_sync_files::recorded_upload::together::PartsMoving",
     # What one pin's download of a file has in hand, written and received,
     # which its requests in flight tell as their bytes arrive (§17.8).
-    "coven_sync::files::file_read::whole::WholeProgress",
+    "coven_sync_files::files::file_read::whole::WholeProgress",
     # The parts one open file holds on a provider whose ranged read moves
     # whole parts, each with the requests waiting for its fetch (§17.7).
-    "coven_sync::files::file_read::parts::HeldParts",
-    "coven_sync::files::file_read::parts::HeldPart",
-    "coven_sync::files::file_read::parts::PartWaiters",
+    "coven_sync_files::files::file_read::parts::HeldParts",
+    "coven_sync_files::files::file_read::parts::HeldPart",
+    "coven_sync_files::files::file_read::parts::PartWaiters",
     # Whole copies one pin prepared, until the write that keeps them
     # (§17.8), and what preparing found for each file.
     "coven_database::database::file_database::prepared_pin::PreparedPin",
-    "coven_sync::files::file_cache::PreparedFile",
+    "coven_sync_files::files::file_cache::PreparedFile",
     # The copies one call making files device-only wrote, until the
     # write that switches them (§17.3).
     "coven_database::database::file_database::copies::PreparedDeviceOnly",
@@ -275,35 +279,35 @@ task_types = [
     "coven_database::database::file_database::copies::CopyNames",
     # One change of the files owner's connection, which holds its upload
     # runs until it ends.
-    "coven_sync::files::ConnectionChange",
-    "coven_sync::files::file_read::UploadedFile",
+    "coven_sync_files::files::ConnectionChange",
+    "coven_sync_files::files::file_read::UploadedFile",
     "coven_database::database::input_database::RetainedInput",
-    "coven_sync::object_input::ObjectInput",
-    "coven_sync::object_input::stream::InputStream",
+    "coven_sync_base::object_input::ObjectInput",
+    "coven_sync_base::object_input::stream::InputStream",
     # One floor observation, snapshot read or upload source.
-    "coven_sync::floor_object::FloorObject",
-    "coven_sync::snapshot_object::SnapshotObject",
-    "coven_sync::sequence_sync::sequence_reload::snapshot::ReadSnapshot",
-    "coven_sync::sequence_sync::sequence_reload::snapshot::SelectedSnapshot",
+    "coven_sync_objects::floor_object::FloorObject",
+    "coven_sync_objects::snapshot_object::SnapshotObject",
+    "coven_sync_sequence::sequence_sync::sequence_reload::snapshot::ReadSnapshot",
+    "coven_sync_sequence::sequence_sync::sequence_reload::snapshot::SelectedSnapshot",
     # One snapshot's staging: its records, from the first batch of its
     # body to the load or file check that reads them.
     "coven_database::database::input_database::staging::SnapshotStaging",
     # One rebuild's store, in the real store's folder, until the rebuild
     # discards it (§18.3).
     "coven_database::database::circle_rebuild::RebuildDatabase",
-    "coven_sync::sequence_sync::sequence_reload::ReloadStart",
+    "coven_sync_sequence::sequence_sync::sequence_reload::ReloadStart",
     # One reload's selected streams and installation target.
-    "coven_sync::sequence_sync::sequence_reload::ReloadInputs",
-    "coven_sync::sequence_sync::sequence_claim::ClaimSource",
-    "coven_sync::sequence_sync::snapshot_upload::SnapshotUploadSource",
-    "coven_sync::sequence_sync::sequence_retention::floor_upload::FloorUploadSource",
-    "coven_sync::files::file_upload::FileTransfer",
-    "coven_sync::files::file_read::FileRangeStream",
+    "coven_sync_sequence::sequence_sync::sequence_reload::ReloadInputs",
+    "coven_sync_sequence::sequence_sync::sequence_claim::ClaimSource",
+    "coven_sync_sequence::sequence_sync::snapshot_upload::SnapshotUploadSource",
+    "coven_sync_sequence::sequence_sync::sequence_retention::floor_upload::FloorUploadSource",
+    "coven_sync_files::files::file_upload::FileTransfer",
+    "coven_sync_files::files::file_read::FileRangeStream",
     "coven_database::file_ref::local_file::LocalFileStream",
-    "coven_sync::files::file_read::FileStream",
+    "coven_sync_files::files::file_read::FileStream",
     # An open file's read position and the read ahead it started, which
     # its stream aborts when dropped.
-    "coven_sync::files::file_read::FileStreamState",
+    "coven_sync_files::files::file_read::FileStreamState",
     "coven_database::database::file_staging::FileStaging",
     # A read's call on the blocking pool, awaited by its read.
     "coven_database::read::RunningRead",
@@ -313,7 +317,7 @@ task_types = [
     "coven_storage::object_stream::StreamState",
     "coven_storage::transfer_budget::DownloadLease",
     # One snapshot body read, hashing the stream it reads.
-    "coven_sync::snapshot_object::body::HashedBody",
+    "coven_sync_objects::snapshot_object::body::HashedBody",
     # One CloudKit operation, cancelled if dropped, the reply its
     # completion sends, and what its callbacks answer it with until then.
     "coven_storage::providers::cloudkit::native::CloudKitRequest",
@@ -321,11 +325,11 @@ task_types = [
     "coven_storage::providers::cloudkit::native::CloudKitCompletion",
     "coven_storage::providers::cloudkit::native::Unanswered",
     # The retry requests one pass took, answered when it ends.
-    "coven_sync::retry_waits::retry_answer::PassRequests",
+    "coven_sync_base::retry_waits::retry_answer::PassRequests",
     # An app's early retry of its uploads, waiting for its answer.
-    "coven_sync::files::file_upload_pool::AppRetry",
+    "coven_sync_files::files::file_upload_pool::AppRetry",
     # One operation's wait, and the commits it watches for.
-    "coven_sync::retry_waits::operation_evidence::Wait",
+    "coven_sync_base::retry_waits::operation_evidence::Wait",
     # One attempt's commits, from its start until it names the rows its wait
     # depends on (§6.7).
     "sqlive::handle::AttemptCommits",
@@ -337,11 +341,11 @@ task_types = [
     "coven_database::transfers_in_flight::Transferring",
     "coven_database::transfers_in_flight::TransferMeter",
     # Where one run of a file's chunks goes: the cache, or a pin's whole file.
-    "coven_sync::files::file_read::ChunkDestination",
+    "coven_sync_files::files::file_read::ChunkDestination",
     # One journal stream's bytes, from the committed reader to the claim that
     # sends them, and where that reader sends them.
-    "coven_sync::stream_input::StreamInput",
-    "coven_sync::stream_input::StreamSender",
+    "coven_sync_base::stream_input::StreamInput",
+    "coven_sync_base::stream_input::StreamSender",
     # One try at a store's lock: the closing holder it waits for, or the
     # registration it reserved.
     "coven_foundation::files::lock_registry::Acquisition",
@@ -366,7 +370,7 @@ task_types = [
     "coven_database::removal::Deferral",
     # One join's request and the bootstrap file that keeps it, from preparing
     # or resuming the request until the join ends (§13.2).
-    "coven_sync::joining_identity::JoiningIdentity",
+    "coven_sync_base::joining_identity::JoiningIdentity",
     # One read's or write's open file, one CloudKit request's asset, and one
     # deletion's locks, which the owner of the store's files makes for that
     # operation.
@@ -388,15 +392,15 @@ task_types = [
     # connection, and what one received slot decodes from them: its
     # plaintext, each part's, its body, and the slot itself.
     "coven_database::database::input_database::bytes::RetainedBytes",
-    "coven_sync::chunk_reader::SlotPlaintext",
-    "coven_sync::chunk_reader::PartPlaintext",
-    "coven_sync::slot_object::SlotBody",
-    "coven_sync::slot_object::ReceivedSlot",
+    "coven_sync_objects::chunk_reader::SlotPlaintext",
+    "coven_sync_objects::chunk_reader::PartPlaintext",
+    "coven_sync_objects::slot_object::SlotBody",
+    "coven_sync_objects::slot_object::ReceivedSlot",
     # One HTTP exchange's request and response bodies.
     "coven_storage::providers::http_client::UploadBody",
     "coven_storage::providers::http_client::DownloadBody",
     # One scan of the sequence for the keys of a join or a reload.
-    "coven_sync::sequence_sync::sequence_bootstrap::KeyScan",
+    "coven_sync_sequence::sequence_sync::sequence_bootstrap::KeyScan",
     # One join's bootstrap file, one folder request's sign-in, one S3
     # detection's probes and one connection attempt (§13.2, §20.7).
     "coven::builder::bootstrap::join::InviteJoin",
@@ -415,7 +419,7 @@ task_types = [
     "coven_database::snapshot_metadata::SnapshotMetadata",
     # A run of slot reads borrows the sequence owner and hands each slot's
     # bytes to its reader in order.
-    "coven_sync::sequence_sync::slot_reads::SlotReads",
+    "coven_sync_sequence::sequence_sync::slot_reads::SlotReads",
     # Readers that borrow a connection for one committed read or transaction.
     "coven_database::write_metadata::DatabaseMetadata",
     "coven_database::claim_preparation::PreparedBytes",
@@ -519,38 +523,38 @@ closed_session_types = [
 # An app's request for idle passes at most its interval apart, held until it
 # drops (api.md E5, §13.2), and an owner's view of the shortest one held:
 # the sync loop's, and a waiting join's.
-"coven_sync::sync_often::SyncOftenGuard" = "coven_sync::sync_often::SyncOften"
-"coven_sync::sync_often::HeldIntervals" = "coven_sync::sync_often::SyncOften"
+"coven_sync_base::sync_often::SyncOftenGuard" = "coven_sync_base::sync_often::SyncOften"
+"coven_sync_base::sync_often::HeldIntervals" = "coven_sync_base::sync_often::SyncOften"
 # Each change of the sync activity, for the file workers waiting until sync
 # allows their transfers.
 # A provider check's object while permitted, held for the check's scope.
-"coven_sync::sequence_state::ProviderCheckPermit" = "coven_sync::sequence_state::SequenceState"
-"coven_sync::sequence_state::SequenceStatusWatch" = "coven_sync::sequence_state::SequenceState"
+"coven_sync_base::sequence_state::ProviderCheckPermit" = "coven_sync_base::sequence_state::SequenceState"
+"coven_sync_base::sequence_state::SequenceStatusWatch" = "coven_sync_base::sequence_state::SequenceState"
 # The running pass's first move, for the sync loop to write that it moves.
-"coven_sync::sequence_state::PassMoves" = "coven_sync::sequence_state::SequenceState"
+"coven_sync_base::sequence_state::PassMoves" = "coven_sync_base::sequence_state::SequenceState"
 # The progress one kind of operation reports, such as a store's open or a
 # load from storage, for the host drawing it (api.md E1).
 "coven_foundation::progress::ProgressWatch" = "coven_foundation::progress::ProgressChannel"
 # The answer to the person's retry: how the first pass after it ended
 # (api.md E5).
-"coven_sync::retry_waits::retry_answer::RetryAnswer" = "coven_sync::retry_waits::RetryWaits"
+"coven_sync_base::retry_waits::retry_answer::RetryAnswer" = "coven_sync_base::retry_waits::RetryWaits"
 # Each network or retry report, for an owner waiting on its own timers
 # (§6.7).
-"coven_sync::retry_waits::network_report::NetworkReportWatch" = "coven_sync::retry_waits::RetryWaits"
+"coven_sync_base::retry_waits::network_report::NetworkReportWatch" = "coven_sync_base::retry_waits::RetryWaits"
 # Each wait a failed attempt arms, so an owner plans again (§6.7).
-"coven_sync::retry_waits::RearmWatch" = "coven_sync::retry_waits::RetryWaits"
+"coven_sync_base::retry_waits::RearmWatch" = "coven_sync_base::retry_waits::RetryWaits"
 # What the store's watch knows of the device's network, for each owner that
 # acts on it (§6.7, §17.9).
 "coven_foundation::network_watch::NetworkView" = "coven_foundation::network_watch::NetworkWatch"
 # Sync starting and stopping, for the upload worker, which runs only while
 # sync is started (§17.4).
-"coven_sync::retry_waits::SyncingWatch" = "coven_sync::retry_waits::RetryWaits"
+"coven_sync_base::retry_waits::SyncingWatch" = "coven_sync_base::retry_waits::RetryWaits"
 # The answer to an app's early retry of its uploads (§17.9).
-"coven_sync::files::file_upload_pool::UploadRetryAnswer" = "coven_sync::files::FilesInner"
+"coven_sync_files::files::file_upload_pool::UploadRetryAnswer" = "coven_sync_files::files::FilesInner"
 # What the file layer's storage is now, which readers match on, and the
 # mark of a running connection attempt that keeps them waiting (§17.7).
-"coven_sync::files::file_storage::StorageState" = "coven_sync::files::file_storage::StorageSlot"
-"coven_sync::files::file_storage::ConnectionComing" = "coven_sync::files::Files"
+"coven_sync_files::files::file_storage::StorageState" = "coven_sync_files::files::file_storage::StorageSlot"
+"coven_sync_files::files::file_storage::ConnectionComing" = "coven_sync_files::files::Files"
 # One observation of the store's commits, shared by the handle that tells
 # it of each and what it watches for (§4).
 "sqlive::handle::CommitSubscription" = "sqlive::handle::Handle"
@@ -1470,7 +1474,7 @@ tables = [
 # back for removal (§17.3).
 "crates/coven-database/src/file_removals.rs" = ["remove_bytes"]
 # The folder the person picked, which the app's call hands in (§17.3).
-"crates/coven-sync/src/file_device_only.rs" = ["Files::prepare_device_only"]
+"crates/coven-sync/files/src/file_device_only.rs" = ["Files::prepare_device_only"]
 # A device-only call's step that makes a name in the person's folder runs
 # to its end with its record as its own task, though the call is dropped
 # (§17.3).
@@ -1595,54 +1599,54 @@ tables = [
 # its own settings (api.md E14).
 "crates/coven-storage/src/providers/s3_empty.rs" = ["empty_bucket"]
 
-"crates/coven-sync/src/file_read.rs" = ["FileStream::read", "UploadedFile::open"]
+"crates/coven-sync/files/src/file_read.rs" = ["FileStream::read", "UploadedFile::open"]
 # A pin's partial cache file, reopened to go on or checked before it does.
-"crates/coven-sync/src/file_read_partial.rs" = ["UploadedFile::open_writer", "UploadedFile::check_partial"]
+"crates/coven-sync/files/src/file_read_partial.rs" = ["UploadedFile::open_writer", "UploadedFile::check_partial"]
 # Creates a reserved cache file for a pin or an upload's own copy.
-"crates/coven-sync/src/file_cache.rs" = ["FilesInner::create_cache_file"]
-"crates/coven-sync/src/files.rs" = ["Files::new", "Files::read_only", "FilesInner::new"]
+"crates/coven-sync/files/src/file_cache.rs" = ["FilesInner::create_cache_file"]
+"crates/coven-sync/files/src/files.rs" = ["Files::new", "Files::read_only", "FilesInner::new"]
 # The file layer's storage facts, composed with its file owner.
-"crates/coven-sync/src/file_storage.rs" = ["StorageSlot::opened"]
+"crates/coven-sync/files/src/file_storage.rs" = ["StorageSlot::opened"]
 # The writer's copies of the upload settings, composed with its file owner.
-"crates/coven-sync/src/file_upload_settings.rs" = ["UploadSettings::new"]
+"crates/coven-sync/files/src/file_upload_settings.rs" = ["UploadSettings::new"]
 # Made once with the writer's upload settings: the connections its upload
 # runs' attempts use, lane by lane (§17.9).
-"crates/coven-sync/src/file_upload_connections.rs" = ["UploadConnections::new"]
+"crates/coven-sync/files/src/file_upload_connections.rs" = ["UploadConnections::new"]
 # The reason last logged for each subject's failure, which the store's retry
 # waits keep.
-"crates/coven-sync/src/failure_log.rs" = ["FailureLog::new"]
+"crates/coven-sync/base/src/failure_log.rs" = ["FailureLog::new"]
 # One retry schedule per opened installation, injected into every worker and
 # connection; a read-only handle keeps its own in memory.
-"crates/coven-sync/src/retry_waits.rs" = ["RetryWaits::open", "RetryWaits::in_memory"]
+"crates/coven-sync/base/src/retry_waits.rs" = ["RetryWaits::open", "RetryWaits::in_memory"]
 # The app's write's operation steps, one per writer handle, made where its
 # handle is.
-"crates/coven-sync/src/operation_steps.rs" = ["OperationSteps::new"]
+"crates/coven-sync/sequence/src/operation_steps.rs" = ["OperationSteps::new"]
 # What each waiting operation's wait names, one per retry schedule.
-"crates/coven-sync/src/operation_evidence.rs" = ["OperationEvidence::new"]
+"crates/coven-sync/base/src/operation_evidence.rs" = ["OperationEvidence::new"]
 # The person's waiting retries, one per retry schedule.
-"crates/coven-sync/src/retry_answer.rs" = ["RetryRequests::new"]
+"crates/coven-sync/base/src/retry_answer.rs" = ["RetryRequests::new"]
 # The network and retry reports that schedule's owners act on (§6.7).
-"crates/coven-sync/src/network_report.rs" = ["Reports::new"]
-"crates/coven-sync/src/sync_loop.rs" = ["SyncLoop::new"]
+"crates/coven-sync/base/src/network_report.rs" = ["Reports::new"]
+"crates/coven-sync/sequence/src/sync_loop.rs" = ["SyncLoop::new"]
 # One per open store: it keeps the store's watch of the network and follows
 # it in a task of its own, which closing stops (§6.7).
-"crates/coven-sync/src/network_follow.rs" = ["NetworkFollow::start"]
+"crates/coven-sync/base/src/network_follow.rs" = ["NetworkFollow::start"]
 # One sequence state per opened installation, which the store's bootstrap or
 # builder makes and gives to its sequence and storage owners.
-"crates/coven-sync/src/sequence_state.rs" = ["SequenceState::new"]
+"crates/coven-sync/base/src/sequence_state.rs" = ["SequenceState::new"]
 # A join's or a pairing's wait for its next approval poll, reading the
 # intervals the app holds for it, and the persisted delay it keeps (§13.2).
-"crates/coven-sync/src/sequence_join.rs" = ["JoinPoll::new", "ApprovalWaits::new"]
+"crates/coven-sync/sequence/src/sequence_join.rs" = ["JoinPoll::new", "ApprovalWaits::new"]
 # The intervals apps hold for idle passes, one per sequence state, made with
 # it, and for a waiting join's checks, one per join control.
-"crates/coven-sync/src/sync_often.rs" = ["SyncOften::new"]
+"crates/coven-sync/base/src/sync_often.rs" = ["SyncOften::new"]
 # One invite expiry per writer handle, connected or not; the handle's
 # storage owner keeps it and stops it as it closes.
-"crates/coven-sync/src/invite_expiry.rs" = ["InviteExpiry::start"]
+"crates/coven-sync/sequence/src/invite_expiry.rs" = ["InviteExpiry::start"]
 # Credential changes run as owned tasks, so a dropped app future cannot
 # leave custody and the live connection disagreeing. A write of the store's
 # files runs as one too, under the owner closing waits for.
-"crates/coven-sync/src/restore_codes.rs" = [
+"crates/coven-sync/sequence/src/restore_codes.rs" = [
     "RestoreCodes::new",
     "RestoreCodes::replace_member_keys",
     "RestoreCodes::use_access_key",
@@ -1650,18 +1654,18 @@ tables = [
 ]
 # A sign-in's custody: device custody once per opened installation, session
 # custody per completed sign-in until publication (§20.2).
-"crates/coven-sync/src/sign_in.rs" = ["DeviceCredentials::new", "SessionSignIn::new"]
-"crates/coven-sync/src/credential_custody.rs" = ["CredentialKeychains::new"]
+"crates/coven-sync/sequence/src/sign_in.rs" = ["DeviceCredentials::new", "SessionSignIn::new"]
+"crates/coven-sync/sequence/src/credential_custody.rs" = ["CredentialKeychains::new"]
 # The sequence owner composes its file transfers and pass state.
-"crates/coven-sync/src/sequence_sync.rs" = ["SequenceSync::open", "SequenceSync::reconnect"]
+"crates/coven-sync/sequence/src/sequence_sync.rs" = ["SequenceSync::open", "SequenceSync::reconnect"]
 # An operation's call runs as its own task, so a dropped app future cannot
 # abandon a provider request already sent (§11).
-"crates/coven-sync/src/sequence_operations.rs" = [
+"crates/coven-sync/sequence/src/sequence_operations.rs" = [
     "SequenceSync::submit",
     "SequenceSync::settle_operations",
     "SequenceSync::publish_creation",
 ]
-"crates/coven-sync/src/sequence_keys.rs" = ["SequenceSync::run_key"]
+"crates/coven-sync/sequence/src/sequence_keys.rs" = ["SequenceSync::run_key"]
 
 # The development tool's entry point builds the production connector from the
 # app's clock and id source (api.md E14).

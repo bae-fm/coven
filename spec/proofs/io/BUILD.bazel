@@ -20,25 +20,47 @@ build_test(
     size = "small",
 )
 
-# coven-sync's tests against ioRunner.
+# coven-sync-base's tests against ioRunner.
 lean_differential_test(
-    name = "coven-sync_ioRunner",
+    name = "coven-sync-base_ioRunner",
     cases = [
-        "files::tests::cache::retries::io_differential_download",
-        "files::tests::cache::retries::io_differential_read_settles",
-        "files::tests::keep::io_differential_keep",
         "object_input::tests::io_differential_retained_ranges_and_refusal_eviction",
         "retry_waits::tests::io_differential_waiting",
         "connection_retry::tests::io_differential_network_reports",
         "retry_waits::retry_answer::tests::io_differential_retry_answer",
-        "sequence_sync::sequence_retry::tests::io_differential_waiting_evidence",
-        "sequence_sync::sequence_files::tests::io_differential_file_scan",
         "sync_status::tests::io_differential_sync_state",
         "sync_status::tests::io_differential_upload_phase",
     ],
-    package = "crates/coven-sync",
+    package = "crates/coven-sync/base",
     runner = ":ioRunner",
-    tests = "//crates/coven-sync:unit_tests",
+    tests = "//crates/coven-sync/base:unit_tests",
+    variable = "COVEN_IO_LEAN",
+)
+
+# coven-sync-files's tests against ioRunner.
+lean_differential_test(
+    name = "coven-sync-files_ioRunner",
+    cases = [
+        "files::tests::cache::retries::io_differential_download",
+        "files::tests::cache::retries::io_differential_read_settles",
+        "files::tests::keep::io_differential_keep",
+    ],
+    package = "crates/coven-sync/files",
+    runner = ":ioRunner",
+    tests = "//crates/coven-sync/files:unit_tests",
+    variable = "COVEN_IO_LEAN",
+)
+
+# coven-sync-sequence's tests against ioRunner.
+lean_differential_test(
+    name = "coven-sync-sequence_ioRunner",
+    cases = [
+        "sequence_sync::sequence_retry::tests::io_differential_waiting_evidence",
+        "sequence_sync::sequence_files::tests::io_differential_file_scan",
+    ],
+    package = "crates/coven-sync/sequence",
+    runner = ":ioRunner",
+    tests = "//crates/coven-sync/sequence:unit_tests",
     variable = "COVEN_IO_LEAN",
 )
 

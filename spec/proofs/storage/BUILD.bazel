@@ -51,28 +51,28 @@ lean_differential_test(
     variable = "COVEN_CLOCK_LEAN",
 )
 
-# coven-sync's tests against filesRunner.
+# coven-sync-files's tests against filesRunner.
 lean_differential_test(
-    name = "coven-sync_filesRunner",
+    name = "coven-sync-files_filesRunner",
     cases = [
         "files::tests::uploads::differential::st_differential_files",
         "files::tests::status::st_differential_file_status",
     ],
-    package = "crates/coven-sync",
+    package = "crates/coven-sync/files",
     runner = ":filesRunner",
-    tests = "//crates/coven-sync:unit_tests",
+    tests = "//crates/coven-sync/files:unit_tests",
     variable = "COVEN_FILES_LEAN",
 )
 
-# coven-sync's tests against uploadSessionRunner.
+# coven-sync-files's tests against uploadSessionRunner.
 lean_differential_test(
-    name = "coven-sync_uploadSessionRunner",
+    name = "coven-sync-files_uploadSessionRunner",
     cases = [
         "files::tests::abandoned_tests::sessions::upload_sessions_match_the_storage_model",
     ],
-    package = "crates/coven-sync",
+    package = "crates/coven-sync/files",
     runner = ":uploadSessionRunner",
-    tests = "//crates/coven-sync:unit_tests",
+    tests = "//crates/coven-sync/files:unit_tests",
     variable = "COVEN_UPLOAD_SESSION_LEAN",
 )
 

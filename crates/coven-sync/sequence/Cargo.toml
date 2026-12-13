@@ -1,0 +1,43 @@
+[package]
+name = "coven-sync-sequence"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[features]
+test-utils = ["coven-database/test-utils", "coven-foundation/test-utils", "coven-sync-base/test-utils", "coven-sync-files/test-utils", "coven-sync-objects/test-utils"]
+
+[dependencies]
+async-trait.workspace = true
+futures-util.workspace = true
+serde = { workspace = true, features = ["derive"] }
+serde_json.workspace = true
+tokio = { workspace = true, features = ["rt", "sync", "time", "macros"] }
+coven-foundation.workspace = true
+coven-crypto.workspace = true
+coven-merge.workspace = true
+coven-format.workspace = true
+coven-database.workspace = true
+coven-storage.workspace = true
+tracing.workspace = true
+zeroize.workspace = true
+coven-sync-base.workspace = true
+coven-sync-files.workspace = true
+coven-sync-objects.workspace = true
+
+[dev-dependencies]
+coven-merge = { workspace = true, features = ["test-utils"] }
+coven-crypto = { workspace = true, features = ["test-utils"] }
+coven-database = { workspace = true, features = ["test-utils"] }
+coven-storage = { workspace = true, features = ["test-utils"] }
+coven-foundation = { workspace = true, features = ["test-utils"] }
+coven-sync-base = { workspace = true, features = ["test-utils"] }
+coven-sync-files = { workspace = true, features = ["test-utils"] }
+coven-sync-objects = { workspace = true, features = ["test-utils"] }
+tokio = { workspace = true, features = ["rt-multi-thread", "macros", "time"] }
+tempfile.workspace = true
+uuid.workspace = true
+axum.workspace = true
+
+[lints]
+workspace = true

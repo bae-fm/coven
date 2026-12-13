@@ -1,0 +1,869 @@
+use super::*;
+use crate::test_support::account;
+use crate::test_support::invite;
+use crate::test_support::key;
+use crate::test_support::member;
+use crate::test_support::share;
+use crate::test_support::Household;
+use crate::test_support::Projection;
+use coven_crypto::{CircleKey, StoreKey};
+use coven_database::{StoreCircle, StoreMember};
+use coven_format::{admin::MemberRole, sealed_key::CopyBox};
+use coven_foundation::id_source::StoreId;
+use coven_merge::slot;
+use std::collections::BTreeSet;
+
+/// What `member`'s admission recorded: no name, and a circle of the same id.
+fn joined(member: MemberId) -> coven_database::Joined {
+    coven_database::Joined { person: None, circle: CircleId(member.0) }
+}
+
+fn copy(history: &mut History, ring: &StoreKeyring, slot: u64, routing: KeyCopyPrefix) {
+    let path = coven_format::path::ObjectPath::slot(
+        StoreId(uuid::Uuid::from_u128(1)),
+        std::num::NonZeroU64::new(slot).unwrap(),
+    );
+    let outer = key(90);
+    let format = coven_format::FormatVersion::CURRENT;
+    let context =
+        SlotObjectPrefix::copy_context(format, outer, BoxPlace::KeyCopy, &routing).unwrap();
+    let sealed = match routing.audience {
+        Audience::Store => coven_crypto::seal_store_key(
+            ring.store_key(routing.key).unwrap(),
+            &routing.sealing,
+            path.as_str(),
+            &context,
+        )
+        .unwrap(),
+        Audience::Circle(circle) => coven_crypto::seal_circle_key(
+            ring.circle_key(circle, routing.key).unwrap(),
+            &routing.sealing,
+            path.as_str(),
+            &context,
+        )
+        .unwrap(),
+    };
+    history.copies.push(KeyCopy {
+        path,
+        format,
+        key: outer,
+        place: BoxPlace::KeyCopy,
+        copy: CopyBox { routing, sealed },
+    });
+}
+
+/// Every key mask and prefix of one `mode`'s history, in one Lean process.
+fn key_selection_matches_lean(mode: usize) {
+    let circle = CircleId(uuid::Uuid::from_u128(1));
+    let unused_circle = CircleId(uuid::Uuid::from_u128(2));
+    let keys = [
+        (Audience::Store, key(90)),
+        (Audience::Store, key(10)),
+        (Audience::Circle(circle), key(80)),
+        (Audience::Circle(circle), key(20)),
+    ];
+    let ana = coven_format::test_utils::keys_from_seed(1).public_keys();
+    let ben = coven_format::test_utils::keys_from_seed(2).public_keys();
+    let replaced = coven_format::test_utils::keys_from_seed(3).public_keys();
+    let candidate = coven_format::test_utils::keys_from_seed(4).public_keys();
+    let mut material = StoreKeyring::new(StoreKey::from_bytes(key(90), [1; 32]));
+    material.insert_store_key(StoreKey::from_bytes(key(10), [2; 32])).unwrap();
+    material.insert_circle_key(CircleKey::from_bytes(circle, key(80), [3; 32])).unwrap();
+    material.insert_circle_key(CircleKey::from_bytes(circle, key(20), [4; 32])).unwrap();
+    material.insert_store_key(StoreKey::from_bytes(key(30), [5; 32])).unwrap();
+    let mut cases = Vec::new();
+    {
+        let mut history = History::default();
+        for (id, public) in [(member(1), ana), (member(2), ben)] {
+            history.state.members.insert(
+                id,
+                StoreMember {
+                    keys: public,
+                    keys_by: DeviceId(1),
+                    access: Some(coven_sync_base::test_support::access("fixture")),
+                    role: MemberRole::Member,
+                    removed: id == member(2) && matches!(mode, 1 | 4),
+                    joined: joined(id),
+                },
+            );
+        }
+        if mode == 2 {
+            history.state.members.get_mut(&member(2)).unwrap().keys = replaced;
+        }
+        history.state.circles.insert(
+            circle,
+            StoreCircle {
+                name: "Circle".into(),
+                members: if mode == 5 {
+                    BTreeSet::from([member(1)])
+                } else {
+                    BTreeSet::from([member(1), member(2)])
+                },
+                base: 0,
+            },
+        );
+        history.state.circles.insert(
+            unused_circle,
+            StoreCircle { name: "No introduction".into(), members: BTreeSet::new(), base: 0 },
+        );
+        for (index, (audience, id)) in keys.iter().enumerate() {
+            history.introductions.push(Introduction {
+                slot: slot(if index == 0 { 1 } else { 2 * index as u64 + 2 }),
+                audience: audience.clone(),
+                key: *id,
+                hash: coven_sync_base::write_seal::held(&material, audience, *id)
+                    .map(|held| held.hash())
+                    .unwrap(),
+            });
+            let recipient = if mode == 3 && index % 2 == 1 {
+                member(3)
+            } else if mode == 4 || index % 2 == 1 {
+                member(2)
+            } else {
+                member(1)
+            };
+            copy(
+                &mut history,
+                &material,
+                if index == 0 { 2 } else { 2 * index as u64 + 1 },
+                KeyCopyPrefix {
+                    audience: audience.clone(),
+                    key: *id,
+                    member: recipient,
+                    sealing: if recipient == member(1) {
+                        ana.sealing
+                    } else if recipient == member(3) {
+                        candidate.sealing
+                    } else {
+                        ben.sealing
+                    },
+                },
+            );
+        }
+        copy(
+            &mut history,
+            &material,
+            9,
+            KeyCopyPrefix {
+                audience: Audience::Store,
+                key: key(30),
+                member: member(1),
+                sealing: ana.sealing,
+            },
+        );
+        let duplicate = history.copies[1].route().clone();
+        copy(&mut history, &material, 10, duplicate);
+        if matches!(mode, 6 | 7) {
+            let mut repeated = history.introductions[0].clone();
+            repeated.slot = slot(11);
+            if mode == 7 {
+                repeated.hash = [99; 32];
+            }
+            history.introductions.push(repeated);
+        }
+        let through = if matches!(mode, 6 | 7) { 11 } else { 10 };
+        for mask in 0..16 {
+            // An unrelated tentative store key allows an empty accepted custody set.
+            let mut ring = StoreKeyring::new(material.store_key(key(30)).unwrap().clone());
+            for (index, (audience, id)) in keys.iter().enumerate() {
+                if mask & (1 << index) != 0 {
+                    match audience {
+                        Audience::Store => ring
+                            .insert_store_key(if mode == 8 && index == 1 {
+                                StoreKey::from_bytes(*id, [99; 32])
+                            } else {
+                                material.store_key(*id).unwrap().clone()
+                            })
+                            .unwrap(),
+                        Audience::Circle(c) => ring
+                            .insert_circle_key(material.circle_key(*c, *id).unwrap().clone())
+                            .unwrap(),
+                    }
+                }
+            }
+            let projection = Projection::new(&history, &ring);
+            for writer in [member(1), member(2)] {
+                let input = projection.input(&history, &ring, writer, through);
+                cases.push(coven_sync_base::test_support::LeanCase {
+                    actual: projection.result(&history, &ring, writer),
+                    label: format!("mode {mode}, mask {mask}, writer {writer}"),
+                    input,
+                });
+            }
+        }
+        // Copy-before-introduction and creation-before-copy prefixes, including
+        // unaccepted custody and conflicting commitments, use the same selector.
+        for end in 0..=through {
+            let mut prefix = history.clone();
+            prefix.introductions.retain(|i| i.slot.get() <= end);
+            prefix.copies.retain(|c| c.path.slot_number().unwrap().get() <= end);
+            let projection = Projection::new(&history, &material);
+            let input = projection.input(&prefix, &material, member(1), end);
+            cases.push(coven_sync_base::test_support::LeanCase {
+                actual: projection.result(&prefix, &material, member(1)),
+                label: format!("mode {mode}, prefix {end}"),
+                input,
+            });
+        }
+    }
+    coven_sync_base::test_support::assert_lean_agrees(cases);
+}
+
+coven_sync_base::lean_test_cases! {
+    sequence_key_selection_0_matches_lean(0) => key_selection_matches_lean;
+    sequence_key_selection_1_matches_lean(1) => key_selection_matches_lean;
+    sequence_key_selection_2_matches_lean(2) => key_selection_matches_lean;
+    sequence_key_selection_3_matches_lean(3) => key_selection_matches_lean;
+    sequence_key_selection_4_matches_lean(4) => key_selection_matches_lean;
+    sequence_key_selection_5_matches_lean(5) => key_selection_matches_lean;
+    sequence_key_selection_6_matches_lean(6) => key_selection_matches_lean;
+    sequence_key_selection_7_matches_lean(7) => key_selection_matches_lean;
+    sequence_key_selection_8_matches_lean(8) => key_selection_matches_lean;
+}
+
+/// A key's holders are the other current members with a copy of it sealed to
+/// their current sealing key: a copy sealed to a pair the member has replaced
+/// holds nothing, nor does a removed member's, and a member that left the
+/// key's audience still holds it. Each holder lists its active devices (§12.1).
+#[test]
+fn key_holders_are_the_current_members_with_a_copy_for_their_current_pair() {
+    let circle = CircleId(uuid::Uuid::from_u128(1));
+    let gifts = Audience::Circle(circle);
+    let pairs: Vec<_> =
+        (1..=6).map(|seed| coven_format::test_utils::keys_from_seed(seed).public_keys()).collect();
+    let retired = coven_format::test_utils::keys_from_seed(7).public_keys();
+    let mut material = StoreKeyring::new(StoreKey::from_bytes(key(90), [1; 32]));
+    material.insert_circle_key(CircleKey::from_bytes(circle, key(20), [4; 32])).unwrap();
+    let mut history = History::default();
+    for (index, public) in pairs.iter().enumerate() {
+        let id = member(index as u128 + 1);
+        history.state.members.insert(
+            id,
+            StoreMember {
+                keys: *public,
+                keys_by: DeviceId(1),
+                access: Some(coven_sync_base::test_support::access("fixture")),
+                role: MemberRole::Member,
+                // Member 6 was removed.
+                removed: index == 5,
+                joined: joined(id),
+            },
+        );
+    }
+    // Ana (1) asks, Ben (2) and Dan (4) read Gifts; Carol (3) left it; Erin (5)
+    // holds only a copy sealed to the pair she replaced.
+    history.state.circles.insert(
+        circle,
+        StoreCircle {
+            name: "Gifts".into(),
+            members: BTreeSet::from([member(1), member(2), member(4)]),
+            base: 0,
+        },
+    );
+    history.state.members.get_mut(&member(5)).unwrap().keys = pairs[4];
+    let device = |id: u64, owner: u128, name: &str, state| {
+        (
+            DeviceId(id),
+            coven_database::StoreDevice { member: member(owner), name: name.into(), state },
+        )
+    };
+    use coven_database::DeviceState::{Active, Removed};
+    history.state.devices.extend([
+        device(1, 1, "Ana's phone", Active),
+        device(2, 2, "Ben's phone", Active),
+        device(3, 2, "Ben's laptop", Active),
+        device(4, 2, "Ben's old phone", Removed),
+        device(5, 3, "Carol's phone", Active),
+    ]);
+    let sealed_to = |member: MemberId, sealing| KeyCopyPrefix {
+        audience: gifts.clone(),
+        key: key(20),
+        member,
+        sealing,
+    };
+    copy(&mut history, &material, 2, sealed_to(member(2), pairs[1].sealing));
+    copy(&mut history, &material, 3, sealed_to(member(3), pairs[2].sealing));
+    copy(&mut history, &material, 4, sealed_to(member(5), retired.sealing));
+    copy(&mut history, &material, 5, sealed_to(member(6), pairs[5].sealing));
+    copy(&mut history, &material, 6, sealed_to(member(1), pairs[0].sealing));
+
+    let holders = history.key_holders(&gifts, key(20), member(1));
+    let named = |holder: &KeyHolder| {
+        (
+            holder.member,
+            holder.reads_audience,
+            holder.devices.iter().map(|device| device.name.clone()).collect::<Vec<_>>(),
+        )
+    };
+    assert_eq!(
+        holders.iter().map(named).collect::<Vec<_>>(),
+        [
+            (member(2), true, vec!["Ben's phone".to_string(), "Ben's laptop".to_string()]),
+            (member(3), false, vec!["Carol's phone".to_string()]),
+        ]
+    );
+    // The asker is never its own holder, and a key nobody holds has none.
+    assert!(history.key_holders(&gifts, key(21), member(1)).is_empty());
+    assert_eq!(
+        history
+            .key_holders(&gifts, key(20), member(2))
+            .iter()
+            .map(|h| h.member)
+            .collect::<Vec<_>>(),
+        [member(1), member(3)]
+    );
+}
+
+/// A device's removal, or its member's, stops it for good; so does a reset
+/// registering another installation in its place. The other devices go on
+/// (§14.1).
+#[test]
+fn removal_and_replacement_stop_a_device_for_good() {
+    let mut removed = Household::new();
+    let ben = removed.ben;
+    let at = removed.entry(2, ben, StoreChange::RemoveDevice { device: DeviceId(3) });
+    assert_eq!(
+        removed.history.gone_for_good(DeviceId(3)),
+        Some((at, DeviceStop::Removed(coven_database::Removal::Device)))
+    );
+    assert_eq!(removed.history.gone_for_good(DeviceId(1)), None);
+    assert_eq!(removed.history.gone_for_good(DeviceId(2)), None);
+
+    let mut left = Household::new();
+    let (ana, ben) = (left.ana, left.ben);
+    let at = left.entry(2, ben, StoreChange::RemoveMember { member: ana });
+    for device in [DeviceId(1), DeviceId(3)] {
+        assert_eq!(
+            left.history.gone_for_good(device),
+            Some((at, DeviceStop::Removed(coven_database::Removal::Member)))
+        );
+    }
+    assert_eq!(left.history.gone_for_good(DeviceId(2)), None);
+
+    let mut reset = Household::new();
+    let at = reset.entry(
+        4,
+        ana,
+        StoreChange::AddDevice { name: "Ana's phone".into(), replaces: Some(DeviceId(1)) },
+    );
+    assert_eq!(reset.history.gone_for_good(DeviceId(1)), Some((at, DeviceStop::Replaced)));
+    assert_eq!(reset.history.gone_for_good(DeviceId(4)), None);
+    // A device history never added isn't gone: there is nothing of it to end.
+    assert_eq!(reset.history.gone_for_good(DeviceId(9)), None);
+}
+
+/// Ana's phone replaces her keys: it holds the new pair, so it goes on, and
+/// her laptop, added before and holding only the old pair, is gone for good.
+/// A device added after the replacement registered with the new pair, so the
+/// replacement doesn't stop it (§12.3, §14.1).
+#[test]
+fn a_member_key_replacement_stops_only_her_other_devices_added_before_it() {
+    let mut household = Household::new();
+    let ana = household.ana;
+    let at = household.replace_anas_keys(1, 5);
+    assert_eq!(household.history.gone_for_good(DeviceId(1)), None);
+    assert_eq!(
+        household.history.gone_for_good(DeviceId(3)),
+        Some((at, DeviceStop::MemberKeysReplaced))
+    );
+    assert_eq!(household.history.gone_for_good(DeviceId(2)), None);
+    household.entry(1, ana, StoreChange::RemoveDevice { device: DeviceId(3) });
+    household.entry(5, ana, StoreChange::AddDevice { name: "Ana's tablet".into(), replaces: None });
+    // The first entry that stopped the laptop is what stopped it.
+    assert_eq!(
+        household.history.gone_for_good(DeviceId(3)),
+        Some((at, DeviceStop::MemberKeysReplaced))
+    );
+    assert_eq!(household.history.gone_for_good(DeviceId(5)), None);
+}
+
+/// Ana's phone recovers Ben on a new phone, device 6: the admission rebinds
+/// his pair, records his new S3 key and registers the phone, so his old
+/// phone, added before and holding only the old pair, is gone for good, and
+/// the new one isn't (§13.2, §14.1, §14.3).
+#[test]
+fn a_recovery_stops_the_members_earlier_devices_but_not_the_one_it_registers() {
+    let mut household = Household::new();
+    let (ana, ben) = (household.ana, household.ben);
+    let expected = household.history.state.members[&ben].keys;
+    let keys = coven_format::test_utils::keys_from_seed(6).public_keys();
+    let new_key = coven_sync_base::test_support::access("ben-new");
+    let recovery = StoreChange::RecoverMember {
+        member: ben,
+        expected,
+        keys,
+        access: Some(new_key.clone()),
+        device: DeviceId(6),
+        device_name: "Ben's new phone".into(),
+        circle: coven_sync_base::test_support::effects::circle(6),
+    };
+    // Access of the other kind than creation's is refused, as set-access's is.
+    let mut by_account = recovery.clone();
+    if let StoreChange::RecoverMember { access, .. } = &mut by_account {
+        *access = Some(account("ben@example.org"));
+    }
+    assert_eq!(household.check(1, ana, by_account).err(), Some(OperationRejection::NotAllowed));
+    let at = household.entry(1, ana, recovery.clone());
+    assert_eq!(
+        household.history.gone_for_good(DeviceId(2)),
+        Some((at, DeviceStop::MemberKeysReplaced))
+    );
+    assert_eq!(household.history.gone_for_good(DeviceId(6)), None);
+    assert_eq!(household.history.state.devices[&DeviceId(6)].member, ben);
+    assert_eq!(household.history.state.members[&ben].keys, keys);
+    assert_eq!(household.history.state.members[&ben].access, Some(new_key));
+    // Repeating it is already done; another device or an old pair isn't.
+    assert!(household.check(1, ana, recovery.clone()).unwrap().is_none());
+    let StoreChange::RecoverMember { member, keys, .. } = recovery else { unreachable!() };
+    assert_eq!(
+        household
+            .check(
+                1,
+                ana,
+                StoreChange::RecoverMember {
+                    member,
+                    expected,
+                    keys: coven_format::test_utils::keys_from_seed(7).public_keys(),
+                    access: None,
+                    device: DeviceId(7),
+                    device_name: "Ben's other phone".into(),
+                    circle: coven_sync_base::test_support::effects::circle(7),
+                },
+            )
+            .err(),
+        Some(OperationRejection::MemberKeysChanged(ben))
+    );
+    assert_eq!(
+        household
+            .check(
+                1,
+                ana,
+                StoreChange::RecoverMember {
+                    member,
+                    expected: keys,
+                    keys: coven_format::test_utils::keys_from_seed(7).public_keys(),
+                    access: None,
+                    device: DeviceId(3),
+                    device_name: "Ana's laptop".into(),
+                    circle: coven_sync_base::test_support::effects::circle(7),
+                },
+            )
+            .err(),
+        Some(OperationRejection::TargetGone(coven_database::EntryTarget::Device(DeviceId(3))))
+    );
+}
+
+/// Ana's account holds Household. Moving her access to another account
+/// would leave the folder in an account no member reaches storage through,
+/// and nobody could share it or take sharing back, so it is refused; her
+/// own account spelled another way changes nothing. Ben moves his own
+/// access freely (§14.2, §20.9, format.md D6).
+#[test]
+fn the_owner_cannot_move_her_access_off_the_account_that_holds_the_store() {
+    let household = Household::shared();
+    let (ana, ben) = (household.ana, household.ben);
+    let set = |member, email| StoreChange::SetAccess { member, access: account(email) };
+    for device in [1, 3] {
+        assert_eq!(
+            household.check(device, ana, set(ana, "ana@work.example")).err(),
+            Some(OperationRejection::StoreOwner)
+        );
+    }
+    assert!(household.check(1, ana, set(ana, " ANA@example.org")).unwrap().is_none());
+    assert!(household.check(2, ben, set(ben, "ben@work.example")).unwrap().is_some());
+}
+
+/// On S3 no account holds the store: Ana, who made it, replaces her key as
+/// any member does (§14.3).
+#[test]
+fn an_s3_store_creator_replaces_her_key() {
+    let household = Household::new();
+    let ana = household.ana;
+    let change = StoreChange::SetAccess {
+        member: ana,
+        access: coven_sync_base::test_support::access("ana-2"),
+    };
+    assert!(household.check(1, ana, change).unwrap().is_some());
+}
+
+/// Every member reaches a store the way its creation does: from a provider
+/// account where an account holds it, with an S3 key on S3. An entry giving
+/// a member the other kind of access is refused. Without the rule, an admin
+/// recorded with an S3 key on Household's Dropbox folder would count as the
+/// store's owner (§10.3, format.md D6).
+#[test]
+fn a_member_reaches_the_store_with_the_access_kind_it_was_created_with() {
+    let carol = member(3);
+    let add = |access| StoreChange::AdmitMember {
+        member: carol,
+        keys: coven_format::test_utils::keys_from_seed(3).public_keys(),
+        role: MemberRole::Admin,
+        access,
+        device: DeviceId(4),
+        device_name: "Carol's phone".into(),
+        person: "Person".into(),
+        circle: coven_sync_base::test_support::effects::circle(3),
+    };
+    let s3 = coven_sync_base::test_support::access;
+    let shared = Household::shared();
+    let (ana, ben) = (shared.ana, shared.ben);
+    for (device, author, change) in [
+        (1, ana, add(s3("carol"))),
+        (2, ben, StoreChange::SetAccess { member: ben, access: s3("ben") }),
+    ] {
+        assert_eq!(
+            shared.check(device, author, change.clone()).err(),
+            Some(OperationRejection::NotAllowed),
+            "{change:?}"
+        );
+    }
+    let household = Household::new();
+    let (ana, ben) = (household.ana, household.ben);
+    for (device, author, change) in [
+        (1, ana, add(account("carol@example.org"))),
+        (1, ana, StoreChange::SetAccess { member: ana, access: account("ana@example.org") }),
+        (2, ben, StoreChange::SetAccess { member: ben, access: account("ben@example.org") }),
+    ] {
+        assert_eq!(
+            household.check(device, author, change.clone()).err(),
+            Some(OperationRejection::NotAllowed),
+            "{change:?}"
+        );
+    }
+    assert!(shared.check(1, shared.ana, add(account("carol@example.org"))).unwrap().is_some());
+    assert!(household.check(1, household.ana, add(s3("carol"))).unwrap().is_some());
+}
+
+/// Set-access changes its author's own access, or, for an admin, another
+/// member's S3 key; and the member it names must be active (format.md D6).
+#[test]
+fn set_access_names_an_active_member_and_only_an_admin_sets_anothers_key() {
+    let mut household = Household::new();
+    let (ana, ben, carol) = (household.ana, household.ben, member(3));
+    let key = |name: &str| coven_sync_base::test_support::access(name);
+    household.entry(
+        1,
+        ana,
+        StoreChange::AdmitMember {
+            member: carol,
+            keys: coven_format::test_utils::keys_from_seed(3).public_keys(),
+            role: MemberRole::Member,
+            access: key("carol"),
+            device: DeviceId(4),
+            device_name: "Carol's phone".into(),
+            person: "Person".into(),
+            circle: coven_sync_base::test_support::effects::circle(3),
+        },
+    );
+    let set = |member, name: &str| StoreChange::SetAccess { member, access: key(name) };
+
+    // An admin sets another member's key; a member sets her own.
+    assert!(household.check(1, ana, set(carol, "carol-2")).unwrap().is_some());
+    assert!(household.check(4, carol, set(carol, "carol-2")).unwrap().is_some());
+    // A member who is not an admin cannot set another's.
+    for target in [ana, ben] {
+        assert_eq!(
+            household.check(4, carol, set(target, "taken")).err(),
+            Some(OperationRejection::NotAllowed)
+        );
+    }
+    // A member who left cannot be named.
+    household.entry(1, ana, StoreChange::RemoveMember { member: carol });
+    assert_eq!(
+        household.check(1, ana, set(carol, "carol-3")).err(),
+        Some(OperationRejection::TargetGone(coven_database::EntryTarget::Member(carol)))
+    );
+}
+
+/// A rotation introduces a key for an audience and nothing else: the store's
+/// members and devices and the circle's members stay as they were (format.md
+/// D6).
+#[test]
+fn a_rotation_changes_no_membership() {
+    let mut household = Household::new();
+    let (ana, ben) = (household.ana, household.ben);
+    let gifts = CircleId(uuid::Uuid::from_u128(7));
+    household.entry(
+        1,
+        ana,
+        StoreChange::CreateCircle {
+            circle: gifts,
+            name: "Gifts".into(),
+            breaking_version: 0,
+            key: key(91),
+            key_hash: [2; 32],
+        },
+    );
+    household.entry(1, ana, StoreChange::AddCircleMember { circle: gifts, member: ben });
+    for (n, audience) in [Audience::Store, Audience::Circle(gifts)].into_iter().enumerate() {
+        let before = household.history.state.clone();
+        household.entry(
+            1,
+            ana,
+            StoreChange::RotateKey { audience, key: key(100 + n as u128), key_hash: [3; 32] },
+        );
+        let after = &household.history.state;
+        assert_eq!(after.members, before.members);
+        assert_eq!(after.devices, before.devices);
+        assert_eq!(after.circles[&gifts].members, before.circles[&gifts].members);
+    }
+}
+
+/// Ana's phone shares Household with Carol for an invite, and her laptop
+/// for another. The account stays meant to be shared while either share is
+/// open: the phone's ends when Ben removes the phone, the laptop's when the
+/// laptop ends it. Accounts compare without case (§13.2, §14.2).
+#[test]
+fn an_invite_share_counts_until_it_ends_or_its_device_is_gone_for_good() {
+    let mut household = Household::shared();
+    let (ana, ben) = (household.ana, household.ben);
+    assert!(!household.history.account_intended("carol@example.org"));
+    household.entry(1, ana, share(1, "Carol@example.org"));
+    assert!(household.history.account_intended("carol@example.org"));
+    household.entry(3, ana, share(2, "carol@example.org"));
+    household.entry(2, ben, StoreChange::RemoveDevice { device: DeviceId(1) });
+    assert!(household.history.account_intended("carol@example.org"));
+    household.entry(3, ana, StoreChange::EndInviteShare { invite: invite(2) });
+    assert!(!household.history.account_intended("carol@example.org"));
+}
+
+/// Only a device of the member whose account holds the store records a
+/// share, once for each invite, and only that device ends it. Recording it
+/// again, or ending it again, changes nothing (§13.2, format.md D6).
+#[test]
+fn only_the_owners_device_records_an_invite_share_and_only_it_ends_it() {
+    let mut household = Household::shared();
+    let (ana, ben) = (household.ana, household.ben);
+    // Ben is an admin, but his account doesn't hold the store.
+    assert_eq!(
+        household.check(2, ben, share(1, "carol@example.org")).err(),
+        Some(OperationRejection::NotAllowed)
+    );
+    household.entry(1, ana, share(1, "carol@example.org"));
+    assert!(household.check(1, ana, share(1, "CAROL@example.org")).unwrap().is_none());
+    for (device, change) in [
+        (3, share(1, "carol@example.org")),
+        (1, share(1, "dan@example.org")),
+        (3, StoreChange::EndInviteShare { invite: invite(1) }),
+        (1, StoreChange::EndInviteShare { invite: invite(9) }),
+    ] {
+        assert_eq!(
+            household.check(device, ana, change.clone()).err(),
+            Some(OperationRejection::NotAllowed),
+            "{change:?}"
+        );
+    }
+    household.entry(1, ana, StoreChange::EndInviteShare { invite: invite(1) });
+    assert!(household
+        .check(1, ana, StoreChange::EndInviteShare { invite: invite(1) })
+        .unwrap()
+        .is_none());
+    // An ended invite's id is never shared again.
+    assert_eq!(
+        household.check(1, ana, share(1, "carol@example.org")).err(),
+        Some(OperationRejection::NotAllowed)
+    );
+}
+
+/// On S3 nothing is shared with accounts, so no invite records a share
+/// (§14.3).
+#[test]
+fn an_s3_store_records_no_invite_share() {
+    let household = Household::new();
+    let ana = household.ana;
+    assert_eq!(
+        household.check(1, ana, share(1, "carol@example.org")).err(),
+        Some(OperationRejection::NotAllowed)
+    );
+}
+
+/// An admin entry is signed with its member's key as of the state before its
+/// slot: the key an earlier replacement retired verifies nothing from the
+/// slot on (§10.2).
+#[test]
+fn an_admin_entry_is_signed_with_its_members_key_as_of_the_state_before_its_slot() {
+    let mut household = Household::new();
+    let ana = household.ana;
+    let signer = |household: &Household, after| {
+        let header = SlotHeader { device: DeviceId(1), claim: after + 1, author: ana, after };
+        household.history.signer(&header, None).unwrap()
+    };
+    let original = coven_format::test_utils::keys_from_seed(1).public_keys().signing;
+    let replacement = coven_format::test_utils::keys_from_seed(5).public_keys().signing;
+    assert_eq!(signer(&household, household.slots), original);
+
+    let at = household.replace_anas_keys(1, 5);
+    assert_eq!(signer(&household, at.get() - 1), original);
+    assert_eq!(signer(&household, at.get()), replacement);
+    assert_ne!(signer(&household, at.get()), original);
+}
+
+/// An admin entry's device is active, or is the fresh device the entry
+/// registers: a removed device of an active member authors nothing, and a
+/// device already in the state can't register again (§10.2).
+#[test]
+fn an_admin_entry_needs_an_active_authoring_device() {
+    let mut household = Household::new();
+    let ana = household.ana;
+    household.entry(1, ana, StoreChange::RemoveDevice { device: DeviceId(3) });
+    let rename = || StoreChange::RenameStore { name: "Renamed".into() };
+
+    assert_eq!(household.check(3, ana, rename()).err(), Some(OperationRejection::NotAllowed));
+    assert!(household.check(1, ana, rename()).unwrap().is_some());
+
+    let register = || StoreChange::AddDevice { name: "Ana's tablet".into(), replaces: None };
+    assert!(household.check(9, ana, register()).unwrap().is_some());
+    assert_eq!(
+        household.check(3, ana, register()).err(),
+        Some(OperationRejection::TargetGone(coven_database::EntryTarget::Device(DeviceId(3))))
+    );
+}
+
+/// A copy of the newest store key to Ben lands in a slot after his removal,
+/// whoever sent it. On Ana's next read that key is exposed, so her new data
+/// goes to the older key no copy reached him with (§12.2).
+#[test]
+fn a_late_copy_to_a_removed_member_exposes_its_key_on_the_next_read() {
+    let ana = coven_format::test_utils::keys_from_seed(1).public_keys();
+    let ben = coven_format::test_utils::keys_from_seed(2).public_keys();
+    let mut material = StoreKeyring::new(StoreKey::from_bytes(key(90), [1; 32]));
+    material.insert_store_key(StoreKey::from_bytes(key(10), [2; 32])).unwrap();
+    let mut history = History::default();
+    for (id, public, removed) in [(member(1), ana, false), (member(2), ben, true)] {
+        history.state.members.insert(
+            id,
+            StoreMember {
+                keys: public,
+                keys_by: DeviceId(1),
+                access: Some(coven_sync_base::test_support::access("fixture")),
+                role: MemberRole::Member,
+                removed,
+                joined: joined(id),
+            },
+        );
+    }
+    let to_ana = |id| KeyCopyPrefix {
+        audience: Audience::Store,
+        key: id,
+        member: member(1),
+        sealing: ana.sealing,
+    };
+    for (number, id) in [(1, key(90)), (3, key(10))] {
+        history.introductions.push(Introduction {
+            slot: slot(number + 1),
+            audience: Audience::Store,
+            key: id,
+            hash: material.store_key(id).unwrap().hash(),
+        });
+        copy(&mut history, &material, number, to_ana(id));
+    }
+    let sending =
+        |history: &History| history.sending_key(&material, member(1), &Audience::Store).unwrap();
+    assert!(!history.exposed(&Audience::Store, key(10)));
+    assert_eq!(sending(&history), key(10));
+
+    copy(
+        &mut history,
+        &material,
+        7,
+        KeyCopyPrefix {
+            audience: Audience::Store,
+            key: key(10),
+            member: member(2),
+            sealing: ben.sealing,
+        },
+    );
+    assert!(history.exposed(&Audience::Store, key(10)));
+    assert!(!history.exposed(&Audience::Store, key(90)));
+    assert_eq!(sending(&history), key(90));
+}
+
+/// Ana announces a raise of Gifts and a reset of it, and Ben deletes Gifts
+/// before either entry lands. Every device reads those entries after the
+/// deletion and refuses them as aimed at a gone target, so they change
+/// nothing; each consumes its slot as any refused entry does (§10.4,
+/// §15.9).
+#[test]
+fn a_raise_or_reset_of_a_deleted_circle_finds_its_target_gone() {
+    let mut household = Household::new();
+    let (ana, ben) = (household.ana, household.ben);
+    let gifts = CircleId(uuid::Uuid::from_u128(40));
+    household.entry(
+        1,
+        ana,
+        StoreChange::CreateCircle {
+            circle: gifts,
+            name: "Gifts".into(),
+            breaking_version: 0,
+            key: key(91),
+            key_hash: [2; 32],
+        },
+    );
+    household.entry(1, ana, StoreChange::AddCircleMember { circle: gifts, member: ben });
+    let mut announce = |purpose| {
+        household.slots += 1;
+        let slot = slot(household.slots);
+        household.history.announcements.insert(
+            slot,
+            SnapshotAnnouncement {
+                snapshot: coven_format::admin::SnapshotId {
+                    audience: Audience::Circle(gifts),
+                    device: DeviceId(1),
+                    number: slot.get(),
+                },
+                covers: slot.get() - 1,
+                breaking_version: 0,
+                purpose,
+                digest: [slot.get() as u8; 32],
+            },
+        );
+        slot
+    };
+    let raise = announce(coven_format::sequence::Purpose::Raise(2));
+    let reset = announce(coven_format::sequence::Purpose::Reset);
+    household.entry(2, ben, StoreChange::DeleteCircle { circle: gifts });
+    for change in [
+        StoreChange::RaiseSchema { version: 2, announcement: raise },
+        StoreChange::Reset { announcement: reset },
+    ] {
+        assert_eq!(
+            household.check(1, ana, change.clone()).err(),
+            Some(OperationRejection::TargetGone(coven_database::EntryTarget::Circle(gifts))),
+            "{change:?}"
+        );
+    }
+}
+
+#[test]
+fn a_floor_keeps_the_schema_and_reset_selected_at_its_own_prefix() {
+    let mut history = History::default();
+    let ordinary = SnapshotAnnouncement {
+        snapshot: coven_format::admin::SnapshotId {
+            audience: Audience::Store,
+            device: DeviceId(1),
+            number: 1,
+        },
+        purpose: Purpose::Ordinary,
+        covers: 10,
+        breaking_version: 0,
+        digest: [7; 32],
+    };
+    let prepared = SnapshotAnnouncement {
+        snapshot: coven_format::admin::SnapshotId { number: 2, ..ordinary.snapshot.clone() },
+        purpose: Purpose::Reset,
+        covers: 12,
+        breaking_version: 0,
+        digest: [8; 32],
+    };
+    history.boundaries.push(coven_database::BoundaryCoverage {
+        boundary: coven_database::Boundary::Reset {
+            entry: slot(15),
+            snapshot: prepared.snapshot.clone(),
+        },
+        included: 12,
+    });
+    assert!(history.usable_at(&ordinary, 11));
+    assert!(!history.usable_at(&prepared, 11));
+    assert!(!history.usable_at(&ordinary, 15));
+    assert!(history.usable_at(&prepared, 15));
+}
