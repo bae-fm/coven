@@ -47,13 +47,10 @@ impl StreamCapture {
         transaction: &mut WriteTransaction<'_, P>,
     ) -> Result<Self, PolicyError<P>> {
         let recorded = Arc::new(Mutex::new(transaction.within(|database| {
-            Ok::<_, PolicyError<P>>(match &database.observation {
-                Some(_) => {
+            Ok::<_, PolicyError<P>>(match database.observation() {
+                Some(observation) => {
                     let shapes = database.table_shapes()?;
-                    let scoped = match &database.handle {
-                        Some(handle) => ImageColumns::kept(&shapes, &handle.kept_columns()),
-                        None => std::collections::HashMap::new(),
-                    };
+                    let scoped = ImageColumns::kept(&shapes, &observation.handle.kept_columns());
                     Recorded::Rows { shapes, changes: PreUpdateChanges::new(scoped) }
                 }
                 None => Recorded::Tables(BTreeSet::new()),

@@ -71,7 +71,7 @@ impl<P: Policy> HostSql<P> {
     /// the handle: the rows have changed, so a live query left unjudged
     /// could miss the change.
     pub(crate) fn report_host_changes(&self, changes: Vec<crate::RowChange>) {
-        let handle = self.handle.as_ref().expect("a judge's connection serves a handle");
+        let handle = self.handle().expect("a judge's connection serves a handle");
         let told =
             panic_as_error::caught_sync("tell the live queries of the host's changes", || {
                 let judged: Result<crate::Judged, PolicyError<P>> = self.read_transaction(|| {

@@ -129,7 +129,8 @@ impl<'a, P: Policy> WriteTransaction<'a, P> {
             // change made so far.
             let _held = database.host_tables.as_ref().map(crate::HostTables::hold);
             database.snapshot_values.take();
-            let judged = match &database.handle {
+            let handle = database.handle();
+            let judged = match handle {
                 Some(handle) => Some(database.judge(handle, changes.finish())?),
                 None => None,
             };
@@ -157,13 +158,13 @@ impl<'a, P: Policy> WriteTransaction<'a, P> {
                 database.record_work(|work| work.commits += 1);
                 #[cfg(any(test, feature = "test-utils"))]
                 database.commit_point(crate::test_records::CommitPoint::Committed);
-                if let (Some(handle), Some(judged)) = (&database.handle, judged) {
+                if let (Some(handle), Some(judged)) = (handle, judged) {
                     handle.commit(judged, crate::committing());
                 }
                 #[cfg(any(test, feature = "test-utils"))]
                 database.commit_point(crate::test_records::CommitPoint::Observed);
             });
-            if let (Err(bug), Some(handle)) = (told, &database.handle) {
+            if let (Err(bug), Some(handle)) = (told, handle) {
                 handle.fail_with_bug(bug);
             }
             Ok(result)

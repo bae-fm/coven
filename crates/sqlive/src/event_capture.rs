@@ -50,21 +50,12 @@ impl EventCapture {
         transaction: &mut WriteTransaction<'_, P>,
     ) -> Result<Self, PolicyError<P>> {
         let (tables, recorded, scoped) = transaction.within(|database| {
-            let recorded = Arc::clone(
-                &database
-                    .observation
-                    .as_ref()
-                    .ok_or(crate::Error::Invariant {
-                        what: "a local write's writer serves its handle",
-                    })?
-                    .recorded,
-            );
+            let observation = database.observation().ok_or(crate::Error::Invariant {
+                what: "a local write's writer serves its handle",
+            })?;
             let tables = database.table_shapes()?;
-            let scoped = match &database.handle {
-                Some(handle) => ImageColumns::kept(&tables, &handle.kept_columns()),
-                None => std::collections::HashMap::new(),
-            };
-            Ok::<_, PolicyError<P>>((tables, recorded, scoped))
+            let scoped = ImageColumns::kept(&tables, &observation.handle.kept_columns());
+            Ok::<_, PolicyError<P>>((tables, Arc::clone(&observation.recorded), scoped))
         })?;
         let events = Arc::new(Mutex::new(CapturedEvents {
             operations: Vec::new(),

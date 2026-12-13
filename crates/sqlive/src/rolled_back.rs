@@ -118,7 +118,7 @@ impl<P: Policy> HostSql<P> {
             self.connection.execute_batch("ROLLBACK")
         };
         if result.is_err() {
-            if let Some(handle) = &self.handle {
+            if let Some(handle) = self.handle() {
                 handle.fail_engine(crate::EngineFailure::Rollback);
             }
         }

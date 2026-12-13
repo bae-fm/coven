@@ -98,8 +98,7 @@ pub struct HostSql<P: Policy> {
     /// The open handle this connection serves: it receives the commits and
     /// failures after which the handle refuses calls. None while opening, when
     /// a failure fails the open and drops the connection instead.
-    handle: Option<crate::Handle<P::Failure>>,
-    observation: Option<WriterObservation>,
+    serving: Option<Serving<P::Failure>>,
     /// The main schema's tables as last read, with the schema they were
     /// read in (table_shapes.rs).
     shapes: std::cell::RefCell<Option<(i64, Arc<table_shapes::TableShapes>)>>,
@@ -136,7 +135,21 @@ pub struct HostSql<P: Policy> {
     hook_panics: Arc<std::sync::atomic::AtomicBool>,
 }
 
-struct WriterObservation {
+enum Serving<F> {
+    Unobserved(crate::Handle<F>),
+    Observing(WriterObservation<F>),
+}
+
+impl<F> Serving<F> {
+    fn handle(&self) -> &crate::Handle<F> {
+        match self {
+            Self::Unobserved(handle) | Self::Observing(WriterObservation { handle, .. }) => handle,
+        }
+    }
+}
+
+struct WriterObservation<F> {
+    handle: crate::Handle<F>,
     /// The tables whose operations a write keeps whole, lowercase.
     recorded: Arc<BTreeSet<String>>,
 }
@@ -237,8 +250,7 @@ impl<P: Policy> HostSql<P> {
             lookups,
             app_statements: app_statements::AppStatements::new(kept),
             cookie: schema_cookie::SchemaCookie::default(),
-            handle: None,
-            observation: None,
+            serving: None,
             shapes: std::cell::RefCell::new(None),
             checkpoints: None,
             checkpointed_sizes: None,
@@ -289,7 +301,7 @@ impl<P: Policy> HostSql<P> {
     /// call and live query reports it. A connection that serves no handle
     /// yet fails nothing.
     pub fn fail_handle(&self, failure: P::Failure) {
-        if let Some(handle) = &self.handle {
+        if let Some(handle) = self.handle() {
             handle.fail(failure);
         }
     }
@@ -314,7 +326,7 @@ impl<P: Policy> HostSql<P> {
 
     /// Whether this connection is a writer that observes its commits.
     pub fn observes_commits(&self) -> bool {
-        self.observation.is_some()
+        self.observation().is_some()
     }
 
     /// Run `run` on this connection. Tests trace its statements, ending the
@@ -555,7 +567,7 @@ impl<P: Policy> HostSql<P> {
         &self,
         run: impl FnOnce() -> Result<T, E>,
     ) -> Result<T, E> {
-        assert!(self.observation.is_none(), "migrations precede commit observation");
+        assert!(!self.observes_commits(), "migrations precede commit observation");
         let result = run()?;
         self.require_transaction()?;
         Ok(result)
@@ -766,9 +778,24 @@ impl<P: Policy> HostSql<P> {
 
     /// Serve an open handle once opening succeeds (SPEC.md section 1).
     pub(crate) fn serve(&mut self, handle: crate::Handle<P::Failure>) {
-        assert!(self.handle.is_none(), "a connection serves one handle");
-        self.authorization.serve(handle.clone());
-        self.handle = Some(handle);
+        self.serve_as(Serving::Unobserved(handle));
+    }
+
+    fn serve_as(&mut self, serving: Serving<P::Failure>) {
+        assert!(self.serving.is_none(), "a connection serves one handle");
+        self.authorization.serve(serving.handle().clone());
+        self.serving = Some(serving);
+    }
+
+    fn handle(&self) -> Option<&crate::Handle<P::Failure>> {
+        self.serving.as_ref().map(Serving::handle)
+    }
+
+    fn observation(&self) -> Option<&WriterObservation<P::Failure>> {
+        match &self.serving {
+            Some(Serving::Observing(observation)) => Some(observation),
+            _ => None,
+        }
     }
 
     /// Serve the handle as its writer, capturing each commit's row changes and
@@ -778,21 +805,17 @@ impl<P: Policy> HostSql<P> {
         handle: crate::Handle<P::Failure>,
         recorded: BTreeSet<String>,
     ) {
-        assert!(self.observation.is_none(), "a writer starts observing its commits only once");
-        self.serve(handle);
-        self.observation = Some(WriterObservation { recorded: Arc::new(recorded) });
+        self.serve_as(Serving::Observing(WriterObservation {
+            handle,
+            recorded: Arc::new(recorded),
+        }));
     }
 
     /// Start a session if this writer observes its commits.
     fn capture_changes(&self) -> Result<Option<ChangeCapture<'_, P>>, PolicyError<P>> {
-        if self.observation.is_none() {
-            return Ok(None);
-        }
-        let handle = self
-            .handle
-            .as_ref()
-            .ok_or(crate::Error::Invariant { what: "a writer observing commits has its handle" })?;
-        ChangeCapture::begin(self, handle).map(Some)
+        self.observation()
+            .map(|observation| ChangeCapture::begin(self, &observation.handle))
+            .transpose()
     }
 
     /// The scope in which the app's write SQL runs.

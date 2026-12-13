@@ -338,7 +338,7 @@ impl<P: Policy> HostSql<P> {
     /// afresh. Once it serves one, the statement is kept or prepared afresh
     /// where `app_keeping` names.
     pub(super) fn app_statement(&self, sql: &str) -> rusqlite::Result<AppStatement<'_>> {
-        if self.handle.is_none() {
+        if self.handle().is_none() {
             return self.fresh_statement(sql, None);
         }
         let schema = self.app_schema_cookie()?;
