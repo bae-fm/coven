@@ -666,24 +666,24 @@ impl FileDatabase {
         // pause starting or ending, which holds trailing uploads'
         // completions (§12.3, §17.4).
         vec![
-            sqlive::TableRead {
-                table: "_coven_write_pause".into(),
-                columns: ["paused".into()].into(),
-                scope: sqlive::RowScope::All,
-                inserted_only: false,
-            },
-            sqlive::TableRead {
-                table: "_coven_file_uploads".into(),
-                columns: ["location".into()].into(),
-                scope: sqlive::RowScope::All,
-                inserted_only: true,
-            },
-            sqlive::TableRead {
-                table: "_coven_upload_files".into(),
-                columns: ["file".into()].into(),
-                scope: sqlive::RowScope::All,
-                inserted_only: false,
-            },
+            sqlive::TableRead::new(
+                "_coven_write_pause".into(),
+                ["paused".into()].into(),
+                sqlive::RowScope::All,
+                false,
+            ),
+            sqlive::TableRead::new(
+                "_coven_file_uploads".into(),
+                ["location".into()].into(),
+                sqlive::RowScope::All,
+                true,
+            ),
+            sqlive::TableRead::new(
+                "_coven_upload_files".into(),
+                ["file".into()].into(),
+                sqlive::RowScope::All,
+                false,
+            ),
         ]
     }
 }

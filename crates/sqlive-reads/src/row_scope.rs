@@ -9,7 +9,7 @@ use std::sync::Arc;
 
 use crate::scope_lookup::{GroupLookup, GroupQuestion, Judging, Lookup, Lookups, NoAnswer};
 use crate::scope_row::RowCondition;
-use crate::scope_window::{RowWindow, WindowQuestion};
+use crate::scope_window::RowWindow;
 use crate::sql_value::SqlValue as Value;
 
 /// A predicate over a table's rows. A change reruns a query when its row
@@ -60,9 +60,6 @@ pub enum RowScope {
     /// its own scope: the equalities of one join, which a write judges by
     /// running `group`.
     JoinedAll(Arc<GroupLookup>),
-    /// Rows that fewer than a subquery's LIMIT rows of their window sort
-    /// before, which a write judges by asking SQLite (`scope_window.rs`).
-    Window(Arc<RowWindow>),
     /// Rows both scopes pass.
     And(Box<Self>, Box<Self>),
     /// Rows either scope passes.
@@ -114,10 +111,6 @@ impl RowScope {
             Self::Row(condition) => match condition.question(row) {
                 None => true,
                 Some((sql, parameters)) => lookups(Judging::Row(&sql, &parameters))?,
-            },
-            Self::Window(window) => match window.question(row) {
-                WindowQuestion::Answered(passes) => passes,
-                WindowQuestion::Ask(sql, parameters) => lookups(Judging::Row(&sql, &parameters))?,
             },
             Self::And(left, right) => left.matches(row, lookups)? && right.matches(row, lookups)?,
             Self::Or(left, right) => left.matches(row, lookups)? || right.matches(row, lookups)?,
@@ -183,8 +176,7 @@ impl RowScope {
             | Self::Null { .. }
             | Self::Row(_)
             | Self::Joined { .. }
-            | Self::JoinedAll(_)
-            | Self::Window(_) => {}
+            | Self::JoinedAll(_) => {}
         }
     }
 
@@ -202,7 +194,6 @@ impl RowScope {
             Self::Row(condition) => {
                 into.extend(condition.term.columns.iter().map(|read| read.column.clone()));
             }
-            Self::Window(window) => into.extend(window.columns().cloned()),
             Self::And(left, right) | Self::Or(left, right) => {
                 left.columns(into);
                 right.columns(into);
@@ -232,6 +223,8 @@ impl RowScope {
 pub(crate) struct Reference {
     /// The rows it depends on.
     pub(crate) scope: RowScope,
+    /// A subquery's LIMIT window, which only a change to this table tests.
+    pub(crate) window: Option<Arc<RowWindow>>,
     /// The columns the statement reads through it
     /// (`reference_columns.rs`).
     pub(crate) columns: Arc<BTreeSet<String>>,

@@ -18,13 +18,10 @@ pub(crate) fn is_rowid(schema: &MainSchema, table: &str, column: &str) -> rusqli
     if schema.without_rowid(table)? {
         return Ok(false);
     }
-    if ROWID_NAMES.contains(&column) {
-        return Ok(!schema
-            .columns(table)?
-            .iter()
-            .any(|found| found.name.eq_ignore_ascii_case(column)));
-    }
-    Ok(rowid_column(schema, table)?.is_some_and(|key| key.eq_ignore_ascii_case(column)))
+    let alias = rowid_column(schema, table)?.is_some_and(|key| key.eq_ignore_ascii_case(column));
+    Ok(alias
+        || (ROWID_NAMES.contains(&column)
+            && !schema.columns(table)?.iter().any(|found| found.name.eq_ignore_ascii_case(column))))
 }
 
 /// The column of a rowid table that holds its rowid: its single primary
@@ -34,7 +31,7 @@ pub(crate) fn rowid_column<'s>(
     schema: &'s MainSchema,
     table: &str,
 ) -> rusqlite::Result<Option<&'s str>> {
-    let mut keys = schema.columns(table)?.iter().filter(|column| column.primary_key);
+    let mut keys = schema.columns(table)?.iter().filter(|column| column.primary_key.is_some());
     let (Some(key), None) = (keys.next(), keys.next()) else { return Ok(None) };
     let indexed = schema.indexes(table)?.iter().any(|index| index.primary_key);
     Ok((!indexed).then_some(key.name.as_str()))

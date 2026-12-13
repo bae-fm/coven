@@ -125,17 +125,22 @@ impl UnreportedColumns {
     }
 }
 
-/// The columns `select`'s rows depend on that the authorizer doesn't report,
-/// with the connection's `functions`, and the SELECTs and cores it runs whose
-/// rows SQLite picks, every column of whose tables it reads; none of those
-/// when the columns are unknown. It reads each view in `views`.
+/// What a statement's known column dependencies include.
+pub(crate) struct KnownColumns {
+    pub(crate) columns: ColumnSet,
+    /// The SELECTs and cores that read whole rows because SQLite picks them.
+    pub(crate) picked: BTreeSet<Node>,
+}
+
+/// Analyze `select`'s column dependencies, reading each view in `views`, or
+/// return the reason the analysis couldn't read them.
 pub(crate) fn unreported_columns<'v>(
     connection: &Connection,
     schema: &MainSchema,
     functions: &Functions,
     views: &ViewTrees<'v>,
     select: &'v Select<'v>,
-) -> rusqlite::Result<(UnreportedColumns, BTreeSet<Node>)> {
+) -> rusqlite::Result<Result<KnownColumns, String>> {
     let found = Found {
         telling: Telling { connection, schema, functions },
         outer: Vec::new(),
@@ -145,8 +150,7 @@ pub(crate) fn unreported_columns<'v>(
     let mut walk = Walk::new(schema, views, found);
     let reads = walk.select(select, false)?;
     if let Some(why) = walk.scope.unread() {
-        let unknown = UnreportedColumns::unknown(schema, why.to_owned())?;
-        return Ok((unknown, BTreeSet::new()));
+        return Ok(Err(why.to_owned()));
     }
     let run = walk.scope.run(&reads);
     let counts =
@@ -169,7 +173,7 @@ pub(crate) fn unreported_columns<'v>(
             found.insert((table.to_ascii_lowercase(), column));
         }
     }
-    Ok((UnreportedColumns::Known(found), nodes))
+    Ok(Ok(KnownColumns { columns: found, picked: nodes }))
 }
 
 /// What the walk finds of the columns the authorizer doesn't report, each

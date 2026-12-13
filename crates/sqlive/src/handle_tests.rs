@@ -69,14 +69,8 @@ fn only_the_outer_call_on_the_handle_claims_its_bug() {
 fn a_run_that_reads_an_unrecorded_table_panics() {
     let observer: Handle<String> =
         Handle::new(Arc::<HeardBugs>::default(), vec!["Hidden".to_owned()]);
-    let read = |table: &str| {
-        vec![TableRead {
-            table: table.into(),
-            columns: BTreeSet::new(),
-            scope: RowScope::All,
-            inserted_only: false,
-        }]
-    };
+    let read =
+        |table: &str| vec![TableRead::new(table.into(), BTreeSet::new(), RowScope::All, false)];
     let subscription = observer.subscribe();
     subscription.begin();
     subscription.finish(read("shown"));
@@ -97,12 +91,12 @@ fn a_run_that_reads_an_unrecorded_table_panics() {
 fn kept_columns_read_only_the_subscriptions_that_changed() {
     let handle = text_handle(&Arc::<HeardBugs>::default());
     let narrowed = |table: &str, column: &str| {
-        vec![TableRead {
-            table: table.into(),
-            columns: [column.to_owned()].into(),
-            scope: RowScope::equal(column.into(), vec![crate::SqlValue::Integer(1)]),
-            inserted_only: false,
-        }]
+        vec![TableRead::new(
+            table.into(),
+            [column.to_owned()].into(),
+            RowScope::equal(column.into(), vec![crate::SqlValue::Integer(1)]),
+            false,
+        )]
     };
     let entries_read = || std::mem::take(&mut lock_unpoisoned(&handle.state).entries_read);
     let columns = |tables: &[(&str, &[&str])]| -> BTreeMap<String, BTreeSet<String>> {
@@ -143,12 +137,7 @@ fn kept_columns_read_only_the_subscriptions_that_changed() {
     assert_eq!(handle.kept_columns(), columns(&[("tracks", &["release"])]));
     let count = handle.subscribe();
     count.begin();
-    count.finish(vec![TableRead {
-        table: "notes".into(),
-        columns: BTreeSet::new(),
-        scope: RowScope::All,
-        inserted_only: false,
-    }]);
+    count.finish(vec![TableRead::new("notes".into(), BTreeSet::new(), RowScope::All, false)]);
     assert_eq!(handle.kept_columns(), columns(&[("notes", &[]), ("tracks", &["release"])]));
     assert_eq!(entries_read(), 1);
     drop(count);

@@ -42,7 +42,7 @@ use crate::sql::unparenthesized;
 use crate::sql_value::SqlValue as Value;
 use crate::table_places::Places;
 use crate::unread_columns::{ColumnRef, OutputRead};
-use crate::unreported_columns::{unreported_columns, Node, UnreportedColumns};
+use crate::unreported_columns::{unreported_columns, KnownColumns, Node, UnreportedColumns};
 use crate::view_trees::ViewTrees;
 use rusqlite::{Connection, Statement};
 use sqlite3_parser::{
@@ -131,11 +131,23 @@ impl Footprint {
         };
         let functions = Functions::read(connection)?;
         let views = ViewTrees::new(&bump);
-        let (unreported, picked) =
-            unreported_columns(connection, schema, &functions, &views, select)?;
+        let analysis = unreported_columns(connection, schema, &functions, &views, select)?;
+        let (unreported, picked) = match analysis {
+            Ok(KnownColumns { columns, picked }) => {
+                (UnreportedColumns::Known(columns), Some(picked))
+            }
+            Err(why) => (UnreportedColumns::unknown(schema, why)?, None),
+        };
         let written = (places == Places::Find).then_some(written);
-        let (sources, size) =
-            Sources::read(connection, schema, select, &functions, &views, &picked, written)?;
+        let (sources, size) = Sources::read(
+            connection,
+            schema,
+            select,
+            &functions,
+            &views,
+            picked.as_ref(),
+            written,
+        )?;
         let footprint = Self {
             sources: sources.map_err(|Unread(why)| why.to_owned()),
             unreported: Arc::new(unreported),
@@ -370,7 +382,7 @@ impl Sources {
         select: &'v Select<'v>,
         functions: &Functions,
         views: &ViewTrees<'v>,
-        picked: &BTreeSet<Node>,
+        picked: Option<&BTreeSet<Node>>,
         written: Option<&str>,
     ) -> rusqlite::Result<(Result<Self, Unread>, FootprintSize)> {
         let mut builder = FootprintBuilder {
@@ -460,6 +472,26 @@ pub(crate) struct FootprintBuilder<'a, 'v> {
 }
 
 impl FootprintBuilder<'_, '_> {
+    /// Visit the given cores and the cores they read, once each. A core
+    /// reads its nested queries and the queries behind its FROM items.
+    pub(crate) fn visit_nested_cores(&self, mut waiting: Vec<usize>, mut visit: impl FnMut(usize)) {
+        let mut visited = vec![false; self.cores.len()];
+        while let Some(core) = waiting.pop() {
+            if std::mem::replace(&mut visited[core], true) {
+                continue;
+            }
+            waiting.extend(
+                (0..self.cores.len()).filter(|child| self.cores[*child].parent() == Some(core)),
+            );
+            for &item in &self.cores[core].items {
+                if let Some(derived) = &self.items[item].derived {
+                    waiting.extend(derived.cores.iter().copied());
+                }
+            }
+            visit(core);
+        }
+    }
+
     /// Give each ordering of a column in each source's terms how that
     /// column sorts.
     fn set_sort_keys(&mut self) {

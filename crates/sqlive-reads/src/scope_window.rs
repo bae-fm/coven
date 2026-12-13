@@ -10,10 +10,9 @@
 //! subquery returns, wherever it sorts in another row's window. So the
 //! table's scope also requires a changed row to hold no NULL in those
 //! columns, and fewer than LIMIT rows of its window to sort before it. A
-//! write asks SQLite for the first LIMIT rows of the changed row's window,
-//! as the subquery orders them, and whether the changed row sorts before the
-//! last of them, in the database the write's lookups read; the run keeps no
-//! value. Lean's `Rules/Window.lean` states this rule and `Windows.lean`
+//! write asks SQLite whether fewer than LIMIT rows of the changed row's
+//! window sort before it in the database the write's lookups read. The run
+//! keeps no value. Lean's `Rules/Window.lean` states this rule and `Windows.lean`
 //! proves it.
 //!
 //! Each condition of the subquery is one of the two kinds, so the rows its
@@ -35,8 +34,9 @@
 use std::sync::Arc;
 
 use crate::footprint::{is_name, FootprintBuilder};
-use crate::row_scope::{RowImage, RowScope};
+use crate::row_scope::RowImage;
 use crate::scope_edge::{MemberValue, Nesting};
+use crate::scope_lookup::{Judging, Lookups, NoAnswer};
 use crate::scope_order::{ordered_limit, OrderedLimit, RunLimit};
 use crate::scope_row::{item_row_term, typed, RowTerm};
 use crate::scope_term::RunValues;
@@ -192,20 +192,20 @@ fn partition_column(
 impl Window {
     /// The scope this window gives its table for a run bound to `values`, or
     /// `None` when the LIMIT's value is not a positive integer.
-    pub(crate) fn bind(&self, values: RunValues<'_>) -> Option<RowScope> {
+    pub(crate) fn bind(&self, values: RunValues<'_>) -> Option<Arc<RowWindow>> {
         let limit = self.limit.value(values)?;
-        Some(RowScope::Window(Arc::new(RowWindow {
+        Some(Arc::new(RowWindow {
             window: self.clone(),
             limit,
             parameters: values.parameters().to_vec(),
-        })))
+        }))
     }
 }
 
 /// A run's window: the rows that hold no NULL in the window's partition
 /// columns and that fewer than `limit` rows of their window sort before.
 #[derive(Debug)]
-pub struct RowWindow {
+pub(crate) struct RowWindow {
     window: Window,
     limit: usize,
     /// The run's parameters, which the conditions and terms name.
@@ -213,13 +213,24 @@ pub struct RowWindow {
 }
 
 /// Whether a changed row passes a window, or the question that tells.
-pub(crate) enum WindowQuestion {
+enum WindowQuestion {
     Answered(bool),
     /// The SQL that finds a row when the row passes, and its parameters.
     Ask(String, Vec<Value>),
 }
 
 impl RowWindow {
+    pub(crate) fn matches(
+        &self,
+        row: &RowImage,
+        lookups: &mut Lookups<'_>,
+    ) -> Result<bool, NoAnswer> {
+        match self.question(row) {
+            WindowQuestion::Answered(passes) => Ok(passes),
+            WindowQuestion::Ask(sql, parameters) => lookups(Judging::Row(&sql, &parameters)),
+        }
+    }
+
     /// The columns, lowercase, whose values in a changed row decide whether
     /// it passes.
     pub(crate) fn columns(&self) -> impl Iterator<Item = &String> {
@@ -236,7 +247,7 @@ impl RowWindow {
     /// orders the first LIMIT rows of the row's window with the row itself,
     /// which goes before the rows it ties with, and finds the row among the
     /// first LIMIT: then fewer than LIMIT rows sort before it.
-    pub(crate) fn question(&self, image: &RowImage) -> WindowQuestion {
+    fn question(&self, image: &RowImage) -> WindowQuestion {
         let window = &self.window;
         let qualifier = &window.qualifier;
         let mut bound = self.parameters.clone();

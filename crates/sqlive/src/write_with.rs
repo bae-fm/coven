@@ -4,7 +4,6 @@
 
 use super::event_capture::{EventCapture, Operation};
 use super::stream_capture::{StreamCapture, StreamChanges};
-use super::transaction_capture::ChangeCapture;
 use super::write_transaction::WriteTransaction;
 use super::HostSql;
 use crate::authorization::Policy;
@@ -88,23 +87,17 @@ fn phases<P: Policy, A, T, E: crate::RollbackJoin<P::Failure, P::Refusal>>(
         transaction.within(|database| {
             let operations = recording.events();
             let mut changes = recording.local_changes();
-            let mut capture = match &database.observation {
-                Some(_) => Some(ChangeCapture::begin(database)?),
-                None => None,
-            };
+            let capture = database.capture_changes()?;
             let result = host(database, &operations, begun)?;
             database.require_transaction()?;
-            if database.observation.is_some() {
-                let kept =
-                    database.handle.as_ref().map(crate::Handle::kept_columns).unwrap_or_default();
+            if let Some(mut capture) = capture {
+                let kept = capture.kept_columns();
                 let mut app = crate::change_capture::event_changes(database, &operations, &kept)?;
                 app.append(changes);
                 changes = app;
+                changes.append(capture.take_changes()?);
             } else {
                 changes = Captured::default();
-            }
-            if let Some(capture) = &mut capture {
-                changes.append(capture.take_changes()?);
             }
             Ok((result, changes))
         })

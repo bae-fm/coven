@@ -15,7 +15,7 @@ use crate::footprint::Footprint;
 use crate::read_report::ReadReport;
 use crate::result_nulls::{statement_nulls, ColumnNulls, SelectNull, StatementNulls};
 use crate::schema_fingerprint::{SchemaFingerprint, UnusableFingerprint};
-use crate::schema_objects::MainSchema;
+use crate::schema_objects::{declared_columns, MainSchema};
 use crate::table_places::Places;
 
 /// A SQL function the schema's SQL names, which the probe registers so that
@@ -81,7 +81,7 @@ pub struct ProbedStatement {
 pub struct TableColumn {
     /// The column's name, as the table declares it.
     pub name: String,
-    /// Whether the table declares the column `NOT NULL`.
+    /// Whether SQLite reports the column as `NOT NULL`.
     pub not_null: bool,
 }
 
@@ -259,11 +259,12 @@ impl SchemaProbe {
                         Some(null) => null,
                         None => match &origin {
                             Some(origin)
-                                if table_column_never_null(
-                                    &self.connection,
-                                    &origin.table,
-                                    &origin.column,
-                                )? =>
+                                if self.schema.has_table(&origin.table)
+                                    && table_column_never_null(
+                                        &self.schema,
+                                        &origin.table,
+                                        &origin.column,
+                                    )? =>
                             {
                                 SelectNull::Never
                             }
@@ -299,14 +300,20 @@ impl SchemaProbe {
 
     /// The columns of `table` in the order of an INSERT with no column list,
     /// which leaves out the hidden and generated columns. A view's columns are
-    /// never `NOT NULL`. A name that no table or view has gives no columns.
+    /// never `NOT NULL`. An unknown table or view name returns an error.
     pub fn table_columns(&self, table: &str) -> rusqlite::Result<Vec<TableColumn>> {
-        let quoted = table.replace('"', "\"\"");
-        let mut statement = self.connection.prepare(&format!("PRAGMA table_info(\"{quoted}\")"))?;
-        let columns = statement.query_map([], |row| {
-            Ok(TableColumn { name: row.get("name")?, not_null: row.get("notnull")? })
-        })?;
-        columns.collect()
+        let columns = declared_columns(&self.connection, table, None)?;
+        if columns.is_empty() {
+            return Err(rusqlite::Error::SqliteFailure(
+                rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_ERROR),
+                Some(format!("SQLite lists no columns for write target {table}")),
+            ));
+        }
+        Ok(columns
+            .into_iter()
+            .filter(|column| !column.hidden)
+            .map(|column| TableColumn { name: column.name, not_null: column.not_null })
+            .collect())
     }
 
     /// What a live query of `sql` depends on in each table it reads, as its
@@ -336,14 +343,11 @@ pub(crate) struct SchemaColumn {
     pub(crate) declared_type: Option<String>,
     /// The name of the collation that compares its values.
     pub(crate) collation: Option<String>,
-    not_null: bool,
-    primary_key: bool,
 }
 
-/// What the main schema declares of the column `column` of `table`, which may
-/// be one of the rowid's names, or `None` when the schema holds no such table:
-/// SQLite names a table function and its column as a column's origin too.
-pub(crate) fn schema_column(
+/// The metadata of a column's SQLite origin. SQLite also names views and
+/// table functions as origins and reports its schema table as `sqlite_master`.
+fn schema_column(
     connection: &Connection,
     table: &str,
     column: &str,
@@ -351,42 +355,33 @@ pub(crate) fn schema_column(
     if !connection.table_exists(Some("main"), table)? {
         return Ok(None);
     }
-    let (declared, collation, not_null, primary_key, _) =
-        connection.column_metadata(Some("main"), table, column)?;
+    Ok(Some(table_column_metadata(connection, table, column)?))
+}
+
+/// The metadata of a column whose table the caller resolved in the schema.
+pub(crate) fn table_column_metadata(
+    connection: &Connection,
+    table: &str,
+    column: &str,
+) -> rusqlite::Result<SchemaColumn> {
+    let (declared, collation, ..) = connection.column_metadata(Some("main"), table, column)?;
     let text = |name: &std::ffi::CStr| name.to_string_lossy().into_owned();
-    Ok(Some(SchemaColumn {
-        declared_type: declared.map(text),
-        collation: collation.map(text),
-        not_null,
-        primary_key,
-    }))
+    Ok(SchemaColumn { declared_type: declared.map(text), collation: collation.map(text) })
 }
 
 /// Whether no row of `table` holds NULL in its column `column`, which may be
 /// one of the rowid's names: the main schema's table declares it `NOT NULL`,
-/// or it is the rowid. A table function's column can hold NULL.
+/// or it is the rowid.
 pub(crate) fn table_column_never_null(
-    connection: &Connection,
+    schema: &MainSchema,
     table: &str,
     column: &str,
 ) -> rusqlite::Result<bool> {
-    let Some(declared) = schema_column(connection, table, column)? else {
-        return Ok(false);
-    };
-    Ok(declared.not_null || (declared.primary_key && is_rowid(connection, table, column)?))
-}
-
-/// Whether `column`, which SQLite says is part of the primary key of
-/// `table`, is the table's rowid. SQLite says that of a name of the rowid
-/// that no column of the table has. It gives every primary key an index,
-/// except an `INTEGER PRIMARY KEY` that is the rowid itself.
-fn is_rowid(connection: &Connection, table: &str, column: &str) -> rusqlite::Result<bool> {
-    connection.query_row(
-        "SELECT NOT EXISTS (SELECT 1 FROM pragma_table_xinfo(?1, 'main') WHERE name = ?2)
-             OR NOT EXISTS (SELECT 1 FROM pragma_index_list(?1, 'main') WHERE origin = 'pk')",
-        [table, column],
-        |row| row.get(0),
-    )
+    let not_null = schema
+        .columns(table)?
+        .iter()
+        .any(|declared| declared.name.eq_ignore_ascii_case(column) && declared.not_null);
+    Ok(not_null || crate::table_keys::is_rowid(schema, table, &column.to_ascii_lowercase())?)
 }
 
 #[cfg(test)]

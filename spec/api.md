@@ -11454,6 +11454,10 @@ forever.
 - A live query whose run panics returns its `DbError::Bug` once, then
   `None`, as for a closed store. What the run read is unknown, so no commit
   could tell whether to run it again.
+- The blocking runner drops the query after a task panic, including a panic
+  when comparing results. The caller receives the bug once. A shutdown that
+  drops the task before it starts also ends the subscription and returns
+  `DbError::Shutdown`.
 - The calls that run as their own task, above, run with `spawn_completing`,
   as do stopping sync, `rotate_key` and an administrative operation's
   submission. A caller still waiting gets the bug in the call's error. Once

@@ -304,23 +304,11 @@ impl FootprintBuilder<'_, '_> {
     /// it, or one inside such a SELECT, those its FROM reads included.
     fn cores_inside(&self, unread: &BTreeSet<(usize, usize)>) -> Vec<bool> {
         let mut inside = vec![false; self.cores.len()];
-        let mut found: Vec<usize> = unread
+        let roots = unread
             .iter()
-            .flat_map(|(core, position)| self.cores[*core].outputs[*position].cores.clone())
+            .flat_map(|(core, position)| self.cores[*core].outputs[*position].cores.iter().copied())
             .collect();
-        while let Some(core) = found.pop() {
-            if std::mem::replace(&mut inside[core], true) {
-                continue;
-            }
-            found.extend(
-                (0..self.cores.len()).filter(|child| self.cores[*child].parent() == Some(core)),
-            );
-            for &item in &self.cores[core].items {
-                if let Some(derived) = &self.items[item].derived {
-                    found.extend(derived.cores.iter().copied());
-                }
-            }
-        }
+        self.visit_nested_cores(roots, |core| inside[core] = true);
         inside
     }
 }

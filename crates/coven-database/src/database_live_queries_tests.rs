@@ -20,7 +20,7 @@ async fn reopen_after_drop_waits_only_for_a_subscriptions_active_read() {
     tokio::pin!(answer);
     let entered = tokio::task::spawn_blocking(move || entry.recv_timeout(HANG_GUARD));
     tokio::select! {
-        result = &mut answer => panic!("held query returned: {:?}", result.1),
+        _ = &mut answer => panic!("the held query returned before the test released it"),
         result = entered => result.unwrap().unwrap(),
     }
     drop(database);
@@ -31,10 +31,14 @@ async fn reopen_after_drop_waits_only_for_a_subscriptions_active_read() {
     crate::tests::until_waiting(&mut reopen, waits).await;
     release.send(()).unwrap();
     let reopened = reopen.await.unwrap();
-    let (query, first) = answer.await;
-    assert_eq!(first.expect("the live query answers").unwrap(), [17]);
-    let (_query, closed) = crate::next_result(query).await;
-    assert!(matches!(closed.expect("the live query answers"), Err(DbError::StoreClosed)));
+    let crate::LiveResult::Next(query, Ok(first)) = answer.await else {
+        panic!("the query returns its first value");
+    };
+    assert_eq!(first, [17]);
+    assert!(matches!(
+        crate::next_result(query).await,
+        crate::LiveResult::Failed(DbError::StoreClosed)
+    ));
     reopened.close().await.unwrap();
 }
 

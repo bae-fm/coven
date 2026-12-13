@@ -694,9 +694,7 @@ sqlive_compose::fragment!(Latest { latest: Option<i64> }, r#"
     assert_eq!(types_of(lib, "Latest"), ["id: String", "latest: Option < i64 >"]);
 }
 
-#[test]
-fn a_subquery_that_finds_its_row_takes_the_type_its_header_gives() {
-    let lib = r##"
+const NUMBERED_COMMENT: &str = r##"
 sqlive_compose::fragment!(Numbered with chosen(id TEXT, issue_id TEXT, written_at INTEGER) {
     comment_id: sql, number: i64
 }, r#"
@@ -714,21 +712,34 @@ sqlive_compose::fragment!(Comment { number: i64 }, r#"
     FROM comments AS c
 "#);
 "##;
-    assert_eq!(types_of(lib, "Comment"), ["id: String", "number: i64", "name: String"]);
-    let filtered =
-        lib.replace("o.issue_id = c.issue_id", "o.issue_id = c.issue_id AND o.body <> ''");
+
+#[test]
+fn a_subquery_that_finds_its_row_takes_the_type_its_header_gives() {
+    assert_eq!(
+        types_of(NUMBERED_COMMENT, "Comment"),
+        ["id: String", "number: i64", "name: String"]
+    );
+}
+
+#[test]
+fn a_subquery_that_can_filter_out_its_row_rejects_a_non_optional_type() {
+    let filtered = NUMBERED_COMMENT
+        .replace("o.issue_id = c.issue_id", "o.issue_id = c.issue_id AND o.body <> ''");
     assert_eq!(
         messages(compile_lib(&filtered)),
         ["src/lib.rs:9:1: number can be NULL, and the header types it i64, which holds no NULL"]
     );
-    let output = compile_lib(&lib.replace("{ number: i64 }", "{ number: sql }")).unwrap();
+}
+
+#[test]
+fn a_computed_scalar_subquery_with_a_sql_field_adds_no_required_column() {
+    let output =
+        compile_lib(&NUMBERED_COMMENT.replace("{ number: i64 }", "{ number: sql }")).unwrap();
     let manifest: serde_json::Value = serde_json::from_str(&output.manifest).unwrap();
     assert_eq!(manifest["fragments"][1]["required"], serde_json::json!([0, 2]));
 }
 
-#[test]
-fn a_subquery_that_finds_its_row_through_a_view_takes_the_type_its_header_gives() {
-    let lib = r##"
+const NUMBERED_COMMENT_THROUGH_VIEW: &str = r##"
 sqlive_compose::fragment!(Numbered with chosen(id TEXT, issue_id TEXT, written_at INTEGER) {
     comment_id: sql, number: i64
 }, r#"
@@ -749,9 +760,20 @@ sqlive_compose::fragment!(Comment { number: i64 }, r#"
     FROM comments AS c
 "#);
 "##;
-    assert_eq!(types_of(lib, "Comment"), ["id: String", "number: i64", "name: String"]);
-    let filtered = lib.replace("FROM comments AS o\n", "FROM comments AS o WHERE o.body <> ''\n");
-    assert_ne!(filtered, lib);
+
+#[test]
+fn a_subquery_that_finds_its_row_through_a_view_takes_the_type_its_header_gives() {
+    assert_eq!(
+        types_of(NUMBERED_COMMENT_THROUGH_VIEW, "Comment"),
+        ["id: String", "number: i64", "name: String"]
+    );
+}
+
+#[test]
+fn a_subquery_whose_view_can_filter_out_its_row_rejects_a_non_optional_type() {
+    let filtered = NUMBERED_COMMENT_THROUGH_VIEW
+        .replace("FROM comments AS o\n", "FROM comments AS o WHERE o.body <> ''\n");
+    assert_ne!(filtered, NUMBERED_COMMENT_THROUGH_VIEW);
     assert_eq!(
         messages(compile_lib(&filtered)),
         ["src/lib.rs:12:1: number can be NULL, and the header types it i64, which holds no NULL"]

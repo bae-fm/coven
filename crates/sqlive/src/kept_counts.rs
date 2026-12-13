@@ -69,7 +69,7 @@ fn kept(reads: &ReadSet) -> impl Iterator<Item = (String, BTreeSet<String>)> + '
         // A view read whole names no column of its own.
         let mut columns: BTreeSet<String> =
             read.columns.iter().filter(|column| !column.is_empty()).cloned().collect();
-        read.scope.columns(&mut columns);
+        read.tested_columns(&mut columns);
         (read.table.to_ascii_lowercase(), columns)
     })
 }

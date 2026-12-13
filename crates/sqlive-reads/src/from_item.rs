@@ -331,7 +331,14 @@ pub(crate) fn read_item<'a>(
                 (Columns::Listed(columns), from)
             } else {
                 (
-                    columns(connection, schema, builder.functions, &qualifier, &stored, ordinary)?,
+                    Columns::Listed(columns(
+                        connection,
+                        schema,
+                        builder.functions,
+                        &qualifier,
+                        &stored,
+                        ordinary,
+                    )?),
                     stored_from,
                 )
             };
@@ -693,7 +700,7 @@ pub(crate) fn columns(
     qualifier: &str,
     table: &str,
     ordinary: bool,
-) -> rusqlite::Result<Columns> {
+) -> rusqlite::Result<Vec<Column>> {
     let mut columns = Vec::new();
     // A table's hidden columns are its generated ones.
     let mut generated = Vec::new();
@@ -723,7 +730,7 @@ pub(crate) fn columns(
         columns.push(Column { name: Some(column.to_ascii_lowercase()), value });
     }
     if generated.is_empty() {
-        return Ok(Columns::Listed(columns));
+        return Ok(columns);
     }
     let read = schema.read_generated(table, |expressions| {
         let mut found = Vec::new();
@@ -749,7 +756,7 @@ pub(crate) fn columns(
     for (position, generated, collation) in found {
         columns[position].value = ColumnValue::Generated(generated, collation);
     }
-    Ok(Columns::Listed(columns))
+    Ok(columns)
 }
 
 /// The value of the generated column of affinity `affinity` that `expr`

@@ -9,7 +9,7 @@
 use crate::database::{finish_blocking, process, start_call, DatabaseInner, StoreDatabase};
 use crate::sqlite::StoreSql;
 use crate::store_failure::{StoreFailure, StoreHandle};
-use crate::{next_result, DbError, LiveQuery};
+use crate::{next_result, DbError, LiveQuery, LiveResult};
 use coven_foundation::files::{FileError, StoreDirAccess};
 use coven_foundation::task::BugSinkRef;
 use sqlive::CheckpointedSize;
@@ -219,8 +219,11 @@ impl StoreDatabase {
     /// `rebuild` row: the sizes of its own files together now, then after
     /// each write that changes them, until it closes.
     pub(crate) async fn count_rebuild(&self, rebuild: &StoreDatabase) -> Result<(), DbError> {
-        let (total, first) = next_result(rebuild.subscribe(library())).await;
-        let bytes = first.ok_or(DbError::StoreClosed)??;
+        let (total, bytes) = match next_result(rebuild.subscribe(library())).await {
+            LiveResult::Next(query, result) => (query, result?),
+            LiveResult::Failed(error) => return Err(error),
+            LiveResult::Ended => return Err(DbError::StoreClosed),
+        };
         self.call(move |inner| {
             inner.access.with_writer(|writer, _| {
                 crate::pending::state_transaction(writer, |db| record_rebuild(db, bytes))
@@ -246,12 +249,13 @@ impl StoreDatabase {
         let operation = "record the rebuild store's size";
         let follow = async move {
             loop {
-                let (query, run) = next_result(total).await;
-                total = query;
-                let bytes = match run {
-                    None => break,
-                    Some(Ok(bytes)) => bytes,
-                    Some(Err(error)) => {
+                let bytes = match next_result(total).await {
+                    LiveResult::Next(query, Ok(bytes)) => {
+                        total = query;
+                        bytes
+                    }
+                    LiveResult::Ended => break,
+                    LiveResult::Failed(error) | LiveResult::Next(_, Err(error)) => {
                         tracing::error!(%error, "reading the rebuild store's size failed");
                         rebuild.fail(StoreFailure::State(Arc::new(error)));
                         break;

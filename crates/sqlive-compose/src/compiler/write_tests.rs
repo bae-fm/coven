@@ -309,6 +309,48 @@ fn a_parameter_that_can_be_null_may_not_fill_a_not_null_column_on_its_own() {
 }
 
 #[test]
+fn an_update_pairs_row_values_with_their_target_columns() {
+    let message =
+        failure("Bad(a: Option<String>), r#\"UPDATE people SET (photo, name) = (x'', :a)\"#");
+    assert!(
+        message.contains("binds :a, which can be NULL, to name, which is NOT NULL"),
+        "{message}"
+    );
+}
+
+#[test]
+fn an_upsert_pairs_row_values_after_an_earlier_conflict_clause() {
+    let message = failure(
+        r##"Bad(a: Option<String>), r#"
+        INSERT INTO people (id, name, photo) VALUES ('1', '', x'')
+        ON CONFLICT (id) DO NOTHING
+        ON CONFLICT DO UPDATE SET (photo, name) = (x'', (:a));
+    "#"##,
+    );
+    assert!(
+        message.contains("binds :a, which can be NULL, to name, which is NOT NULL"),
+        "{message}"
+    );
+}
+
+#[test]
+fn a_row_assignment_from_a_subquery_reports_unsupported_bindings() {
+    let message = failure(
+        "Bad(a: Option<String>), r#\"UPDATE people SET (photo, name) = (SELECT x'', :a)\"#",
+    );
+    assert!(message.contains("a row assignment takes its values from a subquery"), "{message}");
+}
+
+#[test]
+fn an_unclosed_values_row_reports_a_parsing_inconsistency() {
+    let sql = "VALUES (:a";
+    let tokens = super::super::lex::tokens(sql);
+    let error = super::inserted_values(sql, &tokens, 0, &["name".into()], &[], &mut Vec::new())
+        .unwrap_err();
+    assert_eq!(error, "a VALUES row has an unclosed parenthesis");
+}
+
+#[test]
 fn a_parameter_that_can_be_null_fills_a_column_that_can_be() {
     let output = compile_lib(
         r##"

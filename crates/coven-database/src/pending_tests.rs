@@ -302,14 +302,16 @@ async fn losing_a_pending_update_fails_an_already_running_subscription() {
     let mut held = tokio::spawn(crate::next_result(live));
     let entered = tokio::task::spawn_blocking(move || entry.recv_timeout(HANG_GUARD));
     tokio::select! {
-        result = &mut held => panic!("held query returned: {:?}", result.unwrap().1),
+        _ = &mut held => panic!("the held query returned before the test released it"),
         result = entered => result.unwrap().unwrap(),
     }
     let failed = db.record_pending(pending).await;
     release.send(()).unwrap();
     let original = cause(failed.unwrap_err());
-    let (_, answer) = held.await.unwrap();
-    let observed = cause(answer.expect("the held run answers").unwrap_err());
+    let crate::LiveResult::Failed(error) = held.await.unwrap() else {
+        panic!("the held query reports the store failure");
+    };
+    let observed = cause(error);
     assert!(std::sync::Arc::ptr_eq(&original, &observed));
     db.close().await.unwrap();
 }

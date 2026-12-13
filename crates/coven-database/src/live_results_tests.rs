@@ -1,8 +1,37 @@
-use crate::DbError;
 use crate::{
     test_utils::{notes_migrations, notes_tables},
     tests::TestStore,
 };
+use crate::{DbError, LiveResult};
+
+#[tokio::test]
+async fn a_panic_comparing_live_results_ends_the_query() {
+    #[derive(Clone)]
+    struct Value;
+
+    impl PartialEq for Value {
+        fn eq(&self, _other: &Self) -> bool {
+            panic!("comparing live results failed")
+        }
+    }
+
+    let store = TestStore::new();
+    let db = store.builder(notes_tables(), notes_migrations()).open().await.unwrap();
+    let query = db
+        .subscribe::<_, DbError>(crate::test_utils::LiveSql::of(
+            "SELECT count(*) FROM notes",
+            |row| row.get::<_, i64>(0),
+        ))
+        .process(|_| Ok(Value));
+    let LiveResult::Next(query, Ok(Value)) = crate::next_result(query).await else {
+        panic!("the query returns its first value");
+    };
+    db.commit_writer(|sql, _| sql.batch("INSERT INTO notes VALUES ('a','Plan','')").unwrap());
+    assert!(matches!(crate::next_result(query).await, LiveResult::Failed(DbError::Bug(_))));
+    #[cfg(debug_assertions)]
+    assert_eq!(db.undelivered_live_queries(), 0);
+    db.close().await.unwrap();
+}
 
 /// A skipped write leaves no blocking-pool thread waiting: with one blocking
 /// thread, other blocking work still runs while `next_result` waits for the
@@ -27,8 +56,10 @@ fn next_result_after_a_skipped_write_waits_without_holding_a_pool_thread() {
                 reader.pass();
                 r.get::<_, bool>(0)
             }));
-        let (query, first) = crate::next_result(query).await;
-        assert_eq!(first.unwrap().unwrap(), [true]);
+        let LiveResult::Next(query, Ok(first)) = crate::next_result(query).await else {
+            panic!("the query returns its first value");
+        };
+        assert_eq!(first, [true]);
         let (entry, release) = gate.close();
         let answer = tokio::spawn(crate::next_result(query));
         db.commit_writer(|sql, _| sql.batch("INSERT INTO notes VALUES ('b','Plan','')").unwrap());
@@ -43,8 +74,10 @@ fn next_result_after_a_skipped_write_waits_without_holding_a_pool_thread() {
             .unwrap();
         assert!(!answer.is_finished(), "next_result returned an equal result");
         db.commit_writer(|sql, _| sql.batch("DELETE FROM notes").unwrap());
-        let (_query, second) = answer.await.unwrap();
-        assert_eq!(second.unwrap().unwrap(), [false]);
+        let LiveResult::Next(_, Ok(second)) = answer.await.unwrap() else {
+            panic!("the query returns its changed value");
+        };
+        assert_eq!(second, [false]);
         db.close().await.unwrap();
     });
 }

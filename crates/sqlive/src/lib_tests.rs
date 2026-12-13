@@ -621,7 +621,9 @@ where
     T: Clone + PartialEq + Send + 'static,
 {
     assert!(query.is_marked_for_rerun(), "a commit marked the query to run again");
-    drop(query.run_changed());
+    if let Some(result) = query.run_changed() {
+        result.expect("the live query reruns successfully");
+    }
     query.runs().runs()
 }
 

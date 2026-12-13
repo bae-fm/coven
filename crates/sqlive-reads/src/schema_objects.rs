@@ -3,6 +3,7 @@
 //! view's SELECT.
 
 use std::collections::{BTreeSet, HashMap};
+use std::num::NonZeroU32;
 
 use crate::view_trees::ViewTrees;
 use rusqlite::{ffi, Connection};
@@ -111,7 +112,8 @@ pub(crate) struct DeclaredColumn {
     pub(crate) declared: String,
     pub(crate) hidden: bool,
     pub(crate) not_null: bool,
-    pub(crate) primary_key: bool,
+    /// The column's one-based position in the primary key, when it is in it.
+    pub(crate) primary_key: Option<NonZeroU32>,
 }
 
 /// One index of a main schema table.
@@ -145,7 +147,7 @@ impl MainSchema {
             })?
             .map(|listed| {
                 let (stored, listed_type, without_rowid) = listed?;
-                let columns = match declared_columns(connection, &stored) {
+                let columns = match declared_columns(connection, &stored, Some("main")) {
                     Ok(columns) => Ok(columns),
                     // SQLITE_ERROR says the schema's own SQL doesn't
                     // resolve; any other code is a failure of this read.
@@ -215,7 +217,9 @@ impl MainSchema {
         Some(
             columns
                 .iter()
-                .map(|column| (column.name.as_str(), column.declared.as_str(), column.primary_key))
+                .map(|column| {
+                    (column.name.as_str(), column.declared.as_str(), column.primary_key.is_some())
+                })
                 .collect(),
         )
     }
@@ -287,6 +291,11 @@ impl MainSchema {
     /// Whether the schema holds a table or view named `name`.
     pub(crate) fn holds(&self, name: &str) -> bool {
         self.named(name).is_some()
+    }
+
+    /// Whether the main schema lists a table named `name`.
+    pub(crate) fn has_table(&self, name: &str) -> bool {
+        self.named(name).is_some_and(|object| matches!(&object.kind, ObjectKind::Table(_)))
     }
 
     /// The columns of the table or view `name`, in order.
@@ -457,22 +466,25 @@ fn deferred(clause: &DeferSubclause) -> bool {
 }
 
 /// The columns SQLite gives `name`, a table, view or table function, in
-/// order.
+/// order. With no database, SQLite resolves the name across its schemas.
 pub(crate) fn declared_columns(
     connection: &Connection,
     name: &str,
+    database: Option<&str>,
 ) -> rusqlite::Result<Vec<DeclaredColumn>> {
-    let mut metadata = connection.prepare_cached(
-        "SELECT name,type,hidden,\"notnull\",pk FROM pragma_table_xinfo(?1,'main')",
-    )?;
+    let mut metadata = connection.prepare_cached(match database {
+        Some(_) => "SELECT name,type,hidden,\"notnull\",pk FROM pragma_table_xinfo(?1,?2)",
+        None => "SELECT name,type,hidden,\"notnull\",pk FROM pragma_table_xinfo(?1)",
+    })?;
+    let parameters = std::iter::once(name).chain(database);
     let columns = metadata
-        .query_map([name], |row| {
+        .query_map(rusqlite::params_from_iter(parameters), |row| {
             Ok(DeclaredColumn {
                 name: row.get(0)?,
                 declared: row.get(1)?,
                 hidden: row.get::<_, i64>(2)? != 0,
                 not_null: row.get(3)?,
-                primary_key: row.get::<_, i64>(4)? > 0,
+                primary_key: NonZeroU32::new(row.get(4)?),
             })
         })?
         .collect();

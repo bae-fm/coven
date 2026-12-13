@@ -129,10 +129,11 @@ impl ReadCapture {
             tables.entry(table).or_default().insert(column);
         }
         for (table, columns) in tables {
-            let read = |columns, scope| TableRead {
+            let read = |columns, scope, window| TableRead {
                 table: table.clone(),
                 columns,
                 scope,
+                window,
                 inserted_only: false,
             };
             match scopes.tables.get(&table) {
@@ -143,11 +144,11 @@ impl ReadCapture {
                         &scopes.unreported,
                     );
                     let reads = references.iter().zip(columns);
-                    self.completed.extend(
-                        reads.map(|(reference, columns)| read(columns, reference.scope.clone())),
-                    );
+                    self.completed.extend(reads.map(|(reference, columns)| {
+                        read(columns, reference.scope.clone(), reference.window.clone())
+                    }));
                 }
-                _ => self.completed.push(read(columns, RowScope::All)),
+                _ => self.completed.push(read(columns, RowScope::All, None)),
             }
         }
     }

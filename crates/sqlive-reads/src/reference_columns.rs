@@ -40,7 +40,7 @@ impl FootprintBuilder<'_, '_> {
     pub(crate) fn reference_columns(
         &self,
         live: &Live,
-        picked: &BTreeSet<Node>,
+        picked: Option<&BTreeSet<Node>>,
     ) -> rusqlite::Result<Vec<ReferenceColumns>> {
         let mut columns = self.named_columns(self.refs_read(live))?;
         for item in self.items_read_whole_rows(picked) {
@@ -98,7 +98,7 @@ impl FootprintBuilder<'_, '_> {
     }
 
     /// The items every column of whose rows the statement reads.
-    fn items_read_whole_rows(&self, picked: &BTreeSet<Node>) -> BTreeSet<usize> {
+    fn items_read_whole_rows(&self, picked: Option<&BTreeSet<Node>>) -> BTreeSet<usize> {
         let mut found: BTreeSet<usize> =
             (0..self.items.len()).filter(|item| self.items[*item].grouped).collect();
         for core in self.cores.iter().filter(|core| core.unknown_star) {
@@ -107,29 +107,17 @@ impl FootprintBuilder<'_, '_> {
         // A query whose rows SQLite picks reads every column of each table
         // its cores read, and those of the subqueries, CTEs and views they
         // read.
-        let mut waiting: Vec<usize> = self
+        let Some(picked) = picked else { return found };
+        let mut roots: Vec<usize> = self
             .selects
             .iter()
             .filter(|read| picked.contains(&read.node))
             .flat_map(|read| read.cores.iter().copied())
             .collect();
-        waiting
-            .extend((0..self.cores.len()).filter(|core| picked.contains(&self.cores[*core].node)));
-        let mut read = BTreeSet::new();
-        while let Some(core) = waiting.pop() {
-            if !read.insert(core) {
-                continue;
-            }
-            waiting.extend(
-                (0..self.cores.len()).filter(|child| self.cores[*child].parent() == Some(core)),
-            );
-            for &item in &self.cores[core].items {
-                found.insert(item);
-                if let Some(derived) = &self.items[item].derived {
-                    waiting.extend(derived.cores.iter().copied());
-                }
-            }
-        }
+        roots.extend((0..self.cores.len()).filter(|core| picked.contains(&self.cores[*core].node)));
+        self.visit_nested_cores(roots, |core| {
+            found.extend(self.cores[core].items.iter().copied());
+        });
         found
     }
 }

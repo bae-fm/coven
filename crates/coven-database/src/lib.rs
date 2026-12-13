@@ -200,7 +200,7 @@ pub use file_ref::{FilePlace, FileRef, LocalFileError, LocalFileStream, Located}
 #[doc(hidden)]
 pub use live_reads::{bound, unbound};
 pub use live_reads::{Both, CovenRead, LiveReads, Maybe, ReadAs};
-pub use live_results::next_result;
+pub use live_results::{next_result, LiveResult};
 pub use lost::{
     ChangeSource, Lost, LostCell, LostValue, RemovalRule, Replacement, RowAuthorizationFailure,
 };

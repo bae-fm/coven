@@ -595,7 +595,15 @@ impl Analysis<'_> {
             return Ok(null);
         }
         let Some(columns) = self.select(select, ctes)? else { return Ok(SelectNull::Value) };
-        let [column] = &columns[..] else { return Ok(SelectNull::Value) };
+        let [column] = &columns[..] else {
+            return Err(rusqlite::Error::SqliteFailure(
+                rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_INTERNAL),
+                Some(format!(
+                    "sqlive counted {} columns in a prepared scalar subquery",
+                    columns.len()
+                )),
+            ));
+        };
         Ok(match SelectNull::through(&column.nulls.selects) {
             null @ (SelectNull::Never | SelectNull::Computed) => null,
             _ => SelectNull::Value,
@@ -721,7 +729,7 @@ impl Analysis<'_> {
             self.schema.columns(stored)?
         } else {
             // A table function.
-            function = declared_columns(self.connection, stored)?;
+            function = declared_columns(self.connection, stored, Some("main"))?;
             &function[..]
         };
         let columns: Vec<Column> = declared
@@ -804,7 +812,7 @@ impl Analysis<'_> {
             if column.hidden && !ordinary {
                 continue;
             }
-            let never_null = table_column_never_null(self.connection, stored, &column.name)?;
+            let never_null = table_column_never_null(self.schema, stored, &column.name)?;
             let null = if never_null { SelectNull::Never } else { SelectNull::Value };
             columns.push(Column::new(Some(column.name.to_ascii_lowercase()), null));
         }

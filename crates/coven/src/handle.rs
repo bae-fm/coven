@@ -366,9 +366,14 @@ impl CovenHandle {
         .then(|mut outcomes| Ok(outcomes.pop()));
         let mut listed: LiveQuery<_, SyncError> = self.database.subscribe(outcome);
         loop {
-            let (next, answer) = coven_database::next_result(listed).await;
-            listed = next;
-            let Some(answer) = answer else { break };
+            let answer = match coven_database::next_result(listed).await {
+                coven_database::LiveResult::Next(next, answer) => {
+                    listed = next;
+                    answer
+                }
+                coven_database::LiveResult::Failed(error) => return Err(error),
+                coven_database::LiveResult::Ended => break,
+            };
             match answer? {
                 None => return Err(DbError::OperationUnknown(operation).into()),
                 Some(Some(outcome)) => return Ok(outcome),

@@ -132,6 +132,14 @@ pub enum Cause {
         /// The column.
         column: String,
     },
+    /// The compiler can't pair a prepared write's values with its columns.
+    #[error("the compiler cannot check the value bindings of {concerns} because {reason}")]
+    WriteBindings {
+        /// The call's name.
+        concerns: String,
+        /// Why the compiler can't pair the values and columns.
+        reason: &'static str,
+    },
     /// The header declares a column that the SQL doesn't return.
     #[error("{concerns} declares the column {column}, which its SQL does not return")]
     UnreturnedColumn {

@@ -23,7 +23,7 @@ use sqlite3_parser::ast::{
 use super::{column_name, qualifier, Analysis};
 use crate::derived::Ctes;
 use crate::schema_objects::DeclaredForeignKey;
-use crate::schema_probe::{schema_column, table_column_never_null};
+use crate::schema_probe::{table_column_metadata, table_column_never_null};
 use crate::select_syntax::{aggregate_owners, conjuncts};
 use crate::sql::unparenthesized;
 
@@ -137,7 +137,7 @@ impl Analysis<'_> {
             .collect();
         let mut never_null = Vec::new();
         for column in &columns {
-            if table_column_never_null(self.connection, table, column)? {
+            if table_column_never_null(self.schema, table, column)? {
                 never_null.push(column.clone());
             }
         }
@@ -180,28 +180,33 @@ impl Analysis<'_> {
         if self.schema.is_host_table(parent) {
             return Ok(None);
         }
+        let declared = self.schema.columns(parent)?;
         let parent_columns = match &key.parent_columns {
             Some(columns) => columns.clone(),
-            None => self.primary_key(parent)?,
+            None => {
+                let mut key: Vec<_> = declared
+                    .iter()
+                    .filter_map(|column| {
+                        Some((column.primary_key?, column.name.to_ascii_lowercase()))
+                    })
+                    .collect();
+                key.sort_by_key(|(position, _)| *position);
+                key.into_iter().map(|(_, name)| name).collect()
+            }
         };
         if parent_columns.len() != key.columns.len() {
             return Ok(None);
         }
         // SQLite accepts a key that names a parent column the parent lacks,
         // and refuses only a write that the key checks.
-        let declared = self.schema.columns(parent)?;
         let lacks =
             |name: &String| !declared.iter().any(|column| column.name.eq_ignore_ascii_case(name));
         if parent_columns.iter().any(lacks) {
             return Ok(None);
         }
         for (child, referenced) in key.columns.iter().zip(&parent_columns) {
-            let (Some(child), Some(referenced)) = (
-                schema_column(self.connection, table, child)?,
-                schema_column(self.connection, parent, referenced)?,
-            ) else {
-                return Ok(None);
-            };
+            let child = table_column_metadata(self.connection, table, child)?;
+            let referenced = table_column_metadata(self.connection, parent, referenced)?;
             let same = |one: &Option<String>, other: &Option<String>| match (one, other) {
                 (Some(one), Some(other)) => one.eq_ignore_ascii_case(other),
                 (None, None) => true,
@@ -217,16 +222,6 @@ impl Analysis<'_> {
             table: parent.to_ascii_lowercase(),
             known: parent_columns.into_iter().zip(key.columns.iter().cloned()).collect(),
         }))
-    }
-
-    /// The primary key columns of `table`, lowercase, in key order.
-    fn primary_key(&self, table: &str) -> rusqlite::Result<Vec<String>> {
-        self.connection
-            .prepare_cached(
-                "SELECT lower(name) FROM pragma_table_info(?1,'main') WHERE pk > 0 ORDER BY pk",
-            )?
-            .query_map([table], |row| row.get(0))?
-            .collect()
     }
 
     /// The rows the rules know `select` holds.

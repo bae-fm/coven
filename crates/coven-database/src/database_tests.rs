@@ -148,11 +148,11 @@ fn calls_whose_runtime_is_shutting_down_return_shutdown() {
     outlived.block_on(async {
         let _entered = handle.enter();
         assert!(matches!(
-            crate::next_result(query).await.1,
-            Some(Err(DbError::Shutdown(Shutdown {
+            crate::next_result(query).await,
+            crate::LiveResult::Failed(DbError::Shutdown(Shutdown {
                 operation: "live query",
                 outcome: ShutdownOutcome::NotRun,
-            })))
+            }))
         ));
         assert!(matches!(
             database.schema_version().await,

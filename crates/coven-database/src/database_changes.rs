@@ -30,11 +30,13 @@ impl StoreDatabase {
     ) -> crate::DatabaseChanges<DbError> {
         let reads: Vec<_> = tables
             .iter()
-            .map(|table| sqlive::TableRead {
-                table: (*table).into(),
-                columns: BTreeSet::new(),
-                scope: sqlive::RowScope::All,
-                inserted_only,
+            .map(|table| {
+                sqlive::TableRead::new(
+                    (*table).into(),
+                    BTreeSet::new(),
+                    sqlive::RowScope::All,
+                    inserted_only,
+                )
             })
             .collect();
         self.observer.changes(reads, first, DbError::from)

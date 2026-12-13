@@ -9,6 +9,7 @@ use super::core::{
 use super::error::Cause;
 use super::header::Header;
 use super::lex::{Kind, Token};
+use std::ops::Range;
 
 /// The table a write changes.
 pub(crate) struct Target {
@@ -158,54 +159,116 @@ pub(crate) fn check_not_null(
     columns: &[sqlive_reads::TableColumn],
     select_items: &[Item],
 ) -> Result<(), Cause> {
-    let mut values = Vec::new();
-    match target.verb {
-        Verb::Insert => {
-            let (listed, next) = column_list(sql, tokens, target.after);
-            let names = listed.unwrap_or_else(|| {
-                columns.iter().map(|column| column.name.to_ascii_lowercase()).collect()
-            });
-            inserted_values(sql, tokens, next, &names, select_items, &mut values);
-            values.extend(assignments_after(sql, tokens, 0, &["do", "update", "set"]));
-        }
-        Verb::Update => values.extend(assignments_after(sql, tokens, target.after, &["set"])),
-        Verb::Delete => {}
-    }
-    for (column, parameter) in values.iter().map(|(column, parameter)| (column.as_str(), parameter))
-    {
+    let values = write_bindings(sql, tokens, target, columns, select_items)
+        .map_err(|reason| Cause::WriteBindings { concerns: header.name.clone(), reason })?;
+    for (column, parameter) in values {
         let not_null =
-            columns.iter().any(|known| known.not_null && known.name.eq_ignore_ascii_case(column));
-        let declared = header.parameters.iter().find(|declared| declared.name == *parameter);
+            columns.iter().any(|known| known.not_null && known.name.eq_ignore_ascii_case(&column));
+        let declared = header.parameters.iter().find(|declared| declared.name == parameter);
         if not_null && declared.is_some_and(|declared| declared.ty.is_option()) {
             return Err(Cause::NullIntoNotNull {
                 concerns: header.name.clone(),
-                parameter: parameter.clone(),
-                column: column.to_owned(),
+                parameter,
+                column,
             });
         }
     }
     Ok(())
 }
 
-/// The name of the parameter `:name` that the tokens in `range` are, with no
-/// other token but an alias after AS.
-fn lone_parameter(sql: &str, tokens: &[Token], range: std::ops::Range<usize>) -> Option<String> {
-    let parts = &tokens[range];
-    let (first, rest) = parts.split_first()?;
-    let alias = rest.is_empty() || (rest.len() == 2 && rest[0].is_word(sql, "as"));
-    let text = first.text(sql);
-    (first.kind == Kind::Parameter && alias && text.starts_with(':')).then(|| text[1..].to_owned())
+fn write_bindings(
+    sql: &str,
+    tokens: &[Token],
+    target: &Target,
+    columns: &[sqlive_reads::TableColumn],
+    select_items: &[Item],
+) -> Result<Vec<(String, String)>, &'static str> {
+    let mut values = Vec::new();
+    match target.verb {
+        Verb::Insert => {
+            let (names, next) =
+                if tokens.get(target.after).is_some_and(|open| open.is_symbol(sql, '(')) {
+                    column_list(sql, tokens, target.after)?
+                } else {
+                    (
+                        columns.iter().map(|column| column.name.to_ascii_lowercase()).collect(),
+                        target.after,
+                    )
+                };
+            inserted_values(sql, tokens, next, &names, select_items, &mut values)?;
+            read_assignments(sql, tokens, next, &["do", "update", "set"], &mut values)?;
+        }
+        Verb::Update => read_assignments(sql, tokens, target.after, &["set"], &mut values)?,
+        Verb::Delete => {}
+    }
+    Ok(values)
 }
 
-/// The column list in parentheses at `at`, lowercase, when there is one, and
-/// the index after it.
-fn column_list(sql: &str, tokens: &[Token], at: usize) -> (Option<Vec<String>>, usize) {
-    if !tokens.get(at).is_some_and(|open| open.is_symbol(sql, '(')) {
-        return (None, at);
+/// The name of the parameter `:name` that the tokens in `range` are, with no
+/// other token but an alias after AS.
+fn lone_parameter(sql: &str, tokens: &[Token], mut range: Range<usize>) -> Option<String> {
+    if let [.., as_word, _] = &tokens[range.clone()] {
+        if as_word.is_word(sql, "as") {
+            range.end -= 2;
+        }
     }
-    let Some(close) = matching(sql, tokens, at) else { return (None, at) };
-    let names = tokens[at + 1..close].iter().filter_map(|token| token.name(sql)).collect();
-    (Some(names), close + 1)
+    while range.start < range.end
+        && tokens[range.start].is_symbol(sql, '(')
+        && matching(sql, tokens, range.start) == Some(range.end - 1)
+    {
+        range.start += 1;
+        range.end -= 1;
+    }
+    let parts = &tokens[range];
+    let [parameter] = parts else { return None };
+    if parameter.kind != Kind::Parameter {
+        return None;
+    }
+    parameter.text(sql).strip_prefix(':').map(str::to_owned)
+}
+
+/// The column name in a position that SQLite reads as an identifier, where
+/// it also accepts a name in single quotes.
+fn column_name(sql: &str, token: &Token) -> Option<String> {
+    token.name(sql).or_else(|| {
+        let text = token.text(sql);
+        Some(text.strip_prefix('\'')?.strip_suffix('\'')?.replace("''", "'").to_ascii_lowercase())
+    })
+}
+
+/// The column list in parentheses at `at`, lowercase, and the index after it.
+fn column_list(
+    sql: &str,
+    tokens: &[Token],
+    at: usize,
+) -> Result<(Vec<String>, usize), &'static str> {
+    let close = matching(sql, tokens, at).ok_or("a column list has an unclosed parenthesis")?;
+    let names = top_level_parts(sql, tokens, at + 1..close)
+        .into_iter()
+        .map(|part| match &tokens[part] {
+            [column] => column_name(sql, column).ok_or("a column list contains an invalid name"),
+            _ => Err("a column list contains an invalid name"),
+        })
+        .collect::<Result<_, _>>()?;
+    Ok((names, close + 1))
+}
+
+/// Pair columns and expressions that SQLite has already checked for equal width.
+fn bind_values(
+    sql: &str,
+    tokens: &[Token],
+    names: &[String],
+    expressions: Vec<Range<usize>>,
+    values: &mut Vec<(String, String)>,
+) -> Result<(), &'static str> {
+    if names.len() != expressions.len() {
+        return Err("the column list and value list have different lengths");
+    }
+    values.extend(names.iter().zip(expressions).filter_map(|(name, expression)| {
+        let parameter = lone_parameter(sql, tokens, expression)?;
+        Some((name.clone(), parameter))
+    }));
+    Ok(())
 }
 
 /// The values an INSERT's VALUES rows or first SELECT give the columns
@@ -217,87 +280,130 @@ fn inserted_values(
     names: &[String],
     select_items: &[Item],
     values: &mut Vec<(String, String)>,
-) {
+) -> Result<(), &'static str> {
     if tokens.get(at).is_some_and(|token| token.is_word(sql, "values")) {
         at += 1;
         while tokens.get(at).is_some_and(|open| open.is_symbol(sql, '(')) {
-            let Some(close) = matching(sql, tokens, at) else { return };
-            for (name, range) in names.iter().zip(top_level_parts(sql, tokens, at + 1..close)) {
-                if let Some(parameter) = lone_parameter(sql, tokens, range) {
-                    values.push((name.clone(), parameter));
-                }
-            }
+            let close =
+                matching(sql, tokens, at).ok_or("a VALUES row has an unclosed parenthesis")?;
+            bind_values(sql, tokens, names, top_level_parts(sql, tokens, at + 1..close), values)?;
             at = close + 1;
             if tokens.get(at).is_some_and(|comma| comma.is_symbol(sql, ',')) {
                 at += 1;
             }
         }
-        return;
+        return Ok(());
     }
     if tokens.get(at).is_some_and(|token| token.is_word(sql, "select")) {
         for (name, item) in names.iter().zip(select_items) {
             if matches!(item.kind, ItemKind::Star | ItemKind::QualifiedStar(_)) {
-                return;
+                return Ok(());
             }
             if let Some(parameter) = lone_parameter(sql, tokens, item.tokens.clone()) {
                 values.push((name.clone(), parameter));
             }
         }
     }
+    Ok(())
 }
 
-/// The columns that `column = :parameter` assigns in the SET that follows
-/// the words `after`, from the index `from` on.
-fn assignments_after(
+/// Read the SET of an UPDATE or each DO UPDATE SET of an upsert.
+fn read_assignments(
     sql: &str,
     tokens: &[Token],
     from: usize,
     after: &[&str],
-) -> Vec<(String, String)> {
-    let mut depth = 0usize;
-    let mut start = None;
-    for index in from..tokens.len() {
-        if tokens[index].is_symbol(sql, '(') {
-            depth += 1;
-        } else if tokens[index].is_symbol(sql, ')') {
-            depth = depth.saturating_sub(1);
-        } else if depth == 0 && index + after.len() <= tokens.len() {
-            let here = after
-                .iter()
-                .enumerate()
-                .all(|(offset, word)| tokens[index + offset].is_word(sql, word));
-            if here {
-                start = Some(index + after.len());
-                break;
-            }
+    values: &mut Vec<(String, String)>,
+) -> Result<(), &'static str> {
+    let mut top_level = Vec::new();
+    let mut index = from;
+    while let Some(token) = tokens.get(index) {
+        if token.is_symbol(sql, '(') {
+            index = matching(sql, tokens, index)
+                .ok_or("an assignment has an unclosed parenthesis")?
+                + 1;
+        } else {
+            top_level.push(index);
+            index += 1;
         }
     }
-    let Some(start) = start else { return Vec::new() };
-    let mut end = tokens.len();
-    let mut depth = 0usize;
-    for (index, token) in tokens.iter().enumerate().skip(start) {
-        if token.is_symbol(sql, '(') {
-            depth += 1;
-        } else if token.is_symbol(sql, ')') {
-            depth = depth.saturating_sub(1);
-        } else if depth == 0
-            && ["from", "where", "returning", "order", "limit"]
-                .iter()
-                .any(|word| token.is_word(sql, word))
-        {
-            end = index;
+    let mut starts = top_level
+        .iter()
+        .copied()
+        .filter(|&index| {
+            after.iter().enumerate().all(|(offset, word)| {
+                tokens.get(index + offset).is_some_and(|token| token.is_word(sql, word))
+            })
+        })
+        .peekable();
+    let update = after == ["set"];
+    if update && starts.peek().is_none() {
+        return Err("an UPDATE has no SET clause");
+    }
+    for start in starts.map(|index| index + after.len()) {
+        let end = top_level
+            .iter()
+            .copied()
+            .filter(|&index| index > start)
+            .find(|&index| {
+                let token = &tokens[index];
+                token.is_symbol(sql, ';')
+                    || (token.is_word(sql, "on")
+                        && tokens.get(index + 1).is_some_and(|word| word.is_word(sql, "conflict")))
+                    || (token.is_word(sql, "from") && !tokens[index - 1].is_word(sql, "distinct"))
+                    || ["where", "returning", "order", "limit"]
+                        .iter()
+                        .any(|word| token.is_word(sql, word))
+            })
+            .unwrap_or(tokens.len());
+        for part in top_level_parts(sql, tokens, start..end) {
+            read_assignment(sql, tokens, part, values)?;
+        }
+        if update {
             break;
         }
     }
-    let mut found = Vec::new();
-    for part in top_level_parts(sql, tokens, start..end) {
-        let [column, equals, ..] = &tokens[part.clone()] else { continue };
-        let (Some(column), true) = (column.name(sql), equals.is_symbol(sql, '=')) else { continue };
-        if let Some(parameter) = lone_parameter(sql, tokens, part.start + 2..part.end) {
-            found.push((column, parameter));
-        }
+    Ok(())
+}
+
+fn read_assignment(
+    sql: &str,
+    tokens: &[Token],
+    part: Range<usize>,
+    values: &mut Vec<(String, String)>,
+) -> Result<(), &'static str> {
+    let first =
+        tokens.get(part.clone()).and_then(|part| part.first()).ok_or("an assignment is empty")?;
+    let row_target = first.is_symbol(sql, '(');
+    let (names, equals) = if row_target {
+        column_list(sql, tokens, part.start)?
+    } else {
+        let column = column_name(sql, first).ok_or("an assignment has no column name")?;
+        (vec![column], part.start + 1)
+    };
+    if equals >= part.end || !tokens[equals].is_symbol(sql, '=') {
+        return Err("an assignment has no equals sign");
     }
-    found
+    let value = equals + 1..part.end;
+    if row_target
+        && matches!(&tokens[value.clone()], [open, head, ..]
+        if open.is_symbol(sql, '(')
+            && ["select", "with", "values"].iter().any(|word| head.is_word(sql, word)))
+    {
+        return Err("a row assignment takes its values from a subquery");
+    }
+    if names.len() == 1 {
+        return bind_values(sql, tokens, &names, vec![value], values);
+    }
+    if value.start >= value.end || !tokens[value.start].is_symbol(sql, '(') {
+        return Err("a row assignment has no parenthesized value list");
+    }
+    let close =
+        matching(sql, tokens, value.start).ok_or("a row assignment has an unclosed parenthesis")?;
+    if close + 1 != value.end {
+        return Err("a row assignment continues after its value list");
+    }
+    bind_values(sql, tokens, &names, top_level_parts(sql, tokens, value.start + 1..close), values)
 }
 
 #[cfg(test)]

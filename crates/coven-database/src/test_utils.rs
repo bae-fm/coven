@@ -82,11 +82,17 @@ where
             .query
             .take()
             .expect("a test stopped waiting for this live query's result, so the query is gone");
-        let (query, next) = coven_foundation::clock::within(crate::next_result(query))
+        let result = coven_foundation::clock::within(crate::next_result(query))
             .await
             .unwrap_or_else(|| panic!("no result after {:?}", self.latest));
-        self.query = Some(query);
-        let next = next.expect("the live query ended").expect("the live query failed");
+        let next = match result {
+            crate::LiveResult::Next(query, result) => {
+                self.query = Some(query);
+                result.expect("the live query failed")
+            }
+            crate::LiveResult::Failed(error) => panic!("the live query failed: {error:?}"),
+            crate::LiveResult::Ended => panic!("the live query ended"),
+        };
         self.latest = Some(next.clone());
         next
     }

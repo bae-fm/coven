@@ -107,13 +107,15 @@ impl ReadReport {
         // The reads of each place, and why each is whole when it is: the
         // footprint builder reads a CTE's SQL once for each name that reads the CTE.
         let mut places: BTreeMap<PlaceKey<'_>, PlaceReads> = BTreeMap::new();
-        for (source, scope) in sources.sources.iter().zip(scopes) {
+        for (position, (source, scope)) in sources.sources.iter().zip(scopes).enumerate() {
             if source.unread {
                 continue;
             }
             let read: Vec<(&String, Option<String>)> = match &source.object {
                 Object::Table { name, within } => {
-                    vec![(name, why_whole(sources, source, within.as_ref(), &scope))]
+                    let narrowed = !matches!(scope, RowScope::All)
+                        || sources.window_at(position, RunValues::Any).is_some();
+                    vec![(name, why_whole(sources, source, within.as_ref(), narrowed))]
                 }
                 Object::View { name, why, .. } => vec![(name, Some(why.clone()))],
                 Object::Recursive { tables, .. } => {
@@ -210,7 +212,7 @@ fn why_whole(
     sources: &Sources,
     source: &Source,
     within: Option<&String>,
-    scope: &RowScope,
+    narrowed: bool,
 ) -> Option<String> {
     // A read through such a name may be the view's, whose tables no source
     // narrows (`Sources::inlined`).
@@ -225,7 +227,7 @@ fn why_whole(
             Some(_) => {}
         }
     }
-    matches!(scope, RowScope::All).then(|| format!("nothing narrows `{}`", source.qualifier))
+    (!narrowed).then(|| format!("nothing narrows `{}`", source.qualifier))
 }
 
 /// What a live query depends on when it runs `sql` on `connection`.

@@ -1392,6 +1392,9 @@ on for every connection (sqlive's [SPEC.md](../sqlive/SPEC.md), section 10), and
 coven's merge leaves every key satisfied at each commit. A key declared
 `DEFERRABLE INITIALLY DEFERRED` doesn't count: SQLite checks it only at commit,
 so a later statement of the same write can see a child before its parent.
+The probe reports an error if SQLite can't supply column metadata for a table
+the proof resolved, or if the probe counts more or fewer than one result
+column in a prepared scalar subquery whose row it proves exists.
 
 The subquery finds the row when its `SELECT` returns the row whatever else the
 database contains. A query returns one of those rows in these cases:
@@ -2178,9 +2181,15 @@ this order:
    NULL column and refuses it only when it runs. So a parameter whose type is an
    `Option` fails the build when it is the whole value of a NOT NULL column: an
    item of VALUES, an item of the SELECT of an INSERT, or the value in a SET of
-   an UPDATE or of an upsert's DO UPDATE. An INSERT with no column list takes
-   the table's columns in order. A parameter inside an expression, such as
-   `:a || :b`, is not checked.
+   an UPDATE or of an upsert's DO UPDATE. The compiler pairs the columns and
+   values of a row assignment such as `SET (title, body) = (:title, :body)`
+   in order. An INSERT with no column list takes the table's visible
+   columns that it can set, in order. The compiler reports an error if
+   it can't read the target's columns or pair a VALUES row with them.
+   The compiler also reports an error when a row assignment takes its
+   values from a subquery. The check covers a parameter that provides the
+   whole value. SQLite checks values from expressions such as `:a || :b`
+   when the write runs.
 6. *RETURNING columns*, typed by the rules of a read's result columns (section
    9): from the table's column, or from a declaration. A RETURNING item reads
    the table the statement changes.

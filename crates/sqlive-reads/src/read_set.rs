@@ -3,9 +3,11 @@
 
 use crate::row_scope::{RowImage, RowScope};
 use crate::scope_lookup::{Judging, Lookups, NoAnswer};
+use crate::scope_window::RowWindow;
 use crate::sql_value::SqlValue;
 use std::borrow::Cow;
 use std::collections::{BTreeSet, HashMap, HashSet};
+use std::sync::Arc;
 
 /// Past this many row changes to one table, a write records only that the
 /// table changed, not each row, so its memory stays bounded; every live
@@ -26,6 +28,8 @@ pub struct TableRead {
     pub columns: BTreeSet<String>,
     /// The rows whose changes matter.
     pub scope: RowScope,
+    /// A subquery's LIMIT further narrows changes to this table.
+    pub(crate) window: Option<Arc<RowWindow>>,
     /// Only inserted rows affect this read, not updates or deletions.
     pub inserted_only: bool,
 }
@@ -44,6 +48,24 @@ pub struct RowChange {
 }
 
 impl TableRead {
+    /// A read that tests its row scope and has no subquery LIMIT window.
+    pub fn new(
+        table: String,
+        columns: BTreeSet<String>,
+        scope: RowScope,
+        inserted_only: bool,
+    ) -> Self {
+        Self { table, columns, scope, window: None, inserted_only }
+    }
+
+    /// Add the columns whose values the scope and LIMIT window test.
+    pub fn tested_columns(&self, columns: &mut BTreeSet<String>) {
+        self.scope.columns(columns);
+        if let Some(window) = &self.window {
+            columns.extend(window.columns().cloned());
+        }
+    }
+
     /// Whether `change` could change what this read returned, running
     /// `lookups` for a join's values.
     fn affected(&self, change: &RowChange, lookups: &mut Lookups<'_>) -> Result<bool, NoAnswer> {
@@ -58,7 +80,11 @@ impl TableRead {
         };
         for row in [old, new].into_iter().flatten() {
             if self.scope.matches(row, lookups)? {
-                return Ok(true);
+                match &self.window {
+                    None => return Ok(true),
+                    Some(window) if window.matches(row, lookups)? => return Ok(true),
+                    Some(_) => {}
+                }
             }
         }
         Ok(false)

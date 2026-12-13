@@ -7,12 +7,7 @@ use crate::TableRead;
 use std::sync::Arc;
 
 fn read(table: &str, scope: RowScope) -> TableRead {
-    TableRead {
-        table: table.into(),
-        columns: ["release".to_owned(), "title".to_owned()].into(),
-        scope,
-        inserted_only: false,
-    }
+    TableRead::new(table.into(), ["release".to_owned(), "title".to_owned()].into(), scope, false)
 }
 
 fn text(value: &str) -> Value {

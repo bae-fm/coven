@@ -15,7 +15,7 @@ use std::collections::BTreeSet;
 use crate::comparison::{
     at_least_as_fine, comparison_collation, keeps_values, Carried, Traits, BINARY,
 };
-use crate::from_item::{Column, ColumnValue, Columns};
+use crate::from_item::{Column, ColumnValue};
 use crate::schema_objects::{MainSchema, ROWID_NAMES};
 use crate::scope_term::Affinity;
 use crate::select_syntax::{conjuncts, order_term, parts, Functions, OrderTerm, Part};
@@ -456,45 +456,42 @@ impl Telling<'_> {
         for item in listed {
             items.push(match item {
                 SelectTable::Table(name, given, _) => {
-                    let qualifier = Some(alias(given).unwrap_or(name.name.0));
-                    match scope.object(name, &["table", "virtual"]) {
-                        // A CTE's name names no table.
-                        Some(table) => {
-                            let named = alias(given).unwrap_or(name.name.0);
+                    let named = alias(given).unwrap_or(name.name.0);
+                    let qualifier = Some(named);
+                    match scope.main(name) {
+                        Some((view, "view")) => {
+                            let columns = match self.view_query(&scope.view(), view)? {
+                                Some((_, outputs)) => {
+                                    outputs.into_iter().map(ItemColumn::from).collect()
+                                }
+                                None => self
+                                    .schema
+                                    .columns(view)?
+                                    .iter()
+                                    .map(|column| ItemColumn {
+                                        name: Some(column.name.to_ascii_lowercase()),
+                                        traits: Traits::UNFOLLOWED,
+                                    })
+                                    .collect(),
+                            };
+                            let source = Source::View(view.to_owned());
+                            Item { qualifier, columns: Some(columns), source }
+                        }
+                        Some((table, _)) => {
                             let (source, columns) = self.table_item(named, table.to_owned())?;
                             Item { qualifier, columns: Some(columns), source }
                         }
-                        None => match scope.object(name, &["view"]) {
-                            Some(view) => {
-                                let columns = match self.view_query(&scope.view(), view)? {
-                                    Some((_, outputs)) => {
-                                        outputs.into_iter().map(ItemColumn::from).collect()
-                                    }
-                                    None => self
-                                        .schema
-                                        .columns(view)?
-                                        .iter()
-                                        .map(|column| ItemColumn {
-                                            name: Some(column.name.to_ascii_lowercase()),
-                                            traits: Traits::UNFOLLOWED,
-                                        })
-                                        .collect(),
-                                };
-                                let source = Source::View(view.to_owned());
-                                Item { qualifier, columns: Some(columns), source }
+                        None => match scope
+                            .cte(name)
+                            .and_then(|place| Some((place, scope.cte_tree(place)?)))
+                        {
+                            Some((place, tree)) => {
+                                let columns = self.cte_query(&tree, outer)?.map(|outputs| {
+                                    outputs.into_iter().map(ItemColumn::from).collect()
+                                });
+                                Item { qualifier, columns, source: Source::Cte(place) }
                             }
-                            None => match scope
-                                .cte(name)
-                                .and_then(|place| Some((place, scope.cte_tree(place)?)))
-                            {
-                                Some((place, tree)) => {
-                                    let columns = self.cte_query(&tree, outer)?.map(|outputs| {
-                                        outputs.into_iter().map(ItemColumn::from).collect()
-                                    });
-                                    Item { qualifier, columns, source: Source::Cte(place) }
-                                }
-                                None => Item { qualifier, columns: None, source: Source::Other },
-                            },
+                            None => Item { qualifier, columns: None, source: Source::Other },
                         },
                     }
                 }
@@ -532,7 +529,6 @@ impl Telling<'_> {
             &table,
             true,
         )?;
-        let Columns::Listed(listed) = listed else { panic!("a table's columns are listed") };
         let mut exact = BTreeSet::new();
         let columns = listed
             .into_iter()

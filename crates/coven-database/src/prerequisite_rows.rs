@@ -48,12 +48,12 @@ fn rows(table: &str, key: &[(&str, SqlValue)], columns: &[&str]) -> TableRead {
         .iter()
         .map(|(column, value)| RowScope::equal((*column).into(), vec![value.clone()]))
         .fold(RowScope::All, RowScope::and);
-    TableRead {
-        table: table.into(),
-        columns: columns.iter().map(|column| (*column).into()).collect(),
+    TableRead::new(
+        table.into(),
+        columns.iter().map(|column| (*column).into()).collect(),
         scope,
-        inserted_only: false,
-    }
+        false,
+    )
 }
 
 const UPLOADS: &[&str] = &["record"];

@@ -1,5 +1,3 @@
-use std::sync::{LazyLock, Mutex};
-
 use crate::{ColumnNulls, ProbedColumn, SchemaProbe, SelectNull};
 
 /// Where the probe says `column`, of a statement it reads, can be NULL.
@@ -38,10 +36,14 @@ CREATE VIEW board_rows AS SELECT x.id, x.title FROM boards AS x;
 CREATE VIEW titled_boards AS SELECT x.id, x.title FROM boards AS x WHERE x.title <> '';
 CREATE VIEW list_rows AS SELECT l.id, l.board_id, l.position FROM lists AS l;";
 
+fn probe() -> SchemaProbe {
+    SchemaProbe::open(&[SCHEMA.to_owned()], &[], &[]).unwrap()
+}
+
 /// Whether the probe says of each column of `sql` that no row of the
 /// statement holds NULL in it.
 fn never_null(sql: &str) -> Vec<bool> {
-    let probe = SchemaProbe::open(&[SCHEMA.to_owned()], &[], &[]).unwrap();
+    let probe = probe();
     let statement = probe.prepare(sql).unwrap();
     statement.columns.iter().map(|column| !nulls(column).nullable()).collect()
 }
@@ -177,6 +179,20 @@ fn a_returning_column_holds_what_its_table_column_holds() {
 }
 
 #[test]
+fn a_returning_column_of_a_view_can_hold_null() {
+    let mut probe = probe();
+    probe
+        .run(
+            "CREATE TRIGGER change_board INSTEAD OF UPDATE ON board_rows BEGIN
+                 UPDATE boards SET title = new.title WHERE id = old.id;
+             END;",
+        )
+        .unwrap();
+    let statement = probe.prepare("UPDATE board_rows SET title = '' RETURNING title").unwrap();
+    assert!(nulls(&statement.columns[0]).nullable());
+}
+
+#[test]
 fn a_scalar_subquery_that_returns_one_row_holds_what_it_selects() {
     assert_never_null(&[
         // SQLite names the subquery's table column as the column's origin.
@@ -211,13 +227,9 @@ fn a_scalar_subquery_that_returns_one_row_holds_what_it_selects() {
     ]);
 }
 
-/// One probe of the schema, which every test of a subquery's row reads.
-static PROBE: LazyLock<Mutex<SchemaProbe>> =
-    LazyLock::new(|| Mutex::new(SchemaProbe::open(&[SCHEMA.to_owned()], &[], &[]).unwrap()));
-
 /// What the probe says each SELECT of `sql` can give its first column.
 fn first_column_selects(sql: &str) -> Vec<SelectNull> {
-    let statement = PROBE.lock().unwrap().prepare(sql).unwrap();
+    let statement = probe().prepare(sql).unwrap();
     nulls(&statement.columns[0]).selects.clone()
 }
 
@@ -227,6 +239,40 @@ const PICKED: &str = "SELECT (SELECT x.title FROM boards AS x WHERE x.id = b.id)
 #[test]
 fn a_subquery_that_picks_the_row_around_it_holds_its_not_null_column() {
     assert_eq!(first_column_selects(PICKED), [SelectNull::Never]);
+}
+
+#[test]
+fn scalar_subquery_analysis_rejects_a_column_count_mismatch() {
+    let connection = rusqlite::Connection::open_in_memory().unwrap();
+    connection
+        .execute_batch("CREATE TABLE boards (id TEXT NOT NULL PRIMARY KEY, title TEXT)")
+        .unwrap();
+    connection.execute_batch("CREATE VIEW chosen AS SELECT id FROM boards").unwrap();
+    let sql = "SELECT (SELECT x.* FROM chosen AS x WHERE x.id = b.id) FROM boards AS b";
+    let statement = connection.prepare(sql).unwrap();
+    // The metadata supplied to the analyzer says the star has two columns.
+    connection
+        .execute_batch("DROP VIEW chosen; CREATE VIEW chosen AS SELECT id, title FROM boards")
+        .unwrap();
+    let wrong_schema = crate::MainSchema::read(&connection).unwrap();
+    let error = super::statement_nulls(&connection, &wrong_schema, sql, statement.column_count())
+        .err()
+        .expect("the scalar subquery column count disagrees");
+    assert!(error.to_string().contains("scalar subquery"), "{error}");
+}
+
+#[test]
+fn a_foreign_key_proof_reports_missing_metadata_for_a_known_parent() {
+    let connection = rusqlite::Connection::open_in_memory().unwrap();
+    connection.execute_batch(SCHEMA).unwrap();
+    let schema = crate::MainSchema::read(&connection).unwrap();
+    let sql = "SELECT (SELECT b.title FROM boards AS b WHERE b.id = l.board_id) FROM lists AS l";
+    let statement = connection.prepare(sql).unwrap();
+    connection.execute_batch("DROP TABLE boards").unwrap();
+    let error = super::statement_nulls(&connection, &schema, sql, statement.column_count())
+        .err()
+        .expect("the parent table's column metadata is missing");
+    assert!(error.to_string().contains("boards"), "{error}");
 }
 
 #[test]
@@ -435,7 +481,7 @@ fn a_column_that_the_where_requires_not_null_holds_none() {
 
 #[test]
 fn a_column_says_whether_its_from_item_can_have_no_row() {
-    let probe = SchemaProbe::open(&[SCHEMA.to_owned()], &[], &[]).unwrap();
+    let probe = probe();
     // Each case's first two columns are of the items `a` and `b`.
     for (sql, expected) in [
         (
@@ -497,7 +543,7 @@ fn a_column_says_whether_its_from_item_can_have_no_row() {
 #[test]
 fn a_column_says_what_each_select_of_a_compound_can_give_it() {
     use SelectNull::{Computed, Literal, MissingRow, Never, Value};
-    let probe = SchemaProbe::open(&[SCHEMA.to_owned()], &[], &[]).unwrap();
+    let probe = probe();
     for (sql, expected) in [
         ("SELECT id, note FROM people", [vec![Never], vec![Value]]),
         (
@@ -541,7 +587,7 @@ fn a_column_says_what_each_select_of_a_compound_can_give_it() {
 #[test]
 fn a_statement_the_parser_cant_read_says_nothing_of_its_nulls() {
     // SQLite reads a comment that never ends, and the parser doesn't.
-    let probe = SchemaProbe::open(&[SCHEMA.to_owned()], &[], &[]).unwrap();
+    let probe = probe();
     let statement =
         probe.prepare("SELECT name FROM people UNION ALL SELECT NULL /* never ends").unwrap();
     assert_eq!(statement.columns[0].nulls, None);

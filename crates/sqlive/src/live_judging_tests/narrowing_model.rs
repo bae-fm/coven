@@ -92,6 +92,21 @@ pub(super) fn pick(rng: &mut Rng, names: &[&'static str]) -> &'static str {
     names[rng.below(names.len())]
 }
 
+/// Rows of `x` with an optional join to `y` and an optional condition on `x`.
+fn rows_with_optional_join(rng: &mut Rng) -> (Vec<Item>, Vec<Cond>) {
+    let mut from = vec![table("x", pick(rng, &TABLES))];
+    if rng.chance(30) {
+        let join = if rng.chance(50) { Join::Left } else { Join::Inner };
+        let on = vec![eq(col("y", "a"), col("x", "id"))];
+        from.push(item("y", Source::Table(pick(rng, &TABLES)), join, on));
+    }
+    let mut conditions = Vec::new();
+    if rng.chance(50) {
+        conditions.push(term::condition(rng, "x", 1));
+    }
+    (from, conditions)
+}
+
 /// The tables the unique order rule's statements read beside the others': one
 /// with the unique keys (a, c) and (b, a), of which `a` alone holds no NULL.
 pub(super) const KEYED: &str = "k";

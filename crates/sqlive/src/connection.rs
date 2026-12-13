@@ -783,6 +783,18 @@ impl<P: Policy> HostSql<P> {
         self.observation = Some(WriterObservation { recorded: Arc::new(recorded) });
     }
 
+    /// Start a session if this writer observes its commits.
+    fn capture_changes(&self) -> Result<Option<ChangeCapture<'_, P>>, PolicyError<P>> {
+        if self.observation.is_none() {
+            return Ok(None);
+        }
+        let handle = self
+            .handle
+            .as_ref()
+            .ok_or(crate::Error::Invariant { what: "a writer observing commits has its handle" })?;
+        ChangeCapture::begin(self, handle).map(Some)
+    }
+
     /// The scope in which the app's write SQL runs.
     pub fn write_scope(&self) -> crate::authorization::WriteSql<'_, P> {
         self.authorization.write()
@@ -867,31 +879,28 @@ impl<P: Policy> HostSql<P> {
         // The write-record session ends before materialization, but this
         // session covers app SQL, merge metadata, materialization and local
         // tables.
-        let observing = if streaming {
-            stream_capture::StreamCapture::begin(&mut transaction).map(Observing::Stream)
-        } else if transaction.within(|database| database.observation.is_some()) {
-            Ok(Observing::Session)
-        } else {
-            Ok(Observing::Nothing)
-        };
-        let outcome = observing.map_err(E::from).and_then(|observing| {
+        let stream =
+            streaming.then(|| stream_capture::StreamCapture::begin(&mut transaction)).transpose();
+        let outcome = stream.map_err(E::from).and_then(|stream| {
             transaction.within(|database| {
-                let (stream, mut session) = match observing {
-                    Observing::Stream(stream) => (Some(stream), None),
-                    Observing::Session => (None, Some(ChangeCapture::begin(database)?)),
-                    Observing::Nothing => (None, None),
+                let observing = match stream {
+                    Some(stream) => Observing::Stream(stream),
+                    None => match database.capture_changes()? {
+                        Some(capture) => Observing::Session(capture),
+                        None => Observing::Nothing,
+                    },
                 };
                 let result = run(database)?;
                 database.require_transaction()?;
-                let changes = match (&mut session, &stream) {
-                    (Some(session), _) => session.take_changes()?,
-                    (None, Some(stream)) => match stream.changes() {
+                let changes = match observing {
+                    Observing::Session(mut session) => session.take_changes()?,
+                    Observing::Stream(stream) => match stream.changes() {
                         stream_capture::StreamChanges::Rows(rows) => rows,
                         stream_capture::StreamChanges::Tables(tables) => {
                             crate::change_capture::table_changes(database, tables)?
                         }
                     },
-                    (None, None) => crate::net_changes::Captured::default(),
+                    Observing::Nothing => crate::net_changes::Captured::default(),
                 };
                 Ok((result, changes))
             })
@@ -951,11 +960,10 @@ enum AppRead<'a> {
     Compiled { sql: &'static str, footprint: &'static [u8] },
 }
 
-/// What records a write transaction's changes for live queries: the
-/// stream's capture, a session, or nothing.
-enum Observing {
+/// What records a write transaction's changes for live queries.
+enum Observing<'a, P: Policy> {
     Stream(stream_capture::StreamCapture),
-    Session,
+    Session(ChangeCapture<'a, P>),
     Nothing,
 }
 

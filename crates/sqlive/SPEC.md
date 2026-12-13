@@ -107,12 +107,11 @@ Then the host's policy judges every action that passed, including actions
 from the host's own statements. When the host runs one statement through
 `query`, `query_row`, `for_each` or `execute`, sqlive also refuses it if
 SQLite asks the authorizer nothing about it. A host implements `Policy` to
-refuse what it forbids, such
-as coven refusing app SQL that names its bookkeeping tables, and `NoPolicy` adds
-nothing to sqlive's rules. sqlive tells the policy where each statement begins,
-the app's and the host's, each statement of a batch apart, so a policy that
-judges an action by what the same statement read before it reads no other
-statement's actions. An app statement `PRAGMA journal_mode = DELETE` fails
+refuse what it forbids, such as coven refusing app SQL that names its
+bookkeeping tables. `NoPolicy` adds nothing to sqlive's rules. sqlive tells
+the policy when each app or host statement begins, including each statement
+in a batch. The policy can then judge an action using what the same statement
+already read. An app statement `PRAGMA journal_mode = DELETE` fails
 with `StatementForbidden { operation: "PRAGMA" }` before SQLite runs anything,
 so the app can't take the database out of WAL mode, which readers' snapshots
 rest on. A host that needs a different setting asks for it in `Options`
@@ -1249,9 +1248,9 @@ constants, parameters, arithmetic, comparisons, `||`, the bit operators,
 `NOT`, the signs, CAST, `LIKE`, `GLOB`, `->`, `->>` and the built-in
 functions that return NULL whenever an argument is NULL, such as `lower`,
 `substr`, `length`, `abs`, `round` and `json_extract`. An expression with any
-other part narrows nothing there: COLLATE, CASE, `iif`, `nullif`, `IS`, `IS NULL`, AND,
-OR, BETWEEN, an IN list, `quote`, `typeof`, `hex`, `concat`, `printf`, a
-COALESCE inside another expression, and every function the host registers,
+other part narrows nothing there: COLLATE, CASE, `iif`, `nullif`, `IS`,
+`IS NULL`, AND, OR, BETWEEN, an IN list, `quote`, `typeof`, `hex`, `concat`,
+`printf`, a COALESCE inside another expression, and every function the host registers,
 whose NULLs sqlive can't know. The album page reads `covers` whole. The same
 CASE over a table an inner join adds narrows: every row the join keeps has a
 tag, which a lookup finds.
@@ -2313,7 +2312,9 @@ passes an aggregate an outer column writes the column's qualifier. In an
 INSERT, UPDATE, DELETE or REPLACE, only two kinds of RETURNING column hold no
 NULL: a scalar subquery that returns exactly one row whose value is never NULL,
 and a table's column which the table declares NOT
-NULL, or which is the rowid. No other computed column does, a literal too.
+NULL, or which is the rowid. The probe treats a view's RETURNING columns as
+nullable. Computed columns outside those subqueries, including literals,
+can also hold NULL as far as the probe can tell.
 `ColumnNulls::row_can_be_missing` says whether the statement can give no row of
 the FROM item that its first SELECT takes the column from, and so NULL in each
 of that item's columns: a join pads the item, in parentheses or not, and the
@@ -2327,10 +2328,12 @@ as far as the probe can tell; the literal NULL; NULL only where the SELECT
 has no row of one of its FROM items, which a number tells from its others; or a
 value that can be NULL otherwise. Of the columns of a statement that its parser
 can't read, and of a SELECT whose columns it can't tell, the probe says none of
-this: their `nulls` is `None`. `SchemaProbe::table_columns` lists the columns
-of a table or view in the order of an INSERT with no column list, each with
-whether the table declares it NOT NULL, so that such a tool can check a value
-it binds against the column it fills.
+this: their `nulls` is `None`.
+
+`SchemaProbe::table_columns` lists the columns that an INSERT with no column
+list can fill, in order, for a table or view. For each column, the probe says
+whether SQLite reports it as NOT NULL, so a tool can check the values it
+binds. The probe returns an error when SQLite cannot find the target.
 
 The report takes each parameter that a column is compared with to hold a value
 that isn't NULL and that SQLite compares as it is, and takes each run to return

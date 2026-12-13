@@ -75,6 +75,7 @@ fn never_null(sql: &str) -> bool {
         CREATE TABLE backwards (id INTEGER PRIMARY KEY DESC, name TEXT);
         CREATE TABLE paired (first INTEGER, second INTEGER, PRIMARY KEY (first, second));
         CREATE TABLE named (rowid TEXT, name TEXT);
+        CREATE TABLE aliased (rowid INTEGER PRIMARY KEY, oid TEXT);
         CREATE VIRTUAL TABLE docs USING fts5(body);";
     let probe = SchemaProbe::open(&[schema.to_owned()], &[], &[]).unwrap();
     let statement = probe.prepare(sql).unwrap();
@@ -90,6 +91,8 @@ fn the_rowid_never_holds_null_under_any_of_its_names() {
         "SELECT _rowid_ FROM paired",
         "SELECT oid FROM loose",
         "SELECT rowid FROM docs",
+        "SELECT rowid FROM aliased",
+        "SELECT _rowid_ FROM aliased",
     ] {
         assert!(never_null(sql), "{sql}");
     }
@@ -102,6 +105,7 @@ fn a_primary_key_that_is_not_the_rowid_can_hold_null() {
         "SELECT id FROM backwards",
         "SELECT first FROM paired",
         "SELECT rowid FROM named",
+        "SELECT oid FROM aliased",
         "SELECT kind FROM verdicts",
     ] {
         assert!(!never_null(sql), "{sql}");
@@ -146,7 +150,20 @@ fn a_table_lists_its_columns_with_their_not_null() {
         columns,
         [("id".to_owned(), true), ("name".to_owned(), true), ("note".to_owned(), false)]
     );
-    assert!(probe().table_columns("missing").unwrap().is_empty());
+}
+
+#[test]
+fn a_missing_write_target_has_no_column_list() {
+    let error = probe().table_columns("missing").unwrap_err();
+    assert!(error.to_string().contains("missing"), "{error}");
+}
+
+#[test]
+fn a_write_target_lists_only_columns_an_insert_can_fill() {
+    let mut probe = probe();
+    probe.run("CREATE TABLE totals (id INTEGER, twice INTEGER AS (2 * id));").unwrap();
+    let columns = probe.table_columns("totals").unwrap();
+    assert_eq!(columns.iter().map(|column| column.name.as_str()).collect::<Vec<_>>(), ["id"]);
 }
 
 #[test]

@@ -4,34 +4,29 @@ use super::HostSql;
 use crate::authorization::HostError;
 use crate::authorization::Policy;
 use crate::authorization::PolicyError;
+use crate::change_capture::KeptColumns;
 use crate::net_changes::Captured;
 use crate::UnrecordedTables;
-use std::sync::Arc;
 
 // rusqlite does not expose the session ROWID option. Keep raw handles here,
 // inside the SQLite owner; the borrow prevents the connection outliving capture.
 pub(super) struct ChangeCapture<'a, P: Policy> {
     session: *mut rusqlite::ffi::sqlite3_session,
     database: &'a HostSql<P>,
-    /// The tables the session doesn't record. The session's filter reads
-    /// them through a pointer, so the capture keeps them until after it
-    /// deletes the session.
-    unrecorded: Arc<UnrecordedTables>,
+    /// The session's filter reads the handle's unrecorded tables through a
+    /// pointer, so the capture borrows the handle until it deletes the session.
+    handle: &'a crate::Handle<P::Failure>,
 }
 
 impl<'a, P: Policy> ChangeCapture<'a, P> {
     /// Begins recording the transaction's changes. A table with no primary
     /// key refuses the capture, since a session can't tell its rows apart
     /// (`table_shapes.rs`).
-    pub(super) fn begin(database: &'a HostSql<P>) -> Result<Self, PolicyError<P>> {
+    pub(super) fn begin(
+        database: &'a HostSql<P>,
+        handle: &'a crate::Handle<P::Failure>,
+    ) -> Result<Self, PolicyError<P>> {
         database.table_shapes()?;
-        let unrecorded = Arc::clone(
-            database
-                .handle
-                .as_ref()
-                .ok_or(crate::Error::Invariant { what: "a capturing connection has its handle" })?
-                .unrecorded(),
-        );
         let mut session = std::ptr::null_mut();
         // SAFETY: the borrowed owner retains its connection until this guard drops.
         sqlite_ok(unsafe {
@@ -41,15 +36,15 @@ impl<'a, P: Policy> ChangeCapture<'a, P> {
                 &mut session,
             )
         })?;
-        let capture = Self { session, database, unrecorded };
+        let capture = Self { session, database, handle };
         // SAFETY: the filter reads only its table name and its context, the
-        // tables `capture` holds, which outlive the session; null attaches
+        // handle's unrecorded tables, which outlive the session; null attaches
         // every current and subsequently created main table the filter admits.
         unsafe {
             rusqlite::ffi::sqlite3session_table_filter(
                 session,
                 Some(recorded_table),
-                Arc::as_ptr(&capture.unrecorded).cast_mut().cast(),
+                std::sync::Arc::as_ptr(handle.unrecorded()).cast_mut().cast(),
             );
         }
         sqlite_ok(unsafe { rusqlite::ffi::sqlite3session_attach(session, std::ptr::null()) })?;
@@ -59,10 +54,13 @@ impl<'a, P: Policy> ChangeCapture<'a, P> {
     pub(super) fn take_changes(&mut self) -> Result<Captured, PolicyError<P>> {
         let _scope = self.database.authorization.internal();
         let copied = self.changeset()?;
-        let kept =
-            self.database.handle.as_ref().map(crate::Handle::kept_columns).unwrap_or_default();
+        let kept = self.kept_columns();
         let changes = crate::change_capture::changes(self.database, &copied, &kept)?;
         Ok(changes)
+    }
+
+    pub(super) fn kept_columns(&self) -> KeptColumns {
+        self.handle.kept_columns()
     }
 }
 

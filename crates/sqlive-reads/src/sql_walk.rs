@@ -204,7 +204,7 @@ impl<'s, 'c, 'v> NameScope<'s, 'c, 'v> {
     /// (`MainSchema::object`), of the main schema's object that `name` names.
     /// A name of another schema reads no table of the app's, and a CTE's name
     /// none of the schema's objects.
-    fn main(&self, name: &QualifiedName<'_>) -> Option<(&'c str, &'static str)> {
+    pub(crate) fn main(&self, name: &QualifiedName<'_>) -> Option<(&'c str, &'static str)> {
         if name.db_name.as_ref().is_some_and(|schema| *schema != "main") {
             return None;
         }

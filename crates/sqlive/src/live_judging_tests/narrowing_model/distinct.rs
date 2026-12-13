@@ -8,24 +8,15 @@
 //! pass into it.
 
 use super::{
-    col, eq, item, lit, out, pick, select, table, Core, Expr, Join, Out, Query, Source, COLUMNS,
-    TABLES,
+    col, item, lit, out, pick, rows_with_optional_join, select, Core, Expr, Join, Out, Query,
+    Source, COLUMNS,
 };
 use crate::random_scopes::Rng;
 
 /// A DISTINCT core over `x`, and `y` joined to it, returning one to three
 /// columns named `v0`, `v1` and `v2`.
 fn core(rng: &mut Rng) -> Core {
-    let mut from = vec![table("x", pick(rng, &TABLES))];
-    if rng.chance(30) {
-        let join = if rng.chance(50) { Join::Left } else { Join::Inner };
-        let on = vec![eq(col("y", "a"), col("x", "id"))];
-        from.push(item("y", Source::Table(pick(rng, &TABLES)), join, on));
-    }
-    let mut conditions = Vec::new();
-    if rng.chance(50) {
-        conditions.push(super::term::condition(rng, "x", 1));
-    }
+    let (from, conditions) = rows_with_optional_join(rng);
     let select_ = (0..1 + rng.below(3))
         .map(|position| {
             let value = match rng.below(6) {

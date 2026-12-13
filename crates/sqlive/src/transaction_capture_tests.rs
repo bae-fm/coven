@@ -22,7 +22,7 @@ fn tables(changeset: &[u8]) -> Vec<String> {
 fn recorded<P: Policy>(writer: &mut HostSql<P>, sql: &str) -> Vec<String> {
     let transaction = WriteTransaction::begin(writer, false).unwrap();
     let changeset = transaction.within(|writer| {
-        let mut capture = ChangeCapture::begin(writer).unwrap();
+        let mut capture = writer.capture_changes().unwrap().unwrap();
         let _internal = writer.authorization.internal();
         writer.batch(sql).unwrap();
         capture.changeset().unwrap()

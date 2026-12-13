@@ -12,6 +12,7 @@ use crate::row_scope::{Reference, RowScope, Scopes};
 use crate::scope_edge::MemberValue;
 use crate::scope_row::{RowCondition, RowTest};
 use crate::scope_term::{Affinity, RunValues, ScopeTerm};
+use crate::scope_window::RowWindow;
 use crate::sql_value::SqlValue as Value;
 
 /// What a write asks of SQLite about a changed row.
@@ -119,13 +120,18 @@ impl QuestionSql {
 /// `parameters` that returned `last`, the ORDER BY's values of its last row,
 /// when it returned as many rows as its LIMIT.
 pub(crate) fn scopes(sources: &Sources, parameters: &[Value], last: Option<&[Value]>) -> Scopes {
-    let found = source_scopes(sources, RunValues::Run(parameters), last);
+    let values = RunValues::Run(parameters);
+    let found = source_scopes(sources, values, last);
     let mut tables: BTreeMap<String, Vec<Reference>> = BTreeMap::new();
-    for (source, scope) in sources.sources.iter().zip(found) {
+    for (position, (source, scope)) in sources.sources.iter().zip(found).enumerate() {
         let Some(table) = source.table().filter(|_| !source.unread) else {
             continue;
         };
-        let reference = Reference { scope, columns: Arc::clone(&source.columns.read) };
+        let reference = Reference {
+            scope,
+            window: sources.window_at(position, values),
+            columns: Arc::clone(&source.columns.read),
+        };
         tables.entry(table.to_owned()).or_default().push(reference);
     }
     let unread = crate::unread_columns::unread_reads(&sources.sources, &tables);
@@ -141,6 +147,17 @@ pub(crate) fn scopes(sources: &Sources, parameters: &[Value], last: Option<&[Val
         inlined,
         fts5_shadows: sources.fts5_shadows.clone(),
         ..Scopes::default()
+    }
+}
+
+impl Sources {
+    /// A subquery's LIMIT window narrows only changes to its own table.
+    pub(crate) fn window_at(
+        &self,
+        position: usize,
+        values: RunValues<'_>,
+    ) -> Option<Arc<RowWindow>> {
+        self.windows.iter().find(|window| window.item == position)?.bind(values)
     }
 }
 
@@ -294,17 +311,10 @@ pub(crate) fn source_scopes(
     bound
         .into_iter()
         .zip(inner)
-        .enumerate()
-        .map(|(position, (scope, inner))| {
-            let mut scope = scope.expect("the footprint builder places every source");
-            if let Some(inner) = inner {
-                scope = scope.and(inner);
-            }
-            // A subquery's window narrows its table's own scope, and no
-            // lookup of another source (`scope_window.rs`).
-            let window = sources.windows.iter().find(|window| window.item == position);
-            match window.and_then(|window| window.bind(values)) {
-                Some(window) => scope.and(window),
+        .map(|(scope, inner)| {
+            let scope = scope.expect("the footprint builder places every source");
+            match inner {
+                Some(inner) => scope.and(inner),
                 None => scope,
             }
         })
@@ -475,9 +485,6 @@ fn condition(scope: &RowScope, qualifier: &str, bound: &mut QuestionSql) -> Stri
         // binds first. A comparison with a value no cast keeps as it is
         // passes every row, as a write's question counts it a match.
         RowScope::Row(row) => row.sql(bound).unwrap_or_else(|| "1".into()),
-        // A window narrows only its own table's scope, which no lookup
-        // reads (`scopes`); passing every row keeps a lookup's rows whole.
-        RowScope::Window(_) => "1".into(),
         RowScope::Joined { column, lookup } => {
             joined(&format!("{qualifier}.{}", crate::sql::identifier(column)), lookup, bound)
         }
