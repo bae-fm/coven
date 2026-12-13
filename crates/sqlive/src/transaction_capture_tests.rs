@@ -21,10 +21,14 @@ fn tables(changeset: &[u8]) -> Vec<String> {
 fn recorded<P: Policy>(writer: &mut HostSql<P>, sql: &str) -> Vec<String> {
     let transaction = WriteTransaction::begin(writer, false).unwrap();
     let changeset = transaction.within(|writer| {
-        let mut capture = writer.capture_changes().unwrap().unwrap();
-        let _internal = writer.authorization.internal();
-        writer.batch(sql).unwrap();
-        capture.changeset().unwrap()
+        writer
+            .with_change_capture(|capture| {
+                let mut capture = capture.expect("the test writer observes commits");
+                let _internal = writer.authorization.internal();
+                writer.batch(sql)?;
+                capture.changeset()
+            })
+            .unwrap()
     });
     drop(transaction);
     tables(&changeset)

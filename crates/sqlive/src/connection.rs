@@ -313,7 +313,19 @@ impl<P: Policy> HostSql<P> {
 
     /// Whether this connection is a writer that observes its commits.
     pub fn observes_commits(&self) -> bool {
-        matches!(&self.serving, Some(Serving { recorded: Some(_), .. }))
+        self.with_observation(|observation| observation.is_some())
+    }
+
+    /// Lend the writer's observation inputs while `run` uses them.
+    fn with_observation<T>(
+        &self,
+        run: impl FnOnce(Option<(&crate::Handle<P::Failure>, &Arc<BTreeSet<String>>)>) -> T,
+    ) -> T {
+        let observation = match &self.serving {
+            Some(Serving { handle, recorded: Some(recorded) }) => Some((handle, recorded)),
+            _ => None,
+        };
+        run(observation)
     }
 
     /// Run `run` on this connection. Tests trace its statements, ending the

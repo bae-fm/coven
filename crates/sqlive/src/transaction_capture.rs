@@ -1,6 +1,6 @@
 //! What observes the changes of a transaction on the writer.
 
-use super::{stream_capture, write_transaction::WriteTransaction, HostSql, Serving};
+use super::{stream_capture, write_transaction::WriteTransaction, HostSql};
 use crate::authorization::HostError;
 use crate::authorization::Policy;
 use crate::authorization::PolicyError;
@@ -9,14 +9,16 @@ use crate::net_changes::Captured;
 use crate::UnrecordedTables;
 
 impl<P: Policy> HostSql<P> {
-    /// Start a session if this writer observes its commits.
-    pub(super) fn capture_changes(&self) -> Result<Option<ChangeCapture<'_, P>>, PolicyError<P>> {
-        match &self.serving {
-            Some(Serving { handle, recorded: Some(_) }) => {
-                ChangeCapture::begin(self, handle).map(Some)
-            }
-            _ => Ok(None),
-        }
+    /// Run `run` with a session if this writer observes its commits.
+    pub(super) fn with_change_capture<T, E: From<PolicyError<P>>>(
+        &self,
+        run: impl FnOnce(Option<ChangeCapture<'_, P>>) -> Result<T, E>,
+    ) -> Result<T, E> {
+        self.with_observation(|observation| {
+            let capture =
+                observation.map(|(handle, _)| ChangeCapture::begin(self, handle)).transpose()?;
+            run(capture)
+        })
     }
 
     /// Run `run` in a write transaction, whose failures are `E`: a failed
@@ -28,8 +30,7 @@ impl<P: Policy> HostSql<P> {
         self.transaction_captured(false, run)
     }
 
-    /// Streaming transfers publish table invalidations without a session's
-    /// retained before/after BLOB values growing with the transferred object.
+    /// Run a streamed write and bound what its capture keeps for live queries.
     pub fn stream_transaction<T, E: crate::RollbackJoin<P::Failure, P::Refusal>>(
         &mut self,
         run: impl FnOnce(&Self) -> Result<T, E>,
@@ -43,35 +44,20 @@ impl<P: Policy> HostSql<P> {
         run: impl FnOnce(&Self) -> Result<T, E>,
     ) -> Result<T, E> {
         let mut transaction = WriteTransaction::begin(self, streaming)?;
-        // StreamCapture records a streamed transaction's operations; on a
-        // serving writer, a session records any other transaction's changes.
-        // The write-record session ends before materialization, but this
-        // session covers app SQL, merge metadata, materialization and local
-        // tables.
+        // A pre-update hook records a streamed transaction. For other writes,
+        // a writer that observes commits uses a session for the whole write.
         let stream =
             streaming.then(|| stream_capture::StreamCapture::begin(&mut transaction)).transpose();
         let outcome = stream.map_err(E::from).and_then(|stream| {
-            transaction.within(|database| {
-                let observing = match stream {
-                    Some(stream) => Observing::Stream(stream),
-                    None => match database.capture_changes()? {
-                        Some(capture) => Observing::Session(capture),
+            transaction.within(|database| match stream {
+                Some(stream) => run_observed(database, Observing::Stream(stream), run),
+                None => database.with_change_capture(|capture| {
+                    let observing = match capture {
+                        Some(session) => Observing::Session(session),
                         None => Observing::Nothing,
-                    },
-                };
-                let result = run(database)?;
-                database.require_transaction()?;
-                let changes = match observing {
-                    Observing::Session(mut session) => session.take_changes()?,
-                    Observing::Stream(stream) => match stream.changes() {
-                        stream_capture::StreamChanges::Rows(rows) => rows,
-                        stream_capture::StreamChanges::Tables(tables) => {
-                            crate::change_capture::table_changes(database, tables)?
-                        }
-                    },
-                    Observing::Nothing => Captured::default(),
-                };
-                Ok((result, changes))
+                    };
+                    run_observed(database, observing, run)
+                }),
             })
         });
         transaction.commit(outcome)
@@ -83,6 +69,26 @@ enum Observing<'a, P: Policy> {
     Stream(stream_capture::StreamCapture),
     Session(ChangeCapture<'a, P>),
     Nothing,
+}
+
+fn run_observed<P: Policy, T, E: From<PolicyError<P>>>(
+    database: &HostSql<P>,
+    observing: Observing<'_, P>,
+    run: impl FnOnce(&HostSql<P>) -> Result<T, E>,
+) -> Result<(T, Captured), E> {
+    let result = run(database)?;
+    database.require_transaction()?;
+    let changes = match observing {
+        Observing::Session(mut session) => session.take_changes()?,
+        Observing::Stream(stream) => match stream.changes() {
+            stream_capture::StreamChanges::Rows(rows) => rows,
+            stream_capture::StreamChanges::Tables(tables) => {
+                crate::change_capture::table_changes(database, tables)?
+            }
+        },
+        Observing::Nothing => Captured::default(),
+    };
+    Ok((result, changes))
 }
 
 // rusqlite does not expose the session ROWID option. Keep raw handles here,
@@ -99,7 +105,7 @@ impl<'a, P: Policy> ChangeCapture<'a, P> {
     /// Begins recording the transaction's changes. A table with no primary
     /// key refuses the capture, since a session can't tell its rows apart
     /// (`table_shapes.rs`).
-    pub(super) fn begin(
+    fn begin(
         database: &'a HostSql<P>,
         handle: &'a crate::Handle<P::Failure>,
     ) -> Result<Self, PolicyError<P>> {

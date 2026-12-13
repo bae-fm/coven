@@ -6,7 +6,7 @@
 use super::pre_update_changes::{ImageColumns, PreUpdateChanges};
 use super::table_shapes::TableShapes;
 use super::write_transaction::WriteTransaction;
-use super::{HostSql, Serving};
+use super::HostSql;
 use crate::authorization::Policy;
 use crate::authorization::PolicyError;
 use crate::net_changes::Captured;
@@ -47,13 +47,15 @@ impl StreamCapture {
         transaction: &mut WriteTransaction<'_, P>,
     ) -> Result<Self, PolicyError<P>> {
         let recorded = Arc::new(Mutex::new(transaction.within(|database| {
-            Ok::<_, PolicyError<P>>(match &database.serving {
-                Some(Serving { handle, recorded: Some(_) }) => {
-                    let shapes = database.table_shapes()?;
-                    let scoped = ImageColumns::kept(&shapes, &handle.kept_columns());
-                    Recorded::Rows { shapes, changes: PreUpdateChanges::new(scoped) }
-                }
-                _ => Recorded::Tables(BTreeSet::new()),
+            database.with_observation(|observation| {
+                Ok::<_, PolicyError<P>>(match observation {
+                    Some((handle, _)) => {
+                        let shapes = database.table_shapes()?;
+                        let scoped = ImageColumns::kept(&shapes, &handle.kept_columns());
+                        Recorded::Rows { shapes, changes: PreUpdateChanges::new(scoped) }
+                    }
+                    None => Recorded::Tables(BTreeSet::new()),
+                })
             })
         })?));
         let observed = Arc::clone(&recorded);

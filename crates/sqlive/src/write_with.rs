@@ -87,19 +87,21 @@ fn phases<P: Policy, A, T, E: crate::RollbackJoin<P::Failure, P::Refusal>>(
         transaction.within(|database| {
             let operations = recording.events();
             let mut changes = recording.local_changes();
-            let capture = database.capture_changes()?;
-            let result = host(database, &operations, begun)?;
-            database.require_transaction()?;
-            if let Some(mut capture) = capture {
-                let kept = capture.kept_columns();
-                let mut app = crate::change_capture::event_changes(database, &operations, &kept)?;
-                app.append(changes);
-                changes = app;
-                changes.append(capture.take_changes()?);
-            } else {
-                changes = Captured::default();
-            }
-            Ok((result, changes))
+            database.with_change_capture(|capture| {
+                let result = host(database, &operations, begun)?;
+                database.require_transaction()?;
+                if let Some(mut capture) = capture {
+                    let kept = capture.kept_columns();
+                    let mut app =
+                        crate::change_capture::event_changes(database, &operations, &kept)?;
+                    app.append(changes);
+                    changes = app;
+                    changes.append(capture.take_changes()?);
+                } else {
+                    changes = Captured::default();
+                }
+                Ok((result, changes))
+            })
         })
     })
 }

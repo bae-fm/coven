@@ -8,7 +8,6 @@
 
 use super::pre_update_changes::{new_value, old_value, ImageColumns};
 use super::write_transaction::WriteTransaction;
-use super::Serving;
 use crate::authorization::Policy;
 use crate::authorization::PolicyError;
 use crate::SqlValue;
@@ -51,14 +50,14 @@ impl EventCapture {
         transaction: &mut WriteTransaction<'_, P>,
     ) -> Result<Self, PolicyError<P>> {
         let (tables, recorded, scoped) = transaction.within(|database| {
-            let Some(Serving { handle, recorded: Some(recorded) }) = &database.serving else {
-                return Err(crate::Error::Invariant {
+            database.with_observation(|observation| {
+                let (handle, recorded) = observation.ok_or(crate::Error::Invariant {
                     what: "a local write's writer observes commits",
-                });
-            };
-            let tables = database.table_shapes()?;
-            let scoped = ImageColumns::kept(&tables, &handle.kept_columns());
-            Ok::<_, PolicyError<P>>((tables, Arc::clone(recorded), scoped))
+                })?;
+                let tables = database.table_shapes()?;
+                let scoped = ImageColumns::kept(&tables, &handle.kept_columns());
+                Ok::<_, PolicyError<P>>((tables, Arc::clone(recorded), scoped))
+            })
         })?;
         let events = Arc::new(Mutex::new(CapturedEvents {
             operations: Vec::new(),
