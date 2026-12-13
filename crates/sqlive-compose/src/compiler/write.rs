@@ -4,7 +4,8 @@
 //! rest of the statement.
 
 use super::core::{
-    from_item, matching, result_items, top_level_parts, Core, FromItem, Item, ItemKind, Source,
+    compares_distinct, from_item, is_subquery, matching, result_items, top_level_parts, Core,
+    FromItem, Item, ItemKind, Source,
 };
 use super::error::Cause;
 use super::header::Header;
@@ -212,6 +213,16 @@ fn lone_parameter(sql: &str, tokens: &[Token], mut range: Range<usize>) -> Optio
             range.end -= 2;
         }
     }
+    let parts = &tokens[without_parentheses(sql, tokens, range)];
+    let [parameter] = parts else { return None };
+    if parameter.kind != Kind::Parameter {
+        return None;
+    }
+    parameter.text(sql).strip_prefix(':').map(str::to_owned)
+}
+
+/// The tokens inside the parentheses that enclose the whole expression.
+fn without_parentheses(sql: &str, tokens: &[Token], mut range: Range<usize>) -> Range<usize> {
     while range.start < range.end
         && tokens[range.start].is_symbol(sql, '(')
         && matching(sql, tokens, range.start) == Some(range.end - 1)
@@ -219,12 +230,7 @@ fn lone_parameter(sql: &str, tokens: &[Token], mut range: Range<usize>) -> Optio
         range.start += 1;
         range.end -= 1;
     }
-    let parts = &tokens[range];
-    let [parameter] = parts else { return None };
-    if parameter.kind != Kind::Parameter {
-        return None;
-    }
-    parameter.text(sql).strip_prefix(':').map(str::to_owned)
+    range
 }
 
 /// The column name in a position that SQLite reads as an identifier, where
@@ -350,7 +356,7 @@ fn read_assignments(
                 token.is_symbol(sql, ';')
                     || (token.is_word(sql, "on")
                         && tokens.get(index + 1).is_some_and(|word| word.is_word(sql, "conflict")))
-                    || (token.is_word(sql, "from") && !tokens[index - 1].is_word(sql, "distinct"))
+                    || (token.is_word(sql, "from") && !compares_distinct(sql, tokens, index))
                     || ["where", "returning", "order", "limit"]
                         .iter()
                         .any(|word| token.is_word(sql, word))
@@ -385,11 +391,7 @@ fn read_assignment(
         return Err("an assignment has no equals sign");
     }
     let value = equals + 1..part.end;
-    if row_target
-        && matches!(&tokens[value.clone()], [open, head, ..]
-        if open.is_symbol(sql, '(')
-            && ["select", "with", "values"].iter().any(|word| head.is_word(sql, word)))
-    {
+    if row_target && is_subquery(sql, &tokens[value.clone()]) {
         return Err("a row assignment takes its values from a subquery");
     }
     if names.len() == 1 {
@@ -403,7 +405,8 @@ fn read_assignment(
     if close + 1 != value.end {
         return Err("a row assignment continues after its value list");
     }
-    bind_values(sql, tokens, &names, top_level_parts(sql, tokens, value.start + 1..close), values)
+    let items = without_parentheses(sql, tokens, value.start + 1..close);
+    bind_values(sql, tokens, &names, top_level_parts(sql, tokens, items), values)
 }
 
 #[cfg(test)]

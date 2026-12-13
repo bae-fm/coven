@@ -177,7 +177,7 @@ pub(crate) fn matching(sql: &str, tokens: &[Token], open: usize) -> Option<usize
 
 /// Whether the FROM at `index` is the one of `IS DISTINCT FROM`, which starts
 /// no clause.
-fn compares_distinct(sql: &str, tokens: &[Token], index: usize) -> bool {
+pub(crate) fn compares_distinct(sql: &str, tokens: &[Token], index: usize) -> bool {
     index > 0 && tokens[index - 1].is_word(sql, "distinct")
 }
 
@@ -246,7 +246,7 @@ pub(crate) fn opens_query(sql: &str, tokens: &[Token], index: usize) -> bool {
 
 /// Whether `expression` is a query in parentheses, with or without more
 /// parentheses around it.
-fn is_subquery(sql: &str, mut expression: &[Token]) -> bool {
+pub(crate) fn is_subquery(sql: &str, mut expression: &[Token]) -> bool {
     while expression.first().is_some_and(|open| open.is_symbol(sql, '('))
         && matching(sql, expression, 0) == Some(expression.len() - 1)
     {

@@ -319,6 +319,20 @@ fn an_update_pairs_row_values_with_their_target_columns() {
 }
 
 #[test]
+fn an_update_pairs_nested_row_values_with_their_target_columns() {
+    let message =
+        failure("Bad(a: Option<String>), r#\"UPDATE people SET (photo, name) = ((x'', :a))\"#");
+    assert!(message.contains("binds :a, which can be NULL, to name"), "{message}");
+}
+
+#[test]
+fn a_row_assignment_from_a_nested_subquery_reports_unsupported_bindings() {
+    let message =
+        failure("Bad(a: Option<String>), r#\"UPDATE people SET (name) = ((SELECT :a))\"#");
+    assert!(message.contains("a row assignment takes its values from a subquery"), "{message}");
+}
+
+#[test]
 fn an_insert_accepts_a_non_ascii_symbol_in_an_unquoted_column_name() {
     let lib = r##"sqlive_compose::write!(Save(value: String), r#"
         INSERT INTO entries (✓) VALUES (:value)

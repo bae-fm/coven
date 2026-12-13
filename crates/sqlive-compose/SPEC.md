@@ -2183,7 +2183,8 @@ this order:
    item of VALUES, an item of the SELECT of an INSERT, or the value in a SET of
    an UPDATE or of an upsert's DO UPDATE. The compiler pairs the columns and
    values of a row assignment such as `SET (title, body) = (:title, :body)`
-   in order. An INSERT with no column list takes the table's visible
+   in order, even when more parentheses surround the whole row value.
+   An INSERT with no column list takes the table's visible
    columns that it can set, in order. The compiler reports an error if
    it can't read the target's columns or pair a VALUES row with them.
    The compiler also reports an error when a row assignment takes its
