@@ -1,7 +1,8 @@
 use super::*;
 use crate::providers::tests::{
-    full_access, json as reply, response, session_with_clock, RecordingClock, TestServer,
+    full_access, json as reply, response, session_with_clock, TestServer,
 };
+use crate::recording_clock::RecordingClock;
 use crate::{CloudProvider, NoCooldown};
 use axum::{
     body::Body as ReplyBody,

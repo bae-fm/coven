@@ -1,5 +1,5 @@
 use super::*;
-use crate::providers::tests::RecordingClock;
+use crate::recording_clock::RecordingClock;
 use crate::test_utils::STORE_ID;
 
 async fn removal_result(status: Value) -> Result<Vec<RetainedAccess>, StorageError> {

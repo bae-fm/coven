@@ -74,6 +74,8 @@ pub use storage::*;
 
 #[cfg(any(test, feature = "test-utils"))]
 pub use connection::test_utils;
+#[cfg(test)]
+mod recording_clock;
 
 mod invite_storage;
 pub use invite_storage::InviteStorage;
