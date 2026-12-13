@@ -42,7 +42,7 @@ use crate::sql::unparenthesized;
 use crate::sql_value::SqlValue as Value;
 use crate::table_places::Places;
 use crate::unread_columns::{ColumnRef, OutputRead};
-use crate::unreported_columns::{unreported_columns, KnownColumns, Node, UnreportedColumns};
+use crate::unreported_columns::{unreported_columns, Node, UnreportedColumns};
 use crate::view_trees::ViewTrees;
 use rusqlite::{Connection, Statement};
 use sqlite3_parser::{
@@ -132,22 +132,12 @@ impl Footprint {
         let functions = Functions::read(connection)?;
         let views = ViewTrees::new(&bump);
         let analysis = unreported_columns(connection, schema, &functions, &views, select)?;
-        let (unreported, picked) = match analysis {
-            Ok(KnownColumns { columns, picked }) => {
-                (UnreportedColumns::Known(columns), Some(picked))
-            }
-            Err(why) => (UnreportedColumns::unknown(schema, why)?, None),
-        };
+        let no_known_picks = BTreeSet::new();
+        let picked = analysis.as_ref().map_or(&no_known_picks, |known| &known.picked);
         let written = (places == Places::Find).then_some(written);
-        let (sources, size) = Sources::read(
-            connection,
-            schema,
-            select,
-            &functions,
-            &views,
-            picked.as_ref(),
-            written,
-        )?;
+        let (sources, size) =
+            Sources::read(connection, schema, select, &functions, &views, picked, written)?;
+        let unreported = UnreportedColumns::from_analysis(schema, analysis)?;
         let footprint = Self {
             sources: sources.map_err(|Unread(why)| why.to_owned()),
             unreported: Arc::new(unreported),
@@ -382,7 +372,7 @@ impl Sources {
         select: &'v Select<'v>,
         functions: &Functions,
         views: &ViewTrees<'v>,
-        picked: Option<&BTreeSet<Node>>,
+        picked: &BTreeSet<Node>,
         written: Option<&str>,
     ) -> rusqlite::Result<(Result<Self, Unread>, FootprintSize)> {
         let mut builder = FootprintBuilder {

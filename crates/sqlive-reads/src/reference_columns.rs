@@ -40,7 +40,7 @@ impl FootprintBuilder<'_, '_> {
     pub(crate) fn reference_columns(
         &self,
         live: &Live,
-        picked: Option<&BTreeSet<Node>>,
+        picked: &BTreeSet<Node>,
     ) -> rusqlite::Result<Vec<ReferenceColumns>> {
         let mut columns = self.named_columns(self.refs_read(live))?;
         for item in self.items_read_whole_rows(picked) {
@@ -98,7 +98,7 @@ impl FootprintBuilder<'_, '_> {
     }
 
     /// The items every column of whose rows the statement reads.
-    fn items_read_whole_rows(&self, picked: Option<&BTreeSet<Node>>) -> BTreeSet<usize> {
+    fn items_read_whole_rows(&self, picked: &BTreeSet<Node>) -> BTreeSet<usize> {
         let mut found: BTreeSet<usize> =
             (0..self.items.len()).filter(|item| self.items[*item].grouped).collect();
         for core in self.cores.iter().filter(|core| core.unknown_star) {
@@ -107,7 +107,9 @@ impl FootprintBuilder<'_, '_> {
         // A query whose rows SQLite picks reads every column of each table
         // its cores read, and those of the subqueries, CTEs and views they
         // read.
-        let Some(picked) = picked else { return found };
+        if picked.is_empty() {
+            return found;
+        }
         let mut roots: Vec<usize> = self
             .selects
             .iter()

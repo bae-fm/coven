@@ -30,10 +30,8 @@ fn unreported(connection: &rusqlite::Connection, sql: &str) -> UnreportedColumns
     let functions = crate::select_syntax::Functions::read(connection).unwrap();
     let schema = crate::MainSchema::read(connection).unwrap();
     let views = crate::view_trees::ViewTrees::new(&bump);
-    match unreported_columns(connection, &schema, &functions, &views, select).unwrap() {
-        Ok(known) => UnreportedColumns::Known(known.columns),
-        Err(why) => UnreportedColumns::unknown(&schema, why).unwrap(),
-    }
+    let analysis = unreported_columns(connection, &schema, &functions, &views, select).unwrap();
+    UnreportedColumns::from_analysis(&schema, analysis).unwrap()
 }
 
 #[test]

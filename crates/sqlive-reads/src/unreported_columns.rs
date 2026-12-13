@@ -101,6 +101,18 @@ pub(crate) enum UnreportedColumns {
 }
 
 impl UnreportedColumns {
+    /// The columns the analysis counts as read, including the columns it
+    /// counts when it cannot tell what the statement reads.
+    pub(crate) fn from_analysis(
+        schema: &MainSchema,
+        analysis: Result<KnownColumns, String>,
+    ) -> rusqlite::Result<Self> {
+        match analysis {
+            Ok(known) => Ok(Self::Known(known.columns)),
+            Err(why) => Self::unknown(schema, why),
+        }
+    }
+
     /// The columns to count as read.
     pub(crate) fn columns(&self) -> &ColumnSet {
         match self {
