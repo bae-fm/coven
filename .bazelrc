@@ -27,10 +27,10 @@ build --compilation_mode=dbg
 build --incompatible_exclude_starlark_flags_from_exec_config
 
 # As bae's .bazelrc: every third-party crate at opt-level 3 with debug
-# assertions on, so bae's and coven's builds of the same crate share their
-# cached results.
-build --@rules_rust//rust/settings:per_crate_rustc_flag=external/rules_rust++crate+crates__@-Copt-level=3
-build --@rules_rust//rust/settings:per_crate_rustc_flag=external/rules_rust++crate+crates__@-Cdebug-assertions=on
+# assertions on. The prefix covers each crate universe, whose repository names
+# all start with `crates`.
+build --@rules_rust//rust/settings:per_crate_rustc_flag=external/rules_rust++crate+crates@-Copt-level=3
+build --@rules_rust//rust/settings:per_crate_rustc_flag=external/rules_rust++crate+crates@-Cdebug-assertions=on
 # Cargo.toml's profile.test for the workspace's own crates: opt-level 1, debug
 # assertions on, line tables only.
 build --@rules_rust//rust/settings:per_crate_rustc_flag=crates/@-Copt-level=1
@@ -116,6 +116,6 @@ test:check --test_tag_filters=check
 # every crate at opt-level 3 with debug assertions off. A crate's later flag
 # wins, so these override the lines above.
 build:perf --compilation_mode=opt
-build:perf --@rules_rust//rust/settings:per_crate_rustc_flag=external/rules_rust++crate+crates__@-Cdebug-assertions=off
+build:perf --@rules_rust//rust/settings:per_crate_rustc_flag=external/rules_rust++crate+crates@-Cdebug-assertions=off
 build:perf --@rules_rust//rust/settings:per_crate_rustc_flag=crates/@-Copt-level=3
 build:perf --@rules_rust//rust/settings:per_crate_rustc_flag=crates/@-Cdebug-assertions=off
