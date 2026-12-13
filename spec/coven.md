@@ -14538,10 +14538,11 @@ the same on any platform.
     A lint that reads function bodies reads those of the workspace's earlier
     crates too, from their metadata, where rustc writes every function's MIR
     only under `-Zalways-encode-mir`, and such a lint stops a compile without
-    it. Bazel's check configuration passes the flag to every compile of a
-    workspace crate. A Bazel build compiles in the workspace's top folder and
-    puts the third-party crates' sources below its `external` folder, so the
-    lints count no crate there as the workspace's.
+    it. Every Bazel build passes the flag to every compile of a workspace
+    crate, so the checks and the tests share their compiles. A Bazel build
+    compiles in the workspace's top folder and puts the third-party crates'
+    sources below its `external` folder, so the lints count no crate there as
+    the workspace's.
     `tools/typed-lints/clippy.sh` runs the driver through a wrapper that adds
     the flag, in the lints' compile and never in another build. The wrapper
     finds the crate it compiles in the arguments cargo passes, whether on the
