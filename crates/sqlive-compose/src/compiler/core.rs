@@ -344,7 +344,7 @@ fn main_select(sql: &str, tokens: &[Token]) -> Option<usize> {
 
 /// Find the first of `words` outside parentheses, before a closing
 /// parenthesis that ends the expression around these tokens.
-fn top_level_word(sql: &str, tokens: &[Token], words: &[&str]) -> Option<usize> {
+pub(crate) fn top_level_word(sql: &str, tokens: &[Token], words: &[&str]) -> Option<usize> {
     let mut depth = 0usize;
     for (index, token) in tokens.iter().enumerate() {
         if token.is_symbol(sql, '(') {

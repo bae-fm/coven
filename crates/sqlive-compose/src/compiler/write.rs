@@ -5,7 +5,7 @@
 
 use super::core::{
     compares_distinct, from_item, matching, result_items, starts_query, top_level_parts,
-    without_parentheses, Core, FromItem, Item, ItemKind, Source,
+    top_level_word, without_parentheses, Core, FromItem, Item, ItemKind, Source,
 };
 use super::error::Cause;
 use super::header::Header;
@@ -105,21 +105,7 @@ fn statement_keyword(sql: &str, tokens: &[Token]) -> Option<usize> {
     if !tokens.first()?.is_word(sql, "with") {
         return Some(0);
     }
-    let mut depth = 0usize;
-    for (index, token) in tokens.iter().enumerate() {
-        if token.is_symbol(sql, '(') {
-            depth += 1;
-        } else if token.is_symbol(sql, ')') {
-            depth = depth.saturating_sub(1);
-        } else if depth == 0
-            && ["select", "values", "insert", "replace", "update", "delete"]
-                .iter()
-                .any(|word| token.is_word(sql, word))
-        {
-            return Some(index);
-        }
-    }
-    None
+    top_level_word(sql, tokens, &["select", "values", "insert", "replace", "update", "delete"])
 }
 
 /// The RETURNING items of the statement as the items of a core that reads the
