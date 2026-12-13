@@ -2187,10 +2187,10 @@ this order:
    An INSERT with no column list takes the table's visible
    columns that it can set, in order. The compiler reports an error if
    it can't read the target's columns or pair a VALUES row with them.
-   The compiler also reports an error when a row assignment takes its
-   values from a subquery. The check covers a parameter that provides the
-   whole value. SQLite checks values from expressions such as `:a || :b`
-   when the write runs.
+   When a row assignment takes its values from a subquery, the compiler
+   reports an error even when COLLATE applies to the result. The check covers
+   a parameter that provides the whole value. SQLite checks values from
+   expressions such as `:a || :b` when the write runs.
 6. *RETURNING columns*, typed by the rules of a read's result columns (section
    9): from the table's column, or from a declaration. A RETURNING item reads
    the table the statement changes.

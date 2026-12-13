@@ -238,24 +238,37 @@ pub(crate) fn outline(sql: &str, tokens: &[Token]) -> Core {
 
 /// Whether the token at `index` is a parenthesis that opens a query.
 pub(crate) fn opens_query(sql: &str, tokens: &[Token], index: usize) -> bool {
-    tokens[index].is_symbol(sql, '(')
-        && tokens.get(index + 1).is_some_and(|next| {
-            ["select", "with", "values"].iter().any(|word| next.is_word(sql, word))
-        })
+    tokens[index].is_symbol(sql, '(') && starts_query(sql, &tokens[index + 1..])
+}
+
+/// Whether the first token starts a SELECT, WITH or VALUES query.
+pub(crate) fn starts_query(sql: &str, tokens: &[Token]) -> bool {
+    tokens.first().is_some_and(|token| {
+        ["select", "with", "values"].iter().any(|word| token.is_word(sql, word))
+    })
+}
+
+/// The tokens inside the parentheses that enclose the whole expression.
+pub(crate) fn without_parentheses(
+    sql: &str,
+    tokens: &[Token],
+    mut range: Range<usize>,
+) -> Range<usize> {
+    while range.start < range.end
+        && tokens[range.start].is_symbol(sql, '(')
+        && matching(sql, tokens, range.start) == Some(range.end - 1)
+    {
+        range.start += 1;
+        range.end -= 1;
+    }
+    range
 }
 
 /// Whether `expression` is a query in parentheses, with or without more
 /// parentheses around it.
-pub(crate) fn is_subquery(sql: &str, mut expression: &[Token]) -> bool {
-    while expression.first().is_some_and(|open| open.is_symbol(sql, '('))
-        && matching(sql, expression, 0) == Some(expression.len() - 1)
-    {
-        if opens_query(sql, expression, 0) {
-            return true;
-        }
-        expression = &expression[1..expression.len() - 1];
-    }
-    false
+fn is_subquery(sql: &str, expression: &[Token]) -> bool {
+    let contents = without_parentheses(sql, expression, 0..expression.len());
+    contents.start > 0 && starts_query(sql, &expression[contents])
 }
 
 /// A CTE the SQL declares, in any form SQLite takes: `name AS (...)`, with a

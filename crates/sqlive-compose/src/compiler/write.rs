@@ -4,8 +4,8 @@
 //! rest of the statement.
 
 use super::core::{
-    compares_distinct, from_item, is_subquery, matching, result_items, top_level_parts, Core,
-    FromItem, Item, ItemKind, Source,
+    compares_distinct, from_item, matching, result_items, starts_query, top_level_parts,
+    without_parentheses, Core, FromItem, Item, ItemKind, Source,
 };
 use super::error::Cause;
 use super::header::Header;
@@ -221,18 +221,6 @@ fn lone_parameter(sql: &str, tokens: &[Token], mut range: Range<usize>) -> Optio
     parameter.text(sql).strip_prefix(':').map(str::to_owned)
 }
 
-/// The tokens inside the parentheses that enclose the whole expression.
-fn without_parentheses(sql: &str, tokens: &[Token], mut range: Range<usize>) -> Range<usize> {
-    while range.start < range.end
-        && tokens[range.start].is_symbol(sql, '(')
-        && matching(sql, tokens, range.start) == Some(range.end - 1)
-    {
-        range.start += 1;
-        range.end -= 1;
-    }
-    range
-}
-
 /// The column name in a position that SQLite reads as an identifier, where
 /// it also accepts a name in single quotes.
 fn column_name(sql: &str, token: &Token) -> Option<String> {
@@ -391,22 +379,36 @@ fn read_assignment(
         return Err("an assignment has no equals sign");
     }
     let value = equals + 1..part.end;
-    if row_target && is_subquery(sql, &tokens[value.clone()]) {
-        return Err("a row assignment takes its values from a subquery");
-    }
-    if names.len() == 1 {
+    if !row_target {
         return bind_values(sql, tokens, &names, vec![value], values);
     }
-    if value.start >= value.end || !tokens[value.start].is_symbol(sql, '(') {
+    let scalar = names.len() == 1;
+    let contents = if scalar {
+        without_scalar_wrappers(sql, tokens, value.clone())
+    } else {
+        without_parentheses(sql, tokens, value.clone())
+    };
+    if starts_query(sql, &tokens[contents.clone()]) {
+        return Err("a row assignment takes its values from a subquery");
+    }
+    if scalar {
+        return bind_values(sql, tokens, &names, vec![value], values);
+    }
+    if contents.start == value.start {
         return Err("a row assignment has no parenthesized value list");
     }
-    let close =
-        matching(sql, tokens, value.start).ok_or("a row assignment has an unclosed parenthesis")?;
-    if close + 1 != value.end {
-        return Err("a row assignment continues after its value list");
+    bind_values(sql, tokens, &names, top_level_parts(sql, tokens, contents), values)
+}
+
+/// The scalar value under its enclosing parentheses and COLLATE clauses.
+fn without_scalar_wrappers(sql: &str, tokens: &[Token], mut range: Range<usize>) -> Range<usize> {
+    loop {
+        range = without_parentheses(sql, tokens, range);
+        match &tokens[range.clone()] {
+            [.., collate, _] if collate.is_word(sql, "collate") => range.end -= 2,
+            _ => return range,
+        }
     }
-    let items = without_parentheses(sql, tokens, value.start + 1..close);
-    bind_values(sql, tokens, &names, top_level_parts(sql, tokens, items), values)
 }
 
 #[cfg(test)]
