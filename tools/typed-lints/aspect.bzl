@@ -6,8 +6,8 @@ toolchain's own, plus what the driver's lints read of earlier crates:
   which the lints of the crates that depend on it read;
 - those crates' sources and every manifest and policy file of the workspace.
 
-The compiles whose metadata the lints read write every function's MIR there
-(`.bazelrc`'s check config)."""
+The workspace compiles its crates so that their metadata holds every
+function's MIR, which the lints read."""
 
 load("@rules_cc//cc:find_cc_toolchain.bzl", "use_cc_toolchain")
 load("@rules_rust//rust:defs.bzl", "rust_common")

@@ -158,6 +158,11 @@ class Settings:
     TEST_SIZE: str = "medium"
     # rustc flags of every test, with {test} for the test target's name.
     TEST_RUSTC_FLAGS: list = field(default_factory=list)
+    # (.bzl file, rustc flags, rustc environment): a list and a dict that the
+    # file defines, either of which may be a select, and that every compile of
+    # a member crate's library, binaries and tests adds to its own; None when
+    # the workspace adds none.
+    MEMBER_RUSTC: object = None
     # Starlark text of filegroups every crate package declares, with {name}
     # for the crate's name.
     CRATE_FILEGROUPS: str = ""
@@ -1009,13 +1014,32 @@ class Package:
     def load(self, path, symbol):
         self.loads.add((path, symbol))
 
+    def member_rustc_flags(self, own):
+        """`own`, a member compile's rustc flags or None, with the workspace's
+        (MEMBER_RUSTC)."""
+        if S.MEMBER_RUSTC is None:
+            return own
+        path, flags, _ = S.MEMBER_RUSTC
+        self.load(path, flags)
+        return flags if own is None else f"{own} + {flags}"
+
+    def member_rustc_env(self):
+        """A member compile's rustc environment, with the workspace's
+        (MEMBER_RUSTC)."""
+        own = json.dumps({"CARGO_PKG_NAME": self.name})
+        if S.MEMBER_RUSTC is None:
+            return own
+        path, _, env = S.MEMBER_RUSTC
+        self.load(path, env)
+        return f"{own} | {env}"
+
     def common(self, rustc_flags):
         return [
             ("edition", json.dumps(self.package["edition"])),
             ("version", json.dumps(self.package["version"])),
             ("compile_data", compile_data(self.lib_inputs)),
-            ("rustc_env", json.dumps({"CARGO_PKG_NAME": self.name})),
-            ("rustc_flags", rustc_flags),
+            ("rustc_env", self.member_rustc_env()),
+            ("rustc_flags", self.member_rustc_flags(rustc_flags)),
         ]
 
     def build_script_rule(self, target, attrs, compatible, tags=None):
@@ -1175,7 +1199,7 @@ class Package:
             + [
                 ("data", test_data(self.name, list(self.tested.values()))),
                 ("env", test_env(self.name)),
-                ("rustc_flags", test_rustc_flags(target)),
+                ("rustc_flags", self.member_rustc_flags(test_rustc_flags(target))),
                 ("lint_config", '":lints"'),
                 ("size", json.dumps(S.TEST_SIZES.get(self.name, S.TEST_SIZE))),
                 ("tags", tags),
@@ -1235,7 +1259,7 @@ class Package:
                 ("edition", json.dumps(self.package["edition"])),
                 ("version", json.dumps(self.package["version"])),
                 ("compile_data", compile_data(self.included.integration_tests)),
-                ("rustc_env", json.dumps({"CARGO_PKG_NAME": self.name})),
+                ("rustc_env", self.member_rustc_env()),
                 ("crate_features", attrs["crate_features"]),
                 ("deps", attrs["deps"]),
                 ("proc_macro_deps", attrs["proc_macro_deps"]),
