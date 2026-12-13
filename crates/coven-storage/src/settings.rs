@@ -14,8 +14,8 @@ pub fn recorded_config(directory: &StoreDir) -> Result<Option<StorageConfig>, St
 /// Atomically record `config` as the store's location after the facade has
 /// established the connection.
 pub fn record_config(directory: &StoreDir, config: &StorageConfig) -> Result<(), StorageError> {
-    let bytes = config.encode()?;
-    directory.owned_file(StoreFile::StorageSettings).replace(bytes.as_bytes())?;
+    let text = config.recorded_text()?;
+    directory.owned_file(StoreFile::StorageSettings).replace(text.as_bytes())?;
     Ok(())
 }
 
@@ -26,13 +26,6 @@ pub fn remove_recorded_config(directory: &StoreDir) -> Result<(), StorageError> 
 }
 
 impl StorageConfig {
-    /// Encode the validated location as the settings file holds it, without
-    /// any storage credentials.
-    pub(crate) fn encode(&self) -> Result<coven_crypto::SecretBytes, StorageError> {
-        self.validate()?;
-        crate::secret_json::encode(self)
-    }
-
     /// Decode the settings file's location; unknown fields and credential
     /// payloads fail.
     pub(crate) fn decode(bytes: &[u8]) -> Result<Self, StorageError> {
@@ -44,7 +37,8 @@ impl StorageConfig {
     /// The location as `coven_sync_status.location` holds it: the settings
     /// file's JSON text, which `FromSql` reads back (api.md E4).
     pub fn recorded_text(&self) -> Result<String, StorageError> {
-        String::from_utf8(self.encode()?.as_bytes().to_vec())
+        self.validate()?;
+        serde_json::to_string(self)
             .map_err(|error| crate::StorageFailure::Encoding.with_source(error))
     }
 }

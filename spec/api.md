@@ -5838,13 +5838,10 @@ impl StorageConfig {
     /// Refuses missing or invalid location information before making a request.
     pub fn validate(&self) -> Result<(), StorageError>;
 
-    /// Encode the validated location, without any storage credentials.
-    pub fn encode(&self) -> Result<SecretBytes, StorageError>;
-
     /// Decode only a provider location; unknown fields and credential payloads fail.
     pub fn decode(bytes: &[u8]) -> Result<Self, StorageError>;
-    /// The location as `coven_sync_status.location` holds it: the encoded
-    /// text, which `FromSql` reads back (E4).
+    /// Validate the location and encode it as JSON text for
+    /// `coven_sync_status.location` (E4).
     pub fn recorded_text(&self) -> Result<String, StorageError>;
 }
 
