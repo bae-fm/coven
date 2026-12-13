@@ -3,6 +3,8 @@
 # crate adds its BUILD.bazel here.
 /bazel/crates.MODULE.bazel linguist-generated
 /bazel/packages.bzl linguist-generated
+/bazel/mac-crates/** linguist-generated
+/bazel/linux-x86_64-crates/** linguist-generated
 /crates/coven-crypto/BUILD.bazel linguist-generated
 /crates/coven-database/BUILD.bazel linguist-generated
 /crates/coven-format/BUILD.bazel linguist-generated

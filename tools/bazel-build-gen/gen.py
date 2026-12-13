@@ -21,9 +21,20 @@ A configuration (`Config`) is one cargo command whose resolution a Bazel
 configuration builds: the first is the workspace's tests, and bae's bridge
 scripts are others. A member crate's attributes select on the configuration
 (<config package>:<name>); a crate the configuration does not build is
-incompatible with it. A configuration other than the first reads its
-third-party crates from a crate_universe repository of its own, whose
-manifest this script writes with exactly the features cargo turned on.
+incompatible with it. A configuration's third-party crates come from its
+universe, a crate_universe repository whose manifest this script writes with
+the features cargo turned on.
+
+The first configuration's universe also holds every build tool: the proc
+macros, the build scripts' dependencies and the crates below them, each with
+the features that any configuration turns on, so that each compiles once.
+Those compile in the exec configuration, which has the first configuration's
+selects (a workspace sets
+--incompatible_exclude_starlark_flags_from_exec_config). So every
+configuration labels a member's proc macros, and its build script's
+dependencies, from the first universe, and each other universe aliases its
+proc macros and its third-party build dependencies to the first universe's
+crates (crate_universe's override annotations).
 
 A variant (`Variant`) is one more cargo command whose libraries and binaries
 build beside the first configuration's, as targets named <target>_<variant>,
@@ -86,8 +97,8 @@ class Config:
     what: str = ""
     # The crate_universe repository of its third-party crates.
     universe: str = "crates"
-    # The folder of the universe's generated manifest, for a universe other
-    # than the workspace's own.
+    # The folder of the universe's generated manifest; the first configuration
+    # of each universe names it.
     universe_folder: str = ""
     # Whether the configuration builds the workspace's tests too, as the first
     # one does: each test target then selects its attributes on the
@@ -403,9 +414,10 @@ class MemberBuild:
     deps: dict
 
 
-def member_build(package, features, active, triple, cfgs, for_host):
-    """The dependencies of one member crate built with these features."""
-    host_cfg = triple_cfg(HOST, [])
+def member_build(package, features, active, triple, cfgs, for_host, host=HOST):
+    """The dependencies of one member crate built with these features, where
+    the triple `host` compiles and runs the build tools."""
+    host_cfg = triple_cfg(host, [])
     target_cfg = triple_cfg(triple, cfgs)
     deps = {"normal": [], "build": [], "dev": []}
     optional_on = active_optional(package, features)
@@ -425,22 +437,29 @@ def member_build(package, features, active, triple, cfgs, for_host):
     return MemberBuild(sorted(features), deps)
 
 
+def triple_builds(config, triple, host=HOST):
+    """Each member crate the configuration builds on a triple, by name, and
+    the resolution it comes from."""
+    resolution = resolve(config, triple)
+    builds = {}
+    for name, package in MEMBERS.items():
+        units = [u for u in resolution.units if u[0] == package["id"]]
+        if not units:
+            continue
+        features = set()
+        for unit in units:
+            features |= resolution.units[unit]
+        for_host = all(u[1] for u in units)
+        active = resolution.edges.get(package["id"], set())
+        builds[name] = member_build(package, features, active, triple, config.cfgs, for_host, host)
+    return builds, resolution
+
+
 def member_builds(config):
     """Each member crate the configuration builds, by name."""
     per_triple = []
     for triple in config.triples:
-        resolution = resolve(config, triple)
-        builds = {}
-        for name, package in MEMBERS.items():
-            units = [u for u in resolution.units if u[0] == package["id"]]
-            if not units:
-                continue
-            features = set()
-            for unit in units:
-                features |= resolution.units[unit]
-            for_host = all(u[1] for u in units)
-            active = resolution.edges.get(package["id"], set())
-            builds[name] = member_build(package, features, active, triple, config.cfgs, for_host)
+        builds, resolution = triple_builds(config, triple)
         per_triple.append((triple, builds, resolution))
     first_triple, first, _ = per_triple[0]
     for triple, builds, _ in per_triple[1:]:
@@ -452,7 +471,33 @@ def member_builds(config):
     return first, per_triple
 
 
-# --- the other configurations' universes --------------------------------------------
+def check_exec_builds(per_config, dev_builds):
+    """Exits when a member crate that some configuration builds for the host
+    builds differently on an exec triple: the exec configuration there builds
+    it as the first configuration does, whose resolution cargo made for the
+    host."""
+    tools = {
+        PACKAGES[package_id]["name"]
+        for resolutions in per_config.values()
+        for _, _, resolution in resolutions
+        for package_id, host in resolution.units
+        if host and package_id in MEMBER_IDS
+    }
+
+    def compiled(build):
+        return build and (build.features, sorted(build.deps["normal"]), sorted(build.deps["build"]))
+
+    for triple in S.EXEC_TRIPLES:
+        builds, _ = triple_builds(DEV, triple, host=triple)
+        for name in sorted(tools):
+            if compiled(builds.get(name)) != compiled(dev_builds.get(name)):
+                sys.exit(
+                    f"{name}, which builds for the host, builds differently on {triple} than "
+                    f"in configuration {DEV.name}, as which the exec configuration there builds it"
+                )
+
+
+# --- the universes -----------------------------------------------------------------
 ROOT_MANIFEST = tomllib.loads((ROOT / "Cargo.toml").read_text())
 PATCHED = set(ROOT_MANIFEST.get("patch", {}).get("crates-io", {}))
 
@@ -498,27 +543,44 @@ def has_build_script(package_id):
     return any("custom-build" in t["kind"] for t in PACKAGES[package_id]["targets"])
 
 
+def universe_readers(universe):
+    """The configurations and variants whose third-party crates a universe
+    holds: a variant reads the first configuration's."""
+    readers = [c for c in CONFIGS if c.universe == universe]
+    return readers + (S.VARIANTS if universe == DEV.universe else [])
+
+
 def universe_tables(per_config, universe):
     """Each triple's third-party crates, with the features cargo turns on in
-    each, over the configurations that read the universe.
+    each, over the configurations and variants that read the universe. In the
+    first universe, the tables of the host and of each exec triple also list
+    the host units of every other configuration: its build tools. per_config
+    maps each configuration's and variant's name to its resolutions.
+
+    Every other universe takes its build tools from the first, so it keeps the
+    table of a target triple of its own to what it builds there: its host units
+    are listed under the host and the exec triples that are none of its targets.
 
     crate_universe gives a build script the features and build dependencies of
     its crate on the triple that compiles the script, which is the platform the
     compile runs on. A crate with a build script is listed under each exec
     triple that is none of the universe's targets too, with the features it has
     on the targets: there the script would otherwise have none."""
-    targets = {t for c in CONFIGS if c.universe == universe for t in c.triples}
+    readers = universe_readers(universe)
+    targets = {t for c in readers for t in c.triples}
     exec_only = [t for t in [HOST, *S.EXEC_TRIPLES] if t not in targets]
+    host_triples = [HOST, *(t for t in S.EXEC_TRIPLES if universe == DEV.universe or t not in targets)]
     tables = {}
-    for config in CONFIGS:
-        if config.universe != universe:
+    for config in [*CONFIGS, *S.VARIANTS]:
+        reads = config in readers
+        if not reads and universe != DEV.universe:
             continue
         for triple, _, resolution in per_config[config.name]:
             for (package_id, host), features in resolution.units.items():
-                if package_id in MEMBER_IDS:
+                if package_id in MEMBER_IDS or not (reads or host):
                     continue
                 if host:
-                    table_triples = [HOST, *S.EXEC_TRIPLES]
+                    table_triples = host_triples
                 elif has_build_script(package_id):
                     table_triples = [triple, *exec_only]
                 else:
@@ -527,6 +589,38 @@ def universe_tables(per_config, universe):
                     table = tables.setdefault(table_triple, {})
                     table.setdefault(package_id, set()).update(features)
     return tables
+
+
+def tool_overrides(per_config, universe, tables):
+    """(package id, override attribute) of each crate of a universe other than
+    the first that it takes from the first: each proc macro, and each crate
+    that a third-party crate of the universe takes as a build dependency and
+    that no configuration of the universe builds for a target. A crate that one
+    does keeps its own copy, since an override would replace the target's build
+    too."""
+    host_cfg = triple_cfg(HOST, [])
+    build_dependencies, built_for_target = set(), set()
+    for config in universe_readers(universe):
+        for triple, _, resolution in per_config[config.name]:
+            built_for_target |= {package_id for package_id, host in resolution.units if not host}
+            target_cfg = triple_cfg(triple, config.cfgs)
+            for parent, children in resolution.edges.items():
+                if parent in MEMBER_IDS:
+                    continue
+                cfg = target_cfg if (parent, False) in resolution.units else host_cfg
+                build_dependencies |= {
+                    child
+                    for child in children - MEMBER_IDS
+                    if "build" in edge_kinds(parent, child, triple, cfg, host_cfg)
+                }
+    listed = {package_id for table in tables.values() for package_id in table}
+    overrides = [(p, "override_target_proc_macro") for p in listed if is_proc_macro(p)]
+    overrides += [
+        (p, "override_target_lib")
+        for p in (listed & build_dependencies) - built_for_target
+        if not is_proc_macro(p)
+    ]
+    return sorted(overrides, key=lambda o: (PACKAGES[o[0]]["name"], PACKAGES[o[0]]["version"]))
 
 
 def universe_manifest(tables, universe):
@@ -538,6 +632,7 @@ def universe_manifest(tables, universe):
         "# features cargo turns on, under the triple cargo builds it for: a build",
         "# script's and a proc macro's crates under the host's and each other",
         "# platform's that compiles them.",
+        *(["# They include every configuration's build tools."] if universe == DEV.universe else []),
         "",
         "[package]",
         f'name = "{universe.replace("_", "-")}-universe"',
@@ -647,9 +742,18 @@ def third_party_label(universe, package_id):
 
 
 def dep_label(config, package_id):
+    """A dependency of a member's target in a configuration."""
     if package_id in MEMBER_IDS:
         return json.dumps(member_label(PACKAGES[package_id]["name"]))
-    return third_party_label(config.universe, package_id)
+    # A proc macro compiles in the exec configuration, from the first universe.
+    universe = DEV.universe if is_proc_macro(package_id) else config.universe
+    return third_party_label(universe, package_id)
+
+
+def build_dep_label(package_id):
+    """A dependency of a member's build script, in every configuration: it
+    compiles in the exec configuration, from the first universe."""
+    return dep_label(DEV, package_id)
 
 
 def extern_name(package_id):
@@ -697,7 +801,7 @@ def features_list(features, indent):
 def config_attrs(name, builds, kinds, self_dep=None):
     """The configuration-selected crate_features, deps, proc_macro_deps,
     aliases and link_deps of a crate target whose deps are the member's deps
-    of `kinds`."""
+    of `kinds`: ["build"] for a build script."""
     features, deps, macros, aliases, links = {}, {}, {}, {}, {}
     for config in CONFIGS:
         build = builds[config.name].get(name)
@@ -710,7 +814,8 @@ def config_attrs(name, builds, kinds, self_dep=None):
         entries = [e for kind in kinds for e in build.deps[kind]]
         if self_dep is not None:
             entries = [e for e in entries if e[0] != MEMBERS[name]["id"]]
-        d, m, a = split_deps(entries, lambda p, c=config: dep_label(c, p))
+        label = build_dep_label if kinds == ["build"] else lambda p, c=config: dep_label(c, p)
+        d, m, a = split_deps(entries, label)
         if self_dep is not None:
             d = sorted(set(d + [self_dep]))
         features[config.name] = features_list(build.features, 8)
@@ -750,9 +855,9 @@ class VariantBuilds:
     library in it: the first configuration's own when the variant builds the
     crate the same way."""
 
-    def __init__(self, variant, dev_builds):
+    def __init__(self, variant, builds, dev_builds):
         self.variant = variant
-        self.builds, _ = member_builds(variant)
+        self.builds = builds
         self.dev = dev_builds
         self.labels = {}
 
@@ -1468,37 +1573,53 @@ def production_checks(variants):
     return out
 
 
-def crates_module():
-    """bazel/crates.MODULE.bazel: one crate_universe repository per universe."""
+def universes():
+    """The first configuration of each universe, which names its folder."""
+    first = {}
+    for config in CONFIGS:
+        first.setdefault(config.universe, config)
+    return list(first.values())
+
+
+def crates_module(per_config, tables):
+    """bazel/crates.MODULE.bazel: one crate_universe repository per universe,
+    and the annotations that alias each other universe's build tools to the
+    first's."""
     # A dev dependency: a module that takes this one, as bae takes coven's for
     # its typed lints, gets none of these universes, which would collide with
     # its own of the same names.
     out = [HEADER, 'crate = use_extension("@rules_rust//crate_universe:extensions.bzl", "crate", dev_dependency = True)', ""]
-    seen = []
-    for config in CONFIGS:
-        if config.universe in seen:
-            continue
-        seen.append(config.universe)
+    for config in universes():
         triples = sorted(set(t for c in CONFIGS if c.universe == config.universe for t in c.triples) | {HOST, *S.EXEC_TRIPLES})
         read_by = [c.what for c in CONFIGS if c.universe == config.universe]
+        if config.universe == DEV.universe:
+            read_by.append("every configuration's build tools")
         out.append("# The third-party crates of " + ";\n# and of ".join(read_by) + ".")
+        folder = "//" + config.universe_folder
         out.append("crate.from_cargo(")
         out.append(f'    name = "{config.universe}",')
-        if config is DEV:
-            # crate_universe finds the members through the workspace's manifest.
-            manifests = ["//:Cargo.toml"]
-            out.append('    cargo_lockfile = "//:Cargo.lock",')
-            out.append('    lockfile = "//:cargo-bazel-lock.json",')
-        else:
-            folder = "//" + config.universe_folder
-            manifests = [f"{folder}:Cargo.toml"]
-            out.append(f'    cargo_lockfile = "{folder}:Cargo.lock",')
-            out.append(f'    lockfile = "{folder}:cargo-bazel-lock.json",')
-        out.append("    manifests = " + starlark_list([json.dumps(m) for m in manifests], 4) + ",")
+        out.append(f'    cargo_lockfile = "{folder}:Cargo.lock",')
+        out.append(f'    lockfile = "{folder}:cargo-bazel-lock.json",')
+        out.append("    manifests = " + starlark_list([json.dumps(f"{folder}:Cargo.toml")], 4) + ",")
         out.append("    supported_platform_triples = " + starlark_list([json.dumps(t) for t in triples], 4) + ",")
         out.append(")")
         out.append(f'use_repo(crate, "{config.universe}")')
         out.append("")
+    for config in universes():
+        if config.universe == DEV.universe:
+            continue
+        overrides = tool_overrides(per_config, config.universe, tables[config.universe])
+        if overrides:
+            out.append(f"# The build tools of {config.universe}, from {DEV.universe}.")
+        for package_id, attribute in overrides:
+            package = PACKAGES[package_id]
+            out.append("crate.annotation(")
+            out.append(f'    crate = "{package["name"]}",')
+            out.append(f"    {attribute} = {third_party_label(DEV.universe, package_id)},")
+            out.append(f'    repositories = ["{config.universe}"],')
+            out.append(f'    version = "{package["version"]}",')
+            out.append(")")
+            out.append("")
     return "\n".join(out)
 
 
@@ -1577,10 +1698,14 @@ def main():
     if partial:
         named = [a for a in args[args.index("--crates-of") + 1 :] if not a.startswith("--")]
         SELECTED = {name: MEMBERS[name] for name in sorted(crates_of(named))}
+    for config in universes():
+        if not config.universe_folder:
+            sys.exit(f"{CONFIG_FILE}: configuration {config.name} names no universe_folder")
     builds, per_config = {}, {}
-    for config in CONFIGS:
+    for config in [*CONFIGS, *S.VARIANTS]:
         builds[config.name], per_config[config.name] = member_builds(config)
-    variants = [VariantBuilds(v, builds[DEV.name]) for v in S.VARIANTS]
+    check_exec_builds(per_config, builds[DEV.name])
+    variants = [VariantBuilds(v, builds[v.name], builds[DEV.name]) for v in S.VARIANTS]
     feature_off = S.FEATURE_OFF_TESTS(globals()) if callable(S.FEATURE_OFF_TESTS) else S.FEATURE_OFF_TESTS
     files = {}
     checks = production_checks(variants) if variants else {}
@@ -1602,11 +1727,11 @@ def main():
             if f"load({json.dumps(load)}" not in text or f'"{kind}"' not in text:
                 text = _add_load(text, load, kind)
         files[Path(package_dir(name)) / "BUILD.bazel"] = text
-    universes = set() if partial else {c.universe for c in CONFIGS[1:] if c.universe != DEV.universe}
-    for universe in sorted(universes):
-        config = next(c for c in CONFIGS if c.universe == universe)
-        folder = Path(config.universe_folder)
-        manifest = universe_manifest(universe_tables(per_config, universe), universe)
+    tables = {}
+    for config in [] if partial else universes():
+        universe, folder = config.universe, Path(config.universe_folder)
+        tables[universe] = universe_tables(per_config, universe)
+        manifest = universe_manifest(tables[universe], universe)
         files[folder / "Cargo.toml"] = manifest
         files[folder / "Cargo.lock"] = universe_lock(manifest)
         files[folder / "lib.rs"] = "// The manifest needs a target; nothing builds it.\n"
@@ -1616,7 +1741,7 @@ def main():
             f"{check_srcs_call()}"
         )
     if not partial:
-        workspace_files(files)
+        workspace_files(files, per_config, tables)
     stale = []
     for path, text in files.items():
         target = ROOT / path
@@ -1634,11 +1759,11 @@ def main():
         )
 
 
-def workspace_files(files):
+def workspace_files(files, per_config, tables):
     """Adds the files that come from every crate: the crate_universe calls,
     the configuration package, the settings' extra files and the package
     list."""
-    files[Path("bazel/crates.MODULE.bazel")] = crates_module()
+    files[Path("bazel/crates.MODULE.bazel")] = crates_module(per_config, tables)
     if len(CONFIGS) > 1:
         files[Path(S.CONFIG_PACKAGE.lstrip("/")) / "BUILD.bazel"] = config_build()
     if S.EXTRA_FILES:

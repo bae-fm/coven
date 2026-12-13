@@ -8,7 +8,7 @@ import re
 # this Mac, and on x86-64 Linux, where `--config=box` (.bazelrc) builds and runs
 # them. cargo resolves a crate's target-specific dependencies differently for
 # each triple, so each has a configuration, and a universe for its third-party
-# crates.
+# crates. The first universe holds both configurations' build tools.
 CONFIGS = [
     Config(  # noqa: F821
         "dev",
@@ -16,6 +16,7 @@ CONFIGS = [
         ["--workspace", "--all-features"],
         edges="normal,build,dev",
         what="cargo test --workspace --all-features on this Mac",
+        universe_folder="bazel/mac-crates",
     ),
     Config(  # noqa: F821
         "linux_x86_64",
@@ -35,6 +36,9 @@ CONFIGS = [
 VARIANTS = [
     Variant("production", ["--workspace"], what="cargo check --workspace"),  # noqa: F821
 ]
+
+# The boxes' triple, whose platform compiles the build tools of a box build.
+EXEC_TRIPLES = ["x86_64-unknown-linux-gnu"]
 
 # The runs without features and the production build checks, which only the
 # Mac's configuration builds (bazel/mac.bzl).

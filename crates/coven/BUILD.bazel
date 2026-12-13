@@ -113,15 +113,9 @@ rust_test(
         ],
         "//conditions:default": [],
     }),
-    proc_macro_deps = select({
-        "//bazel/config:dev": [
-            "@crates//:async-trait-0.1.92",
-        ],
-        "//bazel/config:linux_x86_64": [
-            "@crates_linux_x86_64//:async-trait-0.1.92",
-        ],
-        "//conditions:default": [],
-    }),
+    proc_macro_deps = [
+        "@crates//:async-trait-0.1.92",
+    ],
     aliases = {},
     data = [
         "//crates/coven-crypto:files",
@@ -173,7 +167,7 @@ rust_doc_test(
             "@crates_linux_x86_64//:tracing-subscriber-0.3.23",
             "@crates_linux_x86_64//:url-2.5.9",
             "@crates_linux_x86_64//:uuid-1.27.0",
-            "@crates_linux_x86_64//:async-trait-0.1.92",
+            "@crates//:async-trait-0.1.92",
         ],
         "//conditions:default": [],
     }),
@@ -238,15 +232,9 @@ rust_test(
         ],
         "//conditions:default": [],
     }),
-    proc_macro_deps = select({
-        "//bazel/config:dev": [
-            "@crates//:async-trait-0.1.92",
-        ],
-        "//bazel/config:linux_x86_64": [
-            "@crates_linux_x86_64//:async-trait-0.1.92",
-        ],
-        "//conditions:default": [],
-    }),
+    proc_macro_deps = [
+        "@crates//:async-trait-0.1.92",
+    ],
     aliases = {},
     data = [
         "//crates/coven-crypto:files",
@@ -322,15 +310,9 @@ rust_test(
         ],
         "//conditions:default": [],
     }),
-    proc_macro_deps = select({
-        "//bazel/config:dev": [
-            "@crates//:async-trait-0.1.92",
-        ],
-        "//bazel/config:linux_x86_64": [
-            "@crates_linux_x86_64//:async-trait-0.1.92",
-        ],
-        "//conditions:default": [],
-    }),
+    proc_macro_deps = [
+        "@crates//:async-trait-0.1.92",
+    ],
     aliases = {},
     data = [
         "//crates/coven-crypto:files",
@@ -406,15 +388,9 @@ rust_test(
         ],
         "//conditions:default": [],
     }),
-    proc_macro_deps = select({
-        "//bazel/config:dev": [
-            "@crates//:async-trait-0.1.92",
-        ],
-        "//bazel/config:linux_x86_64": [
-            "@crates_linux_x86_64//:async-trait-0.1.92",
-        ],
-        "//conditions:default": [],
-    }),
+    proc_macro_deps = [
+        "@crates//:async-trait-0.1.92",
+    ],
     aliases = {},
     data = [
         "//crates/coven-crypto:files",
@@ -490,15 +466,9 @@ rust_test(
         ],
         "//conditions:default": [],
     }),
-    proc_macro_deps = select({
-        "//bazel/config:dev": [
-            "@crates//:async-trait-0.1.92",
-        ],
-        "//bazel/config:linux_x86_64": [
-            "@crates_linux_x86_64//:async-trait-0.1.92",
-        ],
-        "//conditions:default": [],
-    }),
+    proc_macro_deps = [
+        "@crates//:async-trait-0.1.92",
+    ],
     aliases = {},
     data = [
         "//crates/coven-crypto:files",

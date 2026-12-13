@@ -92,15 +92,9 @@ rust_library(
     }) + [
         ":build_script",
     ],
-    proc_macro_deps = select({
-        "//bazel/config:dev": [
-            "@crates//:async-trait-0.1.92",
-        ],
-        "//bazel/config:linux_x86_64": [
-            "@crates_linux_x86_64//:async-trait-0.1.92",
-        ],
-        "//conditions:default": [],
-    }),
+    proc_macro_deps = [
+        "@crates//:async-trait-0.1.92",
+    ],
     aliases = {},
     lint_config = ":lints",
     exec_properties = {"cpu_count": "2"},

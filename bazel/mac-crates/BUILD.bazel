@@ -1,0 +1,7 @@
+# Written by coven's tools/bazel-build-gen/gen.py from the Cargo manifests; do not edit.
+
+load("//bazel:check_srcs.bzl", "check_srcs")
+
+exports_files(["Cargo.toml", "Cargo.lock", "cargo-bazel-lock.json"])
+
+check_srcs()

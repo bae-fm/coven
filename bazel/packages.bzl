@@ -6,6 +6,7 @@ PACKAGES = [
     "bazel",
     "bazel/config",
     "bazel/linux-x86_64-crates",
+    "bazel/mac-crates",
     "bazel/platforms",
     "crates/coven",
     "crates/coven-crypto",

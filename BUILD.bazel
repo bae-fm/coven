@@ -6,7 +6,6 @@ exports_files([
     ".config/nextest.toml",
     "Cargo.toml",
     "Cargo.lock",
-    "cargo-bazel-lock.json",
     "clippy.toml",
     "deny.toml",
     "owner-construction-check.toml",
