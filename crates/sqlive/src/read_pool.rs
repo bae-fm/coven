@@ -137,7 +137,7 @@ fn open_reader<P: Policy>(
 ) -> Result<(), PolicyError<P>> {
     if slot.is_none() {
         let mut opened = connections.open(true)?;
-        opened.serve(handle.clone());
+        opened.serve(handle.clone(), None);
         *slot = Some(opened);
     }
     Ok(())

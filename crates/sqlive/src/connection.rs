@@ -44,8 +44,6 @@ pub(crate) use app_statements::{KeptStatements, SchemaChecked};
 pub use event_capture::Operation;
 pub use live_statement::LiveStatement;
 pub use schema_cookie::CookieScope;
-use transaction_capture::ChangeCapture;
-use write_transaction::WriteTransaction;
 
 use crate::host_judge::HostAttachment;
 use std::collections::BTreeSet;
@@ -135,23 +133,12 @@ pub struct HostSql<P: Policy> {
     hook_panics: Arc<std::sync::atomic::AtomicBool>,
 }
 
-enum Serving<F> {
-    Unobserved(crate::Handle<F>),
-    Observing(WriterObservation<F>),
-}
-
-impl<F> Serving<F> {
-    fn handle(&self) -> &crate::Handle<F> {
-        match self {
-            Self::Unobserved(handle) | Self::Observing(WriterObservation { handle, .. }) => handle,
-        }
-    }
-}
-
-struct WriterObservation<F> {
+/// The connection's role after opening.
+struct Serving<F> {
     handle: crate::Handle<F>,
     /// The tables whose operations a write keeps whole, lowercase.
-    recorded: Arc<BTreeSet<String>>,
+    /// Only a writer that observes its commits keeps this set.
+    recorded: Option<Arc<BTreeSet<String>>>,
 }
 
 impl<P: Policy> HostSql<P> {
@@ -301,8 +288,8 @@ impl<P: Policy> HostSql<P> {
     /// call and live query reports it. A connection that serves no handle
     /// yet fails nothing.
     pub fn fail_handle(&self, failure: P::Failure) {
-        if let Some(handle) = self.handle() {
-            handle.fail(failure);
+        if let Some(serving) = &self.serving {
+            serving.handle.fail(failure);
         }
     }
 
@@ -326,7 +313,7 @@ impl<P: Policy> HostSql<P> {
 
     /// Whether this connection is a writer that observes its commits.
     pub fn observes_commits(&self) -> bool {
-        self.observation().is_some()
+        matches!(&self.serving, Some(Serving { recorded: Some(_), .. }))
     }
 
     /// Run `run` on this connection. Tests trace its statements, ending the
@@ -776,46 +763,15 @@ impl<P: Policy> HostSql<P> {
         HostAttachment::attach(tables, self)
     }
 
-    /// Serve an open handle once opening succeeds (SPEC.md section 1).
-    pub(crate) fn serve(&mut self, handle: crate::Handle<P::Failure>) {
-        self.serve_as(Serving::Unobserved(handle));
-    }
-
-    fn serve_as(&mut self, serving: Serving<P::Failure>) {
-        assert!(self.serving.is_none(), "a connection serves one handle");
-        self.authorization.serve(serving.handle().clone());
-        self.serving = Some(serving);
-    }
-
-    fn handle(&self) -> Option<&crate::Handle<P::Failure>> {
-        self.serving.as_ref().map(Serving::handle)
-    }
-
-    fn observation(&self) -> Option<&WriterObservation<P::Failure>> {
-        match &self.serving {
-            Some(Serving::Observing(observation)) => Some(observation),
-            _ => None,
-        }
-    }
-
-    /// Serve the handle as its writer, capturing each commit's row changes and
-    /// keeping a write's operations on the `recorded` tables whole.
-    pub(crate) fn observe_commits(
+    /// Serve the handle once the connection opens. A writer given `recorded`
+    /// also captures its commits and keeps each operation on those tables.
+    pub(crate) fn serve(
         &mut self,
         handle: crate::Handle<P::Failure>,
-        recorded: BTreeSet<String>,
+        recorded: Option<BTreeSet<String>>,
     ) {
-        self.serve_as(Serving::Observing(WriterObservation {
-            handle,
-            recorded: Arc::new(recorded),
-        }));
-    }
-
-    /// Start a session if this writer observes its commits.
-    fn capture_changes(&self) -> Result<Option<ChangeCapture<'_, P>>, PolicyError<P>> {
-        self.observation()
-            .map(|observation| ChangeCapture::begin(self, &observation.handle))
-            .transpose()
+        self.authorization.serve(handle.clone());
+        self.serving = Some(Serving { handle, recorded: recorded.map(Arc::new) });
     }
 
     /// The scope in which the app's write SQL runs.
@@ -873,64 +829,6 @@ impl<P: Policy> HostSql<P> {
         Ok(())
     }
 
-    /// Run `run` in a write transaction, whose failures are `E`: a failed
-    /// rollback joins the run's own error.
-    pub fn transaction<T, E: crate::RollbackJoin<P::Failure, P::Refusal>>(
-        &mut self,
-        run: impl FnOnce(&Self) -> Result<T, E>,
-    ) -> Result<T, E> {
-        self.transaction_captured(false, run)
-    }
-
-    /// Streaming transfers publish table invalidations without a session's
-    /// retained before/after BLOB values growing with the transferred object.
-    pub fn stream_transaction<T, E: crate::RollbackJoin<P::Failure, P::Refusal>>(
-        &mut self,
-        run: impl FnOnce(&Self) -> Result<T, E>,
-    ) -> Result<T, E> {
-        self.transaction_captured(true, run)
-    }
-
-    fn transaction_captured<T, E: crate::RollbackJoin<P::Failure, P::Refusal>>(
-        &mut self,
-        streaming: bool,
-        run: impl FnOnce(&Self) -> Result<T, E>,
-    ) -> Result<T, E> {
-        let mut transaction = WriteTransaction::begin(self, streaming)?;
-        // StreamCapture records a streamed transaction's operations; on a
-        // serving writer, a session records any other transaction's changes.
-        // The write-record session ends before materialization, but this
-        // session covers app SQL, merge metadata, materialization and local
-        // tables.
-        let stream =
-            streaming.then(|| stream_capture::StreamCapture::begin(&mut transaction)).transpose();
-        let outcome = stream.map_err(E::from).and_then(|stream| {
-            transaction.within(|database| {
-                let observing = match stream {
-                    Some(stream) => Observing::Stream(stream),
-                    None => match database.capture_changes()? {
-                        Some(capture) => Observing::Session(capture),
-                        None => Observing::Nothing,
-                    },
-                };
-                let result = run(database)?;
-                database.require_transaction()?;
-                let changes = match observing {
-                    Observing::Session(mut session) => session.take_changes()?,
-                    Observing::Stream(stream) => match stream.changes() {
-                        stream_capture::StreamChanges::Rows(rows) => rows,
-                        stream_capture::StreamChanges::Tables(tables) => {
-                            crate::change_capture::table_changes(database, tables)?
-                        }
-                    },
-                    Observing::Nothing => crate::net_changes::Captured::default(),
-                };
-                Ok((result, changes))
-            })
-        });
-        transaction.commit(outcome)
-    }
-
     /// Close the connection, failing if SQLite still holds a statement of
     /// it.
     pub fn close(self) -> Result<(), PolicyError<P>> {
@@ -981,13 +879,6 @@ impl<P: Policy> HostSql<P> {
 enum AppRead<'a> {
     Sql(&'a str),
     Compiled { sql: &'static str, footprint: &'static [u8] },
-}
-
-/// What records a write transaction's changes for live queries.
-enum Observing<'a, P: Policy> {
-    Stream(stream_capture::StreamCapture),
-    Session(ChangeCapture<'a, P>),
-    Nothing,
 }
 
 /// A connection's policy inside one scope (`Connection::within`), which it

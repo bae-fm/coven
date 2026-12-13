@@ -446,7 +446,7 @@ task_types = [
     "sqlive::host_tables::module::Cursor",
     "sqlive::connection::transaction_capture::ChangeCapture",
     "sqlive::connection::stream_capture::StreamCapture",
-    "sqlive::connection::Observing",
+    "sqlive::connection::transaction_capture::Observing",
     "coven_database::migration::MigrationContext",
     "coven_database::write::SqlContext",
     # An app's joining write borrows the transaction's writes for that one
@@ -1408,7 +1408,11 @@ tables = [
 # `HostSql::open_sharing` makes as it opens the connection (§1, §4). A
 # connection opened outside a database makes its own map.
 "crates/sqlive/src/app_statements.rs" = ["KeptStatements::new", "AppStatements::new"]
-"crates/sqlive/src/connection.rs" = ["HostSql::open", "HostSql::open_sharing", "HostSql::judge_host_changes"]
+# A newly opened connection attaches to its handle and takes its role before
+# the database starts using it.
+"crates/sqlive/src/connection.rs" = [
+    "HostSql::open", "HostSql::open_sharing", "HostSql::serve", "HostSql::judge_host_changes",
+]
 # Coven's policy for a connection's authorizer, whose state the connection
 # shares with the authorizer: one judging for the handle that holds the
 # writer lock, one for a read-only handle. Opening a connection makes its

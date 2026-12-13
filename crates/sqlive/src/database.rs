@@ -174,10 +174,7 @@ impl<P: Policy> Database<P> {
         // file's size here, and no commit runs between this send and the
         // checkpointer's start.
         writer.send_checkpointed_size()?;
-        match options.capture {
-            Some(recorded) => writer.observe_commits(handle.clone(), recorded),
-            None => writer.serve(handle.clone()),
-        }
+        writer.serve(handle.clone(), options.capture);
         let mut database = Self {
             writer: Arc::new(Mutex::new(writer)),
             readers: read_pool::ReadPool::new(
@@ -185,7 +182,7 @@ impl<P: Policy> Database<P> {
                 handle.clone(),
                 options.readers,
                 first_reader.map(|mut first| {
-                    first.serve(handle.clone());
+                    first.serve(handle.clone(), None);
                     first
                 }),
             ),
@@ -221,7 +218,7 @@ impl<P: Policy> Database<P> {
         let host_tables = lock_unpoisoned(&database.writer).reads_host_tables();
         if host_tables {
             let mut judge = open(true)?;
-            judge.serve(handle);
+            judge.serve(handle, None);
             database.host_judge = Some(judge.judge_host_changes()?);
         }
         Ok((database, prepared))

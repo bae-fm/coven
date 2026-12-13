@@ -1,5 +1,4 @@
 use super::*;
-use crate::connection::WriteTransaction;
 use crate::tests::{TestDatabase, TestOptions};
 use rusqlite::fallible_streaming_iterator::FallibleStreamingIterator;
 
