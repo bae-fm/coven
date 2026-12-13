@@ -1,11 +1,13 @@
+//! A clock for tests that records each wait and ends it at once.
+
 use std::time::SystemTime;
 
 /// A clock whose every wait ends at once, keeping each wait's length.
 #[derive(Default)]
-pub(crate) struct RecordingClock(std::sync::Mutex<Vec<std::time::Duration>>);
+pub struct RecordingClock(std::sync::Mutex<Vec<std::time::Duration>>);
 impl RecordingClock {
     /// The length of each wait armed so far, in order.
-    pub(crate) fn waits(&self) -> Vec<std::time::Duration> {
+    pub fn waits(&self) -> Vec<std::time::Duration> {
         self.0.lock().unwrap().clone()
     }
 }
