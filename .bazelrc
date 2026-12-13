@@ -19,6 +19,13 @@ build --macos_minimum_os=15.0
 build --host_macos_minimum_os=15.0
 build --compilation_mode=dbg
 
+# Build tools compile in one exec configuration. Without this, Bazel keeps each
+# build setting, such as //bazel/config:bridge, in the exec configuration, and
+# builds the tools and their crates once under `box` and once under the Mac
+# tests (bazel/mac.bzl). rules_rust's settings are universal, so the exec
+# configuration keeps those.
+build --incompatible_exclude_starlark_flags_from_exec_config
+
 # As bae's .bazelrc: every third-party crate at opt-level 3 with debug
 # assertions on, so bae's and coven's builds of the same crate share their
 # cached results.
