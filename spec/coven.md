@@ -13956,7 +13956,7 @@ document:
 | `coven-crypto` | ciphers, sealed boxes, derived keys, file keys, member keys and their custody | §12 |
 | `coven-merge` | timestamps, the merged state, the removal rules and lost values, as functions with no I/O | §7, §8, §15 |
 | `coven-format` | the bytes in storage: slots, inner writes, snapshots, file headers and chunks, encoded, decoded and checked, using merge's and crypto's types | format.md |
-| `coven-schema` | coven's local schema as SQL text: the `CREATE` statements of every table, view and trigger, each in the file of the domain that writes the table, and the text of the objects app SQL may read; and, with its `compiler` feature, what sqlive-compose's compiler must know of coven. It holds no connection and no runtime, so a build script takes it without compiling async code | §4, §9, api.md E4 |
+| `coven-schema` | the SQL each domain uses to define its tables, views and triggers, and the SQL that reads and records sync status. Its `compiler` feature supplies the objects an app's build can read. The crate uses no connections or runtime, so the compiler can use the same definitions without compiling async code | §4, §9, api.md E4 |
 | `coven-database` | coven's policy for its SQLite connections, coven's internal tables, applying the merge's results, triggers, migrations | §4, §9, §18 |
 | `coven-storage` | each provider, and the operations coven needs from it, including upload sessions | §20, Appendix E |
 | `coven-sync-base` | what the parts of sync share: errors, pending records and retry waits, the sync status, what an operation waits for, bytes kept from storage, and the writing of sealed objects | §5, §6, §10, §11, §19 |

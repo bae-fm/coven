@@ -91,33 +91,13 @@ pub const MEMORY_TABLES: [&str; 6] = [
         usable INTEGER,
         metered INTEGER NOT NULL
     ) STRICT;",
-    "CREATE TABLE _coven_sync_run (
-        id INTEGER PRIMARY KEY NOT NULL CHECK(id=1),
-        storage TEXT NOT NULL CHECK(storage IN ('none','signed_out','connected')),
-        provider TEXT,
-        location TEXT,
-        syncing INTEGER NOT NULL CHECK(syncing IN (0,1)),
-        held INTEGER NOT NULL CHECK(held IN (0,1)),
-        cooling_until INTEGER,
-        moved TEXT CHECK(moved IN ('read','claimed')),
-        halted INTEGER NOT NULL CHECK(halted IN (0,1)),
-        CHECK((storage='none')=(provider IS NULL)),
-        CHECK((storage='none')=(location IS NULL)),
-        CHECK(syncing=1 OR cooling_until IS NULL)
-    ) STRICT;",
+    crate::sync_status::RUN_TABLE,
 ];
 
 /// The network's row outside any store, where no process keeps the tables:
 /// no usable network known, and none metered, as a store's row starts.
 pub(crate) const NETWORK_NOT_HEARD_OF: &str =
     "INSERT INTO _coven_network(id,usable,metered) VALUES(1,NULL,0);";
-
-/// The sync run's row outside any store, where no process keeps the tables:
-/// no location recorded, sync not started, and nothing held, moved or
-/// halted, as a store's row starts.
-pub(crate) const SYNC_NOT_RUN: &str =
-    "INSERT INTO _coven_sync_run(id,storage,provider,location,syncing,held,cooling_until,moved,
-        halted) VALUES(1,'none',NULL,NULL,0,0,NULL,NULL,0);";
 
 pub(crate) const SCHEMA: &str = concat!(
     // Where a read on this device takes each file's bytes from (§17.7), by
@@ -143,27 +123,6 @@ pub(crate) const SCHEMA: &str = concat!(
         WHERE NOT EXISTS(SELECT 1 FROM _coven_undoable_files AS k WHERE k.file=u.file)
             OR EXISTS(SELECT 1 FROM main.coven_files AS f WHERE f.id=u.file
                 AND coalesce(coven_file_device(f.coordinates)=_coven_device(),1));",
-    // The sync state a status screen shows, in one row (§19.1): its kind,
-    // when sync last finished, the pending record that names it, and the
-    // whole state as sync encodes it. `_coven_sync_state` computes it from
-    // the facts the subquery reads (`sync_facts.rs`), in sync's own Rust
-    // code, so that an app's screen reads the state in its own live query
-    // and the Rust code stays the one definition the Lean model checks
-    // (`sync_functions.rs`). OFFSET 0 keeps SQLite from merging the
-    // subquery into the outer SELECT, which would call the function once
-    // for each column. The subquery reads the files being sent through
-    // `coven_sending`, so a live query of this view runs again as a send
-    // starts or ends, and reads the sync this process runs through
-    // `coven_sync_status` and `coven_retry_effect`, so it runs again as that
-    // changes too.
-    "CREATE VIEW coven_sync_state(state,last_synced,pending,detail) AS
-        SELECT x.state->>'$.state',x.last_synced,x.state->>'$.pending',
-            x.state->'$.detail'
-        FROM (SELECT _coven_sync_state(",
-    crate::facts!(),
-    ") AS state,s.last_synced AS last_synced
-            FROM coven_sync_status AS s JOIN coven_retry_effect AS r
-            LIMIT 1 OFFSET 0) AS x;",
     // The files waiting in this device's upload queue, as `uploads()` lists
     // them, with what each waits for and the bytes the provider confirmed.
     // Files sharing one upload share its place. The pause holds only
@@ -270,41 +229,6 @@ pub(crate) const SCHEMA: &str = concat!(
         FROM _coven_cache_budgets AS b
         LEFT JOIN _coven_cache_partials AS p ON p.namespace=b.namespace
         GROUP BY b.namespace;",
-    // This device's invites that haven't ended, in the order they were made,
-    // from the operations journal: each from the write that makes it, while
-    // its share is recorded and its access granted, its request is awaited
-    // or approved, until a write of its state ends it, approval, decline,
-    // cancel or expiry alike.
-    // `invite` is the journal entry, the invite's state as coven-sync encodes
-    // it (`InviteWork`), which its `Invite` reads; `operation` names its
-    // pending record in `coven_pending`. `stage` is `granting` until the
-    // code is shown, then `waiting`, then `approving` once the admin
-    // approved the request. `request_member` and `joiner_name` come from the
-    // request a waiting or approving invite holds, which is encoded bytes:
-    // the member it names, and the name a new person typed, NULL for a
-    // recovery; both NULL while no request has arrived. `invite_id` is the
-    // invite's id as canonical UUID text, the id its request path and
-    // `Invite::id` carry.
-    "CREATE VIEW coven_invites(invite,operation,stage,request_member,joiner_name,invite_id) AS
-        SELECT o.data,o.id,
-            CASE WHEN json_type(CAST(o.data AS TEXT),'$.state.Waiting') IS NOT NULL THEN 'waiting'
-                WHEN json_type(CAST(o.data AS TEXT),'$.state.Approving') IS NOT NULL THEN 'approving'
-                ELSE 'granting' END,
-            _coven_request_member(_coven_json_bytes(
-                coalesce(json_extract(CAST(o.data AS TEXT),'$.state.Waiting.request'),
-                    json_extract(CAST(o.data AS TEXT),'$.state.Approving.request')))),
-            _coven_request_joiner(_coven_json_bytes(
-                coalesce(json_extract(CAST(o.data AS TEXT),'$.state.Waiting.request'),
-                    json_extract(CAST(o.data AS TEXT),'$.state.Approving.request')))),
-            json_extract(CAST(o.data AS TEXT),'$.id')
-        FROM _coven_operations AS o
-        WHERE o.kind='",
-    crate::invite_kind!(),
-    "'
-            AND (json_extract(CAST(o.data AS TEXT),'$.state') IN ('Requested','Grant')
-                OR json_type(CAST(o.data AS TEXT),'$.state.Sharing') IS NOT NULL
-                OR json_type(CAST(o.data AS TEXT),'$.state.Waiting') IS NOT NULL
-                OR json_type(CAST(o.data AS TEXT),'$.state.Approving') IS NOT NULL);",
     // The operations the app's writes journaled, in the order they were
     // journaled, each until the app acknowledges its outcome: `kind` as
     // coven-sync names it, and `outcome` NULL while it runs, then how it

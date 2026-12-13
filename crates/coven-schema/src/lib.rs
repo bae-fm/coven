@@ -1,6 +1,6 @@
-//! Coven's local schema as SQL text, with no connection and no runtime: the `CREATE` statements of
-//! every table and view and of coven's triggers, each in the file of the domain that writes the
-//! table. coven-database runs this text to make a store, and
+//! Coven's local schema as SQL text, with no connection and no runtime. Each domain defines its
+//! tables, views and triggers. The sync status domain also defines the SQL that writes its record.
+//! coven-database runs the schema text to make a store, and
 //! [`readable_objects_sql`] returns the part that app SQL may read, which a build script that
 //! checks an app's SQL against coven's objects takes without compiling coven's runtime.
 //!
@@ -11,7 +11,6 @@
 //! columns have no cells: SQLite computes them. Metadata and lost values use
 //! coven-format's snapshot field encodings inside blobs.
 
-mod shared_text;
 mod sql_functions;
 
 pub use sql_functions::{SqlFunction, SQL_FUNCTIONS};
@@ -167,7 +166,7 @@ mod pin_requests;
 mod pins;
 mod retry_effect;
 #[macro_use]
-mod sync_status;
+pub mod sync_status;
 mod upload_queue;
 mod views;
 
@@ -255,6 +254,8 @@ pub fn initial_schema() -> String {
     sql.push_str(sync_status::VIEW);
     sql.push_str(retry_effect::VIEW);
     sql.push_str(views::SCHEMA);
+    sql.push_str(sync_status::STATE_VIEW);
+    sql.push_str(operation_schema::INVITE_VIEW);
     sql
 }
 
@@ -364,11 +365,13 @@ pub fn readable_objects_sql() -> String {
         sql.push_str(table);
     }
     sql.push_str(views::NETWORK_NOT_HEARD_OF);
-    sql.push_str(views::SYNC_NOT_RUN);
+    sql.push_str(sync_status::SYNC_NOT_RUN);
     sql.push_str(file_database_copies_schema::VIEWS);
     sql.push_str(sync_status::VIEW);
     sql.push_str(retry_effect::VIEW);
     sql.push_str(views::SCHEMA);
+    sql.push_str(sync_status::STATE_VIEW);
+    sql.push_str(operation_schema::INVITE_VIEW);
     sql
 }
 

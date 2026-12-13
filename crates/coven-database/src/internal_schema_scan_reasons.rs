@@ -115,7 +115,7 @@ fn database_reason(statement: &Statement, relation: &str) -> Option<&'static str
         ("coven_sync_status", "SELECT * FROM coven_sync_status", "c" | "u") => {
             Some("the sync record and the table in memory of the sync this process runs hold one row each")
         }
-        ("internal_schema_sync_status.rs", _, "u") => {
+        ("sync_status/writes.rs", _, "u") => {
             Some("the halt check reads the table in memory of the sync this process runs, which holds one row")
         }
         ("coven_retry_effect", "SELECT * FROM coven_retry_effect", "u") => {

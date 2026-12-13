@@ -1,3 +1,4 @@
+use super::{read as row, status};
 use crate::test_utils::notes_tables;
 use crate::tests::{database_error, TestStore};
 use crate::{DbError, Migration, PassMove, RecordedLocation, StoredLocation, SyncStatusRow};
@@ -5,18 +6,6 @@ use std::time::{Duration, SystemTime};
 
 /// The app's notes.
 const NOTES: &str = "CREATE TABLE notes (id TEXT NOT NULL PRIMARY KEY, title TEXT NOT NULL)";
-
-fn row(db: &crate::sqlite::StoreSql) -> Result<SyncStatusRow, DbError> {
-    crate::internal_schema::sync_status::read(db)
-}
-
-/// The row of `coven_sync_status`, as a live query follows it.
-fn followed_row() -> crate::CovenRead<Result<SyncStatusRow, DbError>, SyncStatusRow> {
-    let sql = "SELECT storage,provider,last_pass,moved,last_synced FROM coven_sync_status";
-    let decoded = |row: &crate::Row<'_>| Ok(crate::internal_schema::sync_status::decode(row, 0));
-    crate::CovenRead::new(sql, crate::unbound, decoded)
-        .then(|rows| rows.into_iter().next().ok_or(crate::SqliteError::QueryReturnedNoRows)?)
-}
 
 fn at(millis: u64) -> SystemTime {
     SystemTime::UNIX_EPOCH + Duration::from_millis(millis)
@@ -39,7 +28,7 @@ async fn a_new_store_reads_no_storage_set_up() {
     let store = TestStore::new();
     let db =
         store.builder(notes_tables(), crate::test_utils::notes_migrations()).open().await.unwrap();
-    let mut rows = db.subscribe::<_, DbError>(followed_row());
+    let mut rows = db.subscribe::<_, DbError>(status());
     assert_eq!(
         rows.next_inline().await.unwrap().unwrap(),
         SyncStatusRow {
@@ -60,8 +49,7 @@ async fn a_new_store_reads_no_storage_set_up() {
 /// The location as the row holds it, as a live query follows it.
 fn location() -> crate::CovenRead<Option<String>, Option<String>> {
     let sql = "SELECT location FROM coven_sync_status";
-    crate::CovenRead::new(sql, crate::unbound, |r| r.get(0))
-        .then(|rows| Ok(rows.into_iter().next().ok_or(crate::SqliteError::QueryReturnedNoRows)?))
+    crate::CovenRead::new(sql, crate::unbound, |r| r.get(0)).one()
 }
 
 /// Ben renames Household's folder to Family. Ana's laptop records the new

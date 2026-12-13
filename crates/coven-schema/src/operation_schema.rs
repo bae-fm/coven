@@ -77,3 +77,49 @@ macro_rules! coven_operations_tables {
         );
     };
 }
+
+/// An invite's kind, as schema SQL spells it.
+#[macro_export]
+macro_rules! invite_kind {
+    () => {
+        "invite"
+    };
+}
+
+/// This device's invites that haven't ended, in the order they were made,
+/// from the operations journal: each from the write that makes it, while
+/// its share is recorded and its access granted, its request is awaited
+/// or approved, until a write of its state ends it, approval, decline,
+/// cancel or expiry alike.
+/// `invite` is the journal entry, the invite's state as coven-sync encodes
+/// it (`InviteWork`), which its `Invite` reads; `operation` names its
+/// pending record in `coven_pending`. `stage` is `granting` until the
+/// code is shown, then `waiting`, then `approving` once the admin
+/// approved the request. `request_member` and `joiner_name` come from the
+/// request a waiting or approving invite holds, which is encoded bytes:
+/// the member it names, and the name a new person typed, NULL for a
+/// recovery; both NULL while no request has arrived. `invite_id` is the
+/// invite's id as canonical UUID text, the id its request path and
+/// `Invite::id` carry.
+pub(crate) const INVITE_VIEW: &str = concat!(
+    "CREATE VIEW coven_invites(invite,operation,stage,request_member,joiner_name,invite_id) AS
+        SELECT o.data,o.id,
+            CASE WHEN json_type(CAST(o.data AS TEXT),'$.state.Waiting') IS NOT NULL THEN 'waiting'
+                WHEN json_type(CAST(o.data AS TEXT),'$.state.Approving') IS NOT NULL THEN 'approving'
+                ELSE 'granting' END,
+            _coven_request_member(_coven_json_bytes(
+                coalesce(json_extract(CAST(o.data AS TEXT),'$.state.Waiting.request'),
+                    json_extract(CAST(o.data AS TEXT),'$.state.Approving.request')))),
+            _coven_request_joiner(_coven_json_bytes(
+                coalesce(json_extract(CAST(o.data AS TEXT),'$.state.Waiting.request'),
+                    json_extract(CAST(o.data AS TEXT),'$.state.Approving.request')))),
+            json_extract(CAST(o.data AS TEXT),'$.id')
+        FROM _coven_operations AS o
+        WHERE o.kind='",
+    crate::invite_kind!(),
+    "'
+            AND (json_extract(CAST(o.data AS TEXT),'$.state') IN ('Requested','Grant')
+                OR json_type(CAST(o.data AS TEXT),'$.state.Sharing') IS NOT NULL
+                OR json_type(CAST(o.data AS TEXT),'$.state.Waiting') IS NOT NULL
+                OR json_type(CAST(o.data AS TEXT),'$.state.Approving') IS NOT NULL);",
+);

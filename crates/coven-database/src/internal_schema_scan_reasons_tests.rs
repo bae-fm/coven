@@ -469,7 +469,8 @@ mod source {
         let mut sources = BTreeMap::new();
         // The crate's folder as the test runs (internal_schema_scan_arms.rs).
         let manifest_dir = std::env::var_os("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR");
-        for entry in std::fs::read_dir(Path::new(&manifest_dir).join("src")).unwrap() {
+        let manifest_dir = Path::new(&manifest_dir);
+        for entry in std::fs::read_dir(manifest_dir.join("src")).unwrap() {
             let path = entry.unwrap().path();
             let name = path.file_name().unwrap().to_str().unwrap();
             // The scan reasons are this test's own table, not shipping SQL.
@@ -478,14 +479,23 @@ mod source {
                 && name != "test_utils.rs"
                 && name != "internal_schema_scan_reasons.rs"
             {
-                let text = std::fs::read_to_string(&path).unwrap();
-                let mut source = Source { strings: Vec::new(), table_loops: Vec::new() };
-                super::literals::literals(text.parse().unwrap(), &mut source.strings);
-                source.visit_file(&syn::parse_file(&text).unwrap());
-                sources.insert(name.to_owned(), source);
+                sources.insert(name.to_owned(), read_source(&path));
             }
         }
+        let writes = "sync_status/writes.rs";
+        sources.insert(
+            writes.to_owned(),
+            read_source(&manifest_dir.join("../coven-schema/src").join(writes)),
+        );
         sources
+    }
+
+    fn read_source(path: &Path) -> Source {
+        let text = std::fs::read_to_string(path).unwrap();
+        let mut source = Source { strings: Vec::new(), table_loops: Vec::new() };
+        super::literals::literals(text.parse().unwrap(), &mut source.strings);
+        source.visit_file(&syn::parse_file(&text).unwrap());
+        source
     }
 
     pub(super) fn staging_schema() -> String {

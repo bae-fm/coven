@@ -129,3 +129,15 @@ macro_rules! coven_file_uploads_tables {
         );
     };
 }
+
+/// The writes waiting in the send queue and the uploads waiting in the
+/// upload queue, counted, as two SQL expressions. Each counts a column, not
+/// rows, so that SQLite names the `coven_sync_state` view to the authorizer
+/// for the read when the view counts them (`sync_facts.rs`).
+#[macro_export]
+macro_rules! unsent_counts {
+    () => {
+        "(SELECT count(w.number) FROM _coven_uploads AS w),
+         (SELECT count(q.id) FROM _coven_file_uploads AS q)"
+    };
+}

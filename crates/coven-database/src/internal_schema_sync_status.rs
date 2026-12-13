@@ -27,13 +27,8 @@
 
 use crate::sqlite::StoreSql;
 use crate::DbError;
+use coven_schema::sync_status::{SAVE_FINISHED, SAVE_HALT, SAVE_LAST_PASS, SAVE_PASS_END};
 use std::time::SystemTime;
-
-/// Records how the last pass ended, for `save_last_pass` and its
-/// outside-store form: nothing once a halt holds.
-const SAVE_LAST_PASS: &str = "UPDATE _coven_sync_record SET last_pass=?1
-         WHERE singleton=1 AND last_pass IS NOT ?1
-             AND NOT (SELECT u.halted FROM _coven_sync_run AS u)";
 
 /// Whether a storage location is recorded on this device, and whether this
 /// device holds credentials for it (§19.1), with the location's provider.
@@ -154,11 +149,19 @@ pub(crate) fn columns(
 /// The row as it stands.
 #[cfg(test)]
 pub(crate) fn read(db: &StoreSql) -> Result<SyncStatusRow, DbError> {
-    db.query_row(
+    crate::live_reads::once(&status(), db)
+}
+
+/// The one status row, for both a committed read and a live query.
+#[cfg(test)]
+pub(crate) fn status() -> crate::CovenRead<Result<SyncStatusRow, DbError>, SyncStatusRow> {
+    crate::CovenRead::new(
         "SELECT storage,provider,last_pass,moved,last_synced FROM coven_sync_status",
-        [],
+        crate::unbound,
         |row| Ok(decode(row, 0)),
-    )?
+    )
+    .one()
+    .then(|row| row)
 }
 
 /// The row from `storage`, `provider`, `last_pass`, `moved` and
@@ -188,11 +191,7 @@ pub(crate) fn decode(
 
 /// Write that sync finished at `finished`, unless it last finished later.
 pub(crate) fn save_finished(db: &StoreSql, finished: SystemTime) -> Result<(), DbError> {
-    db.execute(
-        "UPDATE _coven_sync_record SET last_synced=?1
-         WHERE singleton=1 AND (last_synced IS NULL OR last_synced<?1)",
-        [millis(finished)?],
-    )?;
+    db.execute(SAVE_FINISHED, [millis(finished)?])?;
     Ok(())
 }
 
@@ -238,10 +237,7 @@ pub fn save_last_pass_outside_store(
 /// Write a store-wide worker's failure, as sync encodes it, as how the last
 /// pass ended, as a halt does.
 pub(crate) fn save_halt(db: &StoreSql, last_pass: &[u8]) -> Result<(), DbError> {
-    db.execute(
-        "UPDATE _coven_sync_record SET last_pass=?1 WHERE singleton=1 AND last_pass IS NOT ?1",
-        [last_pass],
-    )?;
+    db.execute(SAVE_HALT, [last_pass])?;
     Ok(())
 }
 
@@ -254,15 +250,7 @@ pub(crate) fn save_pass_end(
     finished: Option<SystemTime>,
 ) -> Result<(), DbError> {
     let finished = finished.map(millis).transpose()?;
-    db.execute(
-        "UPDATE _coven_sync_record SET last_pass=?1,
-             last_synced=CASE WHEN ?2 IS NULL THEN last_synced
-                 ELSE max(coalesce(last_synced,?2),?2) END
-         WHERE singleton=1 AND NOT (SELECT u.halted FROM _coven_sync_run AS u)
-             AND (last_pass IS NOT ?1
-                 OR (?2 IS NOT NULL AND (last_synced IS NULL OR last_synced<?2)))",
-        sqlive::rusqlite::params![last_pass, finished],
-    )?;
+    db.execute(SAVE_PASS_END, sqlive::rusqlite::params![last_pass, finished])?;
     Ok(())
 }
 
