@@ -81,6 +81,53 @@ async fn open_seeded(
         .unwrap()
 }
 
+async fn refuses_before_commit_registration(followed: &[&str], expected: crate::SchemaError) {
+    let store = TestStore::new();
+    let refused = store
+        .builder(tables(), vec![Migration::addition(1, "notes", SCHEMA)])
+        .before_commit(followed, |_| Ok(()))
+        .open()
+        .await
+        .err()
+        .expect("the open refuses the registration");
+    assert!(
+        matches!(crate::tests::database_error(refused), DbError::Schema(found) if found == expected),
+        "the open reports {expected:?}"
+    );
+}
+
+#[tokio::test]
+async fn before_commit_registration_requires_a_table() {
+    refuses_before_commit_registration(&[], crate::SchemaError::BeforeCommitNoTables).await;
+}
+
+#[tokio::test]
+async fn before_commit_registration_refuses_an_empty_name() {
+    refuses_before_commit_registration(
+        &[""],
+        crate::SchemaError::BeforeCommitTable { table: "".into() },
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn before_commit_registration_refuses_an_unknown_table() {
+    refuses_before_commit_registration(
+        &["note"],
+        crate::SchemaError::BeforeCommitTable { table: "note".into() },
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn before_commit_registration_refuses_a_qualified_name() {
+    refuses_before_commit_registration(
+        &["main.notes"],
+        crate::SchemaError::BeforeCommitTable { table: "main.notes".into() },
+    )
+    .await;
+}
+
 fn shown(db: &StoreDatabase) -> Vec<(String, String)> {
     db.inspect_writer(|db, _| {
         db.query("SELECT id, title FROM shown ORDER BY id", [], |r| Ok((r.get(0)?, r.get(1)?)))

@@ -22,7 +22,8 @@ impl CovenBuilder {
     /// error, or a statement of it that failed, fails the transaction: a
     /// write returns the error, an applied slot or a load doesn't commit,
     /// the pass reports the error and the next pass tries again, and a
-    /// migration fails the open. Without one, nothing runs.
+    /// migration fails the open. Opening requires at least one unqualified
+    /// name of a main-schema table per function.
     pub fn before_commit<F>(mut self, tables: &[&str], function: F) -> Self
     where
         F: Fn(&CommitSql<'_>) -> Result<(), DbError> + Send + Sync + 'static,

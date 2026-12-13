@@ -3060,6 +3060,11 @@ function's own writes count as the transaction's for the functions after it.
 A function reads any table app SQL reads, with the transaction's changes. Its
 own changes reach live queries as any change of the transaction does.
 
+When the store opens, coven checks each function's list against the main
+schema after any migrations. Each list must name at least one table, using
+the table's name without a schema qualifier. A misspelled name fails the open
+so the function cannot silently miss a write.
+
 A **shared** trigger runs only on the device making the write, writes only synced
 tables, and its changes become part of that write and sync with it. Setting
 `edited_at` when a body changes is a shared trigger:

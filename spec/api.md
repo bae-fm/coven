@@ -2042,6 +2042,10 @@ pub enum WriteWait {
 
 /// A schema rule checked on open and after migrating (§9, §15.1).
 pub enum SchemaError {
+    /// A before-commit function follows no tables (§9.4).
+    BeforeCommitNoTables,
+    /// A before-commit function names no matching table in the main schema (§9.4).
+    BeforeCommitTable { table: String },
     /// Two namespace declarations share a name (E1).
     DuplicateNamespace { namespace: String },
     /// A synced foreign key does not reference the complete parent primary key (§9.1).
@@ -2763,8 +2767,9 @@ impl CovenBuilder {
     /// error, or a statement of it that failed, fails the transaction: a
     /// write returns the error, an applied slot or a load doesn't commit,
     /// the pass reports the error and the next pass tries again, and a
-    /// migration fails the open (E13). Table names are matched without
-    /// regard to case. Without one, nothing runs.
+    /// migration fails the open (E13). Opening requires each function to
+    /// name at least one table in the main schema. Coven compares the
+    /// unqualified table names without regard to ASCII case.
     pub fn before_commit<F>(self, tables: &[&str], function: F) -> Self
     where
         F: Fn(&CommitSql<'_>) -> Result<(), DbError> + Send + Sync + 'static;

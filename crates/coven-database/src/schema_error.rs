@@ -3,6 +3,15 @@
 /// A schema rule checked on open and after migrating (§9, §15.1).
 #[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
 pub enum SchemaError {
+    /// A before-commit function follows no tables (§9.4).
+    #[error("a before-commit function requires at least one table")]
+    BeforeCommitNoTables,
+    /// No table in the store's main schema matches a before-commit registration (§9.4).
+    #[error("a before-commit function follows {table:?}, which names no table in the main schema")]
+    BeforeCommitTable {
+        /// The registered name.
+        table: String,
+    },
     /// Two namespace declarations share a name (E1).
     #[error("file namespace {namespace} is declared twice")]
     DuplicateNamespace {

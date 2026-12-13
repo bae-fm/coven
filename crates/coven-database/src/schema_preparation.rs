@@ -61,7 +61,7 @@ fn checked_schema(sql: &StoreSql, tables: &[SyncedTable]) -> Result<Schema, Open
 pub(crate) enum Preparation<'a> {
     /// A read-only connection requires the app's versions rebuilt and the
     /// migrations done, and reports nothing.
-    ReadOnly,
+    ReadOnly { before_commit: &'a crate::before_commit::BeforeCommits },
     /// A writable connection rebuilds what a new version of SQLite or of the
     /// app's collations and functions changes, then migrates.
     Writable {
@@ -115,7 +115,7 @@ pub(crate) fn prepare_schema(
     // Rebuild the indexes, or on a read-only connection require them rebuilt,
     // before the app's migrations run, since their statements use the indexes.
     match &preparation {
-        Preparation::ReadOnly => crate::sql_versions::require_built(sql, versions)?,
+        Preparation::ReadOnly { .. } => crate::sql_versions::require_built(sql, versions)?,
         Preparation::Writable { .. } => {
             crate::sql_versions::rebuild(sql, tables, versions, progress)?
         }
@@ -137,14 +137,16 @@ pub(crate) fn prepare_schema(
         migration.check_kind(breaking)?;
     }
     let (author, operation, audiences, before_commit) = match preparation {
-        Preparation::ReadOnly => {
+        Preparation::ReadOnly { before_commit } => {
             let schema = checked_schema(sql, tables)?;
+            before_commit.validate(sql)?;
             check_compiled_schema(sql, compiled_schema)?;
             sql.refresh_policy(sqlive::Refresh::Changed)?;
             return Ok((Vec::new(), schema));
         }
-        Preparation::Writable { .. } if current == supported => {
+        Preparation::Writable { before_commit, .. } if current == supported => {
             let schema = checked_schema(sql, tables)?;
+            before_commit.validate(sql)?;
             check_compiled_schema(sql, compiled_schema)?;
             sql.transaction(|db| crate::row_queries::register_schema(db, &schema, tables))?;
             sql.refresh_policy(sqlive::Refresh::Changed)?;
@@ -182,6 +184,7 @@ pub(crate) fn prepare_schema(
             // The migrations brought the schema to its newest version, which
             // the before-commit functions' compiled reads, and every later
             // step, rely on.
+            before_commit.validate(db)?;
             check_compiled_schema(db, compiled_schema)?;
             if let Some(staged) = staged.as_mut() {
                 crate::audience_database::verify(staged, db, call, &pending, tables)?;

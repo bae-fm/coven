@@ -139,6 +139,30 @@ impl BeforeCommits {
         let tables = tables.iter().map(|table| table.to_ascii_lowercase()).collect();
         self.0.push(Registered { tables, function });
     }
+
+    /// Check the registrations against the main schema the connection opens.
+    pub(crate) fn validate(&self, database: &StoreSql) -> Result<(), DbError> {
+        if self.0.is_empty() {
+            return Ok(());
+        }
+        let tables: BTreeSet<_> = database
+            .query(
+                "SELECT name FROM main.sqlite_schema WHERE type='table' AND name<>''",
+                [],
+                |row| Ok(row.get::<_, String>(0)?.to_ascii_lowercase()),
+            )?
+            .into_iter()
+            .collect();
+        for registered in &self.0 {
+            if registered.tables.is_empty() {
+                return Err(crate::SchemaError::BeforeCommitNoTables.into());
+            }
+            if let Some(table) = registered.tables.difference(&tables).next() {
+                return Err(crate::SchemaError::BeforeCommitTable { table: table.clone() }.into());
+            }
+        }
+        Ok(())
+    }
 }
 
 /// Run each of the app's before-commit functions whose tables a statement of

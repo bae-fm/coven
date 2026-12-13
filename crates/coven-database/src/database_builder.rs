@@ -172,7 +172,8 @@ impl DatabaseBuilder {
     /// transaction. Functions run in the order registered, each once, after
     /// every other change of the transaction, the writes of the functions
     /// before it included. A function writes device-local tables only, and
-    /// its error fails the transaction. Without one, nothing runs.
+    /// its error fails the transaction. Opening requires at least one
+    /// unqualified name of a main-schema table per function.
     pub fn before_commit<F>(mut self, tables: &[&str], function: F) -> Self
     where
         F: Fn(&crate::CommitSql<'_>) -> Result<(), DbError> + Send + Sync + 'static,
@@ -579,7 +580,9 @@ impl DatabaseBuilder {
                         &migrations,
                         &self.functions.versions(),
                         self.compiled_schema.as_deref(),
-                        crate::schema_preparation::Preparation::ReadOnly,
+                        crate::schema_preparation::Preparation::ReadOnly {
+                            before_commit: &self.before_commit,
+                        },
                         &mut ProgressReport::of(&self.progress, clock),
                     )?;
                     Ok::<_, OpenError>(crate::write_schema::WriteSchema::of(
