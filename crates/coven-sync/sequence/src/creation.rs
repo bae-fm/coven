@@ -29,6 +29,22 @@ pub struct NewCircle {
     pub key: KeyId,
 }
 
+impl NewCircle {
+    pub(crate) fn recorded(
+        self,
+        ring: &StoreKeyring,
+        breaking_version: u32,
+    ) -> Result<coven_format::admin::NewCircle, SyncError> {
+        Ok(coven_format::admin::NewCircle {
+            key_hash: ring.circle_key(self.circle, self.key)?.hash(),
+            circle: self.circle,
+            name: self.name,
+            breaking_version,
+            key: self.key,
+        })
+    }
+}
+
 /// What slot 1 sets up: the store, its first admin with her join facts, her
 /// first device, the first store key and the circles' first keys `ring`
 /// holds.
@@ -69,15 +85,7 @@ pub async fn decide_creation(
     let Creation { store, name, device, device_name, member, person, circle, circles, ring } =
         creation;
     let breaking_version = database.breaking_version().await?;
-    let made = |new: NewCircle| {
-        Ok::<_, SyncError>(coven_format::admin::NewCircle {
-            key_hash: ring.circle_key(new.circle, new.key)?.hash(),
-            circle: new.circle,
-            name: new.name,
-            breaking_version,
-            key: new.key,
-        })
-    };
+    let made = |new: NewCircle| new.recorded(ring, breaking_version);
     let circle = made(circle)?;
     let circles = circles.into_iter().map(made).collect::<Result<Vec<_>, _>>()?;
     let key =

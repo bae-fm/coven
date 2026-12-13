@@ -167,13 +167,7 @@ impl SequenceSync {
         let mut ring = ring.clone();
         ring.insert_circle_key(coven_crypto::CircleKey::generate(circle.circle, circle.key)?)?;
         self.keys.persist(&ring)?;
-        let recorded = coven_format::admin::NewCircle {
-            circle: circle.circle,
-            name: circle.name.clone(),
-            breaking_version: self.database.breaking_version().await?,
-            key: circle.key,
-            key_hash: ring.circle_key(circle.circle, circle.key)?.hash(),
-        };
+        let recorded = circle.clone().recorded(&ring, self.database.breaking_version().await?)?;
         crate::decide_creation(
             &self.database,
             crate::Creation {
