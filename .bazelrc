@@ -89,25 +89,27 @@ build:box --extra_execution_platforms=//bazel/platforms:linux_x86_64
 # rustfmt over every Rust target's sources, and the tests tagged `check`. The lints read the bodies of the workspace's
 # earlier crates from their metadata, so each of those compiles writes every
 # function's MIR there, as unoptimized as the lints' own compiles leave it;
-# RUSTC_BOOTSTRAP opens that unstable option to the stable toolchain. These
-# compiles are their own cache entries, apart from the plain build's.
+# RUSTC_BOOTSTRAP opens that unstable option to the stable toolchain. Every
+# command takes these settings and the lints' own, not only the checks: a check
+# then shares its compiles with the tests, and a setting that differs from the
+# last command's would make Bazel analyze the whole build again.
 build:check --aspects=//tools/typed-lints:aspect.bzl%typed_lints_aspect
 build:check --output_groups=+clippy_checks
 build:check --aspects=@rules_rust//rust:defs.bzl%rustfmt_aspect
 build:check --output_groups=+rustfmt_checks
-build:check --@rules_rust//rust/settings:rustfmt.toml=//:rustfmt.toml
-build:check --@rules_rust//rust/settings:extra_rustc_env=RUSTC_BOOTSTRAP=1
-build:check --@rules_rust//rust/settings:per_crate_rustc_flag=crates/@-Zalways-encode-mir
-build:check --@rules_rust//rust/settings:per_crate_rustc_flag=crates/@-Zmir-opt-level=0
-build:check --@rules_rust//rust/settings:per_crate_rustc_flag=crates/@-Zmir-enable-passes=-CheckNull,-CheckAlignment
-build:check --@rules_rust//rust/settings:per_crate_rustc_flag=tools/@-Zalways-encode-mir
-build:check --@rules_rust//rust/settings:per_crate_rustc_flag=tools/@-Zmir-opt-level=0
-build:check --@rules_rust//rust/settings:per_crate_rustc_flag=tools/@-Zmir-enable-passes=-CheckNull,-CheckAlignment
-build:check --@rules_rust//rust/settings:per_crate_rustc_flag=examples/@-Zalways-encode-mir
-build:check --@rules_rust//rust/settings:per_crate_rustc_flag=examples/@-Zmir-opt-level=0
-build:check --@rules_rust//rust/settings:per_crate_rustc_flag=examples/@-Zmir-enable-passes=-CheckNull,-CheckAlignment
-build:check --@rules_rust//rust/settings:clippy.toml=//:clippy.toml
-build:check --@rules_rust//rust/settings:clippy_flag=-Dwarnings
+build --@rules_rust//rust/settings:rustfmt.toml=//:rustfmt.toml
+build --@rules_rust//rust/settings:extra_rustc_env=RUSTC_BOOTSTRAP=1
+build --@rules_rust//rust/settings:per_crate_rustc_flag=crates/@-Zalways-encode-mir
+build --@rules_rust//rust/settings:per_crate_rustc_flag=crates/@-Zmir-opt-level=0
+build --@rules_rust//rust/settings:per_crate_rustc_flag=crates/@-Zmir-enable-passes=-CheckNull,-CheckAlignment
+build --@rules_rust//rust/settings:per_crate_rustc_flag=tools/@-Zalways-encode-mir
+build --@rules_rust//rust/settings:per_crate_rustc_flag=tools/@-Zmir-opt-level=0
+build --@rules_rust//rust/settings:per_crate_rustc_flag=tools/@-Zmir-enable-passes=-CheckNull,-CheckAlignment
+build --@rules_rust//rust/settings:per_crate_rustc_flag=examples/@-Zalways-encode-mir
+build --@rules_rust//rust/settings:per_crate_rustc_flag=examples/@-Zmir-opt-level=0
+build --@rules_rust//rust/settings:per_crate_rustc_flag=examples/@-Zmir-enable-passes=-CheckNull,-CheckAlignment
+build --@rules_rust//rust/settings:clippy.toml=//:clippy.toml
+build --@rules_rust//rust/settings:clippy_flag=-Dwarnings
 test:check --test_tag_filters=check
 
 # The timed scenarios (scripts/perf.sh) build as cargo's release profile does:
