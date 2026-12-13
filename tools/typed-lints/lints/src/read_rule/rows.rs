@@ -47,15 +47,12 @@ impl<'tcx> Mappers<'_, 'tcx> {
     /// What the function or closure `id` makes, when it is a row mapper.
     pub(super) fn made(&self, id: DefId) -> Option<Made<'tcx>> {
         let tcx = self.tcx;
-        let signature = tcx.instantiate_bound_regions_with_erased(signature(tcx, id)?);
-        if !signature
-            .inputs()
-            .iter()
-            .any(|&input| names_adt(input, &|adt| self.statement_rows.contains(&adt)))
+        let (inputs, output) = signature(tcx, id)?;
+        if !inputs.iter().any(|&input| names_adt(input, &|adt| self.statement_rows.contains(&adt)))
         {
             return None;
         }
-        let made = tcx.erase_and_anonymize_regions(peel_result(tcx, signature.output()));
+        let made = tcx.erase_and_anonymize_regions(peel_result(tcx, output));
         if made.is_unit() || matches!(made.kind(), ty::Param(_) | ty::Never) {
             return None;
         }
@@ -214,8 +211,8 @@ fn conversion<'tcx>(
     id: DefId,
 ) -> Option<(Vec<Ty<'tcx>>, Ty<'tcx>)> {
     let tcx = mappers.tcx;
-    let signature = tcx.instantiate_bound_regions_with_erased(signature(tcx, id)?);
-    let made = tcx.erase_and_anonymize_regions(peel_result(tcx, signature.output()));
+    let (inputs, output) = signature(tcx, id)?;
+    let made = tcx.erase_and_anonymize_regions(peel_result(tcx, output));
     let shaped = match made.kind() {
         ty::Adt(adt, _) => adt.is_struct() && workspace.declares(tcx, adt.did()),
         ty::Tuple(items) => !items.is_empty(),
@@ -224,30 +221,31 @@ fn conversion<'tcx>(
     if !shaped || mappers.is_column(tcx.typeck_root_def_id(id), made) {
         return None;
     }
-    // A closure's signature takes its arguments as one tuple.
-    let inputs = match (tcx.def_kind(id), signature.inputs()) {
-        (DefKind::Closure, [arguments]) => match arguments.kind() {
-            ty::Tuple(items) => items.to_vec(),
-            _ => vec![*arguments],
-        },
-        (_, inputs) => inputs.to_vec(),
-    };
     let inputs = inputs.into_iter().map(|input| tcx.erase_and_anonymize_regions(input)).collect();
     Some((inputs, made))
 }
 
-/// The signature of a function or closure, none for anything else.
-pub(super) fn signature<'tcx>(tcx: TyCtxt<'tcx>, id: DefId) -> Option<ty::PolyFnSig<'tcx>> {
-    match tcx.def_kind(id) {
-        DefKind::Fn | DefKind::AssocFn => {
-            Some(tcx.fn_sig(id).instantiate_identity().skip_norm_wip())
-        }
+/// The arguments and return type of a function or closure.
+pub(super) fn signature<'tcx>(tcx: TyCtxt<'tcx>, id: DefId) -> Option<(Vec<Ty<'tcx>>, Ty<'tcx>)> {
+    let kind = tcx.def_kind(id);
+    let signature = match kind {
+        DefKind::Fn | DefKind::AssocFn => tcx.fn_sig(id).instantiate_identity().skip_norm_wip(),
         DefKind::Closure => match tcx.type_of(id).instantiate_identity().skip_norm_wip().kind() {
-            ty::Closure(_, args) => Some(args.as_closure().sig()),
-            _ => None,
+            ty::Closure(_, args) => args.as_closure().sig(),
+            _ => return None,
         },
-        _ => None,
-    }
+        _ => return None,
+    };
+    let signature = tcx.instantiate_bound_regions_with_erased(signature);
+    let inputs = match (kind, signature.inputs()) {
+        (DefKind::Closure, [tuple]) if let ty::Tuple(items) = tuple.kind() => items.to_vec(),
+        (DefKind::Closure, inputs) => tcx.dcx().fatal(format!(
+            "typed lints: rustc gave closure {} arguments {inputs:?}, expected a tuple",
+            tcx.def_path_str(id)
+        )),
+        (_, inputs) => inputs.to_vec(),
+    };
+    Some((inputs, signature.output()))
 }
 
 /// `ty` with the `Result` or `Option` around it taken off.

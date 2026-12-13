@@ -563,10 +563,9 @@ impl<'s, 'tcx> Search<'s, 'tcx> {
     /// read type, or a live query in a method of a type that holds one.
     fn takes_read(&self, body: LocalDefId) -> bool {
         let tcx = self.tcx;
-        let Some(signature) = rows::signature(tcx, body.to_def_id()) else {
+        let Some((inputs, _)) = rows::signature(tcx, body.to_def_id()) else {
             return false;
         };
-        let inputs = signature.skip_binder().inputs().to_vec();
         let root = tcx.typeck_root_def_id(body.to_def_id());
         let bounds = tcx.param_env(root);
         let holder_method = tcx
@@ -761,11 +760,18 @@ impl<'tcx> Walker<'_, '_, 'tcx> {
         callback(self.typeck, argument).and_then(DefId::as_local)
     }
 
-    /// The crate function a call of `callee` with the expression's arguments
-    /// runs: a trait method's impl when the arguments say which.
-    fn resolved(&self, callee: DefId, expr: &Expr<'tcx>) -> Option<LocalDefId> {
-        resolve_callee(self.search.tcx, self.typeck, self.typing_env, callee, expr.hir_id)
-            .as_local()
+    /// The crate function a call runs, resolving a trait's implementation
+    /// with the call's generic arguments.
+    fn resolved(&self, expr: &Expr<'tcx>) -> Option<LocalDefId> {
+        let id = callee(self.typeck, expr)?;
+        if !matches!(self.search.tcx.def_kind(id), DefKind::Fn | DefKind::AssocFn) {
+            return None;
+        }
+        let args_of = match expr.kind {
+            ExprKind::Call(function, _) => function.hir_id,
+            _ => expr.hir_id,
+        };
+        resolve_callee(self.search.tcx, self.typeck, self.typing_env, id, args_of).as_local()
     }
 }
 
@@ -798,13 +804,8 @@ impl<'tcx> Visitor<'tcx> for Walker<'_, '_, 'tcx> {
                         self.found.reached.push(code);
                     }
                 }
-                if let Some(callee) = self.typeck.type_dependent_def_id(expr.hir_id)
-                    && let Some(local) = self.resolved(callee, expr)
-                {
-                    self.found.reached.push(local);
-                }
             }
-            ExprKind::Call(function, arguments) => {
+            ExprKind::Call(_, arguments) => {
                 let beside =
                     arguments.iter().any(|value| self.names_read_value(self.typeck.expr_ty(value)));
                 for argument in arguments {
@@ -815,13 +816,6 @@ impl<'tcx> Visitor<'tcx> for Walker<'_, '_, 'tcx> {
                         self.found.reached.push(code);
                     }
                 }
-                if let ExprKind::Path(ref qpath) = function.kind
-                    && let Res::Def(DefKind::Fn | DefKind::AssocFn, callee) =
-                        self.typeck.qpath_res(qpath, function.hir_id)
-                    && let Some(local) = self.resolved(callee, function)
-                {
-                    self.found.reached.push(local);
-                }
             }
             ExprKind::Path(_) => {
                 if let Some(code) = self.code(expr) {
@@ -829,6 +823,9 @@ impl<'tcx> Visitor<'tcx> for Walker<'_, '_, 'tcx> {
                 }
             }
             _ => {}
+        }
+        if let Some(local) = self.resolved(expr) {
+            self.found.reached.push(local);
         }
         intravisit::walk_expr(self, expr);
     }
