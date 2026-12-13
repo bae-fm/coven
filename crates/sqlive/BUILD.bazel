@@ -48,16 +48,6 @@ rust_library(
             "@crates//:tokio-1.54.1",
             "@crates//:tracing-0.1.44",
         ],
-        "//bazel/config:linux_aarch64": [
-            "//crates/panic-as-error:panic-as-error",
-            "//crates/sqlive-reads:sqlive-reads",
-            "@crates_linux_aarch64//:futures-lite-2.6.1",
-            "@crates_linux_aarch64//:rusqlite-0.42.0",
-            "@crates_linux_aarch64//:sqlite3-parser-0.17.0",
-            "@crates_linux_aarch64//:thiserror-2.0.21",
-            "@crates_linux_aarch64//:tokio-1.54.1",
-            "@crates_linux_aarch64//:tracing-0.1.44",
-        ],
         "//bazel/config:linux_x86_64": [
             "//crates/panic-as-error:panic-as-error",
             "//crates/sqlive-reads:sqlive-reads",
@@ -89,12 +79,6 @@ rust_test(
             "@crates//:tempfile-3.27.0",
             "@crates//:tokio-1.54.1",
         ],
-        "//bazel/config:linux_aarch64": [
-            "@crates_linux_aarch64//:rusqlite-0.42.0",
-            "@crates_linux_aarch64//:serde_json-1.0.157",
-            "@crates_linux_aarch64//:tempfile-3.27.0",
-            "@crates_linux_aarch64//:tokio-1.54.1",
-        ],
         "//bazel/config:linux_x86_64": [
             "@crates_linux_x86_64//:rusqlite-0.42.0",
             "@crates_linux_x86_64//:serde_json-1.0.157",
@@ -123,12 +107,6 @@ rust_doc_test(
             "@crates//:serde_json-1.0.157",
             "@crates//:tempfile-3.27.0",
             "@crates//:tokio-1.54.1",
-        ],
-        "//bazel/config:linux_aarch64": [
-            "@crates_linux_aarch64//:rusqlite-0.42.0",
-            "@crates_linux_aarch64//:serde_json-1.0.157",
-            "@crates_linux_aarch64//:tempfile-3.27.0",
-            "@crates_linux_aarch64//:tokio-1.54.1",
         ],
         "//bazel/config:linux_x86_64": [
             "@crates_linux_x86_64//:rusqlite-0.42.0",
@@ -185,12 +163,6 @@ mac_rust_test(
             "@crates//:tempfile-3.27.0",
             "@crates//:tokio-1.54.1",
         ],
-        "//bazel/config:linux_aarch64": [
-            "@crates_linux_aarch64//:rusqlite-0.42.0",
-            "@crates_linux_aarch64//:serde_json-1.0.157",
-            "@crates_linux_aarch64//:tempfile-3.27.0",
-            "@crates_linux_aarch64//:tokio-1.54.1",
-        ],
         "//bazel/config:linux_x86_64": [
             "@crates_linux_x86_64//:rusqlite-0.42.0",
             "@crates_linux_x86_64//:serde_json-1.0.157",
@@ -220,12 +192,6 @@ mac_rust_doc_test(
             "@crates//:serde_json-1.0.157",
             "@crates//:tempfile-3.27.0",
             "@crates//:tokio-1.54.1",
-        ],
-        "//bazel/config:linux_aarch64": [
-            "@crates_linux_aarch64//:rusqlite-0.42.0",
-            "@crates_linux_aarch64//:serde_json-1.0.157",
-            "@crates_linux_aarch64//:tempfile-3.27.0",
-            "@crates_linux_aarch64//:tokio-1.54.1",
         ],
         "//bazel/config:linux_x86_64": [
             "@crates_linux_x86_64//:rusqlite-0.42.0",

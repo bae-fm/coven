@@ -44,16 +44,6 @@ rust_library(
             "@crates//:tracing-0.1.44",
             "@crates//:zstd-0.14.5",
         ],
-        "//bazel/config:linux_aarch64": [
-            "@crates_linux_aarch64//:hex-0.4.3",
-            "@crates_linux_aarch64//:rusqlite-0.42.0",
-            "@crates_linux_aarch64//:serde-1.0.230",
-            "@crates_linux_aarch64//:serde_json-1.0.157",
-            "@crates_linux_aarch64//:sha2-0.11.0",
-            "@crates_linux_aarch64//:sqlite3-parser-0.17.0",
-            "@crates_linux_aarch64//:tracing-0.1.44",
-            "@crates_linux_aarch64//:zstd-0.14.5",
-        ],
         "//bazel/config:linux_x86_64": [
             "@crates_linux_x86_64//:hex-0.4.3",
             "@crates_linux_x86_64//:rusqlite-0.42.0",
@@ -82,9 +72,6 @@ rust_test(
         "//bazel/config:dev": [
             "@crates//:rusqlite-0.42.0",
         ],
-        "//bazel/config:linux_aarch64": [
-            "@crates_linux_aarch64//:rusqlite-0.42.0",
-        ],
         "//bazel/config:linux_x86_64": [
             "@crates_linux_x86_64//:rusqlite-0.42.0",
         ],
@@ -105,9 +92,6 @@ rust_doc_test(
     deps = select({
         "//bazel/config:dev": [
             "@crates//:rusqlite-0.42.0",
-        ],
-        "//bazel/config:linux_aarch64": [
-            "@crates_linux_aarch64//:rusqlite-0.42.0",
         ],
         "//bazel/config:linux_x86_64": [
             "@crates_linux_x86_64//:rusqlite-0.42.0",

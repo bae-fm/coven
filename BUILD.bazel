@@ -46,7 +46,6 @@ sh_test(
 alias(
     name = "cargo_deny",
     actual = select({
-        "//bazel/platforms:is_linux_aarch64": "@cargo_deny_linux_aarch64//:cargo-deny",
         "//bazel/platforms:is_linux_x86_64": "@cargo_deny_linux_x86_64//:cargo-deny",
         "//conditions:default": "@cargo_deny//:cargo-deny",
     }),

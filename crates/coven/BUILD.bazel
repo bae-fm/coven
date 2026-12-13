@@ -50,20 +50,6 @@ rust_library(
             "@crates//:tokio-1.54.1",
             "@crates//:tracing-0.1.44",
         ],
-        "//bazel/config:linux_aarch64": [
-            "//crates/coven-crypto:coven-crypto",
-            "//crates/coven-database:coven-database",
-            "//crates/coven-format:coven-format",
-            "//crates/coven-foundation:coven-foundation",
-            "//crates/coven-merge:coven-merge",
-            "//crates/coven-schema:coven-schema",
-            "//crates/coven-storage:coven-storage",
-            "//crates/coven-sync:coven-sync",
-            "//crates/sqlive-compose:sqlive-compose",
-            "@crates_linux_aarch64//:thiserror-2.0.21",
-            "@crates_linux_aarch64//:tokio-1.54.1",
-            "@crates_linux_aarch64//:tracing-0.1.44",
-        ],
         "//bazel/config:linux_x86_64": [
             "//crates/coven-crypto:coven-crypto",
             "//crates/coven-database:coven-database",
@@ -110,21 +96,6 @@ rust_test(
             "@crates//:url-2.5.9",
             "@crates//:uuid-1.27.0",
         ],
-        "//bazel/config:linux_aarch64": [
-            "//crates/coven-crypto:coven-crypto",
-            "//crates/coven-database:coven-database",
-            "//crates/coven-foundation:coven-foundation",
-            "//crates/coven-merge:coven-merge",
-            "//crates/coven-storage:coven-storage",
-            "//crates/coven-sync:coven-sync",
-            "@crates_linux_aarch64//:axum-0.8.9",
-            "@crates_linux_aarch64//:serde_json-1.0.157",
-            "@crates_linux_aarch64//:tempfile-3.27.0",
-            "@crates_linux_aarch64//:tokio-1.54.1",
-            "@crates_linux_aarch64//:tracing-subscriber-0.3.23",
-            "@crates_linux_aarch64//:url-2.5.9",
-            "@crates_linux_aarch64//:uuid-1.27.0",
-        ],
         "//bazel/config:linux_x86_64": [
             "//crates/coven-crypto:coven-crypto",
             "//crates/coven-database:coven-database",
@@ -145,9 +116,6 @@ rust_test(
     proc_macro_deps = select({
         "//bazel/config:dev": [
             "@crates//:async-trait-0.1.92",
-        ],
-        "//bazel/config:linux_aarch64": [
-            "@crates_linux_aarch64//:async-trait-0.1.92",
         ],
         "//bazel/config:linux_x86_64": [
             "@crates_linux_x86_64//:async-trait-0.1.92",
@@ -190,22 +158,6 @@ rust_doc_test(
             "@crates//:url-2.5.9",
             "@crates//:uuid-1.27.0",
             "@crates//:async-trait-0.1.92",
-        ],
-        "//bazel/config:linux_aarch64": [
-            "//crates/coven-crypto:coven-crypto",
-            "//crates/coven-database:coven-database",
-            "//crates/coven-foundation:coven-foundation",
-            "//crates/coven-merge:coven-merge",
-            "//crates/coven-storage:coven-storage",
-            "//crates/coven-sync:coven-sync",
-            "@crates_linux_aarch64//:axum-0.8.9",
-            "@crates_linux_aarch64//:serde_json-1.0.157",
-            "@crates_linux_aarch64//:tempfile-3.27.0",
-            "@crates_linux_aarch64//:tokio-1.54.1",
-            "@crates_linux_aarch64//:tracing-subscriber-0.3.23",
-            "@crates_linux_aarch64//:url-2.5.9",
-            "@crates_linux_aarch64//:uuid-1.27.0",
-            "@crates_linux_aarch64//:async-trait-0.1.92",
         ],
         "//bazel/config:linux_x86_64": [
             "//crates/coven-crypto:coven-crypto",
@@ -263,27 +215,6 @@ rust_test(
             "@crates//:url-2.5.9",
             "@crates//:uuid-1.27.0",
         ],
-        "//bazel/config:linux_aarch64": [
-            "//crates/coven-crypto:coven-crypto",
-            "//crates/coven-database:coven-database",
-            "//crates/coven-format:coven-format",
-            "//crates/coven-foundation:coven-foundation",
-            "//crates/coven-merge:coven-merge",
-            "//crates/coven-schema:coven-schema",
-            "//crates/coven-storage:coven-storage",
-            "//crates/coven-sync:coven-sync",
-            "//crates/sqlive-compose:sqlive-compose",
-            ":coven",
-            "@crates_linux_aarch64//:axum-0.8.9",
-            "@crates_linux_aarch64//:serde_json-1.0.157",
-            "@crates_linux_aarch64//:tempfile-3.27.0",
-            "@crates_linux_aarch64//:thiserror-2.0.21",
-            "@crates_linux_aarch64//:tokio-1.54.1",
-            "@crates_linux_aarch64//:tracing-0.1.44",
-            "@crates_linux_aarch64//:tracing-subscriber-0.3.23",
-            "@crates_linux_aarch64//:url-2.5.9",
-            "@crates_linux_aarch64//:uuid-1.27.0",
-        ],
         "//bazel/config:linux_x86_64": [
             "//crates/coven-crypto:coven-crypto",
             "//crates/coven-database:coven-database",
@@ -310,9 +241,6 @@ rust_test(
     proc_macro_deps = select({
         "//bazel/config:dev": [
             "@crates//:async-trait-0.1.92",
-        ],
-        "//bazel/config:linux_aarch64": [
-            "@crates_linux_aarch64//:async-trait-0.1.92",
         ],
         "//bazel/config:linux_x86_64": [
             "@crates_linux_x86_64//:async-trait-0.1.92",
@@ -371,27 +299,6 @@ rust_test(
             "@crates//:url-2.5.9",
             "@crates//:uuid-1.27.0",
         ],
-        "//bazel/config:linux_aarch64": [
-            "//crates/coven-crypto:coven-crypto",
-            "//crates/coven-database:coven-database",
-            "//crates/coven-format:coven-format",
-            "//crates/coven-foundation:coven-foundation",
-            "//crates/coven-merge:coven-merge",
-            "//crates/coven-schema:coven-schema",
-            "//crates/coven-storage:coven-storage",
-            "//crates/coven-sync:coven-sync",
-            "//crates/sqlive-compose:sqlive-compose",
-            ":coven",
-            "@crates_linux_aarch64//:axum-0.8.9",
-            "@crates_linux_aarch64//:serde_json-1.0.157",
-            "@crates_linux_aarch64//:tempfile-3.27.0",
-            "@crates_linux_aarch64//:thiserror-2.0.21",
-            "@crates_linux_aarch64//:tokio-1.54.1",
-            "@crates_linux_aarch64//:tracing-0.1.44",
-            "@crates_linux_aarch64//:tracing-subscriber-0.3.23",
-            "@crates_linux_aarch64//:url-2.5.9",
-            "@crates_linux_aarch64//:uuid-1.27.0",
-        ],
         "//bazel/config:linux_x86_64": [
             "//crates/coven-crypto:coven-crypto",
             "//crates/coven-database:coven-database",
@@ -418,9 +325,6 @@ rust_test(
     proc_macro_deps = select({
         "//bazel/config:dev": [
             "@crates//:async-trait-0.1.92",
-        ],
-        "//bazel/config:linux_aarch64": [
-            "@crates_linux_aarch64//:async-trait-0.1.92",
         ],
         "//bazel/config:linux_x86_64": [
             "@crates_linux_x86_64//:async-trait-0.1.92",
@@ -479,27 +383,6 @@ rust_test(
             "@crates//:url-2.5.9",
             "@crates//:uuid-1.27.0",
         ],
-        "//bazel/config:linux_aarch64": [
-            "//crates/coven-crypto:coven-crypto",
-            "//crates/coven-database:coven-database",
-            "//crates/coven-format:coven-format",
-            "//crates/coven-foundation:coven-foundation",
-            "//crates/coven-merge:coven-merge",
-            "//crates/coven-schema:coven-schema",
-            "//crates/coven-storage:coven-storage",
-            "//crates/coven-sync:coven-sync",
-            "//crates/sqlive-compose:sqlive-compose",
-            ":coven",
-            "@crates_linux_aarch64//:axum-0.8.9",
-            "@crates_linux_aarch64//:serde_json-1.0.157",
-            "@crates_linux_aarch64//:tempfile-3.27.0",
-            "@crates_linux_aarch64//:thiserror-2.0.21",
-            "@crates_linux_aarch64//:tokio-1.54.1",
-            "@crates_linux_aarch64//:tracing-0.1.44",
-            "@crates_linux_aarch64//:tracing-subscriber-0.3.23",
-            "@crates_linux_aarch64//:url-2.5.9",
-            "@crates_linux_aarch64//:uuid-1.27.0",
-        ],
         "//bazel/config:linux_x86_64": [
             "//crates/coven-crypto:coven-crypto",
             "//crates/coven-database:coven-database",
@@ -526,9 +409,6 @@ rust_test(
     proc_macro_deps = select({
         "//bazel/config:dev": [
             "@crates//:async-trait-0.1.92",
-        ],
-        "//bazel/config:linux_aarch64": [
-            "@crates_linux_aarch64//:async-trait-0.1.92",
         ],
         "//bazel/config:linux_x86_64": [
             "@crates_linux_x86_64//:async-trait-0.1.92",
@@ -587,27 +467,6 @@ rust_test(
             "@crates//:url-2.5.9",
             "@crates//:uuid-1.27.0",
         ],
-        "//bazel/config:linux_aarch64": [
-            "//crates/coven-crypto:coven-crypto",
-            "//crates/coven-database:coven-database",
-            "//crates/coven-format:coven-format",
-            "//crates/coven-foundation:coven-foundation",
-            "//crates/coven-merge:coven-merge",
-            "//crates/coven-schema:coven-schema",
-            "//crates/coven-storage:coven-storage",
-            "//crates/coven-sync:coven-sync",
-            "//crates/sqlive-compose:sqlive-compose",
-            ":coven",
-            "@crates_linux_aarch64//:axum-0.8.9",
-            "@crates_linux_aarch64//:serde_json-1.0.157",
-            "@crates_linux_aarch64//:tempfile-3.27.0",
-            "@crates_linux_aarch64//:thiserror-2.0.21",
-            "@crates_linux_aarch64//:tokio-1.54.1",
-            "@crates_linux_aarch64//:tracing-0.1.44",
-            "@crates_linux_aarch64//:tracing-subscriber-0.3.23",
-            "@crates_linux_aarch64//:url-2.5.9",
-            "@crates_linux_aarch64//:uuid-1.27.0",
-        ],
         "//bazel/config:linux_x86_64": [
             "//crates/coven-crypto:coven-crypto",
             "//crates/coven-database:coven-database",
@@ -634,9 +493,6 @@ rust_test(
     proc_macro_deps = select({
         "//bazel/config:dev": [
             "@crates//:async-trait-0.1.92",
-        ],
-        "//bazel/config:linux_aarch64": [
-            "@crates_linux_aarch64//:async-trait-0.1.92",
         ],
         "//bazel/config:linux_x86_64": [
             "@crates_linux_x86_64//:async-trait-0.1.92",

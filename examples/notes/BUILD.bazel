@@ -78,12 +78,6 @@ rust_test(
             "@crates//:tokio-1.54.1",
             "@crates//:uuid-1.27.0",
         ],
-        "//bazel/config:linux_aarch64": [
-            "//crates/coven:coven",
-            "@crates_linux_aarch64//:tempfile-3.27.0",
-            "@crates_linux_aarch64//:tokio-1.54.1",
-            "@crates_linux_aarch64//:uuid-1.27.0",
-        ],
         "//bazel/config:linux_x86_64": [
             "//crates/coven:coven",
             "@crates_linux_x86_64//:tempfile-3.27.0",
@@ -111,12 +105,6 @@ rust_doc_test(
             "@crates//:tempfile-3.27.0",
             "@crates//:tokio-1.54.1",
             "@crates//:uuid-1.27.0",
-        ],
-        "//bazel/config:linux_aarch64": [
-            "//crates/coven:coven",
-            "@crates_linux_aarch64//:tempfile-3.27.0",
-            "@crates_linux_aarch64//:tokio-1.54.1",
-            "@crates_linux_aarch64//:uuid-1.27.0",
         ],
         "//bazel/config:linux_x86_64": [
             "//crates/coven:coven",

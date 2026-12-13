@@ -39,11 +39,6 @@ rust_library(
             "@crates//:rusqlite-0.42.0",
             "@crates//:thiserror-2.0.21",
         ],
-        "//bazel/config:linux_aarch64": [
-            "//crates/coven-foundation:coven-foundation",
-            "@crates_linux_aarch64//:rusqlite-0.42.0",
-            "@crates_linux_aarch64//:thiserror-2.0.21",
-        ],
         "//bazel/config:linux_x86_64": [
             "//crates/coven-foundation:coven-foundation",
             "@crates_linux_x86_64//:rusqlite-0.42.0",
@@ -66,10 +61,6 @@ rust_test(
         "//bazel/config:dev": [
             "@crates//:serde_json-1.0.157",
             "@crates//:uuid-1.27.0",
-        ],
-        "//bazel/config:linux_aarch64": [
-            "@crates_linux_aarch64//:serde_json-1.0.157",
-            "@crates_linux_aarch64//:uuid-1.27.0",
         ],
         "//bazel/config:linux_x86_64": [
             "@crates_linux_x86_64//:serde_json-1.0.157",
@@ -94,10 +85,6 @@ rust_doc_test(
         "//bazel/config:dev": [
             "@crates//:serde_json-1.0.157",
             "@crates//:uuid-1.27.0",
-        ],
-        "//bazel/config:linux_aarch64": [
-            "@crates_linux_aarch64//:serde_json-1.0.157",
-            "@crates_linux_aarch64//:uuid-1.27.0",
         ],
         "//bazel/config:linux_x86_64": [
             "@crates_linux_x86_64//:serde_json-1.0.157",
@@ -127,14 +114,6 @@ rust_test(
             "@crates//:serde_json-1.0.157",
             "@crates//:thiserror-2.0.21",
             "@crates//:uuid-1.27.0",
-        ],
-        "//bazel/config:linux_aarch64": [
-            "//crates/coven-foundation:coven-foundation",
-            ":coven-merge",
-            "@crates_linux_aarch64//:rusqlite-0.42.0",
-            "@crates_linux_aarch64//:serde_json-1.0.157",
-            "@crates_linux_aarch64//:thiserror-2.0.21",
-            "@crates_linux_aarch64//:uuid-1.27.0",
         ],
         "//bazel/config:linux_x86_64": [
             "//crates/coven-foundation:coven-foundation",

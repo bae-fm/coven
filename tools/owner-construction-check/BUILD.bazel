@@ -42,14 +42,6 @@ rust_binary(
             "@crates//:thiserror-2.0.21",
             "@crates//:toml-1.1.6+spec-1.1.0",
         ],
-        "//bazel/config:linux_aarch64": [
-            "//tools/owner-construction-policy:owner-construction-policy",
-            "@crates_linux_aarch64//:proc-macro2-1.0.107",
-            "@crates_linux_aarch64//:quote-1.0.47",
-            "@crates_linux_aarch64//:syn-3.0.6",
-            "@crates_linux_aarch64//:thiserror-2.0.21",
-            "@crates_linux_aarch64//:toml-1.1.6+spec-1.1.0",
-        ],
         "//bazel/config:linux_x86_64": [
             "//tools/owner-construction-policy:owner-construction-policy",
             "@crates_linux_x86_64//:proc-macro2-1.0.107",

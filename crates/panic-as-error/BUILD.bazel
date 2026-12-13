@@ -35,9 +35,6 @@ rust_library(
         "//bazel/config:dev": [
             "@crates//:tracing-0.1.44",
         ],
-        "//bazel/config:linux_aarch64": [
-            "@crates_linux_aarch64//:tracing-0.1.44",
-        ],
         "//bazel/config:linux_x86_64": [
             "@crates_linux_x86_64//:tracing-0.1.44",
         ],
@@ -55,9 +52,6 @@ rust_test(
     deps = select({
         "//bazel/config:dev": [
             "@crates//:futures-lite-2.6.1",
-        ],
-        "//bazel/config:linux_aarch64": [
-            "@crates_linux_aarch64//:futures-lite-2.6.1",
         ],
         "//bazel/config:linux_x86_64": [
             "@crates_linux_x86_64//:futures-lite-2.6.1",
@@ -79,9 +73,6 @@ rust_doc_test(
     deps = select({
         "//bazel/config:dev": [
             "@crates//:futures-lite-2.6.1",
-        ],
-        "//bazel/config:linux_aarch64": [
-            "@crates_linux_aarch64//:futures-lite-2.6.1",
         ],
         "//bazel/config:linux_x86_64": [
             "@crates_linux_x86_64//:futures-lite-2.6.1",

@@ -31,7 +31,7 @@ use_repo(apple_cc_configure, "local_config_apple_cc", "local_config_apple_cc_too
 
 register_toolchains("@local_config_apple_cc_toolchains//:all")
 
-# The Linux platforms and C toolchains below are for coven's own builds: only the
+# The Linux platform and C toolchain below are for coven's own builds: only the
 # root module may use the llvm extension, so a workspace that takes this module
 # (bae) declares its own.
 #
@@ -42,7 +42,6 @@ register_toolchains("@local_config_apple_cc_toolchains//:all")
 # another, Bazel lists it twice and crashes.
 register_execution_platforms(
     "@bazel_tools//tools:host_platform",
-    "//bazel/platforms:linux_arm64",
     "//bazel/platforms:linux_x86_64",
     dev_dependency = True,
 )
@@ -52,13 +51,12 @@ register_execution_platforms(
 # are registered, so Xcode's stays the one toolchain for Apple targets.
 http_archive = use_repo_rule("@bazel_tools//tools/build_defs/repo:http.bzl", "http_archive")
 
-# Chromium's bullseye sysroots, which its server names by checksum.
-[
-    http_archive(
-        name = "linux_%s_sysroot" % name,
-        # The systemd units, which nothing compiles or links against, have
-        # names that are no Bazel labels (they hold a backslash).
-        build_file_content = """filegroup(
+# Chromium's bullseye x86-64 sysroot, which its server names by checksum.
+http_archive(
+    name = "linux_x86_64_sysroot",
+    # The systemd units, which nothing compiles or links against, have names
+    # that are no Bazel labels (they hold a backslash).
+    build_file_content = """filegroup(
     name = "sysroot",
     srcs = glob(
         ["*/**"],
@@ -66,50 +64,40 @@ http_archive = use_repo_rule("@bazel_tools//tools/build_defs/repo:http.bzl", "ht
     ),
     visibility = ["//visibility:public"],
 )""",
-        sha256 = sha256,
-        type = "tar.xz",
-        url = "https://commondatastorage.googleapis.com/chrome-linux-sysroot/" + sha256,
-    )
-    for name, sha256 in [
-        ("arm64", "278c36fe3a785d7f89fbe3f46956899a3bd49fe665f68dc667d6f626a951fcd6"),
-        ("x86_64", "f851add76bdae472fb6c94b4f920bc4a132d85ac607951391297f636af7e934e"),
-    ]
-]
+    sha256 = "f851add76bdae472fb6c94b4f920bc4a132d85ac607951391297f636af7e934e",
+    type = "tar.xz",
+    url = "https://commondatastorage.googleapis.com/chrome-linux-sysroot/f851add76bdae472fb6c94b4f920bc4a132d85ac607951391297f636af7e934e",
+)
 
 llvm = use_extension("@toolchains_llvm//toolchain/extensions:llvm.bzl", "llvm", dev_dependency = True)
 
-[
-    (
-        llvm.toolchain(
-            name = "llvm_linux_" + arch,
-            distribution = distribution,
-            exec_arch = arch,
-            exec_os = "linux",
-            llvm_version = "22.1.8",
-            # The sysroot has libstdc++.so and no libstdc++.a, which the
-            # toolchain's default links.
-            stdlib = {"linux-" + arch: "dynamic-stdc++"},
-            # A build script's cc-rs compile links its program in the same
-            # command, and clang looks for `ld`, which a worker lacks: lld,
-            # which the distribution carries.
-            extra_compile_flags = {"linux-" + arch: ["-fuse-ld=lld", "-Wno-unused-command-line-argument"]},
-        ),
-        llvm.sysroot(
-            name = "llvm_linux_" + arch,
-            label = "@linux_%s_sysroot//:sysroot" % sysroot,
-            targets = ["linux-" + arch],
-        ),
-    )
-    for arch, sysroot, distribution in [
-        ("aarch64", "arm64", "LLVM-22.1.8-Linux-ARM64.tar.xz"),
-        ("x86_64", "x86_64", "LLVM-22.1.8-Linux-X64.tar.xz"),
-    ]
-]
+# Bazel keys the fetched distribution by the repository's name and the
+# distribution's attributes: a workspace that declares the same ones uses
+# coven's copy.
+llvm.toolchain(
+    name = "llvm_linux_x86_64",
+    distribution = "LLVM-22.1.8-Linux-X64.tar.xz",
+    exec_arch = "x86_64",
+    exec_os = "linux",
+    llvm_version = "22.1.8",
+    # A build script's cc-rs compile links its program in the same command, and
+    # clang looks for `ld`, which a worker lacks: lld, which the distribution
+    # carries.
+    extra_compile_flags = {"linux-x86_64": ["-fuse-ld=lld", "-Wno-unused-command-line-argument"]},
+    # The sysroot has libstdc++.so and no libstdc++.a, which the toolchain's
+    # default links.
+    stdlib = {"linux-x86_64": "dynamic-stdc++"},
+)
 
-use_repo(llvm, "llvm_linux_aarch64", "llvm_linux_x86_64")
+llvm.sysroot(
+    name = "llvm_linux_x86_64",
+    label = "@linux_x86_64_sysroot//:sysroot",
+    targets = ["linux-x86_64"],
+)
+
+use_repo(llvm, "llvm_linux_x86_64")
 
 register_toolchains(
-    "@llvm_linux_aarch64//:cc-toolchain-aarch64-linux",
     "@llvm_linux_x86_64//:cc-toolchain-x86_64-linux",
     dev_dependency = True,
 )
@@ -197,33 +185,27 @@ crate.annotation(
     repositories = ["crates"],
 )
 
-# The same crates in each Linux universe, which a build for Linux compiles with
-# the Linux toolchains of the module above: libclang, its headers and the
-# sysroot come from them as inputs of the build script, which no apparent name
-# reaches from a crate's repository, at the folders the repositories have in
-# the execution root.
-[
-    crate.annotation(
-        build_script_data = [
-            "@@+http_archive+linux_%s_sysroot//:sysroot" % sysroot,
-            "@@toolchains_llvm++llvm+llvm_linux_%s_llvm//:include" % arch,
-            "@@toolchains_llvm++llvm+llvm_linux_%s_llvm//:libclang" % arch,
-            "@@toolchains_llvm++llvm+llvm_linux_%s_llvm//:runtime_shared_libraries" % arch,
-        ],
-        build_script_env = {
-            "BINDGEN_EXTRA_CLANG_ARGS": "--target=%s-unknown-linux-gnu --sysroot=$${pwd}/external/+http_archive+linux_%s_sysroot -resource-dir $${pwd}/external/toolchains_llvm++llvm+llvm_linux_%s_llvm/lib/clang/22" % (arch, sysroot, arch),
-            "LIBCLANG_PATH": "$${pwd}/external/toolchains_llvm++llvm+llvm_linux_%s_llvm/lib" % arch,
-            "LIBSQLITE3_FLAGS": "SQLITE_DEFAULT_MEMSTATUS=0 -USQLITE_TEMP_STORE -DSQLITE_TEMP_STORE=1 -DSQLITE_STMTJRNL_SPILL=126976 -DSQLITE_ENABLE_MEMORY_MANAGEMENT -DSQLITE_MAX_EXPR_DEPTH=4000",
-        },
-        build_script_rustc_env = {"CARGO_MANIFEST_DIR": "."},
-        crate = "libsqlite3-sys",
-        repositories = ["crates_linux_" + arch],
-    )
-    for arch, sysroot in [
-        ("aarch64", "arm64"),
-        ("x86_64", "x86_64"),
-    ]
-]
+# The same crate in the Linux universe, which a build for Linux compiles with
+# the Linux toolchain of the module above: libclang, its headers and the sysroot
+# come from it as inputs of the build script, which no apparent name reaches
+# from a crate's repository, at the folders the repositories have in the
+# execution root.
+crate.annotation(
+    build_script_data = [
+        "@@+http_archive+linux_x86_64_sysroot//:sysroot",
+        "@@toolchains_llvm++llvm+llvm_linux_x86_64_llvm//:include",
+        "@@toolchains_llvm++llvm+llvm_linux_x86_64_llvm//:libclang",
+        "@@toolchains_llvm++llvm+llvm_linux_x86_64_llvm//:runtime_shared_libraries",
+    ],
+    build_script_env = {
+        "BINDGEN_EXTRA_CLANG_ARGS": "--target=x86_64-unknown-linux-gnu --sysroot=$${pwd}/external/+http_archive+linux_x86_64_sysroot -resource-dir $${pwd}/external/toolchains_llvm++llvm+llvm_linux_x86_64_llvm/lib/clang/22",
+        "LIBCLANG_PATH": "$${pwd}/external/toolchains_llvm++llvm+llvm_linux_x86_64_llvm/lib",
+        "LIBSQLITE3_FLAGS": "SQLITE_DEFAULT_MEMSTATUS=0 -USQLITE_TEMP_STORE -DSQLITE_TEMP_STORE=1 -DSQLITE_STMTJRNL_SPILL=126976 -DSQLITE_ENABLE_MEMORY_MANAGEMENT -DSQLITE_MAX_EXPR_DEPTH=4000",
+    },
+    build_script_rustc_env = {"CARGO_MANIFEST_DIR": "."},
+    crate = "libsqlite3-sys",
+    repositories = ["crates_linux_x86_64"],
+)
 
 # The Lean release every proof package's lean-toolchain file names, by
 # checksum of its darwin_aarch64 tarball, and the packages' import graph
@@ -246,19 +228,13 @@ use_repo(lean, "lean_graph", "lean_toolchain")
 
 # cargo-deny, at the version CI installs (.github/workflows/ci.yml), for the
 # Macs and for Linux (`--config=box` in .bazelrc).
-[
-    http_archive(
-        name = "cargo_deny_linux_" + arch,
-        build_file_content = 'exports_files(["cargo-deny"])',
-        sha256 = sha256,
-        strip_prefix = "cargo-deny-0.19.9-%s-unknown-linux-musl" % arch,
-        url = "https://github.com/EmbarkStudios/cargo-deny/releases/download/0.19.9/cargo-deny-0.19.9-%s-unknown-linux-musl.tar.gz" % arch,
-    )
-    for arch, sha256 in [
-        ("aarch64", "32580dcc2bc13fbeeb7c50edc38ef99c3b9ce9569a1d07a96e11b3b941f3e72e"),
-        ("x86_64", "f1f8eedc2a3ac297c540873f93785d4104b102c0079506b2a6b3221b7ec956af"),
-    ]
-]
+http_archive(
+    name = "cargo_deny_linux_x86_64",
+    build_file_content = 'exports_files(["cargo-deny"])',
+    sha256 = "f1f8eedc2a3ac297c540873f93785d4104b102c0079506b2a6b3221b7ec956af",
+    strip_prefix = "cargo-deny-0.19.9-x86_64-unknown-linux-musl",
+    url = "https://github.com/EmbarkStudios/cargo-deny/releases/download/0.19.9/cargo-deny-0.19.9-x86_64-unknown-linux-musl.tar.gz",
+)
 
 http_archive(
     name = "cargo_deny",

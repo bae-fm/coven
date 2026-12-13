@@ -1,11 +1,8 @@
 {
-  "checksum": "a38bca10d39619f3002b1087ae465884a91a597d5b2bc7380c1f62e152489ce0",
+  "checksum": "aa6a35929c45e85ef832d38a24ccacc29edf361ade3e289d50fa0d9320f6e645",
   "conditions": {
     "aarch64-apple-darwin": [
       "aarch64-apple-darwin"
-    ],
-    "aarch64-unknown-linux-gnu": [
-      "aarch64-unknown-linux-gnu"
     ],
     "cfg(any())": [],
     "cfg(windows)": [],

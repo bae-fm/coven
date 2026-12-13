@@ -12,7 +12,6 @@ string_flag(
     build_setting_default = "dev",
     values = [
         "dev",
-        "linux_aarch64",
         "linux_x86_64",
     ],
 )
@@ -21,12 +20,6 @@ string_flag(
 config_setting(
     name = "dev",
     flag_values = {":bridge": "dev"},
-)
-
-# cargo test --workspace --all-features on Linux for aarch64
-config_setting(
-    name = "linux_aarch64",
-    flag_values = {":bridge": "linux_aarch64"},
 )
 
 # cargo test --workspace --all-features on Linux for x86_64
