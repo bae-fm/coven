@@ -72,9 +72,9 @@ impl FolderCreations {
     }
 
     /// Stop all folder work for good, and wait until it has stopped.
-    pub(super) async fn close(&self) -> tokio::sync::RwLockWriteGuard<'_, ()> {
+    pub(super) async fn close(&self) {
         self.stops.send_modify(|stops| stops.closed = true);
-        self.running.write().await
+        drop(self.running.write().await);
     }
 
     fn name(&self, name: &str) -> Arc<tokio::sync::Mutex<()>> {
