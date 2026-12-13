@@ -441,6 +441,9 @@ task_types = [
     "coven_database::write_batch::WriteBatch",
     "coven_database::read::SqlReadContext",
     "coven_database::read::PendingRead",
+    # One awaited live query result. The caller takes the same query back
+    # only when that result lets it continue.
+    "coven_database::live_results::LiveResult",
     # One search of a host table's rows, which SQLite closes before it
     # disconnects the table.
     "sqlive::host_tables::module::Cursor",
