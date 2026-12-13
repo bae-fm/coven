@@ -30,6 +30,11 @@ class BuildToolDependenciesTest(unittest.TestCase):
             write_crate(
                 workspace / "compiler",
                 "compiler",
+                '\n[dependencies]\nreader = { path = "../reader" }\n',
+            )
+            write_crate(
+                workspace / "reader",
+                "reader",
                 '\n[dependencies]\nfingerprint = { version = "0.1.0", features = ["identifiers"] }\n',
             )
             write_crate(
@@ -39,7 +44,7 @@ class BuildToolDependenciesTest(unittest.TestCase):
             )
             (workspace / "notes/build.rs").write_text("fn main() {}\n")
             (workspace / "Cargo.toml").write_text(
-                '[workspace]\nmembers = ["compiler", "notes"]\nresolver = "2"\n'
+                '[workspace]\nmembers = ["compiler", "notes", "reader"]\nresolver = "2"\n'
                 f'\n[patch.crates-io]\nfingerprint = {{ path = {json.dumps(str(leaf))} }}\n'
             )
             (workspace / "bazel").mkdir()
