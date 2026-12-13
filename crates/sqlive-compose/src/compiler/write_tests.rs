@@ -1,4 +1,5 @@
 use crate::compiler::crate_compile::tests::{code_of, compile_lib, messages};
+use crate::compiler::lex;
 use crate::compiler::CallKind;
 
 /// The messages of the compile of one write over the tracker's schema, with
@@ -418,7 +419,7 @@ fn a_row_assignment_from_a_subquery_reports_unsupported_bindings() {
 #[test]
 fn an_unclosed_values_row_reports_a_parsing_inconsistency() {
     let sql = "VALUES (:a";
-    let tokens = super::super::lex::tokens(sql);
+    let tokens = lex::tokens(sql);
     let error = super::inserted_values(sql, &tokens, 0, &["name".into()], &[], &mut Vec::new())
         .unwrap_err();
     assert_eq!(error, "a VALUES row has an unclosed parenthesis");
