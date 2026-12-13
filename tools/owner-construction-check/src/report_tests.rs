@@ -198,8 +198,9 @@ fn package_selection_uses_manifest_names_and_directory_boundaries() {
     assert_eq!(both.0, all.0);
 }
 
-#[test]
-fn selecting_a_package_leaves_out_the_members_inside_it() {
+/// The files with findings when only `package` is selected, of a workspace
+/// whose member `inner` lies inside its member `outer`, each with one finding.
+fn selected_from_nested_members(package: &str) -> Vec<String> {
     let mut workspace = workspace(vec![
         RustFile::fixture("tools/outer/src/main.rs", "pub(in crate::sources) fn read() {}"),
         RustFile::fixture("tools/outer/inner/src/main.rs", "pub(in crate::sources) fn read() {}"),
@@ -207,12 +208,18 @@ fn selecting_a_package_leaves_out_the_members_inside_it() {
     workspace.manifests =
         vec![member("tools/outer", "outer"), member("tools/outer/inner", "inner")];
     let policy = policy(r#"tools = ["outer", "inner"]"#);
-    for (package, path) in
-        [("outer", "tools/outer/src/main.rs"), ("inner", "tools/outer/inner/src/main.rs")]
-    {
-        let selected = check_selected(&workspace, &policy, &[package.into()]).unwrap();
-        assert_eq!(selected.0.iter().map(|f| f.path.as_str()).collect::<Vec<_>>(), [path]);
-    }
+    let selected = check_selected(&workspace, &policy, &[package.into()]).unwrap();
+    selected.0.into_iter().map(|finding| finding.path).collect()
+}
+
+#[test]
+fn selecting_an_outer_member_leaves_out_the_member_inside_it() {
+    assert_eq!(selected_from_nested_members("outer"), ["tools/outer/src/main.rs"]);
+}
+
+#[test]
+fn selecting_an_inner_member_leaves_out_the_member_around_it() {
+    assert_eq!(selected_from_nested_members("inner"), ["tools/outer/inner/src/main.rs"]);
 }
 
 #[test]
