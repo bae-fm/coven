@@ -230,10 +230,10 @@ fn lone_parameter(sql: &str, tokens: &[Token], mut range: Range<usize>) -> Optio
 /// The column name in a position that SQLite reads as an identifier, where
 /// it also accepts a name in single quotes.
 fn column_name(sql: &str, token: &Token) -> Option<String> {
-    token.name(sql).or_else(|| {
-        let text = token.text(sql);
-        Some(text.strip_prefix('\'')?.strip_suffix('\'')?.replace("''", "'").to_ascii_lowercase())
-    })
+    match token.kind {
+        Kind::Text => Some(sqlive_reads::sql::name(token.text(sql)).to_ascii_lowercase()),
+        _ => token.name(sql),
+    }
 }
 
 /// The column list in parentheses at `at`, lowercase, and the index after it.

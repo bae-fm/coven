@@ -319,6 +319,26 @@ fn an_update_pairs_row_values_with_their_target_columns() {
 }
 
 #[test]
+fn an_insert_accepts_a_non_ascii_symbol_in_an_unquoted_column_name() {
+    let lib = r##"sqlive_compose::write!(Save(value: String), r#"
+        INSERT INTO entries (✓) VALUES (:value)
+    "#);"##;
+    crate::compiler::compile_crate(crate::compiler::Input {
+        crate_name: "tracker".into(),
+        macros_crate: "sqlive_compose".into(),
+        source_reader: &|_| Ok(lib.to_owned()),
+        manifests: Vec::new(),
+        setup: crate::compiler::Setup {
+            sql: vec!["CREATE TABLE entries (✓ TEXT NOT NULL)".into()],
+            ..Default::default()
+        },
+        views: crate::compiler::Views::InSchema,
+        cfgs: Default::default(),
+    })
+    .unwrap();
+}
+
+#[test]
 fn an_upsert_pairs_row_values_after_an_earlier_conflict_clause() {
     let message = failure(
         r##"Bad(a: Option<String>), r#"

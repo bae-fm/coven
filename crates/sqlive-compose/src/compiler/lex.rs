@@ -50,25 +50,18 @@ impl Token {
     pub(crate) fn name(&self, sql: &str) -> Option<String> {
         let text = self.text(sql);
         match self.kind {
-            Kind::Word => Some(text.to_ascii_lowercase()),
-            Kind::Quoted => {
-                let quote = text.chars().next()?;
-                let (open, close) = if quote == '[' { ('[', ']') } else { (quote, quote) };
-                let inner = &text[open.len_utf8()..text.len() - close.len_utf8()];
-                let doubled = format!("{close}{close}");
-                Some(inner.replace(&doubled, &close.to_string()).to_ascii_lowercase())
-            }
+            Kind::Word | Kind::Quoted => Some(sqlive_reads::sql::name(text).to_ascii_lowercase()),
             _ => None,
         }
     }
 }
 
 fn starts_name(character: char) -> bool {
-    character.is_alphabetic() || character == '_'
+    character.is_ascii_alphabetic() || character == '_' || !character.is_ascii()
 }
 
 fn continues_name(character: char) -> bool {
-    character.is_alphanumeric() || character == '_' || character == '$'
+    starts_name(character) || character.is_ascii_digit() || character == '$'
 }
 
 /// The tokens of `sql`, without whitespace and comments. An unterminated
@@ -79,7 +72,7 @@ pub(crate) fn tokens(sql: &str) -> Vec<Token> {
     while let Some((start, character)) = chars.next() {
         let mut end = start + character.len_utf8();
         let kind = match character {
-            _ if character.is_whitespace() => continue,
+            _ if character.is_ascii_whitespace() || character == '\u{feff}' => continue,
             '-' if sql[end..].starts_with('-') => {
                 while let Some(&(_, next)) = chars.peek() {
                     if next == '\n' {
