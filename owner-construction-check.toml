@@ -837,6 +837,7 @@ owner = "coven_database::database::StoreDatabase"
 homes = [
     "crates/coven-database/src/internal_schema_sync_status.rs",
     "crates/coven-schema/src/sync_status.rs",
+    "crates/coven-schema/src/sync_status/writes.rs",
 ]
 tables = [
     "_coven_sync_record",
