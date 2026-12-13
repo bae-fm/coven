@@ -8,7 +8,7 @@ use crate::crate_dependencies::find_crate_dependency_violations;
 use crate::database_boundary::find_database_boundary_violations;
 use crate::domain_owners::find_domain_owner_forwarding;
 use crate::finding::Finding;
-use crate::sources::Workspace;
+use crate::sources::{innermost_root, Workspace};
 #[cfg(test)]
 use crate::syntax::RustFile;
 use crate::type_graph::TypeGraph;
@@ -92,15 +92,11 @@ fn check_paths(
         .iter()
         .map(|manifest| manifest.relative_path.trim_end_matches("Cargo.toml"))
         .collect::<Vec<_>>();
-    // A finding is in the innermost member whose directory holds its file.
     findings.retain(|finding| {
         roots.is_empty()
             || finding.path == "Cargo.toml"
-            || members
-                .iter()
-                .filter(|member| finding.path.starts_with(**member))
-                .max_by_key(|member| member.len())
-                .is_some_and(|member| roots.contains(member))
+            || innermost_root(members.iter().copied(), &finding.path)
+                .is_some_and(|member| roots.contains(&member))
     });
     findings.sort();
     findings.dedup();

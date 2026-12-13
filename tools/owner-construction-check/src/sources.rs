@@ -229,12 +229,20 @@ pub(crate) fn load(
 /// A member's root directory, package name and dependency names.
 type Package = (String, String, BTreeMap<String, String>);
 
-/// The member a file belongs to: the innermost one whose directory holds it.
+/// The directory of the innermost member that holds `path`: the longest of
+/// the members' directories, `roots`, that it starts with.
+pub(crate) fn innermost_root<'a>(
+    roots: impl Iterator<Item = &'a str>,
+    path: &str,
+) -> Option<&'a str> {
+    roots.filter(|root| path.starts_with(root)).max_by_key(|root| root.len())
+}
+
+/// The member a file belongs to.
 fn member_of<'a>(packages: &'a [Package], relative_path: &str) -> &'a Package {
-    packages
-        .iter()
-        .filter(|(package_root, _, _)| relative_path.starts_with(package_root.as_str()))
-        .max_by_key(|(package_root, _, _)| package_root.len())
+    let roots = packages.iter().map(|(package_root, _, _)| package_root.as_str());
+    innermost_root(roots, relative_path)
+        .and_then(|root| packages.iter().find(|(package_root, _, _)| package_root == root))
         .expect("every source lies under the member it was collected from")
 }
 
