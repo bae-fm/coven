@@ -129,45 +129,18 @@ impl<'a, P: Policy> WriteTransaction<'a, P> {
             // change made so far.
             let _held = database.host_tables.as_ref().map(crate::HostTables::hold);
             database.snapshot_values.take();
-            let serving = database.serving.as_ref();
-            let judged = match serving {
+            match &database.serving {
                 Some(serving) => {
-                    Some((serving, database.judge(&serving.handle, changes.finish())?))
+                    let judged = database.judge(&serving.handle, changes.finish())?;
+                    self.finish_commit(
+                        || serving.handle.commit(judged, crate::committing()),
+                        |bug| serving.handle.fail_with_bug(bug),
+                    )?;
                 }
-                None => None,
-            };
-            #[cfg(any(test, feature = "test-utils"))]
-            database.commit_point(crate::test_records::CommitPoint::Judged);
-            {
-                // No read fixes its snapshot while the commit runs
-                // (`snapshot_values.rs`).
-                let _ordered = database.commit_order.committing();
-                database.batch("COMMIT")?;
-            }
-            database.snapshot_values.forget();
-            // The write took effect, whatever follows, so it returns as
-            // committed. A panic telling the handle's live queries may have
-            // left one untold of it, so it fails the handle, and the call
-            // running the write returns the bug (E15).
-            let told = caught_sync("tell the live queries of a commit", || {
-                if let Some(checkpoints) = &database.checkpoints {
-                    checkpoints.wake();
-                }
-                if let Some(statistics) = &database.statistics {
-                    statistics.committed(database.changed_rows());
-                }
-                #[cfg(any(test, feature = "test-utils"))]
-                database.record_work(|work| work.commits += 1);
-                #[cfg(any(test, feature = "test-utils"))]
-                database.commit_point(crate::test_records::CommitPoint::Committed);
-                if let Some((serving, judged)) = judged {
-                    serving.handle.commit(judged, crate::committing());
-                }
-                #[cfg(any(test, feature = "test-utils"))]
-                database.commit_point(crate::test_records::CommitPoint::Observed);
-            });
-            if let (Err(bug), Some(serving)) = (told, serving) {
-                serving.handle.fail_with_bug(bug);
+                None => self.finish_commit(
+                    || {},
+                    |bug| tracing::error!(%bug, "notifying of a commit without an open handle failed"),
+                )?,
             }
             Ok(result)
         });
@@ -179,6 +152,44 @@ impl<'a, P: Policy> WriteTransaction<'a, P> {
                 Err(rollback) => Err(operation.with_rollback(rollback)),
             },
         }
+    }
+
+    fn finish_commit(
+        &self,
+        notify: impl FnOnce(),
+        notification_failed: impl FnOnce(Bug),
+    ) -> Result<(), PolicyError<P>> {
+        let database = &*self.database;
+        #[cfg(any(test, feature = "test-utils"))]
+        database.commit_point(crate::test_records::CommitPoint::Judged);
+        {
+            // No read fixes its snapshot while the commit runs
+            // (`snapshot_values.rs`).
+            let _ordered = database.commit_order.committing();
+            database.batch("COMMIT")?;
+        }
+        database.snapshot_values.forget();
+        // The write took effect. A panic can leave a live query untold of
+        // the commit, so the served handle fails when there is one.
+        let told = caught_sync("tell the live queries of a commit", || {
+            if let Some(checkpoints) = &database.checkpoints {
+                checkpoints.wake();
+            }
+            if let Some(statistics) = &database.statistics {
+                statistics.committed(database.changed_rows());
+            }
+            #[cfg(any(test, feature = "test-utils"))]
+            database.record_work(|work| work.commits += 1);
+            #[cfg(any(test, feature = "test-utils"))]
+            database.commit_point(crate::test_records::CommitPoint::Committed);
+            notify();
+            #[cfg(any(test, feature = "test-utils"))]
+            database.commit_point(crate::test_records::CommitPoint::Observed);
+        });
+        if let Err(bug) = told {
+            notification_failed(bug);
+        }
+        Ok(())
     }
 }
 
