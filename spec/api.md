@@ -4492,8 +4492,9 @@ where
 
 /// `LiveQuery`, `ReconfigurableLiveQuery`, `LiveQueryRequests`,
 /// `LiveQueryRevision`, `LiveQueryClosed`, `ReconfigurableLiveQueryEvent`,
-/// `LiveQueryCause` and, with test-utils, `LiveQueryRuns` are sqlive's, which
-/// coven re-exports (sqlive's spec, section 3). A `LiveQuery<T, E>` that
+/// `LiveQueryCause`, `ReaderWaits`, `Waiting`, `WaitedCount` and, with
+/// test-utils, `LiveQueryRuns` are sqlive's, which coven re-exports
+/// (sqlive's spec, section 3). A `LiveQuery<T, E>` that
 /// coven returns fails with `E`, which its caller names.
 
 /// What a live query reads on each request (sealed): a compiled read
@@ -4616,6 +4617,12 @@ impl CovenHandle {
     /// (sqlive's spec, section 3). A write's call returns before its
     /// changes reach the live queries, so an app's test that waits until
     /// every write has reached its screens waits until this is zero.
+    ///
+    /// This count includes a marked query that nobody asks for. An app that
+    /// has to know which queries are about to run, and which wait for their
+    /// reader, takes a query's `waits()` and starts a guard with its own
+    /// `WaitedCount` while a reader waits: the app's count then includes each
+    /// marked query with such a guard (sqlive's spec, section 3).
     #[cfg(debug_assertions)]
     pub fn undelivered_live_queries(&self) -> usize;
 

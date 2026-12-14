@@ -328,6 +328,20 @@ it stays counted. A query counts no more once the program drops it or it ends.
 A write that changes nothing a query read never counts it, and neither does a
 new request. A release build counts nothing.
 
+That count includes a marked query that nobody asks for, such as one whose
+program still shows the last result. A query's `waits` gives a `ReaderWaits`,
+which tells the two apart. The program calls its `start` when a reader of the
+query waits for the next result, and drops the `Waiting` guard it returns when
+the reader stops waiting. `start` takes the program's own count, a value that
+implements `WaitedCount`. While the guard exists and the handle counts the
+query, sqlive counts it once in that count, also when the mark came before the
+guard. Guards of one query that exist at once count it once, in the count of the
+one started first, and the next one's count takes the query over as that guard
+drops. sqlive changes the program's count under the same lock as the handle's,
+before the mark wakes the query's `changed`, so no moment shows a marked query
+with a waiting reader as uncounted. It makes each call under that lock, so the
+calls must not block or call back into sqlive. A release build calls neither.
+
 A query returns errors of its error type. The query ends after it reports a
 closed database, a failed handle or a bug. A panic in the run or when sqlive
 compares or clones its result returns `Error::Bug`. After the query ends,
@@ -386,6 +400,18 @@ pub struct ReconfigurableLiveQuery<Q, T, E> { /* private fields */ }
 /// Shared access to replacing a live query's request.
 pub struct LiveQueryRequests<Q> { /* private fields */ }
 
+/// Where a program says that one live query's reader waits for it.
+pub struct ReaderWaits { /* private fields */ }
+
+/// The reader waits until this guard drops.
+pub struct Waiting { /* private fields */ }
+
+/// The program's count of the marked queries whose reader waits.
+pub trait WaitedCount: Send + 'static {
+    fn add_one(&self);
+    fn remove_one(&self);
+}
+
 /// A request revision assigned by one live query.
 pub struct LiveQueryRevision(pub u64);
 
@@ -428,6 +454,8 @@ impl<T: Send + 'static, E: CarriesBug + Send + 'static> LiveQuery<T, E> {
     /// Whether the database closed, the handle failed or a run's error
     /// carried a bug, and a result said so: the query answers nothing more.
     pub fn has_ended(&self) -> bool;
+    /// Where the program says that the query's reader waits for it.
+    pub fn waits(&self) -> ReaderWaits;
     /// Each value made into a `U`, which the query compares in its place, so
     /// a value that has no equality, such as a compiled read's rows, can
     /// become one that has.
@@ -481,6 +509,8 @@ where
         P: Fn(&Q, T) -> Result<U, E> + Send + Sync + 'static,
         U: Send + 'static;
     pub fn requests(&self) -> LiveQueryRequests<Q>;
+    /// As `LiveQuery::waits`.
+    pub fn waits(&self) -> ReaderWaits;
     #[cfg(feature = "test-utils")]
     pub fn runs(&self) -> LiveQueryRuns;
     #[cfg(feature = "test-utils")]
@@ -491,6 +521,10 @@ impl<Q: Clone + PartialEq> LiveQueryRequests<Q> {
     /// Replace the request, returning the revision whose result will answer
     /// it. Fails once the query is dropped.
     pub fn set(&self, request: Q) -> Result<LiveQueryRevision, LiveQueryClosed>;
+}
+
+impl ReaderWaits {
+    pub fn start(&self, counted_in: impl WaitedCount) -> Waiting;
 }
 
 impl<F: Clone + Send + Sync + 'static> Handle<F> {

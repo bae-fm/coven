@@ -57,13 +57,13 @@ pub use coven_database::{
     LiveQuery, LiveQueryCause, LiveQueryClosed, LiveQueryRequests, LiveQueryRevision, LiveReads,
     LoadStep, Lost, LostCell, LostValue, Maybe, Migration, MigrationContext, MigrationError, Mode,
     MoveFile, MoveId, Namespace, OldWrites, OpenStep, Params, PendingRead, Place,
-    PreparedDeviceOnly, PreparedPin, PreparedUserFile, Provenance, ReadAs, ReadOnly,
+    PreparedDeviceOnly, PreparedPin, PreparedUserFile, Provenance, ReadAs, ReadOnly, ReaderWaits,
     ReconfigurableLiveQuery, ReconfigurableLiveQueryEvent, RemovalRule, Replacement, Row,
     RowAuthorizationFailure, RowChange, RowIdentity, RowKey, SchemaError, SnapshotError, SqlRead,
     SqlReadContext, SqlWrite, SqliteError, SqliteResult, StagedFiles, SyncedTable,
     TemporaryDirectoryError, ToSql, TransferChange, TransferEnd, TransferProgress, TransferWatch,
-    UnsentWork, UserFile, WriteBatch, WriteFailure, WriteId, WritePermission, WriteWait, Writer,
-    BOUND_FILE_LIMIT,
+    UnsentWork, UserFile, WaitedCount, Waiting, WriteBatch, WriteFailure, WriteId, WritePermission,
+    WriteWait, Writer, BOUND_FILE_LIMIT,
 };
 pub use coven_database::{SchemaDiffers, UndecodableFootprint, UnusableFingerprint};
 #[cfg(any(test, feature = "test-utils"))]

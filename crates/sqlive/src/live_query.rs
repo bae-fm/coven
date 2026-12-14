@@ -3,6 +3,7 @@
 use crate::handle::{CommitSubscription, Failed, Handle, Stop};
 #[cfg(any(test, feature = "test-utils"))]
 use crate::live_query_runs::LiveQueryRuns;
+use crate::undelivered::ReaderWaits;
 use futures_lite::future::block_on;
 use panic_as_error::locks::lock_unpoisoned;
 use panic_as_error::{caught_sync, BugSinkRef, CarriesBug};
@@ -196,6 +197,13 @@ where
     /// Obtain a cloneable handle for replacing this query's request.
     pub fn requests(&self) -> LiveQueryRequests<Q> {
         LiveQueryRequests { state: Arc::clone(&self.lifetime.0) }
+    }
+
+    /// Where a program says that this query's reader waits for it, so that
+    /// sqlive counts it in the program's count while a write has marked it
+    /// (section 3).
+    pub fn waits(&self) -> ReaderWaits {
+        self.commits.waits()
     }
 
     /// Process each value, with the request its run answered, after the run
@@ -450,6 +458,13 @@ impl<T: Send + 'static, E: CarriesBug + Send + 'static> LiveQuery<T, E> {
         T: Clone + PartialEq,
     {
         Some(self.inner.next_inline().await?.result)
+    }
+
+    /// Where a program says that this query's reader waits for it, so that
+    /// sqlive counts it in the program's count while a write has marked it
+    /// (section 3).
+    pub fn waits(&self) -> ReaderWaits {
+        self.inner.waits()
     }
 
     /// Where a bug in a result nobody waits for any more goes (E15).

@@ -7,19 +7,20 @@ use crate::commit_scope::CommitScope;
 use crate::database_changes::DatabaseChanges;
 use crate::kept_counts::KeptCounts;
 use crate::read_index::{ReadIndex, SubscriptionId};
-use crate::undelivered::{Owing, Undelivered};
+use crate::undelivered::{Owing, ReaderWaits, Undelivered};
 use crate::{affected, Answers, EngineFailure, Error, Judging, Lookups, ReadSet, RowChange};
 use crate::{affected_by, past_row_limit};
 use panic_as_error::locks::lock_unpoisoned;
 use panic_as_error::{Bug, BugSinkRef};
 use std::{
     any::Any,
-    cell::RefCell,
     collections::{BTreeMap, BTreeSet, HashMap, HashSet},
     marker::PhantomData,
     sync::{Arc, Mutex},
 };
 use tokio::sync::watch;
+
+mod calls;
 
 /// Tables whose changes no write records for live queries, lowercase.
 #[derive(Debug)]
@@ -141,7 +142,7 @@ impl Tracked {
 
 /// What a subscription shares with its handle: its tracking, behind its own
 /// lock, and what it has seen of the handle.
-struct Entry {
+pub(crate) struct Entry {
     tracked: Mutex<Tracked>,
     state: watch::Sender<CommitState>,
     /// Commits made within this scope are not observed.
@@ -149,6 +150,13 @@ struct Entry {
 }
 
 impl Entry {
+    /// Change what counts this subscription's query, under the lock where a
+    /// write marks it.
+    #[cfg(debug_assertions)]
+    pub(crate) fn owing<R>(&self, change: impl FnOnce(&mut Owing) -> R) -> R {
+        change(&mut lock_unpoisoned(&self.tracked).owing)
+    }
+
     /// Whether commits made within `scope` don't reach this subscription.
     fn outside_of(&self, scope: Option<CommitScope>) -> bool {
         scope.is_some() && scope == self.outside
@@ -284,6 +292,12 @@ impl CommitSubscription {
         let result = change(&mut tracked);
         lock_unpoisoned(&self.shared.refiling).changed.insert(self.shared.id);
         result
+    }
+
+    /// Where a program says that the reader of this subscription's live
+    /// query waits for it.
+    pub(crate) fn waits(&self) -> ReaderWaits {
+        ReaderWaits::new(&self.shared.entry)
     }
 
     /// The state now, without marking it seen.
@@ -446,25 +460,6 @@ struct ObserverState {
     /// How many entries' tracking the handle has read to file them again.
     #[cfg(test)]
     entries_read: usize,
-}
-
-thread_local! {
-    /// The handle's call this thread runs, if any, and the bug its own work
-    /// failed that handle with (E15).
-    // Clippy asks for a `const` initializer this already has where the
-    // target has no native thread locals, as Android: std builds those
-    // from a function, which the lint reads as the initializer.
-    #[cfg_attr(target_os = "android", allow(clippy::missing_const_for_thread_local))]
-    static CALL: RefCell<Option<Call>> = const { RefCell::new(None) };
-}
-
-/// One of a handle's calls running on this thread.
-struct Call {
-    /// The handle the call is on, by its state's address.
-    handle: usize,
-    /// The first bug the call's work failed the handle with, which the call
-    /// returns as its own.
-    bug: Option<Bug>,
 }
 
 /// The bug of `what`, a lock's state, which a panic while it was held may
@@ -888,68 +883,6 @@ impl<F: Clone + Send + Sync + 'static> Handle<F> {
         self.fail(F::from(failure));
     }
 
-    /// Fail the handle with `bug`, a panic in work that may have held its
-    /// state or a fault a drop found in it. The handle fails with this bug,
-    /// not the one a poisoned lock would name. The bug goes to one
-    /// reporter: the handle's call this thread runs, which returns it as
-    /// its own (`calling`), or the handle's bug sink, outside such a call or
-    /// once the call has a bug of its own already (E15).
-    pub fn fail_with_bug(&self, bug: Bug) {
-        {
-            let mut state = self.state.lock().unwrap_or_else(|poisoned| {
-                self.state.clear_poison();
-                poisoned.into_inner()
-            });
-            state.fail(Failure::Bug(bug.clone()));
-        }
-        let handle = self.id();
-        // A drop as this thread ends finds its locals gone: no call runs.
-        let unclaimed = CALL
-            .try_with(|call| match call.borrow_mut().as_mut() {
-                Some(call) if call.handle == handle && call.bug.is_none() => {
-                    call.bug = Some(bug.clone());
-                    None
-                }
-                _ => Some(bug.clone()),
-            })
-            .unwrap_or(Some(bug));
-        if let Some(bug) = unclaimed {
-            self.report(&bug);
-        }
-    }
-
-    /// Run `call`, one of this handle's calls, on this thread. Beside its
-    /// result comes the bug its own work failed the handle with, if any,
-    /// which the call returns as its own (E15). A call that unwinds leaves
-    /// that bug to the sink: its panic is the call's bug then. A call made
-    /// inside another on the same handle is part of it, and leaves its bug
-    /// to the outer one, which the app hears from.
-    pub fn calling<R>(&self, call: impl FnOnce() -> R) -> (R, Option<Bug>) {
-        let handle = self.id();
-        if CALL
-            .with(|running| running.borrow().as_ref().is_some_and(|outer| outer.handle == handle))
-        {
-            return (call(), None);
-        }
-        let outer = CALL.with(|running| running.replace(Some(Call { handle, bug: None })));
-        let scope = CallScope { outer, observer: self };
-        let result = call();
-        let bug =
-            CALL.with(|running| running.borrow_mut().as_mut().and_then(|call| call.bug.take()));
-        drop(scope);
-        (result, bug)
-    }
-
-    /// Hand `bug`, which no call returns, to the handle's bug sink (E15).
-    pub fn report(&self, bug: &Bug) {
-        panic_as_error::report(self.bugs.as_ref(), bug);
-    }
-
-    /// This handle, as `CALL` names it.
-    fn id(&self) -> usize {
-        Arc::as_ptr(&self.state) as usize
-    }
-
     /// Close the handle: every subscription and later call reports it.
     pub fn close(&self) {
         self.with_state(ObserverState::close);
@@ -971,22 +904,6 @@ impl<F: Clone + Send + Sync + 'static> Handle<F> {
     /// Run `change` on the handle's state (`with_locked`).
     fn with_state<R>(&self, change: impl FnOnce(&mut ObserverState) -> R) -> R {
         with_locked(&self.state, change)
-    }
-}
-
-/// One of a handle's calls running on a thread (`Handle::calling`), which
-/// restores the call it runs inside, if any, as it ends.
-struct CallScope<'a, F: Clone + Send + Sync + 'static> {
-    outer: Option<Call>,
-    observer: &'a Handle<F>,
-}
-
-impl<F: Clone + Send + Sync + 'static> Drop for CallScope<'_, F> {
-    fn drop(&mut self) {
-        let ended = CALL.with(|call| call.replace(self.outer.take()));
-        if let Some(bug) = ended.and_then(|ended| ended.bug) {
-            self.observer.report(&bug);
-        }
     }
 }
 

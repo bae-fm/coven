@@ -213,7 +213,7 @@ task_types = [
     # One of a store's calls running on a thread, which claims the bug its
     # work fails the handle with, and puts back the call it ran inside as
     # it ends (api.md E15).
-    "sqlive::handle::CallScope",
+    "sqlive::handle::calls::CallScope",
     # What one storage setup call has spent waiting to resend refused
     # requests, which its steps draw on and then the connection it makes for
     # its own requests (§20.8).
@@ -523,6 +523,10 @@ closed_session_types = [
 # Replaces a live query's request from another task while the query waits
 # for its next result (api.md E4).
 "sqlive::live_query::LiveQueryRequests" = "sqlive::live_query::ReconfigurableLiveQuery"
+# Where an app says that a live query's reader waits for it, and the guard
+# that lasts while it waits (api.md E4).
+"sqlive::undelivered::ReaderWaits" = "sqlive::handle::CommitSubscription"
+"sqlive::undelivered::Waiting" = "sqlive::undelivered::ReaderWaits"
 # An app's request for idle passes at most its interval apart, held until it
 # drops (api.md E5, §13.2), and an owner's view of the shortest one held:
 # the sync loop's, and a waiting join's.

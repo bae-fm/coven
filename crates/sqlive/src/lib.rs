@@ -112,6 +112,7 @@ pub use sqlive_reads::{
 pub use test_records::{
     report_cost, report_time, CommitPoint, ConnectionWork, ConnectionWorkCounter, StatementLog,
 };
+pub use undelivered::{ReaderWaits, WaitedCount, Waiting};
 
 #[cfg(test)]
 #[path = "lib_tests.rs"]

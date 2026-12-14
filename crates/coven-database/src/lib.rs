@@ -225,8 +225,8 @@ pub use sql_write::SqlWrite;
 pub use sqlive::LiveQueryRuns;
 pub use sqlive::Values;
 pub use sqlive::{
-    LiveQuery, LiveQueryCause, LiveQueryClosed, LiveQueryRequests, LiveQueryRevision,
-    ReconfigurableLiveQuery, ReconfigurableLiveQueryEvent,
+    LiveQuery, LiveQueryCause, LiveQueryClosed, LiveQueryRequests, LiveQueryRevision, ReaderWaits,
+    ReconfigurableLiveQuery, ReconfigurableLiveQueryEvent, WaitedCount, Waiting,
 };
 #[cfg(any(test, feature = "test-utils"))]
 pub use upload::UploadReadError;
