@@ -14410,10 +14410,7 @@ the same on any platform.
    everything the rules know about coven: the rules it runs, the crate order,
    the capabilities and their homes, the tables each part of the database
    writes, the composition roots and the types the rules name. The checker's
-   own source names none of it. An app that holds itself to these rules, as
-   bae does, builds the checker from coven's Bazel module at the coven
-   revision it pins (`//tools/typed-lints:owner-construction-check`) and runs
-   it over its own workspace and policy. Test code answers to none of these rules but
+   own source names none of it. Test code answers to none of these rules but
    one of F.2's, that a domain's tests live with it, a file's
    `<name>_tests.rs` beside the file; and to F.5's. Test code is the
    `<name>_tests.rs` files, each crate's `tests/` and `examples/` directories
