@@ -1,6 +1,7 @@
 load("@rules_rust//rust:defs.bzl", "rust_binary", "rust_library")
 load("//bazel:check_srcs.bzl", "check_srcs")
 load(":defs.bzl", "rustc_private_library")
+load(":driver_tests.bzl", "driver_tests")
 
 # The checked workspace's TOML files, its manifests and policy among them,
 # which the lints find the workspace by. A repo that takes the typed lints from
@@ -18,6 +19,9 @@ exports_files([
 ])
 
 check_srcs()
+
+# A target for each file of the driver's tests, `test_<file>`.
+driver_tests()
 
 # The lints. They take `clippy_lints`'s place in the driver, so no clippy
 # aspect lints them there: CI's `./cargo.sh clippy` does.

@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
 use findings::{MarkedFindings, assert_findings_marked, marked_source};
-use support::{Fixture, extern_library, out_dir};
+use support::{FIXTURES, Fixture, extern_library, out_dir};
 
 const BASE: Fixture<'static> = Fixture {
     source: "dependencies/base.rs",
@@ -79,9 +79,14 @@ fn finds_what_owners_hand_out_and_nothing_else() {
 #[test]
 fn an_earlier_crate_whose_paths_are_remapped_to_its_compile_folder_is_the_workspaces() {
     let out_dir = out_dir("owner_hands_out_dependency_remapped");
-    let remap = format!("--remap-path-prefix={}=.", env!("CARGO_MANIFEST_DIR"));
+    // The folder cargo runs the test and its compiles in is the package's;
+    // Bazel runs them above it and names the fixtures from there.
+    let folder = std::env::current_dir().expect("the test runs in a folder");
+    let source = folder.join(FIXTURES).join(BASE.source);
+    let base = Fixture { source: source.to_str().expect("a UTF-8 path"), ..BASE };
+    let remap = format!("--remap-path-prefix={}=.", folder.display());
     let arguments = extern_library("rusqlite", rusqlite()).into_iter().chain([remap]);
-    BASE.compile(&out_dir, arguments, &[]);
+    base.compile(&out_dir, arguments, &[]);
     let diagnostics = compile_fixture(&out_dir);
     assert_findings_marked(
         "clippy::handle_not_from_its_owner",

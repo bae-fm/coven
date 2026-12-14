@@ -23,7 +23,7 @@ fn finds_what_is_built_outside_a_composition_root_and_nothing_else() {
         Fixture { source: "owners/base.rs", crate_name: "owners_base", manifest_dir: "owners" };
     let diagnostics = base.compile(&out_dir, [] as [&str; 0], &[]);
     base.assert_findings("clippy::built_outside_composition_root", &diagnostics);
-    let export = compile_export(&out_dir);
+    let export = export_arguments(&out_dir);
     let fixture =
         Fixture { source: "owners/src/lib.rs", crate_name: "owners", manifest_dir: "owners" };
     let test_builds = ["--cfg", "feature=\"test-utils\""].map(String::from);
@@ -33,10 +33,21 @@ fn finds_what_is_built_outside_a_composition_root_and_nothing_else() {
     fixture.assert_findings("clippy::built_outside_composition_root", &diagnostics);
 }
 
-/// Compiles the fixture `owners/export.rs`, an attribute macro crate, with
-/// plain rustc, as cargo compiles one: no workspace wrapper runs on it.
-/// Returns the arguments that let a crate use it.
-fn compile_export(out_dir: &std::path::Path) -> Vec<String> {
+/// The arguments that let a crate use the fixture `owners/export.rs`, an
+/// attribute macro crate. Bazel's build compiles and links it, since the
+/// machine that runs the test there has no linker, and names the library in
+/// `TYPED_LINTS_OWNERS_EXPORT`; cargo's build of the test names none.
+fn export_arguments(out_dir: &std::path::Path) -> Vec<String> {
+    let library = match option_env!("TYPED_LINTS_OWNERS_EXPORT") {
+        Some(built) => std::path::PathBuf::from(built),
+        None => compile_export(out_dir),
+    };
+    vec!["--extern".to_string(), format!("owners_export={}", library.display())]
+}
+
+/// Compiles the fixture `owners/export.rs` with plain rustc, as cargo compiles
+/// a macro crate: no workspace wrapper runs on it. Returns the library.
+fn compile_export(out_dir: &std::path::Path) -> std::path::PathBuf {
     let source = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/owners/export.rs");
     let output = std::process::Command::new("rustc")
         .args(["--edition=2021", "--crate-type=proc-macro", "--crate-name=owners_export"])
@@ -52,5 +63,5 @@ fn compile_export(out_dir: &std::path::Path) -> Vec<String> {
         std::env::consts::DLL_PREFIX,
         std::env::consts::DLL_EXTENSION
     );
-    vec!["--extern".to_string(), format!("owners_export={}", out_dir.join(library).display())]
+    out_dir.join(library)
 }
