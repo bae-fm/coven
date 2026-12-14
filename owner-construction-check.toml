@@ -22,7 +22,8 @@ tools = ["owner-construction-policy", "owner-construction-check", "example-notes
 # These are the features only tests turn on.
 test_support_features = ["test-utils", "in-memory-keychain", "profiles"]
 
-# coven re-exports the API at its root and keeps every module private (F.5).
+# coven re-exports the API at its root and keeps every module private (F.5). Its
+# internal crates, coven-base, coven-handle and coven-builder, are part of it.
 api_crate = "coven"
 
 # Appendix F.1: the crates in dependency order.
@@ -45,6 +46,9 @@ crate_order = [
     "coven-sync-objects",
     "coven-sync-sequence",
     "coven-sync",
+    "coven-base",
+    "coven-handle",
+    "coven-builder",
     "coven",
 ]
 separated_crates = [["coven-database", "coven-storage"]]
@@ -167,8 +171,8 @@ construction_only_capability_types = [
 ]
 non_owner_types = [
     # Failure transport may carry a published handle; it does not own store lifetime.
-    "coven::builder::bootstrap::error::BootstrapError",
-    "coven::error::StoreCreationError",
+    "coven_builder::builder::bootstrap::error::BootstrapError",
+    "coven_base::error::StoreCreationError",
     "coven_crypto::custody::CustodyChoice",
     "coven_sync_sequence::sequence_sync::sync_loop::Command",
     "coven_sync_sequence::sequence_sync::sequence_operations::Request",
@@ -190,7 +194,7 @@ non_owner_types = [
 ]
 # An API namespace that borrows an owner without becoming one: a store's
 # circles, which the app reaches through its handle.
-borrowed_facade_types = ["coven::handle::circles::Circles"]
+borrowed_facade_types = ["coven_handle::handle::circles::Circles"]
 task_types = [
     # How often one loop has polled everything it waits on and found nothing
     # ready, shared by its task and its owner for a test to wait on, and
@@ -209,7 +213,7 @@ task_types = [
     "coven_foundation::files::folder_copy::CopyWriter",
     # One storage setup call until it journals itself, which a cancel
     # already reaches and whose end before the journal ends it (§11.6).
-    "coven::storage::setup::SetupCall",
+    "coven_base::storage::setup::SetupCall",
     # One of a store's calls running on a thread, which claims the bug its
     # work fails the handle with, and puts back the call it ran inside as
     # it ends (api.md E15).
@@ -403,10 +407,10 @@ task_types = [
     "coven_sync_sequence::sequence_sync::sequence_bootstrap::KeyScan",
     # One join's bootstrap file, one folder request's sign-in, one S3
     # detection's probes and one connection attempt (§13.2, §20.7).
-    "coven::builder::bootstrap::join::InviteJoin",
+    "coven_builder::builder::bootstrap::join::InviteJoin",
     "coven_storage::providers::oauth_folders::OAuthFolders",
     "coven_storage::providers::s3::detect::Probes",
-    "coven::storage::ConnectionAttempt",
+    "coven_base::storage::ConnectionAttempt",
     # A database being built for one open or create, which it ends.
     "coven_database::database::builder::DatabaseBuilder",
     # One read's, one write's and one transaction's values, each borrowing
@@ -461,10 +465,10 @@ task_types = [
     "coven_database::before_commit::CommitSql",
     # An app's write borrows the store's operation steps and files for that
     # one transaction.
-    "coven::coven_write::CovenWrite",
+    "coven_base::coven_write::CovenWrite",
     # The creator's first write borrows the writer's SQL for the one
     # transaction that commits it before the store is visible.
-    "coven::member_write::MemberWrite",
+    "coven_base::member_write::MemberWrite",
     # A bulk write's SQL borrows the writer connection for its one
     # transaction, as a write's does.
     "coven_database::write::BulkSqlContext",
@@ -1681,8 +1685,8 @@ tables = [
 
 # The development tool's entry point builds the production connector from the
 # app's clock and id source (api.md E14).
-"crates/coven/src/dev_tools.rs" = ["empty_s3_bucket"]
-"crates/coven/src/bootstrap.rs" = [
+"crates/coven/base/src/dev_tools.rs" = ["empty_s3_bucket"]
+"crates/coven/builder/src/bootstrap.rs" = [
     "bootstrap_device",
     "join_with_invite",
     "resume_join",
@@ -1694,8 +1698,8 @@ tables = [
 ]
 # A pairing asks with a pair it keeps in memory, on a connection and an
 # installation database of its own, and goes on as a restore (§13.2).
-"crates/coven/src/bootstrap_pairing.rs" = ["join_with_pairing", "handed_over", "Start::from"]
-"crates/coven/src/bootstrap_restore.rs" = [
+"crates/coven/builder/src/bootstrap_pairing.rs" = ["join_with_pairing", "handed_over", "Start::from"]
+"crates/coven/builder/src/bootstrap_restore.rs" = [
     "restore_from_code",
     "restore_from_saved_code",
     # A restore keeps its record, and its sign-in in the device custody it
@@ -1713,26 +1717,26 @@ tables = [
     # Ending a restore reads its installation's own database for the facts.
     "registered",
 ]
-"crates/coven/src/bootstrap_commit.rs" = [
+"crates/coven/builder/src/bootstrap_commit.rs" = [
     "publish_bootstrap",
     # Committing custody reads and restores the installation's settings.
     "commit",
 ]
-"crates/coven/src/bootstrap_join.rs" = [
+"crates/coven/builder/src/bootstrap_join.rs" = [
     "prepare_request",
     # The wait for approval reads the intervals the app holds for the join.
     "InviteJoin::admit",
 ]
 # Restore connects through the builder's held sign-in.
-"crates/coven/src/restore_credentials.rs" = ["restore_connection"]
+"crates/coven/builder/src/restore_credentials.rs" = ["restore_connection"]
 # A join keeps its sign-in in the device custody it composes for the store,
 # beside its saved code (§13.2).
-"crates/coven/src/bootstrap_authentication.rs" = [
+"crates/coven/builder/src/bootstrap_authentication.rs" = [
     "join_sign_in",
     # A bootstrap's sign-in connects its storage through the connector.
     "connect_storage",
 ]
-"crates/coven/src/bootstrap_replace.rs" = [
+"crates/coven/builder/src/bootstrap_replace.rs" = [
     "replace_installation",
     "open_swapped",
     "publish",
@@ -1744,8 +1748,8 @@ tables = [
     "record_replacement",
 ]
 # Opening an installed store opens its database owner.
-"crates/coven/src/bootstrap_status.rs" = ["open_installation"]
-"crates/coven/src/bootstrap_reset.rs" = [
+"crates/coven/builder/src/bootstrap_status.rs" = ["open_installation"]
+"crates/coven/builder/src/bootstrap_reset.rs" = [
     "reset_device",
     # A reset connects through the builder's held sign-in, or else the one
     # the store kept (§19.3).
@@ -1753,7 +1757,7 @@ tables = [
     # The reset itself, through the sign-in its call chose.
     "reset_through",
 ]
-"crates/coven/src/builder.rs" = [
+"crates/coven/builder/src/builder.rs" = [
     "CovenBuilder::authenticate",
     "CovenBuilder::connector",
     "device_credentials",
@@ -1779,16 +1783,16 @@ tables = [
     "OpeningOwners::into_handle",
     "OpeningStore::open",
 ]
-"crates/coven/src/builder_creation.rs" = [
+"crates/coven/builder/src/builder_creation.rs" = [
     "CovenBuilder::create_store",
     "create",
     "prepare",
     "undo_blocking",
 ]
-"crates/coven/src/builder_read_only.rs" = ["CovenBuilder::open_read_only"]
+"crates/coven/builder/src/builder_read_only.rs" = ["CovenBuilder::open_read_only"]
 # The app's stores on this device, with the OS keychain it builds once at
 # startup and the platform's network, and what it builds over them.
-"crates/coven/src/coven.rs" = [
+"crates/coven/builder/src/coven.rs" = [
     "Coven::new",
     "Coven::builder",
     "Coven::storage_config",
@@ -1805,12 +1809,12 @@ tables = [
     # Reads a closed store under its writer lock, with the store's own
     # entries, its keychain work on the blocking pool (api.md E1).
     "Coven::closed_sync_status",
-    "finish_deletion",
 ]
+"crates/coven/base/src/deletion.rs" = ["finish_deletion"]
 # Recovery discovery and forgetting scope the installation's keychain to each
 # store's entries.
-"crates/coven/src/saved_restore.rs" = ["list", "forget"]
-"crates/coven/src/handle.rs" = [
+"crates/coven/builder/src/saved_restore.rs" = ["list", "forget"]
+"crates/coven/handle/src/handle.rs" = [
     "CovenHandle::close",
     "CovenHandle::new",
     "CovenHandle::operation_outcome",
@@ -1819,16 +1823,16 @@ tables = [
 # stops waiting: past its removal's journal it only goes forward (§11.6).
 # Its record and the store's deletion run on the blocking pool to their end,
 # then their bug goes to the app's sink (E15).
-"crates/coven/src/handle_delete.rs" = [
+"crates/coven/handle/src/handle_delete.rs" = [
     "CovenHandle::leave",
     "CovenHandle::leaving",
     "CovenHandle::forget_deletion",
 ]
 # Deleting the discarded installations runs on the blocking pool to its end,
 # even once its caller stops waiting; then its bug goes to the app's sink (E15).
-"crates/coven/src/handle_discarded_devices.rs" = ["CovenHandle::delete_discarded_devices"]
-"crates/coven/src/read_handle.rs" = ["CovenReadHandle::close", "CovenReadHandle::new"]
-"crates/coven/src/storage.rs" = [
+"crates/coven/handle/src/handle_discarded_devices.rs" = ["CovenHandle::delete_discarded_devices"]
+"crates/coven/base/src/read_handle.rs" = ["CovenReadHandle::close", "CovenReadHandle::new"]
+"crates/coven/base/src/storage.rs" = [
     # A completed sign-in becomes this session's custody.
     "StorageConnections::authenticate",
     "StorageConnections::call",
@@ -1845,26 +1849,26 @@ tables = [
 ]
 # An access key's check connects its storage, and a connected store's
 # sequence owner reconnects through it.
-"crates/coven/src/storage_operations.rs" = ["StorageConnections::use_access_key"]
+"crates/coven/base/src/storage_operations.rs" = ["StorageConnections::use_access_key"]
 # Setup connects and composes the candidate's sequence owner; a setup a crash
 # cut past its point of no return connects with the credentials it kept, in a
 # sign-in of this session's (§11.6).
 # Undoing a cut setup's local state runs on the blocking pool to its end
 # (E15).
-"crates/coven/src/storage_setup.rs" = [
+"crates/coven/base/src/storage_setup.rs" = [
     "StorageConnections::setup_connection",
     "StorageConnections::resume_setup",
     "settle_opened",
 ]
 # Reclaiming or discarding an unfinished installation runs on the blocking pool
 # to its end, discarding with the entries it composes for the store (E15).
-"crates/coven/src/bootstrap_unfinished.rs" = [
+"crates/coven/builder/src/bootstrap_unfinished.rs" = [
     "kept",
     "CovenBuilder::discard_unfinished_installation",
 ]
 # A started loop's connection attempts outlive the start call; close stops
 # and awaits them. Stopping releases the client after the pass.
-"crates/coven/src/storage_control.rs" = [
+"crates/coven/base/src/storage_control.rs" = [
     "StorageConnections::start",
     "StorageConnections::start_locked",
     "StorageConnections::stop",
@@ -1874,7 +1878,7 @@ tables = [
 # work is made with its connections. Opening reads the kept sign-in on the
 # blocking pool; each sharing job the store opens with is followed in its own
 # task, in a sign-in of this session's made from the kept one.
-"crates/coven/src/storage_dropbox_folder.rs" = [
+"crates/coven/base/src/storage_dropbox_folder.rs" = [
     "FolderCreations::new",
     "settle_opened_folders",
     "StorageConnections::create_dropbox_shared_folder",
@@ -1882,7 +1886,7 @@ tables = [
     "StorageConnections::resume_folder",
 ]
 # Each attempt is its own task, marked on the file layer while it lives.
-"crates/coven/src/storage_attempt.rs" = ["StorageConnections::start_attempt"]
+"crates/coven/base/src/storage_attempt.rs" = ["StorageConnections::start_attempt"]
 
 # These methods derive a scoped capability from their injected directory.
 # They do not acquire an unrelated directory or file for another owner.

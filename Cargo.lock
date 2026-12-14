@@ -931,23 +931,62 @@ checksum = "773648b94d0e5d620f64f280777445740e61fe701025087ec8b57f45c791888b"
 name = "coven"
 version = "0.1.0"
 dependencies = [
- "async-trait",
+ "coven-base",
+ "coven-builder",
+ "coven-crypto",
+ "coven-database",
+ "coven-format",
+ "coven-foundation",
+ "coven-handle",
+ "coven-merge",
+ "coven-schema",
+ "coven-storage",
+ "coven-sync",
+ "sqlive-compose",
+ "tempfile",
+ "tokio",
+ "tracing-subscriber",
+ "uuid",
+]
+
+[[package]]
+name = "coven-base"
+version = "0.1.0"
+dependencies = [
  "axum",
  "coven-crypto",
  "coven-database",
  "coven-format",
  "coven-foundation",
  "coven-merge",
- "coven-schema",
+ "coven-storage",
+ "coven-sync",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
+ "uuid",
+]
+
+[[package]]
+name = "coven-builder"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "axum",
+ "coven-base",
+ "coven-crypto",
+ "coven-database",
+ "coven-format",
+ "coven-foundation",
+ "coven-handle",
+ "coven-merge",
  "coven-storage",
  "coven-sync",
  "serde_json",
- "sqlive-compose",
  "tempfile",
  "thiserror 2.0.21",
  "tokio",
  "tracing",
- "tracing-subscriber",
  "url",
  "uuid",
 ]
@@ -1051,6 +1090,22 @@ dependencies = [
  "windows-reserved-names",
  "windows-sys 0.61.2",
  "zbus",
+]
+
+[[package]]
+name = "coven-handle"
+version = "0.1.0"
+dependencies = [
+ "coven-base",
+ "coven-crypto",
+ "coven-database",
+ "coven-format",
+ "coven-foundation",
+ "coven-merge",
+ "coven-storage",
+ "coven-sync",
+ "tokio",
+ "uuid",
 ]
 
 [[package]]

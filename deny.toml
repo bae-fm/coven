@@ -41,6 +41,10 @@ deny = [
     { crate = "coven-sync-files", wrappers = ["coven-sync", "coven-sync-sequence"], reason = "an internal crate of coven-sync; depend on coven-sync" },
     { crate = "coven-sync-objects", wrappers = ["coven-sync", "coven-sync-sequence"], reason = "an internal crate of coven-sync; depend on coven-sync" },
     { crate = "coven-sync-sequence", wrappers = ["coven-sync"], reason = "an internal crate of coven-sync; depend on coven-sync" },
+    # Appendix F.1: coven's internal crates. Callers use coven.
+    { crate = "coven-base", wrappers = ["coven", "coven-handle", "coven-builder"], reason = "an internal crate of coven; depend on coven" },
+    { crate = "coven-handle", wrappers = ["coven", "coven-builder"], reason = "an internal crate of coven; depend on coven" },
+    { crate = "coven-builder", wrappers = ["coven"], reason = "an internal crate of coven; depend on coven" },
 ]
 
 [advisories]

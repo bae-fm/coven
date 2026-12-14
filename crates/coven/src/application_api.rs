@@ -1,40 +1,39 @@
 //! The application surface re-exported at the crate root. Owner-only operations
 //! stay in their defining crates.
 
-pub use crate::builder::CovenBuilder;
-pub use crate::builder::{
-    join_with_invite, join_with_pairing, restore_from_code, restore_from_saved_code,
-    BootstrapError, BootstrapStatus, JoinControl,
-};
-pub use crate::coven::{
-    ClosedSyncStatus, Coven, ListedStore, StoreInfo, StoreListError, Unfinished,
-};
-#[cfg(any(test, feature = "test-utils"))]
-pub use crate::coven::{
-    InstallationCopy, InstallationCopyError, TestStoreCreation, TestStoreError, TestStoreTemplate,
-};
-pub use crate::coven_error::{CovenError, CovenResult};
-pub use crate::coven_write::CovenWrite;
 #[cfg(feature = "dev-tools")]
-pub use crate::dev_tools::empty_s3_bucket;
-pub use crate::error::{
-    ReadOnlyOpenError, StorageSetupError, StoreCreationError, StoreDeletionError,
-    StoreKeyUnlockError, UseAccessKeyError,
-};
-pub use crate::handle::{Circles, CovenHandle, IfUnsent};
-pub use crate::member_write::MemberWrite;
-pub use crate::read_handle::CovenReadHandle;
+pub use coven_base::empty_s3_bucket;
+pub use coven_base::CovenReadHandle;
+pub use coven_base::CovenWrite;
+pub use coven_base::GuidedAccessKey;
+pub use coven_base::MemberWrite;
 #[cfg(any(test, feature = "test-utils"))]
-pub use crate::readable_objects::{
+pub use coven_base::{
     finish_operation, make_readable_objects, record_change, record_connected_storage,
     record_invite, record_last_pass, record_pending, refuse_invite,
 };
-pub use crate::saved_restore::{SavedRestoreCode, SavedRestoreEntry};
-pub use crate::storage::GuidedAccessKey;
-pub use crate::storage::{
+pub use coven_base::{
     AccessKeyUsed, ConnectedStorage, SetupCancellation, StorageSetup, StorageSetupStep,
     StoreKeyState,
 };
+pub use coven_base::{CovenError, CovenResult};
+pub use coven_base::{
+    ReadOnlyOpenError, StorageSetupError, StoreCreationError, StoreDeletionError,
+    StoreKeyUnlockError, UseAccessKeyError,
+};
+pub use coven_builder::CovenBuilder;
+pub use coven_builder::{
+    join_with_invite, join_with_pairing, restore_from_code, restore_from_saved_code,
+    BootstrapError, BootstrapStatus, JoinControl,
+};
+pub use coven_builder::{
+    ClosedSyncStatus, Coven, ListedStore, StoreInfo, StoreListError, Unfinished,
+};
+#[cfg(any(test, feature = "test-utils"))]
+pub use coven_builder::{
+    InstallationCopy, InstallationCopyError, TestStoreCreation, TestStoreError, TestStoreTemplate,
+};
+pub use coven_builder::{SavedRestoreCode, SavedRestoreEntry};
 pub use coven_crypto::custody::{
     Custody, CustodyChoice, IdentityError, KeyError, KeyMaterial, KeychainError, Passphrase,
 };
@@ -68,6 +67,7 @@ pub use coven_database::{
 pub use coven_database::{SchemaDiffers, UndecodableFootprint, UnusableFingerprint};
 #[cfg(any(test, feature = "test-utils"))]
 pub use coven_format::admin::StoreChange;
+pub use coven_handle::{Circles, CovenHandle, IfUnsent};
 pub use coven_schema::{readable_objects_sql, SqlFunction, SQL_FUNCTIONS};
 #[cfg(any(test, feature = "test-utils"))]
 pub use coven_sync::{RecordedInvite, RecordedInviteStage, RecordedJoiner};

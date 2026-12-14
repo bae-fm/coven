@@ -7,13 +7,13 @@ license.workspace = true
 [features]
 # On Android, keep the person's saved restore codes in Google's Block Store
 # (api.md E1). The app adds Google's library with it.
-block-store = ["coven-crypto/block-store"]
+block-store = ["coven-crypto/block-store", "coven-base/block-store", "coven-handle/block-store", "coven-builder/block-store"]
 # The in-memory keychain and installation an app's tests and previews use, without the rest of the test support.
-in-memory-keychain = ["coven-crypto/in-memory-keychain", "coven-foundation/in-memory-keychain"]
-test-utils = ["in-memory-keychain", "coven-storage/test-utils", "coven-sync/test-utils", "coven-foundation/test-utils", "coven-crypto/test-utils", "coven-database/test-utils"]
+in-memory-keychain = ["coven-crypto/in-memory-keychain", "coven-foundation/in-memory-keychain", "coven-base/in-memory-keychain", "coven-handle/in-memory-keychain", "coven-builder/in-memory-keychain"]
+test-utils = ["in-memory-keychain", "coven-base/test-utils", "coven-handle/test-utils", "coven-builder/test-utils", "coven-storage/test-utils", "coven-sync/test-utils", "coven-foundation/test-utils", "coven-crypto/test-utils", "coven-database/test-utils"]
 # Development tools outside the sync protocol, such as emptying an S3 prefix
 # (api.md E14). Never needed by an app's release build.
-dev-tools = ["coven-storage/dev-tools"]
+dev-tools = ["coven-storage/dev-tools", "coven-base/dev-tools", "coven-handle/dev-tools", "coven-builder/dev-tools"]
 
 [dependencies]
 coven-foundation.workspace = true
@@ -24,18 +24,16 @@ coven-database.workspace = true
 coven-schema.workspace = true
 coven-storage.workspace = true
 coven-sync.workspace = true
+coven-base.workspace = true
+coven-handle.workspace = true
+coven-builder.workspace = true
 sqlive-compose.workspace = true
-thiserror.workspace = true
-tokio = { workspace = true, features = ["rt", "sync", "macros", "time"] }
-tracing.workspace = true
 
 [dev-dependencies]
 coven-merge = { workspace = true, features = ["test-utils"] }
-axum.workspace = true
-serde_json.workspace = true
-url.workspace = true
-async-trait.workspace = true
 coven-sync = { workspace = true, features = ["test-utils"] }
+coven-base = { workspace = true, features = ["test-utils"] }
+coven-builder = { workspace = true, features = ["test-utils"] }
 coven-storage = { workspace = true, features = ["test-utils"] }
 coven-foundation = { workspace = true, features = ["test-utils"] }
 coven-crypto = { workspace = true, features = ["test-utils"] }

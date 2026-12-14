@@ -13943,7 +13943,7 @@ How the Rust is organised, and the rules a checker enforces on it.
 
 ### F.1 Crates
 
-Coven is a Cargo workspace of nineteen crates, each owning one part of this
+Coven is a Cargo workspace of twenty-two crates, each owning one part of this
 document:
 
 | Crate | Owns | Sections |
@@ -13966,7 +13966,10 @@ document:
 | `coven-sync-objects` | reading slots, floors and snapshots, and the history the sequence's admin entries make | §5, §12, §13, §16 |
 | `coven-sync-sequence` | the sync loop, the store's creation, operations, joining, keys, sign-in and restore codes | §5, §6, §10, §11, §13 to §19 |
 | `coven-sync` | the one crate that code outside sync depends on: it re-exports the four crates above and draws the build identity | §19.1 |
-| `coven` | the API, and nothing else | api.md |
+| `coven-base` | the part of the API that the handle and the builder share: the storage connections and setup, their errors, the read-only handle, the app's writes and deleting a store | api.md |
+| `coven-handle` | the open store's handle | api.md |
+| `coven-builder` | creating, opening, restoring and joining a store, and the app's stores on a device | api.md |
+| `coven` | the API, and nothing else: it re-exports the three crates above, and the types of other crates that the API names | api.md |
 
 - Each crate depends only on crates above it in the table, except that
   `coven-database` and `coven-storage` never depend on each other. So the
@@ -13977,6 +13980,10 @@ document:
   `coven-sync-objects` depend on `coven-sync-base` and not on each other, and
   `coven-sync-sequence` depends on all three. Only `coven-sync` and these four
   depend on an internal crate, and `deny.toml` refuses every other dependency.
+- `coven` compiles as three internal crates for the same reason: `coven-handle`
+  depends on `coven-base`, and `coven-builder` depends on both, since it returns
+  the handle it opens. Only `coven` and these three depend on an internal crate,
+  and `deny.toml` refuses every other dependency.
 - `sqlive-compose` depends on `sqlive-reads` and on no coven crate.
   `coven-database`'s SQL contexts run the statements its traits describe, and
   `coven` re-exports its macros and those traits, so an app's code names `coven`
@@ -14359,8 +14366,12 @@ above.
 - **Visibility.** Nothing is `pub` that can't be reached from outside its crate.
   `pub(in path)` and `super::super::` aren't used: an item needed elsewhere moves
   to where both callers can see it. `coven` re-exports the API at its root and
-  keeps every module private. The API includes `sqlive-compose`'s macros and
-  statement traits (F.1). The one module `coven` re-exports is that crate's
+  keeps every module private. Its internal crates (F.1) are part of it: they
+  also keep every module private and re-export at their roots what their
+  siblings and `coven` use. A method one of those crates calls on an API type
+  that another defines is `pub` and hidden from the documentation. The API
+  includes `sqlive-compose`'s macros and statement traits (F.1). The one
+  module `coven` re-exports is that crate's
   `generated`, hidden from its documentation, which only compiled statements
   name.
 - **Errors** are typed enums per crate. An error is never turned into text to be

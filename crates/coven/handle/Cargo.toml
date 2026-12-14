@@ -1,0 +1,28 @@
+[package]
+name = "coven-handle"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[features]
+block-store = ["coven-crypto/block-store", "coven-base/block-store"]
+in-memory-keychain = ["coven-crypto/in-memory-keychain", "coven-foundation/in-memory-keychain", "coven-base/in-memory-keychain"]
+test-utils = ["in-memory-keychain", "coven-base/test-utils", "coven-storage/test-utils", "coven-sync/test-utils", "coven-foundation/test-utils", "coven-crypto/test-utils", "coven-database/test-utils"]
+dev-tools = ["coven-base/dev-tools"]
+
+[dependencies]
+coven-base.workspace = true
+coven-foundation.workspace = true
+coven-crypto.workspace = true
+coven-merge.workspace = true
+coven-format.workspace = true
+coven-database.workspace = true
+coven-storage.workspace = true
+coven-sync.workspace = true
+tokio = { workspace = true, features = ["rt", "sync", "macros", "time"] }
+
+[dev-dependencies]
+uuid = { workspace = true, features = ["v7"] }
+
+[lints]
+workspace = true
