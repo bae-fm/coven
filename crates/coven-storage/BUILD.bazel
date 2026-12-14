@@ -1,10 +1,10 @@
 # Written by coven's tools/bazel-build-gen/gen.py from the Cargo manifests; do not edit.
 
 load("//bazel:check_srcs.bzl", "check_srcs")
+load("//bazel:mac.bzl", "mac_build_test", "mac_rust_doc_test", "mac_rust_test")
 load("@bazel_skylib//rules:build_test.bzl", "build_test")
 load("@rules_rust//cargo:defs.bzl", "extract_cargo_lints")
 load("@rules_rust//rust:defs.bzl", "rust_doc", "rust_doc_test", "rust_library", "rust_test")
-load("//bazel:mac.bzl", "mac_build_test")
 
 package(default_visibility = ["//visibility:public"])
 
@@ -44,6 +44,7 @@ rust_library(
             "@crates//:aws-sdk-s3-1.152.0",
             "@crates//:aws-smithy-async-1.3.0",
             "@crates//:aws-smithy-runtime-api-1.19.0",
+            "@crates//:axum-0.8.9",
             "@crates//:base64-0.23.1",
             "@crates//:block2-0.6.2",
             "@crates//:bytes-1.12.1",
@@ -75,6 +76,7 @@ rust_library(
             "@crates_linux_x86_64//:aws-sdk-s3-1.152.0",
             "@crates_linux_x86_64//:aws-smithy-async-1.3.0",
             "@crates_linux_x86_64//:aws-smithy-runtime-api-1.19.0",
+            "@crates_linux_x86_64//:axum-0.8.9",
             "@crates_linux_x86_64//:base64-0.23.1",
             "@crates_linux_x86_64//:bytes-1.12.1",
             "@crates_linux_x86_64//:hex-0.4.3",
@@ -172,6 +174,130 @@ rust_doc_test(
         "//conditions:default": [],
     }),
     size = "medium",
+)
+
+rust_library(
+    name = "coven-storage_no_features",
+    crate_name = "coven_storage",
+    srcs = glob(["src/**/*.rs"]),
+    crate_root = "src/lib.rs",
+    edition = "2021",
+    version = "0.1.0",
+    rustc_env = {"CARGO_PKG_NAME": "coven-storage"},
+    rustc_flags = [],
+    crate_features = [],
+    deps = [
+        "//crates/coven-crypto:coven-crypto",
+        "//crates/coven-format:coven-format",
+        "//crates/coven-foundation:coven-foundation",
+        "//crates/coven-merge:coven-merge",
+        "@crates//:aws-credential-types-1.3.0",
+        "@crates//:aws-sdk-s3-1.152.0",
+        "@crates//:aws-smithy-async-1.3.0",
+        "@crates//:aws-smithy-runtime-api-1.19.0",
+        "@crates//:base64-0.23.1",
+        "@crates//:block2-0.6.2",
+        "@crates//:bytes-1.12.1",
+        "@crates//:hex-0.4.3",
+        "@crates//:http-1.5.0",
+        "@crates//:http-body-1.1.0",
+        "@crates//:oauth2-5.0.0",
+        "@crates//:objc2-0.6.5",
+        "@crates//:objc2-cloud-kit-0.3.2",
+        "@crates//:objc2-foundation-0.3.2",
+        "@crates//:open-5.4.4",
+        "@crates//:reqwest-0.13.5",
+        "@crates//:rusqlite-0.42.0",
+        "@crates//:serde-1.0.230",
+        "@crates//:serde_json-1.0.157",
+        "@crates//:thiserror-2.0.21",
+        "@crates//:tokio-1.54.1",
+        "@crates//:tracing-0.1.44",
+        "@crates//:url-2.5.9",
+        "@crates//:uuid-1.27.0",
+        "@crates//:zeroize-1.9.0",
+    ],
+    proc_macro_deps = [
+        "@crates//:async-trait-0.1.92",
+    ],
+    aliases = {},
+    lint_config = ":lints",
+    tags = ["manual", "noclippy"],
+    target_compatible_with = select({
+        "//bazel/config:dev": [],
+        "//conditions:default": ["@platforms//:incompatible"],
+    }),
+)
+
+mac_rust_test(
+    name = "unit_tests_no_features",
+    crate = ":coven-storage_no_features",
+    crate_features = [],
+    deps = select({
+        "//bazel/config:dev": [
+            "//crates/coven-crypto:coven-crypto",
+            "//crates/coven-format:coven-format",
+            "//crates/coven-foundation:coven-foundation",
+            "@crates//:axum-0.8.9",
+            "@crates//:futures-util-0.3.34",
+            "@crates//:tempfile-3.27.0",
+            "@crates//:tokio-1.54.1",
+            "@crates//:tokio-rustls-0.26.6",
+        ],
+        "//bazel/config:linux_x86_64": [
+            "//crates/coven-crypto:coven-crypto",
+            "//crates/coven-format:coven-format",
+            "//crates/coven-foundation:coven-foundation",
+            "@crates_linux_x86_64//:axum-0.8.9",
+            "@crates_linux_x86_64//:futures-util-0.3.34",
+            "@crates_linux_x86_64//:tempfile-3.27.0",
+            "@crates_linux_x86_64//:tokio-1.54.1",
+            "@crates_linux_x86_64//:tokio-rustls-0.26.6",
+        ],
+        "//conditions:default": [],
+    }),
+    proc_macro_deps = [],
+    aliases = {},
+    data = [
+        "//crates/coven-crypto:files",
+        "//crates/coven-format:files",
+        "//crates/coven-foundation:files",
+        "//crates/coven-merge:files",
+        ":files",
+    ],
+    lint_config = ":lints",
+    size = "large",
+    tags = ["ci-only", "noclippy"],
+)
+
+mac_rust_doc_test(
+    name = "doc_tests_no_features",
+    crate = ":coven-storage_no_features",
+    deps = select({
+        "//bazel/config:dev": [
+            "//crates/coven-crypto:coven-crypto",
+            "//crates/coven-format:coven-format",
+            "//crates/coven-foundation:coven-foundation",
+            "@crates//:axum-0.8.9",
+            "@crates//:futures-util-0.3.34",
+            "@crates//:tempfile-3.27.0",
+            "@crates//:tokio-1.54.1",
+            "@crates//:tokio-rustls-0.26.6",
+        ],
+        "//bazel/config:linux_x86_64": [
+            "//crates/coven-crypto:coven-crypto",
+            "//crates/coven-format:coven-format",
+            "//crates/coven-foundation:coven-foundation",
+            "@crates_linux_x86_64//:axum-0.8.9",
+            "@crates_linux_x86_64//:futures-util-0.3.34",
+            "@crates_linux_x86_64//:tempfile-3.27.0",
+            "@crates_linux_x86_64//:tokio-1.54.1",
+            "@crates_linux_x86_64//:tokio-rustls-0.26.6",
+        ],
+        "//conditions:default": [],
+    }),
+    size = "medium",
+    tags = ["ci-only", "noclippy"],
 )
 
 rust_library(

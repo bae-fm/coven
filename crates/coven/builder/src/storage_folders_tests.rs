@@ -14,9 +14,7 @@ use coven_storage::{
 use serde_json::{json, Value};
 use std::sync::Arc;
 
-#[path = "storage_folders_test_server.rs"]
-mod fake;
-use fake::{Fake, Reply};
+use coven_storage::test_utils::{ProviderApiFake as Fake, Reply};
 
 struct Connector {
     native: ProviderConnector,
@@ -137,14 +135,11 @@ struct Fixture {
     storage: Arc<MemoryStorage>,
     connector: Arc<Connector>,
     clock: Arc<FixedClock>,
-    /// The app's bug sink, which keeps every bug it hears of.
-    bugs: Arc<crate::task::HeardBugs>,
 }
 impl Fixture {
     async fn new(location: StorageConfig) -> Self {
         let root = tempfile::tempdir().unwrap();
-        let bugs = crate::task::HeardBugs::shared();
-        let app = Coven::in_memory_reporting_to(root.path().into(), bugs.clone());
+        let app = Coven::in_memory(root.path().into());
         let clock = Arc::new(FixedClock::new(std::time::UNIX_EPOCH));
         let sign_in = SignIn::new().await;
         let fake = Fake::new().await;
@@ -172,7 +167,7 @@ impl Fixture {
             )
             .await
             .unwrap();
-        Self { _root: root, app, handle, sign_in, fake, storage, connector, clock, bugs }
+        Self { _root: root, app, handle, sign_in, fake, storage, connector, clock }
     }
     /// What setup reads: the account from the fake provider, then, once
     /// connected, the folder, which the memory provider names `folder`.
@@ -232,9 +227,6 @@ fn failure(error: StorageSetupError) -> StorageError {
     }
 }
 
-#[path = "storage_dropbox_folder_tests.rs"]
-mod dropbox_folder;
-
 #[tokio::test]
 async fn dropbox_namespaces_follow_cursors_and_refresh_in_the_same_sign_in_used_by_setup() {
     let f = Fixture::new(dropbox("123")).await;
@@ -293,57 +285,6 @@ async fn dropbox_namespaces_follow_cursors_and_refresh_in_the_same_sign_in_used_
     };
     assert_eq!(tokens.access_token.as_str(), "access-1");
     f.fake.consumed();
-    f.handle.close().await.unwrap();
-}
-
-/// Ana's picker makes a new folder in her Dropbox for the library. Coven
-/// finds the name free, then makes the folder and shares it in one request,
-/// whose job it checks until it completes, and gives back the shared folder
-/// as a setup location, recording no settings or credentials. A name already
-/// taken is refused before anything is made or shared (§20.3).
-#[tokio::test]
-async fn a_new_dropbox_folder_is_made_shared_and_given_as_a_setup_location() {
-    let f = Fixture::new(dropbox("789")).await;
-    f.handle.authenticate(OAuthAccess::Dropbox(DropboxAccess::FullDropbox)).await.unwrap();
-    let not_found = json!({
-        "error_summary":"path/not_found/.",
-        "error":{".tag":"path","path":{".tag":"not_found"}}
-    });
-    let lookup = |path: &str| Some(json!({ "path": path }));
-    f.fake.expect(
-        Reply::new("POST", "/files/get_metadata", lookup("/Household"), not_found).status(409),
-    );
-    let account = || {
-        let signed_in = json!({"account_id":"dbid:ana","email":"ana@example.com"});
-        Reply::new("POST", "/users/get_current_account", Some(Value::Null), signed_in)
-    };
-    f.fake.expect(account());
-    f.fake.expect(Reply::new(
-        "POST",
-        "/sharing/share_folder",
-        Some(json!({"path":"/Household","force_async":false})),
-        json!({".tag":"async_job_id","async_job_id":"share"}),
-    ));
-    f.fake.expect(Reply::new(
-        "POST",
-        "/sharing/check_share_job_status",
-        Some(json!({"async_job_id":"share"})),
-        json!({".tag":"complete","name":"Household","shared_folder_id":"789"}),
-    ));
-    let made = f.handle.create_dropbox_shared_folder("Household").await.unwrap();
-    assert_eq!(made, StorageFolder { name: "Household".into(), storage: dropbox("789") });
-    f.fake.expect(Reply::new(
-        "POST",
-        "/files/get_metadata",
-        lookup("/Music"),
-        json!({".tag":"folder","name":"Music","id":"id:music","path_display":"/Music"}),
-    ));
-    f.fake.expect(account());
-    let taken = failure(f.handle.create_dropbox_shared_folder("Music").await.unwrap_err());
-    assert_eq!(taken.failure(), StorageFailure::AlreadyExists);
-    f.fake.consumed();
-    f.no_credentials();
-    assert_eq!(f.handle.storage_config().await.unwrap(), None);
     f.handle.close().await.unwrap();
 }
 
@@ -643,4 +584,69 @@ async fn each_connection_reads_the_folders_name_again() {
         let directory = f.app.store_dir(&f.handle.store_id());
         assert_eq!(Coven::storage_config(&directory).await.unwrap(), Some(after));
     }
+}
+
+fn rpc(path: &str, body: Value, value: Value) -> Reply {
+    Reply::new("POST", path, Some(body), value)
+}
+
+fn account(id: &str) -> Reply {
+    rpc(
+        "/users/get_current_account",
+        Value::Null,
+        json!({"account_id":id,"email":"ana@example.com"}),
+    )
+}
+
+fn name_is_free() -> Reply {
+    rpc(
+        "/files/get_metadata",
+        json!({"path":"/Household"}),
+        json!({"error_summary":"path/not_found/.","error":{".tag":"path","path":{".tag":"not_found"}}}),
+    )
+    .status(409)
+}
+
+fn share(value: Value) -> Reply {
+    rpc("/sharing/share_folder", json!({"path":"/Household","force_async":false}), value)
+}
+
+fn job_launched() -> Reply {
+    share(json!({".tag":"async_job_id","async_job_id":"share"}))
+}
+
+fn check(value: Value) -> Reply {
+    rpc("/sharing/check_share_job_status", json!({"async_job_id":"share"}), value)
+}
+
+/// A storage setup that commits is done with the picker: it stops the job
+/// being followed, and leaves no journal and no kept sign-in.
+#[tokio::test]
+async fn a_committed_setup_ends_the_folders_being_made() {
+    let f = Fixture::new(dropbox("789")).await;
+    f.handle.authenticate(OAuthAccess::Dropbox(DropboxAccess::FullDropbox)).await.unwrap();
+    // Offline once Dropbox runs the share as a job: the call follows it.
+    for reply in [name_is_free(), account("dbid:ana"), job_launched(), check(json!({})).status(503)]
+    {
+        f.fake.expect(reply);
+    }
+    let handle = f.handle.clone();
+    let creating =
+        tokio::spawn(async move { handle.create_dropbox_shared_folder("Household").await });
+    f.fake.drained().await;
+    f.expect_labels(&dropbox("789"), "ana@example.com", "Household", 0).await;
+    f.handle.setup_oauth_storage(dropbox("789"), |_| {}).await.unwrap();
+    assert!(matches!(creating.await.unwrap(), Err(StorageSetupError::LocationChangeUnsupported)));
+    assert!(f
+        .app
+        .store_keychain(f.handle.store_id())
+        .dropbox_folder_credentials()
+        .unwrap()
+        .is_none());
+    assert!(coven_sync::DropboxFolderJournal::all(f.handle.test_database())
+        .await
+        .unwrap()
+        .is_empty());
+    f.fake.consumed();
+    f.handle.close().await.unwrap();
 }

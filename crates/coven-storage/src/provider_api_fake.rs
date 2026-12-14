@@ -1,4 +1,5 @@
-//! A provider API that answers each expected request in turn.
+//! A provider's account and folder API that answers each expected request in
+//! turn.
 
 use axum::{
     body::{Body, Bytes},
@@ -9,36 +10,45 @@ use axum::{
 use serde_json::Value;
 use std::{collections::VecDeque, sync::Arc};
 
-pub(super) struct Reply {
+/// One request the fake expects, and what it answers.
+pub struct Reply {
     method: &'static str,
     path: String,
     body: Option<Value>,
-    pub(super) value: Value,
+    /// The reply's JSON body.
+    pub value: Value,
     status: u16,
     token: usize,
 }
 impl Reply {
-    pub(super) fn new(method: &'static str, path: &str, body: Option<Value>, value: Value) -> Self {
+    /// Answer `value` to a `method` request at `path` carrying `body`, sent
+    /// with the first access token.
+    pub fn new(method: &'static str, path: &str, body: Option<Value>, value: Value) -> Self {
         Self { method, path: path.into(), body, value, status: 200, token: 0 }
     }
-    pub(super) fn status(mut self, status: u16) -> Self {
+    /// Answer with HTTP `status`.
+    pub fn status(mut self, status: u16) -> Self {
         self.status = status;
         self
     }
-    pub(super) fn token(mut self, token: usize) -> Self {
+    /// Expect the request to carry access token `token`.
+    pub fn token(mut self, token: usize) -> Self {
         self.token = token;
         self
     }
 }
-pub(super) struct Fake {
-    pub(super) url: String,
+/// The fake API, serving on a local port while it is held.
+pub struct ProviderApiFake {
+    /// The base URL to give the connector.
+    pub url: String,
     replies: Arc<std::sync::Mutex<VecDeque<Reply>>>,
     /// How many replies have been sent.
     sent: Arc<tokio::sync::watch::Sender<usize>>,
     task: tokio::task::JoinHandle<()>,
 }
-impl Fake {
-    pub(super) async fn new() -> Self {
+impl ProviderApiFake {
+    /// Start serving, expecting nothing yet.
+    pub async fn new() -> Self {
         let replies = Arc::new(std::sync::Mutex::new(VecDeque::<Reply>::new()));
         let sent = Arc::new(tokio::sync::watch::channel(0).0);
         let counted = sent.clone();
@@ -86,7 +96,7 @@ impl Fake {
         Self { url, replies, sent, task }
     }
     /// Wait until every expected reply has been asked for and sent.
-    pub(super) async fn drained(&self) {
+    pub async fn drained(&self) {
         let mut sent = self.sent.subscribe();
         let drained = sent.wait_for(|_| self.replies.lock().unwrap().is_empty());
         coven_foundation::clock::within(drained)
@@ -94,14 +104,16 @@ impl Fake {
             .expect("the provider requests are sent")
             .expect("the fake keeps its count");
     }
-    pub(super) fn expect(&self, reply: Reply) {
+    /// Expect `reply`'s request after those already expected.
+    pub fn expect(&self, reply: Reply) {
         self.replies.lock().unwrap().push_back(reply);
     }
-    pub(super) fn consumed(&self) {
+    /// Every expected request was sent.
+    pub fn consumed(&self) {
         assert!(self.replies.lock().unwrap().is_empty(), "provider requests were not sent");
     }
 }
-impl Drop for Fake {
+impl Drop for ProviderApiFake {
     fn drop(&mut self) {
         self.task.abort();
     }

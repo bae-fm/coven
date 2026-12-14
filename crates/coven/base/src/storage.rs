@@ -172,7 +172,7 @@ pub struct StorageConnections {
     /// credentials until it finishes (§11.6).
     keychain: Arc<coven_crypto::custody::StoreKeychain>,
     /// The new Dropbox folders being made, which hold no call lock (§20.3).
-    folder_creations: dropbox_folder::FolderCreations,
+    dropbox: Arc<dropbox_folder::DropboxFolders>,
     /// Where this session's storage setup stands (E5).
     setup: std::sync::Mutex<setup::SetupRun>,
     /// Wakes a setup checking the provider when the app cancels it.
@@ -217,6 +217,15 @@ impl StorageConnections {
             waits.clone(),
             state.clone(),
         );
+        let dropbox = Arc::new(dropbox_folder::DropboxFolders::new(
+            database.clone(),
+            keychain.clone(),
+            connector.clone(),
+            authentication.clone(),
+            waits.clone(),
+            clock.clone(),
+            clients.clone(),
+        ));
         Self {
             codes,
             expiry,
@@ -255,7 +264,7 @@ impl StorageConnections {
             #[cfg(any(test, feature = "test-utils"))]
             deletion_gate: std::sync::Mutex::new(None),
             keychain,
-            folder_creations: dropbox_folder::FolderCreations::new(),
+            dropbox,
             setup: std::sync::Mutex::new(match setup_finishing {
                 true => setup::SetupRun::Finishing,
                 false => setup::SetupRun::Idle,

@@ -17,7 +17,10 @@ use tokio::sync::Mutex;
 
 #[path = "memory_upload.rs"]
 mod memory_upload;
+#[path = "provider_api_fake.rs"]
+mod provider_api_fake;
 use memory_upload::Pending;
+pub use provider_api_fake::{ProviderApiFake, Reply};
 
 #[path = "memory_reads.rs"]
 mod memory_reads;

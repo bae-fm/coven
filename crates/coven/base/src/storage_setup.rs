@@ -601,7 +601,7 @@ impl StorageConnections {
         // (an absent entry succeeds).
         let deleted = self.keychain.delete_setup_credentials();
         // The picker is done with: no new Dropbox folder is waited for.
-        let folders_ended = self.end_folder_creations().await;
+        let folders_ended = self.dropbox.end().await;
         let released = self.close_live(live).await;
         let started = self.activate(live, sync, start).await;
         // Custody and provider are committed, and setup read the store to its

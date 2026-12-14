@@ -30,6 +30,8 @@ aws-smithy-async.workspace = true
 aws-smithy-runtime-api = { workspace = true, features = ["client", "http-1x"] }
 hex.workspace = true
 base64.workspace = true
+# The provider API fake other crates' tests serve.
+axum = { workspace = true, optional = true }
 
 # Desktop sign-in opens the system browser; iOS and Android apps present
 # the sign-in themselves.
@@ -60,7 +62,7 @@ tempfile.workspace = true
 tokio-rustls = { workspace = true, features = ["aws_lc_rs"] }
 
 [features]
-test-utils = ["coven-foundation/test-utils"]
+test-utils = ["coven-foundation/test-utils", "dep:axum"]
 # Development tools outside the sync protocol, such as emptying an S3 prefix
 # (api.md E14). Never needed by an app's release build.
 dev-tools = []

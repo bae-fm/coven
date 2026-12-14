@@ -5,11 +5,14 @@
 //! the store's call lock: a close stops it.
 
 use super::*;
+use crate::authentication::PendingSignIn;
 use coven_crypto::custody::StoreKeychain;
 use coven_database::StoreDatabase;
+use coven_foundation::clock::ClockRef;
 use coven_storage::providers::{
     DropboxName, DropboxShare, DropboxShareJob, DropboxSharedFolder, StorageFolder,
 };
+use coven_storage::Cooldown;
 use coven_sync::{DropboxFolderJournal, DropboxFolderStep};
 use std::collections::HashMap;
 
@@ -21,8 +24,20 @@ struct Stops {
     setups: u64,
 }
 
-/// The folders this session is making.
-pub(super) struct FolderCreations {
+/// The new Dropbox shared folders of one store: what making and following
+/// them takes, and the work doing so now. None of it needs the store's
+/// connection or its call lock.
+pub(super) struct DropboxFolders {
+    database: StoreDatabase,
+    /// Keeps the sign-in that follows a sharing job.
+    keychain: Arc<StoreKeychain>,
+    connector: Arc<dyn StorageConnector>,
+    /// The session's sign-in, which a new folder is made with.
+    authentication: Arc<PendingSignIn>,
+    cooldown: Arc<dyn Cooldown>,
+    clock: ClockRef,
+    /// The app's clients, which refresh a kept sign-in.
+    clients: Option<OAuthExchange>,
     stops: tokio::sync::watch::Sender<Stops>,
     /// Held shared by each piece of work while it runs, and alone by what
     /// stops them all.
@@ -32,7 +47,7 @@ pub(super) struct FolderCreations {
     names: std::sync::Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
     /// Held while the kept sign-in and the rows that need it change
     /// together.
-    sign_in: tokio::sync::Mutex<()>,
+    kept_sign_in: tokio::sync::Mutex<()>,
 }
 
 /// Why folder work stopped before its end.
@@ -41,13 +56,28 @@ enum Stopped {
     SetUp,
 }
 
-impl FolderCreations {
-    pub(super) fn new() -> Self {
+impl DropboxFolders {
+    pub(super) fn new(
+        database: StoreDatabase,
+        keychain: Arc<StoreKeychain>,
+        connector: Arc<dyn StorageConnector>,
+        authentication: Arc<PendingSignIn>,
+        cooldown: Arc<dyn Cooldown>,
+        clock: ClockRef,
+        clients: Option<OAuthExchange>,
+    ) -> Self {
         Self {
+            database,
+            keychain,
+            connector,
+            authentication,
+            cooldown,
+            clock,
+            clients,
             stops: tokio::sync::watch::channel(Stops::default()).0,
             running: Default::default(),
             names: Default::default(),
-            sign_in: Default::default(),
+            kept_sign_in: Default::default(),
         }
     }
 
@@ -77,7 +107,7 @@ impl FolderCreations {
         drop(self.running.write().await);
     }
 
-    fn name(&self, name: &str) -> Arc<tokio::sync::Mutex<()>> {
+    fn name_lock(&self, name: &str) -> Arc<tokio::sync::Mutex<()>> {
         lock_unpoisoned(&self.names).entry(name.to_lowercase()).or_default().clone()
     }
 }
@@ -114,14 +144,13 @@ pub async fn settle_opened_folders(
     Ok(OpenedFolders { jobs, sign_in })
 }
 
-impl StorageConnections {
+impl DropboxFolders {
     /// Make a folder named `name` at the top of the signed-in Dropbox and
     /// share it, or go on with the one this account already asked for.
-    pub async fn create_dropbox_shared_folder(
+    pub(super) async fn create(
         self: &Arc<Self>,
         name: &str,
     ) -> Result<StorageFolder, StorageSetupError> {
-        self.with_keys(|_| Ok(()))?;
         let (owner, name) = (self.clone(), name.to_owned());
         let creating = async move {
             let work = async {
@@ -131,11 +160,11 @@ impl StorageConnections {
                     let sign_in = held.as_ref().ok_or(OAuthError::Reauthorize(provider))?;
                     crate::authentication::held_auth(sign_in, provider)?
                 };
-                let one = owner.folder_creations.name(&name);
+                let one = owner.name_lock(&name);
                 let _one = one.lock().await;
                 Box::pin(owner.make_folder(&name, auth)).await
             };
-            match owner.folder_creations.run(work).await {
+            match owner.run(work).await {
                 Ok(made) => made,
                 Err(Stopped::Closed) => Err(KeyError::StoreClosed.into()),
                 Err(Stopped::SetUp) => Err(StorageSetupError::LocationChangeUnsupported),
@@ -158,7 +187,7 @@ impl StorageConnections {
         auth: ProviderAuth,
     ) -> Result<StorageFolder, StorageSetupError> {
         // The lookup refuses a name no folder can have before any request.
-        let found = self.connector.dropbox_name(name, auth.clone(), self.waits.clone()).await?;
+        let found = self.connector.dropbox_name(name, auth.clone(), self.cooldown.clone()).await?;
         let account = self.dropbox_account(auth.clone()).await?;
         let row = DropboxFolderJournal::find(&self.database, &account, name)
             .await
@@ -182,7 +211,7 @@ impl StorageConnections {
                     None => {
                         let found = self
                             .connector
-                            .dropbox_name(name, auth.clone(), self.waits.clone())
+                            .dropbox_name(name, auth.clone(), self.cooldown.clone())
                             .await?;
                         self.take_or_share(row, found, auth).await
                     }
@@ -234,7 +263,7 @@ impl StorageConnections {
         };
         let untouched = self
             .connector
-            .untouched_dropbox_folder(row.name(), &id, auth, self.waits.clone())
+            .untouched_dropbox_folder(row.name(), &id, auth, self.cooldown.clone())
             .await?;
         match untouched {
             Some(shared) => self.folder_made(row, shared).await,
@@ -251,8 +280,10 @@ impl StorageConnections {
         auth: ProviderAuth,
         first: bool,
     ) -> Result<StorageFolder, StorageSetupError> {
-        let shared =
-            self.connector.share_dropbox_folder(row.name(), auth.clone(), self.waits.clone()).await;
+        let shared = self
+            .connector
+            .share_dropbox_folder(row.name(), auth.clone(), self.cooldown.clone())
+            .await;
         match shared {
             Ok(DropboxShare::Shared(shared)) => self.folder_made(&mut row, shared).await,
             Ok(DropboxShare::Job(job)) => {
@@ -271,7 +302,7 @@ impl StorageConnections {
             Ok(DropboxShare::AlreadyShared) => {
                 let found = self
                     .connector
-                    .dropbox_name(row.name(), auth.clone(), self.waits.clone())
+                    .dropbox_name(row.name(), auth.clone(), self.cooldown.clone())
                     .await?;
                 match found {
                     DropboxName::Taken { shared_folder_id } => {
@@ -298,7 +329,7 @@ impl StorageConnections {
         auth: &ProviderAuth,
     ) -> Result<(), StorageSetupError> {
         let bytes = auth.credentials().encode()?;
-        let _kept = self.folder_creations.sign_in.lock().await;
+        let _kept = self.kept_sign_in.lock().await;
         self.keychain.set_dropbox_folder_credentials(&bytes)?;
         row.advance(&self.database, DropboxFolderStep::Job { job }).await.map_err(setup_error)
     }
@@ -313,7 +344,7 @@ impl StorageConnections {
         job: &str,
         auth: ProviderAuth,
     ) -> Result<Option<StorageFolder>, StorageSetupError> {
-        match self.connector.follow_dropbox_share(job, auth, self.waits.clone()).await? {
+        match self.connector.follow_dropbox_share(job, auth, self.cooldown.clone()).await? {
             DropboxShareJob::Shared(shared) => self.folder_made(row, shared).await.map(Some),
             DropboxShareJob::Failed(failure) => {
                 row.end(&self.database).await.map_err(setup_error)?;
@@ -345,7 +376,7 @@ impl StorageConnections {
 
     /// Delete the kept sign-in once no row has a job to follow.
     async fn forget_unneeded_sign_in(&self) -> Result<(), SyncError> {
-        let _kept = self.folder_creations.sign_in.lock().await;
+        let _kept = self.kept_sign_in.lock().await;
         let rows = DropboxFolderJournal::all(&self.database).await?;
         if !rows.iter().any(|row| matches!(row.step(), DropboxFolderStep::Job { .. })) {
             self.keychain.delete_dropbox_folder_credentials()?;
@@ -354,7 +385,7 @@ impl StorageConnections {
     }
 
     async fn dropbox_account(&self, auth: ProviderAuth) -> Result<String, StorageError> {
-        let account = self.connector.signed_in_account(auth, self.waits.clone()).await?;
+        let account = self.connector.signed_in_account(auth, self.cooldown.clone()).await?;
         account.id.ok_or_else(|| {
             StorageFailure::Protocol.with_source("Dropbox named no id for the signed-in account")
         })
@@ -364,7 +395,7 @@ impl StorageConnections {
     /// nobody waits for. A job Dropbox or its sign-in fails stays journaled
     /// for the next call that asks for the folder, or the next open; any
     /// other failure is a bug, which goes to the app's sink.
-    pub fn resume_folder_creations(self: &Arc<Self>, opened: OpenedFolders) {
+    pub(super) fn resume(self: &Arc<Self>, opened: OpenedFolders) {
         let OpenedFolders { jobs, sign_in } = opened;
         for row in jobs {
             let bytes = sign_in
@@ -373,7 +404,7 @@ impl StorageConnections {
             let owner = self.clone();
             let resuming = async move {
                 let work = Box::pin(owner.resume_folder(row, bytes));
-                match owner.folder_creations.run(work).await {
+                match owner.run(work).await {
                     Ok(resumed) => resumed.or_else(left_journaled),
                     Err(Stopped::Closed | Stopped::SetUp) => Ok(()),
                 }
@@ -424,7 +455,7 @@ impl StorageConnections {
             );
             return Ok(());
         }
-        let one = self.folder_creations.name(row.name());
+        let one = self.name_lock(row.name());
         let _one = one.lock().await;
         // A call may have gone on with the row meanwhile.
         let row = DropboxFolderJournal::find(&self.database, &account, row.name())
@@ -441,14 +472,31 @@ impl StorageConnections {
 
     /// A storage setup committed: stop making folders, end every folder's
     /// row, and delete the sign-in kept for them.
-    pub(super) async fn end_folder_creations(&self) -> Result<(), SyncError> {
-        self.folder_creations.stops.send_modify(|stops| stops.setups += 1);
-        let _stopped = self.folder_creations.running.write().await;
+    pub(super) async fn end(&self) -> Result<(), SyncError> {
+        self.stops.send_modify(|stops| stops.setups += 1);
+        let _stopped = self.running.write().await;
         for row in DropboxFolderJournal::all(&self.database).await? {
             row.end(&self.database).await?;
         }
         self.keychain.delete_dropbox_folder_credentials()?;
         Ok(())
+    }
+}
+
+impl StorageConnections {
+    /// Make a folder named `name` at the top of the signed-in Dropbox and
+    /// share it, or go on with the one this account already asked for.
+    pub async fn create_dropbox_shared_folder(
+        &self,
+        name: &str,
+    ) -> Result<StorageFolder, StorageSetupError> {
+        self.with_keys(|_| Ok(()))?;
+        self.dropbox.create(name).await
+    }
+
+    /// Follow the sharing jobs the store opened with.
+    pub fn resume_folder_creations(&self, opened: OpenedFolders) {
+        self.dropbox.resume(opened)
     }
 }
 
@@ -478,3 +526,7 @@ fn left_journaled(error: StorageSetupError) -> Result<(), StorageSetupError> {
 fn name_taken() -> StorageSetupError {
     StorageFailure::AlreadyExists.with_source("the Dropbox folder name is already taken").into()
 }
+
+#[cfg(test)]
+#[path = "storage_dropbox_folder_tests.rs"]
+mod tests;
