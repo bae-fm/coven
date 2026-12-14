@@ -246,14 +246,20 @@ async fn a_new_folder_is_made_shared_and_given_as_a_setup_location() {
     f.fake.consumed();
 }
 
-#[tokio::test]
-async fn a_retry_after_a_lost_share_reply_takes_the_folder_it_made() {
+/// Ana asked for the folder, and the reply to its share request was lost.
+async fn after_a_lost_share_reply() -> Fixture {
     let f = Fixture::new().await;
     for reply in [name_is_free(), account("dbid:ana"), share_reply_lost()] {
         f.fake.expect(reply);
     }
     let lost = failure(f.folders.create(NAME).await.unwrap_err());
     assert_eq!(lost.failure(), StorageFailure::Network);
+    f
+}
+
+#[tokio::test]
+async fn a_retry_after_a_lost_share_reply_takes_the_folder_it_made() {
+    let f = after_a_lost_share_reply().await;
     for reply in [
         name_holds_shared_folder(),
         account("dbid:ana"),
@@ -266,49 +272,61 @@ async fn a_retry_after_a_lost_share_reply_takes_the_folder_it_made() {
     f.fake.consumed();
 }
 
-/// A name taken by a folder that isn't this creation's is refused: with
-/// nothing journaled, any folder; after a lost reply, one that isn't shared,
-/// one another account owns, one that holds anything, and one another
-/// account asked for.
-#[tokio::test]
-async fn a_name_taken_by_someone_elses_folder_is_refused() {
-    let unshared = || {
-        rpc(
-            "/files/get_metadata",
-            json!({"path":"/Household"}),
-            json!({".tag":"folder","name":NAME,"id":"id:household"}),
-        )
-    };
-    let refused = |error: StorageSetupError| {
-        assert_eq!(failure(error).failure(), StorageFailure::AlreadyExists)
-    };
-    let f = Fixture::new().await;
-    f.fake.expect(name_holds_shared_folder());
-    f.fake.expect(account("dbid:ana"));
-    refused(f.folders.create(NAME).await.unwrap_err());
-    for reply in [name_is_free(), account("dbid:ana"), share_reply_lost()] {
+/// Asking for the folder is refused as taken, where Dropbox finds `holds` at
+/// the name, signs the request in as `account_id` and answers `checks` about
+/// the folder there.
+async fn refused_as_taken(f: &Fixture, holds: Reply, account_id: &str, checks: Vec<Reply>) {
+    for reply in [holds, account(account_id)].into_iter().chain(checks) {
         f.fake.expect(reply);
     }
-    f.folders.create(NAME).await.unwrap_err();
-    for taken in [
-        vec![unshared()],
-        vec![name_holds_shared_folder(), folder_access("editor")],
-        vec![
-            name_holds_shared_folder(),
-            folder_access("owner"),
-            folder_holds(json!([{".tag":"file","name":"notes.txt"}])),
-        ],
-    ] {
-        let mut taken = taken.into_iter();
-        f.fake.expect(taken.next().unwrap());
-        f.fake.expect(account("dbid:ana"));
-        taken.for_each(|reply| f.fake.expect(reply));
-        refused(f.folders.create(NAME).await.unwrap_err());
-    }
-    f.fake.expect(name_holds_shared_folder());
-    f.fake.expect(account("dbid:ben"));
-    refused(f.folders.create(NAME).await.unwrap_err());
+    let taken = failure(f.folders.create(NAME).await.unwrap_err());
+    assert_eq!(taken.failure(), StorageFailure::AlreadyExists);
     f.fake.consumed();
+}
+
+/// A name taken by a folder that isn't this creation's is refused: with
+/// nothing journaled, any folder.
+#[tokio::test]
+async fn a_taken_name_with_nothing_journaled_is_refused() {
+    let f = Fixture::new().await;
+    refused_as_taken(&f, name_holds_shared_folder(), "dbid:ana", vec![]).await;
+}
+
+/// After a lost reply, a folder that isn't shared is not this creation's.
+#[tokio::test]
+async fn a_taken_name_holding_an_unshared_folder_is_refused() {
+    let f = after_a_lost_share_reply().await;
+    let unshared = rpc(
+        "/files/get_metadata",
+        json!({"path":"/Household"}),
+        json!({".tag":"folder","name":NAME,"id":"id:household"}),
+    );
+    refused_as_taken(&f, unshared, "dbid:ana", vec![]).await;
+}
+
+/// After a lost reply, a folder another account owns is not this creation's.
+#[tokio::test]
+async fn a_taken_name_holding_anothers_folder_is_refused() {
+    let f = after_a_lost_share_reply().await;
+    let checks = vec![folder_access("editor")];
+    refused_as_taken(&f, name_holds_shared_folder(), "dbid:ana", checks).await;
+}
+
+/// After a lost reply, a folder that holds anything is not this creation's.
+#[tokio::test]
+async fn a_taken_name_holding_a_folder_with_files_is_refused() {
+    let f = after_a_lost_share_reply().await;
+    let checks =
+        vec![folder_access("owner"), folder_holds(json!([{".tag":"file","name":"notes.txt"}]))];
+    refused_as_taken(&f, name_holds_shared_folder(), "dbid:ana", checks).await;
+}
+
+/// After a lost reply, another account than the one that asked takes no
+/// folder.
+#[tokio::test]
+async fn a_taken_name_asked_for_by_another_account_is_refused() {
+    let f = after_a_lost_share_reply().await;
+    refused_as_taken(&f, name_holds_shared_folder(), "dbid:ben", vec![]).await;
 }
 
 /// A job Dropbox reports failed made nothing: its journal and kept sign-in

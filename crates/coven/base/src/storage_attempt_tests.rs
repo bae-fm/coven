@@ -372,23 +372,32 @@ async fn an_unanswered_failure_is_offline() {
     f.attempts.end().await.unwrap();
 }
 
+/// `failure`, which only new credentials clear, is not tried again by time or
+/// by another start.
+async fn waits_for_new_credentials(failure: StorageFailure) {
+    let f = Fixture::new().await;
+    f.fail_next(storage(failure));
+    f.start().await.unwrap();
+    f.last_pass(failed).await;
+    assert!(f.wait().await.is_none());
+    f.advance(Duration::from_secs(600));
+    f.start().await.unwrap();
+    f.attempts.parked().await;
+    assert_eq!(f.connections(), 1, "{failure:?} must not retry by time or repeated start");
+    // New credentials are a new connection to try.
+    f.waits.connection_changed();
+    f.connected().await;
+    f.attempts.end().await.unwrap();
+}
+
 #[tokio::test]
-async fn failures_only_new_credentials_clear_wait_for_them_without_timers() {
-    for failure in [StorageFailure::Authentication, StorageFailure::Protocol] {
-        let f = Fixture::new().await;
-        f.fail_next(storage(failure));
-        f.start().await.unwrap();
-        f.last_pass(failed).await;
-        assert!(f.wait().await.is_none());
-        f.advance(Duration::from_secs(600));
-        f.start().await.unwrap();
-        f.attempts.parked().await;
-        assert_eq!(f.connections(), 1, "{failure:?} must not retry by time or repeated start");
-        // New credentials are a new connection to try.
-        f.waits.connection_changed();
-        f.connected().await;
-        f.attempts.end().await.unwrap();
-    }
+async fn an_authentication_failure_waits_for_new_credentials_without_a_timer() {
+    waits_for_new_credentials(StorageFailure::Authentication).await;
+}
+
+#[tokio::test]
+async fn a_protocol_failure_waits_for_new_credentials_without_a_timer() {
+    waits_for_new_credentials(StorageFailure::Protocol).await;
 }
 
 #[tokio::test]

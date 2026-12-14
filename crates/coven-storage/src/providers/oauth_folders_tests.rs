@@ -229,30 +229,62 @@ async fn a_taken_onedrive_name_keeps_the_native_cause_and_is_never_renamed_or_re
     fake.consumed();
 }
 
-/// Dropbox lists its shared folders in pages; a cursor that repeats, a link
-/// back to a page or to another origin, and an item the reply leaves
-/// incomplete each fail the whole listing.
-#[tokio::test]
-async fn incomplete_or_cyclic_listings_fail_without_returning_a_partial_choice() {
+/// A listing that cannot be read whole fails, and returns no folders.
+fn refused(listed: Result<Vec<StorageFolder>, StorageError>) {
+    assert_eq!(listed.unwrap_err().failure(), StorageFailure::Protocol);
+}
+
+/// The OneDrive listing whose page is `page`, given the API's URL, fails.
+async fn onedrive_page_is_refused(page: impl FnOnce(&str) -> Value) {
     let fake = ProviderApiFake::new().await;
-    let one_drive = folders(&fake, OAuthAccess::OneDrive);
-    let refused = |listed: Result<Vec<StorageFolder>, StorageError>| {
-        assert_eq!(listed.unwrap_err().failure(), StorageFailure::Protocol);
-    };
-    for link in [format!("{}{CHILDREN}", fake.url), "http://127.0.0.1:1/steal-token".into()] {
-        fake.expect(get(CHILDREN, json!({"value":[item("one","One")],"@odata.nextLink":link})));
-        refused(one_drive.onedrive_folders(&drive("root")).await);
-    }
-    for invalid in [
-        json!({"id":" ","name":"Invalid id","folder":{}}),
-        json!({"name":"Missing id","folder":{}}),
-        json!({"id":"both","name":"Both","folder":{},"file":{}}),
-        json!({"id":"bad","name":"Bad","folder":false}),
-    ] {
-        fake.expect(get(CHILDREN, json!({"value":[invalid]})));
-        refused(one_drive.onedrive_folders(&drive("root")).await);
-    }
-    let dropbox = folders(&fake, DROPBOX);
+    fake.expect(get(CHILDREN, page(&fake.url)));
+    refused(folders(&fake, OAuthAccess::OneDrive).onedrive_folders(&drive("root")).await);
+    fake.consumed();
+}
+
+fn linked_to(link: String) -> Value {
+    json!({"value":[item("one","One")],"@odata.nextLink":link})
+}
+
+#[tokio::test]
+async fn a_next_link_back_to_a_page_fails_the_listing() {
+    onedrive_page_is_refused(|url| linked_to(format!("{url}{CHILDREN}"))).await;
+}
+
+#[tokio::test]
+async fn a_next_link_to_another_origin_fails_the_listing() {
+    onedrive_page_is_refused(|_| linked_to("http://127.0.0.1:1/steal-token".into())).await;
+}
+
+#[tokio::test]
+async fn an_item_with_a_blank_id_fails_the_listing() {
+    onedrive_page_is_refused(|_| json!({"value":[{"id":" ","name":"Invalid id","folder":{}}]}))
+        .await;
+}
+
+#[tokio::test]
+async fn an_item_without_an_id_fails_the_listing() {
+    onedrive_page_is_refused(|_| json!({"value":[{"name":"Missing id","folder":{}}]})).await;
+}
+
+#[tokio::test]
+async fn an_item_that_is_both_folder_and_file_fails_the_listing() {
+    onedrive_page_is_refused(
+        |_| json!({"value":[{"id":"both","name":"Both","folder":{},"file":{}}]}),
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn an_item_whose_folder_is_no_object_fails_the_listing() {
+    onedrive_page_is_refused(|_| json!({"value":[{"id":"bad","name":"Bad","folder":false}]})).await;
+}
+
+/// Dropbox lists its shared folders in pages, so a cursor that repeats would
+/// never end the listing.
+#[tokio::test]
+async fn a_repeated_dropbox_cursor_fails_the_listing() {
+    let fake = ProviderApiFake::new().await;
     fake.expect(post(
         "/sharing/list_folders",
         json!({}),
@@ -263,14 +295,26 @@ async fn incomplete_or_cyclic_listings_fail_without_returning_a_partial_choice()
         json!({"cursor":"repeat"}),
         json!({"entries":[],"cursor":"repeat"}),
     ));
-    refused(dropbox.dropbox_shared_folders().await);
-    for invalid in
-        [json!({"entries":[{"name":"Missing namespace"}]}), json!({"entries":[],"cursor":false})]
-    {
-        fake.expect(post("/sharing/list_folders", json!({}), invalid));
-        refused(dropbox.dropbox_shared_folders().await);
-    }
+    refused(folders(&fake, DROPBOX).dropbox_shared_folders().await);
     fake.consumed();
+}
+
+/// The Dropbox listing whose first page is `page` fails.
+async fn dropbox_page_is_refused(page: Value) {
+    let fake = ProviderApiFake::new().await;
+    fake.expect(post("/sharing/list_folders", json!({}), page));
+    refused(folders(&fake, DROPBOX).dropbox_shared_folders().await);
+    fake.consumed();
+}
+
+#[tokio::test]
+async fn a_dropbox_entry_without_a_namespace_fails_the_listing() {
+    dropbox_page_is_refused(json!({"entries":[{"name":"Missing namespace"}]})).await;
+}
+
+#[tokio::test]
+async fn a_dropbox_cursor_that_is_not_text_fails_the_listing() {
+    dropbox_page_is_refused(json!({"entries":[],"cursor":false})).await;
 }
 
 #[tokio::test]

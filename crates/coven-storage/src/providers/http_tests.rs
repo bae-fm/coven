@@ -830,22 +830,29 @@ async fn the_signed_in_account_is_trimmed_and_lowercase() {
     }
 }
 
-/// A OneDrive account with no mail address, absent or null, is named by its
-/// principal name.
+/// A OneDrive account that replies `me`, with no mail address, is named by
+/// its principal name.
+async fn named_by_the_principal_name(me: serde_json::Value) {
+    let server = TestServer::new(Router::new().fallback(move || {
+        let me = me.clone();
+        async move { crate::providers::tests::json(me) }
+    }))
+    .await;
+    let session = crate::providers::tests::session(CloudProvider::OneDrive);
+    assert_eq!(session.account_at(&server.url).await.unwrap(), "ana@example.com");
+}
+
+#[tokio::test]
+async fn onedrive_uses_the_principal_name_when_mail_is_null() {
+    named_by_the_principal_name(
+        serde_json::json!({"mail": null, "userPrincipalName": "ANA@example.com"}),
+    )
+    .await;
+}
+
 #[tokio::test]
 async fn onedrive_uses_the_principal_name_when_mail_is_absent() {
-    for value in [
-        serde_json::json!({"mail": null, "userPrincipalName": "ANA@example.com"}),
-        serde_json::json!({"userPrincipalName": "ANA@example.com"}),
-    ] {
-        let server = TestServer::new(Router::new().fallback(move || {
-            let value = value.clone();
-            async move { crate::providers::tests::json(value) }
-        }))
-        .await;
-        let session = crate::providers::tests::session(CloudProvider::OneDrive);
-        assert_eq!(session.account_at(&server.url).await.unwrap(), "ana@example.com");
-    }
+    named_by_the_principal_name(serde_json::json!({"userPrincipalName": "ANA@example.com"})).await;
 }
 
 /// A Graph page's next link: none on the last page, and anything but
