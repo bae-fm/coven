@@ -206,12 +206,12 @@ impl MemoryProvider {
             if std::mem::replace(&mut state.faults.expire_uploads, false) {
                 state.uploads.clear();
             }
-            let failure = if state.faults.fail_next > 0 {
+            let fails_next = state.faults.fail_next > 0;
+            if fails_next {
                 state.faults.fail_next -= 1;
-                Some((state.faults.failure, state.faults.response, state.faults.retry_after))
-            } else {
-                None
-            };
+            }
+            let failure = (fails_next || state.faults.refuse_writes && request.writes())
+                .then(|| (state.faults.failure, state.faults.response, state.faults.retry_after));
             let (barrier, gate) = match &request {
                 MemoryRequest::Create(_) => {
                     (state.creation_barrier.clone(), state.creation_gate.clone())

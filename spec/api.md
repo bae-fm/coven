@@ -915,6 +915,8 @@ pub enum TestStoreError {
 /// storage's do: a test process builds a state once and copies it for each test.
 /// Faults and BodyFailure inject request and response-body failures, and
 /// MemoryRequest records the attempted calls. Storage supplies reads and listings.
+/// While Faults::refuse_writes is set, each call that would change what the
+/// storage holds fails and reads go through.
 /// hold_creations, gate_creations, gate_parts and gate_reads take the test's
 /// barrier or semaphore, which holds each create, part or read until the test
 /// releases it.

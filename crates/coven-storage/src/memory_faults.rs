@@ -10,6 +10,10 @@ use std::time::Duration;
 pub struct Faults {
     /// Fail this many calls before doing their work.
     pub fail_next: usize,
+    /// Fail every call that changes what storage holds, as `fail_next` fails
+    /// a call, for as long as this is set: reads, listings and status calls
+    /// go through.
+    pub refuse_writes: bool,
     /// Refuse this many file uploads as they start, each with `failure`,
     /// `response` and `retry_after` as `fail_next` fails a call: a file's
     /// single create, or the call beginning its multipart upload. Nothing is
@@ -108,6 +112,7 @@ impl Faults {
     pub fn none() -> Self {
         Self {
             fail_next: 0,
+            refuse_writes: false,
             refuse_file_uploads: 0,
             panic_file_uploads: 0,
             read_panics: BTreeSet::new(),

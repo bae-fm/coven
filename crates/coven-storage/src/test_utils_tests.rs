@@ -45,6 +45,23 @@ async fn failed_status_is_not_absence_and_says_whether_storage_answered() {
     }
 }
 #[tokio::test]
+async fn refused_writes_change_nothing_while_reads_go_through() {
+    let storage = MemoryStorage::builder().build().unwrap();
+    let held = ObjectPath::floor(STORE_ID);
+    let refused = ObjectPath::device_gone(STORE_ID, DEVICE);
+    storage.create(&held, b"held").await.unwrap();
+    storage.set_faults(Faults { refuse_writes: true, ..Faults::none() }).await;
+    for _ in 0..2 {
+        let error = storage.create(&refused, b"refused").await.unwrap_err();
+        assert_eq!(error.failure(), StorageFailure::Network);
+        assert_eq!(storage.delete(&held).await.unwrap_err().failure(), StorageFailure::Network);
+    }
+    assert_eq!(storage.read(&held).await.unwrap(), b"held");
+    assert_eq!(storage.status(&refused).await.unwrap(), None);
+    storage.set_faults(Faults::none()).await;
+    storage.create(&refused, b"written").await.unwrap();
+}
+#[tokio::test]
 async fn memory_conforms() {
     for config in std::iter::once(config()).chain(sharing_configs()) {
         let clock = Arc::new(coven_foundation::clock::FixedClock::new(std::time::UNIX_EPOCH));
