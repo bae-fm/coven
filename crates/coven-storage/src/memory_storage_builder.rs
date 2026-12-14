@@ -84,24 +84,19 @@ impl MemoryStorageBuilder {
         if single_limit == 0 || part_size == 0 {
             return Err(StorageFailure::InvalidPart.into());
         }
-        Ok(MemoryStorage::from_memory(Arc::new(MemoryProvider {
-            config,
-            online: Arc::new(std::sync::atomic::AtomicBool::new(true)),
-            single_limit,
-            part_size,
-            independent_parts,
-            whole_part_reads,
-            listing_page,
-            requests: Arc::new(tokio::sync::watch::channel(0).0),
-            request_trace: Arc::new(std::sync::Mutex::new(Vec::new())),
-            active_requests: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
-            peak_requests: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
+        Ok(MemoryStorage::from_memory(Arc::new(MemoryProvider::new_connection(
+            super::copy::MemoryChoices {
+                config,
+                single_limit,
+                part_size,
+                independent_parts,
+                whole_part_reads,
+                listing_page,
+                account: Account::Owner,
+            },
             clock,
-            tokens: Arc::new(Mutex::new(None)),
-            s3_key: Arc::new(Mutex::new(None)),
-            account: Account::Owner,
-            state: Arc::new(Mutex::new(MemoryState::new())),
-        })))
+            Arc::new(Mutex::new(MemoryState::new())),
+        ))))
     }
 }
 

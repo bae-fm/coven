@@ -1,21 +1,28 @@
 //! A copy of what a memory storage durably holds, as plain data, which a test
 //! process takes of a state it built once and builds a storage from for each
-//! test that starts from it, and another connection to a memory storage's
-//! objects.
+//! test that starts from it, and the new connections to a memory storage's
+//! objects that a built storage, a copy and another device start with.
 use super::*;
 
-/// What a memory storage durably holds, with its location and transfer
-/// choices (`MemoryStorage::copy`): its objects, its uploads in progress, the
+/// What every connection to a memory storage keeps as it is: its location,
+/// its transfer choices and the account it acts as.
+#[derive(Clone)]
+pub(super) struct MemoryChoices {
+    pub(super) config: StorageConfig,
+    pub(super) single_limit: u64,
+    pub(super) part_size: usize,
+    pub(super) independent_parts: bool,
+    pub(super) whole_part_reads: bool,
+    pub(super) listing_page: usize,
+    pub(super) account: Account,
+}
+
+/// What a memory storage durably holds, with its choices
+/// (`MemoryStorage::copy`): its objects, its uploads in progress, the
 /// accounts it gives access to and the access it retained, its folder's name
 /// and location marker, and the id its next object or upload takes.
 pub(super) struct MemoryCopy {
-    config: StorageConfig,
-    single_limit: u64,
-    part_size: usize,
-    independent_parts: bool,
-    whole_part_reads: bool,
-    listing_page: usize,
-    account: Account,
+    choices: MemoryChoices,
     location_marker: Option<Vec<u8>>,
     folder_name: String,
     objects: BTreeMap<ObjectPath, Object>,
@@ -28,7 +35,7 @@ pub(super) struct MemoryCopy {
 impl MemoryCopy {
     /// The location of the storage this copy was taken of.
     pub(super) fn config(&self) -> &StorageConfig {
-        &self.config
+        &self.choices.config
     }
 }
 
@@ -38,13 +45,7 @@ impl MemoryStorage {
         let provider = &self.provider;
         let state = provider.state.lock().await;
         MemoryCopy {
-            config: provider.config.clone(),
-            single_limit: provider.single_limit,
-            part_size: provider.part_size,
-            independent_parts: provider.independent_parts,
-            whole_part_reads: provider.whole_part_reads,
-            listing_page: provider.listing_page,
-            account: provider.account.clone(),
+            choices: provider.choices(),
             location_marker: state.location_marker.clone(),
             folder_name: state.folder_name.clone(),
             objects: state.objects.held().clone(),
@@ -70,41 +71,69 @@ impl MemoryStorage {
             retained_access: copy.retained_access.clone(),
             ..MemoryState::new()
         };
-        Self::from_memory(Arc::new(MemoryProvider {
-            config: copy.config.clone(),
-            online: Arc::new(std::sync::atomic::AtomicBool::new(true)),
-            single_limit: copy.single_limit,
-            part_size: copy.part_size,
-            independent_parts: copy.independent_parts,
-            whole_part_reads: copy.whole_part_reads,
-            listing_page: copy.listing_page,
-            requests: Arc::new(tokio::sync::watch::channel(0).0),
-            request_trace: Arc::new(std::sync::Mutex::new(Vec::new())),
-            active_requests: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
-            peak_requests: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
-            account: copy.account.clone(),
+        Self::from_memory(Arc::new(MemoryProvider::new_connection(
+            copy.choices.clone(),
             clock,
-            tokens: Arc::new(Mutex::new(None)),
-            s3_key: Arc::new(Mutex::new(None)),
-            state: Arc::new(Mutex::new(state)),
-        }))
+            Arc::new(Mutex::new(state)),
+        )))
     }
 }
 
 impl MemoryProvider {
-    /// Another connection to this provider's location and objects, with its
-    /// own network, sign-in and requests, each as a new storage's starts:
-    /// another device's (`MemoryStorage::for_device`).
-    pub(super) fn another_connection(&self) -> Self {
+    /// A connection with `choices` to the objects of `state`, timed by
+    /// `clock`, whose network, sign-in and requests each start as a new
+    /// storage's do.
+    pub(super) fn new_connection(
+        choices: MemoryChoices,
+        clock: ClockRef,
+        state: Arc<Mutex<MemoryState>>,
+    ) -> Self {
+        let MemoryChoices {
+            config,
+            single_limit,
+            part_size,
+            independent_parts,
+            whole_part_reads,
+            listing_page,
+            account,
+        } = choices;
         Self {
+            config,
             online: Arc::new(std::sync::atomic::AtomicBool::new(true)),
-            tokens: Arc::new(Mutex::new(None)),
-            s3_key: Arc::new(Mutex::new(None)),
+            single_limit,
+            part_size,
+            independent_parts,
+            whole_part_reads,
+            listing_page,
             requests: Arc::new(tokio::sync::watch::channel(0).0),
             request_trace: Arc::new(std::sync::Mutex::new(Vec::new())),
             active_requests: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
             peak_requests: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
-            ..self.clone()
+            account,
+            clock,
+            tokens: Arc::new(Mutex::new(None)),
+            s3_key: Arc::new(Mutex::new(None)),
+            state,
+        }
+    }
+
+    /// Another connection to this provider's location and objects, with its
+    /// own network, sign-in and requests, each as a new storage's starts:
+    /// another device's (`MemoryStorage::for_device`).
+    pub(super) fn another_connection(&self) -> Self {
+        Self::new_connection(self.choices(), self.clock.clone(), self.state.clone())
+    }
+
+    /// This connection's location, transfer choices and account.
+    fn choices(&self) -> MemoryChoices {
+        MemoryChoices {
+            config: self.config.clone(),
+            single_limit: self.single_limit,
+            part_size: self.part_size,
+            independent_parts: self.independent_parts,
+            whole_part_reads: self.whole_part_reads,
+            listing_page: self.listing_page,
+            account: self.account.clone(),
         }
     }
 }
