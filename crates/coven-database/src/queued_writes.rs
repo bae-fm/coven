@@ -40,7 +40,7 @@ pub(crate) fn stage(
             }
             let audience = part.audience.clone();
             let ignored = crate::download_stage::ignored(db, &header.header, &audience)?;
-            crate::download_stream::visit_part::<DbError>(
+            coven_format::write_stream::visit_part::<DbError>(
                 part,
                 |chunk| {
                     let bytes =

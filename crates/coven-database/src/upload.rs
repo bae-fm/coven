@@ -161,7 +161,7 @@ impl UploadParts<'_> {
         for (index, (header, mut bytes)) in self.clone().enumerate() {
             let hasher = hasher(index, &header)?;
             let mut builder = coven_format::authorship::RootBuilder::new(&hasher);
-            crate::download_stream::visit_part::<E>(
+            coven_format::write_stream::visit_part::<E>(
                 header,
                 |chunk| {
                     let plain = bytes.next().ok_or(DbError::DamagedDatabase)??;

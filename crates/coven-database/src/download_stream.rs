@@ -3,9 +3,8 @@
 use crate::sqlite::StoreSql;
 use crate::store_call::StoreCall;
 use crate::SnapshotError;
-use coven_format::chunks::CHUNK_SIZE;
 use coven_format::dismissal::WriteFrame;
-use coven_format::write_stream::{PartDecoder, WriteHeaderFrame};
+use coven_format::write_stream::{visit_part, WriteHeaderFrame};
 use std::io::Read;
 
 /// A checked write header and its audience streams. The database commits only
@@ -313,27 +312,4 @@ pub(crate) fn read_part<R: Read, E: From<SnapshotError> + From<coven_format::Err
             Err(error) => return Err(SnapshotError::Read(error).into()),
         }
     }
-}
-
-/// Visit a part from either an I/O stream or the upload queue's SQLite BLOB.
-/// The source fills each requested chunk exactly; the decoder checks framing,
-/// ordering, audience and record count before completing the part.
-pub(crate) fn visit_part<E: From<coven_format::Error>>(
-    header: coven_format::write_stream::PartHeader,
-    mut read_chunk: impl FnMut(&mut [u8]) -> Result<(), E>,
-    mut consume: impl FnMut(WriteFrame) -> Result<(), E>,
-) -> Result<(), E> {
-    let mut left = header.plaintext_length;
-    let mut decoder = PartDecoder::new(header)?;
-    let mut chunk = [0; CHUNK_SIZE];
-    while left > 0 {
-        let length = left.min(CHUNK_SIZE as u64) as usize;
-        read_chunk(&mut chunk[..length])?;
-        for frame in decoder.chunk(&chunk[..length])? {
-            consume(frame)?;
-        }
-        left -= length as u64;
-    }
-    decoder.finish()?;
-    Ok(())
 }

@@ -274,6 +274,29 @@ impl PartDecoder {
     }
 }
 
+/// Visit a part from either an I/O stream or the upload queue's SQLite BLOB.
+/// The source fills each requested chunk exactly; the decoder checks framing,
+/// ordering, audience and record count before completing the part.
+pub fn visit_part<E: From<Error>>(
+    header: PartHeader,
+    mut read_chunk: impl FnMut(&mut [u8]) -> Result<(), E>,
+    mut consume: impl FnMut(WriteFrame) -> Result<(), E>,
+) -> Result<(), E> {
+    let mut left = header.plaintext_length;
+    let mut decoder = PartDecoder::new(header)?;
+    let mut chunk = [0; CHUNK_SIZE];
+    while left > 0 {
+        let length = left.min(CHUNK_SIZE as u64) as usize;
+        read_chunk(&mut chunk[..length])?;
+        for frame in decoder.chunk(&chunk[..length])? {
+            consume(frame)?;
+        }
+        left -= length as u64;
+    }
+    decoder.finish()?;
+    Ok(())
+}
+
 /// Decode a plaintext upload-queue value into the database's in-memory write.
 /// Stream consumers can instead use [`WriteHeaderFrame`] and [`PartDecoder`].
 #[cfg(any(test, feature = "test-utils"))]
