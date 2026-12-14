@@ -68,19 +68,19 @@ fn bytes_that_are_no_64_bit_mach_o_header_have_no_size() {
     assert_eq!(mach_o::headers_size(&headers[..mach_o::HEADER_SIZE]), None);
 }
 
-/// An ELF note, padded to `align`.
+/// An ELF note in a segment aligned to `align`: its header and name, padded
+/// to `align`, then its description, padded to `align`.
 fn note(name: &[u8], kind: u32, description: &[u8], align: usize) -> Vec<u8> {
-    let pad = |bytes: &[u8]| {
-        let mut padded = bytes.to_vec();
-        padded.resize(bytes.len().next_multiple_of(align), 0);
-        padded
+    let pad = |mut bytes: Vec<u8>| {
+        bytes.resize(bytes.len().next_multiple_of(align), 0);
+        bytes
     };
-    let sizes = words(&[
+    let header = words(&[
         u32::try_from(name.len()).unwrap(),
         u32::try_from(description.len()).unwrap(),
         kind,
     ]);
-    [sizes, pad(name), pad(description)].concat()
+    [pad([header, name.to_vec()].concat()), pad(description.to_vec())].concat()
 }
 
 const BUILD_ID: [u8; 20] = [9; 20];
@@ -102,8 +102,25 @@ fn an_elf_image_s_build_id_is_its_gnu_build_id_note_s() {
 }
 
 #[test]
-fn notes_aligned_to_8_pad_each_name_and_description_to_8() {
+fn notes_aligned_to_8_pad_each_header_and_name_and_each_description_to_8() {
     assert_eq!(elf::gnu_build_id(&notes_with_a_build_id(8), 8), Some(&BUILD_ID[..]));
+}
+
+/// Two notes in a segment aligned to 8, at the offsets a linker writes them:
+/// GNU's property note, whose description starts at byte 16, after the
+/// 12-byte header and the 4-byte name, and then the build id's note at byte
+/// 32, whose description starts at byte 48.
+#[test]
+fn a_note_s_description_in_a_segment_aligned_to_8_starts_after_its_header_and_name() {
+    let mut notes = vec![0; 72];
+    let mut put = |at: usize, bytes: &[u8]| notes[at..at + bytes.len()].copy_from_slice(bytes);
+    put(0, &words(&[4, 16, 5]));
+    put(12, b"GNU\0");
+    put(16, &[1; 16]);
+    put(32, &words(&[4, 20, 3]));
+    put(44, b"GNU\0");
+    put(48, &BUILD_ID);
+    assert_eq!(elf::gnu_build_id(&notes, 8), Some(&BUILD_ID[..]));
 }
 
 #[test]
