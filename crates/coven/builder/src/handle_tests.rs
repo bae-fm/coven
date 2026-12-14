@@ -317,6 +317,10 @@ async fn closed_storage_calls_keep_their_public_errors_on_every_clone() {
         Err(StoreKeyUnlockError::SecureStorage(KeyError::StoreClosed))
     ));
     assert!(matches!(handle.forget_store_keys().await, Err(KeyError::StoreClosed)));
+    assert!(matches!(
+        handle.onedrive_root().await,
+        Err(StorageSetupError::SecureStorage(KeyError::StoreClosed))
+    ));
 }
 
 /// Members and circles come from the committed replay: a handle with no

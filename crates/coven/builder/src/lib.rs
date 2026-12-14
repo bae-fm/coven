@@ -184,8 +184,6 @@ use coven_storage::providers::OAuthClients;
 use coven_storage::providers::OAuthError;
 use coven_storage::providers::OAuthPresenter;
 #[cfg(test)]
-use coven_storage::providers::ProviderResponse;
-#[cfg(test)]
 use coven_storage::providers::StorageFolder;
 use coven_storage::CloudProvider;
 #[cfg(test)]

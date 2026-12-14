@@ -1,5 +1,6 @@
 //! Application storage setup, credential custody and connection control.
 
+use crate::authentication::PendingSignIn;
 use crate::{
     error::{setup_error, unlock_error},
     *,
@@ -134,7 +135,9 @@ pub struct StorageConnections {
     /// The app's clients, which refresh a session sign-in.
     clients: Option<OAuthExchange>,
     /// The latest sign-in, held for this session until setup publishes it.
-    authentication: tokio::sync::Mutex<Option<Arc<SessionSignIn>>>,
+    authentication: Arc<PendingSignIn>,
+    /// The folders that sign-in can set the store up in.
+    folders: folders::FolderChoices,
     /// The connection, if any; held while it changes or works.
     live: tokio::sync::Mutex<ConnectionState>,
     /// Ends invites as their lifetimes end, connected or not (§13.2).
@@ -205,6 +208,9 @@ impl StorageConnections {
         ids: IdSourceRef,
         clock: ClockRef,
     ) -> Self {
+        let authentication = Arc::new(PendingSignIn::new(authentication));
+        let folders =
+            folders::FolderChoices::new(connector.clone(), authentication.clone(), waits.clone());
         let expiry = coven_sync::InviteExpiry::start(
             database.clone(),
             clock.clone(),
@@ -227,7 +233,8 @@ impl StorageConnections {
             connector,
             oauth,
             clients,
-            authentication: tokio::sync::Mutex::new(authentication),
+            authentication,
+            folders,
             live: tokio::sync::Mutex::new(match storage {
                 Some(storage) => ConnectionState::Loaded(storage),
                 None => ConnectionState::Released,

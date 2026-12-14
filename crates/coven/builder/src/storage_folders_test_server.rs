@@ -16,11 +16,10 @@ pub(super) struct Reply {
     pub(super) value: Value,
     status: u16,
     token: usize,
-    retry: Option<u64>,
 }
 impl Reply {
     pub(super) fn new(method: &'static str, path: &str, body: Option<Value>, value: Value) -> Self {
-        Self { method, path: path.into(), body, value, status: 200, token: 0, retry: None }
+        Self { method, path: path.into(), body, value, status: 200, token: 0 }
     }
     pub(super) fn status(mut self, status: u16) -> Self {
         self.status = status;
@@ -28,10 +27,6 @@ impl Reply {
     }
     pub(super) fn token(mut self, token: usize) -> Self {
         self.token = token;
-        self
-    }
-    pub(super) fn retry(mut self, seconds: u64) -> Self {
-        self.retry = Some(seconds);
         self
     }
 }
@@ -74,12 +69,9 @@ impl Fake {
                             }
                             None => assert!(bytes.is_empty()),
                         }
-                        let mut response = Response::builder()
+                        let response = Response::builder()
                             .status(reply.status)
                             .header("content-type", "application/json");
-                        if let Some(seconds) = reply.retry {
-                            response = response.header("Retry-After", seconds.to_string());
-                        }
                         counted.send_modify(|sent| *sent += 1);
                         response.body(Body::from(reply.value.to_string())).unwrap()
                     }
