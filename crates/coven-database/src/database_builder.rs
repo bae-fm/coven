@@ -327,7 +327,7 @@ impl DatabaseBuilder {
         #[cfg(test)]
         observer.refuse_upkeep_thread_after(self.upkeep_threads);
         let facts = crate::memory_facts::ProcessFacts::new(observer.clone(), &host_tables)?;
-        let views = crate::app_policy::owned_views(
+        let views = crate::connection_setup::owned_views(
             settings.device_id,
             facts.clone(),
             self.sync_functions.clone(),
@@ -342,7 +342,7 @@ impl DatabaseBuilder {
         coven_foundation::task::operation_step("opening the store's database");
         // Every connection registers the functions coven's views call,
         // because the app's migrations may read the views.
-        let setup = crate::app_policy::owned_setup(self.functions.clone(), Some(views));
+        let setup = crate::connection_setup::owned_setup(self.functions.clone(), Some(views));
         let rowids = std::sync::Arc::new(crate::sqlite::SharedRowids::new());
         let policy_tables = tables.clone();
         let policy_host_tables = host_tables.clone();
@@ -429,7 +429,7 @@ impl DatabaseBuilder {
         // failure in it fails the store.
         coven_foundation::task::operation_step("opening the input database");
         let functions = crate::SqlFunctions::default();
-        let input_setup = crate::app_policy::owned_setup(functions, None);
+        let input_setup = crate::connection_setup::owned_setup(functions, None);
         let input_rowids = Arc::new(crate::sqlite::SharedRowids::new());
         let (input, ()) = Database::open_with(
             &self.directory.input_database_path(),
@@ -539,7 +539,7 @@ impl DatabaseBuilder {
         let host_tables = crate::app_host_tables::AppHostTables::check(&self.host_tables)
             .map_err(DbError::from)?;
         let facts = crate::memory_facts::ProcessFacts::new(observer.clone(), &host_tables)?;
-        let views = crate::app_policy::owned_views(
+        let views = crate::connection_setup::owned_views(
             settings.device_id,
             facts.clone(),
             self.sync_functions.clone(),
@@ -549,7 +549,7 @@ impl DatabaseBuilder {
             Some(clock) => clock,
             None => Arc::new(SystemClock),
         };
-        let setup = crate::app_policy::owned_setup(self.functions.clone(), Some(views));
+        let setup = crate::connection_setup::owned_setup(self.functions.clone(), Some(views));
         let policy_tables = tables.clone();
         let policy_host_tables = host_tables.clone();
         let read_rowids = Arc::new(crate::sqlite::SharedRowids::new());
@@ -762,7 +762,7 @@ pub(crate) fn coven_only(
     views: Option<&crate::coven_functions::Views<'_>>,
 ) -> Result<StoreSql, DbError> {
     let functions = crate::SqlFunctions::default();
-    let setup = crate::app_policy::setup(&functions, views);
+    let setup = crate::connection_setup::setup(&functions, views);
     let connection =
         StoreSql::open(path, read_only, CovenPolicy::new(&[]), &coven_only_settings(), &setup)?;
     Ok(connection)

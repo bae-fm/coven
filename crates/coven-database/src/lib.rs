@@ -14,6 +14,7 @@ mod author_judgement;
 mod authorship;
 mod before_commit;
 mod cache_records;
+mod connection_setup;
 mod coven_functions;
 mod file_candidates;
 mod folder_copies;

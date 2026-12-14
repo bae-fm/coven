@@ -80,7 +80,7 @@ impl AudienceDatabase {
             false,
             CovenPolicy::new(tables).reading_host_tables(host_tables),
             sqlite,
-            &crate::app_policy::setup(functions, Some(&views)),
+            &crate::connection_setup::setup(functions, Some(&views)),
         )?;
         // From here every way out removes the files.
         let mut result = Self {
