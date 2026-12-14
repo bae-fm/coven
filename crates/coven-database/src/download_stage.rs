@@ -15,10 +15,9 @@ use coven_merge::{Audience, RowId};
 use sqlive::rusqlite::params;
 use std::collections::{BTreeMap, BTreeSet};
 
-/// Keep one streamed frame: its original record, checked and retained as
-/// evidence, or a dismissal for after the write's rows. Nothing merges until
-/// the whole write is judged, since a foreign-key action and its causes can
-/// be anywhere in it (§9.6).
+/// Whether a boundary ignores the part of `audience` in the write `header`
+/// heads, so its changes stay as evidence and are never checked or merged
+/// (§18.6).
 pub(crate) fn ignored(
     database: &StoreSql,
     header: &WriteHeader,
@@ -32,6 +31,10 @@ pub(crate) fn ignored(
     ))
 }
 
+/// Keep one streamed frame: its original record, checked and retained as
+/// evidence, or a dismissal for after the write's rows. Nothing merges until
+/// the whole write is judged, since a foreign-key action and its causes can
+/// be anywhere in it (§9.6).
 pub(crate) fn frame(
     database: &StoreSql,
     call: &StoreCall<'_>,
