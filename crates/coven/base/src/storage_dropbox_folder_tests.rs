@@ -2,11 +2,10 @@
 //! connection, and taken by a retry when it is this creation's own (§20.3).
 
 use super::*;
+use crate::storage::attempt::tests::TestStore;
 use coven_crypto::custody::{Keychain, StoreKeychain};
 use coven_foundation::clock::{within, SystemClock};
-use coven_foundation::files::StoreDirectories;
-use coven_foundation::id_source::{SequentialIds, StoreId};
-use coven_foundation::task::HeardBugs;
+use coven_foundation::id_source::SequentialIds;
 use coven_storage::providers::ProviderConnector;
 use coven_storage::test_utils::{ProviderApiFake, Reply};
 use coven_storage::{DropboxAccess, DropboxLocation, NoCooldown, OAuthAccess, OAuthTokens};
@@ -17,50 +16,36 @@ const NAME: &str = "Household";
 /// What one store's folder work runs on: its database, keychain, sign-in and
 /// a Dropbox API that answers each request a test expects.
 struct Fixture {
-    _root: tempfile::TempDir,
-    database: StoreDatabase,
+    store: TestStore,
     keychain: Arc<StoreKeychain>,
     authentication: Arc<PendingSignIn>,
     fake: ProviderApiFake,
-    bugs: Arc<HeardBugs>,
     folders: Arc<DropboxFolders>,
 }
 
 impl Fixture {
     /// Signed in to Dropbox, with no folder asked for.
     async fn new() -> Self {
-        let root = tempfile::tempdir().unwrap();
-        let bugs = HeardBugs::shared();
-        let store = StoreId(uuid::Uuid::from_u128(1));
-        let directory = StoreDirectories::new(root.path().to_owned(), bugs.clone())
-            .create_store_dir(store, &SequentialIds::new())
-            .unwrap();
-        let database =
-            coven_database::DatabaseBuilder::new(directory, coven_database::test_utils::BUILD)
-                .synced_tables(vec![])
-                .migrations(vec![coven_database::Migration::addition(1, "local", "SELECT 1")])
-                .open()
-                .await
-                .unwrap();
+        let store = TestStore::new().await;
         let keychain =
-            Arc::new(StoreKeychain::new(Keychain::in_memory("dropbox-folders").unwrap(), store));
+            Arc::new(StoreKeychain::new(Keychain::in_memory("dropbox-folders").unwrap(), store.id));
         let fake = ProviderApiFake::new().await;
         let authentication = Arc::new(PendingSignIn::new(Some(signed_in(0))));
         let folders =
-            folders(database.clone(), keychain.clone(), authentication.clone(), &fake.url);
-        Self { _root: root, database, keychain, authentication, fake, bugs, folders }
+            folders(store.database.clone(), keychain.clone(), authentication.clone(), &fake.url);
+        Self { store, keychain, authentication, fake, folders }
     }
 
     /// The folder work of the store opening again: it reads the journal and
     /// the kept sign-in, and follows the journaled jobs.
     async fn reopen(&self) -> Arc<DropboxFolders> {
         let folders = folders(
-            self.database.clone(),
+            self.store.database.clone(),
             self.keychain.clone(),
             self.authentication.clone(),
             &self.fake.url,
         );
-        folders.resume(settle_opened_folders(&self.database, &self.keychain).await.unwrap());
+        folders.resume(settle_opened_folders(&self.store.database, &self.keychain).await.unwrap());
         folders
     }
 
@@ -359,7 +344,7 @@ async fn a_job_without_its_kept_sign_in_is_reported_as_a_bug() {
     creating.await.unwrap().unwrap_err();
     f.keychain.delete_dropbox_folder_credentials().unwrap();
     let folders = f.reopen().await;
-    let bug = within(f.bugs.next()).await.expect("the sink hears a bug");
+    let bug = within(f.store.bugs.next()).await.expect("the sink hears a bug");
     assert_eq!(bug.operation, "follow a Dropbox sharing job");
     assert_eq!(bug.message, "a journaled sharing job has no kept sign-in");
     closes(&folders).await;

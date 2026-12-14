@@ -2,15 +2,15 @@
 //! ends once its leftovers are gone (§20.7).
 
 use super::*;
-use crate::test_store::TestStore;
+use crate::storage::attempt::tests::TestStore;
 use coven_foundation::id_source::DeviceId;
+use coven_foundation::id_source::SequentialIds;
 use coven_storage::providers::StorageConnector;
 use coven_storage::test_utils::{MemoryStorage, DETECTED_S3_SETTINGS};
 use coven_storage::{
     NoCooldown, PublicationGate, S3DetectionRun, S3Profile, TransferBudget, TransferLimits,
 };
 use std::sync::Mutex;
-use uuid::Uuid;
 
 fn bucket(name: &str, profile: Option<S3Profile>) -> StorageConfig {
     StorageConfig::S3 {
@@ -37,6 +37,8 @@ fn credentials() -> S3Credentials {
 struct Detecting {
     storage: MemoryStorage,
     detections: Mutex<Vec<S3DetectionRuns>>,
+    /// Names each detection's run.
+    ids: IdSourceRef,
     /// Cut the next detection short, as a crash cuts one: it confirms no run
     /// gone.
     cut: Mutex<bool>,
@@ -45,15 +47,19 @@ struct Detecting {
 impl Detecting {
     fn new() -> Self {
         let storage = MemoryStorage::builder().location(served()).build().unwrap();
-        Self { storage, detections: Mutex::new(Vec::new()), cut: Mutex::new(false) }
+        Self {
+            storage,
+            detections: Mutex::new(Vec::new()),
+            ids: Arc::new(SequentialIds::new()),
+            cut: Mutex::new(false),
+        }
     }
 
-    /// Detect at `location` as `store`'s next run `run`, cut short when `cut`,
-    /// and answer the runs the detection was handed.
+    /// Detect at `location` as `store`'s next run, cut short when `cut`, and
+    /// answer the runs the detection was handed.
     async fn detect(
         &self,
         store: &TestStore,
-        run: u128,
         location: &StorageConfig,
         cut: bool,
     ) -> S3DetectionRuns {
@@ -62,7 +68,7 @@ impl Detecting {
             &store.database,
             self,
             store.id,
-            Uuid::from_u128(run),
+            &self.ids,
             location,
             credentials(),
             &SetupWaits::default(),
@@ -124,13 +130,13 @@ async fn a_cut_detection_run_is_handed_to_the_next_detection_after_reopening() {
     let service = Detecting::new();
     let location = bucket("test", None);
     let store = TestStore::new().await;
-    let cut = service.detect(&store, 1, &location, true).await;
+    let cut = service.detect(&store, &location, true).await;
     assert!(cut.earlier.is_empty());
 
     let store = store.reopen().await;
-    let next = service.detect(&store, 2, &location, false).await;
+    let next = service.detect(&store, &location, false).await;
     assert_eq!(next.earlier, [cut.run]);
-    let last = service.detect(&store, 3, &location, false).await;
+    let last = service.detect(&store, &location, false).await;
     assert!(last.earlier.is_empty(), "{last:?}");
 }
 
@@ -143,8 +149,8 @@ async fn connecting_ends_the_detection_runs_recorded_at_its_bucket() {
     let store = TestStore::new().await;
     let here = bucket("test", None);
     let elsewhere = bucket("elsewhere", None);
-    service.detect(&store, 1, &here, true).await;
-    let away = service.detect(&store, 2, &elsewhere, true).await;
+    service.detect(&store, &here, true).await;
+    let away = service.detect(&store, &elsewhere, true).await;
 
     let connection = service
         .storage
@@ -160,8 +166,8 @@ async fn connecting_ends_the_detection_runs_recorded_at_its_bucket() {
         .unwrap();
     end_detection_runs(&store.database, store.id, &served(), &connection).await.unwrap();
 
-    let left = service.detect(&store, 3, &here, false).await;
+    let left = service.detect(&store, &here, false).await;
     assert!(left.earlier.is_empty(), "{left:?}");
-    let there = service.detect(&store, 4, &elsewhere, false).await;
+    let there = service.detect(&store, &elsewhere, false).await;
     assert_eq!(there.earlier, [away.run]);
 }

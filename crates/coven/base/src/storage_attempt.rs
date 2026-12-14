@@ -7,36 +7,35 @@ use super::*;
 use coven_foundation::locks::lock_unpoisoned;
 use std::future::Future;
 
-/// What a connection attempt connects: a store's connection and the loop
-/// that runs its passes.
+/// What a connection attempt connects.
 pub(super) trait Connects: Send + Sync + 'static {
     /// The connection, which the attempt holds from before it plans until its
     /// loop has started.
-    type Held<'a>: Send;
-    /// Kept while an attempt lives: reads that need storage wait for it.
-    type Coming: Send + 'static;
+    type Held<'a>: HeldConnection;
 
-    fn coming(&self) -> Self::Coming;
+    /// `attempt`, with reads that need storage waiting from this call until
+    /// it ends.
+    fn awaited(
+        &self,
+        attempt: impl Future<Output = ()> + Send + 'static,
+    ) -> impl Future<Output = ()> + Send + 'static;
 
     fn hold(&self) -> impl Future<Output = Self::Held<'_>> + Send;
 
     /// Where the attempt connects, if storage is set up.
     fn location(&self) -> impl Future<Output = Result<Option<StorageConfig>, SyncError>> + Send;
+}
 
+/// A connection while no one else may change it.
+pub(super) trait HeldConnection: Send {
     /// Whether the connection is made already, as a call that needed it
     /// while the attempt waited makes it.
-    fn is_connected(&self, held: &mut Self::Held<'_>) -> bool;
+    fn is_connected(&self) -> bool;
 
-    fn connect(
-        &self,
-        held: &mut Self::Held<'_>,
-    ) -> impl Future<Output = Result<(), SyncError>> + Send;
+    fn connect(&mut self) -> impl Future<Output = Result<(), SyncError>> + Send;
 
     /// Start the connection's loop; `None` when no connection is made.
-    fn start_loop(
-        &self,
-        held: &mut Self::Held<'_>,
-    ) -> impl Future<Output = Option<Result<(), SyncError>>> + Send;
+    fn start_loop(&mut self) -> impl Future<Output = Option<Result<(), SyncError>>> + Send;
 }
 
 struct Attempt {
@@ -103,17 +102,15 @@ impl ConnectionAttempts {
         self.waits.sync_started().await?;
         let owner = self.clone();
         let ending = self.clone();
+        let connects = target.clone();
         let parks = coven_sync::Parks::new();
         #[cfg(any(test, feature = "test-utils"))]
         let attempt_parks = parks.clone();
-        let coming = target.coming();
+        let running = target.awaited(async move { owner.run(connects, epoch, parks).await });
         let task = crate::task::spawn_owned(
             "connect to storage",
             self.database.bugs().clone(),
-            async move {
-                let _coming = coming;
-                owner.run(target, epoch, parks).await
-            },
+            running,
             |bug| async move { ending.panicked(bug).await },
         );
         *lock_unpoisoned(&self.current) = Some(Attempt {
@@ -275,8 +272,8 @@ impl ConnectionAttempts {
             // A call that needed the connection made it while the attempt
             // waited for the lock: the attempt starts its loop.
             let result = match target.location().await {
-                Ok(Some(_)) if target.is_connected(&mut live) => Ok(()),
-                Ok(Some(location)) => target.connect(&mut live).await.map_err(|error| {
+                Ok(Some(_)) if live.is_connected() => Ok(()),
+                Ok(Some(location)) => live.connect().await.map_err(|error| {
                     let reason = error.pending_reason(location.provider());
                     (error, reason)
                 }),
@@ -299,7 +296,7 @@ impl ConnectionAttempts {
                             .give_up(coven_sync::connection_failure(self.reported(error)))
                             .await;
                     }
-                    match target.start_loop(&mut live).await {
+                    match live.start_loop().await {
                         Some(Ok(())) => {}
                         Some(Err(error)) => {
                             #[expect(
@@ -398,4 +395,4 @@ impl ConnectionAttempts {
 
 #[cfg(test)]
 #[path = "storage_attempt_tests.rs"]
-mod tests;
+pub(super) mod tests;

@@ -39,7 +39,7 @@ impl StorageConnections {
                             &owner.database,
                             owner.connector.as_ref(),
                             owner.store(),
-                            owner.ids.new_id(),
+                            &owner.ids,
                             &config,
                             credentials.clone(),
                             &waits,
@@ -88,7 +88,7 @@ impl StorageConnections {
                 &owner.database,
                 owner.connector.as_ref(),
                 owner.store(),
-                owner.ids.new_id(),
+                &owner.ids,
                 &storage,
                 credentials,
                 &SetupWaits::default(),
@@ -109,13 +109,14 @@ async fn detect_recorded(
     database: &coven_database::StoreDatabase,
     connector: &dyn StorageConnector,
     store: StoreId,
-    run: uuid::Uuid,
+    ids: &IdSourceRef,
     config: &StorageConfig,
     credentials: S3Credentials,
     waits: &SetupWaits,
 ) -> Result<S3Detection, StorageSetupError> {
     let earlier = DetectionRecord::at(database, config).await.map_err(setup_error)?;
-    let record = DetectionRecord::start(database, config, run).await.map_err(setup_error)?;
+    let record =
+        DetectionRecord::start(database, config, ids.new_id()).await.map_err(setup_error)?;
     let runs = S3DetectionRuns {
         run: record.run(),
         earlier: earlier.iter().map(DetectionRecord::run).collect(),

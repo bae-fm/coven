@@ -4,15 +4,21 @@ use super::*;
 use coven_foundation::locks::lock_unpoisoned;
 
 impl attempt::Connects for StorageConnections {
-    type Held<'a> = tokio::sync::MutexGuard<'a, ConnectionState>;
-    type Coming = coven_sync::ConnectionComing;
+    type Held<'a> = HeldLive<'a>;
 
-    fn coming(&self) -> Self::Coming {
-        self.files.expect_connection()
+    fn awaited(
+        &self,
+        attempt: impl std::future::Future<Output = ()> + Send + 'static,
+    ) -> impl std::future::Future<Output = ()> + Send + 'static {
+        let coming = self.files.expect_connection();
+        async move {
+            let _coming = coming;
+            attempt.await
+        }
     }
 
     async fn hold(&self) -> Self::Held<'_> {
-        self.live.lock().await
+        HeldLive { owner: self, live: self.live.lock().await }
     }
 
     /// The recorded location, or that of a setup past its point of no
@@ -28,17 +34,25 @@ impl attempt::Connects for StorageConnections {
             .await?
             .and_then(|journal| journal.location().cloned()))
     }
+}
 
-    fn is_connected(&self, held: &mut Self::Held<'_>) -> bool {
-        matches!(&**held, ConnectionState::Active(_))
+/// The store's connection, locked for a connection attempt.
+pub(super) struct HeldLive<'a> {
+    owner: &'a StorageConnections,
+    live: tokio::sync::MutexGuard<'a, ConnectionState>,
+}
+
+impl attempt::HeldConnection for HeldLive<'_> {
+    fn is_connected(&self) -> bool {
+        matches!(&*self.live, ConnectionState::Active(_))
     }
 
-    async fn connect(&self, held: &mut Self::Held<'_>) -> Result<(), SyncError> {
-        StorageConnections::connect(self, held).await
+    async fn connect(&mut self) -> Result<(), SyncError> {
+        self.owner.connect(&mut self.live).await
     }
 
-    async fn start_loop(&self, held: &mut Self::Held<'_>) -> Option<Result<(), SyncError>> {
-        match &**held {
+    async fn start_loop(&mut self) -> Option<Result<(), SyncError>> {
+        match &*self.live {
             ConnectionState::Active(connected) => Some(connected.sync_loop.start().await),
             ConnectionState::Released | ConnectionState::Loaded(_) => None,
         }

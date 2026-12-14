@@ -3,14 +3,58 @@
 //! retries hear, and how stopping ends them (§6.7, E5).
 
 use super::*;
-use crate::test_store::TestStore;
+use coven_database::{DatabaseBuilder, Migration, StoreDatabase};
 use coven_foundation::clock::{within, Clock, FixedClock};
+use coven_foundation::files::{StoreDir, StoreDirectories};
+use coven_foundation::id_source::{SequentialIds, StoreId};
+use coven_foundation::task::HeardBugs;
 use coven_sync::{
     PassFailure, PendingRecord, PendingSubject, RequiredUpdate, RetryAnswer, RetryEffect,
     RetryOutcome, RetryWaits, StatusFailure, SyncFailure,
 };
 use std::time::{Duration, UNIX_EPOCH};
 use tokio::sync::{oneshot, watch, MutexGuard};
+
+/// One store's database alone, for a test of a part of the storage
+/// connections.
+pub(crate) struct TestStore {
+    _root: tempfile::TempDir,
+    directory: StoreDir,
+    pub(crate) id: StoreId,
+    pub(crate) database: StoreDatabase,
+    /// The app's bug sink, which keeps every bug it hears of.
+    pub(crate) bugs: Arc<HeardBugs>,
+}
+
+impl TestStore {
+    pub(crate) async fn new() -> Self {
+        let root = tempfile::tempdir().unwrap();
+        let bugs = HeardBugs::shared();
+        let id = StoreId(uuid::Uuid::from_u128(1));
+        let directory = StoreDirectories::new(root.path().to_owned(), bugs.clone())
+            .create_store_dir(id, &SequentialIds::new())
+            .unwrap();
+        let database = open(directory.clone()).await;
+        Self { _root: root, directory, id, database, bugs }
+    }
+
+    /// Close the database and open it again, as the app's next launch does.
+    pub(crate) async fn reopen(self) -> Self {
+        let Self { _root, directory, id, database, bugs } = self;
+        database.close().await.unwrap();
+        let database = open(directory.clone()).await;
+        Self { _root, directory, id, database, bugs }
+    }
+}
+
+async fn open(directory: StoreDir) -> StoreDatabase {
+    DatabaseBuilder::new(directory, coven_database::test_utils::BUILD)
+        .synced_tables(vec![])
+        .migrations(vec![Migration::addition(1, "local", "SELECT 1")])
+        .open()
+        .await
+        .unwrap()
+}
 
 /// The connection an attempt connects, which answers as the test sets it.
 struct Target {
@@ -26,13 +70,17 @@ struct Target {
 }
 
 impl Connects for Target {
-    type Held<'a> = MutexGuard<'a, bool>;
-    type Coming = ();
+    type Held<'a> = HeldTarget<'a>;
 
-    fn coming(&self) {}
+    fn awaited(
+        &self,
+        attempt: impl std::future::Future<Output = ()> + Send + 'static,
+    ) -> impl std::future::Future<Output = ()> + Send + 'static {
+        attempt
+    }
 
     async fn hold(&self) -> Self::Held<'_> {
-        self.connected.lock().await
+        HeldTarget { target: self, connected: self.connected.lock().await }
     }
 
     async fn location(&self) -> Result<Option<StorageConfig>, SyncError> {
@@ -43,31 +91,38 @@ impl Connects for Target {
             profile: None,
         }))
     }
+}
 
-    fn is_connected(&self, held: &mut Self::Held<'_>) -> bool {
-        **held
+struct HeldTarget<'a> {
+    target: &'a Target,
+    connected: MutexGuard<'a, bool>,
+}
+
+impl HeldConnection for HeldTarget<'_> {
+    fn is_connected(&self) -> bool {
+        *self.connected
     }
 
-    async fn connect(&self, held: &mut Self::Held<'_>) -> Result<(), SyncError> {
-        self.connections.send_modify(|connections| *connections += 1);
-        let gate = self.held.lock().unwrap().take();
+    async fn connect(&mut self) -> Result<(), SyncError> {
+        self.target.connections.send_modify(|connections| *connections += 1);
+        let gate = self.target.held.lock().unwrap().take();
         if let Some((entered, resume)) = gate {
             entered.send(()).unwrap();
             resume.await.unwrap();
         }
-        assert!(!self.panics.swap(false, Ordering::SeqCst), "connecting panicked");
-        if let Some(failure) = self.failure.lock().unwrap().take() {
+        assert!(!self.target.panics.swap(false, Ordering::SeqCst), "connecting panicked");
+        if let Some(failure) = self.target.failure.lock().unwrap().take() {
             return Err(failure);
         }
-        **held = true;
+        *self.connected = true;
         Ok(())
     }
 
-    async fn start_loop(&self, held: &mut Self::Held<'_>) -> Option<Result<(), SyncError>> {
-        if !**held {
+    async fn start_loop(&mut self) -> Option<Result<(), SyncError>> {
+        if !*self.connected {
             return None;
         }
-        self.loops_started.send_modify(|started| *started += 1);
+        self.target.loops_started.send_modify(|started| *started += 1);
         Some(Ok(()))
     }
 }

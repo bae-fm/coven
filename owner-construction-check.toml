@@ -410,7 +410,9 @@ task_types = [
     "coven_builder::builder::bootstrap::join::InviteJoin",
     "coven_storage::providers::oauth_folders::OAuthFolders",
     "coven_storage::providers::s3::detect::Probes",
-    "coven_base::storage::ConnectionAttempt",
+    "coven_base::storage::attempt::Attempt",
+    # The store's connection, locked for one step of that attempt.
+    "coven_base::storage::control::HeldLive",
     # A database being built for one open or create, which it ends.
     "coven_database::database::builder::DatabaseBuilder",
     # One read's, one write's and one transaction's values, each borrowing
@@ -1874,6 +1876,7 @@ tables = [
     "StorageConnections::start",
     "StorageConnections::start_locked",
     "StorageConnections::stop",
+    "StorageConnections::hold",
 ]
 # Making a new Dropbox folder runs in a task of its own that goes on once the
 # app stops waiting and that close stops (§20.3). Each store's record of that
@@ -1881,14 +1884,14 @@ tables = [
 # blocking pool; each sharing job the store opens with is followed in its own
 # task, in a sign-in of this session's made from the kept one.
 "crates/coven/base/src/storage_dropbox_folder.rs" = [
-    "FolderCreations::new",
+    "DropboxFolders::new",
     "settle_opened_folders",
-    "StorageConnections::create_dropbox_shared_folder",
-    "StorageConnections::resume_folder_creations",
-    "StorageConnections::resume_folder",
+    "DropboxFolders::create",
+    "DropboxFolders::resume",
+    "DropboxFolders::resume_folder",
 ]
 # Each attempt is its own task, marked on the file layer while it lives.
-"crates/coven/base/src/storage_attempt.rs" = ["StorageConnections::start_attempt"]
+"crates/coven/base/src/storage_attempt.rs" = ["ConnectionAttempts::new", "ConnectionAttempts::begin"]
 
 # These methods derive a scoped capability from their injected directory.
 # They do not acquire an unrelated directory or file for another owner.
