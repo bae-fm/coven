@@ -1,6 +1,7 @@
 //! What a reset carries of an open invite (§19.3).
-use crate::tests::Network;
-use crate::*;
+#![cfg(feature = "test-utils")]
+use coven::*;
+use coven_builder::test_support::*;
 use coven_storage::Storage;
 
 async fn reset_owner(network: &mut Network) {
@@ -15,11 +16,11 @@ async fn reset_owner(network: &mut Network) {
 async fn reset_revokes_open_account_invites_and_deletes_their_requests() {
     let mut network = Network::with_schema(CloudProvider::CloudKit, vec![], vec![]).await;
     let owner = &network.devices[0];
-    let invite = crate::tests::invite(
+    let invite = invite(
         &owner.handle,
         MemberRole::Member,
         InviteAccess::ProviderAccount { email: "carol@example.test".into() },
-        crate::InviteLifetime::SevenDays,
+        coven::InviteLifetime::SevenDays,
     )
     .await;
     let code = coven_sync::read_invite_code(invite.shown_code()).unwrap();
@@ -34,14 +35,14 @@ async fn reset_revokes_open_account_invites_and_deletes_their_requests() {
     )
     .unwrap();
     carol.join(owner.store, &invitation).await.unwrap();
-    let request = crate::tests::request_path(&invite);
+    let request = request_path(&invite);
     owner.stop_sync().await;
     carol.create(&request, b"unapproved request").await.unwrap();
     reset_owner(&mut network).await;
     network.devices[0].handle.start_sync().await.unwrap();
     network.sync(0).await;
     let owner = &network.devices[0];
-    assert!(crate::tests::no_request(&owner.storage, &request).await);
+    assert!(no_request(&owner.storage, &request).await);
     assert!(matches!(carol.read(&request).await,
         Err(error) if error.failure() == coven_storage::StorageFailure::PermissionDenied));
     assert!(owner.handle.pending().await.unwrap().is_empty());

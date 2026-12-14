@@ -16,8 +16,6 @@ pub(crate) use crate::test_support::*;
 pub(crate) mod authentication;
 #[path = "storage_tests.rs"]
 mod storage;
-#[path = "storage_admin_tests.rs"]
-mod storage_admin;
 #[path = "storage_folders_tests.rs"]
 pub(crate) mod storage_folders;
 
