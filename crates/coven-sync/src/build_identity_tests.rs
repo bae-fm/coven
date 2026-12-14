@@ -157,12 +157,26 @@ fn pe_image(codeview: Option<&[u8]>) -> Vec<u8> {
 #[test]
 fn a_pe_image_s_identifier_is_its_codeview_record_s_guid_and_age() {
     let image = pe_image(Some(&CODEVIEW));
-    let headers_end = pe::headers_end(&image[..pe::DOS_HEADER_SIZE]).unwrap();
-    assert_eq!(pe::image_size(&image[..headers_end]), Some(image.len()));
-    assert_eq!(pe::codeview(&image), Some(&CODEVIEW[..]));
+    let pe_headers = pe::pe_headers(&image[..pe::DOS_HEADER_SIZE]).unwrap();
+    let headers = &image[..pe_headers.end().unwrap()];
+    let optional = pe_headers.optional_header(headers).unwrap();
+    assert_eq!(optional.image_size(headers), Some(image.len()));
+    assert_eq!(optional.codeview(&image), Some(&CODEVIEW[..]));
 }
 
 #[test]
 fn a_pe_image_without_a_codeview_record_has_none() {
-    assert_eq!(pe::codeview(&pe_image(None)), None);
+    let image = pe_image(None);
+    let optional = pe::pe_headers(&image).unwrap().optional_header(&image).unwrap();
+    assert_eq!(optional.codeview(&image), None);
+}
+
+#[test]
+fn bytes_that_are_no_pe32_plus_image_have_no_optional_header() {
+    let mut image = pe_image(Some(&CODEVIEW));
+    image[0x98] = 0x0a;
+    let pe_headers = pe::pe_headers(&image).unwrap();
+    assert!(pe_headers.optional_header(&image).is_none());
+    image[0] = b'Z';
+    assert!(pe::pe_headers(&image).is_none());
 }
