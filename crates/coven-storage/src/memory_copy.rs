@@ -11,7 +11,10 @@ pub(super) struct MemoryChoices {
     pub(super) config: StorageConfig,
     pub(super) single_limit: u64,
     pub(super) part_size: usize,
+    /// Whether its sessions' parts are independent, as an S3 multipart
+    /// upload's are, rather than taken in order.
     pub(super) independent_parts: bool,
+    /// Whether a read moves every part it touches whole, as CloudKit's do.
     pub(super) whole_part_reads: bool,
     pub(super) listing_page: usize,
     pub(super) account: Account,
@@ -45,7 +48,7 @@ impl MemoryStorage {
         let provider = &self.provider;
         let state = provider.state.lock().await;
         MemoryCopy {
-            choices: provider.choices(),
+            choices: provider.choices.clone(),
             location_marker: state.location_marker.clone(),
             folder_name: state.folder_name.clone(),
             objects: state.objects.held().clone(),
@@ -88,28 +91,13 @@ impl MemoryProvider {
         clock: ClockRef,
         state: Arc<Mutex<MemoryState>>,
     ) -> Self {
-        let MemoryChoices {
-            config,
-            single_limit,
-            part_size,
-            independent_parts,
-            whole_part_reads,
-            listing_page,
-            account,
-        } = choices;
         Self {
-            config,
+            choices,
             online: Arc::new(std::sync::atomic::AtomicBool::new(true)),
-            single_limit,
-            part_size,
-            independent_parts,
-            whole_part_reads,
-            listing_page,
             requests: Arc::new(tokio::sync::watch::channel(0).0),
             request_trace: Arc::new(std::sync::Mutex::new(Vec::new())),
             active_requests: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
             peak_requests: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
-            account,
             clock,
             tokens: Arc::new(Mutex::new(None)),
             s3_key: Arc::new(Mutex::new(None)),
@@ -121,19 +109,6 @@ impl MemoryProvider {
     /// own network, sign-in and requests, each as a new storage's starts:
     /// another device's (`MemoryStorage::for_device`).
     pub(super) fn another_connection(&self) -> Self {
-        Self::new_connection(self.choices(), self.clock.clone(), self.state.clone())
-    }
-
-    /// This connection's location, transfer choices and account.
-    fn choices(&self) -> MemoryChoices {
-        MemoryChoices {
-            config: self.config.clone(),
-            single_limit: self.single_limit,
-            part_size: self.part_size,
-            independent_parts: self.independent_parts,
-            whole_part_reads: self.whole_part_reads,
-            listing_page: self.listing_page,
-            account: self.account.clone(),
-        }
+        Self::new_connection(self.choices.clone(), self.clock.clone(), self.state.clone())
     }
 }

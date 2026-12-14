@@ -506,7 +506,7 @@ async fn recipient_access_follows_account_grants_and_acceptance() {
         kept.join(STORE_ID, &kept_invite).await.unwrap();
         let upload_path = ObjectPath::slot(STORE_ID, 2.try_into().unwrap());
         // The member's upload has started: its first part is stored.
-        let first = vec![7; member.provider().part_size];
+        let first = vec![7; member.provider().choices.part_size];
         let mut upload = member.begin_upload(&upload_path, first.len() as u64 + 4).await.unwrap();
         member.upload_part(&mut upload, &first).await.unwrap();
         owner.revoke_access("member").await.unwrap();

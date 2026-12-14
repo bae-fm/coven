@@ -196,7 +196,7 @@ impl MemoryProvider {
             path: path.clone(),
             total,
             confirmed: 0,
-            part_size: self.part_size,
+            part_size: self.choices.part_size,
             state: SessionState::MemoryPlanned { started: PlanStart::Unstarted },
         })
     }
@@ -390,7 +390,7 @@ impl MemoryProvider {
         if std::mem::replace(&mut state.faults.lose_initiation_reply, false) {
             return Err(StorageFailure::Network.into());
         }
-        session.state = if self.independent_parts {
+        session.state = if self.choices.independent_parts {
             SessionState::MemoryParts { id, parts: Vec::new(), complete: false }
         } else {
             SessionState::Memory { id, complete: false }

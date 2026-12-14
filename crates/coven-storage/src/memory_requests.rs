@@ -255,7 +255,7 @@ impl MemoryProvider {
             Some(KeyRefusal::Writes) | None => return Ok(()),
         };
         Err(crate::providers::ProviderResponse::injected(
-            self.config.provider(),
+            self.choices.config.provider(),
             failure,
             403,
             None,
@@ -271,7 +271,7 @@ impl MemoryProvider {
         match (status, retry_after) {
             (None, None) => StorageError::Failure(failure),
             (status, retry_after) => crate::providers::ProviderResponse::injected(
-                self.config.provider(),
+                self.choices.config.provider(),
                 failure,
                 status.unwrap_or(429),
                 retry_after,
@@ -310,7 +310,7 @@ impl MemoryProvider {
         start: Option<MemoryStart<'_>>,
     ) -> Result<(), StorageError> {
         self.request_going(request, start).await?;
-        if let Account::Recipient(email) = &self.account {
+        if let Account::Recipient(email) = &self.choices.account {
             let state = self.state.lock().await;
             let allowed = match state.accounts.get(email) {
                 Some(AccountAccess::Joined) => true,

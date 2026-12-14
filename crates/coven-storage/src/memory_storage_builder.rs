@@ -85,7 +85,7 @@ impl MemoryStorageBuilder {
             return Err(StorageFailure::InvalidPart.into());
         }
         Ok(MemoryStorage::from_memory(Arc::new(MemoryProvider::new_connection(
-            super::copy::MemoryChoices {
+            MemoryChoices {
                 config,
                 single_limit,
                 part_size,

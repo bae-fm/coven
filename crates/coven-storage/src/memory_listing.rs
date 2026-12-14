@@ -14,7 +14,7 @@ impl MemoryProvider {
         request: MemoryRequest,
         entries: usize,
     ) -> Result<(), StorageError> {
-        for _ in 1..entries.div_ceil(self.listing_page).max(1) {
+        for _ in 1..entries.div_ceil(self.choices.listing_page).max(1) {
             self.before(request.clone()).await?;
         }
         Ok(())

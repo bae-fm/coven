@@ -192,21 +192,12 @@ pub type MemoryStorage = StorageConnection<MemoryProvider>;
 /// In-memory native calls used beneath the shared storage connection.
 #[derive(Clone)]
 pub struct MemoryProvider {
-    config: StorageConfig,
+    choices: MemoryChoices,
     online: Arc<std::sync::atomic::AtomicBool>,
-    single_limit: u64,
-    part_size: usize,
-    /// Whether its sessions' parts are independent, as an S3 multipart
-    /// upload's are, rather than taken in order.
-    independent_parts: bool,
-    /// Whether a read moves every part it touches whole, as CloudKit's do.
-    whole_part_reads: bool,
-    listing_page: usize,
     requests: Arc<tokio::sync::watch::Sender<u64>>,
     request_trace: Arc<std::sync::Mutex<Vec<MemoryRequest>>>,
     active_requests: Arc<std::sync::atomic::AtomicUsize>,
     peak_requests: Arc<std::sync::atomic::AtomicUsize>,
-    account: Account,
     clock: ClockRef,
     tokens: Arc<Mutex<Option<Arc<crate::HeldTokens>>>>,
     s3_key: Arc<Mutex<Option<S3Credentials>>>,
@@ -279,23 +270,20 @@ impl MemoryStorage {
     /// is independent; access requires a grant and, where needed, recipient joining.
     /// S3 keys are administered outside the fake's account-sharing model.
     pub fn for_recipient(owner: &Self, email: &str) -> Result<Self, StorageError> {
-        if owner.provider.config.provider() == CloudProvider::S3 || email.is_empty() {
+        if owner.provider.choices.config.provider() == CloudProvider::S3 || email.is_empty() {
             return Err(StorageFailure::InvalidConfiguration
                 .with_source("recipient requires a sharing account"));
         }
         Ok(Self::from_memory(Arc::new(MemoryProvider {
-            config: owner.config(),
+            choices: MemoryChoices {
+                account: Account::Recipient(email.to_ascii_lowercase()),
+                ..owner.provider.choices.clone()
+            },
             online: Arc::new(std::sync::atomic::AtomicBool::new(true)),
-            single_limit: owner.provider.single_limit,
-            part_size: owner.provider.part_size,
-            independent_parts: owner.provider.independent_parts,
-            whole_part_reads: owner.provider.whole_part_reads,
-            listing_page: owner.provider.listing_page,
             requests: owner.provider.requests.clone(),
             request_trace: owner.provider.request_trace.clone(),
             active_requests: owner.provider.active_requests.clone(),
             peak_requests: owner.provider.peak_requests.clone(),
-            account: Account::Recipient(email.to_ascii_lowercase()),
             clock: owner.provider.clock.clone(),
             tokens: Arc::new(Mutex::new(None)),
             s3_key: Arc::new(Mutex::new(None)),
@@ -311,7 +299,8 @@ impl MemoryStorage {
     /// the same S3 bucket under another profile, as setup names a bucket
     /// before and after detection adds the profile.
     pub(crate) fn serves(&self, config: &StorageConfig) -> bool {
-        config.same_location(&self.provider.config) || config.same_s3_bucket(&self.provider.config)
+        config.same_location(&self.provider.choices.config)
+            || config.same_s3_bucket(&self.provider.choices.config)
     }
     /// Construct a candidate device connection whose credentials can be inspected
     /// independently from the source's credentials and durable provider objects.
@@ -327,7 +316,7 @@ impl MemoryStorage {
                 .with_source("memory connector location mismatch"));
         }
         let mut connection = (*self.provider).clone();
-        connection.config = config;
+        connection.choices.config = config;
         // Candidate setup must not mutate the old adapter's sign-in. Network
         // controls and request observations still belong to this test device.
         connection.tokens = Arc::new(Mutex::new(None));
@@ -532,7 +521,7 @@ impl ProviderOps for MemoryProvider {
     /// `storage.example.test`, after its id.
     async fn folder_label(&self) -> Result<crate::FolderLabel, StorageError> {
         self.before(MemoryRequest::Other("folder_label")).await?;
-        let id = match &self.config {
+        let id = match &self.choices.config {
             StorageConfig::Dropbox {
                 location: crate::DropboxLocation::SharedFolder { namespace_id },
                 ..
@@ -547,7 +536,7 @@ impl ProviderOps for MemoryProvider {
     }
     async fn account(&self) -> Result<String, StorageError> {
         self.before_request(MemoryRequest::Other("account")).await?;
-        Ok(match &self.account {
+        Ok(match &self.choices.account {
             Account::Owner => OWNER_ACCOUNT.into(),
             Account::Recipient(account) => account.clone(),
         })
@@ -562,17 +551,17 @@ impl ProviderOps for MemoryProvider {
     }
     async fn set_s3_credentials(&self, credentials: S3Credentials) -> Result<(), StorageError> {
         credentials.validate()?;
-        if self.config.provider() != CloudProvider::S3 {
+        if self.choices.config.provider() != CloudProvider::S3 {
             return Err(StorageFailure::InvalidConfiguration.with_source("invalid S3 key"));
         }
         *self.s3_key.lock().await = Some(credentials);
         Ok(())
     }
     fn config(&self) -> StorageConfig {
-        self.config.clone()
+        self.choices.config.clone()
     }
     async fn set_oauth_tokens(&self, tokens: OAuthTokens) -> Result<(), StorageError> {
-        if !self.config.provider().signs_in_with_oauth() {
+        if !self.choices.config.provider().signs_in_with_oauth() {
             return Err(
                 StorageFailure::InvalidConfiguration.with_source("provider does not use OAuth")
             );
@@ -587,10 +576,11 @@ impl ProviderOps for MemoryProvider {
         Ok(())
     }
     fn single_request_limit(&self) -> u64 {
-        self.single_limit
+        self.choices.single_limit
     }
     fn read_part_size(&self) -> Option<std::num::NonZeroU64> {
-        std::num::NonZeroU64::new(self.part_size as u64).filter(|_| self.whole_part_reads)
+        std::num::NonZeroU64::new(self.choices.part_size as u64)
+            .filter(|_| self.choices.whole_part_reads)
     }
     #[expect(
         clippy::map_err_ignore,
@@ -613,7 +603,7 @@ impl ProviderOps for MemoryProvider {
         let mut state = self.state.lock().await;
         if let Some((failure, status)) = state.faults.create_failures.get(path) {
             return Err(crate::providers::ProviderResponse::injected(
-                self.config.provider(),
+                self.choices.config.provider(),
                 *failure,
                 *status,
                 None,
@@ -657,7 +647,7 @@ impl ProviderOps for MemoryProvider {
         {
             return Err(StorageFailure::Network.into());
         }
-        state.refused_after_storing(self.config.provider())?;
+        state.refused_after_storing(self.choices.config.provider())?;
         Ok(Some(created))
     }
 
@@ -698,7 +688,7 @@ impl ProviderOps for MemoryProvider {
         {
             return Err(StorageFailure::Network.into());
         }
-        state.refused_after_storing(self.config.provider())
+        state.refused_after_storing(self.choices.config.provider())
     }
     async fn status(&self, path: &ObjectPath) -> Result<Option<StoredObject>, StorageError> {
         self.before(MemoryRequest::Status(path.clone())).await?;
@@ -777,10 +767,10 @@ impl ProviderOps for MemoryProvider {
     async fn grant_access(&self, account: &str) -> Result<AccessGrant, StorageError> {
         self.hold_access(account, true).await;
         self.before_request(MemoryRequest::Other("grant_access")).await?;
-        if self.config.provider() == CloudProvider::S3 {
+        if self.choices.config.provider() == CloudProvider::S3 {
             return Ok(AccessGrant::CreateAccessKey);
         }
-        if !matches!(self.account, Account::Owner) {
+        if !matches!(self.choices.account, Account::Owner) {
             return Err(StorageFailure::NotStoreOwner.into());
         }
         if account.is_empty() {
@@ -793,7 +783,7 @@ impl ProviderOps for MemoryProvider {
             return Err(failure.into());
         }
         let shared = crate::SharedWith::new(account, Some(account_id(account)))?;
-        let invitation = match self.config.provider() {
+        let invitation = match self.choices.config.provider() {
             CloudProvider::CloudKit => StorageInvitation::new(
                 self.config(),
                 crate::invitation::InvitationAcceptance::CloudKitShare {
@@ -808,7 +798,7 @@ impl ProviderOps for MemoryProvider {
             )?,
             _ => StorageInvitation::for_account(self.config())?,
         };
-        let invitation = match self.config.provider() {
+        let invitation = match self.choices.config.provider() {
             CloudProvider::Dropbox | CloudProvider::OneDrive => invitation.shared_with(shared),
             _ => invitation,
         };
@@ -838,7 +828,7 @@ impl ProviderOps for MemoryProvider {
                 return Err(StorageFailure::InvitationMismatch.into());
             }
         }
-        if let Account::Recipient(email) = &self.account {
+        if let Account::Recipient(email) = &self.choices.account {
             match &invitation.acceptance {
                 Acceptance::OneDriveShare { token } if token.as_str() != email => {
                     return Err(StorageFailure::InvitationMismatch.into())
@@ -865,7 +855,7 @@ impl ProviderOps for MemoryProvider {
         }
         use crate::invitation::InvitationAcceptance as Acceptance;
         if let (Acceptance::DropboxMount, Account::Recipient(email)) =
-            (&invitation.acceptance, &self.account)
+            (&invitation.acceptance, &self.choices.account)
         {
             if let Some(access) = self.state.lock().await.accounts.get_mut(email) {
                 *access = AccountAccess::Invited;
@@ -876,12 +866,12 @@ impl ProviderOps for MemoryProvider {
     async fn revoke_access(&self, account: &str) -> Result<Vec<RetainedAccess>, StorageError> {
         self.hold_access(account, false).await;
         self.before_request(MemoryRequest::Other("revoke_access")).await?;
-        if self.config.provider() == CloudProvider::S3 {
+        if self.choices.config.provider() == CloudProvider::S3 {
             return Err(
                 StorageFailure::InvalidConfiguration.with_source("S3 has no account sharing")
             );
         }
-        if !matches!(self.account, Account::Owner) {
+        if !matches!(self.choices.account, Account::Owner) {
             return Err(StorageFailure::NotStoreOwner.into());
         }
         let mut state = self.state.lock().await;
@@ -983,3 +973,4 @@ pub use locations::{MemoryLocations, MemoryLocationsCopy};
 
 #[path = "memory_copy.rs"]
 mod copy;
+use copy::MemoryChoices;

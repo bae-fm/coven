@@ -182,7 +182,7 @@ impl MemoryProvider {
             let body = MemoryBody {
                 moves: BodyMoves {
                     path: path.clone(),
-                    part: self.whole_part_reads.then_some(self.part_size as u64),
+                    part: self.choices.whole_part_reads.then_some(self.choices.part_size as u64),
                     size: metadata.size,
                     next_part: 0,
                 },
