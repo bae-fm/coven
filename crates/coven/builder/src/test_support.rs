@@ -18,7 +18,7 @@ use coven_storage::providers::*;
 use coven_storage::test_utils::MemoryStorage;
 use coven_storage::{ObjectPath, Storage, *};
 use coven_sync::*;
-use std::sync::Arc;
+use std::sync::{atomic::*, Arc};
 
 mod connector;
 mod file_network;
@@ -27,8 +27,7 @@ mod network;
 mod sign_in;
 mod tracked;
 
-pub use connector::Connector;
-pub use coven_base::test_support::{Clients, TrackingConnector};
+pub use connector::{Clients, Connector};
 pub use coven_storage::test_utils::{Presenter, SignIn};
 pub use file_network::*;
 pub use helpers::*;

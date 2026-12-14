@@ -26,13 +26,13 @@ enum SetupRun {
 
 /// A setup call from its start until it journals itself, when a cancel
 /// already reaches it (§11.6). A call that ends before its journal ends it.
-pub(super) struct SetupCall(Arc<SetupRuns>);
+pub(super) struct SetupCall(Arc<std::sync::Mutex<SetupRun>>);
 
 impl SetupCall {
     /// The call has journaled itself: it checks the provider now, keeping
     /// a cancel that came before. Answers whether one did.
     fn journaled(self) -> Result<bool, StorageSetupError> {
-        let mut run = lock_unpoisoned(&self.0.run);
+        let mut run = lock_unpoisoned(&self.0);
         match *run {
             SetupRun::Called { cancelled } => {
                 *run = SetupRun::Checking { cancelled };
@@ -47,7 +47,7 @@ impl SetupCall {
 
 impl Drop for SetupCall {
     fn drop(&mut self) {
-        let mut run = lock_unpoisoned(&self.0.run);
+        let mut run = lock_unpoisoned(&self.0);
         if matches!(*run, SetupRun::Called { .. }) {
             *run = SetupRun::Idle;
         }
@@ -163,7 +163,8 @@ pub(super) struct SetupRuns {
     /// This store's device-only entries, where a setup keeps its own
     /// credentials until it finishes (§11.6).
     keychain: Arc<StoreKeychain>,
-    run: std::sync::Mutex<SetupRun>,
+    /// Shared with the [`SetupCall`] that ends a call before its journal.
+    run: Arc<std::sync::Mutex<SetupRun>>,
     /// Wakes a setup checking the provider when the app cancels it.
     cancel_asked: tokio::sync::Notify,
     /// What the next setup does at one of its stops, for a test.
@@ -181,10 +182,10 @@ impl SetupRuns {
         Self {
             database,
             keychain,
-            run: std::sync::Mutex::new(match finishing {
+            run: Arc::new(std::sync::Mutex::new(match finishing {
                 true => SetupRun::Finishing,
                 false => SetupRun::Idle,
-            }),
+            })),
             cancel_asked: tokio::sync::Notify::new(),
             #[cfg(any(test, feature = "test-utils"))]
             hook: std::sync::Mutex::new(None),
@@ -277,13 +278,13 @@ impl SetupRuns {
     /// Start a setup call, which a cancel reaches from now on (§11.6).
     /// Refused while another runs, or one past its point of no return is
     /// still finishing.
-    pub(super) fn start_setup(self: &Arc<Self>) -> Result<SetupCall, StorageSetupError> {
+    pub(super) fn start_setup(&self) -> Result<SetupCall, StorageSetupError> {
         let mut run = lock_unpoisoned(&self.run);
         if !matches!(*run, SetupRun::Idle) {
             return Err(StorageSetupError::SetupRunning);
         }
         *run = SetupRun::Called { cancelled: false };
-        Ok(SetupCall(self.clone()))
+        Ok(SetupCall(self.run.clone()))
     }
 
     /// Journal `call`'s setup before its first write to storage: its row,

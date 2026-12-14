@@ -67,9 +67,7 @@ rust_library(
         ],
         "//conditions:default": [],
     }),
-    proc_macro_deps = [
-        "@crates//:async-trait-0.1.92",
-    ],
+    proc_macro_deps = [],
     aliases = {},
     lint_config = ":lints",
 )
