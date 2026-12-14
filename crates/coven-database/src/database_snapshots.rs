@@ -287,12 +287,12 @@ impl StoreDatabase {
         self.call(move |inner| {
             inner.access.with_committed(|reader, call| {
                 crate::write_schema::prepare_evaluators(reader, &inner.access.write_schema)?;
-                crate::raise_capture::write(
+                crate::raise_capture::check(reader, &id, version)?;
+                crate::snapshot_write::write(
                     reader,
                     call,
                     &inner.access.write_schema,
                     id,
-                    version,
                     begin,
                     emit,
                 )

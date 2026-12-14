@@ -7,7 +7,7 @@ use crate::sqlite::StoreSql;
 use crate::store_call::StoreCall;
 use crate::write_encoding::{audience, counter};
 use crate::{write_schema::WriteSchema, DbError};
-use coven_format::{admin::SnapshotId, snapshot::SnapshotHeader};
+use coven_format::admin::SnapshotId;
 use coven_foundation::id_source::DeviceId;
 use coven_merge::{Audience, WriteId};
 use sqlive::rusqlite::params;
@@ -256,26 +256,21 @@ pub(crate) fn captures(db: &StoreSql, device: DeviceId) -> Result<Vec<RaiseCaptu
     )?)
 }
 
-pub(crate) fn write<E>(
-    db: &StoreSql,
-    call: &StoreCall<'_>,
-    schema: &WriteSchema,
-    id: SnapshotId,
-    version: u32,
-    begin: impl FnOnce(&SnapshotHeader) -> Result<(), E>,
-    emit: impl FnMut(Vec<u8>) -> Result<(), E>,
-) -> Result<u32, crate::SnapshotWriteError<E>> {
+/// Refuse the raise snapshot of `id`'s audience at `version` unless its
+/// capture still covers the applied slot and the capture's last write's claim
+/// settled.
+pub(crate) fn check(db: &StoreSql, id: &SnapshotId, version: u32) -> Result<(), DbError> {
     let capture = captures(db, id.device)?
         .into_iter()
         .find(|capture| capture.audience == id.audience && capture.version == version)
         .ok_or(DbError::DamagedDatabase)?;
     if crate::upload::unconfirmed(db, capture.through)?.is_some() {
-        return Err(DbError::ClaimUnsettled.into());
+        return Err(DbError::ClaimUnsettled);
     }
     if capture.covers != crate::sequence::applied(db)? {
-        return Err(DbError::CaptureChanged.into());
+        return Err(DbError::CaptureChanged);
     }
-    crate::snapshot_write::write(db, call, schema, id, begin, emit)
+    Ok(())
 }
 
 /// The version of the newest breaking migration this installation ran, zero

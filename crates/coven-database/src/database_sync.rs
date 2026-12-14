@@ -4,8 +4,24 @@ use super::{Mode, StoreDatabase};
 use crate::internal_schema::retry_effect::RetryState;
 use crate::sqlite::StoreSql;
 use crate::store_call::StoreCall;
+use crate::write_encoding::counter;
 use crate::DbError;
-use coven_foundation::task::CarriesBug;
+use coven_foundation::{id_source::DeviceId, task::CarriesBug};
+
+/// [`StoreDatabase::sendable_through`], on the caller's committed read: it
+/// reads the upload queue, the raise captures and the file uploads' holds.
+fn sendable_through(db: &StoreSql, device: DeviceId) -> Result<Option<u64>, DbError> {
+    let newest =
+        db.query_row("SELECT max(number) FROM _coven_uploads WHERE device=?1", [device], |r| {
+            r.get::<_, Option<Vec<u8>>>(0)
+        })?;
+    let Some(newest) = newest.map(counter).transpose()? else {
+        return Ok(None);
+    };
+    let captured = crate::raise_capture::captured_through(db)?;
+    let held = crate::file_queue::first_held(db)?.map(|first| first - 1);
+    Ok(Some([captured, held].into_iter().flatten().fold(newest, u64::min)))
+}
 
 impl StoreDatabase {
     /// Transfer metadata of the current durable claim attempt.
@@ -191,14 +207,15 @@ impl StoreDatabase {
         })
         .await
     }
-    /// The newest waiting write this device may send now, read in one
-    /// committed state with the queue (§6.3): none past an unpublished
-    /// breaking raise's capture, and none from a write a bound upload holds
-    /// on (§17.4). `None` with no write waiting.
+    /// The newest of this device's waiting writes it may send now, read in
+    /// one committed state with the queue (§6.3), so a write is never sent
+    /// past a hold it was queued with: none past an unpublished breaking
+    /// raise's captured prefix (§18.5), and none from the first write a bound
+    /// upload holds on (§17.4). `None` with no write waiting.
     pub async fn sendable_through(&self) -> Result<Option<u64>, DbError> {
         self.call(|inner| {
             let device = inner.access.device;
-            inner.access.with_committed(|db, _| crate::upload::sendable_through(db, device))
+            inner.access.with_committed(|db, _| sendable_through(db, device))
         })
         .await
     }
