@@ -138,8 +138,8 @@ pub use coven_storage::providers::{
 pub use coven_storage::providers::{EmptiedS3Bucket, EmptyS3BucketError};
 #[cfg(any(test, feature = "test-utils"))]
 pub use coven_storage::test_utils::{
-    BodyFailure, Faults, MemoryLocations, MemoryProvider, MemoryRequest, MemoryStorage,
-    MemoryStorageBuilder,
+    BodyFailure, Faults, MemoryLocations, MemoryLocationsCopy, MemoryProvider, MemoryRequest,
+    MemoryStorage, MemoryStorageBuilder,
 };
 #[cfg(any(test, feature = "test-utils"))]
 pub use coven_storage::Storage;

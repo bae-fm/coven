@@ -28,30 +28,49 @@ impl MemoryLocations {
         Ok(made)
     }
 
-    /// Add to these locations a copy of each of `other`'s storages
-    /// (`MemoryStorage::copy`), timed by these locations' clock: a test
-    /// process builds a state once and copies it for each test. Adds none,
-    /// and fails with `StorageFailure::InvalidConfiguration`, when these
-    /// locations already serve a location of `other`'s.
-    pub async fn add_copies(&self, other: &MemoryLocations) -> Result<(), StorageError> {
-        let sources =
-            other.locations.lock().expect("the lookup of a location never panics").clone();
-        let mut copies = Vec::with_capacity(sources.len());
-        for source in &sources {
-            copies.push(source.copy(self.clock.clone()).await);
+    /// What each of these locations' storages durably holds now, as plain
+    /// data, which `add_copy` adds to other locations: a test process builds
+    /// a state once and copies it for each test.
+    pub async fn copy(&self) -> MemoryLocationsCopy {
+        let storages =
+            self.locations.lock().expect("the lookup of a location never panics").clone();
+        let mut copies = Vec::with_capacity(storages.len());
+        for storage in &storages {
+            copies.push(storage.copy().await);
         }
+        MemoryLocationsCopy { storages: copies }
+    }
+
+    /// Add to these locations a storage for each of `copy`'s, which holds
+    /// what that one held and is timed by these locations' clock. Adds none,
+    /// and fails with `StorageFailure::InvalidConfiguration`, when these
+    /// locations already serve a location of `copy`'s.
+    pub fn add_copy(&self, copy: &MemoryLocationsCopy) -> Result<(), StorageError> {
         let mut locations = self.locations.lock().expect("the lookup of a location never panics");
-        if let Some(served) =
-            copies.iter().find(|copy| locations.iter().any(|held| held.serves(&copy.config())))
+        if let Some(served) = copy
+            .storages
+            .iter()
+            .find(|storage| locations.iter().any(|held| held.serves(storage.config())))
         {
             return Err(StorageFailure::InvalidConfiguration.with_source(format!(
                 "these locations already hold storage at {:?}",
                 served.config()
             )));
         }
-        locations.extend(copies);
+        locations.extend(
+            copy.storages
+                .iter()
+                .map(|storage| MemoryStorage::from_copy(storage, self.clock.clone())),
+        );
         Ok(())
     }
+}
+
+/// What each storage of a `MemoryLocations` durably held when it was copied
+/// (`MemoryLocations::copy`), as plain data that no clock or connection
+/// times.
+pub struct MemoryLocationsCopy {
+    storages: Vec<super::copy::MemoryCopy>,
 }
 
 #[async_trait]

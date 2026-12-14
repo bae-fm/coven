@@ -901,16 +901,16 @@ pub enum TestStoreError {
 /// MemoryLocations is a StorageConnector that gives each location it is asked
 /// for its own in-memory storage, and every call that names a location reaches
 /// the same objects.
-/// copy(clock) makes a new storage at a storage's location that holds a copy
-/// of what that storage durably holds: its objects, its uploads in progress,
-/// the accounts it gives access to and the access it retained, its folder's
-/// name and location marker, and the id its next object or upload takes. A
-/// write to either leaves the other's objects as they were; the copy's
-/// requests, faults, gates, holds and sign-ins start as a new storage's do.
-/// MemoryLocations::add_copies(other) adds such a copy of each of other's
-/// storages, timed by these locations' clock, and adds none, failing with
-/// InvalidConfiguration, when these locations already serve one of other's
-/// locations: a test process builds a state once and copies it for each test.
+/// MemoryLocations::copy() returns a MemoryLocationsCopy, plain data that no
+/// clock or connection times: what each of its storages durably holds, its
+/// objects, its uploads in progress, the accounts it gives access to and the
+/// access it retained, its folder's name and location marker, and the id its
+/// next object or upload takes. add_copy(copy) adds a new storage for each of
+/// copy's, timed by these locations' clock, and adds none, failing with
+/// InvalidConfiguration, when these locations already serve one of copy's
+/// locations. A write to a new storage leaves the storage it was copied from as
+/// it was, and its requests, faults, gates, holds and sign-ins start as a new
+/// storage's do: a test process builds a state once and copies it for each test.
 /// Faults and BodyFailure inject request and response-body failures, and
 /// MemoryRequest records the attempted calls. Storage supplies reads and listings.
 /// hold_creations, gate_creations, gate_parts and gate_reads take the test's
@@ -923,8 +923,8 @@ pub enum TestStoreError {
 /// stored, so the request trace can't tell that.
 #[cfg(feature = "test-utils")]
 pub use coven_storage::test_utils::{
-    BodyFailure, Faults, MemoryLocations, MemoryProvider, MemoryRequest,
-    MemoryStorage, MemoryStorageBuilder,
+    BodyFailure, Faults, MemoryLocations, MemoryLocationsCopy, MemoryProvider,
+    MemoryRequest, MemoryStorage, MemoryStorageBuilder,
 };
 #[cfg(feature = "test-utils")]
 pub use coven_storage::Storage;

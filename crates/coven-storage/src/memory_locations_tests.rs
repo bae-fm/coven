@@ -83,14 +83,15 @@ async fn a_bucket_named_with_and_without_a_profile_is_one_location() {
 }
 
 #[tokio::test]
-async fn a_copy_holds_each_location_s_objects_and_writes_stay_apart() {
+async fn a_copy_holds_each_location_s_objects_its_clock_times_writes_and_writes_stay_apart() {
     let source = locations();
     let (first, second) = (bucket("first"), bucket("second"));
     connect(&source, &first).await.create(&ObjectPath::floor(STORE_ID), b"floor").await.unwrap();
     connect(&source, &second).await.create(&ObjectPath::floor(STORE_ID), b"other").await.unwrap();
 
-    let copy = locations();
-    copy.add_copies(&source).await.unwrap();
+    let later = std::time::UNIX_EPOCH + std::time::Duration::from_secs(60);
+    let copy = MemoryLocations::new(Arc::new(FixedClock::new(later)));
+    copy.add_copy(&source.copy().await).unwrap();
 
     let copied = connect(&copy, &first).await;
     assert_eq!(copied.read(&ObjectPath::floor(STORE_ID)).await.unwrap(), b"floor");
@@ -100,6 +101,10 @@ async fn a_copy_holds_each_location_s_objects_and_writes_stay_apart() {
     );
     let gone = ObjectPath::device_gone(STORE_ID, DEVICE);
     copied.create(&gone, b"gone").await.unwrap();
+    assert_eq!(
+        copied.status(&gone).await.unwrap().unwrap().stored_at,
+        coven_format::value::StorageTime::from_system_time(later).unwrap()
+    );
     let listed = |storage: Arc<StorageConnection>| async move {
         storage.list(&ObjectPrefix::all(STORE_ID)).await.unwrap().len()
     };
@@ -115,7 +120,7 @@ async fn copies_into_locations_that_serve_one_of_them_add_none() {
     let copy = locations();
     connect(&copy, &bucket("second")).await;
 
-    let refused = copy.add_copies(&source).await.unwrap_err();
+    let refused = copy.add_copy(&source.copy().await).unwrap_err();
 
     assert_eq!(refused.failure(), StorageFailure::InvalidConfiguration);
     assert_eq!(copy.locations.lock().unwrap().len(), 1);

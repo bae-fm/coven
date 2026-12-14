@@ -979,7 +979,7 @@ pub use builder::MemoryStorageBuilder;
 
 #[path = "memory_locations.rs"]
 mod locations;
-pub use locations::MemoryLocations;
+pub use locations::{MemoryLocations, MemoryLocationsCopy};
 
 #[path = "memory_copy.rs"]
 mod copy;
