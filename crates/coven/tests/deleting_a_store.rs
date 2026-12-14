@@ -316,7 +316,7 @@ async fn closing_waits_for_the_deletion_record_being_written() {
     let phone = &network.devices[1];
     let (reached, arrived) = tokio::sync::oneshot::channel();
     let (release, released) = std::sync::mpsc::channel::<()>();
-    phone.handle.test_storage().gate_deletion_record(move || {
+    phone.handle.test_gate_deletion_record(move || {
         reached.send(()).unwrap();
         released.recv().unwrap();
     });

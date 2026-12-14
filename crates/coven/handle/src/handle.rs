@@ -74,12 +74,21 @@ pub struct CovenHandle {
     codes: coven_sync::RestoreCodes,
     /// Follows the store's watch of the device's network (§6.7).
     network: Arc<coven_sync::NetworkFollow>,
+    /// Ends invites as their lifetimes end, connected or not (§13.2).
+    expiry: Arc<coven_sync::InviteExpiry>,
     storage: Arc<crate::StorageConnections>,
     custody: Arc<Mutex<Option<StoreCustody>>>,
     directory: StoreDir,
     keychain: Arc<StoreKeychain>,
     device: DeviceId,
+    /// Run where the next deletion is about to write its record, for a test.
+    #[cfg(any(test, feature = "test-utils"))]
+    deletion_gate: Arc<Mutex<Option<DeletionGate>>>,
 }
+
+/// What a test runs as a deletion is about to write its record.
+#[cfg(any(test, feature = "test-utils"))]
+type DeletionGate = Box<dyn FnOnce() + Send>;
 
 /// The app's hold on the store: ending it, as the last clone of the handle
 /// drops, marks the store closing though workers still hold the database
@@ -110,6 +119,7 @@ impl CovenHandle {
         state: Arc<coven_sync::SequenceState>,
         codes: coven_sync::RestoreCodes,
         network: Arc<coven_sync::NetworkFollow>,
+        expiry: coven_sync::InviteExpiry,
         storage: Arc<crate::StorageConnections>,
         directory: StoreDir,
         keychain: Arc<StoreKeychain>,
@@ -124,11 +134,14 @@ impl CovenHandle {
             state,
             codes,
             network,
+            expiry: Arc::new(expiry),
             storage,
             custody: Arc::new(Mutex::new(Some(custody))),
             directory,
             keychain,
             device,
+            #[cfg(any(test, feature = "test-utils"))]
+            deletion_gate: Arc::new(Mutex::new(None)),
         }
     }
 
@@ -654,6 +667,8 @@ impl CovenHandle {
         let closing = async move {
             // No network report reaches the store's waits once it closes.
             handle.network.close().await;
+            // Invites stop ending before the database closes.
+            handle.expiry.close().await;
             let storage = handle.storage.close().await;
             handle.files.close().await;
             let custody = handle.custody.clone();
@@ -742,10 +757,17 @@ impl CovenHandle {
     pub fn test_storage(&self) -> Arc<crate::StorageConnections> {
         self.storage.clone()
     }
-    /// Wait until the network follow and the storage loop have each parked again.
+    /// Run `gate` where the next deletion is about to write its record.
+    #[cfg(any(test, feature = "test-utils"))]
+    pub fn test_gate_deletion_record(&self, gate: impl FnOnce() + Send + 'static) {
+        *lock_unpoisoned(&self.deletion_gate) = Some(Box::new(gate));
+    }
+    /// Wait until the network follow, the invite expiry and the storage loop
+    /// have each parked again.
     #[cfg(any(test, feature = "test-utils"))]
     pub async fn test_parked(&self) {
         self.network.parked_from_now().await;
+        self.expiry.parked_from_now().await;
         self.storage.parked().await;
     }
     /// The connection's persisted retry wait, if one is armed.

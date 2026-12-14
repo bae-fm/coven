@@ -156,7 +156,6 @@ impl StorageConnections {
         let stopped = self.attempts.end().await;
         let _call = self.lock_calls().await;
         let released = self.release(&mut *self.live.lock().await).await;
-        self.expiry.close().await;
         self.codes.close().await;
         let keys = lock_unpoisoned(&self.keys).take();
         self.authentication.lock().await.take();
@@ -167,18 +166,6 @@ impl StorageConnections {
             None => released,
         };
         released.and(stopped.map_err(SyncError::from))
-    }
-
-    /// Run `gate` where the next deletion is about to write its record.
-    #[cfg(any(test, feature = "test-utils"))]
-    pub fn gate_deletion_record(&self, gate: impl FnOnce() + Send + 'static) {
-        *lock_unpoisoned(&self.deletion_gate) = Some(Box::new(gate));
-    }
-
-    /// What runs where this deletion is about to write its record.
-    #[cfg(any(test, feature = "test-utils"))]
-    pub fn deletion_gate(&self) -> Option<Box<dyn FnOnce() + Send>> {
-        lock_unpoisoned(&self.deletion_gate).take()
     }
 
     /// Make the next close return `failure` once it has closed.
@@ -220,13 +207,11 @@ impl StorageConnections {
             .pause_asked_from_now()
     }
 
-    /// Wait until the invite expiry's wakes, the connection attempt, the
-    /// connection's sync loop and the upload worker, those running, have in
-    /// turn each taken everything that was ready after the one before it
+    /// Wait until the connection attempt, the connection's sync loop and the
+    /// upload worker, those running, have in turn each taken everything that was ready after the one before it
     /// parked, and wait: whatever the caller and the earlier ones did has
     /// been seen.
     pub async fn parked(&self) {
-        self.expiry.parked_from_now().await;
         self.attempts.parked().await;
         let sync = lock_unpoisoned(&self.control).as_ref().map(|control| control.parked_from_now());
         if let Some(sync) = sync {

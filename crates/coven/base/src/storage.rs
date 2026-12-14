@@ -131,8 +131,6 @@ pub struct StorageConnections {
     folders: folders::FolderChoices,
     /// The connection, if any; held while it changes or works.
     live: tokio::sync::Mutex<ConnectionState>,
-    /// Ends invites as their lifetimes end, connected or not (§13.2).
-    expiry: coven_sync::InviteExpiry,
     /// The connection's loop, for requests that return at once.
     control: std::sync::Mutex<Option<SyncLoop>>,
     /// Whether custody held storage credentials when last recorded: start
@@ -151,9 +149,6 @@ pub struct StorageConnections {
     /// follows a failed close.
     #[cfg(any(test, feature = "test-utils"))]
     close_failure: std::sync::Mutex<Option<SyncError>>,
-    /// Run where the next deletion is about to write its record.
-    #[cfg(any(test, feature = "test-utils"))]
-    deletion_gate: std::sync::Mutex<Option<Box<dyn FnOnce() + Send>>>,
     /// This store's device-only entries, where a setup keeps its own
     /// credentials until it finishes (§11.6).
     keychain: Arc<coven_crypto::custody::StoreKeychain>,
@@ -197,12 +192,6 @@ impl StorageConnections {
         let authentication = Arc::new(PendingSignIn::new(authentication));
         let folders =
             folders::FolderChoices::new(connector.clone(), authentication.clone(), waits.clone());
-        let expiry = coven_sync::InviteExpiry::start(
-            database.clone(),
-            clock.clone(),
-            waits.clone(),
-            state.clone(),
-        );
         let dropbox = Arc::new(dropbox_folder::DropboxFolders::new(
             database.clone(),
             keychain.clone(),
@@ -215,7 +204,6 @@ impl StorageConnections {
         let attempts = Arc::new(attempt::ConnectionAttempts::new(database.clone(), waits.clone()));
         Self {
             codes,
-            expiry,
             database,
             files,
             identity,
@@ -246,8 +234,6 @@ impl StorageConnections {
             call_waits: tokio::sync::watch::channel(0).0,
             #[cfg(any(test, feature = "test-utils"))]
             close_failure: std::sync::Mutex::new(None),
-            #[cfg(any(test, feature = "test-utils"))]
-            deletion_gate: std::sync::Mutex::new(None),
             keychain,
             dropbox,
             setup: std::sync::Mutex::new(match setup_finishing {

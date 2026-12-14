@@ -1658,8 +1658,8 @@ tables = [
 # The intervals apps hold for idle passes, one per sequence state, made with
 # it, and for a waiting join's checks, one per join control.
 "crates/coven-sync/base/src/sync_often.rs" = ["SyncOften::new"]
-# One invite expiry per writer handle, connected or not; the handle's
-# storage owner keeps it and stops it as it closes.
+# One invite expiry per writer handle, connected or not; the handle keeps it
+# and stops it as it closes.
 "crates/coven-sync/sequence/src/invite_expiry.rs" = ["InviteExpiry::start"]
 # Credential changes run as owned tasks, so a dropped app future cannot
 # leave custody and the live connection disagreeing. A write of the store's

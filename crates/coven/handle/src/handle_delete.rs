@@ -2,6 +2,8 @@
 
 use crate::*;
 use coven_foundation::files::StoreDirAccess;
+#[cfg(any(test, feature = "test-utils"))]
+use coven_foundation::locks::lock_unpoisoned;
 
 pub use coven_foundation::files::IfUnsent;
 
@@ -69,7 +71,7 @@ impl CovenHandle {
                     return Err(StoreDeletionError::Unsent(work));
                 }
                 #[cfg(any(test, feature = "test-utils"))]
-                let gate = self.storage.deletion_gate();
+                let gate = lock_unpoisoned(&self.deletion_gate).take();
                 self.codes
                     .while_open("record the deletion", move |directory| {
                         #[cfg(any(test, feature = "test-utils"))]

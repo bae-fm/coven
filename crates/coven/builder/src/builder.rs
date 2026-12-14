@@ -883,6 +883,12 @@ impl OpeningOwners {
             self.identity.clone(),
             self.credentials.clone(),
         );
+        let expiry = coven_sync::InviteExpiry::start(
+            database.clone(),
+            self.clock.clone(),
+            waits.clone(),
+            self.state.clone(),
+        );
         let storage = Arc::new(crate::StorageConnections::new(
             database.clone(),
             files.clone(),
@@ -919,6 +925,7 @@ impl OpeningOwners {
             self.state,
             codes,
             Arc::new(network),
+            expiry,
             storage,
             self.directory,
             self.keychain,
