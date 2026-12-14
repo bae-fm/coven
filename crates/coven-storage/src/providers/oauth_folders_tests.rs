@@ -323,16 +323,11 @@ async fn incomplete_or_cyclic_listings_fail_without_returning_a_partial_choice()
 async fn a_later_page_failure_returns_the_error_instead_of_partial_folders() {
     let provider = Provider::new().await;
     let next = format!("{}/next", provider.server.url);
-    provider.expect(get(
-        CHILDREN,
-        reply(json!({"value":[item("one","One")], "@odata.nextLink":next})),
-    ));
-    provider.expect(get(
-        "/next",
-        response(403, json!({"error":{"code":"accessDenied"}}).to_string()),
-    ));
-    let listed =
-        provider.folders(OAuthAccess::OneDrive).onedrive_folders(&drive("root")).await;
+    provider
+        .expect(get(CHILDREN, reply(json!({"value":[item("one","One")], "@odata.nextLink":next}))));
+    provider
+        .expect(get("/next", response(403, json!({"error":{"code":"accessDenied"}}).to_string())));
+    let listed = provider.folders(OAuthAccess::OneDrive).onedrive_folders(&drive("root")).await;
     assert_eq!(listed.unwrap_err().failure(), StorageFailure::PermissionDenied);
     provider.all_asked();
 }

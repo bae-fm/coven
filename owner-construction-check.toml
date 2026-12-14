@@ -1847,6 +1847,8 @@ tables = [
     # A connection's storage, built through its connector.
     "StorageConnections::connect_with",
 ]
+# A store's folder choices are made with its connections.
+"crates/coven/base/src/storage_folders.rs" = ["FolderChoices::new"]
 # An access key's check connects its storage, and a connected store's
 # sequence owner reconnects through it.
 "crates/coven/base/src/storage_operations.rs" = ["StorageConnections::use_access_key"]

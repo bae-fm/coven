@@ -80,9 +80,9 @@ impl StorageConnections {
     ) -> Result<StorageFolder, StorageSetupError> {
         let parent = parent.clone();
         let name = name.to_owned();
-        self.call(move |owner| async move {
-            owner.folders.create_onedrive_folder(&parent, &name).await
-        })
+        self.call(
+            move |owner| async move { owner.folders.create_onedrive_folder(&parent, &name).await },
+        )
         .await
     }
 
