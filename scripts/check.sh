@@ -272,6 +272,12 @@ android_checks() {
         AR_aarch64_linux_android="$bin/llvm-ar" \
         tools/typed-lints/clippy.sh --workspace --target aarch64-linux-android --all-targets \
         --all-features -- -D warnings
+    # The build without features, as an app with nothing of Google's builds
+    # coven: the keychain without Block Store.
+    step "cargo clippy, with the typed lints, --target aarch64-linux-android, without features"
+    CC_aarch64_linux_android="$bin/aarch64-linux-android26-clang" \
+        AR_aarch64_linux_android="$bin/llvm-ar" \
+        tools/typed-lints/clippy.sh --workspace --target aarch64-linux-android -- -D warnings
 }
 
 # The crates whose build without their features compiles something the build

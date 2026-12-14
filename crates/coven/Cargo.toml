@@ -5,6 +5,9 @@ edition.workspace = true
 license.workspace = true
 
 [features]
+# On Android, keep the person's saved restore codes in Google's Block Store
+# (api.md E1). The app adds Google's library with it.
+block-store = ["coven-crypto/block-store"]
 # The in-memory keychain and installation an app's tests and previews use, without the rest of the test support.
 in-memory-keychain = ["coven-crypto/in-memory-keychain", "coven-foundation/in-memory-keychain"]
 test-utils = ["in-memory-keychain", "coven-storage/test-utils", "coven-sync/test-utils", "coven-foundation/test-utils", "coven-crypto/test-utils", "coven-database/test-utils"]

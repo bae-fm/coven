@@ -1,9 +1,10 @@
 //! Device-only custody, and the person's restore-code and S3-key entries:
-//! iCloud Keychain on Apple, Block Store on Android (§13.1).
+//! iCloud Keychain on Apple, Block Store on Android builds with the
+//! `block-store` feature (§13.1).
 
-#[cfg(target_os = "android")]
+#[cfg(all(target_os = "android", feature = "block-store"))]
 use super::block_store::BlockStore;
-#[cfg(target_os = "android")]
+#[cfg(all(target_os = "android", feature = "block-store"))]
 use super::block_store_jni::JniBlockStore;
 use super::keychain::{EntryScope, KeychainBackend};
 #[cfg(any(target_os = "macos", target_os = "ios"))]
@@ -18,8 +19,9 @@ pub(crate) struct NativeKeychain {
     #[cfg(any(target_os = "macos", target_os = "ios"))]
     synced: Arc<keyring_core::CredentialStore>,
     /// Block Store, or `None` on a phone without Google Play services, which
-    /// keeps no saved entries (§13.1).
-    #[cfg(target_os = "android")]
+    /// keeps no saved entries, as an Android build without the `block-store`
+    /// feature keeps none (§13.1).
+    #[cfg(all(target_os = "android", feature = "block-store"))]
     block_store: Option<BlockStore<JniBlockStore>>,
 }
 
@@ -33,13 +35,13 @@ impl NativeKeychain {
                 apple_native_keyring_store::protected::Store::new_with_configuration(&configuration)
                     .map_err(KeychainError::from)?
             },
-            #[cfg(target_os = "android")]
+            #[cfg(all(target_os = "android", feature = "block-store"))]
             block_store: JniBlockStore::new()?.map(BlockStore::new),
         })
     }
 
     /// The phone's Block Store, or `Unsupported` without Google Play services.
-    #[cfg(target_os = "android")]
+    #[cfg(all(target_os = "android", feature = "block-store"))]
     fn block_store(&self) -> Result<&BlockStore<JniBlockStore>, KeyError> {
         self.block_store.as_ref().ok_or(KeyError::Unsupported)
     }
@@ -75,24 +77,24 @@ impl NativeKeychain {
 }
 
 impl KeychainBackend for NativeKeychain {
-    #[cfg(target_os = "android")]
+    #[cfg(all(target_os = "android", feature = "block-store"))]
     fn supports_person_entries(&self) -> bool {
         self.block_store.is_some()
     }
 
-    #[cfg(not(target_os = "android"))]
+    #[cfg(not(all(target_os = "android", feature = "block-store")))]
     fn supports_person_entries(&self) -> bool {
         cfg!(any(target_os = "macos", target_os = "ios"))
     }
 
     /// Block Store holds 1,024 bytes for an entry, its name included.
-    #[cfg(target_os = "android")]
+    #[cfg(all(target_os = "android", feature = "block-store"))]
     fn person_value_limit(&self, service: &str, account: &str) -> Option<usize> {
         Some(BlockStore::<JniBlockStore>::value_limit(service, account))
     }
 
     /// iCloud Keychain sets no limit a restore code reaches.
-    #[cfg(not(target_os = "android"))]
+    #[cfg(not(all(target_os = "android", feature = "block-store")))]
     fn person_value_limit(&self, _service: &str, _account: &str) -> Option<usize> {
         None
     }
@@ -100,7 +102,7 @@ impl KeychainBackend for NativeKeychain {
     /// Block Store's writes choose the cloud backup each time; iCloud
     /// Keychain always syncs its entries.
     fn person_backup_follows_writes(&self) -> bool {
-        cfg!(target_os = "android")
+        cfg!(all(target_os = "android", feature = "block-store"))
     }
 
     fn read(
@@ -109,7 +111,7 @@ impl KeychainBackend for NativeKeychain {
         service: &str,
         account: &str,
     ) -> Result<Option<SecretBytes>, KeyError> {
-        #[cfg(target_os = "android")]
+        #[cfg(all(target_os = "android", feature = "block-store"))]
         if scope == EntryScope::Person {
             return self.block_store()?.read(service, account);
         }
@@ -130,7 +132,7 @@ impl KeychainBackend for NativeKeychain {
         account: &str,
         bytes: &[u8],
     ) -> Result<(), KeyError> {
-        #[cfg(target_os = "android")]
+        #[cfg(all(target_os = "android", feature = "block-store"))]
         if scope == EntryScope::Person {
             return self.block_store()?.write(service, account, bytes);
         }
@@ -140,7 +142,7 @@ impl KeychainBackend for NativeKeychain {
     }
 
     fn delete(&self, scope: EntryScope, service: &str, account: &str) -> Result<(), KeyError> {
-        #[cfg(target_os = "android")]
+        #[cfg(all(target_os = "android", feature = "block-store"))]
         if scope == EntryScope::Person {
             return self.block_store()?.delete(service, account);
         }
@@ -181,12 +183,16 @@ impl KeychainBackend for NativeKeychain {
         Ok(codes)
     }
 
-    #[cfg(target_os = "android")]
+    #[cfg(all(target_os = "android", feature = "block-store"))]
     fn person_restore_codes(&self, service: &str) -> Result<Vec<(StoreId, SecretBytes)>, KeyError> {
         self.block_store()?.restore_codes(service)
     }
 
-    #[cfg(not(any(target_os = "macos", target_os = "ios", target_os = "android")))]
+    #[cfg(not(any(
+        target_os = "macos",
+        target_os = "ios",
+        all(target_os = "android", feature = "block-store")
+    )))]
     fn person_restore_codes(
         &self,
         _service: &str,
@@ -203,12 +209,16 @@ impl KeychainBackend for NativeKeychain {
     }
 
     /// Block Store keeps one value per key: never more than one copy.
-    #[cfg(target_os = "android")]
+    #[cfg(all(target_os = "android", feature = "block-store"))]
     fn person_copies(&self, service: &str, account: &str) -> Result<Vec<SecretBytes>, KeyError> {
         Ok(self.block_store()?.read(service, account)?.into_iter().collect())
     }
 
-    #[cfg(not(any(target_os = "macos", target_os = "ios", target_os = "android")))]
+    #[cfg(not(any(
+        target_os = "macos",
+        target_os = "ios",
+        all(target_os = "android", feature = "block-store")
+    )))]
     fn person_copies(&self, _service: &str, _account: &str) -> Result<Vec<SecretBytes>, KeyError> {
         Err(KeyError::Unsupported)
     }
@@ -236,7 +246,7 @@ impl KeychainBackend for NativeKeychain {
         Ok(())
     }
 
-    #[cfg(target_os = "android")]
+    #[cfg(all(target_os = "android", feature = "block-store"))]
     fn replace_person_entry(
         &self,
         service: &str,
@@ -246,7 +256,11 @@ impl KeychainBackend for NativeKeychain {
         self.block_store()?.write(service, account, bytes)
     }
 
-    #[cfg(not(any(target_os = "macos", target_os = "ios", target_os = "android")))]
+    #[cfg(not(any(
+        target_os = "macos",
+        target_os = "ios",
+        all(target_os = "android", feature = "block-store")
+    )))]
     fn replace_person_entry(
         &self,
         _service: &str,

@@ -5,9 +5,13 @@ use coven_foundation::files::StoreFile;
 use std::sync::Arc;
 
 mod app_secrets;
-#[cfg(any(target_os = "android", test, feature = "in-memory-keychain"))]
+#[cfg(any(
+    all(target_os = "android", feature = "block-store"),
+    test,
+    feature = "in-memory-keychain"
+))]
 mod block_store;
-#[cfg(target_os = "android")]
+#[cfg(all(target_os = "android", feature = "block-store"))]
 mod block_store_jni;
 #[cfg(any(test, feature = "in-memory-keychain"))]
 mod block_store_test_utils;

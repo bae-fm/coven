@@ -251,7 +251,7 @@ impl std::fmt::Debug for PersonRestoreCode {
 #[cfg(any(
     target_os = "macos",
     target_os = "ios",
-    target_os = "android",
+    all(target_os = "android", feature = "block-store"),
     test,
     feature = "in-memory-keychain"
 ))]

@@ -31,9 +31,10 @@ security-framework.workspace = true
 
 [target.'cfg(target_os = "android")'.dependencies]
 android-native-keyring-store.workspace = true
-# Block Store, through JNI with the app's context (§13.1).
-jni.workspace = true
-ndk-context.workspace = true
+# The `block-store` feature's calls into Block Store, through JNI with the
+# app's context (§13.1).
+jni = { workspace = true, optional = true }
+ndk-context = { workspace = true, optional = true }
 
 [target.'cfg(target_os = "windows")'.dependencies]
 windows-native-keyring-store.workspace = true
@@ -47,6 +48,9 @@ tempfile.workspace = true
 coven-foundation = { workspace = true, features = ["test-utils"] }
 
 [features]
+# On Android, keep the person's saved entries in Google's Block Store (§13.1).
+# The app adds Google's `play-services-auth-blockstore` library with it.
+block-store = ["dep:jni", "dep:ndk-context"]
 in-memory-keychain = ["coven-foundation/in-memory-keychain"]
 test-utils = ["in-memory-keychain", "coven-foundation/test-utils"]
 

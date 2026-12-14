@@ -55,7 +55,8 @@ pub enum KeyError {
     #[error("keyring service requires a nonempty name without NUL")]
     InvalidServiceName,
     /// The person's entries need iCloud Keychain or Block Store: Apple
-    /// platforms, or an Android phone with Google Play services.
+    /// platforms, or an Android phone with Google Play services and an app
+    /// built with the `block-store` feature.
     #[error("saved restore codes need iCloud Keychain or Block Store")]
     Unsupported,
     /// Block Store already holds its 16 entries for the app, so a new entry

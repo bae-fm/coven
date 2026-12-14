@@ -4478,7 +4478,7 @@ A new device gets the code in one of three ways:
   store's name, and the S3 key beside it, as iCloud Keychain does, at the same
   points. But each phone keeps its own: a new phone receives them only when the
   person sets it up from this phone, directly or from this phone's cloud backup
-  (below).
+  (below). An app gets this by building coven with its `block-store` feature.
 - **Typing** it in.
 
 On Ana's new laptop, `saved_restore_codes()` lets the app offer the stores whose
@@ -4656,7 +4656,9 @@ name too long to fit is saved shortened to fit, cut between characters: the
 name only labels the entry. A code too long even with a one-character name,
 which only an unusually long S3 location makes, fails with
 `SavedEntryTooLarge`. A phone without Google Play services has no Block Store,
-and keeps no saved entries, as on Linux and Windows.
+and keeps no saved entries, as on Linux and Windows. So does an Android app
+built without coven's `block-store` feature (api.md [E1](api.md#e1-opening)):
+it needs nothing of Google's for its keychain.
 
 Storage access is separate. On S3 the person keeps their access key apart, in a
 password manager say, and enters it, unless the saved entry supplied it. On

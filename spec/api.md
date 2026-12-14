@@ -527,8 +527,9 @@ pub enum Audience {
   that can't start fails the storage call with
   `StorageFailure::InvalidConfiguration`, its JNI cause kept, where an
   uninitialized verifier would have panicked at the first HTTPS connection.
-- On Android, coven keeps the person's saved restore codes in Google's Block
-  Store ([§13.1](coven.md#131-a-persons-new-device-pairing-and-the-restore-code)), calling
+- On Android, an app built with coven's `block-store` feature keeps the
+  person's saved restore codes in Google's Block Store
+  ([§13.1](coven.md#131-a-persons-new-device-pairing-and-the-restore-code)), calling
   Google Play services through JNI with the context the app gives `ndk-context`
   for the keystore. The app adds
   `com.google.android.gms:play-services-auth-blockstore` to its dependencies,
@@ -537,6 +538,10 @@ pub enum Audience {
   phone without Google Play services, coven keeps no saved entries. Each call
   waits on Google's `Tasks.await`, which Android refuses on the main thread, so
   such a call made there fails with `KeyError::Keychain`.
+- On Android, an app built without the `block-store` feature, which is off
+  unless the app turns it on, adds no library of Google's for coven's keychain.
+  Coven keeps no saved entries for it, as on a phone without Google Play
+  services.
 - On Android, coven watches the device's network through
   `ConnectivityManager` (E5). A callback the platform calls must be a Java
   class, which JNI can't define, so coven ships one, compiled, as an Android
@@ -2491,7 +2496,8 @@ pub enum KeyError {
     InvalidServiceName,
 
     /// The person's entries need iCloud Keychain or Block Store: Apple
-    /// platforms, or an Android phone with Google Play services.
+    /// platforms, or an Android phone with Google Play services and an app
+    /// built with the `block-store` feature.
     Unsupported,
     /// Block Store already holds its 16 entries for the app (§13.1).
     SavedEntriesFull,
