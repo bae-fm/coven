@@ -30,8 +30,6 @@ use coven_base::StoreDeletionError;
 #[cfg(test)]
 use coven_base::StoreKeyState;
 #[cfg(test)]
-use coven_base::StoreKeyUnlockError;
-#[cfg(test)]
 use coven_base::UseAccessKeyError;
 #[cfg(any(test, feature = "test-utils"))]
 use coven_crypto::custody::Custody;
@@ -62,8 +60,6 @@ use coven_database::Determinism;
 use coven_database::FileColumn;
 #[cfg(test)]
 use coven_database::FilePlace;
-#[cfg(test)]
-use coven_database::FileRef;
 #[cfg(test)]
 use coven_database::FileSource;
 use coven_database::FunctionArguments;
@@ -137,8 +133,6 @@ use coven_storage::providers::DesktopOAuthPresenter;
 use coven_storage::providers::OAuthClients;
 use coven_storage::providers::OAuthError;
 use coven_storage::providers::OAuthPresenter;
-#[cfg(test)]
-use coven_storage::providers::StorageFolder;
 use coven_storage::CloudProvider;
 #[cfg(test)]
 use coven_storage::DropboxAccess;
@@ -147,11 +141,7 @@ use coven_storage::DropboxLocation;
 use coven_storage::OAuthAccess;
 #[cfg(test)]
 use coven_storage::ObjectPrefix;
-#[cfg(test)]
-use coven_storage::S3BucketVersioning;
 use coven_storage::S3Credentials;
-#[cfg(test)]
-use coven_storage::S3ProfileName;
 #[cfg(test)]
 use coven_storage::StorageCheck;
 #[cfg(test)]
@@ -164,8 +154,6 @@ use coven_sync::decode_code_info;
 use coven_sync::AddDevice;
 #[cfg(test)]
 use coven_sync::AddDeviceEnd;
-#[cfg(test)]
-use coven_sync::AddDeviceId;
 #[cfg(test)]
 use coven_sync::AddDeviceRequest;
 #[cfg(test)]
@@ -180,8 +168,6 @@ use coven_sync::CodeMetadata;
 use coven_sync::DeviceIdEvidence;
 #[cfg(test)]
 use coven_sync::DeviceState;
-#[cfg(test)]
-use coven_sync::FileReadError;
 #[cfg(test)]
 use coven_sync::FreshChangeOutcome;
 #[cfg(test)]
@@ -202,15 +188,11 @@ use coven_sync::Joiner;
 #[cfg(test)]
 use coven_sync::LastPass;
 #[cfg(test)]
-use coven_sync::MemberInfo;
-#[cfg(test)]
 use coven_sync::OperationError;
 #[cfg(test)]
 use coven_sync::OperationId;
 #[cfg(test)]
 use coven_sync::OperationKind;
-#[cfg(test)]
-use coven_sync::PassFailure;
 #[cfg(test)]
 use coven_sync::PendingReason;
 #[cfg(test)]
@@ -218,11 +200,7 @@ use coven_sync::PendingSubject;
 #[cfg(test)]
 use coven_sync::Refusal;
 #[cfg(test)]
-use coven_sync::RequiredUpdate;
-#[cfg(test)]
 use coven_sync::ResetReason;
-#[cfg(test)]
-use coven_sync::RetryAnswer;
 #[cfg(test)]
 use coven_sync::RetryEffect;
 #[cfg(test)]
@@ -230,12 +208,8 @@ use coven_sync::RetryOutcome;
 #[cfg(test)]
 use coven_sync::StatusFailure;
 #[cfg(test)]
-use coven_sync::StorageSetupOutcome;
-#[cfg(test)]
 use coven_sync::SyncActivity;
 use coven_sync::SyncError;
-#[cfg(test)]
-use coven_sync::SyncFailure;
 use coven_sync::SyncOftenGuard;
 #[cfg(test)]
 use coven_sync::SyncState;

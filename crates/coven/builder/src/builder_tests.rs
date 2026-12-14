@@ -317,7 +317,7 @@ mod recovery {
             let app = Coven::in_memory(root.path().into());
             let directory = app.create_closed_store("Recovery", Arc::new(UuidIds)).await.unwrap();
             let clock = Arc::new(FixedClock::new(UNIX_EPOCH));
-            let sign_in = crate::tests::authentication::SignIn::new().await;
+            let sign_in = crate::tests::SignIn::new().await;
             let storage = Arc::new(
                 MemoryStorage::builder()
                     .location(config.clone())
@@ -870,4 +870,20 @@ async fn an_unfinished_installation_with_damaged_settings_is_discarded_by_store(
         app.builder().discard_unfinished_installation(id).await,
         Err(BootstrapError::NoUnfinishedInstallation(missing)) if missing == id
     ));
+}
+
+/// Coven ships no sign-in clients: a builder the app gave none refuses to
+/// sign in, without presenting anything (E1).
+#[tokio::test]
+async fn without_the_apps_clients_sign_in_is_unavailable() {
+    let root = tempfile::tempdir().unwrap();
+    let app = crate::Coven::in_memory(root.path().into());
+    let sign_in = crate::tests::SignIn::new().await;
+    let mut builder = app.builder().oauth_presenter(sign_in.presenter.clone());
+    assert!(matches!(
+        builder.authenticate(coven_storage::OAuthAccess::OneDrive).await,
+        Err(OAuthError::Unavailable(CloudProvider::OneDrive))
+    ));
+    assert_eq!(sign_in.presentation_count(), 0);
+    assert_eq!(sign_in.request_count(), 0);
 }

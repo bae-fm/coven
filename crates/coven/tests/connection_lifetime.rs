@@ -1,6 +1,8 @@
-use crate::tests::{last_pass, synced, wait_for_sent};
-use crate::*;
-use coven_database::Namespace;
+//! A store's connection through setup, starting, stopping, reconnecting and
+//! closing, with the app's writes and invites around them.
+#![cfg(feature = "test-utils")]
+use coven::*;
+use coven_builder::test_support::*;
 use coven_foundation::clock::FixedClock;
 use coven_foundation::clock::HANG_GUARD;
 use coven_foundation::progress::RecordingClock;
@@ -13,168 +15,11 @@ use coven_storage::{
     Storage, StorageConnection,
 };
 use std::sync::Arc;
-use std::{
-    sync::atomic::{AtomicBool, Ordering},
-    time::{Duration, UNIX_EPOCH},
-};
-
-struct Fixture {
-    app: Coven,
-    handle: CovenHandle,
-    storage: Arc<MemoryStorage>,
-    connector: Arc<TrackingConnector>,
-    clock: Arc<FixedClock>,
-    /// The handle's clock: `clock`'s time, recording the steps of a setup
-    /// whose watch a test hands it.
-    recorder: Arc<RecordingClock<StorageSetupStep>>,
-    directory: StoreDir,
-    /// The app's bug sink, which keeps every bug it hears of.
-    bugs: Arc<crate::task::HeardBugs>,
-    _root: tempfile::TempDir,
-}
-
-impl Fixture {
-    async fn new() -> Self {
-        let root = tempfile::tempdir().unwrap();
-        let bugs = crate::task::HeardBugs::shared();
-        let app = Coven::in_memory_reporting_to(root.path().into(), bugs.clone());
-        let clock = Arc::new(FixedClock::new(UNIX_EPOCH + Duration::from_secs(1000)));
-        let storage = Arc::new(
-            MemoryStorage::builder()
-                .clock(clock.clone())
-                .transfer_limits(1024 * 1024, 64 * 1024)
-                .build()
-                .unwrap(),
-        );
-        let directory = app.create_closed_store("Loop", Arc::new(UuidIds)).await.unwrap();
-        let connector = Arc::new(TrackingConnector {
-            storage: storage.clone(),
-            clients: std::sync::Mutex::new(Vec::new()),
-            credentials: std::sync::Mutex::new(Vec::new()),
-            providers: std::sync::Mutex::new(Vec::new()),
-            failure: std::sync::Mutex::new(None),
-            panics: AtomicBool::new(false),
-            attempts: tokio::sync::watch::channel(0).0,
-            counted: crate::tests::Clients::new(),
-            held: tokio::sync::Mutex::new(None),
-        });
-        let recorder = Arc::new(RecordingClock::new(clock.clone()));
-        let handle = builder(&app, recorder.clone(), connector.clone())
-            .open(directory.id(), |_| ())
-            .await
-            .unwrap();
-
-        Self { app, handle, storage, connector, clock, recorder, directory, bugs, _root: root }
-    }
-
-    async fn setup(&self) -> Result<StorageSetup, StorageSetupError> {
-        self.handle
-            .setup_s3_storage(
-                self.storage.config(),
-                "member-key".into(),
-                SecretText::new("secret".into()),
-                |_| {},
-            )
-            .await
-    }
-
-    fn advance(&self, duration: Duration) {
-        self.clock.set(self.clock.now() + duration);
-    }
-
-    /// Close the handle, delete this device's storage credentials as the
-    /// person deleting the keychain entry does, and open the store again: its
-    /// location stays recorded, with no storage set up on this device.
-    async fn lose_credentials(&mut self) {
-        self.handle.close().await.unwrap();
-        self.app.lose_storage_credentials(self.directory.id()).unwrap();
-        self.handle = builder(&self.app, self.recorder.clone(), self.connector.clone())
-            .open(self.directory.id(), |_| ())
-            .await
-            .unwrap();
-    }
-}
-
-struct TrackingConnector {
-    storage: Arc<MemoryStorage>,
-    clients: std::sync::Mutex<Vec<std::sync::Weak<StorageConnection>>>,
-    credentials: std::sync::Mutex<Vec<StorageCredentials>>,
-    providers: std::sync::Mutex<Vec<MemoryStorage>>,
-    failure: std::sync::Mutex<Option<StorageError>>,
-    /// Panic in the next attempt, as a bug in connecting would.
-    panics: AtomicBool,
-    attempts: tokio::sync::watch::Sender<usize>,
-    /// The same clients, counted as they are made and dropped.
-    counted: crate::tests::Clients,
-    held: tokio::sync::Mutex<
-        Option<(tokio::sync::oneshot::Sender<()>, tokio::sync::oneshot::Receiver<()>)>,
-    >,
-}
-
-#[async_trait::async_trait]
-impl StorageConnector for TrackingConnector {
-    async fn connect(
-        &self,
-        config: StorageConfig,
-        auth: coven_storage::ProviderAuth,
-        device: coven_foundation::id_source::DeviceId,
-        publications: Arc<dyn coven_storage::PublicationGate>,
-        cooldown: Arc<dyn coven_storage::Cooldown>,
-        transfers: Arc<coven_storage::TransferBudget>,
-    ) -> Result<Arc<StorageConnection>, StorageError> {
-        self.attempts.send_modify(|attempts| *attempts += 1);
-        if let Some((entered, resume)) = self.held.lock().await.take() {
-            entered.send(()).unwrap();
-            resume.await.unwrap();
-        }
-        assert!(!self.panics.swap(false, Ordering::SeqCst), "connecting panicked");
-        if let Some(error) = self.failure.lock().unwrap().take() {
-            return Err(error);
-        }
-        self.credentials.lock().unwrap().push(auth.credentials());
-        let provider = self
-            .storage
-            .connect_device(config, auth)
-            .await?
-            .with_device(device)
-            .with_cooldown(cooldown)
-            .with_transfers(transfers);
-        let client = provider.with_publication_gate(self.counted.gate(publications.clone()));
-        let provider = provider.with_publication_gate(publications);
-        let client = client.shared_connection();
-        self.providers.lock().unwrap().push(provider);
-        self.clients.lock().unwrap().push(Arc::downgrade(&client));
-        Ok(client)
-    }
-    async fn detect_s3(
-        &self,
-        config: StorageConfig,
-        credentials: coven_storage::S3Credentials,
-        store: StoreId,
-        runs: &coven_storage::S3DetectionRuns,
-        waits: &coven_storage::SetupWaits,
-    ) -> coven_storage::S3DetectionRun {
-        self.storage.detect_s3(config, credentials, store, runs, waits).await
-    }
-    async fn check_new_store(
-        &self,
-        config: StorageConfig,
-        auth: coven_storage::ProviderAuth,
-        store: StoreId,
-        waits: &coven_storage::SetupWaits,
-    ) -> Result<(), StorageError> {
-        self.storage.check_new_store(config, auth, store, waits).await
-    }
-}
-
-/// Stop sync, which returns once the provider's client is released (E5).
-async fn stop(f: &Fixture) {
-    f.connector.counted.stop(&f.handle).await;
-}
+use std::time::{Duration, UNIX_EPOCH};
 
 #[tokio::test]
 async fn stopping_releases_the_provider_and_start_rebuilds_it_once() {
-    let f = Fixture::new().await;
+    let f = TrackedStore::new().await;
     f.setup().await.unwrap();
     synced(&f.handle).await;
     f.handle.start_sync().await.unwrap();
@@ -186,7 +31,7 @@ async fn stopping_releases_the_provider_and_start_rebuilds_it_once() {
         .use_access_key(
             "replacement".into(),
             SecretText::new("replacement secret".into()),
-            &crate::tests::uncancelled(),
+            &uncancelled(),
         )
         .await
         .unwrap();
@@ -204,37 +49,8 @@ async fn stopping_releases_the_provider_and_start_rebuilds_it_once() {
 }
 
 #[tokio::test]
-async fn a_failed_first_connection_shows_in_status_and_retries_after_backoff() {
-    let f = Fixture::new().await;
-    f.setup().await.unwrap();
-    synced(&f.handle).await;
-    stop(&f).await;
-    *f.connector.failure.lock().unwrap() = Some(StorageFailure::Network.into());
-    f.handle.start_sync().await.unwrap();
-    last_pass(&f.handle, |last| {
-        matches!(last, Some(LastPass::Failed { failure: StatusFailure::Storage(failure), .. } | LastPass::Offline { failure, .. })
-        if *failure == StorageFailure::Network)
-    })
-    .await;
-    assert!(f.connector.clients.lock().unwrap()[0].upgrade().is_none());
-    // The loop stays started: the pass after backoff connects.
-    f.advance(Duration::from_secs(30));
-    synced(&f.handle).await;
-    stop(&f).await;
-    f.app.fail_next_keychain_operation();
-    f.handle.start_sync().await.unwrap();
-    last_pass(&f.handle, |last| matches!(last, Some(LastPass::Failed { .. }))).await;
-    // A custody failure clears by itself, as a locked keychain does once
-    // unlocked: the pass after backoff reads the credentials again (§19.1).
-    assert!(f.handle.test_connection_retry_wait().await.is_some());
-    f.advance(Duration::from_secs(30));
-    synced(&f.handle).await;
-    f.handle.close().await.unwrap();
-}
-
-#[tokio::test]
 async fn stop_queued_while_the_first_pass_connects_releases_the_new_client() {
-    let f = Fixture::new().await;
+    let f = TrackedStore::new().await;
     f.setup().await.unwrap();
     synced(&f.handle).await;
     stop(&f).await;
@@ -243,7 +59,7 @@ async fn stop_queued_while_the_first_pass_connects_releases_the_new_client() {
     *f.connector.held.lock().await = Some((entered, resumed));
     f.handle.start_sync().await.unwrap();
     entering.await.unwrap();
-    let stopping = crate::tests::stopping(&f.handle);
+    let stopping = stopping(&f.handle);
     resume.send(()).unwrap();
     // The stop waits for the attempt, then releases the client it made.
     stopping.await.unwrap().unwrap();
@@ -255,79 +71,9 @@ async fn stop_queued_while_the_first_pass_connects_releases_the_new_client() {
     f.handle.close().await.unwrap();
 }
 
-/// The first pass's connection panics while the person's retry waits for
-/// it: the app's bug sink hears the bug, the last pass shows it, and the
-/// retry is answered with it as `WorkerFailed`, which the app doesn't report
-/// again (E15).
-#[tokio::test]
-async fn a_panicking_connection_attempt_reaches_the_apps_bug_sink() {
-    let f = Fixture::new().await;
-    f.setup().await.unwrap();
-    synced(&f.handle).await;
-    stop(&f).await;
-    let (entered, entering) = tokio::sync::oneshot::channel();
-    let (resume, resumed) = tokio::sync::oneshot::channel();
-    *f.connector.held.lock().await = Some((entered, resumed));
-    f.handle.start_sync().await.unwrap();
-    entering.await.unwrap();
-    let answer = f.handle.retry_now().await.unwrap();
-    f.connector.panics.store(true, Ordering::SeqCst);
-    resume.send(()).unwrap();
-    let answer = tokio::time::timeout(HANG_GUARD, answer).await.unwrap();
-    let coven_sync::RetryOutcome::Failed(coven_sync::PassFailure::Failed {
-        error: coven_sync::SyncFailure::Other(error),
-    }) = &answer
-    else {
-        panic!("the retry heard no failure: {answer:?}");
-    };
-    let [bug] = <[_; 1]>::try_from(f.bugs.take()).expect("the sink heard the one bug");
-    assert_eq!(
-        (bug.operation, bug.message.as_str()),
-        ("connect to storage", "connecting panicked")
-    );
-    assert_eq!(
-        bug.location.as_ref().map(|at| at.file.as_str()),
-        Some(file!()),
-        "the bug names where the connector panicked"
-    );
-    assert!(
-        matches!(error.downcast_ref::<SyncError>(), Some(SyncError::WorkerFailed(heard)) if *heard == bug),
-        "{error:?}"
-    );
-    last_pass(&f.handle, |last| {
-        matches!(last, Some(LastPass::Failed { error, .. }) if error.contains("connecting panicked"))
-    })
-    .await;
-    f.handle.close().await.unwrap();
-}
-
-/// The first pass's connection fails, and the write saving its retry wait
-/// panics: nobody waits for the attempt, so the bug goes to the app's bug
-/// sink, once, and the attempt stops as on any failed write of its own
-/// (E15).
-#[tokio::test]
-async fn a_bug_saving_a_failed_connections_wait_reaches_the_sink() {
-    let f = Fixture::new().await;
-    f.setup().await.unwrap();
-    synced(&f.handle).await;
-    stop(&f).await;
-    let (entered, entering) = tokio::sync::oneshot::channel();
-    let (resume, resumed) = tokio::sync::oneshot::channel();
-    *f.connector.held.lock().await = Some((entered, resumed));
-    *f.connector.failure.lock().unwrap() = Some(StorageFailure::Network.into());
-    f.handle.start_sync().await.unwrap();
-    entering.await.unwrap();
-    f.handle.test_panic_in_next_write("the connection's wait broke").await;
-    resume.send(()).unwrap();
-    let bug = tokio::time::timeout(HANG_GUARD, f.bugs.next()).await.expect("the sink hears it");
-    assert_eq!(bug.message, "the connection's wait broke");
-    f.handle.close().await.unwrap();
-    assert!(f.bugs.take().is_empty(), "the sink heard the bug once");
-}
-
 #[tokio::test]
 async fn unconfigured_storage_and_lost_credentials_stay_disconnected_on_start() {
-    let mut f = Fixture::new().await;
+    let mut f = TrackedStore::new().await;
     f.handle.stop_sync().await.unwrap();
     f.handle.start_sync().await.unwrap();
     assert_eq!(f.handle.test_sync_status().latest().await.state, SyncState::NotSynced);
@@ -355,18 +101,18 @@ async fn unconfigured_storage_and_lost_credentials_stay_disconnected_on_start() 
 /// own work waits for a connected pass.
 #[tokio::test]
 async fn an_invite_expires_with_sync_stopped_and_while_closed() {
-    let f = Fixture::new().await;
+    let f = TrackedStore::new().await;
     f.setup().await.unwrap();
     synced(&f.handle).await;
     let invite = || async {
-        crate::tests::invite(
+        invite(
             &f.handle,
             MemberRole::Member,
             InviteAccess::S3AccessKey {
                 access_key_id: "carol-key".into(),
                 secret_access_key: SecretText::new("carol-secret".into()),
             },
-            crate::InviteLifetime::SevenDays,
+            coven::InviteLifetime::SevenDays,
         )
         .await
     };
@@ -388,7 +134,7 @@ async fn an_invite_expires_with_sync_stopped_and_while_closed() {
     drop(invites);
     f.handle.close().await.unwrap();
     f.clock.set(second.expires_at);
-    let handle = builder(&f.app, f.clock.clone(), f.connector.clone())
+    let handle = tracked_builder(&f.app, f.clock.clone(), f.connector.clone())
         .open(f.directory.id(), |_| ())
         .await
         .unwrap();
@@ -396,40 +142,10 @@ async fn an_invite_expires_with_sync_stopped_and_while_closed() {
     handle.close().await.unwrap();
 }
 
-fn builder(app: &Coven, clock: ClockRef, storage: Arc<dyn StorageConnector>) -> CovenBuilder {
-    app.builder()
-        .clock(clock)
-        .storage_connector(storage)
-        .synced_tables(vec![
-            SyncedTable::new("notes", RowIdentity::SharedKey),
-            SyncedTable::new("covers", RowIdentity::SharedKey).file_column(FileColumn::new("file")),
-        ])
-        .namespaces(vec![Namespace::new("covers", Provenance::AppProvided, 1 << 30)])
-        .migrations(vec![
-            Migration::addition(
-                1,
-                "notes",
-                "CREATE TABLE notes(id TEXT NOT NULL PRIMARY KEY,body TEXT NOT NULL)",
-            ),
-            Migration::addition(
-                2,
-                "covers",
-                "CREATE TABLE covers(id TEXT NOT NULL PRIMARY KEY,file TEXT)",
-            ),
-        ])
-}
-
-/// Wait for a pass that ended synced at `at` or later, by the store's
-/// clock: where the last pass may already be synced, the test moves the
-/// clock first, and the last synced time shows the pass after.
-async fn synced_since(handle: &CovenHandle, at: std::time::SystemTime) {
-    handle.test_sync_status().wait_for(|status| status.last_synced >= Some(at)).await;
-}
-
 /// Run an S3 setup of `f`'s location on `handle`, whose clock is `recorder`,
 /// and return every step it reported, as `(step, done, total)`.
 async fn recorded_setup(
-    f: &Fixture,
+    f: &TrackedStore,
     handle: &CovenHandle,
     recorder: &RecordingClock<StorageSetupStep>,
 ) -> Vec<(StorageSetupStep, u64, u64)> {
@@ -455,7 +171,7 @@ async fn recorded_setup(
 #[tokio::test]
 async fn setup_reports_each_step_it_runs() {
     use StorageSetupStep::*;
-    let f = Fixture::new().await;
+    let f = TrackedStore::new().await;
     assert_eq!(
         recorded_setup(&f, &f.handle, &f.recorder).await,
         [
@@ -474,7 +190,7 @@ async fn setup_reports_each_step_it_runs() {
     f.app.lose_storage_credentials(f.directory.id()).unwrap();
 
     let recorder = Arc::new(RecordingClock::new(f.clock.clone()));
-    let reopened = builder(&f.app, recorder.clone(), f.connector.clone())
+    let reopened = tracked_builder(&f.app, recorder.clone(), f.connector.clone())
         .open(f.directory.id(), |_| ())
         .await
         .unwrap();
@@ -492,7 +208,7 @@ async fn setup_reports_each_step_it_runs() {
 
 #[tokio::test]
 async fn setup_starts_sync_and_committed_writes_wake_it_without_a_tick() {
-    let f = Fixture::new().await;
+    let f = TrackedStore::new().await;
     assert_eq!(f.handle.test_sync_status().latest().await.state, SyncState::NotSynced);
     assert_eq!(f.handle.store_key_state().unwrap(), StoreKeyState::Available);
     let connected = f.setup().await.unwrap();
@@ -512,7 +228,7 @@ async fn setup_starts_sync_and_committed_writes_wake_it_without_a_tick() {
 
 #[tokio::test]
 async fn stop_start_idle_tick_offline_recovery_and_close_use_the_injected_clock() {
-    let f = Fixture::new().await;
+    let f = TrackedStore::new().await;
     f.setup().await.unwrap();
     synced(&f.handle).await;
     stop(&f).await;
@@ -548,7 +264,7 @@ async fn stop_start_idle_tick_offline_recovery_and_close_use_the_injected_clock(
 
 #[tokio::test]
 async fn unlocking_preserves_the_requested_connection_lifetime() {
-    let f = Fixture::new().await;
+    let f = TrackedStore::new().await;
     f.setup().await.unwrap();
     synced(&f.handle).await;
     stop(&f).await;
@@ -572,7 +288,7 @@ async fn unlocking_preserves_the_requested_connection_lifetime() {
 
 #[tokio::test]
 async fn reconnecting_without_network_is_offline_and_stop_and_close_finish_the_active_pass() {
-    let f = Fixture::new().await;
+    let f = TrackedStore::new().await;
     f.setup().await.unwrap();
     synced(&f.handle).await;
     stop(&f).await;
@@ -618,7 +334,7 @@ async fn reconnecting_without_network_is_offline_and_stop_and_close_finish_the_a
             resume.send(()).unwrap();
             close.await.unwrap();
         } else {
-            let stopping = crate::tests::stopping(&f.handle);
+            let stopping = stopping(&f.handle);
             effect.wait_for(|effect| *effect == RetryEffect::NotSyncing).await;
             assert!(matches!(f.handle.sync_status().await.unwrap().state, SyncState::Syncing(_)));
             resume.send(()).unwrap();
@@ -679,7 +395,7 @@ impl StorageConnector for Locations {
 /// the provider's independently persisted cooldown.
 #[tokio::test]
 async fn reconnecting_preserves_backoff_and_the_providers_cooldown() {
-    let f = Fixture::new().await;
+    let f = TrackedStore::new().await;
     f.setup().await.unwrap();
     synced(&f.handle).await;
     f.storage.set_online(false);
@@ -734,7 +450,7 @@ async fn reconnecting_preserves_backoff_and_the_providers_cooldown() {
 
 #[tokio::test]
 async fn forgetting_keys_finishes_the_active_pass_before_removing_custody() {
-    let f = Fixture::new().await;
+    let f = TrackedStore::new().await;
     f.setup().await.unwrap();
     synced(&f.handle).await;
     let (listed, listing) = tokio::sync::oneshot::channel();
@@ -762,7 +478,7 @@ async fn forgetting_keys_finishes_the_active_pass_before_removing_custody() {
 
 #[tokio::test]
 async fn repeated_setup_and_sync_requests_do_not_deadlock_credential_refresh() {
-    let f = Fixture::new().await;
+    let f = TrackedStore::new().await;
     f.setup().await.unwrap();
     synced(&f.handle).await;
     // Each round has its own generous limit: a deadlock never finishes, while
@@ -787,21 +503,9 @@ async fn repeated_setup_and_sync_requests_do_not_deadlock_credential_refresh() {
 
 /// The store keys creation kept in the fixture's custody, for a custom
 /// custody that opens the store holding them.
-fn created_keys(f: &Fixture) -> Option<StoreKeyring> {
-    let custody = coven_crypto::custody::KeyringCustody::new(Arc::new(
-        f.app.store_keychain(f.directory.id()),
-    ));
-    Custody::<StoreKeyring>::unlock(&custody).unwrap()
-}
-
-struct RefusePersist {
-    keys: std::sync::Mutex<Option<StoreKeyring>>,
-    refuse: AtomicBool,
-}
-
 #[tokio::test]
 async fn setup_refuses_another_location_after_lost_credentials_and_reopen() {
-    let f = Fixture::new().await;
+    let f = TrackedStore::new().await;
     f.setup().await.unwrap();
     synced(&f.handle).await;
     stop(&f).await;
@@ -824,7 +528,7 @@ async fn setup_refuses_another_location_after_lost_credentials_and_reopen() {
     assert_eq!(f.handle.restore_code().await.unwrap(), before);
     f.handle.close().await.unwrap();
     f.app.lose_storage_credentials(f.directory.id()).unwrap();
-    let handle = builder(
+    let handle = tracked_builder(
         &f.app,
         f.clock.clone(),
         Arc::new(Locations(vec![f.storage.clone(), destination.clone()])),
@@ -851,29 +555,9 @@ async fn setup_refuses_another_location_after_lost_credentials_and_reopen() {
     handle.close().await.unwrap();
 }
 
-impl Custody<StoreKeyring> for RefusePersist {
-    fn unlock(&self) -> Result<Option<StoreKeyring>, KeyError> {
-        Ok(self.keys.lock().unwrap().clone())
-    }
-    fn persist(&self, keys: &StoreKeyring) -> Result<(), KeyError> {
-        if self.refuse.swap(false, Ordering::SeqCst) {
-            return Err(KeyError::PassphraseAuthentication);
-        }
-        *self.keys.lock().unwrap() = Some(keys.clone());
-        Ok(())
-    }
-    fn forget(&self) -> Result<(), KeyError> {
-        self.keys.lock().unwrap().take();
-        Ok(())
-    }
-    fn close(&self) {
-        self.keys.lock().unwrap().take();
-    }
-}
-
 #[tokio::test]
 async fn setup_rejects_overwriting_providers_before_committing() {
-    let f = Fixture::new().await;
+    let f = TrackedStore::new().await;
     f.storage.set_faults(Faults { overwrite_create: true, ..Faults::none() }).await;
     assert!(
         matches!(f.setup().await.unwrap_err(), StorageSetupError::Check(StorageCheckError::ProviderCheck { check: StorageCheck::CreateOnce, source }) if source.failure() == StorageFailure::Protocol)
@@ -900,7 +584,7 @@ async fn setup_rejects_overwriting_providers_before_committing() {
 
 #[tokio::test]
 async fn reconnect_checks_the_provider_and_preserves_the_previous_connection() {
-    let mut f = Fixture::new().await;
+    let mut f = TrackedStore::new().await;
     f.setup().await.unwrap();
     synced(&f.handle).await;
     stop(&f).await;
@@ -965,8 +649,10 @@ async fn setup_with_an_account_other_than_the_one_holding_the_store_is_refused()
     );
     let StorageConfig::CloudKit { container, .. } = storage.config() else { unreachable!() };
     let directory = app.create_closed_store("Household", Arc::new(UuidIds)).await.unwrap();
-    let handle =
-        builder(&app, clock.clone(), storage.clone()).open(directory.id(), |_| ()).await.unwrap();
+    let handle = tracked_builder(&app, clock.clone(), storage.clone())
+        .open(directory.id(), |_| ())
+        .await
+        .unwrap();
     handle.setup_cloudkit_storage(&container, |_| {}).await.unwrap();
     let owner = handle.members().await.unwrap().into_iter().find(|m| m.is_self).unwrap().access;
     let coven_storage::AccessGrant::Granted { invitation } =
@@ -978,7 +664,7 @@ async fn setup_with_an_account_other_than_the_one_holding_the_store_is_refused()
     work.join(directory.id(), &invitation).await.unwrap();
     let code = handle.restore_code().await.unwrap();
     handle.close().await.unwrap();
-    let handle = builder(&app, clock, work).open(directory.id(), |_| ()).await.unwrap();
+    let handle = tracked_builder(&app, clock, work).open(directory.id(), |_| ()).await.unwrap();
     let result = handle.setup_cloudkit_storage(&container, |_| {}).await;
     assert!(matches!(result, Err(StorageSetupError::StoreOwner)), "{result:?}");
     assert_eq!(handle.restore_code().await.unwrap(), code);
@@ -986,15 +672,3 @@ async fn setup_with_an_account_other_than_the_one_holding_the_store_is_refused()
     assert_eq!(members.into_iter().find(|m| m.is_self).unwrap().access, owner);
     handle.close().await.unwrap();
 }
-
-#[path = "storage_credentials_tests.rs"]
-mod credential_changes;
-
-#[path = "storage_s3_tests.rs"]
-mod s3_setup;
-
-#[path = "storage_control_tests.rs"]
-mod control;
-
-#[path = "storage_attempt_tests.rs"]
-mod attempt;

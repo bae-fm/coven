@@ -1,5 +1,5 @@
 use super::*;
-use crate::tests::authentication::SignIn;
+use crate::tests::SignIn;
 use coven_foundation::clock::HANG_GUARD;
 
 #[tokio::test]

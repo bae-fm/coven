@@ -481,7 +481,7 @@ async fn a_reset_whose_kept_sign_in_is_refused_finishes_after_a_new_one() {
             .unwrap(),
     );
     let connector = crate::tests::Connector::new(storage.clone());
-    let sign_in = crate::tests::authentication::SignIn::new().await;
+    let sign_in = crate::tests::SignIn::new().await;
     let reopen = || sign_in.configure(builder(&app, &clock, &connector));
     let directory = app.create_closed_store("Reset", Arc::new(UuidIds)).await.unwrap();
     let store = directory.id();

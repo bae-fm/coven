@@ -1,5 +1,8 @@
-use crate::tests::authentication::SignIn;
-use crate::*;
+//! The account and folder a Dropbox or OneDrive store records, and the folder
+//! work a setup ends (§20.2, §20.3).
+#![cfg(feature = "test-utils")]
+use coven::*;
+use coven_builder::test_support::*;
 use coven_foundation::clock::FixedClock;
 use coven_foundation::id_source::SequentialIds;
 use coven_storage::ProviderAuth;
@@ -126,7 +129,7 @@ impl StorageConnector for Connector {
         self.storage.check_new_store(config, auth, store, waits).await
     }
 }
-struct Fixture {
+struct TrackedStore {
     _root: tempfile::TempDir,
     app: Coven,
     handle: CovenHandle,
@@ -136,7 +139,7 @@ struct Fixture {
     connector: Arc<Connector>,
     clock: Arc<FixedClock>,
 }
-impl Fixture {
+impl TrackedStore {
     async fn new(location: StorageConfig) -> Self {
         let root = tempfile::tempdir().unwrap();
         let app = Coven::in_memory(root.path().into());
@@ -229,7 +232,7 @@ fn failure(error: StorageSetupError) -> StorageError {
 
 #[tokio::test]
 async fn dropbox_namespaces_follow_cursors_and_refresh_in_the_same_sign_in_used_by_setup() {
-    let f = Fixture::new(dropbox("123")).await;
+    let f = TrackedStore::new(dropbox("123")).await;
     f.handle.authenticate(OAuthAccess::Dropbox(DropboxAccess::FullDropbox)).await.unwrap();
     f.fake.expect(
         Reply::new(
@@ -288,57 +291,6 @@ async fn dropbox_namespaces_follow_cursors_and_refresh_in_the_same_sign_in_used_
     f.handle.close().await.unwrap();
 }
 
-fn labelled(mut location: StorageConfig, label: &str) -> StorageConfig {
-    match &mut location {
-        StorageConfig::Dropbox { account_label, .. }
-        | StorageConfig::OneDrive { account_label, .. } => *account_label = Some(label.into()),
-        _ => panic!("OAuth location"),
-    }
-    location
-}
-
-/// Where the memory provider says the folder `location` names opens.
-fn folder_address(location: &StorageConfig) -> url::Url {
-    let id = match location {
-        StorageConfig::Dropbox {
-            location: DropboxLocation::SharedFolder { namespace_id }, ..
-        } => namespace_id,
-        StorageConfig::OneDrive { folder_id, .. } => folder_id,
-        _ => panic!("a folder location"),
-    };
-    format!("https://storage.example.test/folders/{id}").parse().unwrap()
-}
-
-/// A code's `location` as a device connected to the memory provider's
-/// folder keeps it: with the folder's label, where it has a folder.
-pub(crate) fn with_folder_label(location: &StorageConfig) -> StorageConfig {
-    match location {
-        StorageConfig::Dropbox { account_label: Some(account), .. }
-        | StorageConfig::OneDrive { account_label: Some(account), .. } => {
-            recorded(location.clone(), account, "Household")
-        }
-        _ => location.clone(),
-    }
-}
-
-/// `location` as setup records it, with the account and folder it read.
-fn recorded(location: StorageConfig, account: &str, folder: &str) -> StorageConfig {
-    let mut location = labelled(location, account);
-    let label = match &location {
-        StorageConfig::Dropbox { location: DropboxLocation::AppFolder, .. } => None,
-        _ => Some(coven_storage::FolderLabel {
-            name: folder.into(),
-            web_url: folder_address(&location),
-        }),
-    };
-    match &mut location {
-        StorageConfig::Dropbox { folder_label, .. }
-        | StorageConfig::OneDrive { folder_label, .. } => *folder_label = label,
-        _ => panic!("an OAuth location"),
-    }
-    location
-}
-
 fn account_reply(provider: CloudProvider, label: &str, token: usize) -> Reply {
     match provider {
         CloudProvider::Dropbox => Reply::new(
@@ -369,7 +321,7 @@ async fn setup_records_the_account_and_folder_and_signing_in_again_refreshes_onl
         },
         drive("household"),
     ] {
-        let f = Fixture::new(location.clone()).await;
+        let f = TrackedStore::new(location.clone()).await;
         let access = location.oauth_access().unwrap();
         let mut previous_code = None;
         // Renamed in Dropbox or OneDrive between the two, the folder's
@@ -397,10 +349,7 @@ async fn setup_records_the_account_and_folder_and_signing_in_again_refreshes_onl
                 coven_storage::RestoreStorage::decode(decoded.storage.as_bytes()).unwrap().location,
                 expected
             );
-            assert_eq!(
-                crate::tests::readable(f.app.saved_restore_codes().await.unwrap())[0].location,
-                expected
-            );
+            assert_eq!(readable(f.app.saved_restore_codes().await.unwrap())[0].location, expected);
             // Display metadata cannot replace the account used for membership.
             let state = f.handle.store_state().await;
             assert_eq!(
@@ -435,7 +384,7 @@ async fn setup_records_the_account_and_folder_and_signing_in_again_refreshes_onl
 #[tokio::test]
 async fn account_lookup_failure_retains_committed_location_credentials_and_code() {
     for location in [dropbox("123"), drive("household")] {
-        let f = Fixture::new(location.clone()).await;
+        let f = TrackedStore::new(location.clone()).await;
         let access = location.oauth_access().unwrap();
         f.handle.authenticate(access).await.unwrap();
         f.expect_labels(&location, "ana@example.com", "Household", 0).await;
@@ -443,7 +392,7 @@ async fn account_lookup_failure_retains_committed_location_credentials_and_code(
         let code = f.handle.restore_code().await.unwrap();
         let keychain = f.app.store_keychain(f.handle.store_id());
         let credentials = keychain.storage_credentials().unwrap().unwrap();
-        let saved = crate::tests::readable(f.app.saved_restore_codes().await.unwrap());
+        let saved = readable(f.app.saved_restore_codes().await.unwrap());
         f.handle.authenticate(access).await.unwrap();
         let committed = f.handle.storage_config().await.unwrap();
         f.fake.expect(account_reply(location.provider(), "ignored", 1).status(503));
@@ -454,34 +403,13 @@ async fn account_lookup_failure_retains_committed_location_credentials_and_code(
         );
         assert_eq!(f.handle.storage_config().await.unwrap(), committed);
         assert_eq!(f.handle.restore_code().await.unwrap(), code);
-        assert_eq!(crate::tests::readable(f.app.saved_restore_codes().await.unwrap()), saved);
+        assert_eq!(readable(f.app.saved_restore_codes().await.unwrap()), saved);
         assert_eq!(
             keychain.storage_credentials().unwrap().unwrap().as_bytes(),
             credentials.as_bytes()
         );
         f.expect_labels(&location, "ana@work.example", "Family", 1).await;
         f.handle.setup_oauth_storage(location, |_| {}).await.unwrap();
-        f.fake.consumed();
-        f.handle.close().await.unwrap();
-    }
-}
-
-#[tokio::test]
-async fn onedrive_uses_the_principal_name_when_mail_is_absent() {
-    for value in [
-        json!({"mail":null,"userPrincipalName":"ANA@example.com"}),
-        json!({"userPrincipalName":"ANA@example.com"}),
-    ] {
-        let f = Fixture::new(drive("household")).await;
-        f.handle.authenticate(OAuthAccess::OneDrive).await.unwrap();
-        let mut reply = account_reply(CloudProvider::OneDrive, "ignored", 0);
-        reply.value = value;
-        f.fake.expect(reply);
-        let setup = f.handle.setup_oauth_storage(drive("household"), |_| {}).await.unwrap();
-        assert_eq!(
-            setup.connection.storage,
-            recorded(drive("household"), "ana@example.com", "Household")
-        );
         f.fake.consumed();
         f.handle.close().await.unwrap();
     }
@@ -495,7 +423,7 @@ async fn malformed_accounts_fail_before_setup_publishes_anything() {
         (drive("household"), json!({"mail":42,"userPrincipalName":"ana@example.com"})),
         (drive("household"), json!({"mail":null})),
     ] {
-        let f = Fixture::new(location.clone()).await;
+        let f = TrackedStore::new(location.clone()).await;
         f.handle.authenticate(location.oauth_access().unwrap()).await.unwrap();
         let mut reply = account_reply(location.provider(), "ignored", 0);
         reply.value = value;
@@ -505,7 +433,7 @@ async fn malformed_accounts_fail_before_setup_publishes_anything() {
             StorageFailure::Protocol
         );
         assert_eq!(f.handle.storage_config().await.unwrap(), None);
-        assert!(crate::tests::readable(f.app.saved_restore_codes().await.unwrap()).is_empty());
+        assert!(readable(f.app.saved_restore_codes().await.unwrap()).is_empty());
         f.no_credentials();
         f.fake.consumed();
         f.handle.close().await.unwrap();
@@ -516,7 +444,7 @@ async fn malformed_accounts_fail_before_setup_publishes_anything() {
 async fn refreshing_during_account_lookup_commits_the_replacement_tokens() {
     for location in [dropbox("123"), drive("household")] {
         for reconnect in [false, true] {
-            let f = Fixture::new(location.clone()).await;
+            let f = TrackedStore::new(location.clone()).await;
             f.handle.authenticate(location.oauth_access().unwrap()).await.unwrap();
             if reconnect {
                 f.expect_labels(&location, "ana@example.com", "Household", 0).await;
@@ -551,7 +479,7 @@ async fn refreshing_during_account_lookup_commits_the_replacement_tokens() {
 #[tokio::test]
 async fn each_connection_reads_the_folders_name_again() {
     for location in [dropbox("123"), drive("household")] {
-        let f = Fixture::new(location.clone()).await;
+        let f = TrackedStore::new(location.clone()).await;
         f.handle.authenticate(location.oauth_access().unwrap()).await.unwrap();
         f.expect_labels(&location, "ana@example.com", "Household", 0).await;
         f.handle.setup_oauth_storage(location.clone(), |_| {}).await.unwrap();
@@ -623,7 +551,7 @@ fn check(value: Value) -> Reply {
 /// being followed, and leaves no journal and no kept sign-in.
 #[tokio::test]
 async fn a_committed_setup_ends_the_folders_being_made() {
-    let f = Fixture::new(dropbox("789")).await;
+    let f = TrackedStore::new(dropbox("789")).await;
     f.handle.authenticate(OAuthAccess::Dropbox(DropboxAccess::FullDropbox)).await.unwrap();
     // Offline once Dropbox runs the share as a job: the call follows it.
     for reply in [name_is_free(), account("dbid:ana"), job_launched(), check(json!({})).status(503)]

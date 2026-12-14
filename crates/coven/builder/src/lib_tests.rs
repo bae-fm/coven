@@ -12,13 +12,6 @@ use std::{
 
 pub(crate) use crate::test_support::*;
 
-#[path = "authentication_tests.rs"]
-pub(crate) mod authentication;
-#[path = "storage_tests.rs"]
-mod storage;
-#[path = "storage_folders_tests.rs"]
-pub(crate) mod storage_folders;
-
 struct Generator(u64);
 impl Generator {
     fn new(seed: u64) -> Self {

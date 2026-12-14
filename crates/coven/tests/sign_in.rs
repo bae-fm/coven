@@ -1,5 +1,8 @@
-pub(crate) use crate::test_support::SignIn;
-use crate::*;
+//! Signing in for a store's storage: what setup commits of it, and what a
+//! refused or dropped sign-in leaves (§20.2, E10).
+#![cfg(feature = "test-utils")]
+use coven::*;
+use coven_builder::test_support::*;
 use coven_crypto::custody::{Keychain, PersonEntries, StoreKeychain};
 use coven_foundation::clock::FixedClock;
 use coven_storage::StorageFailure;
@@ -84,7 +87,7 @@ async fn handle_sign_in_setup_refresh_and_reopen_keep_tokens_in_coven() {
         StorageConfig::Dropbox { .. }
     ));
     assert!(matches!(
-        handle.use_access_key("s3-id".into(), SecretText::new("s3-secret".into()), &crate::tests::uncancelled()).await,
+        handle.use_access_key("s3-id".into(), SecretText::new("s3-secret".into()), &uncancelled()).await,
         Err(UseAccessKeyError::Sync(SyncError::Storage(error)))
             if error.failure() == StorageFailure::InvalidConfiguration
     ));
@@ -187,22 +190,6 @@ async fn builder_sign_in_is_provider_bound_and_refreshes_when_setup_is_rejected(
     handle.close().await.unwrap();
 }
 
-/// Coven ships no sign-in clients: a builder the app gave none refuses to
-/// sign in, without presenting anything (E1).
-#[tokio::test]
-async fn without_the_apps_clients_sign_in_is_unavailable() {
-    let root = tempfile::tempdir().unwrap();
-    let app = Coven::in_memory(root.path().into());
-    let sign_in = SignIn::new().await;
-    let mut builder = app.builder().oauth_presenter(sign_in.presenter.clone());
-    assert!(matches!(
-        builder.authenticate(coven_storage::OAuthAccess::OneDrive).await,
-        Err(OAuthError::Unavailable(CloudProvider::OneDrive))
-    ));
-    assert_eq!(sign_in.presentation_count(), 0);
-    assert_eq!(sign_in.request_count(), 0);
-}
-
 /// A presenter that reports it was asked and never answers.
 struct Unanswered {
     asked: tokio::sync::Notify,
@@ -282,7 +269,7 @@ async fn a_failed_or_dropped_sign_in_keeps_the_prior_one() {
 mod provider_access_tests {
     use super::*;
 
-    struct Fixture {
+    struct TrackedStore {
         _root: tempfile::TempDir,
         app: Coven,
         directory: StoreDir,
@@ -291,7 +278,7 @@ mod provider_access_tests {
         sign_in: SignIn,
         storage: Arc<MemoryStorage>,
     }
-    impl Fixture {
+    impl TrackedStore {
         async fn new(location: StorageConfig) -> Self {
             let root = tempfile::tempdir().unwrap();
             let keychain = Keychain::in_memory("provider-access").unwrap();
@@ -338,7 +325,7 @@ mod provider_access_tests {
     }
     #[tokio::test]
     async fn app_folder_invites_fail_before_provider_requests() {
-        let fixture = Fixture::new(StorageConfig::Dropbox {
+        let fixture = TrackedStore::new(StorageConfig::Dropbox {
             account_label: None,
             location: DropboxLocation::AppFolder,
             folder_label: None,
@@ -350,7 +337,7 @@ mod provider_access_tests {
         let before = fixture.storage.request_count();
         let credentials = fixture.credentials();
         assert!(
-            matches!(handle.create_invite(MemberRole::Member, member(), crate::InviteLifetime::SevenDays, "Ana".into()).await, Err(SyncError::Storage(error)) if error.failure() == StorageFailure::DropboxAppFolderNotShareable)
+            matches!(handle.create_invite(MemberRole::Member, member(), coven::InviteLifetime::SevenDays, "Ana".into()).await, Err(SyncError::Storage(error)) if error.failure() == StorageFailure::DropboxAppFolderNotShareable)
         );
         assert_eq!(fixture.storage.request_count(), before);
         assert_eq!(fixture.sign_in.presentation_count(), 1);
@@ -364,7 +351,7 @@ mod provider_access_tests {
     /// §20.3).
     #[tokio::test]
     async fn reconnecting_a_dropbox_store_with_the_other_access_level_is_refused() {
-        let fixture = Fixture::new(StorageConfig::Dropbox {
+        let fixture = TrackedStore::new(StorageConfig::Dropbox {
             account_label: None,
             location: DropboxLocation::AppFolder,
             folder_label: None,

@@ -240,7 +240,7 @@ async fn join_accepts_provider_access_and_approval_then_loads_the_store() {
             _ => assert_eq!(location, owner.storage.config()),
         }
         // The device keeps the folder's label beside its location; no code holds it (§20.2).
-        let kept = crate::tests::storage_folders::with_folder_label(&location);
+        let kept = crate::tests::with_folder_label(&location);
         assert_eq!(handle.storage_config().await.unwrap(), Some(kept));
         assert_eq!(
             crate::tests::readable(crate::saved_restore::list(install.keychain.clone()).unwrap())
@@ -855,9 +855,6 @@ mod authentication;
 #[path = "restore_credentials_tests.rs"]
 mod restore_credentials;
 
-#[path = "handle_pairing_tests.rs"]
-mod handle_pairing;
-
 #[path = "bootstrap_pairing_tests.rs"]
 mod pairing;
 
@@ -872,9 +869,6 @@ mod restore;
 
 #[path = "bootstrap_status_tests.rs"]
 mod status;
-
-#[path = "member_keys_tests.rs"]
-mod member_keys;
 
 /// Ana's phone sets up the Household store again after her laptop, restored
 /// from her code, registered in a slot the phone hasn't read: setup's last

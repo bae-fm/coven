@@ -321,7 +321,7 @@ impl Installation {
     ) -> CovenBuilder {
         let mut builder = self.builder(owner, storage);
         if let Some(access) = owner.storage.config().oauth_access() {
-            let sign_in = crate::tests::authentication::SignIn::new().await;
+            let sign_in = crate::tests::SignIn::new().await;
             builder = sign_in.configure(builder);
             sign_in_held(owner, &mut builder, access).await;
         }

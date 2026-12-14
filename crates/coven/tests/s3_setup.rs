@@ -1,12 +1,17 @@
-//! S3 setup's detection and safety check at the application boundary (§20.7, §20.8, E5).
-use super::*;
+//! S3 setup's detection and safety check at the application boundary (§20.7,
+//! §20.8, E5).
+#![cfg(feature = "test-utils")]
+use coven::*;
+use coven_builder::test_support::*;
 use coven_foundation::clock::FixedClock;
 use coven_storage::providers::StorageConnector;
 use coven_storage::test_utils::MemoryRequest;
 use coven_storage::ObjectPath;
+use coven_storage::StorageConnection;
 use coven_storage::StorageFailure;
 use coven_storage::{test_utils::DETECTED_S3_SETTINGS, S3Detection, S3Profile};
 use std::sync::Arc;
+use std::time::{Duration, UNIX_EPOCH};
 
 fn uncatalogued(profile: Option<S3Profile>) -> StorageConfig {
     StorageConfig::S3 {
@@ -173,7 +178,7 @@ async fn open(storage: Arc<dyn StorageConnector>) -> Opened {
     let app = Coven::in_memory(root.path().into());
     let clock = Arc::new(FixedClock::new(UNIX_EPOCH + Duration::from_secs(1000)));
     let directory = app.create_closed_store("Loop", Arc::new(UuidIds)).await.unwrap();
-    let handle = builder(&app, clock, storage).open(directory.id(), |_| ()).await.unwrap();
+    let handle = tracked_builder(&app, clock, storage).open(directory.id(), |_| ()).await.unwrap();
 
     Opened { app, handle, directory, _root: root }
 }
@@ -420,7 +425,7 @@ async fn reconnect_refuses_a_bucket_marker_naming_another_store() {
 
 /// Run setup, setting the store's clock to the end of each wait it arms,
 /// so its waits for rate-limited requests pass.
-async fn setup_through_waits(f: &Fixture) -> Result<StorageSetup, StorageSetupError> {
+async fn setup_through_waits(f: &TrackedStore) -> Result<StorageSetup, StorageSetupError> {
     let setup = f.setup();
     tokio::pin!(setup);
     use coven_foundation::clock::Clock as _;
@@ -439,7 +444,7 @@ async fn setup_through_waits(f: &Fixture) -> Result<StorageSetup, StorageSetupEr
 /// A provider limiting the request rate during setup is waited out (§20.8).
 #[tokio::test]
 async fn setup_sends_rate_limited_requests_again() {
-    let f = Fixture::new().await;
+    let f = TrackedStore::new().await;
     f.storage
         .set_faults(Faults {
             fail_next: 3,
@@ -459,7 +464,7 @@ async fn setup_sends_rate_limited_requests_again() {
 /// commits nothing.
 #[tokio::test]
 async fn setup_fails_once_its_minute_of_rate_limit_waits_is_spent() {
-    let f = Fixture::new().await;
+    let f = TrackedStore::new().await;
     f.storage
         .set_faults(Faults {
             fail_next: usize::MAX,
@@ -483,7 +488,7 @@ async fn setup_fails_once_its_minute_of_rate_limit_waits_is_spent() {
 /// marker it claims (§20.3).
 #[tokio::test]
 async fn setup_reads_and_writes_only_under_its_stores_folder() {
-    let f = Fixture::new().await;
+    let f = TrackedStore::new().await;
     f.setup().await.unwrap();
     synced(&f.handle).await;
     let store = format!("{}/", f.directory.id());

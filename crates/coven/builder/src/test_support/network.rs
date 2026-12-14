@@ -411,6 +411,14 @@ impl Network {
         self.schema.1 = migrations;
     }
 
+    /// The builder of another installation of this network's app, reaching
+    /// storage through `storage`.
+    pub fn installation(&self, app: &Coven, storage: Arc<MemoryStorage>) -> CovenBuilder {
+        builder(app, self.polling.clone(), self.ids.clone(), Connector::new(storage))
+            .synced_tables(self.schema.0.clone())
+            .migrations(self.schema.1.clone())
+    }
+
     /// A builder for a device's directory, as the app would reopen it.
     pub fn reopen(&self, device: &Device) -> CovenBuilder {
         builder(&device.app, self.polling.clone(), self.ids.clone(), device.connector.clone())

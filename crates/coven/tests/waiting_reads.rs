@@ -1,13 +1,16 @@
 //! What a file read does by why storage is not connected: wait while a
 //! connection is coming, fail at once when none will, fail as the store
 //! closes.
-use super::*;
+#![cfg(feature = "test-utils")]
+use coven::*;
+use coven_builder::test_support::*;
+use coven_foundation::clock::HANG_GUARD;
 use coven_storage::StorageFailure;
 
 /// A fixture whose store holds one uploaded file no cache has seen, with sync
 /// stopped.
-async fn stopped_with_file() -> (Fixture, FileRef) {
-    let f = Fixture::new().await;
+async fn stopped_with_file() -> (TrackedStore, FileRef) {
+    let f = TrackedStore::new().await;
     f.setup().await.unwrap();
     synced(&f.handle).await;
     f.handle.test_hold_passes(true).await;
@@ -16,7 +19,7 @@ async fn stopped_with_file() -> (Fixture, FileRef) {
         .test_staged_write(
             |batch| {
                 let bytes: Vec<u8> = vec![7; 2048];
-                Ok::<_, CovenError>(batch.put_file("covers", bytes, crate::Place::Cloud))
+                Ok::<_, CovenError>(batch.put_file("covers", bytes, coven::Place::Cloud))
             },
             |sql, file: FileId| {
                 sql.execute("INSERT INTO covers(id,file) VALUES('a',?1)", (&file,))?;
@@ -38,7 +41,7 @@ async fn stopped_with_file() -> (Fixture, FileRef) {
 
 /// Start sync against a connector that fails, and wait until the attempt
 /// has failed and backs off.
-async fn backing_off(f: &Fixture) {
+async fn backing_off(f: &TrackedStore) {
     *f.connector.failure.lock().unwrap() = Some(StorageFailure::Network.with_source("offline"));
     f.handle.start_sync().await.unwrap();
     last_pass(&f.handle, |last| {
@@ -56,7 +59,7 @@ async fn a_read_during_a_connection_attempt_waits_for_it() {
     let handle = f.handle.clone();
     let reading =
         tokio::spawn(
-            async move { handle.read_file(&file, &crate::FileLease::for_test().await).await },
+            async move { handle.read_file(&file, &coven::FileLease::for_test().await).await },
         );
     f.handle.test_parked().await;
     assert!(!reading.is_finished(), "the read answered while a connection was coming");
@@ -73,7 +76,7 @@ async fn a_read_while_sync_is_stopped_fails_at_once() {
     let (f, file) = stopped_with_file().await;
     let read = tokio::time::timeout(
         HANG_GUARD,
-        f.handle.read_file(&file, &crate::FileLease::for_test().await),
+        f.handle.read_file(&file, &coven::FileLease::for_test().await),
     )
     .await
     .unwrap();
@@ -90,7 +93,7 @@ async fn closing_ends_a_waiting_read_with_store_closed() {
     let handle = f.handle.clone();
     let reading =
         tokio::spawn(
-            async move { handle.read_file(&file, &crate::FileLease::for_test().await).await },
+            async move { handle.read_file(&file, &coven::FileLease::for_test().await).await },
         );
     f.handle.test_parked().await;
     f.handle.close().await.unwrap();
@@ -106,7 +109,7 @@ async fn closing_ends_a_waiting_read_with_store_closed() {
 async fn a_read_after_close_fails_with_store_closed() {
     let (f, file) = stopped_with_file().await;
     f.handle.close().await.unwrap();
-    let read = f.handle.read_file(&file, &crate::FileLease::for_test().await).await;
+    let read = f.handle.read_file(&file, &coven::FileLease::for_test().await).await;
     assert!(
         matches!(read, Err(FileReadError::Database(coven_database::DbError::StoreClosed))),
         "{read:?}"
@@ -122,7 +125,7 @@ async fn a_dropped_waiting_read_leaves_nothing_behind() {
     let handle = f.handle.clone();
     let reading =
         tokio::spawn(
-            async move { handle.read_file(&file, &crate::FileLease::for_test().await).await },
+            async move { handle.read_file(&file, &coven::FileLease::for_test().await).await },
         );
     f.handle.test_parked().await;
     reading.abort();

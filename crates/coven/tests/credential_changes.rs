@@ -1,4 +1,42 @@
-use super::*;
+//! Changing and forgetting a store's keys and storage credentials while it
+//! syncs.
+#![cfg(feature = "test-utils")]
+use coven::*;
+use coven_builder::test_support::*;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
+fn created_keys(f: &TrackedStore) -> Option<StoreKeyring> {
+    let custody = coven_crypto::custody::KeyringCustody::new(Arc::new(
+        f.app.store_keychain(f.directory.id()),
+    ));
+    Custody::<StoreKeyring>::unlock(&custody).unwrap()
+}
+
+struct RefusePersist {
+    keys: std::sync::Mutex<Option<StoreKeyring>>,
+    refuse: AtomicBool,
+}
+
+impl Custody<StoreKeyring> for RefusePersist {
+    fn unlock(&self) -> Result<Option<StoreKeyring>, KeyError> {
+        Ok(self.keys.lock().unwrap().clone())
+    }
+    fn persist(&self, keys: &StoreKeyring) -> Result<(), KeyError> {
+        if self.refuse.swap(false, Ordering::SeqCst) {
+            return Err(KeyError::PassphraseAuthentication);
+        }
+        *self.keys.lock().unwrap() = Some(keys.clone());
+        Ok(())
+    }
+    fn forget(&self) -> Result<(), KeyError> {
+        self.keys.lock().unwrap().take();
+        Ok(())
+    }
+    fn close(&self) {
+        self.keys.lock().unwrap().take();
+    }
+}
+
 use coven_crypto::custody::CustodyChoice;
 use coven_crypto::custody::PersonEntries;
 use coven_format::MemberAccess;
@@ -8,7 +46,7 @@ use coven_storage::StorageCredentials;
 use coven_storage::StorageFailure;
 use std::sync::Arc;
 
-async fn assert_original_connection_uploads(f: &Fixture) {
+async fn assert_original_connection_uploads(f: &TrackedStore) {
     assert!(f.connector.clients.lock().unwrap()[0].upgrade().is_some());
     let provider = f.connector.providers.lock().unwrap()[0].clone();
     let key = provider.s3_credentials().await.unwrap();
@@ -27,7 +65,7 @@ async fn assert_original_connection_uploads(f: &Fixture) {
 
 #[tokio::test]
 async fn failed_key_forgetting_keeps_the_running_connection() {
-    let f = Fixture::new().await;
+    let f = TrackedStore::new().await;
     f.setup().await.unwrap();
     synced(&f.handle).await;
     f.app.fail_next_keychain_operation();
@@ -39,7 +77,7 @@ async fn failed_key_forgetting_keeps_the_running_connection() {
 
 #[tokio::test]
 async fn key_forgetting_performs_no_fallible_custody_reads_after_removal() {
-    let f = Fixture::new().await;
+    let f = TrackedStore::new().await;
     f.setup().await.unwrap();
     synced(&f.handle).await;
     f.app.fail_keychain_operations_after(&[1]);
@@ -53,7 +91,7 @@ async fn key_forgetting_performs_no_fallible_custody_reads_after_removal() {
 
 #[tokio::test]
 async fn failed_setup_claim_keeps_the_running_connection() {
-    let f = Fixture::new().await;
+    let f = TrackedStore::new().await;
     f.setup().await.unwrap();
     synced(&f.handle).await;
     let before = f.handle.restore_code().await.unwrap();
@@ -82,7 +120,7 @@ async fn failed_setup_claim_keeps_the_running_connection() {
 /// setup (E15).
 #[tokio::test]
 async fn a_setup_whose_claim_panics_lets_the_held_passes_run_again() {
-    let f = Fixture::new().await;
+    let f = TrackedStore::new().await;
     f.setup().await.unwrap();
     synced(&f.handle).await;
     f.storage
@@ -103,7 +141,7 @@ async fn a_setup_whose_claim_panics_lets_the_held_passes_run_again() {
 
 #[tokio::test]
 async fn failed_setup_custody_commit_keeps_the_running_connection() {
-    let f = Fixture::new().await;
+    let f = TrackedStore::new().await;
     f.setup().await.unwrap();
     synced(&f.handle).await;
     let before = f.handle.restore_code().await.unwrap();
@@ -128,7 +166,7 @@ async fn failed_setup_custody_commit_keeps_the_running_connection() {
 #[tokio::test]
 async fn setup_key_failure_restores_the_separate_saved_values() {
     use coven_crypto::custody::{Keychain, StoreKeychain};
-    let f = Fixture::new().await;
+    let f = TrackedStore::new().await;
     f.handle.close().await.unwrap();
     let keychain = Keychain::in_memory("setup-rollback").unwrap();
     let scoped = StoreKeychain::new(keychain.clone(), f.directory.id());
@@ -138,8 +176,8 @@ async fn setup_key_failure_restores_the_separate_saved_values() {
     let old_key = SecretBytes::new(b"previous saved S3 key".to_vec());
     person.set_restore_code(&old_code).unwrap();
     person.set_s3_credentials(&old_key).unwrap();
-    let app = Coven::with_keychain(f._root.path().into(), keychain);
-    let handle = builder(&app, f.clock.clone(), f.storage.clone())
+    let app = Coven::with_keychain(f.app_dir(), keychain);
+    let handle = tracked_builder(&app, f.clock.clone(), f.storage.clone())
         .identity_custody(CustodyChoice::Custom(Arc::new(
             coven_crypto::custody::KeyringCustody::new(Arc::new(
                 f.app.store_keychain(f.directory.id()),
@@ -170,7 +208,7 @@ async fn setup_key_failure_restores_the_separate_saved_values() {
     handle.close().await.unwrap();
 }
 
-async fn assert_connected_key(f: &Fixture, id: &str, secret: &str) {
+async fn assert_connected_key(f: &TrackedStore, id: &str, secret: &str) {
     let provider = f.connector.providers.lock().unwrap().last().unwrap().clone();
     let key = provider.s3_credentials().await.unwrap();
     assert_eq!(key.access_key_id, id);
@@ -179,7 +217,7 @@ async fn assert_connected_key(f: &Fixture, id: &str, secret: &str) {
 
 #[tokio::test]
 async fn connected_and_signed_out_updates_install_the_supplied_key_without_changing_the_code() {
-    let f = Fixture::new().await;
+    let f = TrackedStore::new().await;
     f.setup().await.unwrap();
     synced(&f.handle).await;
     let before = f.handle.restore_code().await.unwrap();
@@ -189,7 +227,7 @@ async fn connected_and_signed_out_updates_install_the_supplied_key_without_chang
         .use_access_key(
             "connected".into(),
             SecretText::new("connected-secret".into()),
-            &crate::tests::uncancelled(),
+            &uncancelled(),
         )
         .await
         .unwrap();
@@ -199,7 +237,7 @@ async fn connected_and_signed_out_updates_install_the_supplied_key_without_chang
         .use_access_key(
             "published".into(),
             SecretText::new("published-secret".into()),
-            &crate::tests::uncancelled(),
+            &uncancelled(),
         )
         .await
         .unwrap();
@@ -208,8 +246,9 @@ async fn connected_and_signed_out_updates_install_the_supplied_key_without_chang
     f.handle.close().await.unwrap();
     // The device's key is gone, as when the person deletes the keychain entry.
     f.app.lose_storage_credentials(f.directory.id()).unwrap();
-    let reopen =
-        || builder(&f.app, f.clock.clone(), f.connector.clone()).open(f.directory.id(), |_| ());
+    let reopen = || {
+        tracked_builder(&f.app, f.clock.clone(), f.connector.clone()).open(f.directory.id(), |_| ())
+    };
     let handle = reopen().await.unwrap();
     assert_eq!(
         handle.test_sync_status().latest().await.state,
@@ -220,7 +259,7 @@ async fn connected_and_signed_out_updates_install_the_supplied_key_without_chang
         .use_access_key(
             "signed-out".into(),
             SecretText::new("signed-out-secret".into()),
-            &crate::tests::uncancelled(),
+            &uncancelled(),
         )
         .await
         .unwrap();
@@ -248,7 +287,7 @@ async fn connected_and_signed_out_updates_install_the_supplied_key_without_chang
 /// connection claims the entry with it, and the entry lands (§14.3).
 #[tokio::test]
 async fn dropping_a_key_waiter_does_not_interrupt_key_installation_or_publication() {
-    let f = Fixture::new().await;
+    let f = TrackedStore::new().await;
     f.setup().await.unwrap();
     synced(&f.handle).await;
     stop(&f).await;
@@ -257,7 +296,7 @@ async fn dropping_a_key_waiter_does_not_interrupt_key_installation_or_publicatio
     let (entered, entering) = tokio::sync::oneshot::channel();
     let (resume, resumed) = tokio::sync::oneshot::channel();
     f.storage.hold_next_creation(ObjectPrefix::slots(f.directory.id()), entered, resumed).await;
-    let cancel = crate::tests::uncancelled();
+    let cancel = uncancelled();
     {
         let call = f.handle.use_access_key(
             "retained".into(),
@@ -274,7 +313,7 @@ async fn dropping_a_key_waiter_does_not_interrupt_key_installation_or_publicatio
     assert_connected_key(&f, "retained", "retained-secret").await;
     resume.send(()).unwrap();
     f.handle.close().await.unwrap();
-    let handle = builder(&f.app, f.clock.clone(), f.connector.clone())
+    let handle = tracked_builder(&f.app, f.clock.clone(), f.connector.clone())
         .open(f.directory.id(), |_| ())
         .await
         .unwrap();
@@ -293,7 +332,7 @@ async fn dropping_a_key_waiter_does_not_interrupt_key_installation_or_publicatio
 /// the new key is in custody and its id recorded.
 #[tokio::test]
 async fn a_dropped_key_call_finishes_before_its_connection_closes() {
-    let f = Fixture::new().await;
+    let f = TrackedStore::new().await;
     f.setup().await.unwrap();
     synced(&f.handle).await;
     stop(&f).await;
@@ -301,7 +340,7 @@ async fn a_dropped_key_call_finishes_before_its_connection_closes() {
     let (entered, entering) = tokio::sync::oneshot::channel();
     let (resume, resumed) = tokio::sync::oneshot::channel();
     f.storage.hold_next_creation(ObjectPrefix::slots(f.directory.id()), entered, resumed).await;
-    let cancel = crate::tests::uncancelled();
+    let cancel = uncancelled();
     {
         let replacement = f.handle.use_access_key(
             "retained".into(),
@@ -314,7 +353,7 @@ async fn a_dropped_key_call_finishes_before_its_connection_closes() {
             _ = entering => {}
         }
     }
-    let stopping = crate::tests::stopping(&f.handle);
+    let stopping = stopping(&f.handle);
     // Stopping's first write says sync isn't running; then it waits.
     f.handle.test_retry_effect().wait_for(|effect| *effect == RetryEffect::NotSyncing).await;
     assert!(!stopping.is_finished());
@@ -348,10 +387,10 @@ impl Custody<StoreKeyring> for PanicsForgetting {
 /// bug as `KeyError::Bug`, not as custody that is unavailable (E15).
 #[tokio::test]
 async fn a_panicking_key_forget_fails_with_its_bug() {
-    let f = Fixture::new().await;
+    let f = TrackedStore::new().await;
     f.handle.close().await.unwrap();
     let seeded = created_keys(&f);
-    let handle = builder(&f.app, f.clock.clone(), f.storage.clone())
+    let handle = tracked_builder(&f.app, f.clock.clone(), f.storage.clone())
         .key_custody(CustodyChoice::Custom(Arc::new(PanicsForgetting(std::sync::Mutex::new(
             seeded,
         )))))
@@ -379,18 +418,17 @@ async fn a_panicking_key_forget_fails_with_its_bug() {
 /// runs the entry, so the record follows the key (§14.3).
 #[tokio::test]
 async fn a_key_call_cut_at_its_claim_leaves_the_entry_journaled_with_the_key_taken() {
-    let f = Fixture::new().await;
+    let f = TrackedStore::new().await;
     f.setup().await.unwrap();
     synced(&f.handle).await;
-    let next =
-        crate::tests::stored(&f.storage, f.directory.id(), |path| path.slot_number().is_some())
-            .await
-            .iter()
-            .filter_map(|object| object.path.slot_number())
-            .map(|slot| slot.get())
-            .max()
-            .unwrap()
-            + 1;
+    let next = stored(&f.storage, f.directory.id(), |path| path.slot_number().is_some())
+        .await
+        .iter()
+        .filter_map(|object| object.path.slot_number())
+        .map(|slot| slot.get())
+        .max()
+        .unwrap()
+        + 1;
     f.storage
         .set_faults(Faults {
             create_failures: [(
@@ -405,14 +443,14 @@ async fn a_key_call_cut_at_its_claim_leaves_the_entry_journaled_with_the_key_tak
         .use_access_key(
             "replacement".into(),
             SecretText::new("replacement-secret".into()),
-            &crate::tests::uncancelled(),
+            &uncancelled(),
         )
         .await
         .unwrap();
     assert!(!f.handle.pending().await.unwrap().is_empty());
     f.handle.close().await.unwrap();
     f.storage.set_faults(Faults::none()).await;
-    let handle = builder(&f.app, f.clock.clone(), f.connector.clone())
+    let handle = tracked_builder(&f.app, f.clock.clone(), f.connector.clone())
         .open(f.directory.id(), |_| ())
         .await
         .unwrap();
@@ -424,7 +462,7 @@ async fn a_key_call_cut_at_its_claim_leaves_the_entry_journaled_with_the_key_tak
         .use_access_key(
             "replacement".into(),
             SecretText::new("replacement-secret".into()),
-            &crate::tests::uncancelled(),
+            &uncancelled(),
         )
         .await
         .unwrap();
@@ -438,7 +476,7 @@ async fn a_key_call_cut_at_its_claim_leaves_the_entry_journaled_with_the_key_tak
 /// keys (E5).
 #[tokio::test]
 async fn unlocking_names_what_failed() {
-    let f = Fixture::new().await;
+    let f = TrackedStore::new().await;
     assert!(matches!(f.handle.unlock_store_key().await, Err(StoreKeyUnlockError::NoStorage)));
     f.setup().await.unwrap();
     synced(&f.handle).await;
@@ -479,7 +517,7 @@ impl coven_crypto::custody::Custody<coven_crypto::MemberIdentity> for CountedIde
 /// starts (E5).
 #[tokio::test]
 async fn unlocking_reads_no_member_key_custody_and_starts_no_sync() {
-    let f = Fixture::new().await;
+    let f = TrackedStore::new().await;
     f.handle.close().await.unwrap();
     let identity = Arc::new(CountedIdentity {
         inner: coven_crypto::custody::KeyringCustody::new(Arc::new(
@@ -487,7 +525,7 @@ async fn unlocking_reads_no_member_key_custody_and_starts_no_sync() {
         )),
         unlocks: Default::default(),
     });
-    let handle = builder(&f.app, f.clock.clone(), f.storage.clone())
+    let handle = tracked_builder(&f.app, f.clock.clone(), f.storage.clone())
         .identity_custody(CustodyChoice::Custom(identity.clone()))
         .open(f.directory.id(), |_| ())
         .await
@@ -528,7 +566,7 @@ async fn unlocking_reads_no_member_key_custody_and_starts_no_sync() {
 /// call that reads custody (E5).
 #[tokio::test]
 async fn the_store_key_state_reads_no_custody() {
-    let f = Fixture::new().await;
+    let f = TrackedStore::new().await;
     f.setup().await.unwrap();
     synced(&f.handle).await;
     f.app.fail_next_keychain_operation();
@@ -541,7 +579,7 @@ async fn the_store_key_state_reads_no_custody() {
 /// Reconnect Ana's store with the S3 key `key`, as the app does when she
 /// enters another key, recording the steps setup reports.
 async fn reconnect_with(
-    f: &Fixture,
+    f: &TrackedStore,
     key: &str,
 ) -> (Result<StorageSetup, StorageSetupError>, Vec<StorageSetupStep>) {
     let steps = std::sync::Mutex::new(Vec::new());
@@ -559,7 +597,7 @@ async fn reconnect_with(
 }
 
 /// The access key custody holds for the store's connection.
-fn custody_key(f: &Fixture) -> String {
+fn custody_key(f: &TrackedStore) -> String {
     let kept = f.app.store_keychain(f.directory.id()).storage_credentials().unwrap().unwrap();
     let StorageCredentials::S3(keys) = StorageCredentials::decode(kept.as_bytes()).unwrap() else {
         panic!("S3 credentials");
@@ -573,7 +611,7 @@ fn custody_key(f: &Fixture) -> String {
 /// (E5).
 #[tokio::test]
 async fn a_reconnect_checks_the_provider_with_the_newly_supplied_key() {
-    let f = Fixture::new().await;
+    let f = TrackedStore::new().await;
     f.setup().await.unwrap();
     synced(&f.handle).await;
     stop(&f).await;
@@ -602,7 +640,7 @@ async fn a_reconnect_checks_the_provider_with_the_newly_supplied_key() {
 /// the new key's id (E5).
 #[tokio::test]
 async fn a_reconnect_with_another_key_records_set_access_before_committing_it() {
-    let f = Fixture::new().await;
+    let f = TrackedStore::new().await;
     f.setup().await.unwrap();
     synced(&f.handle).await;
     stop(&f).await;

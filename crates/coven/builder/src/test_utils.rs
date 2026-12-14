@@ -92,8 +92,7 @@ impl Coven {
 
     /// An installation for a test with the keychain `keychain`, such as one
     /// failing on cue.
-    #[cfg(test)]
-    pub(crate) fn with_keychain(app_dir: PathBuf, keychain: Arc<Keychain>) -> Self {
+    pub fn with_keychain(app_dir: PathBuf, keychain: Arc<Keychain>) -> Self {
         Self::testing(app_dir, keychain, crate::task::HeardBugs::shared())
     }
 
@@ -294,8 +293,9 @@ impl Coven {
         self.keychain.fail_next_operation();
     }
 
-    #[cfg(test)]
-    pub(crate) fn fail_keychain_operations_after(&self, successes: &[usize]) {
+    /// Refuse the keychain operations that follow each of `successes`
+    /// successful ones.
+    pub fn fail_keychain_operations_after(&self, successes: &[usize]) {
         self.keychain.fail_operations_after(successes);
     }
 }
