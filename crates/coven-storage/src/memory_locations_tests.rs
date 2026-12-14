@@ -48,6 +48,19 @@ async fn two_connections_to_one_location_reach_the_same_objects() {
 }
 
 #[tokio::test]
+async fn a_location_s_storage_is_the_one_its_connections_reach() {
+    let locations = locations();
+    let config = bucket("shared");
+    let storage = locations.storage(&config).unwrap();
+    connect(&locations, &config)
+        .await
+        .create(&ObjectPath::floor(STORE_ID), b"floor")
+        .await
+        .unwrap();
+    assert_eq!(storage.read(&ObjectPath::floor(STORE_ID)).await.unwrap(), b"floor");
+}
+
+#[tokio::test]
 async fn locations_stay_separate() {
     let locations = locations();
     let (first, second) = (bucket("first"), bucket("second"));

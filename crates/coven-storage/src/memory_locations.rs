@@ -17,7 +17,11 @@ impl MemoryLocations {
         Self { clock, locations: std::sync::Mutex::new(Vec::new()) }
     }
 
-    fn at(&self, config: &StorageConfig) -> Result<MemoryStorage, StorageError> {
+    /// The storage at `config`'s location, which every connection these
+    /// locations make to it reaches: a test shares it with another account
+    /// (`MemoryStorage::for_recipient`), gives a device its own network to
+    /// it (`MemoryStorage::for_device`) or injects faults into it.
+    pub fn storage(&self, config: &StorageConfig) -> Result<MemoryStorage, StorageError> {
         let mut locations = self.locations.lock().expect("the lookup of a location never panics");
         if let Some(found) = locations.iter().find(|storage| storage.serves(config)) {
             return Ok(found.clone());
@@ -84,7 +88,9 @@ impl StorageConnector for MemoryLocations {
         cooldown: Arc<dyn crate::Cooldown>,
         transfers: Arc<crate::TransferBudget>,
     ) -> Result<Arc<StorageConnection>, StorageError> {
-        self.at(&config)?.connect(config, auth, device, publications, cooldown, transfers).await
+        self.storage(&config)?
+            .connect(config, auth, device, publications, cooldown, transfers)
+            .await
     }
 
     async fn detect_s3(
@@ -95,7 +101,7 @@ impl StorageConnector for MemoryLocations {
         runs: &crate::S3DetectionRuns,
         waits: &crate::SetupWaits,
     ) -> crate::S3DetectionRun {
-        match self.at(&config) {
+        match self.storage(&config) {
             Ok(storage) => storage.detect_s3(config, credentials, store, runs, waits).await,
             Err(error) => crate::S3DetectionRun::unwritten(runs, Err(error)),
         }
@@ -108,7 +114,7 @@ impl StorageConnector for MemoryLocations {
         store: coven_foundation::id_source::StoreId,
         waits: &crate::SetupWaits,
     ) -> Result<(), StorageError> {
-        self.at(&config)?.check_new_store(config, auth, store, waits).await
+        self.storage(&config)?.check_new_store(config, auth, store, waits).await
     }
 }
 

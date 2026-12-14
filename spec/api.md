@@ -900,7 +900,9 @@ pub enum TestStoreError {
 /// Clones retain objects; for_device gives another connection to those objects.
 /// MemoryLocations is a StorageConnector that gives each location it is asked
 /// for its own in-memory storage, and every call that names a location reaches
-/// the same objects.
+/// the same objects. storage(config) returns that location's storage itself, so
+/// a test can give another account or another network a connection to it, or
+/// set its faults.
 /// MemoryLocations::copy() returns a MemoryLocationsCopy, plain data that no
 /// clock or connection times: what each of its storages durably holds, its
 /// objects, its uploads in progress, the accounts it gives access to and the
