@@ -1,6 +1,7 @@
 // The facet rule of the policy of this folder: each line that holds a finding
 // of `clippy::facet_keeps_more_than_its_owner` holds a `finding` comment.
 
+use std::marker::PhantomData;
 use std::sync::{Arc, Mutex};
 
 use crate::facets::Catalog;
@@ -28,6 +29,27 @@ pub struct Status {
 
 impl Server {
     pub fn status(&self) -> Status {
+        todo!()
+    }
+}
+
+// A field whose type the bounds of the owner or the facet give is that type.
+pub trait Timed {
+    type Timer;
+}
+
+pub struct Stopwatch<T: Timed<Timer = Clock>> {
+    timer: T::Timer,
+    kind: PhantomData<T>,
+}
+
+pub struct Lap<T: Timed<Timer = Clock>> {
+    timer: Clock,
+    kind: PhantomData<T>,
+}
+
+impl<T: Timed<Timer = Clock>> Stopwatch<T> {
+    pub fn lap(&self) -> Lap<T> {
         todo!()
     }
 }

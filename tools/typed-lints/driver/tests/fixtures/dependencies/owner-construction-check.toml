@@ -28,6 +28,7 @@ shared_pointer_types = ["std::sync::Arc"]
 "dependencies::facets::Settings" = "dependencies::facets::App"
 "dependencies::facets::Browser" = "dependencies::facets::App"
 "dependencies::facet_fields::Status" = "dependencies::facet_fields::Server"
+"dependencies::facet_fields::Lap" = "dependencies::facet_fields::Stopwatch"
 "dependencies::handles::Panel" = "dependencies::handles::Query"
 
 [composition_roots]

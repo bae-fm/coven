@@ -53,11 +53,12 @@ fn check_facet<'tcx>(owners: &Owners<'tcx>, cx: &LateContext<'tcx>, facet: DefId
     let tcx = cx.tcx;
     let mut kept = FxHashSet::default();
     kept.insert(pointee(owners, tcx, identity_type(tcx, owner)).0);
-    kept.extend(fields(owners, tcx, identity_type(tcx, owner)).map(|(_, field)| {
-        pointee(owners, tcx, field).0
-    }));
-    for (field, ty) in fields(owners, tcx, identity_type(tcx, facet)) {
-        if keeps_only(owners, tcx, &kept, ty, &mut FxHashSet::default()) {
+    kept.extend(
+        fields(owners, tcx, owner, identity_type(tcx, owner))
+            .map(|(_, field)| pointee(owners, tcx, field).0),
+    );
+    for (field, ty) in fields(owners, tcx, facet, identity_type(tcx, facet)) {
+        if keeps_only(owners, tcx, facet, &kept, ty, &mut FxHashSet::default()) {
             continue;
         }
         // The facet's field, or the owner when an earlier crate declares the
@@ -86,10 +87,13 @@ fn identity_type(tcx: TyCtxt<'_>, id: DefId) -> Ty<'_> {
 }
 
 /// Each field of a struct, enum or union `ty`, with its normalized type, but
-/// its test-only fields.
+/// its test-only fields. `ty` names the type parameters of `scope`, whose
+/// bounds normalize the fields. A field that fails to normalize stops the
+/// compile.
 fn fields<'a, 'tcx>(
     owners: &'a Owners<'tcx>,
     tcx: TyCtxt<'tcx>,
+    scope: DefId,
     ty: Ty<'tcx>,
 ) -> impl Iterator<Item = (DefId, Ty<'tcx>)> + 'a {
     let adt = match *ty.kind() {
@@ -102,8 +106,13 @@ fn fields<'a, 'tcx>(
             .map(move |field| {
                 let declared: Unnormalized<'tcx, Ty<'tcx>> = field.ty(tcx, args);
                 let normalized = tcx
-                    .try_normalize_erasing_regions(TypingEnv::fully_monomorphized(), declared)
-                    .unwrap_or_else(|_| declared.skip_norm_wip());
+                    .try_normalize_erasing_regions(TypingEnv::post_analysis(tcx, scope), declared)
+                    .unwrap_or_else(|error| {
+                        tcx.dcx().fatal(format!(
+                            "typed lints: the type of the field {} failed to normalize: {error:?}",
+                            tcx.def_path_str(field.did)
+                        ))
+                    });
                 (field.did, normalized)
             })
     })
@@ -129,10 +138,12 @@ fn pointee<'tcx>(owners: &Owners<'tcx>, tcx: TyCtxt<'tcx>, ty: Ty<'tcx>) -> (Ty<
     }
 }
 
-/// Whether a value of `ty` keeps nothing but what `kept` holds.
+/// Whether a value of `ty`, a type a field of `facet` names, keeps nothing
+/// but what `kept` holds.
 fn keeps_only<'tcx>(
     owners: &Owners<'tcx>,
     tcx: TyCtxt<'tcx>,
+    facet: DefId,
     kept: &FxHashSet<Ty<'tcx>>,
     ty: Ty<'tcx>,
     seen: &mut FxHashSet<Ty<'tcx>>,
@@ -160,6 +171,7 @@ fn keeps_only<'tcx>(
     if !seen.insert(ty) {
         return true;
     }
-    let held = fields(owners, tcx, ty).map(|(_, field)| field).collect::<Vec<_>>();
-    !held.is_empty() && held.into_iter().all(|field| keeps_only(owners, tcx, kept, field, seen))
+    let held = fields(owners, tcx, facet, ty).map(|(_, field)| field).collect::<Vec<_>>();
+    !held.is_empty()
+        && held.into_iter().all(|field| keeps_only(owners, tcx, facet, kept, field, seen))
 }
