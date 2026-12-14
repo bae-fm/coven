@@ -116,23 +116,6 @@ fn library(folder: &std::path::Path) -> u64 {
 }
 
 #[tokio::test]
-async fn the_library_is_the_database_files_as_their_checkpoints_left_them() {
-    let f = Fixture::new().await;
-    let handle = f.open().await;
-    std::fs::write(f.folder().join("cache").join("cached"), vec![0; 1000]).unwrap();
-    let measured = handle.local_bytes().await.unwrap();
-    assert_eq!(measured.library, library(&f.folder()));
-    assert!(measured.library > 0);
-    assert_eq!(
-        measured.namespaces,
-        [NamespaceBytes { namespace: "files".into(), budget: 123, cached: 0, pinned: 0 }]
-    );
-    assert_eq!(measured.pinning, 0);
-    assert_eq!(measured.before_reset, None);
-    handle.close().await.unwrap();
-}
-
-#[tokio::test]
 async fn the_archives_a_reset_kept_are_measured_until_they_are_deleted() {
     let f = Fixture::new().await;
     f.connect().await;
@@ -150,16 +133,5 @@ async fn the_archives_a_reset_kept_are_measured_until_they_are_deleted() {
     let after = next(&mut bytes).await;
     assert_eq!(after.before_reset, None);
     assert_eq!(handle.local_bytes().await.unwrap().before_reset, None);
-    handle.close().await.unwrap();
-}
-
-#[tokio::test]
-async fn a_budget_change_reaches_the_live_query() {
-    let f = Fixture::new().await;
-    let handle = f.open().await;
-    let mut bytes = handle.subscribe_local_bytes();
-    assert_eq!(next(&mut bytes).await.namespaces[0].budget, 123);
-    handle.set_cache_budget("files", 77).await.unwrap();
-    assert_eq!(next(&mut bytes).await.namespaces[0].budget, 77);
     handle.close().await.unwrap();
 }

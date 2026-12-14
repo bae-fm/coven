@@ -357,6 +357,31 @@ async fn a_read_fails_with_its_closures_own_error() {
     assert!(matches!(closed, Err(AppError::Database(DbError::StoreClosed))), "{closed:?}");
 }
 
+/// A write whose closure refuses, after inserting a row, returns the app's own
+/// refusal as it was, and rolls the row back.
+#[tokio::test]
+async fn a_write_fails_with_its_closures_own_error() {
+    let store = TestStore::new();
+    let db = store.builder(notes_tables(), notes_migrations()).open().await.unwrap();
+    let refused = db
+        .write_as(|sql| {
+            sql.execute("INSERT INTO notes VALUES ('a','Plan','body')", [])?;
+            Err::<(), _>(AppError::Refused("no"))
+        })
+        .await;
+    assert!(matches!(refused, Err(AppError::Refused("no"))), "{refused:?}");
+    let notes = db
+        .read(|sql| {
+            Ok::<_, AppError>(
+                sql.query_row("SELECT count(*) FROM notes", [], |r| r.get::<_, i64>(0))?,
+            )
+        })
+        .await
+        .unwrap();
+    assert_eq!(notes, 0);
+    db.close().await.unwrap();
+}
+
 #[tokio::test]
 async fn statement_log_records_a_reads_statements_in_order_with_their_values() {
     let store = TestStore::new();

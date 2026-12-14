@@ -2,7 +2,7 @@ use crate::database::file_database::{cache, tests::stored, FileDatabase};
 use crate::file_write::tests::open;
 use crate::test_utils::LiveSql;
 use crate::tests::TestStore;
-use crate::{DbError, LiveQuery, Provenance};
+use crate::{DbError, LiveQuery, NamespaceBytes, Provenance};
 use coven_foundation::files::FileName;
 
 /// One namespace's row of `coven_cache_bytes`: its budget, cached, pinned
@@ -125,5 +125,40 @@ async fn a_kept_copy_counts_until_it_is_released() {
     assert!(!owned_paths(&store).is_empty(), "a reset may switch the file back");
     db.test_past_every_reset().await;
     assert_eq!(crate::tests::next(&mut copies).await, 0);
+    db.close().await.unwrap();
+}
+
+/// The library is the database files as their checkpoints left them: a cache
+/// file no entry names counts nowhere.
+#[tokio::test]
+async fn the_library_is_the_database_files_as_their_checkpoints_left_them() {
+    let store = TestStore::new();
+    let db = open(&store, Provenance::AppProvided).await;
+    let database = store.database_path();
+    let folder = database.parent().unwrap();
+    std::fs::create_dir_all(folder.join("cache")).unwrap();
+    std::fs::write(folder.join("cache").join("cached"), vec![0; 1000]).unwrap();
+    let measured = db.local_bytes().await.unwrap();
+    let files: u64 = ["store.db", "inputs.db"]
+        .iter()
+        .map(|file| std::fs::metadata(folder.join(file)).unwrap().len())
+        .sum();
+    assert_eq!(measured.library, files);
+    assert!(measured.library > 0);
+    let empty = NamespaceBytes { namespace: "files".into(), budget: 1 << 30, cached: 0, pinned: 0 };
+    assert_eq!(measured.namespaces, [empty]);
+    assert_eq!(measured.pinning, 0);
+    assert_eq!(measured.before_reset, None);
+    db.close().await.unwrap();
+}
+
+#[tokio::test]
+async fn a_budget_change_reaches_the_local_bytes_live_query() {
+    let store = TestStore::new();
+    let db = open(&store, Provenance::AppProvided).await;
+    let mut bytes: LiveQuery<_, DbError> = db.subscribe_local_bytes().process(Ok);
+    assert_eq!(crate::tests::next(&mut bytes).await.namespaces[0].budget, 1 << 30);
+    db.write(|sql| sql.set_cache_budget("files", 77)).await.unwrap();
+    assert_eq!(crate::tests::next(&mut bytes).await.namespaces[0].budget, 77);
     db.close().await.unwrap();
 }
