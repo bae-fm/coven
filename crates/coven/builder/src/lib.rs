@@ -46,8 +46,6 @@ use coven_crypto::MemberIdentity;
 #[cfg(test)]
 use coven_crypto::MemberKeys;
 #[cfg(test)]
-use coven_crypto::MemberPublicKeys;
-#[cfg(test)]
 use coven_crypto::SecretBytes;
 use coven_crypto::SecretText;
 use coven_crypto::StoreKeyring;
@@ -162,8 +160,6 @@ use coven_foundation::id_source::FileId;
 #[cfg(any(test, feature = "test-utils"))]
 use coven_foundation::id_source::IdSource;
 use coven_foundation::id_source::IdSourceRef;
-#[cfg(test)]
-use coven_foundation::id_source::InviteId;
 use coven_foundation::id_source::KeyId;
 use coven_foundation::id_source::MemberId;
 #[cfg(test)]
@@ -178,8 +174,6 @@ use coven_handle::IfUnsent;
 use coven_merge::Audience;
 #[cfg(not(any(target_os = "ios", target_os = "android")))]
 use coven_storage::providers::DesktopOAuthPresenter;
-#[cfg(test)]
-use coven_storage::providers::DropboxClients;
 use coven_storage::providers::OAuthClients;
 use coven_storage::providers::OAuthError;
 use coven_storage::providers::OAuthPresenter;
@@ -204,8 +198,6 @@ use coven_storage::StorageCheck;
 use coven_storage::StorageCheckError;
 use coven_storage::StorageConfig;
 use coven_storage::StorageError;
-#[cfg(test)]
-use coven_storage::StoredObject;
 #[cfg(test)]
 use coven_sync::decode_code_info;
 #[cfg(test)]
@@ -317,6 +309,10 @@ use coven_sync::UploadWait;
 mod builder;
 mod coven;
 mod saved_restore;
+/// Test support other crates' tests use.
+#[cfg(any(test, feature = "test-utils"))]
+#[doc(hidden)]
+pub mod test_support;
 
 pub use builder::{
     join_with_invite, join_with_pairing, restore_from_code, restore_from_saved_code,

@@ -3,7 +3,7 @@
 //! finishes the active pass and the connection's transfers, drops the
 //! provider's client, then records the location as custody holds it (E5);
 //! a test checks that release through the drop.
-use crate::*;
+use super::*;
 use coven_storage::ObjectPath;
 use coven_storage::{test_utils::MemoryStorage, PublicationGate, StorageError};
 use std::sync::{
@@ -12,25 +12,25 @@ use std::sync::{
 };
 
 /// The clients a connector made, and how many of them have been dropped.
-pub(crate) struct Clients {
+pub struct Clients {
     made: AtomicUsize,
     dropped: Arc<tokio::sync::watch::Sender<usize>>,
 }
 
 impl Clients {
-    pub(crate) fn new() -> Self {
+    pub fn new() -> Self {
         Self { made: AtomicUsize::new(0), dropped: Arc::new(tokio::sync::watch::channel(0).0) }
     }
 
     /// The publication gate for one new client, around `gate`: only the
     /// client holds it, so it drops with the client and counts it dropped.
-    pub(crate) fn gate(&self, gate: Arc<dyn PublicationGate>) -> Arc<dyn PublicationGate> {
+    pub fn gate(&self, gate: Arc<dyn PublicationGate>) -> Arc<dyn PublicationGate> {
         self.made.fetch_add(1, Ordering::SeqCst);
         Arc::new(ClientGate { gate, dropped: self.dropped.clone() })
     }
 
     /// Wait until `count` clients have been dropped.
-    pub(crate) async fn dropped(&self, count: usize) {
+    pub async fn dropped(&self, count: usize) {
         let mut dropped = self.dropped.subscribe();
         coven_foundation::clock::within(dropped.wait_for(|n| *n >= count))
             .await
@@ -41,13 +41,13 @@ impl Clients {
     /// Wait until every client made so far has been dropped: a handle
     /// still holding one, such as a closed read-only handle not yet
     /// dropped, holds this until it is.
-    pub(crate) async fn released(&self) {
+    pub async fn released(&self) {
         self.dropped(self.made.load(Ordering::SeqCst)).await;
     }
 
     /// Stop `handle`'s sync, whose connection is one of these clients: it
     /// returns once the whole release is done, every client dropped.
-    pub(crate) async fn stop(&self, handle: &CovenHandle) {
+    pub async fn stop(&self, handle: &CovenHandle) {
         handle.stop_sync().await.unwrap();
         assert_eq!(
             *self.dropped.borrow(),
@@ -76,9 +76,9 @@ impl Drop for ClientGate {
 
 /// The in-memory storage as an app's connector, counting its clients and
 /// keeping the runs each S3 detection was handed.
-pub(crate) struct Connector {
+pub struct Connector {
     storage: Arc<MemoryStorage>,
-    pub(crate) clients: Clients,
+    pub clients: Clients,
     /// Each detection's runs, in the order detections ran.
     detections: std::sync::Mutex<Vec<coven_storage::S3DetectionRuns>>,
     /// Cut the next detection short, as a crash cuts one: it confirms no
@@ -87,7 +87,7 @@ pub(crate) struct Connector {
 }
 
 impl Connector {
-    pub(crate) fn new(storage: Arc<MemoryStorage>) -> Arc<Self> {
+    pub fn new(storage: Arc<MemoryStorage>) -> Arc<Self> {
         Arc::new(Self {
             storage,
             clients: Clients::new(),
@@ -98,7 +98,7 @@ impl Connector {
 
     /// Detect S3 settings at `location` through `handle`, cut short when
     /// `cut`, and answer the runs the detection was handed.
-    pub(crate) async fn detect(
+    pub async fn detect(
         &self,
         handle: &CovenHandle,
         location: StorageConfig,
@@ -113,7 +113,7 @@ impl Connector {
     }
 
     /// Stop `handle`'s sync, which returns after the whole release.
-    pub(crate) async fn stop(&self, handle: &CovenHandle) {
+    pub async fn stop(&self, handle: &CovenHandle) {
         self.clients.stop(handle).await;
     }
 }

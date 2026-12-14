@@ -1,14 +1,13 @@
 //! A network whose one synced table references app-provided files, and the
 //! calls its tests stage, await and find those files with.
-use super::{Device, Network};
-use crate::*;
+use super::*;
 use coven_database::Namespace;
 use coven_foundation::clock::HANG_GUARD;
 use coven_storage::Storage;
 
 /// One plain table and one whose rows reference app-provided files in the
 /// `files` namespace every network declares.
-pub(crate) fn file_schema() -> (Vec<SyncedTable>, Vec<Migration>) {
+pub fn file_schema() -> (Vec<SyncedTable>, Vec<Migration>) {
     (
         vec![
             SyncedTable::new("parents", RowIdentity::SharedKey),
@@ -21,20 +20,20 @@ pub(crate) fn file_schema() -> (Vec<SyncedTable>, Vec<Migration>) {
 
 /// The namespaces every network declares: app-provided files, and the
 /// user's own tracks.
-pub(crate) fn namespaces() -> Vec<Namespace> {
+pub fn namespaces() -> Vec<Namespace> {
     vec![
         Namespace::new("files", Provenance::AppProvided, 1 << 30),
         Namespace::new("tracks", Provenance::UserProvided, 1 << 30),
     ]
 }
 
-pub(crate) async fn file_network() -> Network {
+pub async fn file_network() -> Network {
     let (tables, migrations) = file_schema();
     Network::with_schema(coven_storage::CloudProvider::S3, tables, migrations).await
 }
 
 /// Stage these bytes for row `id`; returns the new file's id.
-pub(crate) async fn attach(handle: &CovenHandle, id: &str, bytes: Vec<u8>) -> FileId {
+pub async fn attach(handle: &CovenHandle, id: &str, bytes: Vec<u8>) -> FileId {
     let row = id.to_owned();
     let staged = handle
         .stage_files(move |batch| {
@@ -56,9 +55,9 @@ pub(crate) async fn attach(handle: &CovenHandle, id: &str, bytes: Vec<u8>) -> Fi
         .unwrap()
 }
 
-pub(crate) async fn wait_for_empty_queue(handle: &CovenHandle) {
+pub async fn wait_for_empty_queue(handle: &CovenHandle) {
     // How many files the queue holds, as coven_uploads lists them.
-    let mut uploads: crate::LiveQuery<_, crate::CovenError> = handle.subscribe(
+    let mut uploads: LiveQuery<_, CovenError> = handle.subscribe(
         coven_database::test_utils::LiveSql::of("SELECT count(*) FROM coven_uploads", |r| {
             r.get::<_, i64>(0)
         })
@@ -73,7 +72,7 @@ pub(crate) async fn wait_for_empty_queue(handle: &CovenHandle) {
 
 /// Whether the device's record of `file` says it is stored, and storage
 /// holds it.
-pub(crate) async fn file_stored(device: &Device, file: FileId) -> bool {
+pub async fn file_stored(device: &Device, file: FileId) -> bool {
     let file = device.handle.file_ref(file).await.unwrap();
     let FilePlace::Cloud { location, .. } = file.place() else {
         return false;
@@ -84,7 +83,7 @@ pub(crate) async fn file_stored(device: &Device, file: FileId) -> bool {
 }
 
 /// Where the upload of `file` sends its bytes, while it waits.
-pub(crate) async fn upload_path(device: &Device, file: FileId) -> coven_storage::ObjectPath {
+pub async fn upload_path(device: &Device, file: FileId) -> coven_storage::ObjectPath {
     let location = device.handle.test_upload_location(file).await;
     coven_storage::ObjectPath::file(device.store, location.uploader(), location.object())
 }

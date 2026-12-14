@@ -1,0 +1,34 @@
+//! What a test of a whole store is built from: devices sharing in-memory
+//! storage and a held clock, the connectors and provider sign-in they use,
+//! and the steps and probes tests take on their handles.
+use crate::{
+    join_with_invite, BootstrapError, BootstrapStatus, Coven, CovenBuilder, JoinControl,
+    SavedRestoreCode, SavedRestoreEntry,
+};
+use axum::{extract::State, Json, Router};
+use coven_base::{CovenError, CovenResult, MemberWrite};
+use coven_crypto::custody::Custody;
+use coven_crypto::*;
+use coven_database::*;
+use coven_format::admin::*;
+use coven_foundation::clock::*;
+use coven_foundation::id_source::*;
+use coven_handle::CovenHandle;
+use coven_merge::Slot;
+use coven_storage::providers::*;
+use coven_storage::test_utils::MemoryStorage;
+use coven_storage::{ObjectPath, Storage, *};
+use coven_sync::*;
+use std::sync::{atomic::*, Arc};
+
+mod connector;
+mod file_network;
+mod helpers;
+mod network;
+mod sign_in;
+
+pub use connector::{Clients, Connector};
+pub use file_network::*;
+pub use helpers::*;
+pub use network::*;
+pub use sign_in::{Presenter, SignIn};

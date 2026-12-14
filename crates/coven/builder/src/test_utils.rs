@@ -252,14 +252,16 @@ impl Coven {
     }
 
     /// This installation's custody for one store, to read what it holds.
-    #[cfg(test)]
-    pub(crate) fn store_keychain(&self, store: StoreId) -> StoreKeychain {
+    #[cfg(any(test, feature = "test-utils"))]
+    #[doc(hidden)]
+    pub fn store_keychain(&self, store: StoreId) -> StoreKeychain {
         StoreKeychain::new(self.keychain.clone(), store)
     }
 
     /// The person's entries for one store, as this installation sees them.
-    #[cfg(test)]
-    pub(crate) fn person_entries(&self, store: StoreId) -> coven_crypto::custody::PersonEntries {
+    #[cfg(any(test, feature = "test-utils"))]
+    #[doc(hidden)]
+    pub fn person_entries(&self, store: StoreId) -> coven_crypto::custody::PersonEntries {
         coven_crypto::custody::PersonEntries::new(self.keychain.clone(), store)
     }
 

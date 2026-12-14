@@ -8,28 +8,27 @@ use coven_storage::test_utils::MemoryStorage;
 use std::sync::Arc;
 use std::time::{Duration, UNIX_EPOCH};
 
-#[cfg(test)]
-pub(crate) struct Device {
-    pub(crate) app: Coven,
-    pub(crate) store: StoreId,
-    pub(crate) handle: CovenHandle,
-    pub(crate) storage: Arc<MemoryStorage>,
+pub struct Device {
+    pub app: Coven,
+    pub store: StoreId,
+    pub handle: CovenHandle,
+    pub storage: Arc<MemoryStorage>,
     /// The device's connector over `storage`, across reopening.
-    pub(crate) connector: Arc<Connector>,
+    pub connector: Arc<Connector>,
 }
 
 impl Device {
     /// Stop sync, which returns once the active pass and this connection's
     /// transfers have finished and the provider's client is released (E5).
     /// Then no pass or upload runs until sync starts again.
-    pub(crate) async fn stop_sync(&self) {
+    pub async fn stop_sync(&self) {
         self.connector.stop(&self.handle).await;
     }
 }
 
 /// Stop `handle`'s sync in a task of its own, for a test that lets the pass
 /// or transfer stopping waits for go on meanwhile.
-pub(crate) fn stopping(handle: &CovenHandle) -> tokio::task::JoinHandle<Result<(), SyncError>> {
+pub fn stopping(handle: &CovenHandle) -> tokio::task::JoinHandle<Result<(), SyncError>> {
     let handle = handle.clone();
     tokio::spawn(async move { handle.stop_sync().await })
 }
@@ -37,22 +36,21 @@ pub(crate) fn stopping(handle: &CovenHandle) -> tokio::task::JoinHandle<Result<(
 /// A creating write, boxed.
 type Creating = dyn FnOnce(&MemberWrite<'_>, &[CircleId]) -> CovenResult<()> + Send;
 
-#[cfg(test)]
-pub(crate) struct Network {
+pub struct Network {
     root: tempfile::TempDir,
-    pub(crate) clock: Arc<FixedClock>,
+    pub clock: Arc<FixedClock>,
     /// Every device's clock: the fixed clock, its waits held from the
     /// start, so a backoff or cooldown ends only as the test moves the
     /// clock or asks for a pass.
-    pub(crate) polling: Arc<PollingClock>,
+    pub polling: Arc<PollingClock>,
     /// Where the test's own moves have put the clock: a second for each
     /// pass it asked for, and the waits it ended.
     moved_to: std::sync::Mutex<std::time::SystemTime>,
     ids: IdSourceRef,
     /// The synced tables and migrations every device opens with.
     schema: (Vec<SyncedTable>, Vec<Migration>),
-    pub(crate) devices: Vec<Device>,
-    _sign_in: Option<crate::tests::authentication::SignIn>,
+    pub devices: Vec<Device>,
+    _sign_in: Option<SignIn>,
 }
 fn tables() -> Vec<SyncedTable> {
     vec![
@@ -61,7 +59,7 @@ fn tables() -> Vec<SyncedTable> {
         SyncedTable::new("circle_notes", RowIdentity::IndependentUuid).audience_column("audience"),
     ]
 }
-pub(crate) fn migrations() -> Vec<Migration> {
+pub fn migrations() -> Vec<Migration> {
     vec![Migration::addition(1, "records", "
         CREATE TABLE parents(id TEXT NOT NULL PRIMARY KEY, label TEXT NOT NULL UNIQUE, value INTEGER NOT NULL);
         CREATE TABLE children(id TEXT NOT NULL PRIMARY KEY, parent TEXT NOT NULL REFERENCES parents(id) ON DELETE CASCADE, value INTEGER NOT NULL);
@@ -84,7 +82,7 @@ fn builder(
 }
 
 impl Network {
-    pub(crate) async fn new(count: usize) -> Self {
+    pub async fn new(count: usize) -> Self {
         let mut network = Self::with_schema(CloudProvider::S3, tables(), migrations()).await;
         for device in 1..count {
             network.join(device).await;
@@ -93,7 +91,7 @@ impl Network {
         network
     }
 
-    pub(crate) async fn with_schema(
+    pub async fn with_schema(
         provider: CloudProvider,
         tables: Vec<SyncedTable>,
         migrations: Vec<Migration>,
@@ -103,7 +101,7 @@ impl Network {
 
     /// A network whose first device made its store with `circles` and the
     /// creating write `creating` (§10.3).
-    pub(crate) async fn with_creation<F>(
+    pub async fn with_creation<F>(
         provider: CloudProvider,
         tables: Vec<SyncedTable>,
         migrations: Vec<Migration>,
@@ -168,7 +166,7 @@ impl Network {
             .synced_tables(tables.clone())
             .migrations(migrations.clone());
         let (builder, sign_in) = if provider.signs_in_with_oauth() {
-            let sign_in = crate::tests::authentication::SignIn::new().await;
+            let sign_in = SignIn::new().await;
             let mut builder = sign_in.configure(builder);
             builder.authenticate(storage.config().oauth_access().unwrap()).await.unwrap();
             (builder, Some(sign_in))
@@ -210,18 +208,18 @@ impl Network {
     }
     /// Join device `index` as a new person with `role`, through an invite
     /// approved by device 0.
-    pub(crate) async fn join_as(&mut self, index: usize, role: MemberRole) {
+    pub async fn join_as(&mut self, index: usize, role: MemberRole) {
         let joined = self.try_join_as(index, role).await;
         assert!(joined.is_ok(), "{:?}", joined.err());
     }
     /// Join device `index` with new keys for `member`, through an invite from
     /// `add_device_for` approved by device 0.
-    pub(crate) async fn join_for(&mut self, index: usize, member: MemberId) {
-        let invite = crate::tests::device_invite(
+    pub async fn join_for(&mut self, index: usize, member: MemberId) {
+        let invite = device_invite(
             &self.devices[0].handle,
             member,
             self.s3_access(index),
-            crate::InviteLifetime::SevenDays,
+            InviteLifetime::SevenDays,
         )
         .await;
         let joined = self.join_through(index, invite).await;
@@ -229,18 +227,14 @@ impl Network {
     }
     /// Join device `index` as `join_as` does, returning what the join returned:
     /// the device joins the network only when it opened.
-    pub(crate) async fn try_join_as(
+    pub async fn try_join_as(
         &mut self,
         index: usize,
         role: MemberRole,
     ) -> Result<(), BootstrapError> {
-        let invite = crate::tests::invite(
-            &self.devices[0].handle,
-            role,
-            self.s3_access(index),
-            crate::InviteLifetime::SevenDays,
-        )
-        .await;
+        let invite =
+            invite(&self.devices[0].handle, role, self.s3_access(index), InviteLifetime::SevenDays)
+                .await;
         self.join_through(index, invite).await
     }
     fn s3_access(&self, index: usize) -> InviteAccess {
@@ -269,7 +263,7 @@ impl Network {
                 .migrations(self.schema.1.clone()),
             invite.shown_code(),
             carol_joins(invite.shown_code()),
-            crate::tests::CIRCLE,
+            CIRCLE,
             &name,
             |status| {
                 if matches!(status, BootstrapStatus::WaitingForApproval { .. }) {
@@ -295,7 +289,7 @@ impl Network {
         self.sync(index).await;
         Ok(())
     }
-    pub(crate) async fn sync(&self, index: usize) {
+    pub async fn sync(&self, index: usize) {
         let handle = &self.devices[index].handle;
         self.pass(index).await;
         let pending = handle.pending().await.unwrap();
@@ -311,7 +305,7 @@ impl Network {
     /// request. A pass already running may have read state before it, so its
     /// status can't say whether it served the request; the retry's answer
     /// comes from the pass that took the request.
-    pub(crate) async fn pass(&self, index: usize) {
+    pub async fn pass(&self, index: usize) {
         let handle = &self.devices[index].handle;
         self.move_clock(Duration::from_secs(1));
         match handle.retry_now().await.unwrap().await {
@@ -322,27 +316,27 @@ impl Network {
 
     /// Move every device's clock on by `by`, as the test means that time to
     /// pass: the waits that end by then end.
-    pub(crate) fn move_clock(&self, by: Duration) {
+    pub fn move_clock(&self, by: Duration) {
         *coven_foundation::locks::lock_unpoisoned(&self.moved_to) += by;
         self.clock.set(self.clock.now() + by);
     }
 
     /// End `wait`, a backoff or cooldown the code armed, by moving every
     /// device's clock to its end, as its passing would.
-    pub(crate) fn end_wait(&self, wait: coven_database::RetryWait) {
+    pub fn end_wait(&self, wait: coven_database::RetryWait) {
         let left = wait.not_before.duration_since(self.clock.now()).unwrap_or_default();
         self.move_clock(left);
     }
 
     /// Every device's clock is where the test's own moves put it: no wait
     /// passed on its own.
-    pub(crate) fn assert_moved_only_by_the_test(&self) {
+    pub fn assert_moved_only_by_the_test(&self) {
         assert_eq!(self.clock.now(), *coven_foundation::locks::lock_unpoisoned(&self.moved_to));
     }
 
     /// Three rounds of a pass on every device, so each has read what the
     /// others sent.
-    pub(crate) async fn quiet(&self) {
+    pub async fn quiet(&self) {
         for _ in 0..3 {
             for i in 0..self.devices.len() {
                 self.sync(i).await;
@@ -350,7 +344,7 @@ impl Network {
         }
     }
     /// Device `index`'s parents, children and circle notes.
-    pub(crate) async fn rows(
+    pub async fn rows(
         &self,
         index: usize,
     ) -> (Vec<(String, String, i64)>, Vec<(String, String, i64)>, Vec<(String, i64, String)>) {
@@ -374,13 +368,13 @@ impl Network {
     }
     /// Reopen every device with a breaking version 2, as an updated app
     /// does, and settle.
-    pub(crate) async fn raise_schema(&mut self) {
+    pub async fn raise_schema(&mut self) {
         let mut changed = migrations();
         changed.push(Migration::breaking(
             2,
             "extra",
             "ALTER TABLE parents ADD COLUMN extra INTEGER NOT NULL DEFAULT 0",
-            crate::OldWrites::Drop,
+            OldWrites::Drop,
             tables(),
         ));
         for device in &mut self.devices {
@@ -400,7 +394,7 @@ impl Network {
         self.quiet().await;
     }
     /// Every device holds device 0's rows, applied slot and schema, synced.
-    pub(crate) async fn assert_converged(&self) {
+    pub async fn assert_converged(&self) {
         let expected = self.rows(0).await;
         let applied = self.devices[0].handle.applied_slot().await;
         let schema = self.devices[0].handle.store_state().await.schema;
@@ -413,17 +407,17 @@ impl Network {
         }
     }
     /// Open later joins and reopens with `migrations`, as an updated app does.
-    pub(crate) fn update_app(&mut self, migrations: Vec<Migration>) {
+    pub fn update_app(&mut self, migrations: Vec<Migration>) {
         self.schema.1 = migrations;
     }
 
     /// A builder for a device's directory, as the app would reopen it.
-    pub(crate) fn reopen(&self, device: &Device) -> CovenBuilder {
+    pub fn reopen(&self, device: &Device) -> CovenBuilder {
         builder(&device.app, self.polling.clone(), self.ids.clone(), device.connector.clone())
             .synced_tables(self.schema.0.clone())
             .migrations(self.schema.1.clone())
     }
-    pub(crate) async fn close(self) {
+    pub async fn close(self) {
         for device in self.devices {
             device.handle.close().await.unwrap();
         }
@@ -432,20 +426,19 @@ impl Network {
 
 /// Carol, the member on device 1, after Ana replaced her keys with a pair
 /// Carol prepared elsewhere. Her laptop applied the replacement and closed.
-#[cfg(test)]
-pub(crate) struct KeysReplaced {
-    pub(crate) carol: Device,
-    pub(crate) member: MemberId,
+pub struct KeysReplaced {
+    pub carol: Device,
+    pub member: MemberId,
     /// Carol's restore code with the prepared pair, current in history.
-    pub(crate) code: String,
+    pub code: String,
     /// The code her laptop showed before, which history now refuses.
-    pub(crate) stale: String,
+    pub stale: String,
 }
 
 impl Network {
     /// Replace device 1's member keys from device 0, the admin, and remove
     /// device 1 from the network once it has stopped on the replacement.
-    pub(crate) async fn replace_keys_elsewhere(&mut self) -> KeysReplaced {
+    pub async fn replace_keys_elsewhere(&mut self) -> KeysReplaced {
         let carol = self.devices.remove(1);
         let stale = carol.handle.restore_code().await.unwrap();
         let old = coven_sync::read_restore_code(&stale).unwrap();
