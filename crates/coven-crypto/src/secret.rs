@@ -18,7 +18,7 @@ impl SecretBytes {
     }
 
     /// Allocation capacity for tests checking that secret encoders never grow it.
-    #[cfg(feature = "test-utils")]
+    #[cfg(any(test, feature = "test-utils"))]
     pub fn capacity(&self) -> usize {
         self.0.capacity()
     }
