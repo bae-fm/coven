@@ -561,12 +561,11 @@ pub enum Audience {
   the system bus, and works without it (E5).
 - Opening reads the build of coven from the identifier that the linker wrote
   into the binary that holds coven's code
-  ([§19.1](coven.md#191-what-the-app-sees)). Apple's linker writes one into
-  every binary, and so does the MSVC linker, to which rustc passes `/DEBUG`.
-  On Android and Linux the app links with `--build-id`: Bazel's NDK and LLVM
-  toolchains pass it, and an app that links through the NDK's clang itself
-  passes `-C link-arg=-Wl,--build-id=sha1` to rustc. A binary without one
-  fails every open with `CovenError::BuildIdentity`.
+  ([§19.1](coven.md#191-what-the-app-sees)). The app links that binary with
+  the identifier: the Mach-O `LC_UUID` on Apple platforms, a build id
+  (`--build-id`) on Android and Linux, and a CodeView record (`/DEBUG`) on
+  Windows. A binary without one fails every open with
+  `CovenError::BuildIdentity`.
 
 ```rust
 /// A store's UUID, independent of its name and location (E1).

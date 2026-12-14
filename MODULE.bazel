@@ -74,6 +74,10 @@ llvm = use_extension("@toolchains_llvm//toolchain/extensions:llvm.bzl", "llvm", 
 # Bazel keys the fetched distribution by the repository's name and the
 # distribution's attributes: a workspace that declares the same ones uses
 # coven's copy.
+#
+# The toolchain links Linux binaries with `-Wl,--build-id=md5`, whose note
+# names coven's build (spec/coven.md §19.1): coven-sync's tests on Linux read
+# it.
 llvm.toolchain(
     name = "llvm_linux_x86_64",
     distribution = "LLVM-22.1.8-Linux-X64.tar.xz",
