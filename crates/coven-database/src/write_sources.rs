@@ -634,7 +634,7 @@ pub(crate) fn retain(
         return Err(invalid("original source change changed"));
     }
     db.execute("INSERT INTO _coven_authored_changes(write_id,audience,table_name,key,record) VALUES(?1,?2,?3,?4,?5) ON CONFLICT(write_id,audience,table_name,key) DO NOTHING",params![write,audience,row.table,row.key,kept])?;
-    crate::download_stage::stage_record(db, header, record)
+    crate::staged_rows::stage_record(db, header, record)
 }
 
 /// Install a snapshot's source records for `audience` from the copies its
@@ -668,7 +668,7 @@ pub(crate) fn install(db: &StoreSql, audience: &coven_merge::Audience) -> Result
          ON CONFLICT(write_id,audience,table_name,key) DO UPDATE SET admission=excluded.admission",
         params![audience],
     )?;
-    crate::forget_records::look_again(db)
+    crate::forget_entries::look_again_all(db)
 }
 
 /// Record this device's current interpretation under the original identity,
@@ -844,7 +844,7 @@ pub(crate) fn forget_own_migration(
                     "DELETE FROM _coven_authored_changes WHERE write_id=?1 AND audience=?2 AND table_name=?3 AND key=?4",
                     params![write_id, audience, table, key],
                 )?;
-                crate::migration_run::forget_record(db, &write_id, audience, &table, &key)?;
+                crate::migration_records::forget_record(db, &write_id, audience, &table, &key)?;
             }
         }
         db.execute(

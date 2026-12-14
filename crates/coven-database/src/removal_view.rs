@@ -423,9 +423,8 @@ impl RemovalView for DatabaseRemovalView<'_> {
                 )?);
                 // A reload's installed rows hold their values in its install
                 // tables until it commits.
-                if self.store.staged() && crate::download_stage::replaced(self.database, audience)?
-                {
-                    members.extend(crate::snapshot_install::claim_holders(
+                if self.store.staged() && crate::staged_rows::replaced(self.database, audience)? {
+                    members.extend(crate::staged_rows::claim_holders(
                         self.database,
                         self.schema,
                         table,

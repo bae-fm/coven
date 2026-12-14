@@ -233,7 +233,7 @@ pub(crate) fn stage_selected(
             |audience| Ok(selected(audience)),
         )?;
     }
-    crate::download_stage::release(database, &original_header.header)
+    crate::staged_rows::release(database, &original_header.header)
 }
 
 /// Retain a prepared write's authenticated source evidence in the store's
@@ -245,7 +245,7 @@ pub(crate) fn retain_sources(
     schema: &crate::write_schema::WriteSchema,
     write: PreparedWrite<'_>,
 ) -> Result<(), crate::DbError> {
-    crate::download_stage::begin(db)?;
+    crate::staged_rows::begin(db)?;
     let header = write.header.header.clone();
     let form = crate::write_sources::KeptForm::new(schema, header.schema_version);
     read_authenticated(db, call, write, |header, _, frame| {
@@ -254,7 +254,7 @@ pub(crate) fn retain_sources(
         }
         Ok(())
     })?;
-    crate::download_stage::release(db, &header)
+    crate::staged_rows::release(db, &header)
 }
 
 /// Hand each opened part's prepared records to `consume`, then keep the

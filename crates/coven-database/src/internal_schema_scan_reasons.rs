@@ -29,7 +29,7 @@ pub(super) fn reason(statement: &Statement, relation: &str) -> Option<&'static s
         .or_else(|| {
             crate::database::file_retention::tests::scan_reason(file, template, sql, relation)
         })
-        .or_else(|| crate::migration_run::tests::scan_reason(file, template, sql, relation))
+        .or_else(|| crate::migration_records::tests::scan_reason(file, template, sql, relation))
         .or_else(|| crate::pending::tests::scan_reason(file, template, sql, relation))
         .or_else(|| crate::raise_capture::tests::scan_reason(file, template, sql, relation))
 }

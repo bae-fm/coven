@@ -93,8 +93,10 @@ impl crate::StoreDatabase {
     ) -> Result<bool, DbError> {
         self.inspect_writer(|db, _| {
             db.transaction(|db| {
-                let boundary =
-                    Boundary::load_selected(db)?.into_iter().find(|b| b.entry() == entry).unwrap();
+                let boundary = crate::write_boundary::selected(db)?
+                    .into_iter()
+                    .find(|b| b.entry() == entry)
+                    .unwrap();
                 let changed = super::record_coverage(db, &BoundaryCoverage { boundary, included })?;
                 crate::reload_gate::clear_reload(db, &audience)?;
                 Ok(changed)

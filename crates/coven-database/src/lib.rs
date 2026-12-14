@@ -56,6 +56,7 @@ mod migration_files;
 mod migration_hidden;
 mod migration_names;
 mod migration_receive;
+mod migration_records;
 mod migration_references;
 mod migration_run;
 mod migration_snapshot;
@@ -118,6 +119,7 @@ mod snapshot_writes;
 mod sql_read;
 mod sql_write;
 mod sqlite;
+mod staged_rows;
 mod store_call;
 mod sync_facts;
 mod sync_functions;
@@ -232,7 +234,7 @@ pub use upload::{PreparedUploads, UploadBytes, UploadParts, UploadPlaintext, Wai
 pub use user_file::{prepare_user_file, unix_seconds_and_nanos, PreparedUserFile, UserFile};
 pub use write::{BulkSqlContext, SqlContext};
 pub use write_batch::{FileSource, Place, WriteBatch};
-pub use write_boundary::{Boundary, BoundaryCoverage};
+pub use write_boundary::BoundaryCoverage;
 pub use write_failure::WriteFailure;
 
 // SQL values, parameters and callback results are public. Connections remain private.
@@ -289,8 +291,8 @@ pub use joining_write::{Joining, JoiningWrite};
 pub use sequence::WriteCutoff;
 pub use sequence_apply::{AdminEffect, IncomingSlot, SlotContent};
 pub use store_state::{
-    DeviceState, Joined, StoreCircle, StoreDevice, StoreIdentity, StoreMember, StoreState,
-    StoreVersion,
+    Boundary, DeviceState, Joined, StoreCircle, StoreDevice, StoreIdentity, StoreMember,
+    StoreState, StoreVersion,
 };
 
 mod claim_preparation;

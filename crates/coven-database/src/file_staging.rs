@@ -3,8 +3,9 @@
 
 use super::DatabaseInner;
 use crate::file_hashes::FileHasher;
+use crate::file_queue::StagedSource;
 use crate::file_removals::OwnedFile;
-use crate::file_write::{StagedFile, StagedSource};
+use crate::file_write::StagedFile;
 use crate::write_batch::BatchFile;
 use crate::{DbError, FileSource, Place, Provenance, WriteBatch};
 use coven_foundation::files::StoreDirAccess;

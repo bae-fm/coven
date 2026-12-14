@@ -50,7 +50,7 @@ pub(crate) fn permitted(
     if !matches!(record.place, Place::Cloud(_)) {
         return Err(DbError::NotInCloud { file });
     }
-    crate::write_commit::check_membership(db, device, &record.audience)?;
+    crate::store_state_tables::check_membership(db, device, &record.audience)?;
     let mut permissions = crate::permission::Permissions::new(
         db,
         call,

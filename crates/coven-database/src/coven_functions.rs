@@ -69,7 +69,7 @@ pub(crate) fn register(
         FunctionFlags::SQLITE_UTF8
             | FunctionFlags::SQLITE_DETERMINISTIC
             | FunctionFlags::SQLITE_DIRECTONLY,
-        |ctx| crate::loss_record::sort_key(ctx.get(0)?, &ctx.get::<Vec<u8>>(1)?),
+        |ctx| crate::lost::sort_key(ctx.get(0)?, &ctx.get::<Vec<u8>>(1)?),
     )?;
     // A row's key as coven encodes it (format.md D3), so app SQL can join
     // its rows to coven's views and migrations can compare keys.

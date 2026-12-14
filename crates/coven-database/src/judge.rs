@@ -430,7 +430,7 @@ pub(crate) fn visit_write(
     db.for_each(
         &format!(
             "SELECT record FROM {records} WHERE write_id=?1 ORDER BY audience,table_name,key",
-            records = crate::download_stage::records_table(header)
+            records = crate::staged_rows::records_table(header)
         ),
         params![merge_fields::encode_write_id(&header.position)?],
         |r| visit(OriginalRow::decode(&r.get::<_, Vec<u8>>(0)?)?),

@@ -7,9 +7,17 @@ use crate::sqlite::StoreSql;
 use crate::DbError;
 use coven_crypto::{ContentHash, SecretBytes};
 use coven_format::file::FileHeader;
+use coven_foundation::files::StagedName;
 use coven_foundation::id_source::{DeviceId, FileId, ObjectId};
 use coven_schema::unsent_counts;
 use std::time::SystemTime;
+
+/// Where a staged file's bytes are until its upload: coven's copy of the
+/// app's bytes, or the user's original as coven records it.
+pub(crate) enum StagedSource {
+    Copy(StagedName),
+    Original(crate::UserFile),
+}
 
 /// One durable upload of one stored object; its plaintext chunk hashes are
 /// owned child rows. The location carries the path and key its staging
@@ -478,7 +486,7 @@ pub(crate) fn release_copy(db: &StoreSql, path: &str) -> Result<(), DbError> {
 pub(crate) struct Queued<'a> {
     pub(crate) files: &'a [(FileId, bool)],
     pub(crate) size: u64,
-    pub(crate) source: &'a crate::file_write::StagedSource,
+    pub(crate) source: &'a StagedSource,
     pub(crate) hashes: &'a crate::file_hashes::FileHashes,
     pub(crate) of: crate::MoveId,
     pub(crate) holds: Option<u64>,
@@ -518,12 +526,12 @@ pub(crate) fn enqueue_all(
         })?;
         let size = crate::sqlite::integer("file size", *size)?;
         let (original, modified_at, copy) = match source {
-            crate::file_write::StagedSource::Original(original) => (
+            StagedSource::Original(original) => (
                 Some(coven_foundation::files::path_bytes(&original.path)),
                 Some(crate::user_file::encode_time(original.modified_at)),
                 None,
             ),
-            crate::file_write::StagedSource::Copy(name) => (None, None, Some(name.as_str())),
+            StagedSource::Copy(name) => (None, None, Some(name.as_str())),
         };
         let (device, object) = (location.uploader(), location.object());
         queue.push(vec![

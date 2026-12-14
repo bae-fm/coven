@@ -1,13 +1,12 @@
 //! Replace one audience's records inside the loading transaction.
 
 use crate::internal_schema::RULES_REMOVED_SQL;
-use crate::internal_schema::WRITE_DEVICE_SQL;
 use crate::snapshot_error::invalid;
 use crate::sqlite::StoreSql;
 use crate::store_call::StoreCall;
 use crate::write_schema::WriteSchema;
 use crate::DbError;
-use coven_merge::{Audience, RowState, WriteId};
+use coven_merge::{Audience, RowState};
 use sqlive::rusqlite::params;
 use std::collections::BTreeSet;
 
@@ -34,7 +33,7 @@ pub(crate) fn begin(database: &StoreSql, audience: &Audience) -> Result<(), DbEr
     crate::write_commit::forget(database, &crate::write_commit::StoredRows::InAudience(audience))?;
     crate::loss_record::forget_audience(database, audience)?;
     // The deleted merge rows and lost values no longer name their writes.
-    crate::forget_records::look_again(database)
+    crate::forget_entries::look_again_all(database)
 }
 
 pub(crate) fn create_tables(database: &StoreSql) -> Result<(), DbError> {
@@ -97,14 +96,6 @@ pub(crate) fn loss(
         }
     }
     crate::loss_record::keep(database, call, schema, &loss)
-}
-
-pub(crate) fn ordinal(database: &StoreSql, id: WriteId) -> Result<i64, DbError> {
-    Ok(database.query_row(
-        &format!("SELECT id FROM _coven_writes WHERE {WRITE_DEVICE_SQL}=?1 AND number=?2"),
-        params![id.device, id.number.to_be_bytes().as_slice()],
-        |r| r.get(0),
-    )?)
 }
 
 pub(crate) fn drop_tables(database: &StoreSql) -> Result<(), DbError> {

@@ -104,7 +104,7 @@ impl<'c> Hidden<'c> {
         }
         .freeze();
         let db = self.database;
-        crate::migration_run::keep_loss(db, migration, &loss)?;
+        crate::migration_records::keep_loss(db, migration, &loss)?;
         crate::loss_record::keep(db, self.call, schema, &loss)
     }
 }

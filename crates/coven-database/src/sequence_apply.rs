@@ -182,7 +182,7 @@ fn apply_in<P: crate::PendingValue>(
                 }
             }
         }
-        crate::download_stage::begin(db)?;
+        crate::staged_rows::begin(db)?;
         // An admin slot with an effect changes membership, cut-offs or
         // boundaries, and with them how every queued write applies: every
         // kept row is put back and the whole queue folds again. Any other

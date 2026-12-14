@@ -23,7 +23,7 @@ pub(crate) fn stop(
         let files = &crate::file_write::FileWrite::new(db, call, files);
         // The stop runs no migration and no DDL.
         let _constants = crate::transaction_constants::keep_constants(db, call);
-        crate::download_stage::begin(db)?;
+        crate::staged_rows::begin(db)?;
         // The state changes how every queued write applies: every kept row
         // is put back and the whole queue folds again, as at an admin slot.
         let mut touched = crate::published::restore(db, call, schema)?;

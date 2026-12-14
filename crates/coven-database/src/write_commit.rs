@@ -1,4 +1,5 @@
 //! Persist exactly the row updates produced by coven-merge, with their record.
+use crate::internal_schema::WRITE_DEVICE_SQL;
 use crate::merge_store::MergeStore;
 use crate::sqlite::StoreSql;
 use crate::store_call::StoreCall;
@@ -367,6 +368,15 @@ pub(crate) fn repoint_references(
     Ok(())
 }
 
+/// The merge store's row id of the write `id`.
+pub(crate) fn ordinal(database: &StoreSql, id: WriteId) -> Result<i64, DbError> {
+    Ok(database.query_row(
+        &format!("SELECT id FROM _coven_writes WHERE {WRITE_DEVICE_SQL}=?1 AND number=?2"),
+        params![id.device, id.number.to_be_bytes().as_slice()],
+        |r| r.get(0),
+    )?)
+}
+
 /// Delete the claims on unique constraint `id`, which a migration dropped.
 pub(crate) fn forget_constraint(database: &StoreSql, id: i64) -> Result<(), DbError> {
     database.execute("DELETE FROM _coven_claims WHERE constraint_id=?1", [id])?;
@@ -389,7 +399,11 @@ pub(crate) fn queue(
         if crate::reload_gate::reloading(database, &part.audience)? {
             return Err(DbError::AudienceReloading(part.audience.clone()));
         }
-        check_membership(database, record.header.position.device, &part.audience)?;
+        crate::store_state_tables::check_membership(
+            database,
+            record.header.position.device,
+            &part.audience,
+        )?;
         // Each record is encoded, and so validated, once for the write: the
         // queued plaintext holds these bytes.
         let frames = crate::write_sources::encode_records(&record.header, part)?;
@@ -406,47 +420,6 @@ pub(crate) fn queue(
         return Ok(());
     }
     crate::author_judgement::judge_own_write(database, call, schema, record)
-}
-
-/// Check a write's rows, its file records among them, against the same
-/// committed membership. A deleted circle refuses every write into it, as its
-/// deletion, before any question of who is in it (§15.9). This is the
-/// deletion check for a local write's rows and file records; a migration
-/// write's rows, which never reach it, are checked in `migration_run`.
-/// Membership is the device's member's: a device its own removal, or its
-/// member's, stopped keeps writing into its member's circles, and never
-/// sends those writes. A member's removal leaves its own devices' circles
-/// as they were, so it needs no check of its own here (§14.1).
-/// The caller must keep its write transaction open until the authorized work commits.
-pub(crate) fn check_membership(
-    database: &StoreSql,
-    device: DeviceId,
-    audience: &Audience,
-) -> Result<(), DbError> {
-    if let Audience::Circle(circle) = audience {
-        let deleted: bool = database.query_row(
-            "SELECT EXISTS(SELECT 1 FROM _coven_circle_deletions WHERE circle=?1)",
-            params![circle],
-            |row| row.get(0),
-        )?;
-        if deleted {
-            return Err(DbError::DeletedCircle(*circle));
-        }
-        let member: bool = database.query_row(
-            "SELECT EXISTS(
-                SELECT 1 FROM _coven_circle_members cm
-                JOIN _coven_circles c ON c.circle=cm.circle
-                JOIN _coven_devices d ON d.member=cm.member
-                WHERE cm.circle=?1 AND d.device=?2
-            )",
-            params![circle, device],
-            |row| row.get(0),
-        )?;
-        if !member {
-            return Err(DbError::NotInCircle(*circle));
-        }
-    }
-    Ok(())
 }
 
 /// Retain already committed work even after its author leaves a circle (§15.8).

@@ -73,7 +73,7 @@ pub(crate) fn stage(
             None,
             |audience| Ok(!crate::reload_gate::reloading(db, audience)?),
         )?;
-        crate::download_stage::release(db, &header.header)
+        crate::staged_rows::release(db, &header.header)
     })
 }
 
@@ -272,7 +272,7 @@ pub(crate) fn overlay(
 ) -> Result<(), DbError> {
     if present(db)? {
         let mut reached = touched.clone();
-        reached.extend(crate::download_stage::staged_rows(db)?);
+        reached.extend(crate::staged_rows::staged_rows(db)?);
         crate::download_stage::count(db, call, schema, reached)?;
         stage(db, call, schema, refold)
     } else {

@@ -341,7 +341,7 @@ impl<'a> MergeStore<'a> {
         if matches!(self.values, RowValues::Staged(_)) {
             for row in region {
                 let state = self.row(row)?.state;
-                crate::download_stage::retain_values(self.database, row, &state)?;
+                crate::staged_rows::retain_values(self.database, row, &state)?;
             }
         }
         Ok(())
@@ -405,9 +405,7 @@ impl<'a> MergeStore<'a> {
         {
             let retained = crate::loss_record::removed(self.database, id, generation)?;
             let staged = match self.values {
-                RowValues::Staged(schema) => {
-                    crate::download_stage::values(self.database, schema, id)?
-                }
+                RowValues::Staged(schema) => crate::staged_rows::values(self.database, schema, id)?,
                 _ => None,
             };
             let raw_staged = staged.is_some();
@@ -432,7 +430,7 @@ impl<'a> MergeStore<'a> {
                         app.values
                     }
                     RowValues::Snapshot(schema, audiences) if audiences.contains(&id.audience) => {
-                        crate::snapshot_install::values(self.database, schema, id)?
+                        crate::staged_rows::installed_values(self.database, schema, id)?
                     }
                     RowValues::Schema(schema)
                     | RowValues::Snapshot(schema, _)

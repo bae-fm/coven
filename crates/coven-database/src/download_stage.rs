@@ -1,6 +1,7 @@
 //! Stage a write's merged values in SQLite before changing app-visible rows.
 use crate::merge_store::MergeStore;
 use crate::sqlite::StoreSql;
+use crate::staged_rows::{put_values, records_table};
 use crate::store_call::StoreCall;
 use crate::write_encoding::{decoded, encoded};
 use crate::write_rows::AppView;
@@ -13,80 +14,6 @@ use coven_format::{
 use coven_merge::{Audience, RowId};
 use sqlive::rusqlite::params;
 use std::collections::{BTreeMap, BTreeSet};
-
-/// The staging of one transaction's merged values: the rows its writes
-/// staged one at a time, and the audiences a reload replaces whole, whose
-/// other rows are staged in the snapshot's install tables. The tables stay on
-/// the writer's connection, empty between transactions: creating or dropping
-/// a temporary table expires every statement prepared on the connection, so
-/// SQLite would parse and plan each again in every slot. A transaction that
-/// rolls back takes its staged rows with it, and the tables too if it made
-/// them.
-pub(crate) fn begin(database: &StoreSql) -> Result<(), DbError> {
-    database.batch("CREATE TEMP TABLE IF NOT EXISTS _coven_download_rows(table_name TEXT NOT NULL,key BLOB NOT NULL,audience TEXT NOT NULL,columns BLOB,PRIMARY KEY(table_name,key,audience)) WITHOUT ROWID;
-        CREATE TEMP TABLE IF NOT EXISTS _coven_download_dismissals(id INTEGER PRIMARY KEY,record BLOB NOT NULL);
-        CREATE TEMP TABLE IF NOT EXISTS _coven_download_replaced(audience TEXT PRIMARY KEY NOT NULL) WITHOUT ROWID;
-        CREATE TEMP TABLE IF NOT EXISTS _coven_received_records(write_id BLOB NOT NULL,audience TEXT NOT NULL,table_name TEXT NOT NULL,key BLOB NOT NULL,record BLOB NOT NULL,PRIMARY KEY(write_id,audience,table_name,key)) WITHOUT ROWID;")?;
-    let staged: bool = database.query_row(
-        "SELECT EXISTS(SELECT 1 FROM temp._coven_download_rows)
-             OR EXISTS(SELECT 1 FROM temp._coven_download_dismissals)
-             OR EXISTS(SELECT 1 FROM temp._coven_download_replaced)
-             OR EXISTS(SELECT 1 FROM temp._coven_received_records)",
-        [],
-        |r| r.get(0),
-    )?;
-    if staged {
-        return Err(DbError::Invariant {
-            what: "a transaction's staging begins with no rows another left",
-        });
-    }
-    Ok(())
-}
-
-/// The reload replaces `audience` with the snapshot it installed: the rows
-/// no write stages are read from the install tables until it commits.
-pub(crate) fn replace(database: &StoreSql, audience: &Audience) -> Result<(), DbError> {
-    database.execute(
-        "INSERT INTO temp._coven_download_replaced(audience) VALUES(?1) ON CONFLICT DO NOTHING",
-        [audience],
-    )?;
-    Ok(())
-}
-
-/// Whether a reload replaces `audience` with the snapshot it installed.
-pub(crate) fn replaced(database: &StoreSql, audience: &Audience) -> Result<bool, DbError> {
-    Ok(database.query_row(
-        "SELECT EXISTS(SELECT 1 FROM temp._coven_download_replaced WHERE audience=?1)",
-        [audience],
-        |r| r.get(0),
-    )?)
-}
-
-/// A present row's staged values: those a write staged for it, else those
-/// of the snapshot that replaces its audience, else none staged.
-pub(crate) fn values(
-    database: &StoreSql,
-    schema: &crate::schema::Schema,
-    row: &RowId,
-) -> Result<Option<crate::write_rows::AppValues>, DbError> {
-    let audience = &row.audience;
-    let (bytes, replaced): (Option<Vec<u8>>, bool) = database.query_row(
-        "SELECT (SELECT columns FROM temp._coven_download_rows WHERE table_name=?1 AND key=?2 AND audience=?3),
-                EXISTS(SELECT 1 FROM temp._coven_download_replaced WHERE audience=?3)",
-        params![row.table, row.key, audience],
-        |row| Ok((row.get(0)?, row.get(1)?)),
-    )?;
-    match bytes {
-        Some(bytes) => Ok(Some(
-            merge_fields::decode_columns(&bytes)?
-                .into_iter()
-                .map(|(name, value)| (name, value.value))
-                .collect(),
-        )),
-        None if replaced => crate::snapshot_install::values(database, schema, row).map(Some),
-        None => Ok(None),
-    }
-}
 
 /// Keep one streamed frame: its original record, checked and retained as
 /// evidence, or a dismissal for after the write's rows. Nothing merges until
@@ -132,46 +59,6 @@ pub(crate) fn frame(
         crate::write_sources::validate(database, call, header, record)?;
     }
     crate::write_sources::retain(database, call, form, header, record)
-}
-
-/// Stage one received record whole until its write is judged and applied:
-/// the history keeps only its kept form (D7.3).
-pub(crate) fn stage_record(
-    database: &StoreSql,
-    header: &WriteHeader,
-    record: PartRecord<'_>,
-) -> Result<(), DbError> {
-    let row = record.row();
-    database.execute(
-        "INSERT INTO temp._coven_received_records(write_id,audience,table_name,key,record) VALUES(?1,?2,?3,?4,?5)",
-        params![
-            merge_fields::encode_write_id(&header.position)?,
-            &row.audience,
-            row.table,
-            row.key,
-            record.encode()?
-        ],
-    )?;
-    Ok(())
-}
-
-/// Release a received write's staged records once it is applied or consumed.
-pub(crate) fn release(database: &StoreSql, header: &WriteHeader) -> Result<(), DbError> {
-    database.execute(
-        "DELETE FROM temp._coven_received_records WHERE write_id=?1",
-        [merge_fields::encode_write_id(&header.position)?],
-    )?;
-    Ok(())
-}
-
-/// Where a write's whole records are while it is judged and applied: a
-/// received write's in this slot's staging, and this device's migration
-/// write's in its own table, since its marker carries none (§18.4).
-pub(crate) fn records_table(header: &WriteHeader) -> &'static str {
-    match header.disposition {
-        WriteDisposition::Apply => "temp._coven_received_records",
-        WriteDisposition::Migration => "_coven_migration_records",
-    }
 }
 
 /// Judge the whole streamed write, then stage each opened part's admitted
@@ -337,45 +224,6 @@ pub(crate) fn stage(
     }
     database.execute("DELETE FROM temp._coven_download_dismissals", [])?;
     Ok(())
-}
-
-pub(crate) fn put_values(
-    database: &StoreSql,
-    row: &RowId,
-    state: &coven_merge::RowState<coven_format::value::Value>,
-) -> Result<(), DbError> {
-    database.execute(
-        "DELETE FROM temp._coven_download_rows WHERE table_name=?1 AND key=?2 AND audience=?3",
-        params![row.table, row.key, &row.audience],
-    )?;
-    retain_values(database, row, state)
-}
-
-/// Keep raw values before app materialization can replace or cascade them.
-/// Already staged rows retain the result produced by their merge frame.
-pub(crate) fn retain_values(
-    database: &StoreSql,
-    row: &RowId,
-    state: &coven_merge::RowState<coven_format::value::Value>,
-) -> Result<(), DbError> {
-    let columns = if state.present() {
-        Some(encoded(merge_fields::encode_columns(
-            &state.cells().iter().map(|(name, cell)| (name.clone(), cell.value.clone())).collect(),
-        ))?)
-    } else {
-        None
-    };
-    database.execute("INSERT INTO temp._coven_download_rows(table_name,key,audience,columns) VALUES(?1,?2,?3,?4) ON CONFLICT DO NOTHING",params![row.table,row.key,&row.audience,columns])?;
-    Ok(())
-}
-
-/// The rows staged so far in this transaction.
-pub(crate) fn staged_rows(database: &StoreSql) -> Result<Vec<RowId>, DbError> {
-    Ok(database.query(
-        "SELECT table_name,key,audience FROM temp._coven_download_rows",
-        [],
-        crate::row_queries::read_identity,
-    )?)
 }
 
 /// Install app rows once after the counted and queued folds have completed.

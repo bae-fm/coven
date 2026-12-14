@@ -4,16 +4,15 @@
 
 use crate::internal_schema::WRITE_DEVICE_SQL;
 use crate::snapshot_error::invalid;
-use crate::snapshot_layout::{SnapshotLayout, TableLayout};
+use crate::snapshot_layout::SnapshotLayout;
 use crate::snapshot_preparation::PreparedSnapshot;
 use crate::sqlite::StoreSql;
 use crate::store_call::StoreCall;
-use crate::write_encoding::{sql_value, value};
-use crate::write_rows::AppValues;
+use crate::write_encoding::value;
 use crate::write_schema::WriteSchema;
 use crate::{DbError, LoadStep};
 use coven_foundation::progress::ProgressReport;
-use coven_merge::{Audience, RowId};
+use coven_merge::Audience;
 use sqlive::rusqlite::types::ToSqlOutput;
 use sqlive::rusqlite::{params, params_from_iter};
 use sqlive::sql::identifier;
@@ -329,75 +328,6 @@ pub(crate) fn creations(db: &StoreSql, prepared: &PreparedSnapshot<'_>) -> Resul
         ),
         crate::ownership::LOADED,
     )
-}
-
-/// The merged values of an installed row: each value its cells give.
-pub(crate) fn values(
-    db: &StoreSql,
-    schema: &crate::schema::Schema,
-    row: &RowId,
-) -> Result<AppValues, DbError> {
-    let table = &schema.tables[&row.table.to_ascii_lowercase()];
-    let layout = TableLayout::new(schema, table);
-    let mut select = Vec::new();
-    for j in 0..layout.columns.len() {
-        select.push(layout.value(j));
-        select.push(layout.setter_device(j));
-    }
-    Ok(db.query_row(
-        &format!(
-            "SELECT {} FROM {} WHERE {}=?1 AND {}=?2",
-            select.join(","),
-            layout.installed(),
-            layout.column("key"),
-            layout.column("audience")
-        ),
-        params![row.key, &row.audience],
-        |r| {
-            let mut values = AppValues::new();
-            for (j, name) in layout.columns.iter().enumerate() {
-                if r.get_ref(1 + 2 * j)? != sqlive::rusqlite::types::ValueRef::Null {
-                    values.insert(name.clone(), value(r.get_ref(2 * j)?)?);
-                }
-            }
-            Ok(values)
-        },
-    )?)
-}
-
-/// The installed rows of `audience` holding `value` for the unique
-/// constraint `unique`, as SQLite reads their merged values.
-pub(crate) fn claim_holders(
-    db: &StoreSql,
-    schema: &crate::schema::Schema,
-    table: &crate::schema::TableSchema,
-    unique: &crate::removal_schema::UniqueSql,
-    audience: &Audience,
-    value: &[coven_format::value::Value],
-) -> Result<Vec<RowId>, DbError> {
-    let layout = TableLayout::new(schema, table);
-    let condition = unique
-        .expressions
-        .iter()
-        .enumerate()
-        .map(|(n, expression)| format!("({expression})=?{}", n + 2))
-        .collect::<Vec<_>>()
-        .join(" AND ");
-    let mut parameters = vec![sqlive::rusqlite::types::Value::from(audience)];
-    parameters.extend(value.iter().map(sql_value));
-    Ok(db.query(
-        &format!(
-            "SELECT {} FROM {} AS {} WHERE {}=?1 AND {}=1 AND ({}) AND {condition}",
-            layout.column("key"),
-            layout.installed(),
-            identifier(&table.name),
-            layout.column("audience"),
-            layout.column("present"),
-            unique.predicate
-        ),
-        params_from_iter(parameters),
-        |r| Ok(RowId { table: table.name.clone(), key: r.get(0)?, audience: audience.clone() }),
-    )?)
 }
 
 /// Each coordinates value of the audience's file records, as the snapshot

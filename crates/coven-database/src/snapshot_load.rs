@@ -77,7 +77,7 @@ pub(crate) fn load<P: crate::PendingValue>(
             }
             None => crate::snapshot_coverage::SnapshotCoverage::new(target),
         };
-        crate::download_stage::begin(database)?;
+        crate::staged_rows::begin(database)?;
         let mut touched = crate::published::restore(database, call, schema)?;
         crate::snapshot_state::create_tables(database)?;
         crate::snapshot_install::create_tables(database, schema)?;
@@ -103,7 +103,7 @@ pub(crate) fn load<P: crate::PendingValue>(
                             error: Box::new(error),
                             staged: None,
                         })?;
-                    crate::download_stage::replace(database, &id.audience)?;
+                    crate::staged_rows::replace(database, &id.audience)?;
                     let files = crate::database::file_retention::snapshot_references(
                         database,
                         schema,
@@ -111,7 +111,7 @@ pub(crate) fn load<P: crate::PendingValue>(
                     )?;
                     coverage.loaded(id.audience.clone(), header.covers)?;
                     crate::raise_capture::loaded(database, &id.audience, header.schema_version)?;
-                    crate::migration_run::forget_audience(database, &id.audience)?;
+                    crate::migration_records::forget_audience(database, &id.audience)?;
                     loaded.push(crate::LoadedSnapshot { id, files });
                 }
                 crate::SnapshotSource::Empty(audience, covers) => {
@@ -120,7 +120,7 @@ pub(crate) fn load<P: crate::PendingValue>(
                     }
                     crate::snapshot_state::begin(database, &audience)?;
                     crate::ownership::clear_audience(database, &audience)?;
-                    crate::download_stage::replace(database, &audience)?;
+                    crate::staged_rows::replace(database, &audience)?;
                     coverage.loaded(audience, covers)?;
                 }
             }

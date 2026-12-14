@@ -2,6 +2,7 @@
 //! changes and deletes for them, and the uploads it queues, all in the
 //! write's own transaction.
 
+use crate::file_queue::StagedSource;
 use crate::sqlite::StoreSql;
 use crate::store_call::StoreCall;
 use crate::{
@@ -119,13 +120,6 @@ pub(crate) struct StagedFile {
     pub(crate) source: StagedSource,
     pub(crate) hashes: crate::file_hashes::FileHashes,
     pub(crate) place: crate::Place,
-}
-
-/// Where a staged file's bytes are until its upload: coven's copy of the
-/// app's bytes, or the user's original as coven records it.
-pub(crate) enum StagedSource {
-    Copy(StagedName),
-    Original(crate::UserFile),
 }
 
 /// The reference error of a row naming no file of its audience (§17.2).
@@ -515,7 +509,7 @@ impl<'a> FileWrite<'a> {
                     file: file.id,
                 });
             };
-            crate::write_commit::check_membership(db, self.files.device, &audience)?;
+            crate::store_state_tables::check_membership(db, self.files.device, &audience)?;
             file_table::insert(
                 db,
                 &Record {

@@ -121,7 +121,7 @@ fn put_rows(db: &StoreSql, states: &[RowState<Value>]) -> Result<(), DbError> {
             let ordinal = match ordinals.get(&write) {
                 Some(ordinal) => *ordinal,
                 None => {
-                    let ordinal = crate::snapshot_state::ordinal(db, write)?;
+                    let ordinal = crate::write_commit::ordinal(db, write)?;
                     ordinals.insert(write, ordinal);
                     ordinal
                 }
@@ -192,7 +192,7 @@ fn name_writes(
     for write in writes {
         db.execute(
             "INSERT INTO _coven_published_writes(table_name,key,audience,write_id) VALUES(?1,?2,?3,?4) ON CONFLICT DO NOTHING",
-            params![row.table, row.key, &row.audience, crate::snapshot_state::ordinal(db, write)?],
+            params![row.table, row.key, &row.audience, crate::write_commit::ordinal(db, write)?],
         )?;
     }
     Ok(())
@@ -465,7 +465,7 @@ fn put_back(
     let present = schema.schema.tables.contains_key(&row.table.to_ascii_lowercase());
     if present {
         if let Some(state) = kept_state(db, row)? {
-            crate::download_stage::put_values(db, row, &state)?;
+            crate::staged_rows::put_values(db, row, &state)?;
             crate::write_commit::persist(
                 db,
                 call,
@@ -478,7 +478,7 @@ fn put_back(
                         lost_ids: BTreeMap::new(),
                     })
                 },
-                |id| crate::snapshot_state::ordinal(db, id),
+                |id| crate::write_commit::ordinal(db, id),
             )?;
         }
     }

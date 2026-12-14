@@ -1,9 +1,45 @@
 //! Decoding the durable lost-value fields into the read API.
 
+use crate::write_encoding::decoded;
 use crate::{DbError, RowKey, Slot, WriteId};
-use coven_format::loss::{Loss, LossCause, LossValues};
+use coven_format::{
+    loss::{Loss, LossCause, LossValues},
+    merge_fields,
+};
 use coven_merge::Rule;
 use sqlive::rusqlite::types::Value;
+
+/// SQLite sorts without collecting a row's potentially unbounded loss history.
+/// Escape names so their byte order matches the format's logical key order.
+pub(crate) fn sort_key(column: Option<String>, setter: &[u8]) -> sqlive::rusqlite::Result<Vec<u8>> {
+    let mut bytes = Vec::new();
+    match column {
+        Some(column) => {
+            bytes.push(0);
+            sort_name(&mut bytes, &column);
+            bytes.extend_from_slice(setter);
+        }
+        None => {
+            let setters = decoded(merge_fields::decode_setters(setter))?;
+            bytes.push(1);
+            for (name, write) in setters {
+                bytes.push(1);
+                sort_name(&mut bytes, &name);
+                bytes.extend_from_slice(&write.device.0.to_be_bytes());
+                bytes.extend_from_slice(&write.number.to_be_bytes());
+            }
+            bytes.push(0);
+        }
+    }
+    Ok(bytes)
+}
+
+fn sort_name(bytes: &mut Vec<u8>, name: &str) {
+    for byte in name.bytes() {
+        bytes.extend_from_slice(&[1, byte]);
+    }
+    bytes.push(0);
+}
 
 /// One durable lost cell or removed row.
 #[derive(Clone, Debug, PartialEq)]

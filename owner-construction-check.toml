@@ -1138,7 +1138,7 @@ tables = [
 name = "migration write"
 owner = "coven_database::database::StoreDatabase"
 homes = [
-    "crates/coven-database/src/migration_run.rs",
+    "crates/coven-database/src/migration_records.rs",
     "crates/coven-schema/src/migration_run_schema.rs",
 ]
 tables = [

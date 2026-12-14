@@ -155,7 +155,7 @@ impl FileWrite<'_> {
     /// them and queues their upload.
     fn make_copy(&self, id: FileId, record: &Record, audience: Audience) -> Result<(), DbError> {
         let db = self.database;
-        crate::write_commit::check_membership(db, self.files.device, &audience)?;
+        crate::store_state_tables::check_membership(db, self.files.device, &audience)?;
         match record.place {
             Place::DeviceOnly(device) if device != self.files.device => {
                 return Err(DbError::NotThisDevice { file: record.id });

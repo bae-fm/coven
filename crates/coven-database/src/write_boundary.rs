@@ -1,84 +1,16 @@
 //! Checked entry boundaries, their immutable coverage, and slot selection.
 use crate::sqlite::StoreSql;
-use crate::write_encoding::{audience, counter, damaged};
-use crate::{DbError, StoreState, StoreVersion};
-use coven_format::{
-    admin::SnapshotId, snapshot_rows::ChangeVerdict, value::Slot, write::WriteHeader,
-};
-use coven_foundation::id_source::DeviceId;
+use crate::store_state_tables::{retained_boundary, RetainedBoundary};
+use crate::{Boundary, DbError, StoreState};
+use coven_format::{snapshot_rows::ChangeVerdict, value::Slot, write::WriteHeader};
 use coven_merge::Audience;
 use sqlive::rusqlite::params;
 use std::collections::BTreeSet;
 
-/// A checked raise/reset and the snapshot named by that entry. Its selection is
-/// derived from kept entries, independently of whether coverage has been read.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Boundary {
-    /// A breaking schema raise.
-    SchemaChange(StoreVersion),
-    /// A reset of the named snapshot's audience.
-    Reset {
-        /// The reset's counted slot.
-        entry: Slot,
-        /// Its snapshot, including the audience.
-        snapshot: SnapshotId,
-    },
-}
-
-impl Boundary {
-    /// The checked entry that owns this boundary.
-    pub fn entry(&self) -> Slot {
-        match self {
-            Self::SchemaChange(version) => version.entry,
-            Self::Reset { entry, .. } => *entry,
-        }
-    }
-
-    /// The immutable snapshot named by this boundary.
-    pub fn snapshot(&self) -> &SnapshotId {
-        match self {
-            Self::SchemaChange(version) => &version.snapshot,
-            Self::Reset { snapshot, .. } => snapshot,
-        }
-    }
-
-    /// The no-op rule for a raise: one that doesn't go past the version its
-    /// audience has reached, a circle's base included, changes nothing.
-    pub fn schema_in_place(state: &StoreState, version: u32, snapshot: &SnapshotId) -> bool {
-        version <= state.reached(&snapshot.audience)
-    }
-
-    /// Repeating the current reset does not introduce a new boundary.
-    pub fn reset_in_place(state: &StoreState, snapshot: &SnapshotId) -> bool {
-        state.resets.get(&snapshot.audience) == Some(snapshot)
-    }
-
-    /// Whether applying this checked boundary leaves the applied state unchanged.
-    pub fn already_in_place(&self, state: &StoreState) -> bool {
-        match self {
-            Self::SchemaChange(version) => {
-                Self::schema_in_place(state, version.number, &version.snapshot)
-            }
-            Self::Reset { snapshot, .. } => Self::reset_in_place(state, snapshot),
-        }
-    }
-
-    /// Realize a non-no-op boundary after the preceding prefix authorizes it.
-    pub fn apply(&self, state: &mut StoreState) {
-        match self {
-            Self::SchemaChange(version) => {
-                state.schema.insert(version.snapshot.audience.clone(), version.clone());
-            }
-            Self::Reset { snapshot, .. } => {
-                state.resets.insert(snapshot.audience.clone(), snapshot.clone());
-            }
-        }
-    }
-
-    #[cfg(test)]
-    pub(crate) fn load_selected(database: &StoreSql) -> Result<Vec<Self>, DbError> {
-        Ok(retained(database)?.into_iter().map(|row| row.boundary).collect())
-    }
+/// Each kept raise and reset's boundary, in slot order.
+#[cfg(test)]
+pub(crate) fn selected(database: &StoreSql) -> Result<Vec<Boundary>, DbError> {
+    Ok(retained(database)?.into_iter().map(|row| row.boundary).collect())
 }
 
 /// A checked raise or reset and its authenticated snapshot coverage.
@@ -177,37 +109,6 @@ pub(crate) fn replace(
         record_coverage(database, boundary)?;
     }
     Ok(changed_resets)
-}
-
-pub(crate) struct RetainedBoundary {
-    pub(crate) boundary: Boundary,
-    included: Option<u64>,
-    applied: bool,
-}
-
-/// A `_coven_boundaries` row, read as
-/// `SELECT kind,version,audience,snapshot_device,snapshot_number,slot,included,applied`
-/// from column `first`.
-pub(crate) fn retained_boundary(
-    row: &sqlive::rusqlite::Row<'_>,
-    first: usize,
-) -> sqlive::rusqlite::Result<RetainedBoundary> {
-    let snapshot = SnapshotId {
-        audience: audience(row, first + 2)?,
-        device: row.get::<_, DeviceId>(first + 3)?,
-        number: counter(row.get(first + 4)?)?,
-    };
-    let entry = crate::store_state_tables::slot(row, first + 5)?;
-    let boundary =
-        match (row.get::<_, String>(first)?.as_str(), row.get::<_, Option<u32>>(first + 1)?) {
-            ("schema", Some(number)) => {
-                Boundary::SchemaChange(StoreVersion { number, snapshot, entry })
-            }
-            ("reset", None) => Boundary::Reset { entry, snapshot },
-            _ => return Err(damaged(first, sqlive::rusqlite::types::Type::Text)),
-        };
-    let included = row.get::<_, Option<Vec<u8>>>(first + 6)?.map(counter).transpose()?;
-    Ok(RetainedBoundary { boundary, included, applied: row.get(first + 7)? })
 }
 
 fn retained(database: &StoreSql) -> Result<Vec<RetainedBoundary>, DbError> {

@@ -401,7 +401,7 @@ fn finish(
         )?;
         // A migration is the app writing: a row it writes into a deleted
         // circle fails the open, as a local write there fails (§15.9, §18.4).
-        // Its rows never reach `write_commit::check_membership`, since its
+        // Its rows never reach `store_state_tables::check_membership`, since its
         // parts are cleared before it is queued, so this is their check.
         if let Some(circle) = changes.keys().find_map(|row| match row.audience {
             coven_merge::Audience::Circle(circle) if deleted.contains_key(&circle) => Some(circle),
@@ -446,7 +446,7 @@ fn finish(
             for (row, bytes) in part.records().zip(&frames) {
                 crate::write_sources::validate(database, call, &record.header, row)?;
                 crate::write_sources::retain_authored(database, call, &form, &record.header, row)?;
-                retain_record(database, &record.header, row, bytes)?;
+                crate::migration_records::retain_record(database, &record.header, row, bytes)?;
                 crate::write_sources::admit(
                     database,
                     call,
@@ -464,92 +464,17 @@ fn finish(
             record.header.position,
             record.header.schema_version,
         )?;
-        database.execute("INSERT INTO _coven_migration_losses(write_id,audience,record) SELECT ?1,audience,record FROM temp._coven_migration_frozen",[coven_format::merge_fields::encode_write_id(&record.header.position)?])?;
+        crate::migration_records::keep_frozen(database, record.header.position)?;
         // What this run froze of the kept state, over the counted prefix:
         // the migration write's own freezes, over the whole prefix, replace
         // them wherever its losses are put (§18.5).
         for loss in &counted_frozen {
-            database.execute(
-                "INSERT INTO _coven_migration_counted_losses(write_id,audience,record) VALUES(?1,?2,?3) ON CONFLICT DO NOTHING",
-                sqlive::rusqlite::params![
-                    coven_format::merge_fields::encode_write_id(&record.header.position)?,
-                    &loss.row.audience,
-                    coven_format::merge_fields::encode_loss(loss)?
-                ],
-            )?;
+            crate::migration_records::keep_counted_loss(database, record.header.position, loss)?;
         }
         database.batch("DROP TABLE temp._coven_migration_frozen")?;
         snapshot.drop()?;
         Ok(record.header.position)
     })
-}
-
-/// Keep a freeze the breaking migration made, which the migration write
-/// `migration` puts as its loss once it applies (§18.5).
-pub(crate) fn keep_loss(
-    db: &StoreSql,
-    migration: coven_merge::WriteId,
-    loss: &coven_format::loss::Loss,
-) -> Result<(), DbError> {
-    db.execute(
-        "INSERT INTO _coven_migration_losses(write_id,audience,record) VALUES(?1,?2,?3)",
-        sqlive::rusqlite::params![
-            coven_format::merge_fields::encode_write_id(&migration)?,
-            &loss.row.audience,
-            coven_format::merge_fields::encode_loss(loss)?
-        ],
-    )?;
-    Ok(())
-}
-
-/// Forget the migration losses kept for `audience`, whose state a loaded
-/// snapshot replaces.
-pub(crate) fn forget_audience(
-    db: &StoreSql,
-    audience: &coven_merge::Audience,
-) -> Result<(), DbError> {
-    for table in ["_coven_migration_losses", "_coven_migration_counted_losses"] {
-        db.execute(&format!("DELETE FROM {table} WHERE audience=?1"), [audience])?;
-    }
-    Ok(())
-}
-
-/// Keep this device's migration write's record whole, for its marker's slot
-/// to apply: the marker carries no row changes (§18.4).
-fn retain_record(
-    database: &StoreSql,
-    header: &coven_format::write::WriteHeader,
-    record: coven_format::write::PartRecord<'_>,
-    bytes: &[u8],
-) -> Result<(), DbError> {
-    let row = record.row();
-    database.execute(
-        "INSERT INTO _coven_migration_records VALUES(?1,?2,?3,?4,?5)",
-        sqlive::rusqlite::params![
-            coven_format::merge_fields::encode_write_id(&header.position)?,
-            &row.audience,
-            row.table,
-            row.key,
-            bytes
-        ],
-    )?;
-    Ok(())
-}
-
-/// Forget one of this device's migration write's whole records, with its
-/// kept record, once a loaded snapshot replaced it (§18.5).
-pub(crate) fn forget_record(
-    database: &StoreSql,
-    write: &[u8],
-    audience: &coven_merge::Audience,
-    table: &str,
-    key: &[u8],
-) -> Result<(), DbError> {
-    database.execute(
-        "DELETE FROM _coven_migration_records WHERE write_id=?1 AND audience=?2 AND table_name=?3 AND key=?4",
-        sqlive::rusqlite::params![write, audience, table, key],
-    )?;
-    Ok(())
 }
 
 #[cfg(test)]

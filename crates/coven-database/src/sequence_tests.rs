@@ -332,7 +332,7 @@ pub(crate) async fn reload<R: std::io::Read, W>(
         (
             crate::sequence::applied(db).unwrap(),
             crate::store_state_tables::read(db).unwrap(),
-            crate::Boundary::load_selected(db)
+            crate::write_boundary::selected(db)
                 .unwrap()
                 .into_iter()
                 .filter_map(|boundary| {

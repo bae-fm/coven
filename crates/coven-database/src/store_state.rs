@@ -6,6 +6,72 @@ use coven_foundation::id_source::{CircleId, DeviceId, MemberId, StoreId};
 use coven_merge::{Audience, Slot};
 use std::collections::{BTreeMap, BTreeSet};
 
+/// A checked raise/reset and the snapshot named by that entry. Its selection is
+/// derived from kept entries, independently of whether coverage has been read.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Boundary {
+    /// A breaking schema raise.
+    SchemaChange(StoreVersion),
+    /// A reset of the named snapshot's audience.
+    Reset {
+        /// The reset's counted slot.
+        entry: Slot,
+        /// Its snapshot, including the audience.
+        snapshot: SnapshotId,
+    },
+}
+
+impl Boundary {
+    /// The checked entry that owns this boundary.
+    pub fn entry(&self) -> Slot {
+        match self {
+            Self::SchemaChange(version) => version.entry,
+            Self::Reset { entry, .. } => *entry,
+        }
+    }
+
+    /// The immutable snapshot named by this boundary.
+    pub fn snapshot(&self) -> &SnapshotId {
+        match self {
+            Self::SchemaChange(version) => &version.snapshot,
+            Self::Reset { snapshot, .. } => snapshot,
+        }
+    }
+
+    /// The no-op rule for a raise: one that doesn't go past the version its
+    /// audience has reached, a circle's base included, changes nothing.
+    pub fn schema_in_place(state: &StoreState, version: u32, snapshot: &SnapshotId) -> bool {
+        version <= state.reached(&snapshot.audience)
+    }
+
+    /// Repeating the current reset does not introduce a new boundary.
+    pub fn reset_in_place(state: &StoreState, snapshot: &SnapshotId) -> bool {
+        state.resets.get(&snapshot.audience) == Some(snapshot)
+    }
+
+    /// Whether applying this checked boundary leaves the applied state unchanged.
+    pub fn already_in_place(&self, state: &StoreState) -> bool {
+        match self {
+            Self::SchemaChange(version) => {
+                Self::schema_in_place(state, version.number, &version.snapshot)
+            }
+            Self::Reset { snapshot, .. } => Self::reset_in_place(state, snapshot),
+        }
+    }
+
+    /// Realize a non-no-op boundary after the preceding prefix authorizes it.
+    pub fn apply(&self, state: &mut StoreState) {
+        match self {
+            Self::SchemaChange(version) => {
+                state.schema.insert(version.snapshot.audience.clone(), version.clone());
+            }
+            Self::Reset { snapshot, .. } => {
+                state.resets.insert(snapshot.audience.clone(), snapshot.clone());
+            }
+        }
+    }
+}
+
 /// Store state, including removed identities needed to check older writes (§10.4).
 ///
 /// Schema versions belong to each audience: the store's raise is under

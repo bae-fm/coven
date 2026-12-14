@@ -117,7 +117,7 @@ mod fixture {
         crate::database::file_database::cache::tests::fill_for_plans(&db);
         crate::file_removals::tests::fill_for_plans(&db);
         crate::user_file::tests::fill_for_plans(&db);
-        crate::migration_run::tests::fill_for_plans(&db);
+        crate::migration_records::tests::fill_for_plans(&db);
         crate::pending::tests::fill_for_plans(&db);
         crate::provider_access::tests::fill_for_plans(&db);
         crate::object_removals::tests::fill_for_plans(&db);
@@ -510,7 +510,7 @@ mod source {
             &sources["snapshot_install.rs"].strings,
             "CREATE TEMP TABLE _coven_install_generations",
         ) + &select_constant(
-            &sources["download_stage.rs"].strings,
+            &sources["staged_rows.rs"].strings,
             "CREATE TEMP TABLE IF NOT EXISTS _coven_download_rows",
         );
         // One synced table's install table, laid out as `TableLayout` lays
@@ -558,6 +558,7 @@ mod source {
                 | "snapshot_conflicts.rs"
                 | "snapshot_materialize.rs"
                 | "snapshot_files.rs"
+                | "staged_rows.rs"
         ) {
             // A synced table's install table, as the fixture lays out one.
             let expanded = [

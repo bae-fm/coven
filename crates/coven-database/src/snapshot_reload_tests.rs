@@ -110,7 +110,7 @@ pub(crate) fn assert_rules_settled(db: &StoreDatabase) {
             .discarded_write_transaction(|_| {
                 let writer = &db;
                 let before = everything(writer);
-                crate::download_stage::begin(writer)?;
+                crate::staged_rows::begin(writer)?;
                 let rows = writer.query(
                     "SELECT table_name,key,audience FROM _coven_rows UNION SELECT table_name,key,audience FROM _coven_lost",
                     [],

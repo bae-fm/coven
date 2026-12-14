@@ -22,6 +22,16 @@ use coven_merge::{RowId, RowState, WriteId};
 use sqlive::rusqlite::params;
 use std::collections::BTreeSet;
 
+/// Records and entries at or below the slot looked at through may have
+/// become forgettable, or come back: a loaded snapshot brings the records and
+/// entries its writer still held, a dropped table's creations no longer
+/// protect their records, and merge rows a reload or a migration deletes no
+/// longer name their writes. The next slot looks at every one again.
+pub(crate) fn look_again_all(db: &StoreSql) -> Result<(), DbError> {
+    db.execute("DELETE FROM _coven_forgotten", [])?;
+    Ok(())
+}
+
 /// Look again at `write`'s entry in the next applied slot.
 fn look_again(db: &StoreSql, ordinal: i64) -> Result<(), DbError> {
     db.execute(
@@ -53,7 +63,7 @@ pub(crate) fn changed(
 ) -> Result<(), DbError> {
     let after = names(after);
     for write in names(before).difference(&after) {
-        look_again(db, crate::snapshot_state::ordinal(db, *write)?)?;
+        look_again(db, crate::write_commit::ordinal(db, *write)?)?;
     }
     Ok(())
 }
@@ -80,7 +90,7 @@ pub(crate) fn active_writes(loss: &coven_format::loss::Loss) -> Vec<WriteId> {
 /// lost their last name.
 pub(crate) fn dismissed(db: &StoreSql, loss: &coven_format::loss::Loss) -> Result<(), DbError> {
     for write in active_writes(loss) {
-        look_again(db, crate::snapshot_state::ordinal(db, write)?)?;
+        look_again(db, crate::write_commit::ordinal(db, write)?)?;
     }
     Ok(())
 }

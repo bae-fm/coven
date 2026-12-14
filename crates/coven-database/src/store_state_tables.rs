@@ -2,12 +2,13 @@
 use crate::sqlite::StoreSql;
 use crate::{
     store_state::*,
-    write_encoding::{damaged, stored},
+    write_encoding::{audience, counter, damaged, stored},
     DbError,
 };
 use coven_crypto::{MemberPublicKeys, SealingKey, SigningKey};
+use coven_format::admin::SnapshotId;
 use coven_foundation::id_source::{CircleId, DeviceId, MemberId, StoreId};
-use coven_merge::Slot;
+use coven_merge::{Audience, Slot};
 use sqlive::rusqlite::{params, types::Type, Row};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -25,6 +26,47 @@ pub(crate) fn device_member(db: &StoreSql, device: DeviceId) -> Result<Option<Me
     Ok(db
         .query("SELECT member FROM _coven_devices WHERE device=?1", [device], |r| member(r, 0))?
         .pop())
+}
+
+/// Check a write's rows, its file records among them, against the same
+/// committed membership. A deleted circle refuses every write into it, as its
+/// deletion, before any question of who is in it (§15.9). This is the
+/// deletion check for a local write's rows and file records; a migration
+/// write's rows, which never reach it, are checked in `migration_run`.
+/// Membership is the device's member's: a device its own removal, or its
+/// member's, stopped keeps writing into its member's circles, and never
+/// sends those writes. A member's removal leaves its own devices' circles
+/// as they were, so it needs no check of its own here (§14.1).
+/// The caller must keep its write transaction open until the authorized work commits.
+pub(crate) fn check_membership(
+    database: &StoreSql,
+    device: DeviceId,
+    audience: &Audience,
+) -> Result<(), DbError> {
+    if let Audience::Circle(circle) = audience {
+        let deleted: bool = database.query_row(
+            "SELECT EXISTS(SELECT 1 FROM _coven_circle_deletions WHERE circle=?1)",
+            params![circle],
+            |row| row.get(0),
+        )?;
+        if deleted {
+            return Err(DbError::DeletedCircle(*circle));
+        }
+        let member: bool = database.query_row(
+            "SELECT EXISTS(
+                SELECT 1 FROM _coven_circle_members cm
+                JOIN _coven_circles c ON c.circle=cm.circle
+                JOIN _coven_devices d ON d.member=cm.member
+                WHERE cm.circle=?1 AND d.device=?2
+            )",
+            params![circle, device],
+            |row| row.get(0),
+        )?;
+        if !member {
+            return Err(DbError::NotInCircle(*circle));
+        }
+    }
+    Ok(())
 }
 
 /// Whether `member` is an active admin in the counted state.
@@ -186,6 +228,37 @@ const STATE: &str = "SELECT 'store',store,name,named_at,NULL,NULL,NULL,NULL,NULL
      SELECT 'boundary',kind,version,audience,snapshot_device,snapshot_number,slot,included,applied,NULL
      FROM _coven_boundaries";
 
+pub(crate) struct RetainedBoundary {
+    pub(crate) boundary: Boundary,
+    pub(crate) included: Option<u64>,
+    pub(crate) applied: bool,
+}
+
+/// A `_coven_boundaries` row, read as
+/// `SELECT kind,version,audience,snapshot_device,snapshot_number,slot,included,applied`
+/// from column `first`.
+pub(crate) fn retained_boundary(
+    row: &sqlive::rusqlite::Row<'_>,
+    first: usize,
+) -> sqlive::rusqlite::Result<RetainedBoundary> {
+    let snapshot = SnapshotId {
+        audience: audience(row, first + 2)?,
+        device: row.get::<_, DeviceId>(first + 3)?,
+        number: counter(row.get(first + 4)?)?,
+    };
+    let entry = crate::store_state_tables::slot(row, first + 5)?;
+    let boundary =
+        match (row.get::<_, String>(first)?.as_str(), row.get::<_, Option<u32>>(first + 1)?) {
+            ("schema", Some(number)) => {
+                Boundary::SchemaChange(StoreVersion { number, snapshot, entry })
+            }
+            ("reset", None) => Boundary::Reset { entry, snapshot },
+            _ => return Err(damaged(first, sqlive::rusqlite::types::Type::Text)),
+        };
+    let included = row.get::<_, Option<Vec<u8>>>(first + 6)?.map(counter).transpose()?;
+    Ok(RetainedBoundary { boundary, included, applied: row.get(first + 7)? })
+}
+
 /// One row of [`STATE`], decoded.
 enum Fact {
     Store(StoreIdentity),
@@ -195,7 +268,7 @@ enum Fact {
     Circle(CircleId, StoreCircle),
     CircleMember(CircleId, MemberId),
     CircleDeletion(CircleId, Slot),
-    Boundary(crate::write_boundary::RetainedBoundary),
+    Boundary(RetainedBoundary),
 }
 
 fn fact(row: &Row<'_>) -> sqlive::rusqlite::Result<Fact> {
@@ -224,7 +297,7 @@ fn fact(row: &Row<'_>) -> sqlive::rusqlite::Result<Fact> {
         ),
         "circle_member" => Fact::CircleMember(circle(row, 1)?, member(row, 2)?),
         "circle_deletion" => Fact::CircleDeletion(circle(row, 1)?, slot(row, 2)?),
-        "boundary" => Fact::Boundary(crate::write_boundary::retained_boundary(row, 1)?),
+        "boundary" => Fact::Boundary(retained_boundary(row, 1)?),
         _ => return Err(damaged(0, Type::Text)),
     })
 }
