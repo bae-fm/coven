@@ -1,11 +1,12 @@
 //! Deleting a connected store refuses unsent work and retires this device;
 //! a store never connected has no peers to lose writes to.
+#![cfg(feature = "test-utils")]
+use coven::*;
+use coven_builder::test_support::*;
 use coven_crypto::custody::CustodyChoice;
 use coven_database::Namespace;
 use coven_foundation::files::BootstrapDirectoryError;
 
-use crate::tests::Network;
-use crate::*;
 use coven_crypto::custody::KeyringCustody;
 use coven_foundation::clock::HANG_GUARD;
 use coven_foundation::files::StoreDirAccess;
@@ -24,7 +25,7 @@ async fn insert(handle: &CovenHandle, id: &str) {
 }
 
 /// Stop the device's sync, so no pass runs until it starts again.
-async fn stopped(device: &crate::tests::Device) {
+async fn stopped(device: &Device) {
     device.stop_sync().await;
 }
 
@@ -124,7 +125,7 @@ async fn stopped_store_with_files() -> (tempfile::TempDir, Coven, CovenHandle) {
             .build()
             .unwrap(),
     );
-    let connector = crate::tests::Connector::new(memory.clone());
+    let connector = Connector::new(memory.clone());
     let handle = app
         .builder()
         .storage_connector(connector.clone())
@@ -158,7 +159,7 @@ async fn attach(handle: &CovenHandle, id: &str) {
     handle
         .test_staged_write(
             move |batch| {
-                Ok::<_, CovenError>(batch.put_file("files", vec![7; 2048], crate::Place::Cloud))
+                Ok::<_, CovenError>(batch.put_file("files", vec![7; 2048], coven::Place::Cloud))
             },
             move |sql, file| {
                 sql.execute("INSERT INTO files(id,file) VALUES(?1,?2)", (&row, file))?;
@@ -169,7 +170,7 @@ async fn attach(handle: &CovenHandle, id: &str) {
         .unwrap();
 }
 
-async fn until(work: &mut LiveQuery<UnsentWork, crate::CovenError>, expected: UnsentWork) {
+async fn until(work: &mut LiveQuery<UnsentWork, coven::CovenError>, expected: UnsentWork) {
     tokio::time::timeout(HANG_GUARD, async {
         while work.next_inline().await.expect("the live query answers").unwrap() != expected {}
     })
@@ -252,7 +253,7 @@ async fn removing_a_store_from_one_device_keeps_the_person_entries() {
         let phone = network.devices.remove(0);
         let root = tempfile::tempdir().unwrap();
         let laptop = phone.app.another_device(root.path().into());
-        let saved = crate::tests::readable(laptop.saved_restore_codes().await.unwrap());
+        let saved = readable(laptop.saved_restore_codes().await.unwrap());
         assert_eq!(saved.len(), 1);
         assert!(saved[0].has_s3_credentials);
         phone.handle.set_host_secret("api-token", "phone token").unwrap();
@@ -264,8 +265,8 @@ async fn removing_a_store_from_one_device_keeps_the_person_entries() {
         }
         assert!(phone.app.stores().await.unwrap().is_empty());
         device_entries_gone(&phone.app, phone.store);
-        assert_eq!(crate::tests::readable(laptop.saved_restore_codes().await.unwrap()), saved);
-        assert_eq!(crate::tests::readable(phone.app.saved_restore_codes().await.unwrap()), saved);
+        assert_eq!(readable(laptop.saved_restore_codes().await.unwrap()), saved);
+        assert_eq!(readable(phone.app.saved_restore_codes().await.unwrap()), saved);
         let (_, cancel) = tokio::sync::watch::channel(false);
         let restored = restore_from_saved_code(
             laptop
@@ -417,7 +418,7 @@ async fn removed(network: &mut Network, device: DeviceId) -> bool {
 }
 
 /// The phone's store as its listing shows it.
-async fn listed(device: &crate::tests::Device) -> Vec<StoreInfo> {
+async fn listed(device: &Device) -> Vec<StoreInfo> {
     device.app.readable_stores().await
 }
 

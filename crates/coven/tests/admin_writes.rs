@@ -1,8 +1,9 @@
 //! Coven's steps in the app's write (§4): a failed step fails the write
 //! even when the app's closure goes on, and its error comes back as the
 //! step's own.
-use crate::tests::Network;
-use crate::*;
+#![cfg(feature = "test-utils")]
+use coven::*;
+use coven_builder::test_support::*;
 use coven_format::MemberAccess;
 use coven_merge::Slot;
 use coven_storage::Storage;
@@ -83,7 +84,7 @@ async fn listed(
 }
 
 /// Stop the device's sync, so no pass runs until it starts again.
-async fn stopped(device: &crate::tests::Device) {
+async fn stopped(device: &Device) {
     device.stop_sync().await;
 }
 
@@ -101,7 +102,7 @@ async fn circle_name(handle: &CovenHandle, id: CircleId) -> String {
 async fn an_admin_change_journals_beside_the_apps_row_and_lands_once_sync_runs() {
     let network = Network::new(1).await;
     let ana = &network.devices[0].handle;
-    let gifts = crate::tests::circle(ana, "Gifts").await;
+    let gifts = circle(ana, "Gifts").await;
     stopped(&network.devices[0]).await;
     let rename = ana
         .write(move |sql| {
@@ -123,7 +124,7 @@ async fn an_admin_change_journals_beside_the_apps_row_and_lands_once_sync_runs()
         "{running:?}"
     );
     ana.start_sync().await.unwrap();
-    let slot = crate::tests::landed(ana, Some(rename)).await;
+    let slot = landed(ana, Some(rename)).await;
     assert_eq!(circle_name(ana, gifts).await, "Presents");
     assert_eq!(
         listed(ana, rename).await,
@@ -181,20 +182,20 @@ async fn a_change_the_applied_state_refuses_fails_the_write() {
 async fn a_rejection_met_in_a_pass_stays_listed_until_acknowledged() {
     let mut network = Network::new(2).await;
     let (ana, ben) = (&network.devices[0].handle, &network.devices[1].handle);
-    let gifts = crate::tests::circle(ana, "Gifts").await;
+    let gifts = circle(ana, "Gifts").await;
     let bens = ben.members().await.unwrap().into_iter().find(|m| m.is_self).unwrap().id;
-    crate::tests::landed(ana, ana.circles().add_member(gifts, &bens).await.unwrap()).await;
+    landed(ana, ana.circles().add_member(gifts, &bens).await.unwrap()).await;
     network.sync(1).await;
     stopped(&network.devices[0]).await;
     let rename = ana.circles().rename(gifts, "Presents").await.unwrap();
-    crate::tests::landed(ben, ben.circles().delete(gifts).await.unwrap()).await;
+    landed(ben, ben.circles().delete(gifts).await.unwrap()).await;
     let device = network.devices.remove(0);
     device.handle.close().await.unwrap();
     let ana = network.reopen(&device).open(device.store, |_| ()).await.unwrap();
     ana.start_sync().await.unwrap();
     let rejected =
         ChangeOutcome::Rejected(OperationRejection::TargetGone(EntryTarget::Circle(gifts)));
-    assert_eq!(crate::tests::outcome::<ChangeOutcome>(&ana, rename).await, rejected);
+    assert_eq!(outcome::<ChangeOutcome>(&ana, rename).await, rejected);
     ana.close().await.unwrap();
     let ana = network.reopen(&device).open(device.store, |_| ()).await.unwrap();
     let rename = rename.unwrap();
@@ -231,7 +232,7 @@ async fn a_new_circle_takes_rows_once_its_slot_applies() {
         "{early:?}"
     );
     ana.start_sync().await.unwrap();
-    let made: FreshChangeOutcome = crate::tests::outcome(ana, Some(created)).await;
+    let made: FreshChangeOutcome = outcome(ana, Some(created)).await;
     assert!(matches!(made, FreshChangeOutcome::Landed(_)), "{made:?}");
     ana.write(note(gifts.to_string())).await.unwrap();
     assert!(ana.circles().list().await.unwrap().iter().any(|circle| circle.id == gifts));
@@ -259,7 +260,7 @@ async fn invites_are_made_and_ended_in_the_apps_writes_with_sync_stopped() {
                 access_key_id: key.into(),
                 secret_access_key: SecretText::new("secret".into()),
             },
-            crate::InviteLifetime::SevenDays,
+            coven::InviteLifetime::SevenDays,
         )
     };
     let (first, second) = (invite("first"), invite("second"));
@@ -308,7 +309,7 @@ async fn invites_are_made_and_ended_in_the_apps_writes_with_sync_stopped() {
 async fn an_operation_that_catches_up_first_fails_without_storage_and_journals_nothing() {
     let network = Network::new(1).await;
     let device = &network.devices[0];
-    let gifts = crate::tests::circle(&device.handle, "Gifts").await;
+    let gifts = circle(&device.handle, "Gifts").await;
     let before = operations(&device.handle).await;
 
     device.storage.set_online(false);
@@ -343,11 +344,11 @@ async fn operations(handle: &CovenHandle) -> Vec<i64> {
 async fn an_invite_carries_the_s3_key_this_device_holds() {
     let network = Network::new(1).await;
     let ana = &network.devices[0].handle;
-    let invite = crate::tests::invite(
+    let invite = invite(
         ana,
         MemberRole::Member,
         InviteAccess::HeldS3AccessKey,
-        crate::InviteLifetime::SevenDays,
+        coven::InviteLifetime::SevenDays,
     )
     .await;
     assert_eq!(invite.access, MemberAccess::S3AccessKey { access_key_id: "owner-key".into() });
@@ -381,7 +382,7 @@ async fn a_removed_device_keeps_writing_to_its_own_copy() {
         .await
         .unwrap()
         .into_iter()
-        .find(|circle| circle.name == crate::tests::CIRCLE)
+        .find(|circle| circle.name == CIRCLE)
         .unwrap()
         .id;
     let write = |id: &'static str| {
@@ -400,7 +401,7 @@ async fn a_removed_device_keeps_writing_to_its_own_copy() {
     network.devices[1].stop_sync().await;
     ben.write(write("2")).await.unwrap();
     let (removal, _) = ana.remove_device(ben.device_id()).await.unwrap();
-    crate::tests::landed(ana, removal).await;
+    landed(ana, removal).await;
     let mut status = ben.test_sync_status();
     ben.start_sync().await.unwrap();
     ben.sync_now();
@@ -443,7 +444,7 @@ async fn a_removed_members_own_device_keeps_their_circle_and_writes_into_it() {
         .await
         .unwrap()
         .into_iter()
-        .find(|circle| circle.name == crate::tests::CIRCLE)
+        .find(|circle| circle.name == CIRCLE)
         .unwrap()
         .id;
     let member = ben.members().await.unwrap().into_iter().find(|member| member.is_self).unwrap().id;
@@ -464,7 +465,7 @@ async fn a_removed_members_own_device_keeps_their_circle_and_writes_into_it() {
     network.devices[1].stop_sync().await;
     ben.write(write("2")).await.unwrap();
     let removal = ana.remove_member(&member).await.unwrap();
-    crate::tests::landed(ana, removal).await;
+    landed(ana, removal).await;
     let mut status = ben.test_sync_status();
     ben.start_sync().await.unwrap();
     ben.sync_now();
@@ -556,8 +557,8 @@ async fn removed_offline_until_retention(
     // Ana is in Gifts too: her device snapshots it, so retention can delete
     // its slots. Nobody snapshots a circle only Ben reads, so retention
     // never deletes slots that hold its parts.
-    let gifts = crate::tests::circle(ana, "Gifts").await;
-    crate::tests::landed(ana, ana.circles().add_member(gifts, &member).await.unwrap()).await;
+    let gifts = circle(ana, "Gifts").await;
+    landed(ana, ana.circles().add_member(gifts, &member).await.unwrap()).await;
     network.sync(1).await;
     ben.write(row_and_note(gifts, "1")).await.unwrap();
     network.sync(1).await;
@@ -567,7 +568,7 @@ async fn removed_offline_until_retention(
         Removal::Device => ana.remove_device(ben.device_id()).await.unwrap().0,
         _ => ana.remove_member(&member).await.unwrap(),
     };
-    let slot = crate::tests::landed(ana, journaled).await;
+    let slot = landed(ana, journaled).await;
     retain_past(&network, slot).await;
     let mut status = ben.test_sync_status();
     ben.start_sync().await.unwrap();
@@ -629,7 +630,7 @@ async fn a_removed_members_device_offline_until_retention_keeps_their_circles() 
     })
     .await;
     let kept = network.devices[1].handle.store_state().await;
-    let own = kept.circles.iter().find(|(_, circle)| circle.name == crate::tests::CIRCLE);
+    let own = kept.circles.iter().find(|(_, circle)| circle.name == CIRCLE);
     let (own, record) = own.unwrap();
     assert!(record.members.contains(&member));
     assert!(kept.circles[&gifts].members.contains(&member));

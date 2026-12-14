@@ -1,7 +1,11 @@
-use crate::*;
+//! Setting a store's storage up end to end: steps, cancellation, crashes and
+//! reopening (§11.6).
+#![cfg(feature = "test-utils")]
+use coven::*;
 use coven_base::refused;
 use coven_base::SetupHook;
 use coven_base::SetupStop;
+use coven_builder::test_support::*;
 use coven_merge::slot;
 use coven_storage::StorageFailure;
 use coven_storage::{
@@ -583,7 +587,7 @@ fn own_location_required(error: &StorageSetupError) -> bool {
 struct Opened {
     handle: CovenHandle,
     directory: StoreDir,
-    _sign_in: crate::tests::authentication::SignIn,
+    _sign_in: SignIn,
     _root: tempfile::TempDir,
 }
 
@@ -592,7 +596,7 @@ async fn open(storage: Arc<MemoryStorage>) -> Opened {
     let root = tempfile::tempdir().unwrap();
     let app = Coven::in_memory(root.path().into());
     let directory = app.create_closed_store("Household", Arc::new(UuidIds)).await.unwrap();
-    let sign_in = crate::tests::authentication::SignIn::new().await;
+    let sign_in = SignIn::new().await;
     let mut builder = sign_in.configure(builder(&app, &storage));
     builder.authenticate(storage.config().oauth_access().unwrap()).await.unwrap();
     let handle = builder.open(directory.id(), |_| ()).await.unwrap();

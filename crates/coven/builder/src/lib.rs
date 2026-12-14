@@ -14,14 +14,10 @@ use coven_base::AccessKeyUsed;
 use coven_base::CovenError;
 use coven_base::CovenReadHandle;
 use coven_base::CovenResult;
-#[cfg(test)]
-use coven_base::CovenWrite;
 use coven_base::MemberWrite;
 use coven_base::NoPublications;
 use coven_base::OpenedFolders;
 use coven_base::ReadOnlyOpenError;
-#[cfg(test)]
-use coven_base::SetupCancellation;
 use coven_base::StorageConnections;
 #[cfg(test)]
 use coven_base::StorageSetup;
@@ -51,16 +47,12 @@ use coven_crypto::SecretText;
 use coven_crypto::StoreKeyring;
 #[cfg(test)]
 use coven_database::params;
-#[cfg(test)]
-use coven_database::prepare_user_file;
 use coven_database::types;
 #[cfg(test)]
 use coven_database::AutoVacuum;
 use coven_database::BulkSqlContext;
 #[cfg(test)]
 use coven_database::CacheSize;
-#[cfg(test)]
-use coven_database::ChangeSource;
 #[cfg(test)]
 use coven_database::CheckpointMode;
 use coven_database::CommitSql;
@@ -81,15 +73,7 @@ use coven_database::Joining;
 use coven_database::JoiningWrite;
 #[cfg(test)]
 use coven_database::LiveQuery;
-#[cfg(test)]
-use coven_database::LocalBytes;
-#[cfg(test)]
-use coven_database::Lost;
 use coven_database::Migration;
-#[cfg(test)]
-use coven_database::MoveId;
-#[cfg(test)]
-use coven_database::NamespaceBytes;
 #[cfg(test)]
 use coven_database::OldWrites;
 #[cfg(test)]
@@ -102,41 +86,23 @@ use coven_database::Provenance;
 use coven_database::ReconfigurableLiveQuery;
 #[cfg(test)]
 use coven_database::RowIdentity;
-#[cfg(test)]
-use coven_database::RowKey;
-#[cfg(test)]
-use coven_database::SqliteError;
 use coven_database::SqliteResult;
 use coven_database::SqliteSettings;
 #[cfg(test)]
 use coven_database::SqliteSettingsInEffect;
 use coven_database::SyncedTable;
 use coven_database::TemporaryDirectoryError;
-#[cfg(test)]
-use coven_database::TransferChange;
-#[cfg(test)]
-use coven_database::TransferEnd;
-#[cfg(test)]
-use coven_database::TransferProgress;
-#[cfg(test)]
-use coven_database::TransferWatch;
 use coven_database::UnsentWork;
 #[cfg(test)]
 use coven_database::WalAutocheckpoint;
 #[cfg(test)]
 use coven_database::WalCheckpoint;
 #[cfg(test)]
-use coven_database::WriteFailure;
-#[cfg(test)]
 use coven_format::admin::MemberRole;
 #[cfg(test)]
 use coven_foundation::clock::Clock;
 use coven_foundation::clock::ClockRef;
 use coven_foundation::clock::SystemClock;
-#[cfg(test)]
-use coven_foundation::files::path_text;
-#[cfg(test)]
-use coven_foundation::files::CopyPathError;
 #[cfg(test)]
 use coven_foundation::files::DeviceReset;
 #[cfg(any(test, feature = "test-utils"))]
@@ -148,8 +114,6 @@ use coven_foundation::files::FileLease;
 use coven_foundation::files::FileProtection;
 #[cfg(all(target_vendor = "apple", test))]
 use coven_foundation::files::ProtectionSupport;
-#[cfg(test)]
-use coven_foundation::files::RelativePath;
 use coven_foundation::files::SettingsError;
 use coven_foundation::files::StoreDir;
 use coven_foundation::files::StoreLockError;
@@ -162,14 +126,10 @@ use coven_foundation::id_source::IdSource;
 use coven_foundation::id_source::IdSourceRef;
 use coven_foundation::id_source::KeyId;
 use coven_foundation::id_source::MemberId;
-#[cfg(test)]
-use coven_foundation::id_source::ObjectId;
 use coven_foundation::id_source::StoreId;
 use coven_foundation::id_source::UuidIds;
 use coven_foundation::task;
 use coven_handle::CovenHandle;
-#[cfg(test)]
-use coven_handle::IfUnsent;
 #[cfg(test)]
 use coven_merge::Audience;
 #[cfg(not(any(target_os = "ios", target_os = "android")))]
@@ -219,19 +179,9 @@ use coven_sync::CodeMetadata;
 #[cfg(test)]
 use coven_sync::DeviceIdEvidence;
 #[cfg(test)]
-use coven_sync::DeviceOnlyError;
-#[cfg(test)]
-use coven_sync::DeviceOnlyStep;
-#[cfg(test)]
 use coven_sync::DeviceState;
 #[cfg(test)]
-use coven_sync::DrainOutcome;
-#[cfg(test)]
 use coven_sync::FileReadError;
-#[cfg(test)]
-use coven_sync::FileSourceFailure;
-#[cfg(test)]
-use coven_sync::FileStatus;
 #[cfg(test)]
 use coven_sync::FreshChangeOutcome;
 #[cfg(test)]
@@ -268,13 +218,9 @@ use coven_sync::PendingSubject;
 #[cfg(test)]
 use coven_sync::Refusal;
 #[cfg(test)]
-use coven_sync::Removal;
-#[cfg(test)]
 use coven_sync::RequiredUpdate;
 #[cfg(test)]
 use coven_sync::ResetReason;
-#[cfg(test)]
-use coven_sync::Retry;
 #[cfg(test)]
 use coven_sync::RetryAnswer;
 #[cfg(test)]
@@ -287,8 +233,6 @@ use coven_sync::StatusFailure;
 use coven_sync::StorageSetupOutcome;
 #[cfg(test)]
 use coven_sync::SyncActivity;
-#[cfg(test)]
-use coven_sync::SyncCause;
 use coven_sync::SyncError;
 #[cfg(test)]
 use coven_sync::SyncFailure;
@@ -299,12 +243,6 @@ use coven_sync::SyncStatus;
 #[cfg(test)]
 use coven_sync::SyncWait;
 use coven_sync::TransferLimits;
-#[cfg(test)]
-use coven_sync::UndoCause;
-#[cfg(test)]
-use coven_sync::UploadPhase;
-#[cfg(test)]
-use coven_sync::UploadWait;
 
 mod builder;
 mod coven;

@@ -40,6 +40,7 @@ coven-crypto = { workspace = true, features = ["test-utils"] }
 coven-database = { workspace = true, features = ["test-utils"] }
 tokio = { workspace = true, features = ["macros", "rt-multi-thread", "time"] }
 tempfile.workspace = true
+thiserror.workspace = true
 # The ignored restore cost measurement prints coven's timing lines.
 tracing-subscriber = { workspace = true, features = ["env-filter", "fmt"] }
 uuid = { workspace = true, features = ["v7"] }

@@ -14,42 +14,12 @@ pub(crate) use crate::test_support::*;
 
 #[path = "authentication_tests.rs"]
 pub(crate) mod authentication;
-#[path = "coven_write_tests.rs"]
-mod coven_write;
-#[path = "file_tests.rs"]
-mod file;
-#[path = "handle_tests.rs"]
-mod handle;
-#[path = "handle_delete_tests.rs"]
-mod handle_delete;
-#[path = "handle_device_only_tests.rs"]
-mod handle_device_only;
-#[path = "handle_discarded_devices_tests.rs"]
-mod handle_discarded_devices;
-#[path = "handle_file_cleanup_tests.rs"]
-mod handle_file_cleanup;
-#[path = "handle_local_bytes_tests.rs"]
-mod handle_local_bytes;
-#[path = "handle_sync_tests.rs"]
-mod handle_sync;
-#[path = "handle_sync_status_tests.rs"]
-mod handle_sync_status;
-#[path = "handle_transfers_tests.rs"]
-mod handle_transfers;
-#[path = "handle_uploads_tests.rs"]
-mod handle_uploads;
-#[path = "handle_writes_tests.rs"]
-mod handle_writes;
 #[path = "storage_tests.rs"]
 mod storage;
 #[path = "storage_admin_tests.rs"]
 mod storage_admin;
 #[path = "storage_folders_tests.rs"]
 pub(crate) mod storage_folders;
-#[path = "storage_operations_tests.rs"]
-mod storage_operations;
-#[path = "storage_setup_tests.rs"]
-mod storage_setup;
 
 struct Generator(u64);
 impl Generator {

@@ -1,7 +1,9 @@
 //! What the store keeps on this device, read from coven's tables (§17.8,
 //! §19.3): the store's database files, the declared namespaces with their
 //! budgets, and the archives resets kept, as one read and as they change.
-use crate::*;
+#![cfg(feature = "test-utils")]
+use coven::*;
+use coven_builder::test_support::*;
 use coven_database::Namespace;
 use coven_foundation::clock::FixedClock;
 use coven_foundation::files::StoreDirAccess;
@@ -14,7 +16,7 @@ use std::time::{Duration, UNIX_EPOCH};
 struct Fixture {
     app: Coven,
     clock: Arc<FixedClock>,
-    connector: Arc<crate::tests::Connector>,
+    connector: Arc<Connector>,
     storage: Arc<MemoryStorage>,
     directory: StoreDir,
     _root: tempfile::TempDir,
@@ -27,7 +29,7 @@ impl Fixture {
         let clock = Arc::new(FixedClock::new(UNIX_EPOCH + Duration::from_secs(1000)));
         let storage = Arc::new(MemoryStorage::builder().clock(clock.clone()).build().unwrap());
         let directory = app.create_closed_store("Kept", Arc::new(UuidIds)).await.unwrap();
-        let connector = crate::tests::Connector::new(storage.clone());
+        let connector = Connector::new(storage.clone());
         Self { app, clock, connector, storage, directory, _root: root }
     }
 

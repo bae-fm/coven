@@ -944,6 +944,7 @@ dependencies = [
  "coven-sync",
  "sqlive-compose",
  "tempfile",
+ "thiserror 2.0.21",
  "tokio",
  "tracing-subscriber",
  "uuid",

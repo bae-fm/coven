@@ -3,8 +3,9 @@
 //! device's provider access still works, as an S3 key the person has not
 //! deleted in the console does, but nothing it writes after that entry
 //! counts.
-use crate::tests::{attach, file_network, file_stored, wait_for_empty_queue, Network};
-use crate::*;
+#![cfg(feature = "test-utils")]
+use coven::*;
+use coven_builder::test_support::*;
 use coven_foundation::id_source::IdSource;
 use coven_storage::ObjectPath;
 use coven_storage::Storage;

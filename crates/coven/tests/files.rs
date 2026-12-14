@@ -1,5 +1,8 @@
-use crate::tests::stored_path;
-use crate::*;
+//! Files through the app's calls: staging, uploads, pins, ranges, limits and
+//! deletion across a whole store (§17).
+#![cfg(feature = "test-utils")]
+use coven::*;
+use coven_builder::test_support::*;
 use coven_database::Namespace;
 use coven_foundation::clock::HANG_GUARD;
 use coven_foundation::files::StoreDirAccess;
@@ -31,7 +34,7 @@ async fn stage_rows(
             move |batch| {
                 Ok::<_, CovenError>(
                     (0..count)
-                        .map(|id| batch.put_file("files", bytes(id), crate::Place::Cloud))
+                        .map(|id| batch.put_file("files", bytes(id), coven::Place::Cloud))
                         .collect(),
                 )
             },
@@ -74,7 +77,7 @@ async fn an_uncached_file_body_waits_for_the_download_limit_and_a_pass_does_not(
         let app = Coven::in_memory(root.path().into());
         let memory = Arc::new(MemoryStorage::builder().clock(Arc::new(SystemClock)).build().unwrap());
         let directory = app.create_closed_store("Downloads", Arc::new(UuidIds)).await.unwrap();
-        let connector = crate::tests::Connector::new(memory.clone());
+        let connector = Connector::new(memory.clone());
         let handle = app.builder().storage_connector(connector.clone())
             .synced_tables(files_table())
             .namespaces(files_namespace())
@@ -91,7 +94,7 @@ async fn an_uncached_file_body_waits_for_the_download_limit_and_a_pass_does_not(
         let (entered, entering) = tokio::sync::oneshot::channel();
         let (resume, resumed) = tokio::sync::oneshot::channel();
         memory.hold_body_at(stored_path(directory.id(), &first_file), 1, entered, resumed).await;
-        let first_lease = crate::FileLease::for_test().await;
+        let first_lease = coven::FileLease::for_test().await;
         let first = handle.read_file(&first_file, &first_lease);
         tokio::pin!(first);
         tokio::select! {
@@ -102,7 +105,7 @@ async fn an_uncached_file_body_waits_for_the_download_limit_and_a_pass_does_not(
         // The second file's body waits for the held body's place under the
         // limit.
         let waiting = handle.test_downloads_waiting(1);
-        let second_lease = crate::FileLease::for_test().await;
+        let second_lease = coven::FileLease::for_test().await;
         let second = handle.read_file(&second_file, &second_lease);
         tokio::pin!(second);
         tokio::select! {
@@ -145,7 +148,7 @@ async fn transfer_limits_bound_requests_and_a_changed_limit_applies_to_the_next_
                 .unwrap(),
         );
         let directory = app.create_closed_store("Files", Arc::new(UuidIds)).await.unwrap();
-        let connector = crate::tests::Connector::new(memory.clone());
+        let connector = Connector::new(memory.clone());
         let handle = app
             .builder()
             .clock(clock)
@@ -187,7 +190,7 @@ async fn transfer_limits_bound_requests_and_a_changed_limit_applies_to_the_next_
         });
         memory.reset_request_peak();
         creations.add_permits(ids.len());
-        let mut uploads: crate::LiveQuery<_, crate::CovenError> = handle.subscribe(coven_database::test_utils::LiveSql::of("SELECT count(*) FROM coven_uploads", |r| r.get::<_, i64>(0)).one());
+        let mut uploads: coven::LiveQuery<_, coven::CovenError> = handle.subscribe(coven_database::test_utils::LiveSql::of("SELECT count(*) FROM coven_uploads", |r| r.get::<_, i64>(0)).one());
         while uploads.next_inline().await.expect("the live query answers").unwrap() != 0 {}
         // The two in flight finish; each later upload starts under the new limit.
         assert_eq!(memory.peak_requests(), 1, "remaining files start one at a time");
@@ -228,7 +231,7 @@ async fn transfer_limits_bound_requests_and_a_changed_limit_applies_to_the_next_
         assert!(matches!(outcome, RetryOutcome::Failed(PassFailure::Offline { .. })), "{outcome:?}");
         memory.set_online(true);
         handle.evict_file(uploaded[0].id()).await.unwrap();
-        assert_eq!(handle.read_file(&uploaded[0], &crate::FileLease::for_test().await).await.unwrap(), vec![0; 2048]);
+        assert_eq!(handle.read_file(&uploaded[0], &coven::FileLease::for_test().await).await.unwrap(), vec![0; 2048]);
         memory.set_online(false);
         // The earlier Offline is stale: the person's retry is answered by the
         // attempt that begins after it, which ends the backoff the first
@@ -292,7 +295,7 @@ async fn thumbnail(
     handle
         .test_staged_write(
             move |batch| {
-                Ok::<_, CovenError>(batch.put_file("thumbnails", bytes, crate::Place::Cloud))
+                Ok::<_, CovenError>(batch.put_file("thumbnails", bytes, coven::Place::Cloud))
             },
             move |sql, file| {
                 if insert_note {
@@ -324,7 +327,7 @@ async fn originals_owned_copies_ranges_references_and_deletion_use_the_app_api()
     let original = vec![42; 512 * 1024];
     std::fs::write(&path, &original).unwrap();
     let progress = std::sync::Mutex::new(Vec::new());
-    let prepared = prepare_user_file(&path, &crate::FileLease::for_test().await, |read| {
+    let prepared = prepare_user_file(&path, &coven::FileLease::for_test().await, |read| {
         progress.lock().unwrap().push(read)
     })
     .await
@@ -351,12 +354,12 @@ async fn originals_owned_copies_ranges_references_and_deletion_use_the_app_api()
     assert_eq!(recording.size(), original.len() as u64);
     assert_eq!(recording.namespace(), "attachments");
     assert_eq!(
-        handle.read_file(&recording, &crate::FileLease::for_test().await).await.unwrap(),
+        handle.read_file(&recording, &coven::FileLease::for_test().await).await.unwrap(),
         original
     );
     assert_eq!(handle.user_file(recorded).await.unwrap().unwrap().path, path);
     let stream =
-        handle.open_file_stream(&recording, &crate::FileLease::for_test().await).await.unwrap();
+        handle.open_file_stream(&recording, &coven::FileLease::for_test().await).await.unwrap();
     let header = stream.read_at(0, 64 * 1024).await.unwrap();
     assert_eq!(header, original[..64 * 1024]);
     assert_eq!(
@@ -376,11 +379,11 @@ async fn originals_owned_copies_ranges_references_and_deletion_use_the_app_api()
     assert_eq!(reference.size(), 9);
     assert_eq!(reference.audience(), Audience::Store);
     let old_stream =
-        handle.open_file_stream(&reference, &crate::FileLease::for_test().await).await.unwrap();
+        handle.open_file_stream(&reference, &coven::FileLease::for_test().await).await.unwrap();
     assert_eq!(old_stream.read_at(2, 4).await.unwrap(), b"umbn");
     let readonly = builder(&app, ids.clone()).open_read_only(directory.id()).await.unwrap();
     assert_eq!(
-        readonly.read_file(&reference, &crate::FileLease::for_test().await).await.unwrap(),
+        readonly.read_file(&reference, &coven::FileLease::for_test().await).await.unwrap(),
         b"thumbnail"
     );
     // Pointing the row at another file deletes the first one's record: nothing
@@ -388,28 +391,28 @@ async fn originals_owned_copies_ranges_references_and_deletion_use_the_app_api()
     let replaced =
         thumbnail(&handle, &note_id, &thumbnail_id, b"replacement".to_vec(), false).await;
     assert!(matches!(
-        handle.read_file(&reference, &crate::FileLease::for_test().await).await,
+        handle.read_file(&reference, &coven::FileLease::for_test().await).await,
         Err(FileReadError::Database(DbError::FileAbsent { .. }))
     ));
     assert_eq!(old_stream.read_at(0, 9).await.unwrap(), b"thumbnail");
     let current = handle.file_ref(replaced).await.unwrap();
     assert_eq!(
-        handle.read_file(&current, &crate::FileLease::for_test().await).await.unwrap(),
+        handle.read_file(&current, &coven::FileLease::for_test().await).await.unwrap(),
         b"replacement"
     );
     std::fs::write(&path, b"changed").unwrap();
     assert!(matches!(
-        handle.read_file(&recording, &crate::FileLease::for_test().await).await,
+        handle.read_file(&recording, &coven::FileLease::for_test().await).await,
         Err(FileReadError::UserFileChanged { .. })
     ));
     std::fs::remove_file(&path).unwrap();
     assert!(matches!(
-        handle.read_file(&recording, &crate::FileLease::for_test().await).await,
+        handle.read_file(&recording, &coven::FileLease::for_test().await).await,
         Err(FileReadError::UserFileMissing { .. })
     ));
     std::fs::write(&path, b"the user's new original").unwrap();
     let current_stream =
-        handle.open_file_stream(&current, &crate::FileLease::for_test().await).await.unwrap();
+        handle.open_file_stream(&current, &coven::FileLease::for_test().await).await.unwrap();
     readonly.close().await.unwrap();
     handle.close().await.unwrap();
     assert!(matches!(
@@ -471,7 +474,7 @@ async fn uploaded_files_pins_and_read_only_ranges_use_the_composed_owner() {
             .build()
             .unwrap(),
     );
-    let connector = crate::tests::Connector::new(storage.clone());
+    let connector = Connector::new(storage.clone());
     let handle = builder(&app, ids.clone())
         .storage_connector(connector.clone())
         .open(directory.id(), |_| ())
@@ -569,7 +572,7 @@ async fn uploaded_files_pins_and_read_only_ranges_use_the_composed_owner() {
     handle.evict_file(file.id()).await.unwrap();
     let reads = storage.reads().await.len();
     let stream =
-        readonly.open_file_stream(&file, &crate::FileLease::for_test().await).await.unwrap();
+        readonly.open_file_stream(&file, &coven::FileLease::for_test().await).await.unwrap();
     assert_eq!(stream.read_at(1234, 37).await.unwrap(), vec![42; 37]);
     assert!(storage.reads().await.len() > reads, "uncached read-only ranges reach saved storage");
     assert_eq!(
@@ -633,7 +636,7 @@ async fn the_apps_sql_reads_uploads_pins_and_pending_records() {
             .build()
             .unwrap(),
     );
-    let connector = crate::tests::Connector::new(storage.clone());
+    let connector = Connector::new(storage.clone());
     let handle = builder(&app, ids.clone())
         .storage_connector(connector.clone())
         .open(directory.id(), |_| ())
@@ -658,7 +661,7 @@ async fn the_apps_sql_reads_uploads_pins_and_pending_records() {
     let path = root.path().join("recording");
     std::fs::write(&path, b"the first take").unwrap();
     let prepared =
-        prepare_user_file(&path, &crate::FileLease::for_test().await, |_| {}).await.unwrap();
+        prepare_user_file(&path, &coven::FileLease::for_test().await, |_| {}).await.unwrap();
     let (row, recorded) = (thumbnail.clone(), attachment.clone());
     // Two writes, so two moves: the recording's failing leaves the
     // thumbnail's alone (§17.3).
@@ -681,7 +684,7 @@ async fn the_apps_sql_reads_uploads_pins_and_pending_records() {
                 Ok::<_, CovenError>(batch.put_file(
                     "thumbnails",
                     b"preview".to_vec(),
-                    crate::Place::Cloud,
+                    coven::Place::Cloud,
                 ))
             },
             move |sql, preview| {
@@ -748,7 +751,7 @@ async fn the_apps_sql_reads_uploads_pins_and_pending_records() {
         record.reason,
         PendingReason::Original { path: path.clone(), failure: FileSourceFailure::Changed }
     );
-    assert_eq!(record.retry(), crate::Retry::AppAction);
+    assert_eq!(record.retry(), coven::Retry::AppAction);
     // The recording stays on this device only.
     let device = directory.settings().unwrap().device_id;
     assert_eq!(handle.file_ref(take).await.unwrap().place(), FilePlace::DeviceOnly { device });
@@ -822,7 +825,7 @@ async fn a_reset_that_ignores_a_delete_finds_the_device_only_bytes() {
         let directory = app.create_closed_store("Reset", Arc::new(UuidIds)).await.unwrap();
         let handle = app
             .builder()
-            .storage_connector(crate::tests::Connector::new(memory.clone()))
+            .storage_connector(Connector::new(memory.clone()))
             .synced_tables(files_table())
             .namespaces(files_namespace())
             .migrations(vec![Migration::addition(1, "files", FILES)])
@@ -844,7 +847,7 @@ async fn a_reset_that_ignores_a_delete_finds_the_device_only_bytes() {
                     Ok::<_, CovenError>(batch.put_file(
                         "files",
                         b"kept here".to_vec(),
-                        crate::Place::DeviceOnly,
+                        coven::Place::DeviceOnly,
                     ))
                 },
                 |sql, file: FileId| {
@@ -882,9 +885,9 @@ async fn a_reset_that_ignores_a_delete_finds_the_device_only_bytes() {
         assert_eq!(rows, ["0"]);
         let back = handle.file_ref(file).await.unwrap();
         let device = directory.settings().unwrap().device_id;
-        assert_eq!(back.place(), crate::FilePlace::DeviceOnly { device });
+        assert_eq!(back.place(), coven::FilePlace::DeviceOnly { device });
         assert_eq!(
-            handle.read_file(&back, &crate::FileLease::for_test().await).await.unwrap(),
+            handle.read_file(&back, &coven::FileLease::for_test().await).await.unwrap(),
             b"kept here"
         );
         handle.close().await.unwrap();
@@ -919,7 +922,7 @@ async fn a_deleted_device_only_copy_stays_until_no_reset_can_undo_the_delete() {
         let directory = app.create_closed_store("Reset", Arc::new(UuidIds)).await.unwrap();
         let handle = app
             .builder()
-            .storage_connector(crate::tests::Connector::new(memory.clone()))
+            .storage_connector(Connector::new(memory.clone()))
             .synced_tables(files_table())
             .namespaces(files_namespace())
             .migrations(vec![Migration::addition(1, "files", FILES)])
@@ -941,7 +944,7 @@ async fn a_deleted_device_only_copy_stays_until_no_reset_can_undo_the_delete() {
                     Ok::<_, CovenError>(batch.put_file(
                         "files",
                         b"kept here".to_vec(),
-                        crate::Place::DeviceOnly,
+                        coven::Place::DeviceOnly,
                     ))
                 },
                 |sql, file: FileId| {

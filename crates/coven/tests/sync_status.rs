@@ -7,8 +7,9 @@
 //! changes, a location without credentials is signed out, and the last
 //! synced time survives every state and every reopen without going
 //! backward.
-use crate::tests::{file_stored, stage, upload_path, wait_for_sent, Device, Network};
-use crate::*;
+#![cfg(feature = "test-utils")]
+use coven::*;
+use coven_builder::test_support::*;
 use coven_storage::test_utils::{Faults, MemoryRequest, MemoryStorage};
 use coven_storage::ObjectPath;
 use coven_storage::Storage;
@@ -233,7 +234,7 @@ async fn one_refused_file_upload_leaves_the_passes_alone() {
     let photo = stage(ana, "photos", "beach", vec![7; 4096]).await;
     // The refused upload's backoff passes as the test moves the clock to
     // its end.
-    network.end_wait(crate::tests::upload_wait(&ana.handle, photo, |_| true).await);
+    network.end_wait(upload_wait(&ana.handle, photo, |_| true).await);
     wait_for_sent(&ana.handle).await;
     state(ana, |state| *state == SyncState::Synced).await;
     assert!(file_stored(ana, photo).await);
@@ -261,7 +262,7 @@ async fn a_missing_original_fails_its_phase_not_the_state_until_it_uploads() {
     let path = drive.path().join("track.flac");
     std::fs::write(&path, vec![9; 4096]).unwrap();
     let prepared =
-        prepare_user_file(&path, &crate::FileLease::for_test().await, |_| {}).await.unwrap();
+        prepare_user_file(&path, &coven::FileLease::for_test().await, |_| {}).await.unwrap();
     dan.handle.set_uploads_paused(true).await.unwrap();
     let track = dan
         .handle
@@ -275,7 +276,7 @@ async fn a_missing_original_fails_its_phase_not_the_state_until_it_uploads() {
     let aside = drive.path().join("unplugged");
     std::fs::rename(&path, &aside).unwrap();
     dan.handle.set_uploads_paused(false).await.unwrap();
-    crate::tests::upload_wait(&dan.handle, track, |_| true).await;
+    upload_wait(&dan.handle, track, |_| true).await;
     state(dan, |state| *state == SyncState::Synced).await;
     let shown = phases(dan).await;
     let [UploadPhase::Failed(record)] = shown.as_slice() else {
@@ -451,7 +452,7 @@ async fn a_write_before_setup_is_sending_until_the_first_pass_sends_it() {
 /// sent; the queue still holds them (§14.1, §19.1).
 #[tokio::test]
 async fn a_removed_device_names_its_removal_and_what_it_never_sent() {
-    let network = crate::tests::Network::new(2).await;
+    let network = Network::new(2).await;
     let (ana, ben) = (&network.devices[0], &network.devices[1]);
     ben.stop_sync().await;
     for id in ["a", "b"] {
@@ -464,7 +465,7 @@ async fn a_removed_device_names_its_removal_and_what_it_never_sent() {
             .unwrap();
     }
     let (removal, _) = ana.handle.remove_device(ben.handle.device_id()).await.unwrap();
-    crate::tests::landed(&ana.handle, removal).await;
+    landed(&ana.handle, removal).await;
     ben.handle.start_sync().await.unwrap();
     let removed = state(ben, |state| matches!(state, SyncState::Removed { .. })).await;
     assert_eq!(

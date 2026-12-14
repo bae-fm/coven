@@ -2,12 +2,11 @@
 //! pass's own bookkeeping retains none, and a stopped or closed loop runs
 //! nothing (§6.7). File uploads run beside passes, sharing
 //! their connection's lifetime and cooldown.
+#![cfg(feature = "test-utils")]
+use coven::*;
+use coven_builder::test_support::*;
 use coven_sync::PendingRecord;
 
-use crate::tests::{
-    attach, file_network, file_stored, upload_path, wait_for_empty_queue, wait_for_sent, Network,
-};
-use crate::*;
 use coven_database::test_utils::Followed;
 use coven_foundation::clock::HANG_GUARD;
 use coven_storage::{
@@ -18,7 +17,7 @@ use std::time::Duration;
 
 /// Each pass reads forward to a missing slot, then reads the floor (§6.1
 /// and §6.2). A claim's own floor read follows its create instead.
-fn passes(device: &crate::tests::Device) -> usize {
+fn passes(device: &Device) -> usize {
     let floor = coven_storage::ObjectPath::floor(device.store);
     device
         .storage
@@ -163,7 +162,7 @@ async fn a_retry_after_holds_passes_and_sync_now_coalesces() {
 }
 
 /// Creates under the store's file folder this device has sent, held or not.
-fn file_creates(device: &crate::tests::Device) -> usize {
+fn file_creates(device: &Device) -> usize {
     let files = ObjectPrefix::files(device.store);
     device
         .storage
@@ -174,7 +173,7 @@ fn file_creates(device: &crate::tests::Device) -> usize {
 }
 
 /// Slots this device has claimed, each carrying the writes one pass sent.
-fn slot_creates(device: &crate::tests::Device) -> usize {
+fn slot_creates(device: &Device) -> usize {
     device
         .storage
         .request_trace()
@@ -223,7 +222,7 @@ async fn stopping_finishes_a_held_file_upload_and_restarting_resumes_the_queue()
     device.storage.hold_next_creation(ObjectPrefix::files(device.store), started, holding).await;
     let first = attach(&device.handle, "first", vec![1; 2048]).await;
     held.await.unwrap();
-    let stopping = crate::tests::stopping(&device.handle);
+    let stopping = stopping(&device.handle);
     // Stopping's first write says sync isn't running; then it waits.
     device.handle.test_retry_effect().wait_for(|effect| *effect == RetryEffect::NotSyncing).await;
     // Stopping has not cut the upload in flight: it is still being sent,
@@ -345,7 +344,7 @@ async fn a_refused_file_upload_leaves_the_pass_synced_with_its_pending_record() 
     );
     wait_for_sent(&device.handle).await;
     assert!(refused(&device.handle.pending().await.unwrap()));
-    let retry = crate::tests::upload_wait(&device.handle, photo, |wait| wait.failures == 2).await;
+    let retry = upload_wait(&device.handle, photo, |wait| wait.failures == 2).await;
     device.storage.set_faults(Faults::none()).await;
     network.end_wait(retry);
     wait_for_empty_queue(&device.handle).await;
@@ -458,7 +457,7 @@ fn storage_failure(last: &Option<LastPass>) -> Option<StorageFailure> {
 /// end is reported.
 async fn attempt(
     network: &Network,
-    device: &crate::tests::Device,
+    device: &Device,
     expected: impl Fn(&Option<LastPass>) -> bool,
 ) -> Option<LastPass> {
     if let Some(wait) = device.handle.test_connection_retry_wait().await {
@@ -562,7 +561,7 @@ async fn a_network_report_ends_an_offline_backoff_and_a_pass_runs() {
     device.storage.set_online(false);
     device.app.lose_network();
     attempt(&network, device, |s| matches!(s, Some(LastPass::Offline { .. }))).await;
-    let wait = crate::tests::connection_wait(&device.handle, |_| true).await;
+    let wait = connection_wait(&device.handle, |_| true).await;
     assert_eq!(wait.failures, 1);
     assert!(!wait.wait.is_zero());
     device.storage.set_online(true);
@@ -599,7 +598,7 @@ async fn a_network_report_leaves_a_provider_cooldown_and_an_answered_backoff() {
         })
         .await;
     attempt(&network, device, |s| matches!(s, Some(LastPass::Failed { .. }))).await;
-    let wait = crate::tests::connection_wait(&device.handle, |_| true).await;
+    let wait = connection_wait(&device.handle, |_| true).await;
     let requests = device.storage.request_trace().len();
     device.app.join_network(false);
     device.app.join_network(false);
@@ -635,7 +634,7 @@ async fn network_reports_during_a_pass_coalesce_into_one_more_pass() {
     device.storage.set_online(false);
     resume.send(()).unwrap();
     // The first failure's wait ended; the second pass's failure waits.
-    let wait = crate::tests::connection_wait(&device.handle, |wait| wait.failures == 2).await;
+    let wait = connection_wait(&device.handle, |wait| wait.failures == 2).await;
     assert!(!wait.wait.is_zero());
     device.handle.test_parked().await;
     assert_eq!(device.handle.test_connection_retry_wait().await, Some(wait));
@@ -657,7 +656,7 @@ async fn a_network_report_ends_an_offline_backoff_kept_across_reopening() {
     device.storage.set_online(false);
     device.app.lose_network();
     attempt(&network, device, |s| matches!(s, Some(LastPass::Offline { .. }))).await;
-    let wait = crate::tests::connection_wait(&device.handle, |_| true).await;
+    let wait = connection_wait(&device.handle, |_| true).await;
     device.handle.close().await.unwrap();
     device.storage.set_online(true);
     let handle = network.reopen(device).open(device.store, |_| ()).await.unwrap();
@@ -685,7 +684,7 @@ async fn opening_on_a_usable_network_ends_an_offline_backoff() {
     device.storage.set_online(false);
     device.app.lose_network();
     attempt(&network, device, |s| matches!(s, Some(LastPass::Offline { .. }))).await;
-    crate::tests::connection_wait(&device.handle, |_| true).await;
+    connection_wait(&device.handle, |_| true).await;
     device.handle.close().await.unwrap();
     device.storage.set_online(true);
     device.app.join_network(false);
@@ -794,7 +793,7 @@ async fn a_view_record_arrives_with_its_cause() {
     let mut faults = Faults::none();
     faults.create_failures.insert(path, (StorageFailure::QuotaExceeded, 507));
     device.storage.set_faults(faults).await;
-    let mut list: crate::LiveQuery<_, crate::CovenError> =
+    let mut list: coven::LiveQuery<_, coven::CovenError> =
         device.handle.subscribe(coven_database::test_utils::LiveSql::of(
             "SELECT e.record,e.cause,f.id FROM coven_pending AS e JOIN files AS f ON f.file=e.file",
             |row| {
@@ -830,7 +829,7 @@ async fn a_view_record_arrives_with_its_cause() {
 
 /// Every pending record as the app's SQL reads it from `coven_pending`,
 /// as a live query (E4).
-fn subscribe_records(handle: &CovenHandle) -> LiveQuery<Vec<PendingRecord>, crate::CovenError> {
+fn subscribe_records(handle: &CovenHandle) -> LiveQuery<Vec<PendingRecord>, coven::CovenError> {
     handle.subscribe(coven_database::test_utils::LiveSql::of(
         "SELECT record FROM coven_pending ORDER BY position",
         |r| r.get::<_, PendingRecord>(0),

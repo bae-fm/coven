@@ -1,4 +1,8 @@
-use crate::*;
+//! An open store's session: reopening, closing, custody, renames, circles
+//! and members, through every clone of its handle (F.4).
+#![cfg(feature = "test-utils")]
+use coven::*;
+use coven_builder::test_support::*;
 use coven_crypto::{custody::CustodyChoice, StoreKey};
 use coven_foundation::clock::HANG_GUARD;
 use coven_sync::OperationRejection;
@@ -386,7 +390,7 @@ async fn closing_waits_for_setup_after_its_caller_is_cancelled() {
         close.await.unwrap();
         assert_eq!(coven_storage::recorded_config(&directory).unwrap(), Some(config));
         // Creation claimed slot 1 and the creator's key copy at slot 2.
-        assert_eq!(crate::tests::stored(&storage, directory.id(), |path| path.slot_number().is_some()).await.len(), 2);
+        assert_eq!(stored(&storage, directory.id(), |path| path.slot_number().is_some()).await.len(), 2);
         assert!(matches!(handle.store_key_state(), Err(KeyError::StoreClosed)));
     }).await.expect("cancelled setup finishes before close");
 }
@@ -397,7 +401,7 @@ async fn workers_share_keys_across_stop_forget_and_reacquisition_until_close() {
     let root = tempfile::tempdir().unwrap();
     let app = Coven::in_memory(root.path().into());
     let storage = Arc::new(MemoryStorage::builder().build().unwrap());
-    let connector = crate::tests::Connector::new(storage.clone());
+    let connector = Connector::new(storage.clone());
     let keys = Arc::new(Keys::default());
     let identity = Arc::new(Identity::default());
     let handle = builder(&app)
@@ -418,7 +422,7 @@ async fn workers_share_keys_across_stop_forget_and_reacquisition_until_close() {
         .await
         .unwrap();
     let clone = handle.clone();
-    let circle = crate::tests::circle(&clone, "Shared").await;
+    let circle = circle(&clone, "Shared").await;
     assert!(keys.keys.lock().unwrap().as_ref().unwrap().circle_key_ids(circle).next().is_some());
     let code = handle.restore_code().await.unwrap();
     for _ in 0..2 {
@@ -524,9 +528,8 @@ async fn closing_erases_custody_once_and_fails_later_calls_on_every_clone() {
 
 mod store_rename {
     use super::*;
-    use crate::tests::{landed, Network};
 
-    async fn name(query: &mut LiveQuery<String, crate::CovenError>) -> String {
+    async fn name(query: &mut LiveQuery<String, coven::CovenError>) -> String {
         tokio::time::timeout(HANG_GUARD, query.next_inline())
             .await
             .unwrap()
@@ -545,7 +548,7 @@ mod store_rename {
         assert_eq!(name(&mut member_names).await, "Household");
         let restore = owner.restore_code().await.unwrap();
         let app = &network.devices[0].app;
-        let person = crate::tests::saved_entry(app, owner.store_id()).unwrap();
+        let person = saved_entry(app, owner.store_id()).unwrap();
         assert_eq!(person.name, "Household");
         assert!(matches!(
             member.rename_store("Forbidden").await,
@@ -567,7 +570,7 @@ mod store_rename {
         }
         assert_eq!(owner.restore_code().await.unwrap(), restore);
         // The saved code keeps its bytes and takes the new name.
-        let renamed = crate::tests::saved_entry(app, owner.store_id()).unwrap();
+        let renamed = saved_entry(app, owner.store_id()).unwrap();
         assert_eq!(renamed.name, "家庭 recipes");
         assert_eq!(renamed.code.to_bytes().unwrap(), person.code.to_bytes().unwrap());
         assert!(matches!(decode_code_info(&restore).unwrap(), CodeInfo::Restore(_)));
@@ -603,7 +606,6 @@ mod store_rename {
 
 mod mutual_removal {
     use super::*;
-    use crate::tests::{landed, outcome, Network};
 
     /// Ana and Ben, both admins, each journal the other's removal while
     /// offline. Ana's claims its slot first; Ben's device applies it, stops
@@ -660,7 +662,7 @@ mod mutual_removal {
 /// still holds the handle (E1).
 #[tokio::test]
 async fn closing_a_read_only_handle_releases_its_storage_client() {
-    let network = crate::tests::Network::new(1).await;
+    let network = Network::new(1).await;
     let device = &network.devices[0];
     device.stop_sync().await;
     let reader = network.reopen(device).open_read_only(device.store).await.unwrap();
@@ -677,7 +679,6 @@ async fn closing_a_read_only_handle_releases_its_storage_client() {
 /// from the store and a deletion (E12).
 #[tokio::test]
 async fn circle_lists_and_members_follow_applied_slots_live() {
-    use crate::tests::Network;
     let network = Network::new(3).await;
     let ana = &network.devices[0].handle;
     let member = |index: usize| {
@@ -687,15 +688,15 @@ async fn circle_lists_and_members_follow_applied_slots_live() {
     let (ben, carol) = (member(1).await, member(2).await);
     let circles = ana.circles().list().await.unwrap();
     let private = circles.iter().find(|circle| circle.name == "Private").expect("Ana's own").id;
-    let gifts = crate::tests::circle(ana, "Gifts").await;
-    let garden = crate::tests::circle(ana, "Garden").await;
-    let bens = crate::tests::circle(&network.devices[1].handle, "Ben's own").await;
+    let gifts = circle(ana, "Gifts").await;
+    let garden = circle(ana, "Garden").await;
+    let bens = circle(&network.devices[1].handle, "Ben's own").await;
     let mut listed = ana.circles().subscribe_list();
     let mut gifts_members = ana.circles().subscribe_members(gifts);
     assert_eq!(listed.next_inline().await.expect("answers").unwrap().len(), 3);
     assert_eq!(gifts_members.next_inline().await.expect("answers").unwrap().len(), 1);
     for who in [&ben, &carol] {
-        crate::tests::landed(ana, ana.circles().add_member(gifts, who).await.unwrap()).await;
+        landed(ana, ana.circles().add_member(gifts, who).await.unwrap()).await;
     }
     network.sync(0).await;
     let circles = ana.circles().list().await.unwrap();
@@ -720,7 +721,7 @@ async fn circle_lists_and_members_follow_applied_slots_live() {
     };
     assert_eq!(live, members);
     // Removing Carol from the store takes her out of the circle's members.
-    crate::tests::landed(ana, ana.remove_member(&carol).await.unwrap()).await;
+    landed(ana, ana.remove_member(&carol).await.unwrap()).await;
     network.sync(0).await;
     let live = loop {
         let value = gifts_members.next_inline().await.expect("answers").unwrap();
@@ -731,7 +732,7 @@ async fn circle_lists_and_members_follow_applied_slots_live() {
     assert!(!live.iter().any(|m| m.member == carol));
     assert_eq!(ana.circles().members(gifts).await.unwrap(), live);
     // Deleting a circle takes it out of the list.
-    crate::tests::landed(ana, ana.circles().delete(garden).await.unwrap()).await;
+    landed(ana, ana.circles().delete(garden).await.unwrap()).await;
     let live = loop {
         let value = listed.next_inline().await.expect("answers").unwrap();
         if value.iter().all(|c| c.id != garden) {
@@ -748,7 +749,6 @@ async fn circle_lists_and_members_follow_applied_slots_live() {
 /// The store's rows are untouched (§19.4, E12).
 #[tokio::test]
 async fn a_circle_reset_keeps_only_the_snapshot_and_writes_that_read_it() {
-    use crate::tests::Network;
     async fn quiet(network: &Network) {
         for _ in 0..3 {
             for index in 0..network.devices.len() {
@@ -770,8 +770,8 @@ async fn a_circle_reset_keeps_only_the_snapshot_and_writes_that_read_it() {
     let network = Network::new(2).await;
     let (ana, ben) = (&network.devices[0].handle, &network.devices[1].handle);
     let ben_id = ben.members().await.unwrap().into_iter().find(|m| m.is_self).unwrap().id;
-    let gifts = crate::tests::circle(ana, "Gifts").await;
-    crate::tests::landed(ana, ana.circles().add_member(gifts, &ben_id).await.unwrap()).await;
+    let gifts = circle(ana, "Gifts").await;
+    landed(ana, ana.circles().add_member(gifts, &ben_id).await.unwrap()).await;
     ana.write(|sql| {
         sql.execute("INSERT INTO parents(id,label,value) VALUES('store','kept',1)", [])?;
         Ok::<_, CovenError>(())
@@ -780,7 +780,7 @@ async fn a_circle_reset_keeps_only_the_snapshot_and_writes_that_read_it() {
     .unwrap();
     quiet(&network).await;
     let note = |id: &'static str| {
-        move |sql: crate::CovenWrite<'_>| {
+        move |sql: coven::CovenWrite<'_>| {
             sql.execute(
                 "INSERT INTO circle_notes(id,value,audience) VALUES(?1,1,?2)",
                 (id, gifts.to_string()),

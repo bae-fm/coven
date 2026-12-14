@@ -1,4 +1,7 @@
-use crate::*;
+//! What the upload watch shows as files go to storage (§17.4).
+#![cfg(feature = "test-utils")]
+use coven::*;
+use coven_builder::test_support::*;
 use coven_database::Namespace;
 use coven_foundation::clock::HANG_GUARD;
 use coven_storage::test_utils::{BodyFailure, Faults, MemoryStorage};
@@ -23,7 +26,7 @@ async fn paused_store(
             .unwrap(),
     );
     let directory = app.create_closed_store("Transfers", Arc::new(UuidIds)).await.unwrap();
-    let connector = crate::tests::Connector::new(memory.clone());
+    let connector = Connector::new(memory.clone());
     let handle =
         app.builder()
             .storage_connector(connector.clone())
@@ -54,7 +57,7 @@ async fn photo(handle: &CovenHandle, id: &str, bytes: Vec<u8>) -> FileRef {
     let key = id.to_string();
     let file = handle
         .test_staged_write(
-            move |batch| Ok::<_, CovenError>(batch.put_file("photos", bytes, crate::Place::Cloud)),
+            move |batch| Ok::<_, CovenError>(batch.put_file("photos", bytes, coven::Place::Cloud)),
             move |sql, file| {
                 sql.execute("INSERT INTO photos(id,file) VALUES(?1,?2)", (key, file))?;
                 Ok(file)
@@ -73,7 +76,7 @@ fn encrypted(file: &FileRef) -> u64 {
 /// with the path of its stored object.
 async fn stored(handle: &CovenHandle, file: &FileRef) -> (FileRef, ObjectPath) {
     handle.set_uploads_paused(false).await.unwrap();
-    let mut queue: crate::LiveQuery<_, crate::CovenError> = handle.subscribe(
+    let mut queue: coven::LiveQuery<_, coven::CovenError> = handle.subscribe(
         coven_database::test_utils::LiveSql::of("SELECT count(*) FROM coven_uploads", |r| {
             r.get::<_, i64>(0)
         })

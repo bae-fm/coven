@@ -2,9 +2,9 @@
 //! Keychain, on every one of their devices; removing one device does not
 //! (§13.1, §14.1).
 
-use crate::tests::Network;
-use crate::*;
-
+#![cfg(feature = "test-utils")]
+use coven::*;
+use coven_builder::test_support::*;
 async fn own_member(handle: &CovenHandle) -> MemberId {
     handle.members().await.unwrap().into_iter().find(|member| member.is_self).unwrap().id
 }
@@ -45,13 +45,13 @@ async fn a_members_removal_deletes_their_synced_entries_before_it_applies() {
     let ben = &network.devices[1];
     let laptop_dir = tempfile::tempdir().unwrap();
     let laptop = ben.app.another_device(laptop_dir.path().into());
-    let saved = crate::tests::readable(laptop.saved_restore_codes().await.unwrap());
+    let saved = readable(laptop.saved_restore_codes().await.unwrap());
     assert_eq!(saved.len(), 1);
     assert!(saved[0].has_s3_credentials);
     ben.stop_sync().await;
     let applied = ben.handle.applied_slot().await;
     let removal = ana.handle.remove_member(&own_member(&ben.handle).await).await.unwrap();
-    crate::tests::landed(&ana.handle, removal).await;
+    landed(&ana.handle, removal).await;
     ben.app.refuse_person_entry_operations(true);
     ben.handle.start_sync().await.unwrap();
     wait_for(&ben.handle, |last| {
@@ -59,21 +59,21 @@ async fn a_members_removal_deletes_their_synced_entries_before_it_applies() {
     })
     .await;
     assert_eq!(ben.handle.applied_slot().await, applied);
-    assert_eq!(crate::tests::readable(laptop.saved_restore_codes().await.unwrap()), saved);
+    assert_eq!(readable(laptop.saved_restore_codes().await.unwrap()), saved);
     // Sync retries a custody failure on its own, under the shared backoff,
     // and applies the removal once the keychain answers (E5). The backoff
     // passes as the test moves the clock to its end.
     ben.app.refuse_person_entry_operations(false);
-    network.end_wait(crate::tests::connection_wait(&ben.handle, |_| true).await);
+    network.end_wait(connection_wait(&ben.handle, |_| true).await);
     removed(&ben.handle, coven_database::Removal::Member).await;
     assert!(ben.handle.applied_slot().await > applied);
-    assert!(crate::tests::readable(laptop.saved_restore_codes().await.unwrap()).is_empty());
+    assert!(readable(laptop.saved_restore_codes().await.unwrap()).is_empty());
     assert!(ben.app.person_entries(ben.store).s3_credentials().unwrap().is_none());
     // The store stays on Ben's phone, with the phone's own entries, until he
     // deletes it there.
     assert!(ben.app.store_keychain(ben.store).device_id().unwrap().is_some());
     // Ana is still a member: her entries stay.
-    assert_eq!(crate::tests::readable(ana.app.saved_restore_codes().await.unwrap()).len(), 1);
+    assert_eq!(readable(ana.app.saved_restore_codes().await.unwrap()).len(), 1);
     network.close().await;
 }
 
@@ -89,7 +89,7 @@ async fn a_rename_rewrites_the_saved_name_before_it_applies() {
     let laptop = ben.app.another_device(laptop_dir.path().into());
     ben.stop_sync().await;
     let applied = ben.handle.applied_slot().await;
-    crate::tests::landed(&ana.handle, ana.handle.rename_store("Family").await.unwrap()).await;
+    landed(&ana.handle, ana.handle.rename_store("Family").await.unwrap()).await;
     ben.app.refuse_person_entry_operations(true);
     ben.handle.start_sync().await.unwrap();
     wait_for(&ben.handle, |last| {
@@ -98,18 +98,12 @@ async fn a_rename_rewrites_the_saved_name_before_it_applies() {
     .await;
     assert_eq!(ben.handle.applied_slot().await, applied);
     assert_eq!(ben.handle.store_name().await.unwrap(), "Household");
-    assert_eq!(
-        crate::tests::readable(laptop.saved_restore_codes().await.unwrap())[0].name,
-        "Household"
-    );
+    assert_eq!(readable(laptop.saved_restore_codes().await.unwrap())[0].name, "Household");
     ben.app.refuse_person_entry_operations(false);
-    network.end_wait(crate::tests::connection_wait(&ben.handle, |_| true).await);
+    network.end_wait(connection_wait(&ben.handle, |_| true).await);
     wait_for(&ben.handle, |last| *last == Some(LastPass::Synced)).await;
     assert_eq!(ben.handle.store_name().await.unwrap(), "Family");
-    assert_eq!(
-        crate::tests::readable(laptop.saved_restore_codes().await.unwrap())[0].name,
-        "Family"
-    );
+    assert_eq!(readable(laptop.saved_restore_codes().await.unwrap())[0].name, "Family");
     network.close().await;
 }
 
@@ -124,7 +118,7 @@ async fn a_removed_member_cannot_save_storage_credentials() {
     let laptop_dir = tempfile::tempdir().unwrap();
     let laptop = ben.app.another_device(laptop_dir.path().into());
     let removal = ana.handle.remove_member(&own_member(&ben.handle).await).await.unwrap();
-    crate::tests::landed(&ana.handle, removal).await;
+    landed(&ana.handle, removal).await;
     ben.handle.sync_now();
     removed(&ben.handle, coven_database::Removal::Member).await;
     let held = |app: &Coven| {
@@ -137,7 +131,7 @@ async fn a_removed_member_cannot_save_storage_credentials() {
     assert!(before.is_some());
     let key = || ("ben-new".to_owned(), SecretText::new("new secret".into()));
     let (id, secret) = key();
-    let replaced = ben.handle.use_access_key(id, secret, &crate::tests::uncancelled()).await;
+    let replaced = ben.handle.use_access_key(id, secret, &uncancelled()).await;
     assert!(
         matches!(
             replaced,
@@ -149,7 +143,7 @@ async fn a_removed_member_cannot_save_storage_credentials() {
     let laptop = &laptop;
     let refused = |handle: CovenHandle| async move {
         let (id, secret) = key();
-        let result = handle.use_access_key(id, secret, &crate::tests::uncancelled()).await;
+        let result = handle.use_access_key(id, secret, &uncancelled()).await;
         assert!(
             matches!(
                 result,
@@ -158,7 +152,7 @@ async fn a_removed_member_cannot_save_storage_credentials() {
             "{result:?}"
         );
         assert!(ben.app.person_entries(ben.store).s3_credentials().unwrap().is_none());
-        assert!(crate::tests::readable(laptop.saved_restore_codes().await.unwrap()).is_empty());
+        assert!(readable(laptop.saved_restore_codes().await.unwrap()).is_empty());
     };
     refused(ben.handle.clone()).await;
     assert_eq!(held(&ben.app), before);
@@ -189,7 +183,7 @@ async fn leave(refused: bool) {
     let ben = &network.devices[1];
     let laptop_dir = tempfile::tempdir().unwrap();
     let laptop = ben.app.another_device(laptop_dir.path().into());
-    assert_eq!(crate::tests::readable(laptop.saved_restore_codes().await.unwrap()).len(), 1);
+    assert_eq!(readable(laptop.saved_restore_codes().await.unwrap()).len(), 1);
     let member = own_member(&ben.handle).await;
     ben.app.refuse_person_entry_operations(refused);
     let removal = ben.handle.remove_member(&member).await.unwrap();
@@ -201,17 +195,17 @@ async fn leave(refused: bool) {
             matches!(last, Some(LastPass::Failed { failure: StatusFailure::Other, .. }))
         })
         .await;
-        assert_eq!(crate::tests::readable(laptop.saved_restore_codes().await.unwrap()).len(), 1);
+        assert_eq!(readable(laptop.saved_restore_codes().await.unwrap()).len(), 1);
         ben.app.refuse_person_entry_operations(false);
-        network.end_wait(crate::tests::connection_wait(&ben.handle, |_| true).await);
+        network.end_wait(connection_wait(&ben.handle, |_| true).await);
     }
     // The removal took effect, and its operation ended landed as this
     // device stopped.
-    crate::tests::landed(&ben.handle, removal).await;
-    assert!(crate::tests::readable(laptop.saved_restore_codes().await.unwrap()).is_empty());
+    landed(&ben.handle, removal).await;
+    assert!(readable(laptop.saved_restore_codes().await.unwrap()).is_empty());
     assert!(ben.app.person_entries(ben.store).s3_credentials().unwrap().is_none());
     removed(&ben.handle, coven_database::Removal::Member).await;
-    assert_eq!(crate::tests::readable(ana.app.saved_restore_codes().await.unwrap()).len(), 1);
+    assert_eq!(readable(ana.app.saved_restore_codes().await.unwrap()).len(), 1);
     network.close().await;
 }
 
@@ -223,7 +217,7 @@ async fn removing_one_device_keeps_the_person_entries() {
     let phone = &network.devices[0];
     let laptop_dir = tempfile::tempdir().unwrap();
     let laptop = phone.app.another_device(laptop_dir.path().into());
-    let saved = crate::tests::readable(laptop.saved_restore_codes().await.unwrap());
+    let saved = readable(laptop.saved_restore_codes().await.unwrap());
     let (_, cancel) = tokio::sync::watch::channel(false);
     let restored = restore_from_saved_code(
         laptop
@@ -245,11 +239,11 @@ async fn removing_one_device_keeps_the_person_entries() {
     let (removal, sign_out) = restored.remove_device(phone.handle.device_id()).await.unwrap();
     // On S3 the phone shares Ana's key, so nothing at the provider changes.
     assert_eq!(sign_out, None);
-    crate::tests::landed(&restored, removal).await;
+    landed(&restored, removal).await;
     phone.handle.sync_now();
     removed(&phone.handle, coven_database::Removal::Device).await;
-    assert_eq!(crate::tests::readable(laptop.saved_restore_codes().await.unwrap()), saved);
-    assert_eq!(crate::tests::readable(phone.app.saved_restore_codes().await.unwrap()), saved);
+    assert_eq!(readable(laptop.saved_restore_codes().await.unwrap()), saved);
+    assert_eq!(readable(phone.app.saved_restore_codes().await.unwrap()), saved);
     restored.close().await.unwrap();
     network.close().await;
 }
@@ -263,7 +257,7 @@ async fn a_device_is_removable_right_after_its_restore_finished() {
     let phone = &network.devices[0];
     let laptop_dir = tempfile::tempdir().unwrap();
     let laptop = phone.app.another_device(laptop_dir.path().into());
-    let saved = crate::tests::readable(laptop.saved_restore_codes().await.unwrap());
+    let saved = readable(laptop.saved_restore_codes().await.unwrap());
     let (_, cancel) = tokio::sync::watch::channel(false);
     let restored = restore_from_saved_code(
         laptop
@@ -284,7 +278,7 @@ async fn a_device_is_removable_right_after_its_restore_finished() {
     let device = restored.device_id();
     restored.close().await.unwrap();
     let (removal, _) = phone.handle.remove_device(device).await.unwrap();
-    crate::tests::landed(&phone.handle, removal).await;
+    landed(&phone.handle, removal).await;
     // Once the phone has applied the removal, removing the laptop again is
     // decided at once: it journals nothing.
     assert_eq!(phone.handle.remove_device(device).await.unwrap().0, None);

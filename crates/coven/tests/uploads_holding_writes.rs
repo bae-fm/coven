@@ -4,8 +4,9 @@
 //! trailing one does, and the app's pause leaves it running. The app finds
 //! each trailing upload's move in `coven_uploads` and can cancel it, but
 //! never a bound upload's (§17.3).
-use crate::tests::{file_stored, stage, upload_path, wait_for_sent, Device, Network};
-use crate::*;
+#![cfg(feature = "test-utils")]
+use coven::*;
+use coven_builder::test_support::*;
 use coven_database::Replacement;
 use coven_foundation::clock::HANG_GUARD;
 use coven_storage::test_utils::Faults;
@@ -116,7 +117,7 @@ async fn stopped(device: &Device) {
 
 /// Wait until the device records `failure` for an upload.
 async fn upload_failed(device: &Device, failure: StorageFailure) {
-    let mut pending: crate::LiveQuery<_, crate::CovenError> =
+    let mut pending: coven::LiveQuery<_, coven::CovenError> =
         device.handle.subscribe(coven_database::test_utils::LiveSql::of(
             "SELECT record FROM coven_pending ORDER BY position",
             |r| r.get::<_, PendingRecord>(0),
@@ -236,7 +237,7 @@ async fn a_failing_bound_upload_retries_by_itself_while_its_writes_wait() {
     ana.handle.test_parked().await;
     assert_eq!(ana.handle.test_queued_writes().await.unwrap().len(), 1);
     ana.storage.set_faults(Faults::none()).await;
-    network.end_wait(crate::tests::upload_wait(&ana.handle, cover, |_| true).await);
+    network.end_wait(upload_wait(&ana.handle, cover, |_| true).await);
     wait_for_sent(&ana.handle).await;
     network.sync(1).await;
     assert_eq!(covers(ben).await, [("album".to_owned(), true)]);
@@ -315,7 +316,7 @@ async fn the_app_finds_a_cloud_imports_move_in_coven_uploads_and_cancels_it() {
         std::fs::write(&path, name.repeat(1000)).unwrap();
         prepared.push((
             name,
-            prepare_user_file(&path, &crate::FileLease::for_test().await, |_| {}).await.unwrap(),
+            prepare_user_file(&path, &coven::FileLease::for_test().await, |_| {}).await.unwrap(),
         ));
     }
     let files = ana
@@ -564,7 +565,7 @@ async fn a_waiting_raise_keeps_ordinary_snapshots_behind_it() {
     // his own history; only Ana's ordinary snapshots wait for her raise.
     let own = async |ana: &Device| {
         let device = ana.handle.device_id();
-        crate::tests::stored(&ana.storage, ana.store, |path| {
+        stored(&ana.storage, ana.store, |path| {
             path.snapshot_id().is_some_and(|snapshot| snapshot.device == device)
         })
         .await
@@ -766,7 +767,7 @@ async fn both_lanes_wait_while_sync_is_stopped() {
     assert!(!file_stored(ana, cover).await, "a stopped sync sent the cover");
     assert!(!file_stored(ana, photo).await, "a stopped sync sent the photo");
     ana.handle.start_sync().await.unwrap();
-    crate::tests::wait_for_empty_queue(&ana.handle).await;
+    wait_for_empty_queue(&ana.handle).await;
     assert!(file_stored(ana, cover).await);
     assert!(file_stored(ana, photo).await);
     network.close().await;
@@ -853,7 +854,7 @@ async fn a_device_joining_past_a_replaced_migration_loses_changes_built_on_it() 
     let marker_slot = network.devices[1].handle.applied_slot().await;
 
     let ben = &network.devices[1];
-    let before = crate::tests::snapshots(&ben.storage, ben.store).await.len();
+    let before = snapshots(&ben.storage, ben.store).await.len();
     let title = "x".repeat(1024 * 1024 + 1);
     ben.handle
         .write(move |sql| {
@@ -865,7 +866,7 @@ async fn a_device_joining_past_a_replaced_migration_loses_changes_built_on_it() 
     // A pass after the write sends it, which takes Ben's sequence past
     // the snapshot threshold, and makes a snapshot.
     network.sync(1).await;
-    assert!(crate::tests::snapshots(&ben.storage, ben.store).await.len() > before);
+    assert!(snapshots(&ben.storage, ben.store).await.len() > before);
     network.sync(1).await;
 
     let ana = &network.devices[0];

@@ -3,8 +3,9 @@
 //! call leaves, what other devices drop when the switch arrives, the stored
 //! bytes becoming deletion candidates, and two devices making one file
 //! device-only at once.
-use crate::tests::{cached, stored_path, uncancelled, wait_for_empty_queue, Device, Network};
-use crate::*;
+#![cfg(feature = "test-utils")]
+use coven::*;
+use coven_builder::test_support::*;
 use coven_storage::ObjectPath;
 use coven_storage::Storage;
 use std::path::Path;
@@ -55,7 +56,7 @@ async fn stage(
     let path = originals.join(name);
     std::fs::write(&path, &bytes).unwrap();
     let prepared =
-        prepare_user_file(&path, &crate::FileLease::for_test().await, |_| {}).await.unwrap();
+        prepare_user_file(&path, &coven::FileLease::for_test().await, |_| {}).await.unwrap();
     device
         .handle
         .write(move |sql| {
@@ -140,7 +141,7 @@ async fn copies_land_and_every_file_switches_in_one_write() {
     assert_eq!(read_source(ana, one).await.as_deref(), Some("stored"));
     ana.handle.pin(&stored[..1]).await.unwrap();
     assert_eq!(
-        ana.handle.read_file(&stored[1], &crate::FileLease::for_test().await).await.unwrap(),
+        ana.handle.read_file(&stored[1], &coven::FileLease::for_test().await).await.unwrap(),
         vec![2; 3000]
     );
     assert_eq!(ana.handle.files_pinned(&[one]).await.unwrap(), [Some(true)]);
@@ -187,7 +188,7 @@ async fn copies_land_and_every_file_switches_in_one_write() {
         assert_eq!(read_source(carol, file).await.as_deref(), Some("here"));
         assert_eq!(carol.handle.user_file(file).await.unwrap().unwrap().path, album.join(name));
         assert_eq!(
-            carol.handle.read_file(&local, &crate::FileLease::for_test().await).await.unwrap(),
+            carol.handle.read_file(&local, &coven::FileLease::for_test().await).await.unwrap(),
             bytes
         );
     }
@@ -209,7 +210,7 @@ async fn copies_land_and_every_file_switches_in_one_write() {
         let elsewhere = ana.handle.file_ref(file).await.unwrap();
         assert_eq!(elsewhere.place(), FilePlace::DeviceOnly { device });
         assert!(matches!(
-            ana.handle.read_file(&elsewhere, &crate::FileLease::for_test().await).await,
+            ana.handle.read_file(&elsewhere, &coven::FileLease::for_test().await).await,
             Err(FileReadError::DeviceOnly { .. })
         ));
         assert_eq!(read_source(ana, file).await, None);
@@ -255,7 +256,7 @@ async fn a_name_that_isnt_utf8_travels_as_the_text_that_shows_it() {
     let original = originals.path().join(std::ffi::OsStr::from_bytes(b"Caf\xE9.flac"));
     std::fs::write(&original, b"latin-1 track").unwrap();
     let prepared =
-        prepare_user_file(&original, &crate::FileLease::for_test().await, |_| {}).await.unwrap();
+        prepare_user_file(&original, &coven::FileLease::for_test().await, |_| {}).await.unwrap();
     let name = path_text(Path::new(original.file_name().unwrap()));
     assert_eq!(name, r"Caf\xE9.flac");
     let file = ana
@@ -442,7 +443,7 @@ async fn only_a_member_who_may_change_every_referencing_row_may() {
 async fn only_a_member_of_the_files_circle_may() {
     let network = household().await;
     let (ana, carol) = (&network.devices[0], &network.devices[1]);
-    let gifts = crate::tests::circle(&ana.handle, "Gifts").await;
+    let gifts = circle(&ana.handle, "Gifts").await;
     network.sync(0).await;
     network.sync(1).await;
     let originals = tempfile::tempdir().unwrap();
@@ -514,7 +515,7 @@ async fn refused_paths_and_files_leave_the_folder_alone() {
     let local_path = originals.path().join("local");
     std::fs::write(&local_path, b"on Ana's laptop only").unwrap();
     let prepared =
-        prepare_user_file(&local_path, &crate::FileLease::for_test().await, |_| {}).await.unwrap();
+        prepare_user_file(&local_path, &coven::FileLease::for_test().await, |_| {}).await.unwrap();
     let local = ana
         .handle
         .write(move |sql| {
@@ -791,7 +792,7 @@ async fn two_devices_at_once_the_later_write_wins_and_the_losing_copy_goes() {
     );
     let read = carol.handle.file_ref(two).await.unwrap();
     assert_eq!(
-        carol.handle.read_file(&read, &crate::FileLease::for_test().await).await.unwrap(),
+        carol.handle.read_file(&read, &coven::FileLease::for_test().await).await.unwrap(),
         vec![9; 3000]
     );
     // Ana's switch is lost values of each record, on both devices.

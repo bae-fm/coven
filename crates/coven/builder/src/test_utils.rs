@@ -266,14 +266,16 @@ impl Coven {
     }
 
     /// While `refuse` holds, refuse this installation's calls on person entries only.
-    #[cfg(test)]
-    pub(crate) fn refuse_person_entry_operations(&self, refuse: bool) {
+    #[cfg(any(test, feature = "test-utils"))]
+    #[doc(hidden)]
+    pub fn refuse_person_entry_operations(&self, refuse: bool) {
         self.keychain.refuse_person_entry_operations(refuse);
     }
 
     /// The stores listed, every one readable; an unreadable entry fails the test.
-    #[cfg(test)]
-    pub(crate) async fn readable_stores(&self) -> Vec<StoreInfo> {
+    #[cfg(any(test, feature = "test-utils"))]
+    #[doc(hidden)]
+    pub async fn readable_stores(&self) -> Vec<StoreInfo> {
         self.stores()
             .await
             .unwrap()
