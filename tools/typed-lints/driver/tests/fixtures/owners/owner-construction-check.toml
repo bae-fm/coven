@@ -13,6 +13,9 @@ task_types = ["owners::Task", "owners::elsewhere::Task"]
 "owners::Requests" = "owners::Query"
 "owners_parameters::Requests" = "owners_parameters::Query"
 
+[facets]
+"owners::Panel" = "owners::Service"
+
 [composition_roots]
 "src/lib.rs" = ["Builder::open", "REGISTRY", "open_service"]
 "parameters.rs" = ["View::assemble"]

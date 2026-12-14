@@ -14075,7 +14075,8 @@ until several writers arrive is changed by every one of them: whoever holds it
 shares it with the others. Passed from hand to hand, such state ends up shared
 by holders nobody chose, and lives as long as the last of them. So it is shared
 on purpose: an object holding it is an owner (F.3), built at a composition root
-and never handing it out except as a handle (F.3). No method gives out bare
+and never handing it out except as a handle (F.3), though its own facets keep it
+as it does (F.3). No method gives out bare
 shared state, whether it holds that value or has just made it, as a channel's
 new receiving end is: an owner gives out a handle of its own type, which the
 checker's policy names with it. A value made for one piece of work that
@@ -14212,7 +14213,9 @@ places that start background work.
   that names an owner's unit variant, in a `match`, an `if let` or
   `matches!`, matches a value and constructs none. A `Clone` impl whose
   `clone` clones each field of its own, as `derive(Clone)` writes it, shares
-  what the value holds and constructs none either.
+  what the value holds and constructs none either. A facet's owner builds it,
+  and so does the facet, and a call of the owner's method that returns it
+  builds none.
 - Building or reaching a runtime, and spawning a thread or a future, use the
   same list.
 - A legitimate new place must be added deliberately; returning an owner grants no
@@ -14276,8 +14279,27 @@ holder receives it when it is built, or a free function as an argument, never
 another method, and no holder passes it on. So each holder of a handle was
 chosen where it was built, as each holder of any shared state is (F.2). The
 checker's policy names each handle with the owner that makes it, and only that
-one. Anything else that shares an owner's state is no handle, and answers to
-the rules above.
+one.
+
+**A facet is part of an owner's interface.** An app's bridge keeps the open
+store in one object. Rather than put every call on that object, it returns an
+object for the app's members screen, which keeps the same store and offers the
+calls on circles and members. An owner may split its methods into such facets,
+each an object that exposes some of them. A facet keeps only what its owner
+keeps: a reference to the owner or to parts the owner keeps, never anything
+else, and no state of its own. A facet that kept more would be a second owner
+under the first one's name. Its methods do the owner's work, so they hand out
+the handles the owner makes and nothing the owner would not. The policy's
+`[facets]` table names each facet with its owner. The owner returns its facet,
+one it keeps or a new one, and nothing else hands it out; a facet may have
+facets of its own. The typed lint `clippy::facet_keeps_more_than_its_owner`
+reads each field's type: it is the owner's type or the type of one of the
+owner's fields, held by itself, through a shared pointer or by reference, or a
+struct or enum of the workspace made only of such, and no lock is held by value.
+A type can't tell two values of it apart, so no check proves that a facet's
+values are its owner's own: the facet's code keeps that rule. Anything else that
+shares an owner's state is no handle and no facet, and answers to the rules
+above.
 
 ### F.4 Opening, closing and sync
 
@@ -14565,7 +14587,7 @@ the same on any platform.
     depends on both reports the holder. rustc keeps what an earlier crate
     depends on to itself, so the lint reads that from the packages'
     `Cargo.toml` files, counting only the dependencies every build has.
-    The rest of F.3's hand-out rules are three lints that read every method
+    Three of F.3's other hand-out rules are lints that read every method
     of the workspace the compile sees, with the bodies of the earlier
     crates' methods, so a value of an earlier crate's type hands out what
     that type's methods hand out. `clippy::owner_hands_out_dependency` finds
@@ -14575,12 +14597,15 @@ the same on any platform.
     that a public callable of the database's homes or a method taking its
     owner whole or mutably takes; and a closed session declared at its
     crate's root. `clippy::handle_not_from_its_owner` finds a handle handed
-    out by a type other than its owner, the handle itself or what holds the
-    owner. `clippy::shared_state_outside_handle` finds a method reachable
-    outside its module that hands out shared state. These lints stop the
-    compile at a handle whose owner, in the crate being compiled, has no
-    method that returns it, and at a type that two of the policy's
-    capability, shared state, private state and handle rows name.
+    out by a type other than its owner, a facet of the owner, the handle
+    itself or what holds the owner. `clippy::shared_state_outside_handle` finds a method reachable
+    outside its module that hands out shared state.
+    `clippy::facet_keeps_more_than_its_owner`, in the compile of a facet's
+    owner, finds a field of the facet that keeps what the owner does not.
+    These lints stop the compile at a handle or facet whose owner, in the
+    crate being compiled, has no method that returns it, at a facet that is
+    no struct or enum, and at a type that two of the policy's capability,
+    shared state, private state, handle and facet rows name.
     `clippy::domain_owner_is_no_owner` holds F.2's rule that each domain
     names the owner that does its work: in the crate that declares it, a
     domain's owner holds a capability, shared state, a handle or an owner.

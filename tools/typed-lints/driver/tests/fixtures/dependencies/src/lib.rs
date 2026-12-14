@@ -4,6 +4,8 @@
 // handles.rs and shared.rs mark the other two rules' findings.
 
 pub mod database;
+pub mod facet_fields;
+pub mod facets;
 pub mod handles;
 pub mod shared;
 

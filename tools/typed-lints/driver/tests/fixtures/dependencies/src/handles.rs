@@ -26,6 +26,24 @@ impl Query {
     }
 }
 
+// A facet of the owner does the owner's work, so it hands out its handles,
+// though it keeps only a part of the owner.
+pub struct Panel {
+    state: Arc<State>,
+}
+
+impl Query {
+    pub fn panel(&self) -> Panel {
+        Panel { state: self.state.clone() }
+    }
+}
+
+impl Panel {
+    pub fn requests(&self) -> Requests {
+        Requests { state: self.state.clone() }
+    }
+}
+
 pub struct Holding {
     query: Query,
 }

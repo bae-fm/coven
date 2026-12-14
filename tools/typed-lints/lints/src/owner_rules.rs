@@ -3,7 +3,8 @@
 //! `clippy::built_outside_composition_root`, here,
 //! `clippy::method_takes_capability` (`method_takes_capability.rs`),
 //! `clippy::task_state_outside_task` (`task_state.rs`), the hand-out rules
-//! (`owner_dependencies.rs`) and `clippy::domain_owner_is_no_owner`
+//! (`owner_dependencies.rs`), `clippy::facet_keeps_more_than_its_owner`
+//! (`facets.rs`) and `clippy::domain_owner_is_no_owner`
 //! (`domain_owners.rs`).
 //!
 //! `clippy::built_outside_composition_root` (the policy's
@@ -27,7 +28,9 @@
 //!   `capability_factories` lists for its product: its body may build what
 //!   it returns, and its callers answer for the value;
 //! - a handle's owner, in its own methods, makes its handle, and a handle
-//!   makes another, as a clone does;
+//!   makes another, as a clone does; a facet is built the same way, by its
+//!   owner and by itself, and a call of its owner's method that returns it
+//!   builds none;
 //! - a `Clone` impl that clones each field of its own, as `derive(Clone)`
 //!   writes it, shares what the value holds and builds nothing.
 //!
@@ -47,6 +50,7 @@ use rustc_span::hygiene::{ExpnKind, MacroKind};
 use rustc_span::{Span, sym};
 
 use crate::domain_owners::{self, DOMAIN_OWNER_IS_NO_OWNER};
+use crate::facets::{self, FACET_KEEPS_MORE_THAN_ITS_OWNER};
 use crate::finding::Finding;
 use crate::method_takes_capability::{self, METHOD_TAKES_CAPABILITY};
 use crate::owner_dependencies::{
@@ -86,6 +90,7 @@ impl_lint_pass!(OwnerRules<'_> => [
     OWNER_HANDS_OUT_DEPENDENCY,
     HANDLE_NOT_FROM_ITS_OWNER,
     SHARED_STATE_OUTSIDE_HANDLE,
+    FACET_KEEPS_MORE_THAN_ITS_OWNER,
     DOMAIN_OWNER_IS_NO_OWNER
 ]);
 
@@ -245,9 +250,10 @@ impl<'tcx> OwnerRules<'tcx> {
         if !is_owner && !capability {
             return;
         }
-        let made_by_maker = rows.handles.get(&what).is_some_and(|owner| {
-            impl_type.is_some_and(|ty| owner.types.contains(&ty) || ty == what)
-        });
+        let made_by_maker =
+            rows.handles.get(&what).or_else(|| rows.facets.get(&what)).is_some_and(|owner| {
+                impl_type.is_some_and(|ty| owner.types.contains(&ty) || ty == what)
+            });
         let cloned = clone && impl_type == Some(what);
         if made_by_maker || cloned || (!is_owner && (receiver || products.contains(&what))) {
             return;
@@ -310,16 +316,29 @@ impl<'tcx> OwnerRules<'tcx> {
             tcx.fn_sig(callee).instantiate_identity().skip_norm_wip().output().skip_binder();
         // A method that takes its value whole and gives back one of its own
         // type, as a builder's step does, hands on what it took.
-        let passed_on =
-            tcx.opt_associated_item(callee).filter(|item| item.is_method()).and_then(|_| {
+        let method = tcx.opt_associated_item(callee).is_some_and(|item| item.is_method());
+        let passed_on = method
+            .then(|| {
                 let receiver = tcx.fn_sig(callee).instantiate_identity().skip_norm_wip().input(0);
                 receiver.skip_binder().ty_adt_def().map(|adt| adt.did())
-            });
+            })
+            .flatten();
+        // A facet that its owner's method returns, or its own, was built
+        // there: asking for it builds nothing.
+        let asked_of = method.then(|| impl_type(tcx, callee)).flatten();
+        let asked_for = |facet: DefId| {
+            asked_of.is_some_and(|asked| {
+                owners.rows.facets.get(&facet).is_some_and(|owner| {
+                    owner.types.contains(&asked) || asked == facet
+                })
+            })
+        };
         let mut built = Vec::new();
         owners.walk(declared, false, false, &mut |held| {
             if let Held::Part(part) = held
                 && !part.borrowed
                 && passed_on != Some(part.id)
+                && !asked_for(part.id)
                 && let Some(part_args) = part.args
             {
                 built.push(Ty::new_adt(tcx, tcx.adt_def(part.id), part_args));
@@ -472,6 +491,7 @@ impl<'tcx> LateLintPass<'tcx> for OwnerRules<'tcx> {
         if let Some(owners) = self.owners.as_ref().filter(|_| self.dependencies) {
             task_state::check(owners, cx);
             owner_dependencies::check(owners, cx);
+            facets::check(owners, cx);
         }
         if let Some(owners) = self.owners.as_ref().filter(|_| self.domains) {
             domain_owners::check(owners, cx);

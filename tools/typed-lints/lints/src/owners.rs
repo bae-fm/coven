@@ -119,7 +119,9 @@ pub(crate) struct OwnerRows<'tcx> {
     /// rusqlite's raw handles, none in a compile that can't reach rusqlite.
     pub(crate) raw_handles: TypeSet<'tcx>,
     /// Each handle, with its owner.
-    pub(crate) handles: FxHashMap<DefId, HandleOwner>,
+    pub(crate) handles: FxHashMap<DefId, ListedOwner>,
+    /// Each facet, with its owner.
+    pub(crate) facets: FxHashMap<DefId, ListedOwner>,
     /// Each capability factory's product, by the factory's row.
     pub(crate) factory_products: Vec<Vec<DefId>>,
 }
@@ -178,20 +180,14 @@ impl<'tcx> OwnerRows<'tcx> {
                 }
             }
         }
-        let mut handles = FxHashMap::<DefId, HandleOwner>::default();
-        for (handle, maker) in &policy.handles {
-            if handle == maker {
+        let handles = listed_owners(tcx, "handles", &policy.handles);
+        let facets = listed_owners(tcx, "facets", &policy.facets);
+        for &facet in facets.keys() {
+            if !matches!(tcx.def_kind(facet), DefKind::Struct | DefKind::Enum | DefKind::Union) {
                 tcx.dcx().fatal(format!(
-                    "typed lints: {FILE_NAME}'s handles names {handle} as its own owner"
+                    "typed lints: {FILE_NAME}'s facets names {}, which is no struct, enum or union",
+                    tcx.def_path_str(facet)
                 ));
-            }
-            let types = resolve_type_ids(tcx, "handles", maker);
-            for handle in resolve_type_ids(tcx, "handles", handle) {
-                handles
-                    .entry(handle)
-                    .or_insert_with(|| HandleOwner { path: maker.clone(), types: Vec::new() })
-                    .types
-                    .extend(types.iter().copied());
             }
         }
         let factory_products = policy
@@ -216,16 +212,19 @@ impl<'tcx> OwnerRows<'tcx> {
             sessions: set("closed_session_types", &policy.closed_session_types),
             raw_handles,
             handles,
+            facets,
             factory_products,
         };
         rows.check_overlaps(tcx);
-        rows.check_handle_makers(tcx);
+        rows.check_makers(tcx, "handles", &rows.handles);
+        rows.check_makers(tcx, "facets", &rows.facets);
         rows
     }
 
     /// Stops the compile at a type the rows hold two ways: shared state is no
-    /// capability, and private state neither of the two nor a handle; a
-    /// handle is no capability or shared state of its own.
+    /// capability, and private state neither of the two nor a handle or facet;
+    /// a handle or facet is no capability or shared state of its own, and no
+    /// facet is a handle.
     fn check_overlaps(&self, tcx: TyCtxt<'tcx>) {
         let overlaps = |first: &TypeSet<'tcx>, second: &TypeSet<'tcx>| {
             let mut both = first.ids.intersection(&second.ids).copied().collect::<Vec<_>>();
@@ -235,8 +234,12 @@ impl<'tcx> OwnerRows<'tcx> {
                 .chain(first.exact.intersection(&second.exact).map(|ty| ty.to_string()))
                 .collect::<Vec<_>>()
         };
-        let handles =
-            TypeSet { ids: self.handles.keys().copied().collect(), exact: FxHashSet::default() };
+        let listed = |rows: &FxHashMap<DefId, ListedOwner>| TypeSet {
+            ids: rows.keys().copied().collect(),
+            exact: FxHashSet::default(),
+        };
+        let handles = listed(&self.handles);
+        let facets = listed(&self.facets);
         for (first, first_row, second, second_row) in [
             (&self.shared_state, "shared_state_types", &self.capabilities, "capability_types"),
             (&self.private_state, "private_state_types", &self.capabilities, "capability_types"),
@@ -244,6 +247,10 @@ impl<'tcx> OwnerRows<'tcx> {
             (&self.private_state, "private_state_types", &handles, "handles"),
             (&handles, "handles", &self.capabilities, "capability_types"),
             (&handles, "handles", &self.shared_state, "shared_state_types"),
+            (&self.private_state, "private_state_types", &facets, "facets"),
+            (&facets, "facets", &self.capabilities, "capability_types"),
+            (&facets, "facets", &self.shared_state, "shared_state_types"),
+            (&facets, "facets", &handles, "handles"),
         ] {
             if let Some(both) = overlaps(first, second).first() {
                 tcx.dcx().fatal(format!(
@@ -254,16 +261,21 @@ impl<'tcx> OwnerRows<'tcx> {
         }
     }
 
-    /// Stops the compile at a handle whose owner, a type of the crate being
-    /// compiled, has no method whose result holds the handle: a row whose
-    /// owner makes none covers nothing.
-    fn check_handle_makers(&self, tcx: TyCtxt<'tcx>) {
-        let returns = |method: DefId, handle: DefId| {
+    /// Stops the compile at a handle or facet of `row` whose owner, a type of
+    /// the crate being compiled, has no method whose result holds it: a row
+    /// whose owner returns none covers nothing.
+    fn check_makers(
+        &self,
+        tcx: TyCtxt<'tcx>,
+        row: &str,
+        listed: &FxHashMap<DefId, ListedOwner>,
+    ) {
+        let returns = |method: DefId, made: DefId| {
             let output =
                 tcx.fn_sig(method).instantiate_identity().skip_norm_wip().output().skip_binder();
-            mentions(tcx, output).contains(&handle)
+            mentions(tcx, output).contains(&made)
         };
-        for (&handle, owner) in &self.handles {
+        for (&made, owner) in listed {
             for &maker in owner.types.iter().filter(|maker| maker.is_local()) {
                 let trait_impls =
                     tcx.hir_crate_items(()).definitions().map(|id| id.to_def_id()).filter(|&id| {
@@ -279,16 +291,16 @@ impl<'tcx> OwnerRows<'tcx> {
                 let makes = tcx.inherent_impls(maker).iter().copied().chain(trait_impls).any(
                     |implementation| {
                         tcx.associated_item_def_ids(implementation).iter().any(|&item| {
-                            tcx.def_kind(item) == DefKind::AssocFn && returns(item, handle)
+                            tcx.def_kind(item) == DefKind::AssocFn && returns(item, made)
                         })
                     },
                 );
                 if !makes {
                     tcx.dcx().fatal(format!(
-                        "typed lints: {FILE_NAME}'s handles names {} as {}'s owner, which has no \
+                        "typed lints: {FILE_NAME}'s {row} names {} as {}'s owner, which has no \
                          method that returns it",
                         tcx.def_path_str(maker),
-                        tcx.def_path_str(handle)
+                        tcx.def_path_str(made)
                     ));
                 }
             }
@@ -304,9 +316,33 @@ impl<'tcx> OwnerRows<'tcx> {
     }
 }
 
-/// A handle's owner: the path the policy names it by, and the types that path
-/// names in the compile, none in a compile that can't reach it.
-pub(crate) struct HandleOwner {
+/// Each type that one of the policy's `handles` or `facets` rows names, with
+/// the owner its rows name.
+fn listed_owners(
+    tcx: TyCtxt<'_>,
+    row: &str,
+    rows: &std::collections::BTreeMap<String, String>,
+) -> FxHashMap<DefId, ListedOwner> {
+    let mut listed = FxHashMap::<DefId, ListedOwner>::default();
+    for (name, owner) in rows {
+        if name == owner {
+            tcx.dcx().fatal(format!("typed lints: {FILE_NAME}'s {row} names {name} as its own owner"));
+        }
+        let types = resolve_type_ids(tcx, row, owner);
+        for id in resolve_type_ids(tcx, row, name) {
+            listed
+                .entry(id)
+                .or_insert_with(|| ListedOwner { path: owner.clone(), types: Vec::new() })
+                .types
+                .extend(types.iter().copied());
+        }
+    }
+    listed
+}
+
+/// A handle's or facet's owner: the path the policy names it by, and the types
+/// that path names in the compile, none in a compile that can't reach it.
+pub(crate) struct ListedOwner {
     pub(crate) path: String,
     pub(crate) types: Vec<DefId>,
 }

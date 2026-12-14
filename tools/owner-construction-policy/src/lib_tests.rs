@@ -100,3 +100,21 @@ fn the_database_homes_are_its_capabilitys() {
     assert_eq!(policy.database_homes(), ["crates/app-database/src/"]);
     assert!(Policy::fixture("").database_homes().is_empty());
 }
+
+#[test]
+fn facets_are_listed_with_their_owners_and_both_are_named_types() {
+    let policy = Policy::fixture(
+        r#"
+        [facets]
+        "app_bridge::Albums" = "app_bridge::App"
+        "#,
+    );
+    assert_eq!(
+        policy.facets,
+        BTreeMap::from([("app_bridge::Albums".to_string(), "app_bridge::App".to_string())])
+    );
+    assert_eq!(
+        policy.owner_type_rows(),
+        [("facets", "app_bridge::Albums"), ("facets", "app_bridge::App")]
+    );
+}

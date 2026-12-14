@@ -2,7 +2,7 @@
 //! itself. The workspace keeps it at its root as `owner-construction-check.toml`:
 //! the rules it runs, its crates in dependency order, where each capability
 //! lives, the construction and task-start roots, and the types that are
-//! capabilities, handles, owners, tasks or plain values. Two tools read it,
+//! capabilities, handles, facets, owners, tasks or plain values. Two tools read it,
 //! each for the rules it runs: the structural checker
 //! (`tools/owner-construction-check`), which reads the syntax tree, and the
 //! typed lints (`tools/typed-lints`), which ask the compiler for types.
@@ -61,12 +61,15 @@ pub enum Rule {
     /// domain's owner (`domain_owners.rs`).
     DatabaseBoundary,
     /// Appendix F.3: an owner never hands out what it holds, only its owner
-    /// and what holds that owner hand out a handle, shared state leaves its
-    /// owner only inside one, and what a task makes shared for its operation
-    /// stays with tasks. The typed lints `clippy::owner_hands_out_dependency`,
-    /// `clippy::handle_not_from_its_owner`, `clippy::shared_state_outside_handle`
-    /// and `clippy::task_state_outside_task` check it (`tools/typed-lints`),
-    /// not the checker.
+    /// and what holds that owner hand out a handle, a facet keeps only what
+    /// its owner keeps, shared state leaves its owner only inside a handle,
+    /// and what a task makes shared for its operation stays with tasks. The
+    /// typed lints `clippy::owner_hands_out_dependency`,
+    /// `clippy::handle_not_from_its_owner`,
+    /// `clippy::facet_keeps_more_than_its_owner`,
+    /// `clippy::shared_state_outside_handle` and
+    /// `clippy::task_state_outside_task` check it (`tools/typed-lints`), not
+    /// the checker.
     OwnerDependencies,
     /// Appendix F.2 and F.3: no method but a constructor takes a
     /// construction-only capability or a handle. The typed lint
@@ -195,6 +198,12 @@ pub struct Policy {
     /// built or as a free function's argument.
     #[serde(default)]
     pub handles: BTreeMap<String, String>,
+    /// Facets (Appendix F.3), each with the owner whose interface it is part
+    /// of, both by path: `"app_bridge::Albums" = "app_bridge::App"`. A facet
+    /// is an object that exposes part of its owner's methods and keeps only
+    /// what the owner keeps. Its owner builds and returns it.
+    #[serde(default)]
+    pub facets: BTreeMap<String, String>,
     /// Raw capabilities fixed when the owner graph is built, which have no
     /// capability trait, by path. These and the implementations of `capability_traits`
     /// may be acquired only at composition roots, and accepted as parameters
@@ -603,6 +612,10 @@ impl Policy {
         for (handle, owner) in &self.handles {
             named.push(("handles", handle.as_str()));
             named.push(("handles", owner.as_str()));
+        }
+        for (facet, owner) in &self.facets {
+            named.push(("facets", facet.as_str()));
+            named.push(("facets", owner.as_str()));
         }
         for factory in &self.capability_factories {
             named.push(("capability_factories", factory.product.as_str()));

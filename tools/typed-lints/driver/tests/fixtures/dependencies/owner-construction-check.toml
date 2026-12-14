@@ -23,6 +23,13 @@ shared_pointer_types = ["std::sync::Arc"]
 "dependencies::shared::Watch" = "dependencies::shared::Status"
 "dependencies_base::hub::HubWatch" = "dependencies_base::hub::Hub"
 
+[facets]
+"dependencies::facets::Albums" = "dependencies::facets::App"
+"dependencies::facets::Settings" = "dependencies::facets::App"
+"dependencies::facets::Browser" = "dependencies::facets::App"
+"dependencies::facet_fields::Status" = "dependencies::facet_fields::Server"
+"dependencies::handles::Panel" = "dependencies::handles::Query"
+
 [composition_roots]
 "base.rs" = ["Library::hub"]
 "src/lib.rs" = ["Owner::open", "Connector::connect"]

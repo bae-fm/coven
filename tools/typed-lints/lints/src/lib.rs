@@ -25,6 +25,7 @@ extern crate rustc_structures;
 mod async_export_off_runtime;
 mod crate_graph;
 mod domain_owners;
+mod facets;
 mod finding;
 mod kept_arguments;
 mod made_here;
@@ -64,6 +65,7 @@ pub fn register_lint_passes(store: &mut LintStore, conf: &'static Conf) {
         owner_dependencies::OWNER_HANDS_OUT_DEPENDENCY,
         owner_dependencies::HANDLE_NOT_FROM_ITS_OWNER,
         owner_dependencies::SHARED_STATE_OUTSIDE_HANDLE,
+        facets::FACET_KEEPS_MORE_THAN_ITS_OWNER,
     ]);
     store.register_lints(read_rule::READ_RULE_LINTS);
     store.register_pre_expansion_lint_pass(Box::new(move || {

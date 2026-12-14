@@ -31,6 +31,11 @@ pub struct Task {
 }
 pub struct Query;
 pub struct Requests;
+/// A facet of `Service`: its owner and itself build it, and asking the owner
+/// for it builds nothing.
+pub struct Panel {
+    clock: SystemClock,
+}
 pub struct Directory;
 /// Holds shared state only in a test build: no owner in production code.
 pub struct Probed {
@@ -86,6 +91,24 @@ impl Requests {
     pub fn again(&self) -> Requests {
         Requests
     }
+}
+
+impl Service {
+    pub fn panel(&self) -> Panel {
+        Panel { clock: self.clock.clone() }
+    }
+}
+
+impl Panel {
+    pub fn again(&self) -> Panel {
+        Panel { clock: self.clock.clone() }
+    }
+}
+
+pub fn facets(service: &Service, clock: SystemClock) {
+    let _ = service.panel();
+    let _ = service.panel().again();
+    let _ = Panel { clock }; // finding
 }
 
 impl Clone for Service {

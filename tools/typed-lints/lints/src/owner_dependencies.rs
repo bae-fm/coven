@@ -2,8 +2,8 @@
 //! the compiler's types (`owners.rs`): an owner never hands out what it
 //! holds, by returning it, through a public field, or as an argument its
 //! caller's callback can keep (`kept_arguments.rs`); callers ask it to do the
-//! work. A handle is the one thing an owner hands out on purpose, and shared
-//! state leaves its owner only inside one.
+//! work. An owner hands out two things on purpose: a handle, and a facet of
+//! itself (`facets.rs`). Shared state leaves its owner only inside a handle.
 //!
 //! - `clippy::owner_hands_out_dependency`: a method returns, or gives a
 //!   callback it may keep, a dependency its owner holds, by its type: an
@@ -382,9 +382,14 @@ impl<'tcx> Rules<'_, 'tcx> {
                     let what = tcx.def_path_str(output);
                     if let Some(owner) = rows.handles.get(&output) {
                         let (maker, makers) = (&owner.path, &owner.types);
+                        // A facet of the handle's owner does that owner's
+                        // work, so it hands out the handle as the owner does.
                         let makes = method.rooted
                             || makers.contains(&method.owner)
-                            || method.owner == output;
+                            || method.owner == output
+                            || rows.facets.get(&method.owner).is_some_and(|facet| {
+                                facet.types.iter().any(|owner| makers.contains(owner))
+                            });
                         let message = if makes {
                             None
                         } else if makers.iter().any(|&maker| {
@@ -423,6 +428,11 @@ impl<'tcx> Rules<'_, 'tcx> {
                         }
                         continue;
                     }
+                    // An owner hands out its own facets, kept or new.
+                    let own_facet = rows
+                        .facets
+                        .get(&output)
+                        .is_some_and(|facet| facet.types.contains(&method.owner));
                     let taken = method.takes(tcx, &held, output, route);
                     let retained_service = self.is_service(&part)
                         && taken
@@ -435,6 +445,7 @@ impl<'tcx> Rules<'_, 'tcx> {
                         || (self.is_internal(&part) && taken)
                         || (owner_is_service
                             && !method.rooted
+                            && !own_facet
                             && (retained_service || new_service));
                     // What a value made in the method exposes is its own.
                     let nested = before

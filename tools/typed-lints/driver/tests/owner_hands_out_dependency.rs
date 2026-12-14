@@ -1,7 +1,7 @@
 //! The hand-out rules run by the driver, as cargo runs it, over the fixture
 //! package `fixtures/dependencies/`: `clippy::owner_hands_out_dependency`,
-//! `clippy::handle_not_from_its_owner` and `clippy::shared_state_outside_handle`
-//! each find what the lines of their sources mark, and nothing else, in the
+//! `clippy::handle_not_from_its_owner`, `clippy::shared_state_outside_handle`
+//! and `clippy::facet_keeps_more_than_its_owner` each find what the lines of their sources mark, and nothing else, in the
 //! crate the fixture depends on as in the fixture; a value of the earlier
 //! crate's type hands out what that type's methods hand out; and test code
 //! answers to none of them.
@@ -57,9 +57,14 @@ fn finds_what_owners_hand_out_and_nothing_else() {
     for (lint, marked) in [
         (
             "clippy::owner_hands_out_dependency",
-            &["dependencies/src/lib.rs", "dependencies/src/database.rs"][..],
+            &[
+                "dependencies/src/lib.rs",
+                "dependencies/src/database.rs",
+                "dependencies/src/facets.rs",
+            ][..],
         ),
         ("clippy::handle_not_from_its_owner", &["dependencies/src/handles.rs"]),
+        ("clippy::facet_keeps_more_than_its_owner", &["dependencies/src/facet_fields.rs"]),
         ("clippy::shared_state_outside_handle", &["dependencies/src/shared.rs"]),
     ] {
         assert_findings_marked(lint, &diagnostics, marked);
