@@ -16,15 +16,25 @@ impl StorageConnections {
     /// What the person needs to make a member's S3 access key in the provider's
     /// console.
     pub async fn guided_access_key(&self) -> Result<GuidedAccessKey, SyncError> {
-        let location = self.codes.location().await?.ok_or(SyncError::NoStorage)?;
-        let StorageConfig::S3 { bucket, .. } = &location else {
-            return Err(StorageFailure::InvalidConfiguration
-                .with_source("only S3 locations have member keys")
-                .into());
-        };
-        Ok(GuidedAccessKey {
-            bucket: bucket.clone(),
-            policy: coven_storage::providers::s3_member_policy(&location)?,
-        })
+        guided_steps(self.codes.location().await?)
     }
 }
+
+/// The console steps for a member key of the recorded `location`, which only
+/// an S3 location has.
+fn guided_steps(location: Option<StorageConfig>) -> Result<GuidedAccessKey, SyncError> {
+    let location = location.ok_or(SyncError::NoStorage)?;
+    let StorageConfig::S3 { bucket, .. } = &location else {
+        return Err(StorageFailure::InvalidConfiguration
+            .with_source("only S3 locations have member keys")
+            .into());
+    };
+    Ok(GuidedAccessKey {
+        bucket: bucket.clone(),
+        policy: coven_storage::providers::s3_member_policy(&location)?,
+    })
+}
+
+#[cfg(test)]
+#[path = "storage_admin_tests.rs"]
+mod tests;

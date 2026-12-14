@@ -1,20 +1,7 @@
-//! Guided console steps from the facade, and what a reset carries of an
-//! open invite (§20.10, §19.3).
+//! What a reset carries of an open invite (§19.3).
 use crate::tests::Network;
 use crate::*;
 use coven_storage::Storage;
-
-#[tokio::test]
-async fn guided_steps_fill_the_member_policy_for_this_stores_bucket() {
-    let network = Network::with_schema(CloudProvider::S3, vec![], vec![]).await;
-    let owner = &network.devices[0];
-    let guided = owner.handle.guided_access_key().await.unwrap();
-    let StorageConfig::S3 { bucket, .. } = owner.storage.config() else { panic!("S3 location") };
-    assert_eq!(guided.bucket, bucket);
-    let policy: serde_json::Value = serde_json::from_str(&guided.policy).unwrap();
-    assert_eq!(policy["Statement"][0]["Resource"], format!("arn:aws:s3:::{bucket}/*"));
-    network.close().await;
-}
 
 async fn reset_owner(network: &mut Network) {
     let owner = &network.devices[0];
