@@ -3,6 +3,48 @@
 use super::*;
 use coven_foundation::locks::lock_unpoisoned;
 
+impl attempt::Connects for StorageConnections {
+    type Held<'a> = tokio::sync::MutexGuard<'a, ConnectionState>;
+    type Coming = coven_sync::ConnectionComing;
+
+    fn coming(&self) -> Self::Coming {
+        self.files.expect_connection()
+    }
+
+    async fn hold(&self) -> Self::Held<'_> {
+        self.live.lock().await
+    }
+
+    /// The recorded location, or that of a setup past its point of no
+    /// return, which the attempt finishes (§11.6).
+    async fn location(&self) -> Result<Option<StorageConfig>, SyncError> {
+        if let Some(location) = self.codes.location().await? {
+            return Ok(Some(location));
+        }
+        if !self.setup_finishing() {
+            return Ok(None);
+        }
+        Ok(coven_sync::SetupJournal::running(&self.database)
+            .await?
+            .and_then(|journal| journal.location().cloned()))
+    }
+
+    fn is_connected(&self, held: &mut Self::Held<'_>) -> bool {
+        matches!(&**held, ConnectionState::Active(_))
+    }
+
+    async fn connect(&self, held: &mut Self::Held<'_>) -> Result<(), SyncError> {
+        StorageConnections::connect(self, held).await
+    }
+
+    async fn start_loop(&self, held: &mut Self::Held<'_>) -> Option<Result<(), SyncError>> {
+        match &**held {
+            ConnectionState::Active(connected) => Some(connected.sync_loop.start().await),
+            ConnectionState::Released | ConnectionState::Loaded(_) => None,
+        }
+    }
+}
+
 impl StorageConnections {
     /// Start the loop with the store keys this session holds. Without a
     /// connection, the first pass builds the provider client from custody's
@@ -20,21 +62,12 @@ impl StorageConnections {
         if let Some(key) = SequenceSync::missing_store_key(&self.database, &keys).await? {
             return Err(SyncError::KeyUnavailable { audience: coven_merge::Audience::Store, key });
         }
-        let previous = {
-            let mut attempts = lock_unpoisoned(&self.attempts);
-            if attempts.as_ref().is_some_and(|attempt| {
-                attempt.epoch == self.epoch.load(Ordering::SeqCst) && !attempt.task.is_finished()
-            }) {
-                return Ok(());
-            }
-            attempts.take()
-        };
-        if let Some(previous) = previous {
-            previous.task.ended().await;
+        if self.attempts.under_way().await {
+            return Ok(());
         }
         let live = self.live.lock().await;
         if let ConnectionState::Active(connected) = &*live {
-            self.epoch.fetch_add(1, Ordering::SeqCst);
+            self.attempts.supersede();
             return connected.sync_loop.start().await;
         }
         // Credentials may have been entered since the store opened without
@@ -48,259 +81,8 @@ impl StorageConnections {
         if !finishing && !self.configured.load(Ordering::SeqCst) {
             return Ok(());
         }
-        let epoch = self.epoch.fetch_add(1, Ordering::SeqCst) + 1;
-        // The attempt is the start of the first pass: retries wait for it.
-        self.waits.sync_started().await?;
-        self.start_attempt(epoch);
+        self.attempts.begin(self.clone()).await?;
         Ok(())
-    }
-
-    /// The connection attempt panicked with `bug`, which has gone to the
-    /// store's bug sink: the last pass is recorded failed with it, sync
-    /// stops, and the retries waiting, those the attempt took among them,
-    /// are answered with it as `SyncError::WorkerFailed` (E15).
-    pub(super) async fn attempt_panicked(&self, bug: crate::task::Bug) {
-        #[expect(
-            clippy::let_underscore_must_use,
-            reason = "the attempt has ended either way; a bug has gone to the sink, and any other failed write has failed the handle, which reports it"
-        )]
-        let _ = self.shown(LastPass::failed(SyncError::WorkerFailed(bug.clone()))).await;
-        if let Err(error) = self.waits.sync_panicked(bug).await {
-            tracing::debug!(
-                "stopping sync after the attempt's panic failed: {}",
-                self.reported(error)
-            );
-        }
-    }
-
-    /// Build the started loop's first client, retrying under the connection
-    /// backoff until it connects or stopping is requested. Each attempt is
-    /// the start of a pass: a failed one answers the retries it took, and a
-    /// connected one leaves them to the loop's first pass (IO `RetryAnswer`).
-    pub(super) async fn connect_started(self: Arc<Self>, epoch: u64, parks: coven_sync::Parks) {
-        let _running = parks.running();
-        let superseded = || self.epoch.load(Ordering::SeqCst) != epoch;
-        let mut rearmed = self.waits.rearmed();
-        let mut retry = match coven_sync::ConnectionRetry::open(&self.database).await {
-            Ok(retry) => retry,
-            Err(error) => {
-                return self.give_up(coven_sync::connection_failure(self.reported(error))).await
-            }
-        };
-        let held = retry.held(&self.waits);
-        if let Err(error) = self.waits.holds(held).await {
-            return self.give_up(coven_sync::connection_failure(self.reported(error))).await;
-        }
-        if let Some(failure) = held {
-            if self.shown(failure.clone().into()).await.is_err() {
-                return self.stopped().await;
-            }
-        }
-        loop {
-            // Register before I/O: stop may arrive while the request is in flight.
-            let stopped = self.stopped.notified();
-            tokio::pin!(stopped);
-            stopped.as_mut().enable();
-            if superseded() {
-                break;
-            }
-            // The upload worker's panic halted sync: the attempt ends as on
-            // its own panic (E15).
-            if let Some(bug) = self.waits.halted() {
-                return self.attempt_panicked(bug).await;
-            }
-            // The app's network report ends a wait for the network, and the
-            // person's retry any wait (§6.7).
-            if let Err(error) =
-                self.waits.end_reported_waits(coven_sync::NetworkOwner::Connection).await
-            {
-                return self.give_up(coven_sync::connection_failure(self.reported(error))).await;
-            }
-            // The cooldown's end changes what the person's retry would do,
-            // even while the connection's backoff still holds. Taken before
-            // the write below, so a cooldown that ends after it wakes the
-            // attempt to write that.
-            let cooldown = self.waits.cooldown_wake();
-            // A held pass answers the retries acted on at once, and a
-            // cooldown that ended is written.
-            if let Err(error) = self.waits.answer_held(retry.held(&self.waits)).await {
-                return self.give_up(coven_sync::connection_failure(self.reported(error))).await;
-            }
-            let previous = match self.database.retry_wait(coven_database::RetrySubject::Sync).await
-            {
-                Ok(wait) => wait,
-                Err(error) => {
-                    return self.give_up(coven_sync::connection_failure(self.reported(error))).await
-                }
-            };
-            if retry.held(&self.waits).is_some()
-                || !self.waits.due(coven_database::RetrySubject::Sync, previous.as_ref())
-            {
-                let wake =
-                    self.waits.next_wake(|subject| *subject == coven_database::RetrySubject::Sync);
-                tokio::select! {
-                    biased;
-                    never = parks.polling() => match never {},
-                    () = async { if let Some(wake) = wake { wake.await } else { std::future::pending().await } } => {}
-                    () = async { if let Some(cooldown) = cooldown { cooldown.await } else { std::future::pending().await } } => {}
-                    () = stopped => {}
-                    _ = self.waits.halt() => {}
-                    changed = rearmed.changed() => if changed.is_err() { return self.stopped().await },
-                    never = parks.parked() => match never {},
-                }
-                continue;
-            }
-            let mut live = self.live.lock().await;
-            if superseded() {
-                break;
-            }
-            // The attempt begins only as the retry effect's row lets it: a
-            // cooldown that began since the plan holds it, and it plans
-            // again.
-            let requests = match self.waits.begin_pass().await {
-                Ok(Some(requests)) => requests,
-                Ok(None) => continue,
-                Err(error) => {
-                    return self.give_up(coven_sync::connection_failure(self.reported(error))).await
-                }
-            };
-            // Location identifies the provider even if decoding or reading its
-            // credentials fails. A location read itself is a local disk failure.
-            let connection_version = self.waits.connection_version();
-            // A call that needed the connection made it while the attempt
-            // waited for the lock: the attempt starts its loop.
-            let result = match self.connecting_location().await {
-                Ok(Some(_)) if matches!(&*live, ConnectionState::Active(_)) => Ok(()),
-                Ok(Some(location)) => self.connect(&mut live).await.map_err(|error| {
-                    let reason = error.pending_reason(location.provider());
-                    (error, reason)
-                }),
-                Ok(None) => Err((SyncError::NoStorage, PendingReason::NoStorage)),
-                Err(error) => {
-                    let (failure, source) = error.into_shared();
-                    Err((SyncError::Failed { failure, source }, PendingReason::Failed(failure)))
-                }
-            };
-            match result {
-                // The stop or close that superseded the attempt waits for
-                // it, then releases what it connected.
-                Ok(()) if superseded() => {
-                    requests.answer(&coven_sync::RetryOutcome::NotSyncing);
-                    return;
-                }
-                Ok(()) => {
-                    if let Err(error) = self.waits.return_requests(requests).await {
-                        return self
-                            .give_up(coven_sync::connection_failure(self.reported(error)))
-                            .await;
-                    }
-                    if let ConnectionState::Active(connected) = &*live {
-                        if let Err(error) = connected.sync_loop.start().await {
-                            #[expect(
-                                clippy::let_underscore_must_use,
-                                reason = "the attempt ends either way; a bug has gone to the sink, and any other failed write has failed the handle, which reports it"
-                            )]
-                            let _ = self
-                                .shown(coven_sync::connection_failure(self.reported(error)).into())
-                                .await;
-                        }
-                    } else {
-                        // Connecting installs the connection's loop; without
-                        // one, nothing plans the returned retries.
-                        self.stopped().await;
-                    }
-                    return;
-                }
-                Err((error, reason)) => {
-                    let error = self.reported(error);
-                    let failed = retry
-                        .failed(
-                            &self.database,
-                            &self.waits,
-                            reason,
-                            connection_version,
-                            error,
-                            coven_sync::connection_failure,
-                        )
-                        .await;
-                    drop(live);
-                    match failed {
-                        Ok(failure) => {
-                            // What a retry would do changes with the failure
-                            // before the person hears it or the row records
-                            // it.
-                            if let Err(error) = self.waits.holds(retry.held(&self.waits)).await {
-                                let error = self.reported(error);
-                                return requests.answer(
-                                    &coven_sync::PassFailure::Failed { error: error.into() }.into(),
-                                );
-                            }
-                            requests.answer(&failure.clone().into());
-                            if superseded() {
-                                break;
-                            }
-                            if self.shown(failure.into()).await.is_err() {
-                                return self.stopped().await;
-                            }
-                        }
-                        Err(failure) => {
-                            // Sync stops before the person hears why.
-                            self.give_up(failure.clone()).await;
-                            return requests.answer(&failure.into());
-                        }
-                    }
-                }
-            }
-        }
-        // Superseded: the stop or close that did so says sync isn't
-        // running, and stopping records the location, once this ends.
-    }
-
-    /// Where a connection attempt connects: the recorded location, or that
-    /// of a setup past its point of no return, which it finishes (§11.6).
-    async fn connecting_location(&self) -> Result<Option<StorageConfig>, SyncError> {
-        if let Some(location) = self.codes.location().await? {
-            return Ok(Some(location));
-        }
-        if !self.setup_finishing() {
-            return Ok(None);
-        }
-        Ok(coven_sync::SetupJournal::running(&self.database)
-            .await?
-            .and_then(|journal| journal.location().cloned()))
-    }
-
-    /// `error`, once a bug it carries has gone to the store's bug sink:
-    /// nobody waits for the attempt, so its failures reach no caller (E15).
-    fn reported(&self, error: impl Into<SyncError>) -> SyncError {
-        crate::task::reported(self.database.bugs().as_ref(), error.into())
-    }
-
-    /// Write how the attempt failed as the last pass. The attempt writes on
-    /// its own, so a bug its write fails on goes to the store's bug sink;
-    /// any other failed write has failed the handle (E15).
-    async fn shown(&self, failure: LastPass) -> Result<(), SyncError> {
-        self.show(failure).await.map_err(|error| self.reported(error))
-    }
-
-    /// An attempt that cannot go on shows why; no pass follows it.
-    async fn give_up(&self, failure: coven_sync::PassFailure) {
-        #[expect(
-            clippy::let_underscore_must_use,
-            reason = "the attempt ends either way; a bug has gone to the sink, and any other failed write has failed the handle, which reports it"
-        )]
-        let _ = self.shown(failure.into()).await;
-        self.stopped().await;
-    }
-
-    /// No connection plans after an attempt ends: the waiting retries hear
-    /// so. A failed write has answered them with its failure, and its bug
-    /// has gone to the sink or it has failed the handle, so the attempt ends
-    /// either way.
-    async fn stopped(&self) {
-        if let Err(error) = self.waits.sync_stopped().await {
-            tracing::debug!("stopping sync failed: {}", self.reported(error));
-        }
     }
 
     /// Stop after the active pass and transfers, release the provider
@@ -315,13 +97,7 @@ impl StorageConnections {
         let owner = self.clone();
         let stopping = async move {
             let _call = owner.lock_calls().await;
-            owner.epoch.fetch_add(1, Ordering::SeqCst);
-            let stopped = owner.waits.sync_stopped().await;
-            owner.stopped.notify_waiters();
-            let attempt = lock_unpoisoned(&owner.attempts).take();
-            if let Some(attempt) = attempt {
-                attempt.task.ended().await;
-            }
+            let stopped = owner.attempts.end().await;
             let released = owner.release(&mut *owner.live.lock().await).await;
             let published = owner.publish_released(released).await;
             stopped.map_err(SyncError::from).and(published)
@@ -363,13 +139,7 @@ impl StorageConnections {
         self.files.closing();
         // A sharing job being followed stops here; the next open resumes it.
         self.dropbox.close().await;
-        self.epoch.fetch_add(1, Ordering::SeqCst);
-        let stopped = self.waits.sync_stopped().await;
-        self.stopped.notify_waiters();
-        let attempts = lock_unpoisoned(&self.attempts).take();
-        if let Some(attempts) = attempts {
-            attempts.task.ended().await;
-        }
+        let stopped = self.attempts.end().await;
         let _call = self.lock_calls().await;
         let released = self.release(&mut *self.live.lock().await).await;
         self.expiry.close().await;
@@ -443,11 +213,7 @@ impl StorageConnections {
     /// been seen.
     pub async fn parked(&self) {
         self.expiry.parked_from_now().await;
-        let attempt =
-            lock_unpoisoned(&self.attempts).as_ref().map(|attempt| attempt.parks.parked_from_now());
-        if let Some(attempt) = attempt {
-            attempt.await;
-        }
+        self.attempts.parked().await;
         let sync = lock_unpoisoned(&self.control).as_ref().map(|control| control.parked_from_now());
         if let Some(sync) = sync {
             sync.await;

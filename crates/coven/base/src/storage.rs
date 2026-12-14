@@ -103,15 +103,6 @@ enum ConnectionState {
     Active(Live),
 }
 
-struct ConnectionAttempt {
-    epoch: u64,
-    task: crate::task::OwnedTask,
-    /// Each time the attempt has taken everything that can wake its
-    /// backoff and waits.
-    #[cfg(any(test, feature = "test-utils"))]
-    parks: coven_sync::Parks,
-}
-
 /// A store's storage connection, if any, and what connects, sets up and changes
 /// it.
 pub struct StorageConnections {
@@ -147,13 +138,8 @@ pub struct StorageConnections {
     /// Whether custody held storage credentials when last recorded: start
     /// connects only then, without reading custody before the first attempt.
     configured: AtomicBool,
-    /// Changed by a new start, stop or close: a connection attempt or a
-    /// queued stop acts only while no later request has superseded it.
-    epoch: AtomicU64,
-    /// Wakes a connection attempt's backoff when stopping is requested.
-    stopped: tokio::sync::Notify,
-    /// The started loop's connection attempts, awaited when closing.
-    attempts: std::sync::Mutex<Option<ConnectionAttempt>>,
+    /// The started loop's connection attempts.
+    attempts: Arc<attempt::ConnectionAttempts>,
     device: DeviceId,
     ids: IdSourceRef,
     clock: ClockRef,
@@ -226,6 +212,7 @@ impl StorageConnections {
             clock.clone(),
             clients.clone(),
         ));
+        let attempts = Arc::new(attempt::ConnectionAttempts::new(database.clone(), waits.clone()));
         Self {
             codes,
             expiry,
@@ -250,9 +237,7 @@ impl StorageConnections {
             }),
             control: std::sync::Mutex::new(None),
             configured: AtomicBool::new(configured),
-            epoch: AtomicU64::new(0),
-            stopped: tokio::sync::Notify::new(),
-            attempts: std::sync::Mutex::new(None),
+            attempts,
             device,
             ids,
             clock,

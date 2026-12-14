@@ -115,15 +115,12 @@ async fn detect_recorded(
     waits: &SetupWaits,
 ) -> Result<S3Detection, StorageSetupError> {
     let earlier = DetectionRecord::at(database, config).await.map_err(setup_error)?;
-    let record = DetectionRecord::start(database, config, run)
-        .await
-        .map_err(setup_error)?;
+    let record = DetectionRecord::start(database, config, run).await.map_err(setup_error)?;
     let runs = S3DetectionRuns {
         run: record.run(),
         earlier: earlier.iter().map(DetectionRecord::run).collect(),
     };
-    let detected =
-        connector.detect_s3(config.clone(), credentials, store, &runs, waits).await;
+    let detected = connector.detect_s3(config.clone(), credentials, store, &runs, waits).await;
     let ended = async {
         for record in earlier.iter().chain([&record]) {
             if detected.cleaned.contains(&record.run()) {
