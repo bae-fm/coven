@@ -8,10 +8,6 @@ use coven_storage::ProviderAuth;
 use coven_sync::SessionSignIn;
 use std::sync::Arc;
 
-/// The sign-in a store's app completed and setup hasn't published yet, if
-/// any.
-pub(crate) type PendingSignIn = tokio::sync::Mutex<Option<Arc<SessionSignIn>>>;
-
 /// A held sign-in serves only its own provider; another needs a new sign-in.
 pub fn check_provider(held: &SessionSignIn, provider: CloudProvider) -> Result<(), OAuthError> {
     if held.provider() != provider {

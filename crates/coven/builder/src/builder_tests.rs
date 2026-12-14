@@ -283,6 +283,7 @@ async fn app_reopening_resumes_operations_and_files_using_one_storage_capability
 
 mod recovery {
     use super::*;
+    use crate::tests::ConfigureSignIn;
 
     fn recovery_tables() -> Vec<SyncedTable> {
         vec![SyncedTable::new("notes", RowIdentity::SharedKey)]

@@ -1,4 +1,5 @@
 use super::*;
+use crate::tests::ConfigureSignIn;
 pub(super) use crate::tests::{carol_joins, join_with_response};
 use coven_database::LoadStep;
 use coven_foundation::clock::FixedClock;

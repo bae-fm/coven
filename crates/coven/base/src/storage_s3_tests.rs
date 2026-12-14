@@ -2,7 +2,7 @@
 //! ends once its leftovers are gone (§20.7).
 
 use super::*;
-use crate::storage::attempt::tests::TestStore;
+use crate::test_support::TestStore;
 use coven_foundation::id_source::DeviceId;
 use coven_foundation::id_source::SequentialIds;
 use coven_storage::providers::StorageConnector;

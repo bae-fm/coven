@@ -1,35 +1,29 @@
-//! Folder choices borrow the pending sign-in without publishing credentials or settings.
+//! Folder choices borrow the kept sign-in without publishing credentials or settings.
 
+use super::sign_in::StorageSignIn;
 use super::*;
-use crate::authentication::PendingSignIn;
 use coven_storage::providers::StorageFolder;
 use coven_storage::Cooldown;
 
-/// The folders the pending sign-in can set a store up in (§20.2). Each call
-/// refuses before any request unless a sign-in with its provider is pending.
+/// The folders the kept sign-in can set a store up in (§20.2). Each call
+/// refuses before any request unless a sign-in with its provider is kept.
 pub(super) struct FolderChoices {
     connector: Arc<dyn StorageConnector>,
-    sign_in: Arc<PendingSignIn>,
+    sign_in: Arc<StorageSignIn>,
     cooldown: Arc<dyn Cooldown>,
 }
 
 impl FolderChoices {
     pub(super) fn new(
         connector: Arc<dyn StorageConnector>,
-        sign_in: Arc<PendingSignIn>,
+        sign_in: Arc<StorageSignIn>,
         cooldown: Arc<dyn Cooldown>,
     ) -> Self {
         Self { connector, sign_in, cooldown }
     }
 
-    async fn auth(&self, provider: CloudProvider) -> Result<ProviderAuth, StorageSetupError> {
-        let held = self.sign_in.lock().await;
-        let sign_in = held.as_ref().ok_or(OAuthError::Reauthorize(provider))?;
-        crate::authentication::held_auth(sign_in, provider)
-    }
-
     async fn onedrive_root(&self) -> Result<StorageFolder, StorageSetupError> {
-        let auth = self.auth(CloudProvider::OneDrive).await?;
+        let auth = self.sign_in.held_auth(CloudProvider::OneDrive).await?;
         Ok(self.connector.onedrive_root(auth, self.cooldown.clone()).await?)
     }
 
@@ -37,7 +31,7 @@ impl FolderChoices {
         &self,
         parent: &StorageConfig,
     ) -> Result<Vec<StorageFolder>, StorageSetupError> {
-        let auth = self.auth(CloudProvider::OneDrive).await?;
+        let auth = self.sign_in.held_auth(CloudProvider::OneDrive).await?;
         Ok(self.connector.onedrive_folders(parent, auth, self.cooldown.clone()).await?)
     }
 
@@ -46,12 +40,12 @@ impl FolderChoices {
         parent: &StorageConfig,
         name: &str,
     ) -> Result<StorageFolder, StorageSetupError> {
-        let auth = self.auth(CloudProvider::OneDrive).await?;
+        let auth = self.sign_in.held_auth(CloudProvider::OneDrive).await?;
         Ok(self.connector.create_onedrive_folder(parent, name, auth, self.cooldown.clone()).await?)
     }
 
     async fn dropbox_shared_folders(&self) -> Result<Vec<StorageFolder>, StorageSetupError> {
-        let auth = self.auth(CloudProvider::Dropbox).await?;
+        let auth = self.sign_in.held_auth(CloudProvider::Dropbox).await?;
         Ok(self.connector.dropbox_shared_folders(auth, self.cooldown.clone()).await?)
     }
 }

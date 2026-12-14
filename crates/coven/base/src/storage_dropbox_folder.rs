@@ -4,8 +4,8 @@
 //! later call or the next open goes on from the journal. None of it holds
 //! the store's call lock: a close stops it.
 
+use super::sign_in::StorageSignIn;
 use super::*;
-use crate::authentication::PendingSignIn;
 use coven_crypto::custody::StoreKeychain;
 use coven_database::StoreDatabase;
 use coven_foundation::clock::ClockRef;
@@ -33,11 +33,9 @@ pub(super) struct DropboxFolders {
     keychain: Arc<StoreKeychain>,
     connector: Arc<dyn StorageConnector>,
     /// The session's sign-in, which a new folder is made with.
-    authentication: Arc<PendingSignIn>,
+    sign_in: Arc<StorageSignIn>,
     cooldown: Arc<dyn Cooldown>,
     clock: ClockRef,
-    /// The app's clients, which refresh a kept sign-in.
-    clients: Option<OAuthExchange>,
     stops: tokio::sync::watch::Sender<Stops>,
     /// Held shared by each piece of work while it runs, and alone by what
     /// stops them all.
@@ -61,19 +59,17 @@ impl DropboxFolders {
         database: StoreDatabase,
         keychain: Arc<StoreKeychain>,
         connector: Arc<dyn StorageConnector>,
-        authentication: Arc<PendingSignIn>,
+        sign_in: Arc<StorageSignIn>,
         cooldown: Arc<dyn Cooldown>,
         clock: ClockRef,
-        clients: Option<OAuthExchange>,
     ) -> Self {
         Self {
             database,
             keychain,
             connector,
-            authentication,
+            sign_in,
             cooldown,
             clock,
-            clients,
             stops: tokio::sync::watch::channel(Stops::default()).0,
             running: Default::default(),
             names: Default::default(),
@@ -154,12 +150,7 @@ impl DropboxFolders {
         let (owner, name) = (self.clone(), name.to_owned());
         let creating = async move {
             let work = async {
-                let auth = {
-                    let held = owner.authentication.lock().await;
-                    let provider = CloudProvider::Dropbox;
-                    let sign_in = held.as_ref().ok_or(OAuthError::Reauthorize(provider))?;
-                    crate::authentication::held_auth(sign_in, provider)?
-                };
+                let auth = owner.sign_in.held_auth(CloudProvider::Dropbox).await?;
                 let one = owner.name_lock(&name);
                 let _one = one.lock().await;
                 Box::pin(owner.make_folder(&name, auth)).await
@@ -429,7 +420,7 @@ impl DropboxFolders {
         let StorageCredentials::OAuth(tokens) = decoded else {
             return Err(resume_bug("a folder's kept sign-in is not an OAuth sign-in"));
         };
-        let sign_in = SessionSignIn::new(tokens, self.clients.clone());
+        let sign_in = self.sign_in.session(tokens);
         let auth = crate::authentication::held_auth(&sign_in, CloudProvider::Dropbox)?;
         // The account says whose job the kept sign-in can follow. Offline as
         // the store opens, it is asked again on the backoff of §6.7.

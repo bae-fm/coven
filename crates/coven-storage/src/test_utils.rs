@@ -22,6 +22,10 @@ mod provider_api_fake;
 use memory_upload::Pending;
 pub use provider_api_fake::{ProviderApiFake, Reply};
 
+#[path = "sign_in_fake.rs"]
+mod sign_in_fake;
+pub use sign_in_fake::{Held, Presenter, SignIn, TokenServerState};
+
 #[path = "memory_reads.rs"]
 mod memory_reads;
 pub use memory_reads::BodyFailure;

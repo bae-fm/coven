@@ -1,6 +1,5 @@
 //! Application storage setup, credential custody and connection control.
 
-use crate::authentication::PendingSignIn;
 use crate::{
     error::{setup_error, unlock_error},
     *,
@@ -19,7 +18,7 @@ use coven_sync::{
 use std::{
     future::Future,
     sync::{
-        atomic::{AtomicBool, AtomicU64, Ordering},
+        atomic::{AtomicU64, Ordering},
         Arc,
     },
 };
@@ -63,24 +62,6 @@ pub struct AccessKeyUsed {
 /// Where a setup call reports its steps, for the handle to forward to the app.
 pub type SetupProgress = tokio::sync::watch::Sender<Option<Progress<StorageSetupStep>>>;
 
-/// Record, as a store opens, whether a storage location is recorded here
-/// and its credentials held, and, for a store joining or restoring read to
-/// its end, when sync finished (E5); then end each invite whose lifetime
-/// ended while it was closed (§13.2). Opening records them before the
-/// handle exists, so no app reads a location missing, or an invite that has
-/// expired.
-pub async fn record_opened(
-    database: &coven_database::StoreDatabase,
-    clock: &ClockRef,
-    location: coven_database::RecordedLocation<StorageConfig>,
-    finished: Option<std::time::SystemTime>,
-) -> Result<(), SyncError> {
-    coven_sync::record_location(database, location, finished).await?;
-    coven_sync::InviteExpiry::opened(database, clock.now()).await.map_err(SyncError::from)?;
-    // No screen shows a pairing a closed handle or a crash left.
-    coven_sync::pairings_opened(database).await.map_err(SyncError::from)
-}
-
 /// A read-only handle publishes nothing.
 pub struct NoPublications;
 
@@ -114,7 +95,6 @@ pub struct StorageConnections {
     identity: Arc<KeySession<MemberIdentity>>,
     /// The person's entries, for each connection's sequence owner.
     person: Arc<PersonEntries>,
-    credentials: Arc<DeviceCredentials>,
     /// The sequence state whose gate every connection publishes through.
     state: Arc<SequenceState>,
     directory: StoreDir,
@@ -122,20 +102,16 @@ pub struct StorageConnections {
     transfers: Arc<coven_storage::TransferBudget>,
     keys: std::sync::Mutex<Option<Arc<KeySession<StoreKeyring>>>>,
     connector: Arc<dyn StorageConnector>,
-    oauth: Option<OAuthFlow>,
-    /// The app's clients, which refresh a session sign-in.
-    clients: Option<OAuthExchange>,
-    /// The latest sign-in, held for this session until setup publishes it.
-    authentication: Arc<PendingSignIn>,
+    /// The session's sign-in, until setup publishes it.
+    sign_in: Arc<sign_in::StorageSignIn>,
     /// The folders that sign-in can set the store up in.
     folders: folders::FolderChoices,
     /// The connection, if any; held while it changes or works.
     live: tokio::sync::Mutex<ConnectionState>,
     /// The connection's loop, for requests that return at once.
     control: std::sync::Mutex<Option<SyncLoop>>,
-    /// Whether custody held storage credentials when last recorded: start
-    /// connects only then, without reading custody before the first attempt.
-    configured: AtomicBool,
+    /// The location's record, which says whether starting connects.
+    location: location::LocationRecord,
     /// The started loop's connection attempts.
     attempts: Arc<attempt::ConnectionAttempts>,
     device: DeviceId,
@@ -149,18 +125,10 @@ pub struct StorageConnections {
     /// follows a failed close.
     #[cfg(any(test, feature = "test-utils"))]
     close_failure: std::sync::Mutex<Option<SyncError>>,
-    /// This store's device-only entries, where a setup keeps its own
-    /// credentials until it finishes (§11.6).
-    keychain: Arc<coven_crypto::custody::StoreKeychain>,
     /// The new Dropbox folders being made, which hold no call lock (§20.3).
     dropbox: Arc<dropbox_folder::DropboxFolders>,
-    /// Where this session's storage setup stands (E5).
-    setup: std::sync::Mutex<setup::SetupRun>,
-    /// Wakes a setup checking the provider when the app cancels it.
-    setup_cancelled: tokio::sync::Notify,
-    /// What the next setup does at one of its stops, for a test.
-    #[cfg(any(test, feature = "test-utils"))]
-    setup_hook: std::sync::Mutex<Option<setup::SetupHook>>,
+    /// This session's storage setup: where it stands and its journal (E5).
+    runs: Arc<setup_run::SetupRuns>,
 }
 
 impl StorageConnections {
@@ -189,18 +157,19 @@ impl StorageConnections {
         ids: IdSourceRef,
         clock: ClockRef,
     ) -> Self {
-        let authentication = Arc::new(PendingSignIn::new(authentication));
+        let sign_in = Arc::new(sign_in::StorageSignIn::new(oauth, clients, authentication));
         let folders =
-            folders::FolderChoices::new(connector.clone(), authentication.clone(), waits.clone());
+            folders::FolderChoices::new(connector.clone(), sign_in.clone(), waits.clone());
         let dropbox = Arc::new(dropbox_folder::DropboxFolders::new(
             database.clone(),
             keychain.clone(),
             connector.clone(),
-            authentication.clone(),
+            sign_in.clone(),
             waits.clone(),
             clock.clone(),
-            clients.clone(),
         ));
+        let runs = Arc::new(setup_run::SetupRuns::new(database.clone(), keychain, setup_finishing));
+        let location = location::LocationRecord::new(database.clone(), credentials, configured);
         let attempts = Arc::new(attempt::ConnectionAttempts::new(database.clone(), waits.clone()));
         Self {
             codes,
@@ -208,23 +177,20 @@ impl StorageConnections {
             files,
             identity,
             person,
-            credentials,
             state,
             directory,
             waits,
             transfers,
             keys: std::sync::Mutex::new(Some(keys)),
             connector,
-            oauth,
-            clients,
-            authentication,
+            sign_in,
             folders,
             live: tokio::sync::Mutex::new(match storage {
                 Some(storage) => ConnectionState::Loaded(storage),
                 None => ConnectionState::Released,
             }),
             control: std::sync::Mutex::new(None),
-            configured: AtomicBool::new(configured),
+            location,
             attempts,
             device,
             ids,
@@ -234,15 +200,8 @@ impl StorageConnections {
             call_waits: tokio::sync::watch::channel(0).0,
             #[cfg(any(test, feature = "test-utils"))]
             close_failure: std::sync::Mutex::new(None),
-            keychain,
             dropbox,
-            setup: std::sync::Mutex::new(match setup_finishing {
-                true => setup::SetupRun::Finishing,
-                false => setup::SetupRun::Idle,
-            }),
-            setup_cancelled: tokio::sync::Notify::new(),
-            #[cfg(any(test, feature = "test-utils"))]
-            setup_hook: std::sync::Mutex::new(None),
+            runs,
         }
     }
 
@@ -265,26 +224,6 @@ impl StorageConnections {
     /// returns.
     pub async fn show(&self, failure: LastPass) -> Result<(), SyncError> {
         failure.record(&self.database).await.map_err(SyncError::from)
-    }
-
-    /// Write whether a storage location is recorded here and custody holds
-    /// its credentials, and keep whether starting connects (E5). `finished`,
-    /// for setup, is when it read the store to its end. A failed write has
-    /// failed the store's handle with its cause, which the caller returns.
-    pub(crate) async fn record_location(
-        &self,
-        location: coven_database::RecordedLocation<StorageConfig>,
-        finished: Option<std::time::SystemTime>,
-    ) -> Result<(), SyncError> {
-        self.configured.store(location.is_connected(), Ordering::SeqCst);
-        coven_sync::record_location(&self.database, location, finished).await
-    }
-
-    /// Record the location as custody holds it now, as `record_location`
-    /// does: after credentials change, or a connection is released.
-    pub(crate) async fn record_custody(&self) -> Result<(), SyncError> {
-        let location = self.credentials.location()?;
-        self.record_location(location, None).await
     }
 
     /// The storage location recorded for the store, if setup has recorded one.
@@ -472,7 +411,7 @@ impl StorageConnections {
     /// what recorded detection runs left there (§20.7), or finish the setup
     /// a crash cut past its point of no return (§11.6).
     async fn connect(&self, live: &mut ConnectionState) -> Result<(), SyncError> {
-        if self.setup_finishing() {
+        if self.runs.setup_finishing() {
             if let Some(journal) = coven_sync::SetupJournal::running(&self.database).await? {
                 return self.resume_setup(live, journal).await;
             }
@@ -522,10 +461,7 @@ impl StorageConnections {
     /// until setup publishes it.
     pub async fn authenticate(&self, access: OAuthAccess) -> Result<(), StorageSetupError> {
         let _call = self.lock_open().await?;
-        let flow = self.oauth.as_ref().ok_or(OAuthError::Unavailable(access.provider()))?;
-        let tokens = flow.authenticate(access).await?;
-        *self.authentication.lock().await = Some(SessionSignIn::new(tokens, self.clients.clone()));
-        Ok(())
+        self.sign_in.authenticate(access).await
     }
 
     /// Set up `storage`, an account signed in with OAuth, as the store's location,
@@ -535,7 +471,7 @@ impl StorageConnections {
         storage: StorageConfig,
         progress: SetupProgress,
     ) -> Result<StorageSetup, StorageSetupError> {
-        let call = self.start_setup()?;
+        let call = self.runs.start_setup()?;
         self.call(move |owner| async move {
             let mut progress = ProgressReport::new(progress, owner.clock.clone());
             let waits = SetupWaits::default();
@@ -544,48 +480,58 @@ impl StorageConnections {
                 return Err(OAuthError::Unavailable(provider).into());
             }
             owner.check_location(&storage).await?;
-            let mut held = owner.authentication.lock().await;
-            let (auth, sign_in) = match held.as_ref() {
-                Some(sign_in) => {
-                    let auth = crate::authentication::held_auth(sign_in, provider)?;
-                    (auth, Some(sign_in.clone()))
-                }
-                None => {
-                    let data = owner
-                        .codes
-                        .connection()
-                        .await
-                        .map_err(setup_error)?
-                        .ok_or(OAuthError::Reauthorize(provider))?;
-                    if data.location.provider() != provider {
-                        return Err(OAuthError::Reauthorize(provider).into());
-                    }
-                    (owner.codes.provider_auth(data.credentials), None)
-                }
-            };
-            let journal = owner.begin_setup(call, &auth.credentials()).await?;
-            let setup = owner.run_setup(journal, async |journal| {
-                owner
-                    .check_new_location(journal, &storage, auth.clone(), &waits, &mut progress)
-                    .await?;
-                let (connector, cooldown) = (owner.connector.as_ref(), &owner.waits);
-                let (location, signed_in) = (&storage, &auth);
-                let reading = waits.resend(owner.clock.as_ref(), move || {
-                    crate::authentication::label_location(
-                        connector,
-                        location.clone(),
-                        signed_in.clone(),
-                        cooldown.clone(),
-                    )
-                });
-                let storage =
-                    setup_step::single(&mut progress, StorageSetupStep::ReadingAccount, reading)
+            let sign_in = owner.sign_in.clone();
+            sign_in
+                .setup(provider, async move |held| {
+                    let (auth, sign_in) = match held {
+                        Some((auth, sign_in)) => (auth, Some(sign_in)),
+                        None => {
+                            let data = owner
+                                .codes
+                                .connection()
+                                .await
+                                .map_err(setup_error)?
+                                .ok_or(OAuthError::Reauthorize(provider))?;
+                            if data.location.provider() != provider {
+                                return Err(OAuthError::Reauthorize(provider).into());
+                            }
+                            (owner.codes.provider_auth(data.credentials), None)
+                        }
+                    };
+                    let journal = owner.begin_setup(call, &auth.credentials()).await?;
+                    let setup = owner.run_setup(journal, async |journal| {
+                        owner
+                            .check_new_location(
+                                journal,
+                                &storage,
+                                auth.clone(),
+                                &waits,
+                                &mut progress,
+                            )
+                            .await?;
+                        let (connector, cooldown) = (owner.connector.as_ref(), &owner.waits);
+                        let (location, signed_in) = (&storage, &auth);
+                        let reading = waits.resend(owner.clock.as_ref(), move || {
+                            crate::authentication::label_location(
+                                connector,
+                                location.clone(),
+                                signed_in.clone(),
+                                cooldown.clone(),
+                            )
+                        });
+                        let storage = setup_step::single(
+                            &mut progress,
+                            StorageSetupStep::ReadingAccount,
+                            reading,
+                        )
                         .await?;
-                owner.setup_connection(journal, storage, auth, sign_in, waits, &mut progress).await
-            });
-            let result = setup.await?;
-            held.take();
-            Ok(result)
+                        owner
+                            .setup_connection(journal, storage, auth, sign_in, waits, &mut progress)
+                            .await
+                    });
+                    setup.await
+                })
+                .await
         })
         .await
     }
@@ -598,7 +544,7 @@ impl StorageConnections {
         progress: SetupProgress,
     ) -> Result<StorageSetup, StorageSetupError> {
         let container = container.to_owned();
-        let call = self.start_setup()?;
+        let call = self.runs.start_setup()?;
         self.call(move |owner| async move {
             let mut progress = ProgressReport::new(progress, owner.clock.clone());
             let waits = SetupWaits::default();
@@ -803,12 +749,22 @@ pub use setup_step::StorageSetupStep;
 mod setup;
 #[cfg(any(test, feature = "test-utils"))]
 pub use setup::refused;
-pub use setup::settle_opened;
-pub use setup::SetupCancellation;
+
+#[path = "storage_setup_run.rs"]
+mod setup_run;
+pub use setup_run::settle_opened;
+pub use setup_run::SetupCancellation;
 #[cfg(any(test, feature = "test-utils"))]
-pub use setup::SetupHook;
+pub use setup_run::SetupHook;
 #[cfg(any(test, feature = "test-utils"))]
-pub use setup::SetupStop;
+pub use setup_run::SetupStop;
+
+#[path = "storage_sign_in.rs"]
+mod sign_in;
+
+#[path = "storage_location.rs"]
+mod location;
+pub use location::record_opened;
 
 #[path = "storage_admin.rs"]
 mod admin;

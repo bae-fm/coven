@@ -2,7 +2,7 @@
 //! connection, and taken by a retry when it is this creation's own (§20.3).
 
 use super::*;
-use crate::storage::attempt::tests::TestStore;
+use crate::test_support::TestStore;
 use coven_crypto::custody::{Keychain, StoreKeychain};
 use coven_foundation::clock::{within, SystemClock};
 use coven_foundation::id_source::SequentialIds;
@@ -18,7 +18,7 @@ const NAME: &str = "Household";
 struct Fixture {
     store: TestStore,
     keychain: Arc<StoreKeychain>,
-    authentication: Arc<PendingSignIn>,
+    sign_in: Arc<StorageSignIn>,
     fake: ProviderApiFake,
     folders: Arc<DropboxFolders>,
 }
@@ -30,10 +30,9 @@ impl Fixture {
         let keychain =
             Arc::new(StoreKeychain::new(Keychain::in_memory("dropbox-folders").unwrap(), store.id));
         let fake = ProviderApiFake::new().await;
-        let authentication = Arc::new(PendingSignIn::new(Some(signed_in(0))));
-        let folders =
-            folders(store.database.clone(), keychain.clone(), authentication.clone(), &fake.url);
-        Self { store, keychain, authentication, fake, folders }
+        let sign_in = Arc::new(StorageSignIn::new(None, None, Some(signed_in(0))));
+        let folders = folders(store.database.clone(), keychain.clone(), sign_in.clone(), &fake.url);
+        Self { store, keychain, sign_in, fake, folders }
     }
 
     /// The folder work of the store opening again: it reads the journal and
@@ -42,7 +41,7 @@ impl Fixture {
         let folders = folders(
             self.store.database.clone(),
             self.keychain.clone(),
-            self.authentication.clone(),
+            self.sign_in.clone(),
             &self.fake.url,
         );
         folders.resume(settle_opened_folders(&self.store.database, &self.keychain).await.unwrap());
@@ -74,7 +73,7 @@ impl Fixture {
 fn folders(
     database: StoreDatabase,
     keychain: Arc<StoreKeychain>,
-    authentication: Arc<PendingSignIn>,
+    sign_in: Arc<StorageSignIn>,
     api: &str,
 ) -> Arc<DropboxFolders> {
     let clock: ClockRef = Arc::new(SystemClock);
@@ -84,10 +83,9 @@ fn folders(
         database,
         keychain,
         Arc::new(connector),
-        authentication,
+        sign_in,
         Arc::new(NoCooldown),
         clock,
-        None,
     ))
 }
 
@@ -214,7 +212,7 @@ async fn the_next_open_resumes_the_journaled_job() {
     let folders = f.reopen().await;
     f.fake.drained().await;
     // Asking again gives the folder that job made, sharing nothing more.
-    *f.authentication.lock().await = Some(signed_in(1));
+    f.sign_in.keep(signed_in(1)).await;
     f.fake.expect(name_holds_shared_folder().token(1));
     f.fake.expect(account("dbid:ana").token(1));
     assert_eq!(folders.create(NAME).await.unwrap(), made());

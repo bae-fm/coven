@@ -1,5 +1,5 @@
 use super::*;
-use crate::tests::{held, last_pass, synced, wait_for_sent};
+use crate::tests::{held, last_pass, synced, wait_for_sent, ConfigureSignIn};
 use coven_crypto::custody::Passphrase;
 use coven_foundation::clock::FixedClock;
 use coven_storage::ObjectPath;

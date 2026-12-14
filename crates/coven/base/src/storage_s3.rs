@@ -18,7 +18,7 @@ impl StorageConnections {
     ) -> Result<StorageSetup, StorageSetupError> {
         require_s3(&storage)?;
         let credentials = S3Credentials { access_key_id, secret_access_key };
-        let call = self.start_setup()?;
+        let call = self.runs.start_setup()?;
         self.call(move |owner| async move {
             let mut progress = ProgressReport::new(progress, owner.clock.clone());
             let waits = SetupWaits::default();
@@ -53,8 +53,8 @@ impl StorageConnections {
                         detecting,
                     )
                     .await?;
-                    owner.reached(setup::SetupStop::Detected).await?;
-                    owner.check_cancel()?;
+                    owner.runs.reached(setup_run::SetupStop::Detected).await?;
+                    owner.runs.check_cancel()?;
                     owner
                         .setup_connection(
                             journal,

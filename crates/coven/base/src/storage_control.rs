@@ -27,7 +27,7 @@ impl attempt::Connects for StorageConnections {
         if let Some(location) = self.codes.location().await? {
             return Ok(Some(location));
         }
-        if !self.setup_finishing() {
+        if !self.runs.setup_finishing() {
             return Ok(None);
         }
         Ok(coven_sync::SetupJournal::running(&self.database)
@@ -88,11 +88,11 @@ impl StorageConnections {
         // them: record what custody holds now.
         // A setup past its point of no return connects with its own
         // credentials until it finishes (§11.6).
-        let finishing = self.setup_finishing();
-        if !finishing && !self.configured.load(Ordering::SeqCst) {
-            self.record_custody().await?;
+        let finishing = self.runs.setup_finishing();
+        if !finishing && !self.location.configured() {
+            self.location.record_custody().await?;
         }
-        if !finishing && !self.configured.load(Ordering::SeqCst) {
+        if !finishing && !self.location.configured() {
             return Ok(());
         }
         self.attempts.begin(self.clone()).await?;
@@ -137,9 +137,9 @@ impl StorageConnections {
         &self,
         result: Result<(), SyncError>,
     ) -> Result<(), SyncError> {
-        let result = result.and_then(|()| self.credentials.location());
+        let result = result.and_then(|()| self.location.custody());
         match result {
-            Ok(location) => self.record_location(location, None).await,
+            Ok(location) => self.location.record(location, None).await,
             Err(error) => {
                 let (failure, source) = error.into_shared();
                 self.show(LastPass::failed(coven_sync::SyncFailure::Other(source.clone()))).await?;
@@ -158,7 +158,7 @@ impl StorageConnections {
         let released = self.release(&mut *self.live.lock().await).await;
         self.codes.close().await;
         let keys = lock_unpoisoned(&self.keys).take();
-        self.authentication.lock().await.take();
+        self.sign_in.close().await;
         drop(keys);
         #[cfg(any(test, feature = "test-utils"))]
         let released = match lock_unpoisoned(&self.close_failure).take() {

@@ -2,6 +2,7 @@
 //! for: it fails, holds or panics a connection attempt, and keeps the clients
 //! it made.
 use super::*;
+use coven_base::test_support::{migrations, namespaces, synced_tables};
 use coven_base::StorageSetup;
 use coven_base::{StorageSetupError, StorageSetupStep};
 use coven_foundation::files::StoreDir;
@@ -45,17 +46,7 @@ impl TrackedStore {
                 .unwrap(),
         );
         let directory = app.create_closed_store("Loop", Arc::new(UuidIds)).await.unwrap();
-        let connector = Arc::new(TrackingConnector {
-            storage: storage.clone(),
-            clients: std::sync::Mutex::new(Vec::new()),
-            credentials: std::sync::Mutex::new(Vec::new()),
-            providers: std::sync::Mutex::new(Vec::new()),
-            failure: std::sync::Mutex::new(None),
-            panics: AtomicBool::new(false),
-            attempts: tokio::sync::watch::channel(0).0,
-            counted: Clients::new(),
-            held: tokio::sync::Mutex::new(None),
-        });
+        let connector = TrackingConnector::new(storage.clone());
         let recorder = Arc::new(RecordingClock::new(clock.clone()));
         let handle = tracked_builder(&app, recorder.clone(), connector.clone())
             .open(directory.id(), |_| ())
@@ -95,89 +86,9 @@ impl TrackedStore {
     }
 }
 
-/// The in-memory storage as an app's connector, answering as a test sets it.
-pub struct TrackingConnector {
-    /// The storage.
-    pub storage: Arc<MemoryStorage>,
-    /// The clients.
-    pub clients: std::sync::Mutex<Vec<std::sync::Weak<StorageConnection>>>,
-    /// The credentials.
-    pub credentials: std::sync::Mutex<Vec<StorageCredentials>>,
-    /// The providers.
-    pub providers: std::sync::Mutex<Vec<MemoryStorage>>,
-    /// The failure.
-    pub failure: std::sync::Mutex<Option<StorageError>>,
-    /// Panic in the next attempt, as a bug in connecting would.
-    pub panics: AtomicBool,
-    /// The attempts.
-    pub attempts: tokio::sync::watch::Sender<usize>,
-    /// The same clients, counted as they are made and dropped.
-    pub counted: Clients,
-    /// The held.
-    pub held: tokio::sync::Mutex<
-        Option<(tokio::sync::oneshot::Sender<()>, tokio::sync::oneshot::Receiver<()>)>,
-    >,
-}
-
-#[async_trait::async_trait]
-impl StorageConnector for TrackingConnector {
-    async fn connect(
-        &self,
-        config: StorageConfig,
-        auth: coven_storage::ProviderAuth,
-        device: coven_foundation::id_source::DeviceId,
-        publications: Arc<dyn coven_storage::PublicationGate>,
-        cooldown: Arc<dyn coven_storage::Cooldown>,
-        transfers: Arc<coven_storage::TransferBudget>,
-    ) -> Result<Arc<StorageConnection>, StorageError> {
-        self.attempts.send_modify(|attempts| *attempts += 1);
-        if let Some((entered, resume)) = self.held.lock().await.take() {
-            entered.send(()).unwrap();
-            resume.await.unwrap();
-        }
-        assert!(!self.panics.swap(false, Ordering::SeqCst), "connecting panicked");
-        if let Some(error) = self.failure.lock().unwrap().take() {
-            return Err(error);
-        }
-        self.credentials.lock().unwrap().push(auth.credentials());
-        let provider = self
-            .storage
-            .connect_device(config, auth)
-            .await?
-            .with_device(device)
-            .with_cooldown(cooldown)
-            .with_transfers(transfers);
-        let client = provider.with_publication_gate(self.counted.gate(publications.clone()));
-        let provider = provider.with_publication_gate(publications);
-        let client = client.shared_connection();
-        self.providers.lock().unwrap().push(provider);
-        self.clients.lock().unwrap().push(Arc::downgrade(&client));
-        Ok(client)
-    }
-    async fn detect_s3(
-        &self,
-        config: StorageConfig,
-        credentials: coven_storage::S3Credentials,
-        store: StoreId,
-        runs: &coven_storage::S3DetectionRuns,
-        waits: &coven_storage::SetupWaits,
-    ) -> coven_storage::S3DetectionRun {
-        self.storage.detect_s3(config, credentials, store, runs, waits).await
-    }
-    async fn check_new_store(
-        &self,
-        config: StorageConfig,
-        auth: coven_storage::ProviderAuth,
-        store: StoreId,
-        waits: &coven_storage::SetupWaits,
-    ) -> Result<(), StorageError> {
-        self.storage.check_new_store(config, auth, store, waits).await
-    }
-}
-
 /// Stop sync, which returns once the provider's client is released (E5).
 pub async fn stop(f: &TrackedStore) {
-    f.connector.counted.stop(&f.handle).await;
+    f.connector.counted.stop(f.handle.stop_sync()).await;
 }
 
 /// The app's builder of a [`TrackedStore`], on `storage` and `clock`.
@@ -189,23 +100,9 @@ pub fn tracked_builder(
     app.builder()
         .clock(clock)
         .storage_connector(storage)
-        .synced_tables(vec![
-            SyncedTable::new("notes", RowIdentity::SharedKey),
-            SyncedTable::new("covers", RowIdentity::SharedKey).file_column(FileColumn::new("file")),
-        ])
-        .namespaces(vec![Namespace::new("covers", Provenance::AppProvided, 1 << 30)])
-        .migrations(vec![
-            Migration::addition(
-                1,
-                "notes",
-                "CREATE TABLE notes(id TEXT NOT NULL PRIMARY KEY,body TEXT NOT NULL)",
-            ),
-            Migration::addition(
-                2,
-                "covers",
-                "CREATE TABLE covers(id TEXT NOT NULL PRIMARY KEY,file TEXT)",
-            ),
-        ])
+        .synced_tables(synced_tables())
+        .namespaces(namespaces())
+        .migrations(migrations())
 }
 
 /// Wait for a pass that ended synced at `at` or later, by the store's

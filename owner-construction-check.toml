@@ -213,7 +213,7 @@ task_types = [
     "coven_foundation::files::folder_copy::CopyWriter",
     # One storage setup call until it journals itself, which a cancel
     # already reaches and whose end before the journal ends it (§11.6).
-    "coven_base::storage::setup::SetupCall",
+    "coven_base::storage::setup_run::SetupCall",
     # One of a store's calls running on a thread, which claims the bug its
     # work fails the handle with, and puts back the call it ran inside as
     # it ends (api.md E15).
@@ -1835,8 +1835,6 @@ tables = [
 "crates/coven/handle/src/handle_discarded_devices.rs" = ["CovenHandle::delete_discarded_devices"]
 "crates/coven/base/src/read_handle.rs" = ["CovenReadHandle::close", "CovenReadHandle::new"]
 "crates/coven/base/src/storage.rs" = [
-    # A completed sign-in becomes this session's custody.
-    "StorageConnections::authenticate",
     "StorageConnections::call",
     "StorageConnections::new",
     "StorageConnections::close_live",
@@ -1849,6 +1847,17 @@ tables = [
     # A connection's storage, built through its connector.
     "StorageConnections::connect_with",
 ]
+# A completed sign-in becomes this session's custody.
+"crates/coven/base/src/storage_sign_in.rs" = [
+    "StorageSignIn::new",
+    "StorageSignIn::authenticate",
+    "StorageSignIn::session",
+]
+# A store's setup runs and location record are made with its connections.
+# Undoing a cut setup's local state runs on the blocking pool to its end
+# (E15).
+"crates/coven/base/src/storage_setup_run.rs" = ["SetupRuns::new", "settle_opened"]
+"crates/coven/base/src/storage_location.rs" = ["LocationRecord::new"]
 # A store's folder choices are made with its connections.
 "crates/coven/base/src/storage_folders.rs" = ["FolderChoices::new"]
 # An access key's check connects its storage, and a connected store's
@@ -1857,12 +1866,9 @@ tables = [
 # Setup connects and composes the candidate's sequence owner; a setup a crash
 # cut past its point of no return connects with the credentials it kept, in a
 # sign-in of this session's (§11.6).
-# Undoing a cut setup's local state runs on the blocking pool to its end
-# (E15).
 "crates/coven/base/src/storage_setup.rs" = [
     "StorageConnections::setup_connection",
     "StorageConnections::resume_setup",
-    "settle_opened",
 ]
 # Reclaiming or discarding an unfinished installation runs on the blocking pool
 # to its end, discarding with the entries it composes for the store (E15).

@@ -152,7 +152,7 @@ impl StorageConnections {
                 // Custody holds credentials now: a waiting connector uses
                 // them at its next attempt.
                 owner.waits.connection_changed();
-                owner.record_custody().await?;
+                owner.location.record_custody().await?;
             } else if fresh {
                 // The connection signs with a key custody doesn't hold.
                 let released = owner.release(&mut live).await;

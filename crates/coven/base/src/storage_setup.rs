@@ -7,129 +7,12 @@
 //! commits the connection.
 
 use super::*;
-use coven_crypto::custody::StoreKeychain;
-use coven_database::{OperationRejection, StorageSetupOutcome, UndoCause};
+use coven_database::StorageSetupOutcome;
 use coven_storage::CheckEnd;
 use coven_sync::SetupJournal;
-
-/// Where this session's storage setup stands, which a cancel reads (E5).
-pub(crate) enum SetupRun {
-    /// No setup runs.
-    Idle,
-    /// A setup call has started and journaled nothing yet; `cancelled` once
-    /// the app asked to cancel it, which it keeps until it journals.
-    Called { cancelled: bool },
-    /// A setup checks the provider; `cancelled` once the app asked to
-    /// cancel it.
-    Checking { cancelled: bool },
-    /// A setup is past its point of no return: this session's, or one a
-    /// crash cut, which the first connection finishes.
-    Finishing,
-}
-
-/// A setup call from its start until it journals itself, when a cancel
-/// already reaches it (§11.6). A call that ends before its journal ends it.
-pub(super) struct SetupCall(Arc<StorageConnections>);
-
-impl SetupCall {
-    /// The call has journaled itself: it checks the provider now, keeping
-    /// a cancel that came before. Answers whether one did.
-    fn journaled(self) -> Result<bool, StorageSetupError> {
-        let mut run = lock_unpoisoned(&self.0.setup);
-        match *run {
-            SetupRun::Called { cancelled } => {
-                *run = SetupRun::Checking { cancelled };
-                Ok(cancelled)
-            }
-            SetupRun::Idle | SetupRun::Checking { .. } | SetupRun::Finishing => {
-                Err(setup_error(DbError::Invariant { what: "a setup call runs alone" }.into()))
-            }
-        }
-    }
-}
-
-impl Drop for SetupCall {
-    fn drop(&mut self) {
-        let mut run = lock_unpoisoned(&self.0.setup);
-        if matches!(*run, SetupRun::Called { .. }) {
-            *run = SetupRun::Idle;
-        }
-    }
-}
-
-/// What cancelling storage setup did (E5).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum SetupCancellation {
-    /// Setup hadn't reached its point of no return: it undoes what it
-    /// wrote and fails with `StorageSetupError::Cancelled`.
-    Undoing,
-    /// Setup is past its point of no return, and finishes.
-    Finishing,
-    /// No setup is running.
-    NoSetup,
-}
-
-/// A place between two of setup's steps, where a test stops it as a crash
-/// would, or holds it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[cfg_attr(
-    not(any(test, feature = "test-utils")),
-    expect(unreachable_pub, reason = "only test support exports it")
-)]
-pub enum SetupStop {
-    /// Its call has started and journaled nothing.
-    Called,
-    /// Its row and credentials are journaled.
-    Journaled,
-    /// S3 detection is done.
-    Detected,
-    /// The provider check is done.
-    Checked,
-    /// Its row is past the point of no return.
-    Claiming,
-    /// What it claims has landed.
-    Created,
-    /// The connection is committed.
-    Committed,
-    /// Its row has ended.
-    Finished,
-}
-
-/// What a test does to the next setup at one of its stops.
 #[cfg(any(test, feature = "test-utils"))]
-pub enum SetupHook {
-    /// Stop there as a crash would: the call returns at once, undoing and
-    /// finishing nothing.
-    Crash(SetupStop),
-    /// Say it got there on `entered`, then wait for `resume`.
-    Pause {
-        /// The stop to pause at.
-        at: SetupStop,
-        /// Sent once setup is at the stop.
-        entered: tokio::sync::oneshot::Sender<()>,
-        /// Setup goes on when this resolves.
-        resume: tokio::sync::oneshot::Receiver<()>,
-    },
-}
-
-/// The error a crash hook stops setup with.
-#[cfg(any(test, feature = "test-utils"))]
-#[derive(Debug, thiserror::Error)]
-#[error("setup stopped as a crash would")]
-struct Crashed;
-
-/// Whether `error` is a crash hook's.
-#[cfg(any(test, feature = "test-utils"))]
-fn crashed(error: &(dyn std::error::Error + 'static)) -> bool {
-    let mut cause = Some(error);
-    while let Some(error) = cause {
-        if error.is::<Crashed>() {
-            return true;
-        }
-        cause = error.source();
-    }
-    false
-}
+use setup_run::{crashed, SetupHook};
+use setup_run::{SetupCall, SetupCancellation, SetupStop};
 
 /// The connections a setup past its point of no return finishes on: the
 /// store's, which it commits, and the one its own requests go through.
@@ -151,154 +34,28 @@ pub(super) fn with_cleanup(operation: StorageSetupError, cleanup: SyncError) -> 
     StorageSetupError::Internal(Box::new(SetupCleanup { operation, cleanup }))
 }
 
-/// Settle a setup a crash cut, as the store opens (§11.6). One before its
-/// point of no return is undone: its credentials go, and `coven_operations`
-/// lists it undone. One past it stays for the first connection to finish.
-/// Credentials a finished setup left behind go too. Answers whether a setup
-/// is finishing.
-pub async fn settle_opened(
-    database: &coven_database::StoreDatabase,
-    keychain: &Arc<StoreKeychain>,
-) -> Result<bool, SyncError> {
-    let running = SetupJournal::running(database).await?;
-    if running.as_ref().is_some_and(|journal| journal.location().is_some()) {
-        return Ok(true);
-    }
-    let kept = keychain.clone();
-    let bugs = database.bugs().clone();
-    crate::task::blocking_completing("undo storage setup's local state", bugs, move || {
-        if kept.setup_credentials()?.is_some() {
-            kept.delete_setup_credentials()?;
-        }
-        Ok::<_, KeyError>(())
-    })
-    .await??;
-    if let Some(journal) = running {
-        journal.end(database, StorageSetupOutcome::Undone(UndoCause::Interrupted)).await?;
-    }
-    Ok(false)
-}
-
 impl StorageConnections {
     /// Cancel this session's setup (E5): before its point of no return it
     /// undoes what it wrote; past it, it finishes.
     pub fn cancel_setup(&self) -> SetupCancellation {
-        let answer = match &mut *lock_unpoisoned(&self.setup) {
-            SetupRun::Idle => SetupCancellation::NoSetup,
-            SetupRun::Called { cancelled } | SetupRun::Checking { cancelled } => {
-                *cancelled = true;
-                SetupCancellation::Undoing
-            }
-            SetupRun::Finishing => SetupCancellation::Finishing,
-        };
-        self.setup_cancelled.notify_waiters();
-        answer
-    }
-
-    /// Whether a setup is past its point of no return and not yet finished.
-    pub(super) fn setup_finishing(&self) -> bool {
-        matches!(*lock_unpoisoned(&self.setup), SetupRun::Finishing)
-    }
-
-    pub(super) fn check_cancel(&self) -> Result<(), StorageSetupError> {
-        match *lock_unpoisoned(&self.setup) {
-            SetupRun::Checking { cancelled: true } => Err(StorageSetupError::Cancelled),
-            _ => Ok(()),
-        }
-    }
-
-    /// Resolves once the app has cancelled the setup checking now.
-    async fn cancelled(&self) {
-        loop {
-            let notified = self.setup_cancelled.notified();
-            tokio::pin!(notified);
-            notified.as_mut().enable();
-            if self.check_cancel().is_err() {
-                return;
-            }
-            notified.await;
-        }
-    }
-
-    /// Where a test stops or holds setup.
-    pub(super) async fn reached(
-        &self,
-        #[cfg_attr(
-            not(any(test, feature = "test-utils")),
-            expect(unused_variables, reason = "only tests stop setup")
-        )]
-        at: SetupStop,
-    ) -> Result<(), StorageError> {
-        #[cfg(any(test, feature = "test-utils"))]
-        {
-            let hook = {
-                let mut held = lock_unpoisoned(&self.setup_hook);
-                match &*held {
-                    Some(SetupHook::Crash(stop) | SetupHook::Pause { at: stop, .. })
-                        if *stop == at =>
-                    {
-                        held.take()
-                    }
-                    _ => None,
-                }
-            };
-            match hook {
-                Some(SetupHook::Crash(_)) => {
-                    return Err(StorageFailure::Network.with_source(Crashed));
-                }
-                Some(SetupHook::Pause { entered, resume, .. }) => {
-                    entered.send(()).expect("the test waits for the pause");
-                    resume.await.expect("the test resumes the pause");
-                }
-                None => {}
-            }
-        }
-        Ok(())
+        self.runs.cancel_setup()
     }
 
     /// Have the next setup stop or wait at one of its stops.
     #[cfg(any(test, feature = "test-utils"))]
     pub fn test_setup_hook(&self, hook: SetupHook) {
-        *lock_unpoisoned(&self.setup_hook) = Some(hook);
+        self.runs.test_setup_hook(hook);
     }
 
-    /// Start a setup call, which a cancel reaches from now on (§11.6).
-    /// Refused while another runs, or one past its point of no return is
-    /// still finishing.
-    pub(super) fn start_setup(self: &Arc<Self>) -> Result<SetupCall, StorageSetupError> {
-        let mut run = lock_unpoisoned(&self.setup);
-        if !matches!(*run, SetupRun::Idle) {
-            return Err(StorageSetupError::SetupRunning);
-        }
-        *run = SetupRun::Called { cancelled: false };
-        Ok(SetupCall(self.clone()))
-    }
-
-    /// Journal `call`'s setup before its first write to storage: its row,
-    /// then `credentials`, kept apart from the committed ones (§11.6). A
-    /// cancel that came before the row undoes it at once.
+    /// Journal `call`'s setup before its first write to storage (§11.6).
     pub(super) async fn begin_setup(
         &self,
         call: SetupCall,
         credentials: &StorageCredentials,
     ) -> Result<SetupJournal, StorageSetupError> {
-        self.reached(SetupStop::Called).await?;
+        self.runs.reached(SetupStop::Called).await?;
         let creating = self.codes.location().await.map_err(setup_error)?.is_none();
-        let journal = SetupJournal::start(&self.database, creating).await.map_err(setup_error)?;
-        match call.journaled() {
-            Ok(false) => {}
-            Ok(true) => return Err(self.undo_setup(&journal, StorageSetupError::Cancelled).await),
-            Err(error) => return Err(self.undo_setup(&journal, error).await),
-        }
-        let kept = credentials
-            .encode()
-            .map_err(StorageSetupError::from)
-            .and_then(|bytes| Ok(self.keychain.set_setup_credentials(&bytes)?));
-        if let Err(error) = kept {
-            return Err(self.undo_setup(&journal, error).await);
-        }
-        self.reached(SetupStop::Journaled).await?;
-        Ok(journal)
+        self.runs.begin_setup(call, creating, credentials).await
     }
 
     /// Run setup's `steps` under `journal`. A failure before the point of no
@@ -319,60 +76,14 @@ impl StorageConnections {
             return Err(error);
         }
         if journal.location().is_none() {
-            return Err(self.undo_setup(&journal, error).await);
+            return Err(self.runs.undo_setup(&journal, error).await);
         }
-        if self.setup_finishing() {
+        if self.runs.setup_finishing() {
             if let Err(cleanup) = self.start_locked().await {
                 return Err(with_cleanup(error, cleanup));
             }
         }
         Err(error)
-    }
-
-    /// Undo a setup before its point of no return: its credentials go, then
-    /// its row ends cancelled, or undone with `error` (§11.6). Nothing it
-    /// wrote to storage is state: a test object or a probe is space.
-    async fn undo_setup(
-        &self,
-        journal: &SetupJournal,
-        error: StorageSetupError,
-    ) -> StorageSetupError {
-        let outcome = match &error {
-            StorageSetupError::Cancelled => StorageSetupOutcome::Cancelled,
-            error => StorageSetupOutcome::Undone(UndoCause::Failed { error: error.to_string() }),
-        };
-        let undone = async {
-            self.keychain.delete_setup_credentials()?;
-            journal.end(&self.database, outcome).await?;
-            *lock_unpoisoned(&self.setup) = SetupRun::Idle;
-            Ok::<_, SyncError>(())
-        }
-        .await;
-        match undone {
-            Ok(()) => error,
-            Err(cleanup) => with_cleanup(error, cleanup),
-        }
-    }
-
-    /// Pass setup's point of no return, claiming at `location`, unless the
-    /// app has cancelled it: from here on a cancel is answered `Finishing`.
-    async fn pass_point(
-        &self,
-        journal: &mut SetupJournal,
-        location: StorageConfig,
-    ) -> Result<(), StorageSetupError> {
-        {
-            let mut run = lock_unpoisoned(&self.setup);
-            if matches!(*run, SetupRun::Checking { cancelled: true }) {
-                return Err(StorageSetupError::Cancelled);
-            }
-            *run = SetupRun::Finishing;
-        }
-        if let Err(error) = journal.claim(&self.database, location).await {
-            *lock_unpoisoned(&self.setup) = SetupRun::Checking { cancelled: false };
-            return Err(setup_error(error));
-        }
-        Ok(())
     }
 
     /// Check and connect `config` reached through `auth`, under `journal`.
@@ -415,15 +126,16 @@ impl StorageConnections {
         // passed (§20.2).
         let config = setup.labelled_config().await?;
         let path = ObjectPath::file(self.store(), self.device, ObjectId(self.ids.new_id()));
-        let checked = check_provider(&setup, &self.state, path, || self.check_cancel().is_err());
+        let checked =
+            check_provider(&setup, &self.state, path, || self.runs.check_cancel().is_err());
         match checked.await.map_err(setup_error)? {
             Ok(CheckEnd::Passed) => {}
             Ok(CheckEnd::Stopped) => return Err(StorageSetupError::Cancelled),
             Err(error) => return Err(error.into()),
         }
         progress.done(1);
-        self.reached(SetupStop::Checked).await?;
-        self.check_cancel()?;
+        self.runs.reached(SetupStop::Checked).await?;
+        self.runs.check_cancel()?;
         let mut live = self.live.lock().await;
         let sync = self.sequence(storage.clone(), &live).await.map_err(setup_error)?;
         // The claims, and the catch-up an existing store needs, are the
@@ -437,12 +149,12 @@ impl StorageConnections {
             // Loading claims nothing, so a cancel still undoes setup.
             tokio::select! {
                 biased;
-                () = self.cancelled() => return Err(StorageSetupError::Cancelled),
+                () = self.runs.cancelled() => return Err(StorageSetupError::Cancelled),
                 loaded = loading => loaded.map_err(setup_error)?,
             }
         }
-        self.pass_point(journal, config.clone()).await?;
-        self.reached(SetupStop::Claiming).await?;
+        self.runs.pass_point(journal, config.clone()).await?;
+        self.runs.reached(SetupStop::Claiming).await?;
         let restore_code = self
             .finish_setup(
                 &mut live,
@@ -477,16 +189,12 @@ impl StorageConnections {
             .location()
             .ok_or(DbError::Invariant { what: "a finishing setup is past its point of no return" })?
             .clone();
-        let bytes = self
-            .keychain
-            .setup_credentials()?
-            .ok_or(DbError::Invariant { what: "a finishing setup keeps its credentials" })?;
-        let credentials = StorageCredentials::decode(bytes.as_bytes())?;
+        let credentials = self.runs.kept_credentials()?;
         let (auth, sign_in) = match &credentials {
             StorageCredentials::S3(keys) => (ProviderAuth::S3(keys.clone()), None),
             StorageCredentials::CloudKit => (ProviderAuth::CloudKit, None),
             StorageCredentials::OAuth(tokens) => {
-                let sign_in = SessionSignIn::new(tokens.clone(), self.clients.clone());
+                let sign_in = self.sign_in.session(tokens.clone());
                 let auth = ProviderAuth::OAuth { tokens: tokens.clone(), custody: sign_in.clone() };
                 (auth, Some(sign_in))
             }
@@ -570,11 +278,11 @@ impl StorageConnections {
             let slot = match claimed {
                 Ok(slot) => slot,
                 Err(error) if refused(&error) => {
-                    return Err(self.refuse_setup(journal, error).await)
+                    return Err(self.runs.refuse_setup(journal, error).await)
                 }
                 Err(error) => return Err(error),
             };
-            self.reached(SetupStop::Created).await?;
+            self.runs.reached(SetupStop::Created).await?;
             let (commit, restore_code) = self
                 .codes
                 .prepare_setup(ConnectionCredentials { location, credentials }, sign_in)
@@ -582,7 +290,7 @@ impl StorageConnections {
             // Claims may use file transfers; only the custody commit runs
             // inside the transfer exclusion needed to replace their provider.
             self.files.set_storage(Some(storage), async { commit().map(drop) }).await?;
-            self.reached(SetupStop::Committed).await?;
+            self.runs.reached(SetupStop::Committed).await?;
             Ok::<_, SyncError>((slot, restore_code))
         })
         .await;
@@ -591,15 +299,14 @@ impl StorageConnections {
             Some(slot) => StorageSetupOutcome::Landed(slot),
             None => StorageSetupOutcome::Satisfied,
         };
-        journal.end(&self.database, outcome).await?;
-        *lock_unpoisoned(&self.setup) = SetupRun::Idle;
-        self.reached(SetupStop::Finished).await?;
+        self.runs.finish_setup(journal, outcome).await?;
+        self.runs.reached(SetupStop::Finished).await?;
         // The row has ended, so these are credentials nothing uses. They are
         // the provider's secrets, so a delete that fails fails the setup's
         // end to its caller, after the connection below is activated: the
         // setup stands, and a call that retries the delete finds it done
         // (an absent entry succeeds).
-        let deleted = self.keychain.delete_setup_credentials();
+        let deleted = self.runs.delete_setup_credentials();
         // The picker is done with: no new Dropbox folder is waited for.
         let folders_ended = self.dropbox.end().await;
         let released = self.close_live(live).await;
@@ -610,7 +317,7 @@ impl StorageConnections {
         // has failed the handle, which every later call reports; what it
         // would have recorded goes to the log.
         let recorded = coven_database::RecordedLocation::Connected(committed);
-        if let Err(written) = self.record_location(recorded, Some(self.clock.now())).await {
+        if let Err(written) = self.location.record(recorded, Some(self.clock.now())).await {
             tracing::warn!("storage set up after setup can't be recorded: {written}");
         }
         let result = match (released, started) {
@@ -667,28 +374,6 @@ impl StorageConnections {
                 setup_step::single(progress, StorageSetupStep::RecordingAccess, recording).await
             }
             None => Ok(None),
-        }
-    }
-
-    /// Undo a setup whose claim was refused before anything it claimed
-    /// landed: its credentials go, and its row ends with the refusal
-    /// (§11.2, §11.6).
-    async fn refuse_setup(&self, journal: &SetupJournal, error: SyncError) -> SyncError {
-        let outcome = match &error {
-            SyncError::Rejected(reason) => StorageSetupOutcome::Rejected(reason.clone()),
-            SyncError::StoreOwner => StorageSetupOutcome::Rejected(OperationRejection::StoreOwner),
-            error => StorageSetupOutcome::Undone(UndoCause::Failed { error: error.to_string() }),
-        };
-        let undone = async {
-            self.keychain.delete_setup_credentials()?;
-            journal.end(&self.database, outcome).await?;
-            *lock_unpoisoned(&self.setup) = SetupRun::Idle;
-            Ok::<_, SyncError>(())
-        }
-        .await;
-        match undone {
-            Ok(()) => error,
-            Err(cleanup) => SyncError::cleanup(error, cleanup),
         }
     }
 }

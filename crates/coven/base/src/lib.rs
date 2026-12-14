@@ -135,6 +135,9 @@ mod readable_objects;
 #[cfg(feature = "dev-tools")]
 mod dev_tools;
 
+#[cfg(any(test, feature = "test-utils"))]
+pub mod test_support;
+
 pub use authentication::{check_provider, label_location};
 pub use coven_error::{CovenError, CovenResult};
 pub use coven_write::CovenWrite;

@@ -5,7 +5,6 @@ use crate::{
     join_with_invite, BootstrapError, BootstrapStatus, Coven, CovenBuilder, JoinControl,
     SavedRestoreCode, SavedRestoreEntry,
 };
-use axum::{extract::State, Json, Router};
 use coven_base::{CovenError, CovenResult, MemberWrite};
 use coven_crypto::custody::Custody;
 use coven_crypto::*;
@@ -19,7 +18,7 @@ use coven_storage::providers::*;
 use coven_storage::test_utils::MemoryStorage;
 use coven_storage::{ObjectPath, Storage, *};
 use coven_sync::*;
-use std::sync::{atomic::*, Arc};
+use std::sync::Arc;
 
 mod connector;
 mod file_network;
@@ -28,9 +27,11 @@ mod network;
 mod sign_in;
 mod tracked;
 
-pub use connector::{Clients, Connector};
+pub use connector::Connector;
+pub use coven_base::test_support::{Clients, TrackingConnector};
+pub use coven_storage::test_utils::{Presenter, SignIn};
 pub use file_network::*;
 pub use helpers::*;
 pub use network::*;
-pub use sign_in::{Presenter, SignIn};
+pub use sign_in::ConfigureSignIn;
 pub use tracked::*;
