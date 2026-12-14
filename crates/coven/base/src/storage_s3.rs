@@ -35,8 +35,16 @@ impl StorageConnections {
                     // with what the service does, before the provider check
                     // and any commitment.
                     let detecting = async {
-                        let detection =
-                            owner.detect_recorded(&config, credentials.clone(), &waits).await?;
+                        let detection = detect_recorded(
+                            &owner.database,
+                            owner.connector.as_ref(),
+                            owner.store(),
+                            owner.ids.new_id(),
+                            &config,
+                            credentials.clone(),
+                            &waits,
+                        )
+                        .await?;
                         Ok::<_, StorageSetupError>(detection.resolve(config)?)
                     };
                     let config = setup_step::single(
@@ -76,47 +84,59 @@ impl StorageConnections {
         // awaiting app future is dropped. Detecting is its own call: its
         // rate-limited probes draw on their own minute (§20.8).
         self.call(move |owner| async move {
-            owner.detect_recorded(&storage, credentials, &SetupWaits::default()).await
+            detect_recorded(
+                &owner.database,
+                owner.connector.as_ref(),
+                owner.store(),
+                owner.ids.new_id(),
+                &storage,
+                credentials,
+                &SetupWaits::default(),
+            )
+            .await
         })
         .await
     }
+}
 
-    /// Detect at `config` as one recorded run (§20.7): record the run
-    /// before its first probe, hand detection the earlier runs recorded
-    /// where its probes go, and end the record of each run whose probes and
-    /// uploads it confirmed gone. A run it couldn't confirm keeps its
-    /// record for the next detection or connection there, a crash's
-    /// included.
-    async fn detect_recorded(
-        &self,
-        config: &StorageConfig,
-        credentials: S3Credentials,
-        waits: &SetupWaits,
-    ) -> Result<S3Detection, StorageSetupError> {
-        let earlier = DetectionRecord::at(&self.database, config).await.map_err(setup_error)?;
-        let record = DetectionRecord::start(&self.database, config, self.ids.new_id())
-            .await
-            .map_err(setup_error)?;
-        let runs = S3DetectionRuns {
-            run: record.run(),
-            earlier: earlier.iter().map(DetectionRecord::run).collect(),
-        };
-        let detected =
-            self.connector.detect_s3(config.clone(), credentials, self.store(), &runs, waits).await;
-        let ended = async {
-            for record in earlier.iter().chain([&record]) {
-                if detected.cleaned.contains(&record.run()) {
-                    record.end(&self.database).await?;
-                }
+/// Detect at `config` as one recorded run (§20.7): record the run
+/// before its first probe, hand detection the earlier runs recorded
+/// where its probes go, and end the record of each run whose probes and
+/// uploads it confirmed gone. A run it couldn't confirm keeps its
+/// record for the next detection or connection there, a crash's
+/// included.
+async fn detect_recorded(
+    database: &coven_database::StoreDatabase,
+    connector: &dyn StorageConnector,
+    store: StoreId,
+    run: uuid::Uuid,
+    config: &StorageConfig,
+    credentials: S3Credentials,
+    waits: &SetupWaits,
+) -> Result<S3Detection, StorageSetupError> {
+    let earlier = DetectionRecord::at(database, config).await.map_err(setup_error)?;
+    let record = DetectionRecord::start(database, config, run)
+        .await
+        .map_err(setup_error)?;
+    let runs = S3DetectionRuns {
+        run: record.run(),
+        earlier: earlier.iter().map(DetectionRecord::run).collect(),
+    };
+    let detected =
+        connector.detect_s3(config.clone(), credentials, store, &runs, waits).await;
+    let ended = async {
+        for record in earlier.iter().chain([&record]) {
+            if detected.cleaned.contains(&record.run()) {
+                record.end(database).await?;
             }
-            Ok::<_, SyncError>(())
         }
-        .await;
-        match (detected.detection, ended) {
-            (detection, Ok(())) => Ok(detection?),
-            (Ok(_), Err(error)) => Err(setup_error(error)),
-            (Err(detection), Err(error)) => Err(setup::with_cleanup(detection.into(), error)),
-        }
+        Ok::<_, SyncError>(())
+    }
+    .await;
+    match (detected.detection, ended) {
+        (detection, Ok(())) => Ok(detection?),
+        (Ok(_), Err(error)) => Err(setup_error(error)),
+        (Err(detection), Err(error)) => Err(setup::with_cleanup(detection.into(), error)),
     }
 }
 
@@ -162,3 +182,7 @@ fn recorded_s3(supplied: StorageConfig, recorded: Option<&StorageConfig>) -> Sto
         _ => supplied,
     }
 }
+
+#[cfg(test)]
+#[path = "storage_s3_tests.rs"]
+mod tests;

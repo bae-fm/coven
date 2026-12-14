@@ -128,6 +128,8 @@ mod error;
 mod member_write;
 mod read_handle;
 mod storage;
+#[cfg(test)]
+mod test_store;
 
 #[cfg(any(test, feature = "test-utils"))]
 mod readable_objects;

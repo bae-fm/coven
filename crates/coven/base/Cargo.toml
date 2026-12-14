@@ -35,6 +35,7 @@ axum.workspace = true
 serde_json.workspace = true
 uuid = { workspace = true, features = ["v7"] }
 tempfile.workspace = true
+async-trait.workspace = true
 
 [lints]
 workspace = true
