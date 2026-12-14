@@ -68,12 +68,20 @@ pub(crate) fn session_with_clock(
     provider: CloudProvider,
     clock: coven_foundation::clock::ClockRef,
 ) -> OAuthSession {
+    session_with_token(provider, "token", clock)
+}
+/// A session whose held access token is `access_token`.
+pub(crate) fn session_with_token(
+    provider: CloudProvider,
+    access_token: &str,
+    clock: coven_foundation::clock::ClockRef,
+) -> OAuthSession {
     OAuthSession::new(
         provider,
         OAuthTokens {
             client_id: "test-client".into(),
             access: full_access(provider),
-            access_token: SecretText::new("token".into()),
+            access_token: SecretText::new(access_token.into()),
             refresh_token: None,
         },
         Arc::new(crate::test_utils::RefusedRefresh),

@@ -18,17 +18,23 @@ pub struct Reply {
     /// The reply's JSON body.
     pub value: Value,
     status: u16,
+    retry_after: Option<u64>,
     token: usize,
 }
 impl Reply {
     /// Answer `value` to a `method` request at `path` carrying `body`, sent
     /// with the first access token.
     pub fn new(method: &'static str, path: &str, body: Option<Value>, value: Value) -> Self {
-        Self { method, path: path.into(), body, value, status: 200, token: 0 }
+        Self { method, path: path.into(), body, value, status: 200, retry_after: None, token: 0 }
     }
     /// Answer with HTTP `status`.
     pub fn status(mut self, status: u16) -> Self {
         self.status = status;
+        self
+    }
+    /// Ask the caller to wait `seconds` before its next request.
+    pub fn retry(mut self, seconds: u64) -> Self {
+        self.retry_after = Some(seconds);
         self
     }
     /// Expect the request to carry access token `token`.
@@ -79,9 +85,12 @@ impl ProviderApiFake {
                             }
                             None => assert!(bytes.is_empty()),
                         }
-                        let response = Response::builder()
+                        let mut response = Response::builder()
                             .status(reply.status)
                             .header("content-type", "application/json");
+                        if let Some(seconds) = reply.retry_after {
+                            response = response.header("retry-after", seconds);
+                        }
                         counted.send_modify(|sent| *sent += 1);
                         response.body(Body::from(reply.value.to_string())).unwrap()
                     }
