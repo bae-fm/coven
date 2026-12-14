@@ -31,7 +31,7 @@ pub enum BuildIdentityError {
     #[error("the system's loader names no image that holds coven's code")]
     NoImage,
     /// The image that holds coven's code has no identifier from its linker:
-    /// it was linked without one, or coven reads none on this platform.
+    /// it was linked without one.
     #[error("the binary that holds coven's code has no identifier from its linker")]
     NoIdentifier,
 }
@@ -44,7 +44,7 @@ pub enum BuildIdentityError {
 /// one binary gives the same build, and a binary whose code changed has
 /// another identifier, so a refusal that a since-fixed bug made is rechecked.
 pub fn this_build() -> Result<BuildId, BuildIdentityError> {
-    Ok(build_of(&linker_identifier()?))
+    Ok(build_of(&image::identifier()?))
 }
 
 /// The build that a binary with the linker's `identifier` is.
@@ -55,27 +55,14 @@ fn build_of(identifier: &[u8]) -> BuildId {
     BuildId(u128::from_be_bytes(first))
 }
 
-#[cfg(any(target_vendor = "apple", target_os = "linux", target_os = "android", windows))]
-fn linker_identifier() -> Result<Vec<u8>, BuildIdentityError> {
-    image::identifier()
-}
-
-/// Elsewhere, as on the BSDs, coven reads no linker identifier.
-#[cfg(not(any(target_vendor = "apple", target_os = "linux", target_os = "android", windows)))]
-fn linker_identifier() -> Result<Vec<u8>, BuildIdentityError> {
-    Err(BuildIdentityError::NoIdentifier)
-}
-
 /// The address of a function of coven's, which lies in the image that holds
 /// coven's code: on Android that is the app's shared library, not the main
 /// executable.
-#[cfg(any(target_vendor = "apple", target_os = "linux", target_os = "android", windows))]
 fn coven_code_address() -> *const std::ffi::c_void {
     this_build as fn() -> Result<BuildId, BuildIdentityError> as *const std::ffi::c_void
 }
 
 /// The little-endian `u32` at `offset` of `bytes`, if they hold it.
-#[cfg(any(test, target_vendor = "apple", target_os = "linux", target_os = "android", windows))]
 fn u32_at(bytes: &[u8], offset: usize) -> Option<u32> {
     let end = offset.checked_add(4)?;
     Some(u32::from_le_bytes(bytes.get(offset..end)?.try_into().ok()?))
