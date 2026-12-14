@@ -36,6 +36,10 @@ deny = [
     { crate = "rustls-native-certs", wrappers = ["rustls-platform-verifier"], reason = "openssl-probe finds no native root list on Android; trust comes from rustls-platform-verifier" },
     { crate = "webpki-roots", reason = "a bundled root list is not the platform's trust; use rustls-platform-verifier" },
     { crate = "webpki-root-certs", wrappers = ["rustls-platform-verifier"], reason = "a bundled root list is not the platform's trust; use rustls-platform-verifier" },
+    # Appendix F.1: coven-database's internal crates. Callers use coven-database.
+    { crate = "coven-database-base", wrappers = ["coven-database", "coven-database-domains", "coven-database-owners"], reason = "an internal crate of coven-database; depend on coven-database" },
+    { crate = "coven-database-domains", wrappers = ["coven-database", "coven-database-owners"], reason = "an internal crate of coven-database; depend on coven-database" },
+    { crate = "coven-database-owners", wrappers = ["coven-database"], reason = "an internal crate of coven-database; depend on coven-database" },
     # Appendix F.1: coven-sync's internal crates. Callers use coven-sync.
     { crate = "coven-sync-base", wrappers = ["coven-sync", "coven-sync-files", "coven-sync-objects", "coven-sync-sequence"], reason = "an internal crate of coven-sync; depend on coven-sync" },
     { crate = "coven-sync-files", wrappers = ["coven-sync", "coven-sync-sequence"], reason = "an internal crate of coven-sync; depend on coven-sync" },

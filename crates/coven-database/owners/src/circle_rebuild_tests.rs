@@ -1,0 +1,561 @@
+use super::*;
+use crate::database::tests::snapshots::raise_capture::connect;
+use crate::database::tests::snapshots::snapshot_write::{author, frames, SnapshotFrames};
+use crate::tests::TestStore;
+use crate::write::tests::{count, sql};
+use coven_database_base::{OldWrites, RowIdentity, SyncedTable};
+use coven_database_domains::Migration;
+use coven_foundation::files::FileArea;
+use coven_foundation::id_source::{CircleId, SequentialIds};
+
+const PINS: &str =
+    "CREATE TABLE pins(id TEXT NOT NULL PRIMARY KEY, audience TEXT NOT NULL, title TEXT NOT NULL)";
+
+fn tables() -> Vec<SyncedTable> {
+    vec![SyncedTable::new("pins", RowIdentity::IndependentUuid).audience_column("audience")]
+}
+
+pub(crate) fn garden() -> CircleId {
+    CircleId(uuid::Uuid::from_u128(11))
+}
+
+/// Version 1 makes the tables; 2 renames a column (breaking); 3 adds a table.
+fn migrations(starts_from: Vec<SyncedTable>) -> Vec<Migration> {
+    vec![
+        Migration::addition(1, "pins", PINS),
+        Migration::breaking(
+            2,
+            "rename",
+            "ALTER TABLE pins RENAME COLUMN title TO name",
+            OldWrites::Drop,
+            starts_from,
+        ),
+        Migration::addition(3, "extra", "CREATE TABLE extra(id TEXT NOT NULL PRIMARY KEY)"),
+    ]
+}
+
+async fn open_app(store: &TestStore) -> StoreDatabase {
+    store.builder(tables(), migrations(tables())).open().await.unwrap()
+}
+
+/// The folder a rebuild's store takes in the real store's.
+pub(crate) fn rebuild_folder(store: &TestStore) -> std::path::PathBuf {
+    store.directory().area_path(FileArea::Cache).parent().unwrap().join("rebuild")
+}
+
+fn schema_of(rebuild: &RebuildDatabase, table: &'static str) -> String {
+    rebuild.database.as_ref().unwrap().inspect_writer(|db, _| {
+        db.query_row("SELECT sql FROM main.sqlite_schema WHERE name=?1", [table], |r| r.get(0))
+            .unwrap()
+    })
+}
+
+/// A device at version 1 holding a pin in Garden, and its snapshots.
+async fn version_one() -> (TestStore, StoreDatabase, SnapshotFrames, SnapshotFrames) {
+    version_one_with(&SequentialIds::new()).await
+}
+
+async fn version_one_with(
+    ids: &SequentialIds,
+) -> (TestStore, StoreDatabase, SnapshotFrames, SnapshotFrames) {
+    let store = TestStore::with_ids(ids);
+    let db =
+        store.builder(tables(), vec![Migration::addition(1, "pins", PINS)]).open().await.unwrap();
+    connect(&db).await;
+    store.join_circle(&db, garden());
+    let statement = format!(
+        "INSERT INTO pins VALUES('00000000-0000-4000-8000-000000000001','{}','song')",
+        Audience::Circle(garden())
+    );
+    db.write(move |context| {
+        context.execute_batch(&statement)?;
+        Ok(())
+    })
+    .await
+    .unwrap();
+    let circle = frames(&db, Audience::Circle(garden())).await;
+    let store_frames = crate::database::tests::snapshots::snapshot_write::capture(
+        &db,
+        crate::database::tests::snapshots::snapshot_write::id(Audience::Store),
+    )
+    .await;
+    (store, db, circle, store_frames)
+}
+
+async fn stage(rebuild: &RebuildDatabase, snapshot: &SnapshotFrames) -> crate::SnapshotStaging {
+    let (id, prefix, _, _) = snapshot.input();
+    let mut staging = rebuild.stage_snapshot(id, prefix).await.unwrap();
+    for chunk in snapshot.concat().chunks(coven_format::chunks::CHUNK_SIZE) {
+        staging.stage(chunk.to_vec()).await.unwrap();
+    }
+    staging.finish().await.unwrap();
+    staging
+}
+
+#[tokio::test]
+async fn a_circle_at_version_one_opens_a_rebuild_at_that_version() {
+    let store = TestStore::new();
+    let app = open_app(&store).await;
+    let rebuild = app.open_rebuild(Audience::Circle(garden()), 1).await.unwrap();
+    assert!(schema_of(&rebuild, "pins").contains("title"), "the scratch is at version 1");
+    assert!(rebuild.database.as_ref().unwrap().schema_version().await.unwrap() <= 1);
+    assert!(rebuild_folder(&store).exists());
+    // The real store reads and writes meanwhile.
+    sql(&app, "INSERT INTO pins VALUES('00000000-0000-4000-8000-000000000002','store','real')")
+        .await
+        .unwrap();
+    assert_eq!(count(&app, "pins"), 1);
+    assert_eq!(app.schema_version().await.unwrap(), 3);
+    rebuild.discard().await.unwrap();
+    assert!(!rebuild_folder(&store).exists(), "discard leaves no folder");
+    app.close().await.unwrap();
+}
+
+#[tokio::test]
+async fn snapshots_and_slots_of_version_one_load_into_it() {
+    let store = TestStore::new();
+    let app = open_app(&store).await;
+    let (_source_store, source, circle, store_frames) = version_one().await;
+    let rebuild = app.open_rebuild(Audience::Circle(garden()), 1).await.unwrap();
+    let state = source.store_state().await.unwrap();
+    let target = circle.prefix.covers.max(store_frames.prefix.covers);
+    let mut snapshots = Vec::new();
+    for snapshot in [&store_frames, &circle] {
+        let (id, _, _, _) = snapshot.input();
+        snapshots.push(coven_database_domains::SnapshotSource::Stored {
+            id,
+            input: stage(&rebuild, snapshot).await,
+            author: author(),
+        });
+    }
+    rebuild
+        .load::<crate::database::tests::operations::pending::Record, std::io::Empty>(
+            coven_database_domains::SnapshotReload {
+                snapshots,
+                slots: vec![],
+                target,
+                state,
+                provider_access: Vec::new(),
+                cutoffs: vec![],
+                boundaries: vec![],
+                operation: None,
+                rebuilds: Vec::new(),
+                authorship: std::sync::Arc::new(crate::test_utils::TestAuthorship),
+            },
+            target,
+        )
+        .await
+        .unwrap();
+    assert_eq!(count(rebuild.database.as_ref().unwrap(), "pins"), 1);
+    rebuild.discard().await.unwrap();
+    source.close().await.unwrap();
+    app.close().await.unwrap();
+}
+
+#[tokio::test]
+async fn a_circle_not_below_a_breaking_migration_has_nothing_to_rebuild() {
+    let store = TestStore::new();
+    let app = open_app(&store).await;
+    for version in [2, 3] {
+        match app.open_rebuild(Audience::Circle(garden()), version).await {
+            Err(RebuildError::NotBelow { version: found, .. }) => assert_eq!(found, version),
+            other => panic!("expected NotBelow, found {:?}", other.err()),
+        }
+    }
+    assert!(!rebuild_folder(&store).exists());
+    app.close().await.unwrap();
+}
+
+#[tokio::test]
+async fn a_folder_a_crash_left_is_replaced() {
+    let store = TestStore::new();
+    let app = open_app(&store).await;
+    let left = store.directory().rebuild_directory().await.unwrap();
+    let file = left.area_path(FileArea::Cache).join("left");
+    std::fs::write(&file, b"left").unwrap();
+    let rebuild = app.open_rebuild(Audience::Circle(garden()), 1).await.unwrap();
+    assert!(!file.exists());
+    rebuild.discard().await.unwrap();
+    app.close().await.unwrap();
+}
+
+#[tokio::test]
+async fn a_starts_from_naming_a_missing_table_fails_the_open_and_leaves_no_folder() {
+    let store = TestStore::new();
+    open_app(&store).await.close().await.unwrap();
+    // Opened again with every migration applied, so no check runs.
+    let ghost = vec![SyncedTable::new("ghost", RowIdentity::SharedKey)];
+    let app = store.builder(tables(), migrations(ghost)).open().await.unwrap();
+    match app.open_rebuild(Audience::Circle(garden()), 1).await {
+        Err(RebuildError::Open(_)) => (),
+        other => panic!("expected Open, found {:?}", other.err()),
+    }
+    assert!(!rebuild_folder(&store).exists());
+    app.close().await.unwrap();
+}
+
+fn pin_ids(rebuild: &RebuildDatabase) -> Vec<String> {
+    rebuild.database.as_ref().unwrap().inspect_writer(|db, _| {
+        db.query("SELECT id FROM pins ORDER BY id", [], |r| r.get::<_, String>(0)).unwrap()
+    })
+}
+
+/// The rebuild holds exactly one frozen lost value for each pin id in `ids`,
+/// replaced by the breaking version `needed`, in that order.
+async fn assert_kept_as_lost_values(rebuild: &RebuildDatabase, ids: &[&str], needed: u32) {
+    let mut lost = rebuild.database.as_ref().unwrap().lost_values().await.unwrap();
+    lost.sort_by_key(|value| format!("{:?}", value.key));
+    assert_eq!(lost.len(), ids.len(), "{lost:#?}");
+    for (value, id) in lost.iter().zip(ids) {
+        assert_eq!(value.table, "pins");
+        assert_eq!(value.key, coven_database_base::RowKey::from(*id));
+        assert!(value.frozen);
+        assert_eq!(
+            value.replaced_by,
+            coven_database_base::Replacement::SchemaChange { version: needed }
+        );
+    }
+}
+
+/// A reload into the rebuild of the version one `snapshots` and `writes` as
+/// slots after them, with the store state of `source`.
+pub(crate) async fn reload_into(
+    rebuild: &RebuildDatabase,
+    source: &StoreDatabase,
+    snapshots: [&SnapshotFrames; 2],
+    writes: &[coven_format::write::WriteRecord],
+) -> coven_database_domains::SnapshotReload<
+    crate::SnapshotStaging,
+    coven_database_domains::DownloadedWriteStream<std::io::Cursor<Vec<u8>>>,
+> {
+    let scratch = rebuild.database.as_ref().unwrap();
+    let inputs = snapshots
+        .iter()
+        .map(|snapshot| {
+            let (id, prefix, input, author) = snapshot.input();
+            (id, prefix, input, author)
+        })
+        .collect();
+    let mut reload = crate::tests::reload(
+        scratch,
+        inputs,
+        writes.iter().map(crate::database::tests::snapshots::snapshot_write::stream).collect(),
+        std::sync::Arc::new(crate::test_utils::TestAuthorship),
+    )
+    .await;
+    reload.state = source.store_state().await.unwrap();
+    reload
+}
+
+fn pin(position: u32, audience: &Audience) -> String {
+    format!("INSERT INTO pins VALUES('00000000-0000-4000-8000-00000000000{position}','{audience}','later')")
+}
+
+#[tokio::test]
+async fn a_rebuild_reads_the_store_only_through_its_input_slot() {
+    let store = TestStore::new();
+    let app = open_app(&store).await;
+    let (_source_store, source, circle, store_frames) = version_one().await;
+    let first = circle.prefix.covers.min(store_frames.prefix.covers);
+    let mut writes = Vec::new();
+    for (position, audience) in
+        [(2, Audience::Store), (3, Audience::Store), (4, Audience::Circle(garden()))]
+    {
+        let statement = pin(position, &audience);
+        source
+            .write(move |context| {
+                context.execute_batch(&statement)?;
+                Ok(())
+            })
+            .await
+            .unwrap();
+        writes.push(crate::write::tests::records(&source).pop().unwrap());
+    }
+    let rebuild = app.open_rebuild(Audience::Circle(garden()), 1).await.unwrap();
+    let reload = reload_into(&rebuild, &source, [&store_frames, &circle], &writes).await;
+    // The store's input slot is the first of the three slots.
+    rebuild
+        .load::<crate::database::tests::operations::pending::Record, _>(reload, first + 1)
+        .await
+        .unwrap();
+    let ids = pin_ids(&rebuild);
+    assert_eq!(
+        ids,
+        [
+            "00000000-0000-4000-8000-000000000001",
+            "00000000-0000-4000-8000-000000000002",
+            "00000000-0000-4000-8000-000000000004"
+        ],
+        "the store's second pin comes after its input slot and isn't read"
+    );
+    rebuild.discard().await.unwrap();
+    source.close().await.unwrap();
+    app.close().await.unwrap();
+}
+
+#[tokio::test]
+async fn writes_above_the_rebuilds_version_are_kept_as_lost_values_not_waited_for() {
+    let ids = SequentialIds::new();
+    let store = TestStore::with_ids(&ids);
+    let app = open_app(&store).await;
+    let (_source_store, source, circle, store_frames) = version_one_with(&ids).await;
+    // A device on the newest app: its writes carry schema version 3.
+    let newest_store = TestStore::with_ids(&ids);
+    let newest = open_app(&newest_store).await;
+    newest_store.join_circle(&newest, garden());
+    for (position, audience) in [(5, Audience::Store), (6, Audience::Circle(garden()))] {
+        let statement = format!(
+            "INSERT INTO pins VALUES('00000000-0000-4000-8000-00000000000{position}','{audience}','ahead')"
+        );
+        newest
+            .write(move |context| {
+                context.execute_batch(&statement)?;
+                Ok(())
+            })
+            .await
+            .unwrap();
+    }
+    // Its migration marker comes first, as in the slots the rebuild reads.
+    let writes = crate::write::tests::records(&newest);
+    assert!(writes.iter().all(|write| write.header.schema_version == 3));
+    let rebuild = app.open_rebuild(Audience::Circle(garden()), 1).await.unwrap();
+    let reload = reload_into(&rebuild, &source, [&store_frames, &circle], &writes).await;
+    let through = reload.target;
+    rebuild
+        .load::<crate::database::tests::operations::pending::Record, _>(reload, through)
+        .await
+        .unwrap();
+    assert_eq!(
+        pin_ids(&rebuild),
+        ["00000000-0000-4000-8000-000000000001"],
+        "neither write's part applies in the rebuild"
+    );
+    assert_kept_as_lost_values(
+        &rebuild,
+        &["00000000-0000-4000-8000-000000000005", "00000000-0000-4000-8000-000000000006"],
+        2,
+    )
+    .await;
+    rebuild.discard().await.unwrap();
+    for db in [newest, source, app] {
+        db.close().await.unwrap();
+    }
+}
+
+#[tokio::test]
+async fn the_rebuilds_files_count_in_the_storage_figures_while_it_lives() {
+    let store = TestStore::new();
+    let app = open_app(&store).await;
+    let mut bytes = app.subscribe_local_bytes::<DbError>();
+    let before = crate::tests::next(&mut bytes).await.library;
+    let rebuild = app.open_rebuild(Audience::Circle(garden()), 1).await.unwrap();
+    let during = crate::tests::next(&mut bytes).await.library;
+    assert!(during > before, "the rebuild's database is on disk: {during} against {before}");
+    rebuild.discard().await.unwrap();
+    let after = crate::tests::next(&mut bytes).await.library;
+    assert!(after < during, "its bytes go with it: {after} against {during}");
+    app.close().await.unwrap();
+}
+
+/// The writes of a device on the newest app (schema version 3) that has
+/// joined Garden: its migration marker, then a write into each audience.
+async fn newest_writes(
+    ids: &SequentialIds,
+    audience_note: &'static str,
+) -> (TestStore, StoreDatabase, Vec<coven_format::write::WriteRecord>) {
+    let store = TestStore::with_ids(ids);
+    let newest = open_app(&store).await;
+    store.join_circle(&newest, garden());
+    for (position, audience) in [(5, Audience::Store), (6, Audience::Circle(garden()))] {
+        let statement = format!(
+            "INSERT INTO pins VALUES('00000000-0000-4000-8000-00000000000{position}','{audience}','{audience_note}')"
+        );
+        newest
+            .write(move |context| {
+                context.execute_batch(&statement)?;
+                Ok(())
+            })
+            .await
+            .unwrap();
+    }
+    let writes = crate::write::tests::records(&newest);
+    (store, newest, writes)
+}
+
+#[tokio::test]
+async fn this_devices_migration_marker_is_consumed_without_waiting() {
+    let ids = SequentialIds::new();
+    use coven_format::write::WriteDisposition;
+    let store = TestStore::with_ids(&ids);
+    let app = open_app(&store).await;
+    let (_source_store, source, circle, store_frames) = version_one_with(&ids).await;
+    let (_newest_store, newest, writes) = newest_writes(&ids, "ahead").await;
+    let marker: Vec<_> = writes
+        .into_iter()
+        .filter(|w| w.header.disposition == WriteDisposition::Migration)
+        .collect();
+    assert_eq!(marker.len(), 1, "the newest app's breaking migration queued a marker");
+    assert_eq!(marker[0].header.schema_version, 3);
+    let rebuild = app.open_rebuild(Audience::Circle(garden()), 1).await.unwrap();
+    let reload = reload_into(&rebuild, &source, [&store_frames, &circle], &marker).await;
+    let through = reload.target;
+    rebuild
+        .load::<crate::database::tests::operations::pending::Record, _>(reload, through)
+        .await
+        .unwrap();
+    assert_eq!(pin_ids(&rebuild), ["00000000-0000-4000-8000-000000000001"]);
+    assert!(
+        rebuild.database.as_ref().unwrap().lost_values().await.unwrap().is_empty(),
+        "the marker has no row changes, so it freezes nothing"
+    );
+    rebuild.discard().await.unwrap();
+    for db in [newest, source, app] {
+        db.close().await.unwrap();
+    }
+}
+
+#[tokio::test]
+async fn a_write_ahead_of_its_audience_is_kept_as_a_lost_value_and_the_writes_after_it_still_apply()
+{
+    let ids = SequentialIds::new();
+    for audience in [Audience::Store, Audience::Circle(garden())] {
+        let store = TestStore::with_ids(&ids);
+        let app = open_app(&store).await;
+        let (_source_store, source, circle, store_frames) = version_one_with(&ids).await;
+        let (_newest_store, newest, writes) = newest_writes(&ids, "ahead").await;
+        let ahead = writes
+            .into_iter()
+            .find(|w| {
+                w.header.disposition != coven_format::write::WriteDisposition::Migration
+                    && w.parts.iter().any(|part| part.audience == audience)
+            })
+            .unwrap();
+        let statement = pin(7, &audience);
+        source
+            .write(move |context| {
+                context.execute_batch(&statement)?;
+                Ok(())
+            })
+            .await
+            .unwrap();
+        let after = crate::write::tests::records(&source).pop().unwrap();
+        let rebuild = app.open_rebuild(Audience::Circle(garden()), 1).await.unwrap();
+        let reload =
+            reload_into(&rebuild, &source, [&store_frames, &circle], &[ahead, after]).await;
+        let through = reload.target;
+        rebuild
+            .load::<crate::database::tests::operations::pending::Record, _>(reload, through)
+            .await
+            .unwrap();
+        assert_eq!(
+            pin_ids(&rebuild),
+            ["00000000-0000-4000-8000-000000000001", "00000000-0000-4000-8000-000000000007"],
+            "{audience}: the ahead write's row is absent and the one after it applies"
+        );
+        let ahead_pin = match audience {
+            Audience::Store => "00000000-0000-4000-8000-000000000005",
+            Audience::Circle(_) => "00000000-0000-4000-8000-000000000006",
+        };
+        assert_kept_as_lost_values(&rebuild, &[ahead_pin], 2).await;
+        rebuild.discard().await.unwrap();
+        for db in [newest, source, app] {
+            db.close().await.unwrap();
+        }
+    }
+}
+
+const GIFTS: &str =
+    "CREATE TABLE gifts(id TEXT NOT NULL PRIMARY KEY, audience TEXT NOT NULL, note TEXT NOT NULL)";
+
+/// The app of version 3 that also adds a synced table, which version 1 and
+/// the rebuild at it don't have.
+async fn open_app_with_gifts(store: &TestStore) -> StoreDatabase {
+    let both = || {
+        let mut tables = tables();
+        tables.push(
+            SyncedTable::new("gifts", RowIdentity::IndependentUuid).audience_column("audience"),
+        );
+        tables
+    };
+    let mut migrations = migrations(tables());
+    migrations[2] = Migration::addition(3, "gifts", GIFTS);
+    store.builder(both(), migrations).open().await.unwrap()
+}
+
+#[tokio::test]
+async fn a_write_into_a_table_the_rebuilds_version_lacks_is_kept_as_a_lost_value() {
+    let ids = SequentialIds::new();
+    let store = TestStore::with_ids(&ids);
+    let app = open_app_with_gifts(&store).await;
+    let (_source_store, source, circle, store_frames) = version_one_with(&ids).await;
+    let newest_store = TestStore::with_ids(&ids);
+    let newest = open_app_with_gifts(&newest_store).await;
+    newest_store.join_circle(&newest, garden());
+    let statement = format!(
+        "INSERT INTO gifts VALUES('00000000-0000-4000-8000-000000000008','{}','scarf')",
+        Audience::Circle(garden())
+    );
+    newest
+        .write(move |context| {
+            context.execute_batch(&statement)?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    let write = crate::write::tests::records(&newest)
+        .into_iter()
+        .find(|w| w.header.disposition != coven_format::write::WriteDisposition::Migration)
+        .unwrap();
+    assert_eq!(write.header.schema_version, 3);
+    let rebuild = app.open_rebuild(Audience::Circle(garden()), 1).await.unwrap();
+    let reload = reload_into(&rebuild, &source, [&store_frames, &circle], &[write]).await;
+    let through = reload.target;
+    rebuild
+        .load::<crate::database::tests::operations::pending::Record, _>(reload, through)
+        .await
+        .unwrap();
+    assert_eq!(pin_ids(&rebuild), ["00000000-0000-4000-8000-000000000001"]);
+    let lost = rebuild.database.as_ref().unwrap().lost_values().await.unwrap();
+    assert_eq!(lost.len(), 1, "{lost:#?}");
+    assert_eq!(lost[0].table, "gifts");
+    assert_eq!(
+        lost[0].key,
+        coven_database_base::RowKey::from("00000000-0000-4000-8000-000000000008")
+    );
+    assert!(lost[0].frozen);
+    assert_eq!(lost[0].replaced_by, coven_database_base::Replacement::SchemaChange { version: 2 });
+    rebuild.discard().await.unwrap();
+    for db in [newest, source, app] {
+        db.close().await.unwrap();
+    }
+}
+
+/// The real store's `rebuild` row, while there is one.
+fn rebuild_row(app: &StoreDatabase) -> Option<i64> {
+    app.inspect_writer(|db, _| {
+        db.query("SELECT bytes FROM coven_library_bytes WHERE part='rebuild'", [], |r| r.get(0))
+            .unwrap()
+            .pop()
+    })
+}
+
+/// The real store's `coven_library_bytes` has a `rebuild` row from the
+/// rebuild's opening, holding the sum of the rebuild's store's own rows,
+/// and coven deletes the row when it deletes the rebuild's folder (§17.8,
+/// §18.3).
+#[tokio::test]
+async fn the_rebuilds_store_has_a_row_while_its_folder_is_there() {
+    let store = TestStore::new();
+    let app = open_app(&store).await;
+    assert_eq!(rebuild_row(&app), None);
+    let rebuild = app.open_rebuild(Audience::Circle(garden()), 1).await.unwrap();
+    let own: i64 = rebuild.database.as_ref().unwrap().inspect_writer(|db, _| {
+        db.query_row("SELECT sum(bytes) FROM coven_library_bytes", [], |r| r.get(0)).unwrap()
+    });
+    assert!(own > 0);
+    assert_eq!(rebuild_row(&app), Some(own));
+    rebuild.discard().await.unwrap();
+    assert_eq!(rebuild_row(&app), None);
+    assert!(!rebuild_folder(&store).exists());
+    app.close().await.unwrap();
+}

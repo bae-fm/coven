@@ -1,7 +1,7 @@
 # coven, as spec/coven.md describes it.
 [workspace]
 resolver = "2"
-members = ["crates/windows-reserved-names", "crates/panic-as-error", "crates/sqlive-reads", "crates/sqlive", "crates/sqlive-compose-macros", "crates/sqlive-compose", "crates/coven-foundation", "crates/coven-crypto", "crates/coven-merge", "crates/coven-format", "crates/coven-schema", "crates/coven-database", "crates/coven-storage", "crates/coven-sync/base", "crates/coven-sync/files", "crates/coven-sync/objects", "crates/coven-sync/sequence", "crates/coven-sync", "crates/coven/base", "crates/coven/handle", "crates/coven/builder", "crates/coven", "examples/notes", "tools/owner-construction-policy", "tools/owner-construction-check"]
+members = ["crates/windows-reserved-names", "crates/panic-as-error", "crates/sqlive-reads", "crates/sqlive", "crates/sqlive-compose-macros", "crates/sqlive-compose", "crates/coven-foundation", "crates/coven-crypto", "crates/coven-merge", "crates/coven-format", "crates/coven-schema", "crates/coven-database/base", "crates/coven-database/domains", "crates/coven-database/owners", "crates/coven-database", "crates/coven-storage", "crates/coven-sync/base", "crates/coven-sync/files", "crates/coven-sync/objects", "crates/coven-sync/sequence", "crates/coven-sync", "crates/coven/base", "crates/coven/handle", "crates/coven/builder", "crates/coven", "examples/notes", "tools/owner-construction-policy", "tools/owner-construction-check"]
 
 [workspace.package]
 edition = "2021"
@@ -25,6 +25,9 @@ coven-merge = { path = "crates/coven-merge" }
 coven-format = { path = "crates/coven-format" }
 coven-schema = { path = "crates/coven-schema" }
 coven-database = { path = "crates/coven-database" }
+coven-database-base = { path = "crates/coven-database/base" }
+coven-database-domains = { path = "crates/coven-database/domains" }
+coven-database-owners = { path = "crates/coven-database/owners" }
 coven-storage = { path = "crates/coven-storage" }
 coven-sync-base = { path = "crates/coven-sync/base" }
 coven-sync-files = { path = "crates/coven-sync/files" }

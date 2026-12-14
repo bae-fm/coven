@@ -39,27 +39,27 @@ lean_differential_test(
     variable = "COVEN_SEQUENCE_LEAN",
 )
 
-# coven-database's tests against sequenceRunner.
+# coven-database-owners's tests against sequenceRunner.
 lean_differential_test(
-    name = "coven-database_sequenceRunner",
+    name = "coven-database-owners_sequenceRunner",
     cases = [
-        "claim::tests::sequence_settlement_slot_1_matches_lean",
-        "claim::tests::sequence_settlement_slot_2_matches_lean",
-        "claim::tests::sequence_settlement_slot_3_matches_lean",
-        "claim::tests::sequence_settlement_seeded_matches_lean",
-        "sequence_apply::tests::sequence_rows_exhaustive_0_match_lean",
-        "sequence_apply::tests::sequence_rows_exhaustive_1_match_lean",
-        "sequence_apply::tests::sequence_rows_exhaustive_2_match_lean",
-        "sequence_apply::tests::sequence_rows_exhaustive_3_match_lean",
-        "sequence_apply::tests::sequence_rows_seeded_0_match_lean",
-        "sequence_apply::tests::sequence_rows_seeded_1_match_lean",
-        "sequence_apply::tests::sequence_rows_seeded_2_match_lean",
-        "sequence_apply::tests::sequence_rows_seeded_3_match_lean",
-        "sequence_apply::tests::sequence_rows_directed_match_lean",
+        "database::claims::tests::sequence_settlement_slot_1_matches_lean",
+        "database::claims::tests::sequence_settlement_slot_2_matches_lean",
+        "database::claims::tests::sequence_settlement_slot_3_matches_lean",
+        "database::claims::tests::sequence_settlement_seeded_matches_lean",
+        "database::sync::tests::sequence_apply::sequence_rows_exhaustive_0_match_lean",
+        "database::sync::tests::sequence_apply::sequence_rows_exhaustive_1_match_lean",
+        "database::sync::tests::sequence_apply::sequence_rows_exhaustive_2_match_lean",
+        "database::sync::tests::sequence_apply::sequence_rows_exhaustive_3_match_lean",
+        "database::sync::tests::sequence_apply::sequence_rows_seeded_0_match_lean",
+        "database::sync::tests::sequence_apply::sequence_rows_seeded_1_match_lean",
+        "database::sync::tests::sequence_apply::sequence_rows_seeded_2_match_lean",
+        "database::sync::tests::sequence_apply::sequence_rows_seeded_3_match_lean",
+        "database::sync::tests::sequence_apply::sequence_rows_directed_match_lean",
     ],
-    package = "crates/coven-database",
+    package = "crates/coven-database/owners",
     runner = ":sequenceRunner",
-    tests = "//crates/coven-database:unit_tests",
+    tests = "//crates/coven-database/owners:unit_tests",
     variable = "COVEN_SEQUENCE_LEAN",
 )
 

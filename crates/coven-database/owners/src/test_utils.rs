@@ -1,0 +1,250 @@
+//! Schema fixtures and crash checkpoints for tests of the production database.
+
+use coven_database_base::{RowIdentity, SyncedTable};
+use coven_database_domains::Migration;
+
+#[path = "readable_objects.rs"]
+pub(crate) mod readable_objects;
+pub use coven_database_base::internal_schema::sync_status::{
+    save_last_pass_outside_store, save_location_outside_store,
+};
+pub use coven_database_base::live_reads::LiveSql;
+pub use coven_database_base::pending::save_outside_store;
+pub use coven_database_domains::operation::{
+    finish_outside_store, journal_outside_store, OutcomeListing,
+};
+
+/// The build a test opens its stores with and saves pending records as.
+pub const BUILD: coven_database_base::BuildId = coven_database_base::BuildId(1);
+pub use readable_objects::{make_readable_objects, record_user_file};
+/// The connection an app's test opens outside any store, for the coven crate
+/// to name in its own `make_readable_objects`.
+pub use sqlive::rusqlite::Connection;
+
+pub use coven_database_base::store_call::WriteCheckpoint;
+pub use coven_database_base::work_counts::{WorkCounter, WorkCounts};
+
+pub use sqlive::{report_cost, report_time, FootprintSize, StatementLog};
+
+/// A live query's results as a test follows them: each in the order the
+/// query reports it, kept as the latest one seen.
+pub struct Followed<T, E> {
+    /// `next` takes the query out while it waits for a result and puts it
+    /// back when the result arrives, so this is `None` only after a test
+    /// stops waiting partway.
+    query: Option<coven_database_base::LiveQuery<T, E>>,
+    latest: Option<T>,
+}
+
+impl<T, E> Followed<T, E>
+where
+    T: Clone + PartialEq + std::fmt::Debug + Send + 'static,
+    E: From<coven_database_base::DbError>
+        + coven_foundation::task::CarriesBug
+        + std::fmt::Debug
+        + Send
+        + 'static,
+{
+    /// Follow `query` from its first result.
+    pub fn new(query: coven_database_base::LiveQuery<T, E>) -> Self {
+        Self { query: Some(query), latest: None }
+    }
+
+    /// The next result the query reports. Panics on an error result or
+    /// after the query ends, and when none ever comes.
+    pub async fn next(&mut self) -> T {
+        let query = self
+            .query
+            .take()
+            .expect("a test stopped waiting for this live query's result, so the query is gone");
+        let result = coven_foundation::clock::within(crate::next_result(query))
+            .await
+            .unwrap_or_else(|| panic!("no result after {:?}", self.latest));
+        let next = match result {
+            crate::LiveResult::Next(query, result) => {
+                self.query = Some(query);
+                result.expect("the live query failed")
+            }
+            crate::LiveResult::Failed(error) => panic!("the live query failed: {error:?}"),
+            crate::LiveResult::Ended => panic!("the live query ended"),
+        };
+        self.latest = Some(next.clone());
+        next
+    }
+
+    /// The latest result seen, waiting for the first one.
+    pub async fn latest(&mut self) -> T {
+        match self.latest.clone() {
+            Some(latest) => latest,
+            None => self.next().await,
+        }
+    }
+
+    /// The first result `matches` accepts, from the latest one seen on.
+    pub async fn wait_for(&mut self, mut matches: impl FnMut(&T) -> bool) -> T {
+        let mut result = self.latest().await;
+        while !matches(&result) {
+            result = self.next().await;
+        }
+        result
+    }
+}
+
+/// Writers for a test not about forgetting kept records: one other device
+/// that can still write but never lands a write, so every kept record stays
+/// (§16.7).
+pub fn idle_writers() -> coven_database_domains::Writers {
+    coven_database_domains::Writers::new(std::collections::BTreeMap::from([(
+        coven_foundation::id_source::DeviceId(u64::MAX),
+        None,
+    )]))
+}
+
+/// Fixed member key used to authenticate fixture writes.
+pub fn signer() -> coven_crypto::SigningKey {
+    coven_format::test_utils::keys_from_seed(0xA5).public_keys().signing
+}
+
+/// Stage a snapshot's whole plaintext from `input`, one chunk at a time, as
+/// sync stages an opened body (§16.2).
+pub async fn stage_plaintext(
+    database: &crate::StoreDatabase,
+    id: coven_format::admin::SnapshotId,
+    prefix: coven_format::sealed_snapshot::SnapshotObjectPrefix,
+    mut input: impl std::io::Read,
+) -> Result<crate::SnapshotStaging, coven_database_base::DbError> {
+    let mut staging = database.stage_snapshot(id, prefix).await?;
+    loop {
+        let mut chunk = vec![0; coven_format::chunks::CHUNK_SIZE];
+        let length = match input.read(&mut chunk) {
+            Ok(0) => break,
+            Ok(length) => length,
+            Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(error) => return Err(coven_database_base::SnapshotError::Read(error).into()),
+        };
+        chunk.truncate(length);
+        staging.stage(chunk).await?;
+    }
+    staging.finish().await?;
+    Ok(staging)
+}
+
+/// Declarations for a UUID-keyed notes table in the store audience.
+pub fn notes_tables() -> Vec<SyncedTable> {
+    vec![SyncedTable::new("notes", RowIdentity::IndependentUuid)]
+}
+
+/// The corresponding app migration sequence.
+pub fn notes_migrations() -> Vec<Migration> {
+    vec![Migration::addition(1, "notes", "CREATE TABLE notes (id TEXT NOT NULL PRIMARY KEY, title TEXT NOT NULL, body TEXT NOT NULL DEFAULT '')")]
+}
+
+/// Authorship of test writes, sealed and hashed with one fixed test key for
+/// every audience. It opens headers it sealed itself and checks no signature:
+/// the database checks roots and openings; sync checks signatures (D9).
+#[derive(Clone, Copy, Debug, Default)]
+pub struct TestAuthorship;
+
+impl TestAuthorship {
+    const STORE: coven_foundation::id_source::StoreId =
+        coven_foundation::id_source::StoreId(uuid::Uuid::from_bytes([0x10; 16]));
+
+    /// The test key sealing headers and keying every part's leaves.
+    pub fn key() -> coven_crypto::StoreKey {
+        coven_crypto::StoreKey::from_bytes(
+            coven_foundation::id_source::KeyId(uuid::Uuid::from_bytes([1; 16])),
+            [17; 32],
+        )
+    }
+
+    fn path(write: coven_merge::WriteId) -> String {
+        coven_format::path::ObjectPath::slot(
+            Self::STORE,
+            std::num::NonZeroU64::new(write.number).expect("a positive write number"),
+        )
+        .into()
+    }
+
+    /// The evidence and hashers a stream of this record carries.
+    pub fn write(
+        record: &coven_format::write::WriteRecord,
+    ) -> coven_database_domains::WriteAuthorship {
+        let encoder = coven_format::write_stream::WriteEncoder::new(record).unwrap();
+        Self::for_header(
+            encoder.header(),
+            record.parts.iter().map(coven_format::authorship::part_leaves).collect(),
+        )
+    }
+
+    /// Seal an explicit stream header, including unopened parts.
+    pub(crate) fn for_header(
+        frame: &coven_format::write_stream::WriteHeaderFrame,
+        leaves: Vec<Vec<coven_format::authorship::Leaf>>,
+    ) -> coven_database_domains::WriteAuthorship {
+        let key = Self::key();
+        let object = coven_format::sealed_write::WriteObjectPrefix {
+            format: coven_format::FormatVersion::CURRENT,
+            store_key: key.id(),
+            part_keys: vec![key.id(); frame.parts.len()],
+        };
+        let prefix = object.encode().unwrap();
+        let plain = frame.encode().unwrap();
+        let sealed = key
+            .derive()
+            .seal_object_chunk(&Self::path(frame.header.position), &prefix, 0, 0, &plain)
+            .unwrap();
+        let header = coven_format::sealed_write::WriteObjectLayout::new(
+            object,
+            &plain,
+            frame.parts.iter().map(|part| part.plaintext_length).collect(),
+        )
+        .unwrap()
+        .encode_chunk(&sealed)
+        .unwrap();
+        let hasher = key.derive().authorship_hasher();
+        coven_database_domains::WriteAuthorship {
+            evidence: coven_database_domains::HeaderEvidence {
+                prefix,
+                header,
+                roots: leaves
+                    .iter()
+                    .map(|leaves| coven_format::authorship::root(&hasher, leaves).unwrap())
+                    .collect(),
+                signature: [0; 64],
+            },
+            hashers: frame.parts.iter().map(|_| Some(hasher.clone())).collect(),
+        }
+    }
+}
+
+impl coven_database_domains::Authorship for TestAuthorship {
+    #[expect(
+        clippy::map_err_ignore,
+        reason = "a test fixture whose header does not open is the fixture refusal this names"
+    )]
+    fn header(
+        &self,
+        evidence: &coven_format::authorship::WriteEvidence,
+    ) -> Result<coven_format::write_stream::WriteHeaderFrame, coven_database_base::DbError> {
+        let sealed = coven_format::sealed_write::WriteObjectPrefix::header_chunk(&evidence.header)?;
+        let plain = Self::key()
+            .derive()
+            .open_object_chunk(&Self::path(evidence.write), &evidence.prefix, 0, 0, sealed)
+            .map_err(|_| {
+                coven_database_base::snapshot_error::invalid("test evidence header does not open")
+            })?;
+        Ok(coven_format::write_stream::WriteHeaderFrame::decode(&plain)?)
+    }
+
+    fn hasher(
+        &self,
+        _audience: &coven_merge::Audience,
+        _key: coven_foundation::id_source::KeyId,
+    ) -> Result<coven_crypto::AuthorshipHasher, coven_database_base::DbError> {
+        Ok(Self::key().derive().authorship_hasher())
+    }
+}
+
+#[cfg(test)]
+#[path = "test_utils_tests.rs"]
+pub(crate) mod tests;

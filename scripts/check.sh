@@ -464,22 +464,22 @@ proofs() {
             sequence::tests::differential::sequence_past_seeded_2_matches_lean \
             sequence::tests::differential::sequence_past_seeded_3_matches_lean
     fi
-    if proof_selected sequence || crate_selected coven-database; then
+    if proof_selected sequence || crate_selected coven-database-owners; then
         step "Rust / Lean sequence settlement, first-slot claims and cut-off"
-        with_runner COVEN_SEQUENCE_LEAN sequence sequenceRunner exact_ignored coven-database --all-features -- --nocapture \
-            claim::tests::sequence_settlement_slot_1_matches_lean \
-            claim::tests::sequence_settlement_slot_2_matches_lean \
-            claim::tests::sequence_settlement_slot_3_matches_lean \
-            claim::tests::sequence_settlement_seeded_matches_lean \
-            sequence_apply::tests::sequence_rows_exhaustive_0_match_lean \
-            sequence_apply::tests::sequence_rows_exhaustive_1_match_lean \
-            sequence_apply::tests::sequence_rows_exhaustive_2_match_lean \
-            sequence_apply::tests::sequence_rows_exhaustive_3_match_lean \
-            sequence_apply::tests::sequence_rows_seeded_0_match_lean \
-            sequence_apply::tests::sequence_rows_seeded_1_match_lean \
-            sequence_apply::tests::sequence_rows_seeded_2_match_lean \
-            sequence_apply::tests::sequence_rows_seeded_3_match_lean \
-            sequence_apply::tests::sequence_rows_directed_match_lean
+        with_runner COVEN_SEQUENCE_LEAN sequence sequenceRunner exact_ignored coven-database-owners --all-features -- --nocapture \
+            database::claims::tests::sequence_settlement_slot_1_matches_lean \
+            database::claims::tests::sequence_settlement_slot_2_matches_lean \
+            database::claims::tests::sequence_settlement_slot_3_matches_lean \
+            database::claims::tests::sequence_settlement_seeded_matches_lean \
+            database::sync::tests::sequence_apply::sequence_rows_exhaustive_0_match_lean \
+            database::sync::tests::sequence_apply::sequence_rows_exhaustive_1_match_lean \
+            database::sync::tests::sequence_apply::sequence_rows_exhaustive_2_match_lean \
+            database::sync::tests::sequence_apply::sequence_rows_exhaustive_3_match_lean \
+            database::sync::tests::sequence_apply::sequence_rows_seeded_0_match_lean \
+            database::sync::tests::sequence_apply::sequence_rows_seeded_1_match_lean \
+            database::sync::tests::sequence_apply::sequence_rows_seeded_2_match_lean \
+            database::sync::tests::sequence_apply::sequence_rows_seeded_3_match_lean \
+            database::sync::tests::sequence_apply::sequence_rows_directed_match_lean
     fi
     if proof_selected sequence || crate_selected coven-sync-objects; then
         step "Rust / Lean sequence circle lifecycles and key selection"
@@ -559,37 +559,39 @@ proofs() {
             dependency::tests::mg_differential_data_dependency
     fi
 
-    if proof_selected merge || crate_selected coven-database; then
+    if proof_selected merge || crate_selected coven-database-domains || crate_selected coven-database-owners; then
         step "Rust / Lean composite references, frozen losses and owner permissions"
-        with_runner COVEN_MERGE_LEAN merge mergeRunner exact_ignored coven-database --all-features -- \
-            download::tests::streams::composite_reference_differential \
-            migration_hidden::tests::freeze_differential_histories \
-            migration_hidden::tests::freeze_differential_agreement \
-            execution_capture::tests::lean::captured_actions_are_the_models_consequences \
-            author_judgement::tests::local_admission_matches_the_model \
-            judge_view::tests::receipt_matches_the_model \
-            judge_view::tests::cascade_delete_old_matches_the_model \
-            judge_view::tests::classification_matches_the_model \
+        with_runner COVEN_MERGE_LEAN merge mergeRunner exact_ignored coven-database-domains --all-features -- \
             judge::place::tests::model::places_match_the_model
+        with_runner COVEN_MERGE_LEAN merge mergeRunner exact_ignored coven-database-owners --all-features -- \
+            database::sync::tests::download::streams::composite_reference_differential \
+            database::builder::tests::migration_hidden::freeze_differential_histories \
+            database::builder::tests::migration_hidden::freeze_differential_agreement \
+            write::tests::execution_capture::lean::captured_actions_are_the_models_consequences \
+            write::tests::author_judgement::local_admission_matches_the_model \
+            database::sync::tests::judge_view::receipt_matches_the_model \
+            database::sync::tests::judge_view::cascade_delete_old_matches_the_model \
+            database::sync::tests::judge_view::classification_matches_the_model
     fi
 
-    if proof_selected storage || crate_selected coven-database; then
+    if proof_selected storage || crate_selected coven-database-domains || crate_selected coven-database-owners; then
         step "Rust / Lean authorship multiproofs"
-        with_runner COVEN_AUTHORSHIP_LEAN storage authorshipRunner exact_ignored coven-database --all-features -- \
-            authorship::tests::multiproofs_match_the_storage_model \
-            authorship::tests::retained_openings_match_the_cell_proof_model
+        with_runner COVEN_AUTHORSHIP_LEAN storage authorshipRunner exact_ignored coven-database-domains --all-features -- \
+            authorship::tests::multiproofs_match_the_storage_model
+        with_runner COVEN_AUTHORSHIP_LEAN storage authorshipRunner exact_ignored coven-database-owners --all-features -- \
+            database::snapshots::tests::authorship::retained_openings_match_the_cell_proof_model
         step "Rust / Lean hybrid timestamps"
-        with_runner COVEN_CLOCK_LEAN storage clockRunner exact_ignored coven-database --all-features -- \
-            write_encoding::tests::lean_differential_clocks
+        with_runner COVEN_CLOCK_LEAN storage clockRunner exact_ignored coven-database-owners --all-features -- \
+            write::tests::write_encoding::lean_differential_clocks
     fi
 
-    if proof_selected queue || crate_selected coven-database; then
+    if proof_selected queue || crate_selected coven-database-owners; then
         step "Rust / Lean authored source evidence and data validity"
-        with_runner COVEN_AUTHORED_LEAN queue authoredRunner exact_ignored coven-database --all-features -- \
-            write_sources::tests::authored_sources_differential
+        with_runner COVEN_AUTHORED_LEAN queue authoredRunner exact_ignored coven-database-owners --all-features -- \
+            write::tests::write_sources::authored_sources_differential
         step "Rust / Lean conversion across breaking changes and additions"
-        with_runner COVEN_CONVERSION_LEAN queue conversionRunner exact_ignored coven-database --all-features -- \
-            migration_receive::tests::conversion_chain_matches_lean
+        with_runner COVEN_CONVERSION_LEAN queue conversionRunner exact_ignored coven-database-owners --all-features -- \
+            database::sync::tests::migration_receive::conversion_chain_matches_lean
     fi
 
     if proof_selected io || crate_selected coven-sync-base; then
@@ -618,9 +620,9 @@ proofs() {
             sequence_sync::sequence_files::tests::io_differential_file_scan
     fi
 
-    if proof_selected io || crate_selected coven-database; then
+    if proof_selected io || crate_selected coven-database-owners; then
         step "Rust / Lean write-queue wakes"
-        with_runner COVEN_IO_LEAN io ioRunner exact_ignored coven-database --all-features -- \
+        with_runner COVEN_IO_LEAN io ioRunner exact_ignored coven-database-owners --all-features -- \
             database::changes::tests::io_differential_wakes
     fi
 

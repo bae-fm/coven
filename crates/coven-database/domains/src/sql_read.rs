@@ -1,0 +1,55 @@
+//! The reads every app SQL context offers.
+
+use sqlive::rusqlite::{Params, Row};
+use sqlive::CompiledStatement;
+use sqlive_compose::Read;
+
+/// Ordinary SQL reads through a read context or a write's, so code that
+/// reads the same way inside a write and outside one is written once. Inside
+/// a write it sees the write's own changes.
+pub trait SqlRead {
+    /// Map the first result row.
+    fn query_row<T, P, F>(&self, sql: &str, params: P, map: F) -> sqlive::rusqlite::Result<T>
+    where
+        P: Params,
+        F: FnOnce(&Row<'_>) -> sqlive::rusqlite::Result<T>;
+
+    /// Map all result rows.
+    fn query<T, P, F>(&self, sql: &str, params: P, map: F) -> sqlive::rusqlite::Result<Vec<T>>
+    where
+        P: Params,
+        F: FnMut(&Row<'_>) -> sqlive::rusqlite::Result<T>;
+
+    /// Every row of a read the app's build compiled (`read!`), run with the
+    /// footprint it brings, as `query_compiled` runs it.
+    fn fetch<Q>(&self, statement: &Q) -> sqlive::rusqlite::Result<Vec<Q::Row>>
+    where
+        Q: Read,
+    {
+        self.query_compiled(statement.compiled(), statement.params().as_slice(), Q::read)
+    }
+
+    /// The first row of a read the app's build compiled, as `fetch` reads
+    /// it. It fails with `QueryReturnedNoRows` when there is none.
+    fn fetch_row<Q>(&self, statement: &Q) -> sqlive::rusqlite::Result<Q::Row>
+    where
+        Q: Read,
+    {
+        let first = self.fetch(statement)?.into_iter().next();
+        first.ok_or(sqlive::rusqlite::Error::QueryReturnedNoRows)
+    }
+
+    /// Map all result rows of a compiled read, which brings the footprint
+    /// its compiler built (sqlive's spec, section 4). It fails with
+    /// `CompiledSchemaUnchecked` on a store opened without the app's schema
+    /// fingerprint, whose open so never checked that the footprint holds.
+    fn query_compiled<T, P, F>(
+        &self,
+        statement: CompiledStatement,
+        params: P,
+        map: F,
+    ) -> sqlive::rusqlite::Result<Vec<T>>
+    where
+        P: Params,
+        F: FnMut(&Row<'_>) -> sqlive::rusqlite::Result<T>;
+}

@@ -1,0 +1,236 @@
+use crate::database::tests::snapshots::snapshot_write::{frames, id, SnapshotFrames};
+use crate::tests::TestStore;
+use crate::write::tests::{notes, sql, NOTES};
+use crate::{SnapshotStaging, StoreDatabase};
+use coven_database_base::DbError;
+use coven_merge::Audience;
+use std::io::Cursor;
+
+async fn fixture(store: &TestStore) -> (StoreDatabase, SnapshotFrames) {
+    let db = store.schema(notes(), NOTES).await.unwrap();
+    sql(&db, "INSERT INTO notes VALUES('n','kept','')").await.unwrap();
+    let snapshot = frames(&db, Audience::Store).await;
+    (db, snapshot)
+}
+
+async fn staged(db: &StoreDatabase, snapshot: &SnapshotFrames) -> SnapshotStaging {
+    crate::test_utils::stage_plaintext(
+        db,
+        id(Audience::Store),
+        snapshot.prefix.clone(),
+        Cursor::new(snapshot.concat()),
+    )
+    .await
+    .unwrap()
+}
+
+fn reload(
+    db: &StoreDatabase,
+    covers: u64,
+    snapshots: Vec<SnapshotStaging>,
+) -> coven_database_domains::SnapshotReload<
+    SnapshotStaging,
+    coven_database_domains::DownloadedWriteStream<std::io::Empty>,
+> {
+    coven_database_domains::SnapshotReload {
+        target: covers,
+        snapshots: snapshots
+            .into_iter()
+            .map(|snapshot| coven_database_domains::SnapshotSource::Stored {
+                id: id(Audience::Store),
+                input: snapshot,
+                author: crate::database::tests::snapshots::snapshot_write::author(),
+            })
+            .collect(),
+        slots: vec![],
+        state: db
+            .inspect_writer(|db, _| coven_database_domains::store_state_tables::read(db).unwrap()),
+        cutoffs: vec![],
+        provider_access: Vec::new(),
+        boundaries: vec![],
+        operation: None,
+        rebuilds: Vec::new(),
+        authorship: std::sync::Arc::new(crate::test_utils::TestAuthorship),
+    }
+}
+
+/// Loading reads a staged snapshot once and removes its records with the
+/// load's own commit (§16.2).
+#[tokio::test]
+async fn a_load_removes_the_records_it_staged() {
+    let store = TestStore::new();
+    let (db, snapshot) = fixture(&store).await;
+    let staged = staged(&db, &snapshot).await;
+    assert!(db.staged_snapshot_records().await.unwrap() > 0);
+    db.load_snapshots::<crate::database::tests::operations::pending::Record, _>(
+        reload(&db, snapshot.prefix.covers, vec![staged]),
+        None,
+    )
+    .await
+    .unwrap();
+    assert_eq!(db.staged_snapshot_records().await.unwrap(), 0);
+    db.close().await.unwrap();
+}
+
+/// A staged snapshot whose records changed on this device since staging
+/// ended, to records that are all valid, is not loaded: staging kept a digest
+/// of its records and the load compares it first (§16.2). The load removes
+/// the records as any failed load does.
+#[tokio::test]
+async fn a_load_of_a_staging_changed_since_it_ended_fails() {
+    let store = TestStore::new();
+    let (db, snapshot) = fixture(&store).await;
+    let staged = staged(&db, &snapshot).await;
+    db.damage_next_staged_read(crate::StagedDamage::Row).await.unwrap();
+    assert!(matches!(
+        db.load_snapshots::<crate::database::tests::operations::pending::Record, _>(
+            reload(&db, snapshot.prefix.covers, vec![staged]),
+            None
+        )
+        .await,
+        Err(DbError::DamagedDatabase)
+    ));
+    assert_eq!(db.staged_snapshot_records().await.unwrap(), 0);
+    db.close().await.unwrap();
+}
+
+/// A failed load ends the operations that staged its snapshots: it removes
+/// their records before it reports the failure.
+#[tokio::test]
+async fn a_failed_load_removes_the_records_it_staged() {
+    let store = TestStore::new();
+    let (db, snapshot) = fixture(&store).await;
+    let first = staged(&db, &snapshot).await;
+    let second = staged(&db, &snapshot).await;
+    assert!(db.staged_snapshot_records().await.unwrap() > 0);
+    assert!(matches!(
+        db.load_snapshots::<crate::database::tests::operations::pending::Record, _>(
+            reload(&db, snapshot.prefix.covers, vec![first, second]),
+            None
+        )
+        .await,
+        Err(DbError::Snapshot(coven_database_base::SnapshotError::Inconsistent(
+            "reload repeats an audience"
+        )))
+    ));
+    assert_eq!(db.staged_snapshot_records().await.unwrap(), 0);
+    db.close().await.unwrap();
+}
+
+/// A staging whose stream hasn't reached its end can't be loaded; the load
+/// that refuses it removes its records.
+#[tokio::test]
+async fn an_unfinished_staging_does_not_load() {
+    let store = TestStore::new();
+    let (db, snapshot) = fixture(&store).await;
+    let bytes = snapshot.concat();
+    let mut staging =
+        db.stage_snapshot(id(Audience::Store), snapshot.prefix.clone()).await.unwrap();
+    staging.stage(bytes[..bytes.len() / 2].to_vec()).await.unwrap();
+    assert!(db.staged_snapshot_records().await.unwrap() > 0);
+    assert!(matches!(
+        db.load_snapshots::<crate::database::tests::operations::pending::Record, _>(
+            reload(&db, snapshot.prefix.covers, vec![staging]),
+            None
+        )
+        .await,
+        Err(DbError::Snapshot(coven_database_base::SnapshotError::Body { error, .. }))
+            if matches!(*error, DbError::Invariant { .. })
+    ));
+    assert_eq!(db.staged_snapshot_records().await.unwrap(), 0);
+    db.close().await.unwrap();
+}
+
+/// A batch that fails its checks ends the staging: no later batch stages,
+/// and discarding removes what earlier batches committed.
+#[tokio::test]
+async fn a_failed_batch_ends_its_staging() {
+    let store = TestStore::new();
+    let (db, snapshot) = fixture(&store).await;
+    let bytes = snapshot.concat();
+    let half = bytes.len() / 2;
+    let mut staging =
+        db.stage_snapshot(id(Audience::Store), snapshot.prefix.clone()).await.unwrap();
+    staging.stage(bytes[..half].to_vec()).await.unwrap();
+    assert!(db.staged_snapshot_records().await.unwrap() > 0);
+    let mut damaged = bytes[half..].to_vec();
+    damaged.iter_mut().for_each(|byte| *byte = !*byte);
+    assert!(staging.stage(damaged).await.is_err());
+    assert!(matches!(staging.stage(bytes[half..].to_vec()).await, Err(DbError::Invariant { .. })));
+    staging.discard().await.unwrap();
+    assert_eq!(db.staged_snapshot_records().await.unwrap(), 0);
+    db.close().await.unwrap();
+}
+
+/// A staging its caller abandoned, as a cancelled restore does, removes its
+/// records as it drops.
+#[tokio::test]
+async fn an_abandoned_staging_removes_its_records() {
+    let store = TestStore::new();
+    let (db, snapshot) = fixture(&store).await;
+    let staged = staged(&db, &snapshot).await;
+    assert!(db.staged_snapshot_records().await.unwrap() > 0);
+    drop(staged);
+    tokio::time::timeout(coven_foundation::clock::HANG_GUARD, db.abandoned_stagings_removed())
+        .await
+        .expect("the abandoned staging's removal ends");
+    assert_eq!(db.staged_snapshot_records().await.unwrap(), 0);
+    db.close().await.unwrap();
+}
+
+/// Records staged on one store's input connection aren't another's to load;
+/// the load that refuses them has their own store remove them.
+#[tokio::test]
+async fn another_store_cannot_load_a_staged_snapshot() {
+    let store = TestStore::new();
+    let other = TestStore::new();
+    let (db, snapshot) = fixture(&store).await;
+    let (elsewhere, _) = fixture(&other).await;
+    let staged = staged(&db, &snapshot).await;
+    assert!(matches!(
+        elsewhere
+            .load_snapshots::<crate::database::tests::operations::pending::Record, _>(
+                reload(&elsewhere, snapshot.prefix.covers, vec![staged]),
+                None
+            )
+            .await,
+        Err(DbError::Invariant { .. })
+    ));
+    assert_eq!(db.staged_snapshot_records().await.unwrap(), 0);
+    db.close().await.unwrap();
+    elsewhere.close().await.unwrap();
+}
+
+/// A load refused before it runs, whose staged records can't then be
+/// removed, reports both failures (§16.2).
+#[tokio::test]
+async fn a_failed_load_whose_staging_cant_be_removed_keeps_both_failures() {
+    let store = TestStore::new();
+    let other = TestStore::new();
+    let (db, snapshot) = fixture(&store).await;
+    let (elsewhere, _) = fixture(&other).await;
+    let staged = staged(&db, &snapshot).await;
+    // Only the input database holds the staged records; making it read-only
+    // refuses the removal of their tables.
+    db.inspect_connections(|connection| {
+        let file: String = connection
+            .query_row("SELECT file FROM pragma_database_list WHERE name='main'", [], |r| r.get(0))
+            .unwrap();
+        if file.ends_with("inputs.db") {
+            connection.batch("PRAGMA query_only=ON").unwrap();
+        }
+    });
+    let refused = elsewhere
+        .load_snapshots::<crate::database::tests::operations::pending::Record, _>(
+            reload(&elsewhere, snapshot.prefix.covers, vec![staged]),
+            None,
+        )
+        .await;
+    let Err(DbError::StagingCleanup { operation, cleanup }) = refused else {
+        panic!("the refusal and the failed removal must both be reported")
+    };
+    assert!(matches!(*operation, DbError::Invariant { .. }), "{operation:?}");
+    assert!(matches!(*cleanup, DbError::Sqlite(_)), "{cleanup:?}");
+    db.close().await.unwrap();
+    elsewhere.close().await.unwrap();
+}

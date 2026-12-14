@@ -1015,15 +1015,73 @@ name = "coven-database"
 version = "0.1.0"
 dependencies = [
  "coven-crypto",
+ "coven-database-base",
+ "coven-database-domains",
+ "coven-database-owners",
+ "coven-format",
+ "coven-foundation",
+ "coven-merge",
+ "sqlive",
+ "tempfile",
+ "tokio",
+]
+
+[[package]]
+name = "coven-database-base"
+version = "0.1.0"
+dependencies = [
+ "coven-crypto",
  "coven-format",
  "coven-foundation",
  "coven-merge",
  "coven-schema",
- "futures-lite",
- "proc-macro2",
  "serde",
  "serde_json",
  "sqlite3-parser",
+ "sqlive",
+ "sqlive-compose",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
+ "uuid",
+]
+
+[[package]]
+name = "coven-database-domains"
+version = "0.1.0"
+dependencies = [
+ "coven-crypto",
+ "coven-database-base",
+ "coven-format",
+ "coven-foundation",
+ "coven-merge",
+ "coven-schema",
+ "serde",
+ "serde_json",
+ "sqlite3-parser",
+ "sqlive",
+ "sqlive-compose",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tracing",
+ "uuid",
+]
+
+[[package]]
+name = "coven-database-owners"
+version = "0.1.0"
+dependencies = [
+ "coven-crypto",
+ "coven-database-base",
+ "coven-database-domains",
+ "coven-format",
+ "coven-foundation",
+ "coven-merge",
+ "coven-schema",
+ "proc-macro2",
+ "serde",
+ "serde_json",
  "sqlive",
  "sqlive-compose",
  "syn 3.0.6",

@@ -48,22 +48,33 @@ lean_differential_test(
     variable = "COVEN_RECEIVE_LEAN",
 )
 
-# coven-database's tests against mergeRunner.
+# coven-database-domains's tests against mergeRunner.
 lean_differential_test(
-    name = "coven-database_mergeRunner",
+    name = "coven-database-domains_mergeRunner",
     cases = [
-        "download::tests::streams::composite_reference_differential",
-        "migration_hidden::tests::freeze_differential_histories",
-        "migration_hidden::tests::freeze_differential_agreement",
-        "execution_capture::tests::lean::captured_actions_are_the_models_consequences",
-        "author_judgement::tests::local_admission_matches_the_model",
-        "judge_view::tests::receipt_matches_the_model",
-        "judge_view::tests::cascade_delete_old_matches_the_model",
-        "judge_view::tests::classification_matches_the_model",
         "judge::place::tests::model::places_match_the_model",
     ],
-    package = "crates/coven-database",
+    package = "crates/coven-database/domains",
     runner = ":mergeRunner",
-    tests = "//crates/coven-database:unit_tests",
+    tests = "//crates/coven-database/domains:unit_tests",
+    variable = "COVEN_MERGE_LEAN",
+)
+
+# coven-database-owners's tests against mergeRunner.
+lean_differential_test(
+    name = "coven-database-owners_mergeRunner",
+    cases = [
+        "database::sync::tests::download::streams::composite_reference_differential",
+        "database::builder::tests::migration_hidden::freeze_differential_histories",
+        "database::builder::tests::migration_hidden::freeze_differential_agreement",
+        "write::tests::execution_capture::lean::captured_actions_are_the_models_consequences",
+        "write::tests::author_judgement::local_admission_matches_the_model",
+        "database::sync::tests::judge_view::receipt_matches_the_model",
+        "database::sync::tests::judge_view::cascade_delete_old_matches_the_model",
+        "database::sync::tests::judge_view::classification_matches_the_model",
+    ],
+    package = "crates/coven-database/owners",
+    runner = ":mergeRunner",
+    tests = "//crates/coven-database/owners:unit_tests",
     variable = "COVEN_MERGE_LEAN",
 )

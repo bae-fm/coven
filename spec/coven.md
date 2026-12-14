@@ -13966,7 +13966,10 @@ document:
 | `coven-merge` | timestamps, the merged state, the removal rules and lost values, as functions with no I/O | §7, §8, §15 |
 | `coven-format` | the bytes in storage: slots, inner writes, snapshots, file headers and chunks, encoded, decoded and checked, using merge's and crypto's types | format.md |
 | `coven-schema` | the SQL each domain uses to define its tables, views and triggers, and the SQL that reads and records sync status. Its `compiler` feature supplies the objects an app's build can read. The crate uses no connections or runtime, so the compiler can use the same definitions without compiling async code | §4, §9, api.md E4 |
-| `coven-database` | coven's policy for its SQLite connections, coven's internal tables, applying the merge's results, triggers, migrations | §4, §9, §18 |
+| `coven-database-base` | the database's connections and their failures, coven's policy for them, reading a schema, encoding rows, coven's internal tables and the values the database's parts share | §4, §9 |
+| `coven-database-domains` | what each domain does with its tables: writes, merging, snapshots, migrations, removal, files and claims | §4, §9, §18 |
+| `coven-database-owners` | the database's handle, the SQL a write and a read run in, and live queries | §4, §9 |
+| `coven-database` | the one crate that code outside the database depends on: it re-exports the three crates above | §4 |
 | `coven-storage` | each provider, and the operations coven needs from it, including upload sessions | §20, Appendix E |
 | `coven-sync-base` | what the parts of sync share: errors, pending records and retry waits, the sync status, what an operation waits for, bytes kept from storage, and the writing of sealed objects | §5, §6, §10, §11, §19 |
 | `coven-sync-files` | file transfers, pins, the cache and uploads | §17 |
@@ -13991,6 +13994,10 @@ document:
   depends on `coven-base`, and `coven-builder` depends on both, since it returns
   the handle it opens. Only `coven` and these three depend on an internal crate,
   and `deny.toml` refuses every other dependency.
+- `coven-database` compiles as three internal crates for the same reason:
+  `coven-database-domains` depends on `coven-database-base`, and
+  `coven-database-owners` depends on both. Only `coven-database` and these three
+  depend on an internal crate, and `deny.toml` refuses every other dependency.
 - `sqlive-compose` depends on `sqlive-reads` and on no coven crate.
   `coven-database`'s SQL contexts run the statements its traits describe, and
   `coven` re-exports its macros and those traits, so an app's code names `coven`
@@ -14033,7 +14040,8 @@ network state    coven-foundation's network watch
 cryptography     coven-crypto
 content digests  coven-crypto and sqlive-reads' schema fingerprint
 compression      sqlive-reads' compiled footprint
-SQLite           coven-database, coven-schema, sqlive and sqlive-reads
+SQLite           coven-database and its three internal crates, coven-schema, sqlive
+                 and sqlive-reads
 OS keychain      coven-crypto's custody
 current time     coven-foundation's clock
 new ids          coven-foundation's id source

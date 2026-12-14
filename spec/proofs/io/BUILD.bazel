@@ -64,14 +64,14 @@ lean_differential_test(
     variable = "COVEN_IO_LEAN",
 )
 
-# coven-database's tests against ioRunner.
+# coven-database-owners's tests against ioRunner.
 lean_differential_test(
-    name = "coven-database_ioRunner",
+    name = "coven-database-owners_ioRunner",
     cases = [
         "database::changes::tests::io_differential_wakes",
     ],
-    package = "crates/coven-database",
+    package = "crates/coven-database/owners",
     runner = ":ioRunner",
-    tests = "//crates/coven-database:unit_tests",
+    tests = "//crates/coven-database/owners:unit_tests",
     variable = "COVEN_IO_LEAN",
 )

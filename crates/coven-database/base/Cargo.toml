@@ -1,0 +1,37 @@
+[package]
+name = "coven-database-base"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[features]
+test-utils = ["coven-format/test-utils", "coven-foundation/test-utils", "sqlive/test-utils"]
+
+[dependencies]
+serde = { workspace = true, features = ["derive"] }
+serde_json.workspace = true
+coven-crypto.workspace = true
+coven-foundation.workspace = true
+coven-merge.workspace = true
+coven-format.workspace = true
+coven-schema.workspace = true
+sqlive.workspace = true
+sqlive-compose.workspace = true
+sqlite3-parser.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+tokio = { workspace = true, features = ["rt", "sync", "macros", "io-util"] }
+uuid.workspace = true
+
+[dev-dependencies]
+coven-schema = { workspace = true, features = ["compiler"] }
+coven-crypto = { workspace = true, features = ["test-utils"] }
+coven-merge = { workspace = true, features = ["test-utils"] }
+coven-format = { workspace = true, features = ["test-utils"] }
+coven-foundation = { workspace = true, features = ["test-utils"] }
+sqlive = { workspace = true, features = ["test-utils", "profiles"] }
+tempfile.workspace = true
+tokio = { workspace = true, features = ["rt-multi-thread", "macros", "time", "net", "fs"] }
+
+[lints]
+workspace = true

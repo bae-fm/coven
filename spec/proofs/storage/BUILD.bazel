@@ -26,28 +26,39 @@ build_test(
     size = "small",
 )
 
-# coven-database's tests against authorshipRunner.
+# coven-database-domains's tests against authorshipRunner.
 lean_differential_test(
-    name = "coven-database_authorshipRunner",
+    name = "coven-database-domains_authorshipRunner",
     cases = [
         "authorship::tests::multiproofs_match_the_storage_model",
-        "authorship::tests::retained_openings_match_the_cell_proof_model",
     ],
-    package = "crates/coven-database",
+    package = "crates/coven-database/domains",
     runner = ":authorshipRunner",
-    tests = "//crates/coven-database:unit_tests",
+    tests = "//crates/coven-database/domains:unit_tests",
     variable = "COVEN_AUTHORSHIP_LEAN",
 )
 
-# coven-database's tests against clockRunner.
+# coven-database-owners's tests against authorshipRunner.
 lean_differential_test(
-    name = "coven-database_clockRunner",
+    name = "coven-database-owners_authorshipRunner",
     cases = [
-        "write_encoding::tests::lean_differential_clocks",
+        "database::snapshots::tests::authorship::retained_openings_match_the_cell_proof_model",
     ],
-    package = "crates/coven-database",
+    package = "crates/coven-database/owners",
+    runner = ":authorshipRunner",
+    tests = "//crates/coven-database/owners:unit_tests",
+    variable = "COVEN_AUTHORSHIP_LEAN",
+)
+
+# coven-database-owners's tests against clockRunner.
+lean_differential_test(
+    name = "coven-database-owners_clockRunner",
+    cases = [
+        "write::tests::write_encoding::lean_differential_clocks",
+    ],
+    package = "crates/coven-database/owners",
     runner = ":clockRunner",
-    tests = "//crates/coven-database:unit_tests",
+    tests = "//crates/coven-database/owners:unit_tests",
     variable = "COVEN_CLOCK_LEAN",
 )
 

@@ -103,6 +103,9 @@ TEST_SIZES = {
         "coven-builder",
         "coven-handle",
         "coven-database",
+        "coven-database-base",
+        "coven-database-domains",
+        "coven-database-owners",
         "coven-format",
         "coven-storage",
         "coven-sync",
@@ -118,7 +121,7 @@ TEST_SIZES = {
 # (/Volumes/Builds/nativelink/CLIENT.md, "Ask cpu_count").
 CPU_COUNT = {
     "coven-builder": {"lib": 2},
-    "coven-database": {"unit_tests": 2},
+    "coven-database-owners": {"unit_tests": 2},
     "coven-sync-sequence": {"lib": 2},
     "sqlive-compose": {"lib": 4},
     "sqlive-reads": {"lib": 4},

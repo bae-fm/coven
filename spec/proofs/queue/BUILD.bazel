@@ -21,26 +21,26 @@ build_test(
     size = "small",
 )
 
-# coven-database's tests against authoredRunner.
+# coven-database-owners's tests against authoredRunner.
 lean_differential_test(
-    name = "coven-database_authoredRunner",
+    name = "coven-database-owners_authoredRunner",
     cases = [
-        "write_sources::tests::authored_sources_differential",
+        "write::tests::write_sources::authored_sources_differential",
     ],
-    package = "crates/coven-database",
+    package = "crates/coven-database/owners",
     runner = ":authoredRunner",
-    tests = "//crates/coven-database:unit_tests",
+    tests = "//crates/coven-database/owners:unit_tests",
     variable = "COVEN_AUTHORED_LEAN",
 )
 
-# coven-database's tests against conversionRunner.
+# coven-database-owners's tests against conversionRunner.
 lean_differential_test(
-    name = "coven-database_conversionRunner",
+    name = "coven-database-owners_conversionRunner",
     cases = [
-        "migration_receive::tests::conversion_chain_matches_lean",
+        "database::sync::tests::migration_receive::conversion_chain_matches_lean",
     ],
-    package = "crates/coven-database",
+    package = "crates/coven-database/owners",
     runner = ":conversionRunner",
-    tests = "//crates/coven-database:unit_tests",
+    tests = "//crates/coven-database/owners:unit_tests",
     variable = "COVEN_CONVERSION_LEAN",
 )

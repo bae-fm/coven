@@ -92,17 +92,17 @@ LIB = "unit_tests"
 SCENARIOS: tuple[Scenario, ...] = (
     Scenario(
         "app-statements",
-        test_command(LIB, "a_triggered_statements_cost"),
+        test_command(LIB, "a_triggered_statements_cost", "coven-database/owners"),
         "an app statement whose triggers reach a view, against plain SQLite",
     ),
     Scenario(
         "local-table-writes",
-        test_command(LIB, "local_table_writes_against_plain_sqlite"),
+        test_command(LIB, "local_table_writes_against_plain_sqlite", "coven-database/owners"),
         "filling and clearing a device-local table, against plain SQLite",
     ),
     Scenario(
         "joined-live-query",
-        test_command(LIB, "joined_runs_against_one_shot_reads"),
+        test_command(LIB, "joined_runs_against_one_shot_reads", "coven-database/owners"),
         "a live run of a joined query, against a one-shot read",
     ),
     Scenario(
@@ -112,7 +112,7 @@ SCENARIOS: tuple[Scenario, ...] = (
     ),
     Scenario(
         "commits-under-live-query",
-        test_command(LIB, "commits_under_a_rerunning_live_query_cost"),
+        test_command(LIB, "commits_under_a_rerunning_live_query_cost", "coven-database/owners"),
         "a writer's commits while a live query reruns or a reader reads",
     ),
     Scenario(
@@ -137,27 +137,27 @@ SCENARIOS: tuple[Scenario, ...] = (
     ),
     Scenario(
         "sending-state",
-        test_command(LIB, "reading_what_is_being_sent_costs"),
+        test_command(LIB, "reading_what_is_being_sent_costs", "coven-database/owners"),
         "reading the upload queue's sending state",
     ),
     Scenario(
         "queue-by-release",
-        test_command(LIB, "reading_the_queue_by_release_costs"),
+        test_command(LIB, "reading_the_queue_by_release_costs", "coven-database/owners"),
         "reading the upload queue by release",
     ),
     Scenario(
         "unpinned-releases",
-        test_command(LIB, "counting_unpinned_releases_costs"),
+        test_command(LIB, "counting_unpinned_releases_costs", "coven-database/owners"),
         "counting unpinned releases, and keeping the count",
     ),
     Scenario(
         "store-size",
-        test_command(LIB, "ten_thousand_row_store_size"),
+        test_command(LIB, "ten_thousand_row_store_size", "coven-database/owners"),
         "the size in bytes of a 10,000-row store (unit count)",
     ),
     Scenario(
         "write-cost-per-row",
-        test_command(LIB, "write_cost_per_row_as_the_table_grows"),
+        test_command(LIB, "write_cost_per_row_as_the_table_grows", "coven-database/owners"),
         "a write's cost as a synced table grows",
     ),
     Scenario(
