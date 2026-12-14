@@ -791,6 +791,8 @@ pub struct InstallationCopy { /* private */ }
 /// Why a copy of an installation could not be taken or written.
 #[cfg(feature = "test-utils")]
 pub enum InstallationCopyError {
+    /// A store is open, so its files can't be read whole.
+    Lock(StoreLockError),
     /// Reading a store's files failed.
     File(FileError),
     /// Publishing a store's directory failed, or the installation holds the
@@ -800,10 +802,12 @@ pub enum InstallationCopyError {
 
 #[cfg(feature = "test-utils")]
 impl Coven {
-    /// A copy of what this installation holds, taken while none of its
-    /// stores is open: the files of each store it lists and every entry of
-    /// its keychain, device-only and the person's. Panics if the keychain is
-    /// the OS's.
+    /// A copy of what this installation holds: the files of each store it
+    /// lists and every entry of its keychain, device-only and the person's.
+    /// It holds each store's writer lock while it reads the store's files, so
+    /// an open store, here or in another process, refuses with
+    /// `StoreLockError::AlreadyOpen`, and a store closing in this process is
+    /// waited for. Panics if the keychain is the OS's.
     pub async fn copy(&self) -> Result<InstallationCopy, InstallationCopyError>;
 
     /// Write `copy`, which `copy` took of another installation, into this

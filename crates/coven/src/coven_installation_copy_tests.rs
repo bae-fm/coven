@@ -48,3 +48,19 @@ async fn a_copy_refuses_a_store_the_installation_holds() {
         InstallationCopyError::Directory(DirectoryCreationError::AlreadyExists(held)) if held == store
     ));
 }
+
+#[tokio::test]
+async fn a_copy_refuses_an_installation_whose_store_is_open() {
+    let root = tempfile::tempdir().unwrap();
+    let installation = Coven::in_memory(root.path().into());
+    let store = closed_store(&installation).await;
+    let handle = open(&installation, store).await.unwrap();
+
+    let refused = installation.copy().await.err().unwrap();
+
+    assert!(matches!(
+        refused,
+        InstallationCopyError::Lock(StoreLockError::AlreadyOpen(held)) if held == store
+    ));
+    handle.close().await.unwrap();
+}

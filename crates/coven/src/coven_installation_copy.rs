@@ -2,9 +2,9 @@
 //! of a state it built once and writes into each test's installation.
 
 use super::Coven;
-use crate::{DirectoryCreationError, FileError, StoreId};
+use crate::{DirectoryCreationError, FileError, StoreId, StoreLockError};
 use coven_crypto::custody::KeychainEntries;
-use coven_foundation::files::StoreFiles;
+use coven_foundation::files::{StoreDirAccess, StoreFiles};
 
 /// What an in-memory installation holds: the files of each of its stores and
 /// every entry of its keychain (`Coven::copy`).
@@ -16,6 +16,10 @@ pub struct InstallationCopy {
 /// Why a copy of an installation could not be written into another.
 #[derive(Debug, thiserror::Error)]
 pub enum InstallationCopyError {
+    /// A store is open, here or in another process, so its files can't be
+    /// read whole.
+    #[error(transparent)]
+    Lock(#[from] StoreLockError),
     /// Reading a store's files failed.
     #[error(transparent)]
     File(#[from] FileError),
@@ -26,15 +30,19 @@ pub enum InstallationCopyError {
 }
 
 impl Coven {
-    /// A copy of what this installation holds, taken while none of its
-    /// stores is open: the files of each store it lists and every entry of
-    /// its keychain, device-only and the person's, which `add_copy` writes
-    /// into another installation. Panics if this installation's keychain is
-    /// the OS's.
+    /// A copy of what this installation holds: the files of each store it
+    /// lists and every entry of its keychain, device-only and the person's,
+    /// which `add_copy` writes into another installation. It holds each
+    /// store's writer lock while it reads the store's files, so an open
+    /// store, here or in another process, refuses with
+    /// `StoreLockError::AlreadyOpen`, and a store closing in this process is
+    /// waited for. Panics if this installation's keychain is the OS's.
     pub async fn copy(&self) -> Result<InstallationCopy, InstallationCopyError> {
         let mut stores = Vec::new();
         for listed in self.directories.store_listing().await? {
-            stores.push((listed.id, self.store_dir(&listed.id).read_files()?));
+            let directory = self.store_dir(&listed.id);
+            let _closed = directory.lock_closed().await?;
+            stores.push((listed.id, directory.read_files()?));
         }
         Ok(InstallationCopy { stores, keychain: self.keychain.entries() })
     }

@@ -305,15 +305,7 @@ impl MemoryStorage {
     /// Another device connected to the same durable backend, with independent
     /// credentials, request notifications and network availability.
     pub fn for_device(&self) -> Self {
-        let mut device = (*self.provider).clone();
-        device.online = Arc::new(std::sync::atomic::AtomicBool::new(true));
-        device.tokens = Arc::new(Mutex::new(None));
-        device.s3_key = Arc::new(Mutex::new(None));
-        device.requests = Arc::new(tokio::sync::watch::channel(0).0);
-        device.request_trace = Arc::new(std::sync::Mutex::new(Vec::new()));
-        device.active_requests = Arc::new(std::sync::atomic::AtomicUsize::new(0));
-        device.peak_requests = Arc::new(std::sync::atomic::AtomicUsize::new(0));
-        Self::from_memory(Arc::new(device))
+        Self::from_memory(Arc::new(self.provider.another_connection()))
     }
     /// Whether `config` names this storage's location: the same location, or
     /// the same S3 bucket under another profile, as setup names a bucket
