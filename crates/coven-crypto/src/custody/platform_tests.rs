@@ -60,7 +60,7 @@ fn native_non_apple_sync_operations_are_unsupported() {
     // on Android, a phone without Google Play services has no Block Store.
     let native = NativeKeychain {
         device_only: keyring_core::mock::Store::new().unwrap(),
-        #[cfg(target_os = "android")]
+        #[cfg(all(target_os = "android", feature = "block-store"))]
         block_store: None,
     };
     assert!(matches!(
@@ -124,7 +124,7 @@ fn inaccessible_native_custody_is_distinct_on_read_write_and_delete() {
         device_only: Arc::new(DeviceEntries(store.clone())),
         #[cfg(any(target_os = "macos", target_os = "ios"))]
         synced: store.clone(),
-        #[cfg(target_os = "android")]
+        #[cfg(all(target_os = "android", feature = "block-store"))]
         block_store: None,
     };
     for operation in ["read", "write", "delete"] {
