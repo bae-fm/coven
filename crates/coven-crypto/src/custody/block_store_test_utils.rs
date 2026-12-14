@@ -12,6 +12,7 @@ use std::sync::Mutex;
 const ENTRY_COUNT_LIMIT: usize = 16;
 
 /// One stored entry and whether it may go to the cloud backup.
+#[derive(Clone)]
 struct Stored {
     bytes: Vec<u8>,
     backup_to_cloud: bool,
@@ -23,6 +24,9 @@ struct Phone {
     cloud: BTreeMap<String, Vec<u8>>,
     end_to_end_encryption: bool,
 }
+
+/// Every entry of one phone's Block Store (`MemoryBlockStore::entries`).
+pub(crate) struct PhoneEntries(BTreeMap<String, Stored>);
 
 /// One phone's Block Store. It starts with a screen lock set, so cloud copies
 /// are end-to-end encrypted.
@@ -69,18 +73,19 @@ impl MemoryBlockStore {
 
     /// A new phone set up from this one by direct transfer: every entry.
     pub(crate) fn set_up_new_phone(&self) -> Self {
-        let entries = self
-            .phone()
-            .entries
-            .iter()
-            .map(|(key, stored)| {
-                (
-                    key.clone(),
-                    Stored { bytes: stored.bytes.clone(), backup_to_cloud: stored.backup_to_cloud },
-                )
-            })
-            .collect();
-        Self::holding(entries)
+        Self::holding(self.phone().entries.clone())
+    }
+
+    /// Every entry this phone holds, with whether it may go to the cloud
+    /// backup, which `add_entries` writes into another phone's Block Store.
+    pub(crate) fn entries(&self) -> PhoneEntries {
+        PhoneEntries(self.phone().entries.clone())
+    }
+
+    /// Write `entries`, which `entries` read, over this phone's entries of the
+    /// same keys.
+    pub(crate) fn add_entries(&self, entries: &PhoneEntries) {
+        self.phone().entries.extend(entries.0.clone());
     }
 
     /// A new phone set up from this phone's last cloud backup.

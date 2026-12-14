@@ -100,35 +100,43 @@ impl MemoryStorageBuilder {
             tokens: Arc::new(Mutex::new(None)),
             s3_key: Arc::new(Mutex::new(None)),
             account: Account::Owner,
-            state: Arc::new(Mutex::new(MemoryState {
-                location_marker: None,
-                folder_name: "Household".into(),
-                objects: super::memory_objects::MemoryObjects::new(),
-                uploads: BTreeMap::new(),
-                next: 1,
-                accounts: BTreeMap::new(),
-                retained_access: BTreeMap::new(),
-                faults: Faults::none(),
-                creation_barrier: None,
-                creation_gate: None,
-                part_gate: None,
-                read_gate: None,
-                ranges: Vec::new(),
-                reads: Vec::new(),
-                moved: BTreeMap::new(),
-                received_buffers: Vec::new(),
-                sent_bytes: 0,
-                largest_part: 0,
-                held_listing: None,
-                held_read: None,
-                held_body: None,
-                held_creation: None,
-                held_request: None,
-                held_access: None,
-                rejected_tokens: Default::default(),
-                refused_s3_keys: Default::default(),
-            })),
+            state: Arc::new(Mutex::new(MemoryState::new())),
         })))
+    }
+}
+
+impl MemoryState {
+    /// A new storage's state: no object, upload or account, and no fault,
+    /// gate or hold.
+    pub(super) fn new() -> Self {
+        Self {
+            location_marker: None,
+            folder_name: "Household".into(),
+            objects: super::memory_objects::MemoryObjects::new(),
+            uploads: BTreeMap::new(),
+            next: 1,
+            accounts: BTreeMap::new(),
+            retained_access: BTreeMap::new(),
+            faults: Faults::none(),
+            creation_barrier: None,
+            creation_gate: None,
+            part_gate: None,
+            read_gate: None,
+            ranges: Vec::new(),
+            reads: Vec::new(),
+            moved: BTreeMap::new(),
+            received_buffers: Vec::new(),
+            sent_bytes: 0,
+            largest_part: 0,
+            held_listing: None,
+            held_read: None,
+            held_body: None,
+            held_creation: None,
+            held_request: None,
+            held_access: None,
+            rejected_tokens: Default::default(),
+            refused_s3_keys: Default::default(),
+        }
     }
 }
 

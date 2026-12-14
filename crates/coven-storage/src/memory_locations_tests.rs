@@ -81,3 +81,42 @@ async fn a_bucket_named_with_and_without_a_profile_is_one_location() {
         1
     );
 }
+
+#[tokio::test]
+async fn a_copy_holds_each_location_s_objects_and_writes_stay_apart() {
+    let source = locations();
+    let (first, second) = (bucket("first"), bucket("second"));
+    connect(&source, &first).await.create(&ObjectPath::floor(STORE_ID), b"floor").await.unwrap();
+    connect(&source, &second).await.create(&ObjectPath::floor(STORE_ID), b"other").await.unwrap();
+
+    let copy = locations();
+    copy.add_copies(&source).await.unwrap();
+
+    let copied = connect(&copy, &first).await;
+    assert_eq!(copied.read(&ObjectPath::floor(STORE_ID)).await.unwrap(), b"floor");
+    assert_eq!(
+        connect(&copy, &second).await.read(&ObjectPath::floor(STORE_ID)).await.unwrap(),
+        b"other"
+    );
+    let gone = ObjectPath::device_gone(STORE_ID, DEVICE);
+    copied.create(&gone, b"gone").await.unwrap();
+    let listed = |storage: Arc<StorageConnection>| async move {
+        storage.list(&ObjectPrefix::all(STORE_ID)).await.unwrap().len()
+    };
+    assert_eq!(listed(connect(&source, &first).await).await, 1);
+    assert_eq!(listed(copied).await, 2);
+}
+
+#[tokio::test]
+async fn copies_into_locations_that_serve_one_of_them_add_none() {
+    let source = locations();
+    connect(&source, &bucket("first")).await;
+    connect(&source, &bucket("second")).await;
+    let copy = locations();
+    connect(&copy, &bucket("second")).await;
+
+    let refused = copy.add_copies(&source).await.unwrap_err();
+
+    assert_eq!(refused.failure(), StorageFailure::InvalidConfiguration);
+    assert_eq!(copy.locations.lock().unwrap().len(), 1);
+}

@@ -1,6 +1,6 @@
 use super::*;
 use crate::custody::block_store::BlockStore;
-use crate::custody::block_store_test_utils::MemoryBlockStore;
+use crate::custody::block_store_test_utils::{MemoryBlockStore, PhoneEntries};
 use crate::custody::person_entries::restore_code_store;
 use crate::custody::KeychainError;
 use crate::wire;
@@ -358,6 +358,49 @@ impl Keychain {
         });
     }
 
+    /// Every entry this keychain holds, its device-only entries and the
+    /// person's, which `add_entries` writes into another keychain. Panics if
+    /// this is a native keychain.
+    pub fn entries(&self) -> KeychainEntries {
+        self.with_memory(|memory| KeychainEntries {
+            device: copy_entries(&memory.device),
+            person: match &memory.person {
+                MemoryPerson::ICloud(entries) => {
+                    let groups = entries.groups();
+                    PersonCopy::ICloud {
+                        default: copy_entries(&groups.default),
+                        another: copy_entries(&groups.another),
+                    }
+                }
+                MemoryPerson::BlockStore(store) => PersonCopy::BlockStore(store.api().entries()),
+            },
+        })
+    }
+
+    /// Write `entries`, which `entries` read from another keychain, over
+    /// this keychain's entries of the same accounts: this keychain then holds
+    /// each of them as that keychain does. Panics if this is a native
+    /// keychain, or if it keeps the person's entries in another place than
+    /// that keychain does (iCloud Keychain or Block Store).
+    pub fn add_entries(&self, entries: &KeychainEntries) {
+        self.with_memory(|memory| {
+            memory.device.extend(copy_entries(&entries.device));
+            match (&memory.person, &entries.person) {
+                (MemoryPerson::ICloud(held), PersonCopy::ICloud { default, another }) => {
+                    let mut groups = held.groups();
+                    groups.default.extend(copy_entries(default));
+                    groups.another.extend(copy_entries(another));
+                }
+                (MemoryPerson::BlockStore(held), PersonCopy::BlockStore(copied)) => {
+                    held.api().add_entries(copied);
+                }
+                _ => panic!(
+                    "the entries were read from a keychain that keeps the person's entries in another place"
+                ),
+            }
+        });
+    }
+
     /// Another device of the same person: its own empty device-only entries.
     /// With iCloud Keychain it has the same person entries, as iCloud
     /// Keychain carries them between the person's devices; with Block Store
@@ -523,6 +566,31 @@ fn encode_device_entries(entries: &BTreeMap<String, SecretBytes>) -> Zeroizing<V
 /// One store's device-only entries of an in-memory keychain, each account
 /// and its bytes.
 pub struct StoreDeviceEntries(Vec<(String, SecretBytes)>);
+
+/// Every entry of an in-memory keychain, its device-only entries and the
+/// person's, each account and its bytes (`Keychain::entries`).
+pub struct KeychainEntries {
+    device: BTreeMap<String, SecretBytes>,
+    person: PersonCopy,
+}
+
+/// The person's entries of an in-memory keychain, in the place that keeps
+/// them.
+enum PersonCopy {
+    /// iCloud Keychain's entries in its default group and in the other
+    /// group.
+    ICloud { default: BTreeMap<String, SecretBytes>, another: BTreeMap<String, SecretBytes> },
+    /// The entries this phone's Block Store holds.
+    BlockStore(PhoneEntries),
+}
+
+/// A copy of `entries`, each account and its bytes.
+fn copy_entries(entries: &BTreeMap<String, SecretBytes>) -> BTreeMap<String, SecretBytes> {
+    entries
+        .iter()
+        .map(|(account, bytes)| (account.clone(), SecretBytes::new(bytes.as_bytes().to_vec())))
+        .collect()
+}
 
 /// Read what `encode_device_entries` wrote.
 fn decode_device_entries(

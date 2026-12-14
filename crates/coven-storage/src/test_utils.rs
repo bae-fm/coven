@@ -34,6 +34,7 @@ mod memory_faults;
 mod memory_objects;
 pub use memory_faults::{Faults, Garble};
 
+#[derive(Clone)]
 struct Object {
     upload_id: Option<u64>,
     bytes: Arc<[u8]>,
@@ -70,6 +71,7 @@ enum Account {
     Owner,
     Recipient(String),
 }
+#[derive(Clone)]
 enum AccountAccess {
     Invited,
     Joined,
@@ -986,3 +988,6 @@ pub use builder::MemoryStorageBuilder;
 #[path = "memory_locations.rs"]
 mod locations;
 pub use locations::MemoryLocations;
+
+#[path = "memory_copy.rs"]
+mod copy;

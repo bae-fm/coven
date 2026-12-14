@@ -27,6 +27,31 @@ impl MemoryLocations {
         locations.push(made.clone());
         Ok(made)
     }
+
+    /// Add to these locations a copy of each of `other`'s storages
+    /// (`MemoryStorage::copy`), timed by these locations' clock: a test
+    /// process builds a state once and copies it for each test. Adds none,
+    /// and fails with `StorageFailure::InvalidConfiguration`, when these
+    /// locations already serve a location of `other`'s.
+    pub async fn add_copies(&self, other: &MemoryLocations) -> Result<(), StorageError> {
+        let sources =
+            other.locations.lock().expect("the lookup of a location never panics").clone();
+        let mut copies = Vec::with_capacity(sources.len());
+        for source in &sources {
+            copies.push(source.copy(self.clock.clone()).await);
+        }
+        let mut locations = self.locations.lock().expect("the lookup of a location never panics");
+        if let Some(served) =
+            copies.iter().find(|copy| locations.iter().any(|held| held.serves(&copy.config())))
+        {
+            return Err(StorageFailure::InvalidConfiguration.with_source(format!(
+                "these locations already hold storage at {:?}",
+                served.config()
+            )));
+        }
+        locations.extend(copies);
+        Ok(())
+    }
 }
 
 #[async_trait]

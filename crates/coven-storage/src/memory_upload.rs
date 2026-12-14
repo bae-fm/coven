@@ -18,6 +18,7 @@ impl MemoryStart<'_> {
     }
 }
 
+#[derive(Clone)]
 pub(super) struct Pending {
     device: coven_foundation::id_source::DeviceId,
     path: ObjectPath,

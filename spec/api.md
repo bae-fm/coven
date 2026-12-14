@@ -782,6 +782,42 @@ impl Coven {
     pub fn fail_next_keychain_operation(&self);
 }
 
+/// What an in-memory installation holds: the files of each of its stores and
+/// every entry of its keychain (test-utils), which a test process takes of a
+/// state it built once and writes into each test's installation.
+#[cfg(feature = "test-utils")]
+pub struct InstallationCopy { /* private */ }
+
+/// Why a copy of an installation could not be taken or written.
+#[cfg(feature = "test-utils")]
+pub enum InstallationCopyError {
+    /// Reading a store's files failed.
+    File(FileError),
+    /// Publishing a store's directory failed, or the installation holds the
+    /// store already.
+    Directory(DirectoryCreationError),
+}
+
+#[cfg(feature = "test-utils")]
+impl Coven {
+    /// A copy of what this installation holds, taken while none of its
+    /// stores is open: the files of each store it lists and every entry of
+    /// its keychain, device-only and the person's. Panics if the keychain is
+    /// the OS's.
+    pub async fn copy(&self) -> Result<InstallationCopy, InstallationCopyError>;
+
+    /// Write `copy`, which `copy` took of another installation, into this
+    /// one, which then opens each of its stores as that one does: each
+    /// store's files publish as creating a store publishes its directory, and
+    /// the keychain's entries replace this keychain's entries of the same
+    /// accounts. Refuses a store this installation holds already with
+    /// `DirectoryCreationError::AlreadyExists`, having published the stores
+    /// before it and written no keychain entry. Panics if the keychain is the
+    /// OS's, or keeps the person's entries in another place than that one's
+    /// (iCloud Keychain or Block Store).
+    pub fn add_copy(&self, copy: &InstallationCopy) -> Result<(), InstallationCopyError>;
+}
+
 /// A store a test process makes once and copies for each test that asks for
 /// it, a static of the app's tests (test-utils). The first copy makes the
 /// store as `create_store` does, in an installation of its own, with random
@@ -861,6 +897,16 @@ pub enum TestStoreError {
 /// MemoryLocations is a StorageConnector that gives each location it is asked
 /// for its own in-memory storage, and every call that names a location reaches
 /// the same objects.
+/// copy(clock) makes a new storage at a storage's location that holds a copy
+/// of what that storage durably holds: its objects, its uploads in progress,
+/// the accounts it gives access to and the access it retained, its folder's
+/// name and location marker, and the id its next object or upload takes. A
+/// write to either leaves the other's objects as they were; the copy's
+/// requests, faults, gates, holds and sign-ins start as a new storage's do.
+/// MemoryLocations::add_copies(other) adds such a copy of each of other's
+/// storages, timed by these locations' clock, and adds none, failing with
+/// InvalidConfiguration, when these locations already serve one of other's
+/// locations: a test process builds a state once and copies it for each test.
 /// Faults and BodyFailure inject request and response-body failures, and
 /// MemoryRequest records the attempted calls. Storage supplies reads and listings.
 /// hold_creations, gate_creations, gate_parts and gate_reads take the test's

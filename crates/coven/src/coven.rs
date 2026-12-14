@@ -435,6 +435,12 @@ mod test_store_template;
 #[cfg(any(test, feature = "test-utils"))]
 pub use test_store_template::{TestStoreCreation, TestStoreError, TestStoreTemplate};
 
+#[cfg(any(test, feature = "test-utils"))]
+#[path = "coven_installation_copy.rs"]
+mod installation_copy;
+#[cfg(any(test, feature = "test-utils"))]
+pub use installation_copy::{InstallationCopy, InstallationCopyError};
+
 #[cfg(test)]
 #[path = "coven_tests.rs"]
 mod tests;

@@ -576,3 +576,43 @@ fn a_replacement_record_is_kept_on_this_device_only_until_deleted() {
     store.delete_replacement_record().unwrap();
     assert!(store.replacement_record().unwrap().is_none());
 }
+
+/// Copy `source`'s entries into `copy`, and check that `copy` holds every one,
+/// device-only and the person's, and that the two change apart (§13.1).
+fn copies_every_entry(source: &Keychain, copy: &Keychain) {
+    source.write(EntryScope::DeviceOnly, "device-entry", b"device").unwrap();
+    source.write(EntryScope::Person, "person-entry", b"person").unwrap();
+    copy.write(EntryScope::DeviceOnly, "device-entry", b"older").unwrap();
+
+    copy.add_entries(&source.entries());
+    source.write(EntryScope::DeviceOnly, "device-entry", b"later").unwrap();
+
+    let read = |scope: EntryScope, account: &str| {
+        copy.read(scope, account).unwrap().unwrap().as_bytes().to_vec()
+    };
+    assert_eq!(read(EntryScope::DeviceOnly, "device-entry"), b"device");
+    assert_eq!(read(EntryScope::Person, "person-entry"), b"person");
+}
+
+#[test]
+fn a_keychain_s_entries_copy_into_another_keychain_with_icloud_keychain() {
+    copies_every_entry(
+        &Keychain::in_memory("copied").unwrap(),
+        &Keychain::in_memory("copied").unwrap(),
+    );
+}
+
+#[test]
+fn a_keychain_s_entries_copy_into_another_keychain_with_block_store() {
+    copies_every_entry(
+        &Keychain::in_memory_block_store("copied").unwrap(),
+        &Keychain::in_memory_block_store("copied").unwrap(),
+    );
+}
+
+#[test]
+#[should_panic(expected = "keeps the person's entries in another place")]
+fn a_keychain_s_entries_copy_only_where_the_person_s_entries_are_kept_alike() {
+    let source = Keychain::in_memory("copied").unwrap();
+    Keychain::in_memory_block_store("copied").unwrap().add_entries(&source.entries());
+}

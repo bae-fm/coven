@@ -16,6 +16,12 @@ impl MemoryObjects {
         Self { held: BTreeMap::new(), changed: tokio::sync::watch::channel(0).0 }
     }
 
+    /// Another set of the same objects, whose watch has heard nothing: a
+    /// store or removal in either leaves the other's as they are.
+    pub(super) fn copy(&self) -> Self {
+        Self { held: self.held.clone(), changed: tokio::sync::watch::channel(0).0 }
+    }
+
     pub(super) fn get(&self, path: &ObjectPath) -> Option<&Object> {
         self.held.get(path)
     }

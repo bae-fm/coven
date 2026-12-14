@@ -514,4 +514,4 @@ mod tests;
 #[path = "keychain_test_utils.rs"]
 mod test_utils;
 #[cfg(any(test, feature = "in-memory-keychain"))]
-pub use test_utils::StoreDeviceEntries;
+pub use test_utils::{KeychainEntries, StoreDeviceEntries};

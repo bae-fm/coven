@@ -26,9 +26,9 @@ mod store_custody;
 
 pub use error::{KeyError, KeychainError};
 pub use key_session::KeySession;
-#[cfg(any(test, feature = "in-memory-keychain"))]
-pub use keychain::StoreDeviceEntries;
 pub use keychain::{Keychain, KeyringCustody, StoreKeychain};
+#[cfg(any(test, feature = "in-memory-keychain"))]
+pub use keychain::{KeychainEntries, StoreDeviceEntries};
 pub use memory::InMemoryCustody;
 pub use passphrase::{Passphrase, PassphraseCustody};
 pub use person_entries::{PersonEntries, PersonRestoreCode, RestoreCodeChange};
