@@ -28,6 +28,7 @@
 use crate::sqlite::StoreSql;
 use crate::DbError;
 use coven_schema::sync_status::{SAVE_FINISHED, SAVE_HALT, SAVE_LAST_PASS, SAVE_PASS_END};
+use sqlive::rusqlite::types::{FromSql, ValueRef};
 use std::time::SystemTime;
 
 /// Whether a storage location is recorded on this device, and whether this
@@ -167,10 +168,7 @@ pub(crate) fn status() -> crate::CovenRead<Result<SyncStatusRow, DbError>, SyncS
 /// The row from `storage`, `provider`, `last_pass`, `moved` and
 /// `last_synced`, in that order from `first` on. For a value the table's
 /// checks would refuse, `decode` returns `DamagedDatabase`.
-pub(crate) fn decode(
-    values: &impl crate::sync_facts::FactValues,
-    first: usize,
-) -> Result<SyncStatusRow, DbError> {
+pub(crate) fn decode(values: &impl FactValues, first: usize) -> Result<SyncStatusRow, DbError> {
     let storage: String = values.get(first)?;
     let provider: Option<String> = values.get(first + 1)?;
     let moved: Option<String> = values.get(first + 3)?;
@@ -252,6 +250,37 @@ pub(crate) fn save_pass_end(
     let finished = finished.map(millis).transpose()?;
     db.execute(SAVE_PASS_END, sqlive::rusqlite::params![last_pass, finished])?;
     Ok(())
+}
+
+/// Where the facts are read from: a row of the facts' SELECT, or the
+/// arguments of one call of `_coven_sync_state`.
+pub(crate) trait FactValues {
+    /// Value `index`, counted from zero, as SQLite holds it.
+    fn value(&self, index: usize) -> sqlive::rusqlite::Result<ValueRef<'_>>;
+
+    /// Value `index`, converted as a row's column is.
+    fn get<T: FromSql>(&self, index: usize) -> Result<T, DbError> {
+        let value = self.value(index)?;
+        T::column_result(value).map_err(|error| {
+            DbError::from(sqlive::rusqlite::Error::FromSqlConversionFailure(
+                index,
+                value.data_type(),
+                Box::new(error),
+            ))
+        })
+    }
+}
+
+impl FactValues for sqlive::rusqlite::Row<'_> {
+    fn value(&self, index: usize) -> sqlive::rusqlite::Result<ValueRef<'_>> {
+        self.get_ref(index)
+    }
+}
+
+impl FactValues for sqlive::rusqlite::functions::Context<'_> {
+    fn value(&self, index: usize) -> sqlive::rusqlite::Result<ValueRef<'_>> {
+        Ok(self.get_raw(index))
+    }
 }
 
 #[cfg(test)]

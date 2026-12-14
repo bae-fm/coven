@@ -225,7 +225,7 @@ async fn a_writes_staged_files_are_flushed_once_before_its_commit() {
     db.test_on_write_checkpoint({
         let events = events.clone();
         move |point| {
-            if point == crate::test_utils::WriteCheckpoint::Committed {
+            if point == crate::store_call::WriteCheckpoint::Committed {
                 events.lock().unwrap().push(("committed", -1));
             }
         }

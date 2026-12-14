@@ -3,6 +3,7 @@
 //! drops, while another open waits for their release.
 
 use crate::store_call::StoreCall;
+use crate::StagedFiles;
 #[cfg(test)]
 use coven_foundation::locks::lock_unpoisoned;
 use coven_foundation::locks::{read_unpoisoned, write_unpoisoned};
@@ -29,7 +30,6 @@ pub use mode::{Mode, ReadOnly, Writer};
 
 #[path = "file_staging.rs"]
 mod file_staging;
-pub use file_staging::StagedFiles;
 
 #[path = "input_database.rs"]
 pub(crate) mod input_database;
@@ -291,7 +291,7 @@ impl<L> DatabaseAccess<L> {
             let forgotten = self.with_writer(|writer, call| {
                 writer.transaction(|db| crate::file_removals::forget(db, call, &removed))?;
                 #[cfg(any(test, feature = "test-utils"))]
-                call.write_checkpoint(crate::test_utils::WriteCheckpoint::Finished);
+                call.write_checkpoint(crate::store_call::WriteCheckpoint::Finished);
                 Ok::<_, DbError>(())
             });
             if let Err(error) = forgotten {
@@ -674,7 +674,7 @@ impl StoreDatabase {
                 inner.release_file_reservations(&files.take_brought());
                 inner.facts.release_copies(&files.take_held_copies());
                 #[cfg(any(test, feature = "test-utils"))]
-                call.write_checkpoint(crate::test_utils::WriteCheckpoint::StagingReleased);
+                call.write_checkpoint(crate::store_call::WriteCheckpoint::StagingReleased);
                 result.unwrap_or_else(|bug| Err(E::from(DbError::Bug(bug))))
             })
         })

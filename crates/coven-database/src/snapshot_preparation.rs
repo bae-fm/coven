@@ -41,7 +41,7 @@ pub(crate) fn prepare<'a>(
     db.for_each(
         &format!(
             "SELECT record FROM {} WHERE evidence=1 ORDER BY rowid",
-            crate::database::input_database::staging::table(staging, "records")
+            crate::snapshot_layout::staged_table_name(staging, "records")
         ),
         [],
         |row| {
@@ -96,7 +96,7 @@ impl PreparedSnapshot<'_> {
 
     /// One of the staging's tables.
     pub(crate) fn table(&self, name: &str) -> String {
-        crate::database::input_database::staging::table(self.staging, name)
+        crate::snapshot_layout::staged_table_name(self.staging, name)
     }
 
     /// Read back each staged frame of `sections` in order, decoding it with
@@ -111,7 +111,7 @@ impl PreparedSnapshot<'_> {
         self.db.for_each(
             &format!(
                 "SELECT evidence,record FROM {} WHERE section BETWEEN ?1 AND ?2 ORDER BY rowid",
-                crate::database::input_database::staging::table(self.staging, "records")
+                crate::snapshot_layout::staged_table_name(self.staging, "records")
             ),
             [*sections.start() as i64, *sections.end() as i64],
             |row| {

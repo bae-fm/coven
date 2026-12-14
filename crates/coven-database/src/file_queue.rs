@@ -5,6 +5,7 @@ use crate::insert_rows::{insert_rows, value};
 use crate::internal_schema::FILE_NAMED_SQL;
 use crate::sqlite::StoreSql;
 use crate::DbError;
+use crate::MoveId;
 use coven_crypto::{ContentHash, SecretBytes};
 use coven_format::file::FileHeader;
 use coven_foundation::files::StagedName;
@@ -735,6 +736,21 @@ pub(crate) fn unswitch_move(db: &StoreSql, of: crate::MoveId) -> Result<(), DbEr
         [of],
     )?;
     Ok(())
+}
+
+/// End a move switching none of its files: every file stays on this device
+/// only, keeping its bytes here, and no upload of the move stores a file any
+/// more, so the upload worker retires them, an attempt in flight once it
+/// ends, and their stored bytes become deletion candidates (§17.10). A
+/// failed move keeps its list; a cancelled one ends it. The move's pending
+/// record is replaced or cleared by the caller.
+pub(crate) fn end_unswitched(
+    db: &StoreSql,
+    id: MoveId,
+    state: crate::file_moves::MoveState,
+) -> Result<(), DbError> {
+    unswitch_move(db, id)?;
+    crate::file_moves::set(db, id, state)
 }
 
 #[cfg(test)]

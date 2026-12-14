@@ -16,11 +16,6 @@ use std::sync::Arc;
 
 #[path = "file_cache.rs"]
 pub(crate) mod cache;
-pub(crate) use cache::{
-    clear_entries as clear_cached, declare_budgets, kept as cache_kept, object_path,
-    object_path_of, publish as publish_cached, remove_entries as remove_cached,
-    set_budget as set_cache_budget, trim_entries as trim_cached,
-};
 
 /// File queue and cache access, on the store's writer or a read-only
 /// handle (`FileDatabase<ReadOnly>`), which reads and caches files and can
@@ -161,7 +156,7 @@ impl<M: Mode> FileDatabase<M> {
         let namespace = namespace.to_owned();
         let chosen = self
             .run(move |db, _, _, _, _| {
-                let paths = cache::trim(db, &namespace)?;
+                let paths = crate::cache_records::trim(db, &namespace)?;
                 Ok::<_, DbError>(crate::file_removals::choose_cache(&paths))
             })
             .await?;
@@ -181,7 +176,7 @@ impl<M: Mode> FileDatabase<M> {
     /// The namespace's budget, declared or since set.
     pub async fn budget(&self, namespace: &str) -> Result<u64, DbError> {
         let namespace = namespace.to_owned();
-        self.run(move |db, _, _, _, _| cache::budget(db, &namespace)).await
+        self.run(move |db, _, _, _, _| crate::cache_records::budget(db, &namespace)).await
     }
 }
 
@@ -267,7 +262,7 @@ impl FileDatabase {
                 if crate::file_moves::state(db, of)? != Some(crate::file_moves::MoveState::Moving) {
                     return Ok(());
                 }
-                crate::file_moves::end_unswitched(db, of, crate::file_moves::MoveState::Failed)?;
+                crate::file_queue::end_unswitched(db, of, crate::file_moves::MoveState::Failed)?;
                 crate::pending::save(db, call, &record)
             })
         })
@@ -841,15 +836,13 @@ mod pins;
 
 #[path = "file_database_partial_pins.rs"]
 mod partial_pins;
-pub(crate) use partial_pins::remove as remove_partial_pin;
 
 #[path = "file_database_prepared_pin.rs"]
 mod prepared_pin;
-pub use prepared_pin::PreparedPin;
 
 #[path = "file_database_copies.rs"]
 pub(crate) mod copies;
-pub use copies::{CopyDownload, CopyReservation, FolderCopy, PreparedDeviceOnly};
+pub use copies::{CopyReservation, PreparedDeviceOnly};
 
 #[cfg(test)]
 #[path = "file_database_tests.rs"]

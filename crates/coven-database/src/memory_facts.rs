@@ -13,9 +13,7 @@
 //! read what its key gives them (sqlive's SPEC.md section 3).
 
 use crate::app_host_tables::{AppHostTables, HostTableRows};
-use crate::database::file_database::copies::{
-    self, CopyDownload, CopyNames, CopyPaths, ReservedCopies, ReservedCopy,
-};
+use crate::folder_copies::{CopyDownload, CopyNames, CopyPaths, ReservedCopies, ReservedCopy};
 use crate::network_facts::NetworkFacts;
 use crate::store_failure::StoreHandle;
 use crate::sync_run_facts::SyncRunFacts;
@@ -87,7 +85,7 @@ impl ProcessFacts {
 
     /// Release the reservations a device-only switch brought into its write.
     pub(crate) fn release_copies(&self, reservations: &[CopyPaths]) {
-        copies::release_reservations(&self.reserved, reservations);
+        crate::folder_copies::release_reservations(&self.reserved, reservations);
     }
 
     /// The reserved copy paths as they stand now, for a caller under the writer.

@@ -4,7 +4,7 @@
 //! They go when the app unpins the file, when the pin they became publishes,
 //! or when the stored bytes they are of leave this device.
 
-use super::{cache, BytesWriting, CacheReservation, FileDatabase};
+use super::{BytesWriting, CacheReservation, FileDatabase};
 use crate::sqlite::StoreSql;
 use crate::{DbError, FileRef};
 use coven_foundation::files::FileName;
@@ -106,8 +106,8 @@ impl FileDatabase {
         let file = file.clone();
         let chosen = self
             .run(move |db, _, _, _, _| {
-                let object = cache::object_path_of(&file)?;
-                let paths = remove(db, file.namespace(), &object)?;
+                let object = crate::cache_records::object_path_of(&file)?;
+                let paths = crate::cache_records::remove_partial(db, file.namespace(), &object)?;
                 Ok::<_, DbError>(crate::file_removals::choose_cache(&paths))
             })
             .await?;
@@ -122,7 +122,7 @@ fn partial(db: &StoreSql, file: &FileRef) -> Result<Option<(String, u64)>, DbErr
     let found = db
         .query(
             "SELECT path,size FROM _coven_cache_partials WHERE namespace=?1 AND object_path=?2",
-            (file.namespace(), cache::object_path_of(file)?),
+            (file.namespace(), crate::cache_records::object_path_of(file)?),
             |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?)),
         )?
         .pop();
@@ -141,10 +141,10 @@ fn record(
     size: i64,
     kept: bool,
 ) -> Result<(), DbError> {
-    if !cache::named(db, file)? {
+    if !crate::cache_records::named(db, file)? {
         return Err(DbError::NoLongerStored { file: file.id() });
     }
-    let object = cache::object_path_of(file)?;
+    let object = crate::cache_records::object_path_of(file)?;
     if kept {
         let updated = db.execute(
             "UPDATE _coven_cache_partials SET size=?4
@@ -160,18 +160,4 @@ fn record(
         sqlive::rusqlite::params![file.namespace(), object, name.as_str(), size],
     )?;
     Ok(())
-}
-
-/// Delete the partial copy of the stored bytes at `object` and record its
-/// cache file for removal; returns the name.
-pub(crate) fn remove(db: &StoreSql, namespace: &str, object: &str) -> Result<Vec<String>, DbError> {
-    let paths = db.query(
-        "DELETE FROM _coven_cache_partials WHERE namespace=?1 AND object_path=?2 RETURNING path",
-        (namespace, object),
-        |r| r.get::<_, String>(0),
-    )?;
-    for path in &paths {
-        crate::file_removals::record_cached(db, path)?;
-    }
-    Ok(paths)
 }

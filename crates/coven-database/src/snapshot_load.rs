@@ -60,7 +60,7 @@ pub(crate) fn load<P: crate::PendingValue>(
         if target < current {
             return Err(invalid("reload target precedes committed applied slot"));
         }
-        call.set_reset_change(Some(crate::reset_bytes::Change::Slot(target)));
+        call.set_reset_change(Some(crate::store_call::ResetChange::Slot(target)));
         crate::store_state_tables::replace(database, &state)?;
         crate::provider_access::adopt::<P>(database, call, &provider_access)?;
         if cutoffs.iter().any(|(slot, _)| slot.get() > target) {
@@ -104,7 +104,7 @@ pub(crate) fn load<P: crate::PendingValue>(
                             staged: None,
                         })?;
                     crate::staged_rows::replace(database, &id.audience)?;
-                    let files = crate::database::file_retention::snapshot_references(
+                    let files = crate::file_candidates::snapshot_references(
                         database,
                         schema,
                         &id.audience,
@@ -185,7 +185,7 @@ pub(crate) fn load<P: crate::PendingValue>(
         // A reload skips the slots it replaces, and with them any change that
         // named a candidate's path and left it unnamed again, so every
         // candidate counts from the reload's target (§17.10).
-        crate::database::file_retention::count_candidates_from(database, target)?;
+        crate::file_candidates::count_candidates_from(database, target)?;
         files.before_commit()?;
         if let Some(operation) = operation {
             crate::operation::advance(database, &operation)?;

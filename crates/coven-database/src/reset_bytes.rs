@@ -9,20 +9,12 @@
 use crate::file_location::Place;
 use crate::file_table::{self, Record};
 use crate::sqlite::StoreSql;
+use crate::store_call::ResetChange;
 use crate::store_call::StoreCall;
 use crate::DbError;
 use coven_foundation::id_source::{DeviceId, FileId};
 use coven_merge::Audience;
 use sqlive::rusqlite::params;
-
-/// The change a transaction makes to the records it takes off this
-/// device's bytes: this device's own write, by number, or the slot the
-/// transaction applies through.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Change {
-    Write(u64),
-    Slot(u64),
-}
 
 /// The bytes this device keeps for a file that the file's record doesn't
 /// need (§17.3).
@@ -137,11 +129,11 @@ fn undoable(
     db: &StoreSql,
     file: FileId,
     audience: &Audience,
-    change: Change,
+    change: ResetChange,
 ) -> Result<(), DbError> {
     let (number, slot) = match change {
-        Change::Write(number) => (Some(number.to_be_bytes()), None),
-        Change::Slot(slot) => (None, Some(slot.to_be_bytes())),
+        ResetChange::Write(number) => (Some(number.to_be_bytes()), None),
+        ResetChange::Slot(slot) => (None, Some(slot.to_be_bytes())),
     };
     db.execute(
         "INSERT INTO _coven_undoable_files(file,audience,number,slot,past)

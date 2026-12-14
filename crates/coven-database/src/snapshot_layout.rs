@@ -186,3 +186,8 @@ impl SnapshotLayout {
         self.tables.iter().position(|table| table.table == name).expect("a synced table's layout")
     }
 }
+
+/// A staging's tables of its own, beside its rows' tables.
+pub(crate) fn staged_table_name(staging: i64, name: &str) -> String {
+    format!("temp._coven_staged_{staging}_{name}")
+}

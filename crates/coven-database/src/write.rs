@@ -1,6 +1,8 @@
 //! Transaction-scoped app SQL. The connection remains inside its owner.
 
+use crate::SqlRead;
 use sqlive::rusqlite::{Params, Row};
+use sqlive::CompiledStatement;
 
 /// App SQL inside one local write, and coven's steps beside it (§4).
 /// Returning an error rolls back every statement and step. This borrowed
@@ -168,7 +170,7 @@ impl<'connection, 'write> SqlContext<'connection, 'write> {
         &self,
         prepared: crate::PreparedDeviceOnly,
     ) -> Result<(), crate::DbError> {
-        self.files.step(|| self.files.make_prepared_device_only(prepared))
+        self.files.step(|| prepared.switch(self.files))
     }
 
     /// Acknowledge a finished operation the app's writes journaled, in this
@@ -290,6 +292,68 @@ impl<'connection> BulkSqlContext<'connection> {
         F: FnMut(&Row<'_>) -> sqlive::rusqlite::Result<T>,
     {
         self.database.app_query_compiled(sqlive::Recorded::No, statement, params, map)
+    }
+}
+
+impl SqlRead for SqlContext<'_, '_> {
+    fn query_row<T, P, F>(&self, sql: &str, params: P, map: F) -> sqlive::rusqlite::Result<T>
+    where
+        P: Params,
+        F: FnOnce(&Row<'_>) -> sqlive::rusqlite::Result<T>,
+    {
+        SqlContext::query_row(self, sql, params, map)
+    }
+
+    fn query<T, P, F>(&self, sql: &str, params: P, map: F) -> sqlive::rusqlite::Result<Vec<T>>
+    where
+        P: Params,
+        F: FnMut(&Row<'_>) -> sqlive::rusqlite::Result<T>,
+    {
+        SqlContext::query(self, sql, params, map)
+    }
+
+    fn query_compiled<T, P, F>(
+        &self,
+        statement: CompiledStatement,
+        params: P,
+        map: F,
+    ) -> sqlive::rusqlite::Result<Vec<T>>
+    where
+        P: Params,
+        F: FnMut(&Row<'_>) -> sqlive::rusqlite::Result<T>,
+    {
+        SqlContext::query_compiled(self, statement, params, map)
+    }
+}
+
+impl SqlRead for BulkSqlContext<'_> {
+    fn query_row<T, P, F>(&self, sql: &str, params: P, map: F) -> sqlive::rusqlite::Result<T>
+    where
+        P: Params,
+        F: FnOnce(&Row<'_>) -> sqlive::rusqlite::Result<T>,
+    {
+        BulkSqlContext::query_row(self, sql, params, map)
+    }
+
+    fn query<T, P, F>(&self, sql: &str, params: P, map: F) -> sqlive::rusqlite::Result<Vec<T>>
+    where
+        P: Params,
+        F: FnMut(&Row<'_>) -> sqlive::rusqlite::Result<T>,
+    {
+        BulkSqlContext::query(self, sql, params, map)
+    }
+
+    fn query_compiled<T, P, F>(
+        &self,
+        statement: CompiledStatement,
+        params: P,
+        map: F,
+    ) -> sqlive::rusqlite::Result<Vec<T>>
+    where
+        P: Params,
+        F: FnMut(&Row<'_>) -> sqlive::rusqlite::Result<T>,
+    {
+        BulkSqlContext::query_compiled(self, statement, params, map)
     }
 }
 

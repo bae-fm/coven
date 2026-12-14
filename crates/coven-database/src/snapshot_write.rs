@@ -113,7 +113,7 @@ pub(crate) fn write<E>(
     }
     let claims = crate::sequence::claims(db)?;
     counts[section::CLAIM] = claims.len() as u64;
-    let breaking = crate::raise_capture::breaking_version(db)?;
+    let breaking = crate::write_schema::breaking_version(db)?;
     let (mut encoder, header) = SnapshotEncoder::start(SnapshotHeader {
         id,
         schema_version: crate::transaction_constants::schema_version(db, call)?,

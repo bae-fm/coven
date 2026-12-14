@@ -253,7 +253,7 @@ task_types = [
     "coven_database::database::file_database::BytesWriting",
     # App bytes one staging wrote, until the write that takes them
     # (§17.3).
-    "coven_database::database::file_staging::StagedFiles",
+    "coven_database::staged_files::StagedFiles",
     # A connection one upload attempt took beside its own for a part it
     # sends together, held until the part ends; and what that attempt's
     # parts in flight have moved, which each tells as its bytes go (§17.9).
@@ -269,7 +269,7 @@ task_types = [
     "coven_sync_files::files::file_read::parts::PartWaiters",
     # Whole copies one pin prepared, until the write that keeps them
     # (§17.8), and what preparing found for each file.
-    "coven_database::database::file_database::prepared_pin::PreparedPin",
+    "coven_database::prepared_pin::PreparedPin",
     "coven_sync_files::files::file_cache::PreparedFile",
     # The copies one call making files device-only wrote, until the
     # write that switches them (§17.3).
@@ -277,10 +277,10 @@ task_types = [
     # The copies one call making files device-only is writing (§17.3).
     "coven_database::database::file_database::copies::CopyReservation",
     # One device-only download while its copy is being written (§17.3).
-    "coven_database::database::file_database::copies::CopyDownload",
+    "coven_database::folder_copies::CopyDownload",
     # Which of them removals skip, until the last of the call's
     # reservation and the steps it runs drops (§17.3).
-    "coven_database::database::file_database::copies::CopyNames",
+    "coven_database::folder_copies::CopyNames",
     # One change of the files owner's connection, which holds its upload
     # runs until it ends.
     "coven_sync_files::files::ConnectionChange",
@@ -356,7 +356,7 @@ task_types = [
     # One migration run's capture of the synced state, the temporary tables
     # holding it, and the rows removal rules hid before it, on the connection
     # the run migrates (§18.1, §18.7).
-    "coven_database::migration_snapshot::MigrationCapture",
+    "coven_database::migration_capture::MigrationCapture",
     "coven_database::migration_snapshot::MigrationSnapshot",
     "coven_database::migration_hidden::Hidden",
     # The judging of one write: the schema it was authored under, one child
@@ -964,6 +964,7 @@ name = "device-only copies"
 owner = "coven_database::database::StoreDatabase"
 homes = [
     "crates/coven-database/src/file_database_copies.rs",
+    "crates/coven-database/src/folder_copies.rs",
     "crates/coven-schema/src/file_database_copies_schema.rs",
 ]
 tables = [
@@ -1075,6 +1076,7 @@ name = "file retention"
 owner = "coven_database::database::StoreDatabase"
 homes = [
     "crates/coven-database/src/database_file_retention.rs",
+    "crates/coven-database/src/file_candidates.rs",
     "crates/coven-schema/src/database_file_retention_schema.rs",
 ]
 tables = [
@@ -1199,6 +1201,7 @@ name = "cache"
 owner = "coven_database::database::StoreDatabase"
 # The pins' triggers on the cache keep the pins table, the cache's schema.
 homes = [
+    "crates/coven-database/src/cache_records.rs",
     "crates/coven-database/src/file_cache.rs",
     "crates/coven-schema/src/file_cache_schema.rs",
     "crates/coven-database/src/file_database_partial_pins.rs",
@@ -1500,8 +1503,8 @@ tables = [
 # store, which its calls and the table in memory of them share.
 "crates/coven-database/src/file_database_copies.rs" = [
     "CopyReservation::run_step",
-    "ReservedCopies::new",
 ]
+"crates/coven-database/src/folder_copies.rs" = ["ReservedCopies::new"]
 "crates/sqlive/src/read_pool.rs" = ["ReadPool::new"]
 # An upkeep thread's connection opens at the thread's first wake.
 "crates/sqlive/src/lazy_connection.rs" = ["LazyConnection::new", "LazyConnection::with"]

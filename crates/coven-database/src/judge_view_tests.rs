@@ -8,7 +8,8 @@
 //! `dropped_contributing_root_no_effect`).
 use crate::author_judgement::tests::{member, ANA, BEN};
 use crate::judge::tests::{receipts, verdict, CAROL};
-use crate::judge::{consistent, judge, Judgement};
+use crate::judge::{consistent, judge};
+use crate::judgement::Judgement;
 use crate::sqlite::StoreSql;
 use crate::store_call::StoreCall;
 use crate::test_utils::tests::run_lean;

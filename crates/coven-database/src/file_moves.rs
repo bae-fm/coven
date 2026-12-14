@@ -144,7 +144,7 @@ pub(crate) fn forget(db: &StoreSql, file: FileId) -> Result<(), DbError> {
 
 /// Move `id` now stands at `state`. A switch or a cancel ends its list with
 /// it; a failure keeps the list, for the app to cancel (§17.3).
-fn set(db: &StoreSql, id: MoveId, state: MoveState) -> Result<(), DbError> {
+pub(crate) fn set(db: &StoreSql, id: MoveId, state: MoveState) -> Result<(), DbError> {
     match state {
         MoveState::Cancelled | MoveState::Finished => {
             db.execute("DELETE FROM _coven_move_files WHERE move=?1", [id])?;
@@ -156,17 +156,6 @@ fn set(db: &StoreSql, id: MoveId, state: MoveState) -> Result<(), DbError> {
         sqlive::rusqlite::params![id, state.text()],
     )?;
     Ok(())
-}
-
-/// End a move switching none of its files: every file stays on this device
-/// only, keeping its bytes here, and no upload of the move stores a file any
-/// more, so the upload worker retires them, an attempt in flight once it
-/// ends, and their stored bytes become deletion candidates (§17.10). A
-/// failed move keeps its list; a cancelled one ends it. The move's pending
-/// record is replaced or cleared by the caller.
-pub(crate) fn end_unswitched(db: &StoreSql, id: MoveId, state: MoveState) -> Result<(), DbError> {
-    crate::file_queue::unswitch_move(db, id)?;
-    set(db, id, state)
 }
 
 /// The moving moves none of whose uploads that still store a file waits to

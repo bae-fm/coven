@@ -414,7 +414,7 @@ fn refresh_record(
                 namespace,
                 location.uploader(),
                 location.object(),
-                crate::database::file_database::object_path(location.uploader(), location.object()),
+                crate::cache_records::object_path(location.uploader(), location.object()),
                 hash.as_bytes().as_slice()
             ],
         )?,
@@ -464,8 +464,8 @@ pub(crate) fn settle_record(
             params![namespace, object],
             |r| r.get::<_, bool>(0),
         )? {
-            crate::database::file_database::remove_cached(db, &namespace, &object)?;
-            crate::database::file_database::remove_partial_pin(db, &namespace, &object)?;
+            crate::cache_records::remove_entries(db, &namespace, &object)?;
+            crate::cache_records::remove_partial(db, &namespace, &object)?;
         }
         // A file off its stored bytes can't be kept whole here: a request
         // to keep it ends (§17.8).
@@ -500,7 +500,7 @@ pub(crate) fn elsewhere(db: &StoreSql, file: FileId) -> Result<(), DbError> {
         return Ok(());
     }
     for path in paths {
-        crate::database::file_database::copies::lose(db, &path, file)?;
+        crate::folder_copies::lose(db, &path, file)?;
     }
     crate::user_file::forget(db, file)?;
     Ok(())

@@ -163,13 +163,13 @@ fn apply_in<P: crate::PendingValue>(
         if applied.checked_add(1) != Some(incoming.slot.get()) || incoming.header.after > applied {
             return Err(DbError::SequenceGap { applied, received: incoming.slot });
         }
-        call.set_reset_change(Some(crate::reset_bytes::Change::Slot(incoming.slot.get())));
+        call.set_reset_change(Some(crate::store_call::ResetChange::Slot(incoming.slot.get())));
         // Circles that became readable below this device's breaking version
         // don't reload: the slot applies, and each waits for its rebuild.
         let mut rebuilding = Vec::new();
         if let SlotContent::Admin { effect: Some(effect), .. } = &incoming.content {
             if let Some(audience) = &effect.reload {
-                if effect.state.rebuilt_by(audience, crate::raise_capture::breaking_version(db)?) {
+                if effect.state.rebuilt_by(audience, crate::write_schema::breaking_version(db)?) {
                     // The circle doesn't hold the slot back: it applies with
                     // the circle gated (§18.3).
                     rebuilding.push(audience.clone());

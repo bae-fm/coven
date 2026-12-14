@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use crate::declaration::AudienceSource;
 use crate::schema_sql::{guarded_trigger, table_parts};
-use crate::{DbError, MigrationChange, RowIdentity, SchemaError, SyncedTable};
+use crate::{DbError, RowIdentity, SchemaError, SyncedTable};
 use sqlive::sql::{identifier, tokens};
 use sqlive::Affinity;
 
@@ -795,6 +795,19 @@ pub(crate) fn validate_local_keys(
 
 fn text_affinity(kind: &str) -> bool {
     Affinity::declared(kind) == Affinity::Text
+}
+
+/// How one migration changed the schema and synced rows (§18.1).
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum MigrationChange {
+    /// No synced definition or row changed and no table disappeared. Local-only and
+    /// view changes must not be mistaken for a synced schema addition (§18.1).
+    NoChange,
+    /// Only synced tables or their columns were added.
+    Addition,
+    /// A table disappeared, a synced definition changed beyond an addition,
+    /// or statements changed rows of synced tables.
+    Breaking,
 }
 
 #[cfg(test)]

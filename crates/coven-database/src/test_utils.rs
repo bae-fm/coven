@@ -18,42 +18,10 @@ pub use readable_objects::{make_readable_objects, record_user_file};
 /// to name in its own `make_readable_objects`.
 pub use sqlive::rusqlite::Connection;
 
-#[path = "work_counts.rs"]
-mod work_counts;
-pub(crate) use work_counts::StoreWork;
-pub use work_counts::{WorkCounter, WorkCounts};
+pub use crate::store_call::WriteCheckpoint;
+pub use crate::work_counts::{WorkCounter, WorkCounts};
 
 pub use sqlive::{report_cost, report_time, FootprintSize, StatementLog};
-
-/// Boundaries after a local write's durable commit, for process-crash tests.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum WriteCheckpoint {
-    /// Live queries have judged the write, before SQLite commits it.
-    Judged,
-    /// SQLite has committed, before notifying queries and sync.
-    Committed,
-    /// Commit observers have been notified.
-    Observed,
-    /// The write has released its staged-file reservations.
-    StagingReleased,
-    /// An obsolete file's bytes have been removed, after the writer that
-    /// released them; its pending-removal row is about to be deleted.
-    FileRemoved,
-    /// The obsolete file's pending-removal row has been deleted.
-    FileRemovalRecorded,
-    /// Post-commit file cleanup has committed the deletion of those rows.
-    Finished,
-}
-
-impl From<sqlive::CommitPoint> for WriteCheckpoint {
-    fn from(point: sqlive::CommitPoint) -> Self {
-        match point {
-            sqlive::CommitPoint::Judged => Self::Judged,
-            sqlive::CommitPoint::Committed => Self::Committed,
-            sqlive::CommitPoint::Observed => Self::Observed,
-        }
-    }
-}
 
 /// A live query's results as a test follows them: each in the order the
 /// query reports it, kept as the latest one seen.

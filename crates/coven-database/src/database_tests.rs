@@ -827,7 +827,7 @@ async fn a_panic_after_commit_fails_the_handle_and_keeps_the_write() {
     let store = TestStore::reporting_to(bugs.clone());
     let db = store.builder(notes_tables(), notes_migrations()).open().await.unwrap();
     db.test_on_write_checkpoint(|point| {
-        if point == crate::test_utils::WriteCheckpoint::Committed {
+        if point == crate::store_call::WriteCheckpoint::Committed {
             panic!("the live queries' list is torn");
         }
     })

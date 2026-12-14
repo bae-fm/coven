@@ -27,10 +27,10 @@
 //! names the view to the authorizer for each read the view makes
 //! (`internal_schema_views.rs`).
 
+use crate::internal_schema::sync_status::FactValues;
 use crate::sqlite::StoreSql;
 use crate::DbError;
 use coven_schema::facts;
-use sqlive::rusqlite::types::{FromSql, ValueRef};
 use std::collections::BTreeMap;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -105,37 +105,6 @@ pub struct TransferHolds {
     /// Whether a self-replacement of this member's keys pauses writes
     /// (§12.3).
     pub keys_changing: bool,
-}
-
-/// Where the facts are read from: a row of the facts' SELECT, or the
-/// arguments of one call of `_coven_sync_state`.
-pub(crate) trait FactValues {
-    /// Value `index`, counted from zero, as SQLite holds it.
-    fn value(&self, index: usize) -> sqlive::rusqlite::Result<ValueRef<'_>>;
-
-    /// Value `index`, converted as a row's column is.
-    fn get<T: FromSql>(&self, index: usize) -> Result<T, DbError> {
-        let value = self.value(index)?;
-        T::column_result(value).map_err(|error| {
-            DbError::from(sqlive::rusqlite::Error::FromSqlConversionFailure(
-                index,
-                value.data_type(),
-                Box::new(error),
-            ))
-        })
-    }
-}
-
-impl FactValues for sqlive::rusqlite::Row<'_> {
-    fn value(&self, index: usize) -> sqlive::rusqlite::Result<ValueRef<'_>> {
-        self.get_ref(index)
-    }
-}
-
-impl FactValues for sqlive::rusqlite::functions::Context<'_> {
-    fn value(&self, index: usize) -> sqlive::rusqlite::Result<ValueRef<'_>> {
-        Ok(self.get_raw(index))
-    }
 }
 
 /// One listed upload as `facts!` gives it.

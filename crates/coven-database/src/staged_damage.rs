@@ -2,19 +2,12 @@
 //! snapshot's own (§19.1): the digest of what a staging holds, and, for
 //! tests, damage to it.
 
-#[cfg(any(test, feature = "test-utils"))]
-use super::table;
 use super::{Phase, SnapshotStaging, StagedTables};
-use crate::snapshot_error::SnapshotError;
+use crate::snapshot_error::{SnapshotError, StagedDigest};
+#[cfg(any(test, feature = "test-utils"))]
+use crate::snapshot_layout::staged_table_name;
 use crate::sqlite::StoreSql;
 use crate::DbError;
-
-/// A digest of one staging's records as its tables hold them. Staging is a
-/// function of the snapshot's bytes, so two stagings of the same snapshot
-/// hold the same records, and differ only where this device's disk changed
-/// one (§19.1).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct StagedDigest([u8; 32]);
 
 /// Read back every record `tables` hold and digest them, each table's rows
 /// in the order of their encodings, so the digest is of their values alone.
@@ -132,7 +125,7 @@ pub enum StagedDamage {
 pub(super) fn damage(db: &StoreSql, staging: i64, damage: StagedDamage) -> Result<(), DbError> {
     let changed = match damage {
         StagedDamage::Record => {
-            let records = table(staging, "records");
+            let records = staged_table_name(staging, "records");
             db.execute(
                 &format!(
                     "UPDATE {records} SET record=substr(record,1,1) WHERE rowid=(SELECT min(rowid) FROM {records})"
@@ -148,7 +141,9 @@ pub(super) fn damage(db: &StoreSql, staging: i64, damage: StagedDamage) -> Resul
             let others: Vec<String> =
                 ["generations", "columns", "parts", "authored", "creations", "records"]
                     .iter()
-                    .map(|name| table(staging, name).trim_start_matches("temp.").to_owned())
+                    .map(|name| {
+                        staged_table_name(staging, name).trim_start_matches("temp.").to_owned()
+                    })
                     .collect();
             let rows = db.query(
                 "SELECT name FROM temp.sqlite_schema WHERE type='table' AND name GLOB ?1

@@ -1,9 +1,11 @@
 //! Borrowed reads and their connection-scoped SQL capability.
 
 use crate::sqlite::StoreSql;
+use crate::SqlRead;
 use crate::{database, DbError, Mode, StoreDatabase, Writer};
 use coven_foundation::task::CarriesBug;
 use sqlive::rusqlite::{Params, Row};
+use sqlive::CompiledStatement;
 use std::{
     any::Any,
     future::Future,
@@ -152,6 +154,37 @@ impl<R, E: From<DbError>> Future for RunningRead<R, E> {
 
     fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
         Pin::new(&mut self.get_mut().call).poll(cx).map(database::finish_blocking)
+    }
+}
+
+impl SqlRead for SqlReadContext<'_> {
+    fn query_row<T, P, F>(&self, sql: &str, params: P, map: F) -> sqlive::rusqlite::Result<T>
+    where
+        P: Params,
+        F: FnOnce(&Row<'_>) -> sqlive::rusqlite::Result<T>,
+    {
+        SqlReadContext::query_row(self, sql, params, map)
+    }
+
+    fn query<T, P, F>(&self, sql: &str, params: P, map: F) -> sqlive::rusqlite::Result<Vec<T>>
+    where
+        P: Params,
+        F: FnMut(&Row<'_>) -> sqlive::rusqlite::Result<T>,
+    {
+        SqlReadContext::query(self, sql, params, map)
+    }
+
+    fn query_compiled<T, P, F>(
+        &self,
+        statement: CompiledStatement,
+        params: P,
+        map: F,
+    ) -> sqlive::rusqlite::Result<Vec<T>>
+    where
+        P: Params,
+        F: FnMut(&Row<'_>) -> sqlive::rusqlite::Result<T>,
+    {
+        SqlReadContext::query_compiled(self, statement, params, map)
     }
 }
 

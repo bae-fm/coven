@@ -59,3 +59,10 @@ pub enum SnapshotError {
 pub(crate) fn invalid(reason: &'static str) -> crate::DbError {
     SnapshotError::Inconsistent(reason).into()
 }
+
+/// A digest of one staging's records as its tables hold them. Staging is a
+/// function of the snapshot's bytes, so two stagings of the same snapshot
+/// hold the same records, and differ only where this device's disk changed
+/// one (§19.1).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct StagedDigest(pub(crate) [u8; 32]);

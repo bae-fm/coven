@@ -1,7 +1,7 @@
 //! One atomic migration run and its single local write in the newest schema.
 
+use crate::migration_capture::MigrationCapture;
 use crate::migration_names::{MigrationEffects, MigrationMatch, MigrationNames};
-use crate::migration_snapshot::MigrationCapture;
 use crate::schema::Schema;
 use crate::sqlite::StoreSql;
 use crate::store_call::StoreCall;

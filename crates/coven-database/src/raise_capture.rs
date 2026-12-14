@@ -6,6 +6,7 @@
 use crate::sqlite::StoreSql;
 use crate::store_call::StoreCall;
 use crate::write_encoding::{audience, counter};
+use crate::write_schema::breaking_version;
 use crate::{write_schema::WriteSchema, DbError};
 use coven_format::admin::SnapshotId;
 use coven_foundation::id_source::DeviceId;
@@ -271,15 +272,6 @@ pub(crate) fn check(db: &StoreSql, id: &SnapshotId, version: u32) -> Result<(), 
         return Err(DbError::CaptureChanged);
     }
     Ok(())
-}
-
-/// The version of the newest breaking migration this installation ran, zero
-/// if none: received writes are read from it on (§18.5), and a snapshot this
-/// installation writes announces it as its breaking version (§16.3).
-pub(crate) fn breaking_version(db: &StoreSql) -> Result<u32, DbError> {
-    Ok(db.query_row("SELECT minimum FROM _coven_snapshot_schema WHERE singleton=1", [], |r| {
-        r.get(0)
-    })?)
 }
 
 /// Read received writes from schema version `minimum` on, the version a

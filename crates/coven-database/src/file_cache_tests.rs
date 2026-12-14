@@ -77,7 +77,7 @@ pub(crate) async fn stored_second(db: &StoreDatabase, bytes: Vec<u8>) -> FileRef
 fn counters(db: &StoreDatabase) -> (i64, i64) {
     db.inspect_writer(|sql, _| {
         let recorded = (
-            super::cached(sql, "files").unwrap(),
+            crate::cache_records::cached(sql, "files").unwrap(),
             sql.query_row(
                 "SELECT pinned FROM _coven_cache_budgets WHERE namespace='files'",
                 [],
@@ -132,7 +132,7 @@ async fn an_undeclared_namespace_has_no_cached_count() {
     let db = open(&store, Provenance::AppProvided).await;
     db.inspect_writer(|sql, _| {
         assert!(matches!(
-            super::cached(sql, "missing"),
+            crate::cache_records::cached(sql, "missing"),
             Err(DbError::UndeclaredNamespace { namespace }) if namespace == "missing"
         ));
     });
@@ -354,7 +354,7 @@ async fn the_local_bytes_query_ignores_a_namespace_the_app_no_longer_declares() 
     let first = crate::tests::next(&mut bytes).await;
     assert_eq!(first.namespaces.len(), 1);
     db.inspect_writer(|sql, _| {
-        crate::database::file_database::declare_budgets(
+        crate::cache_records::declare_budgets(
             sql,
             &[crate::Namespace::new("retired", Provenance::AppProvided, 7)],
         )

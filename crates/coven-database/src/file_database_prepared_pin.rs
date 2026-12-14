@@ -4,22 +4,9 @@
 //! nothing; the write's `pin` step does, for every file at once.
 
 use super::{CacheReservation, FileDatabase};
-use crate::{file_removals::OwnedFile, DbError, FileRef};
-use coven_foundation::files::FileName;
+use crate::PreparedPin;
+use crate::{DbError, FileRef};
 use coven_foundation::locks::read_unpoisoned;
-use std::sync::Arc;
-
-/// Files ready to pin in one write (§17.8). It holds nothing close waits
-/// for. Dropped uncommitted, or after the store closes, its copies' names go
-/// free, and the next write or open removes their bytes.
-pub struct PreparedPin {
-    /// The names the store that prepared the pin reserves.
-    reserved: Arc<crate::reserved_names::ReservedNames>,
-    /// Each file's whole copy, under the name reserved for it.
-    copies: Vec<(FileRef, FileName)>,
-    /// Files a checked whole copy of which was already kept when prepared.
-    kept: Vec<FileRef>,
-}
 
 impl FileDatabase {
     /// A pin of `copies`, whole files written, synced and checked, and of
@@ -43,7 +30,7 @@ impl FileDatabase {
                 (reservation.file.clone(), reservation.name.clone())
             })
             .collect();
-        Ok(PreparedPin { reserved, copies, kept })
+        Ok(PreparedPin::new(reserved, copies, kept))
     }
 
     /// Commit a prepared pin in a write of its own, as an app's write does
@@ -56,34 +43,6 @@ impl FileDatabase {
     /// Whether a checked whole copy of this stored file is kept here, pinned.
     pub async fn kept(&self, file: &FileRef) -> Result<bool, DbError> {
         let file = file.clone();
-        self.read(move |db, _| super::cache::kept(db, &file)).await
-    }
-}
-
-impl PreparedPin {
-    /// The names reserved for its copies.
-    pub(crate) fn names(&self) -> impl Iterator<Item = OwnedFile> + '_ {
-        self.copies.iter().map(|(_, name)| OwnedFile::Cached(name.clone()))
-    }
-
-    /// Its copies and kept files, for the write committing them; dropping
-    /// what is left releases nothing.
-    pub(crate) fn take(mut self) -> (Vec<(FileRef, FileName)>, Vec<FileRef>) {
-        (std::mem::take(&mut self.copies), std::mem::take(&mut self.kept))
-    }
-}
-
-impl std::fmt::Debug for PreparedPin {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("PreparedPin")
-            .field("copies", &self.copies.len())
-            .field("kept", &self.kept.len())
-            .finish_non_exhaustive()
-    }
-}
-
-impl Drop for PreparedPin {
-    fn drop(&mut self) {
-        self.reserved.release(self.names());
+        self.read(move |db, _| crate::cache_records::kept(db, &file)).await
     }
 }

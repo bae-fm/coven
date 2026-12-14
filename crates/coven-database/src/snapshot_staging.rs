@@ -7,6 +7,7 @@
 use super::InputDatabase;
 use crate::database::{start_call, DatabaseInner, StoreDatabase};
 use crate::snapshot_error::{invalid, SnapshotError};
+use crate::snapshot_layout::staged_table_name;
 use crate::snapshot_layout::{SnapshotLayout, TableLayout};
 use crate::snapshot_metadata::SnapshotMetadata;
 use crate::sqlite::StoreSql;
@@ -46,17 +47,12 @@ struct StagedTables {
     tables: Vec<String>,
 }
 
-/// A staging's tables of its own, beside its rows' tables.
-pub(crate) fn table(staging: i64, name: &str) -> String {
-    format!("temp._coven_staged_{staging}_{name}")
-}
-
 #[path = "staged_damage.rs"]
 mod damage;
+pub use crate::snapshot_error::StagedDigest;
 use damage::with_staged_digest;
 #[cfg(any(test, feature = "test-utils"))]
 pub use damage::StagedDamage;
-pub use damage::StagedDigest;
 
 fn create_staged(
     db: &StoreSql,
@@ -68,7 +64,7 @@ fn create_staged(
         db.batch(&table.create_staged(staging))?;
         tables.push(table.staged(staging));
     }
-    let name = |name: &str| table(staging, name).trim_start_matches("temp.").to_owned();
+    let name = |name: &str| staged_table_name(staging, name).trim_start_matches("temp.").to_owned();
     db.batch(&format!(
         "CREATE TEMP TABLE {}(table_name TEXT NOT NULL,key BLOB NOT NULL,audience TEXT NOT NULL,generation BLOB NOT NULL,device BLOB NOT NULL,number BLOB NOT NULL);
          CREATE TEMP TABLE {}(table_name TEXT NOT NULL,column_name TEXT NOT NULL,PRIMARY KEY(table_name,column_name)) WITHOUT ROWID;
@@ -84,7 +80,7 @@ fn create_staged(
         name("records"),
     ))?;
     for name in ["generations", "columns", "parts", "authored", "creations", "records"] {
-        tables.push(table(staging, name));
+        tables.push(staged_table_name(staging, name));
     }
     Ok(tables)
 }
@@ -138,7 +134,7 @@ impl Inserts {
             let count = columns.split(',').count();
             format!(
                 "INSERT INTO {}({columns}) VALUES({})",
-                table(staging, name),
+                staged_table_name(staging, name),
                 (1..=count).map(|i| format!("?{i}")).collect::<Vec<_>>().join(",")
             )
         };

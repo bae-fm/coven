@@ -297,19 +297,19 @@ pub(crate) fn forget(
     let _ = call;
     for file in removed {
         #[cfg(any(test, feature = "test-utils"))]
-        call.write_checkpoint(crate::test_utils::WriteCheckpoint::FileRemoved);
+        call.write_checkpoint(crate::store_call::WriteCheckpoint::FileRemoved);
         match file {
             Released::Owned(file) => {
                 let (area, path) = file.record();
                 keep(db, area, path)?;
             }
             Released::Copy { path, state, .. } => {
-                crate::database::file_database::copies::forget(db, path, state)?;
+                crate::folder_copies::forget(db, path, state)?;
             }
             Released::Folder(_) => {}
         }
         #[cfg(any(test, feature = "test-utils"))]
-        call.write_checkpoint(crate::test_utils::WriteCheckpoint::FileRemovalRecorded);
+        call.write_checkpoint(crate::store_call::WriteCheckpoint::FileRemovalRecorded);
     }
     Ok(())
 }
@@ -355,7 +355,7 @@ fn abandon_cache_writes(writer: &mut StoreSql, directory: &StoreDir) -> Result<(
             "INSERT INTO _coven_file_removals(area,path) SELECT 'cache',path FROM _coven_cache_writes",
             [],
         )?;
-        crate::database::file_database::cache::forget_writes(db)?;
+        crate::cache_records::forget_writes(db)?;
         Ok(())
     })
 }

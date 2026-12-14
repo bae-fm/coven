@@ -807,7 +807,7 @@ async fn a_namespace_has_the_budget_its_declaration_gives_until_set() {
         for (path, read) in [("old", 1), ("new", 2)] {
             super::cache::tests::cached(sql, path, path, 30, read).unwrap();
         }
-        super::cache::trim(sql, "files").unwrap()
+        crate::cache_records::trim(sql, "files").unwrap()
     });
     assert_eq!(removed, ["old"]);
     db.close().await.unwrap();

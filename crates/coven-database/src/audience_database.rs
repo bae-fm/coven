@@ -8,7 +8,8 @@
 //! result with the real run's finds every read across audiences.
 
 use crate::app_policy::CovenPolicy;
-use crate::migration_snapshot::{key_sql, MigrationCapture};
+use crate::migration_capture::MigrationCapture;
+use crate::migration_snapshot::key_sql;
 use crate::schema::{Schema, TableSchema};
 use crate::sqlite::StoreSql;
 use crate::store_call::StoreCall;

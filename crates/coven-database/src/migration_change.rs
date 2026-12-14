@@ -9,6 +9,18 @@ use coven_format::write::RowChange as WrittenRow;
 use coven_merge::{ColumnValue, ForeignKey, Operation, Parent};
 use sqlive::rusqlite::types::Value;
 use std::collections::BTreeMap;
+use std::sync::Arc;
+
+type WriteConversion = dyn Fn(&mut crate::RowChange) -> Result<(), DbError> + Send + Sync;
+
+/// What a breaking migration does with received late old-version writes.
+#[derive(Clone)]
+pub enum OldWrites {
+    /// Convert eligible changes without rewriting their original upload records.
+    Convert(Arc<WriteConversion>),
+    /// Keep each original change as a frozen schema loss; never discard its values.
+    Drop,
+}
 
 /// One row change of a waiting write (E13).
 #[derive(Clone, Debug, PartialEq)]

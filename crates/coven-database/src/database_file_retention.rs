@@ -348,40 +348,6 @@ fn insert_candidate(db: &StoreSql, device: DeviceId, object: ObjectId) -> Result
     Ok(())
 }
 
-/// Count every candidate from the applied slot `slot`, as though each lost
-/// its protection there.
-pub(crate) fn count_candidates_from(db: &StoreSql, slot: u64) -> Result<(), DbError> {
-    db.execute("UPDATE _coven_file_candidates SET since=?1", [slot.to_be_bytes()])?;
-    Ok(())
-}
-
-/// Stored files named by the records and losses of the audience snapshot
-/// just read into this transaction. A location that won't decode is the
-/// snapshot's own failure.
-pub(crate) fn snapshot_references(
-    db: &StoreSql,
-    schema: &crate::write_schema::WriteSchema,
-    audience: &coven_merge::Audience,
-) -> Result<BTreeSet<(DeviceId, ObjectId)>, DbError> {
-    let mut references = BTreeSet::new();
-    crate::snapshot_install::file_locations(db, schema, audience, |value| {
-        retain_value(value, &mut references)
-    })
-    .and_then(|()| {
-        crate::loss_record::visit(db, audience, |loss| {
-            crate::file_protection::loss(&loss, &mut references);
-            Ok::<_, DbError>(())
-        })
-    })
-    .map_err(|error| match error {
-        DbError::DamagedDatabase => {
-            crate::snapshot_error::invalid("snapshot file location is invalid")
-        }
-        error => error,
-    })?;
-    Ok(references)
-}
-
 /// The stored paths a published change names: the coordinates a file record's
 /// insert or update writes, and those its delete removes. An update names no
 /// coordinates it replaced (D5.5): its author protected them only until the

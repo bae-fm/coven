@@ -73,19 +73,18 @@ pub(crate) fn permitted(
 }
 
 impl FileWrite<'_> {
-    /// Switch a prepared call's files to their copies in this write. Every
-    /// copy must be reserved in this store (`PreparedElsewhere`); the
+    /// Switch a prepared call's files to their copies in this write. `names`
+    /// must reserve every copy in this store (`PreparedElsewhere`); the
     /// reservation is let go once the write has decided.
     pub(crate) fn make_prepared_device_only(
         &self,
-        prepared: crate::PreparedDeviceOnly,
+        names: &crate::folder_copies::CopyNames,
+        copies: Vec<DeviceOnlyCopy>,
     ) -> Result<(), DbError> {
-        let held = self.files.facts.with_reserved_copies(|copies| prepared.held_in(copies));
-        if !held {
+        if !self.files.facts.with_reserved_copies(|reserved| names.held_in(reserved)) {
             return Err(DbError::PreparedElsewhere);
         }
-        let (copies, paths) = prepared.take();
-        self.files.held_copies.borrow_mut().push(paths);
+        self.files.held_copies.borrow_mut().push(names.take_paths());
         self.make_device_only(copies)
     }
 
@@ -118,7 +117,7 @@ impl FileWrite<'_> {
     pub(super) fn keep_device_only(&self) -> Result<(), DbError> {
         let db = self.database;
         for copy in self.files.local.take() {
-            let path = crate::database::file_database::copies::text(&copy.path)?;
+            let path = crate::folder_copies::text(&copy.path)?;
             let (size, modified_at) = db
                 .query(
                     "SELECT size,modified_at FROM _coven_copies
@@ -137,7 +136,7 @@ impl FileWrite<'_> {
             };
             crate::user_file::forget(db, copy.file)?;
             crate::user_file::record(db, copy.file, &original, &copy.hashes)?;
-            crate::database::file_database::copies::keep(db, path)?;
+            crate::folder_copies::keep(db, path)?;
         }
         Ok(())
     }

@@ -13,9 +13,20 @@ mod audience_database;
 mod author_judgement;
 mod authorship;
 mod before_commit;
+mod cache_records;
 mod coven_functions;
+mod file_candidates;
+mod folder_copies;
+mod judgement;
+mod migration_capture;
+mod operation_id;
+mod prepared_pin;
+mod received_migration;
 mod sql_functions;
 mod sql_versions;
+mod staged_files;
+#[cfg(any(test, feature = "test-utils"))]
+mod work_counts;
 pub use sql_functions::{Determinism, FunctionArguments, SqlFunctions};
 mod database;
 mod declaration;
@@ -171,8 +182,7 @@ pub use authorship::{Authorship, HeaderEvidence};
 pub use coven_merge::Slot;
 pub use coven_merge::WriteId;
 pub use database::file_database::{
-    CacheReservation, CopyDownload, CopyReservation, FileDatabase, FolderCopy, LocalEvidence,
-    PreparedDeviceOnly, PreparedPin,
+    CacheReservation, CopyReservation, FileDatabase, LocalEvidence, PreparedDeviceOnly,
 };
 pub use database::file_retention::FileCandidate;
 #[cfg(any(test, feature = "test-utils"))]
@@ -185,7 +195,7 @@ pub use database::local_bytes::{CacheBytes, LocalBytes, NamespaceBytes};
 pub use database::{
     closed_sync_facts, discarded_operations, discarded_store_name, read_device_id_in_use,
     read_store_name, DatabaseBuilder, ExportStopped, Mode, ReadOnly, RebuildDatabase, RebuildError,
-    StagedFiles, StoreDatabase, Writer,
+    StoreDatabase, Writer,
 };
 pub use declaration::{
     Binding, FileColumn, Namespace, Provenance, RowIdentity, SyncedTable, WritePermission,
@@ -199,6 +209,7 @@ pub use error::{sqlite_error_is_disk, DbError};
 pub use file_location::{FileLocation, FileLocationKey};
 pub use file_queue::{FileUpload, UnsentWork, UploadCompletion, UploadProgress, UploadQueueState};
 pub use file_ref::{FilePlace, FileRef, LocalFileError, LocalFileStream, Located};
+pub use folder_copies::{CopyDownload, FolderCopy};
 #[doc(hidden)]
 pub use live_reads::{bound, unbound};
 pub use live_reads::{Both, CovenRead, LiveReads, Maybe, ReadAs};
@@ -207,14 +218,13 @@ pub use lost::{
     ChangeSource, Lost, LostCell, LostValue, RemovalRule, Replacement, RowAuthorizationFailure,
 };
 pub use members::{Circle, CircleMemberInfo, DeviceInfo, MemberInfo};
-pub use migration::{
-    newest_breaking_version, Migration, MigrationChange, MigrationContext, MigrationOutcome,
-    OldWrites,
-};
-pub use migration_change::{ChangeOp, ColumnChange, RowChange};
+pub use migration::{newest_breaking_version, Migration, MigrationContext, MigrationOutcome};
+pub use migration_change::{ChangeOp, ColumnChange, OldWrites, RowChange};
 pub use open_error::{CovenSchemaError, MigrationError, OpenError};
+pub use prepared_pin::PreparedPin;
 pub use read::{PendingRead, SqlReadContext};
 pub use row_key::RowKey;
+pub use schema::MigrationChange;
 pub use schema_error::SchemaError;
 pub use snapshot_error::SnapshotError;
 pub use snapshot_reload::{LoadedSnapshot, SnapshotReload, SnapshotSource};
@@ -228,6 +238,7 @@ pub use sqlive::{
     LiveQuery, LiveQueryCause, LiveQueryClosed, LiveQueryRequests, LiveQueryRevision, ReaderWaits,
     ReconfigurableLiveQuery, ReconfigurableLiveQueryEvent, WaitedCount, Waiting,
 };
+pub use staged_files::StagedFiles;
 #[cfg(any(test, feature = "test-utils"))]
 pub use upload::UploadReadError;
 pub use upload::{PreparedUploads, UploadBytes, UploadParts, UploadPlaintext, WaitingUpload};
@@ -251,7 +262,8 @@ pub(crate) mod tests;
 
 mod operation;
 mod own_removal;
-pub use operation::{NewOperation, OperationId, OperationRecord, OperationUpdate};
+pub use operation::{NewOperation, OperationRecord, OperationUpdate};
+pub use operation_id::OperationId;
 pub mod operation_kind;
 mod operation_outcome;
 pub(crate) use operation_outcome::StopOutcome;

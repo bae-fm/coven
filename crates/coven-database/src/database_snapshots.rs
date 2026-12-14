@@ -133,7 +133,7 @@ impl StoreDatabase {
                             &mut progress,
                         )
                         .map_err(&body)?;
-                        super::file_retention::snapshot_references(writer, schema, &id.audience)
+                        crate::file_candidates::snapshot_references(writer, schema, &id.audience)
                     })
                 })
             })
@@ -218,7 +218,7 @@ impl StoreDatabase {
     /// zero if none: its snapshots' breaking version (§16.3).
     pub async fn breaking_version(&self) -> Result<u32, DbError> {
         self.call(move |inner| {
-            inner.access.with_reader(|db, _| crate::raise_capture::breaking_version(db))
+            inner.access.with_reader(|db, _| crate::write_schema::breaking_version(db))
         })
         .await
     }

@@ -88,7 +88,7 @@ impl StoreDatabase {
     /// a crash without Rust destructors or SQLite connection shutdown.
     pub async fn test_on_write_checkpoint(
         &self,
-        callback: impl Fn(crate::test_utils::WriteCheckpoint) + Send + 'static,
+        callback: impl Fn(crate::store_call::WriteCheckpoint) + Send + 'static,
     ) -> Result<(), DbError> {
         self.call(move |inner| {
             inner.access.with_writer(|writer, call| {
@@ -105,7 +105,7 @@ impl StoreDatabase {
     pub async fn test_panic_in_next_write(&self, message: &'static str) -> Result<(), DbError> {
         let armed = std::sync::atomic::AtomicBool::new(true);
         self.test_on_write_checkpoint(move |point| {
-            if point == crate::test_utils::WriteCheckpoint::Judged
+            if point == crate::store_call::WriteCheckpoint::Judged
                 && armed.swap(false, std::sync::atomic::Ordering::SeqCst)
             {
                 panic!("{message}");

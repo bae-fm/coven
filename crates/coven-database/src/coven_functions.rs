@@ -119,7 +119,7 @@ pub(crate) fn register(
     })?;
     add(setup, "_coven_stored_object_path", 1, INTERNAL, |ctx| {
         Ok(stored(ctx)?.map(|location| {
-            crate::database::file_database::object_path(location.uploader(), location.object())
+            crate::cache_records::object_path(location.uploader(), location.object())
         }))
     })?;
     // A stored time as milliseconds since the Unix epoch, for coven's views.

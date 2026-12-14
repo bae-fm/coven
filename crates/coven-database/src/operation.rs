@@ -2,13 +2,7 @@
 
 use crate::operation_kind::{INVITE, PAIRING};
 use crate::sqlite::StoreSql;
-use crate::DbError;
-
-/// The local, never reused identity of an operation.
-#[derive(
-    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize, serde::Deserialize,
-)]
-pub struct OperationId(pub i64);
+use crate::{DbError, OperationId};
 
 /// A journal row read as one committed value.
 #[derive(Clone, PartialEq)]

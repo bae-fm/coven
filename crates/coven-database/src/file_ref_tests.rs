@@ -112,7 +112,7 @@ async fn stored_paths_are_found_by_retention() {
             sql.execute("UPDATE main.coven_files SET coordinates=?1,hash=zeroblob(32)", [text])?;
             let key = ("coven_files".into(), crate::file_table::key(file)?);
             // As a slot applying another device's switch would (§17.11).
-            call.set_reset_change(Some(crate::reset_bytes::Change::Slot(1)));
+            call.set_reset_change(Some(crate::store_call::ResetChange::Slot(1)));
             let refreshed =
                 crate::file_protection::refresh(sql, call, schema, &key, &Default::default());
             call.set_reset_change(None);

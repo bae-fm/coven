@@ -14,6 +14,7 @@ use crate::{
 };
 use coven_format::snapshot_rows::ChangeVerdict;
 use coven_format::write::{RowChange, WriteRecord};
+use coven_format::write_sources::ChangeId;
 use coven_foundation::id_source::SequentialIds;
 use coven_merge::{Audience, ColumnValue};
 

@@ -402,7 +402,7 @@ impl DatabaseBuilder {
                     &mut progress,
                 )?;
                 coven_foundation::task::operation_step("reading the store's state after migrating");
-                crate::database::file_database::declare_budgets(writer, &self.namespaces)?;
+                crate::cache_records::declare_budgets(writer, &self.namespaces)?;
                 crate::file_removals::finish_at_open(writer, call, &self.directory)?;
                 let db = &*writer;
                 crate::pending::forget_causes(db)?;

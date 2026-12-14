@@ -21,9 +21,9 @@ impl FileWrite<'_> {
             };
             let file = FileRef::of(record)?;
             if let FilePlace::Cloud { .. } = file.place() {
-                let object = crate::database::file_database::object_path_of(&file)?;
-                crate::database::file_database::remove_cached(db, file.namespace(), &object)?;
-                crate::database::file_database::remove_partial_pin(db, file.namespace(), &object)?;
+                let object = crate::cache_records::object_path_of(&file)?;
+                crate::cache_records::remove_entries(db, file.namespace(), &object)?;
+                crate::cache_records::remove_partial(db, file.namespace(), &object)?;
                 // The app no longer wants the file kept here, so coven
                 // doesn't make the pin a switch asked for either (§17.8).
                 crate::file_pins::end(db, id)?;
@@ -47,12 +47,12 @@ impl FileWrite<'_> {
             copies.iter().map(|(_, name)| crate::file_removals::OwnedFile::Cached(name.clone())),
         );
         for (file, name) in copies {
-            if !crate::database::file_database::publish_cached(db, &file, &name)? {
+            if !crate::cache_records::publish(db, &file, &name)? {
                 return Err(DbError::NoLongerStored { file: file.id() });
             }
         }
         for file in kept {
-            if !crate::database::file_database::cache_kept(db, &file)? {
+            if !crate::cache_records::kept(db, &file)? {
                 return Err(DbError::PinChanged { file: file.id() });
             }
         }
@@ -67,8 +67,8 @@ impl FileWrite<'_> {
     /// Set a declared namespace's budget and evict its unpinned entries,
     /// least recently read first, down to it.
     pub(crate) fn set_cache_budget(&self, namespace: &str, bytes: u64) -> Result<(), DbError> {
-        crate::database::file_database::set_cache_budget(self.database, namespace, bytes)?;
-        crate::database::file_database::trim_cached(self.database, namespace)?;
+        crate::cache_records::set_budget(self.database, namespace, bytes)?;
+        crate::cache_records::trim_entries(self.database, namespace)?;
         Ok(())
     }
 
@@ -77,7 +77,7 @@ impl FileWrite<'_> {
     /// stay. An undeclared namespace fails with `UndeclaredNamespace`. The
     /// bytes go once the write has committed.
     pub(crate) fn clear_cache(&self, namespace: &str) -> Result<(), DbError> {
-        crate::database::file_database::clear_cached(self.database, namespace)
+        crate::cache_records::clear_entries(self.database, namespace)
     }
 
     /// Remove a stored file's cached copies, pinned or not, with no storage
@@ -90,8 +90,8 @@ impl FileWrite<'_> {
         };
         let file = FileRef::of(record)?;
         if let FilePlace::Cloud { .. } = file.place() {
-            let object = crate::database::file_database::object_path_of(&file)?;
-            crate::database::file_database::remove_cached(db, file.namespace(), &object)?;
+            let object = crate::cache_records::object_path_of(&file)?;
+            crate::cache_records::remove_entries(db, file.namespace(), &object)?;
         }
         Ok(())
     }

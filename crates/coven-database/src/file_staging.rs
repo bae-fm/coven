@@ -7,6 +7,7 @@ use crate::file_queue::StagedSource;
 use crate::file_removals::OwnedFile;
 use crate::file_write::StagedFile;
 use crate::write_batch::BatchFile;
+use crate::StagedFiles;
 use crate::{DbError, FileSource, Place, Provenance, WriteBatch};
 use coven_foundation::files::StoreDirAccess;
 use coven_foundation::files::{FileName, FlushBatch, Flushed, StagedName, WriterFolder};
@@ -300,12 +301,12 @@ impl FileStaging {
     /// decided or the files are dropped; the lease close waits for ends here.
     pub(super) fn into_staged<T>(mut self, value: T) -> StagedFiles<T> {
         let _lease = self.lease.take();
-        StagedFiles {
-            reserved: self.reserved.clone(),
-            names: std::mem::take(&mut self.names),
-            files: std::mem::take(&mut self.staged),
-            value: Some(value),
-        }
+        StagedFiles::new(
+            self.reserved.clone(),
+            std::mem::take(&mut self.names),
+            std::mem::take(&mut self.staged),
+            value,
+        )
     }
 }
 
@@ -333,45 +334,6 @@ impl Drop for FileStaging {
         let Some(_lease) = self.lease.take() else {
             return;
         };
-        self.reserved.release(&self.names);
-    }
-}
-
-/// App bytes `stage_files` wrote to coven's copies of them, under names
-/// reserved in this store, with what its batch returned, until a write puts
-/// them in rows (§17.2). It holds nothing close waits for. Dropped
-/// uncommitted, or after the store closes, its names go free, and the next
-/// write or open removes the bytes.
-pub struct StagedFiles<T> {
-    /// The names the store that staged these files reserves.
-    reserved: Arc<crate::reserved_names::ReservedNames>,
-    names: Vec<OwnedFile>,
-    files: Vec<StagedFile>,
-    value: Option<T>,
-}
-
-impl<T> StagedFiles<T> {
-    /// The names reserved for these files' copies.
-    pub(crate) fn names(&self) -> &[OwnedFile] {
-        &self.names
-    }
-
-    /// The files, their reserved names and the batch's value, for the write
-    /// taking them; dropping what is left releases nothing.
-    pub(crate) fn take(mut self) -> (Vec<StagedFile>, Vec<OwnedFile>, T) {
-        let value = self.value.take().expect("staged files are taken once");
-        (std::mem::take(&mut self.files), std::mem::take(&mut self.names), value)
-    }
-}
-
-impl<T> std::fmt::Debug for StagedFiles<T> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("StagedFiles").field("files", &self.files.len()).finish_non_exhaustive()
-    }
-}
-
-impl<T> Drop for StagedFiles<T> {
-    fn drop(&mut self) {
         self.reserved.release(&self.names);
     }
 }

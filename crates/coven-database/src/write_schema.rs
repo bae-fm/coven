@@ -16,7 +16,7 @@ pub(crate) struct WriteSchema {
     pub(crate) versions: std::ops::RangeInclusive<u32>,
     pub(crate) declarations: Vec<SyncedTable>,
     pub(crate) rules: BTreeMap<String, TableRules>,
-    pub(crate) conversions: BTreeMap<u32, crate::migration_receive::ReceivedMigration>,
+    pub(crate) conversions: BTreeMap<u32, crate::received_migration::ReceivedMigration>,
     /// The file namespaces this open declares (§17.1).
     pub(crate) namespaces: Vec<crate::Namespace>,
 }
@@ -54,7 +54,7 @@ impl WriteSchema {
         }
         let result = Self {
             schema,
-            versions: crate::raise_capture::breaking_version(db)?
+            versions: crate::write_schema::breaking_version(db)?
                 ..=crate::transaction_constants::schema_version(db, call)?,
             declarations,
             rules,
@@ -70,7 +70,7 @@ impl WriteSchema {
     /// schema.
     pub(crate) fn retained_before(&self, version: u32) -> Option<&Schema> {
         if version < *self.versions.end() {
-            crate::migration_receive::authored(&self.conversions, version)
+            crate::received_migration::authored(&self.conversions, version)
         } else {
             None
         }
@@ -435,6 +435,15 @@ pub(crate) fn names_generated(
     };
     own || execution.sources.setters.keys().any(generated)
         || execution.steps.iter().any(|step| columns(&step.change))
+}
+
+/// The version of the newest breaking migration this installation ran, zero
+/// if none: received writes are read from it on (§18.5), and a snapshot this
+/// installation writes announces it as its breaking version (§16.3).
+pub(crate) fn breaking_version(db: &StoreSql) -> Result<u32, DbError> {
+    Ok(db.query_row("SELECT minimum FROM _coven_snapshot_schema WHERE singleton=1", [], |r| {
+        r.get(0)
+    })?)
 }
 
 #[cfg(test)]

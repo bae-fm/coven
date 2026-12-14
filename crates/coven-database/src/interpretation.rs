@@ -97,7 +97,7 @@ impl<'a> Interpreter<'a> {
                 // Crossed breaking steps need converters; with no breaking steps
                 // in range, judge the older-schema part with unchanged values.
                 Some(ChangeVerdict::Excluded(version)) => {
-                    if crate::migration_receive::available(
+                    if crate::received_migration::available(
                         &schema.conversions,
                         header.schema_version,
                         version,
@@ -297,7 +297,7 @@ impl<'a> Interpreter<'a> {
                 }
                 part.rows = applied;
                 match converts {
-                    Interpretation::Convert(version) => crate::migration_receive::convert(
+                    Interpretation::Convert(version) => crate::received_migration::convert(
                         &schema.conversions,
                         header.schema_version,
                         *version,
@@ -348,7 +348,7 @@ fn provenance(record: &OriginalRow) -> Provenance<ChangeId> {
 fn verdicts(
     database: &StoreSql,
     header: &WriteHeader,
-    judgement: &crate::judge::Judgement,
+    judgement: &crate::judgement::Judgement,
     mut sources: BTreeMap<RowId, Provenance<ChangeId>>,
     fixed: &BTreeMap<RowId, ChangeVerdict>,
 ) -> Result<BTreeMap<RowId, ChangeVerdict>, DbError> {

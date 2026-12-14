@@ -4,22 +4,10 @@ use crate::migration_names::MigrationNames;
 use crate::sqlite::StoreSql;
 use crate::SyncedTable;
 use crate::{DbError, MigrationError};
+use crate::{MigrationChange, OldWrites};
 use sqlive::rusqlite::{Params, Row};
 use std::cell::RefCell;
 use std::sync::Arc;
-
-/// How one migration changed the schema and synced rows (§18.1).
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub enum MigrationChange {
-    /// No synced definition or row changed and no table disappeared. Local-only and
-    /// view changes must not be mistaken for a synced schema addition (§18.1).
-    NoChange,
-    /// Only synced tables or their columns were added.
-    Addition,
-    /// A table disappeared, a synced definition changed beyond an addition,
-    /// or statements changed rows of synced tables.
-    Breaking,
-}
 
 /// The classification of a migration committed by this open.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -35,18 +23,7 @@ pub struct MigrationOutcome {
 pub(crate) type MigrationOperation =
     dyn Fn(u32) -> Result<crate::NewOperation, DbError> + Send + Sync;
 
-type WriteConversion = dyn Fn(&mut crate::RowChange) -> Result<(), DbError> + Send + Sync;
-
 type MigrationBody = dyn Fn(&MigrationContext<'_>) -> Result<(), DbError> + Send + Sync;
-
-/// What a breaking migration does with received late old-version writes.
-#[derive(Clone)]
-pub enum OldWrites {
-    /// Convert eligible changes without rewriting their original upload records.
-    Convert(Arc<WriteConversion>),
-    /// Keep each original change as a frozen schema loss; never discard its values.
-    Drop,
-}
 
 #[derive(Clone)]
 pub(crate) enum MigrationKind {
@@ -195,14 +172,14 @@ pub struct MigrationContext<'connection> {
     /// The schema before this step, which the step hands back when it ends.
     before: crate::schema::Schema,
     /// The run's capture, which each step takes from the last.
-    capture: RefCell<crate::migration_snapshot::MigrationCapture<'connection>>,
+    capture: RefCell<crate::migration_capture::MigrationCapture<'connection>>,
 }
 
 impl<'connection> MigrationContext<'connection> {
     pub(crate) fn new(
         database: &'connection StoreSql,
         before: crate::schema::Schema,
-        capture: crate::migration_snapshot::MigrationCapture<'connection>,
+        capture: crate::migration_capture::MigrationCapture<'connection>,
     ) -> Self {
         Self {
             database,
@@ -220,7 +197,7 @@ impl<'connection> MigrationContext<'connection> {
     ) -> (
         crate::migration_names::MigrationEffects,
         crate::schema::Schema,
-        crate::migration_snapshot::MigrationCapture<'connection>,
+        crate::migration_capture::MigrationCapture<'connection>,
     ) {
         (
             self.names.into_inner().finish(&self.before, after),

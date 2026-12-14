@@ -52,7 +52,7 @@ fn held_values(files: &[FileRef]) -> Result<Values, DbError> {
             let hash: String = content_hash.as_bytes().iter().map(|b| format!("{b:02X}")).collect();
             Ok(serde_json::json!({
                 "namespace": file.namespace(),
-                "object": crate::database::file_database::object_path_of(file)?,
+                "object": crate::cache_records::object_path_of(file)?,
                 "hash": hash,
             }))
         })
