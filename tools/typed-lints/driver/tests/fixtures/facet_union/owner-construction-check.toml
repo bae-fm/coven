@@ -1,0 +1,6 @@
+# A union as a facet, which the hand-out rules of the fixture in this folder
+# refuse.
+rules = ["owner-dependencies"]
+
+[facets]
+"facet_union::View" = "facet_union::App"

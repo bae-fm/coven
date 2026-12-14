@@ -183,9 +183,9 @@ impl<'tcx> OwnerRows<'tcx> {
         let handles = listed_owners(tcx, "handles", &policy.handles);
         let facets = listed_owners(tcx, "facets", &policy.facets);
         for &facet in facets.keys() {
-            if !matches!(tcx.def_kind(facet), DefKind::Struct | DefKind::Enum | DefKind::Union) {
+            if !matches!(tcx.def_kind(facet), DefKind::Struct | DefKind::Enum) {
                 tcx.dcx().fatal(format!(
-                    "typed lints: {FILE_NAME}'s facets names {}, which is no struct, enum or union",
+                    "typed lints: {FILE_NAME}'s facets names {}, which is no struct or enum",
                     tcx.def_path_str(facet)
                 ));
             }

@@ -162,7 +162,8 @@ fn keeps_only<'tcx>(
     // A struct or enum of the workspace with fields, and no capability or
     // state of its own by the policy, only groups what its fields hold. A
     // type that holds itself answers by what else it holds.
-    if !owners.is_workspace_item(adt.did())
+    if adt.is_union()
+        || !owners.is_workspace_item(adt.did())
         || owners.rows.held_capability(tcx, &part)
         || owners.rows.construction_only.holds(tcx, &part)
     {

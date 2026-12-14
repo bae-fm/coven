@@ -25,6 +25,14 @@ pub struct Status {
     hits: u64,        // finding
     extra: Extra,     // finding
     cache: Mutex<u8>, // finding
+    packed: Packed,   // finding
+}
+
+// A union groups nothing for a facet, though each field of it is one the
+// owner keeps.
+#[derive(Clone, Copy)]
+pub union Packed {
+    catalog: &'static Catalog,
 }
 
 impl Server {

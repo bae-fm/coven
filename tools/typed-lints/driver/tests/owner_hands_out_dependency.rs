@@ -91,6 +91,20 @@ fn an_earlier_crate_whose_paths_are_remapped_to_its_compile_folder_is_the_worksp
 }
 
 #[test]
+fn a_union_named_as_a_facet_stops_the_compile() {
+    let fixture = Fixture {
+        source: "facet_union/src/lib.rs",
+        crate_name: "facet_union",
+        manifest_dir: "facet_union",
+    };
+    let out_dir = out_dir("owner_hands_out_dependency_facet_union");
+    let output = fixture.run(&out_dir, [""; 0], &[]);
+    let diagnostics = String::from_utf8(output.stderr).expect("rustc writes UTF-8");
+    assert!(!output.status.success(), "the compile went on:\n{diagnostics}");
+    assert!(diagnostics.contains("which is no struct or enum"), "{diagnostics}");
+}
+
+#[test]
 fn a_module_file_rustc_writes_with_a_backslash_is_the_marked_fixture() {
     let marked = ["dependencies/src/lib.rs", "dependencies/src/database.rs"];
     let on_windows =
