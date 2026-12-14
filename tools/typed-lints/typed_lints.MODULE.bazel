@@ -34,8 +34,9 @@ http_archive(
     url = "https://static.rust-lang.org/dist/rustc-1.100.1-src.tar.xz",
 )
 
-# The crates.io crates of the driver, the lints and the policy they read, at
-# the versions tools/typed-lints/Cargo.lock names.
+# The crates.io crates of the driver, the lints, the policy they read, and the
+# owner-construction checker a dependent builds, at the versions this
+# universe's lockfile (crates.Cargo.lock) names.
 typed_lints_crate = use_extension("@rules_rust//crate_universe:extensions.bzl", "crate")
 
 [
@@ -54,12 +55,15 @@ typed_lints_crate = use_extension("@rules_rust//crate_universe:extensions.bzl", 
         ("color-print", "0.3.7", True, []),
         ("itertools", "0.15.0", True, []),
         ("memchr", "2.8.3", True, []),
+        ("proc-macro2", "1.0.107", True, ["span-locations"]),
         ("quine-mc_cluskey", "0.2.4", True, []),
+        ("quote", "1.0.47", True, []),
         ("regex-syntax", "0.8.12", True, []),
         ("rustc_apfloat", "0.2.3", True, []),
         ("semver", "1.0.28", True, []),
         ("serde", "1.0.229", True, ["derive"]),
         ("serde_json", "1.0.154", True, []),
+        ("syn", "3.0.10", True, ["full", "visit", "visit-mut"]),
         ("thiserror", "2.0.21", True, []),
         ("toml", "1.2.1", True, ["preserve_order"]),
         ("unicode-normalization", "0.1.26", True, []),

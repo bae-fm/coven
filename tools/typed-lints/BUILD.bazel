@@ -1,4 +1,4 @@
-load("@rules_rust//rust:defs.bzl", "rust_library")
+load("@rules_rust//rust:defs.bzl", "rust_binary", "rust_library")
 load("//bazel:check_srcs.bzl", "check_srcs")
 load(":defs.bzl", "rustc_private_library")
 
@@ -67,6 +67,28 @@ rust_library(
     version = "0.1.0",
     deps = [
         "@typed_lints_crates//:serde",
+        "@typed_lints_crates//:thiserror",
+        "@typed_lints_crates//:toml",
+    ],
+)
+
+# coven's owner-construction checker for a dependent to run over its own
+# workspace. //tools/owner-construction-check builds it from the workspace's
+# crate universes, which are dev dependencies that no dependent resolves, so
+# this one takes its crates from the universe above.
+rust_binary(
+    name = "owner-construction-check",
+    srcs = ["//tools/owner-construction-check:check_srcs_rs"],
+    crate_name = "owner_construction_check",
+    edition = "2021",
+    tags = ["noclippy"],
+    version = "0.1.0",
+    visibility = ["//visibility:public"],
+    deps = [
+        ":policy",
+        "@typed_lints_crates//:proc-macro2",
+        "@typed_lints_crates//:quote",
+        "@typed_lints_crates//:syn",
         "@typed_lints_crates//:thiserror",
         "@typed_lints_crates//:toml",
     ],

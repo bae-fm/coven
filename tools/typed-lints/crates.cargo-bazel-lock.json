@@ -1,5 +1,5 @@
 {
-  "checksum": "aa6a35929c45e85ef832d38a24ccacc29edf361ade3e289d50fa0d9320f6e645",
+  "checksum": "b447a7a0bc686bfd94bba85aabb5ecd09d76c904c6ab92a5b2610ac3c1ce7ee8",
   "conditions": {
     "aarch64-apple-darwin": [
       "aarch64-apple-darwin"
@@ -583,8 +583,16 @@
             "target": "memchr"
           },
           {
+            "id": "proc-macro2 1.0.107",
+            "target": "proc_macro2"
+          },
+          {
             "id": "quine-mc_cluskey 0.2.4",
             "target": "quine_mc_cluskey"
+          },
+          {
+            "id": "quote 1.0.47",
+            "target": "quote"
           },
           {
             "id": "regex-syntax 0.8.12",
@@ -605,6 +613,10 @@
           {
             "id": "serde_json 1.0.154",
             "target": "serde_json"
+          },
+          {
+            "id": "syn 3.0.10",
+            "target": "syn"
           },
           {
             "id": "thiserror 2.0.21",
@@ -1655,7 +1667,8 @@
       "common_attrs": {
         "crate_features": [
           "default",
-          "proc-macro"
+          "proc-macro",
+          "span-locations"
         ],
         "deps": [
           {
@@ -2298,10 +2311,12 @@
           "derive",
           "extra-traits",
           "fold",
+          "full",
           "parsing",
           "printing",
           "proc-macro",
-          "visit"
+          "visit",
+          "visit-mut"
         ],
         "deps": [
           {
@@ -3462,12 +3477,15 @@
     "color-print 0.3.7",
     "itertools 0.15.0",
     "memchr 2.8.3",
+    "proc-macro2 1.0.107",
     "quine-mc_cluskey 0.2.4",
+    "quote 1.0.47",
     "regex-syntax 0.8.12",
     "rustc_apfloat 0.2.3+llvm-462a31f5a5ab",
     "semver 1.0.28",
     "serde 1.0.229",
     "serde_json 1.0.154",
+    "syn 3.0.10",
     "thiserror 2.0.21",
     "toml 1.2.1+spec-1.1.0",
     "unicode-normalization 0.1.26",
