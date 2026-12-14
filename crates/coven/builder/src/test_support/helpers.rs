@@ -25,7 +25,11 @@ pub async fn synced(handle: &CovenHandle) {
 pub fn cached(device: &Device) -> usize {
     let cache =
         device.app.store_dir(&device.store).area_path(coven_foundation::files::FileArea::Cache);
-    std::fs::read_dir(cache).map_or(0, Iterator::count)
+    std::fs::read_dir(cache)
+        .expect("the store's cache folder is readable")
+        .collect::<std::io::Result<Vec<_>>>()
+        .expect("every cache entry is readable")
+        .len()
 }
 
 /// The stored path of a file whose record says it is in storage.
