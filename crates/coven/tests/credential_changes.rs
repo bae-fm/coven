@@ -3,8 +3,17 @@
 #![cfg(feature = "test-utils")]
 use coven::*;
 use coven_builder::test_support::*;
+use coven_crypto::custody::CustodyChoice;
+use coven_crypto::custody::PersonEntries;
+use coven_format::MemberAccess;
+use coven_foundation::files::StoreDirAccess;
+use coven_storage::ObjectPath;
+use coven_storage::StorageCredentials;
+use coven_storage::StorageFailure;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 use std::time::Duration;
+
 fn created_keys(f: &TrackedStore) -> Option<StoreKeyring> {
     let custody = coven_crypto::custody::KeyringCustody::new(Arc::new(
         f.app.store_keychain(f.directory.id()),
@@ -36,15 +45,6 @@ impl Custody<StoreKeyring> for RefusePersist {
         self.keys.lock().unwrap().take();
     }
 }
-
-use coven_crypto::custody::CustodyChoice;
-use coven_crypto::custody::PersonEntries;
-use coven_format::MemberAccess;
-use coven_foundation::files::StoreDirAccess;
-use coven_storage::ObjectPath;
-use coven_storage::StorageCredentials;
-use coven_storage::StorageFailure;
-use std::sync::Arc;
 
 async fn assert_original_connection_uploads(f: &TrackedStore) {
     assert!(f.connector.clients.lock().unwrap()[0].upgrade().is_some());
