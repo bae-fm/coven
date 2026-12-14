@@ -100,14 +100,19 @@ impl StoreDatabase {
         }
         let mut stagings = [staging];
         self.call(move |inner| {
-            inner.inputs.read_staged(&mut stagings, |inputs, [staging]| {
+            inner.inputs.read_staged(&mut stagings, |input_db, _, [staging]| {
                 // A failure reading the body names the snapshot.
                 let body = |error: DbError| crate::SnapshotError::Body {
                     snapshot: id.clone(),
                     error: Box::new(error),
                     staged: None,
                 };
-                let prepared = staging.prepare(inputs, authorship.as_ref()).map_err(&body)?;
+                let prepared = super::input_database::staging::prepare_staged(
+                    staging,
+                    input_db,
+                    authorship.as_ref(),
+                )
+                .map_err(&body)?;
                 inner.access.with_writer(|writer, call| {
                     let db = &*writer;
                     db.discarded_transaction(|_| {
@@ -402,30 +407,34 @@ impl StoreDatabase {
             let started = inner.clock.elapsed();
             let mut progress =
                 progress.unwrap_or_else(|| ProgressReport::unwatched(inner.clock.clone()));
-            inner.inputs.read_staged(&mut stagings, |inputs, stagings| {
-                let snapshots = sources
-                    .into_iter()
-                    .map(|source| {
-                        Ok(match source {
-                            crate::SnapshotSource::Stored { id, input, author } => {
-                                let input = stagings[input]
-                                    .prepare(inputs, authorship.as_ref())
+            inner.inputs.read_staged(&mut stagings, |input_db, inputs, stagings| {
+                let snapshots =
+                    sources
+                        .into_iter()
+                        .map(|source| {
+                            Ok(match source {
+                                crate::SnapshotSource::Stored { id, input, author } => {
+                                    let input = super::input_database::staging::prepare_staged(
+                                        &mut stagings[input],
+                                        input_db,
+                                        authorship.as_ref(),
+                                    )
                                     .map_err(|error| crate::SnapshotError::Body {
                                         snapshot: id.clone(),
                                         error: Box::new(error),
                                         staged: None,
                                     })?;
-                                crate::SnapshotSource::Stored { id, input, author }
-                            }
-                            crate::SnapshotSource::Empty(audience, covers) => {
-                                crate::SnapshotSource::Empty(audience, covers)
-                            }
-                            crate::SnapshotSource::Current(audience) => {
-                                crate::SnapshotSource::Current(audience)
-                            }
+                                    crate::SnapshotSource::Stored { id, input, author }
+                                }
+                                crate::SnapshotSource::Empty(audience, covers) => {
+                                    crate::SnapshotSource::Empty(audience, covers)
+                                }
+                                crate::SnapshotSource::Current(audience) => {
+                                    crate::SnapshotSource::Current(audience)
+                                }
+                            })
                         })
-                    })
-                    .collect::<Result<_, DbError>>()?;
+                        .collect::<Result<_, DbError>>()?;
                 let reload = crate::SnapshotReload {
                     slots: reload
                         .slots

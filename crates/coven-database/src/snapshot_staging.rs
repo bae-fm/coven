@@ -185,6 +185,7 @@ impl InputDatabase {
         &self,
         stagings: &mut S,
         consume: impl FnOnce(
+            &StoreSql,
             &crate::input_preparation::PreparedInputs<'_>,
             &mut S,
         ) -> Result<T, DbError>,
@@ -202,7 +203,7 @@ impl InputDatabase {
             let read = writer.transaction(|db| {
                 stagings.as_mut().iter().try_for_each(|staging| damage::unchanged(db, staging))?;
                 let inputs = crate::input_preparation::PreparedInputs::new(db)?;
-                let result = consume(&inputs, stagings)?;
+                let result = consume(db, &inputs, stagings)?;
                 inputs.finish()?;
                 remove_all(db, stagings.as_mut())?;
                 Ok(result)
@@ -558,32 +559,26 @@ impl SnapshotStaging {
         Arc::ptr_eq(&self.database.inner, &database.inner)
     }
 
-    /// Authenticate its staged write evidence for the load or file check
-    /// reading it, in that operation's input transaction (D7.5).
-    pub(crate) fn prepare<'a>(
-        &mut self,
-        inputs: &crate::input_preparation::PreparedInputs<'a>,
-        authorship: &dyn crate::Authorship,
-    ) -> Result<crate::snapshot_preparation::PreparedSnapshot<'a>, DbError> {
-        let staging = self.id()?;
-        let Phase::Staged { header, refusal, .. } = &mut self.phase else {
-            return Err(DbError::Invariant {
-                what: "a snapshot is read once its stream checked out to its end",
-            });
-        };
-        crate::snapshot_preparation::prepare(
-            inputs,
-            staging,
-            header.clone(),
-            refusal.take(),
-            authorship,
-        )
-    }
-
     /// Its records are gone, with the transaction that removed them.
     fn taken(&mut self) {
         self.tables = None;
     }
+}
+
+/// Authenticate the staged write evidence of `staging` for the load or file
+/// check reading it, in that operation's input transaction `db` (D7.5).
+pub(crate) fn prepare_staged<'a>(
+    staging: &mut SnapshotStaging,
+    db: &'a StoreSql,
+    authorship: &dyn crate::Authorship,
+) -> Result<crate::snapshot_preparation::PreparedSnapshot<'a>, DbError> {
+    let id = staging.id()?;
+    let Phase::Staged { header, refusal, .. } = &mut staging.phase else {
+        return Err(DbError::Invariant {
+            what: "a snapshot is read once its stream checked out to its end",
+        });
+    };
+    crate::snapshot_preparation::prepare(db, id, header.clone(), refusal.take(), authorship)
 }
 
 fn stage(

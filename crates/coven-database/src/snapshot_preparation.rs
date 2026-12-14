@@ -1,6 +1,5 @@
 //! A staged snapshot's write evidence authenticated before installation, and
 //! its staged tables read back without decoding the snapshot again.
-use crate::input_preparation::PreparedInputs;
 use crate::sqlite::StoreSql;
 use crate::{
     authorship::Authorship, snapshot_error::invalid, snapshot_metadata::SnapshotMetadata,
@@ -28,16 +27,15 @@ pub(crate) struct PreparedSnapshot<'a> {
 
 /// Authenticate each staged write evidence of the staging `staging`, whose
 /// stream carried `header`, once the snapshot's history is known (D7.5),
-/// on the input transaction of `inputs`. Staging checked every record but
+/// on the input transaction `db` has open. Staging checked every record but
 /// this one, and found `refusal`.
 pub(crate) fn prepare<'a>(
-    inputs: &PreparedInputs<'a>,
+    db: &'a StoreSql,
     staging: i64,
     header: SnapshotHeader,
     refusal: Option<(usize, DbError)>,
     authorship: &dyn Authorship,
 ) -> Result<PreparedSnapshot<'a>, DbError> {
-    let db = inputs.connection();
     let oracle = SnapshotMetadata::staged(db, staging);
     let mut evidence = VecDeque::new();
     db.for_each(

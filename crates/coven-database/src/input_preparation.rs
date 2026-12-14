@@ -21,10 +21,6 @@ impl<'a> PreparedInputs<'a> {
     pub(crate) fn finish(self) -> Result<(), DbError> {
         Ok(self.db.batch("DROP TABLE temp._coven_prepared_records")?)
     }
-    /// The input connection, in the transaction the catalog is in.
-    pub(crate) fn connection(&self) -> &'a StoreSql {
-        self.db
-    }
     pub(crate) fn records(&self) -> PreparedRecords<'a> {
         let id = self.next.get();
         self.next.set(id + 1);
