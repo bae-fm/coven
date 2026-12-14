@@ -95,7 +95,7 @@ pub(crate) fn loss(
             _ => return Err(invalid("active loss disagrees with merge state")),
         }
     }
-    crate::loss_record::keep(database, call, schema, &loss)
+    crate::file_protection::keep_loss(database, call, schema, &loss)
 }
 
 pub(crate) fn drop_tables(database: &StoreSql) -> Result<(), DbError> {

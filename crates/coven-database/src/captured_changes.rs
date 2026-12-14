@@ -198,7 +198,7 @@ pub(crate) fn losses(
         [coven_format::merge_fields::encode_write_id(&header.position)?],
         |r| {
             let loss = coven_format::merge_fields::decode_loss(&r.get::<_, Vec<u8>>(0)?)?;
-            crate::loss_record::keep(db, call, schema, &loss)
+            crate::file_protection::keep_loss(db, call, schema, &loss)
         },
     )?;
     for key in &released {

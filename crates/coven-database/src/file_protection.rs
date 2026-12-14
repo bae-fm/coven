@@ -133,13 +133,20 @@ pub(crate) fn state_files(
     }
 }
 
-/// A loss may arrive without a displayed row change (schema exclusion or
-/// reload): its paths and file references are kept at once.
-pub(crate) fn retain_loss(
-    db: &StoreSql,
+/// Store a new loss that arrived without a displayed row change (schema
+/// exclusion or reload), and keep its paths and file references at once.
+pub(crate) fn keep_loss(
+    database: &StoreSql,
+    call: &StoreCall<'_>,
     schema: &WriteSchema,
-    record: &Loss,
+    loss: &Loss,
 ) -> Result<(), DbError> {
+    crate::loss_record::put(database, call, loss, None)?;
+    retain_loss(database, schema, loss)
+}
+
+/// Keep the paths and file references the loss `record` names.
+fn retain_loss(db: &StoreSql, schema: &WriteSchema, record: &Loss) -> Result<(), DbError> {
     let mut paths = BTreeSet::new();
     loss(record, &mut paths);
     for (device, object) in &paths {

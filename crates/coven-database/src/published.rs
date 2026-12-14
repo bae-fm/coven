@@ -487,7 +487,7 @@ fn put_back(
         params![row.table, row.key, &row.audience],
         |r| {
             let loss = decoded(merge_fields::decode_loss(&r.get::<_, Vec<u8>>(0)?))?;
-            crate::loss_record::keep(db, call, schema, &loss)
+            crate::file_protection::keep_loss(db, call, schema, &loss)
         },
     )?;
     crate::ownership::restore_published(db, row)?;

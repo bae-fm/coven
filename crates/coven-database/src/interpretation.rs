@@ -447,5 +447,5 @@ fn freeze(
         cause,
     }
     .freeze();
-    crate::loss_record::keep(database, call, schema, &loss)
+    crate::file_protection::keep_loss(database, call, schema, &loss)
 }
