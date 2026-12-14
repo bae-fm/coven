@@ -75,15 +75,7 @@ rust_test(
         "in-memory-keychain",
         "test-utils",
     ],
-    deps = select({
-        "//bazel/config:dev": [
-            "@crates//:uuid-1.27.0",
-        ],
-        "//bazel/config:linux_x86_64": [
-            "@crates_linux_x86_64//:uuid-1.27.0",
-        ],
-        "//conditions:default": [],
-    }),
+    deps = [],
     proc_macro_deps = [],
     aliases = {},
     data = [
@@ -104,15 +96,7 @@ rust_test(
 rust_doc_test(
     name = "doc_tests",
     crate = ":coven-handle",
-    deps = select({
-        "//bazel/config:dev": [
-            "@crates//:uuid-1.27.0",
-        ],
-        "//bazel/config:linux_x86_64": [
-            "@crates_linux_x86_64//:uuid-1.27.0",
-        ],
-        "//conditions:default": [],
-    }),
+    deps = [],
     size = "medium",
 )
 

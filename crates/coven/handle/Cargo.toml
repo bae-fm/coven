@@ -21,8 +21,5 @@ coven-storage.workspace = true
 coven-sync.workspace = true
 tokio = { workspace = true, features = ["rt", "sync", "macros", "time"] }
 
-[dev-dependencies]
-uuid = { workspace = true, features = ["v7"] }
-
 [lints]
 workspace = true

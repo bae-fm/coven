@@ -1106,7 +1106,6 @@ dependencies = [
  "coven-storage",
  "coven-sync",
  "tokio",
- "uuid",
 ]
 
 [[package]]
