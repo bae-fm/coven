@@ -81,7 +81,7 @@ fn queue_marker(
         .ok_or(DbError::Invariant { what: "a writer connection observes this device" })?;
     let marker = crate::write_record::rebuild_marker(db, call, device, now)?;
     crate::write_commit::retain_original(db, &marker.header, None)?;
-    crate::write_commit::queue(db, call, schema, &marker, Default::default())?;
+    crate::queue_write::queue(db, call, schema, &marker, Default::default())?;
     crate::raise_capture::follow(db, marker.header.position)?;
     Ok(marker)
 }

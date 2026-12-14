@@ -272,6 +272,7 @@ mod forget_entries;
 mod forget_records;
 mod published;
 mod published_migration;
+mod queue_write;
 mod queued_writes;
 mod rebuild_wait;
 mod reload_gate;

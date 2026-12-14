@@ -457,7 +457,7 @@ fn finish(
             }
         }
         record.parts.clear();
-        crate::write_commit::queue(database, call, &schema, &record, Default::default())?;
+        crate::queue_write::queue(database, call, &schema, &record, Default::default())?;
         crate::migration_state::refresh(database, call, &schema, &refresh)?;
         crate::captured_changes::capture(
             database,

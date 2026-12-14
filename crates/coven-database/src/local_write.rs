@@ -205,7 +205,7 @@ fn host_phase<R, E: crate::WriteFailure>(
         if !files.completes_bound() {
             crate::operation::check_write_pause(database)?;
         }
-        crate::write_commit::queue(database, call, schema, record, replaced)?;
+        crate::queue_write::queue(database, call, schema, record, replaced)?;
     }
     files.queue_uploads(now, record.map(|record| record.header.position.number))?;
     files.before_commit()?;

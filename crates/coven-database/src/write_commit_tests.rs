@@ -385,62 +385,6 @@ async fn sqlite_value_limit_refuses_the_whole_write_and_rolls_back() {
 }
 
 #[tokio::test]
-async fn queued_value_errors_preserve_full_width_lengths() {
-    let store = TestStore::new();
-    let database = store.builder(tables(), migrations()).open().await.unwrap();
-    database.inspect_writer(|db, _| {
-        db.set_value_limit(4096);
-        assert_eq!(super::check_value_length(db, "write plaintext", 4096).unwrap(), 4096);
-        for length in [4097, u64::from(u32::MAX) + 1, u64::MAX] {
-            let error = super::check_value_length(db, "write plaintext", length).unwrap_err();
-            let crate::DbError::TooLarge { field, actual, maximum } = error else {
-                panic!("expected TooLarge, got {error:?}");
-            };
-            assert_eq!(field, "write plaintext");
-            assert_eq!(actual, length);
-            assert_eq!(maximum, 4096u64);
-        }
-    });
-    database.close().await.unwrap();
-}
-
-#[tokio::test]
-async fn the_queue_limit_reserves_key_ids_without_reserving_ciphertext() {
-    let source = TestStore::new();
-    let source = source.schema(notes(), NOTES).await.unwrap();
-    const INSERT: &str = "WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<100) INSERT INTO notes SELECT 'import-'||i,'Imported note','' FROM n";
-    sql(&source, INSERT).await.unwrap();
-    let record = records(&source).remove(0);
-    let plaintext =
-        coven_format::write_stream::WriteEncoder::new(&record).unwrap().plaintext_length();
-    let target = TestStore::new();
-    let db = target.schema(notes(), NOTES).await.unwrap();
-    let old = db.inspect_writer(|db, _| db.set_value_limit(plaintext as i32 + 24));
-    let result = sql(&db, INSERT).await;
-    db.inspect_writer(|db, _| db.set_value_limit(old));
-    assert!(matches!(result, Err(crate::DbError::TooLarge { .. })), "{result:?}");
-    for table in ["notes", "_coven_writes", "_coven_uploads"] {
-        assert_eq!(count(&db, table), 0, "{table}");
-    }
-    let encoder = coven_format::write_stream::WriteEncoder::new(&record).unwrap();
-    let sealed = coven_format::sealed_write::sealed_length(
-        encoder.header_frame().len(),
-        &encoder.header().parts.iter().map(|p| p.plaintext_length).collect::<Vec<_>>(),
-    )
-    .unwrap();
-    let limit = plaintext + 71; // One store key, one part key and the queue row overhead.
-    assert!(sealed > limit);
-    db.inspect_writer(|db, _| db.set_value_limit(limit as i32));
-    sql(&db, INSERT).await.unwrap();
-    crate::upload::tests::attempt(&db, 17).await.unwrap();
-    assert_eq!(records(&db)[0].parts, record.parts);
-    assert!(crate::upload::tests::selected(&db).await.1.is_some());
-    db.inspect_writer(|db, _| db.set_value_limit(old));
-    db.close().await.unwrap();
-    source.close().await.unwrap();
-}
-
-#[tokio::test]
 async fn a_statement_of_many_rows_commits_as_one_queued_write_and_decodes_after_reopen() {
     use coven_format::write_stream::{decode_plaintext, WriteEncoder};
     use coven_merge::{Audience, Operation};
