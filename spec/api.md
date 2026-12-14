@@ -559,6 +559,14 @@ pub enum Audience {
 - On Apple platforms coven links Network.framework; on Windows it uses
   `Windows.Networking.Connectivity`; on Linux it talks to NetworkManager over
   the system bus, and works without it (E5).
+- Opening reads the build of coven from the identifier that the linker wrote
+  into the binary that holds coven's code
+  ([§19.1](coven.md#191-what-the-app-sees)). Apple's linker writes one into
+  every binary, and so does the MSVC linker, to which rustc passes `/DEBUG`.
+  On Android and Linux the app links with `--build-id`: Bazel's NDK and LLVM
+  toolchains pass it, and an app that links through the NDK's clang itself
+  passes `-C link-arg=-Wl,--build-id=sha1` to rustc. A binary without one
+  fails every open with `CovenError::BuildIdentity`.
 
 ```rust
 /// A store's UUID, independent of its name and location (E1).
@@ -1605,6 +1613,18 @@ pub enum CovenError {
     /// files closed until it unlocks; the app waits for the unlock and opens
     /// again (E1).
     DeviceLocked { path: PathBuf },
+    /// The binary that holds coven's code has no identifier from its linker,
+    /// or the loader names no image for it, so coven can't name its build
+    /// (E1, §19.1).
+    BuildIdentity(BuildIdentityError),
+}
+
+/// Why coven can't name the build it runs as (E1, §19.1).
+pub enum BuildIdentityError {
+    /// The system's loader named no image that holds coven's code.
+    NoImage,
+    /// The image that holds coven's code has no identifier from its linker.
+    NoIdentifier,
 }
 
 /// Why coven can't watch the device's network (E5). Each failure keeps the

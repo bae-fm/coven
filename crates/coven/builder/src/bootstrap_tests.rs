@@ -154,7 +154,7 @@ async fn restore_loads_snapshots_and_later_writes_and_registers_the_device() {
         directory.settings().unwrap().device_id,
         owner.directory.settings().unwrap().device_id
     );
-    let db = DatabaseBuilder::new(directory.clone(), coven_sync::BUILD)
+    let db = DatabaseBuilder::new(directory.clone(), coven_sync::this_build().unwrap())
         .synced_tables(tables())
         .migrations(migrations())
         .open()

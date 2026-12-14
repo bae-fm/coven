@@ -3,7 +3,7 @@
 load("//bazel:check_srcs.bzl", "check_srcs")
 load("//bazel:mac.bzl", "mac_build_test", "mac_rust_doc_test", "mac_rust_test")
 load("@bazel_skylib//rules:build_test.bzl", "build_test")
-load("@rules_rust//cargo:defs.bzl", "cargo_build_script", "extract_cargo_lints")
+load("@rules_rust//cargo:defs.bzl", "extract_cargo_lints")
 load("@rules_rust//rust:defs.bzl", "rust_doc", "rust_doc_test", "rust_library", "rust_test")
 
 package(default_visibility = ["//visibility:public"])
@@ -21,24 +21,6 @@ filegroup(
     srcs = glob(["**"], exclude = ["BUILD.bazel"]),
 )
 
-cargo_build_script(
-    name = "build_script",
-    srcs = ["build.rs"],
-    crate_root = "build.rs",
-    edition = "2021",
-    pkg_name = "coven-sync",
-    version = "0.1.0",
-    crate_features = [
-        "test-utils",
-    ],
-    deps = [],
-    proc_macro_deps = [],
-    aliases = {},
-    link_deps = [],
-    build_script_env = {},
-    rustc_flags = [],
-)
-
 rust_library(
     name = "coven-sync",
     crate_name = "coven_sync",
@@ -53,25 +35,27 @@ rust_library(
     ],
     deps = select({
         "//bazel/config:dev": [
+            "//crates/coven-crypto:coven-crypto",
             "//crates/coven-database:coven-database",
             "//crates/coven-sync/base:coven-sync-base",
             "//crates/coven-sync/files:coven-sync-files",
             "//crates/coven-sync/objects:coven-sync-objects",
             "//crates/coven-sync/sequence:coven-sync-sequence",
-            "@crates//:const-random-0.1.18",
+            "@crates//:libc-0.2.190",
+            "@crates//:thiserror-2.0.21",
         ],
         "//bazel/config:linux_x86_64": [
+            "//crates/coven-crypto:coven-crypto",
             "//crates/coven-database:coven-database",
             "//crates/coven-sync/base:coven-sync-base",
             "//crates/coven-sync/files:coven-sync-files",
             "//crates/coven-sync/objects:coven-sync-objects",
             "//crates/coven-sync/sequence:coven-sync-sequence",
-            "@crates_linux_x86_64//:const-random-0.1.18",
+            "@crates_linux_x86_64//:libc-0.2.190",
+            "@crates_linux_x86_64//:thiserror-2.0.21",
         ],
         "//conditions:default": [],
-    }) + [
-        ":build_script",
-    ],
+    }),
     proc_macro_deps = [],
     aliases = {},
     lint_config = ":lints",
@@ -93,6 +77,7 @@ rust_test(
     proc_macro_deps = [],
     aliases = {},
     data = [
+        "//crates/coven-crypto:files",
         "//crates/coven-database:files",
         "//crates/coven-sync/base:files",
         "//crates/coven-sync/files:files",
@@ -111,27 +96,6 @@ rust_doc_test(
     size = "medium",
 )
 
-cargo_build_script(
-    name = "build_script_no_features",
-    srcs = ["build.rs"],
-    crate_root = "build.rs",
-    edition = "2021",
-    pkg_name = "coven-sync",
-    version = "0.1.0",
-    crate_features = [],
-    deps = [],
-    proc_macro_deps = [],
-    aliases = {},
-    link_deps = [],
-    build_script_env = {},
-    rustc_flags = [],
-    tags = ["manual", "noclippy"],
-    target_compatible_with = select({
-        "//bazel/config:dev": [],
-        "//conditions:default": ["@platforms//:incompatible"],
-    }),
-)
-
 rust_library(
     name = "coven-sync_no_features",
     crate_name = "coven_sync",
@@ -143,14 +107,14 @@ rust_library(
     rustc_flags = [],
     crate_features = [],
     deps = [
+        "//crates/coven-crypto:coven-crypto",
         "//crates/coven-database:coven-database",
         "//crates/coven-sync/base:coven-sync-base",
         "//crates/coven-sync/files:coven-sync-files",
         "//crates/coven-sync/objects:coven-sync-objects",
         "//crates/coven-sync/sequence:coven-sync-sequence",
-        "@crates//:const-random-0.1.18",
-    ] + [
-        ":build_script_no_features",
+        "@crates//:libc-0.2.190",
+        "@crates//:thiserror-2.0.21",
     ],
     proc_macro_deps = [],
     aliases = {},
@@ -176,6 +140,7 @@ mac_rust_test(
     proc_macro_deps = [],
     aliases = {},
     data = [
+        "//crates/coven-crypto:files",
         "//crates/coven-database:files",
         "//crates/coven-sync/base:files",
         "//crates/coven-sync/files:files",
@@ -196,27 +161,6 @@ mac_rust_doc_test(
     tags = ["ci-only", "noclippy"],
 )
 
-cargo_build_script(
-    name = "build_script_production",
-    srcs = ["build.rs"],
-    crate_root = "build.rs",
-    edition = "2021",
-    pkg_name = "coven-sync",
-    version = "0.1.0",
-    crate_features = [],
-    deps = [],
-    proc_macro_deps = [],
-    aliases = {},
-    link_deps = [],
-    build_script_env = {},
-    rustc_flags = [],
-    tags = ["manual", "noclippy"],
-    target_compatible_with = select({
-        "//bazel/config:dev": [],
-        "//conditions:default": ["@platforms//:incompatible"],
-    }),
-)
-
 rust_library(
     name = "coven-sync_production",
     crate_name = "coven_sync",
@@ -228,14 +172,14 @@ rust_library(
     rustc_flags = [],
     crate_features = [],
     deps = [
+        "//crates/coven-crypto:coven-crypto_production",
         "//crates/coven-database:coven-database_production",
         "//crates/coven-sync/base:coven-sync-base_production",
         "//crates/coven-sync/files:coven-sync-files_production",
         "//crates/coven-sync/objects:coven-sync-objects_production",
         "//crates/coven-sync/sequence:coven-sync-sequence_production",
-        "@crates//:const-random-0.1.18",
-    ] + [
-        ":build_script_production",
+        "@crates//:libc-0.2.190",
+        "@crates//:thiserror-2.0.21",
     ],
     proc_macro_deps = [],
     aliases = {},

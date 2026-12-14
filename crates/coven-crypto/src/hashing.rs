@@ -91,6 +91,13 @@ pub fn kept_value_digest(encoded: &[u8]) -> [u8; 32] {
     Sha256::digest(crate::cipher::context(&[crate::derivation::KEPT_VALUE, encoded])).into()
 }
 
+/// The digest that names a build of coven by the identifier its linker wrote
+/// into the binary that holds coven's code (§19.1): SHA-256 of the
+/// identifier's bytes.
+pub fn build_digest(identifier: &[u8]) -> [u8; 32] {
+    Sha256::digest(identifier).into()
+}
+
 impl std::fmt::Debug for AuthorshipHasher {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str("AuthorshipHasher([REDACTED])")

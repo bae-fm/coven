@@ -1,5 +1,9 @@
-//! The shared store sequence, durable operations, snapshots and file transfers.
+//! The shared store sequence, durable operations, snapshots and file
+//! transfers, and the build of coven that runs them (§19.1).
 
+mod build_identity;
+
+pub use build_identity::{this_build, BuildIdentityError};
 #[cfg(any(test, feature = "test-utils"))]
 pub use coven_sync_base::{admitting, record_connected_outside_store, test_joining_circle};
 pub use coven_sync_base::{
@@ -39,13 +43,3 @@ pub use coven_sync_sequence::{
     NewInvite, OperationSteps, RestoreCodes, SavedName, SequenceSync, SessionSignIn, StorageCommit,
     StorageRollback, SyncLoop, UnreadableSavedCode,
 };
-
-/// This build of coven, which the store opens with and every pending record
-/// names (§19.1). Drawn at random each time this crate compiles. Every refusal
-/// is made here, from checks in this crate and in the crates it depends on, so
-/// a change to any of that code, or to a dependency, compiles this crate again
-/// and draws another. A version number would not do: development never moves
-/// it, so a refusal a since-fixed bug made would never be rechecked.
-// crates/coven-sync/build.rs fails the build when CONST_RANDOM_SEED fixes this draw.
-pub const BUILD: coven_database::BuildId =
-    coven_database::BuildId(const_random::const_random!(u128));

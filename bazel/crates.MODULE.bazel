@@ -84,13 +84,6 @@ crate.annotation(
 )
 
 crate.annotation(
-    crate = "const-random-macro",
-    override_target_proc_macro = "@crates//:const-random-macro-0.1.16",
-    repositories = ["crates_linux_x86_64"],
-    version = "0.1.16",
-)
-
-crate.annotation(
     crate = "curve25519-dalek-derive",
     override_target_proc_macro = "@crates//:curve25519-dalek-derive-0.1.1",
     repositories = ["crates_linux_x86_64"],

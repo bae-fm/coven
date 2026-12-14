@@ -10778,12 +10778,19 @@ read, never a refusal.
   laptop refused slot 52 under a build with a bug, and the next build he
   installs, with the fix, applies it, though coven's version number stayed the
   same. A recheck that refuses again records its own build, so reopening under
-  the same build doesn't repeat it, and nothing loops. A build is one
-  compilation of `coven-sync`, whose internal crates (F.1) and the crates below
-  them make every refusal: each compilation draws a new random identity, which
-  the store opens with, and a change to any of that code, or to a dependency,
-  compiles it again. A compilation with `CONST_RANDOM_SEED` set,
-  which would draw the same identity every time, fails. A number builds share,
+  the same build doesn't repeat it, and nothing loops. A build is one linked
+  binary that holds coven's code: when a store opens, coven reads the
+  identifier that the linker wrote into that binary, and the store opens with
+  the first 16 bytes of its SHA-256. The identifier is the Mach-O `LC_UUID` on
+  macOS and iOS, the ELF `NT_GNU_BUILD_ID` note on Android and Linux, and the
+  CodeView record's GUID and age on Windows, of the binary that holds coven's
+  functions, which on Android is the app's shared library and not its main
+  executable. Every read in one binary gives the same build, and two compiles
+  of the same source give the same crate. A change to coven's code, to a
+  dependency, or to the app's own code links another binary with another
+  identifier, so it rechecks every refusal; a change to the app alone rechecks
+  them too. A binary linked without an identifier can't open a store: opening
+  fails with `CovenError::BuildIdentity` (api.md E1). A number builds share,
   such as the package version, would leave a device stuck on a refusal the fix
   never rechecks (Appendix G.7).
 - A refused slot stops the device under §5.4's rule. No later floor, reset or
@@ -13965,7 +13972,7 @@ document:
 | `coven-sync-files` | file transfers, pins, the cache and uploads | §17 |
 | `coven-sync-objects` | reading slots, floors and snapshots, and the history the sequence's admin entries make | §5, §12, §13, §16 |
 | `coven-sync-sequence` | the sync loop, the store's creation, operations, joining, keys, sign-in and restore codes | §5, §6, §10, §11, §13 to §19 |
-| `coven-sync` | the one crate that code outside sync depends on: it re-exports the four crates above and draws the build identity | §19.1 |
+| `coven-sync` | the one crate that code outside sync depends on: it re-exports the four crates above and reads the build identity from the binary that holds coven's code | §19.1 |
 | `coven-base` | the part of the API that the handle and the builder share: the storage connections and setup, their errors, the read-only handle, the app's writes and deleting a store | api.md |
 | `coven-handle` | the open store's handle | api.md |
 | `coven-builder` | creating, opening, restoring and joining a store, and the app's stores on a device | api.md |

@@ -102,6 +102,11 @@ pub enum CovenError {
     /// as an Android app without coven's Android library (api.md E1, E5).
     #[error(transparent)]
     NetworkWatch(#[from] NetworkWatchError),
+    /// Coven couldn't read its build from the binary that holds its code,
+    /// which the store opens with (§19.1): a binary linked without the
+    /// identifier coven requires, which no retry changes.
+    #[error(transparent)]
+    BuildIdentity(#[from] coven_sync::BuildIdentityError),
 }
 
 impl CarriesBug for CovenError {

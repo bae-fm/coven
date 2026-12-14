@@ -14,12 +14,21 @@ test-utils = [
 ]
 
 [dependencies]
+coven-crypto.workspace = true
 coven-database.workspace = true
 coven-sync-base.workspace = true
 coven-sync-files.workspace = true
 coven-sync-objects.workspace = true
 coven-sync-sequence.workspace = true
-const-random.workspace = true
+thiserror.workspace = true
+
+# The loader's names of loaded images, which hold coven's code and its build
+# id (§19.1).
+[target.'cfg(any(target_vendor = "apple", target_os = "linux", target_os = "android"))'.dependencies]
+libc.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { workspace = true, features = ["Win32_Foundation", "Win32_System_LibraryLoader"] }
 
 [lints]
 workspace = true

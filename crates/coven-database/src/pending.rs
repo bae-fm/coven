@@ -8,7 +8,8 @@ use serde::{de::DeserializeOwned, Serialize};
 use std::sync::Arc;
 
 /// One build of coven, as a pending record names the build that recorded it.
-/// Sync draws one at each compilation and the store opens with it (§19.1).
+/// Sync reads it from the binary that holds coven's code, and the store opens
+/// with it (§19.1).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct BuildId(pub u128);
 

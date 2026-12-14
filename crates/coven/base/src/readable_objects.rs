@@ -101,7 +101,8 @@ pub fn record_pending(
     connection: &coven_database::test_utils::Connection,
     record: &coven_sync::PendingRecord,
 ) -> Result<(), crate::CovenError> {
-    Ok(coven_database::test_utils::save_outside_store(connection, coven_sync::BUILD, record)?)
+    let build = coven_sync::this_build()?;
+    Ok(coven_database::test_utils::save_outside_store(connection, build, record)?)
 }
 
 /// Record on `connection`, where `make_readable_objects` made coven's
