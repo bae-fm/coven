@@ -23,7 +23,8 @@ const FIRST_SNAPSHOT_BYTES: u64 = 1024 * 1024;
 pub(crate) const SNAPSHOT_GAP_PERCENT: u64 = 100;
 
 impl Retention {
-    pub(crate) async fn request_snapshots(
+    /// Request the snapshots the store lacks, as a pass does.
+    pub async fn request_snapshots(
         &self,
         session: &mut Session,
         ring: &mut StoreKeyring,

@@ -21,7 +21,7 @@ impl Invites {
     /// added after the stop leaves it to the devices that applied it. A
     /// failure fails the pass, and the next pass ends that device's
     /// requests again from the start.
-    pub(crate) async fn end_gone_requests(
+    pub async fn end_gone_requests(
         &self,
         session: &Session,
         member: &MemberIdentity,

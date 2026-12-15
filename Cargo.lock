@@ -1312,7 +1312,6 @@ dependencies = [
 name = "coven-sync-history"
 version = "0.1.0"
 dependencies = [
- "async-trait",
  "coven-crypto",
  "coven-database",
  "coven-format",
@@ -1335,7 +1334,6 @@ dependencies = [
 name = "coven-sync-invites"
 version = "0.1.0"
 dependencies = [
- "async-trait",
  "coven-crypto",
  "coven-database",
  "coven-format",
@@ -1429,7 +1427,6 @@ dependencies = [
 name = "coven-sync-operations"
 version = "0.1.0"
 dependencies = [
- "async-trait",
  "coven-crypto",
  "coven-database",
  "coven-format",
@@ -1454,7 +1451,6 @@ dependencies = [
 name = "coven-sync-retention"
 version = "0.1.0"
 dependencies = [
- "async-trait",
  "coven-crypto",
  "coven-database",
  "coven-format",
@@ -1479,7 +1475,6 @@ dependencies = [
 name = "coven-sync-sequence"
 version = "0.1.0"
 dependencies = [
- "async-trait",
  "coven-crypto",
  "coven-database",
  "coven-format",

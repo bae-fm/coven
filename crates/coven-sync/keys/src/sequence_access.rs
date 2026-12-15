@@ -19,7 +19,8 @@ impl Keys {
         Ok(session.history().access_allowed(member.member(), access)?)
     }
 
-    pub(crate) async fn resume_access(
+    /// Finish the provider access in the journal, as a pass does.
+    pub async fn resume_access(
         &self,
         session: &mut Session,
         ring: &mut StoreKeyring,

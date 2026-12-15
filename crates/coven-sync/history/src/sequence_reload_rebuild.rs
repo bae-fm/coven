@@ -55,7 +55,7 @@ impl SequenceHistory {
     /// (§18.3). A rebuild that fails leaves the circle waiting, the real store
     /// as it was and nothing of the rebuild behind; the pass reports the
     /// failure and the next one runs it again.
-    pub(crate) async fn resume_rebuilds(
+    pub async fn resume_rebuilds(
         &self,
         session: &mut Session,
         ring: &StoreKeyring,

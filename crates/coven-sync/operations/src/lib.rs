@@ -7,7 +7,6 @@ mod admin_journal;
 mod creation;
 mod key_preparation;
 mod operations_facet;
-mod pass_steps;
 mod sequence_copies;
 mod sequence_operations;
 mod sequence_own_membership;
@@ -18,8 +17,6 @@ mod snapshot_upload;
 #[doc(hidden)]
 pub mod test_support;
 
-pub use creation::decide_creation;
-#[cfg(any(test, feature = "test-utils"))]
 pub use creation::creation_operation;
 pub use operations_facet::Operations;
 #[cfg(any(test, feature = "test-utils"))]

@@ -267,7 +267,7 @@ impl InviteWork {
 impl Invites {
     /// Advance this device's invites in a pass: grant, read the request
     /// under backoff, revoke on expiry, and finish decided work.
-    pub(crate) async fn resume_invites(
+    pub async fn resume_invites(
         &self,
         session: &mut Session,
         ring: &mut StoreKeyring,

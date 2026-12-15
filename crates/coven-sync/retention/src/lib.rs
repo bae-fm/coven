@@ -2,7 +2,6 @@
 //! retention of slots, snapshots and files, and what gone devices left in
 //! storage.
 
-mod pass_steps;
 mod retention_facet;
 mod sequence_files;
 mod sequence_gone_storage;

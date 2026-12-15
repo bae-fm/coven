@@ -4,7 +4,6 @@
 
 mod invites_facet;
 mod operation_steps;
-mod pass_steps;
 mod sequence_gone_requests;
 mod sequence_invites;
 mod sequence_join;

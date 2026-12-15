@@ -393,7 +393,7 @@ impl Invites {
     /// put the handover or the marker in its place, and register the new
     /// device as added. Every pass looks at every pairing; a pairing has no
     /// doubling wait (§13.2).
-    pub(crate) async fn resume_pairings(&self, session: &Session) -> Result<(), SyncError> {
+    pub async fn resume_pairings(&self, session: &Session) -> Result<(), SyncError> {
         for record in self.history.database.operations().await? {
             if record.kind != operation_kind::PAIRING {
                 continue;

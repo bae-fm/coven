@@ -3,7 +3,6 @@
 //! A test places a store's slots, floors and snapshots in the storage the
 //! devices share.
 
-use crate::PassReach;
 use crate::SequenceHistory;
 use coven_crypto::{
     custody::{
@@ -206,7 +205,12 @@ impl SequenceHistory {
 
     /// `SequenceSync::pass` through this part.
     pub async fn pass(&self) -> Result<SequenceStatus, SyncError> {
-        PassReach::of(self).pass().await
+        let mut session = self.lock().await;
+        let (member, _queued) = self.begin_pass().await?;
+        let ring = self.keys.read()?.ok_or(StorageFailure::MemberKeysMissing)?;
+        self.check_admitted(&session, &member).await?;
+        self.resume_rebuilds(&mut session, &ring, &member).await?;
+        Ok(self.end_pass(&session))
     }
 
     /// See [`HistoryDevice::decide_creation`]. No operations engine runs here

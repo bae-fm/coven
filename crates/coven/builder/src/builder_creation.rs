@@ -184,7 +184,9 @@ async fn prepare(
         circles: circles.clone(),
         ring: &ring,
     };
-    if let Err(error) = coven_sync::decide_creation(&database, creation).await {
+    if let Err(error) =
+        coven_sync::decide_creation(&database, creation, coven_sync::creation_operation).await
+    {
         let undone = undo_blocking(owners, bugs, StoreCreationError::from(error)).await;
         return Err(close_failed(&database, undone).await);
     }

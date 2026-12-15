@@ -28,7 +28,7 @@ impl Retention {
     /// operation path, then finish the migration's journal. An audience
     /// another device already raised to that version, or a circle deleted
     /// since the capture, keeps no capture (§15.9, §18.5).
-    pub(crate) async fn publish_raises(
+    pub async fn publish_raises(
         &self,
         session: &mut Session,
         ring: &mut StoreKeyring,

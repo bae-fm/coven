@@ -12,18 +12,30 @@ use coven_foundation::id_source::{CircleId, KeyId};
 use coven_storage::test_utils::MemoryStorage;
 use coven_sync_base::operation_outcome::SettledByPass;
 use coven_sync_base::{SequenceStatus, SyncError};
-use coven_sync_history::PassReach;
 use coven_sync_sequence::test_support::{GroupState, SequenceDevice, SequenceGroup};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
 impl Operations {
     /// `SequenceSync::pass` through this part and the parts below it.
     pub async fn pass(&self) -> Result<SequenceStatus, SyncError> {
-        PassReach::of(&self.history)
-            .with_sequence(&self.sequence)
-            .with_operations(self)
-            .pass()
-            .await
+        let history = &self.history;
+        let mut session = history.lock().await;
+        let (member, queued) = history.begin_pass().await?;
+        let mut ring = self.sequence.ring(&mut session, &member).await?;
+        self.sequence.read_forward(&mut session, &mut ring, &member).await?;
+        history.check_admitted(&session, &member).await?;
+        self.sequence.settle_open(&mut session, &mut ring, &member).await?;
+        history.resume_rebuilds(&mut session, &ring, &member).await?;
+        if let Some(queued) = &queued {
+            let sent =
+                self.sequence.send_writes(&mut session, &mut ring, &member, queued.through()).await;
+            history.settle_send(&session, &member, queued, sent).await?;
+        }
+        self.resume_administration(&mut session, &mut ring, &member).await?;
+        if history.registered(&session) {
+            self.send_owed_copies(&mut session, &mut ring, &member).await?;
+        }
+        Ok(history.end_pass(&session))
     }
 
     /// Retry an operation and run this part's pass, as the app's retry does
@@ -45,11 +57,10 @@ pub struct OperationsGroup {
     pub base: SequenceGroup,
     /// The app schema version installations open at.
     pub version: AtomicU32,
-    /// Whether a breaking migration journals the raises passes publish.
-    pub raises: AtomicBool,
-    /// What a breaking migration journals when `raises` is set: the retention
-    /// part's, which this part cannot name.
-    pub migration_operation: Option<coven_sync_history::test_support::MigrationOperation>,
+    /// What a breaking migration journals as the raises passes publish, once
+    /// [`Self::journal_raises`] sets it: the retention part's, which this part
+    /// cannot name. No raises are journaled before.
+    raises: std::sync::Mutex<Option<coven_sync_history::test_support::MigrationOperation>>,
     /// Whether the app also syncs `deeds`, a table whose rows only their
     /// creating member may change (§9.6).
     pub owned: AtomicBool,
@@ -94,6 +105,12 @@ impl OperationsGroup {
         Self::on(MemoryStorage::builder())
     }
 
+    /// Make a breaking migration of installations opened from now on journal
+    /// the raises `operation` makes.
+    pub fn journal_raises(&self, operation: coven_sync_history::test_support::MigrationOperation) {
+        *self.raises.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(operation);
+    }
+
     /// A group on a provider that shares the store with accounts.
     pub fn shared() -> Self {
         Self::on(MemoryStorage::builder().provider(coven_storage::CloudProvider::Dropbox))
@@ -103,8 +120,7 @@ impl OperationsGroup {
         Self {
             base: SequenceGroup::on(storage),
             version: 1.into(),
-            raises: false.into(),
-            migration_operation: None,
+            raises: std::sync::Mutex::new(None),
             owned: false.into(),
         }
     }
@@ -171,7 +187,7 @@ impl OperationsGroup {
         let database = coven_sync_history::test_support::open_database(
             directory,
             self.version.load(Ordering::SeqCst),
-            self.migration_operation.filter(|_| self.raises.load(Ordering::SeqCst)),
+            *self.raises.lock().unwrap_or_else(std::sync::PoisonError::into_inner),
             self.owned.load(Ordering::SeqCst),
             false,
         )
@@ -375,7 +391,7 @@ pub async fn create_store(
     if sequence.history.database.applied_slot().await? == 0 {
         sequence
             .decide_creation_through(
-                crate::creation::creation_operation,
+                crate::creation_operation,
                 "sequence tests",
                 "Ana",
                 vec![],

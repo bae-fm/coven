@@ -640,7 +640,7 @@ async fn no_ordinary_snapshot_is_captured_while_a_raise_of_its_audience_waits() 
 async fn an_announcement_counts_only_at_a_breaking_version_its_audience_reached() {
     use coven_format::sequence::Purpose;
     let group = RetentionGroup::new();
-    group.raises.store(true, std::sync::atomic::Ordering::SeqCst);
+    group.journal_raises();
     let ana = group.device(1).await;
     let ben = group.device(2).await;
     group.create(&ana).await;
@@ -693,7 +693,7 @@ async fn an_announcement_counts_only_at_a_breaking_version_its_audience_reached(
 #[tokio::test]
 async fn a_circle_made_after_its_makers_migration_counts_snapshots_at_its_base() {
     let group = RetentionGroup::new();
-    group.raises.store(true, std::sync::atomic::Ordering::SeqCst);
+    group.journal_raises();
     let ana = group.device(1).await;
     let ben = group.device(2).await;
     group.create(&ana).await;
@@ -723,7 +723,7 @@ async fn a_circle_made_after_its_makers_migration_counts_snapshots_at_its_base()
 #[tokio::test]
 async fn only_a_raise_is_taken_of_an_audience_not_raised_to_the_devices_migration() {
     let group = RetentionGroup::new();
-    group.raises.store(true, std::sync::atomic::Ordering::SeqCst);
+    group.journal_raises();
     let ana = group.device(1).await;
     let ben = group.device(2).await;
     group.create(&ana).await;

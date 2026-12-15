@@ -24,7 +24,6 @@ use coven_storage::{test_utils::MemoryStorage, Storage, StorageFailure};
 use coven_sync_base::{RetryWaits, SequenceState, SequenceStatus, SyncError};
 use coven_sync_files::{Files, TransferLimits};
 use coven_sync_history::test_support::Custody as CustodyKind;
-use coven_sync_history::PassReach;
 use coven_sync_history::SequenceHistory;
 use coven_sync_objects::slot_object;
 use std::io::Cursor;
@@ -33,7 +32,19 @@ use std::sync::Arc;
 impl Sequence {
     /// `SequenceSync::pass` through this part and the parts below it.
     pub async fn pass(&self) -> Result<SequenceStatus, SyncError> {
-        PassReach::of(&self.history).with_sequence(self).pass().await
+        let history = &self.history;
+        let mut session = history.lock().await;
+        let (member, queued) = history.begin_pass().await?;
+        let mut ring = self.ring(&mut session, &member).await?;
+        self.read_forward(&mut session, &mut ring, &member).await?;
+        history.check_admitted(&session, &member).await?;
+        self.settle_open(&mut session, &mut ring, &member).await?;
+        history.resume_rebuilds(&mut session, &ring, &member).await?;
+        if let Some(queued) = &queued {
+            let sent = self.send_writes(&mut session, &mut ring, &member, queued.through()).await;
+            history.settle_send(&session, &member, queued, sent).await?;
+        }
+        Ok(history.end_pass(&session))
     }
 
     /// Decide this device's slot 1 in its database, as creating the store

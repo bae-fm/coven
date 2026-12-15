@@ -17,7 +17,6 @@ use coven_sync_base::{read_invite_code, test_joining_circle, InviteAdmits, Joini
 use coven_sync_base::{
     InviteAccess, InviteLifetime, JoinRequest, PendingRecord, SequenceStatus, SyncError,
 };
-use coven_sync_history::PassReach;
 use coven_sync_keys::Keys;
 use coven_sync_operations::test_support::{OperationsDevice, OperationsGroup};
 use std::sync::Arc;
@@ -27,13 +26,31 @@ use crate::sequence_invites::{Invite, NewInvite};
 impl Invites {
     /// `SequenceSync::pass` through this part and the parts below it.
     pub async fn pass(&self) -> Result<SequenceStatus, SyncError> {
-        PassReach::of(&self.history)
-            .with_sequence(&self.sequence)
-            .with_operations(&self.operations)
-            .with_keys(&self.keys)
-            .with_invites(self)
-            .pass()
-            .await
+        let history = &self.history;
+        let mut session = history.lock().await;
+        let (member, queued) = history.begin_pass().await?;
+        let mut ring = self.sequence.ring(&mut session, &member).await?;
+        self.sequence.read_forward(&mut session, &mut ring, &member).await?;
+        history.check_admitted(&session, &member).await?;
+        self.sequence.settle_open(&mut session, &mut ring, &member).await?;
+        history.resume_rebuilds(&mut session, &ring, &member).await?;
+        if let Some(queued) = &queued {
+            let sent =
+                self.sequence.send_writes(&mut session, &mut ring, &member, queued.through()).await;
+            history.settle_send(&session, &member, queued, sent).await?;
+        }
+        self.operations.resume_administration(&mut session, &mut ring, &member).await?;
+        if history.registered(&session) {
+            self.keys.resume_access(&mut session, &mut ring, &member).await?;
+            self.resume_invites(&mut session, &mut ring, &member).await?;
+            self.resume_pairings(&session).await?;
+            self.end_gone_requests(&session, &member).await?;
+            self.keys.resume_member_keys(&mut session, &mut ring).await?;
+            let member = history.pass_member()?;
+            self.keys.rotate_exposed(&mut session, &mut ring, &member).await?;
+            self.operations.send_owed_copies(&mut session, &mut ring, &member).await?;
+        }
+        Ok(history.end_pass(&session))
     }
 
     /// Retry an operation and run this part's pass, as the app's retry does

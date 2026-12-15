@@ -136,7 +136,7 @@ impl Retention {
     /// announcement covering at least as much whose slot has passed grace.
     /// A gone device's folders are listed once, too, for bodies no
     /// announcement names: it never runs the undo that would delete them.
-    pub(crate) async fn retain_snapshots(
+    pub async fn retain_snapshots(
         &self,
         session: &mut Session,
         ring: &mut StoreKeyring,

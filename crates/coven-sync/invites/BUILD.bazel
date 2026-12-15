@@ -72,9 +72,7 @@ rust_library(
         ],
         "//conditions:default": [],
     }),
-    proc_macro_deps = [
-        "@crates//:async-trait-0.1.92",
-    ],
+    proc_macro_deps = [],
     aliases = {},
     lint_config = ":lints",
     exec_properties = {"cpu_count": "2"},
@@ -210,9 +208,7 @@ rust_library(
         "@crates//:tokio-1.54.1",
         "@crates//:tracing-0.1.44",
     ],
-    proc_macro_deps = [
-        "@crates//:async-trait-0.1.92",
-    ],
+    proc_macro_deps = [],
     aliases = {},
     lint_config = ":lints",
     exec_properties = {"cpu_count": "2"},
@@ -353,9 +349,7 @@ rust_library(
         "@crates//:tokio-1.54.1",
         "@crates//:tracing-0.1.44",
     ],
-    proc_macro_deps = [
-        "@crates//:async-trait-0.1.92",
-    ],
+    proc_macro_deps = [],
     aliases = {},
     lint_config = ":lints",
     exec_properties = {"cpu_count": "2"},

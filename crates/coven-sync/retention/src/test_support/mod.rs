@@ -9,19 +9,36 @@ use coven_database::OperationId;
 use coven_format::admin::{MemberRole, StoreChange};
 use coven_storage::test_utils::MemoryStorage;
 use coven_sync_base::{SequenceStatus, SyncError};
-use coven_sync_history::PassReach;
 use coven_sync_operations::test_support::{admission, OperationsDevice, OperationsGroup};
 pub use coven_sync_sequence::test_support::{insert, pin, pins, rows};
 
 impl Retention {
     /// `SequenceSync::pass` through this part and the parts below it.
     pub async fn pass(&self) -> Result<SequenceStatus, SyncError> {
-        PassReach::of(&self.history)
-            .with_sequence(&self.sequence)
-            .with_operations(&self.operations)
-            .with_retention(self)
-            .pass()
-            .await
+        let history = &self.history;
+        let mut session = history.lock().await;
+        let (member, queued) = history.begin_pass().await?;
+        let mut ring = self.sequence.ring(&mut session, &member).await?;
+        self.sequence.read_forward(&mut session, &mut ring, &member).await?;
+        history.check_admitted(&session, &member).await?;
+        self.sequence.settle_open(&mut session, &mut ring, &member).await?;
+        history.resume_rebuilds(&mut session, &ring, &member).await?;
+        if let Some(queued) = &queued {
+            let sent =
+                self.sequence.send_writes(&mut session, &mut ring, &member, queued.through()).await;
+            history.settle_send(&session, &member, queued, sent).await?;
+        }
+        self.operations.resume_administration(&mut session, &mut ring, &member).await?;
+        if history.registered(&session) {
+            self.operations.send_owed_copies(&mut session, &mut ring, &member).await?;
+            self.publish_raises(&mut session, &mut ring, &member).await?;
+            // A snapshot announced here is named by this pass's floor write.
+            self.request_snapshots(&mut session, &mut ring, &member).await?;
+            self.retain_sequence(&mut session, &mut ring, &member).await?;
+            self.retain_snapshots(&mut session, &mut ring, &member).await?;
+            self.retain_files(&session, &ring, &member).await?;
+        }
+        Ok(history.end_pass(&session))
     }
 
     /// Retry an operation and run this part's pass, as the app's retry does
@@ -80,9 +97,13 @@ impl Default for RetentionGroup {
 
 impl RetentionGroup {
     pub fn new() -> Self {
-        let mut base = OperationsGroup::new();
-        base.migration_operation = Some(Retention::migration_operation);
-        Self { base }
+        Self { base: OperationsGroup::new() }
+    }
+
+    /// Make a breaking migration of installations opened from now on journal
+    /// the raises that passes publish.
+    pub fn journal_raises(&self) {
+        self.base.journal_raises(Retention::migration_operation);
     }
 
     /// A new installation of a new member whose custody holds the store's

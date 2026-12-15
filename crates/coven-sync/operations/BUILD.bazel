@@ -74,9 +74,7 @@ rust_library(
         ],
         "//conditions:default": [],
     }),
-    proc_macro_deps = [
-        "@crates//:async-trait-0.1.92",
-    ],
+    proc_macro_deps = [],
     aliases = {},
     lint_config = ":lints",
 )
@@ -207,9 +205,7 @@ rust_library(
         "@crates//:tracing-0.1.44",
         "@crates//:zeroize-1.9.0",
     ],
-    proc_macro_deps = [
-        "@crates//:async-trait-0.1.92",
-    ],
+    proc_macro_deps = [],
     aliases = {},
     lint_config = ":lints",
     tags = ["manual", "noclippy"],
@@ -345,9 +341,7 @@ rust_library(
         "@crates//:tracing-0.1.44",
         "@crates//:zeroize-1.9.0",
     ],
-    proc_macro_deps = [
-        "@crates//:async-trait-0.1.92",
-    ],
+    proc_macro_deps = [],
     aliases = {},
     lint_config = ":lints",
     tags = ["manual", "noclippy"],

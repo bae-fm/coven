@@ -98,7 +98,7 @@ impl Operations {
     /// them, each as an operation of its own (§12.1). Another member's device
     /// may send the same copy meanwhile; two copies of one key to one member
     /// are harmless, so no device waits for another.
-    pub(crate) async fn send_owed_copies(
+    pub async fn send_owed_copies(
         &self,
         session: &mut Session,
         ring: &mut StoreKeyring,

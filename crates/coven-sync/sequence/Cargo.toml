@@ -8,7 +8,6 @@ license.workspace = true
 test-utils = ["coven-crypto/test-utils", "coven-database/test-utils", "coven-format/test-utils", "coven-foundation/test-utils", "coven-merge/test-utils", "coven-storage/test-utils", "coven-sync-base/test-utils", "coven-sync-files/test-utils", "coven-sync-history/test-utils", "coven-sync-objects/test-utils", "dep:tempfile"]
 
 [dependencies]
-async-trait.workspace = true
 serde = { workspace = true, features = ["derive"] }
 serde_json.workspace = true
 tokio = { workspace = true, features = ["rt", "sync", "time", "macros"] }

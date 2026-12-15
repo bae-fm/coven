@@ -26,9 +26,7 @@ pub use saved_code::{
     UnreadableSavedCode,
 };
 pub use sequence_history::{next_slot, SequenceHistory};
-pub use sequence_pass::{
-    InviteSteps, JournalSteps, KeySteps, PassReach, ReadSteps, RetentionSteps,
-};
+pub use sequence_pass::QueuedSend;
 pub use sequence_reload::{
     release, retained_slot, ReadSnapshot, ReloadInputs, ReloadStart, SelectedSnapshot,
 };

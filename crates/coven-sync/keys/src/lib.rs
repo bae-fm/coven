@@ -4,7 +4,6 @@
 
 mod credential_custody;
 mod keys_facet;
-mod pass_steps;
 mod restore_codes;
 mod sequence_access;
 mod sequence_access_keys;

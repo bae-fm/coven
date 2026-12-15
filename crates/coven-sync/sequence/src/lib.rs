@@ -1,7 +1,6 @@
 //! Reading forward, claims and the queue's sends, unlocking and the key
 //! bootstrap, and the retained reload of one installation's sequence.
 
-mod pass_steps;
 mod sequence_bootstrap;
 mod sequence_claim;
 mod sequence_facet;

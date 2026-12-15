@@ -62,7 +62,8 @@ impl Keys {
         let id = self.operations.start_request_row(Request::Key(target), "key").await?;
         self.operations.run_administration(session, ring, member, id).await?.into_slot().map(drop)
     }
-    pub(crate) async fn rotate_exposed(
+    /// Rotate the circle keys that a removed device may have seen, as a pass does.
+    pub async fn rotate_exposed(
         &self,
         session: &mut Session,
         ring: &mut StoreKeyring,

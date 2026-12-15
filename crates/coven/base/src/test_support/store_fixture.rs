@@ -159,7 +159,9 @@ impl ClosedStore {
             circles: Vec::new(),
             ring: &ring,
         };
-        coven_sync::decide_creation(&database, creation).await.unwrap();
+        coven_sync::decide_creation(&database, creation, coven_sync::creation_operation)
+            .await
+            .unwrap();
         record_opened(&database, &clock, coven_database::RecordedLocation::None, None)
             .await
             .unwrap();

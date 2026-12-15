@@ -9,7 +9,7 @@ use coven_database::{LoadStep, StoreDatabase};
 use coven_foundation::id_source::DeviceId;
 use coven_storage::Storage;
 use coven_sync_base::{SequenceState, SequenceStatus, SyncError};
-use coven_sync_history::{PassReach, SequenceHistory};
+use coven_sync_history::SequenceHistory;
 use coven_sync_invites::Invites;
 use coven_sync_keys::Keys;
 use coven_sync_operations::Operations;
@@ -116,14 +116,39 @@ impl SequenceSync {
     /// Reach the current read end, publish this pass's captured eligible queue,
     /// then perform the effects of its applied administrative state.
     pub async fn pass(&self) -> Result<SequenceStatus, SyncError> {
-        PassReach::of(&self.history)
-            .with_sequence(&self.sequence)
-            .with_operations(&self.operations)
-            .with_keys(&self.keys)
-            .with_invites(&self.invites)
-            .with_retention(&self.retention)
-            .pass()
-            .await
+        let history = &self.history;
+        let mut session = history.lock().await;
+        let (member, queued) = history.begin_pass().await?;
+        let mut ring = self.sequence.ring(&mut session, &member).await?;
+        self.sequence.read_forward(&mut session, &mut ring, &member).await?;
+        history.check_admitted(&session, &member).await?;
+        self.sequence.settle_open(&mut session, &mut ring, &member).await?;
+        history.resume_rebuilds(&mut session, &ring, &member).await?;
+        if let Some(queued) = &queued {
+            let sent =
+                self.sequence.send_writes(&mut session, &mut ring, &member, queued.through()).await;
+            history.settle_send(&session, &member, queued, sent).await?;
+        }
+        self.operations.resume_administration(&mut session, &mut ring, &member).await?;
+        // Provider work, rotation and retention send for this installation;
+        // one still loading before its registration sends none of them.
+        if history.registered(&session) {
+            self.keys.resume_access(&mut session, &mut ring, &member).await?;
+            self.invites.resume_invites(&mut session, &mut ring, &member).await?;
+            self.invites.resume_pairings(&session).await?;
+            self.invites.end_gone_requests(&session, &member).await?;
+            self.keys.resume_member_keys(&mut session, &mut ring).await?;
+            let member = history.pass_member()?;
+            self.keys.rotate_exposed(&mut session, &mut ring, &member).await?;
+            self.operations.send_owed_copies(&mut session, &mut ring, &member).await?;
+            self.retention.publish_raises(&mut session, &mut ring, &member).await?;
+            // A snapshot announced here is named by this pass's floor write.
+            self.retention.request_snapshots(&mut session, &mut ring, &member).await?;
+            self.retention.retain_sequence(&mut session, &mut ring, &member).await?;
+            self.retention.retain_snapshots(&mut session, &mut ring, &member).await?;
+            self.retention.retain_files(&session, &ring, &member).await?;
+        }
+        Ok(history.end_pass(&session))
     }
 }
 

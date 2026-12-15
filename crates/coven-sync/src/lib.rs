@@ -32,8 +32,8 @@ pub use coven_sync_files::{
     ReadProgress, TransferLimits, UploadProgress, UploadQueue, UploadSettings,
 };
 pub use coven_sync_history::{
-    follow_name, read_saved_code, replacement_code, Creation, NewCircle, SavedName,
-    UnreadableSavedCode,
+    decide_creation, follow_name, read_saved_code, replacement_code, Creation, NewCircle,
+    SavedName, UnreadableSavedCode,
 };
 #[cfg(any(test, feature = "test-utils"))]
 pub use coven_sync_invites::{
@@ -52,7 +52,7 @@ pub use coven_sync_loop::{SequenceSync, SyncLoop};
 #[cfg(any(test, feature = "test-utils"))]
 pub use coven_sync_operations::change_operation;
 pub use coven_sync_operations::{
-    decide_creation, registration_journaled, removal_journaled, Operations,
+    creation_operation, registration_journaled, removal_journaled, Operations,
 };
 pub use coven_sync_retention::Retention;
 pub use coven_sync_sequence::Sequence;

@@ -41,7 +41,7 @@ async fn a_circle_its_maker_migrated_before_creating_is_raised_by_the_maker() {
     use coven_foundation::id_source::{CircleId, IdSource, KeyId};
     use coven_sync_operations::Request;
     let group = RetentionGroup::new();
-    group.raises.store(true, std::sync::atomic::Ordering::SeqCst);
+    group.journal_raises();
     let ana = group.device(1).await;
     let ben = group.device(2).await;
     group.create(&ana).await;
@@ -108,7 +108,7 @@ async fn a_circle_its_maker_migrated_before_creating_is_raised_by_the_maker() {
 #[tokio::test]
 async fn a_circle_joined_after_migrating_is_raised_by_a_member_who_held_it() {
     let group = RetentionGroup::new();
-    group.raises.store(true, std::sync::atomic::Ordering::SeqCst);
+    group.journal_raises();
     let ana = group.device(1).await;
     let ben = group.device(2).await;
     group.create(&ana).await;
@@ -170,7 +170,7 @@ async fn a_circle_joined_after_migrating_is_raised_by_a_member_who_held_it() {
 async fn a_raise_started_before_its_circle_is_deleted_claims_nothing() {
     use coven_storage::test_utils::Faults;
     let group = RetentionGroup::new();
-    group.raises.store(true, std::sync::atomic::Ordering::SeqCst);
+    group.journal_raises();
     let ana = group.device(1).await;
     let ben = group.device(2).await;
     group.create(&ana).await;
@@ -258,7 +258,7 @@ async fn an_addition_moves_a_raise_journaled_before_its_snapshot() {
     use coven_sync_operations::Request;
     use coven_sync_operations::SnapshotRequest;
     let group = RetentionGroup::new();
-    group.raises.store(true, std::sync::atomic::Ordering::SeqCst);
+    group.journal_raises();
     let ana = group.device(1).await;
     group.create(&ana).await;
     group.version.store(2, std::sync::atomic::Ordering::SeqCst);
@@ -305,7 +305,7 @@ async fn a_raise_resumed_at_its_snapshot_after_a_pass_applied_more_publishes() {
     use coven_sync_operations::Request;
     use coven_sync_operations::SnapshotRequest;
     let group = RetentionGroup::new();
-    group.raises.store(true, std::sync::atomic::Ordering::SeqCst);
+    group.journal_raises();
     let ana = group.device(1).await;
     let ben = group.device(2).await;
     group.create(&ana).await;
@@ -362,7 +362,7 @@ async fn a_circle_readable_below_the_devices_version_waits_for_its_rebuild_while
 {
     use coven_merge::Audience;
     let group = RetentionGroup::new();
-    group.raises.store(true, std::sync::atomic::Ordering::SeqCst);
+    group.journal_raises();
     let ana = group.device(1).await;
     let ben = group.device(2).await;
     group.create(&ana).await;
@@ -450,7 +450,7 @@ async fn a_circle_readable_below_the_devices_version_waits_for_its_rebuild_while
 async fn a_circle_joined_after_migrating_is_rebuilt_and_raised_by_the_member_who_joined() {
     use coven_merge::Audience;
     let group = RetentionGroup::new();
-    group.raises.store(true, std::sync::atomic::Ordering::SeqCst);
+    group.journal_raises();
     let ana = group.device(1).await;
     let ben = group.device(2).await;
     group.create(&ana).await;
@@ -523,7 +523,7 @@ async fn a_circle_joined_after_migrating_is_rebuilt_and_raised_by_the_member_who
 async fn a_rebuilt_circle_carries_the_evidence_of_another_members_owned_rows() {
     use coven_merge::Audience;
     let group = RetentionGroup::new();
-    group.raises.store(true, std::sync::atomic::Ordering::SeqCst);
+    group.journal_raises();
     group.owned.store(true, std::sync::atomic::Ordering::SeqCst);
     let ana = group.device(1).await;
     let ben = group.device(2).await;
@@ -571,7 +571,7 @@ async fn a_rebuilt_circle_carries_the_evidence_of_another_members_owned_rows() {
 async fn a_write_into_a_circle_awaiting_its_rebuild_is_refused_until_a_raise_of_the_circle_loads() {
     use coven_merge::Audience;
     let group = RetentionGroup::new();
-    group.raises.store(true, std::sync::atomic::Ordering::SeqCst);
+    group.journal_raises();
     let ana = group.device(1).await;
     let ben = group.device(2).await;
     group.create(&ana).await;
@@ -630,7 +630,7 @@ async fn a_write_into_a_circle_awaiting_its_rebuild_is_refused_until_a_raise_of_
 async fn a_circle_deleted_while_it_awaits_its_rebuild_waits_no_more() {
     use coven_merge::Audience;
     let group = RetentionGroup::new();
-    group.raises.store(true, std::sync::atomic::Ordering::SeqCst);
+    group.journal_raises();
     let ana = group.device(1).await;
     let ben = group.device(2).await;
     group.create(&ana).await;
@@ -698,7 +698,7 @@ async fn a_circle_deleted_while_it_awaits_its_rebuild_waits_no_more() {
 async fn a_second_breaking_migration_points_a_waiting_rebuild_at_its_marker() {
     use coven_merge::Audience;
     let group = RetentionGroup::new();
-    group.raises.store(true, std::sync::atomic::Ordering::SeqCst);
+    group.journal_raises();
     let ana = group.device(1).await;
     let ben = group.device(2).await;
     group.create(&ana).await;
@@ -741,7 +741,7 @@ async fn a_second_breaking_migration_points_a_waiting_rebuild_at_its_marker() {
 async fn a_second_breaking_migration_does_not_capture_a_circle_awaiting_its_rebuild() {
     use coven_merge::Audience;
     let group = RetentionGroup::new();
-    group.raises.store(true, std::sync::atomic::Ordering::SeqCst);
+    group.journal_raises();
     let ana = group.device(1).await;
     let ben = group.device(2).await;
     group.create(&ana).await;
@@ -813,7 +813,7 @@ async fn store_raise(device: &RetentionDevice) -> (u32, coven_foundation::id_sou
 async fn ana_writes_between_two_breaking_migrations(
     group: &RetentionGroup,
 ) -> (RetentionDevice, RetentionDevice) {
-    group.raises.store(true, std::sync::atomic::Ordering::SeqCst);
+    group.journal_raises();
     let ana = group.device(1).await;
     let ben = group.device(2).await;
     group.create(&ana).await;

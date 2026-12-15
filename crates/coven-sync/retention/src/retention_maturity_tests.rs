@@ -91,7 +91,7 @@ async fn a_circle_below_the_store_keeps_the_stores_snapshot_at_its_version() {
     use coven_database::StoreVersion;
     use coven_merge::Audience;
     let group = RetentionGroup::new();
-    group.raises.store(true, std::sync::atomic::Ordering::SeqCst);
+    group.journal_raises();
     let ana = group.device(1).await;
     let ben = group.device(2).await;
     group.create(&ana).await;
@@ -179,7 +179,7 @@ async fn the_bodies_a_rebuild_reads_survive_the_deletion_walk() {
     const EARLY: &str = "00000000-0000-4000-8000-000000000001";
     const LATE: &str = "00000000-0000-4000-8000-000000000002";
     let group = RetentionGroup::new();
-    group.raises.store(true, std::sync::atomic::Ordering::SeqCst);
+    group.journal_raises();
     let ana = group.device(1).await;
     let ben = group.device(2).await;
     let cy = group.device(3).await;

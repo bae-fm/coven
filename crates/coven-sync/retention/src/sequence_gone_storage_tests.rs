@@ -235,7 +235,7 @@ async fn announcements_the_floor_passed_are_forgotten() {
 #[tokio::test]
 async fn a_raises_announcement_stays_after_the_floor_passes_it() {
     let group = RetentionGroup::new();
-    group.raises.store(true, std::sync::atomic::Ordering::SeqCst);
+    group.journal_raises();
     let ana = group.device(1).await;
     group.create(&ana).await;
     group.version.store(2, std::sync::atomic::Ordering::SeqCst);

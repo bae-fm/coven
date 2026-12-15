@@ -75,7 +75,7 @@ impl Retention {
     /// A pass's file deletion: list each gone uploader's folder once at the
     /// entry that stopped it, then delete every unreferenced candidate. A
     /// failure is held by the operation, which retries under backoff (§17.10).
-    pub(crate) async fn retain_files(
+    pub async fn retain_files(
         &self,
         session: &Session,
         ring: &StoreKeyring,

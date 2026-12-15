@@ -14,7 +14,6 @@ use coven_foundation::id_source::{CircleId, MemberId};
 use coven_storage::test_utils::MemoryStorage;
 use coven_sync_base::{SequenceStatus, SyncError};
 use coven_sync_files::Files;
-use coven_sync_history::PassReach;
 use coven_sync_operations::Operations;
 use coven_sync_sequence::test_support::{SequenceDevice, SequenceGroup};
 use std::sync::Arc;
@@ -22,12 +21,28 @@ use std::sync::Arc;
 impl Keys {
     /// `SequenceSync::pass` through this part and the parts below it.
     pub async fn pass(&self) -> Result<SequenceStatus, SyncError> {
-        PassReach::of(&self.history)
-            .with_sequence(&self.sequence)
-            .with_operations(&self.operations)
-            .with_keys(self)
-            .pass()
-            .await
+        let history = &self.history;
+        let mut session = history.lock().await;
+        let (member, queued) = history.begin_pass().await?;
+        let mut ring = self.sequence.ring(&mut session, &member).await?;
+        self.sequence.read_forward(&mut session, &mut ring, &member).await?;
+        history.check_admitted(&session, &member).await?;
+        self.sequence.settle_open(&mut session, &mut ring, &member).await?;
+        history.resume_rebuilds(&mut session, &ring, &member).await?;
+        if let Some(queued) = &queued {
+            let sent =
+                self.sequence.send_writes(&mut session, &mut ring, &member, queued.through()).await;
+            history.settle_send(&session, &member, queued, sent).await?;
+        }
+        self.operations.resume_administration(&mut session, &mut ring, &member).await?;
+        if history.registered(&session) {
+            self.resume_access(&mut session, &mut ring, &member).await?;
+            self.resume_member_keys(&mut session, &mut ring).await?;
+            let member = history.pass_member()?;
+            self.rotate_exposed(&mut session, &mut ring, &member).await?;
+            self.operations.send_owed_copies(&mut session, &mut ring, &member).await?;
+        }
+        Ok(history.end_pass(&session))
     }
 }
 
