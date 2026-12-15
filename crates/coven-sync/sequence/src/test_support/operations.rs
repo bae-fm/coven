@@ -11,7 +11,7 @@ use coven_crypto::{MemberIdentity, StoreKeyring};
 use coven_database::OperationId;
 use coven_format::admin::{MemberRole, StoreChange};
 use coven_foundation::files::StoreDirectories;
-use coven_foundation::id_source::{CircleId, KeyId, UuidIds};
+use coven_foundation::id_source::{CircleId, KeyId};
 use coven_storage::test_utils::MemoryStorage;
 use coven_sync_base::operation_outcome::SettledByPass;
 use coven_sync_base::{SequenceStatus, SyncError};
@@ -181,8 +181,7 @@ impl OperationsGroup {
 /// The private circle `device`'s member's creation or admission made, from the
 /// join facts its applied state holds.
 pub async fn private_circle(device: &OperationsDevice) -> CircleId {
-    let state = device.database().store_state().await.unwrap();
-    state.members[&device.identity.member()].joined.circle
+    super::sequence::private_circle(device.database(), &device.identity).await
 }
 
 /// The admission of `device`'s member with `role` and `access`, registering the
@@ -193,17 +192,7 @@ pub fn admission(
     access: coven_format::MemberAccess,
     name: &str,
 ) -> (StoreChange, coven_format::sealed_key::CopyBox) {
-    coven_sync_base::admitting(
-        device.operations.history.store(),
-        device.identity.member(),
-        device.identity.keys().public_keys(),
-        role,
-        access,
-        device.operations.history.device,
-        name,
-        &UuidIds,
-    )
-    .unwrap()
+    super::sequence::admission(&device.operations.history, &device.identity, role, access, name)
 }
 
 impl Operations {

@@ -591,8 +591,7 @@ impl Device {
 /// The private circle `device`'s member's creation or admission made, from
 /// the join facts its applied state holds.
 pub async fn private_circle(device: &Device) -> coven_foundation::id_source::CircleId {
-    let state = device.database().store_state().await.unwrap();
-    state.members[&device.identity.member()].joined.circle
+    super::sequence::private_circle(device.database(), &device.identity).await
 }
 
 /// Whether `record` is the body of a retained snapshot a retention pass

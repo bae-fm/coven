@@ -487,6 +487,16 @@ pub(crate) fn admission(
     .unwrap()
 }
 
+/// The private circle the member `identity`'s creation or admission made, from
+/// the join facts `database`'s applied state holds.
+pub(crate) async fn private_circle(
+    database: &StoreDatabase,
+    identity: &MemberIdentity,
+) -> coven_foundation::id_source::CircleId {
+    let state = database.store_state().await.unwrap();
+    state.members[&identity.member()].joined.circle
+}
+
 /// The outcome `coven_operations` lists for `operation`, read as `O`, the
 /// outcome type of its kind.
 pub(crate) async fn operation_outcome<O: coven_database::types::FromSql + Send + 'static>(
