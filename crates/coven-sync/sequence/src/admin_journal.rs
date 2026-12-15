@@ -6,7 +6,7 @@ use crate::sequence_sync::sequence_operations::SequenceOperation;
 use coven_crypto::MemberIdentity;
 use coven_database::{Journal, OperationId, SqlContext, StoreState};
 use coven_format::{admin::StoreChange, sequence::SlotHeader};
-use coven_foundation::id_source::{DeviceId, MemberId};
+use coven_foundation::id_source::{CircleId, DeviceId, KeyId, MemberId};
 use coven_sync_base::{effects, OperationRejection, SequenceState, SyncError};
 use std::sync::Arc;
 
@@ -55,6 +55,53 @@ pub(crate) fn journal_change(
         sql.after_commit(move || state.request_pass());
     }
     Ok(journaled)
+}
+
+/// Journal making `circle`, with `key` as its first key, in the write, and ask
+/// for a pass once it commits (§15.5). A name that isn't a valid name fails
+/// with `Format`.
+pub(crate) fn journal_circle(
+    sql: &SqlContext<'_, '_>,
+    device: DeviceId,
+    held: &MemberIdentity,
+    state: Arc<SequenceState>,
+    circle: CircleId,
+    key: KeyId,
+    name: String,
+) -> Result<OperationId, SyncError> {
+    coven_format::value::name(&name)?;
+    let operation = sql.journal_step(|journal| {
+        registered(&journal.store_state()?, device, held)?;
+        SequenceOperation::circle(circle, name, key).start(journal, "key")
+    })?;
+    sql.after_commit(move || state.request_pass());
+    Ok(operation)
+}
+
+/// Journal the replacement of another member's public pair with `keys`,
+/// expecting the pair the applied state binds to them now (§10.1, §12.3). A
+/// target that is the author fails with `Rejected(NotAllowed)`, a removed or
+/// unknown one with `Rejected(TargetGone)`.
+pub(crate) fn journal_member_keys_replacement(
+    sql: &SqlContext<'_, '_>,
+    device: DeviceId,
+    held: &MemberIdentity,
+    state: Arc<SequenceState>,
+    member: MemberId,
+    keys: coven_crypto::MemberPublicKeys,
+) -> Result<Option<OperationId>, SyncError> {
+    journal_change(sql, device, held, state, |applied, author| {
+        if member == author {
+            return Err(SyncError::Rejected(OperationRejection::NotAllowed));
+        }
+        let expected = applied
+            .active_member(&member)
+            .ok_or(SyncError::Rejected(OperationRejection::TargetGone(
+                coven_sync_base::EntryTarget::Member(member),
+            )))?
+            .keys;
+        Ok(StoreChange::ReplaceMemberKeys { member, expected, keys })
+    })
 }
 
 /// Whether the change would still change the applied state, as its next

@@ -278,14 +278,6 @@ impl Group {
     pub async fn create(&self, ana: &Device) {
         self.create_as(ana, self.access("ana")).await.unwrap();
     }
-    /// How `name` reaches this group's storage: an account where the
-    /// provider shares stores with accounts, an S3 key on S3.
-    pub fn access(&self, name: &str) -> coven_format::MemberAccess {
-        match self.storage.config().provider() {
-            coven_storage::CloudProvider::S3 => access(name),
-            _ => coven_format::MemberAccess::ProviderAccount(format!("{name}@example.org")),
-        }
-    }
     pub async fn create_result(&self, ana: &Device) -> Result<(), SyncError> {
         self.create_as(ana, self.access("ana")).await
     }
@@ -310,11 +302,7 @@ impl Group {
     /// the key "ben", elsewhere an account named for his member id, so each
     /// admitted member's account is their own.
     pub async fn admit(&self, ana: &Device, ben: &Device) {
-        let name = match self.storage.config().provider() {
-            coven_storage::CloudProvider::S3 => "ben".to_owned(),
-            _ => ben.identity.member().to_string(),
-        };
-        let admission = admission(ben, MemberRole::Admin, self.access(&name), "Ben");
+        let admission = admission(ben, MemberRole::Admin, self.admitted_access(&ben.identity), "Ben");
         ana.sync.operations().administer_admission(admission).await.unwrap();
         ben.sync.pass().await.unwrap();
         ana.sync.pass().await.unwrap();

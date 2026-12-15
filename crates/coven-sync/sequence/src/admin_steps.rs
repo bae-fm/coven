@@ -4,7 +4,9 @@
 //! it again against everything it read, and claims its slot; one the
 //! caught-up state refuses is undone and rejected (§11.2).
 
-use crate::sequence_sync::admin_journal::{changes, journal_change};
+use crate::sequence_sync::admin_journal::{
+    changes, journal_change, journal_circle, journal_member_keys_replacement,
+};
 use crate::sequence_sync::registered;
 use crate::sequence_sync::sequence_operations::SequenceOperation;
 use crate::OperationSteps;
@@ -12,7 +14,7 @@ use crate::OperationSteps;
 use coven_database::{OperationId, SqlContext};
 use coven_format::admin::StoreChange;
 use coven_foundation::id_source::{CircleId, KeyId, MemberId};
-use coven_sync_base::{OperationRejection, SyncError};
+use coven_sync_base::SyncError;
 
 impl OperationSteps {
     /// Journal an administrative change as a step of a write: renaming the
@@ -42,18 +44,14 @@ impl OperationSteps {
         member: MemberId,
         keys: coven_crypto::MemberPublicKeys,
     ) -> Result<Option<OperationId>, SyncError> {
-        journal_change(sql, self.device, &self.held()?, self.state.clone(), |applied, author| {
-            if member == author {
-                return Err(SyncError::Rejected(OperationRejection::NotAllowed));
-            }
-            let expected = applied
-                .active_member(&member)
-                .ok_or(SyncError::Rejected(OperationRejection::TargetGone(
-                    coven_sync_base::EntryTarget::Member(member),
-                )))?
-                .keys;
-            Ok(StoreChange::ReplaceMemberKeys { member, expected, keys })
-        })
+        journal_member_keys_replacement(
+            sql,
+            self.device,
+            &self.held()?,
+            self.state.clone(),
+            member,
+            keys,
+        )
     }
 
     /// Journal removing `member` from `circle` as a step of a write, with the
@@ -102,16 +100,10 @@ impl OperationSteps {
         sql: &SqlContext<'_, '_>,
         name: String,
     ) -> Result<(CircleId, OperationId), SyncError> {
-        coven_format::value::name(&name)?;
         let circle = CircleId(self.ids.new_id());
         let key = KeyId(self.ids.new_id());
-        let held = self.held()?;
-        let operation = sql.journal_step(|journal| {
-            registered(&journal.store_state()?, self.device, &held)?;
-            SequenceOperation::circle(circle, name, key).start(journal, "key")
-        })?;
-        let state = self.state.clone();
-        sql.after_commit(move || state.request_pass());
+        let operation =
+            journal_circle(sql, self.device, &self.held()?, self.state.clone(), circle, key, name)?;
         Ok((circle, operation))
     }
 }

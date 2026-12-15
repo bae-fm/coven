@@ -5,7 +5,6 @@
 
 use super::group::open_database;
 use super::sequence::{GroupState, SequenceDevice, SequenceGroup};
-use crate::sequence_sync::sequence_operations::SequenceOperation;
 use crate::sequence_sync::Operations;
 use crate::sequence_sync::PassReach;
 use coven_crypto::{MemberIdentity, StoreKeyring};
@@ -14,7 +13,6 @@ use coven_format::admin::{MemberRole, StoreChange};
 use coven_foundation::files::StoreDirectories;
 use coven_foundation::id_source::{CircleId, KeyId, UuidIds};
 use coven_storage::test_utils::MemoryStorage;
-use coven_storage::Storage;
 use coven_sync_base::operation_outcome::SettledByPass;
 use coven_sync_base::{SequenceStatus, SyncError};
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -102,29 +100,6 @@ impl OperationsGroup {
         self.open(temp, identity).await
     }
 
-    /// Ana's laptop: a second device of `ana`'s member, open and registered.
-    pub async fn laptop(&self, ana: &OperationsDevice) -> OperationsDevice {
-        let (temp, _) = self.directory();
-        let laptop = self.open(temp, ana.identity.clone()).await;
-        laptop
-            .operations
-            .administer(StoreChange::AddDevice { name: "Ana's laptop".into(), replaces: None })
-            .await
-            .unwrap();
-        laptop
-    }
-
-    /// Close `device` and open it again beside a copy of its installation,
-    /// device id included, as restoring a backup with intact custody does.
-    pub async fn copy(&self, device: OperationsDevice) -> (OperationsDevice, OperationsDevice) {
-        device.database().close().await.unwrap();
-        let temp = tempfile::tempdir().unwrap();
-        coven_foundation::files::copy_tree(device.inner._temp.path(), temp.path());
-        let identity = device.identity.clone();
-        let original = self.open(device.inner._temp, identity.clone()).await;
-        (original, self.open(temp, identity).await)
-    }
-
     /// Close `device` and open its installation again at the group's current
     /// schema version.
     pub async fn reopen(&self, device: OperationsDevice) -> OperationsDevice {
@@ -175,15 +150,6 @@ impl OperationsGroup {
         OperationsDevice { inner, operations }
     }
 
-    /// How `name` reaches this group's storage: an account where the provider
-    /// shares stores with accounts, an S3 key on S3.
-    pub fn access(&self, name: &str) -> coven_format::MemberAccess {
-        match self.storage.config().provider() {
-            coven_storage::CloudProvider::S3 => coven_sync_base::test_support::access(name),
-            _ => coven_format::MemberAccess::ProviderAccount(format!("{name}@example.org")),
-        }
-    }
-
     /// Ana makes the store: she decides slot 1, claims the storage's location,
     /// sends it and sets up storage with her access.
     pub async fn create(&self, ana: &OperationsDevice) {
@@ -204,11 +170,8 @@ impl OperationsGroup {
     /// the key "ben", elsewhere an account named for his member id, so each
     /// admitted member's account is their own.
     pub async fn admit(&self, ana: &OperationsDevice, ben: &OperationsDevice) {
-        let name = match self.storage.config().provider() {
-            coven_storage::CloudProvider::S3 => "ben".to_owned(),
-            _ => ben.identity.member().to_string(),
-        };
-        let admission = admission(ben, MemberRole::Admin, self.access(&name), "Ben");
+        let admission =
+            admission(ben, MemberRole::Admin, self.admitted_access(&ben.identity), "Ben");
         ana.operations.administer_admission(admission).await.unwrap();
         ben.operations.pass().await.unwrap();
         ana.operations.pass().await.unwrap();
@@ -285,21 +248,18 @@ impl Operations {
     /// it, returning its rejection as the error.
     pub async fn create_circle(&self, name: &str) -> Result<CircleId, SyncError> {
         let history = &self.history;
-        let circle = CircleId(history.ids.new_id());
-        let key = KeyId(history.ids.new_id());
         let (device, state) = (history.device, history.state.clone());
         let held =
             history.member.read()?.ok_or(coven_storage::StorageFailure::MemberKeysMissing)?;
+        let circle = CircleId(history.ids.new_id());
+        let key = KeyId(history.ids.new_id());
         let name = name.to_owned();
         let operation = history
             .database
             .write_as(move |sql| {
-                let operation = sql.journal_step(|journal| {
-                    crate::sequence_sync::registered(&journal.store_state()?, device, &held)?;
-                    SequenceOperation::circle(circle, name, key).start(journal, "key")
-                })?;
-                sql.after_commit(move || state.request_pass());
-                Ok::<_, SyncError>(operation)
+                crate::sequence_sync::admin_journal::journal_circle(
+                    &sql, device, &held, state, circle, key, name,
+                )
             })
             .await?;
         self.pass().await?;
@@ -317,25 +277,26 @@ impl Operations {
         Ok(circle)
     }
 
-    /// Replace another active member's public pair with `keys`, expecting the
-    /// pair the applied state binds to them now (§10.1, §12.3).
+    /// Replace another active member's public pair with `keys` as the app's
+    /// write step does, and run the pass that lands it (§10.1, §12.3).
     pub async fn replace_member_keys_for(
         &self,
         member: coven_foundation::id_source::MemberId,
         keys: coven_crypto::MemberPublicKeys,
     ) -> Result<(), SyncError> {
-        let expected = self
-            .history
+        let history = &self.history;
+        let (device, state) = (history.device, history.state.clone());
+        let held =
+            history.member.read()?.ok_or(coven_storage::StorageFailure::MemberKeysMissing)?;
+        history
             .database
-            .store_state()
-            .await?
-            .active_member(&member)
-            .map(|member| member.keys);
-        let expected = expected.ok_or(SyncError::Rejected(
-            coven_sync_base::OperationRejection::TargetGone(coven_sync_base::EntryTarget::Member(
-                member,
-            )),
-        ))?;
-        self.administer(StoreChange::ReplaceMemberKeys { member, expected, keys }).await
+            .write_as(move |sql| {
+                crate::sequence_sync::admin_journal::journal_member_keys_replacement(
+                    &sql, device, &held, state, member, keys,
+                )
+            })
+            .await?;
+        self.pass().await?;
+        Ok(())
     }
 }

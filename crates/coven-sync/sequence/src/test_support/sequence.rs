@@ -22,7 +22,7 @@ use coven_foundation::{
     files::{StoreDir, StoreDirAccess, StoreDirectories},
     id_source::{IdSource, KeyId, MemberId, SequentialIds, StoreId},
 };
-use coven_storage::{test_utils::MemoryStorage, StorageFailure};
+use coven_storage::{test_utils::MemoryStorage, Storage, StorageFailure};
 use coven_sync_base::{RetryWaits, SequenceState, SequenceStatus, SyncError};
 use coven_sync_files::{Files, TransferLimits};
 use coven_sync_objects::{history::History, slot_object};
@@ -261,6 +261,25 @@ impl GroupState {
             MemberId(self.ids.new_id()),
             coven_format::test_utils::keys_from_seed(seed),
         )
+    }
+
+    /// How `name` reaches this group's storage: an account where the
+    /// provider shares stores with accounts, an S3 key on S3.
+    pub fn access(&self, name: &str) -> coven_format::MemberAccess {
+        match self.storage.config().provider() {
+            coven_storage::CloudProvider::S3 => coven_sync_base::test_support::access(name),
+            _ => coven_format::MemberAccess::ProviderAccount(format!("{name}@example.org")),
+        }
+    }
+
+    /// The access `ben` is admitted with: on S3 the key "ben", elsewhere an
+    /// account named for his member id, so each admitted member's account is
+    /// their own.
+    pub fn admitted_access(&self, ben: &MemberIdentity) -> coven_format::MemberAccess {
+        match self.storage.config().provider() {
+            coven_storage::CloudProvider::S3 => self.access("ben"),
+            _ => self.access(&ben.member().to_string()),
+        }
     }
 }
 
