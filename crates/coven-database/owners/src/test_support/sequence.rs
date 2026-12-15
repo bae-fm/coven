@@ -2,7 +2,7 @@
 use crate::StoreDatabase;
 use coven_database_base::download::{DownloadedPart, DownloadedWrite};
 use coven_database_base::{ApplyOutcome, DbError, Slot};
-use coven_database_domains::{DownloadedPartStream, DownloadedWriteStream};
+use coven_database_transactions::{DownloadedPartStream, DownloadedWriteStream};
 use coven_format::write::WriteRecord;
 use coven_merge::slot;
 use std::io::Cursor;
@@ -124,7 +124,7 @@ pub async fn publish_with(
         state.devices.get(&device).map_or_else(|| crate::test_support::member(1), |d| d.member);
     let outcome = db
         .apply_slot::<crate::test_support::pending::Record, _, _>(
-            coven_database_domains::IncomingSlot {
+            coven_database_transactions::IncomingSlot {
                 digest: [0x31; 32],
                 slot: slot(applied + 1),
                 header: coven_format::sequence::SlotHeader {
@@ -133,7 +133,7 @@ pub async fn publish_with(
                     author,
                     after: applied,
                 },
-                content: coven_database_domains::SlotContent::Writes {
+                content: coven_database_transactions::SlotContent::Writes {
                     size: 1,
                     writes: records.into_iter().map(|r| stream(r.into())).collect(),
                 },
@@ -177,7 +177,7 @@ impl StoreDatabase {
         let author =
             state.devices.get(&device).map_or_else(|| crate::test_support::member(1), |d| d.member);
         self.apply_slot::<crate::test_support::pending::Record, _, _>(
-            coven_database_domains::IncomingSlot {
+            coven_database_transactions::IncomingSlot {
                 digest: [0x31; 32],
                 slot,
                 header: coven_format::sequence::SlotHeader {
@@ -186,7 +186,7 @@ impl StoreDatabase {
                     author,
                     after: slot.get() - 1,
                 },
-                content: coven_database_domains::SlotContent::Writes {
+                content: coven_database_transactions::SlotContent::Writes {
                     size: 1,
                     writes: vec![write],
                 },
@@ -217,7 +217,7 @@ impl StoreDatabase {
         let slot =
             boundary.as_ref().map_or(slot(applied + 1), coven_database_base::Boundary::entry);
         self.apply_slot::<crate::test_support::pending::Record, std::io::Empty, _>(
-            coven_database_domains::IncomingSlot {
+            coven_database_transactions::IncomingSlot {
                 digest: [0x31; 32],
                 slot,
                 header: coven_format::sequence::SlotHeader {
@@ -226,9 +226,9 @@ impl StoreDatabase {
                     author: crate::test_support::member(1),
                     after: slot.get() - 1,
                 },
-                content: coven_database_domains::SlotContent::Admin {
+                content: coven_database_transactions::SlotContent::Admin {
                     original: admin_original(slot, &change),
-                    effect: Some(coven_database_domains::AdminEffect {
+                    effect: Some(coven_database_transactions::AdminEffect {
                         change,
                         state,
                         boundary,
@@ -334,7 +334,7 @@ pub async fn reload<R: std::io::Read, W>(
     )>,
     writes: Vec<DownloadedWriteStream<W>>,
     authorship: std::sync::Arc<dyn coven_database_domains::Authorship>,
-) -> coven_database_domains::SnapshotReload<crate::SnapshotStaging, DownloadedWriteStream<W>> {
+) -> coven_database_transactions::SnapshotReload<crate::SnapshotStaging, DownloadedWriteStream<W>> {
     let mut staged = Vec::new();
     for (id, prefix, input, author) in snapshots {
         let covers = prefix.covers;
@@ -346,7 +346,7 @@ pub async fn reload<R: std::io::Read, W>(
         (
             coven_database_base::sequence::applied(db).unwrap(),
             coven_database_domains::store::store_state_tables::read(db).unwrap(),
-            coven_database_domains::slots::write_boundary::selected(db)
+            coven_database_transactions::slots::write_boundary::selected(db)
                 .unwrap()
                 .into_iter()
                 .filter_map(|boundary| {
@@ -357,7 +357,7 @@ pub async fn reload<R: std::io::Read, W>(
                             |r| r.get::<_, Option<Vec<u8>>>(0),
                         )
                         .unwrap();
-                    included.map(|included| coven_database_domains::BoundaryCoverage {
+                    included.map(|included| coven_database_transactions::BoundaryCoverage {
                         boundary,
                         included: coven_database_base::write_encoding::counter(included).unwrap(),
                     })
@@ -375,7 +375,7 @@ pub async fn reload<R: std::io::Read, W>(
         .map(|(i, write)| {
             let slot = slot(first + i as u64 + 1);
             let device = write.header.header.position.device;
-            coven_database_domains::IncomingSlot {
+            coven_database_transactions::IncomingSlot {
                 digest: [0x31; 32],
                 slot,
                 header: coven_format::sequence::SlotHeader {
@@ -387,17 +387,17 @@ pub async fn reload<R: std::io::Read, W>(
                         .map_or(crate::test_support::member(1), |d| d.member),
                     after: slot.get() - 1,
                 },
-                content: coven_database_domains::SlotContent::Writes {
+                content: coven_database_transactions::SlotContent::Writes {
                     size: 1,
                     writes: vec![write],
                 },
             }
         })
         .collect();
-    coven_database_domains::SnapshotReload {
+    coven_database_transactions::SnapshotReload {
         snapshots: staged
             .into_iter()
-            .map(|(id, _, input, author)| coven_database_domains::SnapshotSource::Stored {
+            .map(|(id, _, input, author)| coven_database_transactions::SnapshotSource::Stored {
                 id,
                 input,
                 author,

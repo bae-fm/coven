@@ -1,0 +1,328 @@
+//! Install prepared records with row replacement and local replay in one commit.
+
+use coven_database_domains::staging::snapshot_layout::SnapshotLayout;
+use coven_database_domains::history::snapshot_metadata::SnapshotMetadata;
+use coven_database_domains::history::snapshot_metadata::STAGED_WRITES;
+use crate::snapshots::snapshot_preparation::PreparedSnapshot;
+use coven_database_base::snapshot_error::{invalid, SnapshotError};
+use coven_database_base::sqlite::StoreSql;
+use coven_database_base::store_call::StoreCall;
+use coven_database_base::write_schema::WriteSchema;
+use coven_database_base::{DbError, LoadStep};
+use coven_format::snapshot::{section, SnapshotHeader, SnapshotRecord};
+use coven_foundation::progress::ProgressReport;
+use sqlive::rusqlite::params;
+use std::collections::{BTreeMap, BTreeSet};
+
+/// A circle installed from this device's own rebuild of it (§18.3).
+pub struct Rebuilt<'a> {
+    /// The circle.
+    pub circle: coven_merge::Audience,
+    /// The device's migration marker its rebuild ran under.
+    pub marker: coven_merge::WriteId,
+    /// How the device journals the raises of its captures.
+    pub operation: Option<&'a crate::migrations::migration::MigrationOperation>,
+}
+
+/// Load an audience's snapshot and apply what follows it.
+pub fn load<P: coven_database_base::PendingValue>(
+    database: &mut StoreSql,
+    call: &StoreCall<'_>,
+    before: &StoreSql,
+    before_call: &StoreCall<'_>,
+    schema: &WriteSchema,
+    reload: crate::SnapshotReload<PreparedSnapshot<'_>, crate::slots::download_stream::PreparedWrite<'_>>,
+    files: &crate::local::file_write::WriteFiles<'_>,
+    progress: &mut ProgressReport<LoadStep>,
+    rebuilding: Option<coven_database_base::snapshot_coverage::Rebuilding>,
+    joining: Option<&crate::local::joining_write::JoiningHook>,
+    now: std::time::SystemTime,
+    rebuilt: Option<Rebuilt<'_>>,
+) -> Result<Vec<crate::LoadedSnapshot>, DbError> {
+    // A load that brings the state registering this device runs the app's
+    // joining write in the same transaction (§13.2).
+    let registering =
+        crate::local::joining_write::owed(database, call, joining, &reload.state, schema, now, files)?;
+    crate::local::local_write::stream_registering(database, call, files, registering, |database| {
+        let files = &crate::local::file_write::FileWrite::new(database, call, files);
+        let crate::SnapshotReload {
+            snapshots,
+            slots,
+            target,
+            state,
+            provider_access,
+            cutoffs,
+            boundaries,
+            operation,
+            rebuilds,
+            authorship: _,
+        } = reload;
+        let current = coven_database_base::sequence::applied(database)?;
+        if target < current {
+            return Err(invalid("reload target precedes committed applied slot"));
+        }
+        call.set_reset_change(Some(coven_database_base::store_call::ResetChange::Slot(target)));
+        coven_database_domains::store::store_state_tables::replace(database, &state)?;
+        coven_database_domains::sending::provider_access::adopt::<P>(database, call, &provider_access)?;
+        if cutoffs.iter().any(|(slot, _)| slot.get() > target) {
+            return Err(invalid("cut-off exceeds reload target"));
+        }
+        coven_database_base::sequence::replace_cutoffs(database, cutoffs)?;
+        let resets = crate::slots::write_boundary::replace(database, boundaries)?;
+        if !resets.is_empty() {
+            coven_database_base::pending::reset(database)?;
+        }
+        let mut coverage = match rebuilding {
+            Some(rebuilding) => {
+                coven_database_base::snapshot_coverage::SnapshotCoverage::rebuilding(
+                    target, rebuilding,
+                )
+            }
+            None => coven_database_base::snapshot_coverage::SnapshotCoverage::new(target),
+        };
+        coven_database_domains::staging::staged_rows::begin(database)?;
+        let mut touched = coven_database_domains::history::published::restore(database, call, schema)?;
+        coven_database_domains::history::snapshot_state::create_tables(database)?;
+        crate::snapshots::snapshot_install::create_tables(database, schema)?;
+        let mut loaded = Vec::new();
+        let mut selected = BTreeSet::new();
+        let stored = snapshots
+            .iter()
+            .filter(|source| matches!(source, crate::SnapshotSource::Stored { .. }))
+            .count();
+        begin_installing(schema, stored, progress);
+        for source in snapshots {
+            match source {
+                crate::SnapshotSource::Current(audience) => {
+                    coverage.loaded(audience, current)?;
+                }
+                crate::SnapshotSource::Stored { id, input, author } => {
+                    if !selected.insert(id.audience.clone()) {
+                        return Err(invalid("reload repeats an audience"));
+                    }
+                    let header = read(database, call, schema, input, Some(author), progress)
+                        .map_err(|error| SnapshotError::Body {
+                            snapshot: id.clone(),
+                            error: Box::new(error),
+                            staged: None,
+                        })?;
+                    coven_database_domains::staging::staged_rows::replace(database, &id.audience)?;
+                    let files = crate::snapshots::file_candidates::snapshot_references(
+                        database,
+                        schema,
+                        &id.audience,
+                    )?;
+                    coverage.loaded(id.audience.clone(), header.covers)?;
+                    crate::migrations::raise_capture::loaded(database, &id.audience, header.schema_version)?;
+                    coven_database_base::migration_records::forget_audience(
+                        database,
+                        &id.audience,
+                    )?;
+                    loaded.push(crate::LoadedSnapshot { id, files });
+                }
+                crate::SnapshotSource::Empty(audience, covers) => {
+                    if !selected.insert(audience.clone()) {
+                        return Err(invalid("reload repeats an audience"));
+                    }
+                    coven_database_domains::history::snapshot_state::begin(database, &audience)?;
+                    coven_database_domains::store::ownership::clear_audience(database, &audience)?;
+                    coven_database_domains::staging::staged_rows::replace(database, &audience)?;
+                    coverage.loaded(audience, covers)?;
+                }
+            }
+        }
+        for (_, covers) in &rebuilds {
+            coverage.gated(*covers)?;
+        }
+        // A published row the reload replaces is read from its snapshot now.
+        for audience in &selected {
+            database
+                .execute("DELETE FROM temp._coven_download_rows WHERE audience=?1", [audience])?;
+        }
+        coven_database_domains::history::snapshot_state::drop_tables(database)?;
+        crate::snapshots::snapshot_writes::apply::<P>(database, call, schema, slots, &coverage, progress)?;
+        for audience in &selected {
+            coven_database_base::reload_gate::clear_reload(database, audience)?;
+        }
+        if !rebuilds.is_empty() {
+            let gated: Vec<_> = rebuilds.into_iter().map(|(audience, _)| audience).collect();
+            crate::migrations::rebuild_wait::begin::<P>(database, call, schema, now, &gated)?;
+        }
+        if let Some(rebuilt) = rebuilt {
+            if !selected.contains(&rebuilt.circle) {
+                return Err(invalid("a rebuilt circle is loaded from its rebuild"));
+            }
+            crate::migrations::raise_capture::capture_rebuilt(
+                database,
+                call,
+                &rebuilt.circle,
+                rebuilt.marker,
+                rebuilt.operation,
+            )?;
+        }
+        // The removal rules run only where they can reach; every other
+        // installed row shows its merged values (§8.4).
+        let deleted = coven_database_domains::store::store_state_tables::deleted_circles(database)?;
+        touched.extend(crate::snapshots::snapshot_conflicts::rows(database, schema, &deleted)?);
+        crate::slots::queued_writes::overlay(
+            database,
+            call,
+            schema,
+            &mut touched,
+            crate::slots::queued_writes::Refold::Whole,
+        )?;
+        let region = crate::slots::download_stage::rules(
+            database,
+            call,
+            before,
+            before_call,
+            schema,
+            &deleted,
+            touched,
+        )?;
+        crate::snapshots::snapshot_materialize::materialize(database, schema, &region, files)?;
+        files.retain_rows(
+            region.into_iter().map(|row| (row.table, row.key)).collect(),
+            &coven_database_domains::merge::file_protection::Merged::new(),
+        )?;
+        crate::slots::download_stage::finish(database)?;
+        crate::snapshots::snapshot_install::drop_tables(database, schema)?;
+        coven_database_base::pending::clear_covered_slots(database)?;
+        // A reload skips the slots it replaces, and with them any change that
+        // named a candidate's path and left it unnamed again, so every
+        // candidate counts from the reload's target (§17.10).
+        crate::snapshots::file_candidates::count_candidates_from(database, target)?;
+        files.before_commit()?;
+        if let Some(operation) = operation {
+            coven_database_domains::sending::operation::advance(database, &operation)?;
+        }
+        coven_database_domains::sending::operation::end_on_stop(database)?;
+        Ok((loaded, true))
+    })
+}
+
+/// Begin the `Installing` step for `stored` snapshots, each counting every
+/// table once in each of installing's passes, when there are any (§13.4).
+pub fn begin_installing(
+    schema: &WriteSchema,
+    stored: usize,
+    progress: &mut ProgressReport<LoadStep>,
+) {
+    let tables = SnapshotLayout::new(schema).tables.len() as u64;
+    let passes = stored as u64 * tables * crate::snapshots::snapshot_install::TABLE_PASSES;
+    if passes > 0 {
+        progress.begin(LoadStep::Installing, passes);
+    }
+}
+
+/// Install one staged snapshot's rows, counting each table once in each
+/// pass toward the `Installing` step `progress` is on.
+pub fn read(
+    database: &StoreSql,
+    call: &StoreCall<'_>,
+    schema: &WriteSchema,
+    mut prepared: PreparedSnapshot<'_>,
+    author: Option<coven_foundation::id_source::MemberId>,
+    progress: &mut ProgressReport<LoadStep>,
+) -> Result<SnapshotHeader, DbError> {
+    let header = prepared.header().clone();
+    let expected = &header.id;
+    let audience = &expected.audience;
+    let layout = SnapshotLayout::new(schema);
+    coven_database_domains::history::snapshot_state::begin(database, audience)?;
+    coven_database_domains::store::ownership::clear_audience(database, audience)?;
+    let metadata = SnapshotMetadata::new(database);
+    prepared.each(
+        &format!("{STAGED_WRITES} ORDER BY device,number"),
+        [prepared.staging()],
+        |r| metadata.put(&coven_database_domains::history::snapshot_metadata::applied(r)?),
+    )?;
+    prepared.each(
+        &format!(
+            "SELECT table_name,column_name FROM {} ORDER BY table_name,column_name",
+            prepared.table("columns")
+        ),
+        [],
+        |r| {
+            let (table, column): (String, String) = (r.get(0)?, r.get(1)?);
+            // A synced column is registered; any other column can be
+            // named only by frozen losses, which keep dropped columns.
+            let synced = schema.declarations.iter().any(|declaration| declaration.name == table)
+                && schema.table(&table).columns.iter().any(|c| c.name == column);
+            if !synced {
+                coven_database_base::row_queries::frozen_column(database, &table, &column)?;
+            }
+            database.execute(
+                "INSERT INTO temp._coven_snapshot_columns(table_name,column_name) VALUES(?1,?2)",
+                params![table, column],
+            )?;
+            Ok(())
+        },
+    )?;
+    crate::snapshots::snapshot_install::copy_rows(database, &prepared, &layout, progress)?;
+    prepared.refuse(section::MERGE)?;
+    crate::snapshots::snapshot_install::persist_rows(database, call, &layout, audience, progress)?;
+    let mut loss_state = None;
+    prepared.frames(section::LOSS..=section::LOSS, &metadata, |record| match record {
+        SnapshotRecord::Loss(loss) => {
+            coven_database_domains::history::snapshot_state::loss(database, call, schema, loss, &metadata, &mut loss_state)
+        }
+        _ => Err(invalid("staged loss section holds another record")),
+    })?;
+    prepared.refuse(section::AUTHORED)?;
+    crate::snapshots::snapshot_install::sources(database, &prepared, audience)?;
+    prepared.refuse(section::CREATION)?;
+    crate::snapshots::snapshot_install::creations(database, &prepared)?;
+    let mut authenticated = BTreeMap::new();
+    prepared.frames(section::EVIDENCE..=section::CLAIM, &metadata, |record| {
+        match record {
+            SnapshotRecord::Evidence(evidence) => {
+                coven_database_domains::history::authorship::load(
+                    database,
+                    call,
+                    audience,
+                    &evidence.original,
+                    &evidence.verified,
+                )?;
+                authenticated.insert(evidence.original.write, evidence.verified);
+            }
+            SnapshotRecord::Admin(original) => {
+                crate::slots::sequence_apply::retain(database, "admin", &original)?
+            }
+            SnapshotRecord::KeyCopy(original) => {
+                crate::slots::sequence_apply::retain(database, "key", &original)?
+            }
+            SnapshotRecord::Announcement(original) => {
+                crate::slots::sequence_apply::retain(database, "announcement", &original)?
+            }
+            SnapshotRecord::Claim(claim) => {
+                coven_database_base::sequence::note_record(database, &claim, header.covers)?;
+            }
+            _ => return Err(invalid("staged history section holds another record")),
+        }
+        Ok(())
+    })?;
+    coven_database_domains::history::write_sources::forget_own_migration(
+        database,
+        call,
+        audience,
+        |write| metadata.covers(write),
+        header.schema_version,
+        |write, audience, table, key| {
+            crate::snapshots::snapshot_install::carried(database, write, audience, table, key)
+        },
+    )?;
+    crate::snapshots::snapshot_install::finish(database, &layout, audience, progress)?;
+    coven_database_domains::history::authorship::check(
+        database,
+        call,
+        schema,
+        audience,
+        coven_database_domains::history::authorship::Author { device: expected.device, member: author },
+        &authenticated,
+    )?;
+    database.batch(
+        "DELETE FROM temp._coven_snapshot_writes; DELETE FROM temp._coven_snapshot_columns",
+    )?;
+    Ok(header)
+}

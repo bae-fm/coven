@@ -135,8 +135,8 @@ pub async fn remote_write_stamped_earlier(
 ) {
     let row = database.inspect_writer_schema(|db, call, schema| {
         let app = coven_database_base::write_rows::AppView::after(db, schema);
-        let store = coven_database_domains::merge_store::MergeStore::new(db, call, &app);
-        coven_database_domains::write_sources::authored(db, call, &store, row.row, row.change)
+        let store = coven_database_domains::merge::merge_store::MergeStore::new(db, call, &app);
+        coven_database_domains::history::write_sources::authored(db, call, &store, row.row, row.change)
             .unwrap()
     });
     assert_eq!(
@@ -167,8 +167,8 @@ async fn try_remote_write(
 ) -> Result<coven_database_base::ApplyOutcome, DbError> {
     let row = database.inspect_writer_schema(|db, call, schema| {
         let app = coven_database_base::write_rows::AppView::after(db, schema);
-        let store = coven_database_domains::merge_store::MergeStore::new(db, call, &app);
-        coven_database_domains::write_sources::authored(db, call, &store, row.row, row.change)
+        let store = coven_database_domains::merge::merge_store::MergeStore::new(db, call, &app);
+        coven_database_domains::history::write_sources::authored(db, call, &store, row.row, row.change)
             .unwrap()
     });
     deliver(database, row, schema_version, count_queue).await
@@ -195,17 +195,17 @@ pub async fn remote_update_concurrent_with_queue(
         .collect();
     let row = change_from(&counted, table, id, changes);
     let row = database.inspect_writer_schema(|db, call, schema| {
-        let state = match coven_database_domains::published::kept_state(db, &row.row).unwrap() {
+        let state = match coven_database_domains::history::published::kept_state(db, &row.row).unwrap() {
             Some(state) => state,
             None => {
                 let app = coven_database_base::write_rows::AppView::after(db, schema);
-                coven_database_domains::merge_store::MergeStore::new(db, call, &app)
+                coven_database_domains::merge::merge_store::MergeStore::new(db, call, &app)
                     .row(&row.row)
                     .unwrap()
                     .state
             }
         };
-        coven_database_domains::write_sources::authored_over(db, call, state, row.change).unwrap()
+        coven_database_domains::history::write_sources::authored_over(db, call, state, row.change).unwrap()
     });
     assert_eq!(
         deliver(database, row, None, false).await.unwrap(),
@@ -310,7 +310,7 @@ pub fn contents(
 pub fn applied(database: &crate::StoreDatabase, stamp: coven_merge::Timestamp, number: u64) {
     database.inspect_writer(|db, _| {
         let slot = coven_database_base::sequence::applied(db).unwrap() + 1;
-        coven_database_domains::write_commit::record_write(
+        coven_database_domains::merge::write_commit::record_write(
             db,
             &coven_format::merge_fields::encode_timestamp(&stamp).unwrap(),
             number,

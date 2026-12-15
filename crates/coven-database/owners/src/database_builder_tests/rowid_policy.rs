@@ -10,7 +10,7 @@ async fn every_connection_keeps_its_rowid_guards_under_the_apps_settings() {
     let store = TestStore::new();
     let mut migrations = notes_migrations();
     // A local table whose declared `rowid` column hides SQLite's own rowid.
-    migrations.push(coven_database_domains::Migration::addition(
+    migrations.push(coven_database_transactions::Migration::addition(
         2,
         "shadowed",
         "CREATE TABLE shadowed(id TEXT NOT NULL PRIMARY KEY, rowid INTEGER)",

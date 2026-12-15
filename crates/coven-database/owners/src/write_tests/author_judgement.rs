@@ -577,8 +577,8 @@ async fn dismissing_a_frozen_loss_rewrites_no_row() {
         .builder(
             tables(),
             vec![
-                coven_database_domains::Migration::addition(1, "schema", LABELS),
-                coven_database_domains::Migration::breaking(
+                coven_database_transactions::Migration::addition(1, "schema", LABELS),
+                coven_database_transactions::Migration::breaking(
                     2,
                     "drop note",
                     "ALTER TABLE labels DROP COLUMN note",

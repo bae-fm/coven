@@ -4,7 +4,7 @@ use crate::write::tests::{count, notes, sql, NOTES};
 use crate::StoreDatabase;
 use coven_database_base::DbError;
 use coven_database_base::{MigrationChange, RowIdentity, SyncedTable};
-use coven_database_domains::Migration;
+use coven_database_transactions::Migration;
 use coven_format::write::WriteDisposition;
 use std::collections::BTreeMap;
 
@@ -845,7 +845,7 @@ async fn a_migration_writing_an_indexs_own_table_fails() {
     let error = crate::test_support::TestStore::new()
         .builder(
             vec![],
-            vec![coven_database_domains::Migration::addition(
+            vec![coven_database_transactions::Migration::addition(
                 1,
                 "index",
                 "CREATE VIRTUAL TABLE note_search USING fts5(title);

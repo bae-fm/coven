@@ -10,7 +10,7 @@ use crate::test_support::TestStore;
 use crate::test_utils::tests::{run_lean, Generator};
 use crate::StoreDatabase;
 use coven_database_base::{RowIdentity, SyncedTable};
-use coven_database_domains::Migration;
+use coven_database_transactions::Migration;
 use coven_format::loss::{Loss, LossCause, LossValues};
 use coven_format::value::Value as Scalar;
 use coven_merge::{Audience, ColumnValue, Operation, Rule};

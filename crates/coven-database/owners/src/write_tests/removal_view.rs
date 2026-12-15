@@ -28,7 +28,7 @@ async fn stale_references_are_judged_as_one_null_substitution() {
         let open = |store: &TestStore| {
             store.builder(
                 tables(),
-                vec![coven_database_domains::Migration::addition_with(1, "parents", {
+                vec![coven_database_transactions::Migration::addition_with(1, "parents", {
                     let schema = schema.clone();
                     move |sql| {
                         sql.execute_batch(&schema)?;

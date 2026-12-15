@@ -1,7 +1,7 @@
 use crate::test_support::TestStore;
 use crate::test_utils::{notes_migrations, notes_tables};
 use coven_database_base::DbError;
-use coven_database_domains::Migration;
+use coven_database_transactions::Migration;
 use std::io::{Read, Seek, SeekFrom, Write};
 
 /// The notes table, and a device-local table whose rows coven copies

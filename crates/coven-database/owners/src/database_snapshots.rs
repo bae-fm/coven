@@ -119,16 +119,16 @@ impl StoreDatabase {
                         let writer = &db;
                         let schema = &inner.access.write_schema;
                         coven_database_domains::history::snapshot_state::create_tables(writer)?;
-                        coven_database_domains::snapshots::snapshot_install::create_tables(writer, schema)?;
+                        coven_database_transactions::snapshots::snapshot_install::create_tables(writer, schema)?;
                         // Validating runs installing's passes where no
                         // host draws them.
                         let mut progress = ProgressReport::unwatched(inner.clock.clone());
-                        coven_database_domains::snapshots::snapshot_load::begin_installing(
+                        coven_database_transactions::snapshots::snapshot_load::begin_installing(
                             schema,
                             1,
                             &mut progress,
                         );
-                        coven_database_domains::snapshots::snapshot_load::read(
+                        coven_database_transactions::snapshots::snapshot_load::read(
                             writer,
                             call,
                             schema,
@@ -137,7 +137,7 @@ impl StoreDatabase {
                             &mut progress,
                         )
                         .map_err(&body)?;
-                        coven_database_domains::snapshots::file_candidates::snapshot_references(
+                        coven_database_transactions::snapshots::file_candidates::snapshot_references(
                             writer,
                             schema,
                             &id.audience,
@@ -162,7 +162,7 @@ impl StoreDatabase {
         id: coven_format::admin::SnapshotId,
         begin: B,
         emit: F,
-    ) -> Result<u32, coven_database_domains::SnapshotWriteError<E>>
+    ) -> Result<u32, coven_database_transactions::SnapshotWriteError<E>>
     where
         B: FnOnce(&coven_format::snapshot::SnapshotHeader) -> Result<(), E> + Send + 'static,
         F: FnMut(Vec<u8>) -> Result<(), E> + Send + 'static,
@@ -172,7 +172,7 @@ impl StoreDatabase {
             inner.access.with_committed(|reader, call| {
                 // In the transaction that reads the schema version the
                 // snapshot is written at.
-                if coven_database_domains::migrations::raise_capture::provisional(reader)?
+                if coven_database_transactions::migrations::raise_capture::provisional(reader)?
                     .iter()
                     .any(|(audience, _, _)| *audience == id.audience)
                 {
@@ -182,7 +182,7 @@ impl StoreDatabase {
                     reader,
                     &inner.access.write_schema,
                 )?;
-                coven_database_domains::snapshots::snapshot_write::write(
+                coven_database_transactions::snapshots::snapshot_write::write(
                     reader,
                     call,
                     &inner.access.write_schema,
@@ -203,7 +203,7 @@ impl StoreDatabase {
         id: coven_format::admin::SnapshotId,
         begin: B,
         emit: F,
-    ) -> Result<u32, coven_database_domains::SnapshotWriteError<E>>
+    ) -> Result<u32, coven_database_transactions::SnapshotWriteError<E>>
     where
         B: FnOnce(&coven_format::snapshot::SnapshotHeader) -> Result<(), E> + Send + 'static,
         F: FnMut(Vec<u8>) -> Result<(), E> + Send + 'static,
@@ -215,7 +215,7 @@ impl StoreDatabase {
                     reader,
                     &inner.access.write_schema,
                 )?;
-                coven_database_domains::snapshots::snapshot_write::write(
+                coven_database_transactions::snapshots::snapshot_write::write(
                     reader,
                     call,
                     &inner.access.write_schema,
@@ -243,10 +243,10 @@ impl StoreDatabase {
     /// one per audience this device read then (§18.3, §11.5).
     pub async fn raise_captures(
         &self,
-    ) -> Result<Vec<coven_database_domains::RaiseCapture>, DbError> {
+    ) -> Result<Vec<coven_database_transactions::RaiseCapture>, DbError> {
         self.call(move |inner| {
             inner.access.with_reader(|reader, _| {
-                coven_database_domains::migrations::raise_capture::captures(reader, inner.access.device)
+                coven_database_transactions::migrations::raise_capture::captures(reader, inner.access.device)
             })
         })
         .await
@@ -261,12 +261,12 @@ impl StoreDatabase {
         &self,
         audience: coven_merge::Audience,
         version: u32,
-    ) -> Result<Option<coven_database_domains::RaiseCapture>, DbError> {
+    ) -> Result<Option<coven_database_transactions::RaiseCapture>, DbError> {
         self.call(move |inner| {
             let device = inner.access.device;
             inner.access.with_writer(|writer, _| {
                 writer.transaction(|writer| {
-                    coven_database_domains::migrations::raise_capture::prepare(
+                    coven_database_transactions::migrations::raise_capture::prepare(
                         writer,
                         &inner.access.write_schema,
                         device,
@@ -303,7 +303,7 @@ impl StoreDatabase {
         version: u32,
         begin: B,
         emit: F,
-    ) -> Result<u32, coven_database_domains::SnapshotWriteError<E>>
+    ) -> Result<u32, coven_database_transactions::SnapshotWriteError<E>>
     where
         B: FnOnce(&coven_format::snapshot::SnapshotHeader) -> Result<(), E> + Send + 'static,
         F: FnMut(Vec<u8>) -> Result<(), E> + Send + 'static,
@@ -315,8 +315,8 @@ impl StoreDatabase {
                     reader,
                     &inner.access.write_schema,
                 )?;
-                coven_database_domains::migrations::raise_capture::check(reader, &id, version)?;
-                coven_database_domains::snapshots::snapshot_write::write(
+                coven_database_transactions::migrations::raise_capture::check(reader, &id, version)?;
+                coven_database_transactions::snapshots::snapshot_write::write(
                     reader,
                     call,
                     &inner.access.write_schema,
@@ -338,7 +338,7 @@ impl StoreDatabase {
         self.call(move |inner| {
             inner.access.with_writer(|writer, _| {
                 writer.transaction(|writer| {
-                    coven_database_domains::migrations::raise_capture::discard(writer, &audience, version)
+                    coven_database_transactions::migrations::raise_capture::discard(writer, &audience, version)
                 })
             })
         })
@@ -365,12 +365,12 @@ impl StoreDatabase {
     /// steps as they run (§13.4).
     pub async fn load_snapshots<P: coven_database_base::PendingValue, W>(
         &self,
-        reload: coven_database_domains::SnapshotReload<
+        reload: coven_database_transactions::SnapshotReload<
             crate::SnapshotStaging,
-            coven_database_domains::DownloadedWriteStream<W>,
+            coven_database_transactions::DownloadedWriteStream<W>,
         >,
         progress: Option<ProgressReport<coven_database_base::LoadStep>>,
-    ) -> Result<Vec<coven_database_domains::LoadedSnapshot>, DbError>
+    ) -> Result<Vec<coven_database_transactions::LoadedSnapshot>, DbError>
     where
         W: std::io::Read + Send + 'static,
     {
@@ -384,13 +384,13 @@ impl StoreDatabase {
     /// input whose `circle` start is the stored snapshot the rebuild exported.
     pub async fn install_rebuilt<P: coven_database_base::PendingValue, W>(
         &self,
-        reload: coven_database_domains::SnapshotReload<
+        reload: coven_database_transactions::SnapshotReload<
             crate::SnapshotStaging,
-            coven_database_domains::DownloadedWriteStream<W>,
+            coven_database_transactions::DownloadedWriteStream<W>,
         >,
         circle: coven_merge::Audience,
         marker: coven_merge::WriteId,
-    ) -> Result<Vec<coven_database_domains::LoadedSnapshot>, DbError>
+    ) -> Result<Vec<coven_database_transactions::LoadedSnapshot>, DbError>
     where
         W: std::io::Read + Send + 'static,
     {
@@ -403,36 +403,36 @@ impl StoreDatabase {
     /// lost value, not waited for (§18.3).
     pub(crate) async fn load_through<P: coven_database_base::PendingValue, W>(
         &self,
-        reload: coven_database_domains::SnapshotReload<
+        reload: coven_database_transactions::SnapshotReload<
             crate::SnapshotStaging,
-            coven_database_domains::DownloadedWriteStream<W>,
+            coven_database_transactions::DownloadedWriteStream<W>,
         >,
         progress: Option<ProgressReport<coven_database_base::LoadStep>>,
         rebuilding: Option<coven_database_base::snapshot_coverage::Rebuilding>,
         rebuilt: Option<(coven_merge::Audience, coven_merge::WriteId)>,
-    ) -> Result<Vec<coven_database_domains::LoadedSnapshot>, DbError>
+    ) -> Result<Vec<coven_database_transactions::LoadedSnapshot>, DbError>
     where
         W: std::io::Read + Send + 'static,
     {
         // Each stored source names its staging by its place among them.
         let mut stagings = Vec::new();
-        let sources: Vec<coven_database_domains::SnapshotSource<usize>> = reload
+        let sources: Vec<coven_database_transactions::SnapshotSource<usize>> = reload
             .snapshots
             .into_iter()
             .map(|source| match source {
-                coven_database_domains::SnapshotSource::Stored { id, input, author } => {
+                coven_database_transactions::SnapshotSource::Stored { id, input, author } => {
                     stagings.push(input);
-                    coven_database_domains::SnapshotSource::Stored {
+                    coven_database_transactions::SnapshotSource::Stored {
                         id,
                         input: stagings.len() - 1,
                         author,
                     }
                 }
-                coven_database_domains::SnapshotSource::Empty(audience, covers) => {
-                    coven_database_domains::SnapshotSource::Empty(audience, covers)
+                coven_database_transactions::SnapshotSource::Empty(audience, covers) => {
+                    coven_database_transactions::SnapshotSource::Empty(audience, covers)
                 }
-                coven_database_domains::SnapshotSource::Current(audience) => {
-                    coven_database_domains::SnapshotSource::Current(audience)
+                coven_database_transactions::SnapshotSource::Current(audience) => {
+                    coven_database_transactions::SnapshotSource::Current(audience)
                 }
             })
             .collect();
@@ -449,7 +449,7 @@ impl StoreDatabase {
                     .into_iter()
                     .map(|source| {
                         Ok(match source {
-                            coven_database_domains::SnapshotSource::Stored {
+                            coven_database_transactions::SnapshotSource::Stored {
                                 id,
                                 input,
                                 author,
@@ -466,18 +466,18 @@ impl StoreDatabase {
                                         staged: None,
                                     }
                                 })?;
-                                coven_database_domains::SnapshotSource::Stored { id, input, author }
+                                coven_database_transactions::SnapshotSource::Stored { id, input, author }
                             }
-                            coven_database_domains::SnapshotSource::Empty(audience, covers) => {
-                                coven_database_domains::SnapshotSource::Empty(audience, covers)
+                            coven_database_transactions::SnapshotSource::Empty(audience, covers) => {
+                                coven_database_transactions::SnapshotSource::Empty(audience, covers)
                             }
-                            coven_database_domains::SnapshotSource::Current(audience) => {
-                                coven_database_domains::SnapshotSource::Current(audience)
+                            coven_database_transactions::SnapshotSource::Current(audience) => {
+                                coven_database_transactions::SnapshotSource::Current(audience)
                             }
                         })
                     })
                     .collect::<Result<_, DbError>>()?;
-                let reload = coven_database_domains::SnapshotReload {
+                let reload = coven_database_transactions::SnapshotReload {
                     slots: reload
                         .slots
                         .into_iter()
@@ -507,7 +507,7 @@ impl StoreDatabase {
                                     reader,
                                     &inner.access.write_schema,
                                 )?;
-                                coven_database_domains::snapshots::snapshot_load::load::<P>(
+                                coven_database_transactions::snapshots::snapshot_load::load::<P>(
                                     writer,
                                     call,
                                     reader,
@@ -520,7 +520,7 @@ impl StoreDatabase {
                                     inner.joining_write.as_deref(),
                                     inner.clock.now(),
                                     rebuilt.map(|(circle, marker)| {
-                                        coven_database_domains::snapshots::snapshot_load::Rebuilt {
+                                        coven_database_transactions::snapshots::snapshot_load::Rebuilt {
                                             circle,
                                             marker,
                                             operation: inner.raise_operation.as_deref(),

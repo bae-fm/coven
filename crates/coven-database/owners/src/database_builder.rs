@@ -10,7 +10,7 @@ use std::num::NonZeroUsize;
 const READERS: NonZeroUsize = NonZeroUsize::new(4).expect("four is not zero");
 
 use coven_database_base::{AutoVacuum, OpenError, OpenStep};
-use coven_database_domains::migrations::migration::MigrationOperation;
+use coven_database_transactions::migrations::migration::MigrationOperation;
 use coven_database_domains::NewOperation;
 use coven_foundation::progress::{ProgressChannel, ProgressReport, ProgressWatch};
 
@@ -37,9 +37,9 @@ pub struct DatabaseBuilder {
     namespaces: Vec<coven_database_base::Namespace>,
     migrations: Option<Vec<Migration>>,
     migration_operation: Option<Box<MigrationOperation>>,
-    joining_write: Option<Box<coven_database_domains::local::joining_write::JoiningHook>>,
+    joining_write: Option<Box<coven_database_transactions::local::joining_write::JoiningHook>>,
     before_commit: coven_database_domains::sql::before_commit::BeforeCommits,
-    installation: coven_database_domains::migrations::migration_run::Installation,
+    installation: coven_database_transactions::migrations::migration_run::Installation,
     clock: Option<ClockRef>,
     ids: Option<IdSourceRef>,
     sqlite: coven_database_base::SqliteSettings,
@@ -68,7 +68,7 @@ impl DatabaseBuilder {
             migration_operation: None,
             joining_write: None,
             before_commit: Default::default(),
-            installation: coven_database_domains::migrations::migration_run::Installation::Own,
+            installation: coven_database_transactions::migrations::migration_run::Installation::Own,
             clock: None,
             ids: None,
             sqlite: coven_database_base::SqliteSettings::default(),
@@ -127,7 +127,7 @@ impl DatabaseBuilder {
     /// write, since the device isn't registered yet and the load replaces
     /// what they changed (§18.4).
     pub fn loading_store(mut self) -> Self {
-        self.installation = coven_database_domains::migrations::migration_run::Installation::Loading;
+        self.installation = coven_database_transactions::migrations::migration_run::Installation::Loading;
         self
     }
 
@@ -135,7 +135,7 @@ impl DatabaseBuilder {
     /// breaking migration writes are made under `header`, the migration write
     /// the device's real database queued for the rebuild (§18.3).
     pub(crate) fn rebuilding(mut self, header: coven_format::write::WriteHeader) -> Self {
-        self.installation = coven_database_domains::migrations::migration_run::Installation::Rebuilding(header);
+        self.installation = coven_database_transactions::migrations::migration_run::Installation::Rebuilding(header);
         self
     }
 
@@ -158,8 +158,8 @@ impl DatabaseBuilder {
     pub fn joining_write<F>(mut self, write: F) -> Self
     where
         F: Fn(
-                &coven_database_domains::JoiningWrite<'_>,
-                &coven_database_domains::Joining,
+                &coven_database_transactions::JoiningWrite<'_>,
+                &coven_database_transactions::Joining,
             ) -> Result<(), DbError>
             + Send
             + Sync
@@ -389,22 +389,22 @@ impl DatabaseBuilder {
                     "preparing the schema and running migrations",
                 );
                 let (outcomes, schema) =
-                    coven_database_domains::migrations::schema_preparation::prepare_schema(
+                    coven_database_transactions::migrations::schema_preparation::prepare_schema(
                         writer,
                         call,
                         &tables,
                         &migrations,
                         &self.functions.versions(),
                         self.compiled_schema.as_deref(),
-                        coven_database_domains::migrations::schema_preparation::Preparation::Writable {
-                            author: coven_database_domains::migrations::migration_run::MigrationOrigin(
+                        coven_database_transactions::migrations::schema_preparation::Preparation::Writable {
+                            author: coven_database_transactions::migrations::migration_run::MigrationOrigin(
                                 settings.device_id,
                                 clock.now(),
                                 self.installation.clone(),
                             ),
                             operation: self.migration_operation.as_deref(),
                             audiences: &|live, call| {
-                                coven_database_domains::migrations::audience_database::AudienceDatabase::stage(
+                                coven_database_transactions::migrations::audience_database::AudienceDatabase::stage(
                                     &self.directory,
                                     &self.sqlite,
                                     &self.functions,
@@ -437,7 +437,7 @@ impl DatabaseBuilder {
                     schema,
                 )?;
                 write_schema.conversions =
-                    coven_database_domains::migrations::migration_receive::read(db, &migrations)?;
+                    coven_database_transactions::migrations::migration_receive::read(db, &migrations)?;
                 write_schema.namespaces = self.namespaces;
                 coven_database_base::write_schema::prepare_evaluators(db, &write_schema)?;
                 let migrated = clock.elapsed();
@@ -613,14 +613,14 @@ impl DatabaseBuilder {
             },
             |first| {
                 let mut schema = coven_database_base::store_call::outside_store(|call| {
-                    let (_, schema) = coven_database_domains::migrations::schema_preparation::prepare_schema(
+                    let (_, schema) = coven_database_transactions::migrations::schema_preparation::prepare_schema(
                         first,
                         call,
                         &tables,
                         &migrations,
                         &self.functions.versions(),
                         self.compiled_schema.as_deref(),
-                        coven_database_domains::migrations::schema_preparation::Preparation::ReadOnly {
+                        coven_database_transactions::migrations::schema_preparation::Preparation::ReadOnly {
                             before_commit: &self.before_commit,
                         },
                         &mut ProgressReport::of(&self.progress, clock),

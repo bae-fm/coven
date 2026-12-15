@@ -10,7 +10,7 @@ use crate::write::tests::file_write::{
 };
 use crate::StoreDatabase;
 use coven_database_base::{DbError, Provenance};
-use coven_database_domains::Migration;
+use coven_database_transactions::Migration;
 use coven_foundation::{clock::FixedClock, id_source::SequentialIds};
 use std::{
     sync::Arc,

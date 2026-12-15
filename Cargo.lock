@@ -1015,6 +1015,7 @@ dependencies = [
  "coven-database-base",
  "coven-database-domains",
  "coven-database-owners",
+ "coven-database-transactions",
  "coven-format",
  "coven-foundation",
  "coven-merge",
@@ -1074,6 +1075,7 @@ dependencies = [
  "coven-crypto",
  "coven-database-base",
  "coven-database-domains",
+ "coven-database-transactions",
  "coven-format",
  "coven-foundation",
  "coven-merge",
@@ -1089,6 +1091,24 @@ dependencies = [
  "tokio",
  "tracing",
  "uuid",
+]
+
+[[package]]
+name = "coven-database-transactions"
+version = "0.1.0"
+dependencies = [
+ "coven-crypto",
+ "coven-database-base",
+ "coven-database-domains",
+ "coven-format",
+ "coven-foundation",
+ "coven-merge",
+ "serde",
+ "serde_json",
+ "sqlite3-parser",
+ "sqlive",
+ "tempfile",
+ "thiserror 2.0.21",
 ]
 
 [[package]]

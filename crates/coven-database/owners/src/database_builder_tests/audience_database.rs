@@ -6,7 +6,7 @@ use crate::StoreDatabase;
 use coven_database_base::{
     DbError, FileColumn, Namespace, OldWrites, Provenance, RowIdentity, SyncedTable,
 };
-use coven_database_domains::Migration;
+use coven_database_transactions::Migration;
 use coven_foundation::files::FileLease;
 use coven_foundation::files::StoreDirAccess;
 use coven_foundation::id_source::CircleId;

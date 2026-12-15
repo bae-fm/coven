@@ -69,7 +69,7 @@ fn migrated(store: &TestStore, converter: bool) -> crate::DatabaseBuilder {
     } else {
         coven_database_base::OldWrites::Drop
     };
-    let index = coven_database_domains::Migration::breaking(
+    let index = coven_database_transactions::Migration::breaking(
         2,
         "index",
         "CREATE INDEX rows_a ON rows(a)",
@@ -78,7 +78,7 @@ fn migrated(store: &TestStore, converter: bool) -> crate::DatabaseBuilder {
     );
     store.builder(
         migration_tables(),
-        vec![coven_database_domains::Migration::addition(1, "rows", MIGRATION_SCHEMA), index],
+        vec![coven_database_transactions::Migration::addition(1, "rows", MIGRATION_SCHEMA), index],
     )
 }
 

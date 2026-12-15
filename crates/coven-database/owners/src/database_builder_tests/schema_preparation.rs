@@ -7,7 +7,8 @@ use crate::test_support::{database_error, fingerprint, TestStore};
 use crate::write::tests::{notes, NOTES};
 use crate::DatabaseBuilder;
 use coven_database_base::DbError;
-use coven_database_domains::{Determinism, Migration, SqlFunctions};
+use coven_database_domains::{Determinism, SqlFunctions};
+use coven_database_transactions::{Migration};
 use std::sync::{Arc, Mutex};
 
 /// `NOTES`, then `$sql`.

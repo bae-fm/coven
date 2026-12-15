@@ -5,7 +5,7 @@ use coven_database_base::sqlite::StoreSql;
 use coven_database_base::DbError;
 use coven_database_base::{RowIdentity, SyncedTable};
 use coven_database_domains::sql::sql_functions::*;
-use coven_database_domains::Migration;
+use coven_database_transactions::Migration;
 use coven_foundation::id_source::SequentialIds;
 
 /// Text in reverse byte order: unlike `BINARY`, so a result shows which

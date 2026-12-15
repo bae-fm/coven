@@ -72,7 +72,7 @@ async fn a_store_opened_without_a_clock_stamps_writes_by_the_system_clock() {
     };
     let store = TestStore::new();
     let database = store
-        .builder(notes(), vec![coven_database_domains::Migration::addition(1, "notes", NOTES)])
+        .builder(notes(), vec![coven_database_transactions::Migration::addition(1, "notes", NOTES)])
         .open()
         .await
         .unwrap();
@@ -345,7 +345,7 @@ async fn trigger_targets_remain_protected_in_writes() {
         let store = TestStore::new();
         let declaration = SyncedTable::new("notes", RowIdentity::SharedKey);
         let declaration = if shared { declaration.shared_trigger("effect") } else { declaration };
-        let database = store.builder(vec![declaration], vec![coven_database_domains::Migration::addition_with(1, "trigger", move |context| {
+        let database = store.builder(vec![declaration], vec![coven_database_transactions::Migration::addition_with(1, "trigger", move |context| {
             context.execute_batch(NOTES)?;
             context.execute_batch(trigger)?;
             Ok(())
@@ -493,7 +493,7 @@ async fn concurrent_calls_share_the_writer_and_allocate_a_gapless_sequence() {
     let clock =
         std::sync::Arc::new(coven_foundation::clock::FixedClock::new(std::time::UNIX_EPOCH));
     let database = store
-        .builder(notes(), vec![coven_database_domains::Migration::addition(1, "notes", NOTES)])
+        .builder(notes(), vec![coven_database_transactions::Migration::addition(1, "notes", NOTES)])
         .clock(clock)
         .open()
         .await
@@ -688,7 +688,7 @@ async fn an_update_does_no_work_for_its_parents_other_children() {
 async fn a_write_reuses_the_statements_earlier_writes_prepared() {
     let store = TestStore::new();
     let db = store
-        .builder(notes(), vec![coven_database_domains::Migration::addition(1, "notes", NOTES)])
+        .builder(notes(), vec![coven_database_transactions::Migration::addition(1, "notes", NOTES)])
         .open()
         .await
         .unwrap();

@@ -17,7 +17,7 @@ async fn unnamed_checks_on_one_generated_column_keep_each_loss_identity_of(
     let schema = format!("CREATE TABLE notes(id TEXT NOT NULL PRIMARY KEY,x INT,y INT,n INT AS(x+y),CHECK( \"n\">0 ),CHECK({second}))");
     let migrations = || {
         let schema = schema.clone();
-        vec![coven_database_domains::Migration::addition_with(1, "checks", move |sql| {
+        vec![coven_database_transactions::Migration::addition_with(1, "checks", move |sql| {
             sql.execute_batch(&schema)?;
             Ok(())
         })]
@@ -146,7 +146,7 @@ async fn unnamed_check_sqlite_differential() {
     let db = fixture
         .builder(
             vec![SyncedTable::new("notes", RowIdentity::SharedKey)],
-            vec![coven_database_domains::Migration::addition_with(1, "checks", move |sql| {
+            vec![coven_database_transactions::Migration::addition_with(1, "checks", move |sql| {
                 sql.execute_batch(&schema)?;
                 Ok(())
             })],

@@ -531,7 +531,7 @@ pub(crate) mod declarations {
     use crate::test_support::{database_error, TestStore};
     use crate::write::tests::{notes, sql, NOTES};
     use coven_database_base::{DbError, OldWrites};
-    use coven_database_domains::Migration;
+    use coven_database_transactions::Migration;
     use serde_json::json;
     use std::{collections::BTreeMap, sync::Arc};
 
@@ -622,7 +622,7 @@ pub(crate) mod declarations {
                         }
                         db.close().await.unwrap();
                         let before = committed(&store);
-                        let body = move |context: &coven_database_domains::MigrationContext<'_>| {
+                        let body = move |context: &coven_database_transactions::MigrationContext<'_>| {
                             context.execute_batch(statement)?;
                             Ok(())
                         };

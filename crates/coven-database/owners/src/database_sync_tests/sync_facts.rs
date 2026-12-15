@@ -4,7 +4,7 @@ use crate::{FileDatabase, StoreDatabase};
 use coven_database_base::{
     DbError, FileColumn, Namespace, Place, Provenance, RowIdentity, SyncedTable,
 };
-use coven_database_domains::Migration;
+use coven_database_transactions::Migration;
 use coven_foundation::id_source::FileId;
 
 const SCHEMA: &str = "CREATE TABLE covers(id TEXT NOT NULL PRIMARY KEY,file TEXT);

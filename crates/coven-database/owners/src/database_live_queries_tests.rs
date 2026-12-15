@@ -774,7 +774,7 @@ async fn an_apps_write_keeps_a_local_fts5_index_and_its_live_query() {
                 "notes",
                 coven_database_base::RowIdentity::SharedKey,
             )],
-            vec![coven_database_domains::Migration::addition(1, "notes", SEARCHED_NOTES)],
+            vec![coven_database_transactions::Migration::addition(1, "notes", SEARCHED_NOTES)],
         )
         .open()
         .await

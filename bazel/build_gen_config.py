@@ -105,6 +105,7 @@ TEST_SIZES = {
         "coven-database",
         "coven-database-base",
         "coven-database-domains",
+        "coven-database-transactions",
         "coven-database-owners",
         "coven-format",
         "coven-storage",

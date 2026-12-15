@@ -5,11 +5,12 @@ edition.workspace = true
 license.workspace = true
 
 [features]
-test-utils = ["coven-format/test-utils", "coven-foundation/test-utils", "sqlive/test-utils", "coven-database-base/test-utils", "coven-database-domains/test-utils", "coven-schema/compiler", "dep:tempfile", "tokio/time"]
+test-utils = ["coven-format/test-utils", "coven-foundation/test-utils", "sqlive/test-utils", "coven-database-base/test-utils", "coven-database-domains/test-utils", "coven-schema/compiler", "dep:tempfile", "tokio/time", "coven-database-transactions/test-utils"]
 
 [dependencies]
 coven-database-base.workspace = true
 coven-database-domains.workspace = true
+coven-database-transactions.workspace = true
 serde = { workspace = true, features = ["derive"] }
 serde_json.workspace = true
 coven-crypto.workspace = true
@@ -38,6 +39,7 @@ tempfile.workspace = true
 tokio = { workspace = true, features = ["rt-multi-thread", "macros", "time", "net", "fs"] }
 coven-database-base = { workspace = true, features = ["test-utils"] }
 coven-database-domains = { workspace = true, features = ["test-utils"] }
+coven-database-transactions = { workspace = true, features = ["test-utils"] }
 
 [lints]
 workspace = true

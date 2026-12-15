@@ -14,6 +14,7 @@ PACKAGES = [
     "crates/coven-database/base",
     "crates/coven-database/domains",
     "crates/coven-database/owners",
+    "crates/coven-database/transactions",
     "crates/coven-format",
     "crates/coven-foundation",
     "crates/coven-merge",

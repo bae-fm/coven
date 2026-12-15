@@ -1,0 +1,73 @@
+//! Fold every retained slot needed by the selected audience prefixes.
+use crate::slots::download_stream::PreparedWrite;
+use crate::{IncomingSlot, SlotContent};
+use coven_database_base::snapshot_coverage::SnapshotCoverage;
+use coven_database_base::snapshot_error::invalid;
+use coven_database_base::sqlite::StoreSql;
+use coven_database_base::store_call::StoreCall;
+use coven_database_base::write_schema::WriteSchema;
+use coven_database_base::{DbError, LoadStep};
+use coven_foundation::progress::ProgressReport;
+/// Apply a snapshot reload's `slots`.
+pub fn apply<P: coven_database_base::PendingValue>(
+    db: &StoreSql,
+    call: &StoreCall<'_>,
+    schema: &WriteSchema,
+    slots: Vec<IncomingSlot<PreparedWrite<'_>>>,
+    coverage: &SnapshotCoverage,
+    progress: &mut ProgressReport<LoadStep>,
+) -> Result<(), DbError> {
+    let mut applied = coverage.first()?;
+    coven_database_base::sequence::set_applied(db, applied)?;
+    if !slots.is_empty() {
+        progress.begin(LoadStep::InstallingSlots, slots.len() as u64);
+    }
+    for incoming in slots {
+        if applied.checked_add(1) != Some(incoming.slot.get())
+            || incoming.slot.get() > coverage.target
+            || incoming.header.after > applied
+        {
+            return Err(DbError::SequenceGap { applied, received: incoming.slot });
+        }
+        match incoming.content {
+            SlotContent::Writes { size, writes } => crate::slots::sequence_apply::stage_writes::<P>(
+                db,
+                call,
+                schema,
+                incoming.slot,
+                &incoming.header,
+                size,
+                writes,
+                crate::slots::sequence_apply::Staging::Reload(coverage),
+            )?,
+            SlotContent::Admin { original, .. } => {
+                crate::slots::sequence_apply::retain(db, "admin", &original)?
+            }
+            SlotContent::KeyCopy(original) => crate::slots::sequence_apply::retain(db, "key", &original)?,
+            SlotContent::Announcement { original, accepted: Some(announcement) } => {
+                crate::slots::sequence_apply::retain(db, "announcement", &original)?;
+                coven_database_domains::merge::reset_bytes::bound(
+                    db,
+                    &announcement.snapshot.audience,
+                    announcement.covers,
+                )?;
+            }
+            // Refused, or at or below the store snapshot's coverage, where
+            // the snapshot's originals or this device's own are the kept ones.
+            SlotContent::Announcement { accepted: None, .. } => (),
+        }
+        coven_database_base::sequence::note_claim(
+            db,
+            &incoming.header,
+            incoming.slot,
+            incoming.digest,
+        )?;
+        applied = incoming.slot.get();
+        coven_database_base::sequence::set_applied(db, applied)?;
+        progress.advance();
+    }
+    if applied != coverage.target {
+        return Err(invalid("reload lacks slots through its fixed target"));
+    }
+    Ok(())
+}

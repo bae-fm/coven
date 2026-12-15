@@ -9,7 +9,7 @@ mod dropped_schema {
     use crate::StoreDatabase;
     use coven_database_base::{Lost, Replacement, RowIdentity};
     use coven_database_base::{LostValue, SyncedTable};
-    use coven_database_domains::Migration;
+    use coven_database_transactions::Migration;
     use coven_foundation::id_source::SequentialIds;
 
     const TAGS: &str = "CREATE TABLE notes(id TEXT NOT NULL PRIMARY KEY,title TEXT NOT NULL,body TEXT NOT NULL DEFAULT ''); CREATE TABLE tags(id TEXT NOT NULL PRIMARY KEY,label TEXT NOT NULL)";

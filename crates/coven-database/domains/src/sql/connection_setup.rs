@@ -56,7 +56,3 @@ pub fn owned_views(
         crate::sql::coven_functions::register_views(setup, device, &facts, sync_functions.as_ref())
     })
 }
-
-#[cfg(test)]
-#[path = "connection_setup_tests.rs"]
-pub(crate) mod tests;

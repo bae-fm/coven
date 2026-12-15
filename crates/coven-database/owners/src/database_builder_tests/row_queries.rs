@@ -2,7 +2,7 @@ use crate::test_support::TestStore;
 use crate::write::tests::sql;
 use crate::StoreDatabase;
 use coven_database_base::{RowIdentity, SyncedTable};
-use coven_database_domains::Migration;
+use coven_database_transactions::Migration;
 use coven_merge::ForeignKey;
 
 pub(crate) type Registered = (Vec<(String, String)>, Vec<(String, ForeignKey)>);

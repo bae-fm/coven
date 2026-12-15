@@ -1,5 +1,5 @@
 use crate::database::tests::sync::download::*;
-use coven_database_domains::{DownloadedPartStream, DownloadedWriteStream};
+use coven_database_transactions::{DownloadedPartStream, DownloadedWriteStream};
 use coven_format::value::Value;
 use coven_format::write::WritePart;
 use coven_format::write_stream::WriteEncoder;
@@ -279,7 +279,7 @@ async fn an_unread_slot_prevents_a_later_slot_from_committing() {
     let record = records(&a).remove(0);
     assert!(matches!(
         b.apply_slot::<crate::test_support::pending::Record, _, _>(
-            coven_database_domains::IncomingSlot {
+            coven_database_transactions::IncomingSlot {
                 digest: [0x31; 32],
                 slot: coven_merge::slot(3),
                 header: coven_format::sequence::SlotHeader {
@@ -288,7 +288,7 @@ async fn an_unread_slot_prevents_a_later_slot_from_committing() {
                     author: crate::test_support::member(1),
                     after: 2
                 },
-                content: coven_database_domains::SlotContent::Writes {
+                content: coven_database_transactions::SlotContent::Writes {
                     size: 1,
                     writes: vec![stream(&record)]
                 },
@@ -429,7 +429,7 @@ mod memory {
         };
         let open = |store: &TestStore| {
             store
-                .builder(tables(), vec![coven_database_domains::Migration::addition(1, "schema", schema)])
+                .builder(tables(), vec![coven_database_transactions::Migration::addition(1, "schema", schema)])
                 .namespaces(vec![coven_database_base::Namespace::new("linked-files", coven_database_base::Provenance::AppProvided, 1 << 30)])
                 .open()
         };

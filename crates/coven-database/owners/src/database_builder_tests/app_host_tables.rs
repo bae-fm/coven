@@ -149,7 +149,7 @@ async fn a_read_only_handle_has_its_own_rows() {
 async fn a_migration_that_takes_an_apps_host_tables_name_fails_the_open() {
     let store = TestStore::new();
     let mut migrations = notes_migrations();
-    migrations.push(coven_database_domains::Migration::addition(
+    migrations.push(coven_database_transactions::Migration::addition(
         2,
         "playing",
         "CREATE TABLE now_playing (player TEXT NOT NULL PRIMARY KEY)",

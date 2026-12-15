@@ -5,11 +5,12 @@ edition.workspace = true
 license.workspace = true
 
 [features]
-test-utils = ["coven-database-base/test-utils", "coven-database-domains/test-utils", "coven-database-owners/test-utils"]
+test-utils = ["coven-database-base/test-utils", "coven-database-domains/test-utils", "coven-database-transactions/test-utils", "coven-database-owners/test-utils"]
 
 [dependencies]
 coven-database-base.workspace = true
 coven-database-domains.workspace = true
+coven-database-transactions.workspace = true
 coven-database-owners.workspace = true
 
 [dev-dependencies]

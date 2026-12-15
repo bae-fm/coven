@@ -3,7 +3,7 @@
 //! drops, while another open waits for their release.
 
 use coven_database_base::store_call::StoreCall;
-use coven_database_domains::StagedFiles;
+use coven_database_transactions::StagedFiles;
 #[cfg(any(test, feature = "test-utils"))]
 use coven_foundation::locks::lock_unpoisoned;
 use coven_foundation::locks::{read_unpoisoned, write_unpoisoned};
@@ -65,7 +65,7 @@ use coven_database_base::store_failure::StoreHandle;
 use coven_database_base::write_failure::Hosted;
 use coven_database_base::{DbError, SyncedTable};
 use coven_database_base::{LiveQuery, LostValue};
-use coven_database_domains::{Migration, MigrationOutcome};
+use coven_database_transactions::{Migration, MigrationOutcome};
 use sqlive::Setup;
 
 #[path = "database_builder.rs"]
@@ -143,7 +143,7 @@ pub struct StoreDatabase<M: Mode = Writer> {
     /// What this handle keeps in memory that coven's views read (§4): the
     /// files this process is sending and downloading now, the device's
     /// network as this process last heard of it, and the sync it runs.
-    facts: coven_database_domains::memory_facts::ProcessFacts,
+    facts: coven_database_domains::sql::memory_facts::ProcessFacts,
     /// What only the writer holds beside it.
     writer: M::WriterParts,
 }
@@ -185,11 +185,11 @@ pub struct DatabaseInner {
     /// composition root supplied one (`DatabaseBuilder::migration_operation`):
     /// a circle captured after the migration's journal finished opens it
     /// again (§18.3).
-    raise_operation: Option<Box<coven_database_domains::migration::MigrationOperation>>,
+    raise_operation: Option<Box<coven_database_transactions::migrations::migration::MigrationOperation>>,
     /// The app's write for a member's device as its registration applies:
     /// the transaction that first applies this device's registration runs it
     /// (§13.2).
-    joining_write: Option<Box<coven_database_domains::joining_write::JoiningHook>>,
+    joining_write: Option<Box<coven_database_transactions::local::joining_write::JoiningHook>>,
     /// The app's before-commit function, which each transaction that changes
     /// the app's rows runs last (§9.4).
     before_commit: coven_database_domains::sql::before_commit::BeforeCommits,
@@ -202,10 +202,10 @@ pub struct DatabaseInner {
     /// staged app bytes and cache files. Shared with what holds them, so
     /// letting one go never takes the store's own lock. Each change under
     /// its lock is whole before it can panic, so the lock is taken as it is (E15).
-    staging: Arc<coven_database_domains::reserved_names::ReservedNames>,
+    staging: Arc<coven_database_domains::files::reserved_names::ReservedNames>,
     /// The process facts, including the copy reservations used by writes
     /// and removals (§17.3).
-    facts: coven_database_domains::memory_facts::ProcessFacts,
+    facts: coven_database_domains::sql::memory_facts::ProcessFacts,
     /// Runs where released files' bytes are about to go, after the writer is
     /// free, so a test can stall that disk work.
     #[cfg(any(test, feature = "test-utils"))]
@@ -281,18 +281,18 @@ impl<L> DatabaseAccess<L> {
     /// that recorded them chose.
     fn remove_released(
         &self,
-        chosen: coven_database_domains::file_removals::Chosen,
+        chosen: coven_database_domains::files::file_removals::Chosen,
     ) -> Vec<DbError> {
         let released = match chosen {
             Ok(released) => released,
             Err(error) => return vec![error],
         };
         let (removed, mut failures) =
-            coven_database_domains::file_removals::remove_bytes(&self.directory, released);
+            coven_database_domains::files::file_removals::remove_bytes(&self.directory, released);
         if !removed.is_empty() {
             let forgotten = self.with_writer(|writer, call| {
                 writer.transaction(|db| {
-                    coven_database_domains::file_removals::forget(db, call, &removed)
+                    coven_database_domains::files::file_removals::forget(db, call, &removed)
                 })?;
                 #[cfg(any(test, feature = "test-utils"))]
                 call.write_checkpoint(coven_database_base::store_call::WriteCheckpoint::Finished);
@@ -326,7 +326,7 @@ impl<L> DatabaseAccess<L> {
         let file = reference.id();
         let source = || {
             self.with_committed(|db, _| {
-                coven_database_domains::file_ref::device_only_source(db, self.device, file)
+                coven_database_domains::files::file_ref::device_only_source(db, self.device, file)
             })
         };
         let found = match source()?.here() {
@@ -337,7 +337,7 @@ impl<L> DatabaseAccess<L> {
         if let Some(gate) = lock_unpoisoned(&self.local_open_gate).take() {
             gate();
         }
-        match coven_database_domains::file_ref::open_source(
+        match coven_database_domains::files::file_ref::open_source(
             &self.directory,
             &file.to_string(),
             reference.size(),
@@ -354,7 +354,7 @@ impl<L> DatabaseAccess<L> {
     }
 
     fn file_ref(&self, file: FileId) -> Result<coven_database_domains::FileRef, DbError> {
-        self.with_committed(|db, _| coven_database_domains::file_ref::read(db, file))
+        self.with_committed(|db, _| coven_database_domains::files::file_ref::read(db, file))
     }
 
     fn user_file(&self, file: FileId) -> Result<Option<coven_database_base::UserFile>, DbError> {
@@ -408,7 +408,7 @@ impl DatabaseInner {
     // Their durable removal records remain for the next write or open.
     fn release_file_reservations(
         &self,
-        names: &[coven_database_domains::file_removals::OwnedFile],
+        names: &[coven_database_domains::files::file_removals::OwnedFile],
     ) {
         self.staging.release(names);
     }
@@ -424,11 +424,11 @@ impl DatabaseInner {
         run: impl FnOnce(
             &mut StoreSql,
             &StoreCall<'_>,
-            &coven_database_domains::file_write::WriteFiles<'_>,
+            &coven_database_transactions::local::file_write::WriteFiles<'_>,
         ) -> Result<R, E>,
     ) -> Result<R, E> {
         let (result, chosen, committed) = self.access.with_writer(|writer, call| {
-            let files = coven_database_domains::file_write::WriteFiles::new(
+            let files = coven_database_transactions::local::file_write::WriteFiles::new(
                 &self.access.write_schema,
                 self.access.device,
                 self.ids.as_ref(),
@@ -461,7 +461,7 @@ impl DatabaseInner {
 
     /// Remove what `chosen` names, after the writer that chose it is
     /// released (§21.2, Appendix C.3).
-    fn remove_chosen(&self, chosen: coven_database_domains::file_removals::Chosen) -> Vec<DbError> {
+    fn remove_chosen(&self, chosen: coven_database_domains::files::file_removals::Chosen) -> Vec<DbError> {
         #[cfg(any(test, feature = "test-utils"))]
         {
             let gate = lock_unpoisoned(&self.removal_gate).clone();
@@ -477,7 +477,7 @@ impl DatabaseInner {
     fn finish_removals<R, E: coven_database_base::WriteFailure>(
         &self,
         result: Result<R, E>,
-        chosen: coven_database_domains::file_removals::Chosen,
+        chosen: coven_database_domains::files::file_removals::Chosen,
     ) -> Result<R, E> {
         coven_database_base::write_failure::after_cleanup(result, self.remove_chosen(chosen))
     }
@@ -489,10 +489,10 @@ fn released(
     writer: &StoreSql,
     call: &StoreCall<'_>,
     inner: &DatabaseInner,
-) -> coven_database_domains::file_removals::Chosen {
+) -> coven_database_domains::files::file_removals::Chosen {
     inner.staging.with_names(|active| {
         inner.facts.with_reserved_copies(|copies| {
-            coven_database_domains::file_removals::choose(writer, call, active, &|path| {
+            coven_database_domains::files::file_removals::choose(writer, call, active, &|path| {
                 copies.contains_key(path)
             })
         })
@@ -585,7 +585,7 @@ impl<M: Mode> StoreDatabase<M> {
 
     /// Decode every lost cell and removed row in one snapshot.
     pub async fn lost_values(&self) -> Result<Vec<LostValue>, DbError> {
-        self.read_committed(coven_database_domains::loss_record::lost_values).await
+        self.read_committed(coven_database_domains::merge::loss_record::lost_values).await
     }
 
     /// Run `read`, coven's own SQL on its tables, in one committed state on
@@ -681,7 +681,7 @@ impl StoreDatabase {
         self.call(move |inner| {
             inner.with_files("write", |writer, call, files| {
                 let result = coven_foundation::task::caught_sync("write", || {
-                    coven_database_domains::local_write::local_write(
+                    coven_database_transactions::local::local_write::local_write(
                         writer,
                         call,
                         &inner.access.write_schema,

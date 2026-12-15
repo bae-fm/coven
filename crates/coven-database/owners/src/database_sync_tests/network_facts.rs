@@ -3,7 +3,7 @@ use crate::test_support::TestStore;
 use crate::write::tests::file_write::{namespaces, open, stage, tables, SCHEMA};
 use coven_database_base::DbError;
 use coven_database_base::Provenance;
-use coven_database_domains::Migration;
+use coven_database_transactions::Migration;
 use coven_foundation::network_watch::NetworkState;
 
 /// The network and the setting, as `coven_network` shows them, and whether

@@ -16,7 +16,7 @@ use crate::tests::lean_model;
 use crate::write::tests::{count, notes, sql, NOTES};
 use crate::StoreDatabase;
 use coven_database_base::{ApplyOutcome, DbError, WriteWait};
-use coven_database_domains::Migration;
+use coven_database_transactions::Migration;
 
 #[tokio::test]
 async fn bens_clock_behind_anas_write_raises_the_counter_and_records_every_applied_log() {
@@ -253,7 +253,7 @@ async fn far_future_snapshot_and_tail_apply_with_their_causes_and_preserve_queue
                 &receiver,
                 vec![snapshot.input()],
                 vec![]
-                    as Vec<coven_database_domains::DownloadedWriteStream<std::io::Cursor<Vec<u8>>>>,
+                    as Vec<coven_database_transactions::DownloadedWriteStream<std::io::Cursor<Vec<u8>>>>,
                 std::sync::Arc::new(crate::test_utils::TestAuthorship),
             )
             .await,
@@ -393,7 +393,7 @@ async fn lean_differential_clocks() {
                             &db,
                             vec![snapshot.input()],
                             Vec::<
-                                coven_database_domains::DownloadedWriteStream<
+                                coven_database_transactions::DownloadedWriteStream<
                                     std::io::Cursor<Vec<u8>>,
                                 >,
                             >::new(),

@@ -3,7 +3,7 @@ use crate::test_support::TestStore;
 use crate::write::tests::{count, notes, sql, NOTES};
 use crate::StoreDatabase;
 use coven_database_base::DbError;
-use coven_database_domains::Migration;
+use coven_database_transactions::Migration;
 use coven_foundation::{clock::FixedClock, id_source::SequentialIds};
 use coven_merge::Audience;
 use std::{

@@ -18,7 +18,7 @@ fn sendable_through(db: &StoreSql, device: DeviceId) -> Result<Option<u64>, DbEr
     let Some(newest) = newest.map(counter).transpose()? else {
         return Ok(None);
     };
-    let captured = coven_database_domains::migrations::raise_capture::captured_through(db)?;
+    let captured = coven_database_transactions::migrations::raise_capture::captured_through(db)?;
     let held = coven_database_domains::files::file_queue::first_held(db)?.map(|first| first - 1);
     Ok(Some([captured, held].into_iter().flatten().fold(newest, u64::min)))
 }
@@ -103,7 +103,7 @@ impl StoreDatabase {
     #[cfg(test)]
     pub async fn retain_write_sources<R, F>(
         &self,
-        write: coven_database_domains::DownloadedWriteStream<R>,
+        write: coven_database_transactions::DownloadedWriteStream<R>,
         authenticate: F,
     ) -> Result<(), DbError>
     where
@@ -116,7 +116,7 @@ impl StoreDatabase {
                 authenticate()?;
                 inner.access.with_writer(|writer, call| {
                     writer.stream_transaction(|db| {
-                        coven_database_domains::slots::download_stream::retain_sources(
+                        coven_database_transactions::slots::download_stream::retain_sources(
                             db,
                             call,
                             &inner.access.write_schema,
@@ -135,8 +135,8 @@ impl StoreDatabase {
     /// the slot is applied, which kept records wait for (§16.7).
     pub async fn apply_slot<P, R, F>(
         &self,
-        incoming: coven_database_domains::IncomingSlot<
-            coven_database_domains::DownloadedWriteStream<R>,
+        incoming: coven_database_transactions::IncomingSlot<
+            coven_database_transactions::DownloadedWriteStream<R>,
         >,
         writers: coven_database_domains::Writers,
         authenticate: F,
@@ -147,7 +147,7 @@ impl StoreDatabase {
         F: FnOnce() -> Result<(), DbError> + Send + 'static,
     {
         self.call(move |inner| {
-            if let coven_database_domains::SlotContent::Admin { effect: Some(effect), .. } =
+            if let coven_database_transactions::SlotContent::Admin { effect: Some(effect), .. } =
                 &incoming.content
             {
                 if let Some(store) = &effect.state.store {
@@ -177,7 +177,7 @@ impl StoreDatabase {
                                     reader,
                                     reader_call,
                                 )?;
-                                coven_database_domains::slots::sequence_apply::apply::<P>(
+                                coven_database_transactions::slots::sequence_apply::apply::<P>(
                                     writer,
                                     call,
                                     reader,
@@ -310,7 +310,7 @@ impl StoreDatabase {
         self.call(move |inner| {
             inner.access.with_writer(|writer, call| {
                 writer.transaction(|writer| {
-                    coven_database_domains::migrations::rebuild_wait::restart(
+                    coven_database_transactions::migrations::rebuild_wait::restart(
                         writer,
                         call,
                         &inner.access.write_schema,

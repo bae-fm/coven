@@ -2,7 +2,7 @@ use crate::test_support::{database_error, TestStore};
 use crate::test_utils::notes_tables;
 use coven_database_base::internal_schema::sync_status::{read as row, status};
 use coven_database_base::{DbError, PassMove, RecordedLocation, StoredLocation, SyncStatusRow};
-use coven_database_domains::Migration;
+use coven_database_transactions::Migration;
 use std::time::{Duration, SystemTime};
 
 /// The app's notes.

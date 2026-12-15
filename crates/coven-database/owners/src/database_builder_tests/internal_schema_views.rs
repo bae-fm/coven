@@ -3,7 +3,7 @@ use crate::test_support::{database_error, TestStore};
 use crate::test_utils::readable_objects::tests::build_probe;
 use crate::write::tests::sql;
 use coven_database_base::{DbError, RowIdentity, SyncedTable};
-use coven_database_domains::Migration;
+use coven_database_transactions::Migration;
 
 fn notes() -> Vec<SyncedTable> {
     vec![SyncedTable::new("notes", RowIdentity::SharedKey)]

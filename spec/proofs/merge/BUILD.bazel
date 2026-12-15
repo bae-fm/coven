@@ -52,7 +52,7 @@ lean_differential_test(
 lean_differential_test(
     name = "coven-database-domains_mergeRunner",
     cases = [
-        "judge::place::tests::model::places_match_the_model",
+        "judging::judge::place::tests::model::places_match_the_model",
     ],
     package = "crates/coven-database/domains",
     runner = ":mergeRunner",

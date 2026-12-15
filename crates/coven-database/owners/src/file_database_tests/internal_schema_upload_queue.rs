@@ -2,7 +2,7 @@ use crate::test_support::{database_error, TestStore};
 use crate::write::tests::file_write::{namespaces, stage, tables};
 use crate::FileDatabase;
 use coven_database_base::{DbError, Provenance, SchemaError};
-use coven_database_domains::Migration;
+use coven_database_transactions::Migration;
 
 /// The app's files table, and a local table its triggers keep: how many of
 /// its files wait in the queue, and the first one's place.

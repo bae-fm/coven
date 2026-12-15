@@ -107,7 +107,7 @@ async fn captures_each_actual_setter_and_keeps_empty_delete_sources() {
 
 async fn clocked(store: &TestStore, milliseconds: u64) -> crate::StoreDatabase {
     store
-        .builder(notes(), vec![coven_database_domains::Migration::addition(1, "notes", NOTES)])
+        .builder(notes(), vec![coven_database_transactions::Migration::addition(1, "notes", NOTES)])
         .clock(std::sync::Arc::new(coven_foundation::clock::FixedClock::new(
             std::time::UNIX_EPOCH + std::time::Duration::from_millis(milliseconds),
         )))
@@ -293,8 +293,8 @@ async fn schema_renames_preserve_original_sources_and_authored_records() {
     };
     let migrations = || {
         vec![
-        coven_database_domains::Migration::addition(1, "notes", NOTES),
-        coven_database_domains::Migration::breaking(2, "rename", "ALTER TABLE notes RENAME TO renamed; ALTER TABLE renamed RENAME COLUMN title TO name", coven_database_base::OldWrites::Convert(std::sync::Arc::new(|r| { r.table = "renamed".into(); r.rename_column("title","name"); Ok(()) })), notes()),
+        coven_database_transactions::Migration::addition(1, "notes", NOTES),
+        coven_database_transactions::Migration::breaking(2, "rename", "ALTER TABLE notes RENAME TO renamed; ALTER TABLE renamed RENAME COLUMN title TO name", coven_database_base::OldWrites::Convert(std::sync::Arc::new(|r| { r.table = "renamed".into(); r.rename_column("title","name"); Ok(()) })), notes()),
     ]
     };
     let db = store.builder(tables(), migrations()).open().await.unwrap();
@@ -404,8 +404,8 @@ async fn frozen_display_and_dismissal_preserve_original_parents_sources_and_admi
         .builder(
             tables(),
             vec![
-                coven_database_domains::Migration::addition(1, "references", schema),
-                coven_database_domains::Migration::breaking(
+                coven_database_transactions::Migration::addition(1, "references", schema),
+                coven_database_transactions::Migration::breaking(
                     2,
                     "index",
                     "CREATE INDEX c_p ON c(p)",
@@ -488,7 +488,7 @@ async fn covered_source_streams_authenticate_atomically_and_refuse_conflicting_c
     sql(&source, "UPDATE notes SET title='changed'").await.unwrap();
     let writes = records(&source);
     let mut skipped = crate::database::tests::snapshots::snapshot_write::stream(&writes[0]);
-    skipped.parts = vec![coven_database_domains::DownloadedPartStream::Skipped];
+    skipped.parts = vec![coven_database_transactions::DownloadedPartStream::Skipped];
     skipped.authorship.hashers = vec![None];
     target.receive_stream(skipped, || Ok(())).await.unwrap();
     let before = crate::test_support::contents(&target);
@@ -555,8 +555,8 @@ async fn a_schema_default_has_no_setter_until_a_write_sets_the_cell() {
         .builder(
             notes(),
             vec![
-                coven_database_domains::Migration::addition(1, "notes", NOTES),
-                coven_database_domains::Migration::breaking(
+                coven_database_transactions::Migration::addition(1, "notes", NOTES),
+                coven_database_transactions::Migration::breaking(
                     2,
                     "color",
                     "ALTER TABLE notes ADD COLUMN color TEXT NOT NULL DEFAULT 'blue'",

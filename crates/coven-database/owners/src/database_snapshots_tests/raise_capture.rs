@@ -4,7 +4,7 @@ use crate::test_support::TestStore;
 use crate::write::tests::{notes, sql, NOTES};
 use crate::StoreDatabase;
 use coven_database_base::DbError;
-use coven_database_domains::Migration;
+use coven_database_transactions::Migration;
 use coven_format::admin::SnapshotId;
 use coven_format::snapshot::SnapshotRecord;
 use coven_format::value::Value;
@@ -408,7 +408,7 @@ async fn a_raise_snapshot_after_another_slot_applies_fails_as_capture_changed() 
     assert!(
         matches!(
             refused,
-            Err(coven_database_domains::SnapshotWriteError::Database(DbError::CaptureChanged))
+            Err(coven_database_transactions::SnapshotWriteError::Database(DbError::CaptureChanged))
         ),
         "{refused:?}"
     );

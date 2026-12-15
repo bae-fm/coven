@@ -1,4 +1,4 @@
-use crate::sql::connection_setup::tests::coven_tables;
+use crate::test_support::coven_tables;
 use coven_database_base::DbError;
 use coven_format::{key::encode_key, merge_fields::*, value::Value as WireValue};
 use coven_foundation::id_source::DeviceId;

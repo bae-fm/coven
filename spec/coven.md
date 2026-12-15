@@ -13967,9 +13967,10 @@ document:
 | `coven-format` | the bytes in storage: slots, inner writes, snapshots, file headers and chunks, encoded, decoded and checked, using merge's and crypto's types | format.md |
 | `coven-schema` | the SQL each domain uses to define its tables, views and triggers, and the SQL that reads and records sync status. Its `compiler` feature supplies the objects an app's build can read. The crate uses no connections or runtime, so the compiler can use the same definitions without compiling async code | §4, §9, api.md E4 |
 | `coven-database-base` | the database's connections and their failures, coven's policy for them, reading a schema, encoding rows, coven's internal tables and the values the database's parts share | §4, §9 |
-| `coven-database-domains` | what each domain does with its tables: writes, merging, snapshots, migrations, removal, files and claims | §4, §9, §18 |
+| `coven-database-domains` | what each domain does with its tables, in nine groups: the store's members, devices and circles; file records, pins, the upload queue and removals; where a transaction's incoming rows wait; the merge store, losses and file protection; the writes waiting for upload, their sequence claims and the operation journal; coven's SQL functions and each connection's setup; authored sources, forgetting and the published state; the merge's outcome for one write; and the permission check on each row change | §4, §8, §9, §11, §17 |
+| `coven-database-transactions` | the transactions that each open one write and call many domains inside it: a local write and its files, a migration run, a received slot's application, a snapshot's load and write | §4, §6, §16, §17, §18 |
 | `coven-database-owners` | the database's handle, the SQL a write and a read run in, and live queries | §4, §9 |
-| `coven-database` | the one crate that code outside the database depends on: it re-exports the three crates above | §4 |
+| `coven-database` | the one crate that code outside the database depends on: it re-exports the four crates above | §4 |
 | `coven-storage` | each provider, and the operations coven needs from it, including upload sessions | §20, Appendix E |
 | `coven-sync-base` | what the parts of sync share: errors, pending records and retry waits, the sync status, what an operation waits for, bytes kept from storage, and the writing of sealed objects | §5, §6, §10, §11, §19 |
 | `coven-sync-files` | file transfers, pins, the cache and uploads | §17 |
@@ -13994,10 +13995,11 @@ document:
   depends on `coven-base`, and `coven-builder` depends on both, since it returns
   the handle it opens. Only `coven` and these three depend on an internal crate,
   and `deny.toml` refuses every other dependency.
-- `coven-database` compiles as three internal crates for the same reason:
-  `coven-database-domains` depends on `coven-database-base`, and
-  `coven-database-owners` depends on both. Only `coven-database` and these three
-  depend on an internal crate, and `deny.toml` refuses every other dependency.
+- `coven-database` compiles as four internal crates for the same reason:
+  `coven-database-domains` depends on `coven-database-base`,
+  `coven-database-transactions` depends on both, and `coven-database-owners`
+  depends on all three. Only `coven-database` and these four depend on an
+  internal crate, and `deny.toml` refuses every other dependency.
 - `sqlive-compose` depends on `sqlive-reads` and on no coven crate.
   `coven-database`'s SQL contexts run the statements its traits describe, and
   `coven` re-exports its macros and those traits, so an app's code names `coven`
@@ -14040,7 +14042,7 @@ network state    coven-foundation's network watch
 cryptography     coven-crypto
 content digests  coven-crypto and sqlive-reads' schema fingerprint
 compression      sqlive-reads' compiled footprint
-SQLite           coven-database and its three internal crates, coven-schema, sqlive
+SQLite           coven-database and its four internal crates, coven-schema, sqlive
                  and sqlive-reads
 OS keychain      coven-crypto's custody
 current time     coven-foundation's clock

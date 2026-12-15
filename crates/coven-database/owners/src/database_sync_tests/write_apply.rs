@@ -52,7 +52,7 @@ async fn a_trigger_ending_the_transaction_returns_its_original_sqlite_error() {
             store
                 .builder(
                     notes(),
-                    vec![coven_database_domains::Migration::addition(1, "notes", NOTES)],
+                    vec![coven_database_transactions::Migration::addition(1, "notes", NOTES)],
                 )
                 .clock(std::sync::Arc::new(coven_foundation::clock::FixedClock::new(
                     std::time::UNIX_EPOCH + std::time::Duration::from_secs(seconds),
@@ -106,7 +106,7 @@ async fn failure_after_every_remote_mutation_rolls_back_rows_metadata_and_notifi
         CREATE TRIGGER note_delete AFTER DELETE ON notes BEGIN INSERT INTO audit(event) VALUES('delete'); END;";
     let clock = Arc::new(FixedClock::new(UNIX_EPOCH + Duration::from_secs(1000)));
     let source = source_store
-        .builder(tables(), vec![coven_database_domains::Migration::addition(1, "records", schema)])
+        .builder(tables(), vec![coven_database_transactions::Migration::addition(1, "records", schema)])
         .clock(clock.clone())
         .open()
         .await
@@ -122,7 +122,7 @@ async fn failure_after_every_remote_mutation_rolls_back_rows_metadata_and_notifi
         let db = receiver_store
             .builder(
                 tables(),
-                vec![coven_database_domains::Migration::addition(1, "records", schema)],
+                vec![coven_database_transactions::Migration::addition(1, "records", schema)],
             )
             .clock(receiver_clock)
             .open()
@@ -154,13 +154,13 @@ async fn failure_after_every_remote_mutation_rolls_back_rows_metadata_and_notifi
             });
             let result = if streamed {
                 let encoder = coven_format::write_stream::WriteEncoder::new(&incoming).unwrap();
-                let input = coven_database_domains::DownloadedWriteStream {
+                let input = coven_database_transactions::DownloadedWriteStream {
                     signer: crate::test_utils::signer(),
                     authorship: crate::test_utils::TestAuthorship::write(&incoming),
                     header: encoder.header().clone(),
                     parts: (0..incoming.parts.len())
                         .map(|i| {
-                            coven_database_domains::DownloadedPartStream::Opened(
+                            coven_database_transactions::DownloadedPartStream::Opened(
                                 std::io::Cursor::new(
                                     encoder
                                         .part_chunks(i)

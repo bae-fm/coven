@@ -4,7 +4,7 @@ use crate::database::tests::snapshots::snapshot_write::{author, frames, Snapshot
 use crate::test_support::TestStore;
 use crate::write::tests::{count, sql};
 use coven_database_base::{OldWrites, RowIdentity, SyncedTable};
-use coven_database_domains::Migration;
+use coven_database_transactions::Migration;
 use coven_foundation::files::FileArea;
 use coven_foundation::id_source::{CircleId, SequentialIds};
 
@@ -122,7 +122,7 @@ async fn snapshots_and_slots_of_version_one_load_into_it() {
     let mut snapshots = Vec::new();
     for snapshot in [&store_frames, &circle] {
         let (id, _, _, _) = snapshot.input();
-        snapshots.push(coven_database_domains::SnapshotSource::Stored {
+        snapshots.push(coven_database_transactions::SnapshotSource::Stored {
             id,
             input: stage(&rebuild, snapshot).await,
             author: author(),
@@ -130,7 +130,7 @@ async fn snapshots_and_slots_of_version_one_load_into_it() {
     }
     rebuild
         .load::<crate::test_support::pending::Record, std::io::Empty>(
-            coven_database_domains::SnapshotReload {
+            coven_database_transactions::SnapshotReload {
                 snapshots,
                 slots: vec![],
                 target,
@@ -224,9 +224,9 @@ pub(crate) async fn reload_into(
     source: &StoreDatabase,
     snapshots: [&SnapshotFrames; 2],
     writes: &[coven_format::write::WriteRecord],
-) -> coven_database_domains::SnapshotReload<
+) -> coven_database_transactions::SnapshotReload<
     crate::SnapshotStaging,
-    coven_database_domains::DownloadedWriteStream<std::io::Cursor<Vec<u8>>>,
+    coven_database_transactions::DownloadedWriteStream<std::io::Cursor<Vec<u8>>>,
 > {
     let scratch = rebuild.database.as_ref().unwrap();
     let inputs = snapshots

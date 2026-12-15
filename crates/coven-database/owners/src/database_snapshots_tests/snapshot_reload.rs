@@ -11,7 +11,7 @@ use crate::write::tests::{count, sql};
 use crate::StoreDatabase;
 use coven_database_base::sqlite::StoreSql;
 use coven_database_base::{RowIdentity, SyncedTable};
-use coven_database_domains::Migration;
+use coven_database_transactions::Migration;
 use coven_format::snapshot::{SnapshotHeader, SnapshotRecord};
 use coven_foundation::id_source::{CircleId, SequentialIds};
 use coven_merge::Audience;
@@ -126,8 +126,8 @@ pub(crate) fn assert_rules_settled(db: &StoreDatabase) {
                     coven_database_base::row_queries::read_identity,
                 )?;
                 let deleted = coven_database_domains::store::store_state_tables::deleted_circles(writer)?;
-                coven_database_domains::slots::download_stage::rules(writer, call, writer, call, schema, &deleted, rows.into_iter().collect())?;
-                coven_database_domains::slots::download_stage::finish(writer)?;
+                coven_database_transactions::slots::download_stage::rules(writer, call, writer, call, schema, &deleted, rows.into_iter().collect())?;
+                coven_database_transactions::slots::download_stage::finish(writer)?;
                 assert_eq!(everything(writer), before);
                 Ok::<_, coven_database_base::DbError>(())
             })

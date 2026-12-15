@@ -8,12 +8,12 @@ use sqlive::CompiledStatement;
 /// Returning an error rolls back every statement and step. This borrowed
 /// context cannot change the transaction or access coven's tables.
 pub struct SqlContext<'connection, 'write> {
-    files: &'write coven_database_domains::local::file_write::FileWrite<'connection>,
+    files: &'write coven_database_transactions::local::file_write::FileWrite<'connection>,
 }
 
 impl<'connection, 'write> SqlContext<'connection, 'write> {
     pub(crate) fn new(
-        files: &'write coven_database_domains::local::file_write::FileWrite<'connection>,
+        files: &'write coven_database_transactions::local::file_write::FileWrite<'connection>,
     ) -> Self {
         Self { files }
     }
@@ -23,7 +23,7 @@ impl<'connection, 'write> SqlContext<'connection, 'write> {
     /// write switches them all to the cloud, changing no app row.
     pub fn move_to_cloud(
         &self,
-        files: Vec<coven_database_domains::MoveFile>,
+        files: Vec<coven_database_transactions::MoveFile>,
     ) -> Result<coven_database_base::MoveId, coven_database_base::DbError> {
         self.files.step(|| self.files.move_to_cloud(files))
     }
@@ -129,7 +129,7 @@ impl<'connection, 'write> SqlContext<'connection, 'write> {
     /// write with `FileUnreferenced`.
     pub fn put_staged<T>(
         &self,
-        staged: coven_database_domains::StagedFiles<T>,
+        staged: coven_database_transactions::StagedFiles<T>,
     ) -> Result<T, coven_database_base::DbError> {
         self.files.step(|| self.files.put_staged(staged))
     }
@@ -210,9 +210,9 @@ impl<'connection, 'write> SqlContext<'connection, 'write> {
     /// success, since it may have made only part of its change.
     pub fn journal_step<T, E>(
         &self,
-        step: impl FnOnce(&coven_database_domains::Journal<'_>) -> Result<T, E>,
+        step: impl FnOnce(&coven_database_transactions::Journal<'_>) -> Result<T, E>,
     ) -> Result<T, E> {
-        self.files.step(|| step(&coven_database_domains::Journal::new(self.files)))
+        self.files.step(|| step(&coven_database_transactions::Journal::new(self.files)))
     }
 
     /// Execute one app statement with parameters.

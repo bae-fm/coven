@@ -59,7 +59,7 @@ async fn a_triggered_statements_cost() {
     let db = store
         .builder(
             vec![SyncedTable::new("scans", RowIdentity::SharedKey)],
-            vec![coven_database_domains::Migration::addition(1, "scans", TRIGGERED)],
+            vec![coven_database_transactions::Migration::addition(1, "scans", TRIGGERED)],
         )
         .open()
         .await
@@ -141,7 +141,7 @@ async fn local_table_writes_against_plain_sqlite() {
 
         let store = TestStore::new();
         let db = store
-            .builder(tables(), vec![coven_database_domains::Migration::addition(1, "schema", "CREATE TABLE parent(id TEXT NOT NULL PRIMARY KEY); CREATE TABLE child(id TEXT NOT NULL PRIMARY KEY, parent TEXT REFERENCES parent(id) ON DELETE CASCADE)"), coven_database_domains::Migration::addition(2, "queue", QUEUE)])
+            .builder(tables(), vec![coven_database_transactions::Migration::addition(1, "schema", "CREATE TABLE parent(id TEXT NOT NULL PRIMARY KEY); CREATE TABLE child(id TEXT NOT NULL PRIMARY KEY, parent TEXT REFERENCES parent(id) ON DELETE CASCADE)"), coven_database_transactions::Migration::addition(2, "queue", QUEUE)])
             .open()
             .await
             .unwrap();
@@ -218,7 +218,7 @@ async fn timed_writes(
     let db = store
         .builder(
             Vec::new(),
-            vec![coven_database_domains::Migration::addition(
+            vec![coven_database_transactions::Migration::addition(
                 1,
                 "blobs",
                 "CREATE TABLE blobs(id INTEGER PRIMARY KEY, body BLOB NOT NULL)",

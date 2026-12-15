@@ -5,7 +5,7 @@ use crate::write::tests::{count, notes, sql, NOTES};
 use crate::StoreDatabase;
 use coven_database_base::DbError;
 use coven_database_base::{RowIdentity, SyncedTable};
-use coven_database_domains::snapshots::snapshot_write::*;
+use coven_database_transactions::snapshots::snapshot_write::*;
 use coven_format::admin::SnapshotId;
 use coven_format::snapshot::section;
 use coven_format::snapshot::SnapshotDecoder;
@@ -184,9 +184,9 @@ pub(crate) fn decode(snapshot: &SnapshotFrames) -> (SnapshotHeader, Vec<Snapshot
 
 pub(crate) fn stream(
     record: &coven_format::write::WriteRecord,
-) -> coven_database_domains::DownloadedWriteStream<std::io::Cursor<Vec<u8>>> {
+) -> coven_database_transactions::DownloadedWriteStream<std::io::Cursor<Vec<u8>>> {
     let encoder = coven_format::write_stream::WriteEncoder::new(record).unwrap();
-    coven_database_domains::DownloadedWriteStream {
+    coven_database_transactions::DownloadedWriteStream {
         signer: crate::test_utils::signer(),
         authorship: crate::test_utils::TestAuthorship::write(record),
         header: encoder.header().clone(),
@@ -198,7 +198,7 @@ pub(crate) fn stream(
                     .collect::<Result<Vec<_>, _>>()
                     .unwrap()
                     .concat();
-                coven_database_domains::DownloadedPartStream::Opened(std::io::Cursor::new(bytes))
+                coven_database_transactions::DownloadedPartStream::Opened(std::io::Cursor::new(bytes))
             })
             .collect(),
     }
@@ -250,9 +250,9 @@ pub(crate) async fn load_one_by<R: std::io::Read + Send + 'static>(
         crate::test_utils::stage_plaintext(database, expected.clone(), prefix, plaintext).await?;
     database
         .load_snapshots::<crate::test_support::pending::Record, std::io::Empty>(
-            coven_database_domains::SnapshotReload {
+            coven_database_transactions::SnapshotReload {
                 target,
-                snapshots: vec![coven_database_domains::SnapshotSource::Stored {
+                snapshots: vec![coven_database_transactions::SnapshotSource::Stored {
                     id: expected.clone(),
                     input: staged,
                     author,
@@ -595,8 +595,8 @@ async fn a_migration_deletes_removed_rows_and_snapshots_their_losses() {
         .builder(
             notes(),
             vec![
-                coven_database_domains::Migration::addition(1, "unique notes", UNIQUE_NOTES),
-                coven_database_domains::Migration::breaking(
+                coven_database_transactions::Migration::addition(1, "unique notes", UNIQUE_NOTES),
+                coven_database_transactions::Migration::breaking(
                     2,
                     "rename body",
                     "ALTER TABLE notes RENAME COLUMN body TO content",
@@ -655,8 +655,8 @@ async fn a_migration_deletes_removed_rows_and_snapshots_their_losses() {
         .builder(
             notes(),
             vec![
-                coven_database_domains::Migration::addition(1, "unique notes", UNIQUE_NOTES),
-                coven_database_domains::Migration::breaking(
+                coven_database_transactions::Migration::addition(1, "unique notes", UNIQUE_NOTES),
+                coven_database_transactions::Migration::breaking(
                     2,
                     "rename body",
                     "ALTER TABLE notes RENAME COLUMN body TO content",
@@ -701,7 +701,7 @@ async fn snapshots_keep_the_written_reference_when_the_app_reads_null() {
     let a_store = TestStore::with_ids(&ids);
     let b_store = TestStore::with_ids(&ids);
     let migrations = || {
-        vec![coven_database_domains::Migration::addition_with(1, "references", move |sql| {
+        vec![coven_database_transactions::Migration::addition_with(1, "references", move |sql| {
             sql.execute_batch("CREATE TABLE parents(id TEXT NOT NULL PRIMARY KEY); CREATE TABLE children(id TEXT NOT NULL PRIMARY KEY,parent TEXT REFERENCES parents(id) ON DELETE SET NULL)")?;
             Ok(())
         })]

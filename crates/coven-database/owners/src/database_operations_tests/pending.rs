@@ -201,13 +201,13 @@ async fn judgments_clear_only_with_a_committed_changed_reset() {
     .await
     .unwrap();
     let state = db.store_state().await.unwrap();
-    let reload = |snapshots| coven_database_domains::SnapshotReload::<
+    let reload = |snapshots| coven_database_transactions::SnapshotReload::<
         crate::SnapshotStaging,
-        coven_database_domains::DownloadedWriteStream<std::io::Empty>,
+        coven_database_transactions::DownloadedWriteStream<std::io::Empty>,
     > {
         provider_access: Vec::new(),
         snapshots,
-        slots: vec![coven_database_domains::IncomingSlot {
+        slots: vec![coven_database_transactions::IncomingSlot {
             digest: [0x31; 32],
             slot: entry,
             header: coven_format::sequence::SlotHeader {
@@ -216,7 +216,7 @@ async fn judgments_clear_only_with_a_committed_changed_reset() {
                 author: crate::test_support::member(1),
                 after: 0,
             },
-            content: coven_database_domains::SlotContent::Admin {
+            content: coven_database_transactions::SlotContent::Admin {
                 original: coven_format::floor::OriginalSlot { slot: entry, object: vec![1] },
                 effect: None,
             },
@@ -224,7 +224,7 @@ async fn judgments_clear_only_with_a_committed_changed_reset() {
         target: 1,
         state: state.clone(),
         cutoffs: vec![],
-        boundaries: vec![coven_database_domains::BoundaryCoverage {
+        boundaries: vec![coven_database_transactions::BoundaryCoverage {
             boundary: coven_database_base::Boundary::Reset {
                 entry,
                 snapshot: state.resets[&coven_merge::Audience::Store].clone(),
@@ -245,7 +245,7 @@ async fn judgments_clear_only_with_a_committed_changed_reset() {
         .is_err());
     assert_eq!(db.pending::<Record>().await.unwrap().len(), 1);
     db.load_snapshots::<crate::test_support::pending::Record, std::io::Empty>(
-        reload(vec![coven_database_domains::SnapshotSource::Empty(
+        reload(vec![coven_database_transactions::SnapshotSource::Empty(
             coven_merge::Audience::Store,
             0,
         )]),
@@ -256,7 +256,7 @@ async fn judgments_clear_only_with_a_committed_changed_reset() {
     assert!(db.pending::<Record>().await.unwrap().is_empty());
     db.record_pending(record(1)).await.unwrap();
     db.load_snapshots::<crate::test_support::pending::Record, std::io::Empty>(
-        reload(vec![coven_database_domains::SnapshotSource::Empty(
+        reload(vec![coven_database_transactions::SnapshotSource::Empty(
             coven_merge::Audience::Store,
             0,
         )]),

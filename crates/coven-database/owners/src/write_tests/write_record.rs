@@ -1,7 +1,7 @@
 use crate::test_support::TestStore;
 use crate::write::tests::{notes, NOTES};
 use coven_database_base::DbError;
-use coven_database_domains::local::write_record::*;
+use coven_database_transactions::local::write_record::*;
 use coven_foundation::id_source::DeviceId;
 use coven_merge::Timestamp;
 use std::collections::BTreeMap;

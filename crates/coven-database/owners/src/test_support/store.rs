@@ -3,7 +3,7 @@
 
 use crate::DatabaseBuilder;
 use coven_database_base::{DbError, OpenError, SyncedTable};
-use coven_database_domains::Migration;
+use coven_database_transactions::Migration;
 use coven_foundation::clock::HANG_GUARD;
 use coven_foundation::files::{StoreDirAccess, StoreLockProbe};
 use coven_foundation::{
@@ -104,7 +104,7 @@ impl TestStore {
         let member = crate::test_support::member(seed);
         database.inspect_writer(|db, _| {
             db.transaction(|db| {
-                let mut state = coven_database_domains::store_state_tables::read(db)?;
+                let mut state = coven_database_domains::store::store_state_tables::read(db)?;
                 state.members.entry(member).or_insert(
                     coven_database_base::store_state::StoreMember {
                         keys: crate::test_support::keys(seed),
@@ -124,7 +124,7 @@ impl TestStore {
                         state: coven_database_base::store_state::DeviceState::Active,
                     },
                 );
-                coven_database_domains::store_state_tables::replace(db, &state)
+                coven_database_domains::store::store_state_tables::replace(db, &state)
             })
             .unwrap();
         });
@@ -140,7 +140,7 @@ impl TestStore {
         let member = crate::test_support::member(1);
         database.inspect_writer(|db, _| {
             db.transaction(|db| {
-                let mut state = coven_database_domains::store_state_tables::read(db)?;
+                let mut state = coven_database_domains::store::store_state_tables::read(db)?;
                 state.members.entry(member).or_insert(
                     coven_database_base::store_state::StoreMember {
                         keys: crate::test_support::keys(1),
@@ -171,7 +171,7 @@ impl TestStore {
                     })
                     .members
                     .insert(member);
-                coven_database_domains::store_state_tables::replace(db, &state)
+                coven_database_domains::store::store_state_tables::replace(db, &state)
             })
             .unwrap();
         });

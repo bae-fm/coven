@@ -2,7 +2,7 @@ use super::*;
 use crate::test_support::TestStore;
 use crate::write::tests::file_write::{complete_uploads, namespaces, open, stage, tables, SCHEMA};
 use coven_database_base::{DbError, Namespace, Provenance, SchemaError};
-use coven_database_domains::Migration;
+use coven_database_transactions::Migration;
 #[cfg(unix)]
 use coven_foundation::clock::HANG_GUARD;
 use coven_foundation::files::{FileLease, LeasePlace};

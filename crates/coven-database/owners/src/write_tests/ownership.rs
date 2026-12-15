@@ -132,8 +132,8 @@ async fn a_table_rename_keeps_the_original_creation() {
         .builder(
             vec![SyncedTable::new("items", RowIdentity::SharedKey).owner_only()],
             vec![
-                coven_database_domains::Migration::addition(1, "schema", SCHEMA),
-                coven_database_domains::Migration::breaking(
+                coven_database_transactions::Migration::addition(1, "schema", SCHEMA),
+                coven_database_transactions::Migration::breaking(
                     2,
                     "rename",
                     "ALTER TABLE rows RENAME TO items",

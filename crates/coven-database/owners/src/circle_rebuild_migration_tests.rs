@@ -4,7 +4,7 @@ use crate::database::tests::snapshots::raise_capture::connect;
 use crate::database::tests::snapshots::snapshot_write::SnapshotFrames;
 use crate::test_support::TestStore;
 use coven_database_base::{OldWrites, RowIdentity, SyncedTable};
-use coven_database_domains::Migration;
+use coven_database_transactions::Migration;
 use coven_foundation::files::StoreDirAccess;
 use coven_foundation::id_source::SequentialIds;
 use coven_merge::Audience;
@@ -253,9 +253,9 @@ async fn read_forward(
     holder: &Holder,
     after: u64,
     writes: &[WriteRecord],
-) -> coven_database_domains::SnapshotReload<
+) -> coven_database_transactions::SnapshotReload<
     crate::SnapshotStaging,
-    coven_database_domains::DownloadedWriteStream<std::io::Cursor<Vec<u8>>>,
+    coven_database_transactions::DownloadedWriteStream<std::io::Cursor<Vec<u8>>>,
 > {
     let state = holder.db.store_state().await.unwrap();
     let slots = writes
@@ -264,7 +264,7 @@ async fn read_forward(
         .map(|(index, write)| {
             let slot = coven_merge::slot(after + index as u64 + 1);
             let device = write.header.position.device;
-            coven_database_domains::IncomingSlot {
+            coven_database_transactions::IncomingSlot {
                 digest: [0x31; 32],
                 slot,
                 header: coven_format::sequence::SlotHeader {
@@ -276,17 +276,17 @@ async fn read_forward(
                         .map_or(crate::test_support::member(1), |d| d.member),
                     after: slot.get() - 1,
                 },
-                content: coven_database_domains::SlotContent::Writes {
+                content: coven_database_transactions::SlotContent::Writes {
                     size: 1,
                     writes: vec![crate::database::tests::snapshots::snapshot_write::stream(write)],
                 },
             }
         })
         .collect();
-    coven_database_domains::SnapshotReload {
+    coven_database_transactions::SnapshotReload {
         snapshots: vec![
-            coven_database_domains::SnapshotSource::Current(Audience::Store),
-            coven_database_domains::SnapshotSource::Current(Audience::Circle(garden())),
+            coven_database_transactions::SnapshotSource::Current(Audience::Store),
+            coven_database_transactions::SnapshotSource::Current(Audience::Circle(garden())),
         ],
         slots,
         target: after + writes.len() as u64,
@@ -597,14 +597,14 @@ async fn an_exported_circle_loads_as_the_circle_of_the_holder_and_the_rebuild_is
             .unwrap();
     let state = holder.db.store_state().await.unwrap();
     app.load_snapshots::<crate::test_support::pending::Record, std::io::Empty>(
-        coven_database_domains::SnapshotReload {
+        coven_database_transactions::SnapshotReload {
             snapshots: vec![
-                coven_database_domains::SnapshotSource::Stored {
+                coven_database_transactions::SnapshotSource::Stored {
                     id: store_id,
                     input: store_staging,
                     author: crate::test_support::member(1),
                 },
-                coven_database_domains::SnapshotSource::Stored {
+                coven_database_transactions::SnapshotSource::Stored {
                     id: circle_snapshot_id(&holder),
                     input: staging,
                     author: crate::test_support::member(1),

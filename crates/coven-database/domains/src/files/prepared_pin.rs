@@ -28,7 +28,7 @@ impl PreparedPin {
     }
 
     /// The names reserved for its copies.
-    pub(crate) fn names(&self) -> impl Iterator<Item = OwnedFile> + '_ {
+    pub fn names(&self) -> impl Iterator<Item = OwnedFile> + '_ {
         self.copies.iter().map(|(_, name)| OwnedFile::Cached(name.clone()))
     }
 

@@ -69,7 +69,7 @@ async fn carrying_published_rows_fails_with_the_metadata_read_error() {
                 .map(|c| (("notes".to_owned(), c.to_owned()), c.to_owned()))
                 .collect(),
         };
-        let error = coven_database_domains::migrations::published_migration::carry(db, &names, schema, &[])
+        let error = coven_database_transactions::migrations::published_migration::carry(db, &names, schema, &[])
             .unwrap_err();
         assert!(is_sqlite_failure(&error), "{error:?}");
     })

@@ -13,7 +13,7 @@ use std::collections::BTreeMap;
 
 /// Why a write's author may not change a row directly (Lean `refusal`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Denial {
+pub enum Denial {
     /// The row belongs to this other member.
     NotOwner(MemberId),
     /// The row's table is limited to admins, and the author is none.
@@ -22,7 +22,7 @@ pub(crate) enum Denial {
 
 impl Denial {
     /// The cause a receiver records for a change it refuses for this.
-    pub(crate) fn failure(self) -> AuthorizationFailure {
+    pub fn failure(self) -> AuthorizationFailure {
         match self {
             Self::NotOwner(owner) => AuthorizationFailure::NotOwner { owner },
             Self::NotAdmin => AuthorizationFailure::NotAdmin,
@@ -32,7 +32,7 @@ impl Denial {
 
 /// The error that refuses a local write whose change of `row` receivers
 /// would refuse for `failure`.
-pub(crate) fn refusal(row: &RowId, failure: &AuthorizationFailure) -> Result<DbError, DbError> {
+pub fn refusal(row: &RowId, failure: &AuthorizationFailure) -> Result<DbError, DbError> {
     let (table, key) = (row.table.clone(), coven_database_base::RowKey::decode(&row.key)?);
     Ok(match failure {
         AuthorizationFailure::NotOwner { owner } => DbError::NotOwner { table, key, owner: *owner },
@@ -48,7 +48,7 @@ pub(crate) fn refusal(row: &RowId, failure: &AuthorizationFailure) -> Result<DbE
 /// it, and whether the author's member is an admin in the counted state.
 /// A receiver applies slots in order, so the counted state is the one just
 /// before the write's slot.
-pub(crate) struct Permissions<'a> {
+pub struct Permissions<'a> {
     database: &'a StoreSql,
     schema: &'a WriteSchema,
     version: u32,
@@ -61,7 +61,7 @@ pub(crate) struct Permissions<'a> {
 
 impl<'a> Permissions<'a> {
     /// The permissions of a write by `device` under schema `version`.
-    pub(crate) fn new(
+    pub fn new(
         db: &'a StoreSql,
         call: &'a StoreCall<'a>,
         schema: &'a WriteSchema,
@@ -88,7 +88,7 @@ impl<'a> Permissions<'a> {
     /// Why the author may not change this row directly, if it may not
     /// (Lean `!allowed`). A row no write has created yet is new, and its
     /// creation is the author's.
-    pub(crate) fn denial(&mut self, row: &RowId) -> Result<Option<Denial>, DbError> {
+    pub fn denial(&mut self, row: &RowId) -> Result<Option<Denial>, DbError> {
         if let Some(denial) = self.known.get(row) {
             return Ok(*denial);
         }

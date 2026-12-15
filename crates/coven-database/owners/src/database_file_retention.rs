@@ -5,7 +5,7 @@ use crate::{FileEvidence, UnprovenFiles};
 use coven_database_base::sqlite::StoreSql;
 use coven_database_base::{DbError, Slot};
 use coven_database_domains::merge::file_protection::value as retain_value;
-use coven_database_domains::{DownloadedPartStream, DownloadedWriteStream};
+use coven_database_transactions::{DownloadedPartStream, DownloadedWriteStream};
 use coven_format::{value::Value, write::RowChange};
 use coven_foundation::id_source::{DeviceId, ObjectId};
 use coven_merge::{ColumnValue, Operation};
@@ -72,7 +72,7 @@ impl StoreDatabase {
         self.call(move |inner| {
             inner.access.with_writer(|writer, _| {
                 writer.transaction(|db| {
-                    coven_database_domains::slots::sequence_apply::forget_announcements(db, &slots)?;
+                    coven_database_transactions::slots::sequence_apply::forget_announcements(db, &slots)?;
                     for id in &snapshots {
                         db.execute(
                             "DELETE FROM _coven_absent_snapshots WHERE audience=?1 AND device=?2 AND number=?3",
@@ -141,7 +141,7 @@ impl StoreDatabase {
                 let DownloadedPartStream::Opened(input) = part else {
                     unreachable!("every part opened");
                 };
-                coven_database_domains::slots::download_stream::read_part(input, header, |frame| {
+                coven_database_transactions::slots::download_stream::read_part(input, header, |frame| {
                     if let coven_format::dismissal::WriteFrame::Change(row) = frame {
                         retain_change(&row, &mut references)?;
                     }

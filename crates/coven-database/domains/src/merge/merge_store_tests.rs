@@ -1,4 +1,4 @@
-use crate::sql::connection_setup::tests::coven_tables;
+use crate::test_support::coven_tables;
 use sqlive::rusqlite::{params, params_from_iter, types::Value};
 
 /// The steps of SQLite's plan for `sql` over coven's tables.

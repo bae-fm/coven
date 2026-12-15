@@ -37,7 +37,7 @@ pub fn device_member(db: &StoreSql, device: DeviceId) -> Result<Option<MemberId>
 /// sends those writes. A member's removal leaves its own devices' circles
 /// as they were, so it needs no check of its own here (§14.1).
 /// The caller must keep its write transaction open until the authorized work commits.
-pub(crate) fn check_membership(
+pub fn check_membership(
     database: &StoreSql,
     device: DeviceId,
     audience: &Audience,
@@ -232,7 +232,8 @@ const STATE: &str = "SELECT 'store',store,name,named_at,NULL,NULL,NULL,NULL,NULL
 
 /// A boundary this device keeps.
 pub struct RetainedBoundary {
-    pub(crate) boundary: Boundary,
+    /// The boundary itself.
+    pub boundary: Boundary,
     /// The last slot it includes, if any.
     pub included: Option<u64>,
     /// Whether it has been applied.
@@ -242,7 +243,7 @@ pub struct RetainedBoundary {
 /// A `_coven_boundaries` row, read as
 /// `SELECT kind,version,audience,snapshot_device,snapshot_number,slot,included,applied`
 /// from column `first`.
-pub(crate) fn retained_boundary(
+pub fn retained_boundary(
     row: &sqlive::rusqlite::Row<'_>,
     first: usize,
 ) -> sqlive::rusqlite::Result<RetainedBoundary> {

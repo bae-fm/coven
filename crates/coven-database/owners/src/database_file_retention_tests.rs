@@ -381,8 +381,8 @@ async fn a_queued_record_delete_keeps_its_path_after_the_apps_declaration_is_rem
         .builder(
             vec![],
             vec![
-                coven_database_domains::Migration::addition(1, "schema", FILES),
-                coven_database_domains::Migration::breaking(
+                coven_database_transactions::Migration::addition(1, "schema", FILES),
+                coven_database_transactions::Migration::breaking(
                     2,
                     "remove files",
                     "DROP TABLE t",
@@ -411,8 +411,8 @@ async fn migrate(
         .builder(
             tables.clone(),
             vec![
-                coven_database_domains::Migration::addition(1, "schema", FILES),
-                coven_database_domains::Migration::breaking(
+                coven_database_transactions::Migration::addition(1, "schema", FILES),
+                coven_database_transactions::Migration::breaking(
                     2,
                     "change",
                     change,

@@ -9,7 +9,7 @@ use coven_foundation::id_source::SequentialIds;
 use coven_merge::Audience;
 
 async fn open(store: &TestStore, seconds: u64) -> StoreDatabase {
-    store.builder(tables(), vec![coven_database_domains::Migration::addition_with(1, "references", move |sql| {
+    store.builder(tables(), vec![coven_database_transactions::Migration::addition_with(1, "references", move |sql| {
         sql.execute_batch("CREATE TABLE parents(id TEXT NOT NULL PRIMARY KEY); CREATE TABLE children(id TEXT NOT NULL PRIMARY KEY,parent TEXT REFERENCES parents(id) ON DELETE SET NULL)")?;
         Ok(())
     })]).clock(std::sync::Arc::new(coven_foundation::clock::FixedClock::new(std::time::UNIX_EPOCH+std::time::Duration::from_secs(seconds)))).open().await.unwrap()
@@ -74,7 +74,7 @@ async fn restored_parents_restore_live_references_while_losses_keep_written_valu
         assert_eq!(reference(&b, lost).await, if lost { Some("parent".into()) } else { None });
         b.inspect_writer_schema(|db, call, schema| {
             let app = coven_database_base::write_rows::AppView::after(db, schema);
-            let merge = coven_database_domains::merge_store::MergeStore::new(db, call, &app);
+            let merge = coven_database_domains::merge::merge_store::MergeStore::new(db, call, &app);
             let child = crate::test_support::store_row("children", "child");
             let state = merge.row(&child).unwrap().state;
             let written = if lost {
@@ -102,16 +102,16 @@ async fn restored_parents_restore_live_references_while_losses_keep_written_valu
             db.transaction(|db| {
                 let cells: Vec<_> =
                     cells.iter().map(|(column, _, write)| (*column, *write)).collect();
-                coven_database_domains::write_commit::restore_first_generation(
+                coven_database_domains::merge::write_commit::restore_first_generation(
                     db, &parent, &cells,
                 )?;
-                coven_database_domains::removal::applying(db, |db| {
+                coven_database_domains::apply::removal::applying(db, |db| {
                     db.execute("INSERT INTO parents VALUES('parent')", [])?;
                     Ok(())
                 })?;
                 let app = coven_database_base::write_rows::AppView::after(db, schema);
-                let store = coven_database_domains::merge_store::MergeStore::new(db, call, &app);
-                coven_database_domains::write_apply::WriteApply::new(
+                let store = coven_database_domains::merge::merge_store::MergeStore::new(db, call, &app);
+                coven_database_domains::apply::write_apply::WriteApply::new(
                     db,
                     call,
                     schema,
@@ -147,12 +147,12 @@ async fn migrations_freeze_deleted_rows_and_preserve_surviving_written_reference
     let migrations = |rename| {
         let sql = initial;
         let mut migrations =
-            vec![coven_database_domains::Migration::addition_with(1, "references", move |db| {
+            vec![coven_database_transactions::Migration::addition_with(1, "references", move |db| {
                 db.execute_batch(sql)?;
                 Ok(())
             })];
         if rename {
-            migrations.push(coven_database_domains::Migration::breaking(
+            migrations.push(coven_database_transactions::Migration::breaking(
                 2,
                 "rename",
                 "ALTER TABLE children RENAME COLUMN parent TO root",
@@ -252,7 +252,7 @@ async fn migrations_freeze_deleted_rows_and_preserve_surviving_written_reference
         )
         .unwrap();
         let app = coven_database_base::write_rows::AppView::after(db, schema);
-        let merge = coven_database_domains::merge_store::MergeStore::new(db, call, &app);
+        let merge = coven_database_domains::merge::merge_store::MergeStore::new(db, call, &app);
         let live = crate::test_support::store_row("children", "live");
         assert_eq!(
             merge.row(&live).unwrap().state.cells()["root"].value.value,
@@ -294,10 +294,10 @@ async fn dropping_a_lost_reference_keeps_its_written_value_as_plain_data() {
     assert_eq!(reference(&b, true).await, Some("parent".into()));
     b.close().await.unwrap();
     let b = b_store.builder(tables(), vec![
-        coven_database_domains::Migration::addition_with(1, "references", move |db| {
+        coven_database_transactions::Migration::addition_with(1, "references", move |db| {
             db.execute_batch("CREATE TABLE parents(id TEXT NOT NULL PRIMARY KEY); CREATE TABLE children(id TEXT NOT NULL PRIMARY KEY,parent TEXT REFERENCES parents(id) ON DELETE SET NULL)")?; Ok(())
         }),
-        coven_database_domains::Migration::breaking(2, "drop reference", "CREATE TABLE rebuilt(id TEXT NOT NULL PRIMARY KEY,parent TEXT); INSERT INTO rebuilt SELECT * FROM children; DROP TABLE children; ALTER TABLE rebuilt RENAME TO children", coven_database_base::OldWrites::Drop, tables()),
+        coven_database_transactions::Migration::breaking(2, "drop reference", "CREATE TABLE rebuilt(id TEXT NOT NULL PRIMARY KEY,parent TEXT); INSERT INTO rebuilt SELECT * FROM children; DROP TABLE children; ALTER TABLE rebuilt RENAME TO children", coven_database_base::OldWrites::Drop, tables()),
     ]).open().await.unwrap();
     assert_eq!(reference(&b, true).await, Some("parent".into()));
     b.inspect_writer(|db, _| {
@@ -360,7 +360,7 @@ async fn open_generated(store: &TestStore, seconds: u64) -> StoreDatabase {
     store
         .builder(
             tables(),
-            vec![coven_database_domains::Migration::addition_with(1, "generated", move |sql| {
+            vec![coven_database_transactions::Migration::addition_with(1, "generated", move |sql| {
                 sql.execute_batch(GENERATED_SCHEMA)?;
                 Ok(())
             })],

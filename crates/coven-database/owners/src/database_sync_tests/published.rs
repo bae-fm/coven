@@ -5,7 +5,7 @@ use crate::test_support::records;
 use crate::test_support::TestStore;
 use crate::write::tests::sql;
 use coven_database_base::{DbError, OldWrites, RowIdentity, SyncedTable};
-use coven_database_domains::Migration;
+use coven_database_transactions::Migration;
 use coven_format::value::Value;
 use coven_merge::Audience;
 
@@ -263,7 +263,7 @@ async fn rename_ana(database: &crate::StoreDatabase) {
     let name = [("name", Value::Text("Ana B".into()))];
     crate::test_support::remote_update_beside_queue(database, "artists", "ana", &name).await;
     let waiting = database
-        .inspect_writer(|db, _| coven_database_domains::slots::queued_writes::present(db).unwrap());
+        .inspect_writer(|db, _| coven_database_transactions::slots::queued_writes::present(db).unwrap());
     assert!(waiting, "the migration's write still waits for its slot");
 }
 

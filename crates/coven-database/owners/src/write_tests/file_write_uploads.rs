@@ -464,7 +464,7 @@ const CIRCLE: &str = "00000000-0000-4000-8000-000000000002";
 /// audience, with this device in `CIRCLE`.
 async fn photos(store: &TestStore) -> crate::StoreDatabase {
     use coven_database_base::{FileColumn, RowIdentity, SyncedTable};
-    use coven_database_domains::Migration;
+    use coven_database_transactions::Migration;
     let declaration = SyncedTable::new("photos", RowIdentity::IndependentUuid)
         .audience_column("audience")
         .file_column(FileColumn::new("file"));

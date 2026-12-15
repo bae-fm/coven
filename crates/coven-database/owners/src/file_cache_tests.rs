@@ -242,7 +242,7 @@ async fn clearing_a_namespace_removes_only_its_unpinned_entries() {
     let mut declared = namespaces(Provenance::AppProvided);
     declared.push(coven_database_base::Namespace::new("other", Provenance::AppProvided, 1 << 30));
     let db = store
-        .builder(tables(), vec![coven_database_domains::Migration::addition(1, "files", SCHEMA)])
+        .builder(tables(), vec![coven_database_transactions::Migration::addition(1, "files", SCHEMA)])
         .namespaces(declared)
         .open()
         .await
@@ -320,7 +320,7 @@ async fn cache_bytes_are_the_counters_in_declaration_order() {
         vec![coven_database_base::Namespace::new("zz_first", Provenance::AppProvided, 7)];
     declared.extend(namespaces(Provenance::AppProvided));
     let db = store
-        .builder(tables(), vec![coven_database_domains::Migration::addition(1, "files", SCHEMA)])
+        .builder(tables(), vec![coven_database_transactions::Migration::addition(1, "files", SCHEMA)])
         .namespaces(declared)
         .open()
         .await

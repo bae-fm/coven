@@ -3,7 +3,8 @@ use crate::write::tests::sql;
 use crate::StoreDatabase;
 use coven_database_base::sqlite::StoreSql;
 use coven_database_base::{DbError, RowIdentity, SyncedTable};
-use coven_database_domains::{Determinism, Migration, SqlFunctions};
+use coven_database_domains::{Determinism, SqlFunctions};
+use coven_database_transactions::{Migration};
 
 fn notes() -> Vec<SyncedTable> {
     vec![SyncedTable::new("notes", RowIdentity::SharedKey)]

@@ -11,7 +11,8 @@ use sqlive::sql::identifier;
 
 /// One synced table's columns as both connections lay them out.
 pub struct TableLayout {
-    pub(crate) table: String,
+    /// The table's name.
+    pub table: String,
     /// The start of every column of coven's own, which no app column of the
     /// table starts with.
     prefix: String,
@@ -56,13 +57,15 @@ impl TableLayout {
     }
 
     /// One of coven's columns, by its role.
-    pub(crate) fn column(&self, name: &str) -> String {
+    pub fn column(&self, name: &str) -> String {
         identifier(&format!("{}{name}", self.prefix))
     }
-    pub(crate) fn value(&self, column: usize) -> String {
+    /// The column of coven's that holds the value of app column `column`.
+    pub fn value(&self, column: usize) -> String {
         self.column(&format!("v{column}"))
     }
-    pub(crate) fn setter_device(&self, column: usize) -> String {
+    /// The column of coven's that holds the device that set app column `column`.
+    pub fn setter_device(&self, column: usize) -> String {
         self.column(&format!("d{column}"))
     }
     /// The column that holds the setter of `column`.
@@ -141,7 +144,7 @@ impl TableLayout {
         format!("temp.{}", identifier(&format!("_coven_staged_{staging}_rows_{}", self.table)))
     }
     /// The writer's table of the snapshots being installed.
-    pub(crate) fn installed(&self) -> String {
+    pub fn installed(&self) -> String {
         format!("temp.{}", identifier(&format!("_coven_install_{}", self.table)))
     }
 

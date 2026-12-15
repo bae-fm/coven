@@ -1,7 +1,7 @@
 //! Schema fixtures and crash checkpoints for tests of the production database.
 
 use coven_database_base::{RowIdentity, SyncedTable};
-use coven_database_domains::Migration;
+use coven_database_transactions::Migration;
 
 #[path = "readable_objects.rs"]
 pub(crate) mod readable_objects;
@@ -168,7 +168,7 @@ impl TestAuthorship {
     /// The evidence and hashers a stream of this record carries.
     pub fn write(
         record: &coven_format::write::WriteRecord,
-    ) -> coven_database_domains::WriteAuthorship {
+    ) -> coven_database_transactions::WriteAuthorship {
         let encoder = coven_format::write_stream::WriteEncoder::new(record).unwrap();
         Self::for_header(
             encoder.header(),
@@ -180,7 +180,7 @@ impl TestAuthorship {
     pub(crate) fn for_header(
         frame: &coven_format::write_stream::WriteHeaderFrame,
         leaves: Vec<Vec<coven_format::authorship::Leaf>>,
-    ) -> coven_database_domains::WriteAuthorship {
+    ) -> coven_database_transactions::WriteAuthorship {
         let key = Self::key();
         let object = coven_format::sealed_write::WriteObjectPrefix {
             format: coven_format::FormatVersion::CURRENT,
@@ -202,7 +202,7 @@ impl TestAuthorship {
         .encode_chunk(&sealed)
         .unwrap();
         let hasher = key.derive().authorship_hasher();
-        coven_database_domains::WriteAuthorship {
+        coven_database_transactions::WriteAuthorship {
             evidence: coven_database_domains::HeaderEvidence {
                 prefix,
                 header,

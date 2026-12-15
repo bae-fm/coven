@@ -6,7 +6,7 @@ use crate::test_support::{member, TestStore};
 use crate::write::tests::{count, notes, NOTES};
 use crate::StoreDatabase;
 use coven_database_base::{DbError, DeviceState, Joined, StoreDevice, StoreMember, StoreState};
-use coven_database_domains::{Joining, JoiningWrite, Migration};
+use coven_database_transactions::{Joining, JoiningWrite, Migration};
 use coven_format::admin::{MemberRole, StoreChange};
 use coven_foundation::id_source::CircleId;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -181,7 +181,7 @@ async fn a_load_that_brings_the_registration_commits_the_joining_write_with_it()
     .await;
     reload.state = registered(&store, dan());
     reload.snapshots =
-        vec![coven_database_domains::SnapshotSource::Empty(coven_merge::Audience::Store, 0)];
+        vec![coven_database_transactions::SnapshotSource::Empty(coven_merge::Audience::Store, 0)];
     db.load_snapshots::<crate::test_support::pending::Record, std::io::Empty>(reload, None)
         .await
         .unwrap();

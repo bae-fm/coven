@@ -28,15 +28,15 @@ fn reload(
     db: &StoreDatabase,
     covers: u64,
     snapshots: Vec<SnapshotStaging>,
-) -> coven_database_domains::SnapshotReload<
+) -> coven_database_transactions::SnapshotReload<
     SnapshotStaging,
-    coven_database_domains::DownloadedWriteStream<std::io::Empty>,
+    coven_database_transactions::DownloadedWriteStream<std::io::Empty>,
 > {
-    coven_database_domains::SnapshotReload {
+    coven_database_transactions::SnapshotReload {
         target: covers,
         snapshots: snapshots
             .into_iter()
-            .map(|snapshot| coven_database_domains::SnapshotSource::Stored {
+            .map(|snapshot| coven_database_transactions::SnapshotSource::Stored {
                 id: id(Audience::Store),
                 input: snapshot,
                 author: crate::database::tests::snapshots::snapshot_write::author(),

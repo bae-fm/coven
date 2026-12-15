@@ -7,7 +7,7 @@ use coven_database_base::DbError;
 use coven_database_base::Replacement;
 use coven_database_base::RowIdentity;
 use coven_database_base::SyncedTable;
-use coven_database_domains::Migration;
+use coven_database_transactions::Migration;
 use serde_json::Value;
 
 use coven_foundation::id_source::SequentialIds;

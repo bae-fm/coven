@@ -132,13 +132,13 @@ async fn waiting_writes_keep_their_numbers_and_merge_as_late_writes_on_every_loa
     let a_store = TestStore::with_ids(&ids);
     let b_store = TestStore::with_ids(&ids);
     let a = a_store
-        .builder(notes(), vec![coven_database_domains::Migration::addition(1, "notes", NOTES)])
+        .builder(notes(), vec![coven_database_transactions::Migration::addition(1, "notes", NOTES)])
         .clock(Arc::new(FixedClock::new(UNIX_EPOCH + Duration::from_secs(1))))
         .open()
         .await
         .unwrap();
     let b = b_store
-        .builder(notes(), vec![coven_database_domains::Migration::addition(1, "notes", NOTES)])
+        .builder(notes(), vec![coven_database_transactions::Migration::addition(1, "notes", NOTES)])
         .clock(Arc::new(FixedClock::new(UNIX_EPOCH + Duration::from_secs(2))))
         .open()
         .await
@@ -253,7 +253,7 @@ async fn loading_a_parent_snapshot_recomputes_other_audiences_without_rewriting_
             ]
         };
         let migrations = || {
-            vec![coven_database_domains::Migration::addition_with(1, "references", move |db| {
+            vec![coven_database_transactions::Migration::addition_with(1, "references", move |db| {
                 db.execute_batch(&format!("CREATE TABLE parents(id TEXT NOT NULL PRIMARY KEY); CREATE TABLE children(id TEXT NOT NULL PRIMARY KEY,audience TEXT NOT NULL,parent TEXT REFERENCES parents(id) ON DELETE {action}); CREATE INDEX child_parent ON children(parent)"))?;
                 Ok(())
             })]
@@ -384,8 +384,8 @@ async fn older_snapshots_cross_additions_but_not_breaking_schema_changes() {
         .builder(
             notes(),
             vec![
-                coven_database_domains::Migration::addition(1, "notes", NOTES),
-                coven_database_domains::Migration::addition(
+                coven_database_transactions::Migration::addition(1, "notes", NOTES),
+                coven_database_transactions::Migration::addition(
                     2,
                     "color",
                     "ALTER TABLE notes ADD COLUMN color TEXT DEFAULT 'blue'",
@@ -411,13 +411,13 @@ async fn older_snapshots_cross_additions_but_not_breaking_schema_changes() {
         .builder(
             notes(),
             vec![
-                coven_database_domains::Migration::addition(1, "notes", NOTES),
-                coven_database_domains::Migration::addition(
+                coven_database_transactions::Migration::addition(1, "notes", NOTES),
+                coven_database_transactions::Migration::addition(
                     2,
                     "color",
                     "ALTER TABLE notes ADD COLUMN color TEXT DEFAULT 'blue'",
                 ),
-                coven_database_domains::Migration::breaking(
+                coven_database_transactions::Migration::breaking(
                     3,
                     "rename",
                     "ALTER TABLE notes RENAME COLUMN title TO name",

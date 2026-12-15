@@ -11,7 +11,8 @@ use crate::test_support::TestStore;
 use crate::write::tests::file_write::{complete_uploads, has_record, local_count, owned_paths};
 use crate::FileCandidate;
 use coven_database_base::{DbError, FileColumn, Place, Provenance, RowIdentity, SyncedTable};
-use coven_database_domains::{FilePlace, Migration};
+use coven_database_domains::{FilePlace};
+use coven_database_transactions::{Migration};
 use coven_foundation::files::{FileLease, LeasePlace};
 use coven_foundation::id_source::{CircleId, FileId, ObjectId, SequentialIds};
 use std::collections::BTreeSet;
@@ -297,7 +298,7 @@ async fn prepare_device_only(
     owner
         .prepared_device_only(
             reservation,
-            vec![coven_database_domains::DeviceOnlyCopy {
+            vec![coven_database_transactions::DeviceOnlyCopy {
                 file: track,
                 location,
                 path,

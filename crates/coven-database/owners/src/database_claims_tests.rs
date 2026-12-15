@@ -2,7 +2,8 @@ use crate::test_support::TestStore;
 use crate::test_utils::tests::{run_lean_batch, Generator};
 use crate::DatabaseBuilder;
 use coven_crypto::{ObjectDigest, ObjectHasher};
-use coven_database_domains::{ClaimAttempt, ClaimRead, ClaimSettlement, ClaimWork, Migration};
+use coven_database_domains::{ClaimAttempt, ClaimRead, ClaimSettlement, ClaimWork};
+use coven_database_transactions::{Migration};
 use coven_foundation::files::StoreDirAccess;
 
 fn digest(bytes: &[u8]) -> ObjectDigest {

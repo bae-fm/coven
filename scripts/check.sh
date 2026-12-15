@@ -562,7 +562,7 @@ proofs() {
     if proof_selected merge || crate_selected coven-database-domains || crate_selected coven-database-owners; then
         step "Rust / Lean composite references, frozen losses and owner permissions"
         with_runner COVEN_MERGE_LEAN merge mergeRunner exact_ignored coven-database-domains --all-features -- \
-            judge::place::tests::model::places_match_the_model
+            judging::judge::place::tests::model::places_match_the_model
         with_runner COVEN_MERGE_LEAN merge mergeRunner exact_ignored coven-database-owners --all-features -- \
             database::sync::tests::download::streams::composite_reference_differential \
             database::builder::tests::migration_hidden::freeze_differential_histories \
@@ -577,7 +577,7 @@ proofs() {
     if proof_selected storage || crate_selected coven-database-domains || crate_selected coven-database-owners; then
         step "Rust / Lean authorship multiproofs"
         with_runner COVEN_AUTHORSHIP_LEAN storage authorshipRunner exact_ignored coven-database-domains --all-features -- \
-            authorship::tests::multiproofs_match_the_storage_model
+            history::authorship::tests::multiproofs_match_the_storage_model
         with_runner COVEN_AUTHORSHIP_LEAN storage authorshipRunner exact_ignored coven-database-owners --all-features -- \
             database::snapshots::tests::authorship::retained_openings_match_the_cell_proof_model
         step "Rust / Lean hybrid timestamps"

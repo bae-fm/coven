@@ -197,8 +197,10 @@ pub fn written(
 /// The signature itself vouches for whatever they wrote (§16.2).
 #[derive(Clone, Copy, Debug)]
 pub struct Author {
-    pub(crate) device: coven_foundation::id_source::DeviceId,
-    pub(crate) member: Option<MemberId>,
+    /// The signing device.
+    pub device: coven_foundation::id_source::DeviceId,
+    /// The device's member, when known.
+    pub member: Option<MemberId>,
 }
 
 /// Whether a member other than the snapshot's author made a change in

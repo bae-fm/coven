@@ -2,7 +2,7 @@ use crate::test_support::TestStore;
 use crate::write::tests::file_write::{namespaces, tables, SCHEMA};
 use crate::{FileDatabase, StoreDatabase};
 use coven_database_base::{BuildId, DbError, FileWork, MoveId, PendingValue, Provenance};
-use coven_database_domains::Migration;
+use coven_database_transactions::Migration;
 use coven_foundation::id_source::{DeviceId, FileId, ObjectId};
 use serde::{Deserialize, Serialize};
 

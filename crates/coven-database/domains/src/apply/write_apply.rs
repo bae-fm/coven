@@ -14,8 +14,10 @@ use std::collections::{BTreeMap, BTreeSet};
 /// What an applied record changed: the app rows it reached, and the merged
 /// state it gave each row it changes.
 pub struct Applied {
-    pub(crate) affected: BTreeSet<coven_database_base::write_rows::AppKey>,
-    pub(crate) merged: BTreeMap<RowId, coven_merge::RowUpdate<coven_format::value::Value>>,
+    /// The app rows the record reached.
+    pub affected: BTreeSet<coven_database_base::write_rows::AppKey>,
+    /// The merged state of each row the record changed.
+    pub merged: BTreeMap<RowId, coven_merge::RowUpdate<coven_format::value::Value>>,
 }
 
 /// The application of one write to the merge and the app's rows.

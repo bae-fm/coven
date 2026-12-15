@@ -3,7 +3,7 @@ use crate::write::tests::file_write::{complete_uploads, local_count, namespaces,
 use crate::FileDatabase;
 use coven_database_base::sqlite::StoreSql;
 use coven_database_base::{DbError, Provenance, SchemaError};
-use coven_database_domains::Migration;
+use coven_database_transactions::Migration;
 
 /// The app's files table, and a local table its triggers keep: the rows
 /// whose file this device has pinned.

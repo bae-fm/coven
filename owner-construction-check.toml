@@ -41,6 +41,7 @@ crate_order = [
     "coven-schema",
     "coven-database-base",
     "coven-database-domains",
+    "coven-database-transactions",
     "coven-database-owners",
     "coven-database",
     "coven-storage",
@@ -57,6 +58,7 @@ crate_order = [
 separated_crates = [
     ["coven-database-base", "coven-storage"],
     ["coven-database-domains", "coven-storage"],
+    ["coven-database-transactions", "coven-storage"],
     ["coven-database-owners", "coven-storage"],
     ["coven-database", "coven-storage"],
 ]
@@ -249,7 +251,7 @@ task_types = [
     "coven_foundation::files::bootstrap::BootstrapStore",
     "coven_foundation::files::replacement::ReplacementStore",
     "coven_sync_files::files::file_read::OpenFile",
-    "coven_database_domains::file_ref::local_file::LocalFileReader",
+    "coven_database_domains::files::file_ref::local_file::LocalFileReader",
     "coven_foundation::files::atomic_file::LockedWriter",
     # The files one commit records, and each folder they were made in,
     # until the flush before that commit (Appendix C.3).
@@ -261,7 +263,7 @@ task_types = [
     "coven_database_owners::database::file_database::BytesWriting",
     # App bytes one staging wrote, until the write that takes them
     # (§17.3).
-    "coven_database_domains::staged_files::StagedFiles",
+    "coven_database_transactions::local::staged_files::StagedFiles",
     # A connection one upload attempt took beside its own for a part it
     # sends together, held until the part ends; and what that attempt's
     # parts in flight have moved, which each tells as its bytes go (§17.9).
@@ -277,7 +279,7 @@ task_types = [
     "coven_sync_files::files::file_read::parts::PartWaiters",
     # Whole copies one pin prepared, until the write that keeps them
     # (§17.8), and what preparing found for each file.
-    "coven_database_domains::prepared_pin::PreparedPin",
+    "coven_database_domains::files::prepared_pin::PreparedPin",
     "coven_sync_files::files::file_cache::PreparedFile",
     # The copies one call making files device-only wrote, until the
     # write that switches them (§17.3).
@@ -285,10 +287,10 @@ task_types = [
     # The copies one call making files device-only is writing (§17.3).
     "coven_database_owners::database::file_database::copies::CopyReservation",
     # One device-only download while its copy is being written (§17.3).
-    "coven_database_domains::folder_copies::CopyDownload",
+    "coven_database_domains::files::folder_copies::CopyDownload",
     # Which of them removals skip, until the last of the call's
     # reservation and the steps it runs drops (§17.3).
-    "coven_database_domains::folder_copies::CopyNames",
+    "coven_database_domains::files::folder_copies::CopyNames",
     # One change of the files owner's connection, which holds its upload
     # runs until it ends.
     "coven_sync_files::files::ConnectionChange",
@@ -315,7 +317,7 @@ task_types = [
     "coven_sync_sequence::sequence_sync::sequence_retention::floor_upload::FloorUploadSource",
     "coven_sync_files::files::file_upload::FileTransfer",
     "coven_sync_files::files::file_read::FileRangeStream",
-    "coven_database_domains::file_ref::local_file::LocalFileStream",
+    "coven_database_domains::files::file_ref::local_file::LocalFileStream",
     "coven_sync_files::files::file_read::FileStream",
     # An open file's read position and the read ahead it started, which
     # its stream aborts when dropped.
@@ -364,22 +366,22 @@ task_types = [
     # One migration run's capture of the synced state, the temporary tables
     # holding it, and the rows removal rules hid before it, on the connection
     # the run migrates (§18.1, §18.7).
-    "coven_database_domains::migration_capture::MigrationCapture",
+    "coven_database_transactions::migrations::migration_capture::MigrationCapture",
     "coven_database_base::migration_snapshot::MigrationSnapshot",
-    "coven_database_domains::migration_hidden::Hidden",
+    "coven_database_transactions::migrations::migration_hidden::Hidden",
     # The judging of one write: the schema it was authored under, one child
     # row through its steps, who may change the rows it changes, and where
     # its original records are read, on the connection that judges it (§9.6).
-    "coven_database_domains::judge_view::Authoring",
-    "coven_database_domains::judge_view::ChildView",
-    "coven_database_domains::permission::Permissions",
-    "coven_database_domains::judge::Originals",
+    "coven_database_domains::judging::judge_view::Authoring",
+    "coven_database_domains::judging::judge_view::ChildView",
+    "coven_database_domains::store::permission::Permissions",
+    "coven_database_domains::judging::judge::Originals",
     # One received write's interpretation, admitting its parts on the
     # connection that stages it (§9.5, §9.6).
-    "coven_database_domains::interpretation::Interpreter",
+    "coven_database_transactions::slots::interpretation::Interpreter",
     # Whether one transaction's materialization has deferred foreign keys on
     # its connection.
-    "coven_database_domains::removal::Deferral",
+    "coven_database_domains::apply::removal::Deferral",
     # One join's request and the bootstrap file that keeps it, from preparing
     # or resuming the request until the join ends (§13.2).
     "coven_sync_base::joining_identity::JoiningIdentity",
@@ -427,29 +429,29 @@ task_types = [
     # the connection or the owner it works on for that operation, and the
     # parts they are made of: a merge's row values, a removal view's states
     # and a write's journal for sync's steps.
-    "coven_database_domains::merge_store::RowValues",
-    "coven_database_domains::removal_view::States",
-    "coven_database_domains::file_write::journal::Journal",
-    "coven_database_domains::snapshot_metadata::SnapshotMetadata",
+    "coven_database_domains::merge::merge_store::RowValues",
+    "coven_database_domains::history::removal_view::States",
+    "coven_database_transactions::local::file_write::journal::Journal",
+    "coven_database_domains::history::snapshot_metadata::SnapshotMetadata",
     # A run of slot reads borrows the sequence owner and hands each slot's
     # bytes to its reader in order.
     "coven_sync_sequence::sequence_sync::slot_reads::SlotReads",
     # Readers that borrow a connection for one committed read or transaction.
     "coven_database_base::write_metadata::DatabaseMetadata",
-    "coven_database_domains::claim_preparation::PreparedBytes",
-    "coven_database_domains::input_preparation::PreparedInputs",
-    "coven_database_domains::input_preparation::PreparedRecords",
-    "coven_database_domains::download_stream::PreparedWrite",
-    "coven_database_domains::download_stream::PreparedPart",
-    "coven_database_domains::snapshot_preparation::PreparedSnapshot",
+    "coven_database_domains::sending::claim_preparation::PreparedBytes",
+    "coven_database_domains::staging::input_preparation::PreparedInputs",
+    "coven_database_domains::staging::input_preparation::PreparedRecords",
+    "coven_database_transactions::slots::download_stream::PreparedWrite",
+    "coven_database_transactions::slots::download_stream::PreparedPart",
+    "coven_database_transactions::snapshots::snapshot_preparation::PreparedSnapshot",
     # One batch of a snapshot's staging writes its records through the
     # input connection's transaction for that batch.
     "coven_database_owners::database::input_database::staging::RecordStaging",
-    "coven_database_domains::claim::ClaimBytes",
-    "coven_database_domains::file_write::FileWrite",
+    "coven_database_domains::sending::claim::ClaimBytes",
+    "coven_database_transactions::local::file_write::FileWrite",
     # One write call's files borrow the store's id source and its
     # reservations; each transaction of the call works on them.
-    "coven_database_domains::file_write::WriteFiles",
+    "coven_database_transactions::local::file_write::WriteFiles",
     # A write's batch borrows the store's id source while the app
     # stages its files, giving each a new id.
     "coven_database_base::write_batch::WriteBatch",
@@ -464,15 +466,15 @@ task_types = [
     "sqlive::connection::transaction_capture::ChangeCapture",
     "sqlive::connection::stream_capture::StreamCapture",
     "sqlive::connection::transaction_capture::Observing",
-    "coven_database_domains::migration::MigrationContext",
+    "coven_database_transactions::migrations::migration::MigrationContext",
     "coven_database_owners::write::SqlContext",
     # An app's joining write borrows the transaction's writes for that one
     # transaction, with what the transaction owes it.
-    "coven_database_domains::joining_write::JoiningWrite",
-    "coven_database_domains::joining_write::Registering",
+    "coven_database_transactions::local::joining_write::JoiningWrite",
+    "coven_database_transactions::local::joining_write::Registering",
     # The app's before-commit function borrows the transaction's connection
     # for that one transaction.
-    "coven_database_domains::before_commit::CommitSql",
+    "coven_database_domains::sql::before_commit::CommitSql",
     # An app's write borrows the store's operation steps and files for that
     # one transaction.
     "coven_base::coven_write::CovenWrite",
@@ -492,38 +494,38 @@ task_types = [
     # plan wait for until the build drops (§4).
     "sqlive::connection::app_statements::FootprintBuild",
     "coven_database_base::write_rows::AppView",
-    "coven_database_domains::merge_store::MergeStore",
-    "coven_database_domains::merge_store::WriteMetadata",
-    "coven_database_domains::removal_view::DatabaseRemovalView",
-    "coven_database_domains::write_apply::WriteApply",
+    "coven_database_domains::merge::merge_store::MergeStore",
+    "coven_database_domains::merge::merge_store::WriteMetadata",
+    "coven_database_domains::history::removal_view::DatabaseRemovalView",
+    "coven_database_domains::apply::write_apply::WriteApply",
     # A local write's operation hook and its capture borrow
     # the writer connection for one transaction.
     "sqlive::connection::event_capture::EventCapture",
-    "coven_database_domains::execution_capture::Tracker",
-    "coven_database_domains::write_sources::PreWrite",
+    "coven_database_domains::apply::execution_capture::Tracker",
+    "coven_database_domains::history::write_sources::PreWrite",
     # One read's body, counted in its connection's request totals.
     "coven_storage::object_stream::CountedBody",
 ]
 internal_dependency_types = ["sqlive::connection::HostSql"]
 closed_session_types = [
-    "coven_database_domains::file_write::FileWrite",
-    "coven_database_domains::joining_write::JoiningWrite",
-    "coven_database_domains::before_commit::CommitSql",
-    "coven_database_domains::joining_write::Registering",
+    "coven_database_transactions::local::file_write::FileWrite",
+    "coven_database_transactions::local::joining_write::JoiningWrite",
+    "coven_database_domains::sql::before_commit::CommitSql",
+    "coven_database_transactions::local::joining_write::Registering",
     "coven_database_owners::read::SqlReadContext",
-    "coven_database_domains::migration::MigrationContext",
+    "coven_database_transactions::migrations::migration::MigrationContext",
     "coven_database_owners::write::SqlContext",
     "coven_database_owners::write::BulkSqlContext",
     "coven_database_base::write_rows::AppView",
-    "coven_database_domains::merge_store::MergeStore",
-    "coven_database_domains::merge_store::WriteMetadata",
-    "coven_database_domains::removal_view::DatabaseRemovalView",
-    "coven_database_domains::write_apply::WriteApply",
+    "coven_database_domains::merge::merge_store::MergeStore",
+    "coven_database_domains::merge::merge_store::WriteMetadata",
+    "coven_database_domains::history::removal_view::DatabaseRemovalView",
+    "coven_database_domains::apply::write_apply::WriteApply",
     # A local write's operation hook and its capture borrow
     # the writer connection for one transaction.
     "sqlive::connection::event_capture::EventCapture",
-    "coven_database_domains::execution_capture::Tracker",
-    "coven_database_domains::write_sources::PreWrite",
+    "coven_database_domains::apply::execution_capture::Tracker",
+    "coven_database_domains::history::write_sources::PreWrite",
 ]
 
 # Handles (F.3): what an owner makes from its own state to be shared. Only
@@ -699,7 +701,7 @@ callable = "parameters"
 [[database.domains]]
 name = "sequence claims"
 owner = "coven_database_owners::database::StoreDatabase"
-homes = ["crates/coven-database/domains/src/claim.rs", "crates/coven-schema/src/claim_schema.rs"]
+homes = ["crates/coven-database/domains/src/sending/claim.rs", "crates/coven-schema/src/claim_schema.rs"]
 tables = [
     "_coven_claim_attempts",
     "_coven_claim_chunks",
@@ -727,8 +729,8 @@ tables = [
 name = "published merge state"
 owner = "coven_database_owners::database::StoreDatabase"
 homes = [
-    "crates/coven-database/domains/src/published.rs",
-    "crates/coven-database/domains/src/published_migration.rs",
+    "crates/coven-database/domains/src/history/published.rs",
+    "crates/coven-database/transactions/src/migrations/published_migration.rs",
     "crates/coven-schema/src/published_schema.rs",
 ]
 tables = [
@@ -745,7 +747,7 @@ tables = [
 name = "store state"
 owner = "coven_database_owners::database::StoreDatabase"
 homes = [
-    "crates/coven-database/domains/src/store_state_tables.rs",
+    "crates/coven-database/domains/src/store/store_state_tables.rs",
     "crates/coven-schema/src/store_state_schema.rs",
 ]
 tables = [
@@ -762,7 +764,7 @@ tables = [
 name = "authorship"
 owner = "coven_database_owners::database::StoreDatabase"
 homes = [
-    "crates/coven-database/domains/src/authorship.rs",
+    "crates/coven-database/domains/src/history/authorship.rs",
     "crates/coven-schema/src/authorship_schema.rs",
 ]
 tables = [
@@ -775,7 +777,7 @@ tables = [
 name = "sequence application"
 owner = "coven_database_owners::database::StoreDatabase"
 homes = [
-    "crates/coven-database/domains/src/sequence_apply.rs",
+    "crates/coven-database/transactions/src/slots/sequence_apply.rs",
     "crates/coven-schema/src/sequence_apply_schema.rs",
 ]
 tables = [
@@ -800,7 +802,7 @@ tables = [
 name = "written values"
 owner = "coven_database_owners::database::StoreDatabase"
 homes = [
-    "crates/coven-database/domains/src/written_values.rs",
+    "crates/coven-database/domains/src/merge/written_values.rs",
     "crates/coven-schema/src/written_values_schema.rs",
 ]
 tables = [
@@ -811,7 +813,7 @@ tables = [
 name = "SQL versions"
 owner = "coven_database_owners::database::StoreDatabase"
 homes = [
-    "crates/coven-database/domains/src/sql_versions.rs",
+    "crates/coven-database/domains/src/sql/sql_versions.rs",
     "crates/coven-schema/src/sql_versions_schema.rs",
 ]
 tables = [
@@ -834,7 +836,7 @@ tables = [
 name = "write boundaries"
 owner = "coven_database_owners::database::StoreDatabase"
 homes = [
-    "crates/coven-database/domains/src/write_boundary.rs",
+    "crates/coven-database/transactions/src/slots/write_boundary.rs",
     "crates/coven-schema/src/write_boundary_schema.rs",
 ]
 tables = [
@@ -868,7 +870,7 @@ tables = [
 name = "uploads"
 owner = "coven_database_owners::database::StoreDatabase"
 homes = [
-    "crates/coven-database/domains/src/upload.rs",
+    "crates/coven-database/domains/src/sending/upload.rs",
     "crates/coven-schema/src/upload_schema.rs",
 ]
 tables = [
@@ -904,7 +906,7 @@ tables = [
 name = "pin requests"
 owner = "coven_database_owners::database::StoreDatabase"
 homes = [
-    "crates/coven-database/domains/src/file_pins.rs",
+    "crates/coven-database/domains/src/files/file_pins.rs",
     "crates/coven-schema/src/file_pins_schema.rs",
 ]
 tables = [
@@ -938,7 +940,7 @@ tables = [
 name = "conversion schemas"
 owner = "coven_database_owners::database::StoreDatabase"
 homes = [
-    "crates/coven-database/domains/src/migration_receive.rs",
+    "crates/coven-database/transactions/src/migrations/migration_receive.rs",
     "crates/coven-schema/src/migration_receive_schema.rs",
 ]
 tables = [
@@ -949,7 +951,7 @@ tables = [
 name = "migration prefix"
 owner = "coven_database_owners::database::StoreDatabase"
 homes = [
-    "crates/coven-database/domains/src/captured_changes.rs",
+    "crates/coven-database/transactions/src/migrations/captured_changes.rs",
     "crates/coven-schema/src/captured_changes_schema.rs",
 ]
 tables = [
@@ -975,7 +977,7 @@ name = "device-only copies"
 owner = "coven_database_owners::database::StoreDatabase"
 homes = [
     "crates/coven-database/owners/src/file_database_copies.rs",
-    "crates/coven-database/domains/src/folder_copies.rs",
+    "crates/coven-database/domains/src/files/folder_copies.rs",
     "crates/coven-schema/src/file_database_copies_schema.rs",
 ]
 tables = [
@@ -991,14 +993,14 @@ owner = "coven_database_owners::database::StoreDatabase"
 # table, the stored files' schema. The pending records' triggers on the
 # stored files write coven_pending.
 homes = [
-    "crates/coven-database/domains/src/file_protection.rs",
+    "crates/coven-database/domains/src/merge/file_protection.rs",
     "crates/coven-schema/src/file_protection_schema.rs",
     "crates/coven-schema/src/pending.rs",
     "crates/coven-database/base/src/internal_schema_pending.rs",
     "crates/coven-schema/src/pins.rs",
     "crates/coven-database/base/src/internal_schema_pins.rs",
-    "crates/coven-database/domains/src/reset_bytes.rs",
-    "crates/coven-database/domains/src/snapshot_files.rs",
+    "crates/coven-database/domains/src/merge/reset_bytes.rs",
+    "crates/coven-database/transactions/src/snapshots/snapshot_files.rs",
 ]
 tables = [
     "_coven_file_references",
@@ -1016,10 +1018,10 @@ owner = "coven_database_owners::database::StoreDatabase"
 # A snapshot install writes the merge records of its staged rows a table at
 # a time in snapshot_install.rs.
 homes = [
-    "crates/coven-database/domains/src/snapshot_install.rs",
-    "crates/coven-database/domains/src/write_commit.rs",
+    "crates/coven-database/transactions/src/snapshots/snapshot_install.rs",
+    "crates/coven-database/domains/src/merge/write_commit.rs",
     "crates/coven-schema/src/write_commit_schema.rs",
-    "crates/coven-database/domains/src/write_commit_store.rs",
+    "crates/coven-database/domains/src/merge/write_commit_store.rs",
 ]
 tables = [
     "_coven_cells",
@@ -1033,7 +1035,7 @@ tables = [
 name = "operations"
 owner = "coven_database_owners::database::StoreDatabase"
 homes = [
-    "crates/coven-database/domains/src/operation.rs",
+    "crates/coven-database/domains/src/sending/operation.rs",
     "crates/coven-schema/src/operation_schema.rs",
 ]
 tables = [
@@ -1051,7 +1053,7 @@ owner = "coven_database_owners::database::StoreDatabase"
 # coven_upload_queue table, the upload files' schema; the pending records'
 # triggers on the uploads and their files keep coven_pending.
 homes = [
-    "crates/coven-database/domains/src/file_queue.rs",
+    "crates/coven-database/domains/src/files/file_queue.rs",
     "crates/coven-schema/src/file_queue_schema.rs",
     "crates/coven-schema/src/pending.rs",
     "crates/coven-database/base/src/internal_schema_pending.rs",
@@ -1087,7 +1089,7 @@ name = "file retention"
 owner = "coven_database_owners::database::StoreDatabase"
 homes = [
     "crates/coven-database/owners/src/database_file_retention.rs",
-    "crates/coven-database/domains/src/file_candidates.rs",
+    "crates/coven-database/transactions/src/snapshots/file_candidates.rs",
     "crates/coven-schema/src/database_file_retention_schema.rs",
 ]
 tables = [
@@ -1112,7 +1114,7 @@ tables = [
 name = "raises"
 owner = "coven_database_owners::database::StoreDatabase"
 homes = [
-    "crates/coven-database/domains/src/raise_capture.rs",
+    "crates/coven-database/transactions/src/migrations/raise_capture.rs",
     "crates/coven-schema/src/raise_capture_schema.rs",
 ]
 tables = [
@@ -1135,7 +1137,7 @@ tables = [
 name = "provider access"
 owner = "coven_database_owners::database::StoreDatabase"
 homes = [
-    "crates/coven-database/domains/src/provider_access.rs",
+    "crates/coven-database/domains/src/sending/provider_access.rs",
     "crates/coven-schema/src/provider_access_schema.rs",
 ]
 tables = [
@@ -1186,7 +1188,7 @@ tables = [
 name = "file removals"
 owner = "coven_database_owners::database::StoreDatabase"
 homes = [
-    "crates/coven-database/domains/src/file_removals.rs",
+    "crates/coven-database/domains/src/files/file_removals.rs",
     "crates/coven-schema/src/file_removals_schema.rs",
 ]
 tables = [
@@ -1212,7 +1214,7 @@ name = "cache"
 owner = "coven_database_owners::database::StoreDatabase"
 # The pins' triggers on the cache keep the pins table, the cache's schema.
 homes = [
-    "crates/coven-database/domains/src/cache_records.rs",
+    "crates/coven-database/domains/src/files/cache_records.rs",
     "crates/coven-database/owners/src/file_cache.rs",
     "crates/coven-schema/src/file_cache_schema.rs",
     "crates/coven-database/owners/src/file_database_partial_pins.rs",
@@ -1230,7 +1232,7 @@ tables = [
 name = "creations"
 owner = "coven_database_owners::database::StoreDatabase"
 homes = [
-    "crates/coven-database/domains/src/ownership.rs",
+    "crates/coven-database/domains/src/store/ownership.rs",
     "crates/coven-schema/src/ownership_schema.rs",
 ]
 tables = [
@@ -1241,8 +1243,8 @@ tables = [
 name = "authored sources"
 owner = "coven_database_owners::database::StoreDatabase"
 homes = [
-    "crates/coven-database/domains/src/forget_records.rs",
-    "crates/coven-database/domains/src/write_sources.rs",
+    "crates/coven-database/domains/src/history/forget_records.rs",
+    "crates/coven-database/domains/src/history/write_sources.rs",
     "crates/coven-schema/src/write_sources_schema.rs",
 ]
 tables = [
@@ -1255,8 +1257,8 @@ tables = [
 name = "forgetting"
 owner = "coven_database_owners::database::StoreDatabase"
 homes = [
-    "crates/coven-database/domains/src/forget_entries.rs",
-    "crates/coven-database/domains/src/forget_records.rs",
+    "crates/coven-database/domains/src/history/forget_entries.rs",
+    "crates/coven-database/domains/src/history/forget_records.rs",
     "crates/coven-schema/src/forget_records_schema.rs",
 ]
 tables = [
@@ -1268,7 +1270,7 @@ tables = [
 name = "losses"
 owner = "coven_database_owners::database::StoreDatabase"
 homes = [
-    "crates/coven-database/domains/src/loss_record.rs",
+    "crates/coven-database/domains/src/merge/loss_record.rs",
     "crates/coven-schema/src/loss_record_schema.rs",
 ]
 tables = [
@@ -1502,18 +1504,18 @@ tables = [
 ]
 # The database a breaking migration's per-audience check runs in, with the
 # connection, authorizer and views it opens it with (§18.3).
-"crates/coven-database/domains/src/audience_database.rs" = ["AudienceDatabase::stage"]
+"crates/coven-database/transactions/src/migrations/audience_database.rs" = ["AudienceDatabase::stage"]
 "crates/coven-database/owners/src/file_database.rs" = ["FileDatabase::new"]
 "crates/coven-database/owners/src/file_staging.rs" = ["FileStaging::write"]
 # A file's stream opens its local source: a copy in the store's directory,
 # or the user's original, which lives outside it at the path the app staged
 # it from and coven recorded, read back here (§17.9).
-"crates/coven-database/domains/src/local_file.rs" = ["open_source", "open_copy", "LocalFileStream::read_at"]
+"crates/coven-database/domains/src/files/local_file.rs" = ["open_source", "open_copy", "LocalFileStream::read_at"]
 # The original the app hands in to stage (§17.3).
 "crates/coven-database/base/src/user_file.rs" = ["prepare_user_file"]
 # The copies and folders coven recorded in a folder the person picked, read
 # back for removal (§17.3).
-"crates/coven-database/domains/src/file_removals.rs" = ["remove_bytes"]
+"crates/coven-database/domains/src/files/file_removals.rs" = ["remove_bytes"]
 # The folder the person picked, which the app's call hands in (§17.3).
 "crates/coven-sync/files/src/file_device_only.rs" = ["Files::prepare_device_only"]
 # A device-only call's step that makes a name in the person's folder runs
@@ -1524,7 +1526,7 @@ tables = [
 "crates/coven-database/owners/src/file_database_copies.rs" = [
     "CopyReservation::run_step",
 ]
-"crates/coven-database/domains/src/folder_copies.rs" = ["ReservedCopies::new"]
+"crates/coven-database/domains/src/files/folder_copies.rs" = ["ReservedCopies::new"]
 "crates/sqlive/src/read_pool.rs" = ["ReadPool::new"]
 # An upkeep thread's connection opens at the thread's first wake.
 "crates/sqlive/src/lazy_connection.rs" = ["LazyConnection::new", "LazyConnection::with"]
@@ -1578,7 +1580,7 @@ tables = [
 "crates/coven-database/base/src/sync_run_facts.rs" = ["SyncRunFacts::new"]
 # One per open store: its tables in memory, which its connections read at
 # each snapshot, and what changes them (§4).
-"crates/coven-database/domains/src/memory_facts.rs" = ["ProcessFacts::new"]
+"crates/coven-database/domains/src/sql/memory_facts.rs" = ["ProcessFacts::new"]
 # One per open store, with each way's shared state, which its handles
 # share (§4).
 "crates/coven-database/base/src/transfers_in_flight.rs" = [
@@ -1587,7 +1589,7 @@ tables = [
 ]
 # One per open store, which its staged files, cache reservations and
 # prepared pins share (Appendix C.3).
-"crates/coven-database/domains/src/reserved_names.rs" = ["ReservedNames::new"]
+"crates/coven-database/domains/src/files/reserved_names.rs" = ["ReservedNames::new"]
 
 "crates/coven-storage/src/providers/connector.rs" = [
     "ProviderConnector::with_folders",
@@ -2087,7 +2089,7 @@ crates = ["zstd"]
 [[capabilities]]
 name = "SQLite"
 homes = [
-    "crates/coven-database/base/src/", "crates/coven-database/domains/src/", "crates/coven-database/owners/src/",
+    "crates/coven-database/base/src/", "crates/coven-database/domains/src/", "crates/coven-database/transactions/src/", "crates/coven-database/owners/src/",
     "crates/coven-schema/src/",
     "crates/sqlive-reads/src/",
     "crates/sqlive/src/",

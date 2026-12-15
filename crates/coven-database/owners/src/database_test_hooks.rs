@@ -261,7 +261,7 @@ impl StoreDatabase {
         id: coven_format::admin::SnapshotId,
     ) -> Result<
         [u64; coven_format::snapshot::SECTIONS],
-        coven_database_domains::SnapshotWriteError<std::convert::Infallible>,
+        coven_database_transactions::SnapshotWriteError<std::convert::Infallible>,
     > {
         let sections =
             std::sync::Arc::new(std::sync::Mutex::new([0; coven_format::snapshot::SECTIONS]));

@@ -193,7 +193,7 @@ async fn waiting_files_survive_intermediate_snapshot_and_gap_write_states() {
 
 #[tokio::test]
 async fn supplied_write_streams_are_bounded_and_fail_atomically() {
-    use coven_database_domains::{DownloadedPartStream, DownloadedWriteStream};
+    use coven_database_transactions::{DownloadedPartStream, DownloadedWriteStream};
     use std::io::{Read, Seek, Write};
     struct BoundedFile(std::fs::File);
     impl Read for BoundedFile {
@@ -568,7 +568,7 @@ async fn a_reload_keeps_no_refused_announcements_original() {
     let db = store.builder(vec![], vec![]).open().await.unwrap();
     let ben = coven_foundation::id_source::DeviceId(99);
     let state = db.store_state().await.unwrap();
-    let announcement = |slot: u64, accepted: bool| coven_database_domains::IncomingSlot {
+    let announcement = |slot: u64, accepted: bool| coven_database_transactions::IncomingSlot {
         digest: [slot as u8; 32],
         slot: coven_merge::slot(slot),
         header: coven_format::sequence::SlotHeader {
@@ -577,7 +577,7 @@ async fn a_reload_keeps_no_refused_announcements_original() {
             author: crate::test_support::member(1),
             after: slot - 1,
         },
-        content: coven_database_domains::SlotContent::Announcement {
+        content: coven_database_transactions::SlotContent::Announcement {
             original: coven_format::floor::OriginalSlot {
                 slot: coven_merge::slot(slot),
                 object: vec![slot as u8; 10],
@@ -596,8 +596,8 @@ async fn a_reload_keeps_no_refused_announcements_original() {
         },
     };
     db.load_snapshots::<crate::test_support::pending::Record, std::io::Empty>(
-        coven_database_domains::SnapshotReload {
-            snapshots: vec![coven_database_domains::SnapshotSource::Empty(Audience::Store, 0)],
+        coven_database_transactions::SnapshotReload {
+            snapshots: vec![coven_database_transactions::SnapshotSource::Empty(Audience::Store, 0)],
             slots: vec![announcement(1, false), announcement(2, true)],
             target: 2,
             state,

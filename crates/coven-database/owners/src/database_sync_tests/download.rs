@@ -6,7 +6,7 @@ use crate::StoreDatabase;
 use coven_database_base::download::*;
 use coven_database_base::DbError;
 use coven_database_base::{RowIdentity, SyncedTable};
-use coven_database_domains::Migration;
+use coven_database_transactions::Migration;
 use coven_format::write::WriteDisposition;
 use coven_format::write::WriteHeader;
 use coven_format::write::WriteRecord;

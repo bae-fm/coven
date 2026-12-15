@@ -1,5 +1,5 @@
 use crate::sending::claim_preparation::PreparedClaim;
-use crate::sql::connection_setup::tests::coven_tables;
+use crate::test_support::coven_tables;
 use crate::ClaimAttempt;
 use coven_database_base::DbError;
 use coven_foundation::id_source::DeviceId;

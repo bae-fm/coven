@@ -1,5 +1,5 @@
 use super::BeforeCommits;
-use crate::sql::connection_setup::tests::coven_tables;
+use crate::test_support::coven_tables;
 use coven_database_base::{DbError, SchemaError};
 
 /// Registering a function that follows `followed`, beside a notes table, is

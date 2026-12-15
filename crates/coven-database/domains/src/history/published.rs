@@ -171,7 +171,7 @@ fn put_rows(db: &StoreSql, states: &[RowState<Value>]) -> Result<(), DbError> {
 }
 
 /// Keep a loss in the counted state, beside its row's record.
-pub(crate) fn put_loss(db: &StoreSql, loss: &Loss) -> Result<(), DbError> {
+pub fn put_loss(db: &StoreSql, loss: &Loss) -> Result<(), DbError> {
     name_writes(db, &loss.row, crate::history::forget_entries::active_writes(loss))?;
     db.execute(
         "INSERT INTO _coven_published_losses(table_name,key,audience,record) VALUES(?1,?2,?3,?4)",
@@ -253,7 +253,7 @@ pub fn capture_dropped<'a>(
 /// the counted state of their rows: the migration carries it through the new
 /// schema with them (§18.1). A row kept already, by an earlier statement or a
 /// queued write, keeps what it kept.
-pub(crate) fn before_migrating(
+pub fn before_migrating(
     db: &StoreSql,
     call: &StoreCall<'_>,
     schema: &coven_database_base::schema::Schema,

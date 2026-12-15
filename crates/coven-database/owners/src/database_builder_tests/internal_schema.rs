@@ -1,6 +1,6 @@
 use crate::test_support::TestStore;
 use coven_database_base::{RowIdentity, SyncedTable};
-use coven_database_domains::Migration;
+use coven_database_transactions::Migration;
 use coven_format::value::Value;
 
 fn declarations() -> Vec<SyncedTable> {

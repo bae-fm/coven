@@ -2,7 +2,7 @@ use coven_database_base::declaration::*;
 
 use crate::test_support::{database_error, TestStore};
 use coven_database_base::{DbError, SchemaError};
-use coven_database_domains::Migration;
+use coven_database_transactions::Migration;
 
 const SCHEMA: &str = "CREATE TABLE attachments(id TEXT NOT NULL PRIMARY KEY,file TEXT)";
 

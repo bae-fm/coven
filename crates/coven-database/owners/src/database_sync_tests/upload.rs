@@ -210,7 +210,7 @@ async fn a_large_write_goes_to_the_wal_once_and_never_again_as_it_is_sent() {
         ..coven_database_base::SqliteSettings::default()
     };
     let db = store
-        .builder(notes(), vec![coven_database_domains::Migration::addition(1, "schema", NOTES)])
+        .builder(notes(), vec![coven_database_transactions::Migration::addition(1, "schema", NOTES)])
         .sqlite_settings(settings)
         .open()
         .await
@@ -345,7 +345,7 @@ fn crashing_upload_attempt() {
         .block_on(
             crate::DatabaseBuilder::new(layout.store_dir(&store), crate::test_utils::BUILD)
                 .synced_tables(notes())
-                .migrations(vec![coven_database_domains::Migration::addition(1, "schema", NOTES)])
+                .migrations(vec![coven_database_transactions::Migration::addition(1, "schema", NOTES)])
                 .open(),
         )
         .unwrap();

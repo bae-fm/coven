@@ -356,7 +356,7 @@ impl FileDatabase {
                 // move whose last waiting upload retires switches its files
                 // in this write (§17.3).
                 inner.with_files("retire uploads", |writer, call, files| {
-                    coven_database_domains::local::local_write::local_write(
+                    coven_database_transactions::local::local_write::local_write(
                         writer,
                         call,
                         &inner.access.write_schema,
@@ -780,7 +780,7 @@ fn complete(
     subject: coven_database_base::pending::SubjectKey,
 ) -> Result<coven_database_domains::UploadCompletion, DbError> {
     inner.with_files("complete an upload", |writer, call, files| {
-        coven_database_domains::local::local_write::local_write(
+        coven_database_transactions::local::local_write::local_write(
             writer,
             call,
             &inner.access.write_schema,
@@ -833,7 +833,7 @@ impl StoreDatabase {
                 return Ok(());
             }
             inner.with_files("settle files", |writer, call, files| {
-                coven_database_domains::local::local_write::local_write(
+                coven_database_transactions::local::local_write::local_write(
                     writer,
                     call,
                     &inner.access.write_schema,

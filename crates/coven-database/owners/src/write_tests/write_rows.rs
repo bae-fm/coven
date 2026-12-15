@@ -191,7 +191,7 @@ async fn a_note_cannot_be_added_to_gifts_after_its_deletion_was_applied() {
 #[tokio::test]
 async fn a_migration_cannot_write_into_gifts_after_its_deletion_was_applied() {
     use coven_database_base::OldWrites;
-    use coven_database_domains::Migration;
+    use coven_database_transactions::Migration;
     const GIFT: &str =
         "INSERT INTO notes VALUES('00000000-0000-4000-8000-000000000042','Gift nine',
            '00000000-0000-4000-8000-00000000000a')";
@@ -368,7 +368,7 @@ async fn a_dangling_deferred_reference_fails_the_write_as_its_commit_would() {
 #[tokio::test]
 async fn a_migration_adding_a_deferred_key_over_a_dangling_row_fails_as_its_commit_would() {
     use coven_database_base::OldWrites;
-    use coven_database_domains::Migration;
+    use coven_database_transactions::Migration;
     const BEFORE: &str = "CREATE TABLE artists(id TEXT NOT NULL PRIMARY KEY);
          CREATE TABLE albums(id TEXT NOT NULL PRIMARY KEY, artist TEXT)";
     const REFERENCE: &str = "CREATE TABLE albums_new(id TEXT NOT NULL PRIMARY KEY,
@@ -409,7 +409,7 @@ async fn a_parent_many_rows_name_is_read_once_per_write() {
                 SyncedTable::new("parents", RowIdentity::SharedKey),
                 SyncedTable::new("kids", RowIdentity::SharedKey),
             ],
-            vec![coven_database_domains::Migration::addition(
+            vec![coven_database_transactions::Migration::addition(
                 1,
                 "kids",
                 "CREATE TABLE parents(id TEXT NOT NULL PRIMARY KEY, name TEXT NOT NULL);

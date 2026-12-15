@@ -30,7 +30,7 @@ build_test(
 lean_differential_test(
     name = "coven-database-domains_authorshipRunner",
     cases = [
-        "authorship::tests::multiproofs_match_the_storage_model",
+        "history::authorship::tests::multiproofs_match_the_storage_model",
     ],
     package = "crates/coven-database/domains",
     runner = ":authorshipRunner",

@@ -143,7 +143,7 @@ mod fixture {
         coven_database_domains::sending::provider_access::fill_for_plans(&db);
         coven_database_base::object_removals::fill_for_plans(&db);
         coven_database_base::sequence::fill_for_plans(&db);
-        coven_database_domains::migrations::raise_capture::fill_for_plans(&db);
+        coven_database_transactions::migrations::raise_capture::fill_for_plans(&db);
         crate::database::tests::operations::fill_for_plans(&db);
         crate::database::file_retention::tests::fill_for_plans(&db);
         coven_database_domains::files::file_queue::fill_for_plans(&db);
@@ -153,8 +153,8 @@ mod fixture {
         coven_database_domains::merge::file_protection::fill_for_plans(&db);
         crate::database::file_database::copies::tests::fill_for_plans(&db);
         coven_database_base::row_queries::fill_for_plans(&db);
-        coven_database_domains::migrations::captured_changes::fill_for_plans(&db);
-        coven_database_domains::migrations::migration_receive::fill_for_plans(&db);
+        coven_database_transactions::migrations::captured_changes::fill_for_plans(&db);
+        coven_database_transactions::migrations::migration_receive::fill_for_plans(&db);
         coven_database_base::reload_gate::fill_for_plans(&db);
         coven_database_base::file_moves::fill_for_plans(&db);
         coven_database_domains::files::file_pins::fill_for_plans(&db);
@@ -162,12 +162,12 @@ mod fixture {
         coven_database_base::device_reset::fill_for_plans(&db);
         coven_database_domains::sending::upload::fill_for_plans(&db);
         coven_database_base::retry::fill_for_plans(&db);
-        coven_database_domains::slots::write_boundary::fill_for_plans(&db);
+        coven_database_transactions::slots::write_boundary::fill_for_plans(&db);
         coven_database_base::source_names::fill_for_plans(&db);
         coven_database_domains::sql::sql_versions::fill_for_plans(&db);
         coven_database_domains::merge::written_values::fill_for_plans(&db);
         coven_database_base::write_headers::fill_for_plans(&db);
-        coven_database_domains::slots::sequence_apply::fill_for_plans(&db);
+        coven_database_transactions::slots::sequence_apply::fill_for_plans(&db);
         coven_database_domains::history::authorship::fill_for_plans(&db);
         db.execute_batch("DROP TABLE fixture; COMMIT;").unwrap();
         let violations: i64 = db

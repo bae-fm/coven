@@ -113,7 +113,7 @@ async fn deleted_note_43_nulls_link_6_but_takes_out_stale_children() {
         let db = store
             .builder(
                 vec![table("notes"), table("links")],
-                vec![coven_database_domains::Migration::addition_with(
+                vec![coven_database_transactions::Migration::addition_with(
                     1,
                     "references",
                     move |context| {
@@ -195,7 +195,7 @@ async fn local_restrict_and_no_action_children_refuse_parent_deletion_atomically
         let db = store
             .builder(
                 vec![table("notes"), table("links")],
-                vec![coven_database_domains::Migration::addition_with(
+                vec![coven_database_transactions::Migration::addition_with(
                     1,
                     "references",
                     move |context| {

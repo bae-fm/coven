@@ -1,4 +1,4 @@
-use crate::sql::connection_setup::tests::coven_tables;
+use crate::test_support::coven_tables;
 use coven_database_base::sqlite::StoreSql;
 use coven_database_base::DbError;
 
@@ -301,7 +301,7 @@ fn a_json_array_of_byte_numbers_becomes_a_blob() {
 
 /// The pending records, whose table computes a column with coven's functions.
 mod pending_records {
-    use crate::sql::connection_setup::tests::coven_tables;
+    use crate::test_support::coven_tables;
     use coven_database_base::pending::{self, BuildId, PendingValue};
     use coven_database_base::sqlite::StoreSql;
     use coven_database_base::store_call::{StoreCall, TestRecords};

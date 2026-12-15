@@ -1,4 +1,4 @@
-use crate::sql::connection_setup::tests::coven_tables;
+use crate::test_support::coven_tables;
 use coven_merge::{Audience, RowId};
 
 /// Generations stored together: a new one is fresh, one already stored is

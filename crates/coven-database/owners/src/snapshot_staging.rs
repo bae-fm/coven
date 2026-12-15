@@ -567,14 +567,14 @@ pub(crate) fn prepare_staged<'a>(
     staging: &mut SnapshotStaging,
     db: &'a StoreSql,
     authorship: &dyn coven_database_domains::Authorship,
-) -> Result<coven_database_domains::snapshots::snapshot_preparation::PreparedSnapshot<'a>, DbError> {
+) -> Result<coven_database_transactions::snapshots::snapshot_preparation::PreparedSnapshot<'a>, DbError> {
     let id = staging.id()?;
     let Phase::Staged { header, refusal, .. } = &mut staging.phase else {
         return Err(DbError::Invariant {
             what: "a snapshot is read once its stream checked out to its end",
         });
     };
-    coven_database_domains::snapshots::snapshot_preparation::prepare(
+    coven_database_transactions::snapshots::snapshot_preparation::prepare(
         db,
         id,
         header.clone(),

@@ -2,7 +2,7 @@ use crate::test_support::TestStore;
 use crate::write::tests::file_write::{complete_uploads, namespaces, open, stage, tables, SCHEMA};
 use coven_database_base::DbError;
 use coven_database_base::Provenance;
-use coven_database_domains::Migration;
+use coven_database_transactions::Migration;
 use coven_foundation::id_source::{DeviceId, FileId, ObjectId};
 
 /// Stage one file for row `7`: the file, and its upload's uploader and

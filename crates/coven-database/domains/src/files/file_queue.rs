@@ -499,12 +499,18 @@ pub fn release_copy(db: &StoreSql, path: &str) -> Result<(), DbError> {
 /// and first-read hashes, the move it belongs to, and for a bound upload the
 /// write it holds (§17.4).
 pub struct Queued<'a> {
-    pub(crate) files: &'a [(FileId, bool)],
-    pub(crate) size: u64,
-    pub(crate) source: &'a StagedSource,
-    pub(crate) hashes: &'a coven_database_base::file_hashes::FileHashes,
-    pub(crate) of: coven_database_base::MoveId,
-    pub(crate) holds: Option<u64>,
+    /// The files the upload stores, each with whether this device keeps it whole.
+    pub files: &'a [(FileId, bool)],
+    /// The upload's size in bytes.
+    pub size: u64,
+    /// Where the upload's bytes come from.
+    pub source: &'a StagedSource,
+    /// The hashes of the first read.
+    pub hashes: &'a coven_database_base::file_hashes::FileHashes,
+    /// The move the upload belongs to.
+    pub of: coven_database_base::MoveId,
+    /// The write a bound upload holds.
+    pub holds: Option<u64>,
 }
 
 /// Queue the upload to `location` of files for the cloud, with their source

@@ -1,7 +1,7 @@
 use crate::test_support::{database_error, TestStore};
 use crate::write::tests::file_write::{complete_uploads, namespaces, stage, tables};
 use coven_database_base::{DbError, Provenance, SchemaError};
-use coven_database_domains::Migration;
+use coven_database_transactions::Migration;
 use coven_foundation::id_source::FileId;
 
 const FILES: &str = "CREATE TABLE files(id TEXT NOT NULL PRIMARY KEY,file TEXT,title TEXT)";

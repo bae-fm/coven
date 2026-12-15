@@ -30,7 +30,7 @@ async fn active_loss_records_require_their_merge_history_and_removed_rows_can_re
             store
                 .builder(
                     notes(),
-                    vec![coven_database_domains::Migration::addition(1, "bounds", SCHEMA)],
+                    vec![coven_database_transactions::Migration::addition(1, "bounds", SCHEMA)],
                 )
                 .clock(Arc::new(FixedClock::new(UNIX_EPOCH + Duration::from_millis(millis))))
                 .open()
@@ -179,7 +179,7 @@ async fn a_cell_loss_whose_replacing_write_read_its_setter_is_refused() {
             store
                 .builder(
                     notes(),
-                    vec![coven_database_domains::Migration::addition(1, "notes", SCHEMA)],
+                    vec![coven_database_transactions::Migration::addition(1, "notes", SCHEMA)],
                 )
                 .clock(Arc::new(FixedClock::new(UNIX_EPOCH + Duration::from_millis(millis))))
                 .open()

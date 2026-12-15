@@ -12,7 +12,8 @@ use crate::test_utils::LiveSql;
 use crate::write::tests::count;
 use crate::StoreDatabase;
 use coven_database_base::{DbError, SyncedTable};
-use coven_database_domains::{CommitSql, Migration};
+use coven_database_domains::CommitSql;
+use coven_database_transactions::Migration;
 use coven_format::value::Value;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -388,7 +389,7 @@ async fn load(
         reload.state = state;
     }
     reload.snapshots =
-        vec![coven_database_domains::SnapshotSource::Empty(coven_merge::Audience::Store, 0)];
+        vec![coven_database_transactions::SnapshotSource::Empty(coven_merge::Audience::Store, 0)];
     db.load_snapshots::<crate::test_support::pending::Record, std::io::Empty>(reload, None).await?;
     Ok(())
 }

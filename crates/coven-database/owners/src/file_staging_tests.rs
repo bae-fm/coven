@@ -460,7 +460,7 @@ async fn staged_files_no_write_takes_go_with_the_next_write() {
     let other = open(&other_store, Provenance::AppProvided).await;
     async fn stage(
         db: &crate::StoreDatabase,
-    ) -> Result<coven_database_domains::StagedFiles<coven_foundation::id_source::FileId>, DbError>
+    ) -> Result<coven_database_transactions::StagedFiles<coven_foundation::id_source::FileId>, DbError>
     {
         db.stage_files(|batch| {
             Ok(batch.put_file("files", b"photo".to_vec(), coven_database_base::Place::Cloud))

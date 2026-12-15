@@ -1,7 +1,8 @@
 //! The writes every app SQL context that writes offers.
 
 use crate::BulkSqlContext;
-use coven_database_domains::{CommitSql, JoiningWrite, SqlRead};
+use coven_database_domains::{CommitSql, SqlRead};
+use coven_database_transactions::{JoiningWrite};
 use sqlive::rusqlite::{Params, Result, Row};
 use sqlive_compose::{Write, WriteReturning};
 

@@ -8,7 +8,7 @@ use crate::test_support::{contents, TestStore};
 use crate::write::tests::{count, notes, sql, NOTES};
 use crate::StoreDatabase;
 use coven_database_base::{DbError, SyncedTable};
-use coven_database_domains::Migration;
+use coven_database_transactions::Migration;
 use coven_foundation::clock::HANG_GUARD;
 
 const CIRCLE: &str = "00000000-0000-4000-8000-00000000000a";
@@ -652,7 +652,7 @@ fn crashing_removal_writer() {
                     "notes",
                     coven_database_base::RowIdentity::SharedKey,
                 )])
-                .migrations(vec![coven_database_domains::Migration::addition(
+                .migrations(vec![coven_database_transactions::Migration::addition(
                     1,
                     "schema",
                     CRASH_SCHEMA,

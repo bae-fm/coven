@@ -1,4 +1,4 @@
-use crate::sql::connection_setup::tests::coven_tables;
+use crate::test_support::coven_tables;
 use coven_database_base::sqlite::StoreSql;
 use coven_database_base::store_state::DeviceState;
 use coven_database_base::{DbError, Joined, StoreCircle, StoreDevice, StoreMember, StoreState};

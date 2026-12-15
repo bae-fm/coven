@@ -7,7 +7,8 @@ use crate::test_support::TestStore;
 use crate::write::tests::file_write::{has_record, local_count, open};
 use crate::{FileDatabase, StoreDatabase};
 use coven_database_base::{DbError, MoveId, Place, Provenance};
-use coven_database_domains::{FilePlace, MoveFile};
+use coven_database_domains::{FilePlace};
+use coven_database_transactions::{MoveFile};
 use coven_foundation::files::FileLease;
 use coven_foundation::id_source::{FileId, SequentialIds};
 
@@ -488,12 +489,12 @@ async fn a_local_trigger_follows_each_pin_request_coven_adds_and_ends() {
         .builder(
             crate::write::tests::file_write::tables(),
             vec![
-                coven_database_domains::Migration::addition(
+                coven_database_transactions::Migration::addition(
                     1,
                     "files",
                     crate::write::tests::file_write::SCHEMA,
                 ),
-                coven_database_domains::Migration::addition(2, "keeping", KEEPING),
+                coven_database_transactions::Migration::addition(2, "keeping", KEEPING),
             ],
         )
         .namespaces(crate::write::tests::file_write::namespaces(Provenance::AppProvided))
@@ -646,12 +647,12 @@ async fn a_local_trigger_follows_each_move_coven_lists_fails_and_ends() {
         .builder(
             crate::write::tests::file_write::tables(),
             vec![
-                coven_database_domains::Migration::addition(
+                coven_database_transactions::Migration::addition(
                     1,
                     "files",
                     crate::write::tests::file_write::SCHEMA,
                 ),
-                coven_database_domains::Migration::addition(2, "following", FOLLOWING),
+                coven_database_transactions::Migration::addition(2, "following", FOLLOWING),
             ],
         )
         .namespaces(crate::write::tests::file_write::namespaces(Provenance::AppProvided))

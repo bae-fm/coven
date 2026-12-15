@@ -433,7 +433,7 @@ impl StoreDatabase {
                                 reader,
                                 reader_call,
                             )?;
-                            coven_database_domains::slots::own_removal::stop(
+                            coven_database_transactions::slots::own_removal::stop(
                                 writer,
                                 call,
                                 reader,

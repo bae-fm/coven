@@ -7,8 +7,8 @@
 use super::builder::OpenInputs;
 use super::{DatabaseBuilder, StoreDatabase};
 use coven_database_base::{DbError, OpenError};
-use coven_database_domains::migrations::migration::MigrationKind;
-use coven_database_domains::SnapshotWriteError;
+use coven_database_transactions::migrations::migration::MigrationKind;
+use coven_database_transactions::SnapshotWriteError;
 use coven_foundation::clock::ClockRef;
 use coven_foundation::files::{FileError, SettingsError, StoreDir, StoreDirAccess};
 use coven_foundation::id_source::IdSourceRef;
@@ -151,12 +151,12 @@ impl RebuildDatabase {
     /// needs, not waited for (§18.3).
     pub async fn load<P: coven_database_base::PendingValue, W>(
         &self,
-        reload: coven_database_domains::SnapshotReload<
+        reload: coven_database_transactions::SnapshotReload<
             crate::SnapshotStaging,
-            coven_database_domains::DownloadedWriteStream<W>,
+            coven_database_transactions::DownloadedWriteStream<W>,
         >,
         store_through: u64,
-    ) -> Result<Vec<coven_database_domains::LoadedSnapshot>, DbError>
+    ) -> Result<Vec<coven_database_transactions::LoadedSnapshot>, DbError>
     where
         W: std::io::Read + Send + 'static,
     {

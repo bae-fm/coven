@@ -18,7 +18,7 @@ pub(super) fn reason(statement: &Statement, relation: &str) -> Option<&'static s
         })
         .or_else(|| coven_database_domains::history::published::scan_reason(file, template, sql, relation))
         .or_else(|| {
-            coven_database_domains::snapshots::snapshot_install::scan_reason(file, template, sql, relation)
+            coven_database_transactions::snapshots::snapshot_install::scan_reason(file, template, sql, relation)
         })
         .or_else(|| {
             coven_database_domains::merge::write_commit::scan_reason(file, template, sql, relation)
@@ -52,7 +52,7 @@ pub(super) fn reason(statement: &Statement, relation: &str) -> Option<&'static s
         })
         .or_else(|| coven_database_base::pending::scan_reason(file, template, sql, relation))
         .or_else(|| {
-            coven_database_domains::migrations::raise_capture::scan_reason(file, template, sql, relation)
+            coven_database_transactions::migrations::raise_capture::scan_reason(file, template, sql, relation)
         })
 }
 

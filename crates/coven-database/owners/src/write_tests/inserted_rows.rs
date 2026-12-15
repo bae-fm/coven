@@ -8,7 +8,7 @@ use crate::write::tests::author_judgement::{deliver, Pair};
 use crate::write::tests::count;
 use crate::StoreDatabase;
 use coven_database_base::{ApplyOutcome, OldWrites, RowIdentity, SyncedTable};
-use coven_database_domains::Migration;
+use coven_database_transactions::Migration;
 use coven_foundation::id_source::{CircleId, SequentialIds};
 use coven_merge::{Audience, Rule};
 use std::collections::BTreeSet;
