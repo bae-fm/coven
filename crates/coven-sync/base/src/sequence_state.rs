@@ -145,10 +145,8 @@ impl SequenceState {
         self.wake.notify_one();
     }
     /// A pass was requested for app work outside the database.
-    /// Returns the asks that the wake took, for `PassOwes::read_wake`.
-    pub async fn pass_requested(&self) -> Option<crate::WakeTaken> {
+    pub async fn pass_requested(&self) {
         self.wake.notified().await;
-        lock_unpoisoned(&self.owes).as_ref().map(|owes| owes.wake_taken())
     }
     /// Run idle passes at most `interval` apart, instead of every 30
     /// seconds, until the guard drops. With several held, the shortest wins.
