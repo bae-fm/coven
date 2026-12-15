@@ -683,18 +683,7 @@ async fn the_app_folder_holds_several_stores() {
 /// location hears the new name as the connection records it (E4).
 #[tokio::test]
 async fn each_connection_reads_the_folders_name_again() {
-    let dropbox = StorageConfig::Dropbox {
-        account_label: None,
-        location: DropboxLocation::SharedFolder { namespace_id: "123".into() },
-        folder_label: None,
-    };
-    let onedrive = StorageConfig::OneDrive {
-        account_label: None,
-        drive_id: "drive".into(),
-        folder_id: "household".into(),
-        folder_label: None,
-    };
-    for location in [dropbox, onedrive] {
+    for location in [dropbox("123"), drive("household")] {
         let store = OAuthStore::new(location.clone()).await;
         let f = &store.f;
         f.connections.authenticate(location.oauth_access().unwrap()).await.unwrap();

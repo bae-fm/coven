@@ -53,8 +53,7 @@ pub struct ClosedStore {
     /// The tracking connector, which connects unless another replaces it.
     pub tracking: Arc<TrackingConnector>,
     connector: Arc<dyn StorageConnector>,
-    oauth: Option<OAuthExchange>,
-    flow: Option<OAuthFlow>,
+    sign_in: Option<(OAuthExchange, OAuthFlow)>,
     keys: Arc<dyn Custody<StoreKeyring>>,
     identity: Arc<dyn Custody<MemberIdentity>>,
     ids: IdSourceRef,
@@ -80,8 +79,7 @@ impl ClosedStore {
             storage,
             connector: tracking.clone(),
             tracking,
-            oauth: None,
-            flow: None,
+            sign_in: None,
             ids: Arc::new(UuidIds),
             network: TestNetwork::new(true, false),
         };
@@ -98,8 +96,8 @@ impl ClosedStore {
     /// Sign in with `sign_in`'s clients and presenter.
     pub fn sign_in(mut self, sign_in: &SignIn) -> Self {
         let exchange = OAuthExchange::new(sign_in.clients(), self.clock.clone());
-        self.flow = Some(OAuthFlow::new(exchange.clone(), sign_in.presenter.clone()));
-        self.oauth = Some(exchange);
+        let flow = OAuthFlow::new(exchange.clone(), sign_in.presenter.clone());
+        self.sign_in = Some((exchange, flow));
         self
     }
 
@@ -182,7 +180,7 @@ impl ClosedStore {
             keychain.clone(),
             person.clone(),
             directory.clone(),
-            self.oauth.clone(),
+            self.sign_in.as_ref().map(|(exchange, _)| exchange.clone()),
         ));
         let keys = Arc::new(KeySession::open(self.keys.clone()).unwrap());
         let identity = Arc::new(KeySession::open(self.identity.clone()).unwrap());
@@ -238,8 +236,8 @@ impl ClosedStore {
             transfers,
             keys,
             self.connector.clone(),
-            self.flow.clone(),
-            self.oauth.clone(),
+            self.sign_in.as_ref().map(|(_, flow)| flow.clone()),
+            self.sign_in.as_ref().map(|(exchange, _)| exchange.clone()),
             None,
             None,
             configured,

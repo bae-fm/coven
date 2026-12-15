@@ -21,9 +21,6 @@ pub struct TrackedStore {
     pub connector: Arc<TrackingConnector>,
     /// The clock.
     pub clock: Arc<FixedClock>,
-    /// The handle's clock: `clock`'s time, recording the steps of a setup
-    /// whose watch a test hands it.
-    pub recorder: Arc<RecordingClock<StorageSetupStep>>,
     /// The directory.
     pub directory: StoreDir,
     /// The app's bug sink, which keeps every bug it hears of.
@@ -48,12 +45,12 @@ impl TrackedStore {
         let directory = app.create_closed_store("Loop", Arc::new(UuidIds)).await.unwrap();
         let connector = TrackingConnector::new(storage.clone());
         let recorder = Arc::new(RecordingClock::new(clock.clone()));
-        let handle = tracked_builder(&app, recorder.clone(), connector.clone())
+        let handle = tracked_builder(&app, recorder, connector.clone())
             .open(directory.id(), |_| ())
             .await
             .unwrap();
 
-        Self { app, handle, storage, connector, clock, recorder, directory, bugs, _root: root }
+        Self { app, handle, storage, connector, clock, directory, bugs, _root: root }
     }
 
     /// Set the store up on the in-memory S3 storage.
