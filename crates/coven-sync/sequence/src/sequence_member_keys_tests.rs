@@ -10,11 +10,11 @@ async fn an_admin_outside_the_targets_circle_can_replace_its_pair() {
     let ben = group.device(2).await;
     group.create(&ana).await;
     group.admit(&ana, &ben).await;
-    let circle = ben.sync.create_circle("Ben's".into()).await.unwrap();
+    let circle = ben.sync.invites().create_circle("Ben's".into()).await.unwrap();
     ana.sync.pass().await.unwrap();
-    assert_eq!(ana.sync.keys.read().unwrap().unwrap().circle_key_ids(circle).count(), 0);
+    assert_eq!(ana.sync.history.keys.read().unwrap().unwrap().circle_key_ids(circle).count(), 0);
     let keys = coven_format::test_utils::keys_from_seed(12).public_keys();
-    ana.sync.replace_member_keys_for(ben.identity.member(), keys).await.unwrap();
+    ana.sync.invites().replace_member_keys_for(ben.identity.member(), keys).await.unwrap();
     let state = ana.database().store_state().await.unwrap();
     assert_eq!(state.members[&ben.identity.member()].keys, keys);
     assert!(state.reads_circle(circle, &ben.identity.member()));
@@ -34,26 +34,30 @@ async fn a_self_replacement_sends_queued_writes_first_and_retires_other_holders_
     group.admit(&ana, &ben).await;
     let laptop = group.newcomer(ana.identity.clone(), group.storage.for_device()).await;
     laptop.sync.pass().await.unwrap();
-    laptop.sync.register_device("Ana's laptop".into(), None).await.unwrap();
-    insert(&ana.sync.database, "queued", "under the old pair").await;
+    laptop.sync.operations().register_device("Ana's laptop".into(), None).await.unwrap();
+    insert(&ana.sync.history.database, "queued", "under the old pair").await;
     let old = ana.identity.keys().public_keys();
     let (codes, _) =
         codes(&ana, coven_crypto::custody::Keychain::in_memory("self-replacement").unwrap());
-    codes.replace_member_keys(ana.sync.clone()).await.unwrap();
-    let installed = ana.sync.member.read().unwrap().unwrap();
+    codes.replace_member_keys(ana.sync.keys().clone()).await.unwrap();
+    let installed = ana.sync.history.member.read().unwrap().unwrap();
     assert_ne!(installed.keys().public_keys(), old);
     assert!(installed.holds(&old), "the retired pair stays held for copies naming it");
-    assert!(ana.sync.database.operations().await.unwrap().is_empty(), "the pause is released");
+    assert!(
+        ana.sync.history.database.operations().await.unwrap().is_empty(),
+        "the pause is released"
+    );
     assert_eq!(
-        ana.sync.database.store_state().await.unwrap().members[&ana.identity.member()].keys,
+        ana.sync.history.database.store_state().await.unwrap().members[&ana.identity.member()].keys,
         installed.keys().public_keys()
     );
-    insert(&ana.sync.database, "after", "under the new pair").await;
+    insert(&ana.sync.history.database, "after", "under the new pair").await;
     // The old pair's copies expose the store key: this pass rotates it,
     // and the write waits for the replacement key (§12.3).
     ana.sync.pass().await.unwrap();
     assert!(ana
         .sync
+        .history
         .database
         .pending::<PendingRecord>()
         .await
@@ -61,21 +65,21 @@ async fn a_self_replacement_sends_queued_writes_first_and_retires_other_holders_
         .iter()
         .any(|record| matches!(record.reason, PendingReason::KeyUnavailable { .. })));
     ana.sync.pass().await.unwrap();
-    assert!(ana.sync.database.pending::<PendingRecord>().await.unwrap().is_empty());
+    assert!(ana.sync.history.database.pending::<PendingRecord>().await.unwrap().is_empty());
     ben.sync.pass().await.unwrap();
-    assert_eq!(rows(&ben.sync.database).await, rows(&ana.sync.database).await);
-    assert_eq!(rows(&ben.sync.database).await.len(), 2);
+    assert_eq!(rows(&ben.sync.history.database).await, rows(&ana.sync.history.database).await);
+    assert_eq!(rows(&ben.sync.history.database).await.len(), 2);
     let result = laptop.sync.pass().await;
     let ana_device_name =
-        ana.database().store_state().await.unwrap().devices[&ana.sync.device].name.clone();
+        ana.database().store_state().await.unwrap().devices[&ana.sync.history.device].name.clone();
     assert!(
         matches!(&result, Err(SyncError::MemberKeysReplaced { member, by })
             if *member == ana.identity.member()
-                && by.as_ref().is_some_and(|by| by.device == NamedDevice { id: ana.sync.device, name: ana_device_name.clone() } && by.member == ana.identity.member())),
+                && by.as_ref().is_some_and(|by| by.device == NamedDevice { id: ana.sync.history.device, name: ana_device_name.clone() } && by.member == ana.identity.member())),
         "{result:?}"
     );
     for device in [&ana, &ben, &laptop] {
-        device.sync.database.close().await.unwrap();
+        device.sync.history.database.close().await.unwrap();
     }
 }
 
@@ -91,21 +95,23 @@ async fn an_admin_publishes_a_prepared_pair_with_copies_for_its_member() {
         coven_format::test_utils::keys_from_seed(12),
     );
     ana.sync
+        .invites()
         .replace_member_keys_for(ben.identity.member(), replacement.keys().public_keys())
         .await
         .unwrap();
     assert!(matches!(
         ana.sync
+            .invites()
             .replace_member_keys_for(ana.identity.member(), replacement.keys().public_keys())
             .await,
         Err(SyncError::Rejected(OperationRejection::NotAllowed))
     ));
     let phone = group.newcomer(replacement.clone(), group.storage.for_device()).await;
     phone.sync.pass().await.unwrap();
-    phone.sync.register_device("Ben's new phone".into(), None).await.unwrap();
+    phone.sync.operations().register_device("Ben's new phone".into(), None).await.unwrap();
     assert!(matches!(ben.sync.pass().await, Err(SyncError::MemberKeysReplaced { .. })));
     for device in [&ana, &ben, &phone] {
-        device.sync.database.close().await.unwrap();
+        device.sync.history.database.close().await.unwrap();
     }
 }
 
@@ -119,21 +125,21 @@ async fn a_stopped_device_names_the_device_that_replaced_its_pair() {
     group.create(&ana).await;
     group.admit(&ana, &ben).await;
     let before = ben.database().store_state().await.unwrap();
-    assert_eq!(before.members[&ana.identity.member()].keys_by, ana.sync.device);
+    assert_eq!(before.members[&ana.identity.member()].keys_by, ana.sync.history.device);
     let keys = coven_format::test_utils::keys_from_seed(12).public_keys();
-    ben.sync.replace_member_keys_for(ana.identity.member(), keys).await.unwrap();
+    ben.sync.invites().replace_member_keys_for(ana.identity.member(), keys).await.unwrap();
     let after = ben.database().store_state().await.unwrap();
-    assert_eq!(after.members[&ana.identity.member()].keys_by, ben.sync.device);
+    assert_eq!(after.members[&ana.identity.member()].keys_by, ben.sync.history.device);
     let result = ana.sync.pass().await;
-    let name = after.devices[&ben.sync.device].name.clone();
-    assert_ne!(name, before.devices[&ana.sync.device].name);
+    let name = after.devices[&ben.sync.history.device].name.clone();
+    assert_ne!(name, before.devices[&ana.sync.history.device].name);
     assert!(
         matches!(&result, Err(SyncError::MemberKeysReplaced { by, .. })
-            if by.as_ref().is_some_and(|by| by.device == NamedDevice { id: ben.sync.device, name: name.clone() } && by.member == ben.identity.member())),
+            if by.as_ref().is_some_and(|by| by.device == NamedDevice { id: ben.sync.history.device, name: name.clone() } && by.member == ben.identity.member())),
         "{result:?}"
     );
     for device in [&ana, &ben] {
-        device.sync.database.close().await.unwrap();
+        device.sync.history.database.close().await.unwrap();
     }
 }
 
@@ -150,10 +156,11 @@ async fn a_replaced_pair_stops_at_its_replacement_before_a_slot_it_cannot_open()
     group.create(&ana).await;
     group.admit(&ana, &ben).await;
     let keys = coven_format::test_utils::keys_from_seed(12).public_keys();
-    ana.sync.replace_member_keys_for(ben.identity.member(), keys).await.unwrap();
+    ana.sync.invites().replace_member_keys_for(ben.identity.member(), keys).await.unwrap();
     ana.sync.pass().await.unwrap();
-    assert!(ana.sync.keys.read().unwrap().unwrap().store_key_ids().count() > 1, "rotated");
+    assert!(ana.sync.history.keys.read().unwrap().unwrap().store_key_ids().count() > 1, "rotated");
     ana.sync
+        .operations()
         .administer(coven_format::admin::StoreChange::RenameStore { name: "Family".into() })
         .await
         .unwrap();
@@ -161,10 +168,10 @@ async fn a_replaced_pair_stops_at_its_replacement_before_a_slot_it_cannot_open()
     assert!(matches!(result, Err(SyncError::MemberKeysReplaced { .. })), "{result:?}");
     // A new installation restoring from Ben's old code meets the same.
     let restored = group.newcomer(ben.identity.clone(), group.storage.for_device()).await;
-    let result = restored.sync.unlock().await;
+    let result = restored.sync.sequence().unlock().await;
     assert!(matches!(result, Err(SyncError::MemberKeysReplaced { .. })), "{result:?}");
     for device in [&ana, &ben, &restored] {
-        device.sync.database.close().await.unwrap();
+        device.sync.history.database.close().await.unwrap();
     }
 }
 
@@ -183,12 +190,13 @@ async fn a_failed_code_refresh_keeps_the_replacement_paused_and_resumes_after_re
     let old = owner.restore_code().await.unwrap();
     store.set_restore_code(&SecretBytes::new(b"old code".to_vec())).unwrap();
     keychain.fail_operations_after(&[0]);
-    let result = owner.replace_member_keys(ana.sync.clone()).await;
+    let result = owner.replace_member_keys(ana.sync.keys().clone()).await;
     assert!(matches!(result, Err(SyncError::SecureStorage(_))), "{result:?}");
-    let current = ana.sync.member.read().unwrap().unwrap();
+    let current = ana.sync.history.member.read().unwrap().unwrap();
     assert_ne!(current.keys().public_keys(), ana.identity.keys().public_keys());
     let operation = ana
         .sync
+        .history
         .database
         .operations()
         .await
@@ -199,6 +207,7 @@ async fn a_failed_code_refresh_keeps_the_replacement_paused_and_resumes_after_re
         .id;
     assert!(matches!(
         ana.sync
+            .history
             .database
             .write(|sql| {
                 sql.execute("INSERT INTO notes VALUES('held','until the code commits')", [])?;
@@ -214,7 +223,7 @@ async fn a_failed_code_refresh_keeps_the_replacement_paused_and_resumes_after_re
     let (owner, store) = codes(&ana, keychain);
     group.clock.set(std::time::UNIX_EPOCH + std::time::Duration::from_secs(120));
     // Custody failures on app operations wait for the app's retry (E6).
-    ana.sync.retry_pending_operation(operation).await.unwrap();
+    ana.sync.history.retry_pending_operation(operation).await.unwrap();
     run_background(&ana, owner.clone()).await;
     let code = coven_format::codes::KeychainRestoreCode::from_bytes(
         store.restore_code().unwrap().unwrap().as_bytes(),
@@ -223,10 +232,10 @@ async fn a_failed_code_refresh_keeps_the_replacement_paused_and_resumes_after_re
     .code;
     assert_eq!(code.member_keys.public_keys(), ana.identity.keys().public_keys());
     assert_ne!(owner.restore_code().await.unwrap(), old);
-    assert!(ana.sync.database.operations().await.unwrap().is_empty());
-    insert(&ana.sync.database, "after", "code committed").await;
+    assert!(ana.sync.history.database.operations().await.unwrap().is_empty());
+    insert(&ana.sync.history.database, "after", "code committed").await;
     owner.close().await;
-    ana.sync.database.close().await.unwrap();
+    ana.sync.history.database.close().await.unwrap();
 }
 
 // §11.5: completing a binding in a background pass also commits its restore code.
@@ -250,12 +259,12 @@ async fn a_background_replacement_refreshes_the_code_before_releasing_writes() {
         })
         .await;
     assert!(matches!(
-        owner.replace_member_keys(ana.sync.clone()).await,
+        owner.replace_member_keys(ana.sync.keys().clone()).await,
         Err(SyncError::Storage(_))
     ));
     ana.storage.set_faults(coven_storage::test_utils::Faults::none()).await;
     owner.close().await;
-    ana.identity = ana.sync.member.read().unwrap().unwrap();
+    ana.identity = ana.sync.history.member.read().unwrap().unwrap();
     let ana = group.reopen(ana).await;
     let (owner, store) = codes(&ana, keychain);
     group.clock.set(std::time::UNIX_EPOCH + std::time::Duration::from_secs(120));
@@ -267,7 +276,7 @@ async fn a_background_replacement_refreshes_the_code_before_releasing_writes() {
     .code;
     assert_eq!(
         code.member_keys.public_keys(),
-        ana.sync.member.read().unwrap().unwrap().keys().public_keys()
+        ana.sync.history.member.read().unwrap().unwrap().keys().public_keys()
     );
     assert!(ana.database().operations().await.unwrap().is_empty());
     insert(ana.database(), "after", "code committed in background").await;
@@ -276,7 +285,7 @@ async fn a_background_replacement_refreshes_the_code_before_releasing_writes() {
 }
 
 async fn run_background(ana: &Device, owner: RestoreCodes) {
-    let mut last = LastPass::follow(&ana.sync.database);
+    let mut last = LastPass::follow(&ana.sync.history.database);
     let control = SyncLoop::new(ana.sync.clone(), owner);
     control.start().await.unwrap();
     last.wait_for(|last| matches!(last, Some(LastPass::Synced))).await;
@@ -310,17 +319,19 @@ async fn competing_replacement(same_candidate: bool) -> coven_sync_base::test_su
         .await;
     let compete = async {
         observed.await.unwrap();
-        let candidate = ana.sync.member.read().unwrap().unwrap().candidate().unwrap().public_keys();
+        let candidate =
+            ana.sync.history.member.read().unwrap().unwrap().candidate().unwrap().public_keys();
         let winning = if same_candidate {
             candidate
         } else {
             coven_format::test_utils::keys_from_seed(12).public_keys()
         };
-        ben.sync.replace_member_keys_for(ana.identity.member(), winning).await.unwrap();
+        ben.sync.invites().replace_member_keys_for(ana.identity.member(), winning).await.unwrap();
         resume.send(()).unwrap();
         (candidate, winning)
     };
-    let (result, (candidate, winning)) = tokio::join!(ana.sync.replace_member_keys(), compete);
+    let (result, (candidate, winning)) =
+        tokio::join!(ana.sync.keys().replace_member_keys(), compete);
     assert_eq!(
         ana.database().store_state().await.unwrap().members[&ana.identity.member()].keys,
         winning
@@ -337,7 +348,7 @@ async fn competing_replacement(same_candidate: bool) -> coven_sync_base::test_su
         Err(coven_database::DbError::MemberKeysChanging)
     );
     assert!(paused, "a rejected request cannot end the custody pause: {result:?}");
-    let identity = ana.sync.member.read().unwrap().unwrap();
+    let identity = ana.sync.history.member.read().unwrap().unwrap();
     use serde_json::json;
     let actual = json!({"paused":paused,
         "active":if identity.keys().public_keys() == active {0} else {1},
@@ -350,7 +361,7 @@ async fn competing_replacement(same_candidate: bool) -> coven_sync_base::test_su
         assert!(identity.candidate().is_none());
         assert!(identity.holds(&active));
         let (owner, _) = codes(&ana, Keychain::in_memory("competing-candidate").unwrap());
-        owner.replace_member_keys(ana.sync.clone()).await.unwrap();
+        owner.replace_member_keys(ana.sync.keys().clone()).await.unwrap();
         assert!(ana.database().operations().await.unwrap().is_empty());
         insert(ana.database(), "after", "candidate and code installed").await;
         owner.close().await;
@@ -375,7 +386,7 @@ async fn competing_replacement(same_candidate: bool) -> coven_sync_base::test_su
             Err(coven_database::DbError::MemberKeysChanging)
         ));
         assert_eq!(
-            ana.sync.member.read().unwrap().unwrap().candidate().unwrap().public_keys(),
+            ana.sync.history.member.read().unwrap().unwrap().candidate().unwrap().public_keys(),
             candidate
         );
         ana.database().close().await.unwrap();
@@ -432,7 +443,7 @@ async fn a_self_replacement_waits_for_a_held_write_until_its_file_is_stored() {
     let (resume, held) = tokio::sync::oneshot::channel();
     ana.storage
         .hold_next_creation(
-            coven_storage::ObjectPrefix::device_files(group.store, ana.sync.device),
+            coven_storage::ObjectPrefix::device_files(group.store, ana.sync.history.device),
             started,
             held,
         )
@@ -449,7 +460,7 @@ async fn a_self_replacement_waits_for_a_held_write_until_its_file_is_stored() {
         .await
         .unwrap();
     tokio::time::timeout(HANG_GUARD, observed).await.expect("the cover's upload starts").unwrap();
-    let result = tokio::time::timeout(HANG_GUARD, ana.sync.replace_member_keys())
+    let result = tokio::time::timeout(HANG_GUARD, ana.sync.keys().replace_member_keys())
         .await
         .expect("a held write makes replacement wait, not block");
     assert!(
@@ -472,8 +483,10 @@ async fn a_self_replacement_waits_for_a_held_write_until_its_file_is_stored() {
         ana.database().file_ref(cover).await.unwrap().place(),
         FilePlace::Cloud { .. }
     ));
-    let installed =
-        tokio::time::timeout(HANG_GUARD, ana.sync.replace_member_keys()).await.unwrap().unwrap();
+    let installed = tokio::time::timeout(HANG_GUARD, ana.sync.keys().replace_member_keys())
+        .await
+        .unwrap()
+        .unwrap();
     assert_ne!(installed.keys().public_keys(), old);
     assert_eq!(
         ana.database().store_state().await.unwrap().members[&ana.identity.member()].keys,
@@ -520,7 +533,7 @@ async fn a_trailing_upload_stored_during_a_self_replacement_waits_for_its_pause(
     let (resume, held) = tokio::sync::oneshot::channel();
     ana.storage
         .hold_next_creation(
-            coven_storage::ObjectPrefix::device_files(group.store, ana.sync.device),
+            coven_storage::ObjectPrefix::device_files(group.store, ana.sync.history.device),
             started,
             held,
         )
@@ -543,7 +556,7 @@ async fn a_trailing_upload_stored_during_a_self_replacement_waits_for_its_pause(
     let (owner, store) = codes(&ana, keychain.clone());
     store.set_restore_code(&SecretBytes::new(b"old code".to_vec())).unwrap();
     keychain.fail_operations_after(&[0]);
-    let result = owner.replace_member_keys(ana.sync.clone()).await;
+    let result = owner.replace_member_keys(ana.sync.keys().clone()).await;
     assert!(matches!(result, Err(SyncError::SecureStorage(_))), "{result:?}");
     resume.send(()).unwrap();
     let retried = ana.files().retry_uploads_now().await;
@@ -562,7 +575,7 @@ async fn a_trailing_upload_stored_during_a_self_replacement_waits_for_its_pause(
     ));
     // The app retries the replacement, which finishes and ends the pause;
     // the photo's upload then completes.
-    owner.replace_member_keys(ana.sync.clone()).await.unwrap();
+    owner.replace_member_keys(ana.sync.keys().clone()).await.unwrap();
     assert!(ana.database().operations().await.unwrap().is_empty());
     ana.files().retry_uploads_now().await.unwrap();
     assert!(matches!(
@@ -585,11 +598,11 @@ async fn a_replaced_pair_restores_as_replaced_past_a_floor() {
     let ana = group.device(1).await;
     group.create(&ana).await;
     let old = ana.identity.clone();
-    ana.sync.replace_member_keys().await.unwrap();
+    ana.sync.keys().replace_member_keys().await.unwrap();
     for day in 1..=3 {
         group.clock.set(
             std::time::UNIX_EPOCH
-                + crate::sequence_sync::sequence_retention::GRACE * day
+                + coven_sync_base::GRACE * day
                 + std::time::Duration::from_secs(1),
         );
         ana.sync.pass().await.unwrap();
@@ -600,13 +613,13 @@ async fn a_replaced_pair_restores_as_replaced_past_a_floor() {
         "retention wrote a floor"
     );
     let laptop = group.newcomer(old.clone(), group.storage.for_device()).await;
-    let restored = laptop.sync.unlock().await;
+    let restored = laptop.sync.sequence().unlock().await;
     assert!(
         matches!(&restored, Err(SyncError::MemberKeysReplaced { member, .. }) if *member == old.member()),
         "{restored:?}"
     );
     for device in [&ana, &laptop] {
-        device.sync.database.close().await.unwrap();
+        device.sync.history.database.close().await.unwrap();
     }
 }
 
@@ -629,7 +642,7 @@ async fn a_resumed_replacement_past_its_failure_ends_its_wait() {
             ..coven_storage::test_utils::Faults::none()
         })
         .await;
-    assert!(matches!(ana.sync.replace_member_keys().await, Err(SyncError::Storage(_))));
+    assert!(matches!(ana.sync.keys().replace_member_keys().await, Err(SyncError::Storage(_))));
     ana.storage.set_faults(coven_storage::test_utils::Faults::none()).await;
     let id = ana
         .database()
@@ -642,15 +655,15 @@ async fn a_resumed_replacement_past_its_failure_ends_its_wait() {
         .id;
     let failed = ana.database().operation_pending::<PendingRecord>(id).await.unwrap().unwrap();
     let wait = coven_database::RetrySubject::Operation(id);
-    assert!(ana.sync.waits.remaining(wait).is_some());
+    assert!(ana.sync.history.waits.remaining(wait).is_some());
     group.clock.set(std::time::UNIX_EPOCH + std::time::Duration::from_secs(120));
     ana.sync.pass().await.unwrap();
     // The binding applied; only the code refresh is left.
     assert!(ana.database().operation(id).await.unwrap().is_some());
     assert!(ana.database().operation_pending::<PendingRecord>(id).await.unwrap().is_none());
-    assert_eq!(ana.sync.waits.remaining(wait), None, "the failure's wait ended");
+    assert_eq!(ana.sync.history.waits.remaining(wait), None, "the failure's wait ended");
     assert!(
-        ana.sync.waits.log_failure(&failed.subject, &failed.reason, &SyncError::NoStorage),
+        ana.sync.history.waits.log_failure(&failed.subject, &failed.reason, &SyncError::NoStorage),
         "the same failure after the resume is new"
     );
     ana.database().close().await.unwrap();
@@ -668,7 +681,7 @@ async fn an_admin_targeting_themselves_with_replace_for_is_refused() {
     let before = ana.database().store_state().await.unwrap().members[&ana.identity.member()].keys;
     let keys = coven_format::test_utils::keys_from_seed(12).public_keys();
 
-    let result = ana.sync.replace_member_keys_for(ana.identity.member(), keys).await;
+    let result = ana.sync.invites().replace_member_keys_for(ana.identity.member(), keys).await;
 
     assert!(
         matches!(result, Err(SyncError::Rejected(OperationRejection::NotAllowed))),
@@ -695,29 +708,30 @@ async fn a_newcomer_verifies_slots_signed_with_a_replaced_pair() {
         coven_format::test_utils::keys_from_seed(9),
     );
     group.create(&ana).await;
-    insert(&ana.sync.database, "before", "under the old pair").await;
+    insert(&ana.sync.history.database, "before", "under the old pair").await;
     ana.sync.pass().await.unwrap();
     let (codes, _) =
         codes(&ana, coven_crypto::custody::Keychain::in_memory("newcomer-verifies").unwrap());
-    codes.replace_member_keys(ana.sync.clone()).await.unwrap();
-    insert(&ana.sync.database, "after", "under the new pair").await;
+    codes.replace_member_keys(ana.sync.keys().clone()).await.unwrap();
+    insert(&ana.sync.history.database, "after", "under the new pair").await;
     // The old pair's copies expose the store key: this pass rotates it, and
     // the write waits for the replacement key.
     ana.sync.pass().await.unwrap();
     ana.sync.pass().await.unwrap();
-    assert!(ana.sync.database.pending::<PendingRecord>().await.unwrap().is_empty());
+    assert!(ana.sync.history.database.pending::<PendingRecord>().await.unwrap().is_empty());
 
     let ben = group.newcomer(newcomer, group.storage.for_device()).await;
     let role = coven_format::admin::MemberRole::Member;
     ana.sync
+        .operations()
         .administer_admission(admission(&ben, role, group.access("newcomer"), "Newcomer"))
         .await
         .unwrap();
     ben.sync.pass().await.unwrap();
 
-    assert_eq!(rows(&ben.sync.database).await, rows(&ana.sync.database).await);
-    assert_eq!(rows(&ben.sync.database).await.len(), 2);
+    assert_eq!(rows(&ben.sync.history.database).await, rows(&ana.sync.history.database).await);
+    assert_eq!(rows(&ben.sync.history.database).await.len(), 2);
     for device in [&ana, &ben] {
-        device.sync.database.close().await.unwrap();
+        device.sync.history.database.close().await.unwrap();
     }
 }

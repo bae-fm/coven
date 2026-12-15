@@ -10,7 +10,11 @@ use coven_storage::{
 };
 
 fn photo(group: &Group, device: &Device, number: u128) -> ObjectPath {
-    ObjectPath::file(group.store, device.sync.device, ObjectId(uuid::Uuid::from_u128(number)))
+    ObjectPath::file(
+        group.store,
+        device.sync.history.device,
+        ObjectId(uuid::Uuid::from_u128(number)),
+    )
 }
 
 /// Ana's phone was sending a photo in parts when Ana's laptop removed it, so
@@ -28,13 +32,18 @@ async fn the_device_that_deletes_a_gone_devices_files_ends_its_uploads() {
     let laptop = group.laptop(&phone).await;
     phone.storage.started_upload(&photo(&group, &phone, 1)).await.unwrap();
     laptop.storage.started_upload(&photo(&group, &laptop, 2)).await.unwrap();
-    laptop.sync.administer(StoreChange::RemoveDevice { device: phone.sync.device }).await.unwrap();
+    laptop
+        .sync
+        .operations()
+        .administer(StoreChange::RemoveDevice { device: phone.sync.history.device })
+        .await
+        .unwrap();
     ben.sync.pass().await.unwrap();
     assert_eq!(group.storage.unfinished_uploads().await.len(), 2, "not Ben's to end");
     laptop.sync.pass().await.unwrap();
     assert_eq!(
         group.storage.unfinished_uploads().await,
-        [(laptop.sync.device, photo(&group, &laptop, 2))]
+        [(laptop.sync.history.device, photo(&group, &laptop, 2))]
     );
     for device in [&phone, &ben, &laptop] {
         device.database().close().await.unwrap();
@@ -52,11 +61,16 @@ async fn a_gone_devices_floor_bodies_the_floor_does_not_name_go() {
     let laptop = group.laptop(&phone).await;
     let unnamed = ObjectPath::floor_body(
         group.store,
-        phone.sync.device,
+        phone.sync.history.device,
         std::num::NonZeroU64::new(77).unwrap(),
     );
     group.storage.plant(&unnamed, b"a floor body its write never named").await.unwrap();
-    laptop.sync.administer(StoreChange::RemoveDevice { device: phone.sync.device }).await.unwrap();
+    laptop
+        .sync
+        .operations()
+        .administer(StoreChange::RemoveDevice { device: phone.sync.history.device })
+        .await
+        .unwrap();
     laptop.sync.pass().await.unwrap();
     assert!(group.storage.status(&unnamed).await.unwrap().is_none());
     for device in [&phone, &laptop] {
@@ -76,21 +90,26 @@ async fn the_apps_cleanup_ends_what_a_gone_device_left_since() {
     let phone = group.device(1).await;
     group.create(&phone).await;
     let laptop = group.laptop(&phone).await;
-    laptop.sync.administer(StoreChange::RemoveDevice { device: phone.sync.device }).await.unwrap();
+    laptop
+        .sync
+        .operations()
+        .administer(StoreChange::RemoveDevice { device: phone.sync.history.device })
+        .await
+        .unwrap();
     laptop.sync.pass().await.unwrap();
     let late = photo(&group, &phone, 3);
     phone.storage.started_upload(&late).await.unwrap();
     let body = ObjectPath::snapshot(
         group.store,
         Audience::Store,
-        phone.sync.device,
+        phone.sync.history.device,
         std::num::NonZeroU64::new(9).unwrap(),
     );
     group.storage.plant(&body, b"a body stored after the listing").await.unwrap();
     laptop.sync.pass().await.unwrap();
-    assert_eq!(group.storage.unfinished_uploads().await, [(phone.sync.device, late)]);
+    assert_eq!(group.storage.unfinished_uploads().await, [(phone.sync.history.device, late)]);
     assert!(group.storage.status(&body).await.unwrap().is_some());
-    laptop.sync.clean_up_gone_devices_files().await.unwrap();
+    laptop.sync.retention().clean_up_gone_devices_files().await.unwrap();
     assert!(group.storage.unfinished_uploads().await.is_empty());
     assert!(group.storage.status(&body).await.unwrap().is_none());
     for device in [&phone, &laptop] {
@@ -114,16 +133,21 @@ async fn a_gone_devices_body_only_a_forgotten_announcement_named_goes() {
     for (id, title) in [("one", "first"), ("two", "second")] {
         insert(phone.database(), id, title).await;
         phone.sync.pass().await.unwrap();
-        let slot = phone.sync.snapshot(Audience::Store).await.unwrap();
-        let id = phone.sync.session.lock().await.history.announcements[&slot].snapshot.clone();
+        let slot = phone.sync.operations().snapshot(Audience::Store).await.unwrap();
+        let id = phone.sync.history.lock().await.history().announcements[&slot].snapshot.clone();
         bodies.push(coven_sync_objects::snapshot_object::path(group.store, &id).unwrap());
     }
-    laptop.sync.administer(StoreChange::RemoveDevice { device: phone.sync.device }).await.unwrap();
+    laptop
+        .sync
+        .operations()
+        .administer(StoreChange::RemoveDevice { device: phone.sync.history.device })
+        .await
+        .unwrap();
     laptop.sync.pass().await.unwrap();
     let folder = coven_storage::ObjectPrefix::device_snapshots(
         group.store,
         Audience::Store,
-        phone.sync.device,
+        phone.sync.history.device,
     );
     let listings = || {
         laptop
@@ -135,11 +159,9 @@ async fn a_gone_devices_body_only_a_forgotten_announcement_named_goes() {
     };
     assert_eq!(listings(), 1);
     assert!(group.storage.status(&bodies[0]).await.unwrap().is_some(), "not replaced yet");
-    group.clock.set(
-        std::time::UNIX_EPOCH
-            + crate::sequence_sync::sequence_retention::GRACE
-            + std::time::Duration::from_secs(1),
-    );
+    group
+        .clock
+        .set(std::time::UNIX_EPOCH + coven_sync_base::GRACE + std::time::Duration::from_secs(1));
     laptop.sync.pass().await.unwrap();
     assert_eq!(listings(), 2, "forgetting the announcement lists the folder again");
     assert!(group.storage.status(&bodies[0]).await.unwrap().is_none());
@@ -151,11 +173,9 @@ async fn a_gone_devices_body_only_a_forgotten_announcement_named_goes() {
 
 /// Past grace, so every announcement made before it is mature.
 fn past_grace(group: &Group) {
-    group.clock.set(
-        std::time::UNIX_EPOCH
-            + crate::sequence_sync::sequence_retention::GRACE
-            + std::time::Duration::from_secs(1),
-    );
+    group
+        .clock
+        .set(std::time::UNIX_EPOCH + coven_sync_base::GRACE + std::time::Duration::from_secs(1));
 }
 
 /// The slots of the original slots `device` keeps.
@@ -177,11 +197,11 @@ async fn announcements_the_floor_passed_are_forgotten() {
     for (id, title) in [("one", "first"), ("two", "second"), ("three", "third")] {
         insert(ana.database(), id, title).await;
         ana.sync.pass().await.unwrap();
-        announced.push(ana.sync.snapshot(Audience::Store).await.unwrap());
+        announced.push(ana.sync.operations().snapshot(Audience::Store).await.unwrap());
     }
     let probe = coven_format::admin::SnapshotId {
         audience: Audience::Store,
-        device: ana.sync.device,
+        device: ana.sync.history.device,
         number: 1_000,
     };
     let section = || async {
@@ -194,7 +214,7 @@ async fn announcements_the_floor_passed_are_forgotten() {
     past_grace(&group);
     ana.sync.pass().await.unwrap();
     let held: Vec<_> =
-        ana.sync.session.lock().await.history.announcements.keys().copied().collect();
+        ana.sync.history.lock().await.history().announcements.keys().copied().collect();
     // The pass may announce a newer snapshot too, once its slots pass grace.
     assert!(held.contains(&announced[2]), "the newest stays: {held:?}");
     assert!(!held.contains(&announced[0]) && !held.contains(&announced[1]), "{held:?}");
@@ -205,7 +225,7 @@ async fn announcements_the_floor_passed_are_forgotten() {
     assert!(after < before, "the next snapshot's announcements shrink: {before} to {after}");
     let ana = group.reopen(ana).await;
     let rebuilt: Vec<_> =
-        ana.sync.session.lock().await.history.announcements.keys().copied().collect();
+        ana.sync.history.lock().await.history().announcements.keys().copied().collect();
     assert_eq!(rebuilt, held);
     ana.database().close().await.unwrap();
 }
@@ -228,10 +248,10 @@ async fn a_raises_announcement_stays_after_the_floor_passes_it() {
     ana.sync.pass().await.unwrap();
     let private = Audience::Circle(private_circle(&ana).await);
     let raised = {
-        let session = ana.sync.session.lock().await;
-        assert_eq!(session.history.boundaries.len(), 2, "both raises applied");
+        let session = ana.sync.history.lock().await;
+        assert_eq!(session.history().boundaries.len(), 2, "both raises applied");
         *session
-            .history
+            .history()
             .announcements
             .iter()
             .find(|(_, announcement)| {
@@ -245,22 +265,22 @@ async fn a_raises_announcement_stays_after_the_floor_passes_it() {
     for (id, title) in [("one", "first"), ("two", "second")] {
         insert(ana.database(), id, title).await;
         ana.sync.pass().await.unwrap();
-        ordinary.push(ana.sync.snapshot(Audience::Store).await.unwrap());
-        ana.sync.snapshot(private.clone()).await.unwrap();
+        ordinary.push(ana.sync.operations().snapshot(Audience::Store).await.unwrap());
+        ana.sync.operations().snapshot(private.clone()).await.unwrap();
     }
     past_grace(&group);
     ana.sync.pass().await.unwrap();
     let floor = stored_floor(&ana).await;
     assert!(floor.header.first > raised, "the floor passed the raise's announcement");
     let held: Vec<_> =
-        ana.sync.session.lock().await.history.announcements.keys().copied().collect();
+        ana.sync.history.lock().await.history().announcements.keys().copied().collect();
     assert!(held.contains(&raised) && held.contains(&ordinary[1]), "{held:?}");
     assert!(!held.contains(&ordinary[0]), "the first ordinary one is forgotten: {held:?}");
     assert!(original_slots(&ana).await.contains(&raised));
     let ana = group.reopen(ana).await;
-    let session = ana.sync.session.lock().await;
-    assert!(session.history.announcements.contains_key(&raised));
-    assert_eq!(session.history.boundaries.len(), 2, "rebuilding applies the raises again");
+    let session = ana.sync.history.lock().await;
+    assert!(session.history().announcements.contains_key(&raised));
+    assert_eq!(session.history().boundaries.len(), 2, "rebuilding applies the raises again");
     drop(session);
     ana.database().close().await.unwrap();
 }
@@ -278,13 +298,13 @@ async fn a_forgotten_announcements_body_goes_with_the_listing_of_its_folder() {
     for (id, title) in [("one", "first"), ("two", "second")] {
         insert(ana.database(), id, title).await;
         ana.sync.pass().await.unwrap();
-        let slot = ana.sync.snapshot(Audience::Store).await.unwrap();
+        let slot = ana.sync.operations().snapshot(Audience::Store).await.unwrap();
         bodies.push(announced_body(&group, &ana, slot).await);
     }
     let folder = coven_storage::ObjectPrefix::device_snapshots(
         group.store,
         Audience::Store,
-        ana.sync.device,
+        ana.sync.history.device,
     );
     let before = ana.storage.request_trace().len();
     past_grace(&group);
@@ -319,7 +339,7 @@ async fn a_listing_leaves_a_body_its_operation_has_yet_to_announce() {
     for (id, title) in [("one", "first"), ("two", "second")] {
         insert(ana.database(), id, title).await;
         ana.sync.pass().await.unwrap();
-        let slot = ana.sync.snapshot(Audience::Store).await.unwrap();
+        let slot = ana.sync.operations().snapshot(Audience::Store).await.unwrap();
         bodies.push(announced_body(&group, &ana, slot).await);
     }
     insert(ana.database(), "three", "third").await;
@@ -333,11 +353,11 @@ async fn a_listing_leaves_a_body_its_operation_has_yet_to_announce() {
             ..Faults::none()
         })
         .await;
-    assert!(ana.sync.snapshot(Audience::Store).await.is_err());
+    assert!(ana.sync.operations().snapshot(Audience::Store).await.is_err());
     let folder = coven_storage::ObjectPrefix::device_snapshots(
         group.store,
         Audience::Store,
-        ana.sync.device,
+        ana.sync.history.device,
     );
     let waiting: Vec<_> = group
         .storage
@@ -351,10 +371,14 @@ async fn a_listing_leaves_a_body_its_operation_has_yet_to_announce() {
     assert_eq!(waiting.len(), 1, "the third body is uploaded");
     past_grace(&group);
     {
-        let mut session = ana.sync.session.lock().await;
+        let mut session = ana.sync.history.lock().await;
         let mut ring = group.ring.clone();
-        ana.sync.retain_sequence(&mut session, &mut ring, &ana.identity).await.unwrap();
-        ana.sync.retain_snapshots(&mut session, &mut ring, &ana.identity).await.unwrap();
+        ana.sync.retention().retain_sequence(&mut session, &mut ring, &ana.identity).await.unwrap();
+        ana.sync
+            .retention()
+            .retain_snapshots(&mut session, &mut ring, &ana.identity)
+            .await
+            .unwrap();
     }
     assert!(group.storage.status(&bodies[0]).await.unwrap().is_none(), "the forgotten one goes");
     assert!(group.storage.status(&waiting[0]).await.unwrap().is_some(), "its operation names it");
@@ -368,7 +392,7 @@ async fn a_listing_leaves_a_body_its_operation_has_yet_to_announce() {
         .find(|record| record.kind == "sequence")
         .expect("the snapshot waits to announce")
         .id;
-    ana.sync.retry_pending_operation(operation).await.unwrap();
+    ana.sync.history.retry_pending_operation(operation).await.unwrap();
     ana.sync.pass().await.unwrap();
     let named = stored_floor(&ana).await.header.snapshots;
     assert_eq!(
@@ -385,6 +409,6 @@ async fn a_listing_leaves_a_body_its_operation_has_yet_to_announce() {
 
 /// The path of the body the announcement at `slot` names.
 async fn announced_body(group: &Group, device: &Device, slot: coven_merge::Slot) -> ObjectPath {
-    let id = device.sync.session.lock().await.history.announcements[&slot].snapshot.clone();
+    let id = device.sync.history.lock().await.history().announcements[&slot].snapshot.clone();
     coven_sync_objects::snapshot_object::path(group.store, &id).unwrap()
 }

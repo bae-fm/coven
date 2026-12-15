@@ -1,6 +1,6 @@
 //! Journaled snapshot bytes, captured without holding the application writer.
 
-use crate::sequence_sync::SequenceSync;
+use crate::sequence_sync::Operations;
 use coven_crypto::{DerivedKeys, MemberIdentity, StoreKeyring};
 use coven_format::{
     admin::SnapshotId,
@@ -106,12 +106,12 @@ fn artifact_name(name: &str) -> Result<FileName, SyncError> {
     Ok(FileName::new(name).map_err(|_| coven_database::DbError::DamagedDatabase)?)
 }
 
-impl SequenceSync {
+impl Operations {
     pub(crate) fn artifact_file(
         &self,
         name: &str,
     ) -> Result<coven_foundation::files::AtomicFile, SyncError> {
-        Ok(self.directory.file(FileArea::AppProvided, &artifact_name(name)?))
+        Ok(self.history.directory.file(FileArea::AppProvided, &artifact_name(name)?))
     }
 
     /// Delete a capture's artifact, deleting its size's row first, so
@@ -119,7 +119,7 @@ impl SequenceSync {
     /// Appendix C.3).
     pub(crate) async fn remove_artifact(&self, name: &str) -> Result<(), SyncError> {
         let file = self.artifact_file(name)?;
-        self.database.forget_capture(name.to_owned()).await?;
+        self.history.database.forget_capture(name.to_owned()).await?;
         file.remove()?;
         Ok(())
     }
@@ -130,7 +130,7 @@ impl SequenceSync {
         &self,
         name: &str,
     ) -> Result<coven_foundation::files::FileWriter, SyncError> {
-        Ok(self.directory.create_writer(FileArea::AppProvided, &artifact_name(name)?)?)
+        Ok(self.history.directory.create_writer(FileArea::AppProvided, &artifact_name(name)?)?)
     }
 
     /// Take `capture`'s snapshot into its artifact. A raise takes its
@@ -153,12 +153,12 @@ impl SequenceSync {
         self.remove_artifact(&capture.name).await?;
         if let Purpose::Raise(version) = capture.purpose {
             let audience = capture.id.audience.clone();
-            if self.database.prepare_raise_capture(audience, version).await?.is_none() {
+            if self.history.database.prepare_raise_capture(audience, version).await?.is_none() {
                 return Ok(None);
             }
         }
         let writer = self.artifact_writer(&capture.name)?;
-        let path = coven_sync_objects::snapshot_object::path(self.store(), &capture.id)?;
+        let path = coven_sync_objects::snapshot_object::path(self.history.store(), &capture.id)?;
         let key = coven_sync_base::write_seal::derive(ring, &capture.id.audience, capture.key)?;
         let (sender, receiver) = tokio::sync::mpsc::channel(1);
         let (header_sender, header_receiver) = tokio::sync::oneshot::channel();
@@ -182,11 +182,12 @@ impl SequenceSync {
         let produce = async {
             match capture.purpose {
                 Purpose::Raise(version) => {
-                    self.database
+                    self.history
+                        .database
                         .write_raise_snapshot(capture.id.clone(), version, begin, emit)
                         .await
                 }
-                _ => self.database.write_snapshot(capture.id.clone(), begin, emit).await,
+                _ => self.history.database.write_snapshot(capture.id.clone(), begin, emit).await,
             }
         };
         let consume = seal_frames(writer, header_receiver, receiver, &path, key, member);

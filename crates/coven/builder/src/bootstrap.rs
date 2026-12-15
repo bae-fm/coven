@@ -740,7 +740,7 @@ async fn prepare_and_load(
         // snapshots and the slots after them; an interrupted bootstrap's
         // registration is already applied.
         let unlocking = (clock.elapsed(), storage.requests());
-        loading(&sync, sync.unlock(), status).await?;
+        loading(&sync, sync.sequence().unlock(), status).await?;
         tracing::info!(
             time = ?(clock.elapsed() - unlocking.0),
             requests = %storage.requests().since(&unlocking.1),
@@ -760,7 +760,7 @@ async fn prepare_and_load(
         status(BootstrapStatus::Registering);
         let access =
             crate::member_access(&data.credentials, &storage).await.map_err(SyncError::from)?;
-        sync.check_access(&access).await?;
+        sync.keys().check_access(&access).await?;
         Ok::<_, BootstrapError>(Some(Finishing::Register { access, registered, labelled }))
     };
     let mut cancellation = cancel.clone();
@@ -822,7 +822,7 @@ async fn prepare_and_load(
                             Registration::NewDevice => None,
                         });
                     let registering = (clock.elapsed(), storage.requests());
-                    sync.register_device(device_name, replaces).await?;
+                    sync.operations().register_device(device_name, replaces).await?;
                     tracing::info!(
                         time = ?(clock.elapsed() - registering.0),
                         requests = %storage.requests().since(&registering.1),
@@ -832,7 +832,7 @@ async fn prepare_and_load(
                 let state = database.store_state().await?;
                 if let Some(change) = crate::access_change(&state, member.member(), access)? {
                     check_cancel(cancel)?;
-                    sync.administer(change).await?;
+                    sync.operations().administer(change).await?;
                 }
                 // The notice commits before any handle is published (E5).
                 if let Some(replacement) = replacement {

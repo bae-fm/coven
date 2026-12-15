@@ -57,13 +57,13 @@ async fn the_expiry_wake_follows_a_clock_set_by_hand() {
     let invite = invite(&ana).await;
     let (armed, mut arming) = tokio::sync::watch::channel(Vec::new());
     let expiry = InviteExpiry::start(
-        ana.sync.database.clone(),
+        ana.sync.history.database.clone(),
         Arc::new(HandSetClock(group.clock.clone(), armed)),
-        ana.sync.waits.clone(),
-        ana.sync.state.clone(),
+        ana.sync.history.waits.clone(),
+        ana.sync.history.state.clone(),
     );
     let mut open: coven_database::LiveQuery<_, coven_database::DbError> =
-        ana.sync.database.subscribe(Invite::live()).process(|invites| Ok(invites.len()));
+        ana.sync.history.database.subscribe(Invite::live()).process(|invites| Ok(invites.len()));
     assert_eq!(open.next_inline().await.unwrap().unwrap(), 1);
     // The handle waits for the wall clock to reach the expiry; only a setting
     // at or past it ends that wait.
@@ -77,7 +77,7 @@ async fn the_expiry_wake_follows_a_clock_set_by_hand() {
     let ended = tokio::time::timeout(HANG_GUARD, open.next_inline()).await;
     assert_eq!(ended.expect("the handle woke at the expiry").unwrap().unwrap(), 0);
     expiry.close().await;
-    ana.sync.database.close().await.unwrap();
+    ana.sync.history.database.close().await.unwrap();
 }
 
 /// A clock that can't wait for an open invite's expiry fails the handle
@@ -91,12 +91,13 @@ async fn a_clock_that_cant_wait_for_an_expiry_fails_the_handle() {
     invite(&ana).await;
     let now = group.clock.now();
     let expiry = InviteExpiry::start(
-        ana.sync.database.clone(),
+        ana.sync.history.database.clone(),
         Arc::new(coven_foundation::clock::ClosureClock(move || now)),
-        ana.sync.waits.clone(),
-        ana.sync.state.clone(),
+        ana.sync.history.waits.clone(),
+        ana.sync.history.state.clone(),
     );
-    let mut open = ana.sync.database.subscribe(Invite::live()).process(|invites| Ok(invites.len()));
+    let mut open =
+        ana.sync.history.database.subscribe(Invite::live()).process(|invites| Ok(invites.len()));
     let failure = loop {
         match open.next_inline().await.expect("the live query reports the failure") {
             Ok(_) => continue,
@@ -104,10 +105,10 @@ async fn a_clock_that_cant_wait_for_an_expiry_fails_the_handle() {
         }
     };
     assert!(matches!(failure, DbError::WallTimer(_)), "{failure:?}");
-    let read = ana.sync.database.read(Invite::list).await;
+    let read = ana.sync.history.database.read(Invite::list).await;
     assert!(matches!(read, Err(DbError::WallTimer(_))), "{read:?}");
     expiry.close().await;
-    ana.sync.database.close().await.unwrap();
+    ana.sync.history.database.close().await.unwrap();
 }
 
 /// Ana's invite expires while a pass is looking for its request. The pass
@@ -128,8 +129,8 @@ async fn a_pass_under_way_records_nothing_over_an_expiry() {
     let expire = async {
         read.await.unwrap();
         group.clock.set(invite.expires_at);
-        let (waits, state) = (&ana.sync.waits, &ana.sync.state);
-        expire(&ana.sync.database, group.clock.now(), waits, state).await.unwrap();
+        let (waits, state) = (&ana.sync.history.waits, &ana.sync.history.state);
+        expire(&ana.sync.history.database, group.clock.now(), waits, state).await.unwrap();
         resume.send(()).unwrap();
     };
     let (passed, ()) = tokio::join!(ana.sync.pass(), expire);
@@ -160,20 +161,21 @@ async fn an_expiry_after_a_decision_writes_nothing() {
     let carol = join(&group, invite.shown_code(), "Carol's phone").await;
     ana.sync.pass().await.unwrap();
     let request = requests(&ana).await.remove(0);
-    let steps = ana.sync.operation_steps();
+    let steps = ana.sync.invites().operation_steps();
     ana.sync
+        .history
         .database
         .write_as(move |sql| steps.decline_join_request(&sql, &request))
         .await
         .unwrap();
     let declined = ana.database().first_operation(operation_kind::INVITE).await.unwrap().unwrap();
     group.clock.set(invite.expires_at);
-    let (waits, state) = (&ana.sync.waits, &ana.sync.state);
-    let next = expire(&ana.sync.database, group.clock.now(), waits, state).await.unwrap();
+    let (waits, state) = (&ana.sync.history.waits, &ana.sync.history.state);
+    let next = expire(&ana.sync.history.database, group.clock.now(), waits, state).await.unwrap();
     assert_eq!(next, None);
     let after = ana.database().first_operation(operation_kind::INVITE).await.unwrap().unwrap();
     assert_eq!((after.last_step, after.data), (declined.last_step, declined.data));
     for device in [&ana, &carol.device] {
-        device.sync.database.close().await.unwrap();
+        device.sync.history.database.close().await.unwrap();
     }
 }

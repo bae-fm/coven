@@ -4,7 +4,7 @@
 
 use super::*;
 
-impl SequenceSync {
+impl Invites {
     /// Journal the record of the share an account invite grants, before
     /// granting it, with the invite's step that names it (`Sharing`): the
     /// owner's other devices then know of the share, and take it back once
@@ -47,10 +47,10 @@ impl SequenceSync {
         share: Option<OperationId>,
     ) -> Result<Option<OperationId>, SyncError> {
         let open = session
-            .history
+            .history()
             .invite_shares
             .get(&work.id)
-            .is_some_and(|share| !share.ended && share.device == self.device);
+            .is_some_and(|share| !share.ended && share.device == self.history.device);
         if !open {
             return Ok(None);
         }

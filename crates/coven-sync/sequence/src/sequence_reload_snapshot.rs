@@ -1,7 +1,7 @@
 //! Reading one announced snapshot: its body streamed once, before it
 //! authenticates, and staged for the one load that installs it (§16.2).
 
-use crate::sequence_sync::SequenceSync;
+use crate::sequence_sync::SequenceHistory;
 use coven_crypto::{MemberIdentity, StoreKeyring};
 use coven_database::{LoadStep, SnapshotSource, SnapshotStaging};
 use coven_format::sequence::SnapshotAnnouncement;
@@ -83,7 +83,7 @@ impl SelectedSnapshot {
     }
 }
 
-impl SequenceSync {
+impl SequenceHistory {
     /// Stream the body once, staging its plaintext into `staging` if given,
     /// and counting its bytes toward the step `progress` is on. Only the
     /// prefix it read is kept, released for eviction.

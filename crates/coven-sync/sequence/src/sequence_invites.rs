@@ -2,7 +2,7 @@
 //! approval that binds the request's exact pair (§13.2, §13.3).
 
 use super::sequence_copies::ApprovedAdmission;
-use super::{SequenceSync, Session};
+use super::{Invites, Session};
 use crate::sequence_sync::sequence_operations::SequenceOperation;
 use crate::sequence_sync::OperationState;
 use approval::Child;
@@ -263,98 +263,7 @@ impl InviteWork {
     }
 }
 
-impl SequenceSync {
-    /// Make an invite for a new person as the app's write step does, then
-    /// run a pass, and return the invite once it shows its code, or its
-    /// pending record as the error.
-    #[cfg(test)]
-    pub(crate) async fn create_invite(
-        &self,
-        role: MemberRole,
-        access: InviteAccess,
-        lifetime: InviteLifetime,
-    ) -> Result<Invite, SyncError> {
-        self.made_invite(NewInvite::person(role, access, lifetime, "Ana".to_owned())).await
-    }
-
-    /// Make an invite for a member's new keys as `add_device_for` does, and
-    /// run it as `create_invite` does.
-    #[cfg(test)]
-    pub(crate) async fn add_device_for(
-        &self,
-        member: MemberId,
-        access: InviteAccess,
-        lifetime: InviteLifetime,
-    ) -> Result<Invite, SyncError> {
-        self.made_invite(NewInvite::member_keys(member, access, lifetime, "Ana".to_owned())).await
-    }
-
-    #[cfg(test)]
-    async fn made_invite(&self, made: NewInvite) -> Result<Invite, SyncError> {
-        let steps = self.operation_steps();
-        let location = self.storage.config().clone();
-        coven_storage::record_config(&self.directory, &location)?;
-        let (invite, _, operation) =
-            self.database.write_as(move |sql| steps.create_invite(&sql, made)).await?;
-        self.pass().await?;
-        let shown = self.database.read(Invite::list).await?.into_iter().find(|listed| {
-            listed.id == invite && !matches!(listed.stage, coven_sync_base::InviteStage::Granting)
-        });
-        if let Some(shown) = shown {
-            return Ok(shown);
-        }
-        match self.database.operation_pending::<PendingRecord>(operation).await? {
-            Some(pending) => Err(SyncError::Pending(Box::new(pending))),
-            None => Err(SyncError::InvitationChanged),
-        }
-    }
-
-    /// Approve the request as the app's write step does, then run the pass
-    /// that binds it, returning its rejection as the error.
-    #[cfg(test)]
-    pub(crate) async fn approve_join_request(
-        &self,
-        request: &JoinRequest,
-    ) -> Result<(), SyncError> {
-        use coven_sync_base::operation_outcome::SettledByPass as _;
-        let request = request.clone();
-        let steps = self.operation_steps();
-        let outcome: coven_database::ChangeOutcome = self
-            .journal_and_pass(move |sql| steps.approve_join_request(sql, &request).map(Some))
-            .await?
-            .expect("an approval always journals its binding");
-        outcome.settled()
-    }
-
-    /// Decline the request as the app's write step does, then run the pass
-    /// that deletes it.
-    #[cfg(test)]
-    pub(crate) async fn decline_join_request(
-        &self,
-        request: &JoinRequest,
-    ) -> Result<(), SyncError> {
-        let request = request.clone();
-        let steps = self.operation_steps();
-        self.settle_and_pass(move |sql| steps.decline_join_request(sql, &request)).await
-    }
-
-    /// Cancel the invite as the app's write step does, then run the pass
-    /// that deletes its request.
-    #[cfg(test)]
-    pub(crate) async fn cancel_invite(&self, invite: InviteId) -> Result<(), SyncError> {
-        let steps = self.operation_steps();
-        self.settle_and_pass(move |sql| steps.cancel_invite(sql, invite)).await
-    }
-
-    #[cfg(test)]
-    async fn settle_and_pass(
-        &self,
-        step: impl FnOnce(&SqlContext<'_, '_>) -> Result<(), SyncError> + Send + 'static,
-    ) -> Result<(), SyncError> {
-        self.database.write_as(move |sql| step(&sql)).await?;
-        self.pass().await.map(drop)
-    }
-
+impl Invites {
     /// Advance this device's invites in a pass: grant, read the request
     /// under backoff, revoke on expiry, and finish decided work.
     pub(crate) async fn resume_invites(
@@ -363,30 +272,32 @@ impl SequenceSync {
         ring: &mut StoreKeyring,
         member: &MemberIdentity,
     ) -> Result<(), SyncError> {
-        for record in self.database.operations().await? {
+        for record in self.history.database.operations().await? {
             if record.kind != operation_kind::INVITE {
                 continue;
             }
             // Expiry takes back the grant even while a request waits for the app.
-            let expired = InviteWork::read(&record)?.expired(self.clock.now());
-            if !expired && !self.operation_ready(&record, ring).await? {
+            let expired = InviteWork::read(&record)?.expired(self.history.clock.now());
+            if !expired && !self.history.operation_ready(&record, ring).await? {
                 continue;
             }
             if let Err(error) = self.run_invite(session, ring, member, record.id).await {
-                if self.database.operation(record.id).await?.is_none() {
+                if self.history.database.operation(record.id).await?.is_none() {
                     return Err(error);
                 }
             }
-            self.state.check()?;
+            self.history.state.check()?;
         }
         // Ended invites' markers, once no joining device can send a first
         // request to their paths (`end_request`).
-        for path in self.database.due_object_removals(seconds(self.clock.now())?).await? {
+        for path in
+            self.history.database.due_object_removals(seconds(self.history.clock.now())?).await?
+        {
             let object = ObjectPath::parse(&path).map_err(|error| {
                 StorageFailure::Protocol.with_source(format!("a recorded removal's path: {error}"))
             })?;
-            self.storage.delete_if_present(&object).await?;
-            self.database.object_removed(path).await?;
+            self.history.storage.delete_if_present(&object).await?;
+            self.history.database.object_removed(path).await?;
         }
         Ok(())
     }
@@ -404,15 +315,16 @@ impl SequenceSync {
     ) -> Result<InviteProgress, SyncError> {
         loop {
             let record = self
+                .history
                 .database
                 .operation(id)
                 .await?
                 .ok_or(coven_database::DbError::OperationChanged(id))?;
             *step = Some(record.last_step);
             let mut work = InviteWork::read(&record)?;
-            if work.expired(self.clock.now()) {
+            if work.expired(self.history.clock.now()) {
                 work.end();
-                self.database.advance_operation(work.update(&record)?).await?;
+                self.history.database.advance_operation(work.update(&record)?).await?;
                 continue;
             }
             match &work.state {
@@ -420,7 +332,7 @@ impl SequenceSync {
                     // A refusal waits for the app to cancel the invite: it is
                     // the invite's pending record, and fails no pass.
                     if let Err(refusal) = self.check_invite(session, member, &work) {
-                        return Ok(InviteProgress::Waiting(self.error_reason(&refusal)));
+                        return Ok(InviteProgress::Waiting(self.history.error_reason(&refusal)));
                     }
                     // Recorded before the grant, so no share is ever left
                     // that only this device knows of.
@@ -431,7 +343,7 @@ impl SequenceSync {
                             Child::Journaled(_) => continue,
                             Child::Decided(EntryOutcome::Rejected(reason)) => {
                                 return Ok(InviteProgress::Waiting(
-                                    self.error_reason(&SyncError::Rejected(reason)),
+                                    self.history.error_reason(&SyncError::Rejected(reason)),
                                 ))
                             }
                             Child::Decided(_) => (),
@@ -441,7 +353,7 @@ impl SequenceSync {
                 }
                 InviteState::Sharing { share } => {
                     let share = *share;
-                    match self.run_administration(session, ring, member, share).await? {
+                    match self.operations.run_administration(session, ring, member, share).await? {
                         EntryOutcome::Landed(_) | EntryOutcome::Satisfied => {
                             let shared = Some(share);
                             self.grant(session, ring, member, &record, work, shared, step).await?;
@@ -450,7 +362,10 @@ impl SequenceSync {
                         EntryOutcome::Rejected(_) => {
                             work.state = InviteState::Requested;
                             let update = work.update(&record)?;
-                            self.database.finish_operation_advancing(share, None, update).await?;
+                            self.history
+                                .database
+                                .finish_operation_advancing(share, None, update)
+                                .await?;
                         }
                     }
                 }
@@ -458,6 +373,7 @@ impl SequenceSync {
                     let invitation = match &work.access {
                         InviteGrant::Account { email } => {
                             let access = self
+                                .history
                                 .database
                                 .provider_access(email.clone())
                                 .await?
@@ -467,7 +383,8 @@ impl SequenceSync {
                                 // invite's pending record too.
                                 let failed = match &access.request {
                                     Some(request) => {
-                                        self.database
+                                        self.history
+                                            .database
                                             .operation_pending::<PendingRecord>(request.operation)
                                             .await?
                                     }
@@ -507,64 +424,70 @@ impl SequenceSync {
                             )?
                         }
                         InviteGrant::S3Key(_) => {
-                            StorageInvitation::for_account(self.storage.config())?
+                            StorageInvitation::for_account(self.history.storage.config())?
                         }
                     };
                     let code = self.invite_code(session, &work, invitation)?;
                     work.state = InviteState::Waiting { code, request: None };
-                    self.database.advance_operation(work.update(&record)?).await?;
+                    self.history.database.advance_operation(work.update(&record)?).await?;
                     // The next pass looks for the request, then backs off.
-                    self.state.request_pass();
+                    self.history.state.request_pass();
                     return Ok(InviteProgress::Shown);
                 }
                 InviteState::Waiting { request: Some(_), .. } => {
                     return Ok(InviteProgress::Waiting(PendingReason::Paused));
                 }
                 InviteState::Waiting { request: None, code } => {
-                    let path = ObjectPath::join_request(self.store(), work.device, work.id);
-                    let bytes = match self.storage.read(&path).await {
+                    let path = ObjectPath::join_request(self.history.store(), work.device, work.id);
+                    let bytes = match self.history.storage.read(&path).await {
                         Ok(bytes) => bytes,
                         Err(error) if error.failure() == StorageFailure::NotFound => {
                             return Ok(InviteProgress::Waiting(PendingReason::Missing { path }));
                         }
                         Err(error) => return Err(error.into()),
                     };
-                    let request = match self.open_request(&work, &session.history.state, &bytes)? {
-                        Opened::Checked(request) => request,
-                        // No attempt can pass it, and no other request can
-                        // reach the invite's one path while it is there: the
-                        // invite ends, as a decline does (§13.2).
-                        Opened::Refused(refusal) => {
-                            tracing::warn!(?id, %refusal, "a join request failed its checks");
-                            work.end();
-                            self.database.advance_operation(work.update(&record)?).await?;
-                            continue;
-                        }
-                    };
+                    let request =
+                        match self.open_request(&work, &session.history().state, &bytes)? {
+                            Opened::Checked(request) => request,
+                            // No attempt can pass it, and no other request can
+                            // reach the invite's one path while it is there: the
+                            // invite ends, as a decline does (§13.2).
+                            Opened::Refused(refusal) => {
+                                tracing::warn!(?id, %refusal, "a join request failed its checks");
+                                work.end();
+                                self.history
+                                    .database
+                                    .advance_operation(work.update(&record)?)
+                                    .await?;
+                                continue;
+                            }
+                        };
                     // A checked request waits for the app's decision: someone
                     // who saw the code may have sent it first (§13.2).
                     work.state =
                         InviteState::Waiting { code: code.clone(), request: Some(request) };
-                    self.database.advance_operation(work.update(&record)?).await?;
+                    self.history.database.advance_operation(work.update(&record)?).await?;
                     return Ok(InviteProgress::Waiting(PendingReason::Paused));
                 }
                 InviteState::Approving { binding, .. } => {
                     let binding = *binding;
                     // The binding ends in the transaction that moves the
                     // invite on, so it is journaled while the invite approves.
-                    if self.database.operation(binding).await?.is_none() {
+                    if self.history.database.operation(binding).await?.is_none() {
                         return Err(coven_database::DbError::Invariant {
                             what: "an approving invite's binding ends with its step",
                         }
                         .into());
                     }
-                    let outcome = self.run_administration(session, ring, member, binding).await?;
+                    let outcome =
+                        self.operations.run_administration(session, ring, member, binding).await?;
                     // Landed or refused, the invite ends. A refusal is the
                     // binding's outcome, which `coven_operations` lists for the
                     // app that approved it; the invite ends as a decline does.
                     work.state = InviteState::Settled { share: None, end: None, refusal: None };
                     let listed = OperationKind::ApproveJoin.listed_outcome(outcome)?;
-                    self.database
+                    self.history
+                        .database
                         .finish_operation_advancing(binding, listed, work.update(&record)?)
                         .await?;
                 }
@@ -586,7 +509,8 @@ impl SequenceSync {
                         }
                     };
                     if let Some(end) = end {
-                        let outcome = self.run_administration(session, ring, member, end).await?;
+                        let outcome =
+                            self.operations.run_administration(session, ring, member, end).await?;
                         if let EntryOutcome::Rejected(reason) = &outcome {
                             tracing::warn!(?id, ?reason, "an invite share's end was refused");
                         }
@@ -594,7 +518,7 @@ impl SequenceSync {
                     // The marker goes once a joining device can no longer
                     // send a first request (`end_request`).
                     let removal = coven_database::ObjectRemoval {
-                        path: ObjectPath::join_request(self.store(), work.device, work.id)
+                        path: ObjectPath::join_request(self.history.store(), work.device, work.id)
                             .as_str()
                             .to_owned(),
                         after: kept_until,
@@ -617,7 +541,8 @@ impl SequenceSync {
                         }
                         None => None,
                     };
-                    self.database
+                    self.history
+                        .database
                         .finish_operation_with_removal(id, children, removal, outcome)
                         .await?;
                     return Ok(InviteProgress::Finished);
@@ -655,12 +580,14 @@ impl SequenceSync {
         };
         let update = work.update(record)?;
         let granting = update.last_step;
-        self.database
+        self.history
+            .database
             .advance_operation_with_access::<PendingRecord>(update, changes, shared)
             .await?;
         *step = Some(granting);
         let grant = match work.account() {
             Some(account) => self
+                .history
                 .database
                 .provider_access(account.to_owned())
                 .await?
@@ -670,7 +597,7 @@ impl SequenceSync {
             None => None,
         };
         if let Some(grant) = grant {
-            if let Err(error) = self.apply_access(session, ring, member, grant).await {
+            if let Err(error) = self.keys.apply_access(session, ring, member, grant).await {
                 return match sharing_refusal(&error) {
                     Some(refusal) => self.end_refused(record.id, grant, refusal).await,
                     None => Err(error),
@@ -691,6 +618,7 @@ impl SequenceSync {
         refusal: coven_foundation::sharing::SharingRefusal,
     ) -> Result<(), SyncError> {
         let record = self
+            .history
             .database
             .operation(id)
             .await?
@@ -699,7 +627,8 @@ impl SequenceSync {
         tracing::warn!(?id, ?refusal, "the provider refused to share the store for an invite");
         let account = work.account().ok_or(coven_database::DbError::DamagedDatabase)?.to_owned();
         work.state = InviteState::Settled { share: None, end: None, refusal: Some(refusal) };
-        self.database
+        self.history
+            .database
             .advance_operation_refusing_grant(work.update(&record)?, account, grant)
             .await?;
         Ok(())
@@ -712,7 +641,7 @@ impl SequenceSync {
     /// A request sent in between the delete and the create is taken too.
     async fn end_request(&self, work: &InviteWork) -> Result<u64, SyncError> {
         let kept_until = kept_until(seconds(work.expires_at)?)?;
-        let path = ObjectPath::join_request(self.store(), work.device, work.id);
+        let path = ObjectPath::join_request(self.history.store(), work.device, work.id);
         self.put_marker(&path, kept_until).await?;
         Ok(kept_until)
     }
@@ -728,11 +657,11 @@ impl SequenceSync {
     ) -> Result<(), SyncError> {
         let marker = InviteEnd { kept_until }.encode();
         loop {
-            self.storage.delete_if_present(path).await?;
-            match self.storage.create(path, &marker).await {
+            self.history.storage.delete_if_present(path).await?;
+            match self.history.storage.create(path, &marker).await {
                 Ok(_) => return Ok(()),
                 Err(error) if error.failure() == StorageFailure::AlreadyExists => {
-                    match self.storage.read(path).await {
+                    match self.history.storage.read(path).await {
                         // An earlier attempt's marker, or another device's.
                         Ok(found) if InviteEnd::decode(&found).is_ok() => return Ok(()),
                         Ok(_) => (),
@@ -757,11 +686,11 @@ impl SequenceSync {
         work: &InviteWork,
     ) -> Result<(), SyncError> {
         let me = member.member();
-        let state = &session.history.state;
-        if !self.registered(session) || !state.active_admin(&me) {
+        let state = &session.history().state;
+        if !self.history.registered(session) || !state.active_admin(&me) {
             return Err(SyncError::Rejected(OperationRejection::NotAllowed));
         }
-        if !session.history.owns_storage(me) {
+        if !session.history().owns_storage(me) {
             return Err(StorageFailure::NotStoreOwner.into());
         }
         if let InviteBinding::Replace { expected } = work.binding {
@@ -796,10 +725,14 @@ impl SequenceSync {
                 InviteStorage::S3 { invitation, credentials: credentials.clone() }
             }
         };
-        let store =
-            session.history.state.store.as_ref().ok_or(coven_database::DbError::DamagedDatabase)?;
+        let store = session
+            .history()
+            .state
+            .store
+            .as_ref()
+            .ok_or(coven_database::DbError::DamagedDatabase)?;
         let initial_key = session
-            .history
+            .history()
             .introductions
             .iter()
             .find(|intro| intro.audience == Audience::Store)
@@ -816,7 +749,7 @@ impl SequenceSync {
             secret: work.secret()?,
             initial_key,
             inviting_writer: work.device,
-            read_through: session.through,
+            read_through: session.through(),
             storage: storage.encode()?,
         }
         .to_text()?;
@@ -849,7 +782,7 @@ fn sharing_refusal(error: &SyncError) -> Option<coven_foundation::sharing::Shari
 /// 1970, may go: the retention grace after it (§13.2). A time the marker's
 /// seconds can't hold is refused as the expiry the clock can't represent is.
 pub(crate) fn kept_until(expires: u64) -> Result<u64, SyncError> {
-    expires.checked_add(super::sequence_retention::GRACE.as_secs()).ok_or_else(|| {
+    expires.checked_add(coven_sync_base::GRACE.as_secs()).ok_or_else(|| {
         StorageFailure::InvalidConfiguration
             .with_source("the clock cannot represent when an ended invite's marker may go")
             .into()

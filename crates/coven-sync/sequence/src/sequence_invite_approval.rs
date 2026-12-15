@@ -7,7 +7,7 @@ use crate::sequence_sync::sequence_operations::{
 };
 use coven_database::{ClaimSettlement, ClaimWork};
 
-impl SequenceSync {
+impl Invites {
     pub(super) async fn run_invite(
         &self,
         session: &mut Session,
@@ -15,7 +15,7 @@ impl SequenceSync {
         member: &MemberIdentity,
         id: OperationId,
     ) -> Result<InviteProgress, SyncError> {
-        let scope = self.waits.begin_attempt(id);
+        let scope = self.history.waits.begin_attempt(id);
         let mut step = None;
         let result = coven_database::in_commit_scope(
             scope,
@@ -36,16 +36,17 @@ impl SequenceSync {
             // journal: its error goes to the caller, and no step to record
             // it against was read.
             if let Some(step) = step {
-                self.record_invite_error(
-                    id,
-                    step,
-                    crate::sequence_sync::OperationFailure::Returned(error),
-                    ring,
-                )
-                .await?;
+                self.history
+                    .record_invite_error(
+                        id,
+                        step,
+                        crate::sequence_sync::OperationFailure::Returned(error),
+                        ring,
+                    )
+                    .await?;
             }
         } else {
-            self.waits.operation_advanced(id);
+            self.history.waits.operation_advanced(id);
         }
         result
     }
@@ -65,7 +66,7 @@ impl SequenceSync {
             + 'static,
     ) -> Result<Child, SyncError> {
         let request = Request::Change(change);
-        match self.validate_request(session, member, &request)? {
+        match self.operations.validate_request(session, member, &request)? {
             Err(reason) => return Ok(Child::Decided(EntryOutcome::Rejected(reason))),
             Ok(false) => return Ok(Child::Decided(EntryOutcome::Satisfied)),
             Ok(true) => (),
@@ -75,7 +76,7 @@ impl SequenceSync {
             progress: OperationProgress::Running(OperationStep::Preparing),
         };
         let child = work.journaled(operation_kind::INVITE)?;
-        Ok(Child::Journaled(self.database.start_operation_advancing(child, parent).await?))
+        Ok(Child::Journaled(self.history.database.start_operation_advancing(child, parent).await?))
     }
 
     /// Settle the open claim of `id`, an operation an invite started whose
@@ -92,13 +93,14 @@ impl SequenceSync {
         member: &MemberIdentity,
         id: OperationId,
     ) -> Result<(), SyncError> {
-        let Some(claim) = self.database.current_claim().await? else { return Ok(()) };
+        let Some(claim) = self.history.database.current_claim().await? else { return Ok(()) };
         if claim.work != ClaimWork::Operation(id) {
             return Ok(());
         }
-        match self.settle_claim(session, ring, member, &claim).await? {
+        match self.operations.settle_claim(session, ring, member, &claim).await? {
             ClaimSettlement::Landed => {
                 let record = self
+                    .history
                     .database
                     .operation(id)
                     .await?
@@ -120,11 +122,12 @@ impl SequenceSync {
                 let update =
                     SequenceOperation { request, progress: OperationProgress::Running(step) }
                         .update(&record)?;
-                self.database.finish_claim(Some(update)).await?;
+                self.history.database.finish_claim(Some(update)).await?;
             }
-            ClaimSettlement::NotLanded => self.database.finish_claim(None).await?,
+            ClaimSettlement::NotLanded => self.history.database.finish_claim(None).await?,
             ClaimSettlement::DeviceIdInUse => {
                 return Err(self
+                    .history
                     .stop_copy(coven_sync_base::DeviceIdEvidence::UnattemptedSlot {
                         slot: claim.attempts.last().expect("attempt").slot_number().expect("slot"),
                     })

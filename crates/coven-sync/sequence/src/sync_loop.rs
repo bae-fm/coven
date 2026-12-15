@@ -97,9 +97,9 @@ impl SyncLoop {
     /// them, are answered with it as `SyncError::WorkerFailed` (E15).
     pub fn new(sync: Arc<SequenceSync>, codes: crate::RestoreCodes) -> Self {
         let (commands, receiver) = mpsc::unbounded_channel();
-        let waits = sync.waits.clone();
+        let waits = sync.history.waits.clone();
         let owes = coven_sync_base::PassOwes::new();
-        sync.state.register_loop(owes.clone());
+        sync.history.state.register_loop(owes.clone());
         // Weak, so the connection's owners go when the loop lets them go.
         let owner = Arc::downgrade(&sync);
         let ended = Arc::new(std::sync::OnceLock::new());
@@ -109,7 +109,7 @@ impl SyncLoop {
         // panic in how the loop ends.
         drop(coven_foundation::task::spawn_owned(
             "the sync loop",
-            sync.database.bugs().clone(),
+            sync.history.database.bugs().clone(),
             run(sync, codes, receiver, parks.clone(), ended.clone(), owes.clone()),
             |bug| async move {
                 unwound.get_or_init(|| LoopEnd::Bug(bug.clone()));
@@ -222,7 +222,7 @@ impl SyncLoop {
 /// its record keeps: it retries under its own backoff, but the pass that
 /// left it did not end synced (E5).
 async fn failing(sync: &SequenceSync) -> Result<Option<coven_sync_base::PendingRecord>, SyncError> {
-    let records = sync.database.pending::<coven_sync_base::PendingRecord>().await?;
+    let records = sync.history.database.pending::<coven_sync_base::PendingRecord>().await?;
     Ok(records.into_iter().find(|record| {
         let coven_owned = matches!(
             record.subject,
@@ -244,7 +244,7 @@ async fn pass(
     codes: &crate::RestoreCodes,
 ) -> Result<Option<coven_sync_base::PendingRecord>, SyncError> {
     sync.pass().await?;
-    codes.resume_member_keys(sync).await?;
+    codes.resume_member_keys(sync.keys()).await?;
     failing(sync).await
 }
 
@@ -252,7 +252,7 @@ async fn pass(
 /// keeps, an attempt that received no provider response, or the failure
 /// itself (E5).
 fn failed(sync: &SequenceSync, error: SyncError) -> PassFailure {
-    let blocked = match sync.state.status() {
+    let blocked = match sync.history.state.status() {
         SequenceStatus::Blocked(record) => Some(*record),
         SequenceStatus::Opening | SequenceStatus::Synced { .. } | SequenceStatus::Stopped(_) => {
             None
@@ -270,7 +270,7 @@ fn failed(sync: &SequenceSync, error: SyncError) -> PassFailure {
 /// `error`, once a bug it carries has gone to the store's bug sink: nobody
 /// waits for the loop, so its failures reach no caller (E15).
 fn reported(sync: &SequenceSync, error: impl Into<SyncError>) -> SyncError {
-    coven_foundation::task::reported(sync.database.bugs().as_ref(), error.into())
+    coven_foundation::task::reported(sync.history.database.bugs().as_ref(), error.into())
 }
 
 /// `result` of a database call the loop makes on its own, once a bug its
@@ -278,20 +278,22 @@ fn reported(sync: &SequenceSync, error: impl Into<SyncError>) -> SyncError {
 /// (E15). Any other failure of the loop's own writes has failed the
 /// store's handle, which every call and live query now report.
 fn own_write<T>(sync: &SequenceSync, result: Result<T, DbError>) -> Result<T, DbError> {
-    result.map_err(|error| coven_foundation::task::reported(sync.database.bugs().as_ref(), error))
+    result.map_err(|error| {
+        coven_foundation::task::reported(sync.history.database.bugs().as_ref(), error)
+    })
 }
 
 /// Write how sync last failed outside a pass's end, in the step that fails.
 /// A failed write ends the loop: its bug has gone to the sink, or it has
 /// failed the store's handle.
 async fn show(sync: &SequenceSync, failure: LastPass) -> Result<(), DbError> {
-    own_write(sync, failure.record(&sync.database).await)
+    own_write(sync, failure.record(&sync.history.database).await)
 }
 
 /// Write how the pass ended, `now` by the store's clock, and that it moves
 /// no more. A failed write ends the loop, as `show`'s does.
 async fn ended(sync: &SequenceSync, last: LastPass) -> Result<(), DbError> {
-    own_write(sync, last.record_end(&sync.database, sync.clock.now()).await)
+    own_write(sync, last.record_end(&sync.history.database, sync.history.clock.now()).await)
 }
 
 /// Run the pass, writing what it moved as it reads a slot it hadn't or claims
@@ -303,7 +305,7 @@ async fn moving_pass(
     sync: &SequenceSync,
     codes: &crate::RestoreCodes,
 ) -> (Result<Option<coven_sync_base::PendingRecord>, SyncError>, Result<(), DbError>) {
-    let mut moves = sync.state.pass_begins();
+    let mut moves = sync.history.state.pass_begins();
     let passing = pass(sync, codes);
     tokio::pin!(passing);
     let mut written = Ok(());
@@ -312,7 +314,7 @@ async fn moving_pass(
             biased;
             passed = &mut passing => return (passed, written),
             moved = moves.moved() => {
-                let recorded = sync.database.record_moved(moved).await;
+                let recorded = sync.history.database.record_moved(moved).await;
                 written = written.and(recorded);
             }
         }
@@ -336,7 +338,7 @@ async fn give_up(sync: &SequenceSync, error: impl Into<SyncError>) -> LoopEnd {
 /// to the sink or it has failed the handle, so the loop goes on to end
 /// either way.
 async fn stopped(sync: &SequenceSync) {
-    if let Err(error) = own_write(sync, sync.waits.sync_stopped().await) {
+    if let Err(error) = own_write(sync, sync.history.waits.sync_stopped().await) {
         tracing::debug!("stopping sync failed: {error}");
     }
 }
@@ -347,7 +349,7 @@ fn idle_wait(
     from: Duration,
     interval: Duration,
 ) -> std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send>> {
-    sync.clock.deadline((from + interval).saturating_sub(sync.clock.elapsed()))
+    sync.history.clock.deadline((from + interval).saturating_sub(sync.history.clock.elapsed()))
 }
 
 /// The loop panicked with `bug`, which has gone to the sink: the last pass
@@ -360,7 +362,7 @@ async fn panicked(sync: &SequenceSync, bug: coven_foundation::task::Bug) {
         reason = "the loop has ended either way; a bug has gone to the sink, and any other failed write has failed the handle, which reports it"
     )]
     let _ = show(sync, LastPass::failed(SyncError::WorkerFailed(bug.clone()))).await;
-    if let Err(error) = own_write(sync, sync.waits.sync_panicked(bug).await) {
+    if let Err(error) = own_write(sync, sync.history.waits.sync_panicked(bug).await) {
         tracing::debug!("stopping sync after the loop's panic failed: {error}");
     }
 }
@@ -386,7 +388,7 @@ async fn run(
     owes: Arc<coven_sync_base::PassOwes>,
 ) {
     let _running = parks.running();
-    let bugs = sync.database.bugs().clone();
+    let bugs = sync.history.database.bugs().clone();
     let owner = sync.clone();
     let mut closing = None;
     let served = coven_foundation::task::caught(
@@ -432,10 +434,10 @@ async fn serve(
     closing: &mut Option<oneshot::Sender<Result<(), SyncError>>>,
     owes: &coven_sync_base::PassOwes,
 ) -> (LoopEnd, Result<(), SyncError>) {
-    let mut changes = sync.database.sync_changes();
+    let mut changes = sync.history.database.sync_changes();
     owes.watch(changes.unseen());
-    let mut rearmed = sync.waits.rearmed();
-    let mut retry = match coven_sync_base::ConnectionRetry::open(&sync.database).await {
+    let mut rearmed = sync.history.waits.rearmed();
+    let mut retry = match coven_sync_base::ConnectionRetry::open(&sync.history.database).await {
         Ok(retry) => retry,
         Err(error) => coven_sync_base::ConnectionRetry::Never(coven_sync_base::connection_failure(
             reported(&sync, error),
@@ -443,8 +445,8 @@ async fn serve(
     };
     let mut closed = Ok(());
     let end = 'run: {
-        let held = retry.held(&sync.waits);
-        if let Err(error) = sync.waits.holds(held).await {
+        let held = retry.held(&sync.history.waits);
+        if let Err(error) = sync.history.waits.holds(held).await {
             break 'run give_up(&sync, error).await;
         }
         if let Some(failure) = held {
@@ -457,8 +459,8 @@ async fn serve(
         let mut pending = false;
         // An idle pass comes the idle interval after the last pass ended, or
         // after the loop began; an app holding a shorter one moves it (E5).
-        let mut interval = sync.state.idle_interval();
-        let mut idle_from = sync.clock.elapsed();
+        let mut interval = sync.history.state.idle_interval();
+        let mut idle_from = sync.history.clock.elapsed();
         let mut idle = idle_wait(&sync, idle_from, interval.idle_wait());
         loop {
             // The network report ends the connection's and operations'
@@ -466,7 +468,11 @@ async fn serve(
             // asks for a pass. Reports during a pass are handled after it, so
             // they end the waits it failed into (§6.7).
             if !paused {
-                match sync.waits.end_reported_waits(coven_sync_base::NetworkOwner::Connection).await
+                match sync
+                    .history
+                    .waits
+                    .end_reported_waits(coven_sync_base::NetworkOwner::Connection)
+                    .await
                 {
                     Ok(reported) => pending |= reported && started,
                     Err(error) => break give_up(&sync, error).await,
@@ -476,20 +482,22 @@ async fn serve(
             // write below, so a cooldown that write still finds live, but that
             // ends before the loop waits, wakes it at once instead of leaving
             // the row saying it holds.
-            let cooldown = sync.waits.cooldown_wake();
+            let cooldown = sync.history.waits.cooldown_wake();
             // A pass held by a cooldown, or by a failure only the person can
             // clear, answers the retries acted on at once (IO `held_answers`),
             // and what a retry would do is written again, with a cooldown that
             // ended, paused too.
             if started {
-                if let Err(error) = sync.waits.answer_held(retry.held(&sync.waits)).await {
+                if let Err(error) =
+                    sync.history.waits.answer_held(retry.held(&sync.history.waits)).await
+                {
                     break give_up(&sync, error).await;
                 }
             }
             // A requested pass waits only for the connection's backoff; an idle
             // loop also wakes for operations' waits and their evidence.
-            let mut wakes = if pending { Vec::new() } else { sync.waits.evidence_wakes() };
-            wakes.extend(sync.waits.next_wake(|subject| {
+            let mut wakes = if pending { Vec::new() } else { sync.history.waits.evidence_wakes() };
+            wakes.extend(sync.history.waits.next_wake(|subject| {
                 *subject == RetrySubject::Sync
                     || (!pending && matches!(subject, RetrySubject::Operation(_)))
             }));
@@ -503,14 +511,14 @@ async fn serve(
             let previous = match if paused {
                 Ok(None)
             } else {
-                sync.database.retry_wait(RetrySubject::Sync).await
+                sync.history.database.retry_wait(RetrySubject::Sync).await
             } {
                 Ok(wait) => wait,
                 Err(error) => break give_up(&sync, error).await,
             };
             let due = !paused
-                && retry.held(&sync.waits).is_none()
-                && sync.waits.due(RetrySubject::Sync, previous.as_ref());
+                && retry.held(&sync.history.waits).is_none()
+                && sync.history.waits.due(RetrySubject::Sync, previous.as_ref());
             // What the report derives from the loop's state, in one place.
             macro_rules! plan {
                 () => {
@@ -521,16 +529,16 @@ async fn serve(
             tokio::select! {
                 biased;
                 never = parks.polling() => match never {},
-                bug = sync.waits.halt() => break halted(&sync, bug).await,
+                bug = sync.history.waits.halt() => break halted(&sync, bug).await,
                 command = commands.recv() => match command {
                     Some(Command::Start) => {
                         if !started {
-                            let ready = sync.files.set_storage(Some(sync.storage.clone()), std::future::ready(Ok(())));
+                            let ready = sync.history.files.set_storage(Some(sync.history.storage.clone()), std::future::ready(Ok(())));
                             match ready.await {
                                 Ok(()) => {
                                     started = true;
                                     pending = true;
-                                    sync.waits.connection_changed();
+                                    sync.history.waits.connection_changed();
                                 }
                                 Err(error) => {
                                     stopped(&sync).await;
@@ -561,7 +569,7 @@ async fn serve(
                         pending = false;
                         // No caller waits for stopping; a failure is recorded
                         // as the last pass's.
-                        if let Err(error) = sync.files.set_storage(None, std::future::ready(Ok(()))).await {
+                        if let Err(error) = sync.history.files.set_storage(None, std::future::ready(Ok(()))).await {
                             if let Err(error) = show(&sync, LastPass::failed(reported(&sync, error))).await { break LoopEnd::on(error.into()).0; }
                         }
                     }
@@ -571,7 +579,7 @@ async fn serve(
                         // Held outside the work, so a panic below answers it.
                         *closing = Some(reply);
                         if started && !paused {
-                            closed = sync.files.set_storage(None, std::future::ready(Ok(()))).await;
+                            closed = sync.history.files.set_storage(None, std::future::ready(Ok(()))).await;
                         }
                         break LoopEnd::Released;
                     }
@@ -579,9 +587,9 @@ async fn serve(
                         // Nobody is left to receive the outcome, so a failure
                         // to release the transfers is logged.
                         if started && !paused {
-                            let released = sync.files.set_storage(None, std::future::ready(Ok(())));
+                            let released = sync.history.files.set_storage(None, std::future::ready(Ok(())));
                             if let Err(error) = released.await {
-                                if !coven_foundation::task::report_carried(sync.database.bugs().as_ref(), &error) {
+                                if !coven_foundation::task::report_carried(sync.history.database.bugs().as_ref(), &error) {
                                     tracing::warn!("releasing transfers without a handle failed: {error}");
                                 }
                             }
@@ -600,10 +608,10 @@ async fn serve(
                 },
                 () = interval.changed() => idle = idle_wait(&sync, idle_from, interval.idle_wait()),
                 _ = &mut idle, if started && !paused && !pending => pending = true,
-                _ = sync.state.pass_requested(), if started && !paused && !pending => {
+                _ = sync.history.state.pass_requested(), if started && !paused && !pending => {
                     // A wake whose ask an earlier read took starts no pass.
                     let plan = coven_sync_base::LoopPlan { pending: true, ..plan!() };
-                    pending = sync.state.take_request(owes, plan);
+                    pending = sync.history.state.take_request(owes, plan);
                 }
                 // A wait armed outside this loop changes the schedule to wake on.
                 // The waits, which send it, go only with the store.
@@ -625,7 +633,7 @@ async fn serve(
                     // retry effect's row lets it: a cooldown that began since
                     // the plan holds it, and the loop plans again with the pass
                     // still requested.
-                    let requests = match sync.waits.begin_pass().await {
+                    let requests = match sync.history.waits.begin_pass().await {
                         Ok(Some(requests)) => requests,
                         Ok(None) => {
                             pending = true;
@@ -633,7 +641,7 @@ async fn serve(
                         }
                         Err(error) => break give_up(&sync, error).await,
                     };
-                    let connection_version = sync.waits.connection_version();
+                    let connection_version = sync.history.waits.connection_version();
                     let (passed, moving) = moving_pass(&sync, &codes).await;
                     if let Err(error) = moving {
                         let (end, shown) = LoopEnd::on(reported(&sync, error));
@@ -642,13 +650,13 @@ async fn serve(
                     }
                     // The idle interval counts from the pass's end, before the
                     // steps that record how it ended.
-                    idle_from = sync.clock.elapsed();
+                    idle_from = sync.history.clock.elapsed();
                     let outcome = match passed {
-                        Ok(failing) => match retry.succeeded(&sync.database, &sync.waits).await {
+                        Ok(failing) => match retry.succeeded(&sync.history.database, &sync.history.waits).await {
                             Ok(()) => match failing {
                                 None => {
-                                    let finished_at = sync.clock.now();
-                                    if let Err(error) = LastPass::Synced.record_end(&sync.database, finished_at).await {
+                                    let finished_at = sync.history.clock.now();
+                                    if let Err(error) = LastPass::Synced.record_end(&sync.history.database, finished_at).await {
                                         let (end, shown) = LoopEnd::on(reported(&sync, error));
                                         requests.answer(&PassFailure::Failed { error: shown }.into());
                                         break end;
@@ -670,8 +678,8 @@ async fn serve(
                         },
                         Err(error) => {
                             let error = reported(&sync, error);
-                            let reason = sync.error_reason(&error);
-                            match retry.failed(&sync.database, &sync.waits, reason, connection_version, error, |error| failed(&sync, error)).await {
+                            let reason = sync.history.error_reason(&error);
+                            match retry.failed(&sync.history.database, &sync.history.waits, reason, connection_version, error, |error| failed(&sync, error)).await {
                                 Ok(failure) => {
                                     pending = true;
                                     failure.into()
@@ -686,7 +694,7 @@ async fn serve(
                     // What a retry would do changes with the pass's failure, or
                     // with sync stopping, before the row records it or the
                     // person hears it.
-                    if let Err(error) = sync.waits.holds(retry.held(&sync.waits)).await {
+                    if let Err(error) = sync.history.waits.holds(retry.held(&sync.history.waits)).await {
                         let (end, shown) = LoopEnd::on(reported(&sync, error));
                         requests.answer(&PassFailure::Failed { error: shown }.into());
                         break end;

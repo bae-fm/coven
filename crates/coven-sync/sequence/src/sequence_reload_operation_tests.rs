@@ -27,29 +27,30 @@ async fn retained_reload(older_circle_coverage: bool, departure: bool) {
     group.create(&ana).await;
     group.admit(&ana, &ben).await;
     if departure {
-        let keeper = ana.sync.create_circle("Private".into()).await.unwrap();
-        ana.sync.snapshot(Audience::Circle(keeper)).await.unwrap();
+        let keeper = ana.sync.invites().create_circle("Private".into()).await.unwrap();
+        ana.sync.operations().snapshot(Audience::Circle(keeper)).await.unwrap();
     }
     let circle = if older_circle_coverage {
-        let circle = ana.sync.create_circle("Ana's".into()).await.unwrap();
+        let circle = ana.sync.invites().create_circle("Ana's".into()).await.unwrap();
         if departure {
             ana.sync
+                .operations()
                 .administer(StoreChange::AddCircleMember { circle, member: ben.identity.member() })
                 .await
                 .unwrap();
         }
-        let snapshot = ana.sync.snapshot(Audience::Circle(circle)).await.unwrap();
+        let snapshot = ana.sync.operations().snapshot(Audience::Circle(circle)).await.unwrap();
         Some((circle, snapshot))
     } else {
         None
     };
     insert(ana.database(), "a", "first").await;
     ana.sync.pass().await.unwrap();
-    let first = ana.sync.snapshot(Audience::Store).await.unwrap();
+    let first = ana.sync.operations().snapshot(Audience::Store).await.unwrap();
     ben.sync.pass().await.unwrap();
     let old_target = ben.database().applied_slot().await.unwrap();
     let selected = if departure { circle.unwrap().1 } else { first };
-    let old = ben.sync.session.lock().await.history.announcements[&selected].clone();
+    let old = ben.sync.history.lock().await.history().announcements[&selected].clone();
     let path = coven_sync_objects::snapshot_object::path(group.store, &old.snapshot).unwrap();
     ben.storage
         .set_faults(Faults {
@@ -57,33 +58,35 @@ async fn retained_reload(older_circle_coverage: bool, departure: bool) {
             ..Faults::none()
         })
         .await;
-    assert!(ben.sync.reload_from_snapshot().await.is_err());
+    assert!(ben.sync.sequence().reload_from_snapshot().await.is_err());
     assert!(ben.database().operations().await.unwrap().iter().any(|r| r.kind == "sequence-reload"));
     ben.storage.set_faults(Faults::none()).await;
     insert(ana.database(), "b", "covered by the newer floor").await;
     ana.sync.pass().await.unwrap();
-    ana.sync.snapshot(Audience::Store).await.unwrap();
+    ana.sync.operations().snapshot(Audience::Store).await.unwrap();
     let departed_at = if departure {
-        ana.sync.snapshot(Audience::Circle(circle.unwrap().0)).await.unwrap();
-        ana.sync.remove_circle_member(circle.unwrap().0, ben.identity.member()).await.unwrap();
+        ana.sync.operations().snapshot(Audience::Circle(circle.unwrap().0)).await.unwrap();
+        ana.sync
+            .keys()
+            .remove_circle_member(circle.unwrap().0, ben.identity.member())
+            .await
+            .unwrap();
         Some(ana.database().applied_slot().await.unwrap())
     } else {
         None
     };
     insert(ana.database(), "suffix", "after the replacement snapshot").await;
     ana.sync.pass().await.unwrap();
-    group.clock.set(
-        std::time::UNIX_EPOCH
-            + crate::sequence_sync::sequence_retention::GRACE
-            + std::time::Duration::from_secs(1),
-    );
+    group
+        .clock
+        .set(std::time::UNIX_EPOCH + coven_sync_base::GRACE + std::time::Duration::from_secs(1));
     ana.sync.pass().await.unwrap();
     ana.sync.pass().await.unwrap();
     assert!(ana.storage.status(&path).await.unwrap().is_none());
     let floor = stored_floor(&ana).await;
     assert_eq!(floor.header.first.get() > old.covers + 1, !older_circle_coverage);
     let ben = group.reopen(ben).await;
-    let result = ben.sync.reload_from_snapshot().await;
+    let result = ben.sync.sequence().reload_from_snapshot().await;
     assert!(
         matches!(&result, Err(SyncError::Storage(error))
         if error.failure() == StorageFailure::NotFound),
@@ -108,7 +111,7 @@ async fn retained_reload(older_circle_coverage: bool, departure: bool) {
         .iter()
         .all(crate::sequence_sync::sequence_retention::is_live_body));
     assert_eq!(ben.database().applied_slot().await.unwrap(), old_target);
-    ben.sync.reload_from_snapshot().await.unwrap();
+    ben.sync.sequence().reload_from_snapshot().await.unwrap();
     assert!(ben.database().applied_slot().await.unwrap() >= floor.header.first.get() - 1);
     if let Some(departed_at) = departed_at {
         // §16.5: the chosen followed set and installed prefix agree.
@@ -133,11 +136,9 @@ async fn retained_reload(older_circle_coverage: bool, departure: bool) {
 }
 
 async fn read(device: &Device) {
-    let mut session = device.sync.session.lock().await;
-    let mut ring = device.sync.keys.read().unwrap().unwrap();
-    SequenceSync::read_forward(&device.sync, &mut session, &mut ring, &device.identity)
-        .await
-        .unwrap();
+    let mut session = device.sync.history.lock().await;
+    let mut ring = device.sync.history.keys.read().unwrap().unwrap();
+    device.sync.sequence().read_forward(&mut session, &mut ring, &device.identity).await.unwrap();
 }
 
 async fn during_load(
@@ -171,7 +172,7 @@ async fn reset(count: usize) -> (Value, Value) {
     let ben = group.device(2).await;
     group.create(&ana).await;
     group.admit(&ana, &ben).await;
-    ana.sync.reset(Audience::Store).await.unwrap();
+    ana.sync.operations().reset(Audience::Store).await.unwrap();
     let applied = ben.database().applied_slot().await.unwrap();
     let loaded_rows = rows(ana.database()).await;
     for key in ["queued0", "queued1", "queued2"].into_iter().take(count) {
@@ -179,7 +180,7 @@ async fn reset(count: usize) -> (Value, Value) {
     }
     let originals = ben.database().waiting_snapshot_headers().await.unwrap();
     let boundary =
-        ana.sync.session.lock().await.history.boundaries.last().unwrap().boundary.clone();
+        ana.sync.history.lock().await.history().boundaries.last().unwrap().boundary.clone();
     let reset_at = boundary.entry().get();
     let snapshot = boundary.snapshot().clone();
     let path = coven_sync_objects::snapshot_object::path(group.store, &snapshot).unwrap();
@@ -206,7 +207,7 @@ async fn reset(count: usize) -> (Value, Value) {
     assert_eq!(after, [("queued0".into(), "value".into())]);
     let waiting = ben.database().waiting_snapshot_headers().await.unwrap();
     assert_eq!(waiting.len(), count + 1);
-    ben.sync.reload_from_snapshot().await.unwrap();
+    ben.sync.sequence().reload_from_snapshot().await.unwrap();
     assert_eq!(rows(ben.database()).await, after);
     assert_eq!(ben.database().waiting_snapshot_headers().await.unwrap(), waiting);
     for device in [&ana, &ben] {
@@ -319,7 +320,7 @@ async fn breaking_raise() -> (Value, Value) {
     let new_schema = queued_version == version;
     assert!(new_schema);
     ana.sync.pass().await.unwrap();
-    ana.sync.raise_schema(Audience::Store, 2).await.unwrap();
+    ana.sync.operations().raise_schema(Audience::Store, 2).await.unwrap();
     read(&ben).await;
     assert_eq!(rows(ben.database()).await, rows(ana.database()).await);
     let after = ben
@@ -399,10 +400,10 @@ async fn newly_readable() -> (Value, Value) {
     let ben = circle_device(&group, 2).await;
     group.create(&ana).await;
     group.admit(&ana, &ben).await;
-    let circle = ana.sync.create_circle("Shared keys".into()).await.unwrap();
+    let circle = ana.sync.invites().create_circle("Shared keys".into()).await.unwrap();
     pin(ana.database(), "7", circle, "loaded").await;
     ana.sync.pass().await.unwrap();
-    let snapshot = ana.sync.snapshot(Audience::Circle(circle)).await.unwrap();
+    let snapshot = ana.sync.operations().snapshot(Audience::Circle(circle)).await.unwrap();
     read(&ben).await;
     let before_member =
         ben.database().store_state().await.unwrap().reads_circle(circle, &ben.identity.member());
@@ -434,10 +435,12 @@ async fn newly_readable() -> (Value, Value) {
     let empty_key_allowed = empty_key.await.unwrap();
     assert!(empty_key_allowed);
     ana.sync
+        .operations()
         .administer(StoreChange::AddCircleMember { circle, member: ben.identity.member() })
         .await
         .unwrap();
-    let snapshot = ana.sync.session.lock().await.history.announcements[&snapshot].snapshot.clone();
+    let snapshot =
+        ana.sync.history.lock().await.history().announcements[&snapshot].snapshot.clone();
     let path = coven_sync_objects::snapshot_object::path(group.store, &snapshot).unwrap();
     during_load(&ben, path, async {
         let during = ben
@@ -515,42 +518,42 @@ async fn self_replacement() -> (Value, Value) {
     let original = ana.database().waiting_snapshot_headers().await.unwrap().pop().unwrap();
     let (codes, _) =
         codes(&ana, coven_crypto::custody::Keychain::in_memory("queue-binding").unwrap());
-    codes.replace_member_keys(ana.sync.clone()).await.unwrap();
-    let current = ana.sync.member.read().unwrap().unwrap();
-    let session = ana.sync.session.lock().await;
-    let signer = session.history.write_signer(&original).unwrap();
+    codes.replace_member_keys(ana.sync.keys().clone()).await.unwrap();
+    let current = ana.sync.history.member.read().unwrap().unwrap();
+    let session = ana.sync.history.lock().await;
+    let signer = session.history().write_signer(&original).unwrap();
     let old_authenticates = signer == ana.identity.keys().public_keys().signing;
     let new_authenticates = signer == current.keys().public_keys().signing;
-    let old = ana.sync.check_binding(&session, &ana.identity);
+    let old = ana.sync.history.check_binding(&session, &ana.identity);
     assert!(matches!(&old, Err(coven_sync_base::SyncError::MemberKeysReplaced { .. })), "{old:?}");
-    let new = ana.sync.check_binding(&session, &current);
+    let new = ana.sync.history.check_binding(&session, &current);
     new.as_ref().unwrap();
     assert!(old_authenticates);
     assert!(!new_authenticates);
-    let current_slot = session.through;
+    let current_slot = session.through();
     drop(session);
     // Pre-existing originals drained before replacement; the same immutable
     // read-through on a new tail would demand that now-retired credential.
     assert!(ana.database().waiting_snapshot_headers().await.unwrap().is_empty());
     insert(ana.database(), "new", "new binding").await;
     let after = ana.database().waiting_snapshot_headers().await.unwrap().pop().unwrap();
-    let after_send = ana.sync.session.lock().await.history.write_signer(&after).unwrap()
+    let after_send = ana.sync.history.lock().await.history().write_signer(&after).unwrap()
         == current.keys().public_keys().signing;
     assert!(after_send);
     ana.sync.pass().await.unwrap();
     ana.sync.pass().await.unwrap();
-    codes.replace_member_keys(ana.sync.clone()).await.unwrap();
-    let session = ana.sync.session.lock().await;
-    let later = ana.sync.check_binding(&session, &current);
+    codes.replace_member_keys(ana.sync.keys().clone()).await.unwrap();
+    let session = ana.sync.history.lock().await;
+    let later = ana.sync.history.check_binding(&session, &current);
     assert!(
         matches!(&later, Err(coven_sync_base::SyncError::MemberKeysReplaced { .. })),
         "{later:?}"
     );
-    let replacements: Vec<_> = session.history.cutoffs.iter().filter_map(|cutoff|
+    let replacements: Vec<_> = session.history().cutoffs.iter().filter_map(|cutoff|
         matches!(cutoff.change, StoreChange::ReplaceMemberKeys { member, .. } if member == ana.identity.member()).then_some(cutoff.slot.get())).collect();
-    let later_slot = session.through;
+    let later_slot = session.through();
     let generations: Vec<_> = session
-        .history
+        .history()
         .bindings
         .iter()
         .filter(|b| b.member == ana.identity.member())
@@ -596,34 +599,36 @@ async fn newest_with_floor(damaged: bool) -> (Value, Value) {
     let ben = group.device(2).await;
     group.create(&ana).await;
     group.admit(&ana, &ben).await;
-    ana.sync.snapshot(Audience::Store).await.unwrap();
-    group.clock.set(
-        std::time::UNIX_EPOCH
-            + crate::sequence_sync::sequence_retention::GRACE
-            + std::time::Duration::from_secs(1),
-    );
+    ana.sync.operations().snapshot(Audience::Store).await.unwrap();
+    group
+        .clock
+        .set(std::time::UNIX_EPOCH + coven_sync_base::GRACE + std::time::Duration::from_secs(1));
     ana.sync.pass().await.unwrap();
     insert(ana.database(), "newer", "after the floor").await;
     ana.sync.pass().await.unwrap();
-    let newest = ana.sync.snapshot(Audience::Store).await.unwrap();
+    let newest = ana.sync.operations().snapshot(Audience::Store).await.unwrap();
     // Read without a whole pass: its retention would write a floor naming the
     // newest snapshot, and this floor must still name the older one.
-    let mut session = ben.sync.session.lock().await;
-    ben.sync.read_forward(&mut session, &mut group.ring.clone(), &ben.identity).await.unwrap();
-    let [older] = session.floor.as_ref().unwrap().header.snapshots[..] else {
+    let mut session = ben.sync.history.lock().await;
+    ben.sync
+        .sequence()
+        .read_forward(&mut session, &mut group.ring.clone(), &ben.identity)
+        .await
+        .unwrap();
+    let [older] = session.floor().unwrap().header.snapshots[..] else {
         panic!("the floor names one store snapshot");
     };
     assert!(older < newest);
     let path = coven_sync_objects::snapshot_object::path(
         group.store,
-        &session.history.announcements[&newest].snapshot,
+        &session.history().announcements[&newest].snapshot,
     )
     .unwrap();
     let candidates: Vec<_> = session
-        .history
+        .history()
         .announcements
         .iter()
-        .filter(|(_, a)| a.snapshot.audience == Audience::Store && session.history.usable(a))
+        .filter(|(_, a)| a.snapshot.audience == Audience::Store && session.history().usable(a))
         .map(|(slot, a)| json!({"slot":slot.get(),"audience":0,"covers":a.covers}))
         .collect();
     drop(session);
@@ -631,7 +636,7 @@ async fn newest_with_floor(damaged: bool) -> (Value, Value) {
     // announcement the public reload chose, independently of equal final rows.
     let old_path = coven_sync_objects::snapshot_object::path(
         group.store,
-        &ana.sync.session.lock().await.history.announcements[&older].snapshot,
+        &ana.sync.history.lock().await.history().announcements[&older].snapshot,
     )
     .unwrap();
     ben.storage
@@ -644,7 +649,7 @@ async fn newest_with_floor(damaged: bool) -> (Value, Value) {
             ..Faults::none()
         })
         .await;
-    assert!(ben.sync.reload_from_snapshot().await.is_err());
+    assert!(ben.sync.sequence().reload_from_snapshot().await.is_err());
     let record = ben.database().first_operation("sequence-reload").await.unwrap().unwrap();
     let ReloadWork::Loading { selections, .. } = serde_json::from_slice(&record.data).unwrap()
     else {
@@ -658,12 +663,12 @@ async fn newest_with_floor(damaged: bool) -> (Value, Value) {
     ben.storage.set_faults(Faults::none()).await;
     if damaged {
         group.storage.corrupt_byte(&path, 0).await.unwrap();
-        assert!(ben.sync.reload_from_snapshot().await.is_err());
+        assert!(ben.sync.sequence().reload_from_snapshot().await.is_err());
         assert!(ben.database().first_operation("sequence-reload").await.unwrap().is_some());
     } else {
         // A later announcement does not replace a selection already journaled.
-        ana.sync.snapshot(Audience::Store).await.unwrap();
-        ben.sync.reload_from_snapshot().await.unwrap();
+        ana.sync.operations().snapshot(Audience::Store).await.unwrap();
+        ben.sync.sequence().reload_from_snapshot().await.unwrap();
         assert!(ben.database().first_operation("sequence-reload").await.unwrap().is_none());
     }
     assert_eq!(rows(ben.database()).await, rows(ana.database()).await);
@@ -707,9 +712,8 @@ async fn a_resumed_install_that_fails_partway_leaves_history_and_prefix_together
     let applied = ben.database().applied_slot().await.unwrap();
     // The install committed; the session never heard of it.
     {
-        let mut session = ben.sync.session.lock().await;
-        session.history = coven_sync_objects::history::History::default();
-        session.through = 0;
+        let mut session = ben.sync.history.lock().await;
+        session.applied(coven_sync_objects::history::History::default(), 0);
     }
     ben.database()
         .start_operation(coven_database::NewOperation {
@@ -721,20 +725,20 @@ async fn a_resumed_install_that_fails_partway_leaves_history_and_prefix_together
         .await
         .unwrap();
     ben.database().fail_applied_slots(1).await;
-    assert!(ben.sync.reload_from_snapshot().await.is_err());
+    assert!(ben.sync.sequence().reload_from_snapshot().await.is_err());
     {
-        let session = ben.sync.session.lock().await;
-        assert_eq!(session.through, 0);
+        let session = ben.sync.history.lock().await;
+        assert_eq!(session.through(), 0);
         assert!(
-            session.history.state.devices.is_empty(),
+            session.history().state.devices.is_empty(),
             "the history moved to the committed state while the prefix stayed behind"
         );
     }
-    ben.sync.reload_from_snapshot().await.unwrap();
+    ben.sync.sequence().reload_from_snapshot().await.unwrap();
     {
-        let session = ben.sync.session.lock().await;
-        assert_eq!(session.through, applied);
-        assert!(ben.sync.registered(&session));
+        let session = ben.sync.history.lock().await;
+        assert_eq!(session.through(), applied);
+        assert!(ben.sync.history.registered(&session));
     }
     assert!(ben.database().operations().await.unwrap().is_empty());
     ana.database().close().await.unwrap();
@@ -750,16 +754,18 @@ async fn a_reloading_circle_leaves_the_store_audience_writable() {
     let ben = circle_device(&group, 2).await;
     group.create(&ana).await;
     group.admit(&ana, &ben).await;
-    let circle = ana.sync.create_circle("Shared keys".into()).await.unwrap();
+    let circle = ana.sync.invites().create_circle("Shared keys".into()).await.unwrap();
     pin(ana.database(), "7", circle, "loaded").await;
     ana.sync.pass().await.unwrap();
-    let snapshot = ana.sync.snapshot(Audience::Circle(circle)).await.unwrap();
+    let snapshot = ana.sync.operations().snapshot(Audience::Circle(circle)).await.unwrap();
     read(&ben).await;
     ana.sync
+        .operations()
         .administer(StoreChange::AddCircleMember { circle, member: ben.identity.member() })
         .await
         .unwrap();
-    let snapshot = ana.sync.session.lock().await.history.announcements[&snapshot].snapshot.clone();
+    let snapshot =
+        ana.sync.history.lock().await.history().announcements[&snapshot].snapshot.clone();
     let path = coven_sync_objects::snapshot_object::path(group.store, &snapshot).unwrap();
     during_load(&ben, path, async {
         let circle_write = ben
@@ -791,16 +797,18 @@ async fn other_audiences_take_writes_while_a_newly_readable_circle_loads() {
     let ben = group.device(2).await;
     group.create(&ana).await;
     group.admit(&ana, &ben).await;
-    let circle = ana.sync.create_circle("Gifts".into()).await.unwrap();
+    let circle = ana.sync.invites().create_circle("Gifts".into()).await.unwrap();
     pin(ana.database(), "00000000-0000-4000-8000-000000000001", circle, "loaded").await;
     ana.sync.pass().await.unwrap();
-    let snapshot = ana.sync.snapshot(Audience::Circle(circle)).await.unwrap();
+    let snapshot = ana.sync.operations().snapshot(Audience::Circle(circle)).await.unwrap();
     read(&ben).await;
     ana.sync
+        .operations()
         .administer(StoreChange::AddCircleMember { circle, member: ben.identity.member() })
         .await
         .unwrap();
-    let snapshot = ana.sync.session.lock().await.history.announcements[&snapshot].snapshot.clone();
+    let snapshot =
+        ana.sync.history.lock().await.history().announcements[&snapshot].snapshot.clone();
     let path = coven_sync_objects::snapshot_object::path(group.store, &snapshot).unwrap();
     during_load(&ben, path, async {
         insert(ben.database(), "during", "store write").await;
@@ -839,9 +847,9 @@ async fn publishing_waits_for_a_retained_reload() {
     group.admit(&ana, &ben).await;
     insert(ana.database(), "a", "first").await;
     ana.sync.pass().await.unwrap();
-    let slot = ana.sync.snapshot(Audience::Store).await.unwrap();
+    let slot = ana.sync.operations().snapshot(Audience::Store).await.unwrap();
     ben.sync.pass().await.unwrap();
-    let announcement = ben.sync.session.lock().await.history.announcements[&slot].clone();
+    let announcement = ben.sync.history.lock().await.history().announcements[&slot].clone();
     let path =
         coven_sync_objects::snapshot_object::path(group.store, &announcement.snapshot).unwrap();
     ben.storage
@@ -850,7 +858,7 @@ async fn publishing_waits_for_a_retained_reload() {
             ..Faults::none()
         })
         .await;
-    assert!(ben.sync.reload_from_snapshot().await.is_err());
+    assert!(ben.sync.sequence().reload_from_snapshot().await.is_err());
     let reload = ben
         .database()
         .operations()
@@ -860,11 +868,11 @@ async fn publishing_waits_for_a_retained_reload() {
         .find(|record| record.kind == "sequence-reload")
         .expect("the failed reload is retained")
         .id;
-    let refused = ben.sync.snapshot(Audience::Store).await;
+    let refused = ben.sync.operations().snapshot(Audience::Store).await;
     assert!(matches!(&refused, Err(SyncError::ReloadPending(id)) if *id == reload), "{refused:?}");
     ben.storage.set_faults(Faults::none()).await;
-    ben.sync.reload_from_snapshot().await.unwrap();
-    ben.sync.snapshot(Audience::Store).await.unwrap();
+    ben.sync.sequence().reload_from_snapshot().await.unwrap();
+    ben.sync.operations().snapshot(Audience::Store).await.unwrap();
     for device in [&ana, &ben] {
         device.database().close().await.unwrap();
     }
@@ -881,18 +889,20 @@ async fn a_departed_reader_consumes_old_key_parts_unopened_until_rejoining() {
     group.create(&ana).await;
     group.admit(&ana, &ben).await;
     group.admit(&ana, &cy).await;
-    let circle = ana.sync.create_circle("Gifts".into()).await.unwrap();
+    let circle = ana.sync.invites().create_circle("Gifts".into()).await.unwrap();
     ana.sync
+        .operations()
         .administer(StoreChange::AddCircleMember { circle, member: ben.identity.member() })
         .await
         .unwrap();
     ana.sync
+        .operations()
         .administer(StoreChange::AddCircleMember { circle, member: cy.identity.member() })
         .await
         .unwrap();
     ben.sync.pass().await.unwrap();
     cy.sync.pass().await.unwrap();
-    assert_eq!(ben.sync.keys.read().unwrap().unwrap().circle_key_ids(circle).count(), 1);
+    assert_eq!(ben.sync.history.keys.read().unwrap().unwrap().circle_key_ids(circle).count(), 1);
     pin(ana.database(), "00000000-0000-4000-8000-000000000001", circle, "before departure").await;
     insert(ana.database(), "store", "readable").await;
     let (started, observed) = tokio::sync::oneshot::channel();
@@ -903,7 +913,7 @@ async fn a_departed_reader_consumes_old_key_parts_unopened_until_rejoining() {
         .await;
     let leave = async {
         observed.await.unwrap();
-        cy.sync.remove_circle_member(circle, ben.identity.member()).await.unwrap();
+        cy.sync.keys().remove_circle_member(circle, ben.identity.member()).await.unwrap();
         resume.send(()).unwrap();
     };
     let (sent, ()) = tokio::join!(ana.sync.pass(), leave);
@@ -916,6 +926,7 @@ async fn a_departed_reader_consumes_old_key_parts_unopened_until_rejoining() {
     );
     assert!(ben.database().pending::<coven_sync_base::PendingRecord>().await.unwrap().is_empty());
     ana.sync
+        .operations()
         .administer(StoreChange::AddCircleMember { circle, member: ben.identity.member() })
         .await
         .unwrap();

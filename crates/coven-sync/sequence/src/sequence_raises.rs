@@ -3,7 +3,7 @@
 use crate::sequence_sync::{
     sequence_operations::{Request, SequenceOperation},
     snapshot_capture::SnapshotRequest,
-    SequenceSync, Session,
+    Retention, Session,
 };
 use coven_crypto::{MemberIdentity, StoreKeyring};
 use coven_database::operation_kind;
@@ -11,7 +11,7 @@ use coven_format::sequence::Purpose;
 use coven_sync_base::SyncError;
 use std::collections::BTreeSet;
 
-impl SequenceSync {
+impl Retention {
     /// Supply to `DatabaseBuilder::migration_operation` at the composition
     /// root: the breaking migration's version commits with its schema, and
     /// passes raise each audience it captured to that version (§18.3).
@@ -37,16 +37,18 @@ impl SequenceSync {
         member: &MemberIdentity,
     ) -> Result<(), SyncError> {
         let records: Vec<_> = self
+            .history
             .database
             .operations()
             .await?
             .into_iter()
             .filter(|record| record.kind == operation_kind::SCHEMA_RAISE)
             .collect();
-        if records.is_empty() || !self.registered(session) {
+        if records.is_empty() || !self.history.registered(session) {
             return Ok(());
         }
         let pending: BTreeSet<_> = self
+            .history
             .database
             .operations()
             .await?
@@ -62,9 +64,12 @@ impl SequenceSync {
                 _ => None,
             })
             .collect();
-        for capture in self.database.raise_captures().await? {
-            if !session.history.state.awaits_raise(&capture.audience, capture.version) {
-                self.database.discard_raise_capture(capture.audience, capture.version).await?;
+        for capture in self.history.database.raise_captures().await? {
+            if !session.history().state.awaits_raise(&capture.audience, capture.version) {
+                self.history
+                    .database
+                    .discard_raise_capture(capture.audience, capture.version)
+                    .await?;
                 continue;
             }
             if pending.contains(&capture.audience) {
@@ -74,10 +79,11 @@ impl SequenceSync {
             // marker, so it starts once they have landed. A write a bound
             // upload holds keeps it waiting until the file is stored, and
             // the upload's own record says why (§17.4, §18.5).
-            if self.database.unconfirmed_own_prefix(capture.through).await?.is_some() {
+            if self.history.database.unconfirmed_own_prefix(capture.through).await?.is_some() {
                 continue;
             }
             let result = self
+                .operations
                 .start_request(
                     session,
                     ring,
@@ -91,14 +97,14 @@ impl SequenceSync {
                 .await
                 .and_then(coven_sync_base::operation_outcome::EntryOutcome::into_slot)
                 .map(drop);
-            self.own_work(result, |request| {
+            self.operations.own_work(result, |request| {
                 matches!(request, Request::Snapshot(raise) if raise.audience == capture.audience)
             })
             .await?;
         }
-        if self.database.raise_captures().await?.is_empty() {
+        if self.history.database.raise_captures().await?.is_empty() {
             for record in records {
-                self.database.finish_operation(record.id).await?;
+                self.history.database.finish_operation(record.id).await?;
             }
         }
         Ok(())

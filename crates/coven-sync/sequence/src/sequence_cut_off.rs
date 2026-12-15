@@ -1,11 +1,11 @@
 //! The person's word that a lost owner device is cut off (§14.2, §20.9).
 
-use super::{SequenceSync, Session};
+use super::{Keys, Session};
 use coven_foundation::id_source::DeviceId;
 use coven_storage::StorageFailure;
 use coven_sync_base::{PendingRecord, SyncError};
 
-impl SequenceSync {
+impl Keys {
     /// The person did the provider step for `device`, a lost device of the
     /// owner's (§14.2): nothing it sent can land any more. Every account its
     /// invite shares named that nothing intends now is taken back by a
@@ -21,11 +21,11 @@ impl SequenceSync {
     /// nothing, while a request to one of those accounts runs; the call is
     /// made again once it ends.
     pub async fn confirm_device_cut_off(&self, device: DeviceId) -> Result<(), SyncError> {
-        let mut session = self.session.lock().await;
-        let member = self.member.read()?.ok_or(StorageFailure::MemberKeysMissing)?;
-        let mut ring = self.ring(&mut session, &member).await?;
-        self.read_forward(&mut session, &mut ring, &member).await?;
-        self.settle_open(&mut session, &mut ring, &member).await?;
+        let mut session = self.history.lock().await;
+        let member = self.history.member.read()?.ok_or(StorageFailure::MemberKeysMissing)?;
+        let mut ring = self.sequence.ring(&mut session, &member).await?;
+        self.sequence.read_forward(&mut session, &mut ring, &member).await?;
+        self.sequence.settle_open(&mut session, &mut ring, &member).await?;
         self.retake_accounts(&session, member.member(), device).await
     }
 
@@ -34,11 +34,11 @@ impl SequenceSync {
     /// back, so only they can confirm a device cut off. Reads the sequence
     /// forward first, so it answers for the history as it stands.
     pub async fn holds_store(&self) -> Result<bool, SyncError> {
-        let mut session = self.session.lock().await;
-        let member = self.member.read()?.ok_or(StorageFailure::MemberKeysMissing)?;
-        let mut ring = self.ring(&mut session, &member).await?;
-        self.read_forward(&mut session, &mut ring, &member).await?;
-        Ok(session.history.holds_store(member.member()))
+        let mut session = self.history.lock().await;
+        let member = self.history.member.read()?.ok_or(StorageFailure::MemberKeysMissing)?;
+        let mut ring = self.sequence.ring(&mut session, &member).await?;
+        self.sequence.read_forward(&mut session, &mut ring, &member).await?;
+        Ok(session.history().holds_store(member.member()))
     }
 
     async fn retake_accounts(
@@ -47,8 +47,8 @@ impl SequenceSync {
         member: coven_foundation::id_source::MemberId,
         device: DeviceId,
     ) -> Result<(), SyncError> {
-        let changes = session.history.cut_off_retakes(member, device)?;
-        Ok(self.database.retake_provider_access::<PendingRecord>(changes).await?)
+        let changes = session.history().cut_off_retakes(member, device)?;
+        Ok(self.history.database.retake_provider_access::<PendingRecord>(changes).await?)
     }
 }
 

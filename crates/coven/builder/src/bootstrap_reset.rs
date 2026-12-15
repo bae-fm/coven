@@ -194,7 +194,7 @@ pub(super) async fn carry_discarded_provider_work(
             }
         }
     };
-    Ok(sync.record_device_reset(replacement.device_reset(), &records).await?)
+    Ok(sync.invites().record_device_reset(replacement.device_reset(), &records).await?)
 }
 
 #[cfg(test)]

@@ -1,6 +1,6 @@
 //! A confirmed conditional floor write authorizes each journaled deletion.
 use crate::sequence_sync::OperationState;
-use crate::sequence_sync::{next_slot, SequenceSync, Session};
+use crate::sequence_sync::{next_slot, Retention, Session};
 use coven_crypto::{MemberIdentity, StoreKeyring};
 use coven_database::operation_kind;
 use coven_database::{NewOperation, OperationRecord};
@@ -10,7 +10,7 @@ use coven_merge::{Audience, Slot};
 use coven_storage::{ObjectPath, StorageFailure, StoredObject};
 use coven_sync_base::{OperationKind, SyncError};
 use serde::{Deserialize, Serialize};
-use std::{collections::BTreeSet, time::Duration};
+use std::collections::BTreeSet;
 
 #[path = "floor_capture.rs"]
 mod floor_capture;
@@ -20,10 +20,8 @@ mod floor_upload;
 #[path = "retention_maturity.rs"]
 mod maturity;
 
-pub(crate) const GRACE: Duration = Duration::from_secs(7 * 24 * 60 * 60);
-
 #[derive(Serialize, Deserialize)]
-enum Retention {
+enum RetentionWork {
     Snapshot(
         #[serde(with = "coven_sync_base::pending_encoding::snapshot_id")]
         coven_format::admin::SnapshotId,
@@ -53,9 +51,9 @@ enum Retention {
         first: Slot,
     },
 }
-impl OperationState for Retention {}
+impl OperationState for RetentionWork {}
 
-impl SequenceSync {
+impl Retention {
     /// New floor work does not wait for an earlier floor's failed deletions.
     pub(crate) async fn retain_sequence(
         &self,
@@ -63,20 +61,27 @@ impl SequenceSync {
         ring: &mut StoreKeyring,
         member: &MemberIdentity,
     ) -> Result<(), SyncError> {
-        if !session.history.state.devices.get(&self.device).is_some_and(|device| device.active()) {
+        if !session
+            .history()
+            .state
+            .devices
+            .get(&self.history.device)
+            .is_some_and(|device| device.active())
+        {
             return Ok(());
         }
-        let records = self.database.operations().await?;
+        let records = self.history.database.operations().await?;
         let pending_floor = records
             .iter()
             .filter(|record| record.kind == operation_kind::SEQUENCE_RETENTION)
-            .map(|record| serde_json::from_slice::<Retention>(&record.data))
+            .map(|record| serde_json::from_slice::<RetentionWork>(&record.data))
             .collect::<Result<Vec<_>, _>>()?
             .iter()
-            .any(|work| matches!(work, Retention::Capture(_) | Retention::Floor(_)));
+            .any(|work| matches!(work, RetentionWork::Capture(_) | RetentionWork::Floor(_)));
         if !pending_floor {
             if let Some(proposal) = self.propose_floor(session, ring).await? {
-                self.database
+                self.history
+                    .database
                     .start_operation(NewOperation {
                         kind: operation_kind::SEQUENCE_RETENTION.into(),
                         data: serde_json::to_vec(&proposal)?,
@@ -97,25 +102,27 @@ impl SequenceSync {
     ) -> Result<(), SyncError> {
         // A floor body is deleted once the floor names another, so those
         // checks follow any floor write this pass makes.
-        let mut records = self.database.operations().await?;
+        let mut records = self.history.database.operations().await?;
         records.sort_by_key(|record| {
-            let live = serde_json::from_slice::<Retention>(&record.data)
-                .is_ok_and(|work| matches!(work, Retention::LiveBody { .. }));
+            let live = serde_json::from_slice::<RetentionWork>(&record.data)
+                .is_ok_and(|work| matches!(work, RetentionWork::LiveBody { .. }));
             (record.kind == operation_kind::SEQUENCE_RETENTION && live, record.id)
         });
         for record in records {
             if record.kind != operation_kind::SEQUENCE_RETENTION
-                || !self.operation_ready(&record, ring).await?
+                || !self.history.operation_ready(&record, ring).await?
             {
                 continue;
             }
-            let scope = self.waits.begin_attempt(record.id);
+            let scope = self.history.waits.begin_attempt(record.id);
             let result = coven_database::in_commit_scope(
                 scope,
                 self.apply_retention(session, ring, member, record.clone()),
             )
             .await;
-            self.settle_resumed(record.id, OperationKind::RetainSequence, result, ring).await?;
+            self.history
+                .settle_resumed(record.id, OperationKind::RetainSequence, result, ring)
+                .await?;
         }
         Ok(())
     }
@@ -134,33 +141,38 @@ impl SequenceSync {
         ring: &mut StoreKeyring,
         member: &MemberIdentity,
     ) -> Result<(), SyncError> {
-        if !session.history.state.devices.get(&self.device).is_some_and(|device| device.active()) {
+        if !session
+            .history()
+            .state
+            .devices
+            .get(&self.history.device)
+            .is_some_and(|device| device.active())
+        {
             return Ok(());
         }
-        let first_kept = session.floor.as_ref().map_or(Slot::FIRST, |floor| floor.header.first);
+        let first_kept = session.floor().map_or(Slot::FIRST, |floor| floor.header.first);
         // The devices gone for good whose files this device deletes: their
         // stored bytes are its to delete, and they never return to delete
         // their own (§16.6).
         let gone: BTreeSet<DeviceId> = session
-            .history
+            .history()
             .state
             .devices
             .keys()
             .copied()
             .filter(|device| {
-                *device != self.device
-                    && session.history.deletes_for(self.device, member.member(), *device)
+                *device != self.history.device
+                    && session.history().deletes_for(self.history.device, member.member(), *device)
             })
             .collect();
         let mut kept: BTreeSet<Slot> = session
-            .floor
-            .as_ref()
+            .floor()
             .map(|floor| floor.header.snapshots.iter().copied().collect())
             .unwrap_or_default();
         // What rebuilds of circles below the store's version read: the store
         // snapshot they start from, which is never forgotten, and the bodies
         // of the store's raises and resets they replay (§16.6, §16.8).
-        let rebuilds = session.history.rebuild_reads();
+        let rebuilds = session.history().rebuild_reads();
         kept.extend(rebuilds.iter().filter_map(|read| read.snapshot.map(|(slot, _)| slot)));
         let replayed: BTreeSet<coven_format::admin::SnapshotId> =
             rebuilds.iter().flat_map(|read| read.replay.iter().cloned()).collect();
@@ -168,32 +180,33 @@ impl SequenceSync {
         let mut pending_listings = BTreeSet::new();
         let mut own_listing = false;
         let mut live_bodies = BTreeSet::new();
-        for record in self.database.operations().await? {
+        for record in self.history.database.operations().await? {
             if record.kind != operation_kind::SEQUENCE_RETENTION {
                 continue;
             }
             match serde_json::from_slice(&record.data)? {
-                Retention::Capture(capture) => kept.extend(capture.announcements),
-                Retention::Floor(artifact) => kept.extend(artifact.capture.announcements),
-                Retention::Snapshot(id) => pending_snapshots.push(id),
-                Retention::GoneListing(device) => {
+                RetentionWork::Capture(capture) => kept.extend(capture.announcements),
+                RetentionWork::Floor(artifact) => kept.extend(artifact.capture.announcements),
+                RetentionWork::Snapshot(id) => pending_snapshots.push(id),
+                RetentionWork::GoneListing(device) => {
                     pending_listings.insert(device);
                 }
-                Retention::OwnListing => own_listing = true,
-                Retention::LiveBody { device, number } => {
+                RetentionWork::OwnListing => own_listing = true,
+                RetentionWork::LiveBody { device, number } => {
                     live_bodies.insert((device, number));
                 }
-                Retention::Delete { .. } => (),
+                RetentionWork::Delete { .. } => (),
             }
         }
         // A floor body of a device gone for good that the floor names is
         // deleted once the floor names another.
-        if let Some((device, number)) = session.floor.as_ref().map(|floor| floor.body()) {
+        if let Some((device, number)) = session.floor().map(|floor| floor.body()) {
             if gone.contains(&device) && live_bodies.insert((device, number)) {
-                self.database
+                self.history
+                    .database
                     .start_operation(NewOperation {
                         kind: operation_kind::SEQUENCE_RETENTION.into(),
-                        data: serde_json::to_vec(&Retention::LiveBody { device, number })?,
+                        data: serde_json::to_vec(&RetentionWork::LiveBody { device, number })?,
                         started_by: operation_kind::COVEN.into(),
                         pauses_writes: false,
                     })
@@ -201,17 +214,18 @@ impl SequenceSync {
             }
         }
         if !gone.is_empty() {
-            let listed = self.database.gone_storage_cleared().await?;
+            let listed = self.history.database.gone_storage_cleared().await?;
             let unlisted: Vec<DeviceId> = gone
                 .difference(&listed)
                 .filter(|device| !pending_listings.contains(device))
                 .copied()
                 .collect();
             for device in unlisted {
-                self.database
+                self.history
+                    .database
                     .start_operation(NewOperation {
                         kind: operation_kind::SEQUENCE_RETENTION.into(),
-                        data: serde_json::to_vec(&Retention::GoneListing(device))?,
+                        data: serde_json::to_vec(&RetentionWork::GoneListing(device))?,
                         started_by: operation_kind::COVEN.into(),
                         pauses_writes: false,
                     })
@@ -230,11 +244,10 @@ impl SequenceSync {
             own_listing,
         )
         .await?;
-        let history = &session.history;
+        let history = &session.history();
         let floor_covers = |audience: &Audience| {
             session
-                .floor
-                .as_ref()
+                .floor()
                 .and_then(|floor| {
                     floor
                         .header
@@ -248,7 +261,7 @@ impl SequenceSync {
         };
         for (slot, announcement) in &history.announcements {
             let id = &announcement.snapshot;
-            if (id.device != self.device && !gone.contains(&id.device))
+            if (id.device != self.history.device && !gone.contains(&id.device))
                 || kept.contains(slot)
                 || pending_snapshots.contains(id)
                 || replayed.contains(id)
@@ -261,7 +274,7 @@ impl SequenceSync {
             }) {
                 continue;
             }
-            if self.database.snapshot_absent(id.clone()).await? {
+            if self.history.database.snapshot_absent(id.clone()).await? {
                 continue;
             }
             let replacement = self
@@ -281,10 +294,11 @@ impl SequenceSync {
             if replacement.is_none() {
                 continue;
             }
-            self.database
+            self.history
+                .database
                 .start_operation(NewOperation {
                     kind: operation_kind::SEQUENCE_RETENTION.into(),
-                    data: serde_json::to_vec(&Retention::Snapshot(id.clone()))?,
+                    data: serde_json::to_vec(&RetentionWork::Snapshot(id.clone()))?,
                     started_by: operation_kind::COVEN.into(),
                     pauses_writes: false,
                 })
@@ -309,16 +323,16 @@ impl SequenceSync {
         listings: &BTreeSet<DeviceId>,
         own_listing: bool,
     ) -> Result<(), SyncError> {
-        let forgotten = session.history.forgettable(first, named);
+        let forgotten = session.history().forgettable(first, named);
         // A device whose store waits for its rebuild knows the store's
         // announcements from the floor's snapshot but holds none of their
         // original slots: the rebuild's install brings them (§18.3).
         if forgotten.is_empty()
-            || self.database.rebuilds_waiting().await?.contains_key(&Audience::Store)
+            || self.history.database.rebuilds_waiting().await?.contains_key(&Audience::Store)
         {
             return Ok(());
         }
-        let history = &session.history;
+        let history = &session.history();
         let named: BTreeSet<&coven_format::admin::SnapshotId> = history
             .announcements
             .iter()
@@ -333,11 +347,11 @@ impl SequenceSync {
             .collect();
         let devices: BTreeSet<DeviceId> = bodies.iter().map(|id| id.device).collect();
         let mut work = Vec::new();
-        if devices.contains(&self.device) && !own_listing {
-            work.push(Retention::OwnListing);
+        if devices.contains(&self.history.device) && !own_listing {
+            work.push(RetentionWork::OwnListing);
         }
         for device in devices.intersection(gone).filter(|device| !listings.contains(device)) {
-            work.push(Retention::GoneListing(*device));
+            work.push(RetentionWork::GoneListing(*device));
         }
         let listings = work
             .iter()
@@ -350,8 +364,8 @@ impl SequenceSync {
                 })
             })
             .collect::<Result<Vec<_>, SyncError>>()?;
-        self.database.forget_announcements(forgotten.clone(), bodies, listings).await?;
-        session.history.forget(&forgotten);
+        self.history.database.forget_announcements(forgotten.clone(), bodies, listings).await?;
+        session.forgot(&forgotten);
         Ok(())
     }
 
@@ -363,7 +377,7 @@ impl SequenceSync {
         &self,
     ) -> Result<BTreeSet<coven_format::admin::SnapshotId>, SyncError> {
         let mut journaled = BTreeSet::new();
-        for record in self.database.operations().await? {
+        for record in self.history.database.operations().await? {
             match record.kind.as_str() {
                 operation_kind::SEQUENCE => {
                     let work: super::sequence_operations::SequenceOperation =
@@ -371,7 +385,7 @@ impl SequenceSync {
                     journaled.extend(work.snapshot().cloned());
                 }
                 operation_kind::SEQUENCE_RETENTION => {
-                    if let Retention::Snapshot(id) = serde_json::from_slice(&record.data)? {
+                    if let RetentionWork::Snapshot(id) = serde_json::from_slice(&record.data)? {
                         journaled.insert(id);
                     }
                 }
@@ -385,11 +399,11 @@ impl SequenceSync {
         &self,
         session: &Session,
         ring: &StoreKeyring,
-    ) -> Result<Option<Retention>, SyncError> {
+    ) -> Result<Option<RetentionWork>, SyncError> {
         // Every introduced audience needs coverage, even without data writes:
         // its membership and boundary history also crosses the floor.
-        let audiences = session.history.introduced_audiences();
-        let previous_first = session.floor.as_ref().map_or(Slot::FIRST, |floor| floor.header.first);
+        let audiences = session.history().introduced_audiences();
+        let previous_first = session.floor().map_or(Slot::FIRST, |floor| floor.header.first);
         // Two selections per audience. The floor names the newest applicable
         // snapshot, mature or not, so a new device starts from it at once.
         // `first`, which says what may be deleted, follows only snapshots past
@@ -400,10 +414,10 @@ impl SequenceSync {
             // The proved floor loader starts from ordinary snapshots. An active
             // preparation is followed by an ordinary capture before retention.
             let candidates = || {
-                session.history.announcements.iter().rev().filter(|(_, snapshot)| {
+                session.history().announcements.iter().rev().filter(|(_, snapshot)| {
                     snapshot.snapshot.audience == audience
                         && snapshot.purpose == Purpose::Ordinary
-                        && session.history.usable(snapshot)
+                        && session.history().usable(snapshot)
                 })
             };
             // The floor names every introduced audience that holds a part or
@@ -412,23 +426,23 @@ impl SequenceSync {
             // that nothing below `first` can hold a part of (§16.4).
             let Some((slot, snapshot)) = candidates().next() else {
                 let announced = session
-                    .history
+                    .history()
                     .announcements
                     .values()
                     .any(|announced| announced.snapshot.audience == audience);
                 if audience == Audience::Store
                     || announced
-                    || self.database.audience_holds_parts(audience.clone()).await?
+                    || self.history.database.audience_holds_parts(audience.clone()).await?
                 {
                     return Ok(None);
                 }
                 continue;
             };
-            if let Some(floor) = &session.floor {
+            if let Some(floor) = &session.floor() {
                 if floor
                     .announcements
                     .iter()
-                    .filter_map(|original| session.history.announcements.get(&original.slot))
+                    .filter_map(|original| session.history().announcements.get(&original.slot))
                     .any(|previous| {
                         previous.snapshot.audience == audience && previous.covers > snapshot.covers
                     })
@@ -455,40 +469,39 @@ impl SequenceSync {
         // snapshot at its version, so `first` stays at or before the slot
         // after that snapshot's coverage, and never moves back (§16.6).
         let first = session
-            .history
+            .history()
             .rebuild_reads()
             .iter()
             .map(|read| read.cap())
             .fold(first, |first, cap| first.min(cap))
             .max(previous_first);
-        let names_advance =
-            session.floor.as_ref().is_none_or(|floor| floor.header.snapshots != named);
+        let names_advance = session.floor().is_none_or(|floor| floor.header.snapshots != named);
         if first == previous_first && !names_advance {
             return Ok(None);
         }
 
-        let key = session.history.metadata_key(ring)?;
+        let key = session.history().metadata_key(ring)?;
         // The slots carrying copies of the floor's key: key-copy slots and
         // admissions, each once (D9).
         let copies: BTreeSet<Slot> = session
-            .history
+            .history()
             .copies
             .iter()
             .filter(|copy| copy.route().audience == Audience::Store && copy.route().key == key)
             .map(|copy| copy.path.slot_number().expect("copy slot"))
             .collect();
         let copies = copies.into_iter().collect();
-        let number = Slot::from(self.database.reserve_snapshot_number().await?);
-        Ok(Some(Retention::Capture(FloorCapture {
-            previous: session.floor.as_ref().map(|floor| floor.object().clone()),
+        let number = Slot::from(self.history.database.reserve_snapshot_number().await?);
+        Ok(Some(RetentionWork::Capture(FloorCapture {
+            previous: session.floor().map(|floor| floor.object().clone()),
             number,
             previous_first,
             first,
             announcements: named,
-            at: session.through,
+            at: session.through(),
             key,
             copies,
-            name: format!("floor-{}.sealed", self.ids.new_id()),
+            name: format!("floor-{}.sealed", self.history.ids.new_id()),
         })))
     }
 
@@ -499,59 +512,61 @@ impl SequenceSync {
         member: &MemberIdentity,
         mut record: OperationRecord,
     ) -> Result<(), SyncError> {
-        let mut work: Retention = serde_json::from_slice(&record.data)?;
-        if let Retention::Snapshot(id) = work {
-            self.state.check()?;
-            self.storage
-                .delete(&coven_sync_objects::snapshot_object::path(self.store(), &id)?)
+        let mut work: RetentionWork = serde_json::from_slice(&record.data)?;
+        if let RetentionWork::Snapshot(id) = work {
+            self.history.state.check()?;
+            self.history
+                .storage
+                .delete(&coven_sync_objects::snapshot_object::path(self.history.store(), &id)?)
                 .await?;
             // Only a kept announcement's body is looked up as absent; one
             // forgotten since its deletion was journaled names no body.
-            if session.history.announcements.values().any(|announced| announced.snapshot == id) {
-                self.database.record_absent_snapshot(id, BTreeSet::new()).await?;
+            if session.history().announcements.values().any(|announced| announced.snapshot == id) {
+                self.history.database.record_absent_snapshot(id, BTreeSet::new()).await?;
             }
-            self.database.finish_operation(record.id).await?;
+            self.history.database.finish_operation(record.id).await?;
             return Ok(());
         }
-        if let Retention::OwnListing = work {
+        if let RetentionWork::OwnListing = work {
             let journaled = self.journaled_snapshots().await?;
-            self.list_own_snapshots(&session.history, &journaled).await?;
-            self.database.finish_operation(record.id).await?;
+            self.list_own_snapshots(&session.history(), &journaled).await?;
+            self.history.database.finish_operation(record.id).await?;
             return Ok(());
         }
-        if let Retention::GoneListing(device) = work {
+        if let RetentionWork::GoneListing(device) = work {
             self.clear_gone_storage(session, device).await?;
-            self.database.record_gone_storage_cleared(device).await?;
-            self.database.finish_operation(record.id).await?;
+            self.history.database.record_gone_storage_cleared(device).await?;
+            self.history.database.finish_operation(record.id).await?;
             return Ok(());
         }
-        if let Retention::LiveBody { device, number } = work {
+        if let RetentionWork::LiveBody { device, number } = work {
             // The floor was read by this pass. A body it still names stays; once
             // it names another, nothing can read this one again.
-            if session.floor.as_ref().is_some_and(|floor| floor.body() == (device, number)) {
+            if session.floor().is_some_and(|floor| floor.body() == (device, number)) {
                 return Ok(());
             }
-            self.state.check()?;
-            self.storage
-                .delete(&ObjectPath::floor_body(self.store(), device, number.into()))
+            self.history.state.check()?;
+            self.history
+                .storage
+                .delete(&ObjectPath::floor_body(self.history.store(), device, number.into()))
                 .await?;
-            self.database.finish_operation(record.id).await?;
+            self.history.database.finish_operation(record.id).await?;
             return Ok(());
         }
-        if let Retention::Capture(capture) = &work {
+        if let RetentionWork::Capture(capture) = &work {
             let artifact = self.capture_floor(capture, ring, member).await?;
             let (name, size) = (artifact.capture.name.clone(), artifact.size);
-            work = Retention::Floor(artifact);
+            work = RetentionWork::Floor(artifact);
             let update = work.update(&record)?;
             let next = update.last_step;
-            self.database.advance_operation_counting_capture(update, name, size).await?;
+            self.history.database.advance_operation_counting_capture(update, name, size).await?;
             record.last_step = next;
         }
-        if let Retention::Floor(artifact) = &mut work {
+        if let RetentionWork::Floor(artifact) = &mut work {
             let first = artifact.capture.first;
             let previous_first = artifact.capture.previous_first;
             let previous = artifact.capture.previous.clone();
-            self.state.check()?;
+            self.history.state.check()?;
             let mut confirmed = None;
             if record.last_step > 1 {
                 // A sent conditional request may have committed despite its
@@ -561,29 +576,29 @@ impl SequenceSync {
                 // against the history through its `at`, or reloads from it
                 // when its `first` has passed the next slot, whose slots
                 // may be deleted (§16.4, §16.6).
-                self.read_forward(session, ring, member).await?;
+                self.sequence.read_forward(session, ring, member).await?;
                 // A changed floor whose `first` reaches this one's authorizes
                 // the deletions. An unchanged one never does: a write that
                 // moves only the names keeps the previous `first`.
                 let same_revision =
-                    session.floor.as_ref().map(|floor| floor.object()) == previous.as_ref();
-                if let Some(floor) = session.floor.as_ref().filter(|_| !same_revision) {
+                    session.floor().map(|floor| floor.object()) == previous.as_ref();
+                if let Some(floor) = session.floor().filter(|_| !same_revision) {
                     if floor.header.first >= first {
                         confirmed = Some(floor.header.first);
                     }
                 }
                 if confirmed.is_none() && !same_revision {
-                    self.cleanup_floor(artifact, session.floor.as_ref()).await?;
-                    self.database.finish_operation(record.id).await?;
+                    self.cleanup_floor(artifact, session.floor()).await?;
+                    self.history.database.finish_operation(record.id).await?;
                     return Ok(());
                 }
             }
             if confirmed.is_none() {
                 // Record the attempt before a request can publish or create
                 // provider state that must be recovered after a lost reply.
-                let update = Retention::Floor(artifact.clone()).update(&record)?;
+                let update = RetentionWork::Floor(artifact.clone()).update(&record)?;
                 let next = update.last_step;
-                self.database.advance_operation(update).await?;
+                self.history.database.advance_operation(update).await?;
                 record.last_step = next;
                 let result = self.upload_floor(&mut record, artifact).await;
                 match result {
@@ -591,17 +606,18 @@ impl SequenceSync {
                         // The next pass captures the floor under the next
                         // number and uploads it.
                         if let Some(session) = &artifact.session {
-                            self.storage.abort_upload(session).await?;
+                            self.history.storage.abort_upload(session).await?;
                         }
-                        self.remove_artifact(&artifact.capture.name).await?;
-                        let number = Slot::from(self.database.reserve_snapshot_number().await?);
+                        self.operations.remove_artifact(&artifact.capture.name).await?;
+                        let number =
+                            Slot::from(self.history.database.reserve_snapshot_number().await?);
                         let capture = FloorCapture {
                             number,
-                            name: format!("floor-{}.sealed", self.ids.new_id()),
+                            name: format!("floor-{}.sealed", self.history.ids.new_id()),
                             ..artifact.capture.clone()
                         };
-                        let update = Retention::Capture(capture).update(&record)?;
-                        self.database.advance_operation(update).await?;
+                        let update = RetentionWork::Capture(capture).update(&record)?;
+                        self.history.database.advance_operation(update).await?;
                         return Ok(());
                     }
                     Ok(floor_upload::FloorUpload::Published) => {
@@ -611,7 +627,7 @@ impl SequenceSync {
                         // below its `first` are gone (§16.6). Reading forward
                         // checks it, and reloads from another device's floor
                         // that has already replaced it past the next slot.
-                        self.read_forward(session, ring, member).await?;
+                        self.sequence.read_forward(session, ring, member).await?;
                     }
                     Err(error)
                         if matches!(&error, SyncError::Storage(storage) if matches!(
@@ -619,27 +635,27 @@ impl SequenceSync {
                             Some(StorageFailure::Conflict | StorageFailure::AlreadyExists)
                         )) =>
                     {
-                        self.read_forward(session, ring, member).await?;
-                        self.cleanup_floor(artifact, session.floor.as_ref()).await?;
-                        self.database.finish_operation(record.id).await?;
+                        self.sequence.read_forward(session, ring, member).await?;
+                        self.cleanup_floor(artifact, session.floor()).await?;
+                        self.history.database.finish_operation(record.id).await?;
                         return Ok(());
                     }
                     Err(error) => return Err(error),
                 }
             }
-            self.cleanup_floor(artifact, session.floor.as_ref()).await?;
+            self.cleanup_floor(artifact, session.floor()).await?;
             // The floor names this body until another replaces it, and then
             // this device deletes it.
             if session
-                .floor
-                .as_ref()
-                .is_some_and(|floor| floor.body() == (self.device, artifact.capture.number))
+                .floor()
+                .is_some_and(|floor| floor.body() == (self.history.device, artifact.capture.number))
             {
-                self.database
+                self.history
+                    .database
                     .start_operation(NewOperation {
                         kind: operation_kind::SEQUENCE_RETENTION.into(),
-                        data: serde_json::to_vec(&Retention::LiveBody {
-                            device: self.device,
+                        data: serde_json::to_vec(&RetentionWork::LiveBody {
+                            device: self.history.device,
                             number: artifact.capture.number,
                         })?,
                         started_by: operation_kind::COVEN.into(),
@@ -647,30 +663,30 @@ impl SequenceSync {
                     })
                     .await?;
             }
-            work = Retention::Delete {
+            work = RetentionWork::Delete {
                 next: previous_first,
                 first: confirmed.expect("successful or observed floor"),
             };
             let update = work.update(&record)?;
             record.last_step = update.last_step;
-            self.database.advance_operation(update).await?;
+            self.history.database.advance_operation(update).await?;
         }
-        let Retention::Delete { mut next, first } = work else {
+        let RetentionWork::Delete { mut next, first } = work else {
             unreachable!("floor settled before deletion");
         };
         while next < first {
-            self.state.check()?;
-            self.storage.delete(&self.path(next)).await?;
+            self.history.state.check()?;
+            self.history.storage.delete(&self.history.path(next)).await?;
             next = next_slot(next.get())?;
-            let update = Retention::Delete { next, first }.update(&record)?;
+            let update = RetentionWork::Delete { next, first }.update(&record)?;
             record.last_step = update.last_step;
-            self.database.advance_operation(update).await?;
+            self.history.database.advance_operation(update).await?;
         }
         // A claim's session left at a slot this device has applied can never
         // publish, whoever began it, and nothing else would end it (§17.10).
-        self.state.check()?;
-        self.storage.end_settled_claims(self.store(), session.through).await?;
-        self.database.finish_operation(record.id).await?;
+        self.history.state.check()?;
+        self.history.storage.end_settled_claims(self.history.store(), session.through()).await?;
+        self.history.database.finish_operation(record.id).await?;
         Ok(())
     }
 }
@@ -679,8 +695,8 @@ impl SequenceSync {
 #[cfg(test)]
 pub(crate) fn is_floor_write(record: &OperationRecord) -> bool {
     matches!(
-        serde_json::from_slice::<Retention>(&record.data),
-        Ok(Retention::Capture(_) | Retention::Floor(_))
+        serde_json::from_slice::<RetentionWork>(&record.data),
+        Ok(RetentionWork::Capture(_) | RetentionWork::Floor(_))
     )
 }
 
@@ -688,7 +704,10 @@ pub(crate) fn is_floor_write(record: &OperationRecord) -> bool {
 /// floor named when it was journaled.
 #[cfg(test)]
 pub(crate) fn is_live_body(record: &OperationRecord) -> bool {
-    matches!(serde_json::from_slice::<Retention>(&record.data), Ok(Retention::LiveBody { .. }))
+    matches!(
+        serde_json::from_slice::<RetentionWork>(&record.data),
+        Ok(RetentionWork::LiveBody { .. })
+    )
 }
 
 #[cfg(test)]

@@ -3,7 +3,7 @@
 //! Nothing the device writes after that entry counts (§14.1), so every file a
 //! listing finds is judged by the reference evidence alone, whenever the
 //! listing is taken.
-use crate::sequence_sync::SequenceSync;
+use crate::sequence_sync::Retention;
 use coven_foundation::id_source::DeviceId;
 use coven_merge::Slot;
 use coven_storage::{ObjectPrefix, StorageFailure};
@@ -27,7 +27,7 @@ pub(crate) enum Listing {
     Every,
 }
 
-impl SequenceSync {
+impl Retention {
     pub(crate) async fn uploader_scans(
         &self,
         history: &History,
@@ -39,7 +39,9 @@ impl SequenceSync {
             let Some(stop) = history.latest_stop(*device) else {
                 continue;
             };
-            if listing == Listing::AtStop && self.database.file_scan(*device).await? == Some(stop) {
+            if listing == Listing::AtStop
+                && self.history.database.file_scan(*device).await? == Some(stop)
+            {
                 continue;
             }
             scans.push(UploaderScan { device: *device, stop });
@@ -50,8 +52,11 @@ impl SequenceSync {
     pub(crate) async fn scan_uploaders(&self, scans: Vec<UploaderScan>) -> Result<(), SyncError> {
         for scan in scans {
             let mut objects = BTreeSet::new();
-            for listed in
-                self.storage.list(&ObjectPrefix::device_files(self.store(), scan.device)).await?
+            for listed in self
+                .history
+                .storage
+                .list(&ObjectPrefix::device_files(self.history.store(), scan.device))
+                .await?
             {
                 match (listed.path.device(), listed.path.object_id()) {
                     (Some(device), Some(object)) if device == scan.device => {
@@ -64,7 +69,7 @@ impl SequenceSync {
                     }
                 }
             }
-            if !self.database.complete_file_scan(scan.device, scan.stop, objects).await? {
+            if !self.history.database.complete_file_scan(scan.device, scan.stop, objects).await? {
                 return Err(StorageFailure::CatchUpRequired.into());
             }
         }

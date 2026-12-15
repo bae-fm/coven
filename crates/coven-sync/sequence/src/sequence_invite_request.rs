@@ -100,7 +100,7 @@ impl RequestChecks<'_> {
     }
 }
 
-impl SequenceSync {
+impl Invites {
     /// Open and check an invite's request (`RequestChecks::open`).
     pub(super) fn open_request(
         &self,
@@ -108,7 +108,7 @@ impl SequenceSync {
         state: &coven_database::StoreState,
         bytes: &[u8],
     ) -> Result<Opened, SyncError> {
-        let path = ObjectPath::join_request(self.store(), work.device, work.id);
+        let path = ObjectPath::join_request(self.history.store(), work.device, work.id);
         let secret = work.secret()?;
         RequestChecks {
             path: &path,

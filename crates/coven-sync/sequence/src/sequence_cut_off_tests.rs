@@ -20,7 +20,7 @@ async fn confirming_a_lost_device_cut_off_takes_back_a_share_that_landed_late() 
     let (entered, entering) = tokio::sync::oneshot::channel();
     let (release, released) = tokio::sync::oneshot::channel();
     phone.storage.hold_next_access(CAROL, true, entered, released).await;
-    let making = phone.sync.create_invite(
+    let making = phone.sync.invites().create_invite(
         MemberRole::Member,
         InviteAccess::ProviderAccount { email: CAROL.into() },
         InviteLifetime::SevenDays,
@@ -29,7 +29,11 @@ async fn confirming_a_lost_device_cut_off_takes_back_a_share_that_landed_late() 
         entering.await.unwrap();
         laptop.sync.pass().await.unwrap();
         ben.sync.pass().await.unwrap();
-        ben.sync.administer(StoreChange::RemoveDevice { device: phone.sync.device }).await.unwrap();
+        ben.sync
+            .operations()
+            .administer(StoreChange::RemoveDevice { device: phone.sync.history.device })
+            .await
+            .unwrap();
         laptop.sync.pass().await.unwrap();
         assert_eq!(row(&laptop, CAROL).await, Some((false, Some(false))));
         release.send(()).unwrap();
@@ -46,7 +50,7 @@ async fn confirming_a_lost_device_cut_off_takes_back_a_share_that_landed_late() 
     laptop.sync.pass().await.unwrap();
     assert!(group.storage.shared_with(CAROL).await, "no pass of the laptop takes it back");
 
-    laptop.sync.confirm_device_cut_off(phone.sync.device).await.unwrap();
+    laptop.sync.keys().confirm_device_cut_off(phone.sync.history.device).await.unwrap();
     assert_eq!(row(&laptop, CAROL).await.map(|(intended, _)| intended), Some(false));
     laptop.sync.pass().await.unwrap();
     assert!(!group.storage.shared_with(CAROL).await);
@@ -66,9 +70,13 @@ async fn confirming_a_device_cut_off_leaves_an_account_something_still_uses() {
     invite(&phone).await;
     invite(&laptop).await;
     ben.sync.pass().await.unwrap();
-    ben.sync.administer(StoreChange::RemoveDevice { device: phone.sync.device }).await.unwrap();
+    ben.sync
+        .operations()
+        .administer(StoreChange::RemoveDevice { device: phone.sync.history.device })
+        .await
+        .unwrap();
     laptop.sync.pass().await.unwrap();
-    laptop.sync.confirm_device_cut_off(phone.sync.device).await.unwrap();
+    laptop.sync.keys().confirm_device_cut_off(phone.sync.history.device).await.unwrap();
     laptop.sync.pass().await.unwrap();
     assert!(group.storage.shared_with(CAROL).await);
     assert_eq!(row(&laptop, CAROL).await.map(|(intended, _)| intended), Some(true));
@@ -86,13 +94,17 @@ async fn confirming_names_why_a_device_is_refused() {
     let (phone, ben, laptop) = household(&group).await;
     invite(&phone).await;
     assert!(matches!(
-        laptop.sync.confirm_device_cut_off(phone.sync.device).await,
+        laptop.sync.keys().confirm_device_cut_off(phone.sync.history.device).await,
         Err(SyncError::CutOffRefused(CutOffRefusal::DeviceNotGone))
     ));
     ben.sync.pass().await.unwrap();
-    ben.sync.administer(StoreChange::RemoveDevice { device: phone.sync.device }).await.unwrap();
+    ben.sync
+        .operations()
+        .administer(StoreChange::RemoveDevice { device: phone.sync.history.device })
+        .await
+        .unwrap();
     assert!(matches!(
-        ben.sync.confirm_device_cut_off(phone.sync.device).await,
+        ben.sync.keys().confirm_device_cut_off(phone.sync.history.device).await,
         Err(SyncError::CutOffRefused(CutOffRefusal::NotStoreOwner))
     ));
     for device in [&phone, &ben, &laptop] {
@@ -109,9 +121,13 @@ async fn confirming_is_refused_on_s3() {
     let ben = group.device(2).await;
     group.create(&ana).await;
     group.admit(&ana, &ben).await;
-    ana.sync.administer(StoreChange::RemoveDevice { device: ben.sync.device }).await.unwrap();
+    ana.sync
+        .operations()
+        .administer(StoreChange::RemoveDevice { device: ben.sync.history.device })
+        .await
+        .unwrap();
     assert!(matches!(
-        ana.sync.confirm_device_cut_off(ben.sync.device).await,
+        ana.sync.keys().confirm_device_cut_off(ben.sync.history.device).await,
         Err(SyncError::CutOffRefused(CutOffRefusal::NoAccountShared))
     ));
     for device in [&ana, &ben] {
@@ -126,15 +142,15 @@ async fn confirming_is_refused_on_s3() {
 async fn a_device_says_whether_its_member_holds_the_store() {
     let group = Group::shared();
     let (phone, ben, laptop) = household(&group).await;
-    assert!(phone.sync.holds_store().await.unwrap());
-    assert!(laptop.sync.holds_store().await.unwrap());
-    assert!(!ben.sync.holds_store().await.unwrap());
+    assert!(phone.sync.keys().holds_store().await.unwrap());
+    assert!(laptop.sync.keys().holds_store().await.unwrap());
+    assert!(!ben.sync.keys().holds_store().await.unwrap());
     for device in [&phone, &ben, &laptop] {
         device.database().close().await.unwrap();
     }
     let s3 = Group::new();
     let ana = s3.device(1).await;
     s3.create(&ana).await;
-    assert!(!ana.sync.holds_store().await.unwrap());
+    assert!(!ana.sync.keys().holds_store().await.unwrap());
     ana.database().close().await.unwrap();
 }

@@ -1,14 +1,14 @@
 //! Telling damage to a snapshot's staged records on this device from the
 //! snapshot's own (§19.1).
 
-use crate::sequence_sync::SequenceSync;
+use crate::sequence_sync::SequenceHistory;
 use coven_crypto::StoreKeyring;
 use coven_database::{DbError, SnapshotError, SnapshotStaging, StagedDigest};
 use coven_format::sequence::SnapshotAnnouncement;
 use coven_storage::ObjectPath;
 use coven_sync_base::{write_object::database_failure, SyncError};
 
-impl SequenceSync {
+impl SequenceHistory {
     /// Judge `error`, a failed load or file check over stagings: a failure
     /// of a stored snapshot's body, one `stored` names with its announcement
     /// and path, is judged at that snapshot's object as `judge_staged` does,

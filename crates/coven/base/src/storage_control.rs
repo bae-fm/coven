@@ -73,7 +73,7 @@ impl StorageConnections {
     /// that finishes it (§11.6).
     pub(super) async fn start_locked(self: &Arc<Self>) -> Result<(), SyncError> {
         let keys = self.with_keys(|keys| Ok(keys.clone()))?;
-        if let Some(key) = SequenceSync::missing_store_key(&self.database, &keys).await? {
+        if let Some(key) = Sequence::missing_store_key(&self.database, &keys).await? {
             return Err(SyncError::KeyUnavailable { audience: coven_merge::Audience::Store, key });
         }
         if self.attempts.under_way().await {

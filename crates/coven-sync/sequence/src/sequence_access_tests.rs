@@ -20,6 +20,7 @@ async fn only_the_owners_device_records_the_work_a_removal_needs() {
     group.create(&ana).await;
     for (device, account) in [(&ben, "ben@example.org"), (&dan, "dan@example.org")] {
         ana.sync
+            .operations()
             .administer_admission(admission(
                 device,
                 MemberRole::Admin,
@@ -30,7 +31,11 @@ async fn only_the_owners_device_records_the_work_a_removal_needs() {
             .unwrap();
     }
     ben.sync.pass().await.unwrap();
-    ben.sync.administer(StoreChange::RemoveMember { member: dan.identity.member() }).await.unwrap();
+    ben.sync
+        .operations()
+        .administer(StoreChange::RemoveMember { member: dan.identity.member() })
+        .await
+        .unwrap();
     ben.sync.pass().await.unwrap();
     assert!(ben.database().operations().await.unwrap().is_empty());
     assert!(ben.database().pending::<coven_sync_base::PendingRecord>().await.unwrap().is_empty());
@@ -60,6 +65,7 @@ async fn retained_grants_stay_one_record_per_account_whoever_removed_the_member(
         (&dan, MemberRole::Member, "dan@example.org"),
     ] {
         ana.sync
+            .operations()
             .administer_admission(admission(
                 device,
                 role,
@@ -73,13 +79,18 @@ async fn retained_grants_stay_one_record_per_account_whoever_removed_the_member(
         device.sync.pass().await.unwrap();
     }
     dan.sync
+        .operations()
         .administer(StoreChange::SetAccess {
             member: dan.identity.member(),
             access: MemberAccess::ProviderAccount("dan-work@example.org".into()),
         })
         .await
         .unwrap();
-    ben.sync.administer(StoreChange::RemoveMember { member: dan.identity.member() }).await.unwrap();
+    ben.sync
+        .operations()
+        .administer(StoreChange::RemoveMember { member: dan.identity.member() })
+        .await
+        .unwrap();
 
     let inherited = vec![coven_storage::RetainedAccess {
         provider_id: "parent-folder".into(),

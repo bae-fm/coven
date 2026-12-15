@@ -62,9 +62,9 @@ async fn history(actions: &[Value]) -> Value {
             "reopen" => device = group.reopen(device).await,
             op @ ("attempt" | "cut") => {
                 let record = device.database().operation(id).await.unwrap().unwrap();
-                let due = device.sync.operation_ready(&record, &group.ring).await.unwrap();
+                let due = device.sync.history.operation_ready(&record, &group.ring).await.unwrap();
                 if due {
-                    let scope = device.sync.waits.begin_attempt(id);
+                    let scope = device.sync.history.waits.begin_attempt(id);
                     for prerequisite in action["raced"].as_array().unwrap() {
                         commit(&device, prerequisite.as_u64().unwrap()).await;
                     }
@@ -85,6 +85,7 @@ async fn history(actions: &[Value]) -> Value {
                         )));
                         device
                             .sync
+                            .history
                             .record_operation_error(
                                 id,
                                 coven_sync_base::OperationKind::RetainFiles,
@@ -180,6 +181,7 @@ async fn a_finished_pass_leaves_a_failing_waits_delay() {
             },
         )));
         ana.sync
+            .history
             .record_operation_error(
                 id,
                 coven_sync_base::OperationKind::RetainFiles,
@@ -217,12 +219,20 @@ async fn a_bug_a_resumed_operation_hit_reaches_the_sink_once() {
     let id = ana.database().start_operation(operation("failing")).await.unwrap();
     let kind = coven_sync_base::OperationKind::RetainFiles;
     let bug = coven_foundation::task::Bug::new("resume an operation", "the attempt broke");
-    ana.sync.settle_resumed(id, kind, Err(SyncError::Bug(bug.clone())), &group.ring).await.unwrap();
+    ana.sync
+        .history
+        .settle_resumed(id, kind, Err(SyncError::Bug(bug.clone())), &group.ring)
+        .await
+        .unwrap();
     assert!(ana.database().operation_pending::<PendingRecord>(id).await.unwrap().is_some());
     assert_eq!(group.bugs.take(), std::slice::from_ref(&bug));
 
     ana.database().finish_operation(id).await.unwrap();
-    ana.sync.settle_resumed(id, kind, Err(SyncError::Bug(bug.clone())), &group.ring).await.unwrap();
+    ana.sync
+        .history
+        .settle_resumed(id, kind, Err(SyncError::Bug(bug.clone())), &group.ring)
+        .await
+        .unwrap();
     assert_eq!(group.bugs.take(), [bug]);
     ana.database().close().await.unwrap();
 }
@@ -245,7 +255,7 @@ async fn synced_loop(group: &Group) -> (Device, SyncLoop) {
 }
 
 async fn retried(device: &Device) -> coven_sync_base::RetryAnswer {
-    device.sync.waits.retry_requested().await.unwrap()
+    device.sync.history.waits.retry_requested().await.unwrap()
 }
 
 /// What a retry came to, within the test's patience.
@@ -359,7 +369,7 @@ async fn a_retried_operation_still_waits_out_a_provider_cooldown() {
     let group = Group::new();
     let ana = group.device(1).await;
     group.create(&ana).await;
-    let steps = ana.sync.operation_steps();
+    let steps = ana.sync.invites().operation_steps();
     let operation = ana
         .database()
         .write_as(move |sql| steps.create_circle(&sql, "Gifts".into()).map(|(_, id)| id))
@@ -368,7 +378,7 @@ async fn a_retried_operation_still_waits_out_a_provider_cooldown() {
     ana.storage.set_faults(rate_limited(200)).await;
     let worker = started(&ana).await;
     LastPass::follow(ana.database()).wait_for(unsynced).await;
-    let steps = ana.sync.operation_steps();
+    let steps = ana.sync.invites().operation_steps();
     ana.database()
         .write_as(move |sql| steps.retry_pending_operation(&sql, operation))
         .await
@@ -449,7 +459,7 @@ async fn a_failed_pass_publishes_its_effect_before_its_status() {
     ana.storage.hold_next_read(floor, entered, resumed).await;
     worker.sync_now().unwrap();
     entering.await.unwrap();
-    ana.sync.waits.report_network();
+    ana.sync.history.waits.report_network();
     // The pass before the held one ended synced, so the failure is the held
     // pass's own.
     let mut shown = LastPass::follow(ana.database());

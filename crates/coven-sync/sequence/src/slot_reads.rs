@@ -1,7 +1,7 @@
 //! Consecutive slots read in order, several requests ahead of the reader once
 //! slots keep arriving (§21.1).
 
-use crate::sequence_sync::SequenceSync;
+use crate::sequence_sync::SequenceHistory;
 use coven_merge::SlotRange;
 use coven_sync_base::{object_input::ObjectInput, SyncError};
 use futures_util::{stream::FuturesOrdered, StreamExt};
@@ -26,7 +26,7 @@ type SlotRead<'a> =
 /// are absent. Dropping it cancels the reads still in flight; what they
 /// received stays retained for the next read of the slot.
 pub(crate) struct SlotReads<'a> {
-    sync: &'a SequenceSync,
+    sync: &'a SequenceHistory,
     /// The slots still to send a read for.
     requested: SlotRange,
     ahead: usize,
@@ -37,7 +37,7 @@ pub(crate) struct SlotReads<'a> {
 }
 
 impl<'a> SlotReads<'a> {
-    pub(crate) fn new(sync: &'a SequenceSync, slots: SlotRange) -> Self {
+    pub(crate) fn new(sync: &'a SequenceHistory, slots: SlotRange) -> Self {
         Self { sync, requested: slots, ahead: 1, sent_one: false, reads: FuturesOrdered::new() }
     }
 

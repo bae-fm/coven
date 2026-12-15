@@ -43,3 +43,4 @@ pub use coven_sync_sequence::{
     NewInvite, OperationSteps, RestoreCodes, SavedName, SequenceSync, SessionSignIn, StorageCommit,
     StorageRollback, SyncLoop, UnreadableSavedCode,
 };
+pub use coven_sync_sequence::{Invites, Keys, Operations, Retention, Sequence};

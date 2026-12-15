@@ -4,15 +4,15 @@
 //! it again against everything it read, and claims its slot; one the
 //! caught-up state refuses is undone and rejected (§11.2).
 
+use crate::sequence_sync::admin_journal::{changes, journal_change};
+use crate::sequence_sync::registered;
 use crate::sequence_sync::sequence_operations::SequenceOperation;
-use crate::sequence_sync::{next_slot, registered};
 use crate::OperationSteps;
-use coven_crypto::MemberIdentity;
-use coven_database::{Journal, OperationId, SqlContext, StoreState};
-use coven_format::{admin::StoreChange, sequence::SlotHeader};
-use coven_foundation::id_source::{CircleId, DeviceId, KeyId, MemberId};
-use coven_sync_base::{effects, OperationRejection, SequenceState, SyncError};
-use std::sync::Arc;
+
+use coven_database::{OperationId, SqlContext};
+use coven_format::admin::StoreChange;
+use coven_foundation::id_source::{CircleId, KeyId, MemberId};
+use coven_sync_base::{OperationRejection, SyncError};
 
 impl OperationSteps {
     /// Journal an administrative change as a step of a write: renaming the
@@ -113,65 +113,6 @@ impl OperationSteps {
         let state = self.state.clone();
         sql.after_commit(move || state.request_pass());
         Ok((circle, operation))
-    }
-}
-
-/// Build the change from the applied state and this device's member, check
-/// it there, and journal it in the write.
-fn journal_change(
-    sql: &SqlContext<'_, '_>,
-    device: DeviceId,
-    held: &MemberIdentity,
-    state: Arc<SequenceState>,
-    change: impl FnOnce(&StoreState, MemberId) -> Result<StoreChange, SyncError>,
-) -> Result<Option<OperationId>, SyncError> {
-    let journaled = sql.journal_step(|journal| {
-        let applied = journal.store_state()?;
-        let author = registered(&applied, device, held)?;
-        let change = change(&applied, author)?;
-        if !changes(journal, &applied, device, author, &change)? {
-            return Ok(None);
-        }
-        SequenceOperation::change(change).start(journal, "operation").map(Some)
-    })?;
-    if journaled.is_some() {
-        sql.after_commit(move || state.request_pass());
-    }
-    Ok(journaled)
-}
-
-/// Whether the change would still change the applied state, as its next
-/// slot's entry by this device's member: what that state refuses fails
-/// with `Rejected`. Only the slots this device has applied are read; the
-/// pass validates again after catching up (§11.1). A target those slots
-/// don't name yet, such as a device registered since, isn't gone: the
-/// change is journaled, and the pass decides once it has read on. One they
-/// name as removed or deleted is refused at once.
-pub(crate) fn changes(
-    journal: &Journal<'_>,
-    applied: &StoreState,
-    device: DeviceId,
-    author: MemberId,
-    change: &StoreChange,
-) -> Result<bool, SyncError> {
-    let through = journal.applied_slot()?;
-    let header = SlotHeader { device, claim: 1, author, after: through };
-    let next = next_slot(through)?;
-    match effects::checked_change(applied, &header, next, change, &Default::default(), &[]) {
-        Err(OperationRejection::TargetGone(target)) if unseen(applied, &target) => Ok(true),
-        checked => Ok(checked?.is_some()),
-    }
-}
-
-/// Whether the applied state has never named `target`: not even as removed
-/// or deleted.
-fn unseen(applied: &StoreState, target: &coven_sync_base::EntryTarget) -> bool {
-    match target {
-        coven_sync_base::EntryTarget::Member(member) => !applied.members.contains_key(member),
-        coven_sync_base::EntryTarget::Device(device) => !applied.devices.contains_key(device),
-        coven_sync_base::EntryTarget::Circle(circle) => {
-            !applied.circles.contains_key(circle) && !applied.circle_deletions.contains_key(circle)
-        }
     }
 }
 

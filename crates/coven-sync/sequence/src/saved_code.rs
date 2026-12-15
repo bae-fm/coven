@@ -12,6 +12,31 @@ use coven_merge::Slot;
 use coven_storage::{RestoreStorage, StorageConfig};
 use coven_sync_base::SyncError;
 
+/// This member's restore code from the applied `state`: their stable id and
+/// the held pair it binds now, the store id and `storage` (§13.1).
+pub(crate) fn member_code(
+    state: &coven_database::StoreState,
+    identity: &MemberIdentity,
+    storage: &RestoreStorage,
+) -> Result<RestoreCode, SyncError> {
+    let store = state.store.as_ref().ok_or(SyncError::NoStorage)?;
+    let current = state
+        .active_member(&identity.member())
+        .ok_or(SyncError::Removed(coven_database::Removal::Member))?
+        .keys;
+    // A kept self-replacement's candidate is current before custody
+    // installs it; a retired pair never is.
+    let selected = identity
+        .activate(&current)
+        .ok_or_else(|| SyncError::keys_replaced(state, identity.member()))?;
+    Ok(RestoreCode {
+        store: store.id,
+        member: identity.member(),
+        member_keys: selected.keys().clone(),
+        storage: storage.encode()?,
+    })
+}
+
 /// The store's name as this device has it, and the slot that set it: 1 for
 /// creation, otherwise the rename's. Of two names, the later slot's is newer.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -121,7 +146,7 @@ pub fn replacement_code(
         return Ok(None);
     };
     let storage = RestoreStorage::location_only(location.clone());
-    match crate::restore_codes::member_code(state, identity, &storage) {
+    match member_code(state, identity, &storage) {
         Ok(code) => Ok(Some(code)),
         Err(
             SyncError::NoStorage | SyncError::Removed(_) | SyncError::MemberKeysReplaced { .. },

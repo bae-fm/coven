@@ -129,7 +129,7 @@ async fn a_slot_garbled_on_the_way_is_read_again_not_refused() {
 
     // Cal's copy is a garbled read, refused by an earlier build.
     garble(1).await;
-    cal.sync.read_slot(&path).await.unwrap().unwrap();
+    cal.sync.history.read_slot(&path).await.unwrap().unwrap();
     let wrong = coven_sync_base::Refusal::Decryption { cause: None };
     cal.database()
         .record_pending(PendingRecord::new(subject.clone(), PendingReason::Refused(wrong)))

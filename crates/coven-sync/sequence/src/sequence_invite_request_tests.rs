@@ -26,6 +26,7 @@ async fn a_request_naming_another_member_than_its_invite_is_refused() {
     let code = read_invite_code(invite.shown_code()).unwrap();
     let record = ana
         .sync
+        .history
         .database
         .operations()
         .await
@@ -50,7 +51,7 @@ async fn a_request_naming_another_member_than_its_invite_is_refused() {
 
     let other = coven_foundation::id_source::MemberId(uuid::Uuid::from_u128(99));
     assert_ne!(other, work.member);
-    let refused = ana.sync.open_request(&work, &state, &sealed(&request(other))).unwrap();
+    let refused = ana.sync.invites().open_request(&work, &state, &sealed(&request(other))).unwrap();
     assert!(
         matches!(
             refused,
@@ -59,9 +60,10 @@ async fn a_request_naming_another_member_than_its_invite_is_refused() {
         ),
         "a request naming another member"
     );
-    let accepted = ana.sync.open_request(&work, &state, &sealed(&request(work.member))).unwrap();
+    let accepted =
+        ana.sync.invites().open_request(&work, &state, &sealed(&request(work.member))).unwrap();
     assert!(matches!(accepted, Opened::Checked(_)));
-    ana.sync.database.close().await.unwrap();
+    ana.sync.history.database.close().await.unwrap();
 }
 
 /// A join request is checked as signed by the pair it names before what it
@@ -87,6 +89,7 @@ async fn a_request_not_signed_by_its_pair_is_refused_before_its_fields() {
     let bytes = sealed_join_request(&code.secret, &code.request_path(), &forged, &signer).unwrap();
     let record = ana
         .sync
+        .history
         .database
         .operations()
         .await
@@ -96,9 +99,9 @@ async fn a_request_not_signed_by_its_pair_is_refused_before_its_fields() {
         .unwrap();
     let work: InviteWork = serde_json::from_slice(&record.data).unwrap();
     let state = coven_database::StoreState::default();
-    let result = ana.sync.open_request(&work, &state, &bytes).unwrap();
+    let result = ana.sync.invites().open_request(&work, &state, &bytes).unwrap();
     assert!(matches!(result, Opened::Refused(SyncError::Crypto(_))));
-    ana.sync.database.close().await.unwrap();
+    ana.sync.history.database.close().await.unwrap();
 }
 
 /// A request takes only its invite's kind: one that names a person for a
@@ -113,6 +116,7 @@ async fn a_request_of_the_other_kind_than_its_invite_is_refused() {
     let code = read_invite_code(invite.shown_code()).unwrap();
     let record = ana
         .sync
+        .history
         .database
         .operations()
         .await
@@ -157,24 +161,27 @@ async fn a_request_of_the_other_kind_than_its_invite_is_refused() {
         )
     };
     let recovery_for_person =
-        ana.sync.open_request(&new_person_invite, &state, &sealed(recovery())).unwrap();
+        ana.sync.invites().open_request(&new_person_invite, &state, &sealed(recovery())).unwrap();
     assert!(refused(recovery_for_person), "a recovery's request for a new person's invite");
     // A pairing's request, for the member's own device, is no invite's kind.
     for invite in [&new_person_invite, &recovery_invite] {
         let own = ana
             .sync
+            .invites()
             .open_request(invite, &state, &sealed(coven_format::objects::Joiner::OwnDevice))
             .unwrap();
         assert!(refused(own), "a pairing's request for an invite");
     }
     let person_for_recovery =
-        ana.sync.open_request(&recovery_invite, &state, &sealed(person())).unwrap();
+        ana.sync.invites().open_request(&recovery_invite, &state, &sealed(person())).unwrap();
     assert!(refused(person_for_recovery), "a new person's request for a recovery's invite");
-    let matching = ana.sync.open_request(&new_person_invite, &state, &sealed(person())).unwrap();
+    let matching =
+        ana.sync.invites().open_request(&new_person_invite, &state, &sealed(person())).unwrap();
     assert!(matches!(matching, Opened::Checked(_)));
-    let matching = ana.sync.open_request(&recovery_invite, &state, &sealed(recovery())).unwrap();
+    let matching =
+        ana.sync.invites().open_request(&recovery_invite, &state, &sealed(recovery())).unwrap();
     assert!(matches!(matching, Opened::Checked(_)));
-    ana.sync.database.close().await.unwrap();
+    ana.sync.history.database.close().await.unwrap();
 }
 
 /// A new person's request carries the name they typed, sealed as the rest of
@@ -198,8 +205,8 @@ async fn a_new_persons_request_carries_the_name_they_typed_to_the_approval() {
     )
     .unwrap();
     let carol = group.open_with(temp, request.identity(), None, group.storage.for_device()).await;
-    carol.sync.accept_join(&accepted_invitation(&code)).await.unwrap();
-    assert!(carol.sync.submit_join(&request).await.unwrap());
+    carol.sync.invites().accept_join(&accepted_invitation(&code)).await.unwrap();
+    assert!(carol.sync.invites().submit_join(&request).await.unwrap());
     // The stored request is sealed: the name is nowhere in its bytes.
     let stored = group.storage.read(&request_path(&invite)).await.unwrap();
     assert!(!stored.windows(5).any(|window| window == b"Carol"));

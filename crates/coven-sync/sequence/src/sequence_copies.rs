@@ -1,7 +1,7 @@
 //! Key copies sent beside an operation's entry, in an admission's slot and on
 //! their own (§12.1, §13.2).
 
-use crate::sequence_sync::{sequence_operations::Request, SequenceSync, Session};
+use crate::sequence_sync::{sequence_operations::Request, Operations, Session};
 use coven_crypto::{MemberIdentity, StoreKeyring};
 use coven_format::{
     admin::StoreChange,
@@ -223,13 +223,13 @@ pub(super) mod route {
     }
 }
 
-impl SequenceSync {
+impl Operations {
     /// Admit a member as an approved join request does, with the member's
     /// own copy of the circle key the entry introduces, for a test that
     /// admits without a join: the pair `admitting` returns.
     #[cfg(any(test, feature = "test-utils"))]
     pub async fn administer_admission(
-        self: &std::sync::Arc<Self>,
+        &self,
         (change, own): (StoreChange, CopyBox),
     ) -> Result<(), SyncError> {
         self.submit(crate::sequence_sync::sequence_operations::Request::Admission(
@@ -250,7 +250,7 @@ impl SequenceSync {
         ring: &mut StoreKeyring,
         member: &MemberIdentity,
     ) -> Result<(), SyncError> {
-        for route in session.history.owed_copies(ring, member.member()) {
+        for route in session.history().owed_copies(ring, member.member()) {
             let sends =
                 |request: &Request| matches!(request, Request::Copy(owed) if *owed == route);
             // A journaled copy resumes under its own backoff.

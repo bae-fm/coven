@@ -5,16 +5,24 @@ use coven_storage::test_utils::{Faults, MemoryRequest};
 
 async fn replacement(group: &Group, old: &Device) -> Device {
     let new = group.newcomer(old.identity.clone(), old.storage.for_device()).await;
-    new.sync.unlock().await.unwrap();
-    new.sync.register_device("Replacement".into(), Some(old.sync.device)).await.unwrap();
+    new.sync.sequence().unlock().await.unwrap();
+    new.sync
+        .operations()
+        .register_device("Replacement".into(), Some(old.sync.history.device))
+        .await
+        .unwrap();
     new
 }
 
 async fn carry(old: &Device, new: &Device) {
     let records = old.database().operations().await.unwrap();
     new.sync
+        .invites()
         .record_device_reset(
-            DeviceReset { old_device: old.sync.device, new_device: new.sync.device },
+            DeviceReset {
+                old_device: old.sync.history.device,
+                new_device: new.sync.history.device,
+            },
             &records,
         )
         .await
@@ -60,7 +68,7 @@ async fn carried_account_revocation_reports_failure_and_survives_reopening() {
     };
     let new = group.reopen(new).await;
     assert_eq!(new.database().pending::<PendingRecord>().await.unwrap(), pending);
-    new.sync.retry_pending_operation(id).await.unwrap();
+    new.sync.history.retry_pending_operation(id).await.unwrap();
     assert!(new.database().pending::<PendingRecord>().await.unwrap().is_empty());
     let access = new.database().provider_access("carol@example.org".into()).await.unwrap().unwrap();
     assert_eq!((access.intended, access.granted), (false, Some(false)));
@@ -74,7 +82,7 @@ async fn reset_carries_account_work_after_the_invite_journal_has_finished() {
     let ana = group.device(1).await;
     group.create(&ana).await;
     let invite = invite(&ana).await;
-    ana.sync.cancel_invite(invite.id).await.unwrap();
+    ana.sync.invites().cancel_invite(invite.id).await.unwrap();
     assert!(ana.database().first_operation(operation_kind::INVITE).await.unwrap().is_none());
     let new = replacement(&group, &ana).await;
     carry(&ana, &new).await;
@@ -93,6 +101,7 @@ async fn reset_preserves_an_active_members_account() {
     group.create(&ana).await;
     let target = MemberId(group.ids.new_id());
     ana.sync
+        .operations()
         .administer_admission(
             coven_sync_base::admitting(
                 group.store,
@@ -130,6 +139,7 @@ async fn a_reset_ends_a_replacement_invite_and_records_nothing_about_its_s3_key(
         group.create(&ana).await;
         group.admit(&ana, &ben).await;
         ana.sync
+            .invites()
             .add_device_for(
                 ben.identity.member(),
                 InviteAccess::S3AccessKey {
@@ -187,6 +197,7 @@ async fn reset_keeps_an_invite_key_whose_approval_landed_before_journal_completi
     // The binding has applied, but the parent invite still records Approving,
     // as after interruption before its next local commit.
     ana.sync
+        .operations()
         .administer_admission(
             coven_sync_base::admitting(
                 group.store,
@@ -223,8 +234,12 @@ async fn an_undecodable_invite_fails_reset_without_a_completion_notice() {
     let new = replacement(&group, &ana).await;
     assert!(new
         .sync
+        .invites()
         .record_device_reset(
-            DeviceReset { old_device: ana.sync.device, new_device: new.sync.device },
+            DeviceReset {
+                old_device: ana.sync.history.device,
+                new_device: new.sync.history.device
+            },
             &records
         )
         .await
@@ -259,7 +274,7 @@ async fn a_carried_invite_ends_its_request_under_the_device_that_made_it() {
     assert!(no_request(&group.storage, &path).await);
     let stored =
         group.storage.list(&coven_storage::ObjectPrefix::join_requests(group.store)).await.unwrap();
-    let gone = coven_storage::ObjectPath::device_gone(group.store, ana.sync.device);
+    let gone = coven_storage::ObjectPath::device_gone(group.store, ana.sync.history.device);
     assert!(stored.iter().any(|object| object.path == gone), "{stored:?}");
     assert!(stored.iter().all(|object| object.path == path || object.path == gone), "{stored:?}");
     for device in [&ana, &carol.device, &new] {

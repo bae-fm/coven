@@ -3,8 +3,8 @@
 //! records only which key id each member uses.
 
 use super::sequence_operations::Request;
-use super::SequenceSync;
-use coven_crypto::MemberIdentity;
+use super::Keys;
+
 use coven_database::ClaimWork;
 use coven_format::{admin::StoreChange, MemberAccess};
 use coven_foundation::task::CarriesBug as _;
@@ -12,9 +12,8 @@ use coven_storage::StorageFailure;
 use coven_sync_base::operation_outcome::EntryOutcome;
 use coven_sync_base::SyncError;
 use std::future::Future;
-use std::sync::Arc;
 
-impl SequenceSync {
+impl Keys {
     /// Record a key made in the provider's console as this member's own and
     /// take it (§14.3). This owner's connection signs with the key, which
     /// passed its provider check. The entry setting the access record is
@@ -34,15 +33,15 @@ impl SequenceSync {
     /// refusing the entry or a removal applying (§14.1), and a failure of
     /// this device's database, a bug or a shutdown.
     pub(crate) async fn use_access_key(
-        self: &Arc<Self>,
+        &self,
         access_key_id: String,
         take: impl Future<Output = Result<(), SyncError>> + Send,
     ) -> Result<Option<String>, SyncError> {
-        let mut session = self.session.lock().await;
-        let member = self.member.read()?.ok_or(StorageFailure::MemberKeysMissing)?;
-        let mut ring = self.ring(&mut session, &member).await?;
-        self.read_forward(&mut session, &mut ring, &member).await?;
-        self.settle_open(&mut session, &mut ring, &member).await?;
+        let mut session = self.history.lock().await;
+        let member = self.history.member.read()?.ok_or(StorageFailure::MemberKeysMissing)?;
+        let mut ring = self.sequence.ring(&mut session, &member).await?;
+        self.sequence.read_forward(&mut session, &mut ring, &member).await?;
+        self.sequence.settle_open(&mut session, &mut ring, &member).await?;
         let request = Request::Change(StoreChange::SetAccess {
             member: member.member(),
             access: MemberAccess::S3AccessKey { access_key_id: access_key_id.clone() },
@@ -50,17 +49,17 @@ impl SequenceSync {
         // Validating an entry needs this member's record, and so does
         // naming the key it replaces.
         let recorded = session
-            .history
+            .history()
             .state
             .active_member(&member.member())
             .ok_or(SyncError::Removed(coven_database::Removal::Member))?
             .access
             .clone();
-        let earlier = self.journaled(|journaled| journaled.carries(&request)).await?;
+        let earlier = self.operations.journaled(|journaled| journaled.carries(&request)).await?;
         let entry = match earlier {
             Some(id) => Some(id),
-            None => match self.validate_request(&session, &member, &request)? {
-                Ok(true) => Some(self.start_request_row(request, "operation").await?),
+            None => match self.operations.validate_request(&session, &member, &request)? {
+                Ok(true) => Some(self.operations.start_request_row(request, "operation").await?),
                 Ok(false) => None,
                 Err(reason) => return Err(SyncError::Rejected(reason)),
             },
@@ -78,7 +77,7 @@ impl SequenceSync {
             // without claiming. One an earlier call journaled stays, and a
             // pass ends it so while custody holds another key.
             if let Some(id) = entry.filter(|_| earlier.is_none()) {
-                let ended = self.database.finish_operation_with_outcome(id, None);
+                let ended = self.history.database.finish_operation_with_outcome(id, None);
                 if let Err(cleanup) = ended.await {
                     return Err(SyncError::cleanup(error, cleanup.into()));
                 }
@@ -92,16 +91,19 @@ impl SequenceSync {
         // operation now, without waiting out its retry wait, with the key.
         // Another key's entry ends without claiming (§11.4).
         let claimed = async {
-            if let Some(claim) = self.database.current_claim().await? {
+            if let Some(claim) = self.history.database.current_claim().await? {
                 match claim.work {
                     ClaimWork::Operation(other) if other != id => {
-                        self.retry_operation(other).await?;
-                        self.run_administration(&mut session, &mut ring, &member, other).await?;
+                        self.history.retry_operation(other).await?;
+                        self.operations
+                            .run_administration(&mut session, &mut ring, &member, other)
+                            .await?;
                     }
                     _ => {}
                 }
             }
-            self.run_administration(&mut session, &mut ring, &member, id)
+            self.operations
+                .run_administration(&mut session, &mut ring, &member, id)
                 .await
                 .and_then(EntryOutcome::into_slot)
         };
@@ -120,26 +122,6 @@ impl SequenceSync {
             // caller with the key taken.
             Err(error) => Err(error),
         }
-    }
-
-    /// Whether `request` records an S3 key as this member's own that this
-    /// connection doesn't sign with: an install that never happened, so the
-    /// entry ends without claiming (§14.3).
-    pub(crate) async fn awaits_access_key(
-        &self,
-        member: &MemberIdentity,
-        request: &Request,
-    ) -> bool {
-        let Request::Change(StoreChange::SetAccess {
-            member: recorded,
-            access: MemberAccess::S3AccessKey { access_key_id },
-        }) = request
-        else {
-            return false;
-        };
-        *recorded == member.member()
-            && self.storage.config().provider() == coven_storage::CloudProvider::S3
-            && self.storage.s3_access_key_id().await.as_deref() != Some(access_key_id.as_str())
     }
 }
 

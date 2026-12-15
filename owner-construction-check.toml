@@ -1278,6 +1278,15 @@ tables = [
 # One list for owner construction, runtime acquisition and background work starts.
 # Owner constructors include their private representations; names grant no
 # exemption.
+# The sequence owner's parts: its history, which keeps the handles and the
+# session, and the facets that each keep the parts of the owner below them.
+[facets]
+"coven_sync_sequence::sequence_sync::sequence_facet::Sequence" = "coven_sync_sequence::sequence_sync::SequenceSync"
+"coven_sync_sequence::sequence_sync::operations_facet::Operations" = "coven_sync_sequence::sequence_sync::SequenceSync"
+"coven_sync_sequence::sequence_sync::keys_facet::Keys" = "coven_sync_sequence::sequence_sync::SequenceSync"
+"coven_sync_sequence::sequence_sync::invites_facet::Invites" = "coven_sync_sequence::sequence_sync::SequenceSync"
+"coven_sync_sequence::sequence_sync::retention_facet::Retention" = "coven_sync_sequence::sequence_sync::SequenceSync"
+
 [composition_roots]
 "crates/coven-foundation/src/files/atomic_file.rs" = ["FileWriter::run"]
 # Made once per installation by the app, which owns the process's descriptor
@@ -1689,15 +1698,25 @@ tables = [
 "crates/coven-sync/sequence/src/sign_in.rs" = ["DeviceCredentials::new", "SessionSignIn::new"]
 "crates/coven-sync/sequence/src/credential_custody.rs" = ["CredentialKeychains::new"]
 # The sequence owner composes its file transfers and pass state.
-"crates/coven-sync/sequence/src/sequence_sync.rs" = ["SequenceSync::open", "SequenceSync::reconnect"]
+"crates/coven-sync/sequence/src/sequence_sync.rs" = [
+    "SequenceSync::open",
+    "SequenceSync::reconnect",
+    "SequenceSync::over",
+]
+# The history is the owner of the handles and the session; the sequence owner
+# opens it and each facet keeps a copy of it.
+"crates/coven-sync/sequence/src/sequence_history.rs" = [
+    "SequenceHistory::open",
+    "SequenceHistory::reconnect",
+]
 # An operation's call runs as its own task, so a dropped app future cannot
 # abandon a provider request already sent (§11).
 "crates/coven-sync/sequence/src/sequence_operations.rs" = [
-    "SequenceSync::submit",
-    "SequenceSync::settle_operations",
-    "SequenceSync::publish_creation",
+    "Operations::submit",
+    "Operations::settle_operations",
+    "Operations::publish_creation",
 ]
-"crates/coven-sync/sequence/src/sequence_keys.rs" = ["SequenceSync::run_key"]
+"crates/coven-sync/sequence/src/sequence_keys.rs" = ["Keys::run_key"]
 
 # The development tool's entry point builds the production connector from the
 # app's clock and id source (api.md E14).

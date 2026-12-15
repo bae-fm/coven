@@ -1,6 +1,6 @@
 //! Fixed-target reloads, selected by authenticated announcements and the floor.
 
-use crate::sequence_sync::{next_slot, SequenceSync, Session};
+use crate::sequence_sync::{next_slot, SequenceHistory, Session};
 use coven_crypto::{MemberIdentity, StoreKeyring};
 use coven_database::{
     IncomingSlot, LoadStep, OperationUpdate, SlotContent, SnapshotReload, SnapshotSource,
@@ -99,7 +99,7 @@ impl ReloadStart {
     }
 }
 
-impl SequenceSync {
+impl SequenceHistory {
     /// The store's floor as storage holds it now; `previous` is the one
     /// last read, reused while the object is unchanged.
     pub(crate) async fn read_floor(
@@ -227,7 +227,7 @@ impl SequenceSync {
         // waiting for a circle key once retention has deleted it: the floor's
         // snapshots cover it, and the key's copy is in the floor's history or
         // in a kept slot, which reading in order never reaches (§6.1, §12.1).
-        let waiting = match &session.blocked {
+        let waiting = match session.blocked() {
             None => None,
             Some(PendingRecord {
                 subject: PendingSubject::Slot(slot),
@@ -238,7 +238,7 @@ impl SequenceSync {
             Some(record) => return Err(SyncError::Pending(Box::new(record.clone()))),
         };
         if let Some((_, circle, key)) = waiting {
-            if let Some(hash) = session.history.commitment(&Audience::Circle(circle), key) {
+            if let Some(hash) = session.history().commitment(&Audience::Circle(circle), key) {
                 let start = floor.header.first;
                 if let Some((_, found)) =
                     self.scan_for_stuck_key(session, member, start, circle, key, &hash).await?
@@ -328,11 +328,11 @@ impl SequenceSync {
             }
             let target = starts
                 .iter()
-                .map(|start| start.covers(session.through))
+                .map(|start| start.covers(session.through()))
                 .chain(store_history.iter().map(|read| read.announcement().covers))
                 .max()
                 .expect("store snapshot")
-                .max(session.through);
+                .max(session.through());
             match self
                 .install_selected(
                     session,
@@ -364,7 +364,7 @@ impl SequenceSync {
                     *ring = tentative_ring;
                     if let Some((slot, _, _)) = waiting {
                         self.database.clear_pending(PendingSubject::Slot(slot)).await?;
-                        session.blocked = None;
+                        session.resumed();
                     }
                     return Ok(());
                 }
@@ -387,7 +387,7 @@ impl SequenceSync {
         member: &MemberIdentity,
     ) -> Result<(), SyncError> {
         let mut ring = ring.clone();
-        let floor = session.floor.clone();
+        let floor = session.floor().cloned();
         // History through the floor, read only when the floor supplies a start.
         let mut through_floor: Option<History> = None;
         let mut starts = Vec::new();
@@ -492,7 +492,7 @@ impl SequenceSync {
         );
         let target = starts
             .iter()
-            .map(|start| start.covers(session.through))
+            .map(|start| start.covers(session.through()))
             .max()
             .expect("required audience")
             .max(slot.get());
@@ -521,7 +521,7 @@ impl SequenceSync {
         {
             // This activation remains pending; a later pass retries its exact
             // required reload using the newly observed floor.
-            session.floor = Some(newer);
+            session.found_floor(Some(newer));
             return Err(SyncError::Pending(Box::new(coven_sync_base::PendingRecord::new(
                 coven_sync_base::PendingSubject::Slot(slot),
                 coven_sync_base::PendingReason::Waits(coven_sync_base::Prerequisite::Floor),
@@ -568,7 +568,7 @@ impl SequenceSync {
         let ReloadInputs { target, history, through, operation, rebuilds, store_history } = inputs;
         let first = starts
             .iter()
-            .map(|start| start.covers(session.through))
+            .map(|start| start.covers(session.through()))
             .chain(store_history.iter().map(|read| read.announcement().covers))
             .min()
             .expect("reload audience");
@@ -595,7 +595,7 @@ impl SequenceSync {
                         self.restore_to_removal(&read.body().originals, ring, member)?;
                     (history, read.announcement().covers, removed)
                 }
-                None => (session.history.clone(), session.through, None),
+                None => (session.history().clone(), session.through(), None),
             },
         };
         let started = self.clock.elapsed();
@@ -619,7 +619,7 @@ impl SequenceSync {
                 slot_object::open(input.local_bytes().await?, &path, ring, &history, |audience| {
                     starts.iter().any(|start| start.audience() == audience)
                 })?;
-            if number.get() > session.through && number.get() > store_covers {
+            if number.get() > session.through() && number.get() > store_covers {
                 self.check_copy(&received, &path).await?;
             }
             let incoming = if number.get() > store_covers {
@@ -665,7 +665,7 @@ impl SequenceSync {
                 ReloadStart::Current(_) | ReloadStart::Empty(..) => Ok(None),
             })
             .collect::<Result<Vec<_>, SyncError>>()?;
-        self.follow_person_entries(&session.history, &at_target, member)?;
+        self.follow_person_entries(&session.history(), &at_target, member)?;
         self.keys.persist(ring)?;
         // A failure in a stored start's body is judged at its object, once a
         // second staging agrees (§19.1).
@@ -743,14 +743,12 @@ impl SequenceSync {
             loading = ?(self.clock.elapsed() - loading),
             "loaded snapshots and the slots after them"
         );
-        session.history = at_target;
-        session.through = target;
-        session.floor = floor;
+        session.reloaded(at_target, target, floor);
         self.check_binding(session, member)?;
         Ok(None)
     }
 }
-impl SequenceSync {
+impl SequenceHistory {
     /// History from a store snapshot's `originals`, which stops at this
     /// device's removal, or its member's, when they hold it.
     fn restore_to_removal(
@@ -780,7 +778,7 @@ impl SequenceSync {
         removed: OwnRemoval,
         member: &MemberIdentity,
     ) -> SyncError {
-        if let Err(error) = self.follow_person_entries(&session.history, history, member) {
+        if let Err(error) = self.follow_person_entries(&session.history(), history, member) {
             return error;
         }
         if let Err(error) = self.database.stop_at_removal(removed.state).await {

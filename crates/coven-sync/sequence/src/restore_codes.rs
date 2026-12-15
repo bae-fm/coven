@@ -20,31 +20,6 @@ pub type StorageRollback = Box<dyn FnOnce() -> Result<(), SyncError> + Send>;
 /// Credential and settings commit performed after remote setup has succeeded.
 pub type StorageCommit = Box<dyn FnOnce() -> Result<StorageRollback, SyncError> + Send>;
 
-/// This member's restore code from the applied `state`: their stable id and
-/// the held pair it binds now, the store id and `storage` (§13.1).
-pub(crate) fn member_code(
-    state: &coven_database::StoreState,
-    identity: &MemberIdentity,
-    storage: &RestoreStorage,
-) -> Result<RestoreCode, SyncError> {
-    let store = state.store.as_ref().ok_or(SyncError::NoStorage)?;
-    let current = state
-        .active_member(&identity.member())
-        .ok_or(SyncError::Removed(coven_database::Removal::Member))?
-        .keys;
-    // A kept self-replacement's candidate is current before custody
-    // installs it; a retired pair never is.
-    let selected = identity
-        .activate(&current)
-        .ok_or_else(|| SyncError::keys_replaced(state, identity.member()))?;
-    Ok(RestoreCode {
-        store: store.id,
-        member: identity.member(),
-        member_keys: selected.keys().clone(),
-        storage: storage.encode()?,
-    })
-}
-
 /// The restore code that names `identity`'s held pair and the store's
 /// `location`, with no credentials (§13.1).
 pub fn location_code(
@@ -149,10 +124,7 @@ impl RestoreCodes {
     /// owner, and return the code for that exact result. The change holds
     /// this owner from the call on, so credential changes, reads and
     /// `settled` wait for it, even once its caller stops waiting.
-    pub async fn replace_member_keys(
-        &self,
-        sync: Arc<crate::SequenceSync>,
-    ) -> Result<SecretText, SyncError> {
+    pub async fn replace_member_keys(&self, sync: crate::Keys) -> Result<SecretText, SyncError> {
         let guard = self.inner.clone().lock_owned().await;
         let replacing = async move {
             let owner = guard.as_ref().ok_or(DbError::StoreClosed)?;
@@ -174,10 +146,7 @@ impl RestoreCodes {
 
     /// Finish the code step of a self-replacement a pass of `sync` resumed
     /// (§11.5).
-    pub(crate) async fn resume_member_keys(
-        &self,
-        sync: &crate::SequenceSync,
-    ) -> Result<(), SyncError> {
+    pub(crate) async fn resume_member_keys(&self, sync: &crate::Keys) -> Result<(), SyncError> {
         let guard = self.inner.lock().await;
         let owner = guard.as_ref().ok_or(DbError::StoreClosed)?;
         sync.finish_member_keys(false, |identity, store| owner.refresh_code(identity, store))
@@ -211,8 +180,8 @@ impl RestoreCodes {
     /// `replace_member_keys` does.
     pub async fn use_access_key(
         &self,
-        sync: Arc<crate::SequenceSync>,
-        live: Option<Arc<crate::SequenceSync>>,
+        sync: crate::Keys,
+        live: Option<crate::Keys>,
         key: S3Credentials,
     ) -> Result<Option<String>, SyncError> {
         let guard = self.inner.clone().lock_owned().await;
@@ -222,7 +191,7 @@ impl RestoreCodes {
             let next = owner.s3_connection(key)?;
             next.validate()?;
             refuse_after_leaving(&owner.database, &owner.identity).await?;
-            sync.use_access_key(access_key_id, owner.install(next, live.as_deref())).await
+            sync.use_access_key(access_key_id, owner.install(next, live.as_ref())).await
         };
         coven_foundation::task::spawn_completing("use the access key", self.bugs.clone(), using)
             .await?
@@ -373,7 +342,7 @@ impl RestoreCodesInner {
         let state = self.database.store_state().await?;
         let identity =
             self.identity.read()?.ok_or(coven_storage::StorageFailure::MemberKeysMissing)?;
-        member_code(&state, &identity, storage)
+        crate::saved_code::member_code(&state, &identity, storage)
     }
 
     /// `key` as the connection credentials at the recorded location.
@@ -386,7 +355,7 @@ impl RestoreCodesInner {
     async fn install(
         &self,
         next: ConnectionCredentials,
-        sync: Option<&crate::SequenceSync>,
+        sync: Option<&crate::Keys>,
     ) -> Result<(), SyncError> {
         next.validate()?;
         let previous = self.connection()?;

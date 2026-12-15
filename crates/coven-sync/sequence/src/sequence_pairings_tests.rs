@@ -15,29 +15,29 @@ use coven_sync_base::PendingRecord;
 use coven_sync_base::PendingSubject;
 use std::time::Duration;
 
-impl SequenceSync {
+impl Invites {
     /// Start a pairing as the app's write step does, on a location that holds
     /// no S3 key.
     async fn add_device(&self) -> Result<coven_sync_base::AddDevice, SyncError> {
-        let location = self.storage.config().clone();
-        coven_storage::record_config(&self.directory, &location)?;
+        let location = self.history.storage.config().clone();
+        coven_storage::record_config(&self.history.directory, &location)?;
         let steps = self.operation_steps();
-        self.database.write_as(move |sql| steps.add_device(&sql, None)).await
+        self.history.database.write_as(move |sql| steps.add_device(&sql, None)).await
     }
 
     async fn approve_request(&self, pairing: InviteId, shown: &[u8]) -> Result<(), SyncError> {
         let (steps, shown) = (self.operation_steps(), shown_request(pairing, shown));
-        self.database.write_as(move |sql| steps.approve_add_device(&sql, &shown)).await
+        self.history.database.write_as(move |sql| steps.approve_add_device(&sql, &shown)).await
     }
 
     async fn decline_request(&self, pairing: InviteId, shown: &[u8]) -> Result<(), SyncError> {
         let (steps, shown) = (self.operation_steps(), shown_request(pairing, shown));
-        self.database.write_as(move |sql| steps.decline_add_device(&sql, &shown)).await
+        self.history.database.write_as(move |sql| steps.decline_add_device(&sql, &shown)).await
     }
 
     async fn end_add_device(&self, pairing: InviteId) -> Result<(), SyncError> {
         let steps = self.operation_steps();
-        self.database.write_as(move |sql| steps.end_add_device(&sql, pairing.into())).await
+        self.history.database.write_as(move |sql| steps.end_add_device(&sql, pairing.into())).await
     }
 }
 
@@ -60,7 +60,7 @@ struct Shown {
 }
 
 async fn started(ana: &Device) -> Shown {
-    let made = ana.sync.add_device().await.unwrap();
+    let made = ana.sync.invites().add_device().await.unwrap();
     let code = read_pairing_code(&made.shared_code).unwrap();
     assert_eq!(code.pairing, InviteId::from(made.id));
     let path = code.request_path();
@@ -160,7 +160,7 @@ async fn reach(group: &Group, ana: &Device, at: At) -> (Shown, Option<(JoinReque
     }
     let (request, keys) = asked(group, ana, &pairing).await;
     if matches!(at, At::Approved | At::HandedOver) {
-        ana.sync.approve_request(pairing.id, &plaintext(&request)).await.unwrap();
+        ana.sync.invites().approve_request(pairing.id, &plaintext(&request)).await.unwrap();
     }
     if matches!(at, At::HandedOver) {
         ana.sync.pass().await.unwrap();
@@ -253,7 +253,7 @@ async fn a_request_that_fails_a_check_ends_the_pairing_with_the_marker_placed() 
         (
             "a registered device id",
             Box::new({
-                let registered = ana.sync.device;
+                let registered = ana.sync.history.device;
                 move |p| {
                     let keys = fresh();
                     (request(p, &keys, registered, Tag::OwnDevice), keys)
@@ -293,7 +293,7 @@ async fn approval_replaces_the_request_with_exactly_the_journaled_handover() {
     group.create(&ana).await;
     let pairing = started(&ana).await;
     let (asking, keys) = asked(&group, &ana, &pairing).await;
-    ana.sync.approve_request(pairing.id, &plaintext(&asking)).await.unwrap();
+    ana.sync.invites().approve_request(pairing.id, &plaintext(&asking)).await.unwrap();
     let Some(PairingState::Approving { handover, .. }) = state_of(&ana, &pairing).await else {
         panic!("approving");
     };
@@ -332,26 +332,26 @@ async fn approval_of_a_request_the_pairing_does_not_hold_is_refused() {
         plaintext(&request(&pairing, &keys, DeviceId(71), Tag::OwnDevice))
     };
     assert!(matches!(
-        ana.sync.approve_request(pairing.id, &shown).await,
+        ana.sync.invites().approve_request(pairing.id, &shown).await,
         Err(SyncError::InvitationChanged)
     ));
     let (asking, _) = asked(&group, &ana, &pairing).await;
     assert!(matches!(
-        ana.sync.approve_request(pairing.id, &shown).await,
+        ana.sync.invites().approve_request(pairing.id, &shown).await,
         Err(SyncError::InvitationChanged)
     ));
     assert!(matches!(
         state_of(&ana, &pairing).await,
         Some(PairingState::Waiting { request: Some(_) })
     ));
-    ana.sync.approve_request(pairing.id, &plaintext(&asking)).await.unwrap();
+    ana.sync.invites().approve_request(pairing.id, &plaintext(&asking)).await.unwrap();
     // Once approved, a decline of the same request fails, and so does another approval.
     assert!(matches!(
-        ana.sync.decline_request(pairing.id, &plaintext(&asking)).await,
+        ana.sync.invites().decline_request(pairing.id, &plaintext(&asking)).await,
         Err(SyncError::InvitationChanged)
     ));
     assert!(matches!(
-        ana.sync.approve_request(pairing.id, &plaintext(&asking)).await,
+        ana.sync.invites().approve_request(pairing.id, &plaintext(&asking)).await,
         Err(SyncError::InvitationChanged)
     ));
     // An expired pairing refuses both.
@@ -359,11 +359,11 @@ async fn approval_of_a_request_the_pairing_does_not_hold_is_refused() {
     let (waiting, _) = asked(&group, &ana, &late).await;
     group.clock.advance(LIFETIME);
     assert!(matches!(
-        ana.sync.approve_request(late.id, &plaintext(&waiting)).await,
+        ana.sync.invites().approve_request(late.id, &plaintext(&waiting)).await,
         Err(SyncError::InvitationChanged)
     ));
     assert!(matches!(
-        ana.sync.decline_request(late.id, &plaintext(&waiting)).await,
+        ana.sync.invites().decline_request(late.id, &plaintext(&waiting)).await,
         Err(SyncError::InvitationChanged)
     ));
     ana.database().close().await.unwrap();
@@ -378,7 +378,7 @@ async fn a_request_created_between_the_delete_and_the_create_is_deleted_again() 
     group.create(&ana).await;
     let pairing = started(&ana).await;
     let (asking, _) = asked(&group, &ana, &pairing).await;
-    ana.sync.approve_request(pairing.id, &plaintext(&asking)).await.unwrap();
+    ana.sync.invites().approve_request(pairing.id, &plaintext(&asking)).await.unwrap();
     let Some(PairingState::Approving { handover, .. }) = state_of(&ana, &pairing).await else {
         panic!("approving");
     };
@@ -415,13 +415,13 @@ async fn the_new_devices_registration_ends_the_pairing_as_added() {
     group.create(&ana).await;
     let (temp, _) = group.directory();
     let laptop = group.open(temp, ana.identity.clone()).await;
-    let laptop_id = laptop.sync.device;
+    let laptop_id = laptop.sync.history.device;
     let pairing = started(&ana).await;
     let keys = MemberKeys::generate().unwrap();
     let asking = request(&pairing, &keys, laptop_id, Tag::OwnDevice);
     send(&group, &pairing, &asking, &keys).await;
     ana.sync.pass().await.unwrap();
-    ana.sync.approve_request(pairing.id, &plaintext(&asking)).await.unwrap();
+    ana.sync.invites().approve_request(pairing.id, &plaintext(&asking)).await.unwrap();
     ana.sync.pass().await.unwrap();
     assert!(matches!(state_of(&ana, &pairing).await, Some(PairingState::HandedOver { .. })));
     // Until history shows the device registered, the handover stays.
@@ -430,6 +430,7 @@ async fn the_new_devices_registration_ends_the_pairing_as_added() {
     assert!(Handover::decode(&group.storage.read(&pairing.path).await.unwrap()).is_ok());
     laptop
         .sync
+        .operations()
         .administer(StoreChange::AddDevice { name: "Ana's laptop".into(), replaces: None })
         .await
         .unwrap();
@@ -461,15 +462,19 @@ async fn every_ending_leaves_only_the_marker_and_then_no_row() {
             match how {
                 "decline" => {
                     let (request, _) = asked.as_ref().expect("an offered request");
-                    ana.sync.decline_request(pairing.id, &plaintext(request)).await.unwrap();
+                    ana.sync
+                        .invites()
+                        .decline_request(pairing.id, &plaintext(request))
+                        .await
+                        .unwrap();
                 }
                 "expiry" => {
                     group.clock.advance(LIFETIME);
-                    let waits = ana.sync.waits.clone();
-                    let state = ana.sync.state.clone();
+                    let waits = ana.sync.history.waits.clone();
+                    let state = ana.sync.history.state.clone();
                     let next = crate::sequence_sync::sequence_invites::expiry::expire(
                         ana.database(),
-                        ana.sync.clock.now(),
+                        ana.sync.history.clock.now(),
                         &waits,
                         &state,
                     )
@@ -486,7 +491,7 @@ async fn every_ending_leaves_only_the_marker_and_then_no_row() {
                     );
                 }
                 _ => {
-                    ana.sync.end_add_device(pairing.id).await.unwrap();
+                    ana.sync.invites().end_add_device(pairing.id).await.unwrap();
                     assert!(
                         matches!(state_of(&ana, &pairing).await, Some(PairingState::Forgetting)),
                         "{label}"
@@ -504,12 +509,12 @@ async fn every_ending_leaves_only_the_marker_and_then_no_row() {
                     "{label}: {:?}",
                     state_of(&ana, &pairing).await
                 );
-                ana.sync.end_add_device(pairing.id).await.unwrap();
+                ana.sync.invites().end_add_device(pairing.id).await.unwrap();
                 assert!(state_of(&ana, &pairing).await.is_none(), "{label}: forgotten");
                 assert!(marker_at(&group.storage, &pairing.path).await, "{label}");
             }
             // Ending it again changes nothing.
-            ana.sync.end_add_device(pairing.id).await.unwrap();
+            ana.sync.invites().end_add_device(pairing.id).await.unwrap();
             ana.database().close().await.unwrap();
         }
     }
@@ -566,7 +571,7 @@ async fn a_stop_for_good_finishes_the_rows_and_claims_nothing() {
     // The request and the handover are still at their paths: the gone
     // device's marker sweep takes them.
     assert!(group.storage.read(&offered.path).await.is_ok());
-    ana.sync.end_requests(ana.sync.device).await.unwrap();
+    ana.sync.invites().end_requests(ana.sync.history.device).await.unwrap();
     for path in [&offered.path, &handed.path] {
         let gone = group.storage.read(path).await;
         assert!(
@@ -588,18 +593,26 @@ async fn a_reset_carries_the_ending_under_the_old_device_id() {
         group.create(&ana).await;
         let (pairing, _) = reach(&group, &ana, at).await;
         let new = group.newcomer(ana.identity.clone(), ana.storage.for_device()).await;
-        new.sync.unlock().await.unwrap();
-        new.sync.register_device("Replacement".into(), Some(ana.sync.device)).await.unwrap();
+        new.sync.sequence().unlock().await.unwrap();
+        new.sync
+            .operations()
+            .register_device("Replacement".into(), Some(ana.sync.history.device))
+            .await
+            .unwrap();
         let records = ana.database().operations().await.unwrap();
         new.sync
+            .invites()
             .record_device_reset(
-                DeviceReset { old_device: ana.sync.device, new_device: new.sync.device },
+                DeviceReset {
+                    old_device: ana.sync.history.device,
+                    new_device: new.sync.history.device,
+                },
                 &records,
             )
             .await
             .unwrap();
         let carried = work_of(&new, &pairing).await.expect("carried");
-        assert_eq!(carried.device, ana.sync.device, "{at:?}");
+        assert_eq!(carried.device, ana.sync.history.device, "{at:?}");
         assert!(matches!(carried.state, PairingState::Forgetting), "{at:?}");
         new.sync.pass().await.unwrap();
         assert!(work_of(&new, &pairing).await.is_none(), "{at:?}");
@@ -610,7 +623,7 @@ async fn a_reset_carries_the_ending_under_the_old_device_id() {
             Ok(found) => assert!(InviteEnd::decode(&found).is_ok(), "{at:?}: only the marker"),
             Err(error) => assert_eq!(error.failure(), StorageFailure::NotFound, "{at:?}"),
         }
-        let gone = ObjectPath::device_gone(group.store, ana.sync.device);
+        let gone = ObjectPath::device_gone(group.store, ana.sync.history.device);
         assert!(group.storage.read(&gone).await.is_ok(), "{at:?}: the gone marker");
         ana.database().close().await.unwrap();
         new.database().close().await.unwrap();
@@ -661,7 +674,7 @@ async fn a_pairing_claims_nothing_and_records_no_provider_access() {
     for _ in 0..2 {
         assert!(ana.database().current_claim().await.unwrap().is_none());
         assert_eq!(other_work(&ana).await, before);
-        ana.sync.end_add_device(pairing.id).await.unwrap();
+        ana.sync.invites().end_add_device(pairing.id).await.unwrap();
         ana.sync.pass().await.unwrap();
     }
     ana.database().close().await.unwrap();
@@ -691,12 +704,12 @@ async fn the_expiry_write_covers_pairings_and_wakes_at_the_earliest() {
     let first = started(&ana).await;
     group.clock.advance(Duration::from_secs(60));
     let second = started(&ana).await;
-    let now = ana.sync.clock.now();
+    let now = ana.sync.history.clock.now();
     let next = crate::sequence_sync::sequence_invites::expiry::expire(
         ana.database(),
         now,
-        &ana.sync.waits,
-        &ana.sync.state,
+        &ana.sync.history.waits,
+        &ana.sync.history.state,
     )
     .await
     .unwrap();
@@ -707,8 +720,8 @@ async fn the_expiry_write_covers_pairings_and_wakes_at_the_earliest() {
     let next = crate::sequence_sync::sequence_invites::expiry::expire(
         ana.database(),
         expires(&first),
-        &ana.sync.waits,
-        &ana.sync.state,
+        &ana.sync.history.waits,
+        &ana.sync.history.state,
     )
     .await
     .unwrap();

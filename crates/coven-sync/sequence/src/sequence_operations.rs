@@ -4,7 +4,7 @@ use crate::sequence_sync::OperationState;
 use crate::sequence_sync::{
     next_slot,
     snapshot_capture::{Capture, SnapshotArtifact, SnapshotRequest},
-    SequenceSync, Session,
+    Operations, Session,
 };
 use coven_crypto::{MemberIdentity, StoreKeyring};
 use coven_database::operation_kind;
@@ -31,7 +31,7 @@ pub(crate) enum Request {
     /// An approved join request's admission, with the member's own copy.
     Admission(ApprovedAdmission),
     Snapshot(SnapshotRequest),
-    Key(super::sequence_keys::KeyPreparation),
+    Key(super::key_preparation::KeyPreparation),
     /// One key copy this device's member owes a current member (§12.1).
     Copy(#[serde(with = "route")] KeyCopyPrefix),
 }
@@ -141,22 +141,16 @@ impl SequenceOperation {
     }
 }
 
-impl SequenceSync {
+impl Operations {
     /// Administrative requests retain their target across contention and reopening.
-    pub async fn administer(
-        self: &std::sync::Arc<Self>,
-        change: StoreChange,
-    ) -> Result<(), SyncError> {
+    pub async fn administer(&self, change: StoreChange) -> Result<(), SyncError> {
         self.administer_at(change).await.map(drop)
     }
 
     /// Administer `change`, answering the slot its entry landed at, or
     /// `None` when the applied state already had it. A store's creation
     /// lands at slot 1, though its key copy lands after it.
-    pub async fn administer_at(
-        self: &std::sync::Arc<Self>,
-        change: StoreChange,
-    ) -> Result<Option<Slot>, SyncError> {
+    pub async fn administer_at(&self, change: StoreChange) -> Result<Option<Slot>, SyncError> {
         // An admission carries its member's own copy, which only an approved
         // join request holds (§13.2).
         if matches!(change, StoreChange::AdmitMember { .. } | StoreChange::RecoverMember { .. }) {
@@ -169,20 +163,23 @@ impl SequenceSync {
     /// operations to their ends, as every new operation does first (§11.4).
     /// A storage setup a crash cut past its point of no return finishes a
     /// creation this way.
-    pub async fn settle_operations(self: &std::sync::Arc<Self>) -> Result<(), SyncError> {
+    pub async fn settle_operations(&self) -> Result<(), SyncError> {
         let owner = self.clone();
         let settling = async move {
-            let mut session = owner.session.lock().await;
-            let member =
-                owner.member.read()?.ok_or(coven_storage::StorageFailure::MemberKeysMissing)?;
-            let mut ring = owner.ring(&mut session, &member).await?;
-            owner.read_forward(&mut session, &mut ring, &member).await?;
-            owner.settle_open(&mut session, &mut ring, &member).await?;
+            let mut session = owner.history.lock().await;
+            let member = owner
+                .history
+                .member
+                .read()?
+                .ok_or(coven_storage::StorageFailure::MemberKeysMissing)?;
+            let mut ring = owner.sequence.ring(&mut session, &member).await?;
+            owner.sequence.read_forward(&mut session, &mut ring, &member).await?;
+            owner.sequence.settle_open(&mut session, &mut ring, &member).await?;
             owner.resume_administration(&mut session, &mut ring, &member).await
         };
         coven_foundation::task::spawn_completing(
             "settle operations",
-            self.database.bugs().clone(),
+            self.history.database.bugs().clone(),
             settling,
         )
         .await?
@@ -192,15 +189,18 @@ impl SequenceSync {
     /// and settle it (§10.3). Answers `StoreExists` once another device's
     /// bytes hold slot 1, and nothing when the creation is already
     /// published.
-    pub async fn publish_creation(self: &std::sync::Arc<Self>) -> Result<(), SyncError> {
+    pub async fn publish_creation(&self) -> Result<(), SyncError> {
         let owner = self.clone();
         let publishing = async move {
-            let mut session = owner.session.lock().await;
-            let member =
-                owner.member.read()?.ok_or(coven_storage::StorageFailure::MemberKeysMissing)?;
-            let mut ring = owner.ring(&mut session, &member).await?;
-            owner.read_forward(&mut session, &mut ring, &member).await?;
-            owner.settle_open(&mut session, &mut ring, &member).await?;
+            let mut session = owner.history.lock().await;
+            let member = owner
+                .history
+                .member
+                .read()?
+                .ok_or(coven_storage::StorageFailure::MemberKeysMissing)?;
+            let mut ring = owner.sequence.ring(&mut session, &member).await?;
+            owner.sequence.read_forward(&mut session, &mut ring, &member).await?;
+            owner.sequence.settle_open(&mut session, &mut ring, &member).await?;
             let Some(id) = owner
                 .journaled(|request| {
                     matches!(request, Request::Change(StoreChange::CreateStore { .. }))
@@ -209,7 +209,7 @@ impl SequenceSync {
             else {
                 return Ok(());
             };
-            owner.retry_operation(id).await?;
+            owner.history.retry_operation(id).await?;
             owner
                 .run_administration(&mut session, &mut ring, &member, id)
                 .await
@@ -218,7 +218,7 @@ impl SequenceSync {
         };
         coven_foundation::task::spawn_completing(
             "publish a store's creation",
-            self.database.bugs().clone(),
+            self.history.database.bugs().clone(),
             publishing,
         )
         .await?
@@ -228,7 +228,7 @@ impl SequenceSync {
     /// binds the member's current pair (§13). `replaces` names this member's
     /// earlier installation that a reset supersedes.
     pub async fn register_device(
-        self: &std::sync::Arc<Self>,
+        &self,
         name: String,
         replaces: Option<coven_foundation::id_source::DeviceId>,
     ) -> Result<(), SyncError> {
@@ -236,17 +236,14 @@ impl SequenceSync {
     }
 
     /// Capture the counted audience prefix, upload it, then claim its announcement.
-    pub async fn snapshot(
-        self: &std::sync::Arc<Self>,
-        audience: Audience,
-    ) -> Result<Slot, SyncError> {
+    pub async fn snapshot(&self, audience: Audience) -> Result<Slot, SyncError> {
         self.submit(Request::Snapshot(SnapshotRequest { audience, purpose: Purpose::Ordinary }))
             .await
             .map(|slot| slot.expect("snapshot completion has a counted announcement"))
     }
 
     /// Publish a prepared reset and activate it through the same operation journal.
-    pub async fn reset(self: &std::sync::Arc<Self>, audience: Audience) -> Result<(), SyncError> {
+    pub async fn reset(&self, audience: Audience) -> Result<(), SyncError> {
         self.submit(Request::Snapshot(SnapshotRequest { audience, purpose: Purpose::Reset }))
             .await
             .map(drop)
@@ -254,11 +251,7 @@ impl SequenceSync {
 
     /// Publish the captured breaking migration and activate its audience version.
     #[cfg(any(test, feature = "test-utils"))]
-    pub async fn raise_schema(
-        self: &std::sync::Arc<Self>,
-        audience: Audience,
-        version: u32,
-    ) -> Result<(), SyncError> {
+    pub async fn raise_schema(&self, audience: Audience, version: u32) -> Result<(), SyncError> {
         self.submit(Request::Snapshot(SnapshotRequest {
             audience,
             purpose: Purpose::Raise(version),
@@ -267,30 +260,31 @@ impl SequenceSync {
         .map(drop)
     }
 
-    pub(super) async fn submit(
-        self: &std::sync::Arc<Self>,
-        request: Request,
-    ) -> Result<Option<Slot>, SyncError> {
+    pub(super) async fn submit(&self, request: Request) -> Result<Option<Slot>, SyncError> {
         let owner = self.clone();
         // The owned task survives cancellation of the app's waiter, including
         // requests that the provider cannot cancel once sent.
         let submitting = async move {
-            let mut session = owner.session.lock().await;
-            let member =
-                owner.member.read()?.ok_or(coven_storage::StorageFailure::MemberKeysMissing)?;
-            let mut ring = owner.ring(&mut session, &member).await?;
-            owner.read_forward(&mut session, &mut ring, &member).await?;
-            owner.settle_open(&mut session, &mut ring, &member).await?;
+            let mut session = owner.history.lock().await;
+            let member = owner
+                .history
+                .member
+                .read()?
+                .ok_or(coven_storage::StorageFailure::MemberKeysMissing)?;
+            let mut ring = owner.sequence.ring(&mut session, &member).await?;
+            owner.sequence.read_forward(&mut session, &mut ring, &member).await?;
+            owner.sequence.settle_open(&mut session, &mut ring, &member).await?;
             owner.resume_administration(&mut session, &mut ring, &member).await?;
             if let Request::Change(StoreChange::AddDevice { .. }) = &request {
                 super::sequence_bootstrap::restorable(
-                    owner.admission(&session, &member),
+                    owner.sequence.admission(&session, &member),
                     &member,
-                    &session.history.state,
+                    &session.history().state,
                 )?;
                 // A registration journaled before a restart has just ended:
                 // landed, this device is registered and needs no other.
-                if session.history.state.device_acts_for(&owner.device, &member.member()) {
+                if session.history().state.device_acts_for(&owner.history.device, &member.member())
+                {
                     return Ok(None);
                 }
             }
@@ -300,7 +294,7 @@ impl SequenceSync {
             // the first's open claim, and a claimed entry is final (§11.4).
             let ran = match owner.journaled(|journaled| journaled.carries(&request)).await? {
                 Some(id) => {
-                    owner.retry_operation(id).await?;
+                    owner.history.retry_operation(id).await?;
                     owner.run_administration(&mut session, &mut ring, &member, id).await
                 }
                 None => {
@@ -319,7 +313,7 @@ impl SequenceSync {
         };
         coven_foundation::task::spawn_completing(
             "submit an operation",
-            self.database.bugs().clone(),
+            self.history.database.bugs().clone(),
             submitting,
         )
         .await?
@@ -335,7 +329,7 @@ impl SequenceSync {
             request,
             progress: OperationProgress::Running(OperationStep::Preparing),
         };
-        Ok(self.database.start_operation(work.journaled(started_by)?).await?)
+        Ok(self.history.database.start_operation(work.journaled(started_by)?).await?)
     }
 
     pub(crate) async fn start_request(
@@ -359,7 +353,12 @@ impl SequenceSync {
         member: &MemberIdentity,
         claim: u64,
     ) -> SlotHeader {
-        SlotHeader { device: self.device, claim, author: member.member(), after: session.through }
+        SlotHeader {
+            device: self.history.device,
+            claim,
+            author: member.member(),
+            after: session.through(),
+        }
     }
 
     /// Whether `request` still has work to claim, or the applied history's
@@ -374,22 +373,22 @@ impl SequenceSync {
         Ok(match request {
             Request::Key(_) => unreachable!("key preparation supplies its public commitment first"),
             Request::Change(change) => session
-                .history
+                .history()
                 .validate(
                     &self.operation_header(session, member, 1),
-                    next_slot(session.through)?,
+                    next_slot(session.through())?,
                     change,
                 )
                 .map(|effect| effect.is_some()),
             Request::Admission(admission) => session
-                .history
+                .history()
                 .validate(
                     &self.operation_header(session, member, 1),
-                    next_slot(session.through)?,
+                    next_slot(session.through())?,
                     &admission.change,
                 )
                 .map(|effect| effect.is_some()),
-            Request::Copy(route) => Ok(session.history.copy_wanted(route, member.member())),
+            Request::Copy(route) => Ok(session.history().copy_wanted(route, member.member())),
             Request::Snapshot(request) => self.validate_snapshot(session, member, request),
         })
     }
@@ -406,13 +405,15 @@ impl SequenceSync {
         // deletion applied finds nothing to claim, and adopts that
         // state as it would an established version (§15.9, §18.3).
         if matches!(request.purpose, Purpose::Raise(_))
-            && session.history.state.deleted(&request.audience)
+            && session.history().state.deleted(&request.audience)
         {
             return Ok(false);
         }
-        let state = &session.history.state;
+        let state = &session.history().state;
         let author = member.member();
-        if state.active_member(&author).is_none() || !state.device_acts_for(&self.device, &author) {
+        if state.active_member(&author).is_none()
+            || !state.device_acts_for(&self.history.device, &author)
+        {
             return Err(OperationRejection::NotAllowed);
         }
         // A snapshot of a gone circle meets a gone target, as every
@@ -434,7 +435,7 @@ impl SequenceSync {
         // A raise that finds its version established adopts that
         // state and claims nothing (§18.3).
         if let Purpose::Raise(version) = request.purpose {
-            return Ok(session.history.state.reached(&request.audience) < version);
+            return Ok(session.history().state.reached(&request.audience) < version);
         }
         Ok(true)
     }
@@ -444,7 +445,7 @@ impl SequenceSync {
         &self,
         carries: impl Fn(&Request) -> bool,
     ) -> Result<Option<OperationId>, SyncError> {
-        for record in self.database.operations().await? {
+        for record in self.history.database.operations().await? {
             if record.kind == operation_kind::SEQUENCE
                 && carries(&serde_json::from_slice::<SequenceOperation>(&record.data)?.request)
             {
@@ -466,7 +467,7 @@ impl SequenceSync {
         match result {
             Ok(()) => Ok(()),
             Err(error) => {
-                self.state.check()?;
+                self.history.state.check()?;
                 if self.journaled(carries).await?.is_some() {
                     Ok(())
                 } else {
@@ -482,12 +483,12 @@ impl SequenceSync {
         ring: &mut StoreKeyring,
         member: &MemberIdentity,
     ) -> Result<(), SyncError> {
-        let records = self.database.operations().await?;
-        self.waits.retain_operations(&records.iter().map(|r| r.id).collect());
+        let records = self.history.database.operations().await?;
+        self.history.waits.retain_operations(&records.iter().map(|r| r.id).collect());
         for record in records {
             if record.kind == operation_kind::SEQUENCE
                 && !parent_owned(&record)
-                && self.operation_ready(&record, ring).await?
+                && self.history.operation_ready(&record, ring).await?
             {
                 // Its outcome is the journal's to keep: one the app's write
                 // journaled is listed until the app acknowledges it (§11.4).
@@ -505,30 +506,31 @@ impl SequenceSync {
         member: &MemberIdentity,
         id: OperationId,
     ) -> Result<EntryOutcome, SyncError> {
-        let record = self.database.operation(id).await?.ok_or(SyncError::NotPending(id))?;
+        let record = self.history.database.operation(id).await?.ok_or(SyncError::NotPending(id))?;
         if parent_owned(&record) {
             // The parent records the failure and owns its retry scope (§11.4).
             return self.advance_administration(session, ring, member, id).await;
         }
-        let scope = self.waits.begin_attempt(id);
+        let scope = self.history.waits.begin_attempt(id);
         let result = coven_database::in_commit_scope(
             scope,
             self.advance_administration(session, ring, member, id),
         )
         .await;
         if let Err(error) = &result {
-            if let Some(record) = self.database.operation(id).await? {
+            if let Some(record) = self.history.database.operation(id).await? {
                 let work: SequenceOperation = serde_json::from_slice(&record.data)?;
-                self.record_operation_error(
-                    id,
-                    work.kind(),
-                    crate::sequence_sync::OperationFailure::Returned(error),
-                    ring,
-                )
-                .await?;
+                self.history
+                    .record_operation_error(
+                        id,
+                        work.kind(),
+                        crate::sequence_sync::OperationFailure::Returned(error),
+                        ring,
+                    )
+                    .await?;
             }
         } else {
-            self.waits.operation_advanced(id);
+            self.history.waits.operation_advanced(id);
         }
         result
     }
@@ -542,6 +544,7 @@ impl SequenceSync {
     ) -> Result<EntryOutcome, SyncError> {
         loop {
             let record = self
+                .history
                 .database
                 .operation(id)
                 .await?
@@ -576,7 +579,7 @@ impl SequenceSync {
                 self.prepare_audience_key(session, ring, member, &record, target).await?;
                 continue;
             }
-            if let Some(claim) = self.database.current_claim().await? {
+            if let Some(claim) = self.history.database.current_claim().await? {
                 if claim.work != ClaimWork::Operation(id) {
                     return Err(coven_database::DbError::ClaimPending.into());
                 }
@@ -604,7 +607,8 @@ impl SequenceSync {
                             }
                             _ => unreachable!("a publication step owns each claim"),
                         };
-                        self.database
+                        self.history
+                            .database
                             .finish_claim(Some(
                                 SequenceOperation {
                                     request,
@@ -632,9 +636,9 @@ impl SequenceSync {
                             .slot_number()
                             .expect("slot")
                             .get()
-                            > session.through
+                            > session.through()
                         {
-                            match self.read_forward(session, ring, member).await {
+                            match self.sequence.read_forward(session, ring, member).await {
                                 Ok(())
                                 | Err(
                                     SyncError::Removed(_) | SyncError::MemberKeysReplaced { .. },
@@ -648,6 +652,7 @@ impl SequenceSync {
                     }
                     ClaimSettlement::DeviceIdInUse => {
                         return Err(self
+                            .history
                             .stop_copy(coven_sync_base::DeviceIdEvidence::UnattemptedSlot {
                                 slot: claim
                                     .attempts
@@ -672,7 +677,8 @@ impl SequenceSync {
                 Ok(false) => {
                     self.abandon_settled_claim(id).await?;
                     self.undo_step(&step).await?;
-                    self.database
+                    self.history
+                        .database
                         .advance_operation(
                             SequenceOperation {
                                 request,
@@ -684,7 +690,8 @@ impl SequenceSync {
                     continue;
                 }
                 Err(reason) => {
-                    self.database
+                    self.history
+                        .database
                         .advance_operation(
                             SequenceOperation {
                                 request,
@@ -704,24 +711,24 @@ impl SequenceSync {
                     // An admission carries its copies in its own slot.
                     Request::Admission(_) => OperationStep::Claiming,
                     Request::Change(change) => {
-                        match required_copies(&session.history, ring, change, member.member())
+                        match required_copies(&session.history(), ring, change, member.member())
                             .into_iter()
-                            .find(|route| !session.history.has_copy(route))
+                            .find(|route| !session.history().has_copy(route))
                         {
                             Some(route) => OperationStep::Copy(route),
                             None => OperationStep::Claiming,
                         }
                     }
                     Request::Snapshot(request) => {
-                        let number = self.database.reserve_snapshot_number().await?.get();
+                        let number = self.history.database.reserve_snapshot_number().await?.get();
                         OperationStep::Capturing(Capture {
                             id: coven_format::admin::SnapshotId {
                                 audience: request.audience.clone(),
-                                device: self.device,
+                                device: self.history.device,
                                 number,
                             },
                             purpose: request.purpose,
-                            key: session.history.sending_key(
+                            key: session.history().sending_key(
                                 ring,
                                 member.member(),
                                 &request.audience,
@@ -730,7 +737,8 @@ impl SequenceSync {
                         })
                     }
                 };
-                self.database
+                self.history
+                    .database
                     .advance_operation(
                         SequenceOperation { request, progress: OperationProgress::Running(step) }
                             .update(&record)?,
@@ -766,11 +774,12 @@ impl SequenceSync {
                     let update = SequenceOperation { request, progress }.update(&record)?;
                     match captured {
                         Some((name, size)) => {
-                            self.database
+                            self.history
+                                .database
                                 .advance_operation_counting_capture(update, name, size)
                                 .await?
                         }
-                        None => self.database.advance_operation(update).await?,
+                        None => self.history.database.advance_operation(update).await?,
                     }
                 }
                 OperationStep::Uploading(artifact) => {
@@ -778,12 +787,13 @@ impl SequenceSync {
                 }
                 OperationStep::Announcing(ref artifact)
                 | OperationStep::Activating { ref artifact, .. }
-                    if !session.history.preparation_current(&artifact.announcement()) =>
+                    if !session.history().preparation_current(&artifact.announcement()) =>
                 {
                     // No activation has landed. Its counted announcement
                     // remains history while its unusable body is reclaimed.
                     self.undo_step(&step).await?;
-                    self.database
+                    self.history
+                        .database
                         .advance_operation(
                             SequenceOperation {
                                 request,
@@ -812,7 +822,7 @@ impl SequenceSync {
     ) -> Result<EntryOutcome, SyncError> {
         if !parent_owned(record) {
             let listed = kind.listed_outcome(outcome.clone())?;
-            self.database.finish_operation_with_outcome(record.id, listed).await?;
+            self.history.database.finish_operation_with_outcome(record.id, listed).await?;
         }
         Ok(outcome)
     }
@@ -825,57 +835,6 @@ impl SequenceSync {
 pub fn change_operation(change: StoreChange) -> Result<(NewOperation, String), SyncError> {
     let operation = SequenceOperation::change(change);
     Ok((operation.journaled("record_change")?, operation.kind().listed()))
-}
-
-#[cfg(test)]
-impl SequenceSync {
-    /// Run one of the app's journal steps in a write of its own, then a
-    /// pass, and return the operation's outcome as `coven_operations` lists
-    /// it, read as `O`, the outcome type of its kind; `None` when the step
-    /// journaled nothing.
-    pub(crate) async fn journal_and_pass<O: coven_database::types::FromSql + Send + 'static>(
-        &self,
-        step: impl FnOnce(&coven_database::SqlContext<'_, '_>) -> Result<Option<OperationId>, SyncError>
-            + Send
-            + 'static,
-    ) -> Result<Option<O>, SyncError> {
-        let journaled = self.database.write_as(move |sql| step(&sql)).await?;
-        let Some(id) = journaled else {
-            return Ok(None);
-        };
-        self.pass().await?;
-        let outcome = self
-            .database
-            .read(move |sql| {
-                Ok::<_, coven_database::DbError>(sql.query_row(
-                    "SELECT outcome FROM coven_operations WHERE operation=?1",
-                    [id.0],
-                    |row| row.get::<_, O>(0),
-                )?)
-            })
-            .await?;
-        Ok(Some(outcome))
-    }
-
-    /// Make a circle as the app's write step does, and run the pass that
-    /// lands it, returning its rejection as the error.
-    pub(crate) async fn create_circle(
-        &self,
-        name: String,
-    ) -> Result<coven_foundation::id_source::CircleId, SyncError> {
-        let steps = self.operation_steps();
-        let (sender, receiver) = tokio::sync::oneshot::channel();
-        let outcome: coven_sync_base::FreshChangeOutcome = self
-            .journal_and_pass(move |sql| {
-                let (circle, operation) = steps.create_circle(sql, name)?;
-                sender.send(circle).expect("the caller waits");
-                Ok(Some(operation))
-            })
-            .await?
-            .expect("making a circle always journals");
-        outcome.settled()?;
-        Ok(receiver.await.expect("the step sent the circle"))
-    }
 }
 
 fn parent_owned(record: &OperationRecord) -> bool {

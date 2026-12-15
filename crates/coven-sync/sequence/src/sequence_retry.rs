@@ -1,5 +1,5 @@
 //! Operation waits use their own prerequisites and persisted retry deadlines.
-use crate::sequence_sync::SequenceSync;
+use crate::sequence_sync::SequenceHistory;
 use coven_crypto::StoreKeyring;
 use coven_database::{Journal, OperationId, OperationRecord, RetrySubject};
 use coven_sync_base::{PendingReason, PendingRecord, PendingSubject, Retry, SyncError};
@@ -45,18 +45,7 @@ fn clear_for_retry(journal: &Journal<'_>, id: OperationId) -> Result<(), SyncErr
     Ok(())
 }
 
-impl SequenceSync {
-    /// Retry an operation and run a pass, as the app's retry does through a
-    /// write.
-    #[cfg(test)]
-    pub(crate) async fn retry_pending_operation(
-        &self,
-        id: OperationId,
-    ) -> Result<coven_sync_base::SequenceStatus, SyncError> {
-        self.retry_operation(id).await?;
-        self.pass().await
-    }
-
+impl SequenceHistory {
     /// Make an operation due now, in a write of its own, for a call that
     /// goes on to run it.
     pub(crate) async fn retry_operation(&self, id: OperationId) -> Result<(), SyncError> {

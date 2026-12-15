@@ -13,7 +13,11 @@ use std::{
 
 /// The approval waits of `sync`'s installation.
 fn approval(sync: &crate::SequenceSync) -> ApprovalWaits {
-    ApprovalWaits::new(sync.database.clone(), sync.waits.clone(), sync.clock.clone())
+    ApprovalWaits::new(
+        sync.history.database.clone(),
+        sync.history.waits.clone(),
+        sync.history.clock.clone(),
+    )
 }
 
 fn clocks(provider: SystemTime, deleting: SystemTime) -> Group {
@@ -33,7 +37,7 @@ async fn waiting(group: &Group) -> (Device, JoiningDevice) {
     let invitation = invite(&ana).await;
     let mut carol = join(group, invitation.shown_code(), "Carol's phone").await;
     assert_eq!(
-        carol.device.sync.join_outcome(&mut carol.request).await.unwrap(),
+        carol.device.sync.invites().join_outcome(&mut carol.request).await.unwrap(),
         JoinOutcome::Waiting
     );
     (ana, carol)
@@ -56,13 +60,14 @@ async fn floor(group: &Group, ana: &Device) -> FloorObject {
 async fn retained_prefix(group: &Group, ana: &Device) {
     while ana.database().applied_slot().await.unwrap() < 12 {
         ana.sync
+            .operations()
             .administer(StoreChange::RenameStore {
                 name: format!("Household {}", ana.database().applied_slot().await.unwrap() + 1),
             })
             .await
             .unwrap();
     }
-    ana.sync.snapshot(Audience::Store).await.unwrap();
+    ana.sync.operations().snapshot(Audience::Store).await.unwrap();
     ana.sync.pass().await.unwrap();
     assert!(group
         .storage
@@ -82,7 +87,7 @@ async fn approved_with_retention(
 ) -> coven_sync_base::test_support::LeanCase {
     let group = clocks(provider, deleting);
     let (ana, mut carol) = waiting(&group).await;
-    let scanned = carol.device.sync.session.lock().await.scanned;
+    let scanned = carol.device.sync.history.lock().await.scanned();
     retained_prefix(&group, &ana).await;
     let request = listed(&ana).await.remove(0).shown_request().cloned().unwrap();
     if !deleted_copy {
@@ -90,14 +95,14 @@ async fn approved_with_retention(
         // provider's time none is, so Carol's copies stay in the sequence.
         group.clock.set(provider);
     }
-    ana.sync.approve_join_request(&request).await.unwrap();
+    ana.sync.invites().approve_join_request(&request).await.unwrap();
     group.clock.set(deleting);
     let copies: Vec<_> = ana
         .sync
-        .session
+        .history
         .lock()
         .await
-        .history
+        .history()
         .copies
         .iter()
         .filter(|copy| {
@@ -107,7 +112,7 @@ async fn approved_with_retention(
         .collect();
     assert!(!copies.is_empty());
     if deleted_copy {
-        ana.sync.snapshot(Audience::Store).await.unwrap();
+        ana.sync.operations().snapshot(Audience::Store).await.unwrap();
         ana.sync.pass().await.unwrap();
     }
     let current = floor(&group, &ana).await;
@@ -127,8 +132,8 @@ async fn approved_with_retention(
             deleted_copy
         );
     }
-    assert!(!carol.request.pending(carol.device.sync.storage.as_ref()).await.unwrap());
-    let outcome = carol.device.sync.join_outcome(&mut carol.request).await.unwrap();
+    assert!(!carol.request.pending(carol.device.sync.history.storage.as_ref()).await.unwrap());
+    let outcome = carol.device.sync.invites().join_outcome(&mut carol.request).await.unwrap();
     assert_eq!(outcome, JoinOutcome::Admitted);
     let input = serde_json::json!({"kind":"joinScan", "first":current.header.first.get(),
         "head":ana.database().applied_slot().await.unwrap(), "captured_at":current.header.at,
@@ -137,7 +142,7 @@ async fn approved_with_retention(
     // The admission registered Carol's phone; it registers nothing itself.
     carol.device.sync.pass().await.unwrap();
     let state = carol.device.database().store_state().await.unwrap();
-    assert!(state.devices.contains_key(&carol.device.sync.device));
+    assert!(state.devices.contains_key(&carol.device.sync.history.device));
     for device in [&ana, &carol.device] {
         device.database().close().await.unwrap();
     }
@@ -155,7 +160,7 @@ async fn provider_time_in_1970_does_not_decline_an_approved_joiner() {
 #[tokio::test]
 async fn a_fast_deleting_clock_does_not_decline_an_approved_joiner() {
     let now = UNIX_EPOCH + Duration::from_secs(1_790_000_000);
-    let fast = now + crate::sequence_sync::sequence_retention::GRACE + Duration::from_secs(1);
+    let fast = now + coven_sync_base::GRACE + Duration::from_secs(1);
     for deleted_copy in [false, true] {
         approved_with_retention(now, fast, deleted_copy).await;
     }
@@ -176,12 +181,12 @@ async fn join_scan_retention_matches_lean() {
 async fn declined_with_retention() -> coven_sync_base::test_support::LeanCase {
     let group = clocks(UNIX_EPOCH, UNIX_EPOCH + Duration::from_secs(1_790_000_000));
     let (ana, mut carol) = waiting(&group).await;
-    let scanned = carol.device.sync.session.lock().await.scanned;
+    let scanned = carol.device.sync.history.lock().await.scanned();
     retained_prefix(&group, &ana).await;
     let request = listed(&ana).await.remove(0).shown_request().cloned().unwrap();
-    ana.sync.decline_join_request(&request).await.unwrap();
+    ana.sync.invites().decline_join_request(&request).await.unwrap();
     // Read the deleted request before the next pass takes back provider access.
-    let outcome = carol.device.sync.join_outcome(&mut carol.request).await.unwrap();
+    let outcome = carol.device.sync.invites().join_outcome(&mut carol.request).await.unwrap();
     assert_eq!(outcome, JoinOutcome::Declined);
     let current = floor(&group, &ana).await;
     let input = serde_json::json!({"kind":"joinScan", "first":current.header.first.get(),
@@ -204,7 +209,7 @@ async fn losing_access(
     failure: coven_storage::StorageFailure,
 ) -> coven_sync_base::test_support::LeanCase {
     let (ana, mut carol) = waiting(group).await;
-    let scanned = carol.device.sync.session.lock().await.scanned;
+    let scanned = carol.device.sync.history.lock().await.scanned();
     let current = floor(group, &ana).await;
     group
         .storage
@@ -213,7 +218,7 @@ async fn losing_access(
             ..coven_storage::test_utils::Faults::none()
         })
         .await;
-    let outcome = carol.device.sync.join_outcome(&mut carol.request).await.unwrap();
+    let outcome = carol.device.sync.invites().join_outcome(&mut carol.request).await.unwrap();
     assert_eq!(outcome, JoinOutcome::Declined);
     let input = serde_json::json!({"kind":"joinScan", "first":current.header.first.get(),
         "head":ana.database().applied_slot().await.unwrap(), "captured_at":current.header.at,
@@ -263,7 +268,7 @@ async fn a_rejected_oauth_sign_in_is_no_lost_access() {
             ..coven_storage::test_utils::Faults::none()
         })
         .await;
-    assert!(carol.device.sync.join_outcome(&mut carol.request).await.is_err());
+    assert!(carol.device.sync.invites().join_outcome(&mut carol.request).await.is_err());
     for device in [&ana, &carol.device] {
         device.database().close().await.unwrap();
     }
@@ -290,7 +295,7 @@ async fn a_real_decline_still_reports_declined_after_retention() {
 async fn retention_between_the_miss_and_floor_read_cannot_end_an_approved_join() {
     let group = clocks(UNIX_EPOCH, UNIX_EPOCH + Duration::from_secs(1_790_000_000));
     let (ana, mut carol) = waiting(&group).await;
-    let scanned = carol.device.sync.session.lock().await.scanned;
+    let scanned = carol.device.sync.history.lock().await.scanned();
     let (missed, miss) = tokio::sync::oneshot::channel();
     let (resume, held) = tokio::sync::oneshot::channel();
     carol
@@ -298,12 +303,13 @@ async fn retention_between_the_miss_and_floor_read_cannot_end_an_approved_join()
         .storage
         .hold_next_read(ObjectPath::slot(group.store, scanned.into()), missed, held)
         .await;
-    let polling = async { carol.device.sync.join_outcome(&mut carol.request).await.unwrap() };
+    let polling =
+        async { carol.device.sync.invites().join_outcome(&mut carol.request).await.unwrap() };
     let retention = async {
         miss.await.unwrap();
         retained_prefix(&group, &ana).await;
         let request = listed(&ana).await.remove(0).shown_request().cloned().unwrap();
-        ana.sync.approve_join_request(&request).await.unwrap();
+        ana.sync.invites().approve_join_request(&request).await.unwrap();
         let (observed, floor_read) = tokio::sync::oneshot::channel();
         let (resume_floor, held_floor) = tokio::sync::oneshot::channel();
         carol
@@ -315,7 +321,7 @@ async fn retention_between_the_miss_and_floor_read_cannot_end_an_approved_join()
         floor_read.await.unwrap();
         // The first floor lacks the copy. Before that reply reaches the
         // joiner, a second floor captures it and deletes its sequence slot.
-        ana.sync.snapshot(Audience::Store).await.unwrap();
+        ana.sync.operations().snapshot(Audience::Store).await.unwrap();
         ana.sync.pass().await.unwrap();
         resume_floor.send(()).unwrap();
     };
@@ -333,7 +339,7 @@ async fn retention_between_the_miss_and_floor_read_cannot_end_an_approved_join()
 async fn a_joiner_whose_request_disappears_reads_forward_before_concluding() {
     let group = clocks(UNIX_EPOCH, UNIX_EPOCH);
     let (ana, mut carol) = waiting(&group).await;
-    let scanned = carol.device.sync.session.lock().await.scanned;
+    let scanned = carol.device.sync.history.lock().await.scanned();
     let (missed, miss) = tokio::sync::oneshot::channel();
     let (resume, held) = tokio::sync::oneshot::channel();
     carol
@@ -341,12 +347,13 @@ async fn a_joiner_whose_request_disappears_reads_forward_before_concluding() {
         .storage
         .hold_next_read(ObjectPath::slot(group.store, scanned.into()), missed, held)
         .await;
-    let polling = async { carol.device.sync.join_outcome(&mut carol.request).await.unwrap() };
+    let polling =
+        async { carol.device.sync.invites().join_outcome(&mut carol.request).await.unwrap() };
     let approval = async {
         miss.await.unwrap();
         ana.sync.pass().await.unwrap();
         let request = listed(&ana).await.remove(0).shown_request().cloned().unwrap();
-        ana.sync.approve_join_request(&request).await.unwrap();
+        ana.sync.invites().approve_join_request(&request).await.unwrap();
         resume.send(()).unwrap();
     };
     let (outcome, ()) = tokio::join!(polling, approval);
@@ -362,7 +369,7 @@ async fn a_failed_scan_does_not_advance_past_the_keys_it_could_not_keep() {
     let (ana, mut carol) = waiting(&group).await;
     ana.sync.pass().await.unwrap();
     let request = listed(&ana).await.remove(0).shown_request().cloned().unwrap();
-    ana.sync.approve_join_request(&request).await.unwrap();
+    ana.sync.invites().approve_join_request(&request).await.unwrap();
     let binding = ana.database().applied_slot().await.unwrap();
     carol
         .device
@@ -376,13 +383,13 @@ async fn a_failed_scan_does_not_advance_past_the_keys_it_could_not_keep() {
             ..coven_storage::test_utils::Faults::none()
         })
         .await;
-    let scanned = carol.device.sync.session.lock().await.scanned;
-    assert!(matches!(carol.device.sync.join_outcome(&mut carol.request).await,
+    let scanned = carol.device.sync.history.lock().await.scanned();
+    assert!(matches!(carol.device.sync.invites().join_outcome(&mut carol.request).await,
         Err(coven_sync_base::SyncError::Storage(error)) if error.failure() == coven_storage::StorageFailure::Network));
-    assert_eq!(carol.device.sync.session.lock().await.scanned, scanned);
+    assert_eq!(carol.device.sync.history.lock().await.scanned(), scanned);
     carol.device.storage.set_faults(coven_storage::test_utils::Faults::none()).await;
     assert_eq!(
-        carol.device.sync.join_outcome(&mut carol.request).await.unwrap(),
+        carol.device.sync.invites().join_outcome(&mut carol.request).await.unwrap(),
         JoinOutcome::Admitted
     );
     for device in [&ana, &carol.device] {
@@ -399,12 +406,12 @@ async fn a_failed_first_load_keeps_the_scans_keys() {
     let (ana, mut carol) = waiting(&group).await;
     ana.sync.pass().await.unwrap();
     let request = listed(&ana).await.remove(0).shown_request().cloned().unwrap();
-    ana.sync.approve_join_request(&request).await.unwrap();
+    ana.sync.invites().approve_join_request(&request).await.unwrap();
     assert_eq!(
-        carol.device.sync.join_outcome(&mut carol.request).await.unwrap(),
+        carol.device.sync.invites().join_outcome(&mut carol.request).await.unwrap(),
         JoinOutcome::Admitted
     );
-    assert!(carol.device.sync.keys.read().unwrap().is_some());
+    assert!(carol.device.sync.history.keys.read().unwrap().is_some());
     carol
         .device
         .storage
@@ -421,11 +428,11 @@ async fn a_failed_first_load_keeps_the_scans_keys() {
         matches!(carol.device.sync.pass().await, Err(coven_sync_base::SyncError::Storage(error))
         if error.failure() == coven_storage::StorageFailure::Network)
     );
-    assert!(carol.device.sync.keys.read().unwrap().is_some());
+    assert!(carol.device.sync.history.keys.read().unwrap().is_some());
     carol.device.storage.set_faults(coven_storage::test_utils::Faults::none()).await;
     carol.device.sync.pass().await.unwrap();
     let state = carol.device.database().store_state().await.unwrap();
-    assert!(state.devices.contains_key(&carol.device.sync.device));
+    assert!(state.devices.contains_key(&carol.device.sync.history.device));
     for device in [&ana, &carol.device] {
         device.database().close().await.unwrap();
     }
@@ -438,18 +445,22 @@ async fn a_failed_first_load_keeps_the_scans_keys() {
 async fn a_routing_scan_records_no_applied_slot() {
     let group = Group::shared();
     let (ana, mut carol) = waiting(&group).await;
-    let before = carol.device.sync.session.lock().await.scanned;
+    let before = carol.device.sync.history.lock().await.scanned();
     for name in ["Family", "Home"] {
-        ana.sync.administer(StoreChange::RenameStore { name: name.into() }).await.unwrap();
+        ana.sync
+            .operations()
+            .administer(StoreChange::RenameStore { name: name.into() })
+            .await
+            .unwrap();
     }
     assert_eq!(
-        carol.device.sync.join_outcome(&mut carol.request).await.unwrap(),
+        carol.device.sync.invites().join_outcome(&mut carol.request).await.unwrap(),
         JoinOutcome::Waiting
     );
-    let scanned = carol.device.sync.session.lock().await.scanned;
+    let scanned = carol.device.sync.history.lock().await.scanned();
     assert!(scanned > before, "the scan read the slots written while the request waited");
     assert_eq!(carol.device.database().applied_slot().await.unwrap(), 0);
-    assert!(carol.device.sync.keys.read().unwrap().is_none());
+    assert!(carol.device.sync.history.keys.read().unwrap().is_none());
     for device in [&ana, &carol.device] {
         device.database().close().await.unwrap();
     }
@@ -606,7 +617,9 @@ async fn a_provider_cooldown_holds_the_check_a_guard_would_make() {
     let (ana, carol) = waiting(&group).await;
     let sync = &carol.device.sync;
     let (last, _) = backed_off(&group, &carol).await;
-    coven_storage::Cooldown::record(sync.waits.as_ref(), Duration::from_secs(600)).await.unwrap();
+    coven_storage::Cooldown::record(sync.history.waits.as_ref(), Duration::from_secs(600))
+        .await
+        .unwrap();
     let often = coven_sync_base::SyncOften::new();
     let _guard = often.hold(Duration::from_secs(5));
     let parks = coven_sync_base::Parks::new();
@@ -653,9 +666,9 @@ async fn an_admitted_joiner_starts_from_a_fresh_snapshot_without_waiting_for_gra
         ana.sync.pass().await.unwrap();
     }
     let request = listed(&ana).await.remove(0).shown_request().cloned().unwrap();
-    ana.sync.approve_join_request(&request).await.unwrap();
-    let announced = ana.sync.snapshot(Audience::Store).await.unwrap();
-    let covers = ana.sync.session.lock().await.history.announcements[&announced].covers;
+    ana.sync.invites().approve_join_request(&request).await.unwrap();
+    let announced = ana.sync.operations().snapshot(Audience::Store).await.unwrap();
+    let covers = ana.sync.history.lock().await.history().announcements[&announced].covers;
     insert(ana.database(), "d", "after the snapshot").await;
     ana.sync.pass().await.unwrap();
     let current = floor(&group, &ana).await;
@@ -663,7 +676,7 @@ async fn an_admitted_joiner_starts_from_a_fresh_snapshot_without_waiting_for_gra
     assert_eq!(current.header.snapshots, [announced]);
     let before = carol.device.storage.request_trace().len();
     assert_eq!(
-        carol.device.sync.join_outcome(&mut carol.request).await.unwrap(),
+        carol.device.sync.invites().join_outcome(&mut carol.request).await.unwrap(),
         JoinOutcome::Admitted
     );
     // The store the join publishes loads in its first pass.
@@ -703,7 +716,7 @@ async fn a_store_whose_history_binds_its_pair_nowhere_stops_not_admitted() {
             Err(coven_sync_base::SyncError::Removed(coven_database::Removal::NeverAdmitted))
         ));
         assert!(matches!(
-            &*carol.sync.state.subscribe().borrow(),
+            &*carol.sync.history.state.subscribe().borrow(),
             coven_sync_base::SequenceStatus::Stopped(coven_sync_base::SyncFailure::Removed(
                 coven_database::Removal::NeverAdmitted
             ))

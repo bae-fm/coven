@@ -18,16 +18,16 @@ async fn reset_loads_the_announced_body_and_retains_later_eligible_writes() {
     let ben = group.device(2).await;
     group.create(&ana).await;
     group.admit(&ana, &ben).await;
-    insert(&ana.sync.database, "a", "before reset").await;
+    insert(&ana.database(), "a", "before reset").await;
     ana.sync.pass().await.unwrap();
-    ana.sync.reset(coven_merge::Audience::Store).await.unwrap();
-    insert(&ana.sync.database, "b", "after reset").await;
+    ana.sync.operations().reset(coven_merge::Audience::Store).await.unwrap();
+    insert(&ana.database(), "b", "after reset").await;
     ana.sync.pass().await.unwrap();
     ben.sync.pass().await.unwrap();
-    assert_eq!(rows(&ana.sync.database).await, rows(&ben.sync.database).await);
-    assert_eq!(rows(&ben.sync.database).await.len(), 2);
-    ana.sync.database.close().await.unwrap();
-    ben.sync.database.close().await.unwrap();
+    assert_eq!(rows(&ana.database()).await, rows(&ben.database()).await);
+    assert_eq!(rows(&ben.database()).await.len(), 2);
+    ana.database().close().await.unwrap();
+    ben.database().close().await.unwrap();
 }
 
 #[tokio::test]
@@ -35,13 +35,13 @@ async fn resetting_a_circle_preserves_other_audiences_without_requiring_their_sn
     let group = Group::new();
     let ana = group.device(1).await;
     group.create(&ana).await;
-    insert(&ana.sync.database, "store-row", "kept").await;
+    insert(&ana.database(), "store-row", "kept").await;
     ana.sync.pass().await.unwrap();
-    let circle = ana.sync.create_circle("Gifts".into()).await.unwrap();
-    ana.sync.reset(coven_merge::Audience::Circle(circle)).await.unwrap();
-    assert_eq!(rows(&ana.sync.database).await, [("store-row".into(), "kept".into())]);
-    assert!(ana.sync.database.reloading_audiences().await.unwrap().is_empty());
-    ana.sync.database.close().await.unwrap();
+    let circle = ana.sync.invites().create_circle("Gifts".into()).await.unwrap();
+    ana.sync.operations().reset(coven_merge::Audience::Circle(circle)).await.unwrap();
+    assert_eq!(rows(&ana.database()).await, [("store-row".into(), "kept".into())]);
+    assert!(ana.database().reloading_audiences().await.unwrap().is_empty());
+    ana.database().close().await.unwrap();
 }
 
 #[tokio::test]
@@ -51,26 +51,26 @@ async fn loading_a_snapshot_checks_its_announced_digest_before_its_signature() {
     let ben = group.device(2).await;
     group.create(&ana).await;
     group.admit(&ana, &ben).await;
-    let slot = ana.sync.snapshot(coven_merge::Audience::Store).await.unwrap();
+    let slot = ana.sync.operations().snapshot(coven_merge::Audience::Store).await.unwrap();
     ben.sync.pass().await.unwrap();
-    let history = ben.sync.session.lock().await.history.clone();
+    let history = ben.sync.history.lock().await.history().clone();
     let announcement = &history.announcements[&slot];
     let path =
         coven_sync_objects::snapshot_object::path(group.store, &announcement.snapshot).unwrap();
     let size = group.storage.status(&path).await.unwrap().unwrap().size;
     group.storage.corrupt_byte(&path, size as usize - 1).await.unwrap();
     let snapshot = coven_sync_objects::snapshot_object::SnapshotObject::read_prefix(
-        &ben.sync.database,
-        ben.sync.storage.as_ref(),
+        &ben.database(),
+        ben.sync.history.storage.as_ref(),
         &path,
     )
     .await
     .unwrap();
-    let ring = ben.sync.keys.read().unwrap().unwrap();
+    let ring = ben.sync.history.keys.read().unwrap().unwrap();
     // The signature's last byte changed: every chunk still opens, and the
     // body is refused for its digest before its signature is checked.
     let result = snapshot
-        .read_body(ben.sync.storage.as_ref(), &ring, announcement, None, None)
+        .read_body(ben.sync.history.storage.as_ref(), &ring, announcement, None, None)
         .await
         .map(drop);
     assert!(
@@ -80,8 +80,8 @@ async fn loading_a_snapshot_checks_its_announced_digest_before_its_signature() {
         ),
         "{result:?}"
     );
-    ana.sync.database.close().await.unwrap();
-    ben.sync.database.close().await.unwrap();
+    ana.database().close().await.unwrap();
+    ben.database().close().await.unwrap();
 }
 
 #[tokio::test]
@@ -91,22 +91,22 @@ async fn an_app_reload_rebuilds_from_the_newest_snapshot_and_keeps_waiting_write
     let ben = group.device(2).await;
     group.create(&ana).await;
     group.admit(&ana, &ben).await;
-    insert(&ana.sync.database, "a", "in the snapshot").await;
+    insert(&ana.database(), "a", "in the snapshot").await;
     ana.sync.pass().await.unwrap();
-    ana.sync.snapshot(coven_merge::Audience::Store).await.unwrap();
-    insert(&ana.sync.database, "b", "after the snapshot").await;
+    ana.sync.operations().snapshot(coven_merge::Audience::Store).await.unwrap();
+    insert(&ana.database(), "b", "after the snapshot").await;
     ana.sync.pass().await.unwrap();
     ben.sync.pass().await.unwrap();
-    insert(&ben.sync.database, "c", "waiting on Ben").await;
-    let through = ben.sync.database.applied_slot().await.unwrap();
-    ben.sync.reload_from_snapshot().await.unwrap();
-    assert_eq!(ben.sync.database.applied_slot().await.unwrap(), through);
-    assert_eq!(rows(&ben.sync.database).await.len(), 3);
+    insert(&ben.database(), "c", "waiting on Ben").await;
+    let through = ben.database().applied_slot().await.unwrap();
+    ben.sync.sequence().reload_from_snapshot().await.unwrap();
+    assert_eq!(ben.database().applied_slot().await.unwrap(), through);
+    assert_eq!(rows(&ben.database()).await.len(), 3);
     ben.sync.pass().await.unwrap();
     ana.sync.pass().await.unwrap();
-    assert_eq!(rows(&ana.sync.database).await, rows(&ben.sync.database).await);
+    assert_eq!(rows(&ana.database()).await, rows(&ben.database()).await);
     for device in [&ana, &ben] {
-        device.sync.database.close().await.unwrap();
+        device.database().close().await.unwrap();
     }
 }
 
@@ -118,19 +118,19 @@ async fn a_reload_settles_a_claim_in_flight_first() {
     let group = Group::new();
     let ana = group.device(1).await;
     group.create(&ana).await;
-    insert(&ana.sync.database, "a", "in the snapshot").await;
+    insert(&ana.database(), "a", "in the snapshot").await;
     ana.sync.pass().await.unwrap();
-    ana.sync.snapshot(coven_merge::Audience::Store).await.unwrap();
-    insert(&ana.sync.database, "b", "claimed").await;
+    ana.sync.operations().snapshot(coven_merge::Audience::Store).await.unwrap();
+    insert(&ana.database(), "b", "claimed").await;
     ana.storage.set_faults(Faults { lose_completion_reply: true, ..Faults::none() }).await;
     assert!(matches!(ana.sync.pass().await, Err(SyncError::Storage(_))));
-    assert!(ana.sync.database.current_claim().await.unwrap().is_some());
-    let applied = ana.sync.database.applied_slot().await.unwrap();
+    assert!(ana.database().current_claim().await.unwrap().is_some());
+    let applied = ana.database().applied_slot().await.unwrap();
 
-    ana.sync.reload_from_snapshot().await.unwrap();
-    assert!(ana.sync.database.current_claim().await.unwrap().is_none());
-    assert!(ana.sync.database.test_queued_writes().await.unwrap().is_empty());
-    let applied_after = ana.sync.database.applied_slot().await.unwrap();
+    ana.sync.sequence().reload_from_snapshot().await.unwrap();
+    assert!(ana.database().current_claim().await.unwrap().is_none());
+    assert!(ana.database().test_queued_writes().await.unwrap().is_empty());
+    let applied_after = ana.database().applied_slot().await.unwrap();
     assert!(applied_after > applied);
     assert!(group
         .storage
@@ -138,8 +138,8 @@ async fn a_reload_settles_a_claim_in_flight_first() {
         .await
         .unwrap()
         .is_none());
-    assert_eq!(rows(&ana.sync.database).await.len(), 2);
-    ana.sync.database.close().await.unwrap();
+    assert_eq!(rows(&ana.database()).await.len(), 2);
+    ana.database().close().await.unwrap();
 }
 
 /// Ana writes a row after her reset snapshot is captured and before her
@@ -152,7 +152,7 @@ async fn the_resetting_devices_own_writes_after_its_capture_are_ignored() {
     let ben = group.device(2).await;
     group.create(&ana).await;
     group.admit(&ana, &ben).await;
-    insert(&ana.sync.database, "a", "in the snapshot").await;
+    insert(&ana.database(), "a", "in the snapshot").await;
     ana.sync.pass().await.unwrap();
     ben.sync.pass().await.unwrap();
     let (started, observed) = tokio::sync::oneshot::channel();
@@ -163,21 +163,21 @@ async fn the_resetting_devices_own_writes_after_its_capture_are_ignored() {
         .await;
     let late = async {
         observed.await.unwrap();
-        insert(&ana.sync.database, "late", "after the capture").await;
+        insert(&ana.database(), "late", "after the capture").await;
         resume.send(()).unwrap();
     };
-    let (reset, ()) = tokio::join!(ana.sync.reset(Audience::Store), late);
+    let (reset, ()) = tokio::join!(ana.sync.operations().reset(Audience::Store), late);
     reset.unwrap();
     for _ in 0..2 {
         ana.sync.pass().await.unwrap();
         ben.sync.pass().await.unwrap();
     }
     for device in [&ana, &ben] {
-        assert_eq!(rows(&device.sync.database).await, [("a".into(), "in the snapshot".into())]);
-        assert!(device.sync.database.lost_values().await.unwrap().is_empty());
+        assert_eq!(rows(&device.database()).await, [("a".into(), "in the snapshot".into())]);
+        assert!(device.database().lost_values().await.unwrap().is_empty());
     }
     for device in [&ana, &ben] {
-        device.sync.database.close().await.unwrap();
+        device.database().close().await.unwrap();
     }
 }
 
@@ -191,24 +191,24 @@ async fn later_resets_and_raises_apply_in_slot_order_and_keep_the_earlier_entry(
     let ben = group.device(2).await;
     group.create(&ana).await;
     group.admit(&ana, &ben).await;
-    insert(&ana.sync.database, "a", "first").await;
+    insert(&ana.database(), "a", "first").await;
     ana.sync.pass().await.unwrap();
-    ana.sync.reset(Audience::Store).await.unwrap();
+    ana.sync.operations().reset(Audience::Store).await.unwrap();
     ben.sync.pass().await.unwrap();
     group.version.store(2, std::sync::atomic::Ordering::SeqCst);
     let (ana, ben) = (group.reopen(ana).await, group.reopen(ben).await);
     for _ in 0..2 {
         ana.sync.pass().await.unwrap();
     }
-    insert(&ana.sync.database, "b", "second").await;
+    insert(&ana.database(), "b", "second").await;
     ana.sync.pass().await.unwrap();
-    ana.sync.reset(Audience::Store).await.unwrap();
+    ana.sync.operations().reset(Audience::Store).await.unwrap();
     for _ in 0..2 {
         ben.sync.pass().await.unwrap();
         ana.sync.pass().await.unwrap();
     }
     for device in [&ana, &ben] {
-        let history = device.sync.session.lock().await.history.clone();
+        let history = device.sync.history.lock().await.history().clone();
         // The circle Ben's admission made is raised too, which is no part of
         // the store's order.
         let store: Vec<_> = history
@@ -224,13 +224,13 @@ async fn later_resets_and_raises_apply_in_slot_order_and_keep_the_earlier_entry(
         let entries: Vec<_> = store.iter().map(|coverage| coverage.boundary.entry()).collect();
         assert!(entries.windows(2).all(|pair| pair[0] < pair[1]));
         assert_eq!(
-            rows(&device.sync.database).await,
+            rows(&device.database()).await,
             [("a".into(), "first".into()), ("b".into(), "second".into())]
         );
     }
-    assert_eq!(rows(&ana.sync.database).await, rows(&ben.sync.database).await);
+    assert_eq!(rows(&ana.database()).await, rows(&ben.database()).await);
     for device in [&ana, &ben] {
-        device.sync.database.close().await.unwrap();
+        device.database().close().await.unwrap();
     }
 }
 
@@ -244,10 +244,10 @@ async fn of_two_resets_the_first_claim_applies_and_the_other_recaptures() {
     let ben = group.device(2).await;
     group.create(&ana).await;
     group.admit(&ana, &ben).await;
-    insert(&ana.sync.database, "a", "ana's").await;
+    insert(&ana.database(), "a", "ana's").await;
     ana.sync.pass().await.unwrap();
     ben.sync.pass().await.unwrap();
-    insert(&ben.sync.database, "b", "ben's").await;
+    insert(&ben.database(), "b", "ben's").await;
     let hold = || async {
         let (started, observed) = tokio::sync::oneshot::channel();
         let (resume, held) = tokio::sync::oneshot::channel();
@@ -258,7 +258,7 @@ async fn of_two_resets_the_first_claim_applies_and_the_other_recaptures() {
         (observed, resume)
     };
     let (upload, upload_resume) = hold().await;
-    let resetting = ben.sync.reset(Audience::Store);
+    let resetting = ben.sync.operations().reset(Audience::Store);
     let racing = async {
         upload.await.unwrap();
         let (announce, announce_resume) = hold().await;
@@ -267,7 +267,7 @@ async fn of_two_resets_the_first_claim_applies_and_the_other_recaptures() {
         let (activate, activate_resume) = hold().await;
         announce_resume.send(()).unwrap();
         activate.await.unwrap();
-        ana.sync.reset(Audience::Store).await.unwrap();
+        ana.sync.operations().reset(Audience::Store).await.unwrap();
         activate_resume.send(()).unwrap();
     };
     let (result, ()) = tokio::join!(resetting, racing);
@@ -276,7 +276,7 @@ async fn of_two_resets_the_first_claim_applies_and_the_other_recaptures() {
         ana.sync.pass().await.unwrap();
         ben.sync.pass().await.unwrap();
     }
-    let history = ben.sync.session.lock().await.history.clone();
+    let history = ben.sync.history.lock().await.history().clone();
     let resets: Vec<_> = history
         .boundaries
         .iter()
@@ -285,23 +285,27 @@ async fn of_two_resets_the_first_claim_applies_and_the_other_recaptures() {
             coven_database::Boundary::SchemaChange(_) => None,
         })
         .collect();
-    assert_eq!(resets, [ana.sync.device, ben.sync.device], "Ana's reset applies first");
+    assert_eq!(
+        resets,
+        [ana.sync.history.device, ben.sync.history.device],
+        "Ana's reset applies first"
+    );
     drop(history);
-    assert_eq!(rows(&ana.sync.database).await, rows(&ben.sync.database).await);
+    assert_eq!(rows(&ana.database()).await, rows(&ben.database()).await);
     // Ben's write never read Ana's reset, so every device ignores it.
-    assert_eq!(rows(&ana.sync.database).await, [("a".into(), "ana's".into())]);
+    assert_eq!(rows(&ana.database()).await, [("a".into(), "ana's".into())]);
     for device in [&ana, &ben] {
-        device.sync.database.close().await.unwrap();
+        device.database().close().await.unwrap();
     }
 }
 
 /// The floor in storage, as `device` reads it.
 pub(crate) async fn stored_floor(device: &Device) -> coven_sync_objects::floor_object::FloorObject {
-    let mut ring = device.sync.keys.read().unwrap().unwrap();
+    let mut ring = device.sync.history.keys.read().unwrap().unwrap();
     coven_sync_objects::floor_object::FloorObject::read(
-        &device.sync.database,
-        device.sync.storage.as_ref(),
-        &ObjectPath::floor(device.sync.store()),
+        &device.database(),
+        device.sync.history.storage.as_ref(),
+        &ObjectPath::floor(device.sync.history.store()),
         None,
         &mut ring,
         &device.identity,
@@ -323,7 +327,7 @@ async fn activation_whose_suffix_is_below_the_floor(raise: bool) {
     let ben = group.device(2).await;
     group.create(&ana).await;
     group.admit(&ana, &ben).await;
-    insert(&ana.sync.database, "a", "before the preparation").await;
+    insert(&ana.database(), "a", "before the preparation").await;
     ana.sync.pass().await.unwrap();
     let (ana, ben) = if raise {
         group.version.store(2, std::sync::atomic::Ordering::SeqCst);
@@ -335,7 +339,7 @@ async fn activation_whose_suffix_is_below_the_floor(raise: bool) {
     } else {
         (ana, ben)
     };
-    let prepared = ana.sync.database.applied_slot().await.unwrap();
+    let prepared = ana.database().applied_slot().await.unwrap();
     let activation = ObjectPath::slot(group.store, (prepared + 2).try_into().unwrap());
     group
         .storage
@@ -345,23 +349,23 @@ async fn activation_whose_suffix_is_below_the_floor(raise: bool) {
         })
         .await;
     let result = if raise {
-        ana.sync.raise_schema(Audience::Store, 2).await
+        ana.sync.operations().raise_schema(Audience::Store, 2).await
     } else {
-        ana.sync.reset(Audience::Store).await
+        ana.sync.operations().reset(Audience::Store).await
     };
     assert!(result.is_err(), "{result:?}");
     group.storage.set_faults(Faults::none()).await;
     if !raise {
         // Writes after the reset's coverage, which the reset discards.
-        insert(&ben.sync.database, "b", "after the preparation").await;
+        insert(&ben.database(), "b", "after the preparation").await;
         ben.sync.pass().await.unwrap();
     }
-    let circle = ben.sync.create_circle("Ben's".into()).await.unwrap();
-    ben.sync.snapshot(Audience::Circle(circle)).await.unwrap();
-    let before = ben.sync.database.applied_slot().await.unwrap();
-    let operation = ana.sync.database.operations().await.unwrap()[0].id;
-    ana.sync.retry_pending_operation(operation).await.unwrap();
-    let activated = ana.sync.database.applied_slot().await.unwrap();
+    let circle = ben.sync.invites().create_circle("Ben's".into()).await.unwrap();
+    ben.sync.operations().snapshot(Audience::Circle(circle)).await.unwrap();
+    let before = ben.database().applied_slot().await.unwrap();
+    let operation = ana.database().operations().await.unwrap()[0].id;
+    ana.sync.history.retry_pending_operation(operation).await.unwrap();
+    let activated = ana.database().applied_slot().await.unwrap();
     assert_eq!(activated, before + 1);
     if raise {
         ben.sync.pass().await.unwrap();
@@ -369,16 +373,14 @@ async fn activation_whose_suffix_is_below_the_floor(raise: bool) {
         ana.sync.pass().await.unwrap();
         // Ana raises her private circle too, and the floor names its snapshot.
         let private = Audience::Circle(private_circle(&ana).await);
-        ana.sync.raise_schema(private.clone(), 2).await.unwrap();
-        ana.sync.snapshot(private).await.unwrap();
+        ana.sync.operations().raise_schema(private.clone(), 2).await.unwrap();
+        ana.sync.operations().snapshot(private).await.unwrap();
     }
-    let activated = ana.sync.database.applied_slot().await.unwrap();
-    ana.sync.snapshot(Audience::Store).await.unwrap();
-    group.clock.set(
-        std::time::UNIX_EPOCH
-            + crate::sequence_sync::sequence_retention::GRACE
-            + std::time::Duration::from_secs(1),
-    );
+    let activated = ana.database().applied_slot().await.unwrap();
+    ana.sync.operations().snapshot(Audience::Store).await.unwrap();
+    group
+        .clock
+        .set(std::time::UNIX_EPOCH + coven_sync_base::GRACE + std::time::Duration::from_secs(1));
     ana.sync.pass().await.unwrap();
     let floor = stored_floor(&ana).await;
     assert_eq!(floor.header.first.get(), before);
@@ -390,17 +392,17 @@ async fn activation_whose_suffix_is_below_the_floor(raise: bool) {
         .unwrap()
         .is_none());
     ben.sync.pass().await.unwrap();
-    assert!(ben.sync.database.applied_slot().await.unwrap() >= activated);
+    assert!(ben.database().applied_slot().await.unwrap() >= activated);
     ana.sync.pass().await.unwrap();
     assert_eq!(
-        ana.sync.database.applied_slot().await.unwrap(),
-        ben.sync.database.applied_slot().await.unwrap()
+        ana.database().applied_slot().await.unwrap(),
+        ben.database().applied_slot().await.unwrap()
     );
-    assert_eq!(rows(&ana.sync.database).await, [("a".into(), "before the preparation".into())]);
-    assert_eq!(rows(&ana.sync.database).await, rows(&ben.sync.database).await);
-    assert!(ben.sync.database.reloading_audiences().await.unwrap().is_empty());
+    assert_eq!(rows(&ana.database()).await, [("a".into(), "before the preparation".into())]);
+    assert_eq!(rows(&ana.database()).await, rows(&ben.database()).await);
+    assert!(ben.database().reloading_audiences().await.unwrap().is_empty());
     for device in [&ana, &ben] {
-        device.sync.database.close().await.unwrap();
+        device.database().close().await.unwrap();
     }
 }
 
@@ -425,26 +427,25 @@ async fn a_newly_readable_circle_starts_from_the_floor_snapshot_announced_after_
     let ben = group.device(2).await;
     group.create(&ana).await;
     group.admit(&ana, &ben).await;
-    let gifts = ana.sync.create_circle("Gifts".into()).await.unwrap();
-    pin(&ana.sync.database, PIN_1, gifts, "before Ben").await;
-    insert(&ana.sync.database, "a", "store").await;
+    let gifts = ana.sync.invites().create_circle("Gifts".into()).await.unwrap();
+    pin(&ana.database(), PIN_1, gifts, "before Ben").await;
+    insert(&ana.database(), "a", "store").await;
     ana.sync.pass().await.unwrap();
-    ana.sync.snapshot(Audience::Store).await.unwrap();
+    ana.sync.operations().snapshot(Audience::Store).await.unwrap();
     ben.sync.pass().await.unwrap();
-    let before = ben.sync.database.applied_slot().await.unwrap();
+    let before = ben.database().applied_slot().await.unwrap();
     ana.sync
+        .operations()
         .administer(StoreChange::AddCircleMember { circle: gifts, member: ben.identity.member() })
         .await
         .unwrap();
-    let added = ana.sync.database.applied_slot().await.unwrap();
-    pin(&ana.sync.database, PIN_2, gifts, "after Ben").await;
+    let added = ana.database().applied_slot().await.unwrap();
+    pin(&ana.database(), PIN_2, gifts, "after Ben").await;
     ana.sync.pass().await.unwrap();
-    ana.sync.snapshot(Audience::Circle(gifts)).await.unwrap();
-    group.clock.set(
-        std::time::UNIX_EPOCH
-            + crate::sequence_sync::sequence_retention::GRACE
-            + std::time::Duration::from_secs(1),
-    );
+    ana.sync.operations().snapshot(Audience::Circle(gifts)).await.unwrap();
+    group
+        .clock
+        .set(std::time::UNIX_EPOCH + coven_sync_base::GRACE + std::time::Duration::from_secs(1));
     ana.sync.pass().await.unwrap();
     let floor = stored_floor(&ana).await;
     assert_eq!(floor.header.first.get(), before);
@@ -455,15 +456,15 @@ async fn a_newly_readable_circle_starts_from_the_floor_snapshot_announced_after_
         .unwrap()
         .is_none());
     ben.sync.pass().await.unwrap();
-    assert!(ben.sync.database.applied_slot().await.unwrap() > added);
+    assert!(ben.database().applied_slot().await.unwrap() > added);
     assert_eq!(
-        pins(&ben.sync.database).await,
+        pins(&ben.database()).await,
         [(PIN_1.into(), "before Ben".into()), (PIN_2.into(), "after Ben".into())]
     );
-    assert_eq!(rows(&ben.sync.database).await.len(), 1);
-    assert!(ben.sync.database.reloading_audiences().await.unwrap().is_empty());
+    assert_eq!(rows(&ben.database()).await.len(), 1);
+    assert!(ben.database().reloading_audiences().await.unwrap().is_empty());
     for device in [&ana, &ben] {
-        device.sync.database.close().await.unwrap();
+        device.database().close().await.unwrap();
     }
 }
 
@@ -480,25 +481,26 @@ async fn a_newly_readable_circle_accepts_a_floor_written_past_the_addition() {
     let ben = group.device(2).await;
     group.create(&ana).await;
     group.admit(&ana, &ben).await;
-    let gifts = ana.sync.create_circle("Gifts".into()).await.unwrap();
-    pin(&ana.sync.database, PIN_1, gifts, "before Ben").await;
+    let gifts = ana.sync.invites().create_circle("Gifts".into()).await.unwrap();
+    pin(&ana.database(), PIN_1, gifts, "before Ben").await;
     ana.sync.pass().await.unwrap();
-    ana.sync.snapshot(Audience::Circle(gifts)).await.unwrap();
-    ana.sync.snapshot(Audience::Store).await.unwrap();
+    ana.sync.operations().snapshot(Audience::Circle(gifts)).await.unwrap();
+    ana.sync.operations().snapshot(Audience::Store).await.unwrap();
     ben.sync.pass().await.unwrap();
     ana.sync
+        .operations()
         .administer(StoreChange::AddCircleMember { circle: gifts, member: ben.identity.member() })
         .await
         .unwrap();
-    let added = ana.sync.database.applied_slot().await.unwrap();
-    ana.sync.snapshot(Audience::Circle(gifts)).await.unwrap();
+    let added = ana.database().applied_slot().await.unwrap();
+    ana.sync.operations().snapshot(Audience::Circle(gifts)).await.unwrap();
     ana.sync.pass().await.unwrap();
     assert!(stored_floor(&ana).await.header.at > added);
     ben.sync.pass().await.unwrap();
-    assert_eq!(pins(&ben.sync.database).await, [(PIN_1.into(), "before Ben".into())]);
-    assert!(ben.sync.database.reloading_audiences().await.unwrap().is_empty());
+    assert_eq!(pins(&ben.database()).await, [(PIN_1.into(), "before Ben".into())]);
+    assert!(ben.database().reloading_audiences().await.unwrap().is_empty());
     for device in [&ana, &ben] {
-        device.sync.database.close().await.unwrap();
+        device.database().close().await.unwrap();
     }
 }
 
@@ -511,20 +513,21 @@ async fn a_newly_readable_circle_without_snapshot_or_floor_loads_every_slot() {
     let ben = group.device(2).await;
     group.create(&ana).await;
     group.admit(&ana, &ben).await;
-    let gifts = ana.sync.create_circle("Gifts".into()).await.unwrap();
-    pin(&ana.sync.database, PIN_1, gifts, "before Ben").await;
+    let gifts = ana.sync.invites().create_circle("Gifts".into()).await.unwrap();
+    pin(&ana.database(), PIN_1, gifts, "before Ben").await;
     ana.sync.pass().await.unwrap();
     ben.sync.pass().await.unwrap();
-    assert!(pins(&ben.sync.database).await.is_empty());
+    assert!(pins(&ben.database()).await.is_empty());
     ana.sync
+        .operations()
         .administer(StoreChange::AddCircleMember { circle: gifts, member: ben.identity.member() })
         .await
         .unwrap();
     ben.sync.pass().await.unwrap();
-    assert_eq!(pins(&ben.sync.database).await, [(PIN_1.into(), "before Ben".into())]);
-    assert!(ben.sync.database.reloading_audiences().await.unwrap().is_empty());
+    assert_eq!(pins(&ben.database()).await, [(PIN_1.into(), "before Ben".into())]);
+    assert!(ben.database().reloading_audiences().await.unwrap().is_empty());
     for device in [&ana, &ben] {
-        device.sync.database.close().await.unwrap();
+        device.database().close().await.unwrap();
     }
 }
 
@@ -540,12 +543,13 @@ async fn a_reload_reopens_with_its_selected_snapshot_and_target() {
         let ben = group.device(2).await;
         group.create(&ana).await;
         group.admit(&ana, &ben).await;
-        insert(&ana.sync.database, "a", "original snapshot").await;
+        insert(&ana.database(), "a", "original snapshot").await;
         ana.sync.pass().await.unwrap();
-        let first = ana.sync.snapshot(Audience::Store).await.unwrap();
+        let first = ana.sync.operations().snapshot(Audience::Store).await.unwrap();
         ben.sync.pass().await.unwrap();
         let target = ben.database().applied_slot().await.unwrap();
-        let original = ben.sync.session.lock().await.history.announcements[&first].snapshot.clone();
+        let original =
+            ben.sync.history.lock().await.history().announcements[&first].snapshot.clone();
         let path = coven_sync_objects::snapshot_object::path(group.store, &original).unwrap();
         ben.storage
             .set_faults(Faults {
@@ -553,7 +557,7 @@ async fn a_reload_reopens_with_its_selected_snapshot_and_target() {
                 ..Faults::none()
             })
             .await;
-        assert!(ben.sync.reload_from_snapshot().await.is_err());
+        assert!(ben.sync.sequence().reload_from_snapshot().await.is_err());
         let operation = ben
             .database()
             .operations()
@@ -569,12 +573,13 @@ async fn a_reload_reopens_with_its_selected_snapshot_and_target() {
             .await
             .unwrap()
             .is_some());
-        insert(&ben.sync.database, "local", "waiting throughout reload").await;
+        insert(&ben.database(), "local", "waiting throughout reload").await;
         ben.storage.set_faults(Faults::none()).await;
-        insert(&ana.sync.database, "later", "outside the fixed target").await;
+        insert(&ana.database(), "later", "outside the fixed target").await;
         ana.sync.pass().await.unwrap();
-        let newest = ana.sync.snapshot(Audience::Store).await.unwrap();
-        let newest = ana.sync.session.lock().await.history.announcements[&newest].snapshot.clone();
+        let newest = ana.sync.operations().snapshot(Audience::Store).await.unwrap();
+        let newest =
+            ana.sync.history.lock().await.history().announcements[&newest].snapshot.clone();
         let newest_path = coven_sync_objects::snapshot_object::path(group.store, &newest).unwrap();
         let ben = group.reopen(ben).await;
         let mut failures =
@@ -587,9 +592,9 @@ async fn a_reload_reopens_with_its_selected_snapshot_and_target() {
         }
         ben.storage.set_faults(Faults { read_failures: failures, ..Faults::none() }).await;
         if background {
-            assert!(ben.sync.retry_pending_operation(operation).await.is_err());
+            assert!(ben.sync.history.retry_pending_operation(operation).await.is_err());
         } else {
-            ben.sync.reload_from_snapshot().await.unwrap();
+            ben.sync.sequence().reload_from_snapshot().await.unwrap();
         }
         assert_eq!(ben.database().applied_slot().await.unwrap(), target);
         assert_eq!(
@@ -613,20 +618,21 @@ async fn a_reload_keeps_its_selected_audiences_when_a_later_floor_records_depart
     let ben = group.device(2).await;
     group.create(&ana).await;
     group.admit(&ana, &ben).await;
-    let circle = ana.sync.create_circle("Gifts".into()).await.unwrap();
+    let circle = ana.sync.invites().create_circle("Gifts".into()).await.unwrap();
     ana.sync
+        .operations()
         .administer(StoreChange::AddCircleMember { circle, member: ben.identity.member() })
         .await
         .unwrap();
     pin(ana.database(), PIN_1, circle, "snapshot").await;
     ana.sync.pass().await.unwrap();
-    let first = ana.sync.snapshot(Audience::Circle(circle)).await.unwrap();
+    let first = ana.sync.operations().snapshot(Audience::Circle(circle)).await.unwrap();
     pin(ana.database(), PIN_2, circle, "retained slot").await;
     ana.sync.pass().await.unwrap();
-    ana.sync.snapshot(Audience::Store).await.unwrap();
+    ana.sync.operations().snapshot(Audience::Store).await.unwrap();
     ben.sync.pass().await.unwrap();
     let target = ben.database().applied_slot().await.unwrap();
-    let selected = ben.sync.session.lock().await.history.announcements[&first].clone();
+    let selected = ben.sync.history.lock().await.history().announcements[&first].clone();
     let path = coven_sync_objects::snapshot_object::path(group.store, &selected.snapshot).unwrap();
     ben.storage
         .set_faults(Faults {
@@ -634,21 +640,19 @@ async fn a_reload_keeps_its_selected_audiences_when_a_later_floor_records_depart
             ..Faults::none()
         })
         .await;
-    assert!(ben.sync.reload_from_snapshot().await.is_err());
+    assert!(ben.sync.sequence().reload_from_snapshot().await.is_err());
     ben.storage.set_faults(Faults::none()).await;
-    ana.sync.remove_circle_member(circle, ben.identity.member()).await.unwrap();
-    group.clock.set(
-        std::time::UNIX_EPOCH
-            + crate::sequence_sync::sequence_retention::GRACE
-            + std::time::Duration::from_secs(1),
-    );
+    ana.sync.keys().remove_circle_member(circle, ben.identity.member()).await.unwrap();
+    group
+        .clock
+        .set(std::time::UNIX_EPOCH + coven_sync_base::GRACE + std::time::Duration::from_secs(1));
     ana.sync.pass().await.unwrap();
     let floor = stored_floor(&ana).await;
     assert!(floor.header.at > target);
     assert!(floor.header.first.get() <= selected.covers + 1);
     assert!(ana.storage.status(&path).await.unwrap().is_some());
     let ben = group.reopen(ben).await;
-    ben.sync.reload_from_snapshot().await.unwrap();
+    ben.sync.sequence().reload_from_snapshot().await.unwrap();
     assert_eq!(ben.database().applied_slot().await.unwrap(), target);
     assert_eq!(
         pins(ben.database()).await,
@@ -668,16 +672,16 @@ async fn cancelling_a_reload_keeps_its_selected_target_and_waiting_writes() {
     group.admit(&ana, &ben).await;
     insert(ana.database(), "a", "in the snapshot").await;
     ana.sync.pass().await.unwrap();
-    let first = ana.sync.snapshot(Audience::Store).await.unwrap();
+    let first = ana.sync.operations().snapshot(Audience::Store).await.unwrap();
     ben.sync.pass().await.unwrap();
     let target = ben.database().applied_slot().await.unwrap();
-    let snapshot = ben.sync.session.lock().await.history.announcements[&first].snapshot.clone();
+    let snapshot = ben.sync.history.lock().await.history().announcements[&first].snapshot.clone();
     let path = coven_sync_objects::snapshot_object::path(group.store, &snapshot).unwrap();
     let (started, observed) = tokio::sync::oneshot::channel();
     let (release, held) = tokio::sync::oneshot::channel();
     ben.storage.hold_next_read(path, started, held).await;
     {
-        let reload = ben.sync.reload_from_snapshot();
+        let reload = ben.sync.sequence().reload_from_snapshot();
         tokio::pin!(reload);
         tokio::select! {
             result = &mut reload => panic!("held reload returned: {result:?}"),
@@ -695,7 +699,7 @@ async fn cancelling_a_reload_keeps_its_selected_target_and_waiting_writes() {
     }
     assert!(release.send(()).is_err(), "the cancelled read released its receiver");
     let ben = group.reopen(ben).await;
-    ben.sync.reload_from_snapshot().await.unwrap();
+    ben.sync.sequence().reload_from_snapshot().await.unwrap();
     assert_eq!(ben.database().applied_slot().await.unwrap(), target);
     assert_eq!(rows(ben.database()).await.len(), 2);
     assert!(ben
@@ -718,13 +722,17 @@ async fn a_reload_preserves_a_refused_body_until_an_applicable_update() {
         let ben = group.device(2).await;
         group.create(&ana).await;
         group.admit(&ana, &ben).await;
-        let slot = ana.sync.snapshot(Audience::Store).await.unwrap();
+        let slot = ana.sync.operations().snapshot(Audience::Store).await.unwrap();
         ben.sync.pass().await.unwrap();
-        let snapshot = ben.sync.session.lock().await.history.announcements[&slot].snapshot.clone();
+        let snapshot =
+            ben.sync.history.lock().await.history().announcements[&slot].snapshot.clone();
         let path = coven_sync_objects::snapshot_object::path(group.store, &snapshot).unwrap();
         let size = group.storage.status(&path).await.unwrap().unwrap().size;
         group.storage.corrupt_byte(&path, size as usize - 1).await.unwrap();
-        assert!(matches!(ben.sync.reload_from_snapshot().await, Err(SyncError::Damaged(_))));
+        assert!(matches!(
+            ben.sync.sequence().reload_from_snapshot().await,
+            Err(SyncError::Damaged(_))
+        ));
         let operation = ben
             .database()
             .operations()
@@ -736,9 +744,9 @@ async fn a_reload_preserves_a_refused_body_until_an_applicable_update() {
         let pending =
             ben.database().operation_pending::<PendingRecord>(operation.id).await.unwrap().unwrap();
         let result = if explicit {
-            ben.sync.reload_from_snapshot().await
+            ben.sync.sequence().reload_from_snapshot().await
         } else {
-            ben.sync.retry_pending_operation(operation.id).await.map(drop)
+            ben.sync.history.retry_pending_operation(operation.id).await.map(drop)
         };
         assert!(
             matches!(&result, Err(SyncError::Pending(record)) if **record == pending),
@@ -763,8 +771,9 @@ async fn blocked_floor(compare: bool) {
     let ben = group.device(2).await;
     group.create(&ana).await;
     group.admit(&ana, &ben).await;
-    let circle = ana.sync.create_circle("Gifts".into()).await.unwrap();
+    let circle = ana.sync.invites().create_circle("Gifts".into()).await.unwrap();
     ana.sync
+        .operations()
         .administer(StoreChange::AddCircleMember { circle, member: ben.identity.member() })
         .await
         .unwrap();
@@ -773,29 +782,28 @@ async fn blocked_floor(compare: bool) {
     insert(ana.database(), "new", "unread").await;
     pin(ana.database(), PIN_1, circle, "unread gift").await;
     ana.sync.pass().await.unwrap();
-    ana.sync.snapshot(Audience::Circle(circle)).await.unwrap();
-    ana.sync.snapshot(Audience::Store).await.unwrap();
+    ana.sync.operations().snapshot(Audience::Circle(circle)).await.unwrap();
+    ana.sync.operations().snapshot(Audience::Store).await.unwrap();
     let broken = ObjectPath::slot(group.store, (applied + 1).try_into().unwrap());
     group.storage.corrupt_byte(&broken, 0).await.unwrap();
     assert!(ben.sync.pass().await.is_err());
-    assert!(ben.sync.session.lock().await.blocked.is_some());
-    group.clock.set(
-        std::time::UNIX_EPOCH
-            + crate::sequence_sync::sequence_retention::GRACE
-            + std::time::Duration::from_secs(1),
-    );
+    assert!(ben.sync.history.lock().await.blocked().is_some());
+    group
+        .clock
+        .set(std::time::UNIX_EPOCH + coven_sync_base::GRACE + std::time::Duration::from_secs(1));
     {
-        let mut session = ana.sync.session.lock().await;
-        let mut ring = ana.sync.ring(&mut session, &ana.identity).await.unwrap();
-        ana.sync.retain_sequence(&mut session, &mut ring, &ana.identity).await.unwrap();
+        let mut session = ana.sync.history.lock().await;
+        let mut ring = ana.sync.sequence().ring(&mut session, &ana.identity).await.unwrap();
+        ana.sync.retention().retain_sequence(&mut session, &mut ring, &ana.identity).await.unwrap();
     }
-    let mut session = ben.sync.session.lock().await;
-    let mut ring = ben.sync.ring(&mut session, &ben.identity).await.unwrap();
+    let mut session = ben.sync.history.lock().await;
+    let mut ring = ben.sync.sequence().ring(&mut session, &ben.identity).await.unwrap();
     let floor = stored_floor(&ben).await;
     let first = floor.header.first.get();
     assert!(first > applied + 1);
     let requests = ben.storage.request_count();
-    let result = ben.sync.reload_floor(&mut session, floor, &mut ring, &ben.identity, None).await;
+    let result =
+        ben.sync.history.reload_floor(&mut session, floor, &mut ring, &ben.identity, None).await;
     assert!(matches!(result, Err(SyncError::Pending(_))));
     assert_eq!(ben.storage.request_count(), requests, "blocked reload opens no audience");
     assert_eq!(ben.database().applied_slot().await.unwrap(), applied);
@@ -835,12 +843,13 @@ async fn a_newly_readable_circle_whose_snapshot_is_missing_reports_it() {
     let ben = group.device(2).await;
     group.create(&ana).await;
     group.admit(&ana, &ben).await;
-    let gifts = ana.sync.create_circle("Gifts".into()).await.unwrap();
-    pin(&ana.sync.database, PIN_1, gifts, "before Ben").await;
+    let gifts = ana.sync.invites().create_circle("Gifts".into()).await.unwrap();
+    pin(&ana.database(), PIN_1, gifts, "before Ben").await;
     ana.sync.pass().await.unwrap();
-    let announced = ana.sync.snapshot(Audience::Circle(gifts)).await.unwrap();
+    let announced = ana.sync.operations().snapshot(Audience::Circle(gifts)).await.unwrap();
     ben.sync.pass().await.unwrap();
-    let snapshot = ana.sync.session.lock().await.history.announcements[&announced].snapshot.clone();
+    let snapshot =
+        ana.sync.history.lock().await.history().announcements[&announced].snapshot.clone();
     let path = coven_sync_objects::snapshot_object::path(group.store, &snapshot).unwrap();
     group
         .storage
@@ -850,12 +859,14 @@ async fn a_newly_readable_circle_whose_snapshot_is_missing_reports_it() {
         })
         .await;
     ana.sync
+        .operations()
         .administer(StoreChange::AddCircleMember { circle: gifts, member: ben.identity.member() })
         .await
         .unwrap();
     for _ in 0..2 {
         assert!(ben.sync.pass().await.is_err());
-        let SequenceStatus::Blocked(record) = ben.sync.state.subscribe().borrow().clone() else {
+        let SequenceStatus::Blocked(record) = ben.sync.history.state.subscribe().borrow().clone()
+        else {
             panic!("the slot adding Ben blocks on the missing snapshot");
         };
         assert!(
@@ -865,7 +876,7 @@ async fn a_newly_readable_circle_whose_snapshot_is_missing_reports_it() {
             ),
             "{record:?}"
         );
-        let pending = ben.sync.database.pending::<PendingRecord>().await.unwrap();
+        let pending = ben.database().pending::<PendingRecord>().await.unwrap();
         assert!(
             pending.iter().any(|record| matches!(
                 &record.reason,
@@ -876,6 +887,7 @@ async fn a_newly_readable_circle_whose_snapshot_is_missing_reports_it() {
     }
     let gifts_write = ben
         .sync
+        .history
         .database
         .write(move |sql| {
             sql.execute("INSERT INTO pins VALUES(?1,?2,'fresh')", (PIN_2, gifts.to_string()))?;
@@ -886,115 +898,16 @@ async fn a_newly_readable_circle_whose_snapshot_is_missing_reports_it() {
         matches!(gifts_write, Err(coven_database::DbError::AudienceReloading(Audience::Circle(c))) if c == gifts),
         "{gifts_write:?}"
     );
-    insert(&ben.sync.database, "store", "still writable").await;
+    insert(&ben.database(), "store", "still writable").await;
     // Once storage serves the snapshot again, the next pass loads Gifts.
     group.storage.set_faults(Faults::none()).await;
     ben.sync.pass().await.unwrap();
-    assert_eq!(pins(&ben.sync.database).await, [(PIN_1.into(), "before Ben".into())]);
-    assert!(ben.sync.database.pending::<PendingRecord>().await.unwrap().is_empty());
+    assert_eq!(pins(&ben.database()).await, [(PIN_1.into(), "before Ben".into())]);
+    assert!(ben.database().pending::<PendingRecord>().await.unwrap().is_empty());
     for device in [&ana, &ben] {
         device.database().close().await.unwrap();
     }
 }
 
-/// Ana's reset preparation is announced, then undone before activating (her
-/// admin role goes, so the reset is refused and her journal deletes the
-/// body). Ben applies the announcement without reading its body, changes no
-/// rows, schema version or reset, and neither his explicit reload nor the
-/// floor ever uses it (§16.3).
-#[tokio::test]
-async fn an_abandoned_preparation_stays_history_and_supplies_no_snapshot() {
-    let group = Group::new();
-    let ana = group.device(1).await;
-    let ben = group.device(2).await;
-    group.create(&ana).await;
-    group.admit(&ana, &ben).await;
-    insert(ana.database(), "a", "kept").await;
-    ana.sync.pass().await.unwrap();
-    let ordinary = ana.sync.snapshot(Audience::Store).await.unwrap();
-    let prepared = ana.database().applied_slot().await.unwrap();
-    let activation = ObjectPath::slot(group.store, (prepared + 2).try_into().unwrap());
-    group
-        .storage
-        .set_faults(Faults {
-            create_failures: [(activation, (StorageFailure::ProviderUnavailable, 503))].into(),
-            ..Faults::none()
-        })
-        .await;
-    assert!(ana.sync.reset(Audience::Store).await.is_err());
-    group.storage.set_faults(Faults::none()).await;
-    let body = ana
-        .storage
-        .request_trace()
-        .into_iter()
-        .rev()
-        .find_map(|request| match request {
-            coven_storage::test_utils::MemoryRequest::Create(path)
-                if path.snapshot_id().is_some() =>
-            {
-                Some(path)
-            }
-            _ => None,
-        })
-        .expect("the preparation's body was uploaded");
-    ben.sync.pass().await.unwrap();
-    let rows_before = rows(ben.database()).await;
-    let state_before = ben.database().store_state().await.unwrap();
-    let preparation = {
-        let session = ben.sync.session.lock().await;
-        let (slot, announcement) = session.history.announcements.last_key_value().unwrap();
-        assert!(*slot > ordinary);
-        assert_eq!(announcement.purpose, coven_format::sequence::Purpose::Reset);
-        *slot
-    };
-    // Ana loses her admin role, so her reset can't finish and is undone.
-    ben.sync
-        .administer(StoreChange::ChangeRole {
-            member: ana.identity.member(),
-            role: coven_format::admin::MemberRole::Member,
-        })
-        .await
-        .unwrap();
-    let operation = ana.database().operations().await.unwrap()[0].id;
-    ana.sync.pass().await.unwrap();
-    ana.sync.retry_pending_operation(operation).await.unwrap();
-    assert!(ana.database().operations().await.unwrap().is_empty());
-    assert!(group.storage.status(&body).await.unwrap().is_none(), "the journal deleted the body");
-
-    ben.sync.pass().await.unwrap();
-    assert_eq!(rows(ben.database()).await, rows_before);
-    let state = ben.database().store_state().await.unwrap();
-    assert_eq!(state.schema, state_before.schema);
-    assert_eq!(state.resets, state_before.resets);
-    {
-        let session = ben.sync.session.lock().await;
-        let announcement = &session.history.announcements[&preparation];
-        assert!(!session.history.usable(announcement), "an abandoned preparation is not usable");
-    }
-    let before = ben.storage.request_trace().len();
-    ben.sync.reload_from_snapshot().await.unwrap();
-    group.clock.set(
-        std::time::UNIX_EPOCH
-            + crate::sequence_sync::sequence_retention::GRACE
-            + std::time::Duration::from_secs(1),
-    );
-    ben.sync.pass().await.unwrap();
-    let floor = stored_floor(&ben).await;
-    assert!(!floor.header.snapshots.contains(&preparation), "{:?}", floor.header.snapshots);
-    {
-        let session = ben.sync.session.lock().await;
-        for slot in &floor.header.snapshots {
-            let named = &session.history.announcements[slot];
-            assert_eq!(named.purpose, coven_format::sequence::Purpose::Ordinary);
-        }
-    }
-    let reads_body = ben.storage.request_trace().into_iter().any(|request| {
-        matches!(request, coven_storage::test_utils::MemoryRequest::Read(path, _) if path == body)
-    });
-    assert!(!reads_body, "no device reads an abandoned preparation's body");
-    assert!(ben.storage.request_trace().len() > before);
-    assert_eq!(rows(ben.database()).await, rows_before);
-    for device in [&ana, &ben] {
-        device.sync.database.close().await.unwrap();
-    }
-}
+#[path = "sequence_reload_tests/an_abandoned_preparation_stays_history_and_supplies_no_snapshot.rs"]
+mod an_abandoned_preparation_stays_history_and_supplies_no_snapshot;

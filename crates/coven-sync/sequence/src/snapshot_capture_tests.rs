@@ -40,17 +40,17 @@ async fn a_captured_snapshot_counts_until_its_operation_deletes_it() {
             ..Faults::none()
         })
         .await;
-    assert!(ana.sync.snapshot(coven_merge::Audience::Store).await.is_err());
+    assert!(ana.sync.operations().snapshot(coven_merge::Audience::Store).await.is_err());
     group.storage.set_faults(Faults::none()).await;
     let record = ana.database().operations().await.unwrap().remove(0);
     let work: SequenceOperation = serde_json::from_slice(&record.data).unwrap();
     let OperationProgress::Running(OperationStep::Announcing(artifact)) = work.progress else {
         panic!("the snapshot stopped before its announcement");
     };
-    let file = ana.sync.artifact_file(&artifact.capture.name).unwrap();
+    let file = ana.sync.operations().artifact_file(&artifact.capture.name).unwrap();
     assert_eq!(file.open_reader().unwrap().size(), artifact.size);
     assert_eq!(captured_bytes(&ana).await, i64::try_from(artifact.size).unwrap());
-    ana.sync.retry_pending_operation(record.id).await.unwrap();
+    ana.sync.history.retry_pending_operation(record.id).await.unwrap();
     assert!(file.open_reader().is_err());
     assert_eq!(captured_bytes(&ana).await, 0);
     ana.database().close().await.unwrap();

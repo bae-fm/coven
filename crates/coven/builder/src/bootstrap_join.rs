@@ -109,7 +109,7 @@ impl InviteJoin {
     /// Take back the provider acceptance, for a join cancelled before its
     /// request was sent (§13.2).
     pub(super) async fn leave(&self, sync: &SequenceSync) -> Result<(), BootstrapError> {
-        Ok(sync.leave_join(&self.invitation).await?)
+        Ok(sync.invites().leave_join(&self.invitation).await?)
     }
 
     /// Accept provider access, recording first that it accepts. Returns
@@ -120,12 +120,12 @@ impl InviteJoin {
         sync: &SequenceSync,
         status: &impl Fn(BootstrapStatus),
     ) -> Result<bool, BootstrapError> {
-        if !self.identity.attempted() && !sync.join_open(&self.identity) {
+        if !self.identity.attempted() && !sync.invites().join_open(&self.identity) {
             return Ok(false);
         }
         status(BootstrapStatus::Connecting);
         self.identity.record_acceptance()?;
-        match sync.accept_join(&self.invitation).await {
+        match sync.invites().accept_join(&self.invitation).await {
             Ok(()) => Ok(true),
             // A refusal for the invited account's own access: the invite
             // ended (§13.2). Dropbox's and OneDrive's sign-in was shown to be
@@ -156,7 +156,7 @@ impl InviteJoin {
         let sent_before = self.identity.attempted() && !self.identity.opened();
         if !self.identity.attempted() {
             self.identity.record_attempt()?;
-            match sync.submit_join(&self.identity).await {
+            match sync.invites().submit_join(&self.identity).await {
                 Ok(true) => (),
                 // The invite ended first; its marker holds the path.
                 Ok(false) => return Ok(false),
@@ -170,7 +170,7 @@ impl InviteJoin {
             }
         }
         // A send an earlier call recorded may not have reached storage.
-        if sent_before && !sync.resend_join(&self.identity).await? {
+        if sent_before && !sync.invites().resend_join(&self.identity).await? {
             return Ok(false);
         }
         let confirmation = self.identity.confirmation();
@@ -196,7 +196,7 @@ impl InviteJoin {
                 show(waiting(confirmation, &pending));
             }
             poll.due().await?;
-            match loading(sync, sync.join_outcome(&mut self.identity), status).await? {
+            match loading(sync, sync.invites().join_outcome(&mut self.identity), status).await? {
                 JoinOutcome::Admitted => {
                     approval.settled().await?;
                     return Ok(true);

@@ -1,6 +1,6 @@
 //! New storage credentials on this owner's live connection (§20.2, E9).
 
-use super::SequenceSync;
+use super::Keys;
 use crate::{
     restore_codes::{install_session, refuse_after_leaving},
     StorageCommit,
@@ -8,7 +8,7 @@ use crate::{
 use coven_storage::{ConnectionCredentials, StorageFailure};
 use coven_sync_base::SyncError;
 
-impl SequenceSync {
+impl Keys {
     /// Commit `next` to custody, then install it on the live connection. A
     /// failed installation rolls custody back and reinstalls `previous`,
     /// reporting every failure.
@@ -18,20 +18,20 @@ impl SequenceSync {
         next: ConnectionCredentials,
         commit: StorageCommit,
     ) -> Result<(), SyncError> {
-        if !self.storage.config().same_location(&next.location) {
+        if !self.history.storage.config().same_location(&next.location) {
             return Err(StorageFailure::InvitationMismatch.into());
         }
         let previous = previous.ok_or_else(|| {
             StorageFailure::InvalidConfiguration
                 .with_source("connected storage has no held credentials")
         })?;
-        refuse_after_leaving(&self.database, &self.member).await?;
+        refuse_after_leaving(&self.history.database, &self.history.member).await?;
         let rollback = commit()?;
-        if let Err(error) = install_session(self.storage.as_ref(), next.credentials).await {
+        if let Err(error) = install_session(self.history.storage.as_ref(), next.credentials).await {
             let mut error = SyncError::from(error);
             for result in [
                 rollback(),
-                install_session(self.storage.as_ref(), previous.credentials)
+                install_session(self.history.storage.as_ref(), previous.credentials)
                     .await
                     .map_err(SyncError::from),
             ] {
@@ -42,7 +42,7 @@ impl SequenceSync {
             return Err(error);
         }
         // New credentials are evidence for work waiting on storage.
-        self.waits.connection_changed();
+        self.history.waits.connection_changed();
         Ok(())
     }
 }

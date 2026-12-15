@@ -13974,7 +13974,7 @@ document:
 | `coven-sync-base` | what the parts of sync share: errors, pending records and retry waits, the sync status, what an operation waits for, bytes kept from storage, and the writing of sealed objects | §5, §6, §10, §11, §19 |
 | `coven-sync-files` | file transfers, pins, the cache and uploads | §17 |
 | `coven-sync-objects` | reading slots, floors and snapshots, and the history the sequence's admin entries make | §5, §12, §13, §16 |
-| `coven-sync-sequence` | the sync loop, the store's creation, operations, joining, keys, sign-in and restore codes | §5, §6, §10, §11, §13 to §19 |
+| `coven-sync-sequence` | the sync loop, the store's creation, operations, joining, keys, sign-in and restore codes. Its `SequenceSync` keeps a `SequenceHistory`, which keeps the handles and the applied session, and five facets that each keep the parts below them: `Sequence` (reading forward, claims, unlocking), `Operations` (the operation journal and its steps), `Keys`, `Invites` and `Retention`. A caller reaches a facet through the owner's method of its name | §5, §6, §10, §11, §13 to §19 |
 | `coven-sync` | the one crate that code outside sync depends on: it re-exports the four crates above and reads the build identity from the binary that holds coven's code | §19.1 |
 | `coven-base` | the part of the API that the handle and the builder share: the storage connections and setup, their errors, the read-only handle, the app's writes and deleting a store | api.md |
 | `coven-handle` | the open store's handle | api.md |

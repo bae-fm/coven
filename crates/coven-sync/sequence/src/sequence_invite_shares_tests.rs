@@ -19,6 +19,7 @@ pub(crate) async fn household(group: &Group) -> (Device, Device, Device) {
     group.create(&phone).await;
     phone
         .sync
+        .operations()
         .administer_admission(admission(
             &ben,
             MemberRole::Admin,
@@ -65,7 +66,7 @@ async fn an_uncancellable_provider_grant_keeps_its_cleanup_until_it_ends() {
     let (entered, entering) = tokio::sync::oneshot::channel();
     let (release, released) = tokio::sync::oneshot::channel();
     phone.storage.hold_next_access(CAROL, true, entered, released).await;
-    let making = phone.sync.create_invite(
+    let making = phone.sync.invites().create_invite(
         MemberRole::Member,
         InviteAccess::ProviderAccount { email: CAROL.into() },
         InviteLifetime::SevenDays,
@@ -74,9 +75,15 @@ async fn an_uncancellable_provider_grant_keeps_its_cleanup_until_it_ends() {
         entering.await.unwrap();
         let invite = listed(&phone).await.remove(0);
         // The app's write step alone: the pass that grants holds the session.
-        let steps = phone.sync.operation_steps();
+        let steps = phone.sync.invites().operation_steps();
         let id = invite.id;
-        phone.sync.database.write_as(move |sql| steps.cancel_invite(&sql, id)).await.unwrap();
+        phone
+            .sync
+            .history
+            .database
+            .write_as(move |sql| steps.cancel_invite(&sql, id))
+            .await
+            .unwrap();
         assert!(!phone.database().operations().await.unwrap().is_empty());
         release.send(()).unwrap();
     };
@@ -127,7 +134,11 @@ async fn the_owners_other_device_revokes_the_share_of_a_device_gone_for_good() {
     assert!(group.storage.shared_with(CAROL).await);
     laptop.sync.pass().await.unwrap();
     assert_eq!(grants(&laptop), 0, "only the inviting device grants");
-    ben.sync.administer(StoreChange::RemoveDevice { device: phone.sync.device }).await.unwrap();
+    ben.sync
+        .operations()
+        .administer(StoreChange::RemoveDevice { device: phone.sync.history.device })
+        .await
+        .unwrap();
     laptop.sync.pass().await.unwrap();
     assert!(!group.storage.shared_with(CAROL).await);
     assert_eq!(row(&laptop, CAROL).await, Some((false, Some(false))));
@@ -147,11 +158,15 @@ async fn a_gone_devices_share_stays_while_another_devices_invite_is_open() {
     invite(&phone).await;
     let own = invite(&laptop).await;
     ben.sync.pass().await.unwrap();
-    ben.sync.administer(StoreChange::RemoveDevice { device: phone.sync.device }).await.unwrap();
+    ben.sync
+        .operations()
+        .administer(StoreChange::RemoveDevice { device: phone.sync.history.device })
+        .await
+        .unwrap();
     laptop.sync.pass().await.unwrap();
     assert!(group.storage.shared_with(CAROL).await);
     assert_eq!(row(&laptop, CAROL).await.map(|(intended, _)| intended), Some(true));
-    laptop.sync.cancel_invite(own.id).await.unwrap();
+    laptop.sync.invites().cancel_invite(own.id).await.unwrap();
     // The pass that ends the invite applies its share's end; the next sends
     // the revoke that end recorded.
     laptop.sync.pass().await.unwrap();
@@ -175,13 +190,17 @@ async fn a_gone_devices_share_stays_for_an_active_member() {
     group.clock.set(group.clock.now() + std::time::Duration::from_secs(1));
     phone.sync.pass().await.unwrap();
     let request = listed(&phone).await[1].shown_request().cloned().expect("Carol's request");
-    phone.sync.approve_join_request(&request).await.unwrap();
+    phone.sync.invites().approve_join_request(&request).await.unwrap();
     assert_eq!(
-        carol.device.sync.join_outcome(&mut carol.request).await.unwrap(),
+        carol.device.sync.invites().join_outcome(&mut carol.request).await.unwrap(),
         JoinOutcome::Admitted
     );
     ben.sync.pass().await.unwrap();
-    ben.sync.administer(StoreChange::RemoveDevice { device: phone.sync.device }).await.unwrap();
+    ben.sync
+        .operations()
+        .administer(StoreChange::RemoveDevice { device: phone.sync.history.device })
+        .await
+        .unwrap();
     laptop.sync.pass().await.unwrap();
     assert!(group.storage.shared_with(CAROL).await);
     assert_eq!(row(&laptop, CAROL).await.map(|(intended, _)| intended), Some(true));
@@ -200,7 +219,7 @@ async fn an_ended_invites_share_is_revoked_by_every_owner_device() {
     let (phone, ben, laptop) = household(&group).await;
     let invite = invite(&phone).await;
     laptop.sync.pass().await.unwrap();
-    phone.sync.cancel_invite(invite.id).await.unwrap();
+    phone.sync.invites().cancel_invite(invite.id).await.unwrap();
     phone.sync.pass().await.unwrap();
     assert!(!group.storage.shared_with(CAROL).await);
     assert_eq!(row(&phone, CAROL).await, Some((false, Some(false))));
@@ -272,7 +291,7 @@ async fn a_crash_after_a_share_end_lands_ends_its_claim_with_the_invite() {
     let phone = group.device(1).await;
     group.create(&phone).await;
     let invite = invite(&phone).await;
-    losing_the_next_claims_reply(&group, &phone, phone.sync.cancel_invite(invite.id))
+    losing_the_next_claims_reply(&group, &phone, phone.sync.invites().cancel_invite(invite.id))
         .await
         .unwrap();
     let phone = after_the_crash(&group, phone).await;
@@ -299,7 +318,7 @@ async fn an_invite_cancelled_while_its_share_lands_settles_the_share() {
     let made = losing_the_next_claims_reply(
         &group,
         &phone,
-        phone.sync.create_invite(
+        phone.sync.invites().create_invite(
             MemberRole::Member,
             InviteAccess::ProviderAccount { email: CAROL.into() },
             InviteLifetime::SevenDays,
@@ -309,9 +328,9 @@ async fn an_invite_cancelled_while_its_share_lands_settles_the_share() {
     assert!(matches!(made, Err(SyncError::Pending(_))), "{made:?}");
     let invite = listed(&phone).await.remove(0);
     let phone = after_the_crash(&group, phone).await;
-    phone.sync.cancel_invite(invite.id).await.unwrap();
+    phone.sync.invites().cancel_invite(invite.id).await.unwrap();
     phone.sync.pass().await.unwrap();
-    assert!(phone.sync.session.lock().await.history.invite_shares[&invite.id].ended);
+    assert!(phone.sync.history.lock().await.history().invite_shares[&invite.id].ended);
     assert!(!group.storage.shared_with(CAROL).await);
     assert_ended_and_sending(&phone).await;
     phone.database().close().await.unwrap();
@@ -328,7 +347,7 @@ async fn a_request_made_obsolete_while_it_runs_is_reversed_before_the_accounts_w
     let first = invite(&phone).await;
     laptop.sync.pass().await.unwrap();
 
-    phone.sync.cancel_invite(first.id).await.unwrap();
+    phone.sync.invites().cancel_invite(first.id).await.unwrap();
     let (entered, entering) = tokio::sync::oneshot::channel();
     let (release, released) = tokio::sync::oneshot::channel();
     phone.storage.hold_next_access(CAROL, false, entered, released).await;
@@ -379,6 +398,7 @@ async fn a_share_applied_after_its_account_was_taken_back_grants_it_again() {
     );
     phone
         .sync
+        .operations()
         .administer_admission(
             coven_sync_base::admitting(
                 group.store,
@@ -396,7 +416,7 @@ async fn a_share_applied_after_its_account_was_taken_back_grants_it_again() {
         .unwrap();
     laptop.sync.pass().await.unwrap();
     ben.sync.pass().await.unwrap();
-    ben.sync.administer(StoreChange::RemoveMember { member: carol }).await.unwrap();
+    ben.sync.operations().administer(StoreChange::RemoveMember { member: carol }).await.unwrap();
     laptop.sync.pass().await.unwrap();
     assert_eq!(row(&laptop, CAROL).await, Some((false, Some(false))));
 
@@ -433,6 +453,7 @@ async fn an_admin_whose_account_doesnt_hold_the_store_cannot_share_it() {
     let (phone, ben, laptop) = household(&group).await;
     let result = ben
         .sync
+        .invites()
         .create_invite(
             MemberRole::Member,
             InviteAccess::ProviderAccount { email: CAROL.into() },
@@ -467,6 +488,7 @@ async fn a_recovery_invites_cleanup_takes_back_only_its_new_grant() {
     assert_eq!(before.map(|(intended, _)| intended), Some(true));
     let invite = phone
         .sync
+        .invites()
         .add_device_for(
             ben.identity.member(),
             InviteAccess::ProviderAccount { email: "Ben@example.org".into() },
@@ -475,7 +497,7 @@ async fn a_recovery_invites_cleanup_takes_back_only_its_new_grant() {
         .await
         .unwrap();
     assert!(group.storage.shared_with("ben@example.org").await);
-    phone.sync.cancel_invite(invite.id).await.unwrap();
+    phone.sync.invites().cancel_invite(invite.id).await.unwrap();
     phone.sync.pass().await.unwrap();
     laptop.sync.pass().await.unwrap();
     assert!(listed(&phone).await.is_empty());
@@ -532,6 +554,7 @@ async fn a_refusal_only_a_person_can_fix_ends_the_invite_and_keeps_its_reason() 
             .await;
         let made = phone
             .sync
+            .invites()
             .create_invite(
                 MemberRole::Member,
                 InviteAccess::ProviderAccount { email: CAROL.into() },
@@ -580,7 +603,7 @@ async fn a_refusal_only_a_person_can_fix_ends_the_invite_and_keeps_its_reason() 
         assert!(phone.database().pending::<PendingRecord>().await.unwrap().is_empty());
         // Acknowledging is local to the phone and ends the listing.
         let (operation, ..) = listed_outcome(&phone).await.remove(0);
-        let steps = phone.sync.operation_steps();
+        let steps = phone.sync.invites().operation_steps();
         phone
             .database()
             .write_as(move |sql| {
@@ -611,6 +634,7 @@ async fn a_failure_a_retry_can_fix_keeps_the_invite_waiting() {
         .await;
     let made = phone
         .sync
+        .invites()
         .create_invite(
             MemberRole::Member,
             InviteAccess::ProviderAccount { email: CAROL.into() },

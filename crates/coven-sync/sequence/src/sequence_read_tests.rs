@@ -157,7 +157,7 @@ async fn locating_the_end_checks_existence_and_applies_nothing() {
     }
     let end = ana.database().applied_slot().await.unwrap();
     let traced = ben.storage.request_trace().len();
-    assert_eq!(ben.sync.locate_end(behind).await.unwrap(), end);
+    assert_eq!(ben.sync.sequence().locate_end(behind).await.unwrap(), end);
     let trace = &ben.storage.request_trace()[traced..];
     assert!(!trace.is_empty());
     assert!(
@@ -204,7 +204,8 @@ async fn a_missing_slot_before_a_known_later_one_is_damage_named_by_its_path() {
     assert_eq!(damaged.path, missing.as_str());
     assert_eq!(ben.database().applied_slot().await.unwrap(), gap - 1);
     assert_eq!(rows(ben.database()).await.len() as u64, gap - 1 - through);
-    let SequenceStatus::Blocked(record) = ben.sync.state.subscribe().borrow().clone() else {
+    let SequenceStatus::Blocked(record) = ben.sync.history.state.subscribe().borrow().clone()
+    else {
         panic!("the missing slot blocks the device");
     };
     assert!(
@@ -243,7 +244,7 @@ async fn a_slot_damaged_in_its_last_byte_commits_nothing() {
 
     let result = ben.sync.pass().await;
     assert!(matches!(result, Err(SyncError::Damaged(_))), "{result:?}");
-    assert!(matches!(&*ben.sync.state.subscribe().borrow(), SequenceStatus::Blocked(_)));
+    assert!(matches!(&*ben.sync.history.state.subscribe().borrow(), SequenceStatus::Blocked(_)));
     assert_eq!(ben.database().applied_slot().await.unwrap(), through);
     assert!(rows(ben.database()).await.is_empty());
     for device in [&ana, &ben] {
@@ -323,7 +324,7 @@ async fn each_kind_of_work_adds_the_requests_the_cost_table_names() {
 
     // A snapshot: its upload and its announcement claim.
     let traced = ana.storage.request_trace().len();
-    ana.sync.snapshot(coven_merge::Audience::Store).await.unwrap();
+    ana.sync.operations().snapshot(coven_merge::Audience::Store).await.unwrap();
     let creates: Vec<_> = since(traced)
         .into_iter()
         .filter_map(|request| match request {
@@ -351,11 +352,9 @@ async fn each_kind_of_work_adds_the_requests_the_cost_table_names() {
 
     // Deleting history: once the snapshot passes grace, the floor upload and
     // one delete per slot below its new `first`.
-    group.clock.set(
-        std::time::UNIX_EPOCH
-            + crate::sequence_sync::sequence_retention::GRACE
-            + std::time::Duration::from_secs(1),
-    );
+    group
+        .clock
+        .set(std::time::UNIX_EPOCH + coven_sync_base::GRACE + std::time::Duration::from_secs(1));
     let traced = ana.storage.request_trace().len();
     ana.sync.pass().await.unwrap();
     let trace = since(traced);
@@ -367,7 +366,7 @@ async fn each_kind_of_work_adds_the_requests_the_cost_table_names() {
         })
         .collect();
     ana.sync.pass().await.unwrap();
-    let first = ana.sync.session.lock().await.floor.as_ref().unwrap().header.first.get();
+    let first = ana.sync.history.lock().await.floor().as_ref().unwrap().header.first.get();
     assert!(first > 1);
     assert_eq!(deleted, (1..first).collect::<Vec<_>>(), "{trace:?}");
     assert_eq!(
@@ -397,11 +396,11 @@ async fn a_gap_below_the_floor_s_at_reports_the_gap() {
         insert(ana.database(), id, "written").await;
         ana.sync.pass().await.unwrap();
     }
-    ana.sync.snapshot(coven_merge::Audience::Store).await.unwrap();
+    ana.sync.operations().snapshot(coven_merge::Audience::Store).await.unwrap();
     ana.sync.pass().await.unwrap();
     let gap = applied + 2;
-    let mut ring = ben.sync.keys.read().unwrap().unwrap();
-    let floor = ben.sync.read_floor(None, &mut ring, &ben.identity).await.unwrap().unwrap();
+    let mut ring = ben.sync.history.keys.read().unwrap().unwrap();
+    let floor = ben.sync.history.read_floor(None, &mut ring, &ben.identity).await.unwrap().unwrap();
     assert!(floor.header.first.get() <= applied + 1 && floor.header.at >= gap);
     let path = ObjectPath::slot(group.store, gap.try_into().unwrap());
     group.storage.delete(&path).await.unwrap();
@@ -411,7 +410,7 @@ async fn a_gap_below_the_floor_s_at_reports_the_gap() {
         matches!(&result, Err(SyncError::Damaged(object)) if object.path == path.as_str()),
         "{result:?}"
     );
-    let blocked = ben.sync.session.lock().await.blocked.clone();
+    let blocked = ben.sync.history.lock().await.blocked().cloned();
     assert_eq!(
         blocked.map(|record| record.subject),
         Some(PendingSubject::Slot(coven_merge::slot(gap)))
@@ -455,7 +454,7 @@ async fn a_failed_floor_read_while_the_next_slot_is_missing_skips_nothing() {
     );
     assert_eq!(ben.database().applied_slot().await.unwrap(), applied);
     assert!(rows(ben.database()).await.is_empty());
-    assert!(ben.sync.session.lock().await.blocked.is_none(), "no slot is reported damaged");
+    assert!(ben.sync.history.lock().await.blocked().is_none(), "no slot is reported damaged");
     for device in [&ana, &ben] {
         device.database().close().await.unwrap();
     }
@@ -493,11 +492,11 @@ async fn compare_read_pass(
         ana.sync.pass().await.unwrap();
     }
     if !matches!(lost, Lost::NoFloor) {
-        ana.sync.snapshot(coven_merge::Audience::Store).await.unwrap();
+        ana.sync.operations().snapshot(coven_merge::Audience::Store).await.unwrap();
         ana.sync.pass().await.unwrap();
     }
-    let mut ring = ben.sync.keys.read().unwrap().unwrap();
-    let floor = ben.sync.read_floor(None, &mut ring, &ben.identity).await.unwrap();
+    let mut ring = ben.sync.history.keys.read().unwrap().unwrap();
+    let floor = ben.sync.history.read_floor(None, &mut ring, &ben.identity).await.unwrap();
     if matches!(lost, Lost::AfterFloor) {
         for id in ["g", "h"] {
             insert(ana.database(), id, "after the floor").await;
@@ -535,7 +534,7 @@ async fn compare_read_pass(
 
     let result = ben.sync.pass().await;
     let through = ben.database().applied_slot().await.unwrap();
-    let blocked = ben.sync.session.lock().await.blocked.clone();
+    let blocked = ben.sync.history.lock().await.blocked().cloned();
     let actual = match (&result, blocked) {
         (Ok(_), None) => serde_json::json!({"synced":through}),
         (Err(SyncError::Damaged(object)), Some(record)) => {
@@ -617,7 +616,7 @@ async fn sequence_end_search_matches_lean() {
         let present: Vec<u64> = (1..=20).filter(|slot| *slot != lost).collect();
         for start in 0..=12 {
             let input = serde_json::json!({"kind":"endSearch","start":start,"present":present});
-            let found = ana.sync.locate_end(start).await.unwrap();
+            let found = ana.sync.sequence().locate_end(start).await.unwrap();
             cases.push(coven_sync_base::test_support::LeanCase::new(
                 input,
                 serde_json::json!(found),
@@ -649,7 +648,7 @@ struct SettledUnderFloor {
 impl SettledUnderFloor {
     async fn close(self) {
         for device in [&self.ana, &self.ben] {
-            device.sync.database.close().await.unwrap();
+            device.sync.history.database.close().await.unwrap();
         }
     }
 }
@@ -667,40 +666,40 @@ async fn settle_under_floor(later: usize, compacted: bool, lost: Option<u64>) ->
     group.create(&ana).await;
     group.admit(&ana, &ben).await;
     ben.sync.pass().await.unwrap();
-    let applied = ana.sync.database.applied_slot().await.unwrap();
-    assert_eq!(ben.sync.database.applied_slot().await.unwrap(), applied);
-    insert(&ana.sync.database, "ana", "waiting").await;
+    let applied = ana.sync.history.database.applied_slot().await.unwrap();
+    assert_eq!(ben.sync.history.database.applied_slot().await.unwrap(), applied);
+    insert(&ana.sync.history.database, "ana", "waiting").await;
     let (started, observed) = tokio::sync::oneshot::channel();
     let (resume, held) = tokio::sync::oneshot::channel();
     group
         .storage
         .hold_next_creation(coven_storage::ObjectPrefix::all(group.store), started, held)
         .await;
-    let grace = crate::sequence_sync::sequence_retention::GRACE;
+    let grace = coven_sync_base::GRACE;
     let second = std::time::Duration::from_secs(1);
     let retention = async {
         observed.await.unwrap();
-        ben.sync.snapshot(coven_merge::Audience::Store).await.unwrap();
+        ben.sync.operations().snapshot(coven_merge::Audience::Store).await.unwrap();
         for id in &["later-0", "later-1"][..later] {
-            insert(&ben.sync.database, id, "after the snapshot").await;
+            insert(&ben.sync.history.database, id, "after the snapshot").await;
             ben.sync.pass().await.unwrap();
         }
         group.clock.set(std::time::UNIX_EPOCH + grace + second);
         ben.sync.pass().await.unwrap();
         if compacted {
-            insert(&ben.sync.database, "past", "the claim").await;
+            insert(&ben.sync.history.database, "past", "the claim").await;
             ben.sync.pass().await.unwrap();
-            ben.sync.snapshot(coven_merge::Audience::Store).await.unwrap();
+            ben.sync.operations().snapshot(coven_merge::Audience::Store).await.unwrap();
             group.clock.set(std::time::UNIX_EPOCH + grace * 2 + second * 3);
             ben.sync.pass().await.unwrap();
         }
         let floor = crate::sequence_sync::sequence_reload::tests::stored_floor(&ben).await;
         let covers = ben
             .sync
-            .session
+            .history
             .lock()
             .await
-            .history
+            .history()
             .announcements
             .get(&floor.announcements[0].slot)
             .expect("floor's store announcement")
@@ -750,10 +749,11 @@ async fn compare_settle_floor(
         // a later slot's claim or to work that can meet the lost slot; only
         // a claim still unsettled at its slot shows the check's own failure.
         let contested = ObjectPath::slot(group.store, (*applied + 1).try_into().unwrap());
-        let unsettled = ana.sync.database.current_claim().await.unwrap().is_some_and(|claim| {
-            claim.attempts.last() == Some(&contested)
-                && claim.settlement == coven_database::ClaimSettlement::Unknown
-        });
+        let unsettled =
+            ana.sync.history.database.current_claim().await.unwrap().is_some_and(|claim| {
+                claim.attempts.last() == Some(&contested)
+                    && claim.settlement == coven_database::ClaimSettlement::Unknown
+            });
         let actual = match &result {
             _ if !unsettled => serde_json::json!("accepted"),
             Ok(_) => panic!("an unsettled claim after a successful pass; {input}"),
@@ -857,7 +857,7 @@ async fn a_live_query_reruns_as_a_pass_applies_another_devices_slot() {
     ben.sync.pass().await.unwrap();
     assert_eq!(notes.next().await, ["from-ana"]);
     for device in [&ana, &ben] {
-        device.sync.database.close().await.unwrap();
+        device.sync.history.database.close().await.unwrap();
     }
 }
 
@@ -891,13 +891,11 @@ async fn a_stuck_slot_has_one_record_and_nothing_gets_past_it() {
     ana.sync.pass().await.unwrap();
     insert(ana.database(), "b", "written by the newer app").await;
     ana.sync.pass().await.unwrap();
-    ana.sync.create_circle("Gifts".into()).await.unwrap();
-    ana.sync.reset(coven_merge::Audience::Store).await.unwrap();
-    group.clock.set(
-        std::time::UNIX_EPOCH
-            + crate::sequence_sync::sequence_retention::GRACE
-            + std::time::Duration::from_secs(1),
-    );
+    ana.sync.invites().create_circle("Gifts".into()).await.unwrap();
+    ana.sync.operations().reset(coven_merge::Audience::Store).await.unwrap();
+    group
+        .clock
+        .set(std::time::UNIX_EPOCH + coven_sync_base::GRACE + std::time::Duration::from_secs(1));
     ana.sync.pass().await.unwrap();
     ana.sync.pass().await.unwrap();
     let last = ana.database().applied_slot().await.unwrap();
@@ -918,7 +916,7 @@ async fn a_stuck_slot_has_one_record_and_nothing_gets_past_it() {
                     && record.reason == update),
             "{pending:?}"
         );
-        assert!(matches!(&*laptop.sync.state.subscribe().borrow(),
+        assert!(matches!(&*laptop.sync.history.state.subscribe().borrow(),
             SequenceStatus::Blocked(record) if record.reason == update));
         assert_eq!(laptop.database().applied_slot().await.unwrap(), stuck - 1);
         assert_eq!(
@@ -935,7 +933,7 @@ async fn a_stuck_slot_has_one_record_and_nothing_gets_past_it() {
     assert!(laptop.sync.pass().await.is_err());
     assert_eq!(laptop.storage.request_count(), requests, "a stuck pass reads and sends nothing");
     only_the_stuck_slot().await;
-    assert!(laptop.sync.reload_from_snapshot().await.is_err());
+    assert!(laptop.sync.sequence().reload_from_snapshot().await.is_err());
     only_the_stuck_slot().await;
     assert!(group
         .storage
@@ -959,14 +957,14 @@ async fn a_write_naming_a_source_that_has_not_landed_damages_its_slot() {
     let ana = group.device(1).await;
     group.create(&ana).await;
     let at = coven_merge::slot(5);
-    let error = ana.sync.waiting_slot(at, WriteWait::Sources(Vec::new()));
+    let error = ana.sync.history.waiting_slot(at, WriteWait::Sources(Vec::new()));
     assert!(
         matches!(&error, SyncError::Damaged(object)
-            if object.path == ana.sync.path(at).as_str()
+            if object.path == ana.sync.history.path(at).as_str()
                 && matches!(object.failure, coven_sync_base::Refusal::Parse { .. })),
         "{error:?}"
     );
-    let reload = ana.sync.waiting_slot(at, WriteWait::Reload(coven_merge::Audience::Store));
+    let reload = ana.sync.history.waiting_slot(at, WriteWait::Reload(coven_merge::Audience::Store));
     assert!(
         matches!(&reload, SyncError::Pending(record)
             if record.subject == PendingSubject::Slot(at)
@@ -974,7 +972,7 @@ async fn a_write_naming_a_source_that_has_not_landed_damages_its_slot() {
                     coven_merge::Audience::Store))),
         "{reload:?}"
     );
-    let schema = ana.sync.waiting_slot(at, WriteWait::SchemaVersion(3));
+    let schema = ana.sync.history.waiting_slot(at, WriteWait::SchemaVersion(3));
     assert!(
         matches!(&schema, SyncError::Pending(record)
             if record.reason == PendingReason::UpdateRequired(RequiredUpdate::AppSchema { version: 3 })),

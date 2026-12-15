@@ -13,7 +13,8 @@ use coven_storage::{
     StorageCredentials,
 };
 use coven_sync::{
-    DeviceCredentials, LastPass, RestoreCodes, SequenceState, SequenceSync, SessionSignIn, SyncLoop,
+    DeviceCredentials, LastPass, RestoreCodes, Sequence, SequenceState, SequenceSync,
+    SessionSignIn, SyncLoop,
 };
 use std::{
     future::Future,
@@ -515,7 +516,7 @@ impl StorageConnections {
             owner.release(&mut live).await.map_err(unlock_error)?;
             owner.connect(&mut live).await.map_err(unlock_error)?;
             let unlocked = match &*live {
-                ConnectionState::Active(candidate) => candidate.sync.unlock().await,
+                ConnectionState::Active(candidate) => candidate.sync.sequence().unlock().await,
                 _ => Err(SyncError::NoStorage),
             };
             if let Err(error) = unlocked {
@@ -554,7 +555,7 @@ impl StorageConnections {
             let ConnectionState::Active(candidate) = &*live else {
                 return Err(SyncError::NoStorage);
             };
-            candidate.sync.load_joined(progress).await
+            candidate.sync.sequence().load_joined(progress).await
         })
         .await
     }

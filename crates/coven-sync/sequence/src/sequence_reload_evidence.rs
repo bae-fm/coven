@@ -3,7 +3,7 @@
 
 use super::*;
 
-impl SequenceSync {
+impl SequenceHistory {
     /// Authenticate `floor` against `history`, which holds the slots
     /// through `through`. The device that wrote the floor may have applied
     /// slots past it, such as the announcement that won the slot a claim

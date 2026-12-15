@@ -10,6 +10,7 @@ async fn an_account_invite_code_names_the_account_it_was_shared_with() {
     group.create(&ana).await;
     let invite = ana
         .sync
+        .invites()
         .create_invite(
             coven_format::admin::MemberRole::Member,
             InviteAccess::ProviderAccount { email: "Dan@Example.com ".into() },

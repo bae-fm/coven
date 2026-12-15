@@ -17,16 +17,16 @@ async fn a_snapshot_whose_prefix_differs_from_its_announcement_is_refused() {
     let group = Group::new();
     let ana = group.device(1).await;
     group.create(&ana).await;
-    let slot = ana.sync.snapshot(Audience::Store).await.unwrap();
-    let announced = ana.sync.session.lock().await.history.announcements[&slot].clone();
-    ana.sync.snapshot_prefix(&announced).await.unwrap();
+    let slot = ana.sync.operations().snapshot(Audience::Store).await.unwrap();
+    let announced = ana.sync.history.lock().await.history().announcements[&slot].clone();
+    ana.sync.history.snapshot_prefix(&announced).await.unwrap();
 
     let altered = [
         SnapshotAnnouncement { covers: announced.covers - 1, ..announced.clone() },
         SnapshotAnnouncement { purpose: Purpose::Reset, ..announced.clone() },
     ];
     for altered in altered {
-        let result = ana.sync.snapshot_prefix(&altered).await.map(drop);
+        let result = ana.sync.history.snapshot_prefix(&altered).await.map(drop);
         assert!(
             matches!(
                 &result,
@@ -36,7 +36,7 @@ async fn a_snapshot_whose_prefix_differs_from_its_announcement_is_refused() {
             "{result:?}"
         );
     }
-    ana.sync.database.close().await.unwrap();
+    ana.sync.history.database.close().await.unwrap();
 }
 
 /// A floor names the store's newest snapshot first and then each circle's in
@@ -47,26 +47,22 @@ async fn a_floor_naming_snapshots_out_of_order_or_below_its_first_kept_slot_is_d
     let group = Group::new();
     let ana = group.device(1).await;
     group.create(&ana).await;
-    let gifts = ana.sync.create_circle("Gifts".into()).await.unwrap();
-    insert(&ana.sync.database, "a", "in the store").await;
+    let gifts = ana.sync.invites().create_circle("Gifts".into()).await.unwrap();
+    insert(&ana.sync.history.database, "a", "in the store").await;
     ana.sync.pass().await.unwrap();
-    ana.sync.snapshot(Audience::Store).await.unwrap();
-    ana.sync.snapshot(Audience::Circle(gifts)).await.unwrap();
-    group.clock.set(
-        UNIX_EPOCH
-            + crate::sequence_sync::sequence_retention::GRACE
-            + std::time::Duration::from_secs(1),
-    );
+    ana.sync.operations().snapshot(Audience::Store).await.unwrap();
+    ana.sync.operations().snapshot(Audience::Circle(gifts)).await.unwrap();
+    group.clock.set(UNIX_EPOCH + coven_sync_base::GRACE + std::time::Duration::from_secs(1));
     ana.sync.pass().await.unwrap();
     let floor = crate::sequence_sync::sequence_reload::tests::stored_floor(&ana).await;
     assert_eq!(floor.announcements.len(), 2, "the store's snapshot and Gifts'");
 
-    let history = ana.sync.session.lock().await.history.clone();
+    let history = ana.sync.history.lock().await.history().clone();
     let authenticate = |floor: FloorObject| {
         let (ana, history) = (&ana, &history);
         async move {
-            let mut ring = ana.sync.keys.read().unwrap().unwrap();
-            ana.sync.authenticate_floor(&floor, history, &mut ring, &ana.identity).await
+            let mut ring = ana.sync.history.keys.read().unwrap().unwrap();
+            ana.sync.history.authenticate_floor(&floor, history, &mut ring, &ana.identity).await
         }
     };
     authenticate(floor.clone()).await.unwrap();
@@ -86,7 +82,7 @@ async fn a_floor_naming_snapshots_out_of_order_or_below_its_first_kept_slot_is_d
             "{result:?}"
         );
     }
-    ana.sync.database.close().await.unwrap();
+    ana.sync.history.database.close().await.unwrap();
 }
 
 /// A snapshot's author is resolved at its coverage from a history that holds
@@ -103,23 +99,25 @@ async fn a_snapshot_whose_author_its_history_lacks_at_its_coverage_is_damaged() 
     group.create(&ana).await;
     group.admit(&ana, &ben).await;
     ben.sync.pass().await.unwrap();
-    let slot = ben.sync.snapshot(Audience::Store).await.unwrap();
+    let slot = ben.sync.operations().snapshot(Audience::Store).await.unwrap();
     ana.sync.pass().await.unwrap();
-    let history = ana.sync.session.lock().await.history.clone();
+    let history = ana.sync.history.lock().await.history().clone();
     let announced = history.announcements[&slot].clone();
-    let ring = ana.sync.keys.read().unwrap().unwrap();
-    let object = ana.sync.snapshot_prefix(&announced).await.unwrap();
+    let ring = ana.sync.history.keys.read().unwrap().unwrap();
+    let object = ana.sync.history.snapshot_prefix(&announced).await.unwrap();
     let read = ana
         .sync
+        .history
         .read_snapshot(announced, object, &ring, None, None)
         .await
         .map_err(|failure| failure.error)
         .unwrap();
     assert_eq!(read.authenticate(&history).unwrap(), ben.identity.member());
 
-    let added = history.added(ben.sync.device).unwrap();
+    let added = history.added(ben.sync.history.device).unwrap();
     let before: Vec<_> = ana
         .sync
+        .history
         .database
         .original_slots()
         .await
@@ -139,7 +137,7 @@ async fn a_snapshot_whose_author_its_history_lacks_at_its_coverage_is_damaged() 
         "{result:?}"
     );
     for device in [&ana, &ben] {
-        device.sync.database.close().await.unwrap();
+        device.sync.history.database.close().await.unwrap();
     }
 }
 
@@ -203,7 +201,7 @@ async fn plant_floor(
     signer: &MemberIdentity,
 ) {
     use coven_format::floor_pointer::{FloorPointerHeader, FloorPointerPrefix};
-    let ring = device.sync.keys.read().unwrap().unwrap();
+    let ring = device.sync.history.keys.read().unwrap().unwrap();
     let key = ring.store_key_ids().next().unwrap();
     let (mut routing, mut prefix) = coven_format::sealed_floor::FloorPrefixEncoder::start(
         key,
@@ -223,15 +221,19 @@ async fn plant_floor(
     }
     plain.extend(frames.end().unwrap());
     let number = coven_merge::slot(9999);
-    let body_path = ObjectPath::floor_body(device.sync.store(), device.sync.device, number.into());
+    let body_path = ObjectPath::floor_body(
+        device.sync.history.store(),
+        device.sync.history.device,
+        number.into(),
+    );
     let derived = || coven_sync_base::write_seal::derive(&ring, &Audience::Store, key).unwrap();
     let (body, digest) = sealed_stream(&body_path, &prefix, None, derived(), &plain, signer);
     let pointer_prefix =
-        FloorPointerPrefix { key, first, device: device.sync.device, number, body: digest }
+        FloorPointerPrefix { key, first, device: device.sync.history.device, number, body: digest }
             .encode()
             .unwrap();
     let (pointer, _) = sealed_stream(
-        &ObjectPath::floor(device.sync.store()),
+        &ObjectPath::floor(device.sync.history.store()),
         &pointer_prefix,
         None,
         derived(),
@@ -239,7 +241,7 @@ async fn plant_floor(
         signer,
     );
     group.storage.plant(&body_path, &body).await.unwrap();
-    group.storage.plant(&ObjectPath::floor(device.sync.store()), &pointer).await.unwrap();
+    group.storage.plant(&ObjectPath::floor(device.sync.history.store()), &pointer).await.unwrap();
 }
 
 /// Ana's store with a note of 64 KiB, her laptop and `earlier`, compacted:
@@ -256,6 +258,7 @@ async fn compacted(
 ) -> (Slot, u64) {
     group.create(ana).await;
     ana.sync
+        .history
         .database
         .write(|sql| {
             sql.execute("INSERT INTO notes VALUES('a',?1)", ["a".repeat(64 * 1024)])?;
@@ -266,20 +269,16 @@ async fn compacted(
     ana.sync.pass().await.unwrap();
     let laptop = group.laptop(ana).await;
     ana.sync.pass().await.unwrap();
-    laptop.sync.database.close().await.unwrap();
+    laptop.sync.history.database.close().await.unwrap();
     if let Some(earlier) = earlier {
         group.admit(ana, earlier).await;
     }
-    ana.sync.snapshot(Audience::Store).await.unwrap();
-    group.clock.set(
-        UNIX_EPOCH
-            + crate::sequence_sync::sequence_retention::GRACE
-            + std::time::Duration::from_secs(1),
-    );
+    ana.sync.operations().snapshot(Audience::Store).await.unwrap();
+    group.clock.set(UNIX_EPOCH + coven_sync_base::GRACE + std::time::Duration::from_secs(1));
     ana.sync.pass().await.unwrap();
     let floor = crate::sequence_sync::sequence_reload::tests::stored_floor(ana).await;
     let [slot] = floor.header.snapshots[..] else { panic!("one store snapshot") };
-    let covers = ana.sync.session.lock().await.history.announcements[&slot].covers;
+    let covers = ana.sync.history.lock().await.history().announcements[&slot].covers;
     assert!(group
         .storage
         .status(&ObjectPath::slot(group.store, 1.try_into().unwrap()))
@@ -304,11 +303,11 @@ async fn restore_refused(
     let laptop = group.newcomer(ana.identity.clone(), group.storage.for_device()).await;
     let result = laptop.sync.pass().await;
     assert!(matches!(&result, Err(SyncError::Damaged(damaged)) if refused(damaged)), "{result:?}");
-    assert_eq!(laptop.sync.database.staged_snapshot_records().await.unwrap(), 0);
-    assert_eq!(laptop.sync.database.applied_slot().await.unwrap(), 0);
-    assert!(laptop.sync.database.original_slots().await.unwrap().is_empty());
-    assert!(rows(&laptop.sync.database).await.is_empty());
-    laptop.sync.database.close().await.unwrap();
+    assert_eq!(laptop.sync.history.database.staged_snapshot_records().await.unwrap(), 0);
+    assert_eq!(laptop.sync.history.database.applied_slot().await.unwrap(), 0);
+    assert!(laptop.sync.history.database.original_slots().await.unwrap().is_empty());
+    assert!(rows(&laptop.sync.history.database).await.is_empty());
+    laptop.sync.history.database.close().await.unwrap();
 }
 
 /// A store snapshot's original slots give a restored device the admin state
@@ -324,20 +323,21 @@ async fn a_store_snapshots_original_slots_are_checked_at_their_paths_and_give_th
     let ana = group.device(1).await;
     let ben = group.device(2).await;
     let (slot, covers) = compacted(&group, &ana, None, Some(&ben)).await;
-    let history = ana.sync.session.lock().await.history.clone();
-    assert!(history.added(ben.sync.device).unwrap() > covers);
+    let history = ana.sync.history.lock().await.history().clone();
+    assert!(history.added(ben.sync.history.device).unwrap() > covers);
 
     let laptop = group.newcomer(ana.identity.clone(), group.storage.for_device()).await;
     laptop.sync.pass().await.unwrap();
-    let restored = laptop.sync.session.lock().await.history.clone();
+    let restored = laptop.sync.history.lock().await.history().clone();
     assert_eq!(restored.state, history.state);
     assert!(restored.belonged(&Audience::Store, &ben.identity.member(), u64::MAX));
-    laptop.sync.database.close().await.unwrap();
+    laptop.sync.history.database.close().await.unwrap();
 
     // An admin original after the first whose slot follows a writes slot,
     // moved back to that writes slot's number: the originals keep their order.
     let originals: Vec<_> = ana
         .sync
+        .history
         .database
         .original_slots()
         .await
@@ -356,7 +356,7 @@ async fn a_store_snapshots_original_slots_are_checked_at_their_paths_and_give_th
         .expect("the laptop's registration follows the note's writes slot");
     let to = moved.slot.get() - 1;
 
-    let ring = ana.sync.keys.read().unwrap().unwrap();
+    let ring = ana.sync.history.keys.read().unwrap().unwrap();
     let announced = history.announcements[&slot].clone();
     let path = coven_sync_objects::snapshot_object::path(group.store, &announced.snapshot).unwrap();
     let bytes = group.storage.read_object(&path, None).await.unwrap().bytes.to_vec();
@@ -412,7 +412,7 @@ async fn a_store_snapshots_original_slots_are_checked_at_their_paths_and_give_th
     let moved_path = ObjectPath::slot(group.store, to.try_into().unwrap());
     restore_refused(&group, &ana, |damaged| damaged.path == moved_path.as_str()).await;
     for device in [&ana, &ben] {
-        device.sync.database.close().await.unwrap();
+        device.sync.history.database.close().await.unwrap();
     }
 }
 
@@ -433,8 +433,8 @@ async fn a_floor_whose_signer_or_copies_fail_verification_commits_no_reload() {
     let carol = group.device(3).await;
     compacted(&group, &ana, Some(&carol), Some(&ben)).await;
     let floor = crate::sequence_sync::sequence_reload::tests::stored_floor(&ana).await;
-    let history = ana.sync.session.lock().await.history.clone();
-    assert!(history.added(ben.sync.device).unwrap() > floor.header.at);
+    let history = ana.sync.history.lock().await.history().clone();
+    assert!(history.added(ben.sync.history.device).unwrap() > floor.header.at);
     let path = ObjectPath::floor(group.store);
     let plant = |header: coven_format::floor::FloorHeader,
                  copies: Vec<coven_format::floor::OriginalSlot>,
@@ -447,11 +447,13 @@ async fn a_floor_whose_signer_or_copies_fail_verification_commits_no_reload() {
     plant(floor.header.clone(), floor.copies.clone(), &ana.identity).await;
     let laptop = group.newcomer(ana.identity.clone(), group.storage.for_device()).await;
     laptop.sync.pass().await.unwrap();
-    assert_eq!(rows(&laptop.sync.database).await, rows(&ana.sync.database).await);
-    laptop.sync.database.close().await.unwrap();
+    assert_eq!(rows(&laptop.sync.history.database).await, rows(&ana.sync.history.database).await);
+    laptop.sync.history.database.close().await.unwrap();
 
-    let by_ben =
-        coven_format::floor::FloorHeader { author: ben.sync.device, ..floor.header.clone() };
+    let by_ben = coven_format::floor::FloorHeader {
+        author: ben.sync.history.device,
+        ..floor.header.clone()
+    };
     plant(by_ben, floor.copies.clone(), &ben.identity).await;
     restore_refused(&group, &ana, |damaged| {
         damaged.path == path.as_str() && matches!(damaged.failure, Refusal::NotAuthorized)
@@ -468,6 +470,7 @@ async fn a_floor_whose_signer_or_copies_fail_verification_commits_no_reload() {
     // original, so the copies keep their order.
     let originals: Vec<_> = ana
         .sync
+        .history
         .database
         .original_slots()
         .await
@@ -503,7 +506,7 @@ async fn a_floor_whose_signer_or_copies_fail_verification_commits_no_reload() {
         .await;
     }
     for device in [&ana, &ben, &carol] {
-        device.sync.database.close().await.unwrap();
+        device.sync.history.database.close().await.unwrap();
     }
 }
 
@@ -519,18 +522,18 @@ async fn a_reload_waits_on_a_damaged_newest_snapshot_and_loads_no_older_one() {
     group.admit(&ana, &ben).await;
     insert(ana.database(), "a", "in both snapshots").await;
     ana.sync.pass().await.unwrap();
-    ana.sync.snapshot(coven_merge::Audience::Store).await.unwrap();
+    ana.sync.operations().snapshot(coven_merge::Audience::Store).await.unwrap();
     insert(ana.database(), "b", "in the newer snapshot").await;
     ana.sync.pass().await.unwrap();
-    let newer = ana.sync.snapshot(coven_merge::Audience::Store).await.unwrap();
+    let newer = ana.sync.operations().snapshot(coven_merge::Audience::Store).await.unwrap();
     ben.sync.pass().await.unwrap();
-    let snapshot = ben.sync.session.lock().await.history.announcements[&newer].snapshot.clone();
+    let snapshot = ben.sync.history.lock().await.history().announcements[&newer].snapshot.clone();
     let path = coven_sync_objects::snapshot_object::path(group.store, &snapshot).unwrap();
     let size = group.storage.status(&path).await.unwrap().unwrap().size;
     group.storage.corrupt_byte(&path, size as usize - 1).await.unwrap();
-    let result = ben.sync.reload_from_snapshot().await;
+    let result = ben.sync.sequence().reload_from_snapshot().await;
     assert!(matches!(result, Err(coven_sync_base::SyncError::Damaged(_))), "{result:?}");
-    let result = ben.sync.reload_from_snapshot().await;
+    let result = ben.sync.sequence().reload_from_snapshot().await;
     assert!(matches!(result, Err(coven_sync_base::SyncError::Pending(_))), "{result:?}");
     ana.database().close().await.unwrap();
     ben.database().close().await.unwrap();

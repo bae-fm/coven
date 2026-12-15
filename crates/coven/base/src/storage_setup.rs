@@ -143,9 +143,10 @@ impl StorageConnections {
         let claiming = Arc::new(sync.reconnect(setup.clone()));
         if !journal.creating() {
             let relayed = std::sync::Mutex::new(&mut *progress);
-            let loading = claiming.subscribe_progress().forward(claiming.unlock(), |load| {
-                lock_unpoisoned(&relayed).relay(setup_step::loading(load))
-            });
+            let loading =
+                claiming.subscribe_progress().forward(claiming.sequence().unlock(), |load| {
+                    lock_unpoisoned(&relayed).relay(setup_step::loading(load))
+                });
             // Loading claims nothing, so a cancel still undoes setup.
             tokio::select! {
                 biased;
@@ -348,8 +349,10 @@ impl StorageConnections {
         access: coven_format::MemberAccess,
         progress: &mut ProgressReport<StorageSetupStep>,
     ) -> Result<Option<coven_merge::Slot>, SyncError> {
-        sync.publish_creation().await?;
-        sync.administer_at(coven_format::admin::StoreChange::SetUpStorage { access }).await?;
+        sync.operations().publish_creation().await?;
+        sync.operations()
+            .administer_at(coven_format::admin::StoreChange::SetUpStorage { access })
+            .await?;
         progress.done(1);
         Ok(Some(coven_merge::Slot::FIRST))
     }
@@ -364,13 +367,13 @@ impl StorageConnections {
         progress: &mut ProgressReport<StorageSetupStep>,
     ) -> Result<Option<coven_merge::Slot>, SyncError> {
         if catch_up {
-            sync.unlock().await?;
+            sync.sequence().unlock().await?;
         }
         let member = self.identity.read()?.ok_or(StorageFailure::MemberKeysMissing)?;
         let state = self.database.store_state().await?;
         match access_change(&state, member.member(), access)? {
             Some(change) => {
-                let recording = sync.administer_at(change);
+                let recording = sync.operations().administer_at(change);
                 setup_step::single(progress, StorageSetupStep::RecordingAccess, recording).await
             }
             None => Ok(None),

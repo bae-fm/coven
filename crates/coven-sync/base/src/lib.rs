@@ -11,6 +11,7 @@ mod dropbox_folder_journal;
 pub mod effects;
 mod error;
 pub mod failure_log;
+mod grace;
 pub mod identity;
 mod joiner;
 pub mod joining_identity;
@@ -53,6 +54,7 @@ pub use coven_format::codes::InviteAdmits;
 pub use detection_record::DetectionRecord;
 pub use dropbox_folder_journal::{DropboxFolderJournal, DropboxFolderStep};
 pub use error::{CutOffRefusal, DamagedObject, SyncError, SyncFailure};
+pub use grace::GRACE;
 pub use identity::DeviceIdEvidence;
 pub use joiner::Joiner;
 #[cfg(any(test, feature = "test-utils"))]

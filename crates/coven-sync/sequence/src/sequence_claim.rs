@@ -1,6 +1,6 @@
 //! Exact-byte claim publication and settlement, independent of its slot kind.
 
-use crate::sequence_sync::{next_slot, SequenceSync, Session};
+use crate::sequence_sync::{next_slot, Sequence, Session};
 use coven_crypto::{MemberIdentity, StoreKeyring};
 use coven_database::{
     ClaimAttempt, ClaimRead, ClaimSettlement, ClaimWork, PassMove, StoreDatabase,
@@ -33,7 +33,7 @@ impl UploadSource for ClaimSource {
     }
 }
 
-impl SequenceSync {
+impl Sequence {
     /// Settlement precedes every new attempt. A landed operation keeps its
     /// journal until its owner commits the corresponding operation transition.
     pub(crate) async fn settle_open(
@@ -42,18 +42,19 @@ impl SequenceSync {
         ring: &mut StoreKeyring,
         member: &MemberIdentity,
     ) -> Result<Option<ClaimSettlement>, SyncError> {
-        let Some(claim) = self.database.current_claim().await? else {
+        let Some(claim) = self.history.database.current_claim().await? else {
             return Ok(None);
         };
         let path = claim.attempts.last().expect("journal has an attempt");
         if claim.settlement == ClaimSettlement::DeviceIdInUse {
             return Err(self
+                .history
                 .stop_copy(coven_sync_base::DeviceIdEvidence::UnattemptedSlot {
                     slot: path.slot_number().expect("claim slot"),
                 })
                 .await);
         }
-        self.remove_compacted_attempts(&claim, session.floor.as_ref()).await?;
+        self.remove_compacted_attempts(&claim, session.floor()).await?;
         if claim.settlement == ClaimSettlement::NotLanded {
             return Ok(Some(claim.settlement));
         }
@@ -61,23 +62,27 @@ impl SequenceSync {
             self.apply_claim(session, ring, member).await?;
             return Ok(Some(ClaimSettlement::Landed));
         }
-        let input = self.fetch(path).await?;
+        let input = self.history.fetch(path).await?;
         let (result, floor) = self
             .settle_attempt(session, ring, member, path, async move |session, ring| {
                 let Some(input) = input else {
-                    return Ok(self.database.settle_claim(ClaimRead::Kept(None)).await?);
+                    return Ok(self.history.database.settle_claim(ClaimRead::Kept(None)).await?);
                 };
                 let bytes = input.local_bytes().await?;
                 let received =
-                    slot_object::open(bytes.clone(), path, ring, &session.history, |audience| {
+                    slot_object::open(bytes.clone(), path, ring, &session.history(), |audience| {
                         coven_sync_base::effects::belongs(
-                            &session.history.state,
+                            &session.history().state,
                             audience,
                             &member.member(),
                         )
                     })?;
-                self.check_copy(&received, path).await?;
-                Ok(self.database.settle_claim(ClaimRead::Kept(Some(Box::new(bytes)))).await?)
+                self.history.check_copy(&received, path).await?;
+                Ok(self
+                    .history
+                    .database
+                    .settle_claim(ClaimRead::Kept(Some(Box::new(bytes))))
+                    .await?)
             })
             .await?;
         self.act_on_settlement(session, ring, member, &claim, floor, result).await?;
@@ -90,13 +95,14 @@ impl SequenceSync {
         ring: &mut StoreKeyring,
         member: &MemberIdentity,
     ) -> Result<ClaimSettlement, SyncError> {
-        let (_, snapshot) = self.floor_history(floor, ring, member).await?;
+        let (_, snapshot) = self.history.floor_history(floor, ring, member).await?;
         let (last_claim, digest) =
-            match snapshot.body().claims.iter().find(|claim| claim.device == self.device) {
+            match snapshot.body().claims.iter().find(|claim| claim.device == self.history.device) {
                 Some(claim) => (claim.number, claim.digest),
                 None => (0, None),
             };
         Ok(self
+            .history
             .database
             .settle_claim(ClaimRead::Compacted {
                 first: floor.header.first.get(),
@@ -113,19 +119,20 @@ impl SequenceSync {
         ring: &mut StoreKeyring,
         member: &MemberIdentity,
     ) -> Result<ClaimSettlement, SyncError> {
-        self.state.check()?;
+        self.history.state.check()?;
         // Claiming moves data: the sync state shows the pass syncing (§19.1).
-        self.state.moved(PassMove::Claimed);
-        let claim = self.database.current_claim().await?.ok_or(coven_database::DbError::NoClaim)?;
+        self.history.state.moved(PassMove::Claimed);
+        let claim =
+            self.history.database.current_claim().await?.ok_or(coven_database::DbError::NoClaim)?;
         let path = claim.attempts.last().expect("claim has an attempt");
-        let upload = self.database.claim_upload().await?;
+        let upload = self.history.database.claim_upload().await?;
         let recorded = upload.session.map(|bytes| serde_json::from_slice(&bytes)).transpose()?;
         let publication = match recorded_upload::create(
-            self.storage.as_ref(),
+            self.history.storage.as_ref(),
             path,
             upload.size,
             recorded,
-            &mut ClaimSource { database: self.database.clone() },
+            &mut ClaimSource { database: self.history.database.clone() },
         )
         .await?
         {
@@ -137,7 +144,7 @@ impl SequenceSync {
         };
         let (result, floor) = self
             .settle_attempt(session, ring, member, path, async |_, _| {
-                Ok(self.database.settle_claim(ClaimRead::Created).await?)
+                Ok(self.history.database.settle_claim(ClaimRead::Created).await?)
             })
             .await?;
         // The landed slot's bytes are the ones this attempt sent: keep them
@@ -149,9 +156,9 @@ impl SequenceSync {
         {
             let object = match publication {
                 Some(object) => object,
-                None => self.storage.status(path).await?.ok_or(StorageFailure::NotFound)?,
+                None => self.history.storage.status(path).await?.ok_or(StorageFailure::NotFound)?,
             };
-            coven_sync_base::object_input::ObjectInput::observe(&self.database, &object)
+            coven_sync_base::object_input::ObjectInput::observe(&self.history.database, &object)
                 .await?
                 .keep_claim_bytes()
                 .await?;
@@ -171,7 +178,7 @@ impl SequenceSync {
         path: &coven_storage::ObjectPath,
         settle: impl AsyncFnOnce(&Session, &mut StoreKeyring) -> Result<ClaimSettlement, SyncError>,
     ) -> Result<(ClaimSettlement, Option<FloorObject>), SyncError> {
-        let floor = self.read_floor(session.floor.as_ref(), ring, member).await?;
+        let floor = self.history.read_floor(session.floor(), ring, member).await?;
         let compacted = floor
             .as_ref()
             .filter(|floor| floor.header.first > path.slot_number().expect("claim slot"));
@@ -179,14 +186,15 @@ impl SequenceSync {
             Some(floor) => self.settle_compacted(floor, ring, member).await?,
             None => {
                 if let Some(floor) = &floor {
-                    self.authenticate_floor_from(
-                        floor,
-                        &session.history,
-                        session.through,
-                        ring,
-                        member,
-                    )
-                    .await?;
+                    self.history
+                        .authenticate_floor_from(
+                            floor,
+                            &session.history(),
+                            session.through(),
+                            ring,
+                            member,
+                        )
+                        .await?;
                 }
                 settle(session, ring).await?
             }
@@ -211,6 +219,7 @@ impl SequenceSync {
         let path = claim.attempts.last().expect("claim has an attempt");
         if result == ClaimSettlement::DeviceIdInUse {
             return Err(self
+                .history
                 .stop_copy(coven_sync_base::DeviceIdEvidence::UnattemptedSlot {
                     slot: path.slot_number().expect("claim slot"),
                 })
@@ -219,9 +228,9 @@ impl SequenceSync {
         self.remove_compacted_attempts(claim, floor.as_ref()).await?;
         if result == ClaimSettlement::Landed {
             if let Some(floor) =
-                floor.filter(|floor| floor.header.first.get() > session.through.saturating_add(1))
+                floor.filter(|floor| floor.header.first.get() > session.through().saturating_add(1))
             {
-                self.reload_floor(session, floor, ring, member, None).await?;
+                self.history.reload_floor(session, floor, ring, member, None).await?;
             }
             self.apply_claim(session, ring, member).await?;
         }
@@ -240,7 +249,7 @@ impl SequenceSync {
         };
         for path in &claim.attempts {
             if path.slot_number().expect("claim slot") < floor.header.first {
-                self.storage.delete(path).await?;
+                self.history.storage.delete(path).await?;
             }
         }
         Ok(())
@@ -252,44 +261,51 @@ impl SequenceSync {
         ring: &mut StoreKeyring,
         member: &MemberIdentity,
     ) -> Result<(), SyncError> {
-        let claim = self.database.current_claim().await?.ok_or(coven_database::DbError::NoClaim)?;
+        let claim =
+            self.history.database.current_claim().await?.ok_or(coven_database::DbError::NoClaim)?;
         let path = claim.attempts.last().expect("claim has an attempt");
         let at = path.slot_number().expect("claim slot");
-        if at.get() > session.through {
-            let input =
-                match coven_sync_base::object_input::ObjectInput::retained(&self.database, path)
+        if at.get() > session.through() {
+            let input = match coven_sync_base::object_input::ObjectInput::retained(
+                &self.history.database,
+                path,
+            )
+            .await?
+            {
+                Some(input) => input,
+                None => {
+                    let object =
+                        self.history.storage.status(path).await?.ok_or(StorageFailure::NotFound)?;
+                    coven_sync_base::object_input::ObjectInput::observe(
+                        &self.history.database,
+                        &object,
+                    )
                     .await?
-                {
-                    Some(input) => input,
-                    None => {
-                        let object =
-                            self.storage.status(path).await?.ok_or(StorageFailure::NotFound)?;
-                        coven_sync_base::object_input::ObjectInput::observe(&self.database, &object)
-                            .await?
-                    }
-                };
+                }
+            };
             input.keep_claim_bytes().await?;
             let received = slot_object::open(
                 input.local_bytes().await?,
                 path,
                 ring,
-                &session.history,
+                &session.history(),
                 |audience| {
                     coven_sync_base::effects::belongs(
-                        &session.history.state,
+                        &session.history().state,
                         audience,
                         &member.member(),
                     )
                 },
             )?;
-            let mut history = session.history.clone();
+            let mut history = session.history().clone();
             let incoming = history.consume(received, member.member());
             history.acquire(ring, member)?;
-            self.follow_person_entries(&session.history, &history, member)?;
-            self.apply(session, incoming, history, ring, member).await?;
+            self.history.follow_person_entries(&session.history(), &history, member)?;
+            self.history.apply(session, incoming, history, ring, member).await?;
             input.release().await?;
         } else if let Some(input) =
-            coven_sync_base::object_input::ObjectInput::retained(&self.database, path).await?
+            coven_sync_base::object_input::ObjectInput::retained(&self.history.database, path)
+                .await?
         {
             // Applied before it was claimed, as a store's creation is
             // (§10.3), or installed by a reload: the bytes kept for applying
@@ -297,7 +313,7 @@ impl SequenceSync {
             input.release().await?;
         }
         if matches!(claim.work, ClaimWork::Writes(_)) {
-            self.database.finish_claim(None).await?;
+            self.history.database.finish_claim(None).await?;
         }
         Ok(())
     }
@@ -313,12 +329,12 @@ impl SequenceSync {
         member: &MemberIdentity,
         through: u64,
     ) -> Result<(), SyncError> {
-        self.check_binding(session, member)?;
-        if !session.history.state.devices.contains_key(&self.device) {
+        self.history.check_binding(session, member)?;
+        if !session.history().state.devices.contains_key(&self.history.device) {
             return Ok(());
         }
         loop {
-            let current = self.database.current_claim().await?;
+            let current = self.history.database.current_claim().await?;
             if let Some(claim) = &current {
                 if !matches!(claim.work, ClaimWork::Writes(_)) {
                     return Ok(());
@@ -342,6 +358,7 @@ impl SequenceSync {
                     }
                     ClaimSettlement::DeviceIdInUse => {
                         return Err(self
+                            .history
                             .stop_copy(coven_sync_base::DeviceIdEvidence::UnattemptedSlot {
                                 slot: claim
                                     .attempts
@@ -363,9 +380,10 @@ impl SequenceSync {
                 None => through,
             };
             let held = ring.clone();
-            let history = session.history.clone();
+            let history = session.history().clone();
             let identity = member.member();
             let prepared = self
+                .history
                 .database
                 .prepare_uploads::<SyncError, _>(through, move |header| {
                     Ok(WriteObjectPrefix {
@@ -383,19 +401,19 @@ impl SequenceSync {
                 return Ok(());
             }
             let count = prepared.len() as u64;
-            let at = next_slot(session.through)?;
-            let path = self.path(at);
+            let at = next_slot(session.through())?;
+            let path = self.history.path(at);
             let prefix = SlotObjectPrefix {
                 format: coven_format::FormatVersion::CURRENT,
-                key: session.history.sending_key(ring, member.member(), &Audience::Store)?,
+                key: session.history().sending_key(ring, member.member(), &Audience::Store)?,
                 kind: SlotKind::Writes,
             };
             let key = coven_sync_base::write_seal::derive(ring, &Audience::Store, prefix.key)?;
             let (send, input) = StreamInput::channel();
-            let producer_database = self.database.clone();
+            let producer_database = self.history.database.clone();
             let held = ring.clone();
             let author = member.clone();
-            let store = self.store();
+            let store = self.history.store();
             let produce = async move {
                 let output = send.clone();
                 let result = producer_database
@@ -434,7 +452,7 @@ impl SequenceSync {
                 }
             };
             let author = member.clone();
-            let device = self.device;
+            let device = self.history.device;
             let seal = move |number| -> Result<_, coven_database::DbError> {
                 let header = SlotHeader {
                     device,
@@ -451,9 +469,9 @@ impl SequenceSync {
             };
             let journal = async {
                 if let Some(claim) = current {
-                    self.database.retry_claim(seal(claim.number)?).await?;
+                    self.history.database.retry_claim(seal(claim.number)?).await?;
                 } else {
-                    self.database.begin_claim(ClaimWork::Writes(through), seal).await?;
+                    self.history.database.begin_claim(ClaimWork::Writes(through), seal).await?;
                 }
                 Ok::<_, SyncError>(())
             };

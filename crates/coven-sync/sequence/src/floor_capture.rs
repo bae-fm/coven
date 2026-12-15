@@ -89,7 +89,7 @@ impl Read for FloorPlaintext {
         }
     }
 }
-impl SequenceSync {
+impl Retention {
     /// The pointer naming the body of `digest`, sealed and signed once: a
     /// retried replacement sends these same bytes.
     fn seal_pointer(
@@ -102,13 +102,13 @@ impl SequenceSync {
         let prefix = FloorPointerPrefix {
             key: capture.key,
             first: capture.first,
-            device: self.device,
+            device: self.history.device,
             number: capture.number,
             body: digest,
         };
-        let header = FloorPointerHeader { author: self.device, at: capture.at };
+        let header = FloorPointerHeader { author: self.history.device, at: capture.at };
         let (mut sealer, mut bytes) = StreamSealer::start(
-            ObjectPath::floor(self.store()),
+            ObjectPath::floor(self.history.store()),
             prefix.encode()?,
             None,
             coven_sync_base::write_seal::derive(ring, &Audience::Store, capture.key)?,
@@ -128,9 +128,10 @@ impl SequenceSync {
     ) -> Result<FloorArtifact, SyncError> {
         // The capture is journaled before creating its file; this phase has sent
         // no provider request, so retry may replace an interrupted local capture.
-        self.remove_artifact(&capture.name).await?;
-        let mut writer = self.artifact_writer(&capture.name)?;
+        self.operations.remove_artifact(&capture.name).await?;
+        let mut writer = self.operations.artifact_writer(&capture.name)?;
         let mut originals: BTreeMap<_, _> = self
+            .history
             .database
             .original_slots()
             .await?
@@ -150,7 +151,7 @@ impl SequenceSync {
         }
         routing.finish()?;
         let header = FloorHeader {
-            author: self.device,
+            author: self.history.device,
             at: capture.at,
             first: capture.first,
             snapshots: capture.announcements.clone(),
@@ -168,7 +169,7 @@ impl SequenceSync {
             ended: false,
         };
         let (mut sealer, start) = StreamSealer::start(
-            capture.body_path(self.store(), self.device),
+            capture.body_path(self.history.store(), self.history.device),
             prefix,
             None,
             coven_sync_base::write_seal::derive(ring, &Audience::Store, capture.key)?,

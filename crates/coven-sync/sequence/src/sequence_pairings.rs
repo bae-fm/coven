@@ -11,7 +11,7 @@
 use super::sequence_invites::{
     decode_request, kept_until, seconds, Expected, Opened, RequestChecks,
 };
-use super::{SequenceSync, Session};
+use super::{Invites, Session};
 use crate::sequence_sync::OperationState;
 use coven_crypto::{InviteSecret, MemberIdentity, SecretText};
 use coven_database::{
@@ -387,18 +387,18 @@ pub async fn pairings_opened(database: &coven_database::StoreDatabase) -> Result
         .await
 }
 
-impl SequenceSync {
+impl Invites {
     /// Advance this device's pairings in a pass: look for each one's request,
     /// put the handover or the marker in its place, and register the new
     /// device as added. Every pass looks at every pairing; a pairing has no
     /// doubling wait (§13.2).
     pub(crate) async fn resume_pairings(&self, session: &Session) -> Result<(), SyncError> {
-        for record in self.database.operations().await? {
+        for record in self.history.database.operations().await? {
             if record.kind != operation_kind::PAIRING {
                 continue;
             }
             self.run_pairing(session, record.id).await?;
-            self.state.check()?;
+            self.history.state.check()?;
         }
         Ok(())
     }
@@ -414,8 +414,10 @@ impl SequenceSync {
             return Ok(());
         };
         let Some(step) = step else { return Err(error) };
-        match self.database.operation(id).await? {
-            Some(row) if row.last_step == step => self.record_pairing_error(id, step, &error).await,
+        match self.history.database.operation(id).await? {
+            Some(row) if row.last_step == step => {
+                self.history.record_pairing_error(id, step, &error).await
+            }
             _ => Ok(()),
         }
     }
@@ -430,21 +432,22 @@ impl SequenceSync {
     ) -> Result<(), SyncError> {
         loop {
             let record = self
+                .history
                 .database
                 .operation(id)
                 .await?
                 .ok_or(coven_database::DbError::OperationChanged(id))?;
             *step = Some(record.last_step);
             let mut work = PairingWork::read(&record)?;
-            let path = work.path(self.store());
-            if work.expired(self.clock.now()) {
+            let path = work.path(self.history.store());
+            if work.expired(self.history.clock.now()) {
                 work.expire();
-                self.database.advance_operation(work.update(&record)?).await?;
+                self.history.database.advance_operation(work.update(&record)?).await?;
                 continue;
             }
             match &work.state {
                 PairingState::Waiting { request: None } => {
-                    let bytes = match self.storage.read(&path).await {
+                    let bytes = match self.history.storage.read(&path).await {
                         Ok(bytes) => bytes,
                         Err(error) if error.failure() == StorageFailure::NotFound => {
                             return self.found_nothing(id, record.last_step).await;
@@ -459,12 +462,12 @@ impl SequenceSync {
                         member: work.member,
                         expected: Expected::OwnDevice,
                     };
-                    match checks.open(&session.history.state, &bytes)? {
+                    match checks.open(&session.history().state, &bytes)? {
                         // A checked request waits for the app's decision:
                         // someone who saw the code may have sent it first.
                         Opened::Checked(request) => {
                             work.state = PairingState::Waiting { request: Some(request) };
-                            self.database.advance_operation(work.update(&record)?).await?;
+                            self.history.database.advance_operation(work.update(&record)?).await?;
                             return Ok(());
                         }
                         // No attempt can pass it, and no other request can
@@ -473,7 +476,7 @@ impl SequenceSync {
                         Opened::Refused(refusal) => {
                             tracing::warn!(?id, %refusal, "a pairing's request failed its checks");
                             work.end(AddDeviceEnd::Refused);
-                            self.database.advance_operation(work.update(&record)?).await?;
+                            self.history.database.advance_operation(work.update(&record)?).await?;
                         }
                     }
                 }
@@ -484,7 +487,7 @@ impl SequenceSync {
                     self.place_handover(&path, handover).await?;
                     let request = request.clone();
                     work.state = PairingState::HandedOver { request };
-                    self.database.advance_operation(work.update(&record)?).await?;
+                    self.history.database.advance_operation(work.update(&record)?).await?;
                 }
                 PairingState::HandedOver { request } => {
                     // The handover stays until history shows the device the
@@ -492,7 +495,7 @@ impl SequenceSync {
                     // add-device entry by that member does.
                     let request = decode_request(request)?;
                     let registered = session
-                        .history
+                        .history()
                         .state
                         .devices
                         .get(&request.device)
@@ -504,7 +507,7 @@ impl SequenceSync {
                         device: request.device,
                         name: request.device_name,
                     });
-                    self.database.advance_operation(work.update(&record)?).await?;
+                    self.history.database.advance_operation(work.update(&record)?).await?;
                 }
                 PairingState::Ending { .. } | PairingState::Forgetting => {
                     // The marker goes once a new device can no longer send a
@@ -518,12 +521,14 @@ impl SequenceSync {
                     match work.state {
                         PairingState::Ending { how } => {
                             work.state = PairingState::Ended { how };
-                            self.database
+                            self.history
+                                .database
                                 .advance_operation_with_removal(work.update(&record)?, removal)
                                 .await?;
                         }
                         _ => {
-                            self.database
+                            self.history
+                                .database
                                 .finish_operation_with_removal(id, Vec::new(), removal, None)
                                 .await?;
                         }
@@ -538,7 +543,7 @@ impl SequenceSync {
     /// The attempt found nothing to change: whatever it failed at before has
     /// succeeded, so the pairing's pending record at this step ends.
     async fn found_nothing(&self, id: OperationId, step: u32) -> Result<(), SyncError> {
-        self.database.clear_operation_pending_at(id, step).await?;
+        self.history.database.clear_operation_pending_at(id, step).await?;
         Ok(())
     }
 
@@ -548,11 +553,11 @@ impl SequenceSync {
     /// from an earlier attempt, is done.
     async fn place_handover(&self, path: &ObjectPath, handover: &[u8]) -> Result<(), SyncError> {
         loop {
-            match self.storage.read(path).await {
+            match self.history.storage.read(path).await {
                 Ok(found) if found == handover => return Ok(()),
-                Ok(_) => self.storage.delete_if_present(path).await?,
+                Ok(_) => self.history.storage.delete_if_present(path).await?,
                 Err(error) if error.failure() == StorageFailure::NotFound => {
-                    match self.storage.create(path, handover).await {
+                    match self.history.storage.create(path, handover).await {
                         Ok(_) => return Ok(()),
                         Err(error) if error.failure() == StorageFailure::AlreadyExists => (),
                         Err(error) => return Err(error.into()),

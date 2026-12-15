@@ -27,7 +27,7 @@ async fn slot_read_failures_keep_their_pass_status_and_retry() {
             let before = ben.database().applied_slot().await.unwrap();
             insert(ana.database(), "a", "read after retry").await;
             ana.sync.pass().await.unwrap();
-            let path = ana.sync.path(coven_merge::slot(before + 1));
+            let path = ana.sync.history.path(coven_merge::slot(before + 1));
             let mut faults = Faults::none();
             if body {
                 faults.body_failures.insert(path, BodyFailure::Interrupted(1));
@@ -56,7 +56,7 @@ async fn slot_read_failures_keep_their_pass_status_and_retry() {
 }
 
 async fn reached(device: &Device, slot: u64) {
-    let mut status = device.sync.state.subscribe();
+    let mut status = device.sync.history.state.subscribe();
     tokio::time::timeout(
         HANG_GUARD,
         status.wait_for(
@@ -82,16 +82,16 @@ async fn an_app_commit_wakes_a_pass_and_a_requested_pass_reads_it_elsewhere() {
     let ben_loop = SyncLoop::new(ben.sync.clone(), ben_codes);
     ana_loop.start().await.unwrap();
     ben_loop.start().await.unwrap();
-    let next = ana.sync.database.applied_slot().await.unwrap() + 1;
-    insert(&ana.sync.database, "a", "woken").await;
+    let next = ana.sync.history.database.applied_slot().await.unwrap() + 1;
+    insert(&ana.sync.history.database, "a", "woken").await;
     reached(&ana, next).await;
     ben_loop.sync_now().unwrap();
     reached(&ben, next).await;
-    assert_eq!(rows(&ben.sync.database).await, [("a".into(), "woken".into())]);
+    assert_eq!(rows(&ben.sync.history.database).await, [("a".into(), "woken".into())]);
     ana_loop.close().await.unwrap();
     ben_loop.close().await.unwrap();
     for device in [&ana, &ben] {
-        device.sync.database.close().await.unwrap();
+        device.sync.history.database.close().await.unwrap();
     }
 }
 
@@ -107,11 +107,11 @@ async fn an_ended_operation_wait_does_not_starve_a_requested_pass() {
     let (ana_codes, _) = codes(&ana, Keychain::in_memory("sync-loop-ana").unwrap());
     let ana_loop = SyncLoop::new(ana.sync.clone(), ana_codes);
     ana_loop.start().await.unwrap();
-    let next = ana.sync.database.applied_slot().await.unwrap() + 1;
-    insert(&ana.sync.database, "a", "sent").await;
+    let next = ana.sync.history.database.applied_slot().await.unwrap() + 1;
+    insert(&ana.sync.history.database, "a", "sent").await;
     reached(&ana, next).await;
     ana_loop.close().await.unwrap();
-    ana.sync.database.close().await.unwrap();
+    ana.sync.history.database.close().await.unwrap();
 }
 
 /// A slot that cannot apply leaves the pass blocked with its cause, and the
@@ -124,15 +124,15 @@ async fn a_damaged_slot_shows_the_loop_blocked_on_it() {
     group.create(&ana).await;
     group.admit(&ana, &ben).await;
     ben.sync.pass().await.unwrap();
-    insert(&ana.sync.database, "a", "damaged").await;
+    insert(&ana.sync.history.database, "a", "damaged").await;
     ana.sync.pass().await.unwrap();
-    let slot = ana.sync.database.applied_slot().await.unwrap();
+    let slot = ana.sync.history.database.applied_slot().await.unwrap();
     group
         .storage
         .corrupt_byte(&coven_storage::ObjectPath::slot(group.store, slot.try_into().unwrap()), 0)
         .await
         .unwrap();
-    let mut last = LastPass::follow(&ben.sync.database);
+    let mut last = LastPass::follow(&ben.sync.history.database);
     let (ben_codes, _) = codes(&ben, Keychain::in_memory("sync-loop-ben").unwrap());
     let ben_loop = SyncLoop::new(ben.sync.clone(), ben_codes);
     ben_loop.start().await.unwrap();
@@ -142,7 +142,7 @@ async fn a_damaged_slot_shows_the_loop_blocked_on_it() {
         matches!(&shown, LastPass::Blocked { slot: blocked, reason: PendingReason::Refused(_), .. } if blocked.get() == slot),
         "{shown:?}"
     );
-    let state = coven_sync_base::sync_status(&ben.sync.database).await.unwrap().state;
+    let state = coven_sync_base::sync_status(&ben.sync.history.database).await.unwrap().state;
     assert_eq!(state, SyncState::Failed(SyncCause::Pass(shown.clone())));
     // The last pass carries the error that blocked the slot.
     let LastPass::Blocked { error: Some(error), .. } = &shown else {
@@ -150,13 +150,14 @@ async fn a_damaged_slot_shows_the_loop_blocked_on_it() {
     };
     assert!(error.contains("damaged object"), "{error}");
     // The slot's pending record keeps the same text as its cause.
-    let records = ben.sync.database.pending::<coven_sync_base::PendingRecord>().await.unwrap();
+    let records =
+        ben.sync.history.database.pending::<coven_sync_base::PendingRecord>().await.unwrap();
     let subject = coven_sync_base::PendingSubject::Slot(coven_merge::slot(slot));
     let record = records.iter().find(|record| record.subject == subject).unwrap();
     assert_eq!(record.cause.as_ref(), Some(error));
     ben_loop.close().await.unwrap();
     for device in [&ana, &ben] {
-        device.sync.database.close().await.unwrap();
+        device.sync.history.database.close().await.unwrap();
     }
 }
 
@@ -169,14 +170,14 @@ async fn a_pass_end_that_cant_be_written_fails_the_handle() {
     let group = Group::new();
     let ana = group.device(1).await;
     group.create(&ana).await;
-    let mut status = ana.sync.database.subscribe(
+    let mut status = ana.sync.history.database.subscribe(
         coven_database::test_utils::LiveSql::of("SELECT last_pass FROM coven_sync_status", |row| {
             row.get::<_, Option<LastPass>>(0)
         })
         .one(),
     );
     assert_eq!(status.next_inline().await.unwrap().unwrap(), None);
-    ana.sync.database.test_fail_sync_status().await.unwrap();
+    ana.sync.history.database.test_fail_sync_status().await.unwrap();
     let (ana_codes, _) = codes(&ana, Keychain::in_memory("sync-loop-ana").unwrap());
     let ana_loop = SyncLoop::new(ana.sync.clone(), ana_codes);
     ana_loop.start().await.unwrap();
@@ -226,7 +227,7 @@ async fn a_local_failure_retries_the_pass_on_its_own() {
     ana.sync.pass().await.unwrap();
     let slot = ana.database().applied_slot().await.unwrap();
     ben.keychain.fail_next_operation();
-    let mut last = LastPass::follow(&ben.sync.database);
+    let mut last = LastPass::follow(&ben.sync.history.database);
     let (ben_codes, _) = codes(&ben, Keychain::in_memory("sync-loop-ben").unwrap());
     let ben_loop = SyncLoop::new(ben.sync.clone(), ben_codes);
     ben_loop.start().await.unwrap();
@@ -261,7 +262,10 @@ async fn a_removed_device_never_retries_on_a_new_connection() {
     group.create(&ana).await;
     group.admit(&ana, &ben).await;
     ana.sync
-        .administer(coven_format::admin::StoreChange::RemoveDevice { device: ben.sync.device })
+        .operations()
+        .administer(coven_format::admin::StoreChange::RemoveDevice {
+            device: ben.sync.history.device,
+        })
         .await
         .unwrap();
     let removed = |last: &Option<LastPass>| {
@@ -273,7 +277,7 @@ async fn a_removed_device_never_retries_on_a_new_connection() {
             })
         )
     };
-    let mut last = LastPass::follow(&ben.sync.database);
+    let mut last = LastPass::follow(&ben.sync.history.database);
     let (ben_codes, _) = codes(&ben, Keychain::in_memory("sync-loop-ben").unwrap());
     let worker = SyncLoop::new(ben.sync.clone(), ben_codes);
     worker.start().await.unwrap();
@@ -281,14 +285,14 @@ async fn a_removed_device_never_retries_on_a_new_connection() {
     worker.close().await.unwrap();
     let ben = group.reopen(ben).await;
     let requests = ben.storage.request_count();
-    let mut last = LastPass::follow(&ben.sync.database);
+    let mut last = LastPass::follow(&ben.sync.history.database);
     let (ben_codes, _) = codes(&ben, Keychain::in_memory("sync-loop-ben").unwrap());
     let worker = SyncLoop::new(ben.sync.clone(), ben_codes);
     worker.start().await.unwrap();
     last.wait_for(removed).await;
     assert!(
         matches!(
-            coven_sync_base::sync_status(&ben.sync.database).await.unwrap().state,
+            coven_sync_base::sync_status(&ben.sync.history.database).await.unwrap().state,
             SyncState::Removed { removal: coven_database::Removal::Device, .. }
         ),
         "a removed device shows removed"
@@ -298,7 +302,7 @@ async fn a_removed_device_never_retries_on_a_new_connection() {
     worker.parked_from_now().await;
     // Pulling to refresh is told why at once, and runs no pass.
     let answer = tokio::time::timeout(HANG_GUARD, async {
-        ben.sync.waits.retry_requested().await.unwrap().await
+        ben.sync.history.waits.retry_requested().await.unwrap().await
     })
     .await
     .unwrap();
@@ -364,7 +368,7 @@ async fn a_panicking_pass_fails_sync_and_answers_its_retry_with_the_bug() {
     group.create(&ana).await;
     group.admit(&ana, &ben).await;
     ben.sync.pass().await.unwrap();
-    let mut last = LastPass::follow(&ben.sync.database);
+    let mut last = LastPass::follow(&ben.sync.history.database);
     let (ben_codes, _) = codes(&ben, Keychain::in_memory("sync-loop-ben").unwrap());
     let ben_loop = SyncLoop::new(ben.sync.clone(), ben_codes);
     ben_loop.start().await.unwrap();
@@ -373,10 +377,10 @@ async fn a_panicking_pass_fails_sync_and_answers_its_retry_with_the_bug() {
     insert(ana.database(), "a", "read by a panicking pass").await;
     ana.sync.pass().await.unwrap();
     let mut faults = coven_storage::test_utils::Faults::none();
-    faults.read_panics.insert(ana.sync.path(coven_merge::slot(before + 1)));
+    faults.read_panics.insert(ana.sync.history.path(coven_merge::slot(before + 1)));
     ben.storage.set_faults(faults).await;
     let answer = tokio::time::timeout(HANG_GUARD, async {
-        ben.sync.waits.retry_requested().await.unwrap().await
+        ben.sync.history.waits.retry_requested().await.unwrap().await
     })
     .await
     .unwrap();
@@ -418,7 +422,7 @@ async fn a_command_racing_the_loops_panic_hears_its_bug() {
     group.create(&ana).await;
     group.admit(&ana, &ben).await;
     ben.sync.pass().await.unwrap();
-    let mut last = LastPass::follow(&ben.sync.database);
+    let mut last = LastPass::follow(&ben.sync.history.database);
     let (ben_codes, _) = codes(&ben, Keychain::in_memory("sync-loop-ben").unwrap());
     let ben_loop = SyncLoop::new(ben.sync.clone(), ben_codes);
     ben_loop.start().await.unwrap();
@@ -438,7 +442,7 @@ async fn a_command_racing_the_loops_panic_hears_its_bug() {
     insert(ana.database(), "a", "read by a panicking pass").await;
     ana.sync.pass().await.unwrap();
     let mut faults = coven_storage::test_utils::Faults::none();
-    faults.read_panics.insert(ana.sync.path(coven_merge::slot(before + 1)));
+    faults.read_panics.insert(ana.sync.history.path(coven_merge::slot(before + 1)));
     ben.storage.set_faults(faults).await;
     ben_loop.sync_now().unwrap();
     let bug = tokio::time::timeout(HANG_GUARD, group.bugs.next()).await.expect("the sink hears it");
@@ -469,7 +473,7 @@ async fn a_bug_in_the_loops_own_write_reaches_the_sink_once() {
     group.create(&ana).await;
     group.admit(&ana, &ben).await;
     ben.sync.pass().await.unwrap();
-    let mut last = LastPass::follow(&ben.sync.database);
+    let mut last = LastPass::follow(&ben.sync.history.database);
     let (ben_codes, _) = codes(&ben, Keychain::in_memory("sync-loop-ben").unwrap());
     let ben_loop = SyncLoop::new(ben.sync.clone(), ben_codes);
     ben_loop.start().await.unwrap();
@@ -542,7 +546,7 @@ async fn a_halt_during_a_pass_ends_the_loop_and_the_pass_writes_nothing_after_it
     group.admit(&ana, &ben).await;
     ben.sync.pass().await.unwrap();
     at(&group, 100);
-    let mut last = LastPass::follow(&ben.sync.database);
+    let mut last = LastPass::follow(&ben.sync.history.database);
     let (ben_codes, _) = codes(&ben, Keychain::in_memory("sync-loop-ben").unwrap());
     let ben_loop = SyncLoop::new(ben.sync.clone(), ben_codes);
     ben_loop.start().await.unwrap();
@@ -554,12 +558,12 @@ async fn a_halt_during_a_pass_ends_the_loop_and_the_pass_writes_nothing_after_it
     let (observed, observing) = tokio::sync::oneshot::channel();
     let (resume, resumed) = tokio::sync::oneshot::channel();
     ben.storage
-        .hold_next_read(ana.sync.path(coven_merge::slot(before + 1)), observed, resumed)
+        .hold_next_read(ana.sync.history.path(coven_merge::slot(before + 1)), observed, resumed)
         .await;
     ben_loop.sync_now().unwrap();
     tokio::time::timeout(HANG_GUARD, observing).await.unwrap().unwrap();
     let bug = coven_foundation::task::Bug::new("the upload worker", "the upload of a photo broke");
-    ben.sync.waits.sync_halted(bug.clone()).await.unwrap();
+    ben.sync.history.waits.sync_halted(bug.clone()).await.unwrap();
     at(&group, 200);
     resume.send(()).unwrap();
     let ended = tokio::time::timeout(HANG_GUARD, async {
@@ -605,12 +609,12 @@ async fn the_exported_statement_returns_the_row_read_decodes() {
             })?;
             SyncStatus::from_columns(state, last_synced)
         };
-    let before = ana.sync.database.read(by_statement).await.unwrap();
-    assert_eq!(before, sync_status(&ana.sync.database).await.unwrap());
+    let before = ana.sync.history.database.read(by_statement).await.unwrap();
+    assert_eq!(before, sync_status(&ana.sync.history.database).await.unwrap());
     group.create(&ana).await;
     ana.sync.pass().await.unwrap();
-    let after = ana.sync.database.read(by_statement).await.unwrap();
-    assert_eq!(after, sync_status(&ana.sync.database).await.unwrap());
+    let after = ana.sync.history.database.read(by_statement).await.unwrap();
+    assert_eq!(after, sync_status(&ana.sync.history.database).await.unwrap());
 }
 
 /// The exported statement lists the rows `list` decodes: an app that runs it
@@ -627,23 +631,23 @@ async fn the_exported_statement_lists_the_rows_list_decodes() {
             Ok(Invite::from_columns(&data, OperationId(row.get(1)?)).unwrap())
         })?)
     };
-    assert!(ana.sync.database.read(by_statement).await.unwrap().is_empty());
+    assert!(ana.sync.history.database.read(by_statement).await.unwrap().is_empty());
     let made = crate::sequence_sync::sequence_invites::tests::invite(&ana).await;
-    let listed = ana.sync.database.read(by_statement).await.unwrap();
+    let listed = ana.sync.history.database.read(by_statement).await.unwrap();
     assert_eq!(listed, [made]);
-    assert_eq!(listed, ana.sync.database.read(Invite::list).await.unwrap());
+    assert_eq!(listed, ana.sync.history.database.read(Invite::list).await.unwrap());
 }
 
 /// Follow the sync state through `coven_sync_state`, as an app does.
 fn follow(device: &Device) -> Followed<SyncStatus, coven_database::DbError> {
-    Followed::new(device.sync.database.subscribe(SyncStatus::live()))
+    Followed::new(device.sync.history.database.subscribe(SyncStatus::live()))
 }
 
 /// Wait until the sync status row says the running pass last moved `moved`,
 /// as `coven_sync_status.moved` names it.
 async fn moved_is(device: &Device, moved: &'static str) {
     let mut row = Followed::<_, coven_database::DbError>::new(
-        device.sync.database.subscribe(
+        device.sync.history.database.subscribe(
             coven_database::test_utils::LiveSql::of("SELECT moved FROM coven_sync_status", |row| {
                 row.get::<_, Option<String>>(0)
             })
@@ -680,8 +684,8 @@ async fn idle_passes_come_at_the_shortest_interval_held() {
     let ana_loop = SyncLoop::new(ana.sync.clone(), ana_codes);
     ana_loop.start().await.unwrap();
     synced_at(&mut status, 0).await;
-    let every_ten = ana.sync.state.sync_often(Duration::from_secs(10));
-    let every_five = ana.sync.state.sync_often(Duration::from_secs(5));
+    let every_ten = ana.sync.history.state.sync_often(Duration::from_secs(10));
+    let every_five = ana.sync.history.state.sync_often(Duration::from_secs(5));
     at(&group, 5);
     synced_at(&mut status, 5).await;
     at(&group, 10);
@@ -716,9 +720,9 @@ async fn a_held_interval_honors_the_provider_cooldown() {
     ana_loop.start().await.unwrap();
     synced_at(&mut status, 0).await;
     at(&group, 20);
-    let often = ana.sync.state.sync_often(Duration::from_secs(5));
+    let often = ana.sync.history.state.sync_often(Duration::from_secs(5));
     synced_at(&mut status, 20).await;
-    coven_storage::Cooldown::record(ana.sync.waits.as_ref(), Duration::from_secs(60))
+    coven_storage::Cooldown::record(ana.sync.history.waits.as_ref(), Duration::from_secs(60))
         .await
         .unwrap();
     at(&group, 25);
@@ -770,7 +774,9 @@ async fn a_pass_moving_a_slot_shows_syncing_until_it_ends() {
     let end = ana.database().applied_slot().await.unwrap() + 1;
     let (observed, observing) = tokio::sync::oneshot::channel();
     let (resume, resumed) = tokio::sync::oneshot::channel();
-    ben.storage.hold_next_read(ben.sync.path(coven_merge::slot(end)), observed, resumed).await;
+    ben.storage
+        .hold_next_read(ben.sync.history.path(coven_merge::slot(end)), observed, resumed)
+        .await;
     let mut status = follow(&ben);
     assert_eq!(status.next().await.state, SyncState::Synced);
     let (ben_codes, _) = codes(&ben, Keychain::in_memory("moving-ben").unwrap());
@@ -817,7 +823,9 @@ async fn a_write_while_offline_shows_unsent_changes_with_no_pass() {
     group.create(&ana).await;
     let end = ana.database().applied_slot().await.unwrap() + 1;
     let mut faults = Faults::none();
-    faults.read_failures.insert(ana.sync.path(coven_merge::slot(end)), StorageFailure::Network);
+    faults
+        .read_failures
+        .insert(ana.sync.history.path(coven_merge::slot(end)), StorageFailure::Network);
     ana.storage.set_faults(faults).await;
     let mut status = follow(&ana);
     let (ana_codes, _) = codes(&ana, Keychain::in_memory("offline-ana").unwrap());
@@ -851,27 +859,30 @@ async fn a_pass_is_owed_from_its_request_until_it_has_run() {
     group.create(&ana).await;
     let (ana_codes, _) = codes(&ana, Keychain::in_memory("owed-ana").unwrap());
     let ana_loop = SyncLoop::new(ana.sync.clone(), ana_codes);
-    assert!(!ana.sync.state.pass_owed(), "a stopped loop owes no pass");
+    assert!(!ana.sync.history.state.pass_owed(), "a stopped loop owes no pass");
     ana_loop.start().await.unwrap();
-    assert!(ana.sync.state.pass_owed(), "the start's pass is owed at once");
+    assert!(ana.sync.history.state.pass_owed(), "the start's pass is owed at once");
     ana_loop.parked_from_now().await;
-    assert!(!ana.sync.state.pass_owed(), "the pass has run");
+    assert!(!ana.sync.history.state.pass_owed(), "the pass has run");
     insert(ana.database(), "a", "owed").await;
-    assert!(ana.sync.state.pass_owed(), "a committed write owes a pass at once");
+    assert!(ana.sync.history.state.pass_owed(), "a committed write owes a pass at once");
     ana_loop.parked_from_now().await;
-    assert!(!ana.sync.state.pass_owed(), "the write's pass has run");
+    assert!(!ana.sync.history.state.pass_owed(), "the write's pass has run");
     ana_loop.sync_now().unwrap();
-    assert!(ana.sync.state.pass_owed(), "a requested pass is owed at once");
+    assert!(ana.sync.history.state.pass_owed(), "a requested pass is owed at once");
     ana_loop.parked_from_now().await;
-    assert!(!ana.sync.state.pass_owed(), "the requested pass has run");
-    ana.sync.state.request_pass();
-    assert!(ana.sync.state.pass_owed(), "a pass asked of the loop by a write is owed at once");
+    assert!(!ana.sync.history.state.pass_owed(), "the requested pass has run");
+    ana.sync.history.state.request_pass();
+    assert!(
+        ana.sync.history.state.pass_owed(),
+        "a pass asked of the loop by a write is owed at once"
+    );
     ana_loop.parked_from_now().await;
-    assert!(!ana.sync.state.pass_owed(), "the asked pass has run");
+    assert!(!ana.sync.history.state.pass_owed(), "the asked pass has run");
     ana_loop.close().await.unwrap();
-    assert!(!ana.sync.state.pass_owed(), "a closed loop owes no pass");
+    assert!(!ana.sync.history.state.pass_owed(), "a closed loop owes no pass");
     assert!(ana_loop.sync_now().is_err(), "a closed loop takes no request");
-    assert!(!ana.sync.state.pass_owed(), "a request a closed loop refused is not owed");
+    assert!(!ana.sync.history.state.pass_owed(), "a request a closed loop refused is not owed");
     ana.database().close().await.unwrap();
 }
 
@@ -885,7 +896,9 @@ async fn a_pass_held_by_a_backoff_is_not_owed() {
     group.create(&ana).await;
     let end = ana.database().applied_slot().await.unwrap() + 1;
     let mut faults = Faults::none();
-    faults.read_failures.insert(ana.sync.path(coven_merge::slot(end)), StorageFailure::Network);
+    faults
+        .read_failures
+        .insert(ana.sync.history.path(coven_merge::slot(end)), StorageFailure::Network);
     ana.storage.set_faults(faults).await;
     let mut status = follow(&ana);
     let (ana_codes, _) = codes(&ana, Keychain::in_memory("owed-offline-ana").unwrap());
@@ -893,7 +906,7 @@ async fn a_pass_held_by_a_backoff_is_not_owed() {
     ana_loop.start().await.unwrap();
     status.wait_for(|status| matches!(status.state, SyncState::Offline(_))).await;
     ana_loop.parked_from_now().await;
-    assert!(!ana.sync.state.pass_owed(), "the retry waits out its backoff");
+    assert!(!ana.sync.history.state.pass_owed(), "the retry waits out its backoff");
     ana_loop.close().await.unwrap();
     ana.database().close().await.unwrap();
 }
@@ -913,9 +926,10 @@ async fn a_slot_waiting_on_a_circle_key_reads_as_a_key_wait() {
     group.create(&ana).await;
     group.admit(&ana, &ben).await;
     group.admit(&ana, &carol).await;
-    let gifts = carol.sync.create_circle("Gifts".into()).await.unwrap();
+    let gifts = carol.sync.invites().create_circle("Gifts".into()).await.unwrap();
     carol
         .sync
+        .operations()
         .administer(StoreChange::AddCircleMember { circle: gifts, member: ben.identity.member() })
         .await
         .unwrap();
@@ -927,6 +941,7 @@ async fn a_slot_waiting_on_a_circle_key_reads_as_a_key_wait() {
         coven_format::test_utils::keys_from_seed(12),
     );
     ana.sync
+        .invites()
         .replace_member_keys_for(ben.identity.member(), replacement.keys().public_keys())
         .await
         .unwrap();

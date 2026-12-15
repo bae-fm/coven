@@ -1,7 +1,7 @@
 //! Read forward: the slots after the applied prefix, until one is missing,
 //! then the floor, before applying any of them (§6.1, §6.2).
 
-use super::{SequenceSync, Session, SlotReading, SlotReads};
+use super::{Sequence, Session, SlotReading, SlotReads};
 use coven_crypto::{MemberIdentity, StoreKeyring};
 use coven_database::{LoadStep, PassMove, SlotContent};
 use coven_foundation::{id_source::CircleId, progress::ProgressReport};
@@ -31,7 +31,7 @@ pub(crate) fn next_slot(slot: u64) -> Result<Slot, SyncError> {
     slot.checked_add(1).and_then(Slot::new).ok_or(SyncError::SequenceExhausted)
 }
 
-impl SequenceSync {
+impl Sequence {
     /// Exponential existence checks bracket the end; binary checks narrow it.
     /// These observations never supply data or advance the applied prefix.
     pub(super) async fn locate_end(&self, start: u64) -> Result<u64, SyncError> {
@@ -41,7 +41,7 @@ impl SequenceSync {
             let Some(probe) = start.checked_add(step).and_then(Slot::new) else {
                 break u64::MAX;
             };
-            if self.storage.status(&self.path(probe)).await?.is_none() {
+            if self.history.storage.status(&self.history.path(probe)).await?.is_none() {
                 break probe.get();
             }
             low = probe.get();
@@ -54,7 +54,7 @@ impl SequenceSync {
         while high - low > 1 {
             // Between `low` and `high` the probe is past 0.
             let middle = Slot::new(low + (high - low) / 2).expect("a probe past low is positive");
-            if self.storage.status(&self.path(middle)).await?.is_some() {
+            if self.history.storage.status(&self.history.path(middle)).await?.is_some() {
                 low = middle.get();
             } else {
                 high = middle.get();
@@ -83,52 +83,59 @@ impl SequenceSync {
         member: &MemberIdentity,
         mut progress: Option<&mut ProgressReport<LoadStep>>,
     ) -> Result<(), SyncError> {
-        if let SequenceStatus::Stopped(_) = self.state.status() {
-            return self.state.check();
+        if let SequenceStatus::Stopped(_) = self.history.state.status() {
+            return self.history.state.check();
         }
         self.resume_reload(session, ring, member).await?;
-        if let Some(record) = &session.blocked {
-            if !self.database.pending_can_retry::<PendingRecord>(record.subject.clone()).await? {
+        if let Some(record) = session.blocked() {
+            if !self
+                .history
+                .database
+                .pending_can_retry::<PendingRecord>(record.subject.clone())
+                .await?
+            {
                 return Err(SyncError::Pending(Box::new(record.clone())));
             }
         }
         // A new installation starts from the floor's snapshots whenever a
         // floor exists, even while `first` is still slot 1 (§16.4).
-        if session.through == 0 {
-            let floor = self.read_floor(session.floor.as_ref(), ring, member).await?;
+        if session.through() == 0 {
+            let floor = self.history.read_floor(session.floor(), ring, member).await?;
             if let Some(floor) = floor {
-                self.reload_floor(session, floor, ring, member, progress.as_deref_mut()).await?;
+                self.history
+                    .reload_floor(session, floor, ring, member, progress.as_deref_mut())
+                    .await?;
             }
         }
         let mut skips: Vec<Skip> = Vec::new();
         loop {
-            let first = next_slot(session.through)?;
+            let first = next_slot(session.through())?;
             let mut next = first;
-            let mut known_end = session.through;
+            let mut known_end = session.through();
             // Slots read so far, out of the end known so far, for the
             // Reading step.
-            let mut reading = SlotStep::new(LoadStep::Reading, session.through);
+            let mut reading = SlotStep::new(LoadStep::Reading, session.through());
             if let Some(progress) = progress.as_deref_mut() {
-                known_end = self.locate_end(session.through).await?;
-                reading.count(progress, session.through, known_end);
+                known_end = self.locate_end(session.through()).await?;
+                reading.count(progress, session.through(), known_end);
             }
-            let mut virtual_history = session.history.clone();
+            let mut virtual_history = session.history().clone();
             let mut tentative_ring = ring.clone();
             let mut slots = Vec::new();
             let mut failure = None;
-            let mut timing = SlotReading::new(self.clock.elapsed());
+            let mut timing = SlotReading::new(self.history.clock.elapsed());
             let floor = loop {
-                let mut reads = SlotReads::new(self, SlotRange::new(next, u64::MAX));
+                let mut reads = SlotReads::new(&self.history, SlotRange::new(next, u64::MAX));
                 loop {
-                    let path = self.path(next);
-                    let fetching = self.clock.elapsed();
+                    let path = self.history.path(next);
+                    let fetching = self.history.clock.elapsed();
                     let fetched = reads.next().await;
-                    timing.fetched(self.clock.elapsed() - fetching, &fetched);
+                    timing.fetched(self.history.clock.elapsed() - fetching, &fetched);
                     let input = match fetched {
                         // A slot read moves data: the sync state shows the
                         // pass syncing (§19.1).
                         Ok(Some(input)) => {
-                            self.state.moved(PassMove::Read);
+                            self.history.state.moved(PassMove::Read);
                             input
                         }
                         Ok(None) => {
@@ -148,7 +155,7 @@ impl SequenceSync {
                             break;
                         }
                     };
-                    let opening = self.clock.elapsed();
+                    let opening = self.history.clock.elapsed();
                     let received = slot_object::open(
                         input.local_bytes().await?,
                         &path,
@@ -162,7 +169,7 @@ impl SequenceSync {
                             ) && !skips.iter().any(|skip| skip.covers(audience, next))
                         },
                     );
-                    timing.opening += self.clock.elapsed() - opening;
+                    timing.opening += self.history.clock.elapsed() - opening;
                     let received = match received {
                         Ok(slot) => slot,
                         Err(error) => {
@@ -170,7 +177,7 @@ impl SequenceSync {
                             break;
                         }
                     };
-                    if let Err(error) = self.check_copy(&received, &path).await {
+                    if let Err(error) = self.history.check_copy(&received, &path).await {
                         failure = Some((next, error));
                         break;
                     }
@@ -183,9 +190,9 @@ impl SequenceSync {
                     slots.push((incoming, metadata.then(|| virtual_history.clone()), input));
                     known_end = known_end.max(next.get());
                     if slots.len() == 32 {
-                        let locating = self.clock.elapsed();
+                        let locating = self.history.clock.elapsed();
                         known_end = self.locate_end(next.get()).await?;
-                        timing.locating += self.clock.elapsed() - locating;
+                        timing.locating += self.history.clock.elapsed() - locating;
                     }
                     if let Some(progress) = progress.as_deref_mut() {
                         reading.count(progress, next.get(), known_end);
@@ -195,10 +202,10 @@ impl SequenceSync {
                 // The final floor observation follows every input read. A
                 // floor written after the ending miss may name new slots: read
                 // them before deciding that a hole or signer is missing.
-                let reading_floor = self.clock.elapsed();
+                let reading_floor = self.history.clock.elapsed();
                 let floor =
-                    self.read_floor(session.floor.as_ref(), &mut tentative_ring, member).await?;
-                timing.floor += self.clock.elapsed() - reading_floor;
+                    self.history.read_floor(session.floor(), &mut tentative_ring, member).await?;
+                timing.floor += self.history.clock.elapsed() - reading_floor;
                 if floor.as_ref().is_some_and(|floor| floor.header.first > first) {
                     break floor;
                 }
@@ -215,12 +222,12 @@ impl SequenceSync {
                 // stop at or below `at` leaves that history unread: the floor
                 // stays unchecked, and the stop is reported (§6.1, §6.2).
                 if let Some(floor) = floor.as_ref().filter(|floor| {
-                    floor.header.at < next.get()
-                        && session.checked_floor.as_ref() != Some(floor.object())
+                    floor.header.at < next.get() && session.checked_floor() != Some(floor.object())
                 }) {
-                    self.authenticate_floor(floor, &virtual_history, &mut tentative_ring, member)
+                    self.history
+                        .authenticate_floor(floor, &virtual_history, &mut tentative_ring, member)
                         .await?;
-                    session.checked_floor = Some(floor.object().clone());
+                    session.checked(floor.object().clone());
                 }
                 break floor;
             };
@@ -233,25 +240,26 @@ impl SequenceSync {
                 if let Some(progress) = progress.as_deref_mut() {
                     progress.restart();
                 }
-                self.reload_floor(
-                    session,
-                    floor.expect("floor passed first"),
-                    ring,
-                    member,
-                    progress.as_deref_mut(),
-                )
-                .await?;
+                self.history
+                    .reload_floor(
+                        session,
+                        floor.expect("floor passed first"),
+                        ring,
+                        member,
+                        progress.as_deref_mut(),
+                    )
+                    .await?;
                 continue;
             }
             // A failed keychain change fails this pass before any of its
             // slots applies; it is not a fault of the slot, so nothing blocks.
-            self.follow_person_entries(&session.history, &virtual_history, member)?;
+            self.history.follow_person_entries(&session.history(), &virtual_history, member)?;
             // The slots before the stop apply under the floor's first kept
             // slot; the session keeps the last floor it checked.
             if floor.as_ref().is_none_or(|floor| floor.header.at < next.get()) {
-                session.floor = floor;
+                session.found_floor(floor);
             }
-            let applying = self.clock.elapsed();
+            let applying = self.history.clock.elapsed();
             let applied = slots.len();
             if let Some(progress) = progress.as_deref_mut().filter(|_| applied > 0) {
                 progress.begin(LoadStep::Applying, applied as u64);
@@ -266,10 +274,11 @@ impl SequenceSync {
             for (incoming, history, input) in slots {
                 let at = incoming.slot;
                 if let Err(error) = self
+                    .history
                     .apply(
                         session,
                         incoming,
-                        history.unwrap_or_else(|| session.history.clone()),
+                        history.unwrap_or_else(|| session.history().clone()),
                         &tentative_ring,
                         member,
                     )
@@ -281,7 +290,7 @@ impl SequenceSync {
                     if error.local_failure_clears_by_itself() {
                         return Err(error);
                     }
-                    return Err(self.block(session, at, error).await);
+                    return Err(self.history.block(session, at, error).await);
                 }
                 input.release().await?;
                 if let Some(progress) = progress.as_deref_mut() {
@@ -289,7 +298,7 @@ impl SequenceSync {
                 }
             }
             if applied > 0 {
-                timing.log(applied, writes, applying, self.clock.elapsed());
+                timing.log(applied, writes, applying, self.history.clock.elapsed());
             }
             *ring = tentative_ring;
             // Slots past one that replaced or removed this member's pair are
@@ -315,8 +324,9 @@ impl SequenceSync {
                 // the circle; met before any copy, the reader skips the
                 // circle's parts up to it (§12.1, §15.6).
                 if let SyncError::KeyUnavailable { key, .. } = error {
-                    if let Some((circle, hash)) = session.history.circle_commitment(key) {
+                    if let Some((circle, hash)) = session.history().circle_commitment(key) {
                         let found = self
+                            .history
                             .scan_for_stuck_key(
                                 session,
                                 member,
@@ -336,23 +346,23 @@ impl SequenceSync {
                         }
                         if let Some((_, found)) = found {
                             found.insert(ring)?;
-                            self.keys.persist(ring)?;
+                            self.history.keys.persist(ring)?;
                             continue;
                         }
                     }
                 }
-                return Err(self.block(session, slot, error).await);
+                return Err(self.history.block(session, slot, error).await);
             }
             if next.get() <= known_end {
                 let error = coven_sync_base::write_object::damaged(
-                    &self.path(next),
+                    &self.history.path(next),
                     Refusal::Parse { cause: None },
                 );
-                return Err(self.block(session, next, error).await);
+                return Err(self.history.block(session, next, error).await);
             }
-            session.blocked = None;
-            self.check_binding(session, member)?;
-            self.state.set(SequenceStatus::Synced { through: session.through });
+            session.resumed();
+            self.history.check_binding(session, member)?;
+            self.history.state.set(SequenceStatus::Synced { through: session.through() });
             return Ok(());
         }
     }
@@ -377,17 +387,17 @@ impl SequenceSync {
     ) -> Result<Option<Slot>, SyncError> {
         let me = member.member();
         let stuck = Audience::Circle(circle);
-        let mut history = session.history.clone();
+        let mut history = session.history().clone();
         let mut ring = ring.clone();
         let mut next = stop;
-        let mut reads = SlotReads::new(self, SlotRange::new(next, u64::MAX));
+        let mut reads = SlotReads::new(&self.history, SlotRange::new(next, u64::MAX));
         while before.is_none_or(|before| next < before) {
             let Some(input) = reads.next().await? else {
                 return Ok(None);
             };
             let received = slot_object::open(
                 input.local_bytes().await?,
-                &self.path(next),
+                &self.history.path(next),
                 &ring,
                 &history,
                 |audience| {

@@ -83,7 +83,7 @@ async fn loading_a_snapshot_moves_each_part_once() {
     let ben = group.device(2).await;
     group.create(&ana).await;
     group.admit(&ana, &ben).await;
-    let gifts = ana.sync.create_circle("Gifts".into()).await.unwrap();
+    let gifts = ana.sync.invites().create_circle("Gifts".into()).await.unwrap();
     let wishes = 40;
     ana.database()
         .write(move |sql| {
@@ -99,7 +99,7 @@ async fn loading_a_snapshot_moves_each_part_once() {
         .await
         .unwrap();
     ana.sync.pass().await.unwrap();
-    ana.sync.snapshot(coven_merge::Audience::Circle(gifts)).await.unwrap();
+    ana.sync.operations().snapshot(coven_merge::Audience::Circle(gifts)).await.unwrap();
     let snapshot = group
         .storage
         .list(&coven_storage::ObjectPrefix::snapshots(group.store))
@@ -115,6 +115,7 @@ async fn loading_a_snapshot_moves_each_part_once() {
 
     let before = group.storage.moved_bytes(&snapshot).await;
     ana.sync
+        .operations()
         .administer(StoreChange::AddCircleMember { circle: gifts, member: ben.identity.member() })
         .await
         .unwrap();

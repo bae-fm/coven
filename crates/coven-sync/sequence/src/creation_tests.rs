@@ -5,7 +5,11 @@ use coven_sync_base::SyncError;
 /// Decide Ana's slot 1 in her database, as creating the store does, and let
 /// her owner see it.
 pub(crate) async fn decide_for(group: &Group, ana: &Device) -> Result<(), SyncError> {
-    ana.sync.decide_creation("sequence tests", "Ana", vec![], &group.ring).await.map(drop)
+    ana.sync
+        .sequence()
+        .decide_creation("sequence tests", "Ana", vec![], &group.ring)
+        .await
+        .map(drop)
 }
 
 /// The private circle `device`'s member's creation or admission made, from
@@ -54,11 +58,11 @@ async fn publishing_a_creation_sends_the_kept_bytes() {
     let kept = kept_attempt(&ana).await;
 
     group.storage.claim_location(group.store).await.unwrap();
-    ana.sync.publish_creation().await.unwrap();
+    ana.sync.operations().publish_creation().await.unwrap();
     assert_eq!(stored_slot_1(&group).await, Some(kept));
     assert!(ana.database().current_claim().await.unwrap().is_none());
     // Publishing again, with the operation ended, sends nothing more.
-    ana.sync.publish_creation().await.unwrap();
+    ana.sync.operations().publish_creation().await.unwrap();
     assert_eq!(ana.database().applied_slot().await.unwrap(), 1);
     ana.database().close().await.unwrap();
 }
@@ -73,9 +77,9 @@ async fn a_lost_reply_on_slot_1_settles_as_won_on_retry() {
     let kept = kept_attempt(&ana).await;
     group.storage.claim_location(group.store).await.unwrap();
     ana.storage.set_faults(Faults { lose_completion_reply: true, ..Faults::none() }).await;
-    assert!(ana.sync.publish_creation().await.is_err());
+    assert!(ana.sync.operations().publish_creation().await.is_err());
     ana.storage.set_faults(Faults::none()).await;
-    ana.sync.publish_creation().await.unwrap();
+    ana.sync.operations().publish_creation().await.unwrap();
     assert_eq!(stored_slot_1(&group).await, Some(kept));
     assert_eq!(ana.database().applied_slot().await.unwrap(), 1);
     ana.database().close().await.unwrap();
@@ -91,9 +95,9 @@ async fn a_copy_of_the_device_sending_its_own_slot_1_first_stops_the_original() 
     decide_for(&group, &ana).await.unwrap();
     decide_for(&group, &copy).await.unwrap();
     group.storage.claim_location(group.store).await.unwrap();
-    copy.sync.publish_creation().await.unwrap();
+    copy.sync.operations().publish_creation().await.unwrap();
 
-    let result = ana.sync.publish_creation().await;
+    let result = ana.sync.operations().publish_creation().await;
     assert!(matches!(result, Err(SyncError::DeviceIdInUse(_))), "{result:?}");
     for device in [&ana, &copy] {
         device.database().close().await.unwrap();
@@ -107,8 +111,12 @@ async fn a_copy_of_the_device_sending_its_own_slot_1_first_stops_the_original() 
 async fn a_creation_slot_carries_only_its_creators_copy_of_the_first_key() {
     let group = Group::new();
     let ana = group.device(1).await;
-    let private =
-        ana.sync.decide_creation("sequence tests", "Ana", vec![], &group.ring).await.unwrap();
+    let private = ana
+        .sync
+        .sequence()
+        .decide_creation("sequence tests", "Ana", vec![], &group.ring)
+        .await
+        .unwrap();
     insert(ana.database(), "a", "kept").await;
     let kept = kept_attempt(&ana).await;
     let received = coven_format::sealed_slot::BoundedSlot::decode(&kept).unwrap();
@@ -177,7 +185,8 @@ async fn a_creation_slot_makes_its_circles_and_carries_a_copy_of_each_key() {
         })
         .collect();
     let asked: Vec<_> = circles.iter().map(|c| (c.circle, c.key)).collect();
-    let private = ana.sync.decide_creation("sequence tests", "Ana", circles, &ring).await.unwrap();
+    let private =
+        ana.sync.sequence().decide_creation("sequence tests", "Ana", circles, &ring).await.unwrap();
 
     let state = ana.database().store_state().await.unwrap();
     for (circle, _) in &asked {
@@ -222,6 +231,7 @@ async fn a_creation_slot_whose_copies_miss_a_circles_key_is_refused() {
     ring.insert_circle_key(CircleKey::generate(circle, key).unwrap()).unwrap();
     let private = ana
         .sync
+        .sequence()
         .decide_creation(
             "sequence tests",
             "Ana",

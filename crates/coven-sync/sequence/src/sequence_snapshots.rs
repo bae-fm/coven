@@ -4,7 +4,7 @@ use crate::sequence_sync::{
     next_slot,
     sequence_operations::{Request, SequenceOperation},
     snapshot_capture::SnapshotRequest,
-    SequenceSync, Session,
+    Retention, Session,
 };
 use coven_crypto::{MemberIdentity, StoreKeyring};
 use coven_database::operation_kind;
@@ -25,19 +25,25 @@ const FIRST_SNAPSHOT_BYTES: u64 = 1024 * 1024;
 /// measured again.
 pub(crate) const SNAPSHOT_GAP_PERCENT: u64 = 100;
 
-impl SequenceSync {
+impl Retention {
     pub(crate) async fn request_snapshots(
         &self,
         session: &mut Session,
         ring: &mut StoreKeyring,
         member: &MemberIdentity,
     ) -> Result<(), SyncError> {
-        if !session.history.state.devices.get(&self.device).is_some_and(|device| device.active())
-            || self.database.current_claim().await?.is_some()
+        if !session
+            .history()
+            .state
+            .devices
+            .get(&self.history.device)
+            .is_some_and(|device| device.active())
+            || self.history.database.current_claim().await?.is_some()
         {
             return Ok(());
         }
         let pending: BTreeSet<_> = self
+            .history
             .database
             .operations()
             .await?
@@ -56,19 +62,20 @@ impl SequenceSync {
         // gets no ordinary snapshot: it would carry this device's newer schema
         // version before the history holds it, and its announcement would not
         // count (§16.2, §16.3).
-        let breaking = self.database.breaking_version().await?;
-        for audience in session.history.state.readable_audiences(&member.member()) {
-            if pending.contains(&audience) || session.history.state.reached(&audience) < breaking {
+        let breaking = self.history.database.breaking_version().await?;
+        for audience in session.history().state.readable_audiences(&member.member()) {
+            if pending.contains(&audience) || session.history().state.reached(&audience) < breaking
+            {
                 continue;
             }
-            let previous = session.history.announcements.iter().rev().find(|(_, snapshot)| {
-                snapshot.snapshot.audience == audience && session.history.usable(snapshot)
+            let previous = session.history().announcements.iter().rev().find(|(_, snapshot)| {
+                snapshot.snapshot.audience == audience && session.history().usable(snapshot)
             });
             // A circle with no part and no snapshot has an empty body and
             // needs none: no floor names it (§16.4).
             if previous.is_none()
                 && audience != coven_merge::Audience::Store
-                && !self.database.audience_holds_parts(audience.clone()).await?
+                && !self.history.database.audience_holds_parts(audience.clone()).await?
             {
                 continue;
             }
@@ -77,12 +84,13 @@ impl SequenceSync {
             let (covers, threshold) = match previous {
                 Some((_, snapshot)) => {
                     let path = coven_sync_objects::snapshot_object::path(
-                        self.store(),
+                        self.history.store(),
                         &snapshot.snapshot,
                     )?;
                     (
                         snapshot.covers,
-                        self.immutable_metadata(&path)
+                        self.operations
+                            .immutable_metadata(&path)
                             .await?
                             .size
                             .saturating_mul(SNAPSHOT_GAP_PERCENT)
@@ -91,16 +99,19 @@ impl SequenceSync {
                 }
                 None => (0, FIRST_SNAPSHOT_BYTES),
             };
-            let growth = self.database.snapshot_slot_bytes(audience.clone(), covers).await?;
+            let growth =
+                self.history.database.snapshot_slot_bytes(audience.clone(), covers).await?;
             let next = next_slot(covers)?
-                .max(session.floor.as_ref().map_or(Slot::FIRST, |floor| floor.header.first));
+                .max(session.floor().map_or(Slot::FIRST, |floor| floor.header.first));
             // History older than grace also asks for coverage, so retention can
             // delete it even where the slots never reach the threshold: a
             // store of few small writes may stay below it.
             // Age comes from the exact slot observation already made by reading
             // or claiming it. An idle pass never probes metadata to find work.
-            let aged = if next.get() <= session.through {
-                match ObjectInput::retained(&self.database, &self.path(next)).await? {
+            let aged = if next.get() <= session.through() {
+                match ObjectInput::retained(&self.history.database, &self.history.path(next))
+                    .await?
+                {
                     Some(input) => self.past_grace(input.object()),
                     None => false,
                 }
@@ -109,6 +120,7 @@ impl SequenceSync {
             };
             if growth >= threshold || aged {
                 let result = self
+                    .operations
                     .start_request(
                         session,
                         ring,
@@ -122,7 +134,7 @@ impl SequenceSync {
                     .await
                     .and_then(coven_sync_base::operation_outcome::EntryOutcome::into_slot)
                     .map(drop);
-                self.own_work(result, |request| {
+                self.operations.own_work(result, |request| {
                     matches!(request, Request::Snapshot(snapshot) if snapshot.audience == audience)
                 })
                 .await?;

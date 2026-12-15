@@ -58,6 +58,7 @@ impl Case {
         let ben = group.device(2).await;
         group.create(&ana).await;
         ana.sync
+            .operations()
             .administer_admission(admission(
                 &ben,
                 MemberRole::Admin,
@@ -121,7 +122,7 @@ impl Case {
         &self,
         request: JoinRequest,
     ) -> impl FnOnce(&SqlContext<'_, '_>) -> Result<OperationId, SyncError> + Send + 'static {
-        let steps = self.ana.sync.operation_steps();
+        let steps = self.ana.sync.invites().operation_steps();
         move |sql| steps.approve_join_request(sql, &request)
     }
 
@@ -129,14 +130,14 @@ impl Case {
         &self,
         request: JoinRequest,
     ) -> impl FnOnce(&SqlContext<'_, '_>) -> Result<(), SyncError> + Send + 'static {
-        let steps = self.ana.sync.operation_steps();
+        let steps = self.ana.sync.invites().operation_steps();
         move |sql| steps.decline_join_request(sql, &request)
     }
 
     fn cancel_step(
         &self,
     ) -> impl FnOnce(&SqlContext<'_, '_>) -> Result<(), SyncError> + Send + 'static {
-        let steps = self.ana.sync.operation_steps();
+        let steps = self.ana.sync.invites().operation_steps();
         let invite = self.invite.id;
         move |sql| steps.cancel_invite(sql, invite)
     }
@@ -144,7 +145,7 @@ impl Case {
     fn retry_step(
         &self,
     ) -> impl FnOnce(&SqlContext<'_, '_>) -> Result<(), SyncError> + Send + 'static {
-        let (steps, id) = (self.ana.sync.operation_steps(), self.operation);
+        let (steps, id) = (self.ana.sync.invites().operation_steps(), self.operation);
         move |sql| steps.retry_pending_operation(sql, id)
     }
 
@@ -193,7 +194,7 @@ impl Case {
             .hold_next_read(
                 coven_storage::ObjectPath::join_request(
                     self.group.store,
-                    self.ana.sync.device,
+                    self.ana.sync.history.device,
                     self.invite.id,
                 ),
                 observed,
@@ -218,7 +219,7 @@ impl Case {
 
     async fn expire(&self) {
         self.group.clock.set(self.group.clock.now().max(self.invite.expires_at));
-        let (waits, state) = (&self.ana.sync.waits, &self.ana.sync.state);
+        let (waits, state) = (&self.ana.sync.history.waits, &self.ana.sync.history.state);
         expiry::expire(self.ana.database(), self.group.clock.now(), waits, state).await.unwrap();
     }
 
@@ -267,7 +268,7 @@ impl Case {
                 }
                 self.renames += 1;
                 let name = format!("Household {}", self.renames);
-                let steps = self.ana.sync.operation_steps();
+                let steps = self.ana.sync.invites().operation_steps();
                 let change = StoreChange::RenameStore { name };
                 match self.write(move |sql| steps.administer(sql, change)).await {
                     Ok(op) => {
@@ -295,7 +296,7 @@ impl Case {
                 let carol = joiner(&self.group, &code, "Carol's phone").await;
                 // Once Ben's pass has ended the requests of Ana's removed
                 // device, its gone marker turns this one away (§13.2).
-                carol.device.sync.submit_join(&carol.request).await.unwrap();
+                carol.device.sync.invites().submit_join(&carol.request).await.unwrap();
                 self.carol = Some(carol);
                 "ok"
             }
@@ -311,7 +312,7 @@ impl Case {
                 self.ben.sync.pass().await.unwrap();
                 let member = self.ana.identity.member();
                 let change = StoreChange::ChangeRole { member, role: MemberRole::Member };
-                self.ben.sync.administer(change).await.unwrap();
+                self.ben.sync.operations().administer(change).await.unwrap();
                 "ok"
             }
             "remove" => {
@@ -320,8 +321,8 @@ impl Case {
                 }
                 self.removed = true;
                 self.ben.sync.pass().await.unwrap();
-                let change = StoreChange::RemoveDevice { device: self.ana.sync.device };
-                self.ben.sync.administer(change).await.unwrap();
+                let change = StoreChange::RemoveDevice { device: self.ana.sync.history.device };
+                self.ben.sync.operations().administer(change).await.unwrap();
                 // Ben's pass ends the requests of Ana's device, gone for good,
                 // and her laptop's takes back the share it recorded.
                 self.ben.sync.pass().await.unwrap();
@@ -422,7 +423,7 @@ impl Case {
         };
         let path = coven_storage::ObjectPath::join_request(
             self.group.store,
-            self.ana.sync.device,
+            self.ana.sync.history.device,
             self.invite.id,
         );
         // An ended invite's marker in the request's place is no request.
@@ -598,6 +599,7 @@ async fn a_statement_over_coven_invites_decodes_the_invites_list_returns() {
 
     let decoded = ana
         .sync
+        .history
         .database
         .read(|sql| {
             Ok::<_, DbError>(sql.query(
@@ -615,7 +617,7 @@ async fn a_statement_over_coven_invites_decodes_the_invites_list_returns() {
         .collect::<Result<Vec<_>, _>>()
         .unwrap();
 
-    let listed = ana.sync.database.read(Invite::list).await.unwrap();
+    let listed = ana.sync.history.database.read(Invite::list).await.unwrap();
     assert_eq!(listed.len(), 2);
     assert_eq!(decoded, listed);
 }

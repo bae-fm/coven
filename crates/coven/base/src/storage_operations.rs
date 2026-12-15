@@ -19,7 +19,12 @@ impl StorageConnections {
         let ConnectionState::Active(live) = &*live else {
             return Err(SyncError::NoStorage);
         };
-        match live.sync.administer(StoreChange::RemoveDevice { device: self.device }).await {
+        match live
+            .sync
+            .operations()
+            .administer(StoreChange::RemoveDevice { device: self.device })
+            .await
+        {
             // A device never admitted has no registration to remove (§13.2).
             Err(SyncError::Removed(_)) => Ok(()),
             result => result,
@@ -33,7 +38,7 @@ impl StorageConnections {
         let ConnectionState::Active(live) = &*live else {
             return Err(SyncError::NoStorage);
         };
-        live.sync.reset(audience).await
+        live.sync.operations().reset(audience).await
     }
 
     /// Load the store again from its snapshots.
@@ -43,7 +48,7 @@ impl StorageConnections {
         let ConnectionState::Active(live) = &*live else {
             return Err(SyncError::NoStorage);
         };
-        live.sync.reload_from_snapshot().await
+        live.sync.sequence().reload_from_snapshot().await
     }
 
     /// Delete the files that gone devices left in storage.
@@ -53,7 +58,7 @@ impl StorageConnections {
         let ConnectionState::Active(live) = &*live else {
             return Err(SyncError::NoStorage);
         };
-        live.sync.clean_up_gone_devices_files().await
+        live.sync.retention().clean_up_gone_devices_files().await
     }
 
     /// The person did the provider step for a lost owner device (§14.2).
@@ -63,7 +68,7 @@ impl StorageConnections {
         let ConnectionState::Active(live) = &*live else {
             return Err(SyncError::NoStorage);
         };
-        live.sync.confirm_device_cut_off(device).await?;
+        live.sync.keys().confirm_device_cut_off(device).await?;
         // The requests it queued run in a pass.
         self.sync_now();
         Ok(())
@@ -76,7 +81,7 @@ impl StorageConnections {
         let ConnectionState::Active(live) = &*live else {
             return Err(SyncError::NoStorage);
         };
-        live.sync.holds_store().await
+        live.sync.keys().holds_store().await
     }
 
     /// Use an S3 key the person made in the provider's console, for any
@@ -143,7 +148,14 @@ impl StorageConnections {
                     (Arc::new(connection.sync.reconnect(checked)), Some(connection.sync.clone()))
                 }
             };
-            let used = owner.codes.use_access_key(sync, store, key.clone()).await;
+            let used = owner
+                .codes
+                .use_access_key(
+                    sync.keys().clone(),
+                    store.map(|live| live.keys().clone()),
+                    key.clone(),
+                )
+                .await;
             let held = owner.codes.connection().await;
             let taken = matches!(&held, Ok(Some(coven_storage::ConnectionCredentials {
                 credentials: coven_storage::StorageCredentials::S3(held), ..
@@ -174,7 +186,7 @@ impl StorageConnections {
         let ConnectionState::Active(live) = &*live else {
             return Err(SyncError::NoStorage);
         };
-        self.codes.replace_member_keys(live.sync.clone()).await
+        self.codes.replace_member_keys(live.sync.keys().clone()).await
     }
 }
 

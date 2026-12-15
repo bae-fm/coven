@@ -5,7 +5,7 @@ use crate::sequence_sync::sequence_pairings::PairingWork;
 use coven_database::operation_kind;
 use coven_foundation::files::DeviceReset;
 
-impl SequenceSync {
+impl Invites {
     /// Carry a discarded installation's provider obligations after loading
     /// storage under its replacement id. Invites use their existing expiry
     /// cleanup; retained member access still follows the applied history;
@@ -16,8 +16,8 @@ impl SequenceSync {
         reset: DeviceReset,
         records: &[OperationRecord],
     ) -> Result<(), SyncError> {
-        let session = self.session.lock().await;
-        let member = self.member.read()?.ok_or(StorageFailure::MemberKeysMissing)?;
+        let session = self.history.lock().await;
+        let member = self.history.member.read()?.ok_or(StorageFailure::MemberKeysMissing)?;
         let mut operations = coven_sync_base::DetectionRecord::carried(records);
         let mut accounts = BTreeSet::new();
         for record in records {
@@ -62,14 +62,14 @@ impl SequenceSync {
         }
         let mut provider_access = Vec::new();
         // Only the owner's devices record provider work (§14.2).
-        if !session.history.owns_storage(member.member()) {
+        if !session.history().owns_storage(member.member()) {
             accounts.clear();
         }
         for account in accounts {
             // An active member or an open invite share, this installation's
             // under its old id included until its replacement registers,
             // still holds the account (§14.2).
-            let intended = session.history.account_intended(&account);
+            let intended = session.history().account_intended(&account);
             let mut change =
                 coven_sync_base::account_change::account_change(&account, intended, false)?;
             // The discarded invite may have granted access even if its reply
@@ -77,7 +77,8 @@ impl SequenceSync {
             change.initially_granted = true;
             provider_access.push(change);
         }
-        self.database
+        self.history
+            .database
             .record_device_reset::<PendingRecord>(reset, operations, provider_access)
             .await?;
         Ok(())

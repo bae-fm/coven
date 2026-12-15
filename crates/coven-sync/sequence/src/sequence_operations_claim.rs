@@ -4,7 +4,7 @@
 use super::{OperationProgress, OperationStep, Request, SequenceOperation};
 use crate::sequence_sync::sequence_copies::{admission_prefix, required_copies, seal_copy};
 use crate::sequence_sync::OperationState;
-use crate::sequence_sync::{next_slot, SequenceSync, Session};
+use crate::sequence_sync::{next_slot, Operations, Session};
 use coven_crypto::{MemberIdentity, StoreKeyring};
 use coven_database::{ClaimAttempt, ClaimSettlement, ClaimWork, OperationId, OperationRecord};
 use coven_format::{
@@ -16,7 +16,7 @@ use coven_sync_base::SyncError;
 use coven_sync_objects::slot_object;
 use std::io::Cursor;
 
-impl SequenceSync {
+impl Operations {
     /// The settlement of the open `claim`: an attempt not yet read is read,
     /// and one whose slot is still empty is sent again with its exact bytes.
     pub(crate) async fn settle_claim(
@@ -28,12 +28,12 @@ impl SequenceSync {
     ) -> Result<ClaimSettlement, SyncError> {
         let settlement = match claim.settlement {
             ClaimSettlement::Unknown => {
-                self.settle_open(session, ring, member).await?.expect("open claim")
+                self.sequence.settle_open(session, ring, member).await?.expect("open claim")
             }
             value => value,
         };
         if settlement == ClaimSettlement::Retry {
-            return self.publish_current(session, ring, member).await;
+            return self.sequence.publish_current(session, ring, member).await;
         }
         Ok(settlement)
     }
@@ -56,8 +56,8 @@ impl SequenceSync {
             }
             .into());
         }
-        let path = self.path(next_slot(session.through)?);
-        let store_key = session.history.metadata_key(ring)?;
+        let path = self.history.path(next_slot(session.through())?);
+        let store_key = session.history().metadata_key(ring)?;
         let (frame, kind) = match step {
             OperationStep::Copy(route) => {
                 let route = route.clone();
@@ -72,7 +72,7 @@ impl SequenceSync {
                         unreachable!("an admin claim is a change or an admission")
                     };
                     let change = &admission.change;
-                    let copies = required_copies(&session.history, ring, change, member.member());
+                    let copies = required_copies(&session.history(), ring, change, member.member());
                     let frame = SlotFrame::Admin(change.clone());
                     let header = self.operation_header(session, member, 1);
                     let plaintext = frame.encode(&header, &path)?.len();
@@ -86,7 +86,8 @@ impl SequenceSync {
                     )? {
                         Ok(prefix) => (frame, prefix.kind),
                         Err(reason) => {
-                            self.database
+                            self.history
+                                .database
                                 .advance_operation(
                                     SequenceOperation {
                                         request: request.clone(),
@@ -114,9 +115,9 @@ impl SequenceSync {
                     Purpose::Reset => StoreChange::Reset { announcement: *announcement },
                     Purpose::Ordinary => unreachable!("ordinary snapshots need no activation"),
                 };
-                session.history.validate(
+                session.history().validate(
                     &self.operation_header(session, member, 1),
-                    next_slot(session.through)?,
+                    next_slot(session.through())?,
                     &change,
                 )?;
                 (SlotFrame::Admin(change), SlotKind::Admin)
@@ -125,8 +126,8 @@ impl SequenceSync {
         };
         let held = ring.clone();
         let author = member.clone();
-        let device = self.device;
-        let after = session.through;
+        let device = self.history.device;
+        let after = session.through();
         let seal = move |claim| {
             let bytes = slot_object::seal_bounded(
                 &path,
@@ -142,12 +143,12 @@ impl SequenceSync {
             )?;
             Ok::<_, SyncError>(ClaimAttempt { path, bytes: Cursor::new(bytes) })
         };
-        if let Some(claim) = self.database.current_claim().await? {
-            self.database.retry_claim(seal(claim.number)?).await?;
+        if let Some(claim) = self.history.database.current_claim().await? {
+            self.history.database.retry_claim(seal(claim.number)?).await?;
         } else {
-            self.database.begin_claim(ClaimWork::Operation(record.id), seal).await?;
+            self.history.database.begin_claim(ClaimWork::Operation(record.id), seal).await?;
         }
-        self.publish_current(session, ring, member).await?;
+        self.sequence.publish_current(session, ring, member).await?;
         Ok(())
     }
 
@@ -163,11 +164,12 @@ impl SequenceSync {
             _ => return Ok(()),
         };
         if let Some(session) = &artifact.session {
-            self.storage.abort_upload(session).await?;
+            self.history.storage.abort_upload(session).await?;
         }
-        let path = coven_sync_objects::snapshot_object::path(self.store(), &artifact.capture.id)?;
-        self.storage.delete(&path).await?;
-        if self.storage.status(&path).await?.is_some() {
+        let path =
+            coven_sync_objects::snapshot_object::path(self.history.store(), &artifact.capture.id)?;
+        self.history.storage.delete(&path).await?;
+        if self.history.storage.status(&path).await?.is_some() {
             return Err(coven_storage::StorageFailure::Protocol
                 .with_source("snapshot remains after deletion")
                 .into());
@@ -177,9 +179,9 @@ impl SequenceSync {
     }
 
     pub(super) async fn abandon_settled_claim(&self, id: OperationId) -> Result<(), SyncError> {
-        if let Some(claim) = self.database.current_claim().await? {
+        if let Some(claim) = self.history.database.current_claim().await? {
             if claim.work == ClaimWork::Operation(id) {
-                self.database.finish_claim(None).await?;
+                self.history.database.finish_claim(None).await?;
             }
         }
         Ok(())

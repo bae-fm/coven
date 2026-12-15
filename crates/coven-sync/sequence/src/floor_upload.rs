@@ -6,7 +6,7 @@ use coven_sync_files::recorded_upload::{self, UploadSource, Uploaded};
 use coven_sync_objects::floor_object::FloorObject;
 
 struct FloorUploadSource<'a> {
-    sync: &'a SequenceSync,
+    sync: &'a Retention,
     record: &'a mut OperationRecord,
     artifact: &'a mut FloorArtifact,
     reader: coven_foundation::files::FileReader,
@@ -19,9 +19,9 @@ impl UploadSource for FloorUploadSource<'_> {
     }
     async fn save(&mut self, session: UploadSession) -> Result<(), SyncError> {
         self.artifact.session = Some(session);
-        let update = Retention::Floor(self.artifact.clone()).update(self.record)?;
+        let update = RetentionWork::Floor(self.artifact.clone()).update(self.record)?;
         let next = update.last_step;
-        self.sync.database.advance_operation(update).await?;
+        self.sync.history.database.advance_operation(update).await?;
         self.record.last_step = next;
         Ok(())
     }
@@ -39,7 +39,7 @@ pub(super) enum FloorUpload {
     Burned,
 }
 
-impl SequenceSync {
+impl Retention {
     /// Upload the body at the device's own numbered name, then replace the
     /// pointer once, conditional on the pointer observed (§16.6). A body that
     /// is already stored with these bytes, after a lost reply, counts as
@@ -49,14 +49,20 @@ impl SequenceSync {
         record: &mut OperationRecord,
         artifact: &mut FloorArtifact,
     ) -> Result<FloorUpload, SyncError> {
-        let body = artifact.capture.body_path(self.store(), self.device);
-        let lock = self.directory.lock_read_only()?;
-        let reader = self.artifact_file(&artifact.capture.name)?.open_reader()?;
+        let body = artifact.capture.body_path(self.history.store(), self.history.device);
+        let lock = self.history.directory.lock_read_only()?;
+        let reader = self.operations.artifact_file(&artifact.capture.name)?.open_reader()?;
         let total = artifact.size;
         let recorded = artifact.session.clone();
         let mut source = FloorUploadSource { sync: self, record, artifact, reader, _lock: lock };
-        match recorded_upload::upload(self.storage.as_ref(), &body, total, recorded, &mut source)
-            .await?
+        match recorded_upload::upload(
+            self.history.storage.as_ref(),
+            &body,
+            total,
+            recorded,
+            &mut source,
+        )
+        .await?
         {
             Uploaded::Stored(_) => (),
             Uploaded::Paused => unreachable!("retention owns its active request"),
@@ -64,8 +70,12 @@ impl SequenceSync {
                 // This device's own earlier attempt stored this body before a
                 // reply was lost; a reader checks its digest against the
                 // pointer's. Different bytes are another copy's.
-                if !coven_sync_base::identity::occupant_is(self.storage.as_ref(), &body, expected)
-                    .await?
+                if !coven_sync_base::identity::occupant_is(
+                    self.history.storage.as_ref(),
+                    &body,
+                    expected,
+                )
+                .await?
                 {
                     return Ok(FloorUpload::Burned);
                 }
@@ -73,9 +83,12 @@ impl SequenceSync {
         }
         let pointer = &artifact.pointer;
         match &artifact.capture.previous {
-            Some(previous) => self.storage.replace(previous, pointer).await?,
+            Some(previous) => self.history.storage.replace(previous, pointer).await?,
             None => {
-                self.storage.create(&ObjectPath::floor(self.store()), pointer).await?;
+                self.history
+                    .storage
+                    .create(&ObjectPath::floor(self.history.store()), pointer)
+                    .await?;
             }
         }
         Ok(FloorUpload::Published)
@@ -90,14 +103,17 @@ impl SequenceSync {
         floor: Option<&FloorObject>,
     ) -> Result<(), SyncError> {
         if let Some(session) = &artifact.session {
-            self.storage.abort_upload(session).await?;
+            self.history.storage.abort_upload(session).await?;
         }
-        let named =
-            floor.is_some_and(|floor| floor.body() == (self.device, artifact.capture.number));
+        let named = floor
+            .is_some_and(|floor| floor.body() == (self.history.device, artifact.capture.number));
         if !named {
-            self.storage.delete(&artifact.capture.body_path(self.store(), self.device)).await?;
+            self.history
+                .storage
+                .delete(&artifact.capture.body_path(self.history.store(), self.history.device))
+                .await?;
         }
-        self.remove_artifact(&artifact.capture.name).await?;
+        self.operations.remove_artifact(&artifact.capture.name).await?;
         Ok(())
     }
 }

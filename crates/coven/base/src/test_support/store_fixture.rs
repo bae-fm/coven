@@ -25,8 +25,8 @@ use coven_storage::providers::{OAuthExchange, OAuthFlow, StorageConnector};
 use coven_storage::test_utils::{MemoryStorage, SignIn};
 use coven_storage::{Storage, TransferBudget, TransferLimits};
 use coven_sync::{
-    DeviceCredentials, Files, LastPass, NetworkFollow, OperationSteps, RestoreCodes, RetryWaits,
-    SequenceState, SequenceSync, SyncError, SyncStatus,
+    DeviceCredentials, Files, LastPass, NetworkFollow, OperationSteps, RestoreCodes, Retention,
+    RetryWaits, SequenceState, SequenceSync, SyncError, SyncStatus,
 };
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -124,7 +124,7 @@ impl ClosedStore {
 
     async fn database(&self, directory: StoreDir, clock: ClockRef) -> StoreDatabase {
         DatabaseBuilder::new(directory, coven_sync::this_build().unwrap())
-            .migration_operation(SequenceSync::migration_operation)
+            .migration_operation(Retention::migration_operation)
             .sync_functions(coven_sync::sync_functions())
             .synced_tables(synced_tables())
             .namespaces(namespaces())

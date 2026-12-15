@@ -5,7 +5,7 @@
 //! (§18.3).
 
 use super::{release, retained_slot, ReloadStart};
-use crate::sequence_sync::{next_slot, SequenceSync, Session};
+use crate::sequence_sync::{next_slot, SequenceHistory, Session};
 use coven_crypto::{MemberIdentity, StoreKeyring};
 use coven_database::{RebuildDatabase, SnapshotReload, SnapshotSource};
 use coven_format::write::WriteHeader;
@@ -30,14 +30,13 @@ fn circle_covers(
     if let Some(start) = &starts.circle {
         return start.covers;
     }
-    let Some(floor) = session.floor.as_ref().filter(|floor| session.through >= floor.header.at)
-    else {
+    let Some(floor) = session.floor().filter(|floor| session.through() >= floor.header.at) else {
         return 0;
     };
     let named = floor
         .announcements
         .iter()
-        .filter_map(|original| session.history.announcements.get(&original.slot))
+        .filter_map(|original| session.history().announcements.get(&original.slot))
         .any(|announcement| announcement.snapshot.audience == *audience);
     if named {
         0
@@ -51,7 +50,7 @@ fn failed(error: coven_database::RebuildError) -> SyncError {
     SyncError::Failed { failure: coven_sync_base::LocalFailure::Database, source: Arc::new(error) }
 }
 
-impl SequenceSync {
+impl SequenceHistory {
     /// Rebuild every circle waiting for it whose migration marker has landed
     /// (§18.3). A rebuild that fails leaves the circle waiting, the real store
     /// as it was and nothing of the rebuild behind; the pass reports the
@@ -79,8 +78,8 @@ impl SequenceSync {
         audience: Audience,
         header: WriteHeader,
     ) -> Result<(), SyncError> {
-        let version = session.history.state.reached(&audience);
-        let starts = session.history.rebuild_starts(&audience, version, header.read_through);
+        let version = session.history().state.reached(&audience);
+        let starts = session.history().rebuild_starts(&audience, version, header.read_through);
         // Retention may have removed the slots after the starts while the
         // marker was in flight: a new marker reads through the slot applied
         // now, and the next pass rebuilds from it.
@@ -92,7 +91,7 @@ impl SequenceSync {
             .min()
             .unwrap_or(0)
             + 1;
-        if session.floor.as_ref().is_some_and(|floor| floor.header.first.get() > needed) {
+        if session.floor().is_some_and(|floor| floor.header.first.get() > needed) {
             self.database.restart_rebuilds().await?;
             return Ok(());
         }
@@ -132,11 +131,11 @@ impl SequenceSync {
             device: self.device,
             number: self.database.reserve_snapshot_number().await?.get(),
         };
-        let key = session.history.sending_key(&ring, member.member(), &audience)?;
+        let key = session.history().sending_key(&ring, member.member(), &audience)?;
         let staging = rebuild.export(id.clone(), key, &self.database).await.map_err(failed)?;
         let authorship = Arc::new(SnapshotAuthorship {
             store: self.store(),
-            history: session.history.clone(),
+            history: session.history().clone(),
             ring: ring.clone(),
         });
         self.database
@@ -148,11 +147,11 @@ impl SequenceSync {
                         author: member.member(),
                     }],
                     slots: Vec::new(),
-                    target: session.through,
-                    state: session.history.state.clone(),
-                    cutoffs: Self::cutoffs(&session.history),
-                    provider_access: session.history.provider_access(member.member())?,
-                    boundaries: session.history.boundaries.clone(),
+                    target: session.through(),
+                    state: session.history().state.clone(),
+                    cutoffs: Self::cutoffs(&session.history()),
+                    provider_access: session.history().provider_access(member.member())?,
+                    boundaries: session.history().boundaries.clone(),
                     operation: None,
                     rebuilds: Vec::new(),
                     authorship,
@@ -227,7 +226,7 @@ impl SequenceSync {
             .await?;
         }
         rebuild.migrate(header.clone()).await.map_err(failed)?;
-        let target = session.through;
+        let target = session.through();
         let mut slots = Vec::new();
         self.read_rebuild_slots(
             session, ring, member, audience, &mut at, 0, input, target, true, &mut slots,
@@ -248,7 +247,7 @@ impl SequenceSync {
             rebuilds: Vec::new(),
             authorship: Arc::new(SnapshotAuthorship {
                 store: self.store(),
-                history: session.history.clone(),
+                history: session.history().clone(),
                 ring: ring.clone(),
             }),
         };
@@ -280,7 +279,7 @@ impl SequenceSync {
             Some(announcement) => {
                 let snapshot =
                     self.select_into(announcement.clone(), ring, None, Some(rebuild)).await?;
-                let author = match snapshot.authenticate(&session.history) {
+                let author = match snapshot.authenticate(&session.history()) {
                     Ok(author) => author,
                     Err(error) => {
                         return release(vec![ReloadStart::Stored(snapshot)], Err(error)).await
@@ -318,7 +317,7 @@ impl SequenceSync {
             rebuilds: Vec::new(),
             authorship: Arc::new(SnapshotAuthorship {
                 store: self.store(),
-                history: session.history.clone(),
+                history: session.history().clone(),
                 ring: ring.clone(),
             }),
         };
@@ -391,7 +390,9 @@ impl SequenceSync {
         let authors = selected
             .iter()
             .map(|start| match start {
-                ReloadStart::Stored(snapshot) => snapshot.authenticate(&session.history).map(Some),
+                ReloadStart::Stored(snapshot) => {
+                    snapshot.authenticate(&session.history()).map(Some)
+                }
                 ReloadStart::Current(_) | ReloadStart::Empty(..) => Ok(None),
             })
             .collect::<Result<Vec<_>, SyncError>>()?;
@@ -423,7 +424,7 @@ impl SequenceSync {
             rebuilds: Vec::new(),
             authorship: Arc::new(SnapshotAuthorship {
                 store: self.store(),
-                history: session.history.clone(),
+                history: session.history().clone(),
                 ring: ring.clone(),
             }),
         };
@@ -457,7 +458,7 @@ impl SequenceSync {
                 input.local_bytes().await?,
                 &path,
                 ring,
-                &session.history,
+                &session.history(),
                 |opened| (store_parts && *opened == Audience::Store) || opened == audience,
             )?;
             slots.push(if number.get() > store_covers {

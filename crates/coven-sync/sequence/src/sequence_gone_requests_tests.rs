@@ -58,27 +58,30 @@ async fn an_admin_ends_the_requests_of_a_device_gone_for_good() {
     let carols = s3_invite(&ana, "Carol").await;
     let dans = s3_invite(&ana, "Dan").await;
     let eves = s3_invite(&ana, "Eve").await;
-    ana.sync.cancel_invite(eves.id).await.unwrap();
+    ana.sync.invites().cancel_invite(eves.id).await.unwrap();
     let mut carol = s3_joiner(&group, &carols, "Carol's phone").await;
-    assert!(carol.device.sync.submit_join(&carol.request).await.unwrap());
+    assert!(carol.device.sync.invites().submit_join(&carol.request).await.unwrap());
     let mut dan = s3_joiner(&group, &dans, "Dan's phone").await;
-    let phone = ana.sync.device;
+    let phone = ana.sync.history.device;
     assert_eq!(folder(&group, phone).await.len(), 2, "Carol's request and Eve's marker");
 
     ben.sync.pass().await.unwrap();
-    ben.sync.administer(StoreChange::RemoveDevice { device: phone }).await.unwrap();
+    ben.sync.operations().administer(StoreChange::RemoveDevice { device: phone }).await.unwrap();
     ben.sync.pass().await.unwrap();
     let gone = ObjectPath::device_gone(group.store, phone);
     assert_eq!(folder(&group, phone).await, std::slice::from_ref(&gone));
     DeviceGone::decode(&stored(&group, &gone).await.unwrap()).unwrap();
     assert_eq!(
-        carol.device.sync.join_outcome(&mut carol.request).await.unwrap(),
+        carol.device.sync.invites().join_outcome(&mut carol.request).await.unwrap(),
         JoinOutcome::Declined
     );
-    assert!(!dan.device.sync.submit_join(&dan.request).await.unwrap(), "the marker turns it away");
+    assert!(
+        !dan.device.sync.invites().submit_join(&dan.request).await.unwrap(),
+        "the marker turns it away"
+    );
     assert_eq!(stored(&group, dan.request.path()).await, None);
     assert_eq!(
-        dan.device.sync.join_outcome(&mut dan.request).await.unwrap(),
+        dan.device.sync.invites().join_outcome(&mut dan.request).await.unwrap(),
         JoinOutcome::Declined
     );
     // Ben's phone is done with Ana's: a later pass doesn't list the folder again.
@@ -115,11 +118,15 @@ async fn a_joiner_that_finds_the_gone_marker_deletes_its_waiting_request() {
     group.admit(&ana, &ben).await;
     let carols = s3_invite(&ana, "Carol").await;
     let mut carol = s3_joiner(&group, &carols, "Carol's phone").await;
-    assert!(carol.device.sync.submit_join(&carol.request).await.unwrap());
+    assert!(carol.device.sync.invites().submit_join(&carol.request).await.unwrap());
     let path = carol.request.path().clone();
     let request = stored(&group, &path).await.unwrap();
     ben.sync.pass().await.unwrap();
-    ben.sync.administer(StoreChange::RemoveDevice { device: ana.sync.device }).await.unwrap();
+    ben.sync
+        .operations()
+        .administer(StoreChange::RemoveDevice { device: ana.sync.history.device })
+        .await
+        .unwrap();
     ben.sync.pass().await.unwrap();
     assert_eq!(stored(&group, &path).await, None);
     // The request Ben's listing didn't show.
@@ -127,7 +134,7 @@ async fn a_joiner_that_finds_the_gone_marker_deletes_its_waiting_request() {
     ben.sync.pass().await.unwrap();
     assert_eq!(stored(&group, &path).await, Some(request));
     assert_eq!(
-        carol.device.sync.join_outcome(&mut carol.request).await.unwrap(),
+        carol.device.sync.invites().join_outcome(&mut carol.request).await.unwrap(),
         JoinOutcome::Declined
     );
     assert_eq!(stored(&group, &path).await, None);
@@ -150,6 +157,7 @@ async fn only_an_admins_device_that_applied_the_stop_ends_the_requests() {
     group.create(&ana).await;
     group.admit(&ana, &ben).await;
     ana.sync
+        .operations()
         .administer_admission(admission(
             &dan,
             coven_format::admin::MemberRole::Member,
@@ -161,10 +169,10 @@ async fn only_an_admins_device_that_applied_the_stop_ends_the_requests() {
     dan.sync.pass().await.unwrap();
     let carols = s3_invite(&ana, "Carol").await;
     let carol = s3_joiner(&group, &carols, "Carol's phone").await;
-    assert!(carol.device.sync.submit_join(&carol.request).await.unwrap());
-    let phone = ana.sync.device;
+    assert!(carol.device.sync.invites().submit_join(&carol.request).await.unwrap());
+    let phone = ana.sync.history.device;
     ben.sync.pass().await.unwrap();
-    ben.sync.administer(StoreChange::RemoveDevice { device: phone }).await.unwrap();
+    ben.sync.operations().administer(StoreChange::RemoveDevice { device: phone }).await.unwrap();
     let laptop = group.laptop(&ana).await;
     let waiting = vec![carol.request.path().clone()];
     for device in [&dan, &laptop] {

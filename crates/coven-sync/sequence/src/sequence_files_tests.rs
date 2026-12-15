@@ -12,7 +12,11 @@ async fn removed_fixture() -> (Group, Device, Device) {
     let ben = group.device(2).await;
     group.create(&ana).await;
     group.admit(&ana, &ben).await;
-    ana.sync.administer(StoreChange::RemoveMember { member: ben.identity.member() }).await.unwrap();
+    ana.sync
+        .operations()
+        .administer(StoreChange::RemoveMember { member: ben.identity.member() })
+        .await
+        .unwrap();
     (group, ana, ben)
 }
 
@@ -25,8 +29,9 @@ async fn scan(
     completes: bool,
 ) {
     use coven_storage::{test_utils::Faults, StorageFailure};
-    let history = ana.sync.session.lock().await.history.clone();
-    let scans = ana.sync.uploader_scans(&history, &[uploader].into(), listing).await.unwrap();
+    let history = ana.sync.history.lock().await.history().clone();
+    let scans =
+        ana.sync.retention().uploader_scans(&history, &[uploader].into(), listing).await.unwrap();
     let attempted = !scans.is_empty();
     ana.storage
         .set_faults(Faults {
@@ -35,7 +40,7 @@ async fn scan(
             ..Faults::none()
         })
         .await;
-    let result = ana.sync.scan_uploaders(scans).await;
+    let result = ana.sync.retention().scan_uploaders(scans).await;
     assert_eq!(result.is_ok(), !attempted || completes, "{result:?}");
     ana.storage.set_faults(Faults::none()).await;
 }
@@ -63,7 +68,7 @@ async fn scan_paths(
 #[tokio::test]
 async fn a_removed_uploader_is_listed_once_at_its_removal() {
     let (group, ana, ben) = removed_fixture().await;
-    let prefix = coven_storage::ObjectPrefix::device_files(group.store, ben.sync.device);
+    let prefix = coven_storage::ObjectPrefix::device_files(group.store, ben.sync.history.device);
     let listings = || {
         ana.storage
             .request_trace()
@@ -75,11 +80,11 @@ async fn a_removed_uploader_is_listed_once_at_its_removal() {
             .count()
     };
     ana.sync.pass().await.unwrap();
-    assert!(ana.database().file_scan(ben.sync.device).await.unwrap().is_some());
+    assert!(ana.database().file_scan(ben.sync.history.device).await.unwrap().is_some());
     assert_eq!(listings(), 1);
     ana.sync.pass().await.unwrap();
     assert_eq!(listings(), 1);
-    ana.sync.clean_up_gone_devices_files().await.unwrap();
+    ana.sync.retention().clean_up_gone_devices_files().await.unwrap();
     assert_eq!(listings(), 2);
     ana.database().close().await.unwrap();
     ben.database().close().await.unwrap();
@@ -119,7 +124,7 @@ async fn io_differential_file_scan() {
                     .create(
                         &ObjectPath::file(
                             group.store,
-                            ben.sync.device,
+                            ben.sync.history.device,
                             coven_foundation::id_source::ObjectId(uuid::Uuid::from_u128(
                                 file.as_u64().unwrap().into(),
                             )),
@@ -130,12 +135,12 @@ async fn io_differential_file_scan() {
                     .unwrap();
             } else if let Some(completes) = event.get("pass") {
                 let completes = completes.as_bool().unwrap();
-                scan(&ana, ben.sync.device, super::Listing::AtStop, completes).await;
+                scan(&ana, ben.sync.history.device, super::Listing::AtStop, completes).await;
             } else {
                 let completes = event["clean_up"].as_bool().unwrap();
-                scan(&ana, ben.sync.device, super::Listing::Every, completes).await;
+                scan(&ana, ben.sync.history.device, super::Listing::Every, completes).await;
             }
-            observed.push(scan_paths(&ana, ben.sync.device).await);
+            observed.push(scan_paths(&ana, ben.sync.history.device).await);
         }
         inputs.push(json!({"check":"file_scan","events":events}));
         actual.push(json!(observed));
@@ -308,7 +313,7 @@ async fn a_pass_sends_its_writes_while_their_file_upload_is_held() {
     let (resume, held) = tokio::sync::oneshot::channel();
     ana.storage
         .hold_next_creation(
-            coven_storage::ObjectPrefix::device_files(group.store, ana.sync.device),
+            coven_storage::ObjectPrefix::device_files(group.store, ana.sync.history.device),
             started,
             held,
         )
@@ -412,12 +417,10 @@ async fn ana_with_an_unreferenced_stored_file() -> (Group, Device, ObjectPath) {
     let ana = devices.remove(0);
     group.create(&ana).await;
     let object = stored_file_whose_row_was_deleted(&group, &ana).await;
-    ana.sync.snapshot(coven_merge::Audience::Store).await.unwrap();
-    group.clock.set(
-        std::time::UNIX_EPOCH
-            + crate::sequence_sync::sequence_retention::GRACE
-            + std::time::Duration::from_secs(1),
-    );
+    ana.sync.operations().snapshot(coven_merge::Audience::Store).await.unwrap();
+    group
+        .clock
+        .set(std::time::UNIX_EPOCH + coven_sync_base::GRACE + std::time::Duration::from_secs(1));
     (group, ana, object)
 }
 
@@ -458,7 +461,7 @@ async fn a_refused_file_deletion_keeps_the_file_and_stays_visible() {
         coven_sync_base::PendingReason::Storage { failure: StorageFailure::PermissionDenied, .. }
     ));
     ana.storage.set_faults(Faults::none()).await;
-    ana.sync.retry_pending_operation(operation).await.unwrap();
+    ana.sync.history.retry_pending_operation(operation).await.unwrap();
     assert!(group.storage.status(&object).await.unwrap().is_none(), "the file is deleted");
     assert!(ana.database().operation(operation).await.unwrap().is_none());
     ana.files().close().await;
@@ -506,7 +509,7 @@ async fn a_snapshot_staged_for_file_deletion_damaged_here_is_not_refused() {
             coven_sync_base::PendingReason::Failed(coven_sync_base::LocalFailure::Database),
             "{finishing}: {pending:?}"
         );
-        ana.sync.retry_pending_operation(operation).await.unwrap();
+        ana.sync.history.retry_pending_operation(operation).await.unwrap();
         assert!(group.storage.status(&object).await.unwrap().is_none(), "the file is deleted");
         assert!(ana.database().operation(operation).await.unwrap().is_none());
         ana.files().close().await;
@@ -549,7 +552,7 @@ async fn a_snapshot_damaged_here_is_not_refused_when_removing_its_staging_fails(
         },
         "{pending:?}"
     );
-    ana.sync.retry_pending_operation(operation).await.unwrap();
+    ana.sync.history.retry_pending_operation(operation).await.unwrap();
     assert!(group.storage.status(&object).await.unwrap().is_none(), "the file is deleted");
     ana.files().close().await;
     ana.database().close().await.unwrap();
@@ -564,8 +567,8 @@ async fn file_deletion_reads_the_snapshots_the_floor_names_and_lists_no_snapshot
     let (group, ana, object) = ana_with_an_unreferenced_stored_file().await;
     let snapshots = coven_storage::ObjectPrefix::snapshots(group.store);
     let announced = {
-        let session = ana.sync.session.lock().await;
-        let (_, announcement) = session.history.announcements.last_key_value().unwrap();
+        let session = ana.sync.history.lock().await;
+        let (_, announcement) = session.history().announcements.last_key_value().unwrap();
         coven_sync_objects::snapshot_object::path(group.store, &announcement.snapshot).unwrap()
     };
     let before = ana.storage.request_trace().len();
@@ -605,13 +608,17 @@ async fn removing_a_member_lists_the_folder_of_each_of_their_devices() {
     for (n, device) in [&ben, &laptop].into_iter().enumerate() {
         let orphan = ObjectPath::file(
             group.store,
-            device.sync.device,
+            device.sync.history.device,
             ObjectId(uuid::Uuid::from_u128(n as u128 + 100)),
         );
         group.storage.create(&orphan, b"never named").await.unwrap();
         orphans.push(orphan);
     }
-    ana.sync.administer(StoreChange::RemoveMember { member: ben.identity.member() }).await.unwrap();
+    ana.sync
+        .operations()
+        .administer(StoreChange::RemoveMember { member: ben.identity.member() })
+        .await
+        .unwrap();
     ana.sync.pass().await.unwrap();
     for orphan in &orphans {
         assert!(group.storage.status(orphan).await.unwrap().is_none(), "{orphan:?} stays");
@@ -638,20 +645,19 @@ async fn unreadable_evidence_keeps_a_file_and_an_unchanged_pass_reads_it_no_more
     ben.sync.pass().await.unwrap();
     insert(ben.database(), "note", "written after the deletion").await;
     ben.sync.pass().await.unwrap();
-    let gifts = ben.sync.create_circle("Gifts".into()).await.unwrap();
-    let announced = ben.sync.snapshot(coven_merge::Audience::Circle(gifts)).await.unwrap();
+    let gifts = ben.sync.invites().create_circle("Gifts".into()).await.unwrap();
+    let announced =
+        ben.sync.operations().snapshot(coven_merge::Audience::Circle(gifts)).await.unwrap();
     ana.sync.pass().await.unwrap();
-    ana.sync.snapshot(coven_merge::Audience::Store).await.unwrap();
-    group.clock.set(
-        std::time::UNIX_EPOCH
-            + crate::sequence_sync::sequence_retention::GRACE
-            + std::time::Duration::from_secs(1),
-    );
+    ana.sync.operations().snapshot(coven_merge::Audience::Store).await.unwrap();
+    group
+        .clock
+        .set(std::time::UNIX_EPOCH + coven_sync_base::GRACE + std::time::Duration::from_secs(1));
     let gifts_body = {
-        let session = ana.sync.session.lock().await;
+        let session = ana.sync.history.lock().await;
         coven_sync_objects::snapshot_object::path(
             group.store,
-            &session.history.announcements[&announced].snapshot,
+            &session.history().announcements[&announced].snapshot,
         )
         .unwrap()
     };
@@ -696,6 +702,7 @@ async fn unreadable_evidence_keeps_a_file_and_an_unchanged_pass_reads_it_no_more
     // pass announces a newer Gifts snapshot and writes a floor naming it,
     // past the addition Ana's reload of Gifts targets.
     ben.sync
+        .operations()
         .administer(StoreChange::AddCircleMember { circle: gifts, member: ana.identity.member() })
         .await
         .unwrap();
@@ -751,7 +758,7 @@ async fn stored_objects_never_hold_a_files_key_hashes_or_path() {
     ana.files().retry_uploads_now().await.unwrap();
     ana.sync.pass().await.unwrap();
     ben.sync.pass().await.unwrap();
-    ana.sync.snapshot(coven_merge::Audience::Store).await.unwrap();
+    ana.sync.operations().snapshot(coven_merge::Audience::Store).await.unwrap();
     let file = ana.database().file_ref(staged).await.unwrap();
     let FilePlace::Cloud { location, .. } = file.place() else {
         panic!("the upload stored the file");
@@ -837,16 +844,16 @@ async fn deleting_stored_files_waits_for_an_unfinished_snapshot() {
             ..Faults::none()
         })
         .await;
-    assert!(ana.sync.snapshot(coven_merge::Audience::Store).await.is_err());
+    assert!(ana.sync.operations().snapshot(coven_merge::Audience::Store).await.is_err());
     group.storage.set_faults(Faults::none()).await;
     let snapshot = ana.database().operations().await.unwrap()[0].id;
-    let refused = ana.sync.clean_up_gone_devices_files().await;
+    let refused = ana.sync.retention().clean_up_gone_devices_files().await;
     assert!(
         matches!(&refused, Err(coven_sync_base::SyncError::SnapshotPending(id)) if *id == snapshot),
         "{refused:?}"
     );
-    ana.sync.retry_pending_operation(snapshot).await.unwrap();
-    ana.sync.clean_up_gone_devices_files().await.unwrap();
+    ana.sync.history.retry_pending_operation(snapshot).await.unwrap();
+    ana.sync.retention().clean_up_gone_devices_files().await.unwrap();
     ana.database().close().await.unwrap();
 }
 
@@ -890,7 +897,7 @@ async fn file_deletion_reads_no_snapshot_whose_announcement_was_forgotten() {
     };
     let object = location.path(group.store);
     ana.sync.pass().await.unwrap();
-    let announced = ana.sync.snapshot(coven_merge::Audience::Store).await.unwrap();
+    let announced = ana.sync.operations().snapshot(coven_merge::Audience::Store).await.unwrap();
     let forgotten = announced_body(&group, &ana, announced).await;
     ana.database()
         .write(|sql| {
@@ -900,13 +907,11 @@ async fn file_deletion_reads_no_snapshot_whose_announcement_was_forgotten() {
         .await
         .unwrap();
     ana.sync.pass().await.unwrap();
-    let announced = ana.sync.snapshot(coven_merge::Audience::Store).await.unwrap();
+    let announced = ana.sync.operations().snapshot(coven_merge::Audience::Store).await.unwrap();
     let kept = announced_body(&group, &ana, announced).await;
-    group.clock.set(
-        std::time::UNIX_EPOCH
-            + crate::sequence_sync::sequence_retention::GRACE
-            + std::time::Duration::from_secs(1),
-    );
+    group
+        .clock
+        .set(std::time::UNIX_EPOCH + coven_sync_base::GRACE + std::time::Duration::from_secs(1));
     ana.storage
         .set_faults(Faults {
             delete_failures: [(forgotten.clone(), StorageFailure::PermissionDenied)].into(),
@@ -931,6 +936,6 @@ async fn file_deletion_reads_no_snapshot_whose_announcement_was_forgotten() {
 
 /// The path of the body the announcement at `slot` names.
 async fn announced_body(group: &Group, device: &Device, slot: coven_merge::Slot) -> ObjectPath {
-    let id = device.sync.session.lock().await.history.announcements[&slot].snapshot.clone();
+    let id = device.sync.history.lock().await.history().announcements[&slot].snapshot.clone();
     coven_sync_objects::snapshot_object::path(group.store, &id).unwrap()
 }

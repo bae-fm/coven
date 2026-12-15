@@ -3,7 +3,7 @@ use coven_storage::{test_utils::Faults, ObjectPath, ObjectPrefix, Storage};
 
 /// The floor bodies `ana` has in storage, by path.
 async fn bodies(group: &Group, ana: &Device) -> Vec<coven_storage::StoredObject> {
-    let folder = ObjectPrefix::device_floors(group.store, ana.sync.device);
+    let folder = ObjectPrefix::device_floors(group.store, ana.sync.history.device);
     group.storage.list(&folder).await.unwrap()
 }
 
@@ -12,8 +12,8 @@ async fn only_the_live_body_remains(ana: &Device) -> bool {
     let records = ana.database().operations().await.unwrap();
     records.iter().all(|record| {
         matches!(
-            serde_json::from_slice::<super::Retention>(&record.data),
-            Ok(super::Retention::LiveBody { .. })
+            serde_json::from_slice::<super::RetentionWork>(&record.data),
+            Ok(super::RetentionWork::LiveBody { .. })
         )
     })
 }
@@ -35,10 +35,10 @@ async fn floors_above_the_request_limit_create_and_replace_atomically() {
         insert(ana.database(), id, "retained in the snapshot").await;
         ana.sync.pass().await.unwrap();
         let covered = ana.database().applied_slot().await.unwrap();
-        ana.sync.snapshot(coven_merge::Audience::Store).await.unwrap();
+        ana.sync.operations().snapshot(coven_merge::Audience::Store).await.unwrap();
         group.clock.set(
             std::time::UNIX_EPOCH
-                + (super::GRACE + std::time::Duration::from_secs(1)) * (index as u32 + 1),
+                + (coven_sync_base::GRACE + std::time::Duration::from_secs(1)) * (index as u32 + 1),
         );
         ana.sync.pass().await.unwrap();
         let floor = group.storage.status(&floor_path).await.unwrap().unwrap();
@@ -82,11 +82,11 @@ async fn a_floor_body_whose_path_holds_another_copys_bytes_takes_the_next_number
         .unwrap();
     let ana = group.device(1).await;
     group.create(&ana).await;
-    ana.sync.snapshot(coven_merge::Audience::Store).await.unwrap();
+    ana.sync.operations().snapshot(coven_merge::Audience::Store).await.unwrap();
     ana.sync.pass().await.unwrap();
     // The pass that plans the next floor loses its first part, and its journal
     // names the number its body takes.
-    ana.sync.snapshot(coven_merge::Audience::Store).await.unwrap();
+    ana.sync.operations().snapshot(coven_merge::Audience::Store).await.unwrap();
     ana.storage.set_faults(Faults { drop_part: true, ..Faults::none() }).await;
     ana.sync.pass().await.unwrap();
     let planned = ana
@@ -95,16 +95,17 @@ async fn a_floor_body_whose_path_holds_another_copys_bytes_takes_the_next_number
         .await
         .unwrap()
         .iter()
-        .find_map(|record| match serde_json::from_slice::<super::Retention>(&record.data) {
-            Ok(super::Retention::Floor(artifact)) => Some(artifact.capture.number.get()),
+        .find_map(|record| match serde_json::from_slice::<super::RetentionWork>(&record.data) {
+            Ok(super::RetentionWork::Floor(artifact)) => Some(artifact.capture.number.get()),
             _ => None,
         })
         .expect("the floor write is journaled");
     ana.storage.set_faults(Faults::none()).await;
-    let taken = ObjectPath::floor_body(group.store, ana.sync.device, planned.try_into().unwrap());
+    let taken =
+        ObjectPath::floor_body(group.store, ana.sync.history.device, planned.try_into().unwrap());
     let other = b"another copy's floor body".to_vec();
     group.storage.plant(&taken, &other).await.unwrap();
-    group.clock.set(std::time::UNIX_EPOCH + super::GRACE * 3);
+    group.clock.set(std::time::UNIX_EPOCH + coven_sync_base::GRACE * 3);
 
     // A pass burns the number and journals the body again; later ones upload it.
     for _ in 0..3 {
@@ -137,34 +138,36 @@ async fn an_interrupted_floor_write_that_moves_only_the_names_publishes_on_retry
     let ana = group.device(1).await;
     group.create(&ana).await;
     let path = ObjectPath::floor(group.store);
-    ana.sync.snapshot(coven_merge::Audience::Store).await.unwrap();
+    ana.sync.operations().snapshot(coven_merge::Audience::Store).await.unwrap();
     ana.sync.pass().await.unwrap();
     let before =
         group.storage.status(&path).await.unwrap().expect("a fresh snapshot is named at once");
     let before_revision = before.revision.clone();
-    ana.sync.snapshot(coven_merge::Audience::Store).await.unwrap();
+    ana.sync.operations().snapshot(coven_merge::Audience::Store).await.unwrap();
     ana.storage.set_faults(Faults { drop_part: true, ..Faults::none() }).await;
     ana.sync.pass().await.unwrap();
     assert_eq!(group.storage.status(&path).await.unwrap(), Some(before));
     let records = ana.database().operations().await.unwrap();
     let record = records.iter().find(|record| super::is_floor_write(record)).unwrap();
-    let super::Retention::Floor(artifact) = serde_json::from_slice(&record.data).unwrap() else {
+    let super::RetentionWork::Floor(artifact) = serde_json::from_slice(&record.data).unwrap()
+    else {
         panic!("upload lost its artifact");
     };
     assert_eq!(artifact.capture.first, coven_merge::Slot::FIRST);
     let bytes = ana
         .sync
+        .operations()
         .artifact_file(&artifact.capture.name)
         .unwrap()
         .open_reader()
         .unwrap()
         .read_at(0, artifact.size as usize)
         .unwrap();
-    let body = artifact.capture.body_path(group.store, ana.sync.device);
+    let body = artifact.capture.body_path(group.store, ana.sync.history.device);
     let operation = record.id;
     let ana = group.reopen(ana).await;
     ana.storage.set_faults(Faults::none()).await;
-    ana.sync.retry_pending_operation(operation).await.unwrap();
+    ana.sync.history.retry_pending_operation(operation).await.unwrap();
     assert_eq!(group.storage.read(&body).await.unwrap(), bytes);
     assert_ne!(group.storage.status(&path).await.unwrap().unwrap().revision, before_revision);
     assert!(group
@@ -192,8 +195,10 @@ async fn an_interrupted_floor_upload_keeps_its_journal_across_reopening(
     let ana = group.device(1).await;
     group.create(&ana).await;
     if replacement {
-        ana.sync.snapshot(coven_merge::Audience::Store).await.unwrap();
-        group.clock.set(std::time::UNIX_EPOCH + super::GRACE + std::time::Duration::from_secs(1));
+        ana.sync.operations().snapshot(coven_merge::Audience::Store).await.unwrap();
+        group.clock.set(
+            std::time::UNIX_EPOCH + coven_sync_base::GRACE + std::time::Duration::from_secs(1),
+        );
         ana.sync.pass().await.unwrap();
     }
     insert(ana.database(), "held", "covered by the proposed floor").await;
@@ -202,8 +207,10 @@ async fn an_interrupted_floor_upload_keeps_its_journal_across_reopening(
         group.store,
         ana.database().applied_slot().await.unwrap().try_into().unwrap(),
     );
-    ana.sync.snapshot(coven_merge::Audience::Store).await.unwrap();
-    group.clock.set(std::time::UNIX_EPOCH + (super::GRACE + std::time::Duration::from_secs(1)) * 2);
+    ana.sync.operations().snapshot(coven_merge::Audience::Store).await.unwrap();
+    group.clock.set(
+        std::time::UNIX_EPOCH + (coven_sync_base::GRACE + std::time::Duration::from_secs(1)) * 2,
+    );
     let path = ObjectPath::floor(group.store);
     let before = group.storage.status(&path).await.unwrap();
     ana.storage
@@ -221,8 +228,12 @@ async fn an_interrupted_floor_upload_keeps_its_journal_across_reopening(
         .await;
     // Retention alone, so the fault hits the floor's upload: a whole
     // pass would first take a snapshot of the slots past grace.
-    let mut session = ana.sync.session.lock().await;
-    ana.sync.retain_sequence(&mut session, &mut group.ring.clone(), &ana.identity).await.unwrap();
+    let mut session = ana.sync.history.lock().await;
+    ana.sync
+        .retention()
+        .retain_sequence(&mut session, &mut group.ring.clone(), &ana.identity)
+        .await
+        .unwrap();
     drop(session);
     assert!(group.storage.status(&covered).await.unwrap().is_some());
     if fault < 2 {
@@ -230,12 +241,14 @@ async fn an_interrupted_floor_upload_keeps_its_journal_across_reopening(
     }
     let records = ana.database().operations().await.unwrap();
     let record = records.iter().find(|record| super::is_floor_write(record)).unwrap();
-    let super::Retention::Floor(artifact) = serde_json::from_slice(&record.data).unwrap() else {
+    let super::RetentionWork::Floor(artifact) = serde_json::from_slice(&record.data).unwrap()
+    else {
         panic!("upload lost its artifact");
     };
     assert!(artifact.session.is_some());
     let bytes = ana
         .sync
+        .operations()
         .artifact_file(&artifact.capture.name)
         .unwrap()
         .open_reader()
@@ -244,13 +257,19 @@ async fn an_interrupted_floor_upload_keeps_its_journal_across_reopening(
         .unwrap();
     let operation = record.id;
     let ana = group.reopen(ana).await;
-    ana.sync.retry_pending_operation(operation).await.unwrap();
-    let body = artifact.capture.body_path(group.store, ana.sync.device);
+    ana.sync.history.retry_pending_operation(operation).await.unwrap();
+    let body = artifact.capture.body_path(group.store, ana.sync.history.device);
     assert_eq!(group.storage.read(&body).await.unwrap(), bytes);
     assert_ne!(group.storage.status(&path).await.unwrap(), before);
     assert!(group.storage.status(&covered).await.unwrap().is_none());
     assert!(ana.database().operation(operation).await.unwrap().is_none());
-    assert!(ana.sync.artifact_file(&artifact.capture.name).unwrap().open_reader().is_err());
+    assert!(ana
+        .sync
+        .operations()
+        .artifact_file(&artifact.capture.name)
+        .unwrap()
+        .open_reader()
+        .is_err());
     ana.database().close().await.unwrap();
 }
 
@@ -277,8 +296,10 @@ async fn a_failed_body_deletion_keeps_the_record_and_prevents_deletion() {
         .unwrap();
     let ana = group.device(1).await;
     group.create(&ana).await;
-    ana.sync.snapshot(coven_merge::Audience::Store).await.unwrap();
-    group.clock.set(std::time::UNIX_EPOCH + super::GRACE + std::time::Duration::from_secs(1));
+    ana.sync.operations().snapshot(coven_merge::Audience::Store).await.unwrap();
+    group
+        .clock
+        .set(std::time::UNIX_EPOCH + coven_sync_base::GRACE + std::time::Duration::from_secs(1));
     ana.sync.pass().await.unwrap();
     insert(ana.database(), "held", "covered").await;
     ana.sync.pass().await.unwrap();
@@ -286,14 +307,19 @@ async fn a_failed_body_deletion_keeps_the_record_and_prevents_deletion() {
         group.store,
         ana.database().applied_slot().await.unwrap().try_into().unwrap(),
     );
-    ana.sync.snapshot(coven_merge::Audience::Store).await.unwrap();
-    group.clock.set(std::time::UNIX_EPOCH + (super::GRACE + std::time::Duration::from_secs(1)) * 2);
+    ana.sync.operations().snapshot(coven_merge::Audience::Store).await.unwrap();
+    group.clock.set(
+        std::time::UNIX_EPOCH + (coven_sync_base::GRACE + std::time::Duration::from_secs(1)) * 2,
+    );
     // The pointer's replacement is refused, as when another device's pointer
     // won the race, and the device's own body then cannot be deleted.
     let bodies = (1..40)
         .map(|number| {
-            let body =
-                ObjectPath::floor_body(group.store, ana.sync.device, number.try_into().unwrap());
+            let body = ObjectPath::floor_body(
+                group.store,
+                ana.sync.history.device,
+                number.try_into().unwrap(),
+            );
             (body, coven_storage::StorageFailure::PermissionDenied)
         })
         .collect();
@@ -304,14 +330,15 @@ async fn a_failed_body_deletion_keeps_the_record_and_prevents_deletion() {
     assert!(group.storage.status(&covered).await.unwrap().is_some());
     let records = ana.database().operations().await.unwrap();
     let record = records.iter().find(|record| super::is_floor_write(record)).unwrap();
-    let super::Retention::Floor(artifact) = serde_json::from_slice(&record.data).unwrap() else {
+    let super::RetentionWork::Floor(artifact) = serde_json::from_slice(&record.data).unwrap()
+    else {
         panic!("cleanup lost its upload");
     };
     let operation = record.id;
     assert!(artifact.session.is_some());
     let ana = group.reopen(ana).await;
     ana.storage.set_faults(Faults::none()).await;
-    ana.sync.retry_pending_operation(operation).await.unwrap();
+    ana.sync.history.retry_pending_operation(operation).await.unwrap();
     assert!(group.storage.status(&covered).await.unwrap().is_none());
     assert!(ana.database().operation(operation).await.unwrap().is_none());
     ana.database().close().await.unwrap();
@@ -332,21 +359,28 @@ async fn a_captured_floor_body_counts_until_its_write_deletes_it() {
         .unwrap();
     let ana = group.device(1).await;
     group.create(&ana).await;
-    ana.sync.snapshot(coven_merge::Audience::Store).await.unwrap();
+    ana.sync.operations().snapshot(coven_merge::Audience::Store).await.unwrap();
     ana.sync.pass().await.unwrap();
-    ana.sync.snapshot(coven_merge::Audience::Store).await.unwrap();
+    ana.sync.operations().snapshot(coven_merge::Audience::Store).await.unwrap();
     assert_eq!(captured_bytes(&ana).await, 0);
     ana.storage.set_faults(Faults { drop_part: true, ..Faults::none() }).await;
     ana.sync.pass().await.unwrap();
     let records = ana.database().operations().await.unwrap();
     let record = records.iter().find(|record| super::is_floor_write(record)).unwrap();
-    let super::Retention::Floor(artifact) = serde_json::from_slice(&record.data).unwrap() else {
+    let super::RetentionWork::Floor(artifact) = serde_json::from_slice(&record.data).unwrap()
+    else {
         panic!("upload lost its artifact");
     };
     assert_eq!(captured_bytes(&ana).await, i64::try_from(artifact.size).unwrap());
     ana.storage.set_faults(Faults::none()).await;
-    ana.sync.retry_pending_operation(record.id).await.unwrap();
-    assert!(ana.sync.artifact_file(&artifact.capture.name).unwrap().open_reader().is_err());
+    ana.sync.history.retry_pending_operation(record.id).await.unwrap();
+    assert!(ana
+        .sync
+        .operations()
+        .artifact_file(&artifact.capture.name)
+        .unwrap()
+        .open_reader()
+        .is_err());
     assert_eq!(captured_bytes(&ana).await, 0);
     ana.database().close().await.unwrap();
 }

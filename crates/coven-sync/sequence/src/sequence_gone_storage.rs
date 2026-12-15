@@ -5,7 +5,7 @@
 //! never returns to clear them itself, and the devices that delete its files
 //! delete these too.
 
-use super::{SequenceSync, Session};
+use super::{Retention, Session};
 use coven_format::admin::SnapshotId;
 use coven_foundation::id_source::DeviceId;
 use coven_storage::{ObjectPrefix, StorageFailure};
@@ -13,7 +13,7 @@ use coven_sync_base::SyncError;
 use coven_sync_objects::history::History;
 use std::collections::BTreeSet;
 
-impl SequenceSync {
+impl Retention {
     /// End the uploads `device` left, with every session at a slot this
     /// device has applied, whoever began it, then delete each snapshot body
     /// in its folders that no announcement names, and each floor body the
@@ -25,23 +25,28 @@ impl SequenceSync {
         session: &Session,
         device: DeviceId,
     ) -> Result<(), SyncError> {
-        self.state.check()?;
-        self.storage.end_device_uploads(self.store(), device).await?;
-        self.storage.end_settled_claims(self.store(), session.through).await?;
-        self.list_gone_snapshots(&session.history, device).await?;
+        self.history.state.check()?;
+        self.history.storage.end_device_uploads(self.history.store(), device).await?;
+        self.history.storage.end_settled_claims(self.history.store(), session.through()).await?;
+        self.list_gone_snapshots(&session.history(), device).await?;
         self.list_gone_floor_bodies(session, device).await
     }
 
     /// List `device`'s floor bodies and delete every one the floor does not
     /// name. The body it does name is deleted once a newer floor replaces it
-    /// (`Retention::LiveBody`).
+    /// (`RetentionWork::LiveBody`).
     async fn list_gone_floor_bodies(
         &self,
         session: &Session,
         device: DeviceId,
     ) -> Result<(), SyncError> {
-        let named = session.floor.as_ref().map(|floor| floor.body());
-        for object in self.storage.list(&ObjectPrefix::device_floors(self.store(), device)).await? {
+        let named = session.floor().map(|floor| floor.body());
+        for object in self
+            .history
+            .storage
+            .list(&ObjectPrefix::device_floors(self.history.store(), device))
+            .await?
+        {
             let (writer, number) = object
                 .path
                 .floor_body_id()
@@ -52,8 +57,8 @@ impl SequenceSync {
             if named == Some((writer, number.into())) {
                 continue;
             }
-            self.state.check()?;
-            self.storage.delete(&object.path).await?;
+            self.history.state.check()?;
+            self.history.storage.delete(&object.path).await?;
         }
         Ok(())
     }
@@ -68,7 +73,7 @@ impl SequenceSync {
         history: &History,
         journaled: &BTreeSet<SnapshotId>,
     ) -> Result<(), SyncError> {
-        self.list_snapshots(history, self.device, journaled).await
+        self.list_snapshots(history, self.history.device, journaled).await
     }
 
     /// List `device`'s folder of each audience's snapshots and delete every
@@ -93,8 +98,9 @@ impl SequenceSync {
         journaled: &BTreeSet<SnapshotId>,
     ) -> Result<(), SyncError> {
         for audience in history.introduced_audiences() {
-            let folder = ObjectPrefix::device_snapshots(self.store(), audience.clone(), device);
-            for object in self.storage.list(&folder).await? {
+            let folder =
+                ObjectPrefix::device_snapshots(self.history.store(), audience.clone(), device);
+            for object in self.history.storage.list(&folder).await? {
                 let id = object
                     .path
                     .snapshot_id()
@@ -111,8 +117,8 @@ impl SequenceSync {
                 {
                     continue;
                 }
-                self.state.check()?;
-                self.storage.delete(&object.path).await?;
+                self.history.state.check()?;
+                self.history.storage.delete(&object.path).await?;
             }
         }
         Ok(())
