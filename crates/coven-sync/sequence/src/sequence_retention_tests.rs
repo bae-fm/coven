@@ -1,4 +1,4 @@
-use crate::sequence_sync::tests::*;
+use crate::test_support::retention::*;
 use coven_foundation::clock::Clock;
 use coven_storage::{
     test_utils::{Faults, MemoryRequest},
@@ -8,18 +8,17 @@ use coven_sync_base::SyncError;
 
 #[tokio::test]
 async fn independent_sealings_of_the_same_floor_differ_and_both_authenticate() {
-    let group = Group::new();
+    let group = RetentionGroup::new();
     let ana = group.device(1).await;
     group.create(&ana).await;
-    ana.sync.operations().snapshot(coven_merge::Audience::Store).await.unwrap();
+    ana.operations.snapshot(coven_merge::Audience::Store).await.unwrap();
     group
         .clock
         .set(std::time::UNIX_EPOCH + coven_sync_base::GRACE + std::time::Duration::from_secs(1));
-    let session = ana.sync.history.lock().await;
+    let session = ana.retention.history.lock().await;
     let mut sealed = Vec::new();
     for _ in 0..2 {
-        let proposal =
-            ana.sync.retention().propose_floor(&session, &group.ring).await.unwrap().unwrap();
+        let proposal = ana.retention.propose_floor(&session, &group.ring).await.unwrap().unwrap();
         let super::RetentionWork::Capture(capture) = &proposal else {
             panic!("expected a floor proposal");
         };
@@ -34,10 +33,9 @@ async fn independent_sealings_of_the_same_floor_differ_and_both_authenticate() {
             .await
             .unwrap();
         let artifact =
-            ana.sync.retention().capture_floor(capture, &group.ring, &ana.identity).await.unwrap();
+            ana.retention.capture_floor(capture, &group.ring, &ana.identity).await.unwrap();
         let body = ana
-            .sync
-            .operations()
+            .operations
             .artifact_file(&capture.name)
             .unwrap()
             .open_reader()
@@ -45,11 +43,11 @@ async fn independent_sealings_of_the_same_floor_differ_and_both_authenticate() {
             .read_at(0, artifact.size as usize)
             .unwrap();
         sealed.push((
-            capture.body_path(group.store, ana.sync.history.device),
+            capture.body_path(group.store, ana.retention.history.device),
             body,
             artifact.pointer.clone(),
         ));
-        ana.sync.retention().cleanup_floor(&artifact, None).await.unwrap();
+        ana.retention.cleanup_floor(&artifact, None).await.unwrap();
         ana.database().finish_operation(record).await.unwrap();
     }
     assert_ne!(sealed[0].0, sealed[1].0, "each sealing takes a number of its own");
@@ -90,19 +88,19 @@ async fn independent_sealings_of_the_same_floor_differ_and_both_authenticate() {
 
 #[tokio::test]
 async fn retention_does_not_wait_for_an_absent_device_and_returning_loads_the_floor() {
-    let group = Group::new();
+    let group = RetentionGroup::new();
     let ana = group.device(1).await;
     let ben = group.device(2).await;
     group.create(&ana).await;
     group.admit(&ana, &ben).await;
-    insert(&ana.sync.history.database, "published", "kept by snapshot").await;
-    ana.sync.pass().await.unwrap();
-    let covered = ana.sync.history.database.applied_slot().await.unwrap();
-    ana.sync.operations().snapshot(coven_merge::Audience::Store).await.unwrap();
+    insert(&ana.retention.history.database, "published", "kept by snapshot").await;
+    ana.retention.pass().await.unwrap();
+    let covered = ana.retention.history.database.applied_slot().await.unwrap();
+    ana.operations.snapshot(coven_merge::Audience::Store).await.unwrap();
     group
         .clock
         .set(std::time::UNIX_EPOCH + coven_sync_base::GRACE + std::time::Duration::from_secs(1));
-    ana.sync.pass().await.unwrap();
+    ana.retention.pass().await.unwrap();
     assert!(group
         .storage
         .status(&ObjectPath::slot(group.store, covered.try_into().unwrap()))
@@ -110,24 +108,27 @@ async fn retention_does_not_wait_for_an_absent_device_and_returning_loads_the_fl
         .unwrap()
         .is_none());
     assert!(group.storage.status(&ObjectPath::floor(group.store)).await.unwrap().is_some());
-    insert(&ben.sync.history.database, "offline", "original queue").await;
-    ben.sync.pass().await.unwrap();
-    ana.sync.pass().await.unwrap();
-    assert_eq!(rows(&ana.sync.history.database).await, rows(&ben.sync.history.database).await);
-    assert_eq!(rows(&ben.sync.history.database).await.len(), 2);
-    ana.sync.history.database.close().await.unwrap();
-    ben.sync.history.database.close().await.unwrap();
+    insert(&ben.retention.history.database, "offline", "original queue").await;
+    ben.retention.pass().await.unwrap();
+    ana.retention.pass().await.unwrap();
+    assert_eq!(
+        rows(&ana.retention.history.database).await,
+        rows(&ben.retention.history.database).await
+    );
+    assert_eq!(rows(&ben.retention.history.database).await.len(), 2);
+    ana.retention.history.database.close().await.unwrap();
+    ben.retention.history.database.close().await.unwrap();
 }
 
 #[tokio::test]
 async fn a_lost_floor_reply_deletes_nothing_until_the_floor_is_observed() {
-    let group = Group::new();
+    let group = RetentionGroup::new();
     let ana = group.device(1).await;
     group.create(&ana).await;
-    insert(&ana.sync.history.database, "published", "retained").await;
-    ana.sync.pass().await.unwrap();
-    let covered = ana.sync.history.database.applied_slot().await.unwrap();
-    ana.sync.operations().snapshot(coven_merge::Audience::Store).await.unwrap();
+    insert(&ana.retention.history.database, "published", "retained").await;
+    ana.retention.pass().await.unwrap();
+    let covered = ana.retention.history.database.applied_slot().await.unwrap();
+    ana.operations.snapshot(coven_merge::Audience::Store).await.unwrap();
     group
         .clock
         .set(std::time::UNIX_EPOCH + coven_sync_base::GRACE + std::time::Duration::from_secs(1));
@@ -139,9 +140,8 @@ async fn a_lost_floor_reply_deletes_nothing_until_the_floor_is_observed() {
         .await;
     // Retention alone, so the lost reply is the floor's: a whole pass would
     // first take a snapshot of the slots grace has now passed.
-    let mut session = ana.sync.history.lock().await;
-    ana.sync
-        .retention()
+    let mut session = ana.retention.history.lock().await;
+    ana.retention
         .retain_sequence(&mut session, &mut group.ring.clone(), &ana.identity)
         .await
         .unwrap();
@@ -150,7 +150,7 @@ async fn a_lost_floor_reply_deletes_nothing_until_the_floor_is_observed() {
     let path = ObjectPath::slot(group.store, covered.try_into().unwrap());
     assert!(group.storage.status(&path).await.unwrap().is_some());
     assert!(ana
-        .sync
+        .retention
         .history
         .database
         .operations()
@@ -161,10 +161,18 @@ async fn a_lost_floor_reply_deletes_nothing_until_the_floor_is_observed() {
     group
         .clock
         .set(std::time::UNIX_EPOCH + coven_sync_base::GRACE + std::time::Duration::from_secs(5));
-    ana.sync.pass().await.unwrap();
+    ana.retention.pass().await.unwrap();
     assert!(group.storage.status(&path).await.unwrap().is_none());
-    assert!(ana.sync.history.database.operations().await.unwrap().iter().all(super::is_live_body));
-    ana.sync.history.database.close().await.unwrap();
+    assert!(ana
+        .retention
+        .history
+        .database
+        .operations()
+        .await
+        .unwrap()
+        .iter()
+        .all(super::is_live_body));
+    ana.retention.history.database.close().await.unwrap();
 }
 
 /// Ana's floor write lands but its reply is lost. Before her retention
@@ -174,15 +182,15 @@ async fn a_lost_floor_reply_deletes_nothing_until_the_floor_is_observed() {
 /// §16.6).
 #[tokio::test]
 async fn a_lost_floor_reply_accepts_a_newer_floor_written_past_the_applied_slots() {
-    let group = Group::new();
+    let group = RetentionGroup::new();
     let ana = group.device(1).await;
     let ben = group.device(2).await;
     group.create(&ana).await;
     group.admit(&ana, &ben).await;
-    insert(&ana.sync.history.database, "published", "retained").await;
-    ana.sync.pass().await.unwrap();
-    let covered = ana.sync.history.database.applied_slot().await.unwrap();
-    ana.sync.operations().snapshot(coven_merge::Audience::Store).await.unwrap();
+    insert(&ana.retention.history.database, "published", "retained").await;
+    ana.retention.pass().await.unwrap();
+    let covered = ana.retention.history.database.applied_slot().await.unwrap();
+    ana.operations.snapshot(coven_merge::Audience::Store).await.unwrap();
     group
         .clock
         .set(std::time::UNIX_EPOCH + coven_sync_base::GRACE + std::time::Duration::from_secs(1));
@@ -193,9 +201,8 @@ async fn a_lost_floor_reply_accepts_a_newer_floor_written_past_the_applied_slots
         })
         .await;
     // Retention alone, so the lost reply is the floor's.
-    let mut session = ana.sync.history.lock().await;
-    ana.sync
-        .retention()
+    let mut session = ana.retention.history.lock().await;
+    ana.retention
         .retain_sequence(&mut session, &mut group.ring.clone(), &ana.identity)
         .await
         .unwrap();
@@ -203,30 +210,29 @@ async fn a_lost_floor_reply_accepts_a_newer_floor_written_past_the_applied_slots
     ana.storage.set_faults(Faults::none()).await;
     let path = ObjectPath::slot(group.store, covered.try_into().unwrap());
     assert!(group.storage.status(&path).await.unwrap().is_some());
-    ben.sync.pass().await.unwrap();
-    ben.sync.operations().snapshot(coven_merge::Audience::Store).await.unwrap();
-    ben.sync.pass().await.unwrap();
-    let applied = ana.sync.history.database.applied_slot().await.unwrap();
+    ben.retention.pass().await.unwrap();
+    ben.operations.snapshot(coven_merge::Audience::Store).await.unwrap();
+    ben.retention.pass().await.unwrap();
+    let applied = ana.retention.history.database.applied_slot().await.unwrap();
     assert!(ben.stored_floor().await.header.at > applied);
     // Retention alone again, once its retry is due, as in a pass whose read
     // forward came before Ben's floor.
     group
         .clock
         .set(std::time::UNIX_EPOCH + coven_sync_base::GRACE + std::time::Duration::from_secs(5));
-    let mut session = ana.sync.history.lock().await;
-    ana.sync
-        .retention()
+    let mut session = ana.retention.history.lock().await;
+    ana.retention
         .retain_sequence(&mut session, &mut group.ring.clone(), &ana.identity)
         .await
         .unwrap();
     drop(session);
     let pending =
-        ana.sync.history.database.pending::<coven_sync_base::PendingRecord>().await.unwrap();
+        ana.retention.history.database.pending::<coven_sync_base::PendingRecord>().await.unwrap();
     assert!(pending.is_empty(), "{pending:?}");
     assert!(group.storage.status(&path).await.unwrap().is_none());
-    assert!(ana.sync.history.database.operations().await.unwrap().is_empty());
+    assert!(ana.retention.history.database.operations().await.unwrap().is_empty());
     for device in [&ana, &ben] {
-        device.sync.history.database.close().await.unwrap();
+        device.retention.history.database.close().await.unwrap();
     }
 }
 
@@ -239,15 +245,15 @@ async fn a_lost_floor_reply_accepts_a_newer_floor_written_past_the_applied_slots
 /// `RetentionConfirm.landed_confirms`, `FloorCheck.check_from_floor`).
 #[tokio::test]
 async fn a_lost_floor_reply_confirms_a_floor_moved_past_the_applied_slots() {
-    let group = Group::new();
+    let group = RetentionGroup::new();
     let ana = group.device(1).await;
     let ben = group.device(2).await;
     group.create(&ana).await;
     group.admit(&ana, &ben).await;
-    insert(&ana.sync.history.database, "published", "retained").await;
-    ana.sync.pass().await.unwrap();
-    let covered = ana.sync.history.database.applied_slot().await.unwrap();
-    ana.sync.operations().snapshot(coven_merge::Audience::Store).await.unwrap();
+    insert(&ana.retention.history.database, "published", "retained").await;
+    ana.retention.pass().await.unwrap();
+    let covered = ana.retention.history.database.applied_slot().await.unwrap();
+    ana.operations.snapshot(coven_merge::Audience::Store).await.unwrap();
     let grace = coven_sync_base::GRACE;
     let second = std::time::Duration::from_secs(1);
     group.clock.set(std::time::UNIX_EPOCH + grace + second);
@@ -258,27 +264,26 @@ async fn a_lost_floor_reply_confirms_a_floor_moved_past_the_applied_slots() {
         })
         .await;
     // Retention alone, so the lost reply is the floor's.
-    let mut session = ana.sync.history.lock().await;
-    ana.sync
-        .retention()
+    let mut session = ana.retention.history.lock().await;
+    ana.retention
         .retain_sequence(&mut session, &mut group.ring.clone(), &ana.identity)
         .await
         .unwrap();
     drop(session);
     ana.storage.set_faults(Faults::none()).await;
     let own = ana.stored_floor().await;
-    let applied = ana.sync.history.database.applied_slot().await.unwrap();
+    let applied = ana.retention.history.database.applied_slot().await.unwrap();
     let path = ObjectPath::slot(group.store, covered.try_into().unwrap());
     assert!(group.storage.status(&path).await.unwrap().is_some());
 
-    ben.sync.pass().await.unwrap();
+    ben.retention.pass().await.unwrap();
     for id in ["after", "her floor"] {
-        insert(&ben.sync.history.database, id, "written by ben").await;
-        ben.sync.pass().await.unwrap();
+        insert(&ben.retention.history.database, id, "written by ben").await;
+        ben.retention.pass().await.unwrap();
     }
-    ben.sync.operations().snapshot(coven_merge::Audience::Store).await.unwrap();
+    ben.operations.snapshot(coven_merge::Audience::Store).await.unwrap();
     group.clock.set(std::time::UNIX_EPOCH + grace * 2 + second * 3);
-    ben.sync.pass().await.unwrap();
+    ben.retention.pass().await.unwrap();
     let moved = ben.stored_floor().await;
     assert_ne!(moved.object(), own.object());
     assert!(moved.header.first.get() > applied + 1, "{:?} after {applied}", moved.header);
@@ -287,30 +292,33 @@ async fn a_lost_floor_reply_confirms_a_floor_moved_past_the_applied_slots() {
 
     // Retention alone again, as in a pass whose read forward came before
     // Ben's floor.
-    let mut session = ana.sync.history.lock().await;
-    ana.sync
-        .retention()
+    let mut session = ana.retention.history.lock().await;
+    ana.retention
         .retain_sequence(&mut session, &mut group.ring.clone(), &ana.identity)
         .await
         .unwrap();
     drop(session);
     let pending =
-        ana.sync.history.database.pending::<coven_sync_base::PendingRecord>().await.unwrap();
+        ana.retention.history.database.pending::<coven_sync_base::PendingRecord>().await.unwrap();
     assert!(pending.is_empty(), "{pending:?}");
-    assert!(ana.sync.history.database.operations().await.unwrap().is_empty());
+    assert!(ana.retention.history.database.operations().await.unwrap().is_empty());
     for slot in 1..moved.header.first.get() {
         let path = ObjectPath::slot(group.store, slot.try_into().unwrap());
         assert!(group.storage.status(&path).await.unwrap().is_none(), "slot {slot} kept");
     }
     assert!(
-        ana.sync.history.database.applied_slot().await.unwrap() >= moved.header.first.get() - 1
+        ana.retention.history.database.applied_slot().await.unwrap()
+            >= moved.header.first.get() - 1
     );
-    ana.sync.pass().await.unwrap();
-    ben.sync.pass().await.unwrap();
-    assert_eq!(rows(&ana.sync.history.database).await, rows(&ben.sync.history.database).await);
-    assert_eq!(rows(&ana.sync.history.database).await.len(), 3);
+    ana.retention.pass().await.unwrap();
+    ben.retention.pass().await.unwrap();
+    assert_eq!(
+        rows(&ana.retention.history.database).await,
+        rows(&ben.retention.history.database).await
+    );
+    assert_eq!(rows(&ana.retention.history.database).await.len(), 3);
     for device in [&ana, &ben] {
-        device.sync.history.database.close().await.unwrap();
+        device.retention.history.database.close().await.unwrap();
     }
 }
 
@@ -318,58 +326,58 @@ async fn a_lost_floor_reply_confirms_a_floor_moved_past_the_applied_slots() {
 /// first read; checking it again decodes its copies and announcements.
 #[tokio::test]
 async fn a_quiet_pass_under_an_unchanged_floor_decodes_nothing() {
-    let group = Group::new();
+    let group = RetentionGroup::new();
     let ana = group.device(1).await;
     group.create(&ana).await;
-    insert(&ana.sync.history.database, "kept", "in the snapshot").await;
-    ana.sync.pass().await.unwrap();
-    ana.sync.operations().snapshot(coven_merge::Audience::Store).await.unwrap();
+    insert(&ana.retention.history.database, "kept", "in the snapshot").await;
+    ana.retention.pass().await.unwrap();
+    ana.operations.snapshot(coven_merge::Audience::Store).await.unwrap();
     group
         .clock
         .set(std::time::UNIX_EPOCH + coven_sync_base::GRACE + std::time::Duration::from_secs(1));
-    ana.sync.pass().await.unwrap();
-    ana.sync.pass().await.unwrap();
+    ana.retention.pass().await.unwrap();
+    ana.retention.pass().await.unwrap();
     assert!(group.storage.status(&ObjectPath::floor(group.store)).await.unwrap().is_some());
-    crate::sequence_sync::tests::assert_idle_work(&ana).await;
+    assert_idle_work(&ana).await;
     ana.database().close().await.unwrap();
 }
 
 #[tokio::test]
 async fn superseded_snapshots_wait_for_replacement_grace_and_floor_release() {
-    let group = Group::new();
+    let group = RetentionGroup::new();
     let ana = group.device(1).await;
     group.create(&ana).await;
-    let first = ana.sync.operations().snapshot(coven_merge::Audience::Store).await.unwrap();
-    let old = ana.sync.history.lock().await.history().announcements[&first].snapshot.clone();
+    let first = ana.operations.snapshot(coven_merge::Audience::Store).await.unwrap();
+    let old = ana.retention.history.lock().await.history().announcements[&first].snapshot.clone();
     let path = coven_sync_objects::snapshot_object::path(group.store, &old).unwrap();
-    ana.sync.operations().snapshot(coven_merge::Audience::Store).await.unwrap();
-    ana.sync.pass().await.unwrap();
+    ana.operations.snapshot(coven_merge::Audience::Store).await.unwrap();
+    ana.retention.pass().await.unwrap();
     assert!(group.storage.status(&path).await.unwrap().is_some());
     group
         .clock
         .set(std::time::UNIX_EPOCH + coven_sync_base::GRACE + std::time::Duration::from_secs(1));
-    ana.sync.pass().await.unwrap();
-    ana.sync.pass().await.unwrap();
+    ana.retention.pass().await.unwrap();
+    ana.retention.pass().await.unwrap();
     assert!(
         group.storage.status(&path).await.unwrap().is_none(),
         "superseded snapshot survives floor release"
     );
     let count = ana.storage.request_count();
-    ana.sync.pass().await.unwrap();
+    ana.retention.pass().await.unwrap();
     assert_eq!(ana.storage.request_count() - count, 2);
-    ana.sync.history.database.close().await.unwrap();
+    ana.retention.history.database.close().await.unwrap();
 }
 
 // §16.6 and E6: failed superseded-body deletion remains journaled and retryable.
 #[tokio::test]
 async fn a_failed_snapshot_deletion_resumes_its_recorded_body_after_reopening() {
-    let group = Group::new();
+    let group = RetentionGroup::new();
     let ana = group.device(1).await;
     group.create(&ana).await;
-    let first = ana.sync.operations().snapshot(coven_merge::Audience::Store).await.unwrap();
-    let old = ana.sync.history.lock().await.history().announcements[&first].snapshot.clone();
+    let first = ana.operations.snapshot(coven_merge::Audience::Store).await.unwrap();
+    let old = ana.retention.history.lock().await.history().announcements[&first].snapshot.clone();
     let path = coven_sync_objects::snapshot_object::path(group.store, &old).unwrap();
-    ana.sync.operations().snapshot(coven_merge::Audience::Store).await.unwrap();
+    ana.operations.snapshot(coven_merge::Audience::Store).await.unwrap();
     group
         .clock
         .set(std::time::UNIX_EPOCH + coven_sync_base::GRACE + std::time::Duration::from_secs(1));
@@ -380,8 +388,8 @@ async fn a_failed_snapshot_deletion_resumes_its_recorded_body_after_reopening() 
             ..Faults::none()
         })
         .await;
-    ana.sync.pass().await.unwrap();
-    ana.sync.pass().await.unwrap();
+    ana.retention.pass().await.unwrap();
+    ana.retention.pass().await.unwrap();
     let records = ana.database().operations().await.unwrap();
     let operation = records
         .iter()
@@ -404,11 +412,11 @@ async fn a_failed_snapshot_deletion_resumes_its_recorded_body_after_reopening() 
     assert!(ana.storage.status(&path).await.unwrap().is_some());
     let ana = group.reopen(ana).await;
     ana.storage.set_faults(Faults::none()).await;
-    ana.sync.history.retry_pending_operation(operation).await.unwrap();
+    ana.retention.retry_pending_operation(operation).await.unwrap();
     assert!(ana.storage.status(&path).await.unwrap().is_none());
     // Its announcement was forgotten, so no absence is kept for its body
     // (§16.8).
-    assert!(!ana.sync.history.lock().await.history().announcements.contains_key(&first));
+    assert!(!ana.retention.history.lock().await.history().announcements.contains_key(&first));
     assert!(!ana.database().snapshot_absent(old).await.unwrap());
     assert!(ana.database().operation(operation).await.unwrap().is_none());
     assert!(ana
@@ -425,29 +433,29 @@ async fn a_failed_snapshot_deletion_resumes_its_recorded_body_after_reopening() 
 /// the floor, deletes nothing, and a later pass publishes the floor again.
 #[tokio::test]
 async fn a_refused_floor_replacement_with_the_floor_unchanged_advances_on_a_later_pass() {
-    let group = Group::new();
+    let group = RetentionGroup::new();
     let ana = group.device(1).await;
     group.create(&ana).await;
     let floor_path = ObjectPath::floor(group.store);
     let grace = |extra| {
         std::time::UNIX_EPOCH + coven_sync_base::GRACE + std::time::Duration::from_secs(extra)
     };
-    insert(&ana.sync.history.database, "first", "under the first floor").await;
-    ana.sync.pass().await.unwrap();
-    ana.sync.operations().snapshot(coven_merge::Audience::Store).await.unwrap();
+    insert(&ana.retention.history.database, "first", "under the first floor").await;
+    ana.retention.pass().await.unwrap();
+    ana.operations.snapshot(coven_merge::Audience::Store).await.unwrap();
     group.clock.set(grace(1));
-    ana.sync.pass().await.unwrap();
+    ana.retention.pass().await.unwrap();
     let first_floor = group.storage.status(&floor_path).await.unwrap().unwrap();
 
-    insert(&ana.sync.history.database, "second", "under the second floor").await;
-    ana.sync.pass().await.unwrap();
-    let covered = ana.sync.history.database.applied_slot().await.unwrap();
+    insert(&ana.retention.history.database, "second", "under the second floor").await;
+    ana.retention.pass().await.unwrap();
+    let covered = ana.retention.history.database.applied_slot().await.unwrap();
     let covered = ObjectPath::slot(group.store, covered.try_into().unwrap());
-    ana.sync.operations().snapshot(coven_merge::Audience::Store).await.unwrap();
+    ana.operations.snapshot(coven_merge::Audience::Store).await.unwrap();
     group.clock.set(grace(2) + coven_sync_base::GRACE);
     ana.storage.set_faults(Faults { refuse_replacements: 1, ..Faults::none() }).await;
     let traced = ana.storage.request_trace().len();
-    let status = ana.sync.pass().await.unwrap();
+    let status = ana.retention.pass().await.unwrap();
     assert!(matches!(status, coven_sync_base::SequenceStatus::Synced { .. }));
     let trace = ana.storage.request_trace().split_off(traced);
     let refused = trace
@@ -463,25 +471,41 @@ async fn a_refused_floor_replacement_with_the_floor_unchanged_advances_on_a_late
     assert_eq!(group.storage.status(&floor_path).await.unwrap().unwrap(), first_floor);
     // The refused write deleted the body it had uploaded; the first floor's
     // body stays.
-    let own = coven_storage::ObjectPrefix::device_floors(group.store, ana.sync.history.device);
+    let own = coven_storage::ObjectPrefix::device_floors(group.store, ana.retention.history.device);
     assert_eq!(group.storage.list(&own).await.unwrap().len(), 1);
     assert_eq!(
-        ana.sync.history.lock().await.floor().as_ref().map(|floor| floor.object().clone()),
+        ana.retention.history.lock().await.floor().as_ref().map(|floor| floor.object().clone()),
         Some(first_floor.clone())
     );
     assert!(group.storage.status(&covered).await.unwrap().is_some());
-    assert!(ana.sync.history.database.operations().await.unwrap().iter().all(super::is_live_body));
+    assert!(ana
+        .retention
+        .history
+        .database
+        .operations()
+        .await
+        .unwrap()
+        .iter()
+        .all(super::is_live_body));
 
     // The refused pass also published a growth snapshot; the next floor
     // names it once it passes grace.
     group.clock.set(grace(3) + coven_sync_base::GRACE + coven_sync_base::GRACE);
-    ana.sync.pass().await.unwrap();
+    ana.retention.pass().await.unwrap();
     let second_floor = group.storage.status(&floor_path).await.unwrap().unwrap();
     assert_ne!(second_floor, first_floor);
     assert!(group.storage.status(&covered).await.unwrap().is_none());
-    assert!(ana.sync.history.database.operations().await.unwrap().iter().all(super::is_live_body));
-    assert_eq!(rows(&ana.sync.history.database).await.len(), 2);
-    ana.sync.history.database.close().await.unwrap();
+    assert!(ana
+        .retention
+        .history
+        .database
+        .operations()
+        .await
+        .unwrap()
+        .iter()
+        .all(super::is_live_body));
+    assert_eq!(rows(&ana.retention.history.database).await.len(), 2);
+    ana.retention.history.database.close().await.unwrap();
 }
 
 /// Each floor write deletes only the slots between the previous floor's
@@ -489,21 +513,22 @@ async fn a_refused_floor_replacement_with_the_floor_unchanged_advances_on_a_late
 /// floor's deletions; sending them again would grow with every floor.
 #[tokio::test]
 async fn a_floor_advance_deletes_only_the_slots_the_previous_floor_kept() {
-    let group = Group::new();
+    let group = RetentionGroup::new();
     let ana = group.device(1).await;
     group.create(&ana).await;
     let mut firsts = vec![1];
     for (index, id) in ["first", "second"].into_iter().enumerate() {
         insert(ana.database(), id, "retained in the snapshot").await;
-        ana.sync.pass().await.unwrap();
-        let announced = ana.sync.operations().snapshot(coven_merge::Audience::Store).await.unwrap();
-        let first = ana.sync.history.lock().await.history().announcements[&announced].covers + 1;
+        ana.retention.pass().await.unwrap();
+        let announced = ana.operations.snapshot(coven_merge::Audience::Store).await.unwrap();
+        let first =
+            ana.retention.history.lock().await.history().announcements[&announced].covers + 1;
         group.clock.set(
             std::time::UNIX_EPOCH
                 + (coven_sync_base::GRACE + std::time::Duration::from_secs(1)) * (index as u32 + 1),
         );
         let traced = ana.storage.request_trace().len();
-        ana.sync.pass().await.unwrap();
+        ana.retention.pass().await.unwrap();
         let deleted: Vec<_> = ana
             .storage
             .request_trace()
@@ -529,7 +554,7 @@ async fn a_floor_advance_deletes_only_the_slots_the_previous_floor_kept() {
 /// storage allows it, retrying the kept deletion removes slot 1 (§16.6).
 #[tokio::test]
 async fn a_failed_slot_deletion_stays_journaled_and_the_next_floor_does_not_wait() {
-    let group = Group::new();
+    let group = RetentionGroup::new();
     let ana = group.device(1).await;
     group.create(&ana).await;
     let refused = ObjectPath::slot(group.store, 1.try_into().unwrap());
@@ -543,13 +568,13 @@ async fn a_failed_slot_deletion_stays_journaled_and_the_next_floor_does_not_wait
     let mut firsts = Vec::new();
     for (index, id) in ["first", "second"].into_iter().enumerate() {
         insert(ana.database(), id, "retained in the snapshot").await;
-        ana.sync.pass().await.unwrap();
-        ana.sync.operations().snapshot(coven_merge::Audience::Store).await.unwrap();
+        ana.retention.pass().await.unwrap();
+        ana.operations.snapshot(coven_merge::Audience::Store).await.unwrap();
         group.clock.set(
             std::time::UNIX_EPOCH
                 + (coven_sync_base::GRACE + std::time::Duration::from_secs(1)) * (index as u32 + 1),
         );
-        ana.sync.pass().await.unwrap();
+        ana.retention.pass().await.unwrap();
         firsts.push(ana.stored_floor().await.header.first.get());
     }
     assert!(firsts[1] > firsts[0] && firsts[0] > 1);
@@ -586,7 +611,7 @@ async fn a_failed_slot_deletion_stays_journaled_and_the_next_floor_does_not_wait
         assert!(group.storage.status(&path).await.unwrap().is_none(), "slot {slot}");
     }
     ana.storage.set_faults(Faults::none()).await;
-    ana.sync.history.retry_pending_operation(kept.id).await.unwrap();
+    ana.retention.retry_pending_operation(kept.id).await.unwrap();
     for slot in 1..firsts[1] {
         let path = ObjectPath::slot(group.store, slot.try_into().unwrap());
         assert!(group.storage.status(&path).await.unwrap().is_none(), "slot {slot}");
@@ -600,23 +625,23 @@ async fn a_failed_slot_deletion_stays_journaled_and_the_next_floor_does_not_wait
 /// holds the floor back; covered it is named (§16.4).
 async fn circle_coverage(compare: bool) -> Vec<coven_sync_base::test_support::LeanCase> {
     use coven_merge::Audience;
-    let group = Group::new();
+    let group = RetentionGroup::new();
     let ana = group.device(1).await;
     group.create(&ana).await;
-    let circle = ana.sync.invites().create_circle("Gifts".into()).await.unwrap();
-    ana.sync.operations().snapshot(Audience::Store).await.unwrap();
+    let circle = ana.operations.create_circle("Gifts").await.unwrap();
+    ana.operations.snapshot(Audience::Store).await.unwrap();
     let mut circle_covers = None;
     let mut cases = Vec::new();
     for (phase, expected) in [("idle", true), ("part", false), ("covered", true)] {
         match phase {
             "part" => {
                 pin(ana.database(), "00000000-0000-4000-8000-000000000001", circle, "a part").await;
-                ana.sync.pass().await.unwrap();
+                ana.retention.pass().await.unwrap();
             }
             "covered" => {
-                let slot = ana.sync.operations().snapshot(Audience::Circle(circle)).await.unwrap();
+                let slot = ana.operations.snapshot(Audience::Circle(circle)).await.unwrap();
                 circle_covers =
-                    Some(ana.sync.history.lock().await.history().announcements[&slot].covers);
+                    Some(ana.retention.history.lock().await.history().announcements[&slot].covers);
             }
             _ => (),
         }
@@ -625,7 +650,7 @@ async fn circle_coverage(compare: bool) -> Vec<coven_sync_base::test_support::Le
                 + coven_sync_base::GRACE * if phase == "covered" { 2 } else { 1 }
                 + std::time::Duration::from_secs(if phase == "covered" { 2 } else { 1 }),
         );
-        let session = ana.sync.history.lock().await;
+        let session = ana.retention.history.lock().await;
         // Her passes after grace snapshot the store again; the newest one is
         // past grace by the time of the last phase.
         let store_covers = session
@@ -636,7 +661,7 @@ async fn circle_coverage(compare: bool) -> Vec<coven_sync_base::test_support::Le
             .map(|announced| announced.covers)
             .max()
             .unwrap();
-        let proposal = ana.sync.retention().propose_floor(&session, &group.ring).await.unwrap();
+        let proposal = ana.retention.propose_floor(&session, &group.ring).await.unwrap();
         let first = proposal.map(|proposal| match proposal {
             super::RetentionWork::Capture(capture) => capture.first.get(),
             _ => panic!("expected floor"),
@@ -671,7 +696,7 @@ async fn daily_snapshots(compare: bool) -> Vec<coven_sync_base::test_support::Le
     use coven_merge::Audience;
     use serde_json::json;
     use std::time::{Duration, UNIX_EPOCH};
-    let group = Group::new();
+    let group = RetentionGroup::new();
     let ana = group.device(1).await;
     group.create(&ana).await;
     let mut published = Vec::new();
@@ -685,22 +710,21 @@ async fn daily_snapshots(compare: bool) -> Vec<coven_sync_base::test_support::Le
         let announced_at = day as u64 * day_seconds;
         let now = announced_at + 1;
         group.clock.set(UNIX_EPOCH + Duration::from_secs(announced_at));
-        let slot = ana.sync.operations().snapshot(Audience::Store).await.unwrap();
+        let slot = ana.operations.snapshot(Audience::Store).await.unwrap();
         if compare {
             let object = ana
-                .sync
-                .operations()
+                .operations
                 .immutable_metadata(&ObjectPath::slot(group.store, slot.get().try_into().unwrap()))
                 .await
                 .unwrap();
             published_at.push(object.stored_at.elapsed_since_epoch() + object.time_resolution);
         }
         group.clock.set(UNIX_EPOCH + Duration::from_secs(now));
-        let mut session = ana.sync.history.lock().await;
+        let mut session = ana.retention.history.lock().await;
         let announcement = session.history().announcements[&slot].clone();
         published.push((slot, announcement.covers, announcement.snapshot));
         let current = session.floor().map_or(1, |floor| floor.header.first.get());
-        let proposal = ana.sync.retention().propose_floor(&session, &group.ring).await.unwrap();
+        let proposal = ana.retention.propose_floor(&session, &group.ring).await.unwrap();
         let Some(super::RetentionWork::Capture(capture)) = proposal else {
             panic!("day {day}: a new snapshot must be named at once");
         };
@@ -732,12 +756,8 @@ async fn daily_snapshots(compare: bool) -> Vec<coven_sync_base::test_support::Le
             ));
         }
         let mut ring = group.ring.clone();
-        ana.sync.retention().retain_sequence(&mut session, &mut ring, &ana.identity).await.unwrap();
-        ana.sync
-            .retention()
-            .retain_snapshots(&mut session, &mut ring, &ana.identity)
-            .await
-            .unwrap();
+        ana.retention.retain_sequence(&mut session, &mut ring, &ana.identity).await.unwrap();
+        ana.retention.retain_snapshots(&mut session, &mut ring, &ana.identity).await.unwrap();
         if day >= 7 {
             let covered = published[day - 7].1;
             assert!(group
@@ -781,14 +801,14 @@ async fn sequence_daily_retention_matches_lean() {
 #[tokio::test]
 async fn a_gone_devices_snapshot_the_floor_names_stays_until_the_floor_moves_on() {
     use coven_merge::Audience;
-    let group = Group::new();
+    let group = RetentionGroup::new();
     let phone = group.device(1).await;
     let ben = group.device(2).await;
     group.create(&phone).await;
     group.admit(&phone, &ben).await;
     let laptop = group.laptop(&phone).await;
-    let announced = phone.sync.operations().snapshot(Audience::Store).await.unwrap();
-    phone.sync.pass().await.unwrap();
+    let announced = phone.operations.snapshot(Audience::Store).await.unwrap();
+    phone.retention.pass().await.unwrap();
     let floor = coven_sync_objects::floor_object::FloorObject::read(
         phone.database(),
         &group.storage,
@@ -801,34 +821,33 @@ async fn a_gone_devices_snapshot_the_floor_names_stays_until_the_floor_moves_on(
     .unwrap()
     .expect("the phone's pass writes a floor");
     assert_eq!(floor.header.snapshots, [announced]);
-    let id = phone.sync.history.lock().await.history().announcements[&announced].snapshot.clone();
+    let id =
+        phone.retention.history.lock().await.history().announcements[&announced].snapshot.clone();
     let body = coven_sync_objects::snapshot_object::path(group.store, &id).unwrap();
-    ben.sync.pass().await.unwrap();
-    ben.sync.operations().snapshot(Audience::Store).await.unwrap();
+    ben.retention.pass().await.unwrap();
+    ben.operations.snapshot(Audience::Store).await.unwrap();
     group
         .clock
         .set(std::time::UNIX_EPOCH + coven_sync_base::GRACE + std::time::Duration::from_secs(1));
     laptop
-        .sync
-        .operations()
+        .operations
         .administer(coven_format::admin::StoreChange::RemoveDevice {
-            device: phone.sync.history.device,
+            device: phone.retention.history.device,
         })
         .await
         .unwrap();
     // Snapshot deletion alone, so the floor still names the phone's: a whole
     // pass would first write a floor naming Ben's.
-    let mut session = laptop.sync.history.lock().await;
-    assert!(session.history().gone_for_good(phone.sync.history.device).is_some());
+    let mut session = laptop.retention.history.lock().await;
+    assert!(session.history().gone_for_good(phone.retention.history.device).is_some());
     laptop
-        .sync
-        .retention()
+        .retention
         .retain_snapshots(&mut session, &mut group.ring.clone(), &laptop.identity)
         .await
         .unwrap();
     drop(session);
     assert!(group.storage.status(&body).await.unwrap().is_some(), "the floor names it");
-    laptop.sync.pass().await.unwrap();
+    laptop.retention.pass().await.unwrap();
     assert!(
         group.storage.status(&body).await.unwrap().is_none(),
         "a floor naming Ben's snapshot releases the gone phone's"
@@ -849,42 +868,42 @@ async fn a_gone_devices_snapshot_the_floor_names_stays_until_the_floor_moves_on(
 #[tokio::test]
 async fn a_gone_devices_unannounced_snapshot_is_deleted_by_the_device_responsible_for_it() {
     use coven_merge::Audience;
-    let group = Group::new();
+    let group = RetentionGroup::new();
     let phone = group.device(1).await;
     let ben = group.device(2).await;
     group.create(&phone).await;
     group.admit(&phone, &ben).await;
     let laptop = group.laptop(&phone).await;
-    let announced = phone.sync.operations().snapshot(Audience::Store).await.unwrap();
-    phone.sync.pass().await.unwrap();
-    let id = phone.sync.history.lock().await.history().announcements[&announced].snapshot.clone();
+    let announced = phone.operations.snapshot(Audience::Store).await.unwrap();
+    phone.retention.pass().await.unwrap();
+    let id =
+        phone.retention.history.lock().await.history().announcements[&announced].snapshot.clone();
     let named = coven_sync_objects::snapshot_object::path(group.store, &id).unwrap();
     let abandoned = ObjectPath::snapshot(
         group.store,
         Audience::Store,
-        phone.sync.history.device,
+        phone.retention.history.device,
         std::num::NonZeroU64::new(id.number + 1).unwrap(),
     );
     group.storage.plant(&abandoned, b"a preparation's body").await.unwrap();
     laptop
-        .sync
-        .operations()
+        .operations
         .administer(coven_format::admin::StoreChange::RemoveDevice {
-            device: phone.sync.history.device,
+            device: phone.retention.history.device,
         })
         .await
         .unwrap();
-    ben.sync.pass().await.unwrap();
+    ben.retention.pass().await.unwrap();
     assert!(group.storage.status(&abandoned).await.unwrap().is_some(), "not Ben's to delete");
-    laptop.sync.pass().await.unwrap();
+    laptop.retention.pass().await.unwrap();
     assert!(group.storage.status(&abandoned).await.unwrap().is_none());
     assert!(group.storage.status(&named).await.unwrap().is_some(), "the floor names it");
     let folder = coven_storage::ObjectPrefix::device_snapshots(
         group.store,
         Audience::Store,
-        phone.sync.history.device,
+        phone.retention.history.device,
     );
-    let listings = |device: &Device| {
+    let listings = |device: &RetentionDevice| {
         device
             .storage
             .request_trace()
@@ -894,7 +913,7 @@ async fn a_gone_devices_unannounced_snapshot_is_deleted_by_the_device_responsibl
     };
     assert_eq!(listings(&ben), 0);
     assert_eq!(listings(&laptop), 1);
-    laptop.sync.pass().await.unwrap();
+    laptop.retention.pass().await.unwrap();
     assert_eq!(listings(&laptop), 1, "the laptop lists the gone phone's folders once");
     for device in [&phone, &ben, &laptop] {
         device.database().close().await.unwrap();
@@ -908,18 +927,18 @@ async fn a_gone_devices_unannounced_snapshot_is_deleted_by_the_device_responsibl
 #[tokio::test]
 async fn a_floor_write_ends_the_sessions_left_at_applied_slots() {
     use coven_merge::Audience;
-    let group = Group::new();
+    let group = RetentionGroup::new();
     let ana = group.device(1).await;
     group.create(&ana).await;
-    let through = ana.sync.history.lock().await.through();
+    let through = ana.retention.history.lock().await.through();
     let slot = |number| ObjectPath::slot(group.store, std::num::NonZeroU64::new(number).unwrap());
     let other = group.storage.with_device(coven_foundation::id_source::DeviceId(99));
     // A claim racing Ana's next one, at a slot the sequence fills next.
     other.started_upload(&slot(through + 1)).await.unwrap();
     other.started_upload(&slot(through + 5)).await.unwrap();
-    ana.sync.operations().snapshot(Audience::Store).await.unwrap();
-    ana.sync.pass().await.unwrap();
-    assert!(ana.sync.history.lock().await.through() > through);
+    ana.operations.snapshot(Audience::Store).await.unwrap();
+    ana.retention.pass().await.unwrap();
+    assert!(ana.retention.history.lock().await.through() > through);
     assert!(
         group.storage.status(&ObjectPath::floor(group.store)).await.unwrap().is_some(),
         "the pass writes a floor"
@@ -941,7 +960,7 @@ async fn a_floor_write_ends_the_sessions_left_at_applied_slots() {
 #[tokio::test]
 async fn a_claim_whose_start_reply_was_lost_starts_fresh_and_its_stray_is_ended() {
     use coven_merge::Audience;
-    let mut group = Group::new();
+    let mut group = RetentionGroup::new();
     group.storage = coven_storage::test_utils::MemoryStorage::builder()
         .clock(group.clock.clone())
         .transfer_limits(256, 128)
@@ -955,7 +974,7 @@ async fn a_claim_whose_start_reply_was_lost_starts_fresh_and_its_stray_is_ended(
     insert(ana.database(), "big", title).await;
 
     ana.storage.set_faults(Faults { lose_initiation_reply: true, ..Faults::none() }).await;
-    let lost = ana.sync.pass().await.unwrap_err();
+    let lost = ana.retention.pass().await.unwrap_err();
     assert!(
         matches!(&lost, SyncError::Storage(error)
             if error.failure() == coven_storage::StorageFailure::Network),
@@ -965,14 +984,14 @@ async fn a_claim_whose_start_reply_was_lost_starts_fresh_and_its_stray_is_ended(
     assert!(group.storage.status(&path).await.unwrap().is_none());
 
     group.clock.set(group.clock.now() + std::time::Duration::from_secs(600));
-    ana.sync.pass().await.unwrap();
+    ana.retention.pass().await.unwrap();
     assert!(group.storage.status(&path).await.unwrap().is_some());
     assert_eq!(ana.database().applied_slot().await.unwrap(), slot);
     assert_eq!(rows(ana.database()).await, [("big".into(), title.into())]);
     assert_eq!(group.storage.unfinished_uploads().await.len(), 1, "the stray stays until a floor");
 
-    ana.sync.operations().snapshot(Audience::Store).await.unwrap();
-    ana.sync.pass().await.unwrap();
+    ana.operations.snapshot(Audience::Store).await.unwrap();
+    ana.retention.pass().await.unwrap();
     assert!(group.storage.status(&ObjectPath::floor(group.store)).await.unwrap().is_some());
     assert!(group.storage.unfinished_uploads().await.is_empty(), "the floor write ended it");
     ana.database().close().await.unwrap();

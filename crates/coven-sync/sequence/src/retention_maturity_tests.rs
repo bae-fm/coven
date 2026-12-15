@@ -1,5 +1,5 @@
-use crate::sequence_sync::tests::*;
-use crate::test_support::group::private_circle;
+use crate::test_support::operations::private_circle;
+use crate::test_support::retention::*;
 use coven_foundation::id_source::IdSource;
 use coven_merge::slot;
 use coven_merge::Audience;
@@ -18,7 +18,7 @@ use std::{sync::Arc, time::UNIX_EPOCH};
 /// `Announcements.listing_finds_superseded`).
 #[tokio::test]
 async fn retention_never_reads_an_announcement_slot_below_the_floor() {
-    let group = Group::new();
+    let group = RetentionGroup::new();
     let ana = group.device(1).await;
     let clock = Arc::new(coven_foundation::clock::FixedClock::new(UNIX_EPOCH));
     let identity = coven_crypto::MemberIdentity::new(
@@ -37,24 +37,25 @@ async fn retention_never_reads_an_announcement_slot_below_the_floor() {
         .await;
     group.create(&ana).await;
     group.admit(&ana, &ben).await;
-    ben.sync.pass().await.unwrap();
-    insert(&ben.sync.history.database, "ben", "before his snapshot").await;
-    ben.sync.pass().await.unwrap();
-    ben.sync.operations().snapshot(Audience::Store).await.unwrap();
-    let his = ben.sync.history.database.applied_slot().await.unwrap();
-    let id = ben.sync.history.lock().await.history().announcements[&slot(his)].snapshot.clone();
+    ben.retention.pass().await.unwrap();
+    insert(&ben.retention.history.database, "ben", "before his snapshot").await;
+    ben.retention.pass().await.unwrap();
+    ben.operations.snapshot(Audience::Store).await.unwrap();
+    let his = ben.retention.history.database.applied_slot().await.unwrap();
+    let id =
+        ben.retention.history.lock().await.history().announcements[&slot(his)].snapshot.clone();
     let body = coven_sync_objects::snapshot_object::path(group.store, &id).unwrap();
 
-    ana.sync.pass().await.unwrap();
-    insert(&ana.sync.history.database, "a", "before her older snapshot").await;
-    ana.sync.pass().await.unwrap();
-    ana.sync.operations().snapshot(Audience::Store).await.unwrap();
-    let older = ana.sync.history.database.applied_slot().await.unwrap();
-    insert(&ana.sync.history.database, "b", "before her newer snapshot").await;
-    ana.sync.pass().await.unwrap();
-    ana.sync.operations().snapshot(Audience::Store).await.unwrap();
+    ana.retention.pass().await.unwrap();
+    insert(&ana.retention.history.database, "a", "before her older snapshot").await;
+    ana.retention.pass().await.unwrap();
+    ana.operations.snapshot(Audience::Store).await.unwrap();
+    let older = ana.retention.history.database.applied_slot().await.unwrap();
+    insert(&ana.retention.history.database, "b", "before her newer snapshot").await;
+    ana.retention.pass().await.unwrap();
+    ana.operations.snapshot(Audience::Store).await.unwrap();
     group.clock.set(UNIX_EPOCH + coven_sync_base::GRACE + std::time::Duration::from_secs(1));
-    ana.sync.pass().await.unwrap();
+    ana.retention.pass().await.unwrap();
     let floor = ana.stored_floor().await;
     assert!(older < floor.header.first.get(), "{:?}", floor.header);
     for slot in [his, older] {
@@ -62,11 +63,11 @@ async fn retention_never_reads_an_announcement_slot_below_the_floor() {
         assert!(group.storage.status(&path).await.unwrap().is_none(), "slot {slot}");
     }
 
-    let mut ring = ben.sync.history.keys.read().unwrap().unwrap();
-    let mut session = ben.sync.history.lock().await;
-    ben.sync.sequence().read_forward(&mut session, &mut ring, &ben.identity).await.unwrap();
+    let mut ring = ben.retention.history.keys.read().unwrap().unwrap();
+    let mut session = ben.retention.history.lock().await;
+    ben.sequence.read_forward(&mut session, &mut ring, &ben.identity).await.unwrap();
     assert!(session.history().announcements.contains_key(&slot(older)));
-    ben.sync.retention().retain_snapshots(&mut session, &mut ring, &ben.identity).await.unwrap();
+    ben.retention.retain_snapshots(&mut session, &mut ring, &ben.identity).await.unwrap();
     for forgotten in [his, older] {
         assert!(!session.history().announcements.contains_key(&slot(forgotten)), "{forgotten}");
     }
@@ -76,7 +77,7 @@ async fn retention_never_reads_an_announcement_slot_below_the_floor() {
         "his body below `first` goes though no replacement has passed grace by his clock"
     );
     for device in [&ana, &ben] {
-        device.sync.history.database.close().await.unwrap();
+        device.retention.history.database.close().await.unwrap();
     }
 }
 
@@ -89,41 +90,50 @@ async fn retention_never_reads_an_announcement_slot_below_the_floor() {
 async fn a_circle_below_the_store_keeps_the_stores_snapshot_at_its_version() {
     use coven_database::StoreVersion;
     use coven_merge::Audience;
-    let group = Group::new();
+    let group = RetentionGroup::new();
     group.raises.store(true, std::sync::atomic::Ordering::SeqCst);
     let ana = group.device(1).await;
     let ben = group.device(2).await;
     group.create(&ana).await;
     group.admit(&ana, &ben).await;
     // Ben, who stays on the old app, makes Garden; Ana is not in it.
-    let garden = ben.sync.invites().create_circle("Garden".into()).await.unwrap();
-    ana.sync.pass().await.unwrap();
-    let old = ana.sync.operations().snapshot(Audience::Store).await.unwrap();
-    let covers = ana.sync.history.lock().await.history().announcements[&old].covers;
+    let garden = ben.operations.create_circle("Garden").await.unwrap();
+    ana.retention.pass().await.unwrap();
+    let old = ana.operations.snapshot(Audience::Store).await.unwrap();
+    let covers = ana.retention.history.lock().await.history().announcements[&old].covers;
     // Garden's own snapshot covers more than the old store snapshot, so
     // without the rebuild's hold `first` would pass the store snapshot.
-    ben.sync.pass().await.unwrap();
-    ben.sync.operations().snapshot(Audience::Circle(garden)).await.unwrap();
+    ben.retention.pass().await.unwrap();
+    ben.operations.snapshot(Audience::Circle(garden)).await.unwrap();
     group.version.store(2, std::sync::atomic::Ordering::SeqCst);
     let ana = group.reopen(ana).await;
     for _ in 0..3 {
-        ana.sync.pass().await.unwrap();
+        ana.retention.pass().await.unwrap();
     }
-    ana.sync.operations().snapshot(Audience::Store).await.unwrap();
+    ana.operations.snapshot(Audience::Store).await.unwrap();
     // The raise reached Ana's private circle too, which the floor names.
-    ana.sync.operations().snapshot(Audience::Circle(private_circle(&ana).await)).await.unwrap();
-    ana.sync.pass().await.unwrap();
-    assert_eq!(ana.sync.history.database.store_state().await.unwrap().reached(&Audience::Store), 2);
+    ana.operations.snapshot(Audience::Circle(private_circle(&ana).await)).await.unwrap();
+    ana.retention.pass().await.unwrap();
     assert_eq!(
-        ana.sync.history.database.store_state().await.unwrap().reached(&Audience::Circle(garden)),
+        ana.retention.history.database.store_state().await.unwrap().reached(&Audience::Store),
+        2
+    );
+    assert_eq!(
+        ana.retention
+            .history
+            .database
+            .store_state()
+            .await
+            .unwrap()
+            .reached(&Audience::Circle(garden)),
         0
     );
     group.clock.set(
         std::time::UNIX_EPOCH + coven_sync_base::GRACE * 2 + std::time::Duration::from_secs(1),
     );
-    let first = async |ana: &Device| {
-        let session = ana.sync.history.lock().await;
-        match ana.sync.retention().propose_floor(&session, &group.ring).await.unwrap() {
+    let first = async |ana: &RetentionDevice| {
+        let session = ana.retention.history.lock().await;
+        match ana.retention.propose_floor(&session, &group.ring).await.unwrap() {
             Some(crate::sequence_sync::sequence_retention::RetentionWork::Capture(capture)) => {
                 capture.first.get()
             }
@@ -133,7 +143,7 @@ async fn a_circle_below_the_store_keeps_the_stores_snapshot_at_its_version() {
     assert!(first(&ana).await <= covers + 1, "first keeps the snapshot Garden rebuilds from");
     // Every circle raised: nothing rebuilds from the old snapshot.
     {
-        let mut session = ana.sync.history.lock().await;
+        let mut session = ana.retention.history.lock().await;
         let announced = session.history().announcements.values().last().unwrap().snapshot.clone();
         let entry = coven_merge::slot(session.through());
         // Every circle is raised: Garden, and the circle Ben's admission made.
@@ -170,7 +180,7 @@ async fn the_bodies_a_rebuild_reads_survive_the_deletion_walk() {
     use coven_merge::Audience;
     const EARLY: &str = "00000000-0000-4000-8000-000000000001";
     const LATE: &str = "00000000-0000-4000-8000-000000000002";
-    let group = Group::new();
+    let group = RetentionGroup::new();
     group.raises.store(true, std::sync::atomic::Ordering::SeqCst);
     let ana = group.device(1).await;
     let ben = group.device(2).await;
@@ -178,40 +188,39 @@ async fn the_bodies_a_rebuild_reads_survive_the_deletion_walk() {
     group.create(&ana).await;
     group.admit(&ana, &ben).await;
     group.admit(&ana, &cy).await;
-    cy.sync.pass().await.unwrap();
-    let garden = ben.sync.invites().create_circle("Garden".into()).await.unwrap();
+    cy.retention.pass().await.unwrap();
+    let garden = ben.operations.create_circle("Garden").await.unwrap();
     pin(ben.database(), EARLY, garden, "early").await;
-    ana.sync.pass().await.unwrap();
-    let old = ana.sync.operations().snapshot(Audience::Store).await.unwrap();
-    ana.sync.operations().reset(Audience::Store).await.unwrap();
-    ben.sync.pass().await.unwrap();
-    ben.sync.operations().snapshot(Audience::Circle(garden)).await.unwrap();
+    ana.retention.pass().await.unwrap();
+    let old = ana.operations.snapshot(Audience::Store).await.unwrap();
+    ana.operations.reset(Audience::Store).await.unwrap();
+    ben.retention.pass().await.unwrap();
+    ben.operations.snapshot(Audience::Circle(garden)).await.unwrap();
     pin(ben.database(), LATE, garden, "late").await;
-    ben.sync
-        .operations()
+    ben.operations
         .administer(coven_format::admin::StoreChange::AddCircleMember {
             circle: garden,
             member: cy.identity.member(),
         })
         .await
         .unwrap();
-    ben.sync.pass().await.unwrap();
-    let ben_keys = ben.sync.history.keys.read().unwrap().unwrap();
+    ben.retention.pass().await.unwrap();
+    let ben_keys = ben.retention.history.keys.read().unwrap().unwrap();
     group.version.store(2, std::sync::atomic::Ordering::SeqCst);
     let ana = group.reopen(ana).await;
     let cy = group.reopen(cy).await;
     // Ben migrates in place and never passes: his raise has not landed.
     let ben = group.reopen(ben).await;
-    ben.sync.history.keys.persist(&ben_keys).unwrap();
+    ben.retention.history.keys.persist(&ben_keys).unwrap();
     for _ in 0..3 {
-        ana.sync.pass().await.unwrap();
+        ana.retention.pass().await.unwrap();
     }
-    ana.sync.operations().snapshot(Audience::Store).await.unwrap();
+    ana.operations.snapshot(Audience::Store).await.unwrap();
     // The raise reached Ana's private circle too, which the floor names.
-    ana.sync.operations().snapshot(Audience::Circle(private_circle(&ana).await)).await.unwrap();
-    ana.sync.pass().await.unwrap();
+    ana.operations.snapshot(Audience::Circle(private_circle(&ana).await)).await.unwrap();
+    ana.retention.pass().await.unwrap();
     let (old_body, reset_body) = {
-        let session = ana.sync.history.lock().await;
+        let session = ana.retention.history.lock().await;
         let reads = session.history().rebuild_reads();
         // Garden and the circle each admitted member's admission made are
         // below the store, and rebuild from the same store history.
@@ -231,13 +240,13 @@ async fn the_bodies_a_rebuild_reads_survive_the_deletion_walk() {
         std::time::UNIX_EPOCH + coven_sync_base::GRACE * 2 + std::time::Duration::from_secs(1),
     );
     for _ in 0..4 {
-        ana.sync.pass().await.unwrap();
+        ana.retention.pass().await.unwrap();
     }
     assert!(group.storage.status(&old_body).await.unwrap().is_some(), "the start survives");
     assert!(group.storage.status(&reset_body).await.unwrap().is_some(), "the replay survives");
 
     for _ in 0..8 {
-        cy.sync.pass().await.unwrap();
+        cy.retention.pass().await.unwrap();
     }
     assert!(cy.database().rebuilds_waiting().await.unwrap().is_empty());
     let held = pins(ben.database()).await;

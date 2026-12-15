@@ -1,12 +1,224 @@
-//! The retention part's test support.
+//! The retention part's test support: its pass, and a group of devices that
+//! create a store, administer changes, admit members and run retention
+//! through `Retention` and the parts below it alone, with no rotation,
+//! provider access, invite or pairing step of any part above.
 
+use super::operations::{admission, OperationsDevice, OperationsGroup};
+pub use super::sequence::{insert, pin, pins, rows};
 use crate::sequence_sync::PassReach;
 use crate::sequence_sync::Retention;
+use coven_crypto::{MemberIdentity, StoreKeyring};
+use coven_database::OperationId;
+use coven_format::admin::{MemberRole, StoreChange};
+use coven_storage::test_utils::MemoryStorage;
 use coven_sync_base::{SequenceStatus, SyncError};
 
 impl Retention {
     /// `SequenceSync::pass` through this part and the parts below it.
     pub async fn pass(&self) -> Result<SequenceStatus, SyncError> {
         PassReach::Retention(self).pass().await
+    }
+
+    /// Retry an operation and run this part's pass, as the app's retry does
+    /// through a write.
+    pub async fn retry_pending_operation(
+        &self,
+        id: OperationId,
+    ) -> Result<SequenceStatus, SyncError> {
+        self.history.retry_operation(id).await?;
+        self.pass().await
+    }
+}
+
+/// A group of installations of one store that reach one memory storage and
+/// run `Retention` and the parts below it: they create the store, administer
+/// changes, admit members, run operations and retain slots, snapshots and
+/// files, and no step of rotation, provider access, invites or pairings
+/// runs. Ana creates the store.
+pub struct RetentionGroup {
+    pub base: OperationsGroup,
+}
+
+impl std::ops::Deref for RetentionGroup {
+    type Target = OperationsGroup;
+
+    fn deref(&self) -> &OperationsGroup {
+        &self.base
+    }
+}
+
+impl std::ops::DerefMut for RetentionGroup {
+    fn deref_mut(&mut self) -> &mut OperationsGroup {
+        &mut self.base
+    }
+}
+
+/// One installation of a [`RetentionGroup`].
+pub struct RetentionDevice {
+    pub inner: OperationsDevice,
+    pub retention: Retention,
+}
+
+impl std::ops::Deref for RetentionDevice {
+    type Target = OperationsDevice;
+
+    fn deref(&self) -> &OperationsDevice {
+        &self.inner
+    }
+}
+
+impl Default for RetentionGroup {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl RetentionGroup {
+    pub fn new() -> Self {
+        Self { base: OperationsGroup::new() }
+    }
+
+    /// A new installation of a new member whose custody holds the store's
+    /// keys.
+    pub async fn device(&self, seed: u8) -> RetentionDevice {
+        RetentionDevice::over(self.base.device(seed).await)
+    }
+
+    /// Ana's laptop: a second device of `ana`'s member, open and registered.
+    pub async fn laptop(&self, ana: &RetentionDevice) -> RetentionDevice {
+        let (temp, _) = self.directory();
+        let laptop = self.open(temp, ana.identity.clone()).await;
+        laptop
+            .operations
+            .administer(StoreChange::AddDevice { name: "Ana's laptop".into(), replaces: None })
+            .await
+            .unwrap();
+        laptop
+    }
+
+    /// Close `device` and open its installation again at the group's current
+    /// schema version.
+    pub async fn reopen(&self, device: RetentionDevice) -> RetentionDevice {
+        RetentionDevice::over(self.base.reopen(device.inner).await)
+    }
+
+    /// An installation of `identity` in `temp` whose custody holds the
+    /// store's keys.
+    pub async fn open(&self, temp: tempfile::TempDir, identity: MemberIdentity) -> RetentionDevice {
+        RetentionDevice::over(self.base.open(temp, identity).await)
+    }
+
+    /// An installation of `identity` in `temp` whose store custody holds
+    /// `ring`, reading `clock`.
+    pub async fn open_with_clock(
+        &self,
+        temp: tempfile::TempDir,
+        identity: MemberIdentity,
+        ring: Option<StoreKeyring>,
+        storage: MemoryStorage,
+        clock: coven_foundation::clock::ClockRef,
+    ) -> RetentionDevice {
+        RetentionDevice::over(self.base.open_with_clock(temp, identity, ring, storage, clock).await)
+    }
+
+    /// An installation of `identity` in `temp` over `database`, whose store
+    /// custody holds `ring`.
+    pub async fn attach(
+        &self,
+        temp: tempfile::TempDir,
+        identity: MemberIdentity,
+        ring: Option<StoreKeyring>,
+        storage: MemoryStorage,
+        database: coven_database::StoreDatabase,
+    ) -> RetentionDevice {
+        RetentionDevice::over(self.base.attach(temp, identity, ring, storage, database).await)
+    }
+
+    /// Ana admits `ben` as an admin, with access of the store's kind, and
+    /// both run this part's pass.
+    pub async fn admit(&self, ana: &RetentionDevice, ben: &RetentionDevice) {
+        let admission =
+            admission(ben, MemberRole::Admin, self.admitted_access(&ben.identity), "Ben");
+        ana.operations.administer_admission(admission).await.unwrap();
+        ben.retention.pass().await.unwrap();
+        ana.retention.pass().await.unwrap();
+    }
+}
+
+impl RetentionDevice {
+    fn over(inner: OperationsDevice) -> Self {
+        let retention = Retention::new(
+            inner.sequence.history.clone(),
+            inner.sequence.clone(),
+            inner.operations.clone(),
+        );
+        Self { inner, retention }
+    }
+
+    /// The store keys in this installation's custody.
+    pub fn ring(&self) -> StoreKeyring {
+        self.retention.history.keys.read().unwrap().unwrap()
+    }
+
+    /// The floor storage holds, which must exist.
+    pub async fn stored_floor(&self) -> coven_sync_objects::floor_object::FloorObject {
+        let history = &self.retention.history;
+        let mut ring = self.ring();
+        coven_sync_objects::floor_object::FloorObject::read(
+            self.database(),
+            history.storage.as_ref(),
+            &coven_storage::ObjectPath::floor(history.store()),
+            None,
+            &mut ring,
+            &self.identity,
+        )
+        .await
+        .unwrap()
+        .unwrap()
+    }
+}
+
+/// Check that a pass of `device`'s part, with nothing new to do, makes two
+/// requests, moves no bytes, decodes nothing and commits nothing.
+pub async fn assert_idle_work(device: &RetentionDevice) {
+    let requests = device.storage.request_count();
+    let received: usize = device.storage.received_buffers().await.iter().sum();
+    let transferred = device.storage.transferred().await;
+    device.work.take();
+    let counter = coven_foundation::test_work::Counter::new();
+    assert!(matches!(
+        counter.run(device.retention.pass()).await.unwrap(),
+        SequenceStatus::Synced { .. }
+    ));
+    assert_eq!(device.storage.request_count() - requests, 2);
+    assert_eq!(device.storage.received_buffers().await.iter().sum::<usize>(), received);
+    assert_eq!(device.storage.transferred().await, transferred);
+    assert_eq!(counter.take(), coven_foundation::test_work::Counts::default());
+    assert_eq!(device.work.take().commits, 0);
+}
+
+/// Faults refusing every snapshot `device` would create of `audiences`.
+pub fn refuse_snapshots(
+    group: &RetentionGroup,
+    device: &RetentionDevice,
+    audiences: &[coven_merge::Audience],
+) -> coven_storage::test_utils::Faults {
+    let refused: std::collections::BTreeMap<_, _> = audiences
+        .iter()
+        .flat_map(|audience| {
+            (1..=8).map(move |number| {
+                let path = coven_storage::ObjectPath::snapshot(
+                    group.store,
+                    audience.clone(),
+                    device.retention.history.device,
+                    std::num::NonZeroU64::new(number).unwrap(),
+                );
+                (path, (coven_storage::StorageFailure::Network, 503))
+            })
+        })
+        .collect();
+    coven_storage::test_utils::Faults {
+        create_failures: refused,
+        ..coven_storage::test_utils::Faults::none()
     }
 }

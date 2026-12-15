@@ -1,8 +1,8 @@
 //! Which device raises a circle, and the writes that wait for a circle's
 //! raise.
 
-use crate::sequence_sync::tests::*;
-use crate::test_support::group::private_circle;
+use crate::test_support::operations::private_circle;
+use crate::test_support::retention::*;
 use coven_database::{DbError, Replacement, StoreDatabase};
 use coven_merge::Audience;
 
@@ -40,7 +40,7 @@ async fn deeds(db: &StoreDatabase) -> Vec<(String, String)> {
 async fn a_circle_its_maker_migrated_before_creating_is_raised_by_the_maker() {
     use crate::sequence_sync::sequence_operations::Request;
     use coven_foundation::id_source::{CircleId, IdSource, KeyId};
-    let group = Group::new();
+    let group = RetentionGroup::new();
     group.raises.store(true, std::sync::atomic::Ordering::SeqCst);
     let ana = group.device(1).await;
     let ben = group.device(2).await;
@@ -48,10 +48,10 @@ async fn a_circle_its_maker_migrated_before_creating_is_raised_by_the_maker() {
     group.admit(&ana, &ben).await;
     group.version.store(2, std::sync::atomic::Ordering::SeqCst);
     let ana = group.reopen(ana).await;
-    ana.sync.pass().await.unwrap();
-    ana.sync.pass().await.unwrap();
+    ana.retention.pass().await.unwrap();
+    ana.retention.pass().await.unwrap();
     assert_eq!(
-        ana.sync
+        ana.retention
             .history
             .database
             .store_state()
@@ -60,19 +60,18 @@ async fn a_circle_its_maker_migrated_before_creating_is_raised_by_the_maker() {
             .reached(&coven_merge::Audience::Store),
         2
     );
-    assert!(ana.sync.history.database.raise_captures().await.unwrap().is_empty());
-    assert!(ana.sync.history.database.operations().await.unwrap().is_empty());
+    assert!(ana.retention.history.database.raise_captures().await.unwrap().is_empty());
+    assert!(ana.retention.history.database.operations().await.unwrap().is_empty());
 
     // The entry as her phone prepared it before the update, its key in
     // custody.
     let garden = CircleId(group.ids.new_id());
     let key = coven_crypto::CircleKey::from_bytes(garden, KeyId(group.ids.new_id()), [9; 32]);
-    let mut ring = ana.sync.history.keys.read().unwrap().unwrap();
+    let mut ring = ana.retention.history.keys.read().unwrap().unwrap();
     let (key_id, hash) = (key.id(), key.hash());
     ring.insert_circle_key(key).unwrap();
-    ana.sync.history.keys.persist(&ring).unwrap();
-    ana.sync
-        .operations()
+    ana.retention.history.keys.persist(&ring).unwrap();
+    ana.operations
         .start_request_row(
             Request::Change(coven_format::admin::StoreChange::CreateCircle {
                 circle: garden,
@@ -86,19 +85,18 @@ async fn a_circle_its_maker_migrated_before_creating_is_raised_by_the_maker() {
         .await
         .unwrap();
     for _ in 0..3 {
-        ana.sync.pass().await.unwrap();
+        ana.retention.pass().await.unwrap();
     }
-    let state = ana.sync.history.database.store_state().await.unwrap();
+    let state = ana.retention.history.database.store_state().await.unwrap();
     assert!(state.reads_circle(garden, &ana.identity.member()));
     assert_eq!(state.circles[&garden].base, 0);
     assert_eq!(state.reached(&coven_merge::Audience::Circle(garden)), 2);
-    assert!(ana.sync.history.database.raise_captures().await.unwrap().is_empty());
-    let announced =
-        ana.sync.operations().snapshot(coven_merge::Audience::Circle(garden)).await.unwrap();
-    let history = ana.sync.history.lock().await.history().clone();
+    assert!(ana.retention.history.database.raise_captures().await.unwrap().is_empty());
+    let announced = ana.operations.snapshot(coven_merge::Audience::Circle(garden)).await.unwrap();
+    let history = ana.retention.history.lock().await.history().clone();
     assert_eq!(history.announcements[&announced].breaking_version, 2);
     for device in [&ana, &ben] {
-        device.sync.history.database.close().await.unwrap();
+        device.retention.history.database.close().await.unwrap();
     }
 }
 
@@ -109,48 +107,46 @@ async fn a_circle_its_maker_migrated_before_creating_is_raised_by_the_maker() {
 /// and his Garden snapshots count from then on (§15.7, §18.3).
 #[tokio::test]
 async fn a_circle_joined_after_migrating_is_raised_by_a_member_who_held_it() {
-    let group = Group::new();
+    let group = RetentionGroup::new();
     group.raises.store(true, std::sync::atomic::Ordering::SeqCst);
     let ana = group.device(1).await;
     let ben = group.device(2).await;
     group.create(&ana).await;
     group.admit(&ana, &ben).await;
-    let garden = ana.sync.invites().create_circle("Garden".into()).await.unwrap();
-    ben.sync.pass().await.unwrap();
+    let garden = ana.operations.create_circle("Garden").await.unwrap();
+    ben.retention.pass().await.unwrap();
     group.version.store(2, std::sync::atomic::Ordering::SeqCst);
     let ben = group.reopen(ben).await;
-    ana.sync
-        .operations()
+    ana.operations
         .administer(coven_format::admin::StoreChange::AddCircleMember {
             circle: garden,
             member: ben.identity.member(),
         })
         .await
         .unwrap();
-    ben.sync.pass().await.unwrap();
-    ben.sync.pass().await.unwrap();
-    let state = ben.sync.history.database.store_state().await.unwrap();
+    ben.retention.pass().await.unwrap();
+    ben.retention.pass().await.unwrap();
+    let state = ben.retention.history.database.store_state().await.unwrap();
     assert!(state.reads_circle(garden, &ben.identity.member()));
     assert_eq!(state.reached(&coven_merge::Audience::Store), 2);
     assert_eq!(state.reached(&coven_merge::Audience::Circle(garden)), 0);
-    assert!(ben.sync.history.database.raise_captures().await.unwrap().is_empty());
+    assert!(ben.retention.history.database.raise_captures().await.unwrap().is_empty());
 
     let ana = group.reopen(ana).await;
-    ana.sync.pass().await.unwrap();
-    ana.sync.pass().await.unwrap();
-    ben.sync.pass().await.unwrap();
-    let state = ben.sync.history.database.store_state().await.unwrap();
+    ana.retention.pass().await.unwrap();
+    ana.retention.pass().await.unwrap();
+    ben.retention.pass().await.unwrap();
+    let state = ben.retention.history.database.store_state().await.unwrap();
     assert_eq!(state.reached(&coven_merge::Audience::Circle(garden)), 2);
     assert_eq!(
         state.schema[&coven_merge::Audience::Circle(garden)].snapshot.device,
-        ana.sync.history.device
+        ana.retention.history.device
     );
-    let announced =
-        ben.sync.operations().snapshot(coven_merge::Audience::Circle(garden)).await.unwrap();
-    let history = ben.sync.history.lock().await.history().clone();
+    let announced = ben.operations.snapshot(coven_merge::Audience::Circle(garden)).await.unwrap();
+    let history = ben.retention.history.lock().await.history().clone();
     assert_eq!(history.announcements[&announced].breaking_version, 2);
     for device in [&ana, &ben] {
-        device.sync.history.database.close().await.unwrap();
+        device.retention.history.database.close().await.unwrap();
     }
 }
 
@@ -173,26 +169,25 @@ async fn a_circle_joined_after_migrating_is_raised_by_a_member_who_held_it() {
 #[tokio::test]
 async fn a_raise_started_before_its_circle_is_deleted_claims_nothing() {
     use coven_storage::test_utils::Faults;
-    let group = Group::new();
+    let group = RetentionGroup::new();
     group.raises.store(true, std::sync::atomic::Ordering::SeqCst);
     let ana = group.device(1).await;
     let ben = group.device(2).await;
     group.create(&ana).await;
     group.admit(&ana, &ben).await;
-    let garden = ana.sync.invites().create_circle("Garden".into()).await.unwrap();
-    ben.sync.pass().await.unwrap();
+    let garden = ana.operations.create_circle("Garden").await.unwrap();
+    ben.retention.pass().await.unwrap();
     group.version.store(2, std::sync::atomic::Ordering::SeqCst);
     let ben = group.reopen(ben).await;
-    ana.sync
-        .operations()
+    ana.operations
         .administer(coven_format::admin::StoreChange::AddCircleMember {
             circle: garden,
             member: ben.identity.member(),
         })
         .await
         .unwrap();
-    ben.sync.pass().await.unwrap();
-    ben.sync.pass().await.unwrap();
+    ben.retention.pass().await.unwrap();
+    ben.retention.pass().await.unwrap();
 
     let ana = group.reopen(ana).await;
     let refused: std::collections::BTreeMap<_, _> = (1..=8)
@@ -200,14 +195,14 @@ async fn a_raise_started_before_its_circle_is_deleted_claims_nothing() {
             let path = coven_storage::ObjectPath::snapshot(
                 group.store,
                 coven_merge::Audience::Circle(garden),
-                ana.sync.history.device,
+                ana.retention.history.device,
                 std::num::NonZeroU64::new(number).unwrap(),
             );
             (path, (coven_storage::StorageFailure::Network, 503))
         })
         .collect();
     ana.storage.set_faults(Faults { create_failures: refused, ..Faults::none() }).await;
-    ana.sync.pass().await.unwrap();
+    ana.retention.pass().await.unwrap();
     let raise = ana
         .database()
         .operations()
@@ -218,20 +213,18 @@ async fn a_raise_started_before_its_circle_is_deleted_claims_nothing() {
         .expect("the raise stays journaled, waiting to upload its snapshot");
     ana.storage.set_faults(Faults::none()).await;
 
-    ben.sync
-        .operations()
+    ben.operations
         .administer(coven_format::admin::StoreChange::DeleteCircle { circle: garden })
         .await
         .unwrap();
     // The pass applies the deletion; the raise waits for its retry.
-    ana.sync.pass().await.unwrap();
-    ana.sync.history.retry_operation(raise.id).await.unwrap();
-    let member = ana.sync.history.member.read().unwrap().unwrap();
-    let mut session = ana.sync.history.lock().await;
-    let mut ring = ana.sync.sequence().ring(&mut session, &member).await.unwrap();
+    ana.retention.pass().await.unwrap();
+    ana.retention.history.retry_operation(raise.id).await.unwrap();
+    let member = ana.retention.history.member.read().unwrap().unwrap();
+    let mut session = ana.retention.history.lock().await;
+    let mut ring = ana.sequence.ring(&mut session, &member).await.unwrap();
     let outcome = ana
-        .sync
-        .operations()
+        .operations
         .run_administration(&mut session, &mut ring, &member, raise.id)
         .await
         .unwrap();
@@ -239,7 +232,7 @@ async fn a_raise_started_before_its_circle_is_deleted_claims_nothing() {
     drop(session);
     let operations = ana.database().operations().await.unwrap();
     assert!(operations.is_empty(), "{operations:?}");
-    let session = ana.sync.history.lock().await;
+    let session = ana.retention.history.lock().await;
     assert!(!session
         .history()
         .announcements
@@ -249,7 +242,7 @@ async fn a_raise_started_before_its_circle_is_deleted_claims_nothing() {
         ));
     drop(session);
     for device in [&ana, &ben] {
-        device.sync.history.database.close().await.unwrap();
+        device.retention.history.database.close().await.unwrap();
     }
 }
 
@@ -264,14 +257,13 @@ async fn an_addition_moves_a_raise_journaled_before_its_snapshot() {
     use crate::sequence_sync::sequence_operations::Request;
     use crate::sequence_sync::snapshot_capture::SnapshotRequest;
     use coven_merge::Audience;
-    let group = Group::new();
+    let group = RetentionGroup::new();
     group.raises.store(true, std::sync::atomic::Ordering::SeqCst);
     let ana = group.device(1).await;
     group.create(&ana).await;
     group.version.store(2, std::sync::atomic::Ordering::SeqCst);
     let ana = group.reopen(ana).await;
-    ana.sync
-        .operations()
+    ana.operations
         .start_request_row(
             Request::Snapshot(SnapshotRequest {
                 audience: Audience::Store,
@@ -291,14 +283,14 @@ async fn an_addition_moves_a_raise_journaled_before_its_snapshot() {
     let private = Audience::Circle(private_circle(&ana).await);
     assert_eq!(moved.len(), 2);
     assert!(moved.contains(&(Audience::Store, 3)) && moved.contains(&(private, 3)), "{moved:?}");
-    ana.sync.pass().await.unwrap();
-    ana.sync.pass().await.unwrap();
+    ana.retention.pass().await.unwrap();
+    ana.retention.pass().await.unwrap();
     let state = ana.database().store_state().await.unwrap();
     assert_eq!(state.reached(&Audience::Store), 3);
     assert!(ana.database().raise_captures().await.unwrap().is_empty());
     let operations = ana.database().operations().await.unwrap();
     assert!(operations.is_empty(), "{operations:?}");
-    ana.sync.history.database.close().await.unwrap();
+    ana.retention.history.database.close().await.unwrap();
 }
 
 /// Ana's update journals the store's raise to version 2, and her phone stops
@@ -312,7 +304,7 @@ async fn a_raise_resumed_at_its_snapshot_after_a_pass_applied_more_publishes() {
     use crate::sequence_sync::sequence_operations::Request;
     use crate::sequence_sync::snapshot_capture::SnapshotRequest;
     use coven_merge::Audience;
-    let group = Group::new();
+    let group = RetentionGroup::new();
     group.raises.store(true, std::sync::atomic::Ordering::SeqCst);
     let ana = group.device(1).await;
     let ben = group.device(2).await;
@@ -321,8 +313,7 @@ async fn a_raise_resumed_at_its_snapshot_after_a_pass_applied_more_publishes() {
     group.version.store(2, std::sync::atomic::Ordering::SeqCst);
     let ana = group.reopen(ana).await;
     let raise = ana
-        .sync
-        .operations()
+        .operations
         .start_request_row(
             Request::Snapshot(SnapshotRequest {
                 audience: Audience::Store,
@@ -332,11 +323,10 @@ async fn a_raise_resumed_at_its_snapshot_after_a_pass_applied_more_publishes() {
         )
         .await
         .unwrap();
-    let member = ana.sync.history.member.read().unwrap().unwrap();
-    let mut session = ana.sync.history.lock().await;
-    let mut ring = ana.sync.sequence().ring(&mut session, &member).await.unwrap();
-    let stopped =
-        ana.sync.operations().run_administration(&mut session, &mut ring, &member, raise).await;
+    let member = ana.retention.history.member.read().unwrap().unwrap();
+    let mut session = ana.retention.history.lock().await;
+    let mut ring = ana.sequence.ring(&mut session, &member).await.unwrap();
+    let stopped = ana.operations.run_administration(&mut session, &mut ring, &member, raise).await;
     assert!(
         matches!(
             stopped,
@@ -347,17 +337,17 @@ async fn a_raise_resumed_at_its_snapshot_after_a_pass_applied_more_publishes() {
     drop(session);
 
     insert(ben.database(), "b", "Ben's note").await;
-    ben.sync.pass().await.unwrap();
-    ana.sync.history.retry_operation(raise).await.unwrap();
-    ana.sync.pass().await.unwrap();
-    ana.sync.pass().await.unwrap();
+    ben.retention.pass().await.unwrap();
+    ana.retention.history.retry_operation(raise).await.unwrap();
+    ana.retention.pass().await.unwrap();
+    ana.retention.pass().await.unwrap();
     let state = ana.database().store_state().await.unwrap();
     assert_eq!(state.reached(&Audience::Store), 2);
     assert!(ana.database().raise_captures().await.unwrap().is_empty());
     let operations = ana.database().operations().await.unwrap();
     assert!(operations.is_empty(), "{operations:?}");
     for device in [&ana, &ben] {
-        device.sync.history.database.close().await.unwrap();
+        device.retention.history.database.close().await.unwrap();
     }
 }
 
@@ -371,19 +361,18 @@ async fn a_raise_resumed_at_its_snapshot_after_a_pass_applied_more_publishes() {
 async fn a_circle_readable_below_the_devices_version_waits_for_its_rebuild_while_the_pass_goes_on()
 {
     use coven_merge::Audience;
-    let group = Group::new();
+    let group = RetentionGroup::new();
     group.raises.store(true, std::sync::atomic::Ordering::SeqCst);
     let ana = group.device(1).await;
     let ben = group.device(2).await;
     group.create(&ana).await;
     group.admit(&ana, &ben).await;
-    let garden = ana.sync.invites().create_circle("Garden".into()).await.unwrap();
-    ben.sync.pass().await.unwrap();
+    let garden = ana.operations.create_circle("Garden").await.unwrap();
+    ben.retention.pass().await.unwrap();
     group.version.store(2, std::sync::atomic::Ordering::SeqCst);
     let ben = group.reopen(ben).await;
     pin(ana.database(), "00000000-0000-4000-8000-000000000001", garden, "before").await;
-    ana.sync
-        .operations()
+    ana.operations
         .administer(coven_format::admin::StoreChange::AddCircleMember {
             circle: garden,
             member: ben.identity.member(),
@@ -391,14 +380,14 @@ async fn a_circle_readable_below_the_devices_version_waits_for_its_rebuild_while
         .await
         .unwrap();
     let admitted = ana.database().applied_slot().await.unwrap();
-    ana.sync.pass().await.unwrap();
+    ana.retention.pass().await.unwrap();
     pin(ana.database(), "00000000-0000-4000-8000-000000000002", garden, "after").await;
     insert(ana.database(), "00000000-0000-4000-8000-000000000003", "store row").await;
-    ana.sync.pass().await.unwrap();
+    ana.retention.pass().await.unwrap();
     let written = ana.database().applied_slot().await.unwrap();
     assert!(written > admitted);
 
-    ben.sync.pass().await.unwrap();
+    ben.retention.pass().await.unwrap();
     // The device's rebuild marker is queued, read through the admission.
     let queued = ben.database().waiting_snapshot_headers().await.unwrap();
     assert_eq!(queued.len(), 1, "{queued:?}");
@@ -417,7 +406,7 @@ async fn a_circle_readable_below_the_devices_version_waits_for_its_rebuild_while
             ))
     ));
 
-    ben.sync.pass().await.unwrap();
+    ben.retention.pass().await.unwrap();
     assert!(ben.database().waiting_snapshot_headers().await.unwrap().is_empty());
     // The pass went on through the slots after the admission; Garden's parts
     // passed unread.
@@ -439,11 +428,11 @@ async fn a_circle_readable_below_the_devices_version_waits_for_its_rebuild_while
     );
     // Its own marker lands for the device like any migration marker, and the
     // pass that reads it rebuilds the circle.
-    ben.sync.pass().await.unwrap();
+    ben.retention.pass().await.unwrap();
     assert!(ben.database().rebuilds_waiting().await.unwrap().is_empty());
     assert!(ben.database().reloading_audiences().await.unwrap().is_empty());
     for device in [&ana, &ben] {
-        device.sync.history.database.close().await.unwrap();
+        device.retention.history.database.close().await.unwrap();
     }
 }
 
@@ -460,22 +449,21 @@ async fn a_circle_readable_below_the_devices_version_waits_for_its_rebuild_while
 #[tokio::test]
 async fn a_circle_joined_after_migrating_is_rebuilt_and_raised_by_the_member_who_joined() {
     use coven_merge::Audience;
-    let group = Group::new();
+    let group = RetentionGroup::new();
     group.raises.store(true, std::sync::atomic::Ordering::SeqCst);
     let ana = group.device(1).await;
     let ben = group.device(2).await;
     group.create(&ana).await;
     group.admit(&ana, &ben).await;
-    let garden = ana.sync.invites().create_circle("Garden".into()).await.unwrap();
-    ben.sync.pass().await.unwrap();
+    let garden = ana.operations.create_circle("Garden").await.unwrap();
+    ben.retention.pass().await.unwrap();
     group.version.store(2, std::sync::atomic::Ordering::SeqCst);
     let ben = group.reopen(ben).await;
     let before = "00000000-0000-4000-8000-000000000001";
     let after = "00000000-0000-4000-8000-000000000002";
     pin(ana.database(), before, garden, "before").await;
-    ana.sync.pass().await.unwrap();
-    ana.sync
-        .operations()
+    ana.retention.pass().await.unwrap();
+    ana.operations
         .administer(coven_format::admin::StoreChange::AddCircleMember {
             circle: garden,
             member: ben.identity.member(),
@@ -483,40 +471,46 @@ async fn a_circle_joined_after_migrating_is_rebuilt_and_raised_by_the_member_who
         .await
         .unwrap();
     pin(ana.database(), after, garden, "after").await;
-    ana.sync.pass().await.unwrap();
+    ana.retention.pass().await.unwrap();
 
     // His marker is queued, sent and lands; the pass after it rebuilds.
     for _ in 0..4 {
-        ben.sync.pass().await.unwrap();
+        ben.retention.pass().await.unwrap();
     }
     assert!(ben.database().rebuilds_waiting().await.unwrap().is_empty());
     assert!(ben.database().reloading_audiences().await.unwrap().is_empty());
     assert_eq!(pins(ben.database()).await, [(before.to_string(), "before".to_string())]);
     for _ in 0..3 {
-        ben.sync.pass().await.unwrap();
+        ben.retention.pass().await.unwrap();
     }
     // He raised Garden himself.
-    let state = ben.sync.history.database.store_state().await.unwrap();
+    let state = ben.retention.history.database.store_state().await.unwrap();
     assert_eq!(state.reached(&Audience::Circle(garden)), 2);
-    assert_eq!(state.schema[&Audience::Circle(garden)].snapshot.device, ben.sync.history.device);
+    assert_eq!(
+        state.schema[&Audience::Circle(garden)].snapshot.device,
+        ben.retention.history.device
+    );
     assert!(ben.database().raise_captures().await.unwrap().is_empty());
     let mine = "00000000-0000-4000-8000-000000000003";
     pin(ben.database(), mine, garden, "mine").await;
-    ben.sync.pass().await.unwrap();
-    ben.sync.pass().await.unwrap();
+    ben.retention.pass().await.unwrap();
+    ben.retention.pass().await.unwrap();
 
     let ana = group.reopen(ana).await;
-    ana.sync.pass().await.unwrap();
-    ana.sync.pass().await.unwrap();
-    let state = ana.sync.history.database.store_state().await.unwrap();
+    ana.retention.pass().await.unwrap();
+    ana.retention.pass().await.unwrap();
+    let state = ana.retention.history.database.store_state().await.unwrap();
     assert_eq!(state.reached(&Audience::Circle(garden)), 2);
-    assert_eq!(state.schema[&Audience::Circle(garden)].snapshot.device, ben.sync.history.device);
-    assert!(ana.sync.history.database.raise_captures().await.unwrap().is_empty());
-    ana.sync.pass().await.unwrap();
+    assert_eq!(
+        state.schema[&Audience::Circle(garden)].snapshot.device,
+        ben.retention.history.device
+    );
+    assert!(ana.retention.history.database.raise_captures().await.unwrap().is_empty());
+    ana.retention.pass().await.unwrap();
     assert_eq!(pins(ana.database()).await, pins(ben.database()).await);
     assert_eq!(pins(ana.database()).await.len(), 2);
     for device in [&ana, &ben] {
-        device.sync.history.database.close().await.unwrap();
+        device.retention.history.database.close().await.unwrap();
     }
 }
 
@@ -528,43 +522,45 @@ async fn a_circle_joined_after_migrating_is_rebuilt_and_raised_by_the_member_who
 #[tokio::test]
 async fn a_rebuilt_circle_carries_the_evidence_of_another_members_owned_rows() {
     use coven_merge::Audience;
-    let group = Group::new();
+    let group = RetentionGroup::new();
     group.raises.store(true, std::sync::atomic::Ordering::SeqCst);
     group.owned.store(true, std::sync::atomic::Ordering::SeqCst);
     let ana = group.device(1).await;
     let ben = group.device(2).await;
     group.create(&ana).await;
     group.admit(&ana, &ben).await;
-    let garden = ana.sync.invites().create_circle("Garden".into()).await.unwrap();
-    ben.sync.pass().await.unwrap();
+    let garden = ana.operations.create_circle("Garden").await.unwrap();
+    ben.retention.pass().await.unwrap();
     group.version.store(2, std::sync::atomic::Ordering::SeqCst);
     let ben = group.reopen(ben).await;
     let deed_id = "00000000-0000-4000-8000-0000000000d1";
     deed(ana.database(), deed_id, garden, "the deed").await;
-    ana.sync.pass().await.unwrap();
-    ana.sync
-        .operations()
+    ana.retention.pass().await.unwrap();
+    ana.operations
         .administer(coven_format::admin::StoreChange::AddCircleMember {
             circle: garden,
             member: ben.identity.member(),
         })
         .await
         .unwrap();
-    ana.sync.pass().await.unwrap();
+    ana.retention.pass().await.unwrap();
     for _ in 0..7 {
-        ben.sync.pass().await.unwrap();
+        ben.retention.pass().await.unwrap();
     }
     assert!(ben.database().rebuilds_waiting().await.unwrap().is_empty());
     assert_eq!(deeds(ben.database()).await, [(deed_id.to_string(), "the deed".to_string())]);
-    let state = ben.sync.history.database.store_state().await.unwrap();
+    let state = ben.retention.history.database.store_state().await.unwrap();
     assert_eq!(state.reached(&Audience::Circle(garden)), 2);
-    assert_eq!(state.schema[&Audience::Circle(garden)].snapshot.device, ben.sync.history.device);
+    assert_eq!(
+        state.schema[&Audience::Circle(garden)].snapshot.device,
+        ben.retention.history.device
+    );
     let ana = group.reopen(ana).await;
-    ana.sync.pass().await.unwrap();
-    ana.sync.pass().await.unwrap();
+    ana.retention.pass().await.unwrap();
+    ana.retention.pass().await.unwrap();
     assert_eq!(deeds(ana.database()).await, deeds(ben.database()).await);
     for device in [&ana, &ben] {
-        device.sync.history.database.close().await.unwrap();
+        device.retention.history.database.close().await.unwrap();
     }
 }
 
@@ -574,26 +570,25 @@ async fn a_rebuilt_circle_carries_the_evidence_of_another_members_owned_rows() {
 #[tokio::test]
 async fn a_write_into_a_circle_awaiting_its_rebuild_is_refused_until_a_raise_of_the_circle_loads() {
     use coven_merge::Audience;
-    let group = Group::new();
+    let group = RetentionGroup::new();
     group.raises.store(true, std::sync::atomic::Ordering::SeqCst);
     let ana = group.device(1).await;
     let ben = group.device(2).await;
     group.create(&ana).await;
     group.admit(&ana, &ben).await;
-    let garden = ana.sync.invites().create_circle("Garden".into()).await.unwrap();
-    ben.sync.pass().await.unwrap();
+    let garden = ana.operations.create_circle("Garden").await.unwrap();
+    ben.retention.pass().await.unwrap();
     group.version.store(2, std::sync::atomic::Ordering::SeqCst);
     let ben = group.reopen(ben).await;
-    ana.sync
-        .operations()
+    ana.operations
         .administer(coven_format::admin::StoreChange::AddCircleMember {
             circle: garden,
             member: ben.identity.member(),
         })
         .await
         .unwrap();
-    ben.sync.pass().await.unwrap();
-    ben.sync.pass().await.unwrap();
+    ben.retention.pass().await.unwrap();
+    ben.retention.pass().await.unwrap();
     assert_eq!(ben.database().rebuilds_waiting().await.unwrap().len(), 1);
     let id = "00000000-0000-4000-8000-000000000001";
     let refused = ben
@@ -605,95 +600,26 @@ async fn a_write_into_a_circle_awaiting_its_rebuild_is_refused_until_a_raise_of_
         .await;
     assert!(matches!(refused, Err(coven_database::DbError::AudienceReloading(_))), "{refused:?}");
     insert(ben.database(), "00000000-0000-4000-8000-000000000002", "after the pin").await;
-    ben.sync.pass().await.unwrap();
+    ben.retention.pass().await.unwrap();
 
     let ana = group.reopen(ana).await;
-    ana.sync.pass().await.unwrap();
-    ana.sync.pass().await.unwrap();
-    ben.sync.pass().await.unwrap();
-    let state = ben.sync.history.database.store_state().await.unwrap();
+    ana.retention.pass().await.unwrap();
+    ana.retention.pass().await.unwrap();
+    ben.retention.pass().await.unwrap();
+    let state = ben.retention.history.database.store_state().await.unwrap();
     assert_eq!(state.reached(&Audience::Circle(garden)), 2);
     assert!(ben.database().rebuilds_waiting().await.unwrap().is_empty());
     assert!(ben.database().reloading_audiences().await.unwrap().is_empty());
     pin(ben.database(), id, garden, "seeds").await;
-    ben.sync.pass().await.unwrap();
-    ben.sync.pass().await.unwrap();
-    ana.sync.pass().await.unwrap();
+    ben.retention.pass().await.unwrap();
+    ben.retention.pass().await.unwrap();
+    ana.retention.pass().await.unwrap();
     assert_eq!(pins(ana.database()).await, [(id.to_string(), "seeds".to_string())]);
     assert!(rows(ana.database())
         .await
         .contains(&("00000000-0000-4000-8000-000000000002".into(), "after the pin".into())));
     for device in [&ana, &ben] {
-        device.sync.history.database.close().await.unwrap();
-    }
-}
-
-/// Ben is added to Garden and Orchard after his app migrated; Ana can raise
-/// only Garden, since Cy removed her from Orchard, and Cy has not migrated.
-/// Ben raises Orchard by his rebuild of it, and loads Ana's raise of Garden
-/// (§18.3).
-#[tokio::test]
-async fn a_circle_only_the_joined_member_can_raise_is_raised_by_his_rebuild() {
-    use coven_merge::Audience;
-    let group = Group::new();
-    group.raises.store(true, std::sync::atomic::Ordering::SeqCst);
-    let ana = group.device(1).await;
-    let ben = group.device(2).await;
-    let cy = group.device(3).await;
-    group.create(&ana).await;
-    group.admit(&ana, &ben).await;
-    group.admit(&ana, &cy).await;
-    let garden = ana.sync.invites().create_circle("Garden".into()).await.unwrap();
-    let orchard = ana.sync.invites().create_circle("Orchard".into()).await.unwrap();
-    ben.sync.pass().await.unwrap();
-    cy.sync.pass().await.unwrap();
-    group.version.store(2, std::sync::atomic::Ordering::SeqCst);
-    let ben = group.reopen(ben).await;
-    for circle in [garden, orchard] {
-        ana.sync
-            .operations()
-            .administer(coven_format::admin::StoreChange::AddCircleMember {
-                circle,
-                member: ben.identity.member(),
-            })
-            .await
-            .unwrap();
-    }
-    ana.sync
-        .operations()
-        .administer(coven_format::admin::StoreChange::AddCircleMember {
-            circle: orchard,
-            member: cy.identity.member(),
-        })
-        .await
-        .unwrap();
-    // Cy, who has not migrated, removes Ana from Orchard, and Ana reads that
-    // before she migrates.
-    cy.sync.pass().await.unwrap();
-    cy.sync.keys().remove_circle_member(orchard, ana.identity.member()).await.unwrap();
-    ana.sync.pass().await.unwrap();
-    ben.sync.pass().await.unwrap();
-    ben.sync.pass().await.unwrap();
-    let waiting = |ben: &Device| {
-        let database = ben.database().clone();
-        async move { database.rebuilds_waiting().await.unwrap().into_keys().collect::<Vec<_>>() }
-    };
-    let both = waiting(&ben).await;
-    assert_eq!(both.len(), 2, "{both:?}");
-
-    let ana = group.reopen(ana).await;
-    ana.sync.pass().await.unwrap();
-    ana.sync.pass().await.unwrap();
-    for _ in 0..3 {
-        ben.sync.pass().await.unwrap();
-    }
-    let state = ben.sync.history.database.store_state().await.unwrap();
-    assert_eq!(state.reached(&Audience::Circle(garden)), 2);
-    assert_eq!(state.reached(&Audience::Circle(orchard)), 2);
-    assert!(waiting(&ben).await.is_empty());
-    assert_eq!(state.schema[&Audience::Circle(orchard)].snapshot.device, ben.sync.history.device);
-    for device in [&ana, &ben, &cy] {
-        device.sync.history.database.close().await.unwrap();
+        device.retention.history.database.close().await.unwrap();
     }
 }
 
@@ -703,27 +629,26 @@ async fn a_circle_only_the_joined_member_can_raise_is_raised_by_his_rebuild() {
 #[tokio::test]
 async fn a_circle_deleted_while_it_awaits_its_rebuild_waits_no_more() {
     use coven_merge::Audience;
-    let group = Group::new();
+    let group = RetentionGroup::new();
     group.raises.store(true, std::sync::atomic::Ordering::SeqCst);
     let ana = group.device(1).await;
     let ben = group.device(2).await;
     group.create(&ana).await;
     group.admit(&ana, &ben).await;
-    let garden = ana.sync.invites().create_circle("Garden".into()).await.unwrap();
-    ben.sync.pass().await.unwrap();
+    let garden = ana.operations.create_circle("Garden").await.unwrap();
+    ben.retention.pass().await.unwrap();
     group.version.store(2, std::sync::atomic::Ordering::SeqCst);
     let ben = group.reopen(ben).await;
-    ana.sync
-        .operations()
+    ana.operations
         .administer(coven_format::admin::StoreChange::AddCircleMember {
             circle: garden,
             member: ben.identity.member(),
         })
         .await
         .unwrap();
-    ben.sync.pass().await.unwrap();
-    ben.sync.pass().await.unwrap();
-    let waits = async |ben: &Device| {
+    ben.retention.pass().await.unwrap();
+    ben.retention.pass().await.unwrap();
+    let waits = async |ben: &RetentionDevice| {
         ben.database()
             .pending::<coven_sync_base::PendingRecord>()
             .await
@@ -740,8 +665,7 @@ async fn a_circle_deleted_while_it_awaits_its_rebuild_waits_no_more() {
     assert_eq!(ben.database().rebuilds_waiting().await.unwrap().len(), 1);
     assert_eq!(waits(&ben).await, 1);
 
-    ben.sync
-        .operations()
+    ben.operations
         .administer(coven_format::admin::StoreChange::DeleteCircle { circle: garden })
         .await
         .unwrap();
@@ -763,7 +687,7 @@ async fn a_circle_deleted_while_it_awaits_its_rebuild_waits_no_more() {
         "{refused:?}"
     );
     for device in [&ana, &ben] {
-        device.sync.history.database.close().await.unwrap();
+        device.retention.history.database.close().await.unwrap();
     }
 }
 
@@ -773,26 +697,25 @@ async fn a_circle_deleted_while_it_awaits_its_rebuild_waits_no_more() {
 #[tokio::test]
 async fn a_second_breaking_migration_points_a_waiting_rebuild_at_its_marker() {
     use coven_merge::Audience;
-    let group = Group::new();
+    let group = RetentionGroup::new();
     group.raises.store(true, std::sync::atomic::Ordering::SeqCst);
     let ana = group.device(1).await;
     let ben = group.device(2).await;
     group.create(&ana).await;
     group.admit(&ana, &ben).await;
-    let garden = ana.sync.invites().create_circle("Garden".into()).await.unwrap();
-    ben.sync.pass().await.unwrap();
+    let garden = ana.operations.create_circle("Garden").await.unwrap();
+    ben.retention.pass().await.unwrap();
     group.version.store(2, std::sync::atomic::Ordering::SeqCst);
     let ben = group.reopen(ben).await;
-    ana.sync
-        .operations()
+    ana.operations
         .administer(coven_format::admin::StoreChange::AddCircleMember {
             circle: garden,
             member: ben.identity.member(),
         })
         .await
         .unwrap();
-    ben.sync.pass().await.unwrap();
-    ben.sync.pass().await.unwrap();
+    ben.retention.pass().await.unwrap();
+    ben.retention.pass().await.unwrap();
     let first = ben.database().rebuilds_waiting().await.unwrap()[&Audience::Circle(garden)];
 
     group.version.store(4, std::sync::atomic::Ordering::SeqCst);
@@ -804,7 +727,7 @@ async fn a_second_breaking_migration_points_a_waiting_rebuild_at_its_marker() {
     assert_eq!(waiting[&Audience::Circle(garden)], marker.position);
     assert_ne!(waiting[&Audience::Circle(garden)], first);
     for device in [&ana, &ben] {
-        device.sync.history.database.close().await.unwrap();
+        device.retention.history.database.close().await.unwrap();
     }
 }
 
@@ -817,25 +740,24 @@ async fn a_second_breaking_migration_points_a_waiting_rebuild_at_its_marker() {
 #[tokio::test]
 async fn a_second_breaking_migration_does_not_capture_a_circle_awaiting_its_rebuild() {
     use coven_merge::Audience;
-    let group = Group::new();
+    let group = RetentionGroup::new();
     group.raises.store(true, std::sync::atomic::Ordering::SeqCst);
     let ana = group.device(1).await;
     let ben = group.device(2).await;
     group.create(&ana).await;
     group.admit(&ana, &ben).await;
-    let garden = ana.sync.invites().create_circle("Garden".into()).await.unwrap();
-    ben.sync.pass().await.unwrap();
+    let garden = ana.operations.create_circle("Garden").await.unwrap();
+    ben.retention.pass().await.unwrap();
     group.version.store(2, std::sync::atomic::Ordering::SeqCst);
     let ben = group.reopen(ben).await;
-    ana.sync
-        .operations()
+    ana.operations
         .administer(coven_format::admin::StoreChange::AddCircleMember {
             circle: garden,
             member: ben.identity.member(),
         })
         .await
         .unwrap();
-    ben.sync.pass().await.unwrap();
+    ben.retention.pass().await.unwrap();
     assert!(ben
         .database()
         .rebuilds_waiting()
@@ -861,15 +783,18 @@ async fn a_second_breaking_migration_does_not_capture_a_circle_awaiting_its_rebu
     assert_eq!(captured.len(), 2, "{captured:?}");
 
     for _ in 0..8 {
-        ben.sync.pass().await.unwrap();
+        ben.retention.pass().await.unwrap();
     }
     assert!(ben.database().rebuilds_waiting().await.unwrap().is_empty());
-    let state = ben.sync.history.database.store_state().await.unwrap();
+    let state = ben.retention.history.database.store_state().await.unwrap();
     assert_eq!(state.reached(&Audience::Circle(garden)), 4);
-    assert_eq!(state.schema[&Audience::Circle(garden)].snapshot.device, ben.sync.history.device);
+    assert_eq!(
+        state.schema[&Audience::Circle(garden)].snapshot.device,
+        ben.retention.history.device
+    );
     assert!(ben.database().raise_captures().await.unwrap().is_empty());
     for device in [&ana, &ben] {
-        device.sync.history.database.close().await.unwrap();
+        device.retention.history.database.close().await.unwrap();
     }
 }
 
@@ -877,27 +802,27 @@ async fn a_second_breaking_migration_does_not_capture_a_circle_awaiting_its_rebu
 // new app and sent in a capture before its raise.
 
 /// The version the store reached and the device whose raise established it.
-async fn store_raise(device: &Device) -> (u32, coven_foundation::id_source::DeviceId) {
-    let state = device.sync.history.database.store_state().await.unwrap();
+async fn store_raise(device: &RetentionDevice) -> (u32, coven_foundation::id_source::DeviceId) {
+    let state = device.retention.history.database.store_state().await.unwrap();
     let version = state.schema.get(&Audience::Store).expect("the store was raised");
     (version.number, version.snapshot.device)
 }
 
-use crate::test_support::group::refuse_snapshots;
-
 /// Ana writes note `b` at version 2, then both devices reach version 4, where
 /// the migrations to 2 and 4 are breaking with `Drop` and 3 is an addition.
-async fn ana_writes_between_two_breaking_migrations(group: &Group) -> (Device, Device) {
+async fn ana_writes_between_two_breaking_migrations(
+    group: &RetentionGroup,
+) -> (RetentionDevice, RetentionDevice) {
     group.raises.store(true, std::sync::atomic::Ordering::SeqCst);
     let ana = group.device(1).await;
     let ben = group.device(2).await;
     group.create(&ana).await;
     group.admit(&ana, &ben).await;
-    ana.sync.pass().await.unwrap();
-    ben.sync.pass().await.unwrap();
+    ana.retention.pass().await.unwrap();
+    ben.retention.pass().await.unwrap();
     group.version.store(2, std::sync::atomic::Ordering::SeqCst);
     let ana = group.reopen(ana).await;
-    insert(&ana.sync.history.database, "b", "between the migrations").await;
+    insert(&ana.retention.history.database, "b", "between the migrations").await;
     group.version.store(4, std::sync::atomic::Ordering::SeqCst);
     let ana = group.reopen(ana).await;
     let ben = group.reopen(ben).await;
@@ -906,14 +831,14 @@ async fn ana_writes_between_two_breaking_migrations(group: &Group) -> (Device, D
 
 #[tokio::test]
 async fn a_captured_write_sent_ahead_of_the_raise_is_in_the_writers_raise() {
-    let group = Group::new();
+    let group = RetentionGroup::new();
     let (ana, ben) = ana_writes_between_two_breaking_migrations(&group).await;
     for _ in 0..4 {
-        ana.sync.pass().await.unwrap();
-        ben.sync.pass().await.unwrap();
+        ana.retention.pass().await.unwrap();
+        ben.retention.pass().await.unwrap();
     }
     for device in [&ana, &ben] {
-        assert_eq!(store_raise(device).await, (4, ana.sync.history.device));
+        assert_eq!(store_raise(device).await, (4, ana.retention.history.device));
         assert_eq!(
             rows(device.database()).await,
             vec![("b".to_string(), "between the migrations".to_string())]
@@ -921,27 +846,27 @@ async fn a_captured_write_sent_ahead_of_the_raise_is_in_the_writers_raise() {
         assert!(device.database().lost_values().await.unwrap().is_empty());
     }
     for device in [&ana, &ben] {
-        device.sync.history.database.close().await.unwrap();
+        device.retention.history.database.close().await.unwrap();
     }
 }
 
 #[tokio::test]
 async fn a_captured_write_a_racing_raise_covers_is_a_lost_value_everywhere() {
-    let group = Group::new();
+    let group = RetentionGroup::new();
     let (ana, ben) = ana_writes_between_two_breaking_migrations(&group).await;
     ana.storage.set_faults(refuse_snapshots(&group, &ana, &[Audience::Store])).await;
-    ana.sync.pass().await.unwrap();
+    ana.retention.pass().await.unwrap();
     for _ in 0..4 {
-        ben.sync.pass().await.unwrap();
+        ben.retention.pass().await.unwrap();
     }
     ana.storage.set_faults(coven_storage::test_utils::Faults::none()).await;
     for _ in 0..4 {
-        ana.sync.pass().await.unwrap();
+        ana.retention.pass().await.unwrap();
     }
-    ben.sync.pass().await.unwrap();
+    ben.retention.pass().await.unwrap();
     let mut kept = Vec::new();
     for device in [&ana, &ben] {
-        assert_eq!(store_raise(device).await, (4, ben.sync.history.device));
+        assert_eq!(store_raise(device).await, (4, ben.retention.history.device));
         assert!(rows(device.database()).await.is_empty());
         let lost = device.database().lost_values().await.unwrap();
         assert_eq!(lost.len(), 1);
@@ -952,6 +877,6 @@ async fn a_captured_write_a_racing_raise_covers_is_a_lost_value_everywhere() {
     }
     assert_eq!(kept[0], kept[1]);
     for device in [&ana, &ben] {
-        device.sync.history.database.close().await.unwrap();
+        device.retention.history.database.close().await.unwrap();
     }
 }

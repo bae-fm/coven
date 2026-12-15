@@ -1,4 +1,4 @@
-use crate::sequence_sync::tests::*;
+use crate::test_support::retention::*;
 use coven_database::DbError;
 use coven_format::admin::StoreChange;
 use coven_foundation::clock::HANG_GUARD;
@@ -6,14 +6,13 @@ use coven_foundation::files::FileLease;
 use coven_storage::{ObjectPath, Storage};
 
 /// Ana's store on S3 with Ben admitted, then removed: his key still works.
-async fn removed_fixture() -> (Group, Device, Device) {
-    let group = Group::new();
+async fn removed_fixture() -> (RetentionGroup, RetentionDevice, RetentionDevice) {
+    let group = RetentionGroup::new();
     let ana = group.device(1).await;
     let ben = group.device(2).await;
     group.create(&ana).await;
     group.admit(&ana, &ben).await;
-    ana.sync
-        .operations()
+    ana.operations
         .administer(StoreChange::RemoveMember { member: ben.identity.member() })
         .await
         .unwrap();
@@ -23,15 +22,14 @@ async fn removed_fixture() -> (Group, Device, Device) {
 /// One listing of `uploader`'s folder the way a pass or the app's cleanup
 /// takes it, completing or failing.
 async fn scan(
-    ana: &Device,
+    ana: &RetentionDevice,
     uploader: coven_foundation::id_source::DeviceId,
     listing: super::Listing,
     completes: bool,
 ) {
     use coven_storage::{test_utils::Faults, StorageFailure};
-    let history = ana.sync.history.lock().await.history().clone();
-    let scans =
-        ana.sync.retention().uploader_scans(&history, &[uploader].into(), listing).await.unwrap();
+    let history = ana.retention.history.lock().await.history().clone();
+    let scans = ana.retention.uploader_scans(&history, &[uploader].into(), listing).await.unwrap();
     let attempted = !scans.is_empty();
     ana.storage
         .set_faults(Faults {
@@ -40,13 +38,13 @@ async fn scan(
             ..Faults::none()
         })
         .await;
-    let result = ana.sync.retention().scan_uploaders(scans).await;
+    let result = ana.retention.scan_uploaders(scans).await;
     assert_eq!(result.is_ok(), !attempted || completes, "{result:?}");
     ana.storage.set_faults(Faults::none()).await;
 }
 
 async fn scan_paths(
-    ana: &Device,
+    ana: &RetentionDevice,
     uploader: coven_foundation::id_source::DeviceId,
 ) -> serde_json::Value {
     match ana.database().file_scan(uploader).await.unwrap() {
@@ -68,7 +66,8 @@ async fn scan_paths(
 #[tokio::test]
 async fn a_removed_uploader_is_listed_once_at_its_removal() {
     let (group, ana, ben) = removed_fixture().await;
-    let prefix = coven_storage::ObjectPrefix::device_files(group.store, ben.sync.history.device);
+    let prefix =
+        coven_storage::ObjectPrefix::device_files(group.store, ben.retention.history.device);
     let listings = || {
         ana.storage
             .request_trace()
@@ -79,12 +78,12 @@ async fn a_removed_uploader_is_listed_once_at_its_removal() {
             })
             .count()
     };
-    ana.sync.pass().await.unwrap();
-    assert!(ana.database().file_scan(ben.sync.history.device).await.unwrap().is_some());
+    ana.retention.pass().await.unwrap();
+    assert!(ana.database().file_scan(ben.retention.history.device).await.unwrap().is_some());
     assert_eq!(listings(), 1);
-    ana.sync.pass().await.unwrap();
+    ana.retention.pass().await.unwrap();
     assert_eq!(listings(), 1);
-    ana.sync.retention().clean_up_gone_devices_files().await.unwrap();
+    ana.retention.clean_up_gone_devices_files().await.unwrap();
     assert_eq!(listings(), 2);
     ana.database().close().await.unwrap();
     ben.database().close().await.unwrap();
@@ -124,7 +123,7 @@ async fn io_differential_file_scan() {
                     .create(
                         &ObjectPath::file(
                             group.store,
-                            ben.sync.history.device,
+                            ben.retention.history.device,
                             coven_foundation::id_source::ObjectId(uuid::Uuid::from_u128(
                                 file.as_u64().unwrap().into(),
                             )),
@@ -135,12 +134,12 @@ async fn io_differential_file_scan() {
                     .unwrap();
             } else if let Some(completes) = event.get("pass") {
                 let completes = completes.as_bool().unwrap();
-                scan(&ana, ben.sync.history.device, super::Listing::AtStop, completes).await;
+                scan(&ana, ben.retention.history.device, super::Listing::AtStop, completes).await;
             } else {
                 let completes = event["clean_up"].as_bool().unwrap();
-                scan(&ana, ben.sync.history.device, super::Listing::Every, completes).await;
+                scan(&ana, ben.retention.history.device, super::Listing::Every, completes).await;
             }
-            observed.push(scan_paths(&ana, ben.sync.history.device).await);
+            observed.push(scan_paths(&ana, ben.retention.history.device).await);
         }
         inputs.push(json!({"check":"file_scan","events":events}));
         actual.push(json!(observed));
@@ -152,7 +151,7 @@ async fn io_differential_file_scan() {
 
 /// One device for each of `seeds`, whose app keeps notes and a table of
 /// recordings that reference user files.
-async fn file_devices(group: &Group, seeds: &[u8]) -> Vec<Device> {
+async fn file_devices(group: &RetentionGroup, seeds: &[u8]) -> Vec<RetentionDevice> {
     use coven_database::{
         DatabaseBuilder, FileColumn, Migration, Namespace, Provenance, RowIdentity, SyncedTable,
     };
@@ -196,7 +195,7 @@ async fn file_devices(group: &Group, seeds: &[u8]) -> Vec<Device> {
 #[tokio::test]
 async fn stalled_pin_downloads_leave_sequence_passes_free() {
     use coven_database::{FilePlace, PinProgress};
-    let group = Group::new();
+    let group = RetentionGroup::new();
     let devices = file_devices(&group, &[1, 2]).await;
     let ana = &devices[0];
     let ben = &devices[1];
@@ -244,7 +243,7 @@ async fn stalled_pin_downloads_leave_sequence_passes_free() {
     });
     tokio::time::timeout(HANG_GUARD, observed).await.unwrap().unwrap();
     // The pass completes while the file's one download waits.
-    let pass = tokio::time::timeout(HANG_GUARD, ana.sync.pass())
+    let pass = tokio::time::timeout(HANG_GUARD, ana.retention.pass())
         .await
         .expect("a held file must not hold a sequence pass");
     assert!(matches!(pass.unwrap(), coven_sync_base::SequenceStatus::Synced { .. }));
@@ -252,8 +251,8 @@ async fn stalled_pin_downloads_leave_sequence_passes_free() {
     assert!(!kept().await);
     let applied = ana.database().applied_slot().await.unwrap();
     insert(ben.database(), "later", "arrived while the file waited").await;
-    ben.sync.pass().await.unwrap();
-    let pass = tokio::time::timeout(HANG_GUARD, ana.sync.pass())
+    ben.retention.pass().await.unwrap();
+    let pass = tokio::time::timeout(HANG_GUARD, ana.retention.pass())
         .await
         .expect("later slots must apply while the file waits")
         .unwrap();
@@ -286,7 +285,7 @@ async fn a_pass_sends_its_writes_while_their_file_upload_is_held() {
         RowIdentity, SyncedTable,
     };
     use coven_foundation::id_source::{IdSource, MemberId};
-    let group = Group::new();
+    let group = RetentionGroup::new();
     let (temp, directory) = group.directory();
     let database = DatabaseBuilder::new(directory, coven_database::test_utils::BUILD)
         .synced_tables(vec![
@@ -313,7 +312,7 @@ async fn a_pass_sends_its_writes_while_their_file_upload_is_held() {
     let (resume, held) = tokio::sync::oneshot::channel();
     ana.storage
         .hold_next_creation(
-            coven_storage::ObjectPrefix::device_files(group.store, ana.sync.history.device),
+            coven_storage::ObjectPrefix::device_files(group.store, ana.retention.history.device),
             started,
             held,
         )
@@ -330,7 +329,7 @@ async fn a_pass_sends_its_writes_while_their_file_upload_is_held() {
         .await
         .unwrap();
     observed.await.unwrap();
-    let row = |ana: &Device| {
+    let row = |ana: &RetentionDevice| {
         let database = ana.database().clone();
         async move {
             database
@@ -345,7 +344,7 @@ async fn a_pass_sends_its_writes_while_their_file_upload_is_held() {
     };
     let before = row(&ana).await;
     let slot = ana.database().applied_slot().await.unwrap();
-    ana.sync.pass().await.unwrap();
+    ana.retention.pass().await.unwrap();
     assert_eq!(
         ana.database().applied_slot().await.unwrap(),
         slot + 1,
@@ -363,7 +362,7 @@ async fn a_pass_sends_its_writes_while_their_file_upload_is_held() {
         FilePlace::Cloud { .. }
     ));
     assert_eq!(row(&ana).await, before, "the completion leaves the app's row as it was");
-    ana.sync.pass().await.unwrap();
+    ana.retention.pass().await.unwrap();
     assert_eq!(ana.database().applied_slot().await.unwrap(), slot + 2, "the switch is sent");
     assert!(ana.database().test_queued_writes().await.unwrap().is_empty());
     ana.files().close().await;
@@ -372,7 +371,10 @@ async fn a_pass_sends_its_writes_while_their_file_upload_is_held() {
 
 /// Ana stored a recording's file and then deleted its row; returns the
 /// file's object path.
-async fn stored_file_whose_row_was_deleted(group: &Group, ana: &Device) -> ObjectPath {
+async fn stored_file_whose_row_was_deleted(
+    group: &RetentionGroup,
+    ana: &RetentionDevice,
+) -> ObjectPath {
     use coven_database::FilePlace;
     let originals = tempfile::tempdir().unwrap();
     let path = originals.path().join("recording");
@@ -395,7 +397,7 @@ async fn stored_file_whose_row_was_deleted(group: &Group, ana: &Device) -> Objec
         panic!("the upload stored the file");
     };
     let object = location.path(group.store);
-    ana.sync.pass().await.unwrap();
+    ana.retention.pass().await.unwrap();
     ana.database()
         .write(|sql| {
             sql.execute("DELETE FROM files", [])?;
@@ -403,7 +405,7 @@ async fn stored_file_whose_row_was_deleted(group: &Group, ana: &Device) -> Objec
         })
         .await
         .unwrap();
-    ana.sync.pass().await.unwrap();
+    ana.retention.pass().await.unwrap();
     object
 }
 
@@ -411,13 +413,13 @@ async fn stored_file_whose_row_was_deleted(group: &Group, ana: &Device) -> Objec
 /// that leaves the file out has passed grace and the floor has deleted the
 /// slots that named it, nothing refers to the stored file: the next passes
 /// would delete it. Returns the group, Ana and the file's object path.
-async fn ana_with_an_unreferenced_stored_file() -> (Group, Device, ObjectPath) {
-    let group = Group::new();
+async fn ana_with_an_unreferenced_stored_file() -> (RetentionGroup, RetentionDevice, ObjectPath) {
+    let group = RetentionGroup::new();
     let mut devices = file_devices(&group, &[1]).await;
     let ana = devices.remove(0);
     group.create(&ana).await;
     let object = stored_file_whose_row_was_deleted(&group, &ana).await;
-    ana.sync.operations().snapshot(coven_merge::Audience::Store).await.unwrap();
+    ana.operations.snapshot(coven_merge::Audience::Store).await.unwrap();
     group
         .clock
         .set(std::time::UNIX_EPOCH + coven_sync_base::GRACE + std::time::Duration::from_secs(1));
@@ -438,7 +440,7 @@ async fn a_refused_file_deletion_keeps_the_file_and_stays_visible() {
         })
         .await;
     for _ in 0..3 {
-        ana.sync.pass().await.unwrap();
+        ana.retention.pass().await.unwrap();
     }
     assert!(group.storage.status(&object).await.unwrap().is_some(), "the refused file stays");
     let operation = ana
@@ -461,7 +463,7 @@ async fn a_refused_file_deletion_keeps_the_file_and_stays_visible() {
         coven_sync_base::PendingReason::Storage { failure: StorageFailure::PermissionDenied, .. }
     ));
     ana.storage.set_faults(Faults::none()).await;
-    ana.sync.history.retry_pending_operation(operation).await.unwrap();
+    ana.retention.retry_pending_operation(operation).await.unwrap();
     assert!(group.storage.status(&object).await.unwrap().is_none(), "the file is deleted");
     assert!(ana.database().operation(operation).await.unwrap().is_none());
     ana.files().close().await;
@@ -487,7 +489,7 @@ async fn a_snapshot_staged_for_file_deletion_damaged_here_is_not_refused() {
                 .await
                 .unwrap();
         }
-        ana.sync.pass().await.unwrap();
+        ana.retention.pass().await.unwrap();
         assert!(group.storage.status(&object).await.unwrap().is_some(), "the file stays");
         let operation = ana
             .database()
@@ -509,7 +511,7 @@ async fn a_snapshot_staged_for_file_deletion_damaged_here_is_not_refused() {
             coven_sync_base::PendingReason::Failed(coven_sync_base::LocalFailure::Database),
             "{finishing}: {pending:?}"
         );
-        ana.sync.history.retry_pending_operation(operation).await.unwrap();
+        ana.retention.retry_pending_operation(operation).await.unwrap();
         assert!(group.storage.status(&object).await.unwrap().is_none(), "the file is deleted");
         assert!(ana.database().operation(operation).await.unwrap().is_none());
         ana.files().close().await;
@@ -526,7 +528,7 @@ async fn a_snapshot_damaged_here_is_not_refused_when_removing_its_staging_fails(
     let (group, ana, object) = ana_with_an_unreferenced_stored_file().await;
     ana.database().damage_next_staged_read(coven_database::StagedDamage::Record).await.unwrap();
     ana.database().fail_next_staging_removal().await.unwrap();
-    ana.sync.pass().await.unwrap();
+    ana.retention.pass().await.unwrap();
     assert!(group.storage.status(&object).await.unwrap().is_some(), "the file stays");
     let operation = ana
         .database()
@@ -552,7 +554,7 @@ async fn a_snapshot_damaged_here_is_not_refused_when_removing_its_staging_fails(
         },
         "{pending:?}"
     );
-    ana.sync.history.retry_pending_operation(operation).await.unwrap();
+    ana.retention.retry_pending_operation(operation).await.unwrap();
     assert!(group.storage.status(&object).await.unwrap().is_none(), "the file is deleted");
     ana.files().close().await;
     ana.database().close().await.unwrap();
@@ -567,13 +569,13 @@ async fn file_deletion_reads_the_snapshots_the_floor_names_and_lists_no_snapshot
     let (group, ana, object) = ana_with_an_unreferenced_stored_file().await;
     let snapshots = coven_storage::ObjectPrefix::snapshots(group.store);
     let announced = {
-        let session = ana.sync.history.lock().await;
+        let session = ana.retention.history.lock().await;
         let (_, announcement) = session.history().announcements.last_key_value().unwrap();
         coven_sync_objects::snapshot_object::path(group.store, &announcement.snapshot).unwrap()
     };
     let before = ana.storage.request_trace().len();
     for _ in 0..3 {
-        ana.sync.pass().await.unwrap();
+        ana.retention.pass().await.unwrap();
     }
     assert!(group.storage.status(&object).await.unwrap().is_none(), "the file is deleted");
     let trace = ana.storage.request_trace().split_off(before);
@@ -597,29 +599,28 @@ async fn file_deletion_reads_the_snapshots_the_floor_names_and_lists_no_snapshot
 #[tokio::test]
 async fn removing_a_member_lists_the_folder_of_each_of_their_devices() {
     use coven_foundation::id_source::ObjectId;
-    let group = Group::new();
+    let group = RetentionGroup::new();
     let ana = group.device(1).await;
     let ben = group.device(2).await;
     group.create(&ana).await;
     group.admit(&ana, &ben).await;
     let laptop = group.laptop(&ben).await;
-    ana.sync.pass().await.unwrap();
+    ana.retention.pass().await.unwrap();
     let mut orphans = Vec::new();
     for (n, device) in [&ben, &laptop].into_iter().enumerate() {
         let orphan = ObjectPath::file(
             group.store,
-            device.sync.history.device,
+            device.retention.history.device,
             ObjectId(uuid::Uuid::from_u128(n as u128 + 100)),
         );
         group.storage.create(&orphan, b"never named").await.unwrap();
         orphans.push(orphan);
     }
-    ana.sync
-        .operations()
+    ana.operations
         .administer(StoreChange::RemoveMember { member: ben.identity.member() })
         .await
         .unwrap();
-    ana.sync.pass().await.unwrap();
+    ana.retention.pass().await.unwrap();
     for orphan in &orphans {
         assert!(group.storage.status(orphan).await.unwrap().is_none(), "{orphan:?} stays");
     }
@@ -635,33 +636,32 @@ async fn removing_a_member_lists_the_folder_of_each_of_their_devices() {
 #[tokio::test]
 async fn unreadable_evidence_keeps_a_file_and_an_unchanged_pass_reads_it_no_more() {
     use coven_storage::test_utils::MemoryRequest;
-    let group = Group::new();
+    let group = RetentionGroup::new();
     let devices = file_devices(&group, &[1, 2]).await;
     let (ana, ben) = (&devices[0], &devices[1]);
     group.create(ana).await;
     group.admit(ana, ben).await;
     let object = stored_file_whose_row_was_deleted(&group, ana).await;
     // Ben reads Ana's deletion and publishes a write that read through it.
-    ben.sync.pass().await.unwrap();
+    ben.retention.pass().await.unwrap();
     insert(ben.database(), "note", "written after the deletion").await;
-    ben.sync.pass().await.unwrap();
-    let gifts = ben.sync.invites().create_circle("Gifts".into()).await.unwrap();
-    let announced =
-        ben.sync.operations().snapshot(coven_merge::Audience::Circle(gifts)).await.unwrap();
-    ana.sync.pass().await.unwrap();
-    ana.sync.operations().snapshot(coven_merge::Audience::Store).await.unwrap();
+    ben.retention.pass().await.unwrap();
+    let gifts = ben.operations.create_circle("Gifts").await.unwrap();
+    let announced = ben.operations.snapshot(coven_merge::Audience::Circle(gifts)).await.unwrap();
+    ana.retention.pass().await.unwrap();
+    ana.operations.snapshot(coven_merge::Audience::Store).await.unwrap();
     group
         .clock
         .set(std::time::UNIX_EPOCH + coven_sync_base::GRACE + std::time::Duration::from_secs(1));
     let gifts_body = {
-        let session = ana.sync.history.lock().await;
+        let session = ana.retention.history.lock().await;
         coven_sync_objects::snapshot_object::path(
             group.store,
             &session.history().announcements[&announced].snapshot,
         )
         .unwrap()
     };
-    let reads = |ana: &Device| {
+    let reads = |ana: &RetentionDevice| {
         ana.storage
             .request_trace()
             .iter()
@@ -671,7 +671,7 @@ async fn unreadable_evidence_keeps_a_file_and_an_unchanged_pass_reads_it_no_more
             .count()
     };
     for _ in 0..3 {
-        ana.sync.pass().await.unwrap();
+        ana.retention.pass().await.unwrap();
     }
     assert!(group.storage.status(&object).await.unwrap().is_some(), "unreadable evidence keeps it");
     let operation = ana
@@ -694,28 +694,27 @@ async fn unreadable_evidence_keeps_a_file_and_an_unchanged_pass_reads_it_no_more
         "{pending:?}"
     );
     let before = reads(ana);
-    ana.sync.pass().await.unwrap();
-    ana.sync.pass().await.unwrap();
+    ana.retention.pass().await.unwrap();
+    ana.retention.pass().await.unwrap();
     assert_eq!(reads(ana), before, "an unchanged pass reads the snapshot no more");
 
     // Ben adds Ana to Gifts with no pass since the clock moved: his next
     // pass announces a newer Gifts snapshot and writes a floor naming it,
     // past the addition Ana's reload of Gifts targets.
-    ben.sync
-        .operations()
+    ben.operations
         .administer(StoreChange::AddCircleMember { circle: gifts, member: ana.identity.member() })
         .await
         .unwrap();
     for _ in 0..8 {
-        ben.sync.pass().await.unwrap();
-        ana.sync.pass().await.unwrap();
+        ben.retention.pass().await.unwrap();
+        ana.retention.pass().await.unwrap();
     }
     // Ana's reload of Gifts restarts what every other device must have
     // seen, so Ben writes again before the deletion is settled.
     insert(ben.database(), "later", "written after Ana joined Gifts").await;
     for _ in 0..3 {
-        ben.sync.pass().await.unwrap();
-        ana.sync.pass().await.unwrap();
+        ben.retention.pass().await.unwrap();
+        ana.retention.pass().await.unwrap();
     }
     assert!(group.storage.status(&object).await.unwrap().is_none(), "the file is deleted");
     assert!(ana.database().pending::<coven_sync_base::PendingRecord>().await.unwrap().is_empty());
@@ -733,7 +732,7 @@ async fn unreadable_evidence_keeps_a_file_and_an_unchanged_pass_reads_it_no_more
 async fn stored_objects_never_hold_a_files_key_hashes_or_path() {
     use coven_crypto::ContentHasher;
     use coven_database::FilePlace;
-    let group = Group::new();
+    let group = RetentionGroup::new();
     let devices = file_devices(&group, &[1, 2]).await;
     let (ana, ben) = (&devices[0], &devices[1]);
     group.create(ana).await;
@@ -756,9 +755,9 @@ async fn stored_objects_never_hold_a_files_key_hashes_or_path() {
         .await
         .unwrap();
     ana.files().retry_uploads_now().await.unwrap();
-    ana.sync.pass().await.unwrap();
-    ben.sync.pass().await.unwrap();
-    ana.sync.operations().snapshot(coven_merge::Audience::Store).await.unwrap();
+    ana.retention.pass().await.unwrap();
+    ben.retention.pass().await.unwrap();
+    ana.operations.snapshot(coven_merge::Audience::Store).await.unwrap();
     let file = ana.database().file_ref(staged).await.unwrap();
     let FilePlace::Cloud { location, .. } = file.place() else {
         panic!("the upload stored the file");
@@ -832,7 +831,7 @@ async fn stored_objects_never_hold_a_files_key_hashes_or_path() {
 #[tokio::test]
 async fn deleting_stored_files_waits_for_an_unfinished_snapshot() {
     use coven_storage::{test_utils::Faults, StorageFailure};
-    let group = Group::new();
+    let group = RetentionGroup::new();
     let ana = group.device(1).await;
     group.create(&ana).await;
     let next = ana.database().applied_slot().await.unwrap() + 1;
@@ -844,16 +843,16 @@ async fn deleting_stored_files_waits_for_an_unfinished_snapshot() {
             ..Faults::none()
         })
         .await;
-    assert!(ana.sync.operations().snapshot(coven_merge::Audience::Store).await.is_err());
+    assert!(ana.operations.snapshot(coven_merge::Audience::Store).await.is_err());
     group.storage.set_faults(Faults::none()).await;
     let snapshot = ana.database().operations().await.unwrap()[0].id;
-    let refused = ana.sync.retention().clean_up_gone_devices_files().await;
+    let refused = ana.retention.clean_up_gone_devices_files().await;
     assert!(
         matches!(&refused, Err(coven_sync_base::SyncError::SnapshotPending(id)) if *id == snapshot),
         "{refused:?}"
     );
-    ana.sync.history.retry_pending_operation(snapshot).await.unwrap();
-    ana.sync.retention().clean_up_gone_devices_files().await.unwrap();
+    ana.retention.retry_pending_operation(snapshot).await.unwrap();
+    ana.retention.clean_up_gone_devices_files().await.unwrap();
     ana.database().close().await.unwrap();
 }
 
@@ -870,7 +869,7 @@ async fn file_deletion_reads_no_snapshot_whose_announcement_was_forgotten() {
         test_utils::{Faults, MemoryRequest},
         StorageFailure,
     };
-    let group = Group::new();
+    let group = RetentionGroup::new();
     let mut devices = file_devices(&group, &[1]).await;
     let ana = devices.remove(0);
     group.create(&ana).await;
@@ -896,8 +895,8 @@ async fn file_deletion_reads_no_snapshot_whose_announcement_was_forgotten() {
         panic!("the upload stored the file");
     };
     let object = location.path(group.store);
-    ana.sync.pass().await.unwrap();
-    let announced = ana.sync.operations().snapshot(coven_merge::Audience::Store).await.unwrap();
+    ana.retention.pass().await.unwrap();
+    let announced = ana.operations.snapshot(coven_merge::Audience::Store).await.unwrap();
     let forgotten = announced_body(&group, &ana, announced).await;
     ana.database()
         .write(|sql| {
@@ -906,8 +905,8 @@ async fn file_deletion_reads_no_snapshot_whose_announcement_was_forgotten() {
         })
         .await
         .unwrap();
-    ana.sync.pass().await.unwrap();
-    let announced = ana.sync.operations().snapshot(coven_merge::Audience::Store).await.unwrap();
+    ana.retention.pass().await.unwrap();
+    let announced = ana.operations.snapshot(coven_merge::Audience::Store).await.unwrap();
     let kept = announced_body(&group, &ana, announced).await;
     group
         .clock
@@ -920,7 +919,7 @@ async fn file_deletion_reads_no_snapshot_whose_announcement_was_forgotten() {
         .await;
     let before = ana.storage.request_trace().len();
     for _ in 0..3 {
-        ana.sync.pass().await.unwrap();
+        ana.retention.pass().await.unwrap();
     }
     assert!(group.storage.status(&forgotten).await.unwrap().is_some(), "its deletion failed");
     assert!(group.storage.status(&object).await.unwrap().is_none(), "the file is deleted");
@@ -935,7 +934,11 @@ async fn file_deletion_reads_no_snapshot_whose_announcement_was_forgotten() {
 }
 
 /// The path of the body the announcement at `slot` names.
-async fn announced_body(group: &Group, device: &Device, slot: coven_merge::Slot) -> ObjectPath {
-    let id = device.sync.history.lock().await.history().announcements[&slot].snapshot.clone();
+async fn announced_body(
+    group: &RetentionGroup,
+    device: &RetentionDevice,
+    slot: coven_merge::Slot,
+) -> ObjectPath {
+    let id = device.retention.history.lock().await.history().announcements[&slot].snapshot.clone();
     coven_sync_objects::snapshot_object::path(group.store, &id).unwrap()
 }

@@ -15,7 +15,7 @@ use coven_foundation::id_source::{CircleId, KeyId};
 use coven_storage::test_utils::MemoryStorage;
 use coven_sync_base::operation_outcome::SettledByPass;
 use coven_sync_base::{SequenceStatus, SyncError};
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
 impl Operations {
     /// `SequenceSync::pass` through this part and the parts below it.
@@ -42,6 +42,11 @@ pub struct OperationsGroup {
     pub base: SequenceGroup,
     /// The app schema version installations open at.
     pub version: AtomicU32,
+    /// Whether a breaking migration journals the raises passes publish.
+    pub raises: AtomicBool,
+    /// Whether the app also syncs `deeds`, a table whose rows only their
+    /// creating member may change (§9.6).
+    pub owned: AtomicBool,
 }
 
 impl std::ops::Deref for OperationsGroup {
@@ -89,7 +94,12 @@ impl OperationsGroup {
     }
 
     fn on(storage: coven_storage::test_utils::MemoryStorageBuilder) -> Self {
-        Self { base: SequenceGroup::on(storage), version: 1.into() }
+        Self {
+            base: SequenceGroup::on(storage),
+            version: 1.into(),
+            raises: false.into(),
+            owned: false.into(),
+        }
     }
 
     /// A new installation of a new member whose custody holds the store's
@@ -137,15 +147,55 @@ impl OperationsGroup {
         ring: Option<StoreKeyring>,
         storage: MemoryStorage,
     ) -> OperationsDevice {
+        self.open_with_clock(temp, identity, ring, storage, self.clock.clone()).await
+    }
+
+    /// `open_with`, reading `clock`.
+    pub async fn open_with_clock(
+        &self,
+        temp: tempfile::TempDir,
+        identity: MemberIdentity,
+        ring: Option<StoreKeyring>,
+        storage: MemoryStorage,
+        clock: coven_foundation::clock::ClockRef,
+    ) -> OperationsDevice {
         let directory =
             StoreDirectories::new(temp.path().into(), self.bugs.clone()).store_dir(&self.store);
-        let database =
-            open_database(directory, self.version.load(Ordering::SeqCst), false, false, false)
-                .await;
-        let inner = self
-            .base
-            .attach_with_clock(temp, identity, ring, storage, database, self.clock.clone())
-            .await;
+        let database = open_database(
+            directory,
+            self.version.load(Ordering::SeqCst),
+            self.raises.load(Ordering::SeqCst),
+            self.owned.load(Ordering::SeqCst),
+            false,
+        )
+        .await;
+        self.attach_with_clock(temp, identity, ring, storage, database, clock).await
+    }
+
+    /// An installation of `identity` in `temp` over `database`, whose store
+    /// custody holds `ring`.
+    pub async fn attach(
+        &self,
+        temp: tempfile::TempDir,
+        identity: MemberIdentity,
+        ring: Option<StoreKeyring>,
+        storage: MemoryStorage,
+        database: coven_database::StoreDatabase,
+    ) -> OperationsDevice {
+        self.attach_with_clock(temp, identity, ring, storage, database, self.clock.clone()).await
+    }
+
+    async fn attach_with_clock(
+        &self,
+        temp: tempfile::TempDir,
+        identity: MemberIdentity,
+        ring: Option<StoreKeyring>,
+        storage: MemoryStorage,
+        database: coven_database::StoreDatabase,
+        clock: coven_foundation::clock::ClockRef,
+    ) -> OperationsDevice {
+        let inner =
+            self.base.attach_with_clock(temp, identity, ring, storage, database, clock).await;
         let operations = Operations::new(inner.sequence.history.clone(), inner.sequence.clone());
         OperationsDevice { inner, operations }
     }

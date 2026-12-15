@@ -7,7 +7,7 @@ pub mod history;
 mod invites;
 pub mod keys;
 pub mod operations;
-mod retention;
+pub mod retention;
 pub mod sequence;
 
 #[cfg(test)]
