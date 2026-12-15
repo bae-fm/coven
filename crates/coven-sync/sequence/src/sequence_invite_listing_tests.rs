@@ -1,16 +1,15 @@
-use crate::sequence_sync::tests::Group;
+use crate::test_support::invites::InvitesGroup;
 use coven_sync_base::*;
 /// An account invite's code names the account the folder was shared with, as
 /// the provider names it, spelled as the inviting person typed it only to be
 /// normalized (§13.2).
 #[tokio::test]
 async fn an_account_invite_code_names_the_account_it_was_shared_with() {
-    let group = Group::shared();
+    let group = InvitesGroup::shared();
     let ana = group.device(1).await;
     group.create(&ana).await;
     let invite = ana
-        .sync
-        .invites()
+        .invites
         .create_invite(
             coven_format::admin::MemberRole::Member,
             InviteAccess::ProviderAccount { email: "Dan@Example.com ".into() },

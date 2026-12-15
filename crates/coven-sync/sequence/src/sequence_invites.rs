@@ -812,7 +812,7 @@ pub(crate) fn decode_request(
 
 #[cfg(test)]
 #[path = "sequence_invites_tests.rs"]
-pub(crate) mod tests;
+mod tests;
 
 #[path = "sequence_invite_listing.rs"]
 mod listing;

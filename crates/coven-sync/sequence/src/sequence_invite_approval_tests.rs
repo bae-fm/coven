@@ -1,8 +1,7 @@
-use crate::sequence_sync::sequence_invites::tests::{
-    carol_asks, carol_for, invite, join, no_request, request_path, requests,
-};
+use crate::test_support::invites::*;
 use crate::sequence_sync::sequence_invites::InviteWork;
-use crate::sequence_sync::tests::*;
+use crate::test_support::sequence::{insert, pin, pins, rows};
+use coven_sync_base::test_support::access;
 use crate::*;
 use coven_database::operation_kind;
 use coven_database::DbError;
@@ -16,18 +15,18 @@ use coven_sync_base::*;
 /// without registering itself (§13.2).
 #[tokio::test]
 async fn an_approved_request_admits_its_pair_and_registers_its_device() {
-    let group = Group::shared();
+    let group = InvitesGroup::shared();
     let ana = group.device(1).await;
     group.create(&ana).await;
-    insert(&ana.sync.history.database, "a", "before the invite").await;
-    ana.sync.pass().await.unwrap();
+    insert(&ana.invites.history.database, "a", "before the invite").await;
+    ana.invites.pass().await.unwrap();
     let invite = invite(&ana).await;
     let mut carol = join(&group, invite.shown_code(), "Carol's phone").await;
     assert_eq!(
-        carol.device.sync.invites().join_outcome(&mut carol.request).await.unwrap(),
+        carol.device.invites.join_outcome(&mut carol.request).await.unwrap(),
         JoinOutcome::Waiting
     );
-    ana.sync.pass().await.unwrap();
+    ana.invites.pass().await.unwrap();
     let checked = requests(&ana).await;
     assert_eq!(checked.len(), 1);
     assert_eq!(checked[0].member, invite.member);
@@ -42,30 +41,29 @@ async fn an_approved_request_admits_its_pair_and_registers_its_device() {
         )
     );
     let count = ana.storage.request_count();
-    ana.sync.pass().await.unwrap();
+    ana.invites.pass().await.unwrap();
     assert_eq!(ana.storage.request_count() - count, 2, "a checked request waits without reads");
-    ana.sync.invites().approve_join_request(&checked[0]).await.unwrap();
+    ana.invites.approve_join_request(&checked[0]).await.unwrap();
     assert!(no_request(&group.storage, &request_path(&invite)).await);
     assert_eq!(
-        carol.device.sync.invites().join_outcome(&mut carol.request).await.unwrap(),
+        carol.device.invites.join_outcome(&mut carol.request).await.unwrap(),
         JoinOutcome::Admitted
     );
     // The admission registered Carol's phone: it applies it and writes.
-    carol.device.sync.pass().await.unwrap();
-    let state = carol.device.sync.history.database.store_state().await.unwrap();
-    assert_eq!(state.devices[&carol.device.sync.history.device].member, invite.member);
+    carol.device.invites.pass().await.unwrap();
+    let state = carol.device.invites.history.database.store_state().await.unwrap();
+    assert_eq!(state.devices[&carol.device.invites.history.device].member, invite.member);
     assert_eq!(
-        rows(&carol.device.sync.history.database).await,
-        rows(&ana.sync.history.database).await
+        rows(&carol.device.invites.history.database).await,
+        rows(&ana.invites.history.database).await
     );
-    insert(&carol.device.sync.history.database, "c", "from Carol").await;
-    carol.device.sync.pass().await.unwrap();
-    ana.sync.pass().await.unwrap();
-    assert_eq!(rows(&ana.sync.history.database).await.len(), 2);
+    insert(&carol.device.invites.history.database, "c", "from Carol").await;
+    carol.device.invites.pass().await.unwrap();
+    ana.invites.pass().await.unwrap();
+    assert_eq!(rows(&ana.invites.history.database).await.len(), 2);
     assert!(requests(&ana).await.is_empty());
     assert!(
-        ana.sync
-            .history
+        ana.invites.history
             .database
             .provider_access("carol@example.org".into())
             .await
@@ -74,7 +72,7 @@ async fn an_approved_request_admits_its_pair_and_registers_its_device() {
             .intended
     );
     for device in [&ana, &carol.device] {
-        device.sync.history.database.close().await.unwrap();
+        device.invites.history.database.close().await.unwrap();
     }
 }
 
@@ -85,19 +83,19 @@ async fn an_approved_request_admits_its_pair_and_registers_its_device() {
 #[tokio::test]
 async fn the_admission_makes_the_requests_circle_and_carries_its_copy() {
     use coven_format::sealed_slot::{BoundedSlot, SlotKind};
-    let group = Group::shared();
+    let group = InvitesGroup::shared();
     let ana = group.device(1).await;
     group.create(&ana).await;
     let invite = invite(&ana).await;
     let mut carol = join(&group, invite.shown_code(), "Carol's phone").await;
-    ana.sync.pass().await.unwrap();
+    ana.invites.pass().await.unwrap();
     let checked = requests(&ana).await;
-    ana.sync.invites().approve_join_request(&checked[0]).await.unwrap();
+    ana.invites.approve_join_request(&checked[0]).await.unwrap();
     let asked = carol.request.circle().clone();
     assert_eq!(asked.circle.name, "Circle");
     // Exactly one slot is an admission, and its own box is the request's.
     let mut own = Vec::new();
-    for number in 1..=ana.sync.history.database.applied_slot().await.unwrap() {
+    for number in 1..=ana.invites.history.database.applied_slot().await.unwrap() {
         let path = ObjectPath::slot(group.store, number.try_into().unwrap());
         let bytes = group.storage.read(&path).await.unwrap();
         if let SlotKind::Admission { own: Some(found), .. } =
@@ -108,21 +106,20 @@ async fn the_admission_makes_the_requests_circle_and_carries_its_copy() {
     }
     assert_eq!(own, std::slice::from_ref(&asked.copy));
     assert_eq!(
-        carol.device.sync.invites().join_outcome(&mut carol.request).await.unwrap(),
+        carol.device.invites.join_outcome(&mut carol.request).await.unwrap(),
         JoinOutcome::Admitted
     );
-    carol.device.sync.pass().await.unwrap();
-    for device in [&ana.sync, &carol.device.sync] {
+    carol.device.invites.pass().await.unwrap();
+    for device in [&ana.invites, &carol.device.invites] {
         let state = device.history.database.store_state().await.unwrap();
         let circle = &state.circles[&asked.circle.circle];
         assert_eq!(circle.members, [invite.member].into());
         assert_eq!((circle.name.as_str(), circle.base), ("Circle", 0));
     }
     // The key is Carol's alone: opened from the admission's own box.
-    let held = |device: &Device| {
+    let held = |device: &InvitesDevice| {
         device
-            .sync
-            .history
+            .invites.history
             .keys
             .read()
             .unwrap()
@@ -133,7 +130,7 @@ async fn the_admission_makes_the_requests_circle_and_carries_its_copy() {
     assert_eq!(held(&ana), 0);
     assert_eq!(held(&carol.device), 1);
     for device in [&ana, &carol.device] {
-        device.sync.history.database.close().await.unwrap();
+        device.invites.history.database.close().await.unwrap();
     }
 }
 
@@ -143,15 +140,15 @@ async fn the_admission_makes_the_requests_circle_and_carries_its_copy() {
 #[tokio::test]
 async fn an_approval_under_way_refuses_the_apps_decisions() {
     use coven_storage::test_utils::Faults;
-    let group = Group::shared();
+    let group = InvitesGroup::shared();
     let ana = group.device(1).await;
     group.create(&ana).await;
     let invite = invite(&ana).await;
     let mut carol = join(&group, invite.shown_code(), "Carol's phone").await;
-    ana.sync.pass().await.unwrap();
+    ana.invites.pass().await.unwrap();
     let request = requests(&ana).await.remove(0);
     approve(&ana, &request).await;
-    let next = ana.sync.history.database.applied_slot().await.unwrap() + 1;
+    let next = ana.invites.history.database.applied_slot().await.unwrap() + 1;
     ana.storage
         .set_faults(Faults {
             create_failures: [(
@@ -162,21 +159,20 @@ async fn an_approval_under_way_refuses_the_apps_decisions() {
             ..Faults::none()
         })
         .await;
-    ana.sync.pass().await.unwrap();
+    ana.invites.pass().await.unwrap();
     let open = listed(&ana).await;
     assert_eq!(open.len(), 1);
     assert!(matches!(open[0].stage, InviteStage::Approving { .. }), "{:?}", open[0].stage);
     for result in [
-        ana.sync.invites().approve_join_request(&request).await,
-        ana.sync.invites().decline_join_request(&request).await,
-        ana.sync.invites().cancel_invite(invite.id).await,
+        ana.invites.approve_join_request(&request).await,
+        ana.invites.decline_join_request(&request).await,
+        ana.invites.cancel_invite(invite.id).await,
     ] {
         assert!(matches!(result, Err(SyncError::InvitationChanged)), "{result:?}");
     }
     ana.storage.set_faults(Faults::none()).await;
     let operation = ana
-        .sync
-        .history
+        .invites.history
         .database
         .operations()
         .await
@@ -185,14 +181,14 @@ async fn an_approval_under_way_refuses_the_apps_decisions() {
         .find(|record| record.kind == "invite")
         .unwrap()
         .id;
-    ana.sync.history.retry_pending_operation(operation).await.unwrap();
+    ana.invites.retry_pending_operation(operation).await.unwrap();
     assert!(listed(&ana).await.is_empty());
     assert_eq!(
-        carol.device.sync.invites().join_outcome(&mut carol.request).await.unwrap(),
+        carol.device.invites.join_outcome(&mut carol.request).await.unwrap(),
         JoinOutcome::Admitted
     );
     for device in [&ana, &carol.device] {
-        device.sync.history.database.close().await.unwrap();
+        device.invites.history.database.close().await.unwrap();
     }
 }
 
@@ -204,14 +200,14 @@ async fn an_approval_under_way_refuses_the_apps_decisions() {
 #[tokio::test]
 async fn a_join_waits_until_its_admission_lands_whole() {
     use coven_storage::test_utils::Faults;
-    let group = Group::shared();
+    let group = InvitesGroup::shared();
     let ana = group.device(1).await;
     group.create(&ana).await;
     let invite = invite(&ana).await;
     let mut carol = join(&group, invite.shown_code(), "Carol's phone").await;
-    ana.sync.pass().await.unwrap();
+    ana.invites.pass().await.unwrap();
     approve(&ana, &requests(&ana).await.remove(0)).await;
-    let admission = ana.sync.history.database.applied_slot().await.unwrap() + 1;
+    let admission = ana.invites.history.database.applied_slot().await.unwrap() + 1;
     ana.storage
         .set_faults(Faults {
             create_failures: [(
@@ -222,17 +218,16 @@ async fn a_join_waits_until_its_admission_lands_whole() {
             ..Faults::none()
         })
         .await;
-    ana.sync.pass().await.unwrap();
+    ana.invites.pass().await.unwrap();
     for _ in 0..2 {
         assert_eq!(
-            carol.device.sync.invites().join_outcome(&mut carol.request).await.unwrap(),
+            carol.device.invites.join_outcome(&mut carol.request).await.unwrap(),
             JoinOutcome::Waiting
         );
     }
     ana.storage.set_faults(Faults::none()).await;
     let operation = ana
-        .sync
-        .history
+        .invites.history
         .database
         .operations()
         .await
@@ -241,13 +236,13 @@ async fn a_join_waits_until_its_admission_lands_whole() {
         .find(|record| record.kind == "invite")
         .unwrap()
         .id;
-    ana.sync.history.retry_pending_operation(operation).await.unwrap();
+    ana.invites.retry_pending_operation(operation).await.unwrap();
     assert_eq!(
-        carol.device.sync.invites().join_outcome(&mut carol.request).await.unwrap(),
+        carol.device.invites.join_outcome(&mut carol.request).await.unwrap(),
         JoinOutcome::Admitted
     );
     for device in [&ana, &carol.device] {
-        device.sync.history.database.close().await.unwrap();
+        device.invites.history.database.close().await.unwrap();
     }
 }
 
@@ -258,14 +253,14 @@ async fn a_join_waits_until_its_admission_lands_whole() {
 #[tokio::test]
 async fn no_device_rotates_the_store_key_during_an_approval() {
     use coven_storage::test_utils::Faults;
-    let group = Group::shared();
+    let group = InvitesGroup::shared();
     let ana = group.device(1).await;
     let ben = group.device(2).await;
     group.create(&ana).await;
     group.admit(&ana, &ben).await;
-    ben.sync.pass().await.unwrap();
-    let store_keys = |device: &Device| {
-        let device = device.sync.clone();
+    ben.invites.pass().await.unwrap();
+    let store_keys = |device: &InvitesDevice| {
+        let device = device.invites.clone();
         async move {
             let session = device.history.lock().await;
             let introductions = &session.history().introductions;
@@ -275,10 +270,10 @@ async fn no_device_rotates_the_store_key_during_an_approval() {
     let before = store_keys(&ben).await;
     let invite = invite(&ana).await;
     let carol = join(&group, invite.shown_code(), "Carol's phone").await;
-    ana.sync.pass().await.unwrap();
+    ana.invites.pass().await.unwrap();
     approve(&ana, &requests(&ana).await.remove(0)).await;
     // The approval's first slot lands; whatever it posts after fails.
-    let second = ana.sync.history.database.applied_slot().await.unwrap() + 2;
+    let second = ana.invites.history.database.applied_slot().await.unwrap() + 2;
     ana.storage
         .set_faults(Faults {
             create_failures: [(
@@ -289,13 +284,13 @@ async fn no_device_rotates_the_store_key_during_an_approval() {
             ..Faults::none()
         })
         .await;
-    ana.sync.pass().await.unwrap();
+    ana.invites.pass().await.unwrap();
     // Ben's phone reaches storage while Ana's waits to retry.
     ana.storage.set_faults(Faults::none()).await;
-    ben.sync.pass().await.unwrap();
+    ben.invites.pass().await.unwrap();
     assert_eq!(store_keys(&ben).await, before, "Ben's pass rotated the store key");
     for device in [&ana, &ben, &carol.device] {
-        device.sync.history.database.close().await.unwrap();
+        device.invites.history.database.close().await.unwrap();
     }
 }
 
@@ -307,36 +302,34 @@ async fn no_device_rotates_the_store_key_during_an_approval() {
 /// refuses (§11.1, §13.2).
 #[tokio::test]
 async fn a_demoted_approvers_approval_is_refused_by_its_pass() {
-    let group = Group::shared();
+    let group = InvitesGroup::shared();
     let ana = group.device(1).await;
     let ben = group.device(2).await;
     group.create(&ana).await;
     group.admit(&ana, &ben).await;
     let invite = invite(&ana).await;
     let mut carol = join(&group, invite.shown_code(), "Carol's phone").await;
-    ana.sync.pass().await.unwrap();
-    ben.sync.pass().await.unwrap();
-    ben.sync
-        .operations()
+    ana.invites.pass().await.unwrap();
+    ben.invites.pass().await.unwrap();
+    ben.invites.operations
         .administer(coven_format::admin::StoreChange::ChangeRole {
             member: ana.identity.member(),
             role: MemberRole::Member,
         })
         .await
         .unwrap();
-    ana.sync.pass().await.unwrap();
+    ana.invites.pass().await.unwrap();
     let request = requests(&ana).await.remove(0);
     let binding = approve(&ana, &request).await;
     assert!(matches!(listed(&ana).await[0].stage, InviteStage::Approving { .. }));
-    ana.sync.pass().await.unwrap();
+    ana.invites.pass().await.unwrap();
     assert_eq!(
         outcome(&ana, binding).await,
         Some(ChangeOutcome::Rejected(OperationRejection::NotAllowed))
     );
     assert!(listed(&ana).await.is_empty());
     assert!(ana
-        .sync
-        .history
+        .invites.history
         .database
         .operations()
         .await
@@ -344,8 +337,7 @@ async fn a_demoted_approvers_approval_is_refused_by_its_pass() {
         .iter()
         .all(|record| record.kind != "invite"));
     assert!(!ana
-        .sync
-        .history
+        .invites.history
         .database
         .store_state()
         .await
@@ -353,11 +345,11 @@ async fn a_demoted_approvers_approval_is_refused_by_its_pass() {
         .members
         .contains_key(&invite.member));
     assert_eq!(
-        carol.device.sync.invites().join_outcome(&mut carol.request).await.unwrap(),
+        carol.device.invites.join_outcome(&mut carol.request).await.unwrap(),
         JoinOutcome::Declined
     );
     for device in [&ana, &ben, &carol.device] {
-        device.sync.history.database.close().await.unwrap();
+        device.invites.history.database.close().await.unwrap();
     }
 }
 
@@ -368,7 +360,7 @@ async fn a_demoted_approvers_approval_is_refused_by_its_pass() {
 #[tokio::test]
 async fn coven_invites_shows_the_stage_and_the_requests_member_and_joiner() {
     type Row = (i64, String, Option<String>, Option<String>);
-    async fn shown(device: &Device) -> Vec<Row> {
+    async fn shown(device: &InvitesDevice) -> Vec<Row> {
         device
             .database()
             .read(|sql| {
@@ -382,7 +374,7 @@ async fn coven_invites_shows_the_stage_and_the_requests_member_and_joiner() {
             .await
             .unwrap()
     }
-    let group = Group::shared();
+    let group = InvitesGroup::shared();
     let ana = group.device(1).await;
     group.create(&ana).await;
     let invite = invite(&ana).await;
@@ -390,8 +382,8 @@ async fn coven_invites_shows_the_stage_and_the_requests_member_and_joiner() {
     // Creating the invite grants its access and shows its code in one call.
     assert_eq!(shown(&ana).await, [(operation, "waiting".to_owned(), None, None)]);
     let carol = join(&group, invite.shown_code(), "Carol's phone").await;
-    ana.sync.pass().await.unwrap();
-    let typed = crate::sequence_sync::sequence_invites::tests::carol_for(
+    ana.invites.pass().await.unwrap();
+    let typed = carol_for(
         &read_invite_code(invite.shown_code()).unwrap(),
     );
     assert!(typed.is_some(), "an invite for a new person asks for a name");
@@ -429,19 +421,19 @@ async fn coven_invites_shows_the_stage_and_the_requests_member_and_joiner() {
         .unwrap();
     assert_eq!(running, [(binding.0, None, None)]);
     for device in [&ana, &carol.device] {
-        device.sync.history.database.close().await.unwrap();
+        device.invites.history.database.close().await.unwrap();
     }
 }
 
 /// Approve the request as the app's write step does, without a pass, and
 /// return the operation that binds its pair.
-async fn approve(device: &Device, request: &JoinRequest) -> coven_database::OperationId {
-    let (steps, request) = (device.sync.invites().operation_steps(), request.clone());
+async fn approve(device: &InvitesDevice, request: &JoinRequest) -> coven_database::OperationId {
+    let (steps, request) = (device.invites.operation_steps(), request.clone());
     device.database().write_as(move |sql| steps.approve_join_request(&sql, &request)).await.unwrap()
 }
 
 /// The operation's outcome, as `coven_operations` lists it.
-async fn outcome(device: &Device, operation: coven_database::OperationId) -> Option<ChangeOutcome> {
+async fn outcome(device: &InvitesDevice, operation: coven_database::OperationId) -> Option<ChangeOutcome> {
     device
         .database()
         .read(move |sql| {
@@ -463,14 +455,13 @@ async fn a_replacement_invite_keeps_its_expected_pair_across_approval_and_retry(
     for (interrupted, failed_cleanup) in
         [(true, false), (false, false), (false, true), (true, true)]
     {
-        let group = Group::shared();
+        let group = InvitesGroup::shared();
         let ana = group.device(1).await;
         let ben = group.device(2).await;
         group.create(&ana).await;
         group.admit(&ana, &ben).await;
         let target = coven_foundation::id_source::MemberId(uuid::Uuid::from_u128(91));
-        ana.sync
-            .operations()
+        ana.invites.operations
             .administer_admission(
                 coven_sync_base::admitting(
                     group.store,
@@ -488,11 +479,10 @@ async fn a_replacement_invite_keeps_its_expected_pair_across_approval_and_retry(
             .unwrap();
         let invite = key_replacement_invite(&ana, target).await;
         let carol = join(&group, invite.shown_code(), "Carol's replacement").await;
-        ana.sync.pass().await.unwrap();
+        ana.invites.pass().await.unwrap();
         let request = requests(&ana).await.remove(0);
         let operation = ana
-            .sync
-            .history
+            .invites.history
             .database
             .operations()
             .await
@@ -502,7 +492,7 @@ async fn a_replacement_invite_keeps_its_expected_pair_across_approval_and_retry(
             .unwrap()
             .id;
         let interrupted_binding = if interrupted {
-            let next = ana.sync.history.database.applied_slot().await.unwrap() + 1;
+            let next = ana.invites.history.database.applied_slot().await.unwrap() + 1;
             ana.storage
                 .set_faults(coven_storage::test_utils::Faults {
                     create_failures: [(
@@ -514,7 +504,7 @@ async fn a_replacement_invite_keeps_its_expected_pair_across_approval_and_retry(
                 })
                 .await;
             let binding = approve(&ana, &request).await;
-            ana.sync.pass().await.unwrap();
+            ana.invites.pass().await.unwrap();
             // The claim that failed is the invite's to retry.
             assert_eq!(outcome(&ana, binding).await, None);
             assert!(ana
@@ -530,8 +520,8 @@ async fn a_replacement_invite_keeps_its_expected_pair_across_approval_and_retry(
         };
         let competing = coven_format::test_utils::keys_from_seed(4).public_keys();
         // Ben's write checks the replacement against the slots he has applied.
-        ben.sync.pass().await.unwrap();
-        ben.sync.invites().replace_member_keys_for(target, competing).await.unwrap();
+        ben.invites.pass().await.unwrap();
+        ben.invites.replace_member_keys_for(target, competing).await.unwrap();
         if failed_cleanup {
             ana.storage
                 .set_faults(coven_storage::test_utils::Faults {
@@ -546,12 +536,12 @@ async fn a_replacement_invite_keeps_its_expected_pair_across_approval_and_retry(
         }
         let binding = match interrupted_binding {
             Some(binding) => {
-                ana.sync.history.retry_pending_operation(operation).await.unwrap();
+                ana.invites.retry_pending_operation(operation).await.unwrap();
                 binding
             }
             None => {
                 let binding = approve(&ana, &request).await;
-                ana.sync.pass().await.unwrap();
+                ana.invites.pass().await.unwrap();
                 binding
             }
         };
@@ -564,15 +554,14 @@ async fn a_replacement_invite_keeps_its_expected_pair_across_approval_and_retry(
                 ana.database().operation_pending::<PendingRecord>(operation).await.unwrap();
             assert!(pending.is_some(), "the ended invite keeps its request's deletion");
             ana.storage.set_faults(coven_storage::test_utils::Faults::none()).await;
-            ana.sync.history.retry_pending_operation(operation).await.unwrap();
+            ana.invites.retry_pending_operation(operation).await.unwrap();
         }
         assert!(
-            ana.sync.history.database.operation(operation).await.unwrap().is_none(),
+            ana.invites.history.database.operation(operation).await.unwrap().is_none(),
             "rejection must finish the parent undo"
         );
         assert!(ana
-            .sync
-            .history
+            .invites.history
             .database
             .operations()
             .await
@@ -580,13 +569,13 @@ async fn a_replacement_invite_keeps_its_expected_pair_across_approval_and_retry(
             .iter()
             .all(|record| record.started_by != "invite"));
         assert!(no_request(&group.storage, &request_path(&invite)).await);
-        ana.sync.pass().await.unwrap();
+        ana.invites.pass().await.unwrap();
         assert_eq!(
-            ana.sync.history.database.store_state().await.unwrap().members[&target].keys,
+            ana.invites.history.database.store_state().await.unwrap().members[&target].keys,
             competing
         );
         for device in [&ana, &ben, &carol.device] {
-            device.sync.history.database.close().await.unwrap();
+            device.invites.history.database.close().await.unwrap();
         }
     }
 }
@@ -599,15 +588,14 @@ async fn a_replacement_invite_keeps_its_expected_pair_across_approval_and_retry(
 #[tokio::test]
 async fn a_recovery_on_s3_records_the_invites_key_in_its_admission() {
     use coven_foundation::files::StoreDirAccess;
-    let group = Group::new();
+    let group = InvitesGroup::new();
     let ana = group.device(1).await;
     group.create(&ana).await;
     let carol = coven_crypto::MemberIdentity::new(
         coven_foundation::id_source::MemberId(uuid::Uuid::from_u128(91)),
         coven_format::test_utils::keys_from_seed(3),
     );
-    ana.sync
-        .operations()
+    ana.invites.operations
         .administer_admission(
             coven_sync_base::admitting(
                 group.store,
@@ -624,8 +612,7 @@ async fn a_recovery_on_s3_records_the_invites_key_in_its_admission() {
         .await
         .unwrap();
     let invite = ana
-        .sync
-        .invites()
+        .invites
         .add_device_for(
             carol.member(),
             InviteAccess::S3AccessKey {
@@ -648,20 +635,20 @@ async fn a_recovery_on_s3_records_the_invites_key_in_its_admission() {
     )
     .unwrap();
     let phone = group.open_with(temp, request.identity(), None, group.storage.for_device()).await;
-    assert!(phone.sync.invites().submit_join(&request).await.unwrap());
-    ana.sync.pass().await.unwrap();
+    assert!(phone.invites.submit_join(&request).await.unwrap());
+    ana.invites.pass().await.unwrap();
     let checked = requests(&ana).await;
-    ana.sync.invites().approve_join_request(&checked[0]).await.unwrap();
-    let state = ana.sync.history.database.store_state().await.unwrap();
+    ana.invites.approve_join_request(&checked[0]).await.unwrap();
+    let state = ana.invites.history.database.store_state().await.unwrap();
     assert_eq!(state.members[&carol.member()].access, Some(access("carol-new")));
     assert_eq!(state.devices[&device].member, carol.member());
-    assert!(ana.sync.history.database.operations().await.unwrap().is_empty());
+    assert!(ana.invites.history.database.operations().await.unwrap().is_empty());
     assert_eq!(
-        phone.sync.invites().join_outcome(&mut request).await.unwrap(),
+        phone.invites.join_outcome(&mut request).await.unwrap(),
         JoinOutcome::Admitted
     );
     for device in [&ana, &phone] {
-        device.sync.history.database.close().await.unwrap();
+        device.invites.history.database.close().await.unwrap();
     }
 }
 
@@ -673,12 +660,12 @@ async fn a_recovery_on_s3_records_the_invites_key_in_its_admission() {
 /// beside an approval still under way (§11.4, §13.2).
 #[tokio::test]
 async fn a_crash_between_any_two_commits_leaves_the_approval_and_its_binding_agreeing() {
-    let group = Group::shared();
+    let group = InvitesGroup::shared();
     let ana = group.device(1).await;
     group.create(&ana).await;
     let invite = invite(&ana).await;
     let carol = join(&group, invite.shown_code(), "Carol's phone").await;
-    ana.sync.pass().await.unwrap();
+    ana.invites.pass().await.unwrap();
     let binding = approve(&ana, &requests(&ana).await.remove(0)).await;
     // Copy the installation as each commit leaves it.
     let commits = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
@@ -693,7 +680,7 @@ async fn a_crash_between_any_two_commits_leaves_the_approval_and_its_binding_agr
         })
         .await
         .unwrap();
-    ana.sync.pass().await.unwrap();
+    ana.invites.pass().await.unwrap();
     let commits = std::mem::take(&mut *commits.lock().unwrap());
     assert!(commits.len() > 1, "the approval commits more than once");
     for (at, copy) in commits.into_iter().enumerate() {
@@ -708,7 +695,7 @@ async fn a_crash_between_any_two_commits_leaves_the_approval_and_its_binding_agr
         crashed.database().close().await.unwrap();
     }
     for device in [&ana, &carol.device] {
-        device.sync.history.database.close().await.unwrap();
+        device.invites.history.database.close().await.unwrap();
     }
 }
 
@@ -726,14 +713,13 @@ fn copy_committed(from: &std::path::Path, to: &std::path::Path) {
 /// Carol's invite and the request path its code names, with the member id
 /// the invite fixed for her.
 async fn carol_request_slot(
-    group: &Group,
-    ana: &Device,
+    group: &InvitesGroup,
+    ana: &InvitesDevice,
 ) -> (coven_format::codes::InviteCode, coven_foundation::id_source::MemberId) {
     let invite = invite(ana).await;
     let code = read_invite_code(invite.shown_code()).unwrap();
     let record = ana
-        .sync
-        .history
+        .invites.history
         .database
         .operations()
         .await
@@ -748,7 +734,7 @@ async fn carol_request_slot(
 
 /// Publish `request` at the invite's request path, signed by `signer`.
 async fn publish_request(
-    group: &Group,
+    group: &InvitesGroup,
     code: &coven_format::codes::InviteCode,
     request: &coven_format::objects::JoinRequest,
     signer: &coven_crypto::MemberKeys,
@@ -769,14 +755,14 @@ async fn publish_request(
 #[tokio::test]
 async fn a_request_failing_a_check_ends_its_invite() {
     for check in ["signature", "member", "keys", "device", "circle", "copy"] {
-        let group = Group::shared();
+        let group = InvitesGroup::shared();
         let ana = group.device(1).await;
         let ben = group.device(2).await;
         group.create(&ana).await;
         group.admit(&ana, &ben).await;
         // A circle some entry of the history already made, before the invite
         // looks for its request.
-        let used = ana.sync.invites().create_circle("Used".into()).await.unwrap();
+        let used = ana.invites.create_circle("Used".into()).await.unwrap();
         let (code, member) = carol_request_slot(&group, &ana).await;
         let operation = listed(&ana).await[0].operation;
         let carol = coven_crypto::MemberKeys::generate().unwrap();
@@ -795,7 +781,7 @@ async fn a_request_failing_a_check_ends_its_invite() {
             _ => (carol.public_keys(), member, &carol),
         };
         let device = match check {
-            "device" => ben.sync.history.device,
+            "device" => ben.invites.history.device,
             _ => coven_foundation::id_source::DeviceId(70),
         };
         let mut request = coven_format::objects::JoinRequest {
@@ -820,15 +806,15 @@ async fn a_request_failing_a_check_ends_its_invite() {
             _ => (),
         }
         publish_request(&group, &code, &request, signer).await;
-        let pass = ana.sync.pass().await;
+        let pass = ana.invites.pass().await;
         assert!(pass.is_ok(), "{check}: {:?}", pass.err());
         assert!(listed(&ana).await.is_empty(), "{check}");
         assert_eq!(
-            ana.sync.history.database.operation_pending::<PendingRecord>(operation).await.unwrap(),
+            ana.invites.history.database.operation_pending::<PendingRecord>(operation).await.unwrap(),
             None,
             "{check}"
         );
-        let journaled = ana.sync.history.database.operations().await.unwrap();
+        let journaled = ana.invites.history.database.operations().await.unwrap();
         assert!(
             journaled.iter().all(|record| {
                 record.kind != operation_kind::INVITE && record.kind != operation_kind::SEQUENCE
@@ -840,13 +826,13 @@ async fn a_request_failing_a_check_ends_its_invite() {
             coven_format::invite_end::InviteEnd::decode(&marker).is_ok(),
             "{check}: the marker takes the request's place"
         );
-        ana.sync.pass().await.unwrap();
+        ana.invites.pass().await.unwrap();
         assert!(
             !group.storage.shared_with("carol@example.org").await,
             "{check}: the account goes back"
         );
         for device in [&ana, &ben] {
-            device.sync.history.database.close().await.unwrap();
+            device.invites.history.database.close().await.unwrap();
         }
     }
 }
@@ -856,28 +842,28 @@ async fn a_request_failing_a_check_ends_its_invite() {
 /// cancel all fail, leaving the phone's invite as it was (§13.2).
 #[tokio::test]
 async fn only_the_inviting_device_lists_and_decides_its_invite() {
-    let group = Group::shared();
+    let group = InvitesGroup::shared();
     let phone = group.device(1).await;
     group.create(&phone).await;
     let laptop = group.laptop(&phone).await;
     let invite = invite(&phone).await;
     let carol = join(&group, invite.shown_code(), "Carol's phone").await;
-    phone.sync.pass().await.unwrap();
-    laptop.sync.pass().await.unwrap();
+    phone.invites.pass().await.unwrap();
+    laptop.invites.pass().await.unwrap();
     let [request] = requests(&phone).await.try_into().expect("the phone shows Carol's request");
     assert!(listed(&laptop).await.is_empty());
     for result in [
-        laptop.sync.invites().approve_join_request(&request).await,
-        laptop.sync.invites().decline_join_request(&request).await,
-        laptop.sync.invites().cancel_invite(invite.id).await,
+        laptop.invites.approve_join_request(&request).await,
+        laptop.invites.decline_join_request(&request).await,
+        laptop.invites.cancel_invite(invite.id).await,
     ] {
         assert!(matches!(result, Err(SyncError::InvitationChanged)), "{result:?}");
     }
-    assert!(laptop.sync.history.database.operations().await.unwrap().is_empty());
+    assert!(laptop.invites.history.database.operations().await.unwrap().is_empty());
     assert_eq!(requests(&phone).await, [request]);
     assert!(!no_request(&group.storage, &request_path(&invite)).await);
     for device in [&phone, &laptop, &carol.device] {
-        device.sync.history.database.close().await.unwrap();
+        device.invites.history.database.close().await.unwrap();
     }
 }
 
@@ -888,27 +874,25 @@ async fn only_the_inviting_device_lists_and_decides_its_invite() {
 /// phone holds the key the same approval lands (§13.2, §12.1).
 #[tokio::test]
 async fn an_approval_missing_a_key_it_must_copy_waits_for_it() {
-    let group = Group::shared();
+    let group = InvitesGroup::shared();
     let ana = group.device(1).await;
     group.create(&ana).await;
-    ana.sync.keys().rotate_key(Audience::Store).await.unwrap();
+    ana.invites.keys.rotate_key(Audience::Store).await.unwrap();
     let invite = invite(&ana).await;
     let carol = join(&group, invite.shown_code(), "Carol's phone").await;
-    ana.sync.pass().await.unwrap();
+    ana.invites.pass().await.unwrap();
     let [request] = requests(&ana).await.try_into().expect("the phone shows Carol's request");
-    let full = ana.sync.history.keys.read().unwrap().unwrap();
-    let newest = ana.sync.history.lock().await.history().metadata_key(&full).unwrap();
+    let full = ana.invites.history.keys.read().unwrap().unwrap();
+    let newest = ana.invites.history.lock().await.history().metadata_key(&full).unwrap();
     assert_eq!(full.store_key_ids().count(), 2, "the rotation leaves an older key");
-    ana.sync
-        .history
+    ana.invites.history
         .keys
         .persist(&coven_crypto::StoreKeyring::new(full.store_key(newest).unwrap().clone()))
         .unwrap();
-    let applied = ana.sync.history.database.applied_slot().await.unwrap();
+    let applied = ana.invites.history.database.applied_slot().await.unwrap();
     let binding = approve(&ana, &request).await;
     let invite_operation = ana
-        .sync
-        .history
+        .invites.history
         .database
         .operations()
         .await
@@ -919,31 +903,30 @@ async fn an_approval_missing_a_key_it_must_copy_waits_for_it() {
         .id;
     let member = request.member;
     let enrolled = || async {
-        ana.sync.history.database.store_state().await.unwrap().members.contains_key(&member)
+        ana.invites.history.database.store_state().await.unwrap().members.contains_key(&member)
     };
-    ana.sync.pass().await.unwrap();
-    ana.sync.history.retry_pending_operation(invite_operation).await.unwrap();
+    ana.invites.pass().await.unwrap();
+    ana.invites.retry_pending_operation(invite_operation).await.unwrap();
     assert_eq!(
-        ana.sync.history.database.applied_slot().await.unwrap(),
+        ana.invites.history.database.applied_slot().await.unwrap(),
         applied,
         "no copy, no entry"
     );
     assert_eq!(outcome(&ana, binding).await, None);
     assert!(!enrolled().await);
     assert!(ana
-        .sync
-        .history
+        .invites.history
         .database
         .operation_pending::<PendingRecord>(invite_operation)
         .await
         .unwrap()
         .is_some());
-    ana.sync.history.keys.persist(&full).unwrap();
-    ana.sync.history.retry_pending_operation(invite_operation).await.unwrap();
+    ana.invites.history.keys.persist(&full).unwrap();
+    ana.invites.retry_pending_operation(invite_operation).await.unwrap();
     assert!(enrolled().await);
     assert!(matches!(outcome(&ana, binding).await, Some(ChangeOutcome::Landed(_))));
     for device in [&ana, &carol.device] {
-        device.sync.history.database.close().await.unwrap();
+        device.invites.history.database.close().await.unwrap();
     }
 }
 
@@ -956,44 +939,44 @@ async fn an_approval_missing_a_key_it_must_copy_waits_for_it() {
 /// §13.3, §15.6, §15.8).
 #[tokio::test]
 async fn a_recovered_member_syncs_past_their_old_circle() {
-    let group = Group::shared();
+    let group = InvitesGroup::shared();
     let ana = group.device(1).await;
     let carol = group.device(3).await;
     group.create(&ana).await;
     let admission = admission(&carol, MemberRole::Member, group.access("carol"), "Carol's phone");
-    ana.sync.operations().administer_admission(admission).await.unwrap();
-    carol.sync.pass().await.unwrap();
+    ana.invites.operations.administer_admission(admission).await.unwrap();
+    carol.invites.pass().await.unwrap();
     let member = carol.identity.member();
-    let state = carol.sync.history.database.store_state().await.unwrap();
+    let state = carol.invites.history.database.store_state().await.unwrap();
     let old = state.members[&member].joined.circle;
     pin(
-        &carol.sync.history.database,
+        &carol.invites.history.database,
         "00000000-0000-4000-8000-000000000001",
         old,
         "kept in her circle",
     )
     .await;
-    carol.sync.pass().await.unwrap();
-    carol.sync.history.database.close().await.unwrap();
-    ana.sync.pass().await.unwrap();
+    carol.invites.pass().await.unwrap();
+    carol.invites.history.database.close().await.unwrap();
+    ana.invites.pass().await.unwrap();
 
     let invite = key_replacement_invite(&ana, member).await;
     let mut phone = join(&group, invite.shown_code(), "Carol's new phone").await;
-    ana.sync.pass().await.unwrap();
+    ana.invites.pass().await.unwrap();
     let checked = requests(&ana).await;
-    ana.sync.invites().approve_join_request(&checked[0]).await.unwrap();
+    ana.invites.approve_join_request(&checked[0]).await.unwrap();
     assert_eq!(
-        phone.device.sync.invites().join_outcome(&mut phone.request).await.unwrap(),
+        phone.device.invites.join_outcome(&mut phone.request).await.unwrap(),
         JoinOutcome::Admitted
     );
-    phone.device.sync.pass().await.unwrap();
-    let state = phone.device.sync.history.database.store_state().await.unwrap();
+    phone.device.invites.pass().await.unwrap();
+    let state = phone.device.invites.history.database.store_state().await.unwrap();
     let new = phone.request.circle().circle.circle;
     assert!(state.circle_deletions.contains_key(&old), "the recovery deletes her old circle");
     assert!(!state.reads_circle(old, &member));
     assert_eq!(state.circles[&new].members, [member].into());
-    assert!(pins(&phone.device.sync.history.database).await.is_empty());
+    assert!(pins(&phone.device.invites.history.database).await.is_empty());
     for device in [&ana, &phone.device] {
-        device.sync.history.database.close().await.unwrap();
+        device.invites.history.database.close().await.unwrap();
     }
 }

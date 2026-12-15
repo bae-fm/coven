@@ -543,6 +543,11 @@ impl Device {
         self.sync.history.member.read().unwrap().unwrap()
     }
 
+    /// The slot a join's scan of the sequence has read through.
+    pub async fn scanned(&self) -> coven_merge::Slot {
+        self.sync.history.lock().await.scanned()
+    }
+
     /// The slot this installation's session has applied through.
     pub async fn through(&self) -> u64 {
         self.sync.history.lock().await.through()

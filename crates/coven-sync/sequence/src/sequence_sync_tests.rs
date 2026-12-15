@@ -9,10 +9,7 @@ use std::sync::Arc;
 pub(crate) use crate::test_support::group::{
     access, admission, assert_idle_work, insert, pin, pins, rows, Custody, Device, Group,
 };
-pub(crate) use super::sequence_invites::tests::{
-    carol_invite, invite, join, joiner, key_replacement_invite, listed, no_request, request_path,
-    s3_invite, JoiningDevice,
-};
+pub(crate) use crate::test_support::group_invites::invite;
 
 pub(crate) fn codes(
     device: &Device,

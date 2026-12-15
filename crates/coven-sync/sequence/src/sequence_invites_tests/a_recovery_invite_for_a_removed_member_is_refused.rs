@@ -4,13 +4,12 @@ use super::*;
 /// recovery invite's write refuses it, and journals nothing (§13.3).
 #[tokio::test]
 async fn a_recovery_invite_for_a_removed_member_is_refused() {
-    let group = Group::shared();
+    let group = InvitesGroup::shared();
     let ana = group.device(1).await;
     let ben = group.device(2).await;
     group.create(&ana).await;
     group.admit(&ana, &ben).await;
-    ana.sync
-        .operations()
+    ana.invites.operations
         .administer(coven_format::admin::StoreChange::RemoveMember {
             member: ben.identity.member(),
         })
@@ -18,8 +17,7 @@ async fn a_recovery_invite_for_a_removed_member_is_refused() {
         .unwrap();
     let journaled = ana.database().operations().await.unwrap().len();
     let result = ana
-        .sync
-        .invites()
+        .invites
         .add_device_for(
             ben.identity.member(),
             InviteAccess::ProviderAccount { email: "ben-again@example.org".into() },

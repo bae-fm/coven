@@ -76,4 +76,4 @@ impl Invites {
 
 #[cfg(test)]
 #[path = "sequence_invite_shares_tests.rs"]
-pub(crate) mod tests;
+mod tests;

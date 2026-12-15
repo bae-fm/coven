@@ -1,183 +1,33 @@
-use crate::sequence_sync::tests::*;
+use crate::test_support::invites::{
+    carol_invite, carol_for, invite, join, key_replacement_invite, listed, no_request, request_path,
+    requests, s3_invite, InvitesGroup,
+};
 use crate::*;
 use coven_database::operation_kind;
 use coven_database::DbError;
 use coven_format::{admin::MemberRole, MemberAccess};
 use coven_foundation::clock::Clock;
 use coven_foundation::files::StoreDirAccess;
-use coven_storage::{test_utils::MemoryStorage, InviteStorage, ObjectPath, Storage};
+use coven_storage::Storage;
+use coven_sync_base::test_support::access;
 use coven_sync_base::*;
-
-/// The checked requests among the device's open invites.
-pub(super) async fn requests(device: &Device) -> Vec<JoinRequest> {
-    listed(device).await.into_iter().filter_map(|invite| invite.shown_request().cloned()).collect()
-}
-
-pub(crate) struct JoiningDevice {
-    pub(crate) device: Device,
-    pub(crate) request: JoiningIdentity,
-}
-
-/// The name joining with `code` gives: Carol's, typed, when it admits a new
-/// person; none when it admits a member's new keys.
-pub(crate) fn carol_for(code: &coven_format::codes::InviteCode) -> Option<String> {
-    match code.admits {
-        InviteAdmits::NewPerson => Some("Carol".into()),
-        InviteAdmits::MemberKeys => None,
-    }
-}
-
-/// The person the request of the join `carol_for` names carries, with the
-/// circle it makes for the member holding `sealing`.
-pub(crate) fn carol_asks(
-    code: &coven_format::codes::InviteCode,
-    sealing: &coven_crypto::SealingKey,
-) -> coven_format::objects::Joiner {
-    let circle = test_joining_circle(
-        code.store,
-        code.member,
-        sealing,
-        &coven_foundation::id_source::UuidIds,
-    )
-    .unwrap();
-    match carol_for(code) {
-        Some(name) => coven_format::objects::Joiner::NewPerson { name, circle },
-        None => coven_format::objects::Joiner::MemberKeys { circle },
-    }
-}
-
-/// The provider's invitation an account invite's `code` holds.
-pub(crate) fn accepted_invitation(
-    code: &coven_format::codes::InviteCode,
-) -> coven_storage::StorageInvitation {
-    let InviteStorage::Account(invitation) =
-        InviteStorage::decode(code.storage.as_bytes()).unwrap()
-    else {
-        panic!("an account invite");
-    };
-    invitation
-}
-
-/// A joining device for an account invite's `code`: its request prepared
-/// and the provider's share accepted, the request not yet sent.
-pub(crate) async fn joiner(group: &Group, code: &str, name: &str) -> JoiningDevice {
-    let code = read_invite_code(code).unwrap();
-    let invitation = accepted_invitation(&code);
-    let (temp, directory) = group.directory();
-    let request = JoiningIdentity::prepare_for_test(
-        &directory,
-        &code,
-        directory.settings().unwrap().device_id,
-        name,
-        carol_for(&code),
-    )
-    .unwrap();
-    let storage = MemoryStorage::for_recipient(&group.storage, "carol@example.org").unwrap();
-    let device = group.open_with(temp, request.identity(), None, storage).await;
-    device.sync.invites().accept_join(&invitation).await.unwrap();
-    JoiningDevice { device, request }
-}
-
-/// A joining device that has sent its request to an open invite.
-pub(crate) async fn join(group: &Group, code: &str, name: &str) -> JoiningDevice {
-    let joiner = joiner(group, code, name).await;
-    assert!(
-        joiner.device.sync.invites().submit_join(&joiner.request).await.unwrap(),
-        "the invite is open"
-    );
-    joiner
-}
-
-/// Where `invite`'s join request goes: under the device that made it, as its
-/// code names it (§13.2).
-pub(crate) fn request_path(invite: &Invite) -> ObjectPath {
-    read_invite_code(invite.shown_code()).unwrap().request_path()
-}
-
-/// Whether no join request is at `path`: nothing, or the marker an ended
-/// invite leaves in the request's place (§13.2).
-pub(crate) async fn no_request(storage: &MemoryStorage, path: &ObjectPath) -> bool {
-    match storage.read(path).await {
-        Ok(found) => coven_format::invite_end::InviteEnd::decode(&found).is_ok(),
-        Err(error) if error.failure() == coven_storage::StorageFailure::NotFound => true,
-        Err(error) => panic!("reading the request: {error}"),
-    }
-}
-
-/// The device's open invites, as `coven_invites` lists them.
-pub(crate) async fn listed(device: &Device) -> Vec<Invite> {
-    device.database().read(Invite::list).await.unwrap()
-}
-
-/// Ana's invite for Carol, a new member, through Carol's provider account,
-/// spelled as a person may type it: the invite keeps it normalized.
-pub(crate) async fn carol_invite(ana: &Device, lifetime: InviteLifetime) -> Invite {
-    ana.sync
-        .invites()
-        .create_invite(
-            MemberRole::Member,
-            InviteAccess::ProviderAccount { email: "Carol@example.org".into() },
-            lifetime,
-        )
-        .await
-        .unwrap()
-}
-
-/// Ana's invite for Carol, open for a day (`carol_invite`).
-pub(crate) async fn invite(ana: &Device) -> Invite {
-    carol_invite(ana, InviteLifetime::SevenDays).await
-}
-
-/// Ana's invite for `member`'s replacement pair, through Carol's
-/// provider account.
-pub(crate) async fn key_replacement_invite(
-    ana: &Device,
-    member: coven_foundation::id_source::MemberId,
-) -> Invite {
-    ana.sync
-        .invites()
-        .add_device_for(
-            member,
-            InviteAccess::ProviderAccount { email: "carol@example.org".into() },
-            InviteLifetime::SevenDays,
-        )
-        .await
-        .unwrap()
-}
-
-/// Ana's invite for `name`, a new member, through an S3 access key
-/// named for them.
-pub(crate) async fn s3_invite(ana: &Device, name: &str) -> Invite {
-    ana.sync
-        .invites()
-        .create_invite(
-            MemberRole::Member,
-            InviteAccess::S3AccessKey {
-                access_key_id: format!("{}-key", name.to_lowercase()),
-                secret_access_key: coven_crypto::SecretText::new("secret".into()),
-            },
-            InviteLifetime::SevenDays,
-        )
-        .await
-        .unwrap()
-}
 
 /// Cancelling an invite whose request waits deletes the request, which
 /// Carol's phone sees as a decline (§13.2).
 #[tokio::test]
 async fn cancelling_an_invite_with_a_waiting_request_ends_the_join_as_declined() {
-    let group = Group::shared();
+    let group = InvitesGroup::shared();
     let ana = group.device(1).await;
     group.create(&ana).await;
     let invite = invite(&ana).await;
     let mut carol = join(&group, invite.shown_code(), "Carol's phone").await;
-    ana.sync.pass().await.unwrap();
+    ana.invites.pass().await.unwrap();
     assert_eq!(requests(&ana).await.len(), 1);
-    ana.sync.invites().cancel_invite(invite.id).await.unwrap();
+    ana.invites.cancel_invite(invite.id).await.unwrap();
     assert!(listed(&ana).await.is_empty());
     assert!(no_request(&group.storage, &request_path(&invite)).await);
     assert_eq!(
-        carol.device.sync.invites().join_outcome(&mut carol.request).await.unwrap(),
+        carol.device.invites.join_outcome(&mut carol.request).await.unwrap(),
         JoinOutcome::Declined
     );
     for device in [&ana, &carol.device] {
@@ -191,16 +41,15 @@ async fn cancelling_an_invite_with_a_waiting_request_ends_the_join_as_declined()
 /// deletes it (§13.2).
 #[tokio::test]
 async fn a_decline_ends_the_invite_in_its_write_and_a_pass_deletes_the_request() {
-    let group = Group::shared();
+    let group = InvitesGroup::shared();
     let ana = group.device(1).await;
     group.create(&ana).await;
     let invite = invite(&ana).await;
     let mut carol = join(&group, invite.shown_code(), "Carol's phone").await;
-    ana.sync.pass().await.unwrap();
+    ana.invites.pass().await.unwrap();
     let request = requests(&ana).await.remove(0);
-    let steps = ana.sync.invites().operation_steps();
-    ana.sync
-        .history
+    let steps = ana.invites.operation_steps();
+    ana.invites.history
         .database
         .write_as(move |sql| steps.decline_join_request(&sql, &request))
         .await
@@ -209,13 +58,13 @@ async fn a_decline_ends_the_invite_in_its_write_and_a_pass_deletes_the_request()
     let path = request_path(&invite);
     assert!(group.storage.status(&path).await.unwrap().is_some());
     assert_eq!(
-        carol.device.sync.invites().join_outcome(&mut carol.request).await.unwrap(),
+        carol.device.invites.join_outcome(&mut carol.request).await.unwrap(),
         JoinOutcome::Waiting
     );
-    ana.sync.pass().await.unwrap();
+    ana.invites.pass().await.unwrap();
     assert!(no_request(&group.storage, &path).await);
     assert_eq!(
-        carol.device.sync.invites().join_outcome(&mut carol.request).await.unwrap(),
+        carol.device.invites.join_outcome(&mut carol.request).await.unwrap(),
         JoinOutcome::Declined
     );
     for device in [&ana, &carol.device] {
@@ -225,15 +74,15 @@ async fn a_decline_ends_the_invite_in_its_write_and_a_pass_deletes_the_request()
 
 #[tokio::test]
 async fn a_declined_request_takes_back_the_share_and_the_joiner_sees_the_decline() {
-    let group = Group::shared();
+    let group = InvitesGroup::shared();
     let ana = group.device(1).await;
     group.create(&ana).await;
     let invite = invite(&ana).await;
     let mut carol = join(&group, invite.shown_code(), "Carol's phone").await;
-    ana.sync.pass().await.unwrap();
+    ana.invites.pass().await.unwrap();
     let checked = requests(&ana).await;
-    ana.sync.invites().decline_join_request(&checked[0]).await.unwrap();
-    ana.sync.pass().await.unwrap();
+    ana.invites.decline_join_request(&checked[0]).await.unwrap();
+    ana.invites.pass().await.unwrap();
     let access = ana.database().provider_access("carol@example.org".into()).await.unwrap().unwrap();
     assert!(!access.intended);
     assert_eq!(access.granted, Some(false));
@@ -241,7 +90,7 @@ async fn a_declined_request_takes_back_the_share_and_the_joiner_sees_the_decline
     // The revoked share makes the request unreadable before any admission was
     // found: the join's access is gone, which ends it as declined (§13.2).
     assert_eq!(
-        carol.device.sync.invites().join_outcome(&mut carol.request).await.unwrap(),
+        carol.device.invites.join_outcome(&mut carol.request).await.unwrap(),
         JoinOutcome::Declined
     );
     for device in [&ana, &carol.device] {
@@ -257,13 +106,12 @@ async fn each_lifetime_expires_on_the_inviting_device() {
     for (lifetime, seconds) in
         [(InviteLifetime::SevenDays, 604_800), (InviteLifetime::ThirtyDays, 2_592_000)]
     {
-        let group = Group::new();
+        let group = InvitesGroup::new();
         let ana = group.device(1).await;
         group.create(&ana).await;
         let made = coven_foundation::clock::Clock::now(group.clock.as_ref());
         let invite = ana
-            .sync
-            .invites()
+            .invites
             .create_invite(
                 MemberRole::Member,
                 InviteAccess::S3AccessKey {
@@ -285,17 +133,11 @@ async fn each_lifetime_expires_on_the_inviting_device() {
         // The code names whom the joining person tells and waits for.
         assert_eq!(inviter, "Ana");
         group.clock.set(invite.expires_at - Duration::from_secs(1));
-        ana.sync.pass().await.unwrap();
-        let waiting = |operations: Vec<coven_database::OperationRecord>| {
-            operations
-                .iter()
-                .filter(|record| !crate::sequence_sync::sequence_retention::is_live_body(record))
-                .count()
-        };
-        assert_eq!(waiting(ana.database().operations().await.unwrap()), 1);
+        ana.invites.pass().await.unwrap();
+        assert_eq!(ana.database().operations().await.unwrap().len(), 1);
         group.clock.set(invite.expires_at);
-        ana.sync.pass().await.unwrap();
-        assert_eq!(waiting(ana.database().operations().await.unwrap()), 0);
+        ana.invites.pass().await.unwrap();
+        assert_eq!(ana.database().operations().await.unwrap().len(), 0);
         ana.database().close().await.unwrap();
     }
 }
@@ -306,7 +148,7 @@ async fn each_lifetime_expires_on_the_inviting_device() {
 #[tokio::test]
 async fn opening_writes_the_expiry_of_an_invite_that_ended_while_closed() {
     use std::time::Duration;
-    let group = Group::shared();
+    let group = InvitesGroup::shared();
     let ana = group.device(1).await;
     group.create(&ana).await;
     let invite = invite(&ana).await;
@@ -320,15 +162,15 @@ async fn opening_writes_the_expiry_of_an_invite_that_ended_while_closed() {
 
 #[tokio::test]
 async fn an_invite_expires_seven_days_later_on_the_inviting_device() {
-    let group = Group::shared();
+    let group = InvitesGroup::shared();
     let ana = group.device(1).await;
     group.create(&ana).await;
     invite(&ana).await;
     group.clock.set(std::time::UNIX_EPOCH + std::time::Duration::from_secs(604_800));
-    ana.sync.pass().await.unwrap();
+    ana.invites.pass().await.unwrap();
     // The pass deletes the request, and the next takes back the share.
-    ana.sync.pass().await.unwrap();
-    ana.sync.pass().await.unwrap();
+    ana.invites.pass().await.unwrap();
+    ana.invites.pass().await.unwrap();
     assert!(ana.database().operations().await.unwrap().is_empty());
     let access = ana.database().provider_access("carol@example.org".into()).await.unwrap().unwrap();
     assert_eq!((access.intended, access.granted), (false, Some(false)));
@@ -337,15 +179,14 @@ async fn an_invite_expires_seven_days_later_on_the_inviting_device() {
 
 #[tokio::test]
 async fn a_replacement_invite_rebinds_an_existing_member_on_a_new_device() {
-    let group = Group::shared();
+    let group = InvitesGroup::shared();
     let ana = group.device(1).await;
     group.create(&ana).await;
     let carol_id = coven_crypto::MemberIdentity::new(
         coven_foundation::id_source::MemberId(uuid::Uuid::from_u128(91)),
         coven_format::test_utils::keys_from_seed(3),
     );
-    ana.sync
-        .operations()
+    ana.invites.operations
         .administer_admission(
             admitting(
                 group.store,
@@ -364,27 +205,26 @@ async fn a_replacement_invite_rebinds_an_existing_member_on_a_new_device() {
     let invite = key_replacement_invite(&ana, carol_id.member()).await;
     assert_eq!(invite.member, carol_id.member());
     let mut carol = join(&group, invite.shown_code(), "Carol's new phone").await;
-    ana.sync.pass().await.unwrap();
+    ana.invites.pass().await.unwrap();
     let checked = requests(&ana).await;
-    ana.sync.invites().approve_join_request(&checked[0]).await.unwrap();
+    ana.invites.approve_join_request(&checked[0]).await.unwrap();
     let state = ana.database().store_state().await.unwrap();
     assert_eq!(
         state.members[&carol_id.member()].keys,
         carol.request.identity().keys().public_keys()
     );
     assert_eq!(
-        carol.device.sync.invites().join_outcome(&mut carol.request).await.unwrap(),
+        carol.device.invites.join_outcome(&mut carol.request).await.unwrap(),
         JoinOutcome::Admitted
     );
-    carol.device.sync.pass().await.unwrap();
+    carol.device.invites.pass().await.unwrap();
     let state = carol.device.database().store_state().await.unwrap();
-    assert_eq!(state.devices[&carol.device.sync.history.device].member, carol_id.member());
+    assert_eq!(state.devices[&carol.device.invites.history.device].member, carol_id.member());
     // The recovery made her a new circle, with her alone in it.
     let circle = carol.request.circle().circle.circle;
     assert_eq!(state.circles[&circle].members, [carol_id.member()].into());
     assert!(
-        ana.sync
-            .history
+        ana.invites.history
             .database
             .provider_access("carol@example.org".into())
             .await
@@ -399,14 +239,13 @@ async fn a_replacement_invite_rebinds_an_existing_member_on_a_new_device() {
 
 #[tokio::test]
 async fn an_explicit_retry_reads_a_request_before_its_backoff_is_due() {
-    let group = Group::shared();
+    let group = InvitesGroup::shared();
     let ana = group.device(1).await;
     group.create(&ana).await;
     let invite = invite(&ana).await;
-    ana.sync.pass().await.unwrap();
+    ana.invites.pass().await.unwrap();
     let operation = ana
-        .sync
-        .history
+        .invites.history
         .database
         .operations()
         .await
@@ -420,10 +259,10 @@ async fn an_explicit_retry_reads_a_request_before_its_backoff_is_due() {
     assert!(matches!(pending.reason, PendingReason::Missing { .. }));
     let carol = join(&group, invite.shown_code(), "Carol's phone").await;
     let count = ana.storage.request_count();
-    ana.sync.pass().await.unwrap();
+    ana.invites.pass().await.unwrap();
     assert_eq!(ana.storage.request_count() - count, 2, "the request poll backs off");
     assert!(requests(&ana).await.is_empty());
-    ana.sync.history.retry_pending_operation(operation).await.unwrap();
+    ana.invites.retry_pending_operation(operation).await.unwrap();
     assert_eq!(requests(&ana).await.len(), 1);
     for device in [&ana, &carol.device] {
         device.database().close().await.unwrap();
@@ -436,12 +275,11 @@ async fn an_explicit_retry_reads_a_request_before_its_backoff_is_due() {
 /// back the account's intention (§13.2, §14.2).
 #[tokio::test]
 async fn a_refused_grant_is_the_invites_pending_record_until_cancelled() {
-    let group = Group::shared();
+    let group = InvitesGroup::shared();
     let ana = group.device(1).await;
     group.create(&ana).await;
     let result = ana
-        .sync
-        .invites()
+        .invites
         .create_invite(
             MemberRole::Member,
             InviteAccess::ProviderAccount { email: "owner@example.test".into() },
@@ -459,11 +297,10 @@ async fn a_refused_grant_is_the_invites_pending_record_until_cancelled() {
     assert!(
         matches!(pending.subject, PendingSubject::Operation { id, .. } if id == open[0].operation)
     );
-    ana.sync.invites().cancel_invite(open[0].id).await.unwrap();
+    ana.invites.cancel_invite(open[0].id).await.unwrap();
     assert!(listed(&ana).await.is_empty());
     assert!(ana
-        .sync
-        .history
+        .invites.history
         .database
         .operations()
         .await
@@ -483,14 +320,13 @@ async fn a_refused_grant_is_the_invites_pending_record_until_cancelled() {
 /// until her app cancels it (§11.1, §13.2).
 #[tokio::test]
 async fn an_invite_its_maker_can_no_longer_make_is_refused_before_any_grant() {
-    let group = Group::shared();
+    let group = InvitesGroup::shared();
     let ana = group.device(1).await;
     let ben = group.device(2).await;
     group.create(&ana).await;
     group.admit(&ana, &ben).await;
-    ben.sync.pass().await.unwrap();
-    ben.sync
-        .operations()
+    ben.invites.pass().await.unwrap();
+    ben.invites.operations
         .administer(coven_format::admin::StoreChange::ChangeRole {
             member: ana.identity.member(),
             role: MemberRole::Member,
@@ -498,8 +334,7 @@ async fn an_invite_its_maker_can_no_longer_make_is_refused_before_any_grant() {
         .await
         .unwrap();
     let result = ana
-        .sync
-        .invites()
+        .invites
         .create_invite(
             MemberRole::Member,
             InviteAccess::ProviderAccount { email: "carol@example.org".into() },
@@ -516,9 +351,9 @@ async fn an_invite_its_maker_can_no_longer_make_is_refused_before_any_grant() {
     // Nothing was shared with Carol's account.
     assert!(ana.database().provider_access("carol@example.org".into()).await.unwrap().is_none());
     // The refusal never retries on its own: later passes leave it.
-    ana.sync.pass().await.unwrap();
+    ana.invites.pass().await.unwrap();
     assert_eq!(listed(&ana).await.len(), 1);
-    ana.sync.invites().cancel_invite(open[0].id).await.unwrap();
+    ana.invites.cancel_invite(open[0].id).await.unwrap();
     assert!(listed(&ana).await.is_empty());
     assert!(ana.database().operations().await.unwrap().is_empty());
     for device in [&ana, &ben] {
@@ -533,7 +368,7 @@ async fn an_invite_its_maker_can_no_longer_make_is_refused_before_any_grant() {
 #[tokio::test]
 async fn a_live_query_follows_each_open_invite_in_order() {
     use coven_format::admin::StoreChange;
-    let group = Group::shared();
+    let group = InvitesGroup::shared();
     let ana = group.device(1).await;
     group.create(&ana).await;
     let mut invites = Invite::follow(&ana.database());
@@ -549,18 +384,17 @@ async fn a_live_query_follows_each_open_invite_in_order() {
     assert_eq!(shown[0], invite);
     // A rename and the slots after it leave the code the joiner scanned as
     // it was: its saved request is bound to those exact bytes.
-    ana.sync
-        .operations()
+    ana.invites.operations
         .administer(StoreChange::RenameStore { name: "Family".into() })
         .await
         .unwrap();
     let carol = join(&group, invite.shown_code(), "Carol's phone").await;
-    ana.sync.pass().await.unwrap();
+    ana.invites.pass().await.unwrap();
     let requested = invites.next().await;
     assert_eq!(requested[0].shown_code(), invite.shown_code());
     let request = requested[0].shown_request().cloned().clone().unwrap();
     assert_eq!(request.device_name, "Carol's phone");
-    ana.sync.invites().decline_join_request(&request).await.unwrap();
+    ana.invites.decline_join_request(&request).await.unwrap();
     assert!(invites.next().await.is_empty());
     for device in [&ana, &carol.device] {
         device.database().close().await.unwrap();
@@ -573,25 +407,25 @@ async fn a_live_query_follows_each_open_invite_in_order() {
 /// after it takes back the share (§13.2).
 #[tokio::test]
 async fn a_decision_after_the_lifetime_fails_and_leaves_the_expiry() {
-    let group = Group::shared();
+    let group = InvitesGroup::shared();
     let ana = group.device(1).await;
     group.create(&ana).await;
     let invite = invite(&ana).await;
     let carol = join(&group, invite.shown_code(), "Carol's phone").await;
-    ana.sync.pass().await.unwrap();
+    ana.invites.pass().await.unwrap();
     let request = requests(&ana).await.remove(0);
     group.clock.set(invite.expires_at);
     for result in [
-        ana.sync.invites().approve_join_request(&request).await,
-        ana.sync.invites().decline_join_request(&request).await,
-        ana.sync.invites().cancel_invite(invite.id).await,
+        ana.invites.approve_join_request(&request).await,
+        ana.invites.decline_join_request(&request).await,
+        ana.invites.cancel_invite(invite.id).await,
     ] {
         assert!(matches!(result, Err(SyncError::InvitationChanged)), "{result:?}");
     }
     assert_eq!(listed(&ana).await.len(), 1, "a refused decision writes nothing");
-    ana.sync.pass().await.unwrap();
+    ana.invites.pass().await.unwrap();
     assert!(listed(&ana).await.is_empty());
-    ana.sync.pass().await.unwrap();
+    ana.invites.pass().await.unwrap();
     assert!(ana.database().operations().await.unwrap().is_empty());
     let access = ana.database().provider_access("carol@example.org".into()).await.unwrap().unwrap();
     assert_eq!((access.intended, access.granted), (false, Some(false)));
@@ -606,7 +440,7 @@ async fn a_decision_after_the_lifetime_fails_and_leaves_the_expiry() {
 /// the cancel, and the next pass ends the invite (§13.2, §11.4).
 #[tokio::test]
 async fn a_pass_under_way_records_nothing_over_a_cancel() {
-    let group = Group::shared();
+    let group = InvitesGroup::shared();
     let ana = group.device(1).await;
     group.create(&ana).await;
     let invite = invite(&ana).await;
@@ -616,12 +450,12 @@ async fn a_pass_under_way_records_nothing_over_a_cancel() {
     ana.storage.hold_next_read(request_path(&invite), observed, held).await;
     let cancel = async {
         read.await.unwrap();
-        let steps = ana.sync.invites().operation_steps();
+        let steps = ana.invites.operation_steps();
         let id = invite.id;
         ana.database().write_as(move |sql| steps.cancel_invite(&sql, id)).await.unwrap();
         resume.send(()).unwrap();
     };
-    let (passed, ()) = tokio::join!(ana.sync.pass(), cancel);
+    let (passed, ()) = tokio::join!(ana.invites.pass(), cancel);
     passed.unwrap();
     assert!(ana.database().operation_pending::<PendingRecord>(operation).await.unwrap().is_none());
     assert!(ana
@@ -630,7 +464,7 @@ async fn a_pass_under_way_records_nothing_over_a_cancel() {
         .await
         .unwrap()
         .is_none());
-    ana.sync.pass().await.unwrap();
+    ana.invites.pass().await.unwrap();
     assert!(ana.database().operation(operation).await.unwrap().is_none());
     ana.database().close().await.unwrap();
 }
@@ -639,19 +473,18 @@ async fn a_pass_under_way_records_nothing_over_a_cancel() {
 /// open: the next pass takes its grant back (§13.2).
 #[tokio::test]
 async fn an_invite_waiting_for_a_decision_still_expires() {
-    let group = Group::shared();
+    let group = InvitesGroup::shared();
     let ana = group.device(1).await;
     group.create(&ana).await;
     let invite = invite(&ana).await;
     let carol = join(&group, invite.shown_code(), "Carol's phone").await;
-    ana.sync.pass().await.unwrap();
+    ana.invites.pass().await.unwrap();
     assert_eq!(requests(&ana).await.len(), 1);
     group.clock.set(invite.expires_at);
-    ana.sync.pass().await.unwrap();
+    ana.invites.pass().await.unwrap();
     assert!(requests(&ana).await.is_empty());
     assert!(ana
-        .sync
-        .history
+        .invites.history
         .database
         .operations()
         .await
@@ -668,7 +501,7 @@ async fn an_invite_waiting_for_a_decision_still_expires() {
 /// its failure count, and the next pass reads the request again (§6.7).
 #[tokio::test]
 async fn a_network_report_ends_an_offline_invite_wait() {
-    let group = Group::shared();
+    let group = InvitesGroup::shared();
     let ana = group.device(1).await;
     group.create(&ana).await;
     let invite = invite(&ana).await;
@@ -679,7 +512,7 @@ async fn a_network_report_ends_an_offline_invite_wait() {
             ..coven_storage::test_utils::Faults::none()
         })
         .await;
-    ana.sync.pass().await.unwrap();
+    ana.invites.pass().await.unwrap();
     let operation = ana
         .database()
         .operations()
@@ -696,16 +529,16 @@ async fn a_network_report_ends_an_offline_invite_wait() {
     let subject = coven_database::RetrySubject::Operation(operation);
     let wait = ana.database().retry_wait(subject).await.unwrap().unwrap();
     ana.storage.set_faults(coven_storage::test_utils::Faults::none()).await;
-    ana.sync.pass().await.unwrap();
+    ana.invites.pass().await.unwrap();
     assert!(reason().await.offline(), "a pass before the wait is due leaves it");
-    ana.sync.history.waits.report_network();
+    ana.invites.history.waits.report_network();
     // The upload worker's report leaves the operation to the connection.
-    ana.sync.history.waits.end_reported_waits(NetworkOwner::Uploads).await.unwrap();
+    ana.invites.history.waits.end_reported_waits(NetworkOwner::Uploads).await.unwrap();
     assert_eq!(ana.database().retry_wait(subject).await.unwrap(), Some(wait));
-    assert!(ana.sync.history.waits.end_reported_waits(NetworkOwner::Connection).await.unwrap());
+    assert!(ana.invites.history.waits.end_reported_waits(NetworkOwner::Connection).await.unwrap());
     let ended = ana.database().retry_wait(subject).await.unwrap().unwrap();
     assert_eq!((ended.failures, ended.wait), (wait.failures, std::time::Duration::ZERO));
-    ana.sync.pass().await.unwrap();
+    ana.invites.pass().await.unwrap();
     assert!(
         matches!(reason().await, PendingReason::Missing { .. }),
         "the report let the invite read its request again"
@@ -719,12 +552,11 @@ async fn a_network_report_ends_an_offline_invite_wait() {
 /// (§14.3).
 #[tokio::test]
 async fn an_invite_may_carry_a_key_another_member_uses() {
-    let group = Group::new();
+    let group = InvitesGroup::new();
     let ana = group.device(1).await;
     group.create(&ana).await;
     let invite = ana
-        .sync
-        .invites()
+        .invites
         .create_invite(
             MemberRole::Member,
             InviteAccess::S3AccessKey {
@@ -747,15 +579,15 @@ async fn an_invite_may_carry_a_key_another_member_uses() {
     )
     .unwrap();
     let dan = group.open_with(temp, request.identity(), None, group.storage.for_device()).await;
-    assert!(dan.sync.invites().submit_join(&request).await.unwrap());
-    ana.sync.pass().await.unwrap();
-    ana.sync.invites().approve_join_request(&requests(&ana).await.remove(0)).await.unwrap();
-    assert_eq!(dan.sync.invites().join_outcome(&mut request).await.unwrap(), JoinOutcome::Admitted);
+    assert!(dan.invites.submit_join(&request).await.unwrap());
+    ana.invites.pass().await.unwrap();
+    ana.invites.approve_join_request(&requests(&ana).await.remove(0)).await.unwrap();
+    assert_eq!(dan.invites.join_outcome(&mut request).await.unwrap(), JoinOutcome::Admitted);
     let members = ana.database().store_state().await.unwrap().members;
     assert_eq!(members[&invite.member].access, Some(access("ana")));
     assert_eq!(members[&ana.identity.member()].access, Some(access("ana")));
     let removal = coven_format::admin::StoreChange::RemoveMember { member: invite.member };
-    ana.sync.operations().administer(removal).await.unwrap();
+    ana.invites.operations.administer(removal).await.unwrap();
     let members = ana.database().store_state().await.unwrap().members;
     assert!(members[&invite.member].removed);
     let ana_member = &members[&ana.identity.member()];
@@ -769,12 +601,11 @@ async fn an_invite_may_carry_a_key_another_member_uses() {
 /// nothing about its key: the person deletes it in the console (§14.3).
 #[tokio::test]
 async fn a_cancelled_s3_invite_leaves_no_work_behind() {
-    let group = Group::new();
+    let group = InvitesGroup::new();
     let ana = group.device(1).await;
     group.create(&ana).await;
     let invite = ana
-        .sync
-        .invites()
+        .invites
         .create_invite(
             MemberRole::Member,
             InviteAccess::S3AccessKey {
@@ -787,7 +618,7 @@ async fn a_cancelled_s3_invite_leaves_no_work_behind() {
         .unwrap();
     // The invite names its key so the app can tell the person which to delete.
     assert_eq!(invite.access, MemberAccess::S3AccessKey { access_key_id: "dan-key".into() });
-    ana.sync.invites().cancel_invite(invite.id).await.unwrap();
+    ana.invites.cancel_invite(invite.id).await.unwrap();
     assert!(ana.database().operations().await.unwrap().is_empty());
     assert!(ana.database().pending::<PendingRecord>().await.unwrap().is_empty());
     ana.database().close().await.unwrap();
@@ -798,7 +629,7 @@ async fn a_cancelled_s3_invite_leaves_no_work_behind() {
 /// first, and the share stays while either is open (§13.2, §14.2).
 #[tokio::test]
 async fn a_second_invite_to_an_account_already_shared_is_made() {
-    let group = Group::shared();
+    let group = InvitesGroup::shared();
     let ana = group.device(1).await;
     group.create(&ana).await;
     let sent = invite(&ana).await;
@@ -806,16 +637,16 @@ async fn a_second_invite_to_an_account_already_shared_is_made() {
     let open: Vec<_> = listed(&ana).await.into_iter().map(|invite| invite.id).collect();
     assert_eq!(open, [sent.id, shown.id]);
     // Ending the first invite leaves the account shared for the one still open.
-    ana.sync.invites().cancel_invite(sent.id).await.unwrap();
+    ana.invites.cancel_invite(sent.id).await.unwrap();
     let access = ana.database().provider_access("carol@example.org".into()).await.unwrap().unwrap();
     assert_eq!((access.intended, access.granted), (true, Some(true)));
     let mut carol = join(&group, shown.shown_code(), "Carol's phone").await;
     // The cancel's pass found no request yet and waits its backoff.
     group.clock.set(group.clock.now() + std::time::Duration::from_secs(1));
-    ana.sync.pass().await.unwrap();
-    ana.sync.invites().approve_join_request(&requests(&ana).await.remove(0)).await.unwrap();
+    ana.invites.pass().await.unwrap();
+    ana.invites.approve_join_request(&requests(&ana).await.remove(0)).await.unwrap();
     assert_eq!(
-        carol.device.sync.invites().join_outcome(&mut carol.request).await.unwrap(),
+        carol.device.invites.join_outcome(&mut carol.request).await.unwrap(),
         JoinOutcome::Admitted
     );
     for device in [&ana, &carol.device] {
@@ -830,15 +661,14 @@ async fn a_second_invite_to_an_account_already_shared_is_made() {
 /// pending (§13.2, §14.1).
 #[tokio::test]
 async fn a_stop_for_good_ends_this_devices_invites() {
-    let group = Group::shared();
+    let group = InvitesGroup::shared();
     let ana = group.device(1).await;
     let ben = group.device(2).await;
     group.create(&ana).await;
     group.admit(&ana, &ben).await;
     let approving = invite(&ana).await;
     let waiting = ana
-        .sync
-        .invites()
+        .invites
         .create_invite(
             MemberRole::Member,
             InviteAccess::ProviderAccount { email: "dan@example.org".into() },
@@ -849,25 +679,24 @@ async fn a_stop_for_good_ends_this_devices_invites() {
     let carol = join(&group, approving.shown_code(), "Carol's phone").await;
     // Dan's invite made a pass that found no request yet, which waits its backoff.
     group.clock.set(group.clock.now() + std::time::Duration::from_secs(1));
-    ana.sync.pass().await.unwrap();
+    ana.invites.pass().await.unwrap();
     let request = requests(&ana).await.remove(0);
-    let steps = ana.sync.invites().operation_steps();
+    let steps = ana.invites.operation_steps();
     let binding = ana
         .database()
         .write_as(move |sql| steps.approve_join_request(&sql, &request))
         .await
         .unwrap();
     assert_eq!(listed(&ana).await.len(), 2);
-    ben.sync.pass().await.unwrap();
-    ben.sync
-        .operations()
+    ben.invites.pass().await.unwrap();
+    ben.invites.operations
         .administer(coven_format::admin::StoreChange::RemoveDevice {
-            device: ana.sync.history.device,
+            device: ana.invites.history.device,
         })
         .await
         .unwrap();
     assert!(matches!(
-        ana.sync.pass().await,
+        ana.invites.pass().await,
         Err(SyncError::Removed(coven_database::Removal::Device))
     ));
     assert!(listed(&ana).await.is_empty(), "{:?}", listed(&ana).await);
@@ -912,7 +741,7 @@ async fn a_stop_for_good_ends_this_devices_invites() {
 /// her phone's send finds it, and her join ends as declined (§13.2).
 #[tokio::test]
 async fn a_request_sent_after_the_invite_ended_finds_its_marker() {
-    let group = Group::new();
+    let group = InvitesGroup::new();
     let ana = group.device(1).await;
     group.create(&ana).await;
     let invite = s3_invite(&ana, "Carol").await;
@@ -927,14 +756,14 @@ async fn a_request_sent_after_the_invite_ended_finds_its_marker() {
     )
     .unwrap();
     let carol = group.open_with(temp, request.identity(), None, group.storage.for_device()).await;
-    ana.sync.invites().cancel_invite(invite.id).await.unwrap();
+    ana.invites.cancel_invite(invite.id).await.unwrap();
     assert!(ana.database().operations().await.unwrap().is_empty());
     assert!(
-        !carol.sync.invites().submit_join(&request).await.unwrap(),
+        !carol.invites.submit_join(&request).await.unwrap(),
         "the marker turns the request away"
     );
     assert_eq!(
-        carol.sync.invites().join_outcome(&mut request).await.unwrap(),
+        carol.invites.join_outcome(&mut request).await.unwrap(),
         JoinOutcome::Declined
     );
     for device in [&ana, &carol] {
@@ -948,11 +777,11 @@ async fn a_request_sent_after_the_invite_ended_finds_its_marker() {
 /// (§13.2).
 #[tokio::test]
 async fn an_ended_invites_marker_goes_after_the_grace() {
-    let group = Group::new();
+    let group = InvitesGroup::new();
     let ana = group.device(1).await;
     group.create(&ana).await;
     let invite = s3_invite(&ana, "Carol").await;
-    ana.sync.invites().cancel_invite(invite.id).await.unwrap();
+    ana.invites.cancel_invite(invite.id).await.unwrap();
     let path = request_path(&invite);
     let marker = group.storage.read(&path).await.unwrap();
     let kept_until = invite.expires_at + coven_sync_base::GRACE;
@@ -961,10 +790,10 @@ async fn an_ended_invites_marker_goes_after_the_grace() {
         kept_until.duration_since(std::time::UNIX_EPOCH).unwrap().as_secs()
     );
     group.clock.set(kept_until - std::time::Duration::from_secs(1));
-    ana.sync.pass().await.unwrap();
+    ana.invites.pass().await.unwrap();
     assert!(group.storage.status(&path).await.unwrap().is_some());
     group.clock.set(kept_until);
-    ana.sync.pass().await.unwrap();
+    ana.invites.pass().await.unwrap();
     assert!(group.storage.status(&path).await.unwrap().is_none());
     assert!(ana.database().due_object_removals(u64::MAX).await.unwrap().is_empty());
     ana.database().close().await.unwrap();

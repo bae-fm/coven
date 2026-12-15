@@ -632,7 +632,7 @@ async fn the_exported_statement_lists_the_rows_list_decodes() {
         })?)
     };
     assert!(ana.sync.history.database.read(by_statement).await.unwrap().is_empty());
-    let made = crate::sequence_sync::sequence_invites::tests::invite(&ana).await;
+    let made = crate::test_support::group_invites::invite(&ana).await;
     let listed = ana.sync.history.database.read(by_statement).await.unwrap();
     assert_eq!(listed, [made]);
     assert_eq!(listed, ana.sync.history.database.read(Invite::list).await.unwrap());

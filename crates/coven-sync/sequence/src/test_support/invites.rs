@@ -1,11 +1,19 @@
-//! The invites part's test support: its pass, and the calls of the app's
-//! write steps that tests of invites, pairings, circles and member keys make.
+//! The invites part's test support: its pass, the calls of the app's write
+//! steps that tests of invites, pairings, circles and member keys make, and a
+//! group of devices that create a store, admit members and run invites
+//! through `Invites` and the parts below it, with no retention step.
 
-use crate::sequence_sync::Invites;
-use crate::sequence_sync::PassReach;
+use super::operations::{OperationsDevice, OperationsGroup};
+use crate::sequence_sync::{Invites, Keys, PassReach};
+use coven_crypto::{MemberIdentity, StoreKeyring};
 use coven_database::{OperationId, SqlContext};
-use coven_format::admin::MemberRole;
+use coven_format::admin::{MemberRole, StoreChange};
+use coven_format::MemberAccess;
 use coven_foundation::id_source::{InviteId, MemberId};
+use coven_foundation::files::StoreDirAccess;
+use coven_storage::test_utils::{MemoryRequest, MemoryStorage};
+use coven_storage::{InviteStorage, ObjectPath, Storage};
+use coven_sync_base::{read_invite_code, test_joining_circle, InviteAdmits, JoiningIdentity};
 use coven_sync_base::operation_outcome::SettledByPass;
 use coven_sync_base::{
     InviteAccess, InviteLifetime, JoinRequest, PendingRecord, SequenceStatus, SyncError,
@@ -18,6 +26,16 @@ impl Invites {
     /// `SequenceSync::pass` through this part and the parts below it.
     pub async fn pass(&self) -> Result<SequenceStatus, SyncError> {
         PassReach::Invites(self).pass().await
+    }
+
+    /// Retry an operation and run this part's pass, as the app's retry does
+    /// through a write.
+    pub async fn retry_pending_operation(
+        &self,
+        id: OperationId,
+    ) -> Result<SequenceStatus, SyncError> {
+        self.history.retry_operation(id).await?;
+        self.pass().await
     }
 
     /// Make an invite for a new person as the app's write step does, then
@@ -176,3 +194,351 @@ pub(crate) fn operation_steps(
         history.state.clone(),
     )
 }
+
+/// A group of installations of one store that reach one memory storage and
+/// run `Invites` and the parts below it: they create the store, admit
+/// members, rotate keys, make invites and run pairings, and no retention step
+/// runs. Ana creates the store.
+pub struct InvitesGroup {
+    pub base: OperationsGroup,
+}
+
+impl std::ops::Deref for InvitesGroup {
+    type Target = OperationsGroup;
+
+    fn deref(&self) -> &OperationsGroup {
+        &self.base
+    }
+}
+
+impl std::ops::DerefMut for InvitesGroup {
+    fn deref_mut(&mut self) -> &mut OperationsGroup {
+        &mut self.base
+    }
+}
+
+/// One installation of an [`InvitesGroup`].
+pub struct InvitesDevice {
+    pub inner: OperationsDevice,
+    pub invites: Invites,
+}
+
+impl std::ops::Deref for InvitesDevice {
+    type Target = OperationsDevice;
+
+    fn deref(&self) -> &OperationsDevice {
+        &self.inner
+    }
+}
+
+impl InvitesDevice {
+    /// The installation `inner` opened, with the parts of invites over its
+    /// own.
+    fn over(inner: OperationsDevice) -> Self {
+        let (history, sequence, operations) = (
+            inner.operations.history.clone(),
+            inner.operations.sequence.clone(),
+            inner.operations.clone(),
+        );
+        let keys = Keys::new(history.clone(), sequence.clone(), operations.clone());
+        let invites = Invites::new(history, sequence, operations, keys);
+        Self { inner, invites }
+    }
+}
+
+impl Default for InvitesGroup {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl InvitesGroup {
+    pub fn new() -> Self {
+        Self { base: OperationsGroup::new() }
+    }
+
+    /// A group on a provider that shares the store with accounts.
+    pub fn shared() -> Self {
+        Self { base: OperationsGroup::shared() }
+    }
+
+    /// A new installation of a new member whose custody holds the store's
+    /// keys.
+    pub async fn device(&self, seed: u8) -> InvitesDevice {
+        InvitesDevice::over(self.base.device(seed).await)
+    }
+
+    /// Ana's laptop: a second device of `ana`'s member, open and registered.
+    pub async fn laptop(&self, ana: &InvitesDevice) -> InvitesDevice {
+        let (temp, _) = self.directory();
+        let laptop = self.open(temp, ana.identity.clone()).await;
+        laptop
+            .invites
+            .operations
+            .administer(StoreChange::AddDevice { name: "Ana's laptop".into(), replaces: None })
+            .await
+            .unwrap();
+        laptop
+    }
+
+    /// Close `device` and open its installation again at the group's current
+    /// schema version.
+    pub async fn reopen(&self, device: InvitesDevice) -> InvitesDevice {
+        InvitesDevice::over(self.base.reopen(device.inner).await)
+    }
+
+    /// An installation of `identity` in `temp` whose custody holds the
+    /// store's keys.
+    pub async fn open(&self, temp: tempfile::TempDir, identity: MemberIdentity) -> InvitesDevice {
+        InvitesDevice::over(self.base.open(temp, identity).await)
+    }
+
+    /// A new installation of `identity` whose store custody holds no key yet,
+    /// reaching storage through `storage` (§13).
+    pub async fn newcomer(
+        &self,
+        identity: MemberIdentity,
+        storage: MemoryStorage,
+    ) -> InvitesDevice {
+        InvitesDevice::over(self.base.newcomer(identity, storage).await)
+    }
+
+    /// An installation of `identity` in `temp` whose store custody holds
+    /// `ring`, over the group's notes and pins at its schema version.
+    pub async fn open_with(
+        &self,
+        temp: tempfile::TempDir,
+        identity: MemberIdentity,
+        ring: Option<StoreKeyring>,
+        storage: MemoryStorage,
+    ) -> InvitesDevice {
+        InvitesDevice::over(self.base.open_with(temp, identity, ring, storage).await)
+    }
+
+    /// Ana makes the store: she decides slot 1, claims the storage's location,
+    /// sends it and sets up storage with her access.
+    pub async fn create(&self, ana: &InvitesDevice) {
+        self.base.create(&ana.inner).await;
+    }
+
+    /// Ana admits `ben` as an admin, with access of the store's kind: on S3
+    /// the key "ben", elsewhere an account named for his member id, so each
+    /// admitted member's account is their own.
+    pub async fn admit(&self, ana: &InvitesDevice, ben: &InvitesDevice) {
+        let admission =
+            admission(ben, MemberRole::Admin, self.admitted_access(&ben.identity), "Ben");
+        ana.invites.operations.administer_admission(admission).await.unwrap();
+        ben.invites.pass().await.unwrap();
+        ana.invites.pass().await.unwrap();
+    }
+}
+
+/// The admission of `device`'s member with `role` and `access`, registering the
+/// device as `name`, and the member's own circle key copy (§13.2).
+pub fn admission(
+    device: &InvitesDevice,
+    role: MemberRole,
+    access: coven_format::MemberAccess,
+    name: &str,
+) -> (StoreChange, coven_format::sealed_key::CopyBox) {
+    super::operations::admission(&device.inner, role, access, name)
+}
+
+/// The checked requests among the device's open invites.
+pub async fn requests(device: &InvitesDevice) -> Vec<JoinRequest> {
+    listed(device).await.into_iter().filter_map(|invite| invite.shown_request().cloned()).collect()
+}
+
+pub struct JoiningDevice {
+    pub device: InvitesDevice,
+    pub request: JoiningIdentity,
+}
+
+/// The name joining with `code` gives: Carol's, typed, when it admits a new
+/// person; none when it admits a member's new keys.
+pub fn carol_for(code: &coven_format::codes::InviteCode) -> Option<String> {
+    match code.admits {
+        InviteAdmits::NewPerson => Some("Carol".into()),
+        InviteAdmits::MemberKeys => None,
+    }
+}
+
+/// The person the request of the join `carol_for` names carries, with the
+/// circle it makes for the member holding `sealing`.
+pub fn carol_asks(
+    code: &coven_format::codes::InviteCode,
+    sealing: &coven_crypto::SealingKey,
+) -> coven_format::objects::Joiner {
+    let circle = test_joining_circle(
+        code.store,
+        code.member,
+        sealing,
+        &coven_foundation::id_source::UuidIds,
+    )
+    .unwrap();
+    match carol_for(code) {
+        Some(name) => coven_format::objects::Joiner::NewPerson { name, circle },
+        None => coven_format::objects::Joiner::MemberKeys { circle },
+    }
+}
+
+/// The provider's invitation an account invite's `code` holds.
+pub fn accepted_invitation(
+    code: &coven_format::codes::InviteCode,
+) -> coven_storage::StorageInvitation {
+    let InviteStorage::Account(invitation) =
+        InviteStorage::decode(code.storage.as_bytes()).unwrap()
+    else {
+        panic!("an account invite");
+    };
+    invitation
+}
+
+/// A joining device for an account invite's `code`: its request prepared
+/// and the provider's share accepted, the request not yet sent.
+pub async fn joiner(group: &InvitesGroup, code: &str, name: &str) -> JoiningDevice {
+    let code = read_invite_code(code).unwrap();
+    let invitation = accepted_invitation(&code);
+    let (temp, directory) = group.directory();
+    let request = JoiningIdentity::prepare_for_test(
+        &directory,
+        &code,
+        directory.settings().unwrap().device_id,
+        name,
+        carol_for(&code),
+    )
+    .unwrap();
+    let storage = MemoryStorage::for_recipient(&group.storage, "carol@example.org").unwrap();
+    let device = group.open_with(temp, request.identity(), None, storage).await;
+    device.invites.accept_join(&invitation).await.unwrap();
+    JoiningDevice { device, request }
+}
+
+/// A joining device that has sent its request to an open invite.
+pub async fn join(group: &InvitesGroup, code: &str, name: &str) -> JoiningDevice {
+    let joiner = joiner(group, code, name).await;
+    assert!(
+        joiner.device.invites.submit_join(&joiner.request).await.unwrap(),
+        "the invite is open"
+    );
+    joiner
+}
+
+/// Where `invite`'s join request goes: under the device that made it, as its
+/// code names it (§13.2).
+pub fn request_path(invite: &Invite) -> ObjectPath {
+    read_invite_code(invite.shown_code()).unwrap().request_path()
+}
+
+/// Whether no join request is at `path`: nothing, or the marker an ended
+/// invite leaves in the request's place (§13.2).
+pub async fn no_request(storage: &MemoryStorage, path: &ObjectPath) -> bool {
+    match storage.read(path).await {
+        Ok(found) => coven_format::invite_end::InviteEnd::decode(&found).is_ok(),
+        Err(error) if error.failure() == coven_storage::StorageFailure::NotFound => true,
+        Err(error) => panic!("reading the request: {error}"),
+    }
+}
+
+/// The device's open invites, as `coven_invites` lists them.
+pub async fn listed(device: &InvitesDevice) -> Vec<Invite> {
+    device.database().read(Invite::list).await.unwrap()
+}
+
+/// Ana's invite for Carol, a new member, through Carol's provider account,
+/// spelled as a person may type it: the invite keeps it normalized.
+pub async fn carol_invite(ana: &InvitesDevice, lifetime: InviteLifetime) -> Invite {
+    ana.invites
+        .create_invite(
+            MemberRole::Member,
+            InviteAccess::ProviderAccount { email: "Carol@example.org".into() },
+            lifetime,
+        )
+        .await
+        .unwrap()
+}
+
+/// Ana's invite for Carol, open for a day (`carol_invite`).
+pub async fn invite(ana: &InvitesDevice) -> Invite {
+    carol_invite(ana, InviteLifetime::SevenDays).await
+}
+
+/// Ana's invite for `member`'s replacement pair, through Carol's
+/// provider account.
+pub async fn key_replacement_invite(
+    ana: &InvitesDevice,
+    member: coven_foundation::id_source::MemberId,
+) -> Invite {
+    ana.invites
+        .add_device_for(
+            member,
+            InviteAccess::ProviderAccount { email: "carol@example.org".into() },
+            InviteLifetime::SevenDays,
+        )
+        .await
+        .unwrap()
+}
+
+/// Ana's invite for `name`, a new member, through an S3 access key
+/// named for them.
+pub async fn s3_invite(ana: &InvitesDevice, name: &str) -> Invite {
+    ana.invites
+        .create_invite(
+            MemberRole::Member,
+            InviteAccess::S3AccessKey {
+                access_key_id: format!("{}-key", name.to_lowercase()),
+                secret_access_key: coven_crypto::SecretText::new("secret".into()),
+            },
+            InviteLifetime::SevenDays,
+        )
+        .await
+        .unwrap()
+}
+
+
+pub const CAROL: &str = "carol@example.org";
+
+/// Ana's phone makes Household on Dropbox and admits Ben, an admin with his
+/// own account; then
+/// Ana's laptop, holding the same account that holds the store, registers.
+pub async fn household(group: &InvitesGroup) -> (InvitesDevice, InvitesDevice, InvitesDevice) {
+    let phone = group.device(1).await;
+    let ben = group.device(2).await;
+    group.create(&phone).await;
+    phone
+        .invites.operations
+        .administer_admission(admission(
+            &ben,
+            MemberRole::Admin,
+            MemberAccess::ProviderAccount("ben@example.org".into()),
+            "Ben's phone",
+        ))
+        .await
+        .unwrap();
+    ben.invites.pass().await.unwrap();
+    let laptop = group.laptop(&phone).await;
+    phone.invites.pass().await.unwrap();
+    ben.invites.pass().await.unwrap();
+    (phone, ben, laptop)
+}
+
+/// The account's row on `device`: whether it is meant to be shared, and
+/// whether a grant is confirmed.
+pub async fn row(device: &InvitesDevice, account: &str) -> Option<(bool, Option<bool>)> {
+    device
+        .database()
+        .provider_access(account.into())
+        .await
+        .unwrap()
+        .map(|access| (access.intended, access.granted))
+}
+
+pub fn grants(device: &InvitesDevice) -> usize {
+    device
+        .storage
+        .request_trace()
+        .into_iter()
+        .filter(|request| *request == MemoryRequest::Other("grant_access"))
+        .count()
+}
+

@@ -3,8 +3,9 @@
 //! function run through the part and the parts below it.
 
 pub mod group;
+pub mod group_invites;
 pub mod history;
-mod invites;
+pub mod invites;
 pub mod keys;
 pub mod operations;
 pub mod retention;
