@@ -27,6 +27,10 @@ pub struct LoopPlan {
     pub due: bool,
 }
 
+/// The asks for a pass that the loop's wake had taken when it was taken.
+#[derive(Clone, Copy)]
+pub struct WakeTaken(u64);
+
 /// One sync loop's share of the report.
 #[derive(Default)]
 pub struct PassOwes {
@@ -37,10 +41,13 @@ pub struct PassOwes {
 struct Owes {
     /// Commands that ask for a pass, sent and not yet read by the loop.
     requests: usize,
-    /// Whether another part of the sync asked the loop for a pass
-    /// (`SequenceState::request_pass`) that the loop has not read. A flag,
-    /// because the loop's wake keeps at most one request.
-    woken: bool,
+    /// How many times another part of the sync asked the loop for a pass
+    /// (`SequenceState::request_pass`).
+    wakes: u64,
+    /// How many of those asks the loop has read. A pass is owed for the
+    /// asks after these, because the loop's wake keeps at most one request
+    /// and takes it before this count moves.
+    read_wakes: u64,
     /// Whether the loop is started and not paused, so that it takes commits.
     listening: bool,
     /// Whether the retry schedule lets a pass begin now.
@@ -84,7 +91,13 @@ impl PassOwes {
 
     /// Something other than a command asks the loop for a pass.
     pub fn woken(&self) {
-        lock_unpoisoned(&self.state).woken = true;
+        lock_unpoisoned(&self.state).wakes += 1;
+    }
+
+    /// The loop's wake was taken: the asks so far are the ones the loop's
+    /// next pass answers. Pass the result to `read_wake`.
+    pub fn wake_taken(&self) -> WakeTaken {
+        WakeTaken(lock_unpoisoned(&self.state).wakes)
     }
 
     /// The loop reads a command that asks for a pass and plans as `plan` says.
@@ -94,10 +107,11 @@ impl PassOwes {
         state.plan(plan);
     }
 
-    /// The loop reads the wake that `woken` marked and plans as `plan` says.
-    pub fn read_wake(&self, plan: LoopPlan) {
+    /// The loop reads the asks that `taken` counted and plans as `plan` says.
+    /// An ask that came after `taken` stays owed, because the wake stored it.
+    pub fn read_wake(&self, taken: WakeTaken, plan: LoopPlan) {
         let mut state = lock_unpoisoned(&self.state);
-        state.woken = false;
+        state.read_wakes = state.read_wakes.max(taken.0);
         state.plan(plan);
     }
 
@@ -133,6 +147,36 @@ impl PassOwes {
             || state.owes
             || (state.listening
                 && state.due
-                && (state.woken || state.unseen.as_ref().is_some_and(UnseenChanges::any)))
+                && (state.wakes > state.read_wakes
+                    || state.unseen.as_ref().is_some_and(UnseenChanges::any)))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const RUNNING: LoopPlan = LoopPlan { started: true, paused: false, pending: false, due: true };
+
+    #[test]
+    fn a_request_between_the_wake_and_its_read_stays_owed() {
+        let owes = PassOwes::new();
+        owes.plan(RUNNING);
+        owes.woken();
+        let taken = owes.wake_taken();
+        owes.woken();
+        owes.read_wake(taken, LoopPlan { pending: true, ..RUNNING });
+        owes.plan(RUNNING);
+        assert!(owes.owed());
+    }
+
+    #[test]
+    fn a_read_wake_settles_the_requests_it_took() {
+        let owes = PassOwes::new();
+        owes.plan(RUNNING);
+        owes.woken();
+        let taken = owes.wake_taken();
+        owes.read_wake(taken, RUNNING);
+        assert!(!owes.owed());
     }
 }

@@ -600,9 +600,12 @@ async fn serve(
                 },
                 () = interval.changed() => idle = idle_wait(&sync, idle_from, interval.idle_wait()),
                 _ = &mut idle, if started && !paused && !pending => pending = true,
-                _ = sync.state.pass_requested(), if started && !paused && !pending => {
+                taken = sync.state.pass_requested(), if started && !paused && !pending => {
                     pending = true;
-                    owes.read_wake(plan!());
+                    match taken {
+                        Some(taken) => owes.read_wake(taken, plan!()),
+                        None => owes.plan(plan!()),
+                    }
                 }
                 // A wait armed outside this loop changes the schedule to wake on.
                 // The waits, which send it, go only with the store.
