@@ -1,9 +1,13 @@
-use crate::test_support::{local_write, queued_records, AppStore};
+use crate::test_support::{local_write, notes, queued_records, AppStore, NOTES};
 use coven_database_base::{DbError, RowIdentity, SyncedTable};
+use coven_database_domains::history::write_sources::KeptForm;
+use coven_database_domains::merge::{write_commit, write_commit_store, written_values};
 use coven_database_domains::sending::upload::{self, UploadPlaintext};
 use coven_format::dismissal::WriteFrame;
+use coven_format::merge_fields;
 use coven_format::write::{WritePart, WriteRecord};
 use coven_format::write_stream::{PartDecoder, WriteHeaderFrame};
+use sqlive::rusqlite::params;
 
 /// A reference already of the type its parent's key column keeps names the
 /// parent as it is, so it isn't staged for SQLite to convert.
@@ -136,4 +140,225 @@ fn reads_only_the_oldest_write_as_header_and_audience_streams() {
         writer.query_row("SELECT count(*) FROM _coven_uploads", [], |r| r.get(0)).unwrap()
     });
     assert_eq!(queued, 2);
+}
+
+/// Run `statements` as one local write of `store`.
+fn run(store: &AppStore, statements: &str) {
+    local_write(store, |files| {
+        files.execute_batch(statements)?;
+        Ok::<_, DbError>(())
+    })
+    .unwrap();
+}
+
+/// The number of rows of `table` that match `rest` (a table name, with a
+/// `WHERE` clause if it has one).
+fn count(store: &AppStore, rest: &str) -> i64 {
+    store.on_writer(|writer, _| {
+        writer.query_row(&format!("SELECT count(*) FROM {rest}"), [], |r| r.get(0)).unwrap()
+    })
+}
+
+/// How many of the statements the writer ran contain `text`.
+fn runs(store: &AppStore, text: &str) -> usize {
+    store
+        .on_writer(|writer, _| writer.profiled_statements())
+        .iter()
+        .filter(|s| s.sql.contains(text))
+        .count()
+}
+
+/// A write's merge state is stored in a statement for each kind of record,
+/// not one for each row or column. A generation just inserted has no written
+/// values to clear; one a write updates may. A generation's id is never read
+/// back: storing it returns the id, and recording its removal state uses that.
+#[test]
+fn a_row_stores_its_cells_in_one_statement() {
+    let store = AppStore::open(
+        vec![SyncedTable::new("notes", RowIdentity::SharedKey)],
+        "CREATE TABLE notes(id TEXT NOT NULL PRIMARY KEY, title TEXT, body TEXT)",
+    );
+    run(
+        &store,
+        "WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<50)
+         INSERT INTO notes SELECT 'note ' || i, 'title', 'body' FROM n",
+    );
+    assert_eq!(runs(&store, write_commit_store::STORES_CELLS), 1);
+    assert_eq!(runs(&store, write_commit_store::STORES_ROWS), 1);
+    assert_eq!(runs(&store, written_values::CLEARED), 0);
+    assert_eq!(runs(&store, "SELECT constraint_id,value FROM _coven_claims"), 0);
+    assert_eq!(runs(&store, "SELECT DISTINCT table_name,key,audience FROM _coven_rows"), 0);
+    assert_eq!(runs(&store, "SELECT id FROM _coven_rows WHERE"), 0);
+    assert_eq!(count(&store, "_coven_cells"), 150);
+    run(&store, "UPDATE notes SET title='again' WHERE id<'note 2'");
+    let updated = count(&store, "notes WHERE title='again'") as usize;
+    let cleared = runs(&store, written_values::CLEARED);
+    let claims = runs(&store, "SELECT constraint_id,value FROM _coven_claims");
+    assert!(updated > 0);
+    assert_eq!((cleared, claims), (updated, updated));
+}
+
+/// A write's references are upserted in a statement for the write, not one
+/// for each reference: a row naming another parent takes the conflict path
+/// and keeps its identity, and a write that leaves every reference alone
+/// upserts none.
+#[test]
+fn a_write_upserts_its_references_in_one_statement() {
+    let store = AppStore::open(
+        vec![
+            SyncedTable::new("notes", RowIdentity::SharedKey),
+            SyncedTable::new("tags", RowIdentity::SharedKey),
+        ],
+        "CREATE TABLE notes(id TEXT NOT NULL PRIMARY KEY, title TEXT);
+         CREATE TABLE tags(id TEXT NOT NULL PRIMARY KEY, note TEXT REFERENCES notes(id), label TEXT)",
+    );
+    run(&store, "INSERT INTO notes VALUES('a','one'),('b','two'),('c','three')");
+    let upserts = |store: &AppStore| runs(store, write_commit_store::STORES_REFERENCES);
+    assert_eq!(upserts(&store), 0, "notes name no parent");
+    let parents = |store: &AppStore| {
+        store
+            .on_writer(|writer, _| {
+                writer.query(
+                    "SELECT r.key,f.parent_key FROM _coven_references f JOIN _coven_rows r ON r.id=f.row_id ORDER BY r.key",
+                    [],
+                    |row| Ok((row.get::<_, Vec<u8>>(0)?, row.get::<_, Vec<u8>>(1)?)),
+                )
+            })
+            .unwrap()
+    };
+    run(
+        &store,
+        "WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<60)
+         INSERT INTO tags SELECT 'tag ' || printf('%02d', i), CASE WHEN i%2 THEN 'a' ELSE 'b' END, 'x' FROM n",
+    );
+    assert_eq!(upserts(&store), 1);
+    let first = parents(&store);
+    assert_eq!(first.len(), 60);
+    run(&store, "UPDATE tags SET note='c' WHERE id<'tag 31'");
+    assert_eq!(upserts(&store), 1);
+    let second = parents(&store);
+    assert_eq!(second.len(), 60);
+    let moved = second.iter().zip(&first).filter(|(now, before)| now.1 != before.1).count();
+    assert_eq!(moved, 30);
+    assert_eq!(second[30..], first[30..]);
+    assert!(second[..30].iter().all(|(_, parent)| *parent == second[0].1));
+    run(&store, "UPDATE tags SET label='y'");
+    assert_eq!(upserts(&store), 0, "no reference changed");
+    run(&store, "UPDATE notes SET title='again'");
+    assert_eq!(upserts(&store), 0, "a parent's own change leaves its children's references");
+    assert_eq!(parents(&store), second);
+}
+
+/// A row with unique values is staged once to evaluate its merged state;
+/// shown as that state, it holds the claims that evaluation read. A local
+/// insert isn't evaluated, so the rows here are edited, each staged in its
+/// state before the edit and after it.
+#[test]
+fn a_row_with_unique_values_is_evaluated_once() {
+    let store = AppStore::open(
+        vec![SyncedTable::new("tracks", RowIdentity::SharedKey)],
+        "CREATE TABLE tracks(id TEXT NOT NULL PRIMARY KEY, release TEXT NOT NULL,
+             position INTEGER NOT NULL CHECK(position >= 0), UNIQUE(release, position))",
+    );
+    local_write(&store, |files| {
+        for i in 0..20 {
+            files.execute("INSERT INTO tracks VALUES(?1,'r',?2)", (format!("t{i}"), i))?;
+        }
+        Ok::<_, DbError>(())
+    })
+    .unwrap();
+    run(&store, "UPDATE tracks SET position=position+100");
+    let staged = runs(&store, "INSERT INTO temp.\"_coven_eval_tracks\"");
+    assert_eq!(staged, 40, "each row once before the edit and once after");
+    assert_eq!(count(&store, "tracks"), 20);
+}
+
+/// A row is staged for evaluation once, and only when it has something to
+/// evaluate: a CHECK or unique value to read, a column SQLite would convert,
+/// or one left to its default. A row of plainly typed values that the table
+/// stores as written is judged as it is (§9.3). An edit stages a row once in
+/// its state before and once after, in the removal views; a local insert
+/// isn't staged at all (`inserted_rows`).
+#[test]
+fn a_row_is_evaluated_once_and_only_when_evaluating_changes_something() {
+    for (schema, expected) in [
+        (
+            "CREATE TABLE notes(id TEXT NOT NULL PRIMARY KEY, title TEXT NOT NULL, size INTEGER)",
+            0,
+        ),
+        (
+            "CREATE TABLE notes(id TEXT NOT NULL PRIMARY KEY, title TEXT NOT NULL CHECK(title<>''), size INTEGER)",
+            4,
+        ),
+        (
+            "CREATE TABLE notes(id TEXT NOT NULL PRIMARY KEY, title TEXT NOT NULL, size NUMERIC)",
+            // The write's capture of each row's old values stages them too.
+            6,
+        ),
+    ] {
+        let store = AppStore::open(vec![SyncedTable::new("notes", RowIdentity::SharedKey)], schema);
+        run(&store, "INSERT INTO notes VALUES('1','a',1),('2','b',2)");
+        run(&store, "UPDATE notes SET title=title||'x'");
+        assert_eq!(runs(&store, "INSERT INTO temp.\"_coven_eval_"), expected, "{schema}");
+        assert_eq!(count(&store, "notes"), 2);
+    }
+}
+
+/// §19.3: a stored write's timestamp that doesn't decode is damage: the
+/// next local write, which reads the latest timestamp, fails with
+/// `DamagedDatabase`.
+#[test]
+fn a_stored_timestamp_that_does_not_decode_is_damaged_database() {
+    let store = AppStore::open(notes(), NOTES);
+    run(&store, "INSERT INTO notes VALUES('42','Grocery list','')");
+    store.on_writer(|writer, _| write_commit::damage_timestamps(writer));
+    let result = local_write(&store, |files| {
+        files.execute_batch("UPDATE notes SET title='Weekly groceries'")?;
+        Ok::<_, DbError>(())
+    });
+    assert!(matches!(result, Err(DbError::DamagedDatabase)), "{result:?}");
+}
+
+/// A local write queues for upload the bytes encoding its records gives, the
+/// write's plaintext byte for byte, and keeps each record's kept form, as a
+/// received copy of it would be kept (D7.3).
+#[test]
+fn a_write_keeps_its_records_and_queues_the_bytes_they_encode_to() {
+    let store = AppStore::open(notes(), NOTES);
+    run(&store, "INSERT INTO notes VALUES('a','first','x'),('b','first','y'),('c','first','z')");
+    run(&store, "UPDATE notes SET title='second' WHERE id='b'; DELETE FROM notes WHERE id='c'");
+    // A row the SQL changes and puts back has operations and no net change.
+    run(&store, "UPDATE notes SET title='third' WHERE id='a'; UPDATE notes SET title='first' WHERE id='a'; UPDATE notes SET body='q' WHERE id='b'");
+    let records = queued_records(&store);
+    assert_eq!(records.len(), 3);
+    let queued: Vec<Vec<u8>> = store
+        .on_writer(|writer, _| {
+            writer.query("SELECT record FROM _coven_uploads ORDER BY number", [], |r| r.get(0))
+        })
+        .unwrap();
+    for (record, queued) in records.iter().zip(&queued) {
+        assert_eq!(&coven_format::test_utils::write_plaintext(record).unwrap(), queued);
+        for part in &record.parts {
+            for row in part.records() {
+                let retained: Vec<u8> = store.on_writer(|writer, _| {
+                    writer
+                        .query_row(
+                            "SELECT record FROM _coven_authored_changes WHERE write_id=?1 AND audience=?2 AND table_name=?3 AND key=?4",
+                            params![
+                                merge_fields::encode_write_id(&record.header.position).unwrap(),
+                                &row.row().audience,
+                                row.row().table,
+                                row.row().key
+                            ],
+                            |r| r.get(0),
+                        )
+                        .unwrap()
+                });
+                let expected =
+                    KeptForm::new(&store.schema, record.header.schema_version).keep(row).unwrap();
+                assert_eq!(retained, expected);
+            }
+        }
+    }
+    assert!(records.iter().any(|r| r.parts.iter().any(|p| !p.executions.is_empty())));
 }

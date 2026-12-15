@@ -7,8 +7,8 @@ use coven_database_base::store_call::StoreCall;
 
 use coven_database_base::ApplyOutcome;
 use coven_database_base::DbError;
-use coven_database_domains::merge::merge_store::MergeStore;
 use coven_database_domains::history::write_sources::*;
+use coven_database_domains::merge::merge_store::MergeStore;
 use coven_format::merge_fields;
 use coven_format::snapshot_rows::{ChangeVerdict, KeptChange, KeptRecord};
 use coven_format::value::Value;
@@ -752,53 +752,4 @@ async fn authored_sources_differential() {
             db.close().await.unwrap();
         }
     }
-}
-
-/// A local write queues for upload the bytes encoding its records gives, the
-/// write's plaintext byte for byte, and keeps each record's kept form, as a
-/// received copy of it would be kept (D7.3).
-#[tokio::test]
-async fn a_write_keeps_its_records_and_queues_the_bytes_they_encode_to() {
-    let store = TestStore::new();
-    let db = store.schema(notes(), NOTES).await.unwrap();
-    sql(&db, "INSERT INTO notes VALUES('a','first','x'),('b','first','y'),('c','first','z')")
-        .await
-        .unwrap();
-    sql(&db, "UPDATE notes SET title='second' WHERE id='b'; DELETE FROM notes WHERE id='c'")
-        .await
-        .unwrap();
-    // A row the SQL changes and puts back has operations and no net change.
-    sql(&db, "UPDATE notes SET title='third' WHERE id='a'; UPDATE notes SET title='first' WHERE id='a'; UPDATE notes SET body='q' WHERE id='b'")
-        .await
-        .unwrap();
-    let records = records(&db);
-    assert_eq!(records.len(), 3);
-    let queued: Vec<Vec<u8>> = db.inspect_writer(|db, _| {
-        db.query("SELECT record FROM _coven_uploads ORDER BY number", [], |r| r.get(0)).unwrap()
-    });
-    for (record, queued) in records.iter().zip(&queued) {
-        assert_eq!(&coven_format::test_utils::write_plaintext(record).unwrap(), queued);
-        for part in &record.parts {
-            for row in part.records() {
-                let retained: Vec<u8> = db.inspect_writer(|db, _| {
-                    db.query_row(
-                        "SELECT record FROM _coven_authored_changes WHERE write_id=?1 AND audience=?2 AND table_name=?3 AND key=?4",
-                        params![
-                            merge_fields::encode_write_id(&record.header.position).unwrap(),
-                            &row.row().audience,
-                            row.row().table,
-                            row.row().key
-                        ],
-                        |r| r.get(0),
-                    )
-                    .unwrap()
-                });
-                let expected = db.inspect_writer_schema(|_, _, schema| {
-                    KeptForm::new(schema, record.header.schema_version).keep(row).unwrap()
-                });
-                assert_eq!(retained, expected);
-            }
-        }
-    }
-    assert!(records.iter().any(|r| r.parts.iter().any(|p| !p.executions.is_empty())));
 }

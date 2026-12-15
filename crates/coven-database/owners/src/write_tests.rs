@@ -837,9 +837,6 @@ pub(crate) mod write_capture;
 #[path = "write_tests/write_commit.rs"]
 pub(crate) mod write_commit;
 
-#[path = "write_tests/write_commit_store.rs"]
-pub(crate) mod write_commit_store;
-
 #[path = "write_tests/write_encoding.rs"]
 pub(crate) mod write_encoding;
 
