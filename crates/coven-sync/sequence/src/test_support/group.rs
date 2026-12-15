@@ -8,7 +8,7 @@ use coven_crypto::{
         InMemoryCustody, KeySession, Keychain, KeyringCustody, Passphrase, PassphraseCustody,
         PersonEntries, StoreKeychain,
     },
-    MemberIdentity, StoreKey, StoreKeyring,
+    MemberIdentity, StoreKeyring,
 };
 use coven_database::{
     DatabaseBuilder, Migration, OldWrites, RowIdentity, StoreDatabase, SyncedTable,
@@ -16,7 +16,7 @@ use coven_database::{
 use coven_format::admin::{MemberRole, StoreChange};
 use coven_foundation::{
     files::{StoreDirAccess, StoreDirectories, StoreFile},
-    id_source::{IdSource, KeyId, MemberId, SequentialIds, StoreId, UuidIds},
+    id_source::{IdSource, MemberId, UuidIds},
 };
 use coven_storage::test_utils::MemoryStorage;
 pub use coven_sync_base::test_support::access;
@@ -25,7 +25,7 @@ use coven_sync_base::{SequenceStatus, SyncError};
 use coven_sync_files::Files;
 use std::sync::Arc;
 
-pub use super::sequence::{insert, pin, pins, rows};
+pub use super::sequence::{insert, pin, pins, rows, GroupState};
 
 pub struct Device {
     pub _temp: tempfile::TempDir,
@@ -59,11 +59,8 @@ impl Device {
     }
 }
 pub struct Group {
-    pub ids: Arc<SequentialIds>,
-    pub store: StoreId,
-    pub ring: StoreKeyring,
-    pub storage: MemoryStorage,
-    pub clock: Arc<coven_foundation::clock::FixedClock>,
+    /// The store, keys, storage, clock and bug sink every fixture group has.
+    pub shared: GroupState,
     /// The app schema version installations open at.
     pub version: std::sync::atomic::AtomicU32,
     /// Whether a breaking migration journals the raises passes publish.
@@ -73,9 +70,20 @@ pub struct Group {
     pub owned: std::sync::atomic::AtomicBool,
     pub joining: std::sync::atomic::AtomicBool,
     pub custody: Custody,
-    /// The app's bug sink, shared by every device of the group, which a
-    /// test that expects a bug takes it from.
-    pub bugs: Arc<coven_foundation::task::HeardBugs>,
+}
+
+impl std::ops::Deref for Group {
+    type Target = GroupState;
+
+    fn deref(&self) -> &GroupState {
+        &self.shared
+    }
+}
+
+impl std::ops::DerefMut for Group {
+    fn deref_mut(&mut self) -> &mut GroupState {
+        &mut self.shared
+    }
 }
 /// Where an installation keeps its store and member keys.
 pub enum Custody {
@@ -92,33 +100,18 @@ impl Group {
     /// A group whose devices reach the deterministic provider `storage`
     /// builds, on the group's clock.
     pub fn on(storage: coven_storage::test_utils::MemoryStorageBuilder) -> Self {
-        let ids = Arc::new(SequentialIds::new());
-        let store = StoreId(ids.new_id());
-        let ring = StoreKeyring::new(StoreKey::from_bytes(KeyId(ids.new_id()), [7; 32]));
-        let clock = Arc::new(coven_foundation::clock::FixedClock::new(std::time::UNIX_EPOCH));
         Self {
-            ids,
-            store,
-            ring,
-            storage: storage.clock(clock.clone()).build().unwrap(),
-            clock,
+            shared: GroupState::new(storage),
             version: 1.into(),
             raises: false.into(),
             owned: false.into(),
             joining: false.into(),
             custody: Custody::Memory,
-            bugs: coven_foundation::task::HeardBugs::shared(),
         }
     }
     pub async fn device(&self, seed: u8) -> Device {
-        let temp = tempfile::tempdir().unwrap();
-        StoreDirectories::new(temp.path().into(), self.bugs.clone())
-            .create_store_dir(self.store, self.ids.as_ref())
-            .unwrap();
-        let identity = MemberIdentity::new(
-            MemberId(self.ids.new_id()),
-            coven_format::test_utils::keys_from_seed(seed),
-        );
+        let (temp, _) = self.directory();
+        let identity = self.member(seed);
         self.open(temp, identity).await
     }
     /// Ana's laptop: a second device of `ana`'s member, open and
@@ -173,14 +166,6 @@ impl Group {
     ) -> Device {
         let (temp, _) = self.directory();
         self.open_with_clock(temp, identity, None, storage, clock).await
-    }
-    /// A new installation's unpublished directory.
-    pub fn directory(&self) -> (tempfile::TempDir, coven_foundation::files::StoreDir) {
-        let temp = tempfile::tempdir().unwrap();
-        let directory = StoreDirectories::new(temp.path().into(), self.bugs.clone())
-            .create_store_dir(self.store, self.ids.as_ref())
-            .unwrap();
-        (temp, directory)
     }
     /// A group on a provider that shares the store with accounts.
     pub fn shared() -> Self {

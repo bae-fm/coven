@@ -22,7 +22,7 @@ use coven_foundation::{
     files::{StoreDir, StoreDirAccess, StoreDirectories},
     id_source::{IdSource, KeyId, MemberId, SequentialIds, StoreId},
 };
-use coven_storage::{test_utils::MemoryStorage, Storage, StorageFailure};
+use coven_storage::{test_utils::MemoryStorage, StorageFailure};
 use coven_sync_base::{RetryWaits, SequenceState, SequenceStatus, SyncError};
 use coven_sync_files::{Files, TransferLimits};
 use coven_sync_objects::{history::History, slot_object};
@@ -213,6 +213,13 @@ pub(crate) struct Custody {
 /// installations read it, or register themselves by landing the slot that
 /// adds their device.
 pub struct SequenceGroup {
+    pub shared: GroupState,
+}
+
+/// What every fixture group shares: the store, its keys, the memory storage
+/// its installations reach, the clock they read and the bug sink they report
+/// to.
+pub struct GroupState {
     pub ids: Arc<SequentialIds>,
     pub store: StoreId,
     pub ring: StoreKeyring,
@@ -222,6 +229,55 @@ pub struct SequenceGroup {
     pub bugs: Arc<coven_foundation::task::HeardBugs>,
 }
 
+impl GroupState {
+    /// A new store whose storage `storage` builds, on the group's clock.
+    pub fn new(storage: coven_storage::test_utils::MemoryStorageBuilder) -> Self {
+        let ids = Arc::new(SequentialIds::new());
+        let store = StoreId(ids.new_id());
+        let ring = StoreKeyring::new(StoreKey::from_bytes(KeyId(ids.new_id()), [7; 32]));
+        let clock = Arc::new(coven_foundation::clock::FixedClock::new(std::time::UNIX_EPOCH));
+        Self {
+            ids,
+            store,
+            ring,
+            storage: storage.clock(clock.clone()).build().unwrap(),
+            clock,
+            bugs: coven_foundation::task::HeardBugs::shared(),
+        }
+    }
+
+    /// A new installation's unpublished directory.
+    pub fn directory(&self) -> (tempfile::TempDir, StoreDir) {
+        let temp = tempfile::tempdir().unwrap();
+        let directory = StoreDirectories::new(temp.path().into(), self.bugs.clone())
+            .create_store_dir(self.store, self.ids.as_ref())
+            .unwrap();
+        (temp, directory)
+    }
+
+    /// A member with the keys `seed` makes.
+    pub fn member(&self, seed: u8) -> MemberIdentity {
+        MemberIdentity::new(
+            MemberId(self.ids.new_id()),
+            coven_format::test_utils::keys_from_seed(seed),
+        )
+    }
+}
+
+impl std::ops::Deref for SequenceGroup {
+    type Target = GroupState;
+
+    fn deref(&self) -> &GroupState {
+        &self.shared
+    }
+}
+
+impl std::ops::DerefMut for SequenceGroup {
+    fn deref_mut(&mut self) -> &mut GroupState {
+        &mut self.shared
+    }
+}
+
 /// One installation of a [`SequenceGroup`].
 pub struct SequenceDevice {
     pub _temp: tempfile::TempDir,
@@ -229,8 +285,6 @@ pub struct SequenceDevice {
     pub storage: MemoryStorage,
     pub identity: MemberIdentity,
     pub work: coven_database::test_utils::WorkCounter,
-    /// Holds the person's entries.
-    pub keychain: Arc<Keychain>,
 }
 
 impl SequenceDevice {
@@ -242,11 +296,6 @@ impl SequenceDevice {
     /// This installation's files.
     pub fn files(&self) -> &Files {
         &self.sequence.history.files
-    }
-
-    /// This installation's device id.
-    pub fn device_id(&self) -> coven_foundation::id_source::DeviceId {
-        self.sequence.history.device
     }
 
     /// Read to the end of the sequence, as a pass does first.
@@ -272,7 +321,8 @@ impl SequenceDevice {
         }
         match self.sequence.publish_current(&mut session, &mut ring, &member).await? {
             ClaimSettlement::Landed => Ok(history.database.finish_claim(None).await?),
-            _ => Err(StorageFailure::StoreExists.into()),
+            ClaimSettlement::NotLanded => Err(StorageFailure::StoreExists.into()),
+            unsettled => panic!("slot 1 neither landed nor lost to another device: {unsettled:?}"),
         }
     }
 
@@ -308,19 +358,10 @@ impl SequenceDevice {
                 })
             })
             .await?;
-        self.sequence.publish_current(&mut session, &mut ring, &member).await.map(drop)
-    }
-
-    /// Make this device's connection sign with the S3 key `id`, as taking
-    /// that key does.
-    pub async fn hold_key(&self, id: &str) {
-        self.storage
-            .set_s3_credentials(coven_storage::S3Credentials {
-                access_key_id: id.into(),
-                secret_access_key: coven_crypto::SecretText::new(format!("{id}-secret")),
-            })
-            .await
-            .unwrap();
+        match self.sequence.publish_current(&mut session, &mut ring, &member).await? {
+            ClaimSettlement::Landed => Ok(()),
+            unlanded => panic!("the change did not land: {unlanded:?}"),
+        }
     }
 }
 
@@ -332,28 +373,14 @@ impl Default for SequenceGroup {
 
 impl SequenceGroup {
     pub fn new() -> Self {
-        let ids = Arc::new(SequentialIds::new());
-        let store = StoreId(ids.new_id());
-        let ring = StoreKeyring::new(StoreKey::from_bytes(KeyId(ids.new_id()), [7; 32]));
-        let clock = Arc::new(coven_foundation::clock::FixedClock::new(std::time::UNIX_EPOCH));
-        Self {
-            ids,
-            store,
-            ring,
-            storage: MemoryStorage::builder().clock(clock.clone()).build().unwrap(),
-            clock,
-            bugs: coven_foundation::task::HeardBugs::shared(),
-        }
+        Self { shared: GroupState::new(MemoryStorage::builder()) }
     }
 
     /// A new installation of a new member whose custody holds the store's
     /// keys.
     pub async fn device(&self, seed: u8) -> SequenceDevice {
         let (temp, _) = self.directory();
-        let identity = MemberIdentity::new(
-            MemberId(self.ids.new_id()),
-            coven_format::test_utils::keys_from_seed(seed),
-        );
+        let identity = self.member(seed);
         self.open(temp, identity).await
     }
 
@@ -419,15 +446,6 @@ impl SequenceGroup {
     ) -> SequenceDevice {
         let (temp, _) = self.directory();
         self.open_with_clock(temp, identity, None, storage, clock).await
-    }
-
-    /// A new installation's unpublished directory.
-    pub fn directory(&self) -> (tempfile::TempDir, StoreDir) {
-        let temp = tempfile::tempdir().unwrap();
-        let directory = StoreDirectories::new(temp.path().into(), self.bugs.clone())
-            .create_store_dir(self.store, self.ids.as_ref())
-            .unwrap();
-        (temp, directory)
     }
 
     /// An installation of `identity` in `temp` whose store custody holds
@@ -516,7 +534,6 @@ impl SequenceGroup {
             storage,
             identity,
             work,
-            keychain,
         }
     }
 
