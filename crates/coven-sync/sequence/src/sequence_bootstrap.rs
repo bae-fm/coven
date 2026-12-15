@@ -2,9 +2,10 @@
 //! holds none, and the registration that follows its admission (§13), and
 //! the circle key a stuck slot waits on (§5.4, §12.1).
 
-use super::{next_slot, sequence_read::SlotStep, Sequence, Session};
+use crate::{sequence_read::SlotStep, Sequence};
 use coven_crypto::{MemberIdentity, StoreKeyring};
 use coven_database::LoadStep;
+use coven_sync_history::{next_slot, Session};
 
 use coven_foundation::id_source::{DeviceId, KeyId};
 use coven_foundation::progress::ProgressReport;
@@ -14,7 +15,7 @@ use coven_sync_base::SyncError;
 use coven_sync_objects::{floor_object, snapshot_object::RoutedKey};
 
 /// What storage supplied to a member that holds no store key yet.
-pub(crate) enum Bootstrap {
+pub enum Bootstrap {
     /// Copies routed to this member opened these keys. They stay tentative
     /// until the history introducing them authenticates.
     Keys(StoreKeyring),
@@ -31,9 +32,12 @@ pub(crate) enum Bootstrap {
 
 /// How this member's binding stands in the applied history (§13).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum MemberBinding {
-    /// The member id is bound to this installation's pair, by `device`.
-    Bound { device: DeviceId },
+pub enum MemberBinding {
+    /// The member id is bound to this installation's pair.
+    Bound {
+        /// The device whose slot bound it.
+        device: DeviceId,
+    },
     /// The member id is absent from the applied history.
     Absent,
     /// The member id is bound to another pair.
@@ -48,7 +52,7 @@ impl Sequence {
     /// custody with the slots that apply them. An installation that applied
     /// history before custody lost its keys reconstructs that history with
     /// the copies' keys; authenticating it admits them to custody (§12.1).
-    pub(crate) async fn ring(
+    pub async fn ring(
         &self,
         session: &mut Session,
         member: &MemberIdentity,
@@ -178,7 +182,7 @@ impl Sequence {
     }
 
     /// Start the key scan after `slot`: a joiner's copies follow its invite.
-    pub(crate) fn scan_after(&self, session: &mut Session, after: u64) -> Result<(), SyncError> {
+    pub fn scan_after(&self, session: &mut Session, after: u64) -> Result<(), SyncError> {
         session.scan_from(next_slot(after)?);
         Ok(())
     }
@@ -190,7 +194,7 @@ impl Sequence {
     /// until authenticated history retains them in custody. A scan that reads
     /// a slot reports to `scan`, when given, once it has found where the
     /// sequence ends (§13.4).
-    pub(crate) async fn bootstrap_keys(
+    pub async fn bootstrap_keys(
         &self,
         session: &mut Session,
         member: &MemberIdentity,
@@ -229,7 +233,8 @@ impl Sequence {
                 break;
             }
             next = next.max(first);
-            let mut reads = super::SlotReads::new(&self.history, SlotRange::new(next, u64::MAX));
+            let mut reads =
+                coven_sync_history::SlotReads::new(&self.history, SlotRange::new(next, u64::MAX));
             // The end of the sequence, found once this pass reads a slot.
             let mut located = None;
             while let Some(input) = reads.next().await? {
@@ -300,7 +305,7 @@ impl Sequence {
     }
 
     /// This member's binding in the applied history.
-    pub(crate) fn admission(&self, session: &Session, member: &MemberIdentity) -> MemberBinding {
+    pub fn admission(&self, session: &Session, member: &MemberIdentity) -> MemberBinding {
         let keys = member.keys().public_keys();
         match session.history().state.members.get(&member.member()) {
             None => MemberBinding::Absent,
@@ -323,14 +328,14 @@ impl Sequence {
 /// Loading's FindingKeys step across one operation's scans for this
 /// member's copies: a join's check may scan twice, and the second scan
 /// continues the first's count (§13.4).
-pub(crate) struct KeyScan<'a> {
+pub struct KeyScan<'a> {
     progress: &'a mut ProgressReport<LoadStep>,
     step: Option<SlotStep>,
 }
 
 impl<'a> KeyScan<'a> {
     /// Report the scans into `progress`.
-    pub(crate) fn new(progress: &'a mut ProgressReport<LoadStep>) -> Self {
+    pub fn new(progress: &'a mut ProgressReport<LoadStep>) -> Self {
         Self { progress, step: None }
     }
 
@@ -369,7 +374,7 @@ impl Sequence {
 
 /// Check a restored member's pair before it can register: an old restore
 /// code cannot bind its keys back (§13.1).
-pub(crate) fn restorable(
+pub fn restorable(
     admission: MemberBinding,
     member: &MemberIdentity,
     state: &coven_database::StoreState,

@@ -1,12 +1,13 @@
 //! Read forward: the slots after the applied prefix, until one is missing,
 //! then the floor, before applying any of them (§6.1, §6.2).
 
-use super::{next_slot, Sequence, Session, SlotReading, SlotReads};
+use crate::{Sequence, SlotReading};
 use coven_crypto::{MemberIdentity, StoreKeyring};
 use coven_database::{LoadStep, PassMove, SlotContent};
 use coven_foundation::{id_source::CircleId, progress::ProgressReport};
 use coven_merge::{Audience, Slot, SlotRange};
 use coven_sync_base::{PendingRecord, Refusal, SequenceStatus, SyncError};
+use coven_sync_history::{next_slot, Session, SlotReads};
 use coven_sync_objects::slot_object;
 
 /// A stuck circle whose parts the reader consumes unopened, from its stop
@@ -57,7 +58,8 @@ impl Sequence {
         Ok(low)
     }
 
-    pub(crate) async fn read_forward(
+    /// Read the slots after the applied one, then the floor, and apply them.
+    pub async fn read_forward(
         &self,
         session: &mut Session,
         ring: &mut StoreKeyring,
@@ -443,7 +445,7 @@ pub(super) struct SlotStep {
 
 impl SlotStep {
     /// The step `step`, counting the slots after `after`.
-    pub(super) fn new(step: LoadStep, after: u64) -> Self {
+    pub(crate) fn new(step: LoadStep, after: u64) -> Self {
         Self { step, after, total: 0 }
     }
 

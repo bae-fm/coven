@@ -1,4 +1,4 @@
-use crate::test_support::sequence::{insert, rows, SequenceDevice, SequenceGroup};
+use crate::test_support::{insert, rows, SequenceDevice, SequenceGroup};
 use coven_database::DbError;
 use coven_format::admin::StoreChange;
 use coven_foundation::clock::Clock;
@@ -525,7 +525,8 @@ async fn the_first_devices_writes_before_storage_read_through_the_creation() {
     assert_eq!(rows(ana.database()).await, rows(ben.database()).await);
 
     let history = ana.sequence.history.lock().await.history().clone();
-    let first = history.added(ana.sequence.history.device).expect("slot 1 registers the first device");
+    let first =
+        history.added(ana.sequence.history.device).expect("slot 1 registers the first device");
     assert_eq!(first, 1);
     let (member, _) =
         history.owner(ana.sequence.history.device, first).expect("it writes once it read slot 1");

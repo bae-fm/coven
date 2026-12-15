@@ -1248,7 +1248,13 @@ dependencies = [
  "coven-storage",
  "coven-sync-base",
  "coven-sync-files",
+ "coven-sync-history",
+ "coven-sync-invites",
+ "coven-sync-keys",
+ "coven-sync-loop",
  "coven-sync-objects",
+ "coven-sync-operations",
+ "coven-sync-retention",
  "coven-sync-sequence",
  "libc",
  "serde_json",
@@ -1303,6 +1309,106 @@ dependencies = [
 ]
 
 [[package]]
+name = "coven-sync-history"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "coven-crypto",
+ "coven-database",
+ "coven-format",
+ "coven-foundation",
+ "coven-merge",
+ "coven-storage",
+ "coven-sync-base",
+ "coven-sync-files",
+ "coven-sync-objects",
+ "futures-util",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "tracing",
+ "uuid",
+]
+
+[[package]]
+name = "coven-sync-invites"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "coven-crypto",
+ "coven-database",
+ "coven-format",
+ "coven-foundation",
+ "coven-merge",
+ "coven-storage",
+ "coven-sync-base",
+ "coven-sync-history",
+ "coven-sync-keys",
+ "coven-sync-objects",
+ "coven-sync-operations",
+ "coven-sync-sequence",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "tracing",
+ "uuid",
+]
+
+[[package]]
+name = "coven-sync-keys"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "axum",
+ "coven-crypto",
+ "coven-database",
+ "coven-format",
+ "coven-foundation",
+ "coven-merge",
+ "coven-storage",
+ "coven-sync-base",
+ "coven-sync-files",
+ "coven-sync-history",
+ "coven-sync-objects",
+ "coven-sync-operations",
+ "coven-sync-sequence",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "tracing",
+ "uuid",
+]
+
+[[package]]
+name = "coven-sync-loop"
+version = "0.1.0"
+dependencies = [
+ "coven-crypto",
+ "coven-database",
+ "coven-format",
+ "coven-foundation",
+ "coven-merge",
+ "coven-storage",
+ "coven-sync-base",
+ "coven-sync-files",
+ "coven-sync-history",
+ "coven-sync-invites",
+ "coven-sync-keys",
+ "coven-sync-objects",
+ "coven-sync-operations",
+ "coven-sync-retention",
+ "coven-sync-sequence",
+ "futures-util",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
 name = "coven-sync-objects"
 version = "0.1.0"
 dependencies = [
@@ -1320,11 +1426,10 @@ dependencies = [
 ]
 
 [[package]]
-name = "coven-sync-sequence"
+name = "coven-sync-operations"
 version = "0.1.0"
 dependencies = [
  "async-trait",
- "axum",
  "coven-crypto",
  "coven-database",
  "coven-format",
@@ -1333,8 +1438,9 @@ dependencies = [
  "coven-storage",
  "coven-sync-base",
  "coven-sync-files",
+ "coven-sync-history",
  "coven-sync-objects",
- "futures-util",
+ "coven-sync-sequence",
  "serde",
  "serde_json",
  "tempfile",
@@ -1342,6 +1448,54 @@ dependencies = [
  "tracing",
  "uuid",
  "zeroize",
+]
+
+[[package]]
+name = "coven-sync-retention"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "coven-crypto",
+ "coven-database",
+ "coven-format",
+ "coven-foundation",
+ "coven-merge",
+ "coven-storage",
+ "coven-sync-base",
+ "coven-sync-files",
+ "coven-sync-history",
+ "coven-sync-objects",
+ "coven-sync-operations",
+ "coven-sync-sequence",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "uuid",
+ "zeroize",
+]
+
+[[package]]
+name = "coven-sync-sequence"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "coven-crypto",
+ "coven-database",
+ "coven-format",
+ "coven-foundation",
+ "coven-merge",
+ "coven-storage",
+ "coven-sync-base",
+ "coven-sync-files",
+ "coven-sync-history",
+ "coven-sync-objects",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "tracing",
+ "uuid",
 ]
 
 [[package]]

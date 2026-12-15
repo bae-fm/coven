@@ -19,7 +19,7 @@ pub(super) struct SlotReading {
 }
 
 impl SlotReading {
-    pub(super) fn new(started: std::time::Duration) -> Self {
+    pub(crate) fn new(started: std::time::Duration) -> Self {
         Self {
             started,
             requests: 0,

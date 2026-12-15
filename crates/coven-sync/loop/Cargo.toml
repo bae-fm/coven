@@ -1,0 +1,51 @@
+[package]
+name = "coven-sync-loop"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[features]
+test-utils = ["coven-crypto/test-utils", "coven-database/test-utils", "coven-format/test-utils", "coven-foundation/test-utils", "coven-merge/test-utils", "coven-storage/test-utils", "coven-sync-base/test-utils", "coven-sync-files/test-utils", "coven-sync-history/test-utils", "coven-sync-invites/test-utils", "coven-sync-keys/test-utils", "coven-sync-objects/test-utils", "coven-sync-operations/test-utils", "coven-sync-retention/test-utils", "coven-sync-sequence/test-utils", "dep:tempfile"]
+
+[dependencies]
+futures-util.workspace = true
+tokio = { workspace = true, features = ["rt", "sync", "time", "macros"] }
+tracing.workspace = true
+coven-foundation.workspace = true
+coven-crypto.workspace = true
+coven-merge.workspace = true
+coven-format.workspace = true
+coven-database.workspace = true
+coven-storage.workspace = true
+coven-sync-base.workspace = true
+coven-sync-files.workspace = true
+coven-sync-objects.workspace = true
+coven-sync-history.workspace = true
+coven-sync-sequence.workspace = true
+coven-sync-operations.workspace = true
+coven-sync-keys.workspace = true
+coven-sync-invites.workspace = true
+coven-sync-retention.workspace = true
+tempfile = { workspace = true, optional = true }
+
+[dev-dependencies]
+coven-foundation = { workspace = true, features = ["test-utils"] }
+coven-crypto = { workspace = true, features = ["test-utils"] }
+coven-merge = { workspace = true, features = ["test-utils"] }
+coven-format = { workspace = true, features = ["test-utils"] }
+coven-database = { workspace = true, features = ["test-utils"] }
+coven-storage = { workspace = true, features = ["test-utils"] }
+coven-sync-base = { workspace = true, features = ["test-utils"] }
+coven-sync-files = { workspace = true, features = ["test-utils"] }
+coven-sync-objects = { workspace = true, features = ["test-utils"] }
+coven-sync-history = { workspace = true, features = ["test-utils"] }
+coven-sync-sequence = { workspace = true, features = ["test-utils"] }
+coven-sync-operations = { workspace = true, features = ["test-utils"] }
+coven-sync-keys = { workspace = true, features = ["test-utils"] }
+coven-sync-invites = { workspace = true, features = ["test-utils"] }
+coven-sync-retention = { workspace = true, features = ["test-utils"] }
+serde_json.workspace = true
+tempfile.workspace = true
+
+[lints]
+workspace = true

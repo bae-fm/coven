@@ -10,6 +10,12 @@ test-utils = [
     "coven-sync-base/test-utils",
     "coven-sync-files/test-utils",
     "coven-sync-objects/test-utils",
+    "coven-sync-history/test-utils",
+    "coven-sync-invites/test-utils",
+    "coven-sync-keys/test-utils",
+    "coven-sync-loop/test-utils",
+    "coven-sync-operations/test-utils",
+    "coven-sync-retention/test-utils",
     "coven-sync-sequence/test-utils",
 ]
 
@@ -19,6 +25,12 @@ coven-database.workspace = true
 coven-sync-base.workspace = true
 coven-sync-files.workspace = true
 coven-sync-objects.workspace = true
+coven-sync-history.workspace = true
+coven-sync-invites.workspace = true
+coven-sync-keys.workspace = true
+coven-sync-loop.workspace = true
+coven-sync-operations.workspace = true
+coven-sync-retention.workspace = true
 coven-sync-sequence.workspace = true
 thiserror.workspace = true
 

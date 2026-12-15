@@ -1,38 +1,21 @@
-//! The shared store sequence and its durable operations.
+//! Reading forward, claims and the queue's sends, unlocking and the key
+//! bootstrap, and the retained reload of one installation's sequence.
 
-mod creation;
-mod credential_custody;
-mod operation_steps;
-mod restore_codes;
-mod saved_code;
-mod sequence_sync;
-mod sign_in;
+mod pass_steps;
+mod sequence_bootstrap;
+mod sequence_claim;
+mod sequence_facet;
+mod sequence_read;
+mod sequence_reload_operation;
+mod slot_reading;
 #[cfg(any(test, feature = "test-utils"))]
 #[doc(hidden)]
 pub mod test_support;
 
-pub use creation::{decide_creation, Creation, NewCircle};
-pub use credential_custody::{commit_credentials, CredentialKeychains, CredentialRollback};
-pub use operation_steps::OperationSteps;
-pub use restore_codes::{
-    location_code, read_connection, read_location, RestoreCodes, StorageCommit, StorageRollback,
-};
-pub use saved_code::{
-    follow_name, read_saved_code, replacement_code, SavedName, UnreadableSavedCode,
-};
-pub use sequence_sync::sequence_invites::expiry::InviteExpiry;
-#[cfg(any(test, feature = "test-utils"))]
-pub use sequence_sync::sequence_invites::{
-    invite_operation, RecordedInvite, RecordedInviteStage, RecordedJoiner,
-};
-pub use sequence_sync::sequence_invites::{Invite, NewInvite};
-pub use sequence_sync::sequence_join::{ApprovalWaits, JoinOutcome, JoinPoll};
-#[cfg(any(test, feature = "test-utils"))]
-pub use sequence_sync::sequence_operations::change_operation;
-pub use sequence_sync::sequence_pairings::{pairing_status, pairings_opened};
-pub use sequence_sync::sync_loop::SyncLoop;
-pub use sequence_sync::{
-    registration_journaled, removal_journaled, Invites, Keys, Operations, Retention, Sequence,
-    SequenceSync,
-};
-pub use sign_in::{DeviceCredentials, SessionSignIn};
+pub use sequence_facet::Sequence;
+
+// BEGIN CROSS-PART
+pub use sequence_bootstrap::{restorable, Bootstrap, KeyScan};
+// END CROSS-PART
+pub use sequence_bootstrap::MemberBinding;
+use slot_reading::SlotReading;

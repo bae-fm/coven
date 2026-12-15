@@ -1,4 +1,4 @@
-use crate::test_support::sequence::{assert_load_order, insert, rows, SequenceDevice, SequenceGroup};
+use crate::test_support::{assert_load_order, insert, rows, SequenceDevice, SequenceGroup};
 use coven_database::LoadStep;
 use coven_foundation::progress::{Progress, RecordingClock};
 use coven_storage::ObjectPath;

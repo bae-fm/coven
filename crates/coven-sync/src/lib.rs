@@ -31,19 +31,41 @@ pub use coven_sync_files::{
     FileReadError, FileStatus, FileStream, Files, FilesMode, PinProgress, QueuedUpload,
     ReadProgress, TransferLimits, UploadProgress, UploadQueue, UploadSettings,
 };
+pub use coven_sync_history::{
+    follow_name, read_saved_code, replacement_code, Creation, NewCircle, SavedName,
+    UnreadableSavedCode,
+};
 #[cfg(any(test, feature = "test-utils"))]
-pub use coven_sync_sequence::{
-    change_operation, invite_operation, RecordedInvite, RecordedInviteStage, RecordedJoiner,
+pub use coven_sync_invites::{
+    invite_operation, RecordedInvite, RecordedInviteStage, RecordedJoiner,
 };
-pub use coven_sync_sequence::{
-    commit_credentials, decide_creation, follow_name, location_code, pairing_status,
-    pairings_opened, read_connection, read_location, read_saved_code, registration_journaled,
-    removal_journaled, replacement_code, ApprovalWaits, Creation, CredentialKeychains,
-    CredentialRollback, DeviceCredentials, Invite, InviteExpiry, JoinOutcome, JoinPoll, NewCircle,
-    NewInvite, OperationSteps, RestoreCodes, SavedName, SequenceSync, SessionSignIn, StorageCommit,
-    StorageRollback, SyncLoop, UnreadableSavedCode,
+pub use coven_sync_invites::{
+    pairing_status, pairings_opened, ApprovalWaits, Invite, InviteExpiry, Invites, JoinOutcome,
+    JoinPoll, NewInvite, OperationSteps,
 };
-pub use coven_sync_sequence::{Invites, Keys, Operations, Retention, Sequence};
+pub use coven_sync_keys::{
+    commit_credentials, location_code, read_connection, read_location, CredentialKeychains,
+    CredentialRollback, DeviceCredentials, Keys, RestoreCodes, SessionSignIn, StorageCommit,
+    StorageRollback,
+};
+pub use coven_sync_loop::{SequenceSync, SyncLoop};
+#[cfg(any(test, feature = "test-utils"))]
+pub use coven_sync_operations::change_operation;
+pub use coven_sync_operations::{
+    decide_creation, registration_journaled, removal_journaled, Operations,
+};
+pub use coven_sync_retention::Retention;
+pub use coven_sync_sequence::Sequence;
+
+/// Each part's test support, as one set of fixtures.
 #[cfg(any(test, feature = "test-utils"))]
 #[doc(hidden)]
-pub use coven_sync_sequence::test_support;
+pub mod test_support {
+    pub use coven_sync_history::test_support as history;
+    pub use coven_sync_invites::test_support as invites;
+    pub use coven_sync_keys::test_support as keys;
+    pub use coven_sync_loop::test_support::{group, group_invites};
+    pub use coven_sync_operations::test_support as operations;
+    pub use coven_sync_retention::test_support as retention;
+    pub use coven_sync_sequence::test_support as sequence;
+}

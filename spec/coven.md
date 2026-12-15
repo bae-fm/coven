@@ -13975,8 +13975,14 @@ document:
 | `coven-sync-base` | what the parts of sync share: errors, pending records and retry waits, the sync status, what an operation waits for, bytes kept from storage, and the writing of sealed objects | §5, §6, §10, §11, §19 |
 | `coven-sync-files` | file transfers, pins, the cache and uploads | §17 |
 | `coven-sync-objects` | reading slots, floors and snapshots, and the history the sequence's admin entries make | §5, §12, §13, §16 |
-| `coven-sync-sequence` | the sync loop, the store's creation, operations, joining, keys, sign-in and restore codes. Its `SequenceSync` keeps a `SequenceHistory`, which keeps the handles and the applied session, and five facets that each keep the parts below them: `Sequence` (reading forward, claims, unlocking), `Operations` (the operation journal and its steps), `Keys`, `Invites` and `Retention`. A caller reaches a facet through the owner's method of its name | §5, §6, §10, §11, §13 to §19 |
-| `coven-sync` | the one crate that code outside sync depends on: it re-exports the four crates above and reads the build identity from the binary that holds coven's code | §19.1 |
+| `coven-sync-history` | the handles and the applied session that every part below reads, applies and blocks through (`SequenceHistory`, the owner of both); applying a slot and blocking at one; reloading floors and snapshots and rebuilding circles; the stuck-key scan; the retry records; the key copies a change sends; slot 1's creation; and saved restore codes | §5, §10, §12, §13, §14, §16, §18, §19 |
+| `coven-sync-sequence` | reading forward, claims and the queue's sends, unlocking and the key bootstrap, and the retained reload. Its `Sequence` is a facet of `SequenceSync` that keeps the history | §5, §6, §12, §13, §15, §16 |
+| `coven-sync-operations` | the operation journal and the steps of each kind of operation: changes, admissions with their copies, key preparation, snapshot capture, upload and announcement, and owed copies. Its `Operations` is a facet that keeps the history and the sequence | §10 to §18 |
+| `coven-sync-keys` | circle key rotation, member key replacement, provider access and access keys, a cut-off device's accounts, new storage credentials, restore codes, credential custody and sign-in. Its `Keys` is a facet that keeps the history, the sequence and the operations | §11 to §14, §19, §20 |
+| `coven-sync-invites` | invites, requests, approvals and shares, invite expiry and resets, pairings, the joining device's side, the gone devices' requests, and the app's write steps. Its `Invites` is a facet that keeps the history, the sequence, the operations and the keys | §4, §5, §11 to §15, §19 |
+| `coven-sync-retention` | snapshot requests and schema raises, the floor's capture and upload, retention of slots, snapshots and files, and what gone devices left in storage. Its `Retention` is a facet that keeps the history, the sequence and the operations | §14, §16 to §18 |
+| `coven-sync-loop` | the sync loop, and `SequenceSync`, the owner the app's code keeps: it opens and reconnects the history, keeps the five facets, and runs the pass in its order. A caller reaches a facet through the owner's method of its name | §6, §11, §13, §14, §19 |
+| `coven-sync` | the one crate that code outside sync depends on: it re-exports the ten crates above and reads the build identity from the binary that holds coven's code | §19.1 |
 | `coven-base` | the part of the API that the handle and the builder share: the storage connections and setup, their errors, the read-only handle, the app's writes and deleting a store | api.md |
 | `coven-handle` | the open store's handle | api.md |
 | `coven-builder` | creating, opening, restoring and joining a store, and the app's stores on a device | api.md |
@@ -13986,11 +13992,15 @@ document:
   `coven-database` and `coven-storage` never depend on each other. So the
   database never reaches storage, and storage never reads the database; the
   sync crates are where the two meet.
-- `coven-sync` compiles as four internal crates, so that a change to one
+- `coven-sync` compiles as ten internal crates, so that a change to one
   recompiles only that crate and the crates that use it: `coven-sync-files` and
-  `coven-sync-objects` depend on `coven-sync-base` and not on each other, and
-  `coven-sync-sequence` depends on all three. Only `coven-sync` and these four
-  depend on an internal crate, and `deny.toml` refuses every other dependency.
+  `coven-sync-objects` depend on `coven-sync-base` and not on each other,
+  `coven-sync-history` depends on all three, `coven-sync-sequence` on the
+  history, `coven-sync-operations` on the sequence and the history,
+  `coven-sync-keys` and `coven-sync-retention` on those three and not on each
+  other, `coven-sync-invites` on the keys and the three below them, and
+  `coven-sync-loop` on all six parts. Only `coven-sync` and these ten depend on
+  an internal crate, and `deny.toml` refuses every other dependency.
 - `coven` compiles as three internal crates for the same reason: `coven-handle`
   depends on `coven-base`, and `coven-builder` depends on both, since it returns
   the handle it opens. Only `coven` and these three depend on an internal crate,

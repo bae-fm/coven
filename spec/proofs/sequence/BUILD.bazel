@@ -102,28 +102,127 @@ lean_differential_test(
     variable = "COVEN_SEQUENCE_LEAN",
 )
 
+# coven-sync-loop's tests against sequenceRunner.
+lean_differential_test(
+    name = "coven-sync-loop_sequenceRunner",
+    cases = [
+        "sequence_sync::tests::differential::sequence_floor_exhaustive_matches_lean",
+        "sequence_sync::tests::differential::sequence_floor_seeded_matches_lean",
+    ],
+    package = "crates/coven-sync/loop",
+    runner = ":sequenceRunner",
+    tests = "//crates/coven-sync/loop:unit_tests",
+    variable = "COVEN_SEQUENCE_LEAN",
+)
+
+# coven-sync_read_pass_against_lean's tests against sequenceRunner.
+lean_differential_test(
+    name = "coven-sync_read_pass_against_lean_sequenceRunner",
+    cases = [
+        "sequence_read_pass_1_write_matches_lean",
+        "sequence_read_pass_2_writes_matches_lean",
+        "sequence_read_pass_3_writes_matches_lean",
+        "sequence_read_pass_4_writes_matches_lean",
+    ],
+    package = "crates/coven-sync",
+    runner = ":sequenceRunner",
+    tests = "//crates/coven-sync:test_read_pass_against_lean",
+    variable = "COVEN_SEQUENCE_LEAN",
+)
+
 # coven-sync-sequence's tests against sequenceRunner.
 lean_differential_test(
     name = "coven-sync-sequence_sequenceRunner",
     cases = [
-        "sequence_sync::tests::differential::sequence_floor_exhaustive_matches_lean",
-        "sequence_sync::tests::differential::sequence_floor_seeded_matches_lean",
-        "sequence_sync::sequence_read::tests::sequence_read_pass_1_write_matches_lean",
-        "sequence_sync::sequence_read::tests::sequence_read_pass_2_writes_matches_lean",
-        "sequence_sync::sequence_read::tests::sequence_read_pass_3_writes_matches_lean",
-        "sequence_sync::sequence_read::tests::sequence_read_pass_4_writes_matches_lean",
-        "sequence_sync::sequence_read::tests::sequence_end_search_matches_lean",
-        "sequence_sync::sequence_reload::tests::sequence_blocked_floor_matches_lean",
-        "sequence_sync::sequence_retention::tests::sequence_audience_coverage_matches_lean",
-        "sequence_sync::sequence_retention::tests::sequence_daily_retention_matches_lean",
-        "sequence_sync::sequence_reload::operation::tests::sequence_reload_selection_matches_lean",
-        "sequence_sync::sequence_reload::operation::tests::sequence_queue_reset_matches_lean",
-        "sequence_sync::sequence_reload::operation::tests::sequence_queue_breaking_raise_matches_lean",
-        "sequence_sync::sequence_reload::operation::tests::sequence_queue_newly_readable_matches_lean",
-        "sequence_sync::sequence_reload::operation::tests::sequence_queue_self_replacement_matches_lean",
-        "sequence_sync::sequence_claim::tests::differential::sequence_kept_settlement_exhaustive_matches_lean",
-        "sequence_sync::sequence_claim::tests::differential::sequence_kept_settlement_seeded_matches_lean",
-        "sequence_sync::sequence_read::tests::sequence_settle_floor_matches_lean",
+        "sequence_read::tests::sequence_end_search_matches_lean",
+    ],
+    package = "crates/coven-sync/sequence",
+    runner = ":sequenceRunner",
+    tests = "//crates/coven-sync/sequence:unit_tests",
+    variable = "COVEN_SEQUENCE_LEAN",
+)
+
+# coven-sync_reload_from_snapshot's tests against sequenceRunner.
+lean_differential_test(
+    name = "coven-sync_reload_from_snapshot_sequenceRunner",
+    cases = [
+        "sequence_blocked_floor_matches_lean",
+    ],
+    package = "crates/coven-sync",
+    runner = ":sequenceRunner",
+    tests = "//crates/coven-sync:test_reload_from_snapshot",
+    variable = "COVEN_SEQUENCE_LEAN",
+)
+
+# coven-sync-retention's tests against sequenceRunner.
+lean_differential_test(
+    name = "coven-sync-retention_sequenceRunner",
+    cases = [
+        "sequence_retention::tests::sequence_audience_coverage_matches_lean",
+        "sequence_retention::tests::sequence_daily_retention_matches_lean",
+    ],
+    package = "crates/coven-sync/retention",
+    runner = ":sequenceRunner",
+    tests = "//crates/coven-sync/retention:unit_tests",
+    variable = "COVEN_SEQUENCE_LEAN",
+)
+
+# coven-sync_reload_selection's tests against sequenceRunner.
+lean_differential_test(
+    name = "coven-sync_reload_selection_sequenceRunner",
+    cases = [
+        "sequence_reload_selection_matches_lean",
+    ],
+    package = "crates/coven-sync",
+    runner = ":sequenceRunner",
+    tests = "//crates/coven-sync:test_reload_selection",
+    variable = "COVEN_SEQUENCE_LEAN",
+)
+
+# coven-sync_queue_reload's tests against sequenceRunner.
+lean_differential_test(
+    name = "coven-sync_queue_reload_sequenceRunner",
+    cases = [
+        "sequence_queue_reset_matches_lean",
+        "sequence_queue_breaking_raise_matches_lean",
+        "sequence_queue_newly_readable_matches_lean",
+        "sequence_queue_self_replacement_matches_lean",
+    ],
+    package = "crates/coven-sync",
+    runner = ":sequenceRunner",
+    tests = "//crates/coven-sync:test_queue_reload",
+    variable = "COVEN_SEQUENCE_LEAN",
+)
+
+# coven-sync_claim_settlement_against_lean's tests against sequenceRunner.
+lean_differential_test(
+    name = "coven-sync_claim_settlement_against_lean_sequenceRunner",
+    cases = [
+        "sequence_kept_settlement_exhaustive_matches_lean",
+        "sequence_kept_settlement_seeded_matches_lean",
+    ],
+    package = "crates/coven-sync",
+    runner = ":sequenceRunner",
+    tests = "//crates/coven-sync:test_claim_settlement_against_lean",
+    variable = "COVEN_SEQUENCE_LEAN",
+)
+
+# coven-sync_settling_under_a_floor's tests against sequenceRunner.
+lean_differential_test(
+    name = "coven-sync_settling_under_a_floor_sequenceRunner",
+    cases = [
+        "sequence_settle_floor_matches_lean",
+    ],
+    package = "crates/coven-sync",
+    runner = ":sequenceRunner",
+    tests = "//crates/coven-sync:test_settling_under_a_floor",
+    variable = "COVEN_SEQUENCE_LEAN",
+)
+
+# coven-sync-invites's tests against sequenceRunner.
+lean_differential_test(
+    name = "coven-sync-invites_sequenceRunner",
+    cases = [
         "operation_steps::admin::tests::sequence_admin_pairs_0_match_lean",
         "operation_steps::admin::tests::sequence_admin_pairs_1_match_lean",
         "operation_steps::admin::tests::sequence_admin_pairs_2_match_lean",
@@ -137,18 +236,51 @@ lean_differential_test(
         "operation_steps::admin::tests::sequence_admin_seeded_1_matches_lean",
         "operation_steps::admin::tests::sequence_admin_seeded_2_matches_lean",
         "operation_steps::admin::tests::sequence_admin_seeded_3_matches_lean",
-        "sequence_sync::sequence_operations::tests::sequence_authored_circle_permission_matches_lean",
-        "sequence_sync::sequence_keys::tests::key_custody_preparation_matches_lean",
-        "sequence_sync::sequence_member_keys::tests::member_replacement_binding_matches_lean",
-        "sequence_sync::sequence_keys::tests::sequence_rotation_matches_lean",
-        "sequence_sync::sequence_join::tests::join_scan_retention_matches_lean",
-        "sequence_sync::sequence_invites::steps::tests::invite_lifecycle_0_matches_lean",
-        "sequence_sync::sequence_invites::steps::tests::invite_lifecycle_1_matches_lean",
-        "sequence_sync::sequence_invites::steps::tests::invite_lifecycle_2_matches_lean",
-        "sequence_sync::sequence_invites::steps::tests::invite_lifecycle_3_matches_lean",
+        "sequence_invites::steps::tests::invite_lifecycle_0_matches_lean",
+        "sequence_invites::steps::tests::invite_lifecycle_1_matches_lean",
+        "sequence_invites::steps::tests::invite_lifecycle_2_matches_lean",
+        "sequence_invites::steps::tests::invite_lifecycle_3_matches_lean",
     ],
-    package = "crates/coven-sync/sequence",
+    package = "crates/coven-sync/invites",
     runner = ":sequenceRunner",
-    tests = "//crates/coven-sync/sequence:unit_tests",
+    tests = "//crates/coven-sync/invites:unit_tests",
+    variable = "COVEN_SEQUENCE_LEAN",
+)
+
+# coven-sync_circle_write_authored_permission's tests against sequenceRunner.
+lean_differential_test(
+    name = "coven-sync_circle_write_authored_permission_sequenceRunner",
+    cases = [
+        "sequence_authored_circle_permission_matches_lean",
+    ],
+    package = "crates/coven-sync",
+    runner = ":sequenceRunner",
+    tests = "//crates/coven-sync:test_circle_write_authored_permission",
+    variable = "COVEN_SEQUENCE_LEAN",
+)
+
+# coven-sync-keys's tests against sequenceRunner.
+lean_differential_test(
+    name = "coven-sync-keys_sequenceRunner",
+    cases = [
+        "sequence_keys::tests::key_custody_preparation_matches_lean",
+        "sequence_member_keys::tests::member_replacement_binding_matches_lean",
+        "sequence_keys::tests::sequence_rotation_matches_lean",
+    ],
+    package = "crates/coven-sync/keys",
+    runner = ":sequenceRunner",
+    tests = "//crates/coven-sync/keys:unit_tests",
+    variable = "COVEN_SEQUENCE_LEAN",
+)
+
+# coven-sync_join_scan_against_lean's tests against sequenceRunner.
+lean_differential_test(
+    name = "coven-sync_join_scan_against_lean_sequenceRunner",
+    cases = [
+        "join_scan_retention_matches_lean",
+    ],
+    package = "crates/coven-sync",
+    runner = ":sequenceRunner",
+    tests = "//crates/coven-sync:test_join_scan_against_lean",
     variable = "COVEN_SEQUENCE_LEAN",
 )

@@ -1,8 +1,13 @@
 //! An explicit reload retains its selected bodies and common target (§16.5, E6).
-use super::*;
-use crate::sequence_sync::{OperationState, Sequence};
+use crate::Sequence;
+use coven_crypto::{MemberIdentity, StoreKeyring};
 use coven_database::operation_kind;
 use coven_database::{NewOperation, OperationRecord};
+use coven_format::sequence::SnapshotAnnouncement;
+use coven_merge::{Audience, Slot};
+use coven_sync_base::SyncError;
+use coven_sync_history::{release, OperationState, ReloadInputs, ReloadStart, Session};
+use coven_sync_objects::history::History;
 use serde::{Deserialize, Serialize};
 
 #[derive(Serialize, Deserialize)]
@@ -151,7 +156,7 @@ impl Sequence {
                     .record_operation_error(
                         id,
                         coven_sync_base::OperationKind::ReloadFromSnapshot,
-                        crate::sequence_sync::OperationFailure::Returned(&error),
+                        coven_sync_history::OperationFailure::Returned(&error),
                         ring,
                     )
                     .await?;
@@ -243,14 +248,7 @@ impl Sequence {
                 Ok(operation) => operation,
                 Err(error) => return release(starts, Err(error)).await,
             };
-            let inputs = ReloadInputs {
-                target: *target,
-                history,
-                through,
-                operation: Some(operation),
-                rebuilds: Vec::new(),
-                store_history: None,
-            };
+            let inputs = ReloadInputs::retained(*target, history, through, operation);
             match self
                 .history
                 .install_selected(session, starts, inputs, ring, member, floor.as_ref(), false)

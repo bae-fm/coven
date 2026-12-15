@@ -1,9 +1,9 @@
+use crate::test_support::{insert, SequenceDevice, SequenceGroup};
 use coven_database::test_utils::BUILD;
 use coven_database::BuildId;
 use coven_merge::slot;
 use coven_storage::{ObjectPath, StorageFailure};
 use coven_sync_base::*;
-use crate::test_support::sequence::{insert, SequenceDevice, SequenceGroup};
 /// A refusal is a verdict on bytes that never change, so only coven's own
 /// code can change it: the record names the build that refused it, and each
 /// other build checks the slot again, once (§19.1). Ben's device refuses

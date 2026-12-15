@@ -48,7 +48,13 @@ crate_order = [
     "coven-sync-base",
     "coven-sync-files",
     "coven-sync-objects",
+    "coven-sync-history",
     "coven-sync-sequence",
+    "coven-sync-operations",
+    "coven-sync-keys",
+    "coven-sync-invites",
+    "coven-sync-retention",
+    "coven-sync-loop",
     "coven-sync",
     "coven-base",
     "coven-handle",
@@ -184,11 +190,11 @@ non_owner_types = [
     "coven_builder::builder::bootstrap::error::BootstrapError",
     "coven_base::error::StoreCreationError",
     "coven_crypto::custody::CustodyChoice",
-    "coven_sync_sequence::sequence_sync::sync_loop::Command",
-    "coven_sync_sequence::sequence_sync::sequence_operations::Request",
+    "coven_sync_loop::sync_loop::Command",
+    "coven_sync_operations::sequence_operations::Request",
     # An approved join request's admission as its operation journals it: the
     # entry and the joiner's own copy, kept as written.
-    "coven_sync_sequence::sequence_sync::sequence_copies::ApprovedAdmission",
+    "coven_sync_operations::sequence_copies::ApprovedAdmission",
     # What stops a connection's lookups that run too long, shared with
     # that connection's progress handler; it lives with the connection.
     "sqlive::connection::live_judging::LookupLimit",
@@ -301,20 +307,20 @@ task_types = [
     # One floor observation, snapshot read or upload source.
     "coven_sync_objects::floor_object::FloorObject",
     "coven_sync_objects::snapshot_object::SnapshotObject",
-    "coven_sync_sequence::sequence_sync::sequence_reload::snapshot::ReadSnapshot",
-    "coven_sync_sequence::sequence_sync::sequence_reload::snapshot::SelectedSnapshot",
+    "coven_sync_history::sequence_reload::snapshot::ReadSnapshot",
+    "coven_sync_history::sequence_reload::snapshot::SelectedSnapshot",
     # One snapshot's staging: its records, from the first batch of its
     # body to the load or file check that reads them.
     "coven_database_owners::database::input_database::staging::SnapshotStaging",
     # One rebuild's store, in the real store's folder, until the rebuild
     # discards it (§18.3).
     "coven_database_owners::database::circle_rebuild::RebuildDatabase",
-    "coven_sync_sequence::sequence_sync::sequence_reload::ReloadStart",
+    "coven_sync_history::sequence_reload::ReloadStart",
     # One reload's selected streams and installation target.
-    "coven_sync_sequence::sequence_sync::sequence_reload::ReloadInputs",
-    "coven_sync_sequence::sequence_sync::sequence_claim::ClaimSource",
-    "coven_sync_sequence::sequence_sync::snapshot_upload::SnapshotUploadSource",
-    "coven_sync_sequence::sequence_sync::sequence_retention::floor_upload::FloorUploadSource",
+    "coven_sync_history::sequence_reload::ReloadInputs",
+    "coven_sync_sequence::sequence_claim::ClaimSource",
+    "coven_sync_operations::snapshot_upload::SnapshotUploadSource",
+    "coven_sync_retention::sequence_retention::floor_upload::FloorUploadSource",
     "coven_sync_files::files::file_upload::FileTransfer",
     "coven_sync_files::files::file_read::FileRangeStream",
     "coven_database_domains::files::file_ref::local_file::LocalFileStream",
@@ -414,7 +420,7 @@ task_types = [
     "coven_storage::providers::http_client::UploadBody",
     "coven_storage::providers::http_client::DownloadBody",
     # One scan of the sequence for the keys of a join or a reload.
-    "coven_sync_sequence::sequence_sync::sequence_bootstrap::KeyScan",
+    "coven_sync_sequence::sequence_bootstrap::KeyScan",
     # One join's bootstrap file, one folder request's sign-in, one S3
     # detection's probes and one connection attempt (§13.2, §20.7).
     "coven_builder::builder::bootstrap::join::InviteJoin",
@@ -435,7 +441,7 @@ task_types = [
     "coven_database_domains::history::snapshot_metadata::SnapshotMetadata",
     # A run of slot reads borrows the sequence owner and hands each slot's
     # bytes to its reader in order.
-    "coven_sync_sequence::sequence_sync::slot_reads::SlotReads",
+    "coven_sync_history::slot_reads::SlotReads",
     # Readers that borrow a connection for one committed read or transaction.
     "coven_database_base::write_metadata::DatabaseMetadata",
     "coven_database_domains::sending::claim_preparation::PreparedBytes",
@@ -1283,11 +1289,11 @@ tables = [
 # The sequence owner's parts: its history, which keeps the handles and the
 # session, and the facets that each keep the parts of the owner below them.
 [facets]
-"coven_sync_sequence::sequence_sync::sequence_facet::Sequence" = "coven_sync_sequence::sequence_sync::SequenceSync"
-"coven_sync_sequence::sequence_sync::operations_facet::Operations" = "coven_sync_sequence::sequence_sync::SequenceSync"
-"coven_sync_sequence::sequence_sync::keys_facet::Keys" = "coven_sync_sequence::sequence_sync::SequenceSync"
-"coven_sync_sequence::sequence_sync::invites_facet::Invites" = "coven_sync_sequence::sequence_sync::SequenceSync"
-"coven_sync_sequence::sequence_sync::retention_facet::Retention" = "coven_sync_sequence::sequence_sync::SequenceSync"
+"coven_sync_sequence::sequence_facet::Sequence" = "coven_sync_loop::sequence_sync::SequenceSync"
+"coven_sync_operations::operations_facet::Operations" = "coven_sync_loop::sequence_sync::SequenceSync"
+"coven_sync_keys::keys_facet::Keys" = "coven_sync_loop::sequence_sync::SequenceSync"
+"coven_sync_invites::invites_facet::Invites" = "coven_sync_loop::sequence_sync::SequenceSync"
+"coven_sync_retention::retention_facet::Retention" = "coven_sync_loop::sequence_sync::SequenceSync"
 
 [composition_roots]
 "crates/coven-foundation/src/files/atomic_file.rs" = ["FileWriter::run"]
@@ -1663,14 +1669,14 @@ tables = [
 "crates/coven-sync/base/src/retry_waits.rs" = ["RetryWaits::open", "RetryWaits::in_memory"]
 # The app's write's operation steps, one per writer handle, made where its
 # handle is.
-"crates/coven-sync/sequence/src/operation_steps.rs" = ["OperationSteps::new"]
+"crates/coven-sync/invites/src/operation_steps.rs" = ["OperationSteps::new"]
 # What each waiting operation's wait names, one per retry schedule.
 "crates/coven-sync/base/src/operation_evidence.rs" = ["OperationEvidence::new"]
 # The person's waiting retries, one per retry schedule.
 "crates/coven-sync/base/src/retry_answer.rs" = ["RetryRequests::new"]
 # The network and retry reports that schedule's owners act on (§6.7).
 "crates/coven-sync/base/src/network_report.rs" = ["Reports::new"]
-"crates/coven-sync/sequence/src/sync_loop.rs" = ["SyncLoop::new"]
+"crates/coven-sync/loop/src/sync_loop.rs" = ["SyncLoop::new"]
 # One per open store: it keeps the store's watch of the network and follows
 # it in a task of its own, which closing stops (§6.7).
 "crates/coven-sync/base/src/network_follow.rs" = ["NetworkFollow::start"]
@@ -1679,17 +1685,17 @@ tables = [
 "crates/coven-sync/base/src/sequence_state.rs" = ["SequenceState::new"]
 # A join's or a pairing's wait for its next approval poll, reading the
 # intervals the app holds for it, and the persisted delay it keeps (§13.2).
-"crates/coven-sync/sequence/src/sequence_join.rs" = ["JoinPoll::new", "ApprovalWaits::new"]
+"crates/coven-sync/invites/src/sequence_join.rs" = ["JoinPoll::new", "ApprovalWaits::new"]
 # The intervals apps hold for idle passes, one per sequence state, made with
 # it, and for a waiting join's checks, one per join control.
 "crates/coven-sync/base/src/sync_often.rs" = ["SyncOften::new"]
 # One invite expiry per writer handle, connected or not; the handle keeps it
 # and stops it as it closes.
-"crates/coven-sync/sequence/src/invite_expiry.rs" = ["InviteExpiry::start"]
+"crates/coven-sync/invites/src/invite_expiry.rs" = ["InviteExpiry::start"]
 # Credential changes run as owned tasks, so a dropped app future cannot
 # leave custody and the live connection disagreeing. A write of the store's
 # files runs as one too, under the owner closing waits for.
-"crates/coven-sync/sequence/src/restore_codes.rs" = [
+"crates/coven-sync/keys/src/restore_codes.rs" = [
     "RestoreCodes::new",
     "RestoreCodes::replace_member_keys",
     "RestoreCodes::use_access_key",
@@ -1697,28 +1703,28 @@ tables = [
 ]
 # A sign-in's custody: device custody once per opened installation, session
 # custody per completed sign-in until publication (§20.2).
-"crates/coven-sync/sequence/src/sign_in.rs" = ["DeviceCredentials::new", "SessionSignIn::new"]
-"crates/coven-sync/sequence/src/credential_custody.rs" = ["CredentialKeychains::new"]
+"crates/coven-sync/keys/src/sign_in.rs" = ["DeviceCredentials::new", "SessionSignIn::new"]
+"crates/coven-sync/keys/src/credential_custody.rs" = ["CredentialKeychains::new"]
 # The sequence owner composes its file transfers and pass state.
-"crates/coven-sync/sequence/src/sequence_sync.rs" = [
+"crates/coven-sync/loop/src/sequence_sync.rs" = [
     "SequenceSync::open",
     "SequenceSync::reconnect",
     "SequenceSync::over",
 ]
 # The history is the owner of the handles and the session; the sequence owner
 # opens it and each facet keeps a copy of it.
-"crates/coven-sync/sequence/src/sequence_history.rs" = [
+"crates/coven-sync/history/src/sequence_history.rs" = [
     "SequenceHistory::open",
     "SequenceHistory::reconnect",
 ]
 # An operation's call runs as its own task, so a dropped app future cannot
 # abandon a provider request already sent (§11).
-"crates/coven-sync/sequence/src/sequence_operations.rs" = [
+"crates/coven-sync/operations/src/sequence_operations.rs" = [
     "Operations::submit",
     "Operations::settle_operations",
     "Operations::publish_creation",
 ]
-"crates/coven-sync/sequence/src/sequence_keys.rs" = ["Keys::run_key"]
+"crates/coven-sync/keys/src/sequence_keys.rs" = ["Keys::run_key"]
 
 # The development tool's entry point builds the production connector from the
 # app's clock and id source (api.md E14).

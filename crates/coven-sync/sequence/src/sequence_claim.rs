@@ -1,6 +1,6 @@
 //! Exact-byte claim publication and settlement, independent of its slot kind.
 
-use crate::sequence_sync::{next_slot, Sequence, Session};
+use crate::Sequence;
 use coven_crypto::{MemberIdentity, StoreKeyring};
 use coven_database::{
     ClaimAttempt, ClaimRead, ClaimSettlement, ClaimWork, PassMove, StoreDatabase,
@@ -14,6 +14,7 @@ use coven_merge::Audience;
 use coven_storage::{StorageFailure, UploadSession};
 use coven_sync_base::{sealed_stream::SealedStream, stream_input::StreamInput, SyncError};
 use coven_sync_files::recorded_upload::{self, UploadSource, Uploaded};
+use coven_sync_history::{next_slot, Session};
 use coven_sync_objects::{floor_object::FloorObject, slot_object};
 use std::io::{Cursor, Read};
 
@@ -36,7 +37,7 @@ impl UploadSource for ClaimSource {
 impl Sequence {
     /// Settlement precedes every new attempt. A landed operation keeps its
     /// journal until its owner commits the corresponding operation transition.
-    pub(crate) async fn settle_open(
+    pub async fn settle_open(
         &self,
         session: &mut Session,
         ring: &mut StoreKeyring,
@@ -113,7 +114,8 @@ impl Sequence {
             .await?)
     }
 
-    pub(crate) async fn publish_current(
+    /// Claim and send the next slot for the queue as it stands.
+    pub async fn publish_current(
         &self,
         session: &mut Session,
         ring: &mut StoreKeyring,
@@ -322,7 +324,8 @@ impl Sequence {
         clippy::map_err_ignore,
         reason = "a send fails only when the reader is gone, which BrokenPipe names"
     )]
-    pub(crate) async fn send_writes(
+    /// Send the queue's writes through slot `through`.
+    pub async fn send_writes(
         &self,
         session: &mut Session,
         ring: &mut StoreKeyring,

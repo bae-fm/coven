@@ -1,5 +1,5 @@
 use super::ReloadWork;
-use crate::test_support::sequence::{insert, SequenceGroup};
+use crate::test_support::{insert, SequenceGroup};
 
 /// A reload whose install committed before its history was installed in
 /// memory rebuilds both from the committed state when it resumes. A read

@@ -113,7 +113,13 @@ TEST_SIZES = {
         "coven-sync-base",
         "coven-sync-files",
         "coven-sync-objects",
+        "coven-sync-history",
         "coven-sync-sequence",
+        "coven-sync-operations",
+        "coven-sync-keys",
+        "coven-sync-invites",
+        "coven-sync-retention",
+        "coven-sync-loop",
         "sqlive",
     )
 }
@@ -123,7 +129,7 @@ TEST_SIZES = {
 CPU_COUNT = {
     "coven-builder": {"lib": 2},
     "coven-database-owners": {"unit_tests": 2},
-    "coven-sync-sequence": {"lib": 2},
+    "coven-sync-invites": {"lib": 2},
     "sqlive-compose": {"lib": 4},
     "sqlive-reads": {"lib": 4},
 }

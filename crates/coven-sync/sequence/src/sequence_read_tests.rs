@@ -1,4 +1,4 @@
-use crate::test_support::sequence::{insert, rows, SequenceGroup};
+use crate::test_support::{insert, rows, SequenceGroup};
 use coven_storage::{test_utils::Faults, ObjectPath, Storage, StorageFailure};
 use coven_sync_base::{PendingReason, PendingSubject, RequiredUpdate, SequenceStatus, SyncError};
 
@@ -209,7 +209,10 @@ async fn a_slot_damaged_in_its_last_byte_commits_nothing() {
 
     let result = ben.sequence.pass().await;
     assert!(matches!(result, Err(SyncError::Damaged(_))), "{result:?}");
-    assert!(matches!(&*ben.sequence.history.state.subscribe().borrow(), SequenceStatus::Blocked(_)));
+    assert!(matches!(
+        &*ben.sequence.history.state.subscribe().borrow(),
+        SequenceStatus::Blocked(_)
+    ));
     assert_eq!(ben.database().applied_slot().await.unwrap(), through);
     assert!(rows(ben.database()).await.is_empty());
     for device in [&ana, &ben] {
@@ -339,7 +342,8 @@ async fn a_write_naming_a_source_that_has_not_landed_damages_its_slot() {
                 && matches!(object.failure, coven_sync_base::Refusal::Parse { .. })),
         "{error:?}"
     );
-    let reload = ana.sequence.history.waiting_slot(at, WriteWait::Reload(coven_merge::Audience::Store));
+    let reload =
+        ana.sequence.history.waiting_slot(at, WriteWait::Reload(coven_merge::Audience::Store));
     assert!(
         matches!(&reload, SyncError::Pending(record)
             if record.subject == PendingSubject::Slot(at)
