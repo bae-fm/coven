@@ -273,6 +273,16 @@ fn a_row_with_unique_values_is_evaluated_once() {
     assert_eq!(count(&store, "tracks"), 20);
 }
 
+/// Opens a store of `schema`, inserts two rows, edits both and returns how
+/// many rows the edit staged for evaluation.
+fn staged_by_an_edit(schema: &str) -> usize {
+    let store = AppStore::open(vec![SyncedTable::new("notes", RowIdentity::SharedKey)], schema);
+    run(&store, "INSERT INTO notes VALUES('1','a',1),('2','b',2)");
+    run(&store, "UPDATE notes SET title=title||'x'");
+    assert_eq!(count(&store, "notes"), 2);
+    runs(&store, "INSERT INTO temp.\"_coven_eval_")
+}
+
 /// A row is staged for evaluation once, and only when it has something to
 /// evaluate: a CHECK or unique value to read, a column SQLite would convert,
 /// or one left to its default. A row of plainly typed values that the table
@@ -280,28 +290,28 @@ fn a_row_with_unique_values_is_evaluated_once() {
 /// its state before and once after, in the removal views; a local insert
 /// isn't staged at all (`inserted_rows`).
 #[test]
-fn a_row_is_evaluated_once_and_only_when_evaluating_changes_something() {
-    for (schema, expected) in [
-        (
-            "CREATE TABLE notes(id TEXT NOT NULL PRIMARY KEY, title TEXT NOT NULL, size INTEGER)",
-            0,
-        ),
-        (
-            "CREATE TABLE notes(id TEXT NOT NULL PRIMARY KEY, title TEXT NOT NULL CHECK(title<>''), size INTEGER)",
-            4,
-        ),
-        (
-            "CREATE TABLE notes(id TEXT NOT NULL PRIMARY KEY, title TEXT NOT NULL, size NUMERIC)",
-            // The write's capture of each row's old values stages them too.
-            6,
-        ),
-    ] {
-        let store = AppStore::open(vec![SyncedTable::new("notes", RowIdentity::SharedKey)], schema);
-        run(&store, "INSERT INTO notes VALUES('1','a',1),('2','b',2)");
-        run(&store, "UPDATE notes SET title=title||'x'");
-        assert_eq!(runs(&store, "INSERT INTO temp.\"_coven_eval_"), expected, "{schema}");
-        assert_eq!(count(&store, "notes"), 2);
-    }
+fn a_row_that_needs_no_evaluation_is_not_staged() {
+    let staged = staged_by_an_edit(
+        "CREATE TABLE notes(id TEXT NOT NULL PRIMARY KEY, title TEXT NOT NULL, size INTEGER)",
+    );
+    assert_eq!(staged, 0);
+}
+
+#[test]
+fn a_row_with_a_check_is_staged_once_before_and_once_after_an_edit() {
+    let staged = staged_by_an_edit(
+        "CREATE TABLE notes(id TEXT NOT NULL PRIMARY KEY, title TEXT NOT NULL CHECK(title<>''), size INTEGER)",
+    );
+    assert_eq!(staged, 4);
+}
+
+#[test]
+fn a_row_with_a_converted_column_is_staged_once_before_and_once_after_an_edit() {
+    let staged = staged_by_an_edit(
+        "CREATE TABLE notes(id TEXT NOT NULL PRIMARY KEY, title TEXT NOT NULL, size NUMERIC)",
+    );
+    // The write's capture of each row's old values stages them too.
+    assert_eq!(staged, 6);
 }
 
 /// §19.3: a stored write's timestamp that doesn't decode is damage: the
