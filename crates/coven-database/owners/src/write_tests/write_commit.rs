@@ -41,7 +41,7 @@ fn leave_circle(db: &StoreDatabase) {
     let member = crate::test_support::member(2);
     db.inspect_writer(|db, _| {
         db.transaction(|db| {
-            let mut state = coven_database_domains::store_state_tables::read(db)?;
+            let mut state = coven_database_domains::store::store_state_tables::read(db)?;
             state.members.insert(
                 member,
                 coven_database_base::store_state::StoreMember {
@@ -57,7 +57,7 @@ fn leave_circle(db: &StoreDatabase) {
             );
             let circle = state.circles.get_mut(&circle()).expect("the circle exists");
             circle.members = std::collections::BTreeSet::from([member]);
-            coven_database_domains::store_state_tables::replace(db, &state)
+            coven_database_domains::store::store_state_tables::replace(db, &state)
         })
         .unwrap();
     });
@@ -818,7 +818,7 @@ async fn a_stored_timestamp_that_does_not_decode_is_damaged_database() {
     let database =
         store.builder(notes(), vec![Migration::addition(1, "notes", NOTES)]).open().await.unwrap();
     sql(&database, "INSERT INTO notes VALUES('42','Grocery list','')").await.unwrap();
-    database.inspect_writer(|db, _| coven_database_domains::write_commit::damage_timestamps(db));
+    database.inspect_writer(|db, _| coven_database_domains::merge::write_commit::damage_timestamps(db));
     let result = sql(&database, "UPDATE notes SET title='Weekly groceries'").await;
     assert!(matches!(result, Err(coven_database_base::DbError::DamagedDatabase)), "{result:?}");
     database.close().await.unwrap();

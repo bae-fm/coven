@@ -10,7 +10,7 @@ pub use coven_database_base::internal_schema::sync_status::{
 };
 pub use coven_database_base::live_reads::LiveSql;
 pub use coven_database_base::pending::save_outside_store;
-pub use coven_database_domains::operation::{
+pub use coven_database_domains::sending::operation::{
     finish_outside_store, journal_outside_store, OutcomeListing,
 };
 

@@ -39,7 +39,7 @@ impl StoreDatabase {
     pub async fn claim_counter(&self) -> Result<u64, DbError> {
         self.call(|inner| {
             inner.access.with_committed(|db, _| {
-                coven_database_domains::claim::reserved(db, inner.access.device)
+                coven_database_domains::sending::claim::reserved(db, inner.access.device)
             })
         })
         .await
@@ -54,7 +54,7 @@ impl StoreDatabase {
     ) -> Result<bool, DbError> {
         self.call(move |inner| {
             inner.access.with_committed(|db, _| {
-                coven_database_domains::claim::attempted_digest(db, number, &path, &digest)
+                coven_database_domains::sending::claim::attempted_digest(db, number, &path, &digest)
             })
         })
         .await
@@ -64,7 +64,7 @@ impl StoreDatabase {
     /// reads the current attempt's exact bytes.
     pub async fn current_claim(&self) -> Result<Option<coven_database_domains::Claim>, DbError> {
         self.call(|inner| {
-            inner.access.with_committed(|db, _| coven_database_domains::claim::current(db))
+            inner.access.with_committed(|db, _| coven_database_domains::sending::claim::current(db))
         })
         .await
     }
@@ -86,7 +86,7 @@ impl StoreDatabase {
             let number = inner
                 .access
                 .with_committed(|db, _| {
-                    coven_database_domains::claim::reserved(db, inner.access.device)
+                    coven_database_domains::sending::claim::reserved(db, inner.access.device)
                 })?
                 .checked_add(1)
                 .ok_or(DbError::ClaimNumberExhausted)?;
@@ -94,7 +94,7 @@ impl StoreDatabase {
             Ok(inner.inputs.prepare_claim(attempt, |prepared| {
                 inner.access.with_writer(|writer, _| {
                     writer.stream_transaction(|db| {
-                        coven_database_domains::claim::begin(
+                        coven_database_domains::sending::claim::begin(
                             db,
                             inner.access.device,
                             work,
@@ -119,7 +119,7 @@ impl StoreDatabase {
         self.call(move |inner| {
             inner.access.with_reader(|db, call| {
                 coven_database_base::transaction_constants::read_with_constants(db, call, || {
-                    coven_database_domains::claim::read_attempt(db, consume)
+                    coven_database_domains::sending::claim::read_attempt(db, consume)
                 })
             })
         })
@@ -135,7 +135,7 @@ impl StoreDatabase {
             inner.inputs.prepare_claim(attempt, |prepared| {
                 inner.access.with_writer(|writer, _| {
                     writer
-                        .stream_transaction(|db| coven_database_domains::claim::retry(db, prepared))
+                        .stream_transaction(|db| coven_database_domains::sending::claim::retry(db, prepared))
                 })
             })
         })
@@ -149,7 +149,7 @@ impl StoreDatabase {
     ) -> Result<coven_database_domains::ClaimSettlement, DbError> {
         self.call(move |inner| {
             inner.access.with_writer(|writer, _| {
-                writer.stream_transaction(|db| coven_database_domains::claim::settle(db, read))
+                writer.stream_transaction(|db| coven_database_domains::sending::claim::settle(db, read))
             })
         })
         .await
@@ -163,9 +163,9 @@ impl StoreDatabase {
         self.call(move |inner| {
             inner.access.with_writer(|writer, _| {
                 writer.stream_transaction(|db| {
-                    coven_database_domains::claim::finish(db)?;
+                    coven_database_domains::sending::claim::finish(db)?;
                     if let Some(update) = operation {
-                        coven_database_domains::operation::advance(db, &update)?;
+                        coven_database_domains::sending::operation::advance(db, &update)?;
                     }
                     Ok(())
                 })
@@ -181,7 +181,7 @@ impl StoreDatabase {
         path: coven_format::path::ObjectPath,
     ) -> Result<bool, DbError> {
         self.call(move |inner| {
-            inner.access.with_committed(|db, _| coven_database_domains::claim::attempted(db, &path))
+            inner.access.with_committed(|db, _| coven_database_domains::sending::claim::attempted(db, &path))
         })
         .await
     }

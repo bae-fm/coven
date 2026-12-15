@@ -35,16 +35,16 @@ pub fn make_readable_objects(
 ) -> sqlive::rusqlite::Result<()> {
     let policy = coven_database_base::app_policy::CovenPolicy::new(&[]);
     sqlive::Setup::on_test_connection(connection, policy.clone(), |setup| {
-        coven_database_domains::coven_functions::register(setup, &policy)?;
+        coven_database_domains::sql::coven_functions::register(setup, &policy)?;
         // Nothing starts a transfer or hears of the network here, so
         // nothing tells this observer of a change.
         let observer = coven_database_base::store_failure::StoreHandle::recording_all(
             coven_foundation::task::HeardBugs::shared(),
         );
-        coven_database_domains::coven_functions::register_views(
+        coven_database_domains::sql::coven_functions::register_views(
             setup,
             device,
-            &coven_database_domains::memory_facts::ProcessFacts::new(
+            &coven_database_domains::sql::memory_facts::ProcessFacts::new(
                 observer,
                 &coven_database_base::app_host_tables::AppHostTables::default(),
             )?,

@@ -315,10 +315,10 @@ pub fn data(
 ) -> (Vec<coven_merge::RowState<coven_format::value::Value>>, Vec<coven_format::loss::Loss>) {
     db.inspect_writer(|db, call| {
         let schema=coven_database_base::schema::Schema::read(db,&[]).unwrap();
-        let store=coven_database_domains::merge_store::MergeStore::from_schema(db, call,&schema);
+        let store=coven_database_domains::merge::merge_store::MergeStore::from_schema(db, call,&schema);
         let rows=db.query("SELECT DISTINCT table_name,key,audience FROM _coven_rows WHERE audience=?1 ORDER BY table_name,key",[&audience],coven_database_base::row_queries::read_identity).unwrap().into_iter().map(|row|store.row(&row).unwrap().state).collect();
         let mut losses=Vec::new();
-        coven_database_domains::loss_record::visit(db,&audience,|loss|{losses.push(loss);Ok::<_,DbError>(())}).unwrap();
+        coven_database_domains::merge::loss_record::visit(db,&audience,|loss|{losses.push(loss);Ok::<_,DbError>(())}).unwrap();
         (rows,losses)
     })
 }
@@ -345,8 +345,8 @@ pub async fn reload<R: std::io::Read, W>(
     let (applied, state, boundaries) = db.inspect_writer(|db, _| {
         (
             coven_database_base::sequence::applied(db).unwrap(),
-            coven_database_domains::store_state_tables::read(db).unwrap(),
-            coven_database_domains::write_boundary::selected(db)
+            coven_database_domains::store::store_state_tables::read(db).unwrap(),
+            coven_database_domains::slots::write_boundary::selected(db)
                 .unwrap()
                 .into_iter()
                 .filter_map(|boundary| {

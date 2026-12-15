@@ -22,9 +22,9 @@ fn tables() -> Vec<SyncedTable> {
 fn set_role(db: &crate::StoreDatabase, seed: u8, role: MemberRole) {
     db.inspect_writer(|c, _| {
         c.transaction(|c| {
-            let mut state = coven_database_domains::store_state_tables::read(c)?;
+            let mut state = coven_database_domains::store::store_state_tables::read(c)?;
             state.members.get_mut(&member(seed)).expect("a registered member").role = role;
-            coven_database_domains::store_state_tables::replace(c, &state)
+            coven_database_domains::store::store_state_tables::replace(c, &state)
         })
         .unwrap();
     });

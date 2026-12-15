@@ -335,7 +335,7 @@ async fn a_new_sqlite_version_rebuilds_every_expression_index() {
         .await
         .unwrap();
     database.inspect_writer(|writer, _| {
-        coven_database_domains::sql_versions::record_library_version(writer, 3052000)
+        coven_database_domains::sql::sql_versions::record_library_version(writer, 3052000)
     });
     database.close().await.unwrap();
 

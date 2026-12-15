@@ -3,7 +3,7 @@ use crate::test_support::TestStore;
 use crate::write::tests::{count, notes, sql, NOTES};
 use crate::StoreDatabase;
 use coven_database_base::DbError;
-use coven_database_domains::upload::*;
+use coven_database_domains::sending::upload::*;
 use coven_format::dismissal::WriteFrame;
 use coven_format::sealed_write::WriteObjectPrefix;
 use coven_format::write::{WritePart, WriteRecord};
@@ -46,7 +46,7 @@ async fn reads_only_the_oldest_write_as_header_and_audience_streams() {
     .unwrap();
     let original = records(&db).remove(0);
     sql(&db, "INSERT INTO notes VALUES('later','title','body')").await.unwrap();
-    db.inspect_writer(|db, _| coven_database_domains::upload::damage_newest_record(db));
+    db.inspect_writer(|db, _| coven_database_domains::sending::upload::damage_newest_record(db));
     let streamed = db
         .read_oldest_upload(|upload| {
             let UploadPlaintext { header, header_frame, parts } = upload;
@@ -489,7 +489,7 @@ async fn a_captured_batch_keeps_original_keys_and_excludes_later_commits() {
 
 /// Empty `db`'s upload queue, as though every write in it were sent.
 pub(crate) fn empty_queue(db: &crate::StoreDatabase) {
-    db.inspect_writer(|db, _| coven_database_domains::upload::empty_queue(db));
+    db.inspect_writer(|db, _| coven_database_domains::sending::upload::empty_queue(db));
 }
 
 /// The app's SQL can't write the upload queue, in a migration or in a
@@ -497,12 +497,12 @@ pub(crate) fn empty_queue(db: &crate::StoreDatabase) {
 #[tokio::test]
 async fn app_statements_cannot_write_the_queue() {
     crate::write::tests::app_policy::refused_as_internal(
-        coven_database_domains::upload::APP_QUEUE_DELETE,
+        coven_database_domains::sending::upload::APP_QUEUE_DELETE,
     )
     .await;
     let store = TestStore::new();
     let database = store.schema(notes(), NOTES).await.unwrap();
-    let error = sql(&database, coven_database_domains::upload::APP_QUEUE_INSERT).await.unwrap_err();
+    let error = sql(&database, coven_database_domains::sending::upload::APP_QUEUE_INSERT).await.unwrap_err();
     assert!(matches!(error, DbError::InternalTable { .. }), "{error:?}");
     database.close().await.unwrap();
 }

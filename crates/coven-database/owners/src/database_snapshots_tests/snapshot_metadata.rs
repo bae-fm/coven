@@ -6,7 +6,7 @@ use coven_database_base::sqlite::StoreSql;
 use coven_database_base::store_call::StoreCall;
 use coven_database_base::write_metadata::MetadataFailure;
 use coven_database_base::DbError;
-use coven_database_domains::snapshot_metadata::*;
+use coven_database_domains::history::snapshot_metadata::*;
 use coven_format::snapshot::WriteSlots;
 use coven_format::snapshot_rows::AppliedWrite;
 use coven_foundation::id_source::DeviceId;
@@ -32,7 +32,7 @@ async fn staged<T>(
     let store = TestStore::new();
     let database = store.builder(notes_tables(), notes_migrations()).open().await.unwrap();
     let checked = database.inspect_writer(|db, call| {
-        coven_database_domains::snapshot_metadata::create_table(db).unwrap();
+        coven_database_domains::history::snapshot_metadata::create_table(db).unwrap();
         let sql = &*db;
         let metadata = SnapshotMetadata::staged(sql, 1);
         for write in writes {
@@ -148,7 +148,7 @@ async fn a_failed_read_of_a_staged_write_keeps_its_error() {
             }
         }
         drop(metadata);
-        coven_database_domains::snapshot_metadata::create_table(sql).unwrap();
+        coven_database_domains::history::snapshot_metadata::create_table(sql).unwrap();
     })
     .await;
 }

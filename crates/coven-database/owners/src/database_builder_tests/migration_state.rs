@@ -40,7 +40,7 @@ pub(crate) fn migration_insert(n: u64, key: usize, audience: Audience) -> WriteR
 fn generations(db: &StoreDatabase, row: &RowId) -> Vec<(u64, coven_merge::WriteId)> {
     db.inspect_writer_schema(|db, call, schema| {
         let store =
-            coven_database_domains::merge_store::MergeStore::from_schema(db, call, &schema.schema);
+            coven_database_domains::merge::merge_store::MergeStore::from_schema(db, call, &schema.schema);
         Ok::<_, coven_database_base::DbError>(
             store.row(row)?.state.generations().iter().map(|(g, w)| (*g, *w)).collect(),
         )
@@ -234,7 +234,7 @@ mod queued {
     fn state(db: &StoreDatabase, row: &RowId) -> RowState<WireValue> {
         db.inspect_writer_schema(|db, call, schema| {
             let app = coven_database_base::write_rows::AppView::after(db, schema);
-            coven_database_domains::merge_store::MergeStore::new(db, call, &app)
+            coven_database_domains::merge::merge_store::MergeStore::new(db, call, &app)
                 .row(row)
                 .unwrap()
                 .state

@@ -34,7 +34,7 @@ fn insert(
     replacement: Vec<u8>,
 ) {
     db.commit_writer(|sql, _| {
-        coven_database_domains::loss_record::insert_note_loss(
+        coven_database_domains::merge::loss_record::insert_note_loss(
             sql,
             key(),
             column,
@@ -252,7 +252,7 @@ async fn corrupt_values_fail_typed_and_live_losses_recover_after_repair() {
         Err(DbError::DamagedDatabase)
     ));
     db.commit_writer(|sql, _| {
-        coven_database_domains::loss_record::replace_setters(sql, encode_setters(&setters).unwrap())
+        coven_database_domains::merge::loss_record::replace_setters(sql, encode_setters(&setters).unwrap())
     });
     assert_eq!(
         tokio::time::timeout(HANG_GUARD, query.next_inline())
@@ -263,12 +263,12 @@ async fn corrupt_values_fail_typed_and_live_losses_recover_after_repair() {
             .len(),
         1
     );
-    db.commit_writer(|sql, _| coven_database_domains::loss_record::damage_values(sql));
+    db.commit_writer(|sql, _| coven_database_domains::merge::loss_record::damage_values(sql));
     assert!(matches!(
         query.next_inline().await.expect("the live query answers"),
         Err(DbError::DamagedDatabase)
     ));
-    db.commit_writer(|sql, _| coven_database_domains::loss_record::delete_all(sql));
+    db.commit_writer(|sql, _| coven_database_domains::merge::loss_record::delete_all(sql));
     assert!(query.next_inline().await.expect("the live query answers").unwrap().is_empty());
     db.close().await.unwrap();
 }

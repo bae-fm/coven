@@ -44,7 +44,7 @@ fn reload(
             .collect(),
         slots: vec![],
         state: db
-            .inspect_writer(|db, _| coven_database_domains::store_state_tables::read(db).unwrap()),
+            .inspect_writer(|db, _| coven_database_domains::store::store_state_tables::read(db).unwrap()),
         cutoffs: vec![],
         provider_access: Vec::new(),
         boundaries: vec![],

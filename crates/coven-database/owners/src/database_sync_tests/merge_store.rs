@@ -45,9 +45,9 @@ async fn a_lost_composite_key_cell_keeps_the_parent_its_own_write_named() {
     db.inspect_writer_schema(|db, call,schema| {
         db.transaction(|db| {
             let app = coven_database_base::write_rows::AppView::after(db,schema);
-            let store = coven_database_domains::merge_store::MergeStore::new(db, call,&app);
+            let store = coven_database_domains::merge::merge_store::MergeStore::new(db, call,&app);
             let updates = store.apply(&incoming)?;
-            coven_database_domains::write_commit::commit(db, call,&incoming,&store,&updates)?;
+            coven_database_domains::merge::write_commit::commit(db, call,&incoming,&store,&updates)?;
             db.execute("UPDATE children SET a='c',b='0'",[])?;
             Ok::<_, coven_database_base::DbError>(())
         }).unwrap();
@@ -108,9 +108,9 @@ async fn keys_read_together_match_keys_read_one_by_one() {
             })?;
         keys.push(("notes".into(), b"absent".to_vec()));
         let app = coven_database_base::write_rows::AppView::after(db, schema);
-        let together = coven_database_domains::merge_store::MergeStore::new(db, call, &app);
+        let together = coven_database_domains::merge::merge_store::MergeStore::new(db, call, &app);
         together.load_key_rows(keys.iter().map(|(t, k)| (t.as_str(), k.as_slice())))?;
-        let apart = coven_database_domains::merge_store::MergeStore::new(db, call, &app);
+        let apart = coven_database_domains::merge::merge_store::MergeStore::new(db, call, &app);
         let mut two = false;
         for (table, key) in &keys {
             let rows = together.key_rows(table, key)?;

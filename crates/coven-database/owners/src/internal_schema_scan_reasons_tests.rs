@@ -60,8 +60,8 @@ mod fixture {
             ("_coven_stored_object", 1),
             ("_coven_stored_object_path", 1),
             ("coven_file_device", 1),
-            ("_coven_sync_state", coven_database_domains::sync_facts::FACTS),
-            ("_coven_upload_phase", coven_database_domains::sync_facts::UPLOAD_PHASE_FACTS),
+            ("_coven_sync_state", coven_database_domains::sql::sync_facts::FACTS),
+            ("_coven_upload_phase", coven_database_domains::sql::sync_facts::UPLOAD_PHASE_FACTS),
         ] {
             db.create_scalar_function(name, arguments, flags, |_| Ok(Vec::<u8>::new())).unwrap();
         }
@@ -83,7 +83,7 @@ mod fixture {
             &db,
             coven_database_base::app_policy::CovenPolicy::new(&[]),
             |setup| {
-                coven_database_domains::memory_facts::ProcessFacts::new(
+                coven_database_domains::sql::memory_facts::ProcessFacts::new(
                     coven_database_base::store_failure::StoreHandle::recording_all(
                         coven_foundation::task::HeardBugs::shared(),
                     ),
@@ -128,47 +128,47 @@ mod fixture {
 "
     ).unwrap();
         // Each domain fills its own tables from the same rows.
-        coven_database_domains::store_state_tables::fill_for_plans(&db);
-        coven_database_domains::published::fill_for_plans(&db);
-        coven_database_domains::claim::fill_for_plans(&db);
-        coven_database_domains::loss_record::fill_for_plans(&db);
-        coven_database_domains::write_sources::fill_for_plans(&db);
-        coven_database_domains::forget_records::fill_for_plans(&db);
-        coven_database_domains::ownership::fill_for_plans(&db);
+        coven_database_domains::store::store_state_tables::fill_for_plans(&db);
+        coven_database_domains::history::published::fill_for_plans(&db);
+        coven_database_domains::sending::claim::fill_for_plans(&db);
+        coven_database_domains::merge::loss_record::fill_for_plans(&db);
+        coven_database_domains::history::write_sources::fill_for_plans(&db);
+        coven_database_domains::history::forget_records::fill_for_plans(&db);
+        coven_database_domains::store::ownership::fill_for_plans(&db);
         crate::database::file_database::cache::tests::fill_for_plans(&db);
-        coven_database_domains::file_removals::fill_for_plans(&db);
+        coven_database_domains::files::file_removals::fill_for_plans(&db);
         coven_database_base::user_file::fill_for_plans(&db);
         coven_database_base::migration_records::fill_for_plans(&db);
         coven_database_base::pending::fill_for_plans(&db);
-        coven_database_domains::provider_access::fill_for_plans(&db);
+        coven_database_domains::sending::provider_access::fill_for_plans(&db);
         coven_database_base::object_removals::fill_for_plans(&db);
         coven_database_base::sequence::fill_for_plans(&db);
-        coven_database_domains::raise_capture::fill_for_plans(&db);
+        coven_database_domains::migrations::raise_capture::fill_for_plans(&db);
         crate::database::tests::operations::fill_for_plans(&db);
         crate::database::file_retention::tests::fill_for_plans(&db);
-        coven_database_domains::file_queue::fill_for_plans(&db);
+        coven_database_domains::files::file_queue::fill_for_plans(&db);
         crate::database::library_bytes::tests::fill_for_plans(&db);
-        coven_database_domains::operation::fill_for_plans(&db);
-        coven_database_domains::write_commit::fill_for_plans(&db);
-        coven_database_domains::file_protection::fill_for_plans(&db);
+        coven_database_domains::sending::operation::fill_for_plans(&db);
+        coven_database_domains::merge::write_commit::fill_for_plans(&db);
+        coven_database_domains::merge::file_protection::fill_for_plans(&db);
         crate::database::file_database::copies::tests::fill_for_plans(&db);
         coven_database_base::row_queries::fill_for_plans(&db);
-        coven_database_domains::captured_changes::fill_for_plans(&db);
-        coven_database_domains::migration_receive::fill_for_plans(&db);
+        coven_database_domains::migrations::captured_changes::fill_for_plans(&db);
+        coven_database_domains::migrations::migration_receive::fill_for_plans(&db);
         coven_database_base::reload_gate::fill_for_plans(&db);
         coven_database_base::file_moves::fill_for_plans(&db);
-        coven_database_domains::file_pins::fill_for_plans(&db);
+        coven_database_domains::files::file_pins::fill_for_plans(&db);
         coven_database_base::file_table::fill_for_plans(&db);
         coven_database_base::device_reset::fill_for_plans(&db);
-        coven_database_domains::upload::fill_for_plans(&db);
+        coven_database_domains::sending::upload::fill_for_plans(&db);
         coven_database_base::retry::fill_for_plans(&db);
-        coven_database_domains::write_boundary::fill_for_plans(&db);
+        coven_database_domains::slots::write_boundary::fill_for_plans(&db);
         coven_database_base::source_names::fill_for_plans(&db);
-        coven_database_domains::sql_versions::fill_for_plans(&db);
-        coven_database_domains::written_values::fill_for_plans(&db);
+        coven_database_domains::sql::sql_versions::fill_for_plans(&db);
+        coven_database_domains::merge::written_values::fill_for_plans(&db);
         coven_database_base::write_headers::fill_for_plans(&db);
-        coven_database_domains::sequence_apply::fill_for_plans(&db);
-        coven_database_domains::authorship::fill_for_plans(&db);
+        coven_database_domains::slots::sequence_apply::fill_for_plans(&db);
+        coven_database_domains::history::authorship::fill_for_plans(&db);
         db.execute_batch("DROP TABLE fixture; COMMIT;").unwrap();
         let violations: i64 = db
             .query_row("SELECT count(*) FROM pragma_foreign_key_check", [], |r| r.get(0))
@@ -318,8 +318,8 @@ fn the_pending_table_holds_what_its_source_says() {
     };
     assert!(differ("SELECT count(*) FROM coven_pending WHERE file IS NOT NULL") > 0);
     agrees();
-    coven_database_domains::file_queue::change_for_plans(&db);
-    coven_database_domains::file_protection::change_for_plans(&db);
+    coven_database_domains::files::file_queue::change_for_plans(&db);
+    coven_database_domains::merge::file_protection::change_for_plans(&db);
     coven_database_base::pending::change_for_plans(&db);
     agrees();
 }

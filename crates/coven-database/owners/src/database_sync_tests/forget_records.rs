@@ -153,7 +153,7 @@ fn snapshot_changes(db: &StoreDatabase) -> Vec<WriteId> {
     db.inspect_writer(|c, _| {
         let mut writes = Vec::new();
         let mut part = None;
-        coven_database_domains::write_sources::visit_evidence::<DbError>(
+        coven_database_domains::history::write_sources::visit_evidence::<DbError>(
             c,
             &Audience::Store,
             |record| {

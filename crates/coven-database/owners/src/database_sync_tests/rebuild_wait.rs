@@ -4,7 +4,7 @@ use crate::test_support::records;
 use crate::test_support::TestStore;
 use crate::write::tests::{notes, sql, NOTES};
 use coven_database_base::OldWrites;
-use coven_database_domains::rebuild_wait::*;
+use coven_database_domains::migrations::rebuild_wait::*;
 use coven_database_domains::Migration;
 use coven_format::write::WriteDisposition;
 use coven_foundation::id_source::CircleId;

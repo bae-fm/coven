@@ -158,7 +158,7 @@ async fn unnamed_check_sqlite_differential() {
     let record = crate::test_support::records(&db).remove(0);
     db.inspect_writer_schema(|writer, call, schema| {
         let app = coven_database_base::write_rows::AppView::after(writer, schema);
-        let store = coven_database_domains::merge_store::MergeStore::new(writer, call, &app);
+        let store = coven_database_domains::merge::merge_store::MergeStore::new(writer, call, &app);
         let state = store.row(&record.parts[0].rows[0].row).unwrap().state;
         let mut values: coven_database_base::write_rows::AppValues =
             state.cells().iter().map(|(c, v)| (c.clone(), v.value.value.clone())).collect();

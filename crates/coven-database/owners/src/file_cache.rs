@@ -5,7 +5,7 @@ use super::DatabaseAccess;
 use coven_database_base::internal_schema::CACHE_NAME_USED_SQL;
 use coven_database_base::sqlite::StoreSql;
 use coven_database_base::DbError;
-use coven_database_domains::cache_records::{
+use coven_database_domains::files::cache_records::{
     covering, observation, overlaps, publish_range, tick, within,
 };
 use coven_database_domains::FileRef;
@@ -181,14 +181,14 @@ fn release<L>(access: &DatabaseAccess<L>, name: &FileName) -> Vec<DbError> {
     let recorded = access.with_writer(|db, _| {
         db.transaction(|db: &StoreSql| {
             if db.execute("DELETE FROM _coven_cache_writes WHERE path=?1", [name.as_str()])? == 1 {
-                coven_database_domains::file_removals::record_cached(db, name.as_str())?;
+                coven_database_domains::files::file_removals::record_cached(db, name.as_str())?;
             }
             Ok(())
         })
     });
     match recorded {
         Ok(()) => {
-            access.remove_released(coven_database_domains::file_removals::choose_cache(&[name
+            access.remove_released(coven_database_domains::files::file_removals::choose_cache(&[name
                 .as_str()
                 .to_owned()]))
         }

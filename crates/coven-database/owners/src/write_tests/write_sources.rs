@@ -7,8 +7,8 @@ use coven_database_base::store_call::StoreCall;
 
 use coven_database_base::ApplyOutcome;
 use coven_database_base::DbError;
-use coven_database_domains::merge_store::MergeStore;
-use coven_database_domains::write_sources::*;
+use coven_database_domains::merge::merge_store::MergeStore;
+use coven_database_domains::history::write_sources::*;
 use coven_format::merge_fields;
 use coven_format::snapshot_rows::{ChangeVerdict, KeptChange, KeptRecord};
 use coven_format::value::Value;
@@ -431,9 +431,9 @@ async fn frozen_display_and_dismissal_preserve_original_parents_sources_and_admi
     target.inspect_writer(|db, _| {
         let losses = db
             .query(
-                coven_database_domains::loss_record::SELECT,
+                coven_database_domains::merge::loss_record::SELECT,
                 [],
-                coven_database_domains::loss_record::read,
+                coven_database_domains::merge::loss_record::read,
             )
             .unwrap();
         for loss in losses {

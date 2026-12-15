@@ -8,12 +8,12 @@ use sqlive::CompiledStatement;
 /// Returning an error rolls back every statement and step. This borrowed
 /// context cannot change the transaction or access coven's tables.
 pub struct SqlContext<'connection, 'write> {
-    files: &'write coven_database_domains::file_write::FileWrite<'connection>,
+    files: &'write coven_database_domains::local::file_write::FileWrite<'connection>,
 }
 
 impl<'connection, 'write> SqlContext<'connection, 'write> {
     pub(crate) fn new(
-        files: &'write coven_database_domains::file_write::FileWrite<'connection>,
+        files: &'write coven_database_domains::local::file_write::FileWrite<'connection>,
     ) -> Self {
         Self { files }
     }

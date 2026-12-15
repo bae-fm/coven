@@ -109,7 +109,7 @@ fn assert_protection_settled(db: &StoreDatabase) {
                 |r| Ok((r.get::<_, String>(0)?, r.get::<_, Vec<u8>>(1)?)),
             )?;
             for key in keys {
-                coven_database_domains::file_protection::refresh_received(
+                coven_database_domains::merge::file_protection::refresh_received(
                     writer, call, schema, &key,
                 )?;
             }
@@ -224,7 +224,7 @@ async fn installed_rows_protect_what_the_snapshots_device_does() {
         })
     };
     assert_eq!(references(&c), [kept.0.to_string(), dropped.0.to_string()]);
-    c.inspect_writer(|db, _| coven_database_domains::file_pins::request(db, dropped).unwrap());
+    c.inspect_writer(|db, _| coven_database_domains::files::file_pins::request(db, dropped).unwrap());
     assert_eq!(count(&c, "_coven_pin_requests"), 1);
     let snapshot = frames(&a, Audience::Store).await;
     for (device, db, waiting) in [("new", &b, vec![]), ("earlier", &c, unreferenced(&a))] {

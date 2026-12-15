@@ -7,7 +7,7 @@
 use super::builder::OpenInputs;
 use super::{DatabaseBuilder, StoreDatabase};
 use coven_database_base::{DbError, OpenError};
-use coven_database_domains::migration::MigrationKind;
+use coven_database_domains::migrations::migration::MigrationKind;
 use coven_database_domains::SnapshotWriteError;
 use coven_foundation::clock::ClockRef;
 use coven_foundation::files::{FileError, SettingsError, StoreDir, StoreDirAccess};

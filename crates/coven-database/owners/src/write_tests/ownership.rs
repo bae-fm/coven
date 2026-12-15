@@ -5,7 +5,7 @@ use crate::write::tests::sql;
 use crate::StoreDatabase;
 use coven_database_base::DbError;
 use coven_database_base::{RowIdentity, SyncedTable};
-use coven_database_domains::ownership::*;
+use coven_database_domains::store::ownership::*;
 use coven_format::write_sources::ChangeId;
 use coven_merge::{Audience, RowId, WriteId};
 

@@ -10,7 +10,7 @@ impl FileDatabase {
     /// The files a switch to the cloud asked this device to keep whole, each
     /// with the copy its cache copy is made from and its wait (§17.8).
     pub async fn pin_requests(&self) -> Result<Vec<coven_database_domains::PinRequest>, DbError> {
-        self.read(|db, _| coven_database_domains::file_pins::read(db)).await
+        self.read(|db, _| coven_database_domains::files::file_pins::read(db)).await
     }
     /// The file of request `id` left the stored bytes the request asked to
     /// keep: the request, its record and wait end, and the copy it kept goes
@@ -21,7 +21,7 @@ impl FileDatabase {
                 // The released copy goes once the writer is free (§21.2).
                 inner.with_files("end a pin request", |writer, _, _| {
                     coven_database_base::pending::state_transaction(writer, |db| {
-                        coven_database_domains::file_pins::end_request(db, id).map(drop)
+                        coven_database_domains::files::file_pins::end_request(db, id).map(drop)
                     })
                 })
             })
@@ -52,7 +52,7 @@ impl FileDatabase {
         self.database
             .call(move |inner| {
                 inner.with_files("drop a pin's copy", |writer, _, _| {
-                    writer.transaction(|db| coven_database_domains::file_pins::drop_copy(db, id))
+                    writer.transaction(|db| coven_database_domains::files::file_pins::drop_copy(db, id))
                 })
             })
             .await

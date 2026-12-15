@@ -8,7 +8,8 @@ use coven_database_base::store_call::StoreCall;
 use coven_database_base::write_schema::WriteSchema;
 use coven_database_base::DatabaseChanges;
 use coven_database_base::DbError;
-use coven_database_domains::{file_queue, file_ref, FileRef, FileUpload};
+use coven_database_domains::files::{file_queue, file_ref};
+use coven_database_domains::{FileRef, FileUpload};
 use coven_foundation::task::CarriesBug;
 use coven_foundation::{
     files::{FileName, StoreDir},
@@ -146,7 +147,7 @@ impl<M: Mode> FileDatabase<M> {
     /// next attempt.
     async fn remove_released(
         &self,
-        chosen: coven_database_domains::file_removals::Chosen,
+        chosen: coven_database_domains::files::file_removals::Chosen,
     ) -> Result<Vec<DbError>, DbError> {
         self.database
             .call(move |open| Ok::<_, DbError>(M::access(open).remove_released(chosen)))
@@ -154,7 +155,7 @@ impl<M: Mode> FileDatabase<M> {
     }
     async fn removed(
         &self,
-        chosen: coven_database_domains::file_removals::Chosen,
+        chosen: coven_database_domains::files::file_removals::Chosen,
     ) -> Result<(), DbError> {
         let failures = self.remove_released(chosen).await?;
         coven_database_base::write_failure::after_cleanup(Ok(()), failures)
@@ -164,8 +165,8 @@ impl<M: Mode> FileDatabase<M> {
         let namespace = namespace.to_owned();
         let chosen = self
             .run(move |db, _, _, _, _| {
-                let paths = coven_database_domains::cache_records::trim(db, &namespace)?;
-                Ok::<_, DbError>(coven_database_domains::file_removals::choose_cache(&paths))
+                let paths = coven_database_domains::files::cache_records::trim(db, &namespace)?;
+                Ok::<_, DbError>(coven_database_domains::files::file_removals::choose_cache(&paths))
             })
             .await?;
         self.removed(chosen).await
@@ -185,7 +186,7 @@ impl<M: Mode> FileDatabase<M> {
     pub async fn budget(&self, namespace: &str) -> Result<u64, DbError> {
         let namespace = namespace.to_owned();
         self.run(move |db, _, _, _, _| {
-            coven_database_domains::cache_records::budget(db, &namespace)
+            coven_database_domains::files::cache_records::budget(db, &namespace)
         })
         .await
     }
@@ -277,7 +278,7 @@ impl FileDatabase {
                 {
                     return Ok(());
                 }
-                coven_database_domains::file_queue::end_unswitched(
+                coven_database_domains::files::file_queue::end_unswitched(
                     db,
                     of,
                     coven_database_base::file_moves::MoveState::Failed,
@@ -355,7 +356,7 @@ impl FileDatabase {
                 // move whose last waiting upload retires switches its files
                 // in this write (§17.3).
                 inner.with_files("retire uploads", |writer, call, files| {
-                    coven_database_domains::local_write::local_write(
+                    coven_database_domains::local::local_write::local_write(
                         writer,
                         call,
                         &inner.access.write_schema,
@@ -464,7 +465,7 @@ impl FileDatabase {
     /// Whether a self-replacement pauses this device's writes, which holds
     /// a trailing upload's completion until it ends (§12.3, §17.4).
     pub async fn writes_paused(&self) -> Result<bool, DbError> {
-        self.read(|db, _| coven_database_domains::operation::writes_paused(db)).await
+        self.read(|db, _| coven_database_domains::sending::operation::writes_paused(db)).await
     }
     /// Whether the app moves files only on unmetered networks, as persisted
     /// (E7).
@@ -525,7 +526,7 @@ impl FileDatabase {
     /// finds the session gone and starts another.
     pub async fn forget_session(&self, id: i64) -> Result<(), DbError> {
         self.run(move |db, _, _, _, _| {
-            db.transaction(|db| coven_database_domains::file_queue::forget_session(db, id))
+            db.transaction(|db| coven_database_domains::files::file_queue::forget_session(db, id))
         })
         .await
     }
@@ -611,7 +612,7 @@ impl FileDatabase {
         let total = count(progress.bytes_total)?;
         self.run(move |db, _, _, _, _| {
             db.transaction(|db| {
-                changed(coven_database_domains::file_queue::record_session(
+                changed(coven_database_domains::files::file_queue::record_session(
                     db,
                     id,
                     session.as_bytes(),
@@ -660,11 +661,11 @@ impl FileDatabase {
                         )? {
                             return Err(DbError::FileNameReused { name: name.as_str().to_owned() });
                         }
-                        coven_database_domains::file_removals::record_cached(db, name.as_str())?;
+                        coven_database_domains::files::file_removals::record_cached(db, name.as_str())?;
                         Ok(())
                     })?;
                     inner.staging.reserve([
-                        coven_database_domains::file_removals::OwnedFile::Cached(name.clone()),
+                        coven_database_domains::files::file_removals::OwnedFile::Cached(name.clone()),
                     ]);
                     Ok::<_, DbError>(())
                 })?;
@@ -727,7 +728,7 @@ impl FileDatabase {
 /// written, until a prepared pin takes it (§17.8).
 pub struct CacheReservation {
     /// The names the store that reserved this file reserves.
-    reserved: Arc<coven_database_domains::reserved_names::ReservedNames>,
+    reserved: Arc<coven_database_domains::files::reserved_names::ReservedNames>,
     file: FileRef,
     name: FileName,
     /// Held until a prepared pin takes the copy or it drops.
@@ -768,7 +769,7 @@ impl Drop for CacheReservation {
             return;
         };
         self.reserved
-            .release([coven_database_domains::file_removals::OwnedFile::Cached(self.name.clone())]);
+            .release([coven_database_domains::files::file_removals::OwnedFile::Cached(self.name.clone())]);
     }
 }
 /// One upload's completion (§17.9): a local write that switches the files
@@ -779,7 +780,7 @@ fn complete(
     subject: coven_database_base::pending::SubjectKey,
 ) -> Result<coven_database_domains::UploadCompletion, DbError> {
     inner.with_files("complete an upload", |writer, call, files| {
-        coven_database_domains::local_write::local_write(
+        coven_database_domains::local::local_write::local_write(
             writer,
             call,
             &inner.access.write_schema,
@@ -832,7 +833,7 @@ impl StoreDatabase {
                 return Ok(());
             }
             inner.with_files("settle files", |writer, call, files| {
-                coven_database_domains::local_write::local_write(
+                coven_database_domains::local::local_write::local_write(
                     writer,
                     call,
                     &inner.access.write_schema,

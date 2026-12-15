@@ -4,7 +4,7 @@ use crate::write::tests::sql;
 use coven_database_base::sqlite::StoreSql;
 use coven_database_base::DbError;
 use coven_database_base::{RowIdentity, SyncedTable};
-use coven_database_domains::sql_functions::*;
+use coven_database_domains::sql::sql_functions::*;
 use coven_database_domains::Migration;
 use coven_foundation::id_source::SequentialIds;
 

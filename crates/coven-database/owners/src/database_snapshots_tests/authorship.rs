@@ -369,7 +369,7 @@ async fn retained_openings_match_the_cell_proof_model() {
     // The cells the row still shows from the creating write, by the merge.
     let shown: Vec<(String, Value)> = db.inspect_writer_schema(|c, call, schema| {
         let store =
-            coven_database_domains::merge_store::MergeStore::from_schema(c, call, &schema.schema);
+            coven_database_domains::merge::merge_store::MergeStore::from_schema(c, call, &schema.schema);
         let state = store.row(&row()).unwrap().state;
         state
             .cells()

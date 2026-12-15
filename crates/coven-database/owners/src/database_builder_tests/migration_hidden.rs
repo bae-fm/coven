@@ -295,9 +295,9 @@ async fn losses(history: &FreezeHistory) -> Vec<Vec<Loss>> {
 fn read(db: &StoreDatabase) -> Vec<Loss> {
     db.inspect_writer(|sql, _| {
         sql.query(
-            &format!("{} ORDER BY l.id", coven_database_domains::loss_record::SELECT),
+            &format!("{} ORDER BY l.id", coven_database_domains::merge::loss_record::SELECT),
             [],
-            coven_database_domains::loss_record::read,
+            coven_database_domains::merge::loss_record::read,
         )
         .unwrap()
     })

@@ -147,7 +147,7 @@ fn counted_state(
     let album = |row: &coven_merge::RowId| row.table == "albums" && row.key == key;
     database.inspect_writer_schema(|db, call, schema| {
         let mut state = None;
-        coven_database_domains::snapshot_view::rows(db, call, schema, &Audience::Store, |row| {
+        coven_database_domains::history::snapshot_view::rows(db, call, schema, &Audience::Store, |row| {
             if album(row.state.row()) {
                 state = Some(row.state);
             }
@@ -155,10 +155,10 @@ fn counted_state(
         })
         .unwrap();
         let removed =
-            coven_database_domains::published::removals(db, call, &schema.schema, &schema.rules)
+            coven_database_domains::history::published::removals(db, call, &schema.schema, &schema.rules)
                 .unwrap();
         let mut taken_out = false;
-        coven_database_domains::snapshot_view::losses(
+        coven_database_domains::history::snapshot_view::losses(
             db,
             call,
             &removed,
@@ -263,7 +263,7 @@ async fn rename_ana(database: &crate::StoreDatabase) {
     let name = [("name", Value::Text("Ana B".into()))];
     crate::test_support::remote_update_beside_queue(database, "artists", "ana", &name).await;
     let waiting = database
-        .inspect_writer(|db, _| coven_database_domains::queued_writes::present(db).unwrap());
+        .inspect_writer(|db, _| coven_database_domains::slots::queued_writes::present(db).unwrap());
     assert!(waiting, "the migration's write still waits for its slot");
 }
 
@@ -368,10 +368,10 @@ async fn a_kept_row_shows_under_the_rules_a_migration_leaves() {
 fn counted_losses(database: &crate::StoreDatabase) -> Vec<coven_format::loss::Loss> {
     database.inspect_writer_schema(|db, call, schema| {
         let removed =
-            coven_database_domains::published::removals(db, call, &schema.schema, &schema.rules)
+            coven_database_domains::history::published::removals(db, call, &schema.schema, &schema.rules)
                 .unwrap();
         let mut losses = Vec::new();
-        coven_database_domains::snapshot_view::losses(
+        coven_database_domains::history::snapshot_view::losses(
             db,
             call,
             &removed,
@@ -398,7 +398,7 @@ fn lost_title(loss: &coven_format::loss::Loss) -> &Value {
 fn app_losses(database: &crate::StoreDatabase) -> Vec<coven_format::loss::Loss> {
     database.inspect_writer(|db, _| {
         let mut losses = Vec::new();
-        coven_database_domains::loss_record::visit(db, &Audience::Store, |loss| {
+        coven_database_domains::merge::loss_record::visit(db, &Audience::Store, |loss| {
             losses.push(loss);
             Ok::<_, DbError>(())
         })
@@ -887,7 +887,7 @@ async fn a_write_beside_a_kept_row_keeps_the_first_capture_and_the_new_rows_empt
     assert_eq!(kept_record(&db, "notes", "a"), Some(first));
     let new_row = db
         .inspect_writer(|db, _| {
-            coven_database_domains::published::kept_state(
+            coven_database_domains::history::published::kept_state(
                 db,
                 &crate::test_support::store_row("notes", "b"),
             )
@@ -898,7 +898,7 @@ async fn a_write_beside_a_kept_row_keeps_the_first_capture_and_the_new_rows_empt
     assert!(new_row.cells().is_empty());
     assert_eq!(published(&db, "notes"), 2);
     let put_back = db.inspect_writer_schema(|db, call, schema| {
-        db.transaction(|db| coven_database_domains::published::restore(db, call, schema)).unwrap()
+        db.transaction(|db| coven_database_domains::history::published::restore(db, call, schema)).unwrap()
     });
     assert_eq!(
         put_back,

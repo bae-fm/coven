@@ -60,7 +60,7 @@ async fn readding_a_removed_row_without_its_removal_record_is_a_damaged_database
     )
     .await;
     assert_eq!(count(&db, "ranges"), 0);
-    db.commit_writer(|db, _| coven_database_domains::loss_record::lose_removed_rows(db));
+    db.commit_writer(|db, _| coven_database_domains::merge::loss_record::lose_removed_rows(db));
     let writes = records(&db).len();
     let error = sql(&db, "INSERT INTO ranges VALUES('urgent',10,20)").await.unwrap_err();
     assert!(matches!(error, coven_database_base::DbError::DamagedDatabase), "{error:?}");
@@ -249,7 +249,7 @@ async fn a_check_that_forbids_null_preserves_the_written_reference_as_a_removed_
     assert_eq!(removed[0].1["note_id"].parents[&foreign_key].generation, 1);
     db.inspect_writer_schema(|db, call, schema| {
         let app = coven_database_base::write_rows::AppView::after(db, schema);
-        let merge = coven_database_domains::merge_store::MergeStore::new(db, call, &app);
+        let merge = coven_database_domains::merge::merge_store::MergeStore::new(db, call, &app);
         let link = initial.parts[0].rows.iter().find(|r| r.row.table == "links").unwrap();
         let state = merge.row(&link.row).unwrap().state;
         assert_eq!(state.generation(), 1);
@@ -811,10 +811,10 @@ async fn a_generated_unique_claim_dates_from_its_stored_inputs() {
     db.inspect_writer_schema(|db, call, schema| {
         let row = &writes[0].parts[0].rows[0].row;
         let app = coven_database_base::write_rows::AppView::after(db, schema);
-        let store = coven_database_domains::merge_store::MergeStore::new(db, call, &app);
+        let store = coven_database_domains::merge::merge_store::MergeStore::new(db, call, &app);
         let updates = BTreeMap::new();
         let deleted = BTreeMap::new();
-        let view = coven_database_domains::removal_view::DatabaseRemovalView::new(
+        let view = coven_database_domains::history::removal_view::DatabaseRemovalView::new(
             db, call, &store, schema, &app, &updates, &deleted, None,
         )
         .unwrap();
@@ -873,10 +873,10 @@ pub(crate) fn materialize_deleted(
         db.transaction(|db| {
             db.batch("PRAGMA defer_foreign_keys=ON")?;
             let app = coven_database_base::write_rows::AppView::after(db, schema);
-            let store = coven_database_domains::merge_store::MergeStore::new(db, call, &app);
+            let store = coven_database_domains::merge::merge_store::MergeStore::new(db, call, &app);
             let updates = std::collections::BTreeMap::new();
             let deleted = [(circle, deleting_entry())].into();
-            let view = coven_database_domains::removal_view::DatabaseRemovalView::new(
+            let view = coven_database_domains::history::removal_view::DatabaseRemovalView::new(
                 db, call, &store, schema, &app, &updates, &deleted, None,
             )?;
             let rows = keys.iter().map(|key| coven_merge::RowId {
@@ -886,14 +886,14 @@ pub(crate) fn materialize_deleted(
             });
             let result = match coven_merge::recompute(&view, &view, rows) {
                 Ok(result) => result,
-                Err(coven_database_domains::removal_view::RemovalFailure::Database(error)) => {
+                Err(coven_database_domains::history::removal_view::RemovalFailure::Database(error)) => {
                     return Err(error)
                 }
-                Err(coven_database_domains::removal_view::RemovalFailure::Merge(error)) => {
+                Err(coven_database_domains::history::removal_view::RemovalFailure::Merge(error)) => {
                     panic!("database removal view: {error}")
                 }
             };
-            coven_database_domains::removal::materialize(
+            coven_database_domains::apply::removal::materialize(
                 db,
                 call,
                 schema,

@@ -12,7 +12,7 @@ impl StoreDatabase {
         self.call(move |inner| {
             inner.access.with_writer(|writer, _| {
                 writer.transaction(|db| {
-                    coven_database_domains::store_state_tables::name_before_creation(
+                    coven_database_domains::store::store_state_tables::name_before_creation(
                         db,
                         inner.access.directory.id(),
                         &name,
@@ -36,7 +36,7 @@ impl StoreDatabase {
         self.call(move |inner| {
             inner.access.with_writer(|writer, _| {
                 writer.transaction(|db| {
-                    coven_database_domains::store_state_tables::name_before_creation(
+                    coven_database_domains::store::store_state_tables::name_before_creation(
                         db,
                         inner.access.directory.id(),
                         &name,
@@ -54,7 +54,7 @@ impl StoreDatabase {
     where
         E: From<DbError> + coven_foundation::task::CarriesBug + Send + 'static,
     {
-        self.subscribe(coven_database_domains::store_state_tables::name_read())
+        self.subscribe(coven_database_domains::store::store_state_tables::name_read())
     }
 
     /// The committed name and the slot that set it, including a local
@@ -63,7 +63,7 @@ impl StoreDatabase {
     pub async fn named_store(
         &self,
     ) -> Result<(String, coven_merge::Slot), coven_database_base::DbError> {
-        self.read_committed(coven_database_domains::store_state_tables::named).await
+        self.read_committed(coven_database_domains::store::store_state_tables::named).await
     }
 }
 
@@ -71,7 +71,7 @@ impl<M: Mode> StoreDatabase<M> {
     /// The name in this device's committed state, including a local creation
     /// on the writer (E9).
     pub async fn store_name(&self) -> Result<String, coven_database_base::DbError> {
-        self.read_committed(coven_database_domains::store_state_tables::name).await
+        self.read_committed(coven_database_domains::store::store_state_tables::name).await
     }
 }
 

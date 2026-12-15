@@ -4,7 +4,7 @@ use super::StoreDatabase;
 use crate::{FileEvidence, UnprovenFiles};
 use coven_database_base::sqlite::StoreSql;
 use coven_database_base::{DbError, Slot};
-use coven_database_domains::file_protection::value as retain_value;
+use coven_database_domains::merge::file_protection::value as retain_value;
 use coven_database_domains::{DownloadedPartStream, DownloadedWriteStream};
 use coven_format::{value::Value, write::RowChange};
 use coven_foundation::id_source::{DeviceId, ObjectId};
@@ -72,7 +72,7 @@ impl StoreDatabase {
         self.call(move |inner| {
             inner.access.with_writer(|writer, _| {
                 writer.transaction(|db| {
-                    coven_database_domains::sequence_apply::forget_announcements(db, &slots)?;
+                    coven_database_domains::slots::sequence_apply::forget_announcements(db, &slots)?;
                     for id in &snapshots {
                         db.execute(
                             "DELETE FROM _coven_absent_snapshots WHERE audience=?1 AND device=?2 AND number=?3",
@@ -80,7 +80,7 @@ impl StoreDatabase {
                         )?;
                     }
                     for listing in &listings {
-                        coven_database_domains::operation::insert(db, listing)?;
+                        coven_database_domains::sending::operation::insert(db, listing)?;
                     }
                     Ok(())
                 })
@@ -141,7 +141,7 @@ impl StoreDatabase {
                 let DownloadedPartStream::Opened(input) = part else {
                     unreachable!("every part opened");
                 };
-                coven_database_domains::download_stream::read_part(input, header, |frame| {
+                coven_database_domains::slots::download_stream::read_part(input, header, |frame| {
                     if let coven_format::dismissal::WriteFrame::Change(row) = frame {
                         retain_change(&row, &mut references)?;
                     }
@@ -177,7 +177,7 @@ impl StoreDatabase {
                                 device,
                                 object: r.get(0)?,
                                 protected: r.get(1)?,
-                                since: coven_database_domains::store_state_tables::slot(r, 2)?,
+                                since: coven_database_domains::store::store_state_tables::slot(r, 2)?,
                             })
                         },
                     )?);
@@ -274,7 +274,7 @@ impl StoreDatabase {
             inner.access.with_reader(|db, _| {
                 Ok(db
                     .query("SELECT slot FROM _coven_file_scans WHERE device=?1", [device], |r| {
-                        coven_database_domains::store_state_tables::slot(r, 0)
+                        coven_database_domains::store::store_state_tables::slot(r, 0)
                     })?
                     .pop())
             })
@@ -361,7 +361,7 @@ fn retain_change(
     if let Operation::Insert(columns) | Operation::Update(columns) = &row.change.operation {
         retain_columns(&row.row.table, columns, references)?;
     }
-    if let Some(column) = coven_database_domains::file_protection::location(&row.row.table) {
+    if let Some(column) = coven_database_domains::merge::file_protection::location(&row.row.table) {
         if let Some(value) = row.old.get(column) {
             retain_value(value, references)?;
         }
@@ -374,7 +374,7 @@ fn retain_columns(
     columns: &BTreeMap<String, ColumnValue<Value>>,
     references: &mut BTreeSet<(DeviceId, ObjectId)>,
 ) -> Result<(), DbError> {
-    if let Some(column) = coven_database_domains::file_protection::location(table) {
+    if let Some(column) = coven_database_domains::merge::file_protection::location(table) {
         if let Some(value) = columns.get(column) {
             retain_value(&value.value, references)?;
         }

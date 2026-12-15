@@ -40,7 +40,7 @@ impl FileDatabase {
                     };
                     let name = FileName::new(&path).map_err(|_| DbError::DamagedDatabase)?;
                     inner.staging.reserve([
-                        coven_database_domains::file_removals::OwnedFile::Cached(name.clone()),
+                        coven_database_domains::files::file_removals::OwnedFile::Cached(name.clone()),
                     ]);
                     Ok::<_, DbError>(Some((
                         CacheReservation {
@@ -111,13 +111,13 @@ impl FileDatabase {
         let file = file.clone();
         let chosen = self
             .run(move |db, _, _, _, _| {
-                let object = coven_database_domains::cache_records::object_path_of(&file)?;
-                let paths = coven_database_domains::cache_records::remove_partial(
+                let object = coven_database_domains::files::cache_records::object_path_of(&file)?;
+                let paths = coven_database_domains::files::cache_records::remove_partial(
                     db,
                     file.namespace(),
                     &object,
                 )?;
-                Ok::<_, DbError>(coven_database_domains::file_removals::choose_cache(&paths))
+                Ok::<_, DbError>(coven_database_domains::files::file_removals::choose_cache(&paths))
             })
             .await?;
         self.removed(chosen).await
@@ -131,7 +131,7 @@ fn partial(db: &StoreSql, file: &FileRef) -> Result<Option<(String, u64)>, DbErr
     let found = db
         .query(
             "SELECT path,size FROM _coven_cache_partials WHERE namespace=?1 AND object_path=?2",
-            (file.namespace(), coven_database_domains::cache_records::object_path_of(file)?),
+            (file.namespace(), coven_database_domains::files::cache_records::object_path_of(file)?),
             |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?)),
         )?
         .pop();
@@ -150,10 +150,10 @@ fn record(
     size: i64,
     kept: bool,
 ) -> Result<(), DbError> {
-    if !coven_database_domains::cache_records::named(db, file)? {
+    if !coven_database_domains::files::cache_records::named(db, file)? {
         return Err(DbError::NoLongerStored { file: file.id() });
     }
-    let object = coven_database_domains::cache_records::object_path_of(file)?;
+    let object = coven_database_domains::files::cache_records::object_path_of(file)?;
     if kept {
         let updated = db.execute(
             "UPDATE _coven_cache_partials SET size=?4
@@ -163,7 +163,7 @@ fn record(
         return if updated == 1 { Ok(()) } else { Err(DbError::PinChanged { file: file.id() }) };
     }
     // The reservation's cleanup record goes before the row names its bytes.
-    coven_database_domains::file_removals::keep(db, "cache", name.as_str())?;
+    coven_database_domains::files::file_removals::keep(db, "cache", name.as_str())?;
     db.execute(
         "INSERT INTO _coven_cache_partials(namespace,object_path,path,size) VALUES(?1,?2,?3,?4)",
         sqlive::rusqlite::params![file.namespace(), object, name.as_str(), size],

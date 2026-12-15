@@ -1,7 +1,7 @@
 use crate::test_support::TestStore;
 use crate::write::tests::{notes, NOTES};
 use coven_database_base::DbError;
-use coven_database_domains::write_record::*;
+use coven_database_domains::local::write_record::*;
 use coven_foundation::id_source::DeviceId;
 use coven_merge::Timestamp;
 use std::collections::BTreeMap;
@@ -17,7 +17,7 @@ async fn exhausted_write_numbers_return_an_error_before_timestamp_exhaustion() {
         // positive write-number representation has identities.
         let latest = Timestamp::new(Timestamp::MAX_MILLISECONDS, u16::MAX - 1, device).unwrap();
         let timestamp = coven_format::merge_fields::encode_timestamp(&latest).unwrap();
-        coven_database_domains::write_commit::record_write(db, &timestamp, u64::MAX, 0, None);
+        coven_database_domains::merge::write_commit::record_write(db, &timestamp, u64::MAX, 0, None);
         let error = changed(db, call, device, UNIX_EPOCH, BTreeMap::new()).unwrap_err();
         assert!(matches!(error, DbError::WriteNumberExhausted));
     });

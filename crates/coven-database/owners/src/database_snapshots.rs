@@ -63,7 +63,7 @@ impl StoreDatabase {
         self.call(move |inner| {
             inner.access.with_committed(|db, _| {
                 let mut headers = Vec::new();
-                coven_database_domains::upload::each_plaintext(db, |header, _| {
+                coven_database_domains::sending::upload::each_plaintext(db, |header, _| {
                     headers.push(header);
                     Ok(())
                 })?;
@@ -118,17 +118,17 @@ impl StoreDatabase {
                     db.discarded_transaction(|_| {
                         let writer = &db;
                         let schema = &inner.access.write_schema;
-                        coven_database_domains::snapshot_state::create_tables(writer)?;
-                        coven_database_domains::snapshot_install::create_tables(writer, schema)?;
+                        coven_database_domains::history::snapshot_state::create_tables(writer)?;
+                        coven_database_domains::snapshots::snapshot_install::create_tables(writer, schema)?;
                         // Validating runs installing's passes where no
                         // host draws them.
                         let mut progress = ProgressReport::unwatched(inner.clock.clone());
-                        coven_database_domains::snapshot_load::begin_installing(
+                        coven_database_domains::snapshots::snapshot_load::begin_installing(
                             schema,
                             1,
                             &mut progress,
                         );
-                        coven_database_domains::snapshot_load::read(
+                        coven_database_domains::snapshots::snapshot_load::read(
                             writer,
                             call,
                             schema,
@@ -137,7 +137,7 @@ impl StoreDatabase {
                             &mut progress,
                         )
                         .map_err(&body)?;
-                        coven_database_domains::file_candidates::snapshot_references(
+                        coven_database_domains::snapshots::file_candidates::snapshot_references(
                             writer,
                             schema,
                             &id.audience,
@@ -172,7 +172,7 @@ impl StoreDatabase {
             inner.access.with_committed(|reader, call| {
                 // In the transaction that reads the schema version the
                 // snapshot is written at.
-                if coven_database_domains::raise_capture::provisional(reader)?
+                if coven_database_domains::migrations::raise_capture::provisional(reader)?
                     .iter()
                     .any(|(audience, _, _)| *audience == id.audience)
                 {
@@ -182,7 +182,7 @@ impl StoreDatabase {
                     reader,
                     &inner.access.write_schema,
                 )?;
-                coven_database_domains::snapshot_write::write(
+                coven_database_domains::snapshots::snapshot_write::write(
                     reader,
                     call,
                     &inner.access.write_schema,
@@ -215,7 +215,7 @@ impl StoreDatabase {
                     reader,
                     &inner.access.write_schema,
                 )?;
-                coven_database_domains::snapshot_write::write(
+                coven_database_domains::snapshots::snapshot_write::write(
                     reader,
                     call,
                     &inner.access.write_schema,
@@ -246,7 +246,7 @@ impl StoreDatabase {
     ) -> Result<Vec<coven_database_domains::RaiseCapture>, DbError> {
         self.call(move |inner| {
             inner.access.with_reader(|reader, _| {
-                coven_database_domains::raise_capture::captures(reader, inner.access.device)
+                coven_database_domains::migrations::raise_capture::captures(reader, inner.access.device)
             })
         })
         .await
@@ -266,7 +266,7 @@ impl StoreDatabase {
             let device = inner.access.device;
             inner.access.with_writer(|writer, _| {
                 writer.transaction(|writer| {
-                    coven_database_domains::raise_capture::prepare(
+                    coven_database_domains::migrations::raise_capture::prepare(
                         writer,
                         &inner.access.write_schema,
                         device,
@@ -289,7 +289,7 @@ impl StoreDatabase {
     ) -> Result<Option<coven_merge::WriteId>, DbError> {
         self.call(move |inner| {
             inner.access.with_reader(|reader, _| {
-                coven_database_domains::upload::unconfirmed(reader, through)
+                coven_database_domains::sending::upload::unconfirmed(reader, through)
             })
         })
         .await
@@ -315,8 +315,8 @@ impl StoreDatabase {
                     reader,
                     &inner.access.write_schema,
                 )?;
-                coven_database_domains::raise_capture::check(reader, &id, version)?;
-                coven_database_domains::snapshot_write::write(
+                coven_database_domains::migrations::raise_capture::check(reader, &id, version)?;
+                coven_database_domains::snapshots::snapshot_write::write(
                     reader,
                     call,
                     &inner.access.write_schema,
@@ -338,7 +338,7 @@ impl StoreDatabase {
         self.call(move |inner| {
             inner.access.with_writer(|writer, _| {
                 writer.transaction(|writer| {
-                    coven_database_domains::raise_capture::discard(writer, &audience, version)
+                    coven_database_domains::migrations::raise_capture::discard(writer, &audience, version)
                 })
             })
         })
@@ -507,7 +507,7 @@ impl StoreDatabase {
                                     reader,
                                     &inner.access.write_schema,
                                 )?;
-                                coven_database_domains::snapshot_load::load::<P>(
+                                coven_database_domains::snapshots::snapshot_load::load::<P>(
                                     writer,
                                     call,
                                     reader,
@@ -520,7 +520,7 @@ impl StoreDatabase {
                                     inner.joining_write.as_deref(),
                                     inner.clock.now(),
                                     rebuilt.map(|(circle, marker)| {
-                                        coven_database_domains::snapshot_load::Rebuilt {
+                                        coven_database_domains::snapshots::snapshot_load::Rebuilt {
                                             circle,
                                             marker,
                                             operation: inner.raise_operation.as_deref(),

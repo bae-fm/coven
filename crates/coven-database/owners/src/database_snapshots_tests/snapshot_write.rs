@@ -5,7 +5,7 @@ use crate::write::tests::{count, notes, sql, NOTES};
 use crate::StoreDatabase;
 use coven_database_base::DbError;
 use coven_database_base::{RowIdentity, SyncedTable};
-use coven_database_domains::snapshot_write::*;
+use coven_database_domains::snapshots::snapshot_write::*;
 use coven_format::admin::SnapshotId;
 use coven_format::snapshot::section;
 use coven_format::snapshot::SnapshotDecoder;

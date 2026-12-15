@@ -351,8 +351,8 @@ async fn audience_validation_looks_up_children_only_when_the_parent_moves() {
                         changes = Some(coven_database_base::store_call::outside_store(|call| {
                             let before=coven_database_base::write_rows::AppView::before(writer,schema,&captured).unwrap();
                             let after=coven_database_base::write_rows::AppView::after(writer,schema);
-                            let stored=coven_database_domains::merge_store::MergeStore::new(writer, call,&before);
-                            coven_database_domains::write_record::changes(writer, call,schema,&before,&after,&stored,&before.changes(&after, captured.keys().cloned()).unwrap(),&Default::default())
+                            let stored=coven_database_domains::merge::merge_store::MergeStore::new(writer, call,&before);
+                            coven_database_domains::local::write_record::changes(writer, call,schema,&before,&after,&stored,&before.changes(&after, captured.keys().cloned()).unwrap(),&Default::default())
                         }));
                         Err::<(), _>(DbError::TransactionEnded)
                     },

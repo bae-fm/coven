@@ -9,12 +9,12 @@ async fn queued_value_errors_preserve_full_width_lengths() {
     database.inspect_writer(|db, _| {
         db.set_value_limit(4096);
         assert_eq!(
-            coven_database_domains::queue_write::check_value_length(db, "write plaintext", 4096)
+            coven_database_domains::local::queue_write::check_value_length(db, "write plaintext", 4096)
                 .unwrap(),
             4096
         );
         for length in [4097, u64::from(u32::MAX) + 1, u64::MAX] {
-            let error = coven_database_domains::queue_write::check_value_length(
+            let error = coven_database_domains::local::queue_write::check_value_length(
                 db,
                 "write plaintext",
                 length,

@@ -195,7 +195,7 @@ async fn queued_tracks(
                        lower(printf('%08x-0000-4000-8000-%012x',i,i)) FROM n;"
             ))
             .unwrap();
-        coven_database_domains::file_queue::queue_track_files(writer);
+        coven_database_domains::files::file_queue::queue_track_files(writer);
     });
     let sending = (1..=3)
         .map(|i| {

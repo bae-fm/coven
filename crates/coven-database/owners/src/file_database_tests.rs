@@ -255,7 +255,7 @@ async fn an_empty_file_queues_no_chunk_hash_and_a_missing_one_is_damage() {
     let uploads = owner.uploads().await.unwrap();
     assert_eq!(uploads.len(), 1);
     assert_eq!(local_count(&db, "_coven_file_chunks"), 1);
-    db.commit_writer(|db, _| coven_database_domains::file_queue::lose_chunk_hashes(db));
+    db.commit_writer(|db, _| coven_database_domains::files::file_queue::lose_chunk_hashes(db));
     assert!(matches!(
         owner.upload_chunk_hash(&uploads[0].location, 0).await,
         Err(DbError::DamagedDatabase)
@@ -271,7 +271,7 @@ async fn a_damaged_queue_row_fails_the_query_instead_of_emptying_it() {
     stage(&db, vec![5; 3], true).await.unwrap();
     assert_eq!(owner.uploads().await.unwrap().len(), 1);
     // A stored time no decoder accepts: decoding stored facts finds damage.
-    db.commit_writer(|db, _| coven_database_domains::file_queue::damage_queued_times(db));
+    db.commit_writer(|db, _| coven_database_domains::files::file_queue::damage_queued_times(db));
     assert!(matches!(owner.uploads().await, Err(DbError::DamagedDatabase)));
     db.close().await.unwrap();
 }
@@ -811,7 +811,7 @@ async fn a_namespace_has_the_budget_its_declaration_gives_until_set() {
         for (path, read) in [("old", 1), ("new", 2)] {
             super::cache::tests::cached(sql, path, path, 30, read).unwrap();
         }
-        coven_database_domains::cache_records::trim(sql, "files").unwrap()
+        coven_database_domains::files::cache_records::trim(sql, "files").unwrap()
     });
     assert_eq!(removed, ["old"]);
     db.close().await.unwrap();

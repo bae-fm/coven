@@ -32,7 +32,7 @@ async fn migrations_change_present_values_without_a_second_copy() {
     let migration = crate::test_support::records(&db).pop().unwrap();
     db.inspect_writer_schema(|sql, call, schema| {
         let visible = coven_database_base::write_rows::AppView::after(sql, schema);
-        let merge = coven_database_domains::merge_store::MergeStore::new(sql, call, &visible);
+        let merge = coven_database_domains::merge::merge_store::MergeStore::new(sql, call, &visible);
         let state = merge.row(&original.parts[0].rows[0].row).unwrap().state;
         assert_eq!(state.cells()["title"].value.value, Value::Text("migrated".into()));
         assert_eq!(state.cells()["title"].write, migration.header.position);

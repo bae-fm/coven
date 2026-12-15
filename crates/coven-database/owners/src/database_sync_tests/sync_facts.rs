@@ -57,7 +57,7 @@ async fn queue(owner: &FileDatabase) -> Vec<coven_database_domains::FileUpload> 
 
 /// The facts as one read of the database gives them.
 async fn read_facts(db: &crate::StoreDatabase) -> coven_database_domains::SyncFacts<Record> {
-    db.read_committed(coven_database_domains::sync_facts::read::<Record>).await.unwrap()
+    db.read_committed(coven_database_domains::sql::sync_facts::read::<Record>).await.unwrap()
 }
 
 /// The upload read starts from the pending records, the bound files in
@@ -72,7 +72,7 @@ async fn the_upload_read_does_not_scan_the_queue() {
     stage(&db, "covers", "a", vec![1]).await;
     let plan: Vec<String> = db.inspect_writer(|sql, _| {
         sql.query(
-            &format!("EXPLAIN QUERY PLAN {}", coven_database_domains::sync_facts::READ),
+            &format!("EXPLAIN QUERY PLAN {}", coven_database_domains::sql::sync_facts::READ),
             [],
             |r| r.get(3),
         )

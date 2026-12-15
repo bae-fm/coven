@@ -141,7 +141,7 @@ fn calls_whose_runtime_is_shutting_down_return_shutdown() {
     let database =
         runtime.block_on(store.builder(notes_tables(), notes_migrations()).open()).unwrap();
     let query =
-        database.subscribe::<_, DbError>(coven_database_domains::store_state_tables::state_read());
+        database.subscribe::<_, DbError>(coven_database_domains::store::store_state_tables::state_read());
     drop(runtime);
     let outlived = tokio::runtime::Builder::new_current_thread().build().unwrap();
     outlived.block_on(async {

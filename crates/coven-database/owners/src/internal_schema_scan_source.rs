@@ -145,7 +145,7 @@ pub(super) fn statements(db: &Connection) -> Vec<Statement> {
                 )
                 .replace(
                     "{STAGED_WRITES}",
-                    coven_database_domains::snapshot_metadata::STAGED_WRITES,
+                    coven_database_domains::history::snapshot_metadata::STAGED_WRITES,
                 )
                 .replace("{select}", &losses)
                 .replace("{SELECT}", if file == "pending.rs" { &pending } else { &losses });
@@ -439,7 +439,7 @@ fn expand(db: &Connection, file: &str, line: usize, sql: &str, source: &Source) 
     if file == "published.rs" && sql.contains("{}") && sql.contains("VALUES {}") {
         return vec![sql.replacen("{}", "(?,?,?),(?,?,?)", 1).replacen(
             "{}",
-            &coven_database_domains::loss_record::select_listed(),
+            &coven_database_domains::merge::loss_record::select_listed(),
             1,
         )];
     }

@@ -86,7 +86,7 @@ async fn loading_reports_its_tables_then_its_slots() {
     // Each of the six passes counts every table once.
     let passes = seen.first().map_or(0, |first| first.total);
     assert!(
-        passes > 0 && passes.is_multiple_of(coven_database_domains::snapshot_install::TABLE_PASSES),
+        passes > 0 && passes.is_multiple_of(coven_database_domains::snapshots::snapshot_install::TABLE_PASSES),
         "{seen:?}"
     );
     let expected: Vec<_> = (0..=passes)

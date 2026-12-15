@@ -117,7 +117,7 @@ async fn stored_paths_are_found_by_retention() {
             let key = ("coven_files".into(), coven_database_base::file_table::key(file)?);
             // As a slot applying another device's switch would (§17.11).
             call.set_reset_change(Some(coven_database_base::store_call::ResetChange::Slot(1)));
-            let refreshed = coven_database_domains::file_protection::refresh(
+            let refreshed = coven_database_domains::merge::file_protection::refresh(
                 sql,
                 call,
                 schema,

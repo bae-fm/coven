@@ -5,7 +5,7 @@ use crate::write::tests::{count, sql};
 use crate::StoreDatabase;
 use coven_database_base::DbError;
 use coven_database_base::{RowIdentity, SyncedTable};
-use coven_database_domains::author_judgement::*;
+use coven_database_domains::judging::author_judgement::*;
 use coven_format::loss::AuthorizationFailure;
 use coven_format::snapshot_rows::ChangeVerdict;
 use coven_foundation::id_source::{MemberId, SequentialIds};
@@ -293,9 +293,9 @@ async fn local_admission_matches_the_model() {
             ids.rows
                 .iter()
                 .map(|(row, id)| {
-                    let owner = match coven_database_domains::ownership::creation(c, row).unwrap() {
+                    let owner = match coven_database_domains::store::ownership::creation(c, row).unwrap() {
                         Some(creation) => {
-                            coven_database_domains::store_state_tables::device_member(
+                            coven_database_domains::store::store_state_tables::device_member(
                                 c,
                                 creation.creator.write.device,
                             )
@@ -568,7 +568,7 @@ async fn dismissing_a_frozen_loss_rewrites_no_row() {
     owners.close().await.unwrap();
     refused_for(db.dismiss_lost_values(&removed).await.unwrap_err(), "labels", owner);
     let creation = |db: &StoreDatabase| {
-        db.inspect_writer(|c, _| coven_database_domains::ownership::creation(c, &row).unwrap())
+        db.inspect_writer(|c, _| coven_database_domains::store::ownership::creation(c, &row).unwrap())
     };
     let created = creation(&db);
     assert!(created.is_some());
@@ -649,7 +649,7 @@ async fn a_trigger_making_a_cascades_exact_effect_commits_as_receivers_admit_it(
                 .flat_map(|part| part.records())
                 .map(|r| {
                     let verdict =
-                        coven_database_domains::judge::stored(c, &record.header, r.row()).unwrap();
+                        coven_database_domains::judging::judge::stored(c, &record.header, r.row()).unwrap();
                     (r.row().table.clone(), verdict)
                 })
                 .collect::<std::collections::BTreeMap<_, _>>()

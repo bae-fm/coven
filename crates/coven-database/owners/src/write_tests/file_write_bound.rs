@@ -69,7 +69,7 @@ async fn point(
 
 /// Each queued upload's files, with the write it holds.
 fn holds(db: &StoreDatabase) -> Vec<(Vec<FileId>, Option<u64>)> {
-    db.inspect_writer(|db, _| coven_database_domains::file_queue::read_all(db).unwrap())
+    db.inspect_writer(|db, _| coven_database_domains::files::file_queue::read_all(db).unwrap())
         .into_iter()
         .map(|upload| (upload.files, upload.holds))
         .collect()
@@ -182,7 +182,7 @@ async fn a_bound_upload_holds_its_write_and_every_later_one_until_it_is_stored()
         panic!("two writes wait: {:?}", waiting(&db));
     };
     let uploads =
-        db.inspect_writer(|db, _| coven_database_domains::file_queue::read_all(db).unwrap());
+        db.inspect_writer(|db, _| coven_database_domains::files::file_queue::read_all(db).unwrap());
     let of = |file: FileId| uploads.iter().find(|upload| upload.files.contains(&file)).unwrap();
     assert_eq!(of(first).holds, None);
     assert_eq!(of(photo).holds, None);
@@ -280,7 +280,7 @@ async fn overlapping_bound_uploads_hold_from_the_first_held_write_until_both_are
     let owner = crate::FileDatabase::new(db.clone());
     let upload = |file: FileId| {
         db.inspect_writer(|db, _| {
-            coven_database_domains::file_queue::upload_of(db, file).unwrap().unwrap()
+            coven_database_domains::files::file_queue::upload_of(db, file).unwrap().unwrap()
         })
     };
     // The first cover stored alone: its completion waits behind the second
@@ -306,7 +306,7 @@ async fn a_bound_files_move_cant_be_cancelled() {
     let cover = stage(&db, "covers", "1", b"cover".to_vec(), Place::Cloud).await.unwrap();
     let held = waiting(&db)[0];
     let of = db.inspect_writer(|db, _| {
-        coven_database_domains::file_queue::read_all(db)
+        coven_database_domains::files::file_queue::read_all(db)
             .unwrap()
             .into_iter()
             .find(|upload| upload.files.contains(&cover))

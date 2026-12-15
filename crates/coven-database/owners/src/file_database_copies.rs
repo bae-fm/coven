@@ -6,7 +6,7 @@
 use super::{BytesWriting, FileDatabase, StoreDatabase};
 use coven_database_base::sqlite::StoreSql;
 use coven_database_base::DbError;
-use coven_database_domains::folder_copies::{text, CopyDownload, CopyNames, FolderCopy};
+use coven_database_domains::files::folder_copies::{text, CopyDownload, CopyNames, FolderCopy};
 use coven_database_domains::{DeviceOnlyCopy, FileRef};
 use coven_foundation::task::{BugSinkRef, CarriesBug, TaskFailed};
 use coven_foundation::{
@@ -38,7 +38,7 @@ impl FileDatabase {
                     files
                         .iter()
                         .map(|file| {
-                            coven_database_domains::file_write::permitted(
+                            coven_database_domains::local::file_write::permitted(
                                 db,
                                 call,
                                 &inner.access.write_schema,
@@ -201,7 +201,7 @@ impl StoreDatabase {
     pub(crate) async fn abandon_copies(&self, paths: Vec<String>) -> Result<(), DbError> {
         self.call(move |inner| {
             let chosen = inner.access.with_writer(|writer, call| {
-                Ok::<_, DbError>(coven_database_domains::file_removals::choose_copies(
+                Ok::<_, DbError>(coven_database_domains::files::file_removals::choose_copies(
                     writer, call, &paths,
                 ))
             })?;
@@ -233,7 +233,7 @@ impl PreparedDeviceOnly {
     /// that write's store (`PreparedElsewhere`).
     pub(crate) fn switch(
         mut self,
-        files: &coven_database_domains::file_write::FileWrite<'_>,
+        files: &coven_database_domains::local::file_write::FileWrite<'_>,
     ) -> Result<(), DbError> {
         files.make_prepared_device_only(&self.reservation.names, std::mem::take(&mut self.copies))
     }

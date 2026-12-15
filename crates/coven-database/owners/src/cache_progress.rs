@@ -54,7 +54,7 @@ fn held_values(files: &[FileRef]) -> Result<Values, DbError> {
             let hash: String = content_hash.as_bytes().iter().map(|b| format!("{b:02X}")).collect();
             Ok(serde_json::json!({
                 "namespace": file.namespace(),
-                "object": coven_database_domains::cache_records::object_path_of(file)?,
+                "object": coven_database_domains::files::cache_records::object_path_of(file)?,
                 "hash": hash,
             }))
         })

@@ -192,7 +192,7 @@ pub struct DatabaseInner {
     joining_write: Option<Box<coven_database_domains::joining_write::JoiningHook>>,
     /// The app's before-commit function, which each transaction that changes
     /// the app's rows runs last (§9.4).
-    before_commit: coven_database_domains::before_commit::BeforeCommits,
+    before_commit: coven_database_domains::sql::before_commit::BeforeCommits,
     /// What a rebuild opens its database with (§18.3).
     open_inputs: builder::OpenInputs,
     clock: ClockRef,
@@ -792,7 +792,7 @@ impl StoreDatabase {
                 writer
                     .bulk_write(|bulk| {
                         let result = sql(crate::BulkSqlContext::new(bulk)).map_err(Hosted)?;
-                        coven_database_domains::before_commit::run(bulk, &inner.before_commit)
+                        coven_database_domains::sql::before_commit::run(bulk, &inner.before_commit)
                             .map_err(|error| Hosted(E::from(error)))?;
                         Ok(result)
                     })

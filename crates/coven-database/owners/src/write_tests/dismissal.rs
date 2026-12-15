@@ -393,7 +393,7 @@ pub(crate) async fn cascade_deletions(
             db.inspect_writer_schema(|writer, call, schema| {
                 let app = coven_database_base::write_rows::AppView::after(writer, schema);
                 let store =
-                    coven_database_domains::merge_store::MergeStore::new(writer, call, &app);
+                    coven_database_domains::merge::merge_store::MergeStore::new(writer, call, &app);
                 for change in &record.parts[0].rows {
                     assert_eq!(store.row(&change.row).unwrap().state.generation(), 2);
                 }

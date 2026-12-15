@@ -44,6 +44,6 @@ impl FileDatabase {
     /// Whether a checked whole copy of this stored file is kept here, pinned.
     pub async fn kept(&self, file: &FileRef) -> Result<bool, DbError> {
         let file = file.clone();
-        self.read(move |db, _| coven_database_domains::cache_records::kept(db, &file)).await
+        self.read(move |db, _| coven_database_domains::files::cache_records::kept(db, &file)).await
     }
 }

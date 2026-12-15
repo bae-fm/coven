@@ -27,7 +27,7 @@ async fn unreadable_metadata(
     database.inspect_writer_schema(|db, call, schema| {
         db.batch("SAVEPOINT unreadable").unwrap();
         let store =
-            coven_database_domains::merge_store::MergeStore::from_schema(db, call, &schema.schema);
+            coven_database_domains::merge::merge_store::MergeStore::from_schema(db, call, &schema.schema);
         let rows = db
             .query(
                 "SELECT table_name,key,audience FROM _coven_rows",
@@ -35,7 +35,7 @@ async fn unreadable_metadata(
                 coven_database_base::row_queries::read_identity,
             )
             .unwrap();
-        coven_database_domains::published::capture_rows(db, call, &store, &rows).unwrap();
+        coven_database_domains::history::published::capture_rows(db, call, &store, &rows).unwrap();
         db.batch("ALTER TABLE _coven_writes RENAME TO _coven_writes_moved").unwrap();
         check(db, call, schema);
         db.batch("ROLLBACK TO unreadable; RELEASE unreadable").unwrap();
@@ -50,7 +50,7 @@ fn is_sqlite_failure(error: &DbError) -> bool {
 async fn reading_the_snapshot_view_fails_with_the_metadata_read_error() {
     unreadable_metadata(|db, call, schema| {
         let error =
-            coven_database_domains::snapshot_view::rows(db, call, schema, &Audience::Store, |_| {
+            coven_database_domains::history::snapshot_view::rows(db, call, schema, &Audience::Store, |_| {
                 Ok::<_, DbError>(())
             })
             .unwrap_err();
@@ -69,7 +69,7 @@ async fn carrying_published_rows_fails_with_the_metadata_read_error() {
                 .map(|c| (("notes".to_owned(), c.to_owned()), c.to_owned()))
                 .collect(),
         };
-        let error = coven_database_domains::published_migration::carry(db, &names, schema, &[])
+        let error = coven_database_domains::migrations::published_migration::carry(db, &names, schema, &[])
             .unwrap_err();
         assert!(is_sqlite_failure(&error), "{error:?}");
     })

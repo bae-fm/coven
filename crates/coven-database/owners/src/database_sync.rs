@@ -18,8 +18,8 @@ fn sendable_through(db: &StoreSql, device: DeviceId) -> Result<Option<u64>, DbEr
     let Some(newest) = newest.map(counter).transpose()? else {
         return Ok(None);
     };
-    let captured = coven_database_domains::raise_capture::captured_through(db)?;
-    let held = coven_database_domains::file_queue::first_held(db)?.map(|first| first - 1);
+    let captured = coven_database_domains::migrations::raise_capture::captured_through(db)?;
+    let held = coven_database_domains::files::file_queue::first_held(db)?.map(|first| first - 1);
     Ok(Some([captured, held].into_iter().flatten().fold(newest, u64::min)))
 }
 
@@ -27,7 +27,7 @@ impl StoreDatabase {
     /// Transfer metadata of the current durable claim attempt.
     pub async fn claim_upload(&self) -> Result<coven_database_domains::ClaimUpload, DbError> {
         self.call(|inner| {
-            inner.access.with_committed(|db, _| coven_database_domains::claim::upload(db))
+            inner.access.with_committed(|db, _| coven_database_domains::sending::claim::upload(db))
         })
         .await
     }
@@ -36,7 +36,7 @@ impl StoreDatabase {
         self.call(move |inner| {
             inner
                 .access
-                .with_committed(|db, _| coven_database_domains::claim::range(db, offset, length))
+                .with_committed(|db, _| coven_database_domains::sending::claim::range(db, offset, length))
         })
         .await
     }
@@ -45,7 +45,7 @@ impl StoreDatabase {
         self.call(move |inner| {
             inner.access.with_writer(|writer, _| {
                 writer.stream_transaction(|db| {
-                    coven_database_domains::claim::save_upload(db, session)
+                    coven_database_domains::sending::claim::save_upload(db, session)
                 })
             })
         })
@@ -68,7 +68,7 @@ impl StoreDatabase {
     {
         self.call(move |inner| {
             inner.access.with_writer(|writer, _| {
-                coven_database_domains::upload::prepare_batch(
+                coven_database_domains::sending::upload::prepare_batch(
                     writer,
                     inner.access.device,
                     through,
@@ -92,7 +92,7 @@ impl StoreDatabase {
     {
         self.call(move |inner| {
             inner.access.with_committed(|reader, _| {
-                coven_database_domains::upload::read_batch(reader, prepared, consume)
+                coven_database_domains::sending::upload::read_batch(reader, prepared, consume)
             })
         })
         .await
@@ -116,7 +116,7 @@ impl StoreDatabase {
                 authenticate()?;
                 inner.access.with_writer(|writer, call| {
                     writer.stream_transaction(|db| {
-                        coven_database_domains::download_stream::retain_sources(
+                        coven_database_domains::slots::download_stream::retain_sources(
                             db,
                             call,
                             &inner.access.write_schema,
@@ -177,7 +177,7 @@ impl StoreDatabase {
                                     reader,
                                     reader_call,
                                 )?;
-                                coven_database_domains::sequence_apply::apply::<P>(
+                                coven_database_domains::slots::sequence_apply::apply::<P>(
                                     writer,
                                     call,
                                     reader,
@@ -223,8 +223,8 @@ impl StoreDatabase {
     {
         self.call(move |inner| {
             inner.access.with_writer(|db, call| {
-                let state = coven_database_domains::store_state_tables::read(db)?;
-                coven_database_domains::upload::prepare(db, call, &state, select)
+                let state = coven_database_domains::store::store_state_tables::read(db)?;
+                coven_database_domains::sending::upload::prepare(db, call, &state, select)
             })
         })
         .await
@@ -310,7 +310,7 @@ impl StoreDatabase {
         self.call(move |inner| {
             inner.access.with_writer(|writer, call| {
                 writer.transaction(|writer| {
-                    coven_database_domains::rebuild_wait::restart(
+                    coven_database_domains::migrations::rebuild_wait::restart(
                         writer,
                         call,
                         &inner.access.write_schema,
@@ -330,7 +330,7 @@ impl StoreDatabase {
     /// Writes and files this device committed and has not uploaded, from one
     /// committed state.
     pub async fn unsent(&self) -> Result<coven_database_domains::UnsentWork, DbError> {
-        self.read_committed(coven_database_domains::file_queue::unsent).await
+        self.read_committed(coven_database_domains::files::file_queue::unsent).await
     }
 
     /// The same pre-built unsent-work query, observing committed changes.
@@ -340,7 +340,7 @@ impl StoreDatabase {
     where
         E: From<DbError> + coven_foundation::task::CarriesBug + Send + 'static,
     {
-        self.subscribe(coven_database_domains::file_queue::unsent_read())
+        self.subscribe(coven_database_domains::files::file_queue::unsent_read())
     }
 
     /// The upload queue with what its uploads' phases are computed from
@@ -357,14 +357,14 @@ impl StoreDatabase {
         T: Send + 'static,
         E: From<DbError> + coven_foundation::task::CarriesBug + Send + 'static,
     {
-        self.read_committed(move |db| compute(coven_database_domains::sync_facts::read_queue(db)?))
+        self.read_committed(move |db| compute(coven_database_domains::sql::sync_facts::read_queue(db)?))
             .await
     }
 
     /// The upload queue, its pause setting and each file's recorded provider
     /// session in one committed snapshot, available while disconnected (E7).
     pub async fn upload_queue(&self) -> Result<coven_database_domains::UploadQueueState, DbError> {
-        self.read_committed(coven_database_domains::file_queue::state).await
+        self.read_committed(coven_database_domains::files::file_queue::state).await
     }
 
     /// Record whether a storage location is recorded here and its
@@ -419,7 +419,7 @@ impl StoreDatabase {
             move |db| {
                 coven_database_base::internal_schema::sync_status::save_last_pass(db, &last_pass)
             },
-            coven_database_domains::memory_facts::ProcessFacts::pass_ended,
+            coven_database_domains::sql::memory_facts::ProcessFacts::pass_ended,
         )
         .await
     }
@@ -431,7 +431,7 @@ impl StoreDatabase {
     pub async fn record_halt(&self, last_pass: Vec<u8>) -> Result<(), DbError> {
         self.save_sync_status(
             move |db| coven_database_base::internal_schema::sync_status::save_halt(db, &last_pass),
-            coven_database_domains::memory_facts::ProcessFacts::halt,
+            coven_database_domains::sql::memory_facts::ProcessFacts::halt,
         )
         .await
     }
@@ -451,7 +451,7 @@ impl StoreDatabase {
                     db, &last_pass, finished,
                 )
             },
-            coven_database_domains::memory_facts::ProcessFacts::pass_ended,
+            coven_database_domains::sql::memory_facts::ProcessFacts::pass_ended,
         )
         .await
     }
@@ -462,7 +462,7 @@ impl StoreDatabase {
     async fn save_sync_status(
         &self,
         save: impl FnOnce(&StoreSql) -> Result<(), DbError> + Send + 'static,
-        run: impl FnOnce(&coven_database_domains::memory_facts::ProcessFacts) + Send + 'static,
+        run: impl FnOnce(&coven_database_domains::sql::memory_facts::ProcessFacts) + Send + 'static,
     ) -> Result<(), DbError> {
         self.call(move |inner| {
             inner.access.with_writer(|writer, _| {
@@ -526,7 +526,7 @@ impl StoreDatabase {
         self.call(move |inner| {
             inner.access.with_writer(|writer, call| {
                 if let Some(id) = record.operation() {
-                    if coven_database_domains::operation::find(writer, id)?.is_none() {
+                    if coven_database_domains::sending::operation::find(writer, id)?.is_none() {
                         return Err(DbError::OperationChanged(id));
                     }
                 }
@@ -594,7 +594,7 @@ impl StoreDatabase {
                     .is_some_and(|record| checked(&record)))
             },
             move |db, _| {
-                let retry = coven_database_domains::file_queue::upload_id(db, object.0, object.1)?
+                let retry = coven_database_domains::files::file_queue::upload_id(db, object.0, object.1)?
                     .map(coven_database_base::RetrySubject::Upload);
                 if let Some(retry) = retry {
                     coven_database_base::retry::clear(db, retry)?;
@@ -749,7 +749,7 @@ impl StoreDatabase {
                 coven_database_base::transaction_constants::read_with_constants(
                     reader,
                     call,
-                    || coven_database_domains::upload::read(reader, consume),
+                    || coven_database_domains::sending::upload::read(reader, consume),
                 )
             })
         })
@@ -770,7 +770,7 @@ impl StoreDatabase {
                 coven_database_base::transaction_constants::read_with_constants(
                     reader,
                     call,
-                    || coven_database_domains::upload::oldest_keys(reader),
+                    || coven_database_domains::sending::upload::oldest_keys(reader),
                 )
             })
         })
@@ -783,7 +783,7 @@ impl StoreDatabase {
     pub fn subscribe_store_state(
         &self,
     ) -> coven_database_base::LiveQuery<coven_database_base::StoreState, DbError> {
-        self.subscribe(coven_database_domains::store_state_tables::state_read())
+        self.subscribe(coven_database_domains::store::store_state_tables::state_read())
     }
 
     /// The store prefix whose complete effects have committed.
@@ -816,7 +816,7 @@ impl StoreDatabase {
     pub async fn test_past_every_reset(&self) {
         self.call(move |inner| {
             inner.access.with_writer(|writer, _| {
-                writer.transaction(coven_database_domains::reset_bytes::past_every_reset)
+                writer.transaction(coven_database_domains::merge::reset_bytes::past_every_reset)
             })
         })
         .await
@@ -844,7 +844,7 @@ impl<M: Mode> StoreDatabase<M> {
     pub async fn store_state(&self) -> Result<coven_database_base::StoreState, DbError> {
         self.call(|open| {
             M::access(open)
-                .with_committed(|db, _| coven_database_domains::store_state_tables::read(db))
+                .with_committed(|db, _| coven_database_domains::store::store_state_tables::read(db))
         })
         .await
     }

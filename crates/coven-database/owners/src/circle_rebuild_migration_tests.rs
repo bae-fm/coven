@@ -136,8 +136,8 @@ fn written_by_another(
 ) -> WriteRecord {
     let row = db.inspect_writer_schema(|connection, call, schema| {
         let app = coven_database_base::write_rows::AppView::after(connection, schema);
-        let store = coven_database_domains::merge_store::MergeStore::new(connection, call, &app);
-        coven_database_domains::write_sources::authored(
+        let store = coven_database_domains::merge::merge_store::MergeStore::new(connection, call, &app);
+        coven_database_domains::history::write_sources::authored(
             connection,
             call,
             &store,

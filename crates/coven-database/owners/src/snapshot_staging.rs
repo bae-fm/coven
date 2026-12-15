@@ -13,9 +13,9 @@ use coven_database_base::write_encoding::{encoded, sql_value};
 use coven_database_base::write_metadata::MetadataFailure;
 use coven_database_base::write_schema::WriteSchema;
 use coven_database_base::DbError;
-use coven_database_domains::snapshot_layout::staged_table_name;
-use coven_database_domains::snapshot_layout::{SnapshotLayout, TableLayout};
-use coven_database_domains::snapshot_metadata::SnapshotMetadata;
+use coven_database_domains::staging::snapshot_layout::staged_table_name;
+use coven_database_domains::staging::snapshot_layout::{SnapshotLayout, TableLayout};
+use coven_database_domains::history::snapshot_metadata::SnapshotMetadata;
 use coven_format::{
     admin::SnapshotId,
     merge_fields,
@@ -37,7 +37,7 @@ use std::sync::Arc;
 /// to keep it in memory. Only the snapshot loader names these tables.
 pub(super) fn create_tables(db: &StoreSql) -> Result<(), DbError> {
     db.batch("PRAGMA temp_store=FILE;")?;
-    coven_database_domains::snapshot_metadata::create_table(db)
+    coven_database_domains::history::snapshot_metadata::create_table(db)
 }
 
 /// One staging's number and the tables that hold its records on the input
@@ -90,7 +90,7 @@ fn remove(db: &StoreSql, staging: &StagedTables) -> Result<(), DbError> {
     for table in &staging.tables {
         db.batch(&format!("DROP TABLE {table}"))?;
     }
-    coven_database_domains::snapshot_metadata::remove(db, staging.id)
+    coven_database_domains::history::snapshot_metadata::remove(db, staging.id)
 }
 
 /// Drop the tables of each of `stagings` that still holds its records, in
@@ -182,7 +182,7 @@ impl InputDatabase {
         stagings: &mut S,
         consume: impl FnOnce(
             &StoreSql,
-            &coven_database_domains::input_preparation::PreparedInputs<'_>,
+            &coven_database_domains::staging::input_preparation::PreparedInputs<'_>,
             &mut S,
         ) -> Result<T, DbError>,
     ) -> Result<T, DbError> {
@@ -198,7 +198,7 @@ impl InputDatabase {
             }
             let read = writer.transaction(|db| {
                 stagings.as_mut().iter().try_for_each(|staging| damage::unchanged(db, staging))?;
-                let inputs = coven_database_domains::input_preparation::PreparedInputs::new(db)?;
+                let inputs = coven_database_domains::staging::input_preparation::PreparedInputs::new(db)?;
                 let result = consume(db, &inputs, stagings)?;
                 inputs.finish()?;
                 remove_all(db, stagings.as_mut())?;
@@ -567,14 +567,14 @@ pub(crate) fn prepare_staged<'a>(
     staging: &mut SnapshotStaging,
     db: &'a StoreSql,
     authorship: &dyn coven_database_domains::Authorship,
-) -> Result<coven_database_domains::snapshot_preparation::PreparedSnapshot<'a>, DbError> {
+) -> Result<coven_database_domains::snapshots::snapshot_preparation::PreparedSnapshot<'a>, DbError> {
     let id = staging.id()?;
     let Phase::Staged { header, refusal, .. } = &mut staging.phase else {
         return Err(DbError::Invariant {
             what: "a snapshot is read once its stream checked out to its end",
         });
     };
-    coven_database_domains::snapshot_preparation::prepare(
+    coven_database_domains::snapshots::snapshot_preparation::prepare(
         db,
         id,
         header.clone(),
@@ -776,7 +776,7 @@ impl RecordStaging<'_> {
             )?;
             part.staged = true;
         }
-        let form = coven_database_domains::write_sources::KeptForm::new(
+        let form = coven_database_domains::history::write_sources::KeptForm::new(
             self.schema,
             part.header.schema_version,
         );
@@ -791,7 +791,7 @@ impl RecordStaging<'_> {
                 row.table,
                 row.key,
                 change.record.encode()?,
-                coven_database_domains::write_sources::stored_verdict(&change.verdict)?,
+                coven_database_domains::history::write_sources::stored_verdict(&change.verdict)?,
                 change.stop.map(|stop| stop.get().to_be_bytes().to_vec())
             ],
         )?;

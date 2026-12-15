@@ -613,7 +613,7 @@ async fn a_new_file_over_a_file_the_same_write_stages_shares_its_upload() {
     assert_eq!(local_count(&db, "_coven_file_uploads"), 1);
     let write = records(&db).pop().unwrap().header.position.number;
     assert_eq!(
-        db.inspect_writer(|sql, _| coven_database_domains::file_queue::first_held(sql).unwrap()),
+        db.inspect_writer(|sql, _| coven_database_domains::files::file_queue::first_held(sql).unwrap()),
         Some(write),
         "the upload holds the write"
     );

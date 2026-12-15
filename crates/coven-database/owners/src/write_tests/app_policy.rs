@@ -141,7 +141,7 @@ async fn shadowed_rowid_guards_follow_schema_changes_nested_triggers_and_reopeni
             (1, 2, 3)
         );
         db.commit_writer(|sql, _| {
-            let error = coven_database_domains::removal::applying(sql, |sql| {
+            let error = coven_database_domains::apply::removal::applying(sql, |sql| {
                 Ok(sql.app_execute("UPDATE items SET oid=8", [])?)
             })
             .unwrap_err();

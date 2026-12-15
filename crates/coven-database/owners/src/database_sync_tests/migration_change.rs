@@ -20,7 +20,7 @@ fn reference_tables() -> Vec<SyncedTable> {
 fn state(db: &StoreDatabase, row: &RowId) -> RowState<WireValue> {
     db.inspect_writer_schema(|db, call, schema| {
         let app = coven_database_base::write_rows::AppView::after(db, schema);
-        coven_database_domains::merge_store::MergeStore::new(db, call, &app).row(row).unwrap().state
+        coven_database_domains::merge::merge_store::MergeStore::new(db, call, &app).row(row).unwrap().state
     })
 }
 

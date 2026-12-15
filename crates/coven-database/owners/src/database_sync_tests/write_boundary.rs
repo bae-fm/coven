@@ -84,11 +84,11 @@ impl crate::StoreDatabase {
     ) -> Result<bool, DbError> {
         self.inspect_writer(|db, _| {
             db.transaction(|db| {
-                let boundary = coven_database_domains::write_boundary::selected(db)?
+                let boundary = coven_database_domains::slots::write_boundary::selected(db)?
                     .into_iter()
                     .find(|b| b.entry() == entry)
                     .unwrap();
-                let changed = coven_database_domains::write_boundary::record_coverage(
+                let changed = coven_database_domains::slots::write_boundary::record_coverage(
                     db,
                     &BoundaryCoverage { boundary, included },
                 )?;
@@ -133,12 +133,12 @@ async fn coverage_survives_restart_and_rejects_replacement() {
     db.close().await.unwrap();
     let db = store.schema(notes(), NOTES).await.unwrap();
     let boundaries = db
-        .inspect_writer(|db, _| coven_database_domains::write_boundary::WriteBoundary::load(db))
+        .inspect_writer(|db, _| coven_database_domains::slots::write_boundary::WriteBoundary::load(db))
         .unwrap();
     assert_eq!(boundaries.len(), 1);
     assert_eq!(
         boundaries[0].rule,
-        coven_database_domains::write_boundary::BoundaryRule::Reset(slot(1))
+        coven_database_domains::slots::write_boundary::BoundaryRule::Reset(slot(1))
     );
     assert_eq!(boundaries[0].included, 0);
     db.close().await.unwrap();
@@ -151,9 +151,9 @@ async fn schema_boundaries_are_independent_for_each_audience() {
     sql(&db, "INSERT INTO notes VALUES('n','title','body')").await.unwrap();
     let record = records(&db).remove(0);
     let circle = Audience::Circle(coven_foundation::id_source::CircleId(uuid::Uuid::from_u128(1)));
-    let boundary = coven_database_domains::write_boundary::WriteBoundary {
+    let boundary = coven_database_domains::slots::write_boundary::WriteBoundary {
         audience: circle.clone(),
-        rule: coven_database_domains::write_boundary::BoundaryRule::Raise(2),
+        rule: coven_database_domains::slots::write_boundary::BoundaryRule::Raise(2),
         included: 0,
     };
     assert!(boundary.excludes(&record.header, &Audience::Store, None).is_none());
@@ -173,19 +173,19 @@ async fn reset_uses_the_authored_prefix_and_precedes_schema_exclusion() {
     let db = store.schema(notes(), NOTES).await.unwrap();
     sql(&db, "INSERT INTO notes VALUES('n','title','body')").await.unwrap();
     let mut header = records(&db).remove(0).header;
-    let reset = coven_database_domains::write_boundary::WriteBoundary {
+    let reset = coven_database_domains::slots::write_boundary::WriteBoundary {
         audience: Audience::Store,
-        rule: coven_database_domains::write_boundary::BoundaryRule::Reset(slot(5)),
+        rule: coven_database_domains::slots::write_boundary::BoundaryRule::Reset(slot(5)),
         included: 3,
     };
-    let raise = coven_database_domains::write_boundary::WriteBoundary {
+    let raise = coven_database_domains::slots::write_boundary::WriteBoundary {
         audience: Audience::Store,
-        rule: coven_database_domains::write_boundary::BoundaryRule::Raise(2),
+        rule: coven_database_domains::slots::write_boundary::BoundaryRule::Raise(2),
         included: 3,
     };
     let boundaries = [raise, reset];
     assert_eq!(
-        coven_database_domains::write_boundary::WriteBoundary::part_verdict(
+        coven_database_domains::slots::write_boundary::WriteBoundary::part_verdict(
             &boundaries,
             &header,
             &Audience::Store,
@@ -194,7 +194,7 @@ async fn reset_uses_the_authored_prefix_and_precedes_schema_exclusion() {
         None
     );
     assert_eq!(
-        coven_database_domains::write_boundary::WriteBoundary::part_verdict(
+        coven_database_domains::slots::write_boundary::WriteBoundary::part_verdict(
             &boundaries,
             &header,
             &Audience::Store,
@@ -204,7 +204,7 @@ async fn reset_uses_the_authored_prefix_and_precedes_schema_exclusion() {
     );
     header.read_through = 5;
     assert_eq!(
-        coven_database_domains::write_boundary::WriteBoundary::part_verdict(
+        coven_database_domains::slots::write_boundary::WriteBoundary::part_verdict(
             &boundaries,
             &header,
             &Audience::Store,

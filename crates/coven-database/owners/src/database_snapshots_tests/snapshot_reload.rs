@@ -119,15 +119,15 @@ pub(crate) fn assert_rules_settled(db: &StoreDatabase) {
             .discarded_write_transaction(|_| {
                 let writer = &db;
                 let before = everything(writer);
-                coven_database_domains::staged_rows::begin(writer)?;
+                coven_database_domains::staging::staged_rows::begin(writer)?;
                 let rows = writer.query(
                     "SELECT table_name,key,audience FROM _coven_rows UNION SELECT table_name,key,audience FROM _coven_lost",
                     [],
                     coven_database_base::row_queries::read_identity,
                 )?;
-                let deleted = coven_database_domains::store_state_tables::deleted_circles(writer)?;
-                coven_database_domains::download_stage::rules(writer, call, writer, call, schema, &deleted, rows.into_iter().collect())?;
-                coven_database_domains::download_stage::finish(writer)?;
+                let deleted = coven_database_domains::store::store_state_tables::deleted_circles(writer)?;
+                coven_database_domains::slots::download_stage::rules(writer, call, writer, call, schema, &deleted, rows.into_iter().collect())?;
+                coven_database_domains::slots::download_stage::finish(writer)?;
                 assert_eq!(everything(writer), before);
                 Ok::<_, coven_database_base::DbError>(())
             })

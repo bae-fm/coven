@@ -97,11 +97,11 @@ async fn apply(
     }
     db.inspect_writer(|db, _| {
         db.transaction(|db| {
-            let mut state = coven_database_domains::store_state_tables::read(db)?;
+            let mut state = coven_database_domains::store::store_state_tables::read(db)?;
             for member in state.members.values_mut() {
                 member.role = coven_format::admin::MemberRole::Admin;
             }
-            coven_database_domains::store_state_tables::replace(db, &state)
+            coven_database_domains::store::store_state_tables::replace(db, &state)
         })
         .unwrap()
     });
@@ -276,7 +276,7 @@ fn project(db: &StoreDatabase, claims: &BTreeMap<coven_merge::WriteId, (u64, u64
             })
             .unwrap();
         let mut owners = Vec::new();
-        coven_database_domains::ownership::visit::<DbError>(c, &Audience::Store, |row, creation| {
+        coven_database_domains::store::ownership::visit::<DbError>(c, &Audience::Store, |row, creation| {
             if row.table == "owned" {
                 let key = coven_format::key::decode_key(&row.key).unwrap();
                 let Scalar::Text(key) = &key[0] else {
@@ -287,7 +287,7 @@ fn project(db: &StoreDatabase, claims: &BTreeMap<coven_merge::WriteId, (u64, u64
                     claims[&creation.write].0,
                     creation.write.number,
                     creation.write.device.0,
-                    coven_database_domains::store_state_tables::device_member(c, creation.creator.write.device)
+                    coven_database_domains::store::store_state_tables::device_member(c, creation.creator.write.device)
                         .unwrap()
                         .unwrap()
                         .0

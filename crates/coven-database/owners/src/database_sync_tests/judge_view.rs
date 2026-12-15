@@ -15,7 +15,7 @@ use coven_database_base::sqlite::StoreSql;
 use coven_database_base::store_call::StoreCall;
 use coven_database_base::write_rows::{column_name, key_columns, target_columns};
 use coven_database_base::write_schema::WriteSchema;
-use coven_database_domains::judge::{consistent, judge};
+use coven_database_domains::judging::judge::{consistent, judge};
 use coven_format::loss::AuthorizationFailure;
 use coven_format::snapshot_rows::{ChangeVerdict, KeptValue};
 use coven_format::value::Value;
@@ -194,7 +194,7 @@ fn setter_values(
         .iter()
         .map(|(column, setter)| {
             let source =
-                coven_database_domains::write_sources::counting(db, call, header, &setter.change)
+                coven_database_domains::history::write_sources::counting(db, call, header, &setter.change)
                     .unwrap()
                     .unwrap();
             let columns = match &source.original.change.operation {
@@ -216,7 +216,7 @@ fn input(
     owners: &BTreeMap<coven_foundation::id_source::MemberId, u8>,
 ) -> (Json, Ids, Judgement) {
     let judgement =
-        judge(db, call, schema, coven_database_domains::judge::Originals::Held(record)).unwrap();
+        judge(db, call, schema, coven_database_domains::judging::judge::Originals::Held(record)).unwrap();
     let steps = steps(record);
     let step = |row: &RowId, sequence: u32| {
         steps[row].iter().find(|s| s.sequence == sequence).unwrap().clone()
@@ -386,18 +386,18 @@ fn input(
             sources.extend(original.execution().sources.changes().cloned());
             let numbered: Vec<usize> = sources.iter().map(|s| ids.external(s)).collect();
             for (source, id) in sources.iter().zip(&numbered) {
-                if !coven_database_domains::write_sources::retained(db, &record.header, source)
+                if !coven_database_domains::history::write_sources::retained(db, &record.header, source)
                     .unwrap()
                 {
                     dropped.push(*id);
                 }
             }
             external.push(json!({"row": ids.row(row), "sources": numbered}));
-            let owner = if coven_database_domains::ownership::owner_table(schema, &row.table) {
-                coven_database_domains::ownership::creation(db, row)
+            let owner = if coven_database_domains::store::ownership::owner_table(schema, &row.table) {
+                coven_database_domains::store::ownership::creation(db, row)
                     .unwrap()
                     .map(|creation| {
-                        let member = coven_database_domains::store_state_tables::device_member(
+                        let member = coven_database_domains::store::store_state_tables::device_member(
                             db,
                             creation.creator.write.device,
                         )
@@ -418,7 +418,7 @@ fn input(
             "mode": "receive", "references": references, "direct": direct, "derived": derived,
             "rows": rows, "author": BEN,
             "owned": (0..TABLES.len())
-                .filter(|t| coven_database_domains::ownership::owner_table(schema, TABLES[*t]))
+                .filter(|t| coven_database_domains::store::ownership::owner_table(schema, TABLES[*t]))
                 .collect::<Vec<_>>(),
             "external": external, "droppedExternal": dropped, "prior": Vec::<usize>::new(),
             "payloads": payloads, "store": store,
@@ -519,8 +519,8 @@ async fn receipt_matches_the_model() {
 /// held references (B18). Returns how many steps were compared, and how
 /// many of them are actions.
 fn classify(runner: &std::ffi::OsStr, db: &StoreDatabase, record: &WriteRecord) -> (usize, usize) {
-    use coven_database_domains::judge::{Originals, StepIndex};
-    use coven_database_domains::judge_view::{
+    use coven_database_domains::judging::judge::{Originals, StepIndex};
+    use coven_database_domains::judging::judge_view::{
         key_names, key_values, Authoring, ChildView, HeldReference,
     };
     // The received write's records, judged again as the receiver judged them.

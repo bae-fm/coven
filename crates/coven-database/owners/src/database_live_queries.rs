@@ -103,7 +103,7 @@ impl StoreDatabase {
     where
         E: From<DbError> + coven_foundation::task::CarriesBug + Send + 'static,
     {
-        self.subscribe(coven_database_domains::loss_record::lost_values_read())
+        self.subscribe(coven_database_domains::merge::loss_record::lost_values_read())
     }
 }
 

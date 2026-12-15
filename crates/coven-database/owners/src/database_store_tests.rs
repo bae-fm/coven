@@ -9,7 +9,7 @@ async fn the_store_name_follows_a_rename() {
     let db = store.builder(vec![], vec![]).open().await.unwrap();
     let id = store.id();
     db.commit_writer(|sql, _| {
-        coven_database_domains::store_state_tables::name_before_creation(
+        coven_database_domains::store::store_state_tables::name_before_creation(
             sql,
             id,
             "Household",
@@ -21,7 +21,7 @@ async fn the_store_name_follows_a_rename() {
     let mut name = db.subscribe_store_name::<DbError>();
     assert_eq!(next(&mut name).await, "Household");
     db.commit_writer(|sql, _| {
-        coven_database_domains::store_state_tables::name_before_creation(
+        coven_database_domains::store::store_state_tables::name_before_creation(
             sql,
             id,
             "Household",
@@ -32,7 +32,7 @@ async fn the_store_name_follows_a_rename() {
     });
     assert!(!name.is_marked_for_rerun());
     db.commit_writer(|sql, _| {
-        coven_database_domains::store_state_tables::name_before_creation(
+        coven_database_domains::store::store_state_tables::name_before_creation(
             sql,
             id,
             "Renamed",

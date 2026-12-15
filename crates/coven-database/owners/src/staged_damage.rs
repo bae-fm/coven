@@ -7,7 +7,7 @@ use coven_database_base::snapshot_error::{SnapshotError, StagedDigest};
 use coven_database_base::sqlite::StoreSql;
 use coven_database_base::DbError;
 #[cfg(any(test, feature = "test-utils"))]
-use coven_database_domains::snapshot_layout::staged_table_name;
+use coven_database_domains::staging::snapshot_layout::staged_table_name;
 
 /// Read back every record `tables` hold and digest them, each table's rows
 /// in the order of their encodings, so the digest is of their values alone.

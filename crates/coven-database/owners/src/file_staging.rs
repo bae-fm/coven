@@ -5,9 +5,9 @@ use super::DatabaseInner;
 use coven_database_base::file_hashes::FileHasher;
 use coven_database_base::write_batch::BatchFile;
 use coven_database_base::{DbError, FileSource, Place, Provenance, WriteBatch};
-use coven_database_domains::file_queue::StagedSource;
-use coven_database_domains::file_removals::OwnedFile;
-use coven_database_domains::file_write::StagedFile;
+use coven_database_domains::files::file_queue::StagedSource;
+use coven_database_domains::files::file_removals::OwnedFile;
+use coven_database_domains::local::file_write::StagedFile;
 use coven_database_domains::StagedFiles;
 use coven_foundation::files::StoreDirAccess;
 use coven_foundation::files::{FileName, FlushBatch, Flushed, StagedName, WriterFolder};
@@ -57,7 +57,7 @@ impl StagingCopy {
 pub(super) struct FileStaging {
     database: Arc<RwLock<Option<DatabaseInner>>>,
     /// The names the store reserves, these among them until they go.
-    reserved: Arc<coven_database_domains::reserved_names::ReservedNames>,
+    reserved: Arc<coven_database_domains::files::reserved_names::ReservedNames>,
     // Close waits until publication or cancellation releases the reservation.
     lease: Option<OwnedRwLockReadGuard<()>>,
     names: Vec<OwnedFile>,
@@ -105,7 +105,7 @@ impl FileStaging {
                                 let copy = FileName::new(inner.ids.new_id().to_string())
                                     .expect("UUID is a portable filename");
                                 let name = StagedName::new(&folder, &copy);
-                                if !coven_database_domains::file_removals::record_unnamed(
+                                if !coven_database_domains::files::file_removals::record_unnamed(
                                     db,
                                     name.as_str(),
                                 )? {

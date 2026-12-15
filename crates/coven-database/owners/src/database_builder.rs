@@ -10,7 +10,7 @@ use std::num::NonZeroUsize;
 const READERS: NonZeroUsize = NonZeroUsize::new(4).expect("four is not zero");
 
 use coven_database_base::{AutoVacuum, OpenError, OpenStep};
-use coven_database_domains::migration::MigrationOperation;
+use coven_database_domains::migrations::migration::MigrationOperation;
 use coven_database_domains::NewOperation;
 use coven_foundation::progress::{ProgressChannel, ProgressReport, ProgressWatch};
 
@@ -37,9 +37,9 @@ pub struct DatabaseBuilder {
     namespaces: Vec<coven_database_base::Namespace>,
     migrations: Option<Vec<Migration>>,
     migration_operation: Option<Box<MigrationOperation>>,
-    joining_write: Option<Box<coven_database_domains::joining_write::JoiningHook>>,
-    before_commit: coven_database_domains::before_commit::BeforeCommits,
-    installation: coven_database_domains::migration_run::Installation,
+    joining_write: Option<Box<coven_database_domains::local::joining_write::JoiningHook>>,
+    before_commit: coven_database_domains::sql::before_commit::BeforeCommits,
+    installation: coven_database_domains::migrations::migration_run::Installation,
     clock: Option<ClockRef>,
     ids: Option<IdSourceRef>,
     sqlite: coven_database_base::SqliteSettings,
@@ -68,7 +68,7 @@ impl DatabaseBuilder {
             migration_operation: None,
             joining_write: None,
             before_commit: Default::default(),
-            installation: coven_database_domains::migration_run::Installation::Own,
+            installation: coven_database_domains::migrations::migration_run::Installation::Own,
             clock: None,
             ids: None,
             sqlite: coven_database_base::SqliteSettings::default(),
@@ -127,7 +127,7 @@ impl DatabaseBuilder {
     /// write, since the device isn't registered yet and the load replaces
     /// what they changed (§18.4).
     pub fn loading_store(mut self) -> Self {
-        self.installation = coven_database_domains::migration_run::Installation::Loading;
+        self.installation = coven_database_domains::migrations::migration_run::Installation::Loading;
         self
     }
 
@@ -135,7 +135,7 @@ impl DatabaseBuilder {
     /// breaking migration writes are made under `header`, the migration write
     /// the device's real database queued for the rebuild (§18.3).
     pub(crate) fn rebuilding(mut self, header: coven_format::write::WriteHeader) -> Self {
-        self.installation = coven_database_domains::migration_run::Installation::Rebuilding(header);
+        self.installation = coven_database_domains::migrations::migration_run::Installation::Rebuilding(header);
         self
     }
 
@@ -335,11 +335,11 @@ impl DatabaseBuilder {
         let observer = store_observer(self.directory.bugs());
         #[cfg(test)]
         observer.refuse_upkeep_thread_after(self.upkeep_threads);
-        let facts = coven_database_domains::memory_facts::ProcessFacts::new(
+        let facts = coven_database_domains::sql::memory_facts::ProcessFacts::new(
             observer.clone(),
             &host_tables,
         )?;
-        let views = coven_database_domains::connection_setup::owned_views(
+        let views = coven_database_domains::sql::connection_setup::owned_views(
             settings.device_id,
             facts.clone(),
             self.sync_functions.clone(),
@@ -354,7 +354,7 @@ impl DatabaseBuilder {
         coven_foundation::task::operation_step("opening the store's database");
         // Every connection registers the functions coven's views call,
         // because the app's migrations may read the views.
-        let setup = coven_database_domains::connection_setup::owned_setup(
+        let setup = coven_database_domains::sql::connection_setup::owned_setup(
             self.functions.clone(),
             Some(views),
         );
@@ -389,22 +389,22 @@ impl DatabaseBuilder {
                     "preparing the schema and running migrations",
                 );
                 let (outcomes, schema) =
-                    coven_database_domains::schema_preparation::prepare_schema(
+                    coven_database_domains::migrations::schema_preparation::prepare_schema(
                         writer,
                         call,
                         &tables,
                         &migrations,
                         &self.functions.versions(),
                         self.compiled_schema.as_deref(),
-                        coven_database_domains::schema_preparation::Preparation::Writable {
-                            author: coven_database_domains::migration_run::MigrationOrigin(
+                        coven_database_domains::migrations::schema_preparation::Preparation::Writable {
+                            author: coven_database_domains::migrations::migration_run::MigrationOrigin(
                                 settings.device_id,
                                 clock.now(),
                                 self.installation.clone(),
                             ),
                             operation: self.migration_operation.as_deref(),
                             audiences: &|live, call| {
-                                coven_database_domains::audience_database::AudienceDatabase::stage(
+                                coven_database_domains::migrations::audience_database::AudienceDatabase::stage(
                                     &self.directory,
                                     &self.sqlite,
                                     &self.functions,
@@ -422,8 +422,8 @@ impl DatabaseBuilder {
                         &mut progress,
                     )?;
                 coven_foundation::task::operation_step("reading the store's state after migrating");
-                coven_database_domains::cache_records::declare_budgets(writer, &self.namespaces)?;
-                coven_database_domains::file_removals::finish_at_open(
+                coven_database_domains::files::cache_records::declare_budgets(writer, &self.namespaces)?;
+                coven_database_domains::files::file_removals::finish_at_open(
                     writer,
                     call,
                     &self.directory,
@@ -437,7 +437,7 @@ impl DatabaseBuilder {
                     schema,
                 )?;
                 write_schema.conversions =
-                    coven_database_domains::migration_receive::read(db, &migrations)?;
+                    coven_database_domains::migrations::migration_receive::read(db, &migrations)?;
                 write_schema.namespaces = self.namespaces;
                 coven_database_base::write_schema::prepare_evaluators(db, &write_schema)?;
                 let migrated = clock.elapsed();
@@ -458,7 +458,7 @@ impl DatabaseBuilder {
         // failure in it fails the store.
         coven_foundation::task::operation_step("opening the input database");
         let functions = coven_database_domains::SqlFunctions::default();
-        let input_setup = coven_database_domains::connection_setup::owned_setup(functions, None);
+        let input_setup = coven_database_domains::sql::connection_setup::owned_setup(functions, None);
         let input_rowids = Arc::new(coven_database_base::sqlite::SharedRowids::new());
         let (input, ()) = Database::open_with(
             &self.directory.input_database_path(),
@@ -518,7 +518,7 @@ impl DatabaseBuilder {
             bugs: self.directory.bugs().clone(),
             inner: Arc::new(RwLock::new(Some(DatabaseInner {
                 inputs,
-                staging: Arc::new(coven_database_domains::reserved_names::ReservedNames::new(
+                staging: Arc::new(coven_database_domains::files::reserved_names::ReservedNames::new(
                     observer.clone(),
                 )),
                 access: DatabaseAccess {
@@ -572,11 +572,11 @@ impl DatabaseBuilder {
         let host_tables =
             coven_database_base::app_host_tables::AppHostTables::check(&self.host_tables)
                 .map_err(DbError::from)?;
-        let facts = coven_database_domains::memory_facts::ProcessFacts::new(
+        let facts = coven_database_domains::sql::memory_facts::ProcessFacts::new(
             observer.clone(),
             &host_tables,
         )?;
-        let views = coven_database_domains::connection_setup::owned_views(
+        let views = coven_database_domains::sql::connection_setup::owned_views(
             settings.device_id,
             facts.clone(),
             self.sync_functions.clone(),
@@ -586,7 +586,7 @@ impl DatabaseBuilder {
             Some(clock) => clock,
             None => Arc::new(SystemClock),
         };
-        let setup = coven_database_domains::connection_setup::owned_setup(
+        let setup = coven_database_domains::sql::connection_setup::owned_setup(
             self.functions.clone(),
             Some(views),
         );
@@ -613,14 +613,14 @@ impl DatabaseBuilder {
             },
             |first| {
                 let mut schema = coven_database_base::store_call::outside_store(|call| {
-                    let (_, schema) = coven_database_domains::schema_preparation::prepare_schema(
+                    let (_, schema) = coven_database_domains::migrations::schema_preparation::prepare_schema(
                         first,
                         call,
                         &tables,
                         &migrations,
                         &self.functions.versions(),
                         self.compiled_schema.as_deref(),
-                        coven_database_domains::schema_preparation::Preparation::ReadOnly {
+                        coven_database_domains::migrations::schema_preparation::Preparation::ReadOnly {
                             before_commit: &self.before_commit,
                         },
                         &mut ProgressReport::of(&self.progress, clock),
@@ -671,7 +671,7 @@ pub async fn discarded_operations(
     finish_blocking(
         blocking_completing("read the discarded operations", bugs.clone(), move || {
             let db = coven_only(&path, true, None)?;
-            coven_database_domains::operation::read(&db)
+            coven_database_domains::sending::operation::read(&db)
         })
         .await,
     )
@@ -708,7 +708,7 @@ pub async fn read_store_name(directory: StoreDir) -> Result<String, OpenError> {
         blocking_completing("read the store name", bugs, move || {
             let _lock = directory.lock_read_only()?;
             let database = coven_only(&directory.database_path(), true, None)?;
-            Ok(coven_database_domains::store_state_tables::name(&database)?)
+            Ok(coven_database_domains::store::store_state_tables::name(&database)?)
         })
         .await,
     )
@@ -735,14 +735,14 @@ pub async fn closed_sync_facts<P: coven_database_base::PendingValue + Clone + Se
             let observer = store_observer(directory.bugs());
             // Only coven's tables are read here, so the app's host tables
             // aren't needed.
-            let facts = coven_database_domains::memory_facts::ProcessFacts::new(
+            let facts = coven_database_domains::sql::memory_facts::ProcessFacts::new(
                 observer,
                 &coven_database_base::app_host_tables::AppHostTables::default(),
             )?;
             let views = |setup: &Setup<'_, coven_database_base::app_policy::CovenPolicy>| {
                 // Sync computes a closed store's state from the facts in
                 // Rust, and no app SQL reads the view here.
-                coven_database_domains::coven_functions::register_views(
+                coven_database_domains::sql::coven_functions::register_views(
                     setup,
                     settings.device_id,
                     &facts,
@@ -752,12 +752,12 @@ pub async fn closed_sync_facts<P: coven_database_base::PendingValue + Clone + Se
             let mut database = coven_only(&directory.database_path(), true, Some(&views))?;
             coven_database_base::store_call::outside_store(|call| {
                 let database = &mut database;
-                coven_database_domains::sql_versions::prepare_internal_schema(database)?;
+                coven_database_domains::sql::sql_versions::prepare_internal_schema(database)?;
                 let db = &*database;
                 let _constants =
                     coven_database_base::transaction_constants::keep_constants(db, call);
                 db.read_snapshot(|db| {
-                    Ok::<_, OpenError>(coven_database_domains::sync_facts::read(db)?)
+                    Ok::<_, OpenError>(coven_database_domains::sql::sync_facts::read(db)?)
                 })
             })
         })
@@ -777,7 +777,7 @@ pub async fn discarded_store_name(
     finish_blocking(
         blocking_completing("read the discarded store name", bugs.clone(), move || {
             let database = coven_only(&path, true, None)?;
-            coven_database_domains::store_state_tables::name(&database)
+            coven_database_domains::store::store_state_tables::name(&database)
         })
         .await,
     )
@@ -810,10 +810,10 @@ fn coven_only_settings() -> coven_database_base::SqliteSettings {
 pub(crate) fn coven_only(
     path: &std::path::Path,
     read_only: bool,
-    views: Option<&coven_database_domains::coven_functions::Views<'_>>,
+    views: Option<&coven_database_domains::sql::coven_functions::Views<'_>>,
 ) -> Result<StoreSql, DbError> {
     let functions = coven_database_domains::SqlFunctions::default();
-    let setup = coven_database_domains::connection_setup::setup(&functions, views);
+    let setup = coven_database_domains::sql::connection_setup::setup(&functions, views);
     let connection =
         StoreSql::open(path, read_only, CovenPolicy::new(&[]), &coven_only_settings(), &setup)?;
     Ok(connection)

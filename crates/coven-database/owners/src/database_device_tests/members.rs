@@ -3,7 +3,7 @@ use crate::test_support::{keys, member};
 use coven_database_base::store_state::DeviceState;
 use coven_database_base::DbError;
 use coven_database_base::{StoreCircle, StoreDevice, StoreMember};
-use coven_database_domains::members::*;
+use coven_database_domains::store::members::*;
 use coven_format::admin::MemberRole;
 use coven_foundation::clock::HANG_GUARD;
 use coven_foundation::id_source::{CircleId, DeviceId, MemberId};
@@ -209,9 +209,9 @@ async fn read_failures_reach_callers_and_subscribers() {
     let mut members = db.subscribe_members::<DbError>();
     assert_eq!(members.next_inline().await.expect("the live query answers").unwrap().len(), 2);
     db.inspect_writer(|db, _| {
-        coven_database_domains::store_state_tables::damage(
+        coven_database_domains::store::store_state_tables::damage(
             db,
-            coven_database_domains::store_state_tables::MEMBER_DAMAGE[0],
+            coven_database_domains::store::store_state_tables::MEMBER_DAMAGE[0],
         )
     });
     assert!(db.members().await.is_err());
@@ -616,7 +616,7 @@ async fn the_state_follow_delivers_the_applied_state_whole() {
 /// never an empty list (§19.3).
 #[tokio::test]
 async fn a_damaged_own_device_row_fails_the_circles_read() {
-    use coven_database_domains::store_state_tables::{damage, MEMBER_DAMAGE};
+    use coven_database_domains::store::store_state_tables::{damage, MEMBER_DAMAGE};
     let store = TestStore::new();
     let db = store.builder(vec![], vec![]).open().await.unwrap();
     fixture(&db).await;
@@ -633,7 +633,7 @@ async fn a_damaged_own_device_row_fails_the_circles_read() {
 /// list too, never an empty list (§19.3).
 #[tokio::test]
 async fn a_damaged_own_device_row_fails_the_circle_members_read() {
-    use coven_database_domains::store_state_tables::{damage, MEMBER_DAMAGE};
+    use coven_database_domains::store::store_state_tables::{damage, MEMBER_DAMAGE};
     let store = TestStore::new();
     let db = store.builder(vec![], vec![]).open().await.unwrap();
     fixture(&db).await;

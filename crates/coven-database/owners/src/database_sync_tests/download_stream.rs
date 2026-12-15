@@ -365,7 +365,7 @@ mod memory {
 
     fn state_digest(db: &StoreDatabase) -> coven_crypto::ObjectDigest {
         db.inspect_writer_schema(|db, call,schema| {
-            let store=coven_database_domains::merge_store::MergeStore::from_schema(db, call,&schema.schema).without_row_cache();
+            let store=coven_database_domains::merge::merge_store::MergeStore::from_schema(db, call,&schema.schema).without_row_cache();
             let mut digest=coven_crypto::ObjectHasher::new();
             db.for_each("SELECT DISTINCT table_name,key,audience FROM _coven_rows ORDER BY table_name,key,audience",[],|r| {
                 let row=coven_database_base::row_queries::read_identity(r)?;
@@ -373,7 +373,7 @@ mod memory {
                 digest.update(&coven_format::merge_fields::encode_merge_row(&coven_format::snapshot_rows::MergeRow{state})?);
                 Ok::<_,DbError>(())
             }).unwrap();
-            coven_database_domains::loss_record::visit(db,&Audience::Store,|loss| {
+            coven_database_domains::merge::loss_record::visit(db,&Audience::Store,|loss| {
                 digest.update(&coven_format::merge_fields::encode_loss(&loss)?);
                 Ok::<_,DbError>(())
             }).unwrap();
@@ -649,7 +649,7 @@ async fn compare(lean: bool) {
                     let child = &writes[1].parts[0].rows[0].row;
                     db.inspect_writer_schema(|writer, call, schema| {
                         let app = coven_database_base::write_rows::AppView::after(writer, schema);
-                        let store = coven_database_domains::merge_store::MergeStore::new(
+                        let store = coven_database_domains::merge::merge_store::MergeStore::new(
                             writer, call, &app,
                         );
                         let state = store.row(child).unwrap().state;
@@ -723,7 +723,7 @@ fn compare_lean(writes: &[WriteRecord], order: &[usize], db: &StoreDatabase) {
         .collect();
     let states = db.inspect_writer_schema(|writer, call, schema| {
         let app = coven_database_base::write_rows::AppView::after(writer, schema);
-        let store = coven_database_domains::merge_store::MergeStore::new(writer, call, &app);
+        let store = coven_database_domains::merge::merge_store::MergeStore::new(writer, call, &app);
         rows.iter().map(|r| store.row(r).unwrap().state).collect::<Vec<_>>()
     });
     let input_rows: Vec<_> = states.iter().enumerate().map(|(i,state)| {

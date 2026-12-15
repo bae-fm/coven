@@ -454,12 +454,12 @@ async fn a_referenced_path_cannot_be_recorded_for_removal() {
     let path = owned_paths(&store).remove(0);
     let name = staged_name(&path);
     let recorded = db.inspect_writer(|sql, _| {
-        sql.transaction(|db| coven_database_domains::file_removals::record_path(db, &name))
+        sql.transaction(|db| coven_database_domains::files::file_removals::record_path(db, &name))
     });
     assert!(recorded.is_err(), "{recorded:?}");
     let cached = db.inspect_writer(|sql, _| {
         sql.transaction(|db| {
-            coven_database_domains::file_removals::record_cached_path(db)?;
+            coven_database_domains::files::file_removals::record_cached_path(db)?;
             crate::database::file_database::cache::tests::cached(db, "file", "released", 1, 1)
         })
     });

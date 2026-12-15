@@ -191,7 +191,7 @@ async fn a_synced_row_with_no_merge_record_fails_naming_its_table() {
     library(&store, &[gifts()]).await;
     let db = store.builder(tables(), vec![initial()]).open().await.unwrap();
     db.inspect_writer(|writer, _| {
-        coven_database_domains::write_commit::plant_unrecorded_rows(writer, "shared").unwrap();
+        coven_database_domains::merge::write_commit::plant_unrecorded_rows(writer, "shared").unwrap();
     });
     db.close().await.unwrap();
     let error = migrate(&store, breaking(COUNT_SAME_NOTE)).await.err().unwrap();

@@ -253,7 +253,7 @@ async fn grants_left_in_place_fail_the_revocation_only_while_it_is_intended() {
             assert_eq!(pending, vec![failure]);
             assert_eq!(
                 db.operation(id).await.unwrap().unwrap().last_step,
-                coven_database_domains::provider_access::REQUEST_FAILED_STEP
+                coven_database_domains::sending::provider_access::REQUEST_FAILED_STEP
             );
         }
         db.close().await.unwrap();

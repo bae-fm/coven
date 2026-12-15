@@ -29,9 +29,9 @@ async fn a_row_stores_its_cells_in_one_statement() {
     .unwrap();
     let statements = db.inspect_writer(|writer, _| writer.profiled_statements());
     let runs = |text: &str| statements.iter().filter(|s| s.sql.contains(text)).count();
-    assert_eq!(runs(coven_database_domains::write_commit_store::STORES_CELLS), 1);
-    assert_eq!(runs(coven_database_domains::write_commit_store::STORES_ROWS), 1);
-    assert_eq!(runs(coven_database_domains::written_values::CLEARED), 0);
+    assert_eq!(runs(coven_database_domains::merge::write_commit_store::STORES_CELLS), 1);
+    assert_eq!(runs(coven_database_domains::merge::write_commit_store::STORES_ROWS), 1);
+    assert_eq!(runs(coven_database_domains::merge::written_values::CLEARED), 0);
     assert_eq!(runs("SELECT constraint_id,value FROM _coven_claims"), 0);
     assert_eq!(runs("SELECT DISTINCT table_name,key,audience FROM _coven_rows"), 0);
     assert_eq!(runs("SELECT id FROM _coven_rows WHERE"), 0);
@@ -43,7 +43,7 @@ async fn a_row_stores_its_cells_in_one_statement() {
     let updated = count(&db, "notes WHERE title='again'") as usize;
     let cleared = statements
         .iter()
-        .filter(|s| s.sql.contains(coven_database_domains::written_values::CLEARED))
+        .filter(|s| s.sql.contains(coven_database_domains::merge::written_values::CLEARED))
         .count();
     let claims = statements
         .iter()
@@ -77,7 +77,7 @@ async fn a_write_upserts_its_references_in_one_statement() {
         db.inspect_writer(|writer, _| writer.profiled_statements())
             .iter()
             .filter(|s| {
-                s.sql.contains(coven_database_domains::write_commit_store::STORES_REFERENCES)
+                s.sql.contains(coven_database_domains::merge::write_commit_store::STORES_REFERENCES)
             })
             .count()
     };

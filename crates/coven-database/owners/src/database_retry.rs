@@ -100,7 +100,7 @@ impl StoreDatabase {
                 .ok_or(DbError::Invariant { what: "an operation retry names its journal row" })?;
             inner.access.with_writer(|writer, call| {
                 coven_database_base::pending::state_transaction(writer, |db| {
-                    if coven_database_domains::operation::find(db, id)?
+                    if coven_database_domains::sending::operation::find(db, id)?
                         .is_none_or(|row| row.last_step != step)
                     {
                         return Ok(false);
@@ -138,7 +138,7 @@ impl StoreDatabase {
             }
             inner.access.with_writer(|writer, _| {
                 coven_database_base::pending::state_transaction(writer, |db| {
-                    if coven_database_domains::operation::find(db, id)?
+                    if coven_database_domains::sending::operation::find(db, id)?
                         .is_some_and(|row| row.last_step == step)
                     {
                         coven_database_base::pending::clear_operation(db, id)?;
@@ -222,8 +222,8 @@ impl StoreDatabase {
                     }
                     let waits = retry::read_all(db)?;
                     let pending = coven_database_base::pending::read::<P>(db)?;
-                    let uploads = coven_database_domains::file_queue::read(db)?;
-                    let pins = coven_database_domains::file_pins::read(db)?;
+                    let uploads = coven_database_domains::files::file_queue::read(db)?;
+                    let pins = coven_database_domains::files::file_pins::read(db)?;
                     let mut ended = Vec::new();
                     for subject in select(&waits, &pending, &uploads, &pins) {
                         let Some((_, wait)) = waits.iter().find(|(held, _)| *held == subject)

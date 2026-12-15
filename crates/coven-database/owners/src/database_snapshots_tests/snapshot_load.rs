@@ -34,10 +34,10 @@ async fn store_at_40_and_circle_at_38_replay_only_the_circles_missing_parts() {
         TestStore::register(db, a_store.device(), 1);
         TestStore::register(db, b_store.device(), 1);
         db.inspect_writer(|writer, _| {
-            let state = coven_database_domains::store_state_tables::read(writer).unwrap();
+            let state = coven_database_domains::store::store_state_tables::read(writer).unwrap();
             writer
                 .transaction(|writer| {
-                    coven_database_domains::store_state_tables::replace(writer, &state)
+                    coven_database_domains::store::store_state_tables::replace(writer, &state)
                 })
                 .unwrap();
         });

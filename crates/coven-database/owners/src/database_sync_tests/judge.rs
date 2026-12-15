@@ -13,7 +13,7 @@ use crate::StoreDatabase;
 use coven_database_base::{
     LostValue, Replacement, RowAuthorizationFailure, RowIdentity, SyncedTable,
 };
-use coven_database_domains::judge::*;
+use coven_database_domains::judging::judge::*;
 use coven_format::loss::AuthorizationFailure;
 use coven_format::snapshot_rows::ChangeVerdict;
 use coven_format::value::Value;
@@ -902,7 +902,7 @@ impl Receipt for LoadedAlike {
         let device = to.local_device().unwrap();
         let member = to
             .inspect_writer(|db, _| {
-                coven_database_domains::store_state_tables::device_member(db, device)
+                coven_database_domains::store::store_state_tables::device_member(db, device)
             })
             .unwrap()
             .expect("the device holding the history is registered");

@@ -1,7 +1,7 @@
 use crate::test_support::TestStore;
 use crate::write::tests::{notes, NOTES};
 use coven_database_base::DbError;
-use coven_database_domains::sql_read::*;
+use coven_database_domains::sql::sql_read::*;
 
 /// One read, written once for either context.
 fn pantry_title(sql: &impl SqlRead) -> sqlive::rusqlite::Result<String> {

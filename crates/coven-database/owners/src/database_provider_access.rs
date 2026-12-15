@@ -1,7 +1,7 @@
 //! Atomic provider intentions and request confirmations.
 use coven_crypto::SecretBytes;
 use coven_database_base::{DbError, OperationId, PendingValue};
-use coven_database_domains::provider_access::{adopt, finish, read, retake};
+use coven_database_domains::sending::provider_access::{adopt, finish, read, retake};
 use coven_database_domains::{
     NewOperation, ProviderAccess, ProviderAccessChange, ProviderAccessRequest,
 };
@@ -24,7 +24,7 @@ impl crate::StoreDatabase {
         self.call(move |inner| {
             inner.access.with_writer(|db, call| {
                 db.transaction(|db| {
-                    let id = coven_database_domains::operation::insert(db, &operation)?;
+                    let id = coven_database_domains::sending::operation::insert(db, &operation)?;
                     adopt::<P>(db, call, &changes)?;
                     Ok(id)
                 })
@@ -46,9 +46,9 @@ impl crate::StoreDatabase {
         self.call(move |inner| {
             inner.access.with_writer(|db, call| {
                 db.transaction(|db| {
-                    coven_database_domains::operation::advance(db, &update)?;
+                    coven_database_domains::sending::operation::advance(db, &update)?;
                     if let Some(child) = child {
-                        coven_database_domains::operation::finish_with_outcome(db, child, None)?;
+                        coven_database_domains::sending::operation::finish_with_outcome(db, child, None)?;
                     }
                     adopt::<P>(db, call, &changes)
                 })
@@ -85,18 +85,18 @@ impl crate::StoreDatabase {
                     if state.request.as_ref().map(|r| r.operation) != Some(id) {
                         return Err(DbError::OperationChanged(id));
                     }
-                    let record = coven_database_domains::operation::find(db, id)?
+                    let record = coven_database_domains::sending::operation::find(db, id)?
                         .ok_or(DbError::OperationChanged(id))?;
                     if record.last_step
-                        == coven_database_domains::provider_access::REQUEST_FIXED_STEP
+                        == coven_database_domains::sending::provider_access::REQUEST_FIXED_STEP
                     {
                         return Err(DbError::OperationChanged(id));
                     }
-                    coven_database_domains::provider_access::fix_target(db, &account)?;
-                    coven_database_domains::operation::set_step(
+                    coven_database_domains::sending::provider_access::fix_target(db, &account)?;
+                    coven_database_domains::sending::operation::set_step(
                         db,
                         id,
-                        coven_database_domains::provider_access::REQUEST_FIXED_STEP,
+                        coven_database_domains::sending::provider_access::REQUEST_FIXED_STEP,
                     )?;
                     coven_database_base::retry::clear(
                         db,
@@ -129,8 +129,8 @@ impl crate::StoreDatabase {
     ) -> Result<bool, DbError> {
         let update = coven_database_domains::OperationUpdate {
             id,
-            previous: coven_database_domains::provider_access::REQUEST_FIXED_STEP,
-            last_step: coven_database_domains::provider_access::REQUEST_FAILED_STEP,
+            previous: coven_database_domains::sending::provider_access::REQUEST_FIXED_STEP,
+            last_step: coven_database_domains::sending::provider_access::REQUEST_FAILED_STEP,
             data,
         };
         self.call(move |inner| {
@@ -145,7 +145,7 @@ impl crate::StoreDatabase {
                     }
                     let target = request.target.ok_or(DbError::OperationChanged(update.id))?;
                     if state.intended != target {
-                        coven_database_domains::provider_access::requeue(db, &account, update.id)?;
+                        coven_database_domains::sending::provider_access::requeue(db, &account, update.id)?;
                         coven_database_base::pending::save(
                             db,
                             call,
@@ -153,7 +153,7 @@ impl crate::StoreDatabase {
                         )?;
                         return Ok(false);
                     }
-                    coven_database_domains::operation::advance(db, &update)?;
+                    coven_database_domains::sending::operation::advance(db, &update)?;
                     coven_database_base::pending::save(db, call, &pending)?;
                     Ok(true)
                 })
@@ -177,14 +177,14 @@ impl crate::StoreDatabase {
         self.call(move |inner| {
             inner.access.with_writer(|db, _| {
                 db.transaction(|db| {
-                    coven_database_domains::operation::advance(db, &update)?;
+                    coven_database_domains::sending::operation::advance(db, &update)?;
                     let state = read(db, &account)?.ok_or(DbError::OperationChanged(grant))?;
                     if state.request
                         != Some(ProviderAccessRequest { operation: grant, target: Some(true) })
                     {
                         return Err(DbError::OperationChanged(grant));
                     }
-                    coven_database_domains::provider_access::confirm(db, &account, false, None)?;
+                    coven_database_domains::sending::provider_access::confirm(db, &account, false, None)?;
                     finish(db, &account, grant)
                 })
             })
@@ -210,7 +210,7 @@ impl crate::StoreDatabase {
                     {
                         return Err(DbError::OperationChanged(id));
                     }
-                    coven_database_domains::provider_access::confirm(
+                    coven_database_domains::sending::provider_access::confirm(
                         db,
                         &account,
                         target,
@@ -220,7 +220,7 @@ impl crate::StoreDatabase {
                         finish(db, &account, id)?;
                         Ok(true)
                     } else {
-                        coven_database_domains::provider_access::requeue(db, &account, id)?;
+                        coven_database_domains::sending::provider_access::requeue(db, &account, id)?;
                         coven_database_base::pending::save(
                             db,
                             call,

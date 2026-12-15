@@ -117,7 +117,7 @@ pub struct InputBudget {
 fn copy_claim(inputs: &InputDatabase, source: &StoreSql, id: i64) -> Result<(), DbError> {
     inputs.write(|db, _| {
         db.execute("DELETE FROM _coven_input_ranges WHERE object=?1", [id])?;
-        coven_database_domains::claim::read_attempt::<_, DbError>(source, |chunks| {
+        coven_database_domains::sending::claim::read_attempt::<_, DbError>(source, |chunks| {
             let mut offset = 0u64;
             for chunk in chunks {
                 let bytes = chunk?;
@@ -140,12 +140,12 @@ impl InputDatabase {
     pub(crate) fn prepare<T>(
         &self,
         consume: impl FnOnce(
-            &coven_database_domains::input_preparation::PreparedInputs<'_>,
+            &coven_database_domains::staging::input_preparation::PreparedInputs<'_>,
         ) -> Result<T, DbError>,
     ) -> Result<T, DbError> {
         self.with_writer(|writer, _| {
             writer.transaction(|db| {
-                let inputs = coven_database_domains::input_preparation::PreparedInputs::new(db)?;
+                let inputs = coven_database_domains::staging::input_preparation::PreparedInputs::new(db)?;
                 let result = consume(&inputs)?;
                 inputs.finish()?;
                 Ok(result)
@@ -156,14 +156,14 @@ impl InputDatabase {
         &self,
         attempt: coven_database_domains::ClaimAttempt<impl std::io::Read>,
         consume: impl FnOnce(
-            coven_database_domains::claim_preparation::PreparedClaim<
-                coven_database_domains::claim_preparation::PreparedBytes<'_>,
+            coven_database_domains::sending::claim_preparation::PreparedClaim<
+                coven_database_domains::sending::claim_preparation::PreparedBytes<'_>,
             >,
         ) -> Result<T, DbError>,
     ) -> Result<T, DbError> {
         self.with_writer(|writer, _| {
             writer.transaction(|db| {
-                coven_database_domains::claim_preparation::prepare(db, attempt, consume)
+                coven_database_domains::sending::claim_preparation::prepare(db, attempt, consume)
             })
         })
     }
@@ -395,7 +395,7 @@ impl StoreDatabase {
     pub async fn claim_input(&self) -> Result<RetainedBytes, DbError> {
         let (database, reading, length) = self.call(|inner| {
             inner.access.with_committed(|source, _| {
-                let upload = coven_database_domains::claim::upload(source)?;
+                let upload = coven_database_domains::sending::claim::upload(source)?;
                 let id = inner.inputs.write(|db: &StoreSql, _| {
                     db.execute("DELETE FROM _coven_input_objects WHERE path='local-claim'", [])?;
                     Ok(db.query_row("INSERT INTO _coven_input_objects(path,identity,observation) VALUES('local-claim',x'',x'') RETURNING id", [], |row| row.get(0))?)
