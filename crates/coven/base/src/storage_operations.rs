@@ -207,3 +207,7 @@ async fn check_access_key(
         coven_storage::CheckEnd::Stopped => Err(UseAccessKeyError::Cancelled),
     }
 }
+
+#[cfg(test)]
+#[path = "storage_operations_tests.rs"]
+mod tests;

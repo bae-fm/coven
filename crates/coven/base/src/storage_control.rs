@@ -235,3 +235,7 @@ impl StorageConnections {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "storage_control_tests.rs"]
+mod tests;

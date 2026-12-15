@@ -419,3 +419,7 @@ pub fn refused(error: &SyncError) -> bool {
         _ => false,
     }
 }
+
+#[cfg(test)]
+#[path = "storage_setup_tests.rs"]
+mod tests;

@@ -3,7 +3,7 @@
 //! retries hear, and how stopping ends them (§6.7, E5).
 
 use super::*;
-use crate::test_support::TestStore;
+use crate::test_support::{answer, failed, TestStore};
 use coven_foundation::clock::{within, Clock, FixedClock};
 use coven_sync::{
     PassFailure, PendingRecord, PendingSubject, RequiredUpdate, RetryAnswer, RetryEffect,
@@ -175,14 +175,6 @@ impl Fixture {
     async fn wait(&self) -> Option<coven_database::RetryWait> {
         self.store.database.retry_wait(coven_database::RetrySubject::Sync).await.unwrap()
     }
-}
-
-async fn answer(answer: RetryAnswer) -> RetryOutcome {
-    within(answer).await.expect("the retry was answered")
-}
-
-fn failed(last: &Option<LastPass>) -> bool {
-    matches!(last, Some(LastPass::Failed { .. } | LastPass::Offline { .. }))
 }
 
 fn storage(failure: StorageFailure) -> SyncError {
@@ -634,5 +626,54 @@ async fn a_held_start_publishes_its_effect_before_its_status() {
             break;
         }
     }
+    f.attempts.end().await.unwrap();
+}
+
+/// Two attempts answered 429 with a one-second Retry-After leave a two-second
+/// connection backoff that outlasts the cooldown. Dan stops and starts sync,
+/// so the connection's first attempt waits them out. When the cooldown ends,
+/// the effect is a pass again with no one asking, though the backoff still
+/// holds the attempt: his retry would end it, and it does.
+#[tokio::test]
+async fn the_first_attempt_publishes_a_cooldowns_end_within_its_backoff() {
+    let f = Fixture::new().await;
+    let second = Duration::from_secs(1);
+    let mut effect = RetryEffect::follow(&f.store.database);
+    for attempt in 1..=2 {
+        // The provider's answer records its cooldown before the attempt
+        // fails with it.
+        let (entering, resume) = f.hold_next();
+        f.fail_next(storage(StorageFailure::RateLimited));
+        match attempt {
+            1 => f.start().await.unwrap(),
+            _ => f.advance(second),
+        }
+        entering.await.unwrap();
+        coven_storage::Cooldown::record(f.waits.as_ref(), second).await.unwrap();
+        resume.send(()).unwrap();
+        let cooling = RetryEffect::CoolingDown { until: f.clock.now() + second };
+        effect.wait_for(|effect| *effect == cooling).await;
+    }
+    f.attempts.end().await.unwrap();
+    let backoff = f.wait().await.unwrap();
+    assert_eq!((backoff.failures, backoff.wait), (2, Duration::from_secs(2)));
+    assert_eq!(f.effect().await, RetryEffect::NotSyncing);
+    f.start().await.unwrap();
+    let until = f.clock.now() + second;
+    effect.wait_for(|effect| *effect == RetryEffect::CoolingDown { until }).await;
+    // Starting publishes the cooldown before the attempt plans; it plans
+    // and waits, so the cooldown ends while it waits.
+    f.attempts.parked().await;
+    let connections = f.connections();
+    f.advance(second);
+    effect.wait_for(|effect| *effect == RetryEffect::Pass).await;
+    assert_eq!(f.connections(), connections, "the backoff still holds the attempt");
+    let retried = f.retry().await;
+    f.connected().await;
+    let finished_at = f.clock.now();
+    let pass = f.waits.begin_pass().await.unwrap().expect("the loop's first pass may run");
+    pass.answer(&RetryOutcome::Synced { finished_at });
+    let outcome = answer(retried).await;
+    assert!(matches!(outcome, RetryOutcome::Synced { .. }), "{outcome:?}");
     f.attempts.end().await.unwrap();
 }

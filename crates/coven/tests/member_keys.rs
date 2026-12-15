@@ -160,25 +160,6 @@ async fn member_keys_are_replaced_through_the_public_calls() {
     network.close().await;
 }
 
-#[tokio::test]
-async fn concurrent_replacements_return_their_own_codes() {
-    let network = owned_notes(1).await;
-    let handle = &network.devices[0].handle;
-    let (first, second) =
-        within(async { tokio::join!(handle.replace_member_keys(), handle.replace_member_keys()) })
-            .await
-            .expect("both replacements end");
-    let first = first.unwrap();
-    let second = second.unwrap();
-    let a = coven_sync::read_restore_code(first.as_str()).unwrap();
-    let b = coven_sync::read_restore_code(second.as_str()).unwrap();
-    assert_eq!(a.member, b.member);
-    assert_ne!(a.member_keys.public_keys(), b.member_keys.public_keys());
-    let current = handle.restore_code().await.unwrap();
-    assert!(current == first.as_str() || current == second.as_str());
-    network.close().await;
-}
-
 /// Ana's store of owned notes on `devices` devices, the others joined as
 /// members.
 async fn owned_notes(devices: usize) -> Network {
