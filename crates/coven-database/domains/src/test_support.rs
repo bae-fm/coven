@@ -3,6 +3,13 @@
 
 mod app_store;
 mod coven_tables;
+mod members;
+pub mod pending;
+pub mod sync_facts;
 
-pub use app_store::AppStore;
+pub use app_store::{AppStore, AppStoreSetup};
 pub use coven_tables::{coven_tables, refused_as_internal};
+pub use members::{
+    create_store, join_circle, joined, keys, member, register, store_id, STORE_NAME,
+};
+pub use sync_facts::sync_functions;

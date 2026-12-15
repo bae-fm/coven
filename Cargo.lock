@@ -1103,12 +1103,15 @@ dependencies = [
  "coven-format",
  "coven-foundation",
  "coven-merge",
+ "coven-schema",
  "serde",
  "serde_json",
  "sqlite3-parser",
  "sqlive",
+ "sqlive-compose",
  "tempfile",
  "thiserror 2.0.21",
+ "uuid",
 ]
 
 [[package]]

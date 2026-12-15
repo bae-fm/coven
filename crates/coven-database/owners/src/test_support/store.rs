@@ -21,28 +21,7 @@ pub struct TestStore {
     _temporary: tempfile::TempDir,
 }
 
-/// The store name chosen by fixture creation entries.
-pub const STORE_NAME: &str = "database tests";
-
-/// The id of [`TestStore::new`]'s store, which fixture creation entries name.
-pub fn store_id() -> StoreId {
-    StoreId(SequentialIds::new().new_id())
-}
-
-pub fn keys(seed: u8) -> coven_format::admin::MemberPublicKeys {
-    coven_format::test_utils::keys_from_seed(seed).public_keys()
-}
-pub fn member(seed: u8) -> coven_foundation::id_source::MemberId {
-    coven_foundation::id_source::MemberId(uuid::Uuid::from_bytes([seed; 16]))
-}
-/// What member `seed`'s admission recorded: a name, and a private circle
-/// whose id is `seed` repeated.
-pub fn joined(seed: u8) -> coven_database_base::Joined {
-    coven_database_base::Joined {
-        person: Some(format!("Person {seed}")),
-        circle: coven_foundation::id_source::CircleId(uuid::Uuid::from_bytes([seed; 16])),
-    }
-}
+pub use coven_database_domains::test_support::{joined, keys, member, store_id, STORE_NAME};
 
 impl TestStore {
     pub fn new() -> Self {
@@ -101,32 +80,8 @@ impl TestStore {
         device: coven_foundation::id_source::DeviceId,
         seed: u8,
     ) {
-        let member = crate::test_support::member(seed);
         database.inspect_writer(|db, _| {
-            db.transaction(|db| {
-                let mut state = coven_database_domains::store::store_state_tables::read(db)?;
-                state.members.entry(member).or_insert(
-                    coven_database_base::store_state::StoreMember {
-                        keys: crate::test_support::keys(seed),
-                        keys_by: coven_foundation::id_source::DeviceId(1),
-                        access: Some(coven_format::MemberAccess::S3AccessKey {
-                            access_key_id: format!("fixture-key-{seed}"),
-                        }),
-                        role: coven_format::admin::MemberRole::Member,
-                        removed: false,
-                        joined: crate::test_support::joined(seed),
-                    },
-                );
-                state.devices.entry(device).or_insert(
-                    coven_database_base::store_state::StoreDevice {
-                        member,
-                        name: "Device".into(),
-                        state: coven_database_base::store_state::DeviceState::Active,
-                    },
-                );
-                coven_database_domains::store::store_state_tables::replace(db, &state)
-            })
-            .unwrap();
+            coven_database_domains::test_support::register(db, device, seed)
         });
     }
 
@@ -137,43 +92,8 @@ impl TestStore {
         circle: coven_foundation::id_source::CircleId,
     ) {
         let device = self.directory.settings().unwrap().device_id;
-        let member = crate::test_support::member(1);
         database.inspect_writer(|db, _| {
-            db.transaction(|db| {
-                let mut state = coven_database_domains::store::store_state_tables::read(db)?;
-                state.members.entry(member).or_insert(
-                    coven_database_base::store_state::StoreMember {
-                        keys: crate::test_support::keys(1),
-                        keys_by: coven_foundation::id_source::DeviceId(1),
-                        access: Some(coven_format::MemberAccess::S3AccessKey {
-                            access_key_id: "fixture-access-key".into(),
-                        }),
-                        role: coven_format::admin::MemberRole::Admin,
-                        removed: false,
-                        joined: crate::test_support::joined(1),
-                    },
-                );
-                let device = state.devices.entry(device).or_insert(
-                    coven_database_base::store_state::StoreDevice {
-                        member,
-                        name: "Local device".into(),
-                        state: coven_database_base::store_state::DeviceState::Active,
-                    },
-                );
-                let member = device.member;
-                state
-                    .circles
-                    .entry(circle)
-                    .or_insert(coven_database_base::store_state::StoreCircle {
-                        name: "Circle".into(),
-                        members: std::collections::BTreeSet::new(),
-                        base: 0,
-                    })
-                    .members
-                    .insert(member);
-                coven_database_domains::store::store_state_tables::replace(db, &state)
-            })
-            .unwrap();
+            coven_database_domains::test_support::join_circle(db, device, circle)
         });
     }
 
@@ -229,14 +149,7 @@ impl TestStore {
     }
 }
 
-/// The schema fingerprint an app's build writes for its setup: coven's own,
-/// then `sql`.
-pub fn fingerprint(sql: &[&str]) -> &'static str {
-    let mut setup = coven_schema::compiler_setup(&[]);
-    setup.sql.extend(sql.iter().map(|text| (*text).to_owned()));
-    let probe = sqlive::SchemaProbe::open(&setup.sql, &setup.functions, &setup.collations).unwrap();
-    Box::leak(probe.fingerprint().encode().into_boxed_str())
-}
+pub use coven_database_transactions::test_support::fingerprint;
 
 /// A row key as coven encodes a single text primary key (format.md D3).
 pub fn text_key(id: &str) -> Vec<u8> {

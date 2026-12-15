@@ -5,7 +5,7 @@ edition.workspace = true
 license.workspace = true
 
 [features]
-test-utils = ["coven-format/test-utils", "coven-foundation/test-utils", "sqlive/test-utils", "coven-database-base/test-utils", "coven-database-domains/test-utils"]
+test-utils = ["coven-format/test-utils", "coven-foundation/test-utils", "sqlive/test-utils", "coven-database-base/test-utils", "coven-database-domains/test-utils", "coven-schema/compiler", "dep:tempfile"]
 
 [dependencies]
 coven-database-base.workspace = true
@@ -16,11 +16,16 @@ coven-crypto.workspace = true
 coven-foundation.workspace = true
 coven-merge.workspace = true
 coven-format.workspace = true
+coven-schema.workspace = true
 sqlive.workspace = true
 sqlite3-parser.workspace = true
 thiserror.workspace = true
+tempfile = { workspace = true, optional = true }
 
 [dev-dependencies]
+uuid.workspace = true
+sqlive-compose.workspace = true
+coven-schema = { workspace = true, features = ["compiler"] }
 tempfile.workspace = true
 coven-crypto = { workspace = true, features = ["test-utils"] }
 coven-merge = { workspace = true, features = ["test-utils"] }

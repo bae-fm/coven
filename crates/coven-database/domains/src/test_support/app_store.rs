@@ -4,6 +4,7 @@
 use crate::files::reserved_names::ReservedNames;
 use crate::sql::before_commit::BeforeCommits;
 use crate::sql::memory_facts::ProcessFacts;
+use crate::{SqlFunctions, SyncFunctions};
 use coven_database_base::app_host_tables::AppHostTables;
 use coven_database_base::app_policy::CovenPolicy;
 use coven_database_base::schema::Schema;
@@ -13,7 +14,8 @@ use coven_database_base::store_failure::StoreHandle;
 use coven_database_base::write_schema::WriteSchema;
 use coven_database_base::{BuildId, DbError, SqliteSettings, SyncedTable};
 use coven_foundation::id_source::DeviceId;
-use sqlive::{Database, Options};
+use sqlive::{Database, Options, PolicyError};
+use std::path::Path;
 use std::sync::Arc;
 
 /// A database of coven's tables and the tables a test declares, opened as a
@@ -34,7 +36,21 @@ pub struct AppStore {
     /// The app's before-commit function, which the store has none of.
     pub before_commit: BeforeCommits,
     tests: TestRecords,
-    _directory: tempfile::TempDir,
+    _directory: Option<tempfile::TempDir>,
+}
+
+/// What a store opens with besides its tables: the functions and facts its
+/// connections register, and SQLite's settings.
+#[derive(Default)]
+pub struct AppStoreSetup {
+    /// The app's SQL functions.
+    pub functions: SqlFunctions,
+    /// Sync's computations, which coven's views call.
+    pub sync_functions: Option<SyncFunctions>,
+    /// The app's host table declarations.
+    pub host_tables: AppHostTables,
+    /// SQLite's settings.
+    pub settings: SqliteSettings,
 }
 
 impl AppStore {
@@ -42,58 +58,89 @@ impl AppStore {
     /// of which `tables` declares the ones that sync.
     pub fn open(tables: Vec<SyncedTable>, schema_sql: &str) -> Self {
         let directory = tempfile::tempdir().unwrap();
-        let handle = StoreHandle::recording_all(coven_foundation::task::HeardBugs::shared());
-        let device = DeviceId(1);
-        let facts = ProcessFacts::new(handle.clone(), &AppHostTables::default()).unwrap();
-        let views = {
-            let facts = facts.clone();
-            crate::sql::connection_setup::owned_views(device, facts, None)
-        };
-        let setup =
-            crate::sql::connection_setup::owned_setup(crate::SqlFunctions::default(), Some(views));
-        let recorded = coven_database_base::file_table::synced(&tables)
-            .iter()
-            .map(|table| table.name.to_ascii_lowercase())
-            .collect();
-        let rowids = Arc::new(coven_database_base::sqlite::SharedRowids::new());
-        let policy_tables = tables.clone();
-        let tests = TestRecords::new();
-        let (database, schema) = Database::open_with(
+        let (mut store, ()) = Self::open_at(
             &directory.path().join("store.db"),
-            handle.clone(),
-            Options {
-                settings: SqliteSettings::default(),
-                readers: std::num::NonZeroUsize::MIN,
-                prepare_on_reader: false,
-                policy: Arc::new(move || CovenPolicy::sharing(&policy_tables, &rowids)),
-                setup,
-                capture: Some(recorded),
-                checkpoint_pages: None,
-                statistics: false,
-            },
-            |writer: &mut StoreSql| -> Result<WriteSchema, DbError> {
+            tables,
+            AppStoreSetup::default(),
+            |writer, _, tables| -> Result<(Schema, ()), DbError> {
                 crate::sql::sql_versions::prepare_internal_schema(writer).map_err(|error| {
                     DbError::from(sqlive::rusqlite::Error::ModuleError(error.to_string()))
                 })?;
                 // What the app's migrations and the open do: create the
                 // tables, register their columns and keys, and prepare the
                 // write schema over them.
-                let call = StoreCall::new(None, Some(BuildId(1)), &tests);
                 let schema = writer.transaction(|db| {
                     db.app_batch(schema_sql)?;
                     let schema =
-                        Schema::read(db, &coven_database_base::file_table::declared(&tables))?;
-                    coven_database_base::row_queries::register_schema(db, &schema, &tables)?;
+                        Schema::read(db, &coven_database_base::file_table::declared(tables))?;
+                    coven_database_base::row_queries::register_schema(db, &schema, tables)?;
                     db.refresh_policy(sqlive::Refresh::Whole)?;
                     Ok::<_, DbError>(schema)
                 })?;
-                let schema = WriteSchema::of(writer, &call, tables, schema)?;
-                coven_database_base::write_schema::prepare_evaluators(writer, &schema)?;
-                Ok(schema)
+                Ok((schema, ()))
             },
         )
         .unwrap();
-        Self {
+        store._directory = Some(directory);
+        store
+    }
+
+    /// Open the store's database at `database`, a file that outlives the
+    /// store, as a store opens one: coven's functions and views, a writer
+    /// that records its commits, then what `prepare` makes of the schema.
+    /// `prepare` returns the schema it leaves over the declarations
+    /// `tables`, with whatever else it reports. Opening the same file again,
+    /// once the earlier store closed, finds the earlier store's database.
+    pub fn open_at<T, E>(
+        database: &Path,
+        tables: Vec<SyncedTable>,
+        setup: AppStoreSetup,
+        prepare: impl FnOnce(&mut StoreSql, &StoreCall<'_>, &[SyncedTable]) -> Result<(Schema, T), E>,
+    ) -> Result<(Self, T), E>
+    where
+        E: From<DbError> + From<PolicyError<CovenPolicy>>,
+    {
+        let handle = StoreHandle::recording_all(coven_foundation::task::HeardBugs::shared());
+        let device = DeviceId(1);
+        let facts = ProcessFacts::new(handle.clone(), &setup.host_tables).map_err(DbError::from)?;
+        let views = {
+            let facts = facts.clone();
+            crate::sql::connection_setup::owned_views(device, facts, setup.sync_functions)
+        };
+        let connection_setup =
+            crate::sql::connection_setup::owned_setup(setup.functions, Some(views));
+        let recorded = coven_database_base::file_table::synced(&tables)
+            .iter()
+            .map(|table| table.name.to_ascii_lowercase())
+            .collect();
+        let rowids = Arc::new(coven_database_base::sqlite::SharedRowids::new());
+        let policy_tables = tables.clone();
+        let host_tables = setup.host_tables;
+        let tests = TestRecords::new();
+        let (database, (schema, reported)) = Database::open_with(
+            database,
+            handle.clone(),
+            Options {
+                settings: setup.settings,
+                readers: std::num::NonZeroUsize::MIN,
+                prepare_on_reader: false,
+                policy: Arc::new(move || {
+                    CovenPolicy::sharing(&policy_tables, &rowids).reading_host_tables(&host_tables)
+                }),
+                setup: connection_setup,
+                capture: Some(recorded),
+                checkpoint_pages: None,
+                statistics: false,
+            },
+            |writer: &mut StoreSql| -> Result<(WriteSchema, T), E> {
+                let call = StoreCall::new(None, Some(BuildId(1)), &tests);
+                let (schema, reported) = prepare(writer, &call, &tables)?;
+                let schema = WriteSchema::of(writer, &call, tables.clone(), schema)?;
+                coven_database_base::write_schema::prepare_evaluators(writer, &schema)?;
+                Ok((schema, reported))
+            },
+        )?;
+        let store = Self {
             database,
             schema,
             device,
@@ -101,8 +148,16 @@ impl AppStore {
             reservations: ReservedNames::new(handle),
             before_commit: BeforeCommits::default(),
             tests,
-            _directory: directory,
-        }
+            _directory: None,
+        };
+        Ok((store, reported))
+    }
+
+    /// Close the database's connections. Opening its file again finds what
+    /// the store committed.
+    pub fn close(self) {
+        let failures = self.database.close();
+        assert!(failures.is_empty(), "closing the store failed: {failures:?}");
     }
 
     /// Run `run` on the writer, in a call that knows this store's device, as

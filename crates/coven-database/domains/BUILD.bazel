@@ -49,6 +49,7 @@ rust_library(
             "@crates//:tempfile-3.27.0",
             "@crates//:thiserror-2.0.21",
             "@crates//:tracing-0.1.44",
+            "@crates//:uuid-1.27.0",
         ],
         "//bazel/config:linux_x86_64": [
             "//crates/coven-crypto:coven-crypto",
@@ -65,6 +66,7 @@ rust_library(
             "@crates_linux_x86_64//:tempfile-3.27.0",
             "@crates_linux_x86_64//:thiserror-2.0.21",
             "@crates_linux_x86_64//:tracing-0.1.44",
+            "@crates_linux_x86_64//:uuid-1.27.0",
         ],
         "//conditions:default": [],
     }),
