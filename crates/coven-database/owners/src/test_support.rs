@@ -3,13 +3,23 @@
 //! records tests give sync's facts and the pending conditions, and the
 //! hooks the store publishes under `test-utils`.
 
+pub mod app;
 mod app_calls;
+pub mod boundary;
+pub mod downloads;
+pub mod files;
+pub mod lean;
+pub mod library;
 pub mod pending;
 mod remote;
+pub mod retention;
 mod sequence;
+pub mod snapshots;
 mod store;
 pub mod sync_facts;
+pub mod upload;
 
+pub use app::{count, notes, sql, NOTES};
 pub use remote::*;
 pub use sequence::*;
 pub use store::*;

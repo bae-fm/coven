@@ -1,6 +1,6 @@
 use super::*;
 use crate::database::tests::snapshots::raise_capture::connect;
-use crate::database::tests::snapshots::snapshot_write::{author, frames, SnapshotFrames};
+use crate::test_support::snapshots::{author, frames, SnapshotFrames};
 use crate::test_support::TestStore;
 use crate::write::tests::{count, sql};
 use coven_database_base::{OldWrites, RowIdentity, SyncedTable};
@@ -74,9 +74,9 @@ async fn version_one_with(
     .await
     .unwrap();
     let circle = frames(&db, Audience::Circle(garden())).await;
-    let store_frames = crate::database::tests::snapshots::snapshot_write::capture(
+    let store_frames = crate::test_support::snapshots::capture(
         &db,
-        crate::database::tests::snapshots::snapshot_write::id(Audience::Store),
+        crate::test_support::snapshots::id(Audience::Store),
     )
     .await;
     (store, db, circle, store_frames)
@@ -239,7 +239,7 @@ pub(crate) async fn reload_into(
     let mut reload = crate::test_support::reload(
         scratch,
         inputs,
-        writes.iter().map(crate::database::tests::snapshots::snapshot_write::stream).collect(),
+        writes.iter().map(crate::test_support::snapshots::stream).collect(),
         std::sync::Arc::new(crate::test_utils::TestAuthorship),
     )
     .await;

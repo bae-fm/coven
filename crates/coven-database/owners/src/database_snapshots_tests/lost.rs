@@ -2,8 +2,8 @@
 /// `Migration.freezeDropped` keeps every affected record, frozen under its
 /// old names with its original cause and setters.
 mod dropped_schema {
-    use crate::database::tests::snapshots::snapshot_write::assert_loaded_losses;
     use crate::test_support::records;
+    use crate::test_support::snapshots::assert_loaded_losses;
     use crate::test_support::TestStore;
     use crate::write::tests::{count, sql};
     use crate::StoreDatabase;

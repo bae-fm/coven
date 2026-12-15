@@ -1,5 +1,5 @@
-use crate::database::tests::snapshots::snapshot_write::stream;
 use crate::test_support::records;
+use crate::test_support::snapshots::stream;
 use crate::test_support::TestStore;
 use crate::write::tests::{count, sql};
 use crate::StoreDatabase;
@@ -266,7 +266,7 @@ async fn only_the_owner_dismisses_a_removed_row() {
 #[tokio::test]
 #[ignore = "requires COVEN_MERGE_LEAN; scripts/check.sh supplies the merge runner"]
 async fn local_admission_matches_the_model() {
-    use crate::test_utils::tests::run_lean;
+    use crate::test_support::lean::run_lean;
     use crate::write::tests::execution_capture::classified;
     use crate::write::tests::execution_capture::lean::effects;
     let runner = std::env::var_os("COVEN_MERGE_LEAN").expect("built mergeRunner");

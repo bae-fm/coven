@@ -1,7 +1,7 @@
 use super::*;
 use crate::database::circle_rebuild::tests::{garden, rebuild_folder, reload_into};
 use crate::database::tests::snapshots::raise_capture::connect;
-use crate::database::tests::snapshots::snapshot_write::SnapshotFrames;
+use crate::test_support::snapshots::SnapshotFrames;
 use crate::test_support::TestStore;
 use coven_database_base::{OldWrites, RowIdentity, SyncedTable};
 use coven_database_transactions::Migration;
@@ -136,7 +136,8 @@ fn written_by_another(
 ) -> WriteRecord {
     let row = db.inspect_writer_schema(|connection, call, schema| {
         let app = coven_database_base::write_rows::AppView::after(connection, schema);
-        let store = coven_database_domains::merge::merge_store::MergeStore::new(connection, call, &app);
+        let store =
+            coven_database_domains::merge::merge_store::MergeStore::new(connection, call, &app);
         coven_database_domains::history::write_sources::authored(
             connection,
             call,
@@ -198,11 +199,9 @@ async fn holder() -> Holder {
     run(&db, "INSERT INTO notes VALUES('n1','alpha')".into()).await;
     run(&db, garden_pin(1, "song", "n1")).await;
     // Early snapshots, taken after the first two slots.
-    let store_snapshot =
-        crate::database::tests::snapshots::snapshot_write::frames(&db, Audience::Store).await;
+    let store_snapshot = crate::test_support::snapshots::frames(&db, Audience::Store).await;
     let circle_snapshot =
-        crate::database::tests::snapshots::snapshot_write::frames(&db, Audience::Circle(garden()))
-            .await;
+        crate::test_support::snapshots::frames(&db, Audience::Circle(garden())).await;
     let before = records_of(&db).len();
     run(&db, garden_pin(2, "second", "n1")).await;
     run(
@@ -278,7 +277,7 @@ async fn read_forward(
                 },
                 content: coven_database_transactions::SlotContent::Writes {
                     size: 1,
-                    writes: vec![crate::database::tests::snapshots::snapshot_write::stream(write)],
+                    writes: vec![crate::test_support::snapshots::stream(write)],
                 },
             }
         })
@@ -326,8 +325,7 @@ async fn counted_frames(db: &StoreDatabase, audience: Audience) -> SnapshotFrame
     db.write_counted_snapshot(
         id,
         move |header| {
-            *start.lock().unwrap() =
-                Some(crate::database::tests::snapshots::snapshot_write::prefix(header));
+            *start.lock().unwrap() = Some(crate::test_support::snapshots::prefix(header));
             Ok(())
         },
         move |frame| {
@@ -346,7 +344,7 @@ async fn counted_frames(db: &StoreDatabase, audience: Audience) -> SnapshotFrame
 /// What a body holds of an audience's rows: each record but the signatures
 /// and the store's slot copies, which depend on who wrote the body.
 fn body_of(snapshot: &SnapshotFrames) -> (u64, Vec<String>) {
-    let (header, records) = crate::database::tests::snapshots::snapshot_write::decode(snapshot);
+    let (header, records) = crate::test_support::snapshots::decode(snapshot);
     let mut kept: Vec<String> = records
         .iter()
         .filter(|record| {

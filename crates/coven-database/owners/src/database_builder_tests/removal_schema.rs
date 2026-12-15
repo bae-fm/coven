@@ -76,7 +76,7 @@ async fn unnamed_checks_on_one_generated_column_keep_each_loss_identity_of(
         snapshots.push(crate::test_support::data(&db, coven_merge::Audience::Store));
         let target_store = TestStore::new();
         let target = target_store.builder(tables(), migrations()).open().await.unwrap();
-        crate::database::tests::snapshots::snapshot_write::assert_loaded_losses(&db, &target).await;
+        crate::test_support::snapshots::assert_loaded_losses(&db, &target).await;
         target.close().await.unwrap();
         db.close().await.unwrap();
         let db = fixture.builder(tables(), migrations()).open().await.unwrap();

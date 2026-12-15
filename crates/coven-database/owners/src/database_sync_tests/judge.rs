@@ -3,8 +3,8 @@
 //! Mallory is another device of Ben's member whose app declares no owner
 //! tables, so its writes carry whatever Ben's member did: what a receiver
 //! accepts is decided by its own check alone.
-use crate::database::tests::snapshots::snapshot_write::stream;
 use crate::test_support::records;
+use crate::test_support::snapshots::stream;
 use crate::test_support::store_row;
 use crate::test_support::TestStore;
 use crate::write::tests::author_judgement::{deliver, member, tables, ANA, BEN, SCHEMA};
@@ -494,13 +494,9 @@ async fn snapshots_carry_verdicts_and_refusals() {
     .unwrap();
     let forged = records(&devices.mallory).pop().unwrap();
     receive(&devices.carol, &forged).await;
-    let snapshot =
-        crate::database::tests::snapshots::snapshot_write::frames(&devices.carol, Audience::Store)
-            .await;
+    let snapshot = crate::test_support::snapshots::frames(&devices.carol, Audience::Store).await;
     let (id, prefix, input, _) = snapshot.input();
-    crate::database::tests::snapshots::snapshot_write::load_one(&devices.dan, id, prefix, input)
-        .await
-        .unwrap();
+    crate::test_support::snapshots::load_one(&devices.dan, id, prefix, input).await.unwrap();
     for row in [store_row("reviews", "r"), store_row("reviews", "q"), store_row("tracks", "s")] {
         assert_eq!(
             verdict(&devices.dan, &forged, &row),
@@ -907,13 +903,11 @@ impl Receipt for LoadedAlike {
             .unwrap()
             .expect("the device holding the history is registered");
         let id = coven_format::admin::SnapshotId { device, number: 1, audience: Audience::Store };
-        let snapshot = crate::database::tests::snapshots::snapshot_write::frames_for(to, id).await;
+        let snapshot = crate::test_support::snapshots::frames_for(to, id).await;
         let (id, prefix, input, _) = snapshot.input();
-        crate::database::tests::snapshots::snapshot_write::load_one_by(
-            &fresh, id, prefix, input, member,
-        )
-        .await
-        .unwrap();
+        crate::test_support::snapshots::load_one_by(&fresh, id, prefix, input, member)
+            .await
+            .unwrap();
         receive(to, record).await;
         receive(&fresh, record).await;
         for row in record.parts.iter().flat_map(|part| part.records()).map(|r| r.row().clone()) {

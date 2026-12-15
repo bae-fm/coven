@@ -5,9 +5,9 @@
 //! preserve them while `migration_state::freeze` freezes affected cell losses.
 
 use crate::database::tests::builder::migration_state::{circle_id, migration_insert};
+use crate::test_support::lean::{run_lean, Generator};
 use crate::test_support::records;
 use crate::test_support::TestStore;
-use crate::test_utils::tests::{run_lean, Generator};
 use crate::StoreDatabase;
 use coven_database_base::{RowIdentity, SyncedTable};
 use coven_database_transactions::Migration;

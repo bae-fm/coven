@@ -1,6 +1,6 @@
-use crate::database::tests::snapshots::snapshot_write::{frames, load_one, stream};
+use crate::test_support::lean::{insert, SCHEMA};
+use crate::test_support::snapshots::{frames, load_one, stream};
 use crate::test_support::TestStore;
-use crate::test_utils::tests::{insert, SCHEMA};
 use crate::write::tests::sql;
 use crate::StoreDatabase;
 use coven_database_base::DbError;
@@ -80,7 +80,7 @@ async fn an_owner_declaration_change_refuses_to_open() {
     let db = store.schema(owned(), SCHEMA).await.unwrap();
     db.close().await.unwrap();
     let error = store
-        .schema(crate::test_utils::tests::tables(), SCHEMA)
+        .schema(crate::test_support::lean::tables(), SCHEMA)
         .await
         .err()
         .expect("a changed declaration refuses");

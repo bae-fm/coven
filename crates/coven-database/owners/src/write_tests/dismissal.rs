@@ -254,8 +254,7 @@ async fn excluded_cells_can_be_dismissed_without_their_app_table() {
     let source_store = TestStore::with_ids(&ids);
     let receiver_store = TestStore::with_ids(&ids);
     let source = open(&source_store, NOTES).await;
-    let receiver =
-        crate::database::tests::sync::write_boundary::version_two(&receiver_store, false).await;
+    let receiver = crate::test_support::boundary::version_two(&receiver_store, false).await;
     receiver.exclude_later_writes(2).await;
     let empty = data(&receiver).await;
     sql(&source, "INSERT INTO notes VALUES('n','excluded','body')").await.unwrap();
@@ -481,8 +480,8 @@ async fn an_empty_frozen_delete_can_be_dismissed_after_receipt_and_snapshot() {
     )
     .unwrap();
     writes.push(other);
-    let a = crate::database::tests::sync::write_boundary::version_two(&a_store, false).await;
-    let b = crate::database::tests::sync::write_boundary::version_two(&b_store, false).await;
+    let a = crate::test_support::boundary::version_two(&a_store, false).await;
+    let b = crate::test_support::boundary::version_two(&b_store, false).await;
     a.exclude_later_writes(2).await;
     for write in &writes {
         a.receive(write.clone().into()).await.unwrap();
@@ -499,7 +498,7 @@ async fn an_empty_frozen_delete_can_be_dismissed_after_receipt_and_snapshot() {
         )
         .unwrap()
         .clone();
-    crate::database::tests::snapshots::snapshot_write::assert_loaded_losses(&a, &b).await;
+    crate::test_support::snapshots::assert_loaded_losses(&a, &b).await;
     let original_count = count(&b, "_coven_authored_changes");
     let queued = records(&b).len();
     b.dismiss_lost_values(std::slice::from_ref(&empty)).await.unwrap();
@@ -517,7 +516,7 @@ async fn an_empty_frozen_delete_can_be_dismissed_after_receipt_and_snapshot() {
     b.dismiss_lost_values(std::slice::from_ref(&empty)).await.unwrap();
     assert_eq!(records(&b).len(), queued + 1);
     b.close().await.unwrap();
-    let b = crate::database::tests::sync::write_boundary::version_two(&b_store, false).await;
+    let b = crate::test_support::boundary::version_two(&b_store, false).await;
     assert_eq!(b.lost_values().await.unwrap(), remaining);
     assert_eq!(count(&b, "_coven_authored_changes"), original_count);
     b.close().await.unwrap();

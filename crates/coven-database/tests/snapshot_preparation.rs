@@ -1,6 +1,8 @@
-use crate::database::tests::snapshots::snapshot_write::{author, frames, id, load_one};
-use crate::test_support::TestStore;
-use crate::write::tests::{notes, sql, NOTES};
+//! Staging and installing a snapshot decode and check its records outside the application writer.
+use coven_database::test_support;
+use coven_database::test_support::snapshots::{author, frames, id, load_one};
+use coven_database::test_support::TestStore;
+use coven_database::test_support::{notes, sql, NOTES};
 use coven_foundation::clock::HANG_GUARD;
 use coven_merge::Audience;
 use std::io::{Cursor, Read};
@@ -45,13 +47,13 @@ async fn snapshot_staging_leaves_the_application_writer_available() {
         let loading = db.clone();
         let load = tokio::spawn(async move {
             if validating {
-                crate::database::tests::snapshots::snapshot_write::validate_one(
+                test_support::snapshots::validate_one(
                     &loading,
                     id(Audience::Store),
                     snapshot.prefix,
                     input,
                     author(),
-                    std::sync::Arc::new(crate::test_utils::TestAuthorship),
+                    std::sync::Arc::new(coven_database::test_utils::TestAuthorship),
                 )
                 .await
                 .map(drop)

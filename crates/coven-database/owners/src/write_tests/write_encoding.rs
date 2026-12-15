@@ -9,8 +9,8 @@ use coven_foundation::{
 use coven_merge::{Audience, Timestamp, WriteId};
 use serde_json::{json, Value};
 
-use crate::database::tests::snapshots::snapshot_write::{frames, stream};
 use crate::test_support::records;
+use crate::test_support::snapshots::{frames, stream};
 use crate::test_support::{applied, contents, TestStore};
 use crate::tests::lean_model;
 use crate::write::tests::{count, notes, sql, NOTES};
@@ -253,7 +253,11 @@ async fn far_future_snapshot_and_tail_apply_with_their_causes_and_preserve_queue
                 &receiver,
                 vec![snapshot.input()],
                 vec![]
-                    as Vec<coven_database_transactions::DownloadedWriteStream<std::io::Cursor<Vec<u8>>>>,
+                    as Vec<
+                        coven_database_transactions::DownloadedWriteStream<
+                            std::io::Cursor<Vec<u8>>,
+                        >,
+                    >,
                 std::sync::Arc::new(crate::test_utils::TestAuthorship),
             )
             .await,

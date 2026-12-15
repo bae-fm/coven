@@ -140,8 +140,8 @@ fn calls_whose_runtime_is_shutting_down_return_shutdown() {
     let store = TestStore::new();
     let database =
         runtime.block_on(store.builder(notes_tables(), notes_migrations()).open()).unwrap();
-    let query =
-        database.subscribe::<_, DbError>(coven_database_domains::store::store_state_tables::state_read());
+    let query = database
+        .subscribe::<_, DbError>(coven_database_domains::store::store_state_tables::state_read());
     drop(runtime);
     let outlived = tokio::runtime::Builder::new_current_thread().build().unwrap();
     outlived.block_on(async {
@@ -656,13 +656,10 @@ async fn a_failed_rollback_after_snapshot_checks_fails_the_handle() {
         })
         .await
         .unwrap();
-        let snapshot = crate::database::tests::snapshots::snapshot_write::frames(
-            &db,
-            coven_merge::Audience::Store,
-        )
-        .await;
+        let snapshot =
+            crate::test_support::snapshots::frames(&db, coven_merge::Audience::Store).await;
         let (id, prefix, input, author) = snapshot.input();
-        crate::database::tests::snapshots::snapshot_write::validate_one(
+        crate::test_support::snapshots::validate_one(
             &db,
             id,
             prefix,
@@ -678,9 +675,8 @@ async fn a_failed_rollback_after_snapshot_checks_fails_the_handle() {
         } else {
             // Framing is checked before acquiring the writer. This failure
             // belongs to installation: a cell isn't what SQLite stores.
-            let (header, mut records) =
-                crate::database::tests::snapshots::snapshot_write::decode(&snapshot);
-            crate::database::tests::snapshots::snapshot_write::unstored_title(&mut records);
+            let (header, mut records) = crate::test_support::snapshots::decode(&snapshot);
+            crate::test_support::snapshots::unstored_title(&mut records);
             let (mut encoder, mut bytes) =
                 coven_format::snapshot::SnapshotEncoder::start(header).unwrap();
             for record in records {
@@ -690,7 +686,7 @@ async fn a_failed_rollback_after_snapshot_checks_fails_the_handle() {
             std::io::Cursor::new(bytes)
         };
         db.inspect_writer(|writer, _| writer.refuse_transaction_end(true));
-        let error = crate::database::tests::snapshots::snapshot_write::validate_one(
+        let error = crate::test_support::snapshots::validate_one(
             &db,
             id,
             prefix,

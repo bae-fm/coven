@@ -7,7 +7,7 @@
 //! sources of each dependent one (`dependencies`,
 //! `dropped_contributing_root_no_effect`).
 use crate::database::tests::sync::judge::{receipts, verdict, CAROL};
-use crate::test_utils::tests::run_lean;
+use crate::test_support::lean::run_lean;
 use crate::write::tests::author_judgement::{member, ANA, BEN};
 use crate::StoreDatabase;
 use coven_database_base::judgement::Judgement;
@@ -193,10 +193,14 @@ fn setter_values(
         .setters
         .iter()
         .map(|(column, setter)| {
-            let source =
-                coven_database_domains::history::write_sources::counting(db, call, header, &setter.change)
-                    .unwrap()
-                    .unwrap();
+            let source = coven_database_domains::history::write_sources::counting(
+                db,
+                call,
+                header,
+                &setter.change,
+            )
+            .unwrap()
+            .unwrap();
             let columns = match &source.original.change.operation {
                 coven_merge::Operation::Insert(columns)
                 | coven_merge::Operation::Update(columns) => columns,
@@ -216,7 +220,8 @@ fn input(
     owners: &BTreeMap<coven_foundation::id_source::MemberId, u8>,
 ) -> (Json, Ids, Judgement) {
     let judgement =
-        judge(db, call, schema, coven_database_domains::judging::judge::Originals::Held(record)).unwrap();
+        judge(db, call, schema, coven_database_domains::judging::judge::Originals::Held(record))
+            .unwrap();
     let steps = steps(record);
     let step = |row: &RowId, sequence: u32| {
         steps[row].iter().find(|s| s.sequence == sequence).unwrap().clone()
@@ -386,23 +391,29 @@ fn input(
             sources.extend(original.execution().sources.changes().cloned());
             let numbered: Vec<usize> = sources.iter().map(|s| ids.external(s)).collect();
             for (source, id) in sources.iter().zip(&numbered) {
-                if !coven_database_domains::history::write_sources::retained(db, &record.header, source)
-                    .unwrap()
+                if !coven_database_domains::history::write_sources::retained(
+                    db,
+                    &record.header,
+                    source,
+                )
+                .unwrap()
                 {
                     dropped.push(*id);
                 }
             }
             external.push(json!({"row": ids.row(row), "sources": numbered}));
-            let owner = if coven_database_domains::store::ownership::owner_table(schema, &row.table) {
+            let owner = if coven_database_domains::store::ownership::owner_table(schema, &row.table)
+            {
                 coven_database_domains::store::ownership::creation(db, row)
                     .unwrap()
                     .map(|creation| {
-                        let member = coven_database_domains::store::store_state_tables::device_member(
-                            db,
-                            creation.creator.write.device,
-                        )
-                        .unwrap()
-                        .unwrap();
+                        let member =
+                            coven_database_domains::store::store_state_tables::device_member(
+                                db,
+                                creation.creator.write.device,
+                            )
+                            .unwrap()
+                            .unwrap();
                         owners[&member]
                     })
                     .unwrap_or(BEN)

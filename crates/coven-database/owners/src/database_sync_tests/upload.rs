@@ -8,22 +8,7 @@ use coven_format::sealed_write::WriteObjectPrefix;
 use coven_format::write_stream::WriteHeaderFrame;
 use coven_merge::WriteId;
 
-/// The oldest waiting write and the keys its first attempt fixed, if any.
-pub(crate) async fn selected(db: &StoreDatabase) -> (WriteId, Option<WriteObjectPrefix>) {
-    db.oldest_upload_keys().await.unwrap().unwrap()
-}
-
-pub(crate) async fn attempt(db: &StoreDatabase, byte: u8) -> Result<Option<WriteId>, DbError> {
-    db.prepare_upload(move |_, _, header| {
-        let key = coven_foundation::id_source::KeyId(uuid::Uuid::from_bytes([byte; 16]));
-        Ok(WriteObjectPrefix {
-            format: coven_format::FormatVersion::CURRENT,
-            store_key: key,
-            part_keys: vec![key; header.parts.len()],
-        })
-    })
-    .await
-}
+pub(crate) use crate::test_support::upload::{attempt, selected};
 
 async fn landed(db: &StoreDatabase, through: WriteId) {
     db.begin_claim(coven_database_domains::ClaimWork::Writes(through.number), |_| {
@@ -436,9 +421,4 @@ async fn a_captured_batch_keeps_original_keys_and_excludes_later_commits() {
     }
     assert_eq!(count(&db, "_coven_uploads"), 3);
     db.close().await.unwrap();
-}
-
-/// Empty `db`'s upload queue, as though every write in it were sent.
-pub(crate) fn empty_queue(db: &crate::StoreDatabase) {
-    db.inspect_writer(|db, _| coven_database_domains::sending::upload::empty_queue(db));
 }

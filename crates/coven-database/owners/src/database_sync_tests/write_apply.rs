@@ -106,7 +106,10 @@ async fn failure_after_every_remote_mutation_rolls_back_rows_metadata_and_notifi
         CREATE TRIGGER note_delete AFTER DELETE ON notes BEGIN INSERT INTO audit(event) VALUES('delete'); END;";
     let clock = Arc::new(FixedClock::new(UNIX_EPOCH + Duration::from_secs(1000)));
     let source = source_store
-        .builder(tables(), vec![coven_database_transactions::Migration::addition(1, "records", schema)])
+        .builder(
+            tables(),
+            vec![coven_database_transactions::Migration::addition(1, "records", schema)],
+        )
         .clock(clock.clone())
         .open()
         .await
@@ -346,7 +349,7 @@ async fn rejected_timestamps_cannot_advance_skipped_or_excluded_writes() {
     let writes = records(&a);
     b.receive(writes[0].clone().into()).await.unwrap();
     b.close().await.unwrap();
-    let b = crate::database::tests::sync::write_boundary::version_two(&b_store, true).await;
+    let b = crate::test_support::boundary::version_two(&b_store, true).await;
     b.exclude_later_writes(2).await;
     for lost in [false, true] {
         let mut invalid: coven_database_base::download::DownloadedWrite = writes[1].clone().into();

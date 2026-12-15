@@ -1,10 +1,10 @@
-use crate::{
+//! Applying received slots to a store keeps its merge records equal to the sequence model's and refuses what the model refuses.
+use coven_database::test_support;
+use coven_database::{
+    test_support::lean::{insert, run_lean_batch, Generator},
     test_support::TestStore,
-    test_utils::tests::{insert, run_lean_batch, Generator},
     *,
 };
-use coven_database_base::*;
-use coven_database_transactions::*;
 use coven_format::{
     admin::StoreChange,
     sequence::SlotHeader,
@@ -37,7 +37,7 @@ fn record(
     cols.get_mut("a").unwrap().value = Scalar::Text(value.to_string());
     let mut owned = w.parts[0].rows[0].clone();
     owned.row.table = "owned".into();
-    owned.row.key = crate::test_support::text_key(&owner.to_string());
+    owned.row.key = test_support::text_key(&owner.to_string());
     let Operation::Insert(cols) = &mut owned.change.operation else { unreachable!() };
     cols.get_mut("id").unwrap().value = Scalar::Text(owner.to_string());
     w.parts[0].rows.push(owned);
@@ -136,29 +136,29 @@ async fn apply(
             owners.push(json!([owner, n]));
             wn.push(n);
             originals.push(w.clone());
-            let mut stream = crate::test_support::stream(w.into());
+            let mut stream = test_support::stream(w.into());
             // Replacement cases include both old-key originals and writes
             // made under the current member key.
             if key_gen[device as usize] == 1 {
-                stream.signer = crate::test_support::keys(8).signing;
+                stream.signer = test_support::keys(8).signing;
             }
             writes.push(stream);
         }
         slots.push(json!({"kind":"writes","device":device,"claim":at,"digest":format!("{at}"),"key_gen":key_gen[device as usize],
             "parts":[{"audience":0,"version":1,"read_through":reads[device as usize],"unique_claims":[],"owner_creations":owners,"writes":wn,"rows":rows}]}));
-        db.apply_slot::<crate::test_support::pending::Record, _, _>(
+        db.apply_slot::<test_support::pending::Record, _, _>(
             IncomingSlot {
                 slot: slot(at),
                 header: SlotHeader {
                     device: DeviceId(device),
                     claim: at,
-                    author: crate::test_support::member(device as u8),
+                    author: test_support::member(device as u8),
                     after: at - 1,
                 },
                 digest: [at as u8; 32],
                 content: SlotContent::Writes { size: 1, writes },
             },
-            crate::test_utils::idle_writers(),
+            coven_database::test_utils::idle_writers(),
             || Ok(()),
         )
         .await
@@ -176,28 +176,28 @@ async fn apply(
                     )
                 }
                 2 => {
-                    state.members.get_mut(&crate::test_support::member(2)).unwrap().removed = true;
+                    state.members.get_mut(&test_support::member(2)).unwrap().removed = true;
                     state.devices.get_mut(&DeviceId(2)).unwrap().state = DeviceState::Removed;
                     (
                         json!({"kind":"removeMember","member":2}),
-                        StoreChange::RemoveMember { member: crate::test_support::member(2) },
+                        StoreChange::RemoveMember { member: test_support::member(2) },
                     )
                 }
                 3 | 4 => {
-                    state.members.get_mut(&crate::test_support::member(2)).unwrap().keys =
-                        crate::test_support::keys(8);
+                    state.members.get_mut(&test_support::member(2)).unwrap().keys =
+                        test_support::keys(8);
                     if cutoff == 4 {
                         key_gen[2] = 1;
                     }
                     (
                         json!({"kind":"replaceKey","member":2}),
                         StoreChange::ReplaceMemberKeys {
-                            member: crate::test_support::member(2),
+                            member: test_support::member(2),
                             expected: coven_crypto::MemberPublicKeys {
-                                signing: crate::test_utils::signer(),
-                                sealing: crate::test_support::keys(2).sealing,
+                                signing: coven_database::test_utils::signer(),
+                                sealing: test_support::keys(2).sealing,
                             },
-                            keys: crate::test_support::keys(8),
+                            keys: test_support::keys(8),
                         },
                     )
                 }
@@ -433,13 +433,13 @@ async fn devices_that_applied_the_same_slots_hold_the_same_merge_records() {
         for (slot, device, writes) in
             [(1, ana_device, ours.clone()), (2, ben_device, vec![theirs.clone()])]
         {
-            db.apply_slot::<crate::test_support::pending::Record, _, _>(
+            db.apply_slot::<test_support::pending::Record, _, _>(
                 IncomingSlot {
                     slot: coven_merge::slot(slot),
                     header: SlotHeader {
                         device,
                         claim: slot,
-                        author: crate::test_support::member(if slot == 1 { 1 } else { 2 }),
+                        author: test_support::member(if slot == 1 { 1 } else { 2 }),
                         after: slot - 1,
                     },
                     digest: [slot as u8; 32],
@@ -447,11 +447,11 @@ async fn devices_that_applied_the_same_slots_hold_the_same_merge_records() {
                         size: 1,
                         writes: writes
                             .into_iter()
-                            .map(|write| crate::test_support::stream(write.into()))
+                            .map(|write| test_support::stream(write.into()))
                             .collect(),
                     },
                 },
-                crate::test_utils::idle_writers(),
+                coven_database::test_utils::idle_writers(),
                 || Ok(()),
             )
             .await
@@ -518,22 +518,22 @@ async fn applying_a_slot_leaves_the_temporary_tables_as_they_were() {
     for slot in 1..=3u64 {
         let mut write = record(ben.0, slot, slot, slot as usize, slot as usize, 0);
         write.parts[0].rows.retain(|row| row.row.table == "rows");
-        db.apply_slot::<crate::test_support::pending::Record, _, _>(
+        db.apply_slot::<test_support::pending::Record, _, _>(
             IncomingSlot {
                 slot: coven_merge::slot(slot),
                 header: SlotHeader {
                     device: ben,
                     claim: slot,
-                    author: crate::test_support::member(2),
+                    author: test_support::member(2),
                     after: slot - 1,
                 },
                 digest: [slot as u8; 32],
                 content: SlotContent::Writes {
                     size: 1,
-                    writes: vec![crate::test_support::stream(write.into())],
+                    writes: vec![test_support::stream(write.into())],
                 },
             },
-            crate::test_utils::idle_writers(),
+            coven_database::test_utils::idle_writers(),
             || Ok(()),
         )
         .await
@@ -568,17 +568,17 @@ async fn a_unique_claim_counted_beside_an_unreached_row_leaves_nothing_taken_out
         .open()
         .await
         .unwrap();
-    crate::write::tests::sql(
+    test_support::sql(
         &db,
         "INSERT INTO users VALUES('a','a@','A'); INSERT INTO users VALUES('p','p@','P')",
     )
     .await
     .unwrap();
-    for record in crate::test_support::records(&db) {
+    for record in test_support::records(&db) {
         db.receive(record.into()).await.unwrap();
     }
-    crate::write::tests::sql(&db, "UPDATE users SET email='x@' WHERE id='a'").await.unwrap();
-    crate::write::tests::sql(&db, "UPDATE users SET email='a@' WHERE id='p'").await.unwrap();
+    test_support::sql(&db, "UPDATE users SET email='x@' WHERE id='a'").await.unwrap();
+    test_support::sql(&db, "UPDATE users SET email='a@' WHERE id='p'").await.unwrap();
     let users = |db: &StoreDatabase| -> Vec<(String, String, String)> {
         db.inspect_writer(|db, _| {
             db.query("SELECT id,email,name FROM users ORDER BY id", [], |r| {
@@ -588,7 +588,7 @@ async fn a_unique_claim_counted_beside_an_unreached_row_leaves_nothing_taken_out
         })
     };
     let name = [("name", Scalar::Text("Ben's A".into()))];
-    crate::test_support::remote_update_beside_queue(&db, "users", "a", &name).await;
+    test_support::remote_update_beside_queue(&db, "users", "a", &name).await;
     assert_eq!(
         users(&db),
         [
@@ -630,22 +630,22 @@ async fn a_write_reading_less_than_its_devices_last_landed_write_refuses_its_slo
         let mut write = record(ben.0, slot, slot, slot as usize, slot as usize, 0);
         write.parts[0].rows.retain(|row| row.row.table == "rows");
         write.header.read_through = read_through;
-        db.apply_slot::<crate::test_support::pending::Record, _, _>(
+        db.apply_slot::<test_support::pending::Record, _, _>(
             IncomingSlot {
                 slot: coven_merge::slot(slot),
                 header: SlotHeader {
                     device: ben,
                     claim: slot,
-                    author: crate::test_support::member(2),
+                    author: test_support::member(2),
                     after: slot - 1,
                 },
                 digest: [slot as u8; 32],
                 content: SlotContent::Writes {
                     size: 1,
-                    writes: vec![crate::test_support::stream(write.into())],
+                    writes: vec![test_support::stream(write.into())],
                 },
             },
-            crate::test_utils::idle_writers(),
+            coven_database::test_utils::idle_writers(),
             || Ok(()),
         )
     };
@@ -680,31 +680,31 @@ async fn an_ordinary_announcement_forgets_the_slot_sizes_it_covers() {
     let header = |slot: u64| SlotHeader {
         device: ben,
         claim: slot,
-        author: crate::test_support::member(2),
+        author: test_support::member(2),
         after: slot - 1,
     };
     for slot in 1..=3u64 {
         let mut write = record(ben.0, slot, slot, slot as usize, slot as usize, 0);
         write.parts[0].rows.retain(|row| row.row.table == "rows");
         write.header.read_through = slot - 1;
-        db.apply_slot::<crate::test_support::pending::Record, _, _>(
+        db.apply_slot::<test_support::pending::Record, _, _>(
             IncomingSlot {
                 slot: coven_merge::slot(slot),
                 header: header(slot),
                 digest: [slot as u8; 32],
                 content: SlotContent::Writes {
                     size: 100,
-                    writes: vec![crate::test_support::stream(write.into())],
+                    writes: vec![test_support::stream(write.into())],
                 },
             },
-            crate::test_utils::idle_writers(),
+            coven_database::test_utils::idle_writers(),
             || Ok(()),
         )
         .await
         .unwrap();
     }
     let announce = |slot: u64, covers: u64, purpose| {
-        db.apply_slot::<crate::test_support::pending::Record, std::io::Cursor<Vec<u8>>, _>(
+        db.apply_slot::<test_support::pending::Record, std::io::Cursor<Vec<u8>>, _>(
             IncomingSlot {
                 slot: coven_merge::slot(slot),
                 header: header(slot),
@@ -727,7 +727,7 @@ async fn an_ordinary_announcement_forgets_the_slot_sizes_it_covers() {
                     }),
                 },
             },
-            crate::test_utils::idle_writers(),
+            coven_database::test_utils::idle_writers(),
             || Ok(()),
         )
     };
@@ -767,13 +767,13 @@ async fn a_refused_announcements_original_is_not_kept() {
     let ben = DeviceId(900);
     TestStore::register(&db, ben, 2);
     let announce = |slot: u64, accepted: bool| {
-        db.apply_slot::<crate::test_support::pending::Record, std::io::Cursor<Vec<u8>>, _>(
+        db.apply_slot::<test_support::pending::Record, std::io::Cursor<Vec<u8>>, _>(
             IncomingSlot {
                 slot: coven_merge::slot(slot),
                 header: SlotHeader {
                     device: ben,
                     claim: slot,
-                    author: crate::test_support::member(2),
+                    author: test_support::member(2),
                     after: slot - 1,
                 },
                 digest: [slot as u8; 32],
@@ -795,7 +795,7 @@ async fn a_refused_announcements_original_is_not_kept() {
                     }),
                 },
             },
-            crate::test_utils::idle_writers(),
+            coven_database::test_utils::idle_writers(),
             || Ok(()),
         )
     };

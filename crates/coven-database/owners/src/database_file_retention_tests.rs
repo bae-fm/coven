@@ -1,9 +1,9 @@
 use super::*;
 use crate::test_support::TestStore;
 use coven_database_base::{FileColumn, RowIdentity, SyncedTable};
-use coven_format::write::RowChange;
-use coven_foundation::id_source::FileId;
 use coven_merge::slot;
+
+pub(crate) use crate::test_support::retention::{files_table, stored, write, FILES};
 
 #[tokio::test]
 async fn written_and_deleted_coordinates_protect_their_stored_files() {
@@ -101,89 +101,6 @@ async fn written_and_deleted_coordinates_protect_their_stored_files() {
     assert_eq!(unsupported, FileEvidence::Unproven(UnprovenFiles::Schema(7)));
 }
 
-pub(crate) const FILES: &str = "CREATE TABLE t(id TEXT NOT NULL PRIMARY KEY,file TEXT)";
-
-pub(crate) fn files_table() -> SyncedTable {
-    SyncedTable::new("t", RowIdentity::SharedKey).file_column(FileColumn::new("file"))
-}
-
-/// The one file's record id, which row `row` of `t` references.
-const RECORD: FileId = FileId(uuid::Uuid::from_u128(0x0000_0000_0000_4000_8000_0000_0000_0046));
-
-/// Coordinates naming `object`, stored by `device`.
-pub(crate) fn stored(device: u64, object: ObjectId, key: &str) -> Value {
-    Value::Text(format!("file {device} {object} {}", key.repeat(32)))
-}
-
-pub(crate) fn insert(table: &str, key: &str, columns: Vec<(&str, Value)>) -> RowChange {
-    use coven_merge::Change;
-    RowChange {
-        row: crate::test_support::store_row(table, key),
-        creator: None,
-        execution: Default::default(),
-        change: Change {
-            generation: 0,
-            operation: Operation::Insert(
-                columns
-                    .into_iter()
-                    .map(|(name, value)| (name.into(), coven_format::test_utils::column(value)))
-                    .collect(),
-            ),
-        },
-        old: BTreeMap::new(),
-        sources: coven_format::write_sources::WriteSources {
-            generation: None,
-            setters: BTreeMap::new(),
-        },
-    }
-}
-
-/// A version-1 write by `device` at `time`: the record of `RECORD` at these
-/// coordinates, and the row referencing it.
-pub(crate) fn write(
-    device: u64,
-    time: u64,
-    coordinates: Value,
-) -> coven_format::write::WriteRecord {
-    use coven_format::write::{WriteDisposition, WriteHeader, WritePart, WriteRecord};
-    use coven_merge::{Audience, Timestamp, WriteId};
-    let id = WriteId { device: DeviceId(device), number: 1 };
-    let record = RECORD.0.to_string();
-    WriteRecord {
-        header: WriteHeader {
-            position: id,
-            timestamp: Timestamp::new(time, 0, id.device).unwrap(),
-            read_through: 0,
-            schema_version: 1,
-            disposition: WriteDisposition::Apply,
-        },
-        parts: vec![WritePart {
-            audience: Audience::Store,
-            dismissals: vec![],
-            executions: vec![],
-            rows: vec![
-                insert(
-                    "coven_files",
-                    &record,
-                    vec![
-                        ("id", Value::Text(record.clone())),
-                        ("audience", Value::Text(Audience::Store.to_string())),
-                        ("size", Value::Integer(1)),
-                        ("hash", Value::Blob(vec![3; 32])),
-                        ("coordinates", coordinates),
-                        ("namespace", Value::Text("files".into())),
-                    ],
-                ),
-                insert(
-                    "t",
-                    "row",
-                    vec![("id", Value::Text("row".into())), ("file", Value::Text(record))],
-                ),
-            ],
-        }],
-    }
-}
-
 /// Device 2 and device 3 each, unaware of the other, record `RECORD` over
 /// bytes of their own: the record shows device 3's, and device 2's
 /// coordinates are lost. Returns device 2's object.
@@ -260,14 +177,11 @@ async fn a_candidate_counts_from_the_slot_its_path_last_lost_its_protection() {
     {
         source.receive(record.into()).await.unwrap();
     }
-    let snapshot = crate::database::tests::snapshots::snapshot_write::frames(
-        &source,
-        coven_merge::Audience::Store,
-    )
-    .await;
-    crate::database::tests::snapshots::snapshot_write::load_one(
+    let snapshot =
+        crate::test_support::snapshots::frames(&source, coven_merge::Audience::Store).await;
+    crate::test_support::snapshots::load_one(
         &db,
-        crate::database::tests::snapshots::snapshot_write::id(coven_merge::Audience::Store),
+        crate::test_support::snapshots::id(coven_merge::Audience::Store),
         snapshot.prefix.clone(),
         std::io::Cursor::new(snapshot.concat()),
     )
@@ -303,13 +217,9 @@ async fn checked_snapshots_protect_files_named_only_by_losses() {
     let (store, db, _) = file_loss_fixture().await;
     let (db, file) =
         frozen_loss(&store, db, vec![files_table()], "CREATE INDEX t_file ON t(file)").await;
-    let snapshot = crate::database::tests::snapshots::snapshot_write::frames(
-        &db,
-        coven_merge::Audience::Store,
-    )
-    .await;
+    let snapshot = crate::test_support::snapshots::frames(&db, coven_merge::Audience::Store).await;
     let (id, prefix, input, author) = snapshot.input();
-    let references = crate::database::tests::snapshots::snapshot_write::validate_one(
+    let references = crate::test_support::snapshots::validate_one(
         &db,
         id,
         prefix,
@@ -327,13 +237,9 @@ async fn frozen_losses_keep_file_paths_after_the_apps_declaration_is_removed() {
     let (store, db, _) = file_loss_fixture().await;
     let (db, file) = frozen_loss(&store, db, Vec::new(), "DROP TABLE t").await;
     assert!(db.retained_files().await.unwrap().references.contains(&(DeviceId(4), file)));
-    let snapshot = crate::database::tests::snapshots::snapshot_write::frames(
-        &db,
-        coven_merge::Audience::Store,
-    )
-    .await;
+    let snapshot = crate::test_support::snapshots::frames(&db, coven_merge::Audience::Store).await;
     let (id, prefix, input, author) = snapshot.input();
-    assert!(crate::database::tests::snapshots::snapshot_write::validate_one(
+    assert!(crate::test_support::snapshots::validate_one(
         &db,
         id,
         prefix,

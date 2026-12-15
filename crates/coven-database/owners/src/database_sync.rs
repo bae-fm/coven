@@ -34,9 +34,9 @@ impl StoreDatabase {
     /// A bounded range of the current attempt, used by a recorded upload.
     pub async fn claim_range(&self, offset: u64, length: usize) -> Result<Vec<u8>, DbError> {
         self.call(move |inner| {
-            inner
-                .access
-                .with_committed(|db, _| coven_database_domains::sending::claim::range(db, offset, length))
+            inner.access.with_committed(|db, _| {
+                coven_database_domains::sending::claim::range(db, offset, length)
+            })
         })
         .await
     }
@@ -100,7 +100,8 @@ impl StoreDatabase {
 
     /// Authenticate and retain original source records covered by an applied slot
     /// or snapshot, without applying their data again or changing source verdicts.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-utils"))]
+    #[doc(hidden)]
     pub async fn retain_write_sources<R, F>(
         &self,
         write: coven_database_transactions::DownloadedWriteStream<R>,
@@ -147,8 +148,9 @@ impl StoreDatabase {
         F: FnOnce() -> Result<(), DbError> + Send + 'static,
     {
         self.call(move |inner| {
-            if let coven_database_transactions::SlotContent::Admin { effect: Some(effect), .. } =
-                &incoming.content
+            if let coven_database_transactions::SlotContent::Admin {
+                effect: Some(effect), ..
+            } = &incoming.content
             {
                 if let Some(store) = &effect.state.store {
                     coven_database_base::store_state::check_creation(
@@ -207,7 +209,8 @@ impl StoreDatabase {
         .await
     }
     /// Fix the keys of the oldest original before constructing its batch.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-utils"))]
+    #[doc(hidden)]
     pub async fn prepare_upload<F>(
         &self,
         select: F,
@@ -244,7 +247,8 @@ impl StoreDatabase {
 
     /// Original plaintext of an authenticated received or confirmed published header.
     /// This establishes header facts, not the validity of a subsequently read body.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-utils"))]
+    #[doc(hidden)]
     pub async fn checked_write_header(
         &self,
         id: coven_merge::WriteId,
@@ -357,8 +361,10 @@ impl StoreDatabase {
         T: Send + 'static,
         E: From<DbError> + coven_foundation::task::CarriesBug + Send + 'static,
     {
-        self.read_committed(move |db| compute(coven_database_domains::sql::sync_facts::read_queue(db)?))
-            .await
+        self.read_committed(move |db| {
+            compute(coven_database_domains::sql::sync_facts::read_queue(db)?)
+        })
+        .await
     }
 
     /// The upload queue, its pause setting and each file's recorded provider
@@ -594,8 +600,9 @@ impl StoreDatabase {
                     .is_some_and(|record| checked(&record)))
             },
             move |db, _| {
-                let retry = coven_database_domains::files::file_queue::upload_id(db, object.0, object.1)?
-                    .map(coven_database_base::RetrySubject::Upload);
+                let retry =
+                    coven_database_domains::files::file_queue::upload_id(db, object.0, object.1)?
+                        .map(coven_database_base::RetrySubject::Upload);
                 if let Some(retry) = retry {
                     coven_database_base::retry::clear(db, retry)?;
                 }
@@ -641,7 +648,8 @@ impl StoreDatabase {
     /// its records matching `scanned` become exactly `records`, so a subject
     /// that now checks, or is no longer listed, loses its record in the same
     /// transaction. An unchanged set writes nothing.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-utils"))]
+    #[doc(hidden)]
     pub async fn replace_local_pending<P: coven_database_base::PendingValue>(
         &self,
         scanned: impl Fn(&P) -> bool + Send + 'static,
@@ -758,8 +766,9 @@ impl StoreDatabase {
 
     /// The oldest waiting write and the keys its first attempt fixed, if
     /// any; `None` when the queue is empty.
-    #[cfg(test)]
-    pub(crate) async fn oldest_upload_keys(
+    #[cfg(any(test, feature = "test-utils"))]
+    #[doc(hidden)]
+    pub async fn oldest_upload_keys(
         &self,
     ) -> Result<
         Option<(coven_merge::WriteId, Option<coven_format::sealed_write::WriteObjectPrefix>)>,

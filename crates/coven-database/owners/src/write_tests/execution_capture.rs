@@ -21,7 +21,7 @@ pub(crate) mod lean {
     // model's exact consequence.
 
     use super::*;
-    use crate::test_utils::tests::run_lean;
+    use crate::test_support::lean::run_lean;
     use coven_database_base::write_rows::{column_name, key_columns, target_columns};
     use coven_database_base::write_schema::WriteSchema;
     use serde_json::{json, Value as Json};

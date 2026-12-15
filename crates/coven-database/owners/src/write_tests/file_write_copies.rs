@@ -11,8 +11,8 @@ use crate::test_support::TestStore;
 use crate::write::tests::file_write::{complete_uploads, has_record, local_count, owned_paths};
 use crate::FileCandidate;
 use coven_database_base::{DbError, FileColumn, Place, Provenance, RowIdentity, SyncedTable};
-use coven_database_domains::{FilePlace};
-use coven_database_transactions::{Migration};
+use coven_database_domains::FilePlace;
+use coven_database_transactions::Migration;
 use coven_foundation::files::{FileLease, LeasePlace};
 use coven_foundation::id_source::{CircleId, FileId, ObjectId, SequentialIds};
 use std::collections::BTreeSet;
@@ -596,7 +596,9 @@ async fn a_new_file_over_a_file_the_same_write_stages_shares_its_upload() {
     assert_eq!(local_count(&db, "_coven_file_uploads"), 1);
     let write = records(&db).pop().unwrap().header.position.number;
     assert_eq!(
-        db.inspect_writer(|sql, _| coven_database_domains::files::file_queue::first_held(sql).unwrap()),
+        db.inspect_writer(
+            |sql, _| coven_database_domains::files::file_queue::first_held(sql).unwrap()
+        ),
         Some(write),
         "the upload holds the write"
     );

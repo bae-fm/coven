@@ -1,5 +1,5 @@
-use crate::database::tests::snapshots::snapshot_write::{frames, id, stream};
 use crate::test_support::records;
+use crate::test_support::snapshots::{frames, id, stream};
 use crate::test_support::TestStore;
 use crate::write::tests::{notes, sql, NOTES};
 use coven_database_base::load_step::LoadStep;
@@ -69,7 +69,7 @@ async fn loading_reports_its_tables_then_its_slots() {
             id(Audience::Store),
             prefix,
             Cursor::new(snapshot.concat()),
-            crate::database::tests::snapshots::snapshot_write::author(),
+            crate::test_support::snapshots::author(),
         )],
         vec![stream(&after)],
         Arc::new(crate::test_utils::TestAuthorship),
@@ -86,7 +86,10 @@ async fn loading_reports_its_tables_then_its_slots() {
     // Each of the six passes counts every table once.
     let passes = seen.first().map_or(0, |first| first.total);
     assert!(
-        passes > 0 && passes.is_multiple_of(coven_database_transactions::snapshots::snapshot_install::TABLE_PASSES),
+        passes > 0
+            && passes.is_multiple_of(
+                coven_database_transactions::snapshots::snapshot_install::TABLE_PASSES
+            ),
         "{seen:?}"
     );
     let expected: Vec<_> = (0..=passes)

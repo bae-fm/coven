@@ -5,22 +5,7 @@ use crate::test_support::{records, TestStore};
 use crate::StoreDatabase;
 use coven_database_base::{DbError, RowIdentity, SyncedTable};
 
-pub(crate) async fn sql(database: &StoreDatabase, sql: &'static str) -> Result<(), DbError> {
-    database
-        .write(move |context| {
-            context.execute_batch(sql)?;
-            Ok(())
-        })
-        .await
-}
-
-pub(crate) fn count(database: &StoreDatabase, table: &str) -> i64 {
-    database.inspect_writer(|db, _| {
-        db.query_row(&format!("SELECT count(*) FROM {table}"), [], |r| r.get(0)).unwrap()
-    })
-}
-
-pub(crate) use coven_database_transactions::test_support::{notes, NOTES};
+pub(crate) use crate::test_support::{count, notes, sql, NOTES};
 
 #[tokio::test]
 async fn an_unknown_circle_refuses_the_whole_local_write() {

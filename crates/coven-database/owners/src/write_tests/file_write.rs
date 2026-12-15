@@ -1,5 +1,8 @@
+pub(crate) use crate::test_support::files::{
+    complete_uploads, has_record, local_count, namespaces, open, owned_paths, stage, tables, SCHEMA,
+};
 use crate::test_support::lease;
-use crate::{test_support::TestStore, write::tests::records, *};
+use crate::{test_support::TestStore, write::tests::records};
 use coven_database_base::*;
 use coven_database_domains::*;
 use coven_database_transactions::*;
@@ -13,91 +16,6 @@ use std::{
     sync::Arc,
     time::{Duration, UNIX_EPOCH},
 };
-
-/// A synced table whose rows reference one file each, by id.
-pub(crate) const SCHEMA: &str = "CREATE TABLE files(id TEXT NOT NULL PRIMARY KEY,file TEXT,title TEXT); CREATE INDEX files_file ON files(file)";
-
-pub(crate) fn tables() -> Vec<SyncedTable> {
-    vec![SyncedTable::new("files", RowIdentity::SharedKey).file_column(FileColumn::new("file"))]
-}
-
-pub(crate) fn namespaces(kind: Provenance) -> Vec<Namespace> {
-    vec![Namespace::new("files", kind, 1 << 30)]
-}
-
-/// A store with `tables()` and one namespace, `files`, of this kind.
-pub(crate) async fn open(store: &TestStore, kind: Provenance) -> StoreDatabase {
-    store
-        .builder(tables(), vec![Migration::addition(1, "files", SCHEMA)])
-        .namespaces(namespaces(kind))
-        .open()
-        .await
-        .unwrap()
-}
-
-/// Stage `bytes` and point row `7` at it, inserting the row or updating it.
-pub(crate) async fn stage(
-    db: &StoreDatabase,
-    bytes: Vec<u8>,
-    insert: bool,
-) -> Result<FileId, DbError> {
-    db.staged_write::<_, _, _, _, coven_database_base::DbError>(
-        move |batch| Ok(batch.put_file("files", bytes, coven_database_base::Place::Cloud)),
-        move |sql, file| {
-            sql.execute(
-                if insert {
-                    "INSERT INTO files(id,file) VALUES('7',?1)"
-                } else {
-                    "UPDATE files SET file=?1 WHERE id='7'"
-                },
-                [file],
-            )?;
-            Ok(file)
-        },
-    )
-    .await
-}
-
-/// Every staged copy in the store's `files` folder, and every staging's
-/// folder that holds none, which nothing should leave behind.
-pub(crate) fn owned_paths(store: &TestStore) -> Vec<std::path::PathBuf> {
-    let mut owned = Vec::new();
-    for folder in std::fs::read_dir(store.database_path().parent().unwrap().join("files")).unwrap()
-    {
-        let folder = folder.unwrap().path();
-        let copies: Vec<_> =
-            std::fs::read_dir(&folder).unwrap().map(|copy| copy.unwrap().path()).collect();
-        if copies.is_empty() {
-            owned.push(folder);
-        }
-        owned.extend(copies);
-    }
-    owned
-}
-
-/// Complete every queued upload as confirmed storage would: its files switch
-/// to the cloud, and the queue's owned copies are released.
-pub(crate) async fn complete_uploads(db: &StoreDatabase) {
-    let owner = crate::FileDatabase::new(db.clone());
-    // Uploads no file waits for too: their attempts end the same way.
-    let uploads = "SELECT id FROM _coven_file_uploads ORDER BY id";
-    let ids = db.inspect_writer(|c, _| c.query(uploads, [], |r| r.get::<_, i64>(0)).unwrap());
-    for id in ids {
-        owner.complete_upload(id, ()).await.unwrap();
-    }
-}
-
-pub(crate) fn local_count(db: &StoreDatabase, table: &str) -> i64 {
-    db.inspect_writer(|c, _| {
-        c.query_row(&format!("SELECT count(*) FROM {table}"), [], |r| r.get(0)).unwrap()
-    })
-}
-
-/// Whether this device has a record of `file`.
-pub(crate) fn has_record(db: &StoreDatabase, file: FileId) -> bool {
-    let record = "SELECT EXISTS(SELECT 1 FROM main.coven_files WHERE id=?1)";
-    db.inspect_writer(|c, _| c.query_row(record, [file], |r| r.get(0)).unwrap())
-}
 
 #[tokio::test]
 async fn a_stream_exceeds_its_memory_budget_and_is_read_once() {

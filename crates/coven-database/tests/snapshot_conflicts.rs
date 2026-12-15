@@ -2,12 +2,13 @@
 //! each kind is needed, as a case where the snapshot's author's view and
 //! this device's differ shows. Every case also checks that running the rules
 //! over every row changes nothing the install left.
-use crate::database::tests::snapshots::snapshot_reload::*;
-use crate::database::tests::snapshots::snapshot_write::{frames, id, load_one};
-use crate::test_support::records;
-use crate::test_support::TestStore;
-use crate::write::tests::{count, sql};
-use crate::StoreDatabase;
+use coven_database::test_support;
+use coven_database::test_support::library::*;
+use coven_database::test_support::records;
+use coven_database::test_support::snapshots::{frames, id, load_one};
+use coven_database::test_support::TestStore;
+use coven_database::test_support::{count, sql};
+use coven_database::StoreDatabase;
 use coven_database_base::{RowIdentity, SyncedTable};
 use coven_format::snapshot::SnapshotRecord;
 use coven_foundation::id_source::{CircleId, SequentialIds};
@@ -18,9 +19,7 @@ use std::io::Cursor;
 /// its author's rules took out shows, as a body that only lists its author's
 /// rows would show it. The loading device's own rules must find them. Also
 /// returns how many rows its author's rules took out.
-fn without_rule_losses(
-    snapshot: &crate::database::tests::snapshots::snapshot_write::SnapshotFrames,
-) -> (Vec<u8>, usize) {
+fn without_rule_losses(snapshot: &test_support::snapshots::SnapshotFrames) -> (Vec<u8>, usize) {
     let mut taken_out = 0;
     let bytes = edited(snapshot, |header, records| {
         let removed = |record: &SnapshotRecord| matches!(record, SnapshotRecord::Loss(loss) if matches!(loss.cause, coven_format::loss::LossCause::Rules(_)));
@@ -119,7 +118,7 @@ async fn judged_by_the_rows_this_device_has(other_circle: u128) {
         .await
         .unwrap();
     publish(&gifts, &[&both, &gifts]).await;
-    let key = crate::test_support::text_key(KEY);
+    let key = test_support::text_key(KEY);
     let shown = |db: &StoreDatabase| {
         db.inspect_writer(|db, _| {
             db.query("SELECT audience FROM notes WHERE id=?1", [KEY], |r| r.get::<_, String>(0))
@@ -145,15 +144,15 @@ async fn judged_by_the_rows_this_device_has(other_circle: u128) {
     // both took out.
     let without = in_both(&stores[3], other_circle).await;
     without
-        .load_snapshots::<crate::test_support::pending::Record, std::io::Empty>(
-            crate::test_support::reload(
+        .load_snapshots::<test_support::pending::Record, std::io::Empty>(
+            test_support::reload(
                 &without,
                 vec![
                     frames(&both, Audience::Store).await.input(),
                     frames(&both, Audience::Circle(GIFTS)).await.input(),
                 ],
                 vec![],
-                std::sync::Arc::new(crate::test_utils::TestAuthorship),
+                std::sync::Arc::new(coven_database::test_utils::TestAuthorship),
             )
             .await,
             None,
@@ -169,12 +168,12 @@ async fn judged_by_the_rows_this_device_has(other_circle: u128) {
         with.receive(write.clone().into()).await.unwrap();
     }
     assert_eq!(shown(&with), [other]);
-    with.load_snapshots::<crate::test_support::pending::Record, std::io::Empty>(
-        crate::test_support::reload(
+    with.load_snapshots::<test_support::pending::Record, std::io::Empty>(
+        test_support::reload(
             &with,
             vec![frames(&gifts, Audience::Circle(GIFTS)).await.input()],
             vec![],
-            std::sync::Arc::new(crate::test_utils::TestAuthorship),
+            std::sync::Arc::new(coven_database::test_utils::TestAuthorship),
         )
         .await,
         None,
@@ -213,12 +212,12 @@ async fn reloading_a_parent_audience_takes_out_a_child_whose_parent_was_remade()
     sql(&a, "DELETE FROM folders WHERE id='home'").await.unwrap();
     sql(&a, "INSERT INTO folders VALUES('home','Home again')").await.unwrap();
     publish(&a, &[&a]).await;
-    c.load_snapshots::<crate::test_support::pending::Record, std::io::Empty>(
-        crate::test_support::reload(
+    c.load_snapshots::<test_support::pending::Record, std::io::Empty>(
+        test_support::reload(
             &c,
             vec![frames(&a, Audience::Store).await.input()],
             vec![],
-            std::sync::Arc::new(crate::test_utils::TestAuthorship),
+            std::sync::Arc::new(coven_database::test_utils::TestAuthorship),
         )
         .await,
         None,
@@ -253,16 +252,16 @@ async fn a_deleted_circles_snapshot_rows_are_taken_out() {
     let c = circle_device(&c_store).await;
     circle_history(&a, &b, &c).await;
     assert!(count(&a, "notes") > 0);
-    crate::test_support::delete_circle(&c, GIFTS).await.unwrap();
-    c.load_snapshots::<crate::test_support::pending::Record, std::io::Empty>(
-        crate::test_support::reload(
+    test_support::delete_circle(&c, GIFTS).await.unwrap();
+    c.load_snapshots::<test_support::pending::Record, std::io::Empty>(
+        test_support::reload(
             &c,
             vec![
                 frames(&a, Audience::Store).await.input(),
                 frames(&a, Audience::Circle(GIFTS)).await.input(),
             ],
             vec![],
-            std::sync::Arc::new(crate::test_utils::TestAuthorship),
+            std::sync::Arc::new(coven_database::test_utils::TestAuthorship),
         )
         .await,
         None,

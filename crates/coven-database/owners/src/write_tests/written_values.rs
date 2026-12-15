@@ -110,7 +110,8 @@ async fn restored_parents_restore_live_references_while_losses_keep_written_valu
                     Ok(())
                 })?;
                 let app = coven_database_base::write_rows::AppView::after(db, schema);
-                let store = coven_database_domains::merge::merge_store::MergeStore::new(db, call, &app);
+                let store =
+                    coven_database_domains::merge::merge_store::MergeStore::new(db, call, &app);
                 coven_database_domains::apply::write_apply::WriteApply::new(
                     db,
                     call,
@@ -146,11 +147,14 @@ async fn migrations_freeze_deleted_rows_and_preserve_surviving_written_reference
     let initial = "CREATE TABLE parents(id TEXT NOT NULL PRIMARY KEY); CREATE TABLE children(id TEXT NOT NULL PRIMARY KEY,parent TEXT REFERENCES parents(id) ON DELETE SET NULL,guard TEXT REFERENCES parents(id) ON DELETE CASCADE)";
     let migrations = |rename| {
         let sql = initial;
-        let mut migrations =
-            vec![coven_database_transactions::Migration::addition_with(1, "references", move |db| {
+        let mut migrations = vec![coven_database_transactions::Migration::addition_with(
+            1,
+            "references",
+            move |db| {
                 db.execute_batch(sql)?;
                 Ok(())
-            })];
+            },
+        )];
         if rename {
             migrations.push(coven_database_transactions::Migration::breaking(
                 2,
@@ -200,8 +204,7 @@ async fn migrations_freeze_deleted_rows_and_preserve_surviving_written_reference
     );
     let snapshot_store = TestStore::with_ids(&ids);
     let snapshot_target = snapshot_store.builder(tables(), migrations(false)).open().await.unwrap();
-    crate::database::tests::snapshots::snapshot_write::assert_loaded_losses(&a, &snapshot_target)
-        .await;
+    crate::test_support::snapshots::assert_loaded_losses(&a, &snapshot_target).await;
     snapshot_target.close().await.unwrap();
     a.close().await.unwrap();
     let a = a_store.builder(tables(), migrations(true)).open().await.unwrap();
@@ -263,8 +266,7 @@ async fn migrations_freeze_deleted_rows_and_preserve_surviving_written_reference
     for write in records(&snapshot_target) {
         a.receive(write.into()).await.unwrap();
     }
-    crate::database::tests::snapshots::snapshot_write::assert_loaded_losses(&a, &snapshot_target)
-        .await;
+    crate::test_support::snapshots::assert_loaded_losses(&a, &snapshot_target).await;
     snapshot_target.close().await.unwrap();
     for db in [a, b] {
         db.close().await.unwrap();
@@ -360,10 +362,14 @@ async fn open_generated(store: &TestStore, seconds: u64) -> StoreDatabase {
     store
         .builder(
             tables(),
-            vec![coven_database_transactions::Migration::addition_with(1, "generated", move |sql| {
-                sql.execute_batch(GENERATED_SCHEMA)?;
-                Ok(())
-            })],
+            vec![coven_database_transactions::Migration::addition_with(
+                1,
+                "generated",
+                move |sql| {
+                    sql.execute_batch(GENERATED_SCHEMA)?;
+                    Ok(())
+                },
+            )],
         )
         .clock(std::sync::Arc::new(coven_foundation::clock::FixedClock::new(
             std::time::UNIX_EPOCH + std::time::Duration::from_secs(seconds),
@@ -468,11 +474,11 @@ async fn a_snapshot_of_a_generated_column_loads_the_same(case: usize) {
     for write in [&initial, &writes[0], &writes[1]] {
         source.receive(write.clone().into()).await.unwrap();
     }
-    crate::database::tests::snapshots::snapshot_write::assert_loaded_losses(&source, &target).await;
+    crate::test_support::snapshots::assert_loaded_losses(&source, &target).await;
     for db in [&source, &target] {
         db.receive(writes[2].clone().into()).await.unwrap();
     }
-    crate::database::tests::snapshots::snapshot_write::assert_loaded_losses(&source, &target).await;
+    crate::test_support::snapshots::assert_loaded_losses(&source, &target).await;
     for db in [source, target] {
         db.close().await.unwrap();
     }

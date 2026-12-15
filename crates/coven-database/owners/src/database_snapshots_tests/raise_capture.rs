@@ -1,5 +1,5 @@
-use crate::database::tests::snapshots::snapshot_write::{decode, prefix, SnapshotFrames};
 use crate::test_support::records;
+use crate::test_support::snapshots::{decode, prefix, SnapshotFrames};
 use crate::test_support::TestStore;
 use crate::write::tests::{notes, sql, NOTES};
 use crate::StoreDatabase;
@@ -435,7 +435,7 @@ async fn an_adopted_raise_replaces_an_unpublished_migrations_setters() {
     let own = records(b).pop().unwrap().header;
     assert_eq!(own.disposition, WriteDisposition::Migration);
     assert_ne!(own.position, marker);
-    crate::database::tests::snapshots::snapshot_write::load_one(
+    crate::test_support::snapshots::load_one(
         b,
         decode(&raise).0.id,
         raise.prefix.clone(),
@@ -457,7 +457,7 @@ async fn unpublished_frames(db: &StoreDatabase, audience: Audience) -> SnapshotF
     let metadata = Arc::new(Mutex::new(None));
     let (output, start) = (frames.clone(), metadata.clone());
     db.write_snapshot(
-        crate::database::tests::snapshots::snapshot_write::id(audience),
+        crate::test_support::snapshots::id(audience),
         move |header| {
             *start.lock().unwrap() = Some(prefix(header));
             Ok::<_, std::convert::Infallible>(())
@@ -513,7 +513,7 @@ async fn a_reload_replays_a_captured_write_only_into_the_audiences_it_loads() {
         crate::test_support::reload(
             &db,
             vec![circle_snapshot.input()],
-            vec![crate::database::tests::snapshots::snapshot_write::stream(&written)],
+            vec![crate::test_support::snapshots::stream(&written)],
             Arc::new(crate::test_utils::TestAuthorship),
         )
         .await,
@@ -582,7 +582,7 @@ async fn a_file_write_after_the_marker_survives_another_devices_raise() {
     complete_uploads(a).await;
     let completion = records(a).pop().unwrap();
     let raise = raise_frames(b, 1, 2).await;
-    crate::database::tests::snapshots::snapshot_write::load_one(
+    crate::test_support::snapshots::load_one(
         a,
         decode(&raise).0.id,
         raise.prefix.clone(),

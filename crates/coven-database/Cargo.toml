@@ -16,6 +16,7 @@ coven-database-owners.workspace = true
 [dev-dependencies]
 serde = { workspace = true, features = ["derive"] }
 uuid.workspace = true
+serde_json.workspace = true
 coven-crypto = { workspace = true, features = ["test-utils"] }
 coven-merge = { workspace = true, features = ["test-utils"] }
 coven-format = { workspace = true, features = ["test-utils"] }
@@ -45,4 +46,52 @@ required-features = ["test-utils"]
 
 [[test]]
 name = "bulk_write_cost"
+required-features = ["test-utils"]
+
+[[test]]
+name = "reset_ignored_write_dependency"
+required-features = ["test-utils"]
+
+[[test]]
+name = "snapshot_preparation"
+required-features = ["test-utils"]
+
+[[test]]
+name = "snapshot_files"
+required-features = ["test-utils"]
+
+[[test]]
+name = "snapshot_conflicts"
+required-features = ["test-utils"]
+
+[[test]]
+name = "snapshot_install"
+required-features = ["test-utils"]
+
+[[test]]
+name = "snapshot_load"
+required-features = ["test-utils"]
+
+[[test]]
+name = "snapshot_write"
+required-features = ["test-utils"]
+
+[[test]]
+name = "snapshot_waiting_writes"
+required-features = ["test-utils"]
+
+[[test]]
+name = "streamed_write_apply"
+required-features = ["test-utils"]
+
+[[test]]
+name = "streamed_write_memory"
+required-features = ["test-utils"]
+
+[[test]]
+name = "composite_references"
+required-features = ["test-utils"]
+
+[[test]]
+name = "sequence_apply"
 required-features = ["test-utils"]

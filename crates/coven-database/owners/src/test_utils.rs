@@ -233,7 +233,3 @@ impl coven_database_domains::Authorship for TestAuthorship {
         Ok(Self::key().derive().authorship_hasher())
     }
 }
-
-#[cfg(test)]
-#[path = "test_utils_tests.rs"]
-pub(crate) mod tests;

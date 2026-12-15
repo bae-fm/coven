@@ -1,4 +1,4 @@
-use crate::database::tests::snapshots::snapshot_write::{frames, id, SnapshotFrames};
+use crate::test_support::snapshots::{frames, id, SnapshotFrames};
 use crate::test_support::TestStore;
 use crate::write::tests::{notes, sql, NOTES};
 use crate::{SnapshotStaging, StoreDatabase};
@@ -39,12 +39,13 @@ fn reload(
             .map(|snapshot| coven_database_transactions::SnapshotSource::Stored {
                 id: id(Audience::Store),
                 input: snapshot,
-                author: crate::database::tests::snapshots::snapshot_write::author(),
+                author: crate::test_support::snapshots::author(),
             })
             .collect(),
         slots: vec![],
-        state: db
-            .inspect_writer(|db, _| coven_database_domains::store::store_state_tables::read(db).unwrap()),
+        state: db.inspect_writer(|db, _| {
+            coven_database_domains::store::store_state_tables::read(db).unwrap()
+        }),
         cutoffs: vec![],
         provider_access: Vec::new(),
         boundaries: vec![],

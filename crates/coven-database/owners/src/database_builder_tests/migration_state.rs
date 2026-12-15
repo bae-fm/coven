@@ -1,6 +1,6 @@
+use crate::test_support::lean::*;
 use crate::test_support::records;
 use crate::test_support::TestStore;
-use crate::test_utils::tests::*;
 use crate::write::tests::count;
 use crate::StoreDatabase;
 use coven_database_base::{RowIdentity, SyncedTable};
@@ -39,8 +39,11 @@ pub(crate) fn migration_insert(n: u64, key: usize, audience: Audience) -> WriteR
 }
 fn generations(db: &StoreDatabase, row: &RowId) -> Vec<(u64, coven_merge::WriteId)> {
     db.inspect_writer_schema(|db, call, schema| {
-        let store =
-            coven_database_domains::merge::merge_store::MergeStore::from_schema(db, call, &schema.schema);
+        let store = coven_database_domains::merge::merge_store::MergeStore::from_schema(
+            db,
+            call,
+            &schema.schema,
+        );
         Ok::<_, coven_database_base::DbError>(
             store.row(row)?.state.generations().iter().map(|(g, w)| (*g, *w)).collect(),
         )
@@ -164,7 +167,7 @@ async fn late_edits_to_a_migration_deleted_row_lose_to_its_delete() {
     for write in records(&fresh) {
         target.receive(write.into()).await.unwrap();
     }
-    crate::database::tests::snapshots::snapshot_write::assert_loaded_losses(&target, &fresh).await;
+    crate::test_support::snapshots::assert_loaded_losses(&target, &fresh).await;
     for db in [&target, &fresh] {
         db.receive(edit.clone().into()).await.unwrap();
         assert_eq!(generations(db, &row_of(&created)), [(1, created.header.position), (2, marker)]);

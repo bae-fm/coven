@@ -470,16 +470,20 @@ proofs() {
             database::claims::tests::sequence_settlement_slot_1_matches_lean \
             database::claims::tests::sequence_settlement_slot_2_matches_lean \
             database::claims::tests::sequence_settlement_slot_3_matches_lean \
-            database::claims::tests::sequence_settlement_seeded_matches_lean \
-            database::sync::tests::sequence_apply::sequence_rows_exhaustive_0_match_lean \
-            database::sync::tests::sequence_apply::sequence_rows_exhaustive_1_match_lean \
-            database::sync::tests::sequence_apply::sequence_rows_exhaustive_2_match_lean \
-            database::sync::tests::sequence_apply::sequence_rows_exhaustive_3_match_lean \
-            database::sync::tests::sequence_apply::sequence_rows_seeded_0_match_lean \
-            database::sync::tests::sequence_apply::sequence_rows_seeded_1_match_lean \
-            database::sync::tests::sequence_apply::sequence_rows_seeded_2_match_lean \
-            database::sync::tests::sequence_apply::sequence_rows_seeded_3_match_lean \
-            database::sync::tests::sequence_apply::sequence_rows_directed_match_lean
+            database::claims::tests::sequence_settlement_seeded_matches_lean
+    fi
+    if proof_selected sequence || crate_selected coven-database; then
+        step "Rust / Lean sequence application of received slots"
+        with_runner COVEN_SEQUENCE_LEAN sequence sequenceRunner exact_ignored coven-database --all-features -- --nocapture \
+            sequence_rows_exhaustive_0_match_lean \
+            sequence_rows_exhaustive_1_match_lean \
+            sequence_rows_exhaustive_2_match_lean \
+            sequence_rows_exhaustive_3_match_lean \
+            sequence_rows_seeded_0_match_lean \
+            sequence_rows_seeded_1_match_lean \
+            sequence_rows_seeded_2_match_lean \
+            sequence_rows_seeded_3_match_lean \
+            sequence_rows_directed_match_lean
     fi
     if proof_selected sequence || crate_selected coven-sync-objects; then
         step "Rust / Lean sequence circle lifecycles and key selection"
@@ -564,7 +568,6 @@ proofs() {
         with_runner COVEN_MERGE_LEAN merge mergeRunner exact_ignored coven-database-domains --all-features -- \
             judging::judge::place::tests::model::places_match_the_model
         with_runner COVEN_MERGE_LEAN merge mergeRunner exact_ignored coven-database-owners --all-features -- \
-            database::sync::tests::download::streams::composite_reference_differential \
             database::builder::tests::migration_hidden::freeze_differential_histories \
             database::builder::tests::migration_hidden::freeze_differential_agreement \
             write::tests::execution_capture::lean::captured_actions_are_the_models_consequences \
@@ -572,6 +575,12 @@ proofs() {
             database::sync::tests::judge_view::receipt_matches_the_model \
             database::sync::tests::judge_view::cascade_delete_old_matches_the_model \
             database::sync::tests::judge_view::classification_matches_the_model
+    fi
+
+    if proof_selected merge || crate_selected coven-database; then
+        step "Rust / Lean composite references"
+        with_runner COVEN_MERGE_LEAN merge mergeRunner exact_ignored coven-database --all-features -- \
+            composite_reference_differential
     fi
 
     if proof_selected storage || crate_selected coven-database-domains || crate_selected coven-database-owners; then

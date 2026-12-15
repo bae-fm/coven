@@ -60,11 +60,22 @@ lean_differential_test(
     variable = "COVEN_MERGE_LEAN",
 )
 
+# coven-database's integration tests against mergeRunner.
+lean_differential_test(
+    name = "coven-database_mergeRunner",
+    cases = [
+        "composite_reference_differential",
+    ],
+    package = "crates/coven-database",
+    runner = ":mergeRunner",
+    tests = "//crates/coven-database:test_composite_references",
+    variable = "COVEN_MERGE_LEAN",
+)
+
 # coven-database-owners's tests against mergeRunner.
 lean_differential_test(
     name = "coven-database-owners_mergeRunner",
     cases = [
-        "database::sync::tests::download::streams::composite_reference_differential",
         "database::builder::tests::migration_hidden::freeze_differential_histories",
         "database::builder::tests::migration_hidden::freeze_differential_agreement",
         "write::tests::execution_capture::lean::captured_actions_are_the_models_consequences",

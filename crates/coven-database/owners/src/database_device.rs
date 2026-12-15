@@ -46,7 +46,8 @@ impl StoreDatabase {
     /// sequence prefix (E9). `subscribe_members` runs the same query.
     pub async fn members(&self) -> Result<Vec<coven_database_domains::MemberInfo>, DbError> {
         let device = self.local_device()?;
-        self.read_committed(move |db| coven_database_domains::store::members::members(db, device)).await
+        self.read_committed(move |db| coven_database_domains::store::members::members(db, device))
+            .await
     }
 
     /// The same members query, live (E4).
@@ -54,13 +55,16 @@ impl StoreDatabase {
     where
         E: From<DbError> + coven_foundation::task::CarriesBug + Send + 'static,
     {
-        self.subscribe(coven_database_domains::store::members::members_read(self.local_device().ok()))
+        self.subscribe(coven_database_domains::store::members::members_read(
+            self.local_device().ok(),
+        ))
     }
 
     /// The circles this installation's member belongs to (E12).
     pub async fn circles(&self) -> Result<Vec<coven_database_domains::Circle>, DbError> {
         let device = self.local_device()?;
-        self.read_committed(move |db| coven_database_domains::store::members::circles(db, device)).await
+        self.read_committed(move |db| coven_database_domains::store::members::circles(db, device))
+            .await
     }
 
     /// The same circle-list query, live (E4).
@@ -68,7 +72,9 @@ impl StoreDatabase {
     where
         E: From<DbError> + coven_foundation::task::CarriesBug + Send + 'static,
     {
-        self.subscribe(coven_database_domains::store::members::circles_read(self.local_device().ok()))
+        self.subscribe(coven_database_domains::store::members::circles_read(
+            self.local_device().ok(),
+        ))
     }
 
     /// A circle's members who remain in the store; none for an absent or

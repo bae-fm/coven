@@ -2,12 +2,13 @@
 //! references, stored paths and stored files the snapshot's device keeps,
 //! whether a row's protection is written with its table's or one row at a
 //! time, on a new device and on one that had rows.
-use crate::database::file_retention::tests::{files_table, insert, stored, write, FILES};
-use crate::database::tests::snapshots::snapshot_reload::{everything, publish};
-use crate::database::tests::snapshots::snapshot_write::{frames, id, load_one};
-use crate::test_support::TestStore;
-use crate::write::tests::count;
-use crate::StoreDatabase;
+use coven_database::test_support;
+use coven_database::test_support::count;
+use coven_database::test_support::library::{everything, publish};
+use coven_database::test_support::retention::{files_table, insert, stored, write, FILES};
+use coven_database::test_support::snapshots::{frames, id, load_one};
+use coven_database::test_support::TestStore;
+use coven_database::StoreDatabase;
 use coven_format::value::Value;
 use coven_format::write::{WriteDisposition, WriteHeader, WritePart, WriteRecord};
 use coven_foundation::id_source::{DeviceId, FileId, ObjectId, SequentialIds};
@@ -217,14 +218,16 @@ async fn installed_rows_protect_what_the_snapshots_device_does() {
         db.inspect_writer(|db, _| {
             db.query(
                 "SELECT file FROM _coven_file_references WHERE key=?1 ORDER BY file",
-                [crate::test_support::text_key("five")],
+                [test_support::text_key("five")],
                 |r| r.get::<_, String>(0),
             )
             .unwrap()
         })
     };
     assert_eq!(references(&c), [kept.0.to_string(), dropped.0.to_string()]);
-    c.inspect_writer(|db, _| coven_database_domains::files::file_pins::request(db, dropped).unwrap());
+    c.inspect_writer(|db, _| {
+        coven_database_domains::files::file_pins::request(db, dropped).unwrap()
+    });
     assert_eq!(count(&c, "_coven_pin_requests"), 1);
     let snapshot = frames(&a, Audience::Store).await;
     for (device, db, waiting) in [("new", &b, vec![]), ("earlier", &c, unreferenced(&a))] {

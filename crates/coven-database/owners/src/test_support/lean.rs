@@ -1,5 +1,5 @@
 //! Histories and result adapters shared by the database/Lean differentials.
-pub(crate) use coven_database_base::lean_test_utils::{run_lean, sort_frozen};
+pub use coven_database_base::lean_test_utils::{run_lean, sort_frozen};
 use coven_database_base::{RowIdentity, SyncedTable};
 use coven_format::value::Value as Scalar;
 use coven_format::write::{RowChange, WriteDisposition, WriteHeader, WritePart, WriteRecord};
@@ -9,13 +9,13 @@ use serde_json::Value;
 use std::collections::BTreeMap;
 use std::ffi::OsStr;
 
-pub(crate) const SCHEMA: &str = "CREATE TABLE rows(id TEXT NOT NULL PRIMARY KEY,a TEXT,b TEXT)";
-pub(crate) fn tables() -> Vec<SyncedTable> {
+pub const SCHEMA: &str = "CREATE TABLE rows(id TEXT NOT NULL PRIMARY KEY,a TEXT,b TEXT)";
+pub fn tables() -> Vec<SyncedTable> {
     vec![SyncedTable::new("rows", RowIdentity::SharedKey)]
 }
 /// Every case in one Lean process: the sequence runner's `batch` answers one
 /// result per case, in order.
-pub(crate) fn run_lean_batch(runner: &OsStr, cases: Vec<Value>) -> Vec<Value> {
+pub fn run_lean_batch(runner: &OsStr, cases: Vec<Value>) -> Vec<Value> {
     let count = cases.len();
     let mut answers = match run_lean(runner, &serde_json::json!({"kind": "batch", "cases": cases}))
     {
@@ -29,19 +29,19 @@ pub(crate) fn run_lean_batch(runner: &OsStr, cases: Vec<Value>) -> Vec<Value> {
 
 // Deterministic xorshift and causal-order sampling, as in the core differential,
 // operating on format records rather than the core's string-valued writes.
-pub(crate) struct Generator(u64);
+pub struct Generator(u64);
 impl Generator {
-    pub(crate) fn new(seed: u64) -> Self {
+    pub fn new(seed: u64) -> Self {
         Self(seed + 1)
     }
-    pub(crate) fn pick(&mut self, n: usize) -> usize {
+    pub fn pick(&mut self, n: usize) -> usize {
         self.0 ^= self.0 << 13;
         self.0 ^= self.0 >> 7;
         self.0 ^= self.0 << 17;
         (self.0 % n as u64) as usize
     }
 }
-pub(crate) fn merge_write(record: &WriteRecord, earlier: &[WriteRecord]) -> Write<Scalar> {
+pub fn merge_write(record: &WriteRecord, earlier: &[WriteRecord]) -> Write<Scalar> {
     Write {
         id: record.header.position,
         timestamp: record.header.timestamp,
@@ -66,7 +66,7 @@ pub(crate) fn merge_write(record: &WriteRecord, earlier: &[WriteRecord]) -> Writ
 fn row(n: usize) -> RowId {
     crate::test_support::store_row("rows", &n.to_string())
 }
-pub(crate) fn insert(n: u64, r: usize) -> WriteRecord {
+pub fn insert(n: u64, r: usize) -> WriteRecord {
     let position = WriteId { device: DeviceId(100 + n), number: 1 };
     WriteRecord {
         header: WriteHeader {
@@ -111,6 +111,6 @@ pub(crate) fn insert(n: u64, r: usize) -> WriteRecord {
     }
 }
 
-pub(crate) fn stamp(ts: Timestamp) -> u128 {
+pub fn stamp(ts: Timestamp) -> u128 {
     ((ts.milliseconds() as u128) << 80) | ((ts.counter() as u128) << 64) | ts.device().0 as u128
 }

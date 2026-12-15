@@ -40,9 +40,6 @@ pub(crate) mod prerequisite_rows;
 #[path = "database_sync_tests/published.rs"]
 pub(crate) mod published;
 
-#[path = "database_sync_tests/sequence_apply.rs"]
-pub(crate) mod sequence_apply;
-
 #[path = "database_sync_tests/sync_facts.rs"]
 pub(crate) mod sync_facts;
 
@@ -51,6 +48,3 @@ pub(crate) mod upload;
 
 #[path = "database_sync_tests/write_apply.rs"]
 pub(crate) mod write_apply;
-
-#[path = "database_sync_tests/write_boundary.rs"]
-pub(crate) mod write_boundary;

@@ -1,8 +1,11 @@
-use crate::database::tests::snapshots::snapshot_write::{frames, id, load_one, stream};
-use crate::test_support::contents;
-use crate::test_support::records;
-use crate::test_support::TestStore;
-use crate::write::tests::{notes, sql, NOTES};
+//! Waiting writes, files and dismissals that a snapshot reload commits with its own rows.
+use coven_database::test_support;
+use coven_database::test_support::contents;
+use coven_database::test_support::records;
+use coven_database::test_support::snapshots::{frames, id, load_one, stream};
+use coven_database::test_support::TestStore;
+use coven_database::test_support::{notes, sql, NOTES};
+use coven_database::StoreDatabase;
 use coven_database_base::DbError;
 use coven_foundation::id_source::SequentialIds;
 use coven_merge::Audience;
@@ -38,7 +41,10 @@ async fn waiting_changes_and_their_missing_history_commit_in_one_reload() {
     }
     let original = contents(&b);
     let mut query: coven_database_base::LiveQuery<_, DbError> = b.subscribe(
-        crate::test_utils::LiveSql::of("SELECT title FROM notes", |r| r.get::<_, String>(0)).one(),
+        coven_database::test_utils::LiveSql::of("SELECT title FROM notes", |r| {
+            r.get::<_, String>(0)
+        })
+        .one(),
     );
     assert_eq!(query.next_inline().await.expect("the live query answers").unwrap(), "waiting");
     assert!(matches!(
@@ -51,17 +57,17 @@ async fn waiting_changes_and_their_missing_history_commit_in_one_reload() {
     assert_eq!(contents(&b), original);
     assert!(!query.is_marked_for_rerun());
     b.inspect_writer(|db, _| db.batch("CREATE TEMP TRIGGER refuse_waiting AFTER UPDATE ON notes WHEN new.title='waiting' BEGIN SELECT RAISE(ABORT,'replay failed'); END").unwrap());
-    b.load_snapshots::<crate::test_support::pending::Record, _>(
-        crate::test_support::reload(
+    b.load_snapshots::<test_support::pending::Record, _>(
+        test_support::reload(
             &b,
             vec![(
                 id(Audience::Store),
                 snapshot_prefix.clone(),
                 Cursor::new(snapshot.clone()),
-                crate::database::tests::snapshots::snapshot_write::author(),
+                test_support::snapshots::author(),
             )],
             vec![stream(&missing)],
-            std::sync::Arc::new(crate::test_utils::TestAuthorship),
+            std::sync::Arc::new(coven_database::test_utils::TestAuthorship),
         )
         .await,
         None,
@@ -77,17 +83,17 @@ async fn waiting_changes_and_their_missing_history_commit_in_one_reload() {
         if duplicate {
             supplied.push(stream(&waiting[0]));
         }
-        b.load_snapshots::<crate::test_support::pending::Record, _>(
-            crate::test_support::reload(
+        b.load_snapshots::<test_support::pending::Record, _>(
+            test_support::reload(
                 &b,
                 vec![(
                     id(Audience::Store),
                     snapshot_prefix.clone(),
                     Cursor::new(snapshot.clone()),
-                    crate::database::tests::snapshots::snapshot_write::author(),
+                    test_support::snapshots::author(),
                 )],
                 supplied,
-                std::sync::Arc::new(crate::test_utils::TestAuthorship),
+                std::sync::Arc::new(coven_database::test_utils::TestAuthorship),
             )
             .await,
             None,
@@ -96,8 +102,8 @@ async fn waiting_changes_and_their_missing_history_commit_in_one_reload() {
         .unwrap();
         assert_eq!(records(&b), waiting);
         assert_eq!(
-            crate::test_support::data(&b, Audience::Store),
-            crate::test_support::data(&c, Audience::Store)
+            test_support::data(&b, Audience::Store),
+            test_support::data(&c, Audience::Store)
         );
     }
     for write in &waiting {
@@ -116,14 +122,14 @@ async fn waiting_changes_and_their_missing_history_commit_in_one_reload() {
     }
 }
 
-async fn upload(db: &crate::StoreDatabase, record: &coven_format::write::WriteRecord) {
-    crate::database::tests::sync::upload::attempt(db, 17).await.unwrap();
-    crate::test_support::publish_through(db, record.header.position.number).await.unwrap();
+async fn upload(db: &StoreDatabase, record: &coven_format::write::WriteRecord) {
+    test_support::upload::attempt(db, 17).await.unwrap();
+    test_support::publish_through(db, record.header.position.number).await.unwrap();
 }
 
 #[tokio::test]
 async fn waiting_files_survive_intermediate_snapshot_and_gap_write_states() {
-    use crate::write::tests::file_write::{has_record, open, owned_paths, stage};
+    use coven_database::test_support::files::{has_record, open, owned_paths, stage};
     let store = TestStore::new();
     let db = open(&store, coven_database_base::Provenance::AppProvided).await;
     let original = stage(&db, b"original".to_vec(), true).await.unwrap();
@@ -143,7 +149,7 @@ async fn waiting_files_survive_intermediate_snapshot_and_gap_write_states() {
     assert!(!has_record(&db, original));
     let waiting = db.file_ref(file).await.unwrap();
     let paths = owned_paths(&store);
-    let expected = crate::test_support::data(&db, Audience::Store);
+    let expected = test_support::data(&db, Audience::Store);
     let before = contents(&db);
     assert!(load_one(
         &db,
@@ -155,24 +161,24 @@ async fn waiting_files_survive_intermediate_snapshot_and_gap_write_states() {
     .is_err());
     assert_eq!(contents(&db), before);
     assert_eq!(owned_paths(&store), paths);
-    db.load_snapshots::<crate::test_support::pending::Record, _>(
-        crate::test_support::reload(
+    db.load_snapshots::<test_support::pending::Record, _>(
+        test_support::reload(
             &db,
             vec![(
                 id(Audience::Store),
                 snapshot_prefix.clone(),
                 Cursor::new(snapshot),
-                crate::database::tests::snapshots::snapshot_write::author(),
+                test_support::snapshots::author(),
             )],
             vec![stream(&writes[1])],
-            std::sync::Arc::new(crate::test_utils::TestAuthorship),
+            std::sync::Arc::new(coven_database::test_utils::TestAuthorship),
         )
         .await,
         None,
     )
     .await
     .unwrap();
-    assert_eq!(crate::test_support::data(&db, Audience::Store), expected);
+    assert_eq!(test_support::data(&db, Audience::Store), expected);
     // Both uploads keep their own copies until they end.
     assert_eq!(owned_paths(&store), paths);
     let mut bytes: Vec<_> = paths.iter().map(|path| std::fs::read(path).unwrap()).collect();
@@ -182,7 +188,7 @@ async fn waiting_files_survive_intermediate_snapshot_and_gap_write_states() {
     assert!(!has_record(&db, original));
     // Its upload completing after the reload switches the file to the cloud
     // in a write of its own.
-    crate::write::tests::file_write::complete_uploads(&db).await;
+    test_support::files::complete_uploads(&db).await;
     assert_eq!(records(&db).len(), 2);
     assert!(matches!(
         db.file_ref(file).await.unwrap().place(),
@@ -243,22 +249,22 @@ async fn supplied_write_streams_are_bounded_and_fail_atomically() {
             }
         }
         assert!(b
-            .load_snapshots::<crate::test_support::pending::Record, _>(
-                crate::test_support::reload(
+            .load_snapshots::<test_support::pending::Record, _>(
+                test_support::reload(
                     &b,
                     vec![(
                         id(Audience::Store),
                         snapshot_prefix.clone(),
                         Cursor::new(snapshot.clone()),
-                        crate::database::tests::snapshots::snapshot_write::author()
+                        test_support::snapshots::author()
                     )],
                     vec![DownloadedWriteStream {
-                        signer: crate::test_utils::signer(),
+                        signer: coven_database::test_utils::signer(),
                         header: input.header.clone(),
                         parts: vec![DownloadedPartStream::Opened(Cursor::new(bytes.clone()))],
                         authorship: input.authorship.clone(),
                     }],
-                    std::sync::Arc::new(crate::test_utils::TestAuthorship)
+                    std::sync::Arc::new(coven_database::test_utils::TestAuthorship)
                 )
                 .await,
                 None
@@ -268,22 +274,22 @@ async fn supplied_write_streams_are_bounded_and_fail_atomically() {
         assert_eq!(contents(&b), before);
     }
     assert!(b
-        .load_snapshots::<crate::test_support::pending::Record, _>(
-            crate::test_support::reload(
+        .load_snapshots::<test_support::pending::Record, _>(
+            test_support::reload(
                 &b,
                 vec![(
                     id(Audience::Store),
                     snapshot_prefix.clone(),
                     Cursor::new(snapshot.clone()),
-                    crate::database::tests::snapshots::snapshot_write::author()
+                    test_support::snapshots::author()
                 )],
                 vec![DownloadedWriteStream::<Cursor<Vec<u8>>> {
-                    signer: crate::test_utils::signer(),
+                    signer: coven_database::test_utils::signer(),
                     header: input.header.clone(),
                     parts: vec![DownloadedPartStream::Skipped],
                     authorship: input.authorship.clone(),
                 }],
-                std::sync::Arc::new(crate::test_utils::TestAuthorship)
+                std::sync::Arc::new(coven_database::test_utils::TestAuthorship)
             )
             .await,
             None
@@ -294,22 +300,22 @@ async fn supplied_write_streams_are_bounded_and_fail_atomically() {
     let mut file = tempfile::tempfile().unwrap();
     file.write_all(&original).unwrap();
     file.rewind().unwrap();
-    b.load_snapshots::<crate::test_support::pending::Record, _>(
-        crate::test_support::reload(
+    b.load_snapshots::<test_support::pending::Record, _>(
+        test_support::reload(
             &b,
             vec![(
                 id(Audience::Store),
                 snapshot_prefix.clone(),
                 Cursor::new(snapshot),
-                crate::database::tests::snapshots::snapshot_write::author(),
+                test_support::snapshots::author(),
             )],
             vec![DownloadedWriteStream {
-                signer: crate::test_utils::signer(),
+                signer: coven_database::test_utils::signer(),
                 authorship: input.authorship.clone(),
                 header: input.header,
                 parts: vec![DownloadedPartStream::Opened(BoundedFile(file))],
             }],
-            std::sync::Arc::new(crate::test_utils::TestAuthorship),
+            std::sync::Arc::new(coven_database::test_utils::TestAuthorship),
         )
         .await,
         None,
@@ -358,7 +364,7 @@ async fn snapshots_with_the_same_key_in_different_audiences_recompute_together()
     a.receive(b_write.clone().into()).await.unwrap();
     let original = contents(&c);
     // A truncated body never stages, so no reload can install it.
-    assert!(crate::test_utils::stage_plaintext(
+    assert!(coven_database::test_utils::stage_plaintext(
         &c,
         id(circle.clone()),
         gifts_prefix.clone(),
@@ -370,9 +376,8 @@ async fn snapshots_with_the_same_key_in_different_audiences_recompute_together()
     // Both bodies stage, and installing the store's fails after the circle's
     // installed: a cell isn't what SQLite stores for its column. The whole
     // load rolls back, so neither audience changes.
-    let (header, mut records) =
-        crate::database::tests::snapshots::snapshot_write::decode(&store_frames);
-    crate::database::tests::snapshots::snapshot_write::unstored_title(&mut records);
+    let (header, mut records) = test_support::snapshots::decode(&store_frames);
+    test_support::snapshots::unstored_title(&mut records);
     let (mut encoder, mut disagreeing) =
         coven_format::snapshot::SnapshotEncoder::start(header).unwrap();
     for record in records {
@@ -380,25 +385,25 @@ async fn snapshots_with_the_same_key_in_different_audiences_recompute_together()
     }
     disagreeing.extend(encoder.finish().unwrap());
     let failed = c
-        .load_snapshots::<crate::test_support::pending::Record, _>(
-            crate::test_support::reload(
+        .load_snapshots::<test_support::pending::Record, _>(
+            test_support::reload(
                 &c,
                 vec![
                     (
                         id(circle.clone()),
                         gifts_prefix.clone(),
                         Cursor::new(gifts.clone()),
-                        crate::database::tests::snapshots::snapshot_write::author(),
+                        test_support::snapshots::author(),
                     ),
                     (
                         id(Audience::Store),
                         store_prefix.clone(),
                         Cursor::new(disagreeing),
-                        crate::database::tests::snapshots::snapshot_write::author(),
+                        test_support::snapshots::author(),
                     ),
                 ],
                 vec![stream(&b_write)],
-                std::sync::Arc::new(crate::test_utils::TestAuthorship),
+                std::sync::Arc::new(coven_database::test_utils::TestAuthorship),
             )
             .await,
             None,
@@ -418,7 +423,7 @@ async fn snapshots_with_the_same_key_in_different_audiences_recompute_together()
     );
     assert_eq!(contents(&c), original);
     for audience in [Audience::Store, circle.clone()] {
-        assert_eq!(crate::test_support::data(&c, audience), (Vec::new(), Vec::new()));
+        assert_eq!(test_support::data(&c, audience), (Vec::new(), Vec::new()));
     }
     for mode in [0, 1] {
         let mut snapshots = vec![
@@ -426,13 +431,13 @@ async fn snapshots_with_the_same_key_in_different_audiences_recompute_together()
                 id(Audience::Store),
                 store_prefix.clone(),
                 Cursor::new(store.clone()),
-                crate::database::tests::snapshots::snapshot_write::author(),
+                test_support::snapshots::author(),
             ),
             (
                 id(circle.clone()),
                 gifts_prefix.clone(),
                 Cursor::new(gifts.clone()),
-                crate::database::tests::snapshots::snapshot_write::author(),
+                test_support::snapshots::author(),
             ),
         ];
         match mode {
@@ -442,12 +447,12 @@ async fn snapshots_with_the_same_key_in_different_audiences_recompute_together()
                 snapshots.pop();
             }
         }
-        c.load_snapshots::<crate::test_support::pending::Record, _>(
-            crate::test_support::reload(
+        c.load_snapshots::<test_support::pending::Record, _>(
+            test_support::reload(
                 &c,
                 snapshots,
                 vec![stream(&b_write)],
-                std::sync::Arc::new(crate::test_utils::TestAuthorship),
+                std::sync::Arc::new(coven_database::test_utils::TestAuthorship),
             )
             .await,
             None,
@@ -509,17 +514,17 @@ async fn supplied_dismissals_apply_before_waiting_changes_and_validate_their_pas
         coven_merge::Timestamp::new(dismissal.header.timestamp.milliseconds() + 1, 0, device)
             .unwrap();
     assert!(matches!(
-        b.load_snapshots::<crate::test_support::pending::Record, _>(
-            crate::test_support::reload(
+        b.load_snapshots::<test_support::pending::Record, _>(
+            test_support::reload(
                 &b,
                 vec![(
                     id(Audience::Store),
                     snapshot_prefix.clone(),
                     Cursor::new(snapshot.clone()),
-                    crate::database::tests::snapshots::snapshot_write::author()
+                    test_support::snapshots::author()
                 )],
                 vec![invalid],
-                std::sync::Arc::new(crate::test_utils::TestAuthorship),
+                std::sync::Arc::new(coven_database::test_utils::TestAuthorship),
             )
             .await,
             None
@@ -532,17 +537,17 @@ async fn supplied_dismissals_apply_before_waiting_changes_and_validate_their_pas
         ))
     ));
     assert_eq!(contents(&b), before);
-    b.load_snapshots::<crate::test_support::pending::Record, _>(
-        crate::test_support::reload(
+    b.load_snapshots::<test_support::pending::Record, _>(
+        test_support::reload(
             &b,
             vec![(
                 id(Audience::Store),
                 snapshot_prefix.clone(),
                 Cursor::new(snapshot),
-                crate::database::tests::snapshots::snapshot_write::author(),
+                test_support::snapshots::author(),
             )],
             vec![stream(&dismissal)],
-            std::sync::Arc::new(crate::test_utils::TestAuthorship),
+            std::sync::Arc::new(coven_database::test_utils::TestAuthorship),
         )
         .await,
         None,
@@ -574,7 +579,7 @@ async fn a_reload_keeps_no_refused_announcements_original() {
         header: coven_format::sequence::SlotHeader {
             device: ben,
             claim: slot,
-            author: crate::test_support::member(1),
+            author: test_support::member(1),
             after: slot - 1,
         },
         content: coven_database_transactions::SlotContent::Announcement {
@@ -595,7 +600,7 @@ async fn a_reload_keeps_no_refused_announcements_original() {
             }),
         },
     };
-    db.load_snapshots::<crate::test_support::pending::Record, std::io::Empty>(
+    db.load_snapshots::<test_support::pending::Record, std::io::Empty>(
         coven_database_transactions::SnapshotReload {
             snapshots: vec![coven_database_transactions::SnapshotSource::Empty(Audience::Store, 0)],
             slots: vec![announcement(1, false), announcement(2, true)],
@@ -606,7 +611,7 @@ async fn a_reload_keeps_no_refused_announcements_original() {
             boundaries: vec![],
             operation: None,
             rebuilds: Vec::new(),
-            authorship: std::sync::Arc::new(crate::test_utils::TestAuthorship),
+            authorship: std::sync::Arc::new(coven_database::test_utils::TestAuthorship),
         },
         None,
     )

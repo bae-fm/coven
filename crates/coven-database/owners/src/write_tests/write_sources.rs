@@ -487,12 +487,12 @@ async fn covered_source_streams_authenticate_atomically_and_refuse_conflicting_c
     sql(&source, "INSERT INTO notes VALUES('a','one',''),('b','two','')").await.unwrap();
     sql(&source, "UPDATE notes SET title='changed'").await.unwrap();
     let writes = records(&source);
-    let mut skipped = crate::database::tests::snapshots::snapshot_write::stream(&writes[0]);
+    let mut skipped = crate::test_support::snapshots::stream(&writes[0]);
     skipped.parts = vec![coven_database_transactions::DownloadedPartStream::Skipped];
     skipped.authorship.hashers = vec![None];
     target.receive_stream(skipped, || Ok(())).await.unwrap();
     let before = crate::test_support::contents(&target);
-    let stream = || crate::database::tests::snapshots::snapshot_write::stream(&writes[0]);
+    let stream = || crate::test_support::snapshots::stream(&writes[0]);
     assert!(target.retain_write_sources(stream(), || Err(DbError::DamagedDatabase)).await.is_err());
     assert_eq!(crate::test_support::contents(&target), before);
     assert_eq!(target.retain_write_sources(stream(), || Ok(())).await.unwrap(), ());
@@ -532,10 +532,7 @@ async fn covered_source_streams_authenticate_atomically_and_refuse_conflicting_c
             _ => unreachable!(),
         }
         assert!(target
-            .retain_write_sources(
-                crate::database::tests::snapshots::snapshot_write::stream(&record),
-                || Ok(())
-            )
+            .retain_write_sources(crate::test_support::snapshots::stream(&record), || Ok(()))
             .await
             .is_err());
         assert_eq!(crate::test_support::contents(&target), retained);
@@ -613,7 +610,7 @@ fn input(history: &[WriteRecord]) -> serde_json::Value {
     let row_id = |row: &RowId| rows.iter().position(|r| r == row).unwrap();
     let column_id = |name: &str| columns.iter().position(|n| *n == name).unwrap();
     let writes: Vec<_> = history.iter().enumerate().map(|(index,w)| {
-        let past = crate::test_utils::tests::merge_write(w,history).had_read;
+        let past = crate::test_support::lean::merge_write(w,history).had_read;
         let changes: Vec<_> = w.parts.iter().flat_map(|p| &p.rows).map(|row| {
             let (kind,columns) = match &row.change.operation {
                 Operation::Insert(c) => (0,c.keys().map(|c| column_id(c)).collect::<Vec<_>>()),
@@ -638,7 +635,7 @@ async fn authored_sources_differential() {
     let runner = std::env::var_os("COVEN_AUTHORED_LEAN").expect("built authoredRunner");
     let ids = coven_foundation::id_source::SequentialIds::new();
     for seed in 0..24 {
-        let mut random = crate::test_utils::tests::Generator::new(seed);
+        let mut random = crate::test_support::lean::Generator::new(seed);
         let stores: Vec<_> = (0..3).map(|_| TestStore::with_ids(&ids)).collect();
         let mut databases = Vec::new();
         for store in &stores {

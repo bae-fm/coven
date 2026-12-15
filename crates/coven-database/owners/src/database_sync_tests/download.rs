@@ -1,4 +1,5 @@
-use crate::database::tests::sync::write_boundary::version_two;
+use crate::test_support::boundary::version_two;
+use crate::test_support::downloads::{circle_db, open, reference_db};
 use crate::test_support::records;
 use crate::test_support::{database_error, TestStore};
 use crate::write::tests::{count, notes, sql, NOTES};
@@ -18,15 +19,6 @@ use coven_merge::WriteId;
 use sqlive::rusqlite::params;
 use std::sync::Arc;
 use std::time::{Duration, UNIX_EPOCH};
-
-async fn open(store: &TestStore) -> StoreDatabase {
-    store
-        .builder(notes(), vec![Migration::addition(1, "notes", NOTES)])
-        .clock(Arc::new(FixedClock::new(UNIX_EPOCH + Duration::from_secs(1))))
-        .open()
-        .await
-        .unwrap()
-}
 
 #[tokio::test]
 async fn downloaded_writes_share_merge_and_observation_without_uploading() {
@@ -332,22 +324,6 @@ async fn local_child_actions_are_checked_transitively_at_open_and_after_migratio
     }
 }
 
-const REFERENCES: &str = "CREATE TABLE parents(id TEXT NOT NULL PRIMARY KEY); CREATE TABLE links(id TEXT NOT NULL PRIMARY KEY,parent TEXT REFERENCES parents(id) ON DELETE SET NULL); CREATE INDEX links_parent ON links(parent)";
-fn references() -> Vec<SyncedTable> {
-    vec![
-        SyncedTable::new("parents", RowIdentity::SharedKey),
-        SyncedTable::new("links", RowIdentity::SharedKey),
-    ]
-}
-async fn reference_db(store: &TestStore) -> StoreDatabase {
-    store
-        .builder(references(), vec![Migration::addition(1, "references", REFERENCES)])
-        .clock(Arc::new(FixedClock::new(UNIX_EPOCH + Duration::from_secs(1))))
-        .open()
-        .await
-        .unwrap()
-}
-
 #[tokio::test]
 async fn lost_references_keep_the_written_parent_in_every_arrival_order() {
     let ids = SequentialIds::new();
@@ -409,8 +385,7 @@ async fn lost_references_keep_the_written_parent_in_every_arrival_order() {
         }
         let restored_store = TestStore::with_ids(&ids);
         let restored = reference_db(&restored_store).await;
-        crate::database::tests::snapshots::snapshot_write::assert_loaded_losses(&db, &restored)
-            .await;
+        crate::test_support::snapshots::assert_loaded_losses(&db, &restored).await;
         restored.close().await.unwrap();
         db.close().await.unwrap();
     }
@@ -419,22 +394,7 @@ async fn lost_references_keep_the_written_parent_in_every_arrival_order() {
     }
 }
 
-const CIRCLE_SCHEMA: &str = "CREATE TABLE notes(id TEXT NOT NULL PRIMARY KEY,audience TEXT NOT NULL,title TEXT); CREATE TABLE children(id TEXT NOT NULL PRIMARY KEY,note TEXT NOT NULL REFERENCES notes(id) ON DELETE CASCADE); CREATE INDEX child_note ON children(note)";
 const NOTE: &str = "00000000-0000-4000-8000-000000000001";
-fn circle_tables() -> Vec<SyncedTable> {
-    vec![
-        SyncedTable::new("notes", RowIdentity::IndependentUuid).audience_column("audience"),
-        SyncedTable::new("children", RowIdentity::IndependentUuid).audience_from("note"),
-    ]
-}
-async fn circle_db(store: &TestStore) -> StoreDatabase {
-    store
-        .builder(circle_tables(), vec![Migration::addition(1, "circles", CIRCLE_SCHEMA)])
-        .clock(Arc::new(FixedClock::new(UNIX_EPOCH + Duration::from_secs(1))))
-        .open()
-        .await
-        .unwrap()
-}
 async fn circle_note(db: &StoreDatabase, circle: CircleId, child: &str) {
     let child = child.to_owned();
     db.write(move |sql| {
@@ -747,9 +707,6 @@ async fn migration_download_advances_position_without_rows_or_losses() {
     assert_eq!(records(&db)[0].header.read_through, 1);
     db.close().await.unwrap();
 }
-
-#[path = "download_stream.rs"]
-mod streams;
 
 /// Applying a write reads each row's merge state a few times, not once for
 /// every time merging and putting back its region uses it: it keeps the rows

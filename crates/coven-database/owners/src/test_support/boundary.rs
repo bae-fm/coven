@@ -1,6 +1,8 @@
-use crate::test_support::records;
-use crate::test_support::TestStore;
-use crate::write::tests::{count, notes, sql, NOTES};
+//! Stores that open at a breaking schema version, and the boundaries a test
+//! installs in them as an applied raise or reset would.
+
+use crate::test_support::{notes, TestStore, NOTES};
+use crate::StoreDatabase;
 use coven_database_base::{Boundary, DbError, StoreVersion};
 use coven_database_transactions::BoundaryCoverage;
 use coven_format::admin::{SnapshotId, StoreChange};
@@ -10,7 +12,7 @@ use coven_merge::{Audience, Slot};
 
 /// Breaking version 2 explicitly drops late old writes: an index preserves the notes table,
 /// while a table drop exercises frozen losses without the old app schema.
-pub(crate) async fn version_two(store: &TestStore, notes_table: bool) -> crate::StoreDatabase {
+pub async fn version_two(store: &TestStore, notes_table: bool) -> StoreDatabase {
     let (tables, change) = if notes_table {
         (notes(), "CREATE INDEX notes_title ON notes(title)")
     } else {
@@ -35,8 +37,8 @@ pub(crate) async fn version_two(store: &TestStore, notes_table: bool) -> crate::
         .unwrap()
 }
 
-impl crate::StoreDatabase {
-    pub(crate) async fn check_boundary_fixture(&self, boundary: Boundary) -> Result<Slot, DbError> {
+impl StoreDatabase {
+    pub async fn check_boundary_fixture(&self, boundary: Boundary) -> Result<Slot, DbError> {
         let entry = boundary.entry();
         let change = match &boundary {
             Boundary::SchemaChange(v) => {
@@ -49,7 +51,7 @@ impl crate::StoreDatabase {
         self.admin_fixture(change, state, Some(boundary)).await?;
         Ok(entry)
     }
-    pub(crate) async fn schema_fixture(
+    pub async fn schema_fixture(
         &self,
         audience: Audience,
         version: u32,
@@ -66,7 +68,7 @@ impl crate::StoreDatabase {
             entry: slot,
         }))
     }
-    pub(crate) async fn install_schema_fixture(
+    pub async fn install_schema_fixture(
         &self,
         audience: Audience,
         version: u32,
@@ -76,7 +78,7 @@ impl crate::StoreDatabase {
         let entry = self.check_boundary_fixture(boundary).await?;
         self.coverage_fixture(entry, audience, included)
     }
-    fn coverage_fixture(
+    pub fn coverage_fixture(
         &self,
         entry: Slot,
         audience: Audience,
@@ -99,12 +101,12 @@ impl crate::StoreDatabase {
     }
     /// Cover the consumed prefix with a raise. Later older-schema writes
     /// are excluded only if they cross a breaking step with an explicit drop choice.
-    pub(crate) async fn exclude_later_writes(&self, version: u32) {
+    pub async fn exclude_later_writes(&self, version: u32) {
         self.install_schema_fixture(Audience::Store, version, self.applied_slot().await.unwrap())
             .await
             .unwrap();
     }
-    pub(crate) async fn install_reset_fixture(
+    pub async fn install_reset_fixture(
         &self,
         entry: Slot,
         audience: Audience,
@@ -121,60 +123,4 @@ impl crate::StoreDatabase {
         .await?;
         self.coverage_fixture(entry, audience, included)
     }
-}
-
-/// A reset ignores Ben's write 1, which never read it. His write 2 did read
-/// the reset, so it is judged; it edits the note write 1 created, a source the
-/// reset ignored. Received after a raise with a converter, it is a lost value
-/// naming that source, and the callback never sees the change (§18.6, §9.5).
-#[tokio::test]
-async fn a_change_built_on_a_reset_ignored_part_is_a_data_dependency_loss() {
-    let ids = coven_foundation::id_source::SequentialIds::new();
-    let (ben_store, receiver_store) = (TestStore::with_ids(&ids), TestStore::with_ids(&ids));
-    let ben = ben_store.schema(notes(), NOTES).await.unwrap();
-    sql(&ben, "INSERT INTO notes VALUES('n','title','body')").await.unwrap();
-    sql(&ben, "UPDATE notes SET title='edited'").await.unwrap();
-    let mut writes = records(&ben);
-
-    let calls = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
-    let counted = calls.clone();
-    let receiver = receiver_store
-        .builder(
-            notes(),
-            vec![
-                coven_database_transactions::Migration::addition(1, "notes", NOTES),
-                coven_database_transactions::Migration::breaking(
-                    2,
-                    "index",
-                    "CREATE INDEX notes_title ON notes(title)",
-                    coven_database_base::OldWrites::Convert(std::sync::Arc::new(move |_| {
-                        counted.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-                        Ok(())
-                    })),
-                    notes(),
-                ),
-            ],
-        )
-        .open()
-        .await
-        .unwrap();
-    receiver.exclude_later_writes(2).await;
-    let reset = slot(receiver.applied_slot().await.unwrap() + 1);
-    assert!(receiver.install_reset_fixture(reset, Audience::Store, 1).await.unwrap());
-    writes[1].header.read_through = reset.get();
-    for write in &writes {
-        receiver.receive(write.clone().into()).await.unwrap();
-    }
-    assert_eq!(count(&receiver, "notes"), 0);
-    assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 0);
-    let losses = receiver.lost_values().await.unwrap();
-    assert!(
-        matches!(&losses[..], [loss] if matches!(&loss.replaced_by,
-            coven_database_base::Replacement::DataDependency { write, sources }
-                if *write == writes[1].header.position
-                    && sources.iter().all(|source| source.write == writes[0].header.position))),
-        "{losses:?}"
-    );
-    receiver.close().await.unwrap();
-    ben.close().await.unwrap();
 }

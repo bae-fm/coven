@@ -44,7 +44,7 @@ fn made(mut write: WriteRecord, write_id: WriteId, tick: u64, read: u64) -> Writ
 
 /// An insert of row `key`.
 fn insert(write: WriteId, tick: u64, read: u64, key: usize) -> WriteRecord {
-    made(crate::test_utils::tests::insert(0, key), write, tick, read)
+    made(crate::test_support::lean::insert(0, key), write, tick, read)
 }
 
 /// An update of row 1's `b` to `value`, over the generation `created`
@@ -274,12 +274,12 @@ fn entry(db: &StoreDatabase, write: WriteId) -> (bool, bool) {
 
 /// The writes section 0 of a snapshot of the store names.
 async fn snapshot_writes(db: &StoreDatabase) -> Vec<WriteId> {
-    let snapshot = crate::database::tests::snapshots::snapshot_write::capture(
+    let snapshot = crate::test_support::snapshots::capture(
         db,
-        crate::database::tests::snapshots::snapshot_write::id(Audience::Store),
+        crate::test_support::snapshots::id(Audience::Store),
     )
     .await;
-    crate::database::tests::snapshots::snapshot_write::decode(&snapshot)
+    crate::test_support::snapshots::decode(&snapshot)
         .1
         .into_iter()
         .filter_map(|record| match record {
@@ -330,18 +330,14 @@ async fn a_forgotten_write_is_still_known_by_number() {
         matches!(&named, ChangeVerdict::Dependent(sources) if sources.iter().any(|source| source.write == id(BEN, 2))),
         "{named:?}"
     );
-    let snapshot = crate::database::tests::snapshots::snapshot_write::capture(
+    let snapshot = crate::test_support::snapshots::capture(
         &db,
-        crate::database::tests::snapshots::snapshot_write::id(Audience::Store),
+        crate::test_support::snapshots::id(Audience::Store),
     )
     .await;
     let (_target_store, target) = store().await;
     let (expected, prefix, plaintext, _) = snapshot.input();
-    crate::database::tests::snapshots::snapshot_write::load_one(
-        &target, expected, prefix, plaintext,
-    )
-    .await
-    .unwrap();
+    crate::test_support::snapshots::load_one(&target, expected, prefix, plaintext).await.unwrap();
     target.close().await.unwrap();
 
     let repeated = try_land(&db, 7, update(id(BEN, 2), 2, 1, id(BEN, 1), id(BEN, 1)), &[BEN, CLEO])
@@ -375,18 +371,14 @@ async fn a_record_outlives_its_writes_entry() {
     assert_eq!(entry(&db, id(BEN, 2)), (false, false));
     assert_eq!(kept(&db, id(BEN, 2))[0], 1);
     assert!(snapshot_changes(&db).contains(&id(BEN, 2)));
-    let snapshot = crate::database::tests::snapshots::snapshot_write::capture(
+    let snapshot = crate::test_support::snapshots::capture(
         &db,
-        crate::database::tests::snapshots::snapshot_write::id(Audience::Store),
+        crate::test_support::snapshots::id(Audience::Store),
     )
     .await;
     let (_target_store, target) = store().await;
     let (expected, prefix, plaintext, _) = snapshot.input();
-    crate::database::tests::snapshots::snapshot_write::load_one(
-        &target, expected, prefix, plaintext,
-    )
-    .await
-    .unwrap();
+    crate::test_support::snapshots::load_one(&target, expected, prefix, plaintext).await.unwrap();
     assert_eq!(kept(&target, id(BEN, 2))[0], 1);
     target.close().await.unwrap();
     db.close().await.unwrap();

@@ -150,12 +150,7 @@ async fn compare_case(runner: Option<&std::ffi::OsStr>, case: usize, streamed: b
     receiver.install_schema_fixture(Audience::Store, raise, 0).await.unwrap();
     for write in &originals {
         let outcome = if streamed {
-            receiver
-                .receive_stream(
-                    crate::database::tests::snapshots::snapshot_write::stream(write),
-                    || Ok(()),
-                )
-                .await
+            receiver.receive_stream(crate::test_support::snapshots::stream(write), || Ok(())).await
         } else {
             receiver.receive(write.clone().into()).await
         };
@@ -483,11 +478,8 @@ mod data_sources {
             open(&receiver_store, migrations(coven_database_base::OldWrites::Drop)).await;
         receiver.exclude_later_writes(2).await;
         receiver.receive(writes[1].clone().into()).await.unwrap();
-        let snapshot = crate::database::tests::snapshots::snapshot_write::frames(
-            &receiver,
-            coven_merge::Audience::Store,
-        )
-        .await;
+        let snapshot =
+            crate::test_support::snapshots::frames(&receiver, coven_merge::Audience::Store).await;
         open(&loader_store, vec![initial()]).await.close().await.unwrap();
         let counted = calls.clone();
         let converting = coven_database_base::OldWrites::Convert(Arc::new(move |_| {

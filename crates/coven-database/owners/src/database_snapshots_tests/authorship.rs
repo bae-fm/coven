@@ -1,8 +1,8 @@
-use crate::database::tests::snapshots::snapshot_write::{
+use crate::test_support::lean::{insert, SCHEMA};
+use crate::test_support::snapshots::{
     decode, frames, frames_for, id, load_one, load_one_by, stream, SnapshotFrames,
 };
 use crate::test_support::TestStore;
-use crate::test_utils::tests::{insert, SCHEMA};
 use crate::test_utils::TestAuthorship;
 use crate::StoreDatabase;
 use coven_database_base::DbError;
@@ -368,8 +368,11 @@ async fn retained_openings_match_the_cell_proof_model() {
     let carried = evidence(&snapshot);
     // The cells the row still shows from the creating write, by the merge.
     let shown: Vec<(String, Value)> = db.inspect_writer_schema(|c, call, schema| {
-        let store =
-            coven_database_domains::merge::merge_store::MergeStore::from_schema(c, call, &schema.schema);
+        let store = coven_database_domains::merge::merge_store::MergeStore::from_schema(
+            c,
+            call,
+            &schema.schema,
+        );
         let state = store.row(&row()).unwrap().state;
         state
             .cells()
