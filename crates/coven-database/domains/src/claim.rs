@@ -504,18 +504,6 @@ pub fn fill_for_plans(db: &sqlive::rusqlite::Connection) {
     .unwrap();
 }
 
-/// Damage the journal to name a settlement no claim has.
-#[cfg(any(test, feature = "test-utils"))]
-pub fn damage_settlement(db: &StoreSql) {
-    db.execute("UPDATE _coven_claim_journal SET settlement='lost'", []).unwrap();
-}
-
-/// Damage the journal to name no slot read through.
-#[cfg(any(test, feature = "test-utils"))]
-pub fn damage_through(db: &StoreSql) {
-    db.execute("UPDATE _coven_claim_journal SET through=NULL", []).unwrap();
-}
-
 /// Damage the claim journal as `damage` says, past the table's checks.
 #[cfg(any(test, feature = "test-utils"))]
 pub fn damage_journal(db: &StoreSql, damage: JournalDamage) {
