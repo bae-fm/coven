@@ -19,8 +19,8 @@ use coven_foundation::{
     id_source::{IdSource, MemberId, UuidIds},
 };
 use coven_storage::test_utils::MemoryStorage;
-pub use coven_sync_base::test_support::access;
 use coven_storage::Storage;
+pub use coven_sync_base::test_support::access;
 use coven_sync_base::{SequenceStatus, SyncError};
 use coven_sync_files::Files;
 use std::sync::Arc;
@@ -196,65 +196,14 @@ impl Group {
     ) -> Device {
         let directory =
             StoreDirectories::new(temp.path().into(), self.bugs.clone()).store_dir(&self.store);
-        let mut database = DatabaseBuilder::new(directory, coven_database::test_utils::BUILD)
-            .sync_functions(coven_sync_base::sync_functions());
-        if self.raises.load(std::sync::atomic::Ordering::SeqCst) {
-            database = database.migration_operation(Retention::migration_operation);
-        }
-        if self.joining.load(std::sync::atomic::Ordering::SeqCst) {
-            database = database.loading_store();
-        }
-        let owned = self.owned.load(std::sync::atomic::Ordering::SeqCst);
-        let tables = move || {
-            let mut tables = vec![
-                SyncedTable::new("notes", RowIdentity::SharedKey),
-                SyncedTable::new("pins", RowIdentity::IndependentUuid).audience_column("audience"),
-            ];
-            if owned {
-                tables.push(
-                    SyncedTable::new("deeds", RowIdentity::IndependentUuid)
-                        .audience_column("audience")
-                        .owner_only(),
-                );
-            }
-            tables
-        };
-        let database = database
-            .synced_tables(tables())
-            .migrations(
-                [
-                    Migration::addition(
-                        1,
-                        "notes",
-                        "CREATE TABLE notes(id TEXT PRIMARY KEY NOT NULL,title TEXT NOT NULL);
-                         CREATE TABLE pins(id TEXT PRIMARY KEY NOT NULL,audience TEXT NOT NULL,
-                           title TEXT NOT NULL);
-                         CREATE TABLE deeds(id TEXT PRIMARY KEY NOT NULL,audience TEXT NOT NULL,
-                           title TEXT NOT NULL)",
-                    ),
-                    Migration::breaking(
-                        2,
-                        "titles",
-                        "CREATE INDEX titles ON notes(title)",
-                        coven_database::OldWrites::Drop,
-                        tables(),
-                    ),
-                    Migration::addition(3, "colors", "ALTER TABLE notes ADD COLUMN color TEXT"),
-                    Migration::breaking(
-                        4,
-                        "p",
-                        "CREATE INDEX p ON pins(title)",
-                        OldWrites::Drop,
-                        tables(),
-                    ),
-                ]
-                .into_iter()
-                .take(self.version.load(std::sync::atomic::Ordering::SeqCst) as usize)
-                .collect(),
-            )
-            .open()
-            .await
-            .unwrap();
+        let database = open_database(
+            directory,
+            self.version.load(std::sync::atomic::Ordering::SeqCst),
+            self.raises.load(std::sync::atomic::Ordering::SeqCst),
+            self.owned.load(std::sync::atomic::Ordering::SeqCst),
+            self.joining.load(std::sync::atomic::Ordering::SeqCst),
+        )
+        .await;
         self.attach_with_clock(temp, identity, ring, storage, database, clock).await
     }
 
@@ -370,6 +319,76 @@ impl Group {
         ben.sync.pass().await.unwrap();
         ana.sync.pass().await.unwrap();
     }
+}
+
+/// A store database as the groups' installations open it, at schema
+/// `version`: the notes and pins every group syncs, the deeds table when
+/// `owned`, and a breaking migration's journaled raises when `raises`.
+pub(crate) async fn open_database(
+    directory: coven_foundation::files::StoreDir,
+    version: u32,
+    raises: bool,
+    owned: bool,
+    joining: bool,
+) -> StoreDatabase {
+    let mut database = DatabaseBuilder::new(directory, coven_database::test_utils::BUILD)
+        .sync_functions(coven_sync_base::sync_functions());
+    if raises {
+        database = database.migration_operation(Retention::migration_operation);
+    }
+    if joining {
+        database = database.loading_store();
+    }
+    let tables = move || {
+        let mut tables = vec![
+            SyncedTable::new("notes", RowIdentity::SharedKey),
+            SyncedTable::new("pins", RowIdentity::IndependentUuid).audience_column("audience"),
+        ];
+        if owned {
+            tables.push(
+                SyncedTable::new("deeds", RowIdentity::IndependentUuid)
+                    .audience_column("audience")
+                    .owner_only(),
+            );
+        }
+        tables
+    };
+    database
+        .synced_tables(tables())
+        .migrations(
+            [
+                Migration::addition(
+                    1,
+                    "notes",
+                    "CREATE TABLE notes(id TEXT PRIMARY KEY NOT NULL,title TEXT NOT NULL);
+                     CREATE TABLE pins(id TEXT PRIMARY KEY NOT NULL,audience TEXT NOT NULL,
+                       title TEXT NOT NULL);
+                     CREATE TABLE deeds(id TEXT PRIMARY KEY NOT NULL,audience TEXT NOT NULL,
+                       title TEXT NOT NULL)",
+                ),
+                Migration::breaking(
+                    2,
+                    "titles",
+                    "CREATE INDEX titles ON notes(title)",
+                    coven_database::OldWrites::Drop,
+                    tables(),
+                ),
+                Migration::addition(3, "colors", "ALTER TABLE notes ADD COLUMN color TEXT"),
+                Migration::breaking(
+                    4,
+                    "p",
+                    "CREATE INDEX p ON pins(title)",
+                    OldWrites::Drop,
+                    tables(),
+                ),
+            ]
+            .into_iter()
+            .take(version as usize)
+            .collect(),
+        )
+        .open()
+        .await
+        .unwrap()
 }
 
 pub async fn assert_idle_work(device: &Device) {
@@ -491,10 +510,7 @@ impl Device {
     ) -> Result<(), SyncError> {
         let mut session = self.sync.history.lock().await;
         let mut ring = self.sync.sequence().ring(&mut session, &self.identity).await?;
-        self.sync
-            .history
-            .reload_floor(&mut session, floor, &mut ring, &self.identity, None)
-            .await
+        self.sync.history.reload_floor(&mut session, floor, &mut ring, &self.identity, None).await
     }
 }
 
@@ -601,11 +617,7 @@ impl Device {
     pub async fn read_forward(&self) {
         let mut session = self.sync.history.lock().await;
         let mut ring = self.ring();
-        self.sync
-            .sequence()
-            .read_forward(&mut session, &mut ring, &self.identity)
-            .await
-            .unwrap();
+        self.sync.sequence().read_forward(&mut session, &mut ring, &self.identity).await.unwrap();
     }
 
     /// Settle the open claim against what storage holds, with `ring`.
@@ -628,8 +640,7 @@ impl Device {
     pub fn restore_codes(&self, keychain: Arc<Keychain>) -> (RestoreCodes, Arc<PersonEntries>) {
         let store = Arc::new(StoreKeychain::new(keychain.clone(), self.sync.history.store()));
         let person = Arc::new(PersonEntries::new(keychain, self.sync.history.store()));
-        coven_storage::record_config(&self.sync.history.directory, &self.storage.config())
-            .unwrap();
+        coven_storage::record_config(&self.sync.history.directory, &self.storage.config()).unwrap();
         (
             RestoreCodes::new(
                 self.sync.history.directory.clone(),

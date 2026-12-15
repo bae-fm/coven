@@ -503,7 +503,7 @@ impl SequenceGroup {
         self.attach_with_clock(temp, identity, ring, storage, database, self.clock.clone()).await
     }
 
-    async fn attach_with_clock(
+    pub(crate) async fn attach_with_clock(
         &self,
         temp: tempfile::TempDir,
         identity: MemberIdentity,

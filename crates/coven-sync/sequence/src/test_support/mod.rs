@@ -6,7 +6,7 @@ pub mod group;
 pub mod history;
 mod invites;
 mod keys;
-mod operations;
+pub mod operations;
 mod retention;
 pub mod sequence;
 

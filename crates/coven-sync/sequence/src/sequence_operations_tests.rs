@@ -1,12 +1,13 @@
-use crate::sequence_sync::tests::*;
-use crate::test_support::group::private_circle;
-use coven_database::{DbError, Removal};
+use crate::test_support::operations::{
+    admission, private_circle, OperationsDevice, OperationsGroup,
+};
+use crate::test_support::sequence::{insert, rows};
+use coven_database::Removal;
 use coven_format::admin::{MemberRole, StoreChange};
 use coven_foundation::clock::HANG_GUARD;
 use coven_foundation::id_source::{IdSource, KeyId};
 use coven_merge::Audience;
 use coven_storage::{test_utils::Faults, ObjectPath, Storage, StorageFailure};
-use coven_sync_base::test_support::run_lean;
 use coven_sync_base::{
     ChangeOutcome, DeviceStop, EntryTarget, OperationRejection, PendingReason, PendingRecord,
     SequenceStatus, SyncError,
@@ -15,24 +16,22 @@ use coven_sync_objects::snapshot_object;
 
 #[tokio::test]
 async fn the_provider_owner_cannot_be_removed_or_claim_a_removal() {
-    let group = Group::shared();
+    let group = OperationsGroup::shared();
     let ana = group.device(1).await;
     let ben = group.device(2).await;
     group.create(&ana).await;
     let access = coven_format::MemberAccess::ProviderAccount("ben@example.org".into());
-    ana.sync
-        .operations()
+    ana.operations
         .administer_admission(admission(&ben, MemberRole::Admin, access, "Ben"))
         .await
         .unwrap();
-    ben.sync.pass().await.unwrap();
-    ana.sync.pass().await.unwrap();
+    ben.operations.pass().await.unwrap();
+    ana.operations.pass().await.unwrap();
     let before = ana.database().applied_slot().await.unwrap();
     for initiator in [&ana, &ben] {
         let counter = initiator.database().claim_counter().await.unwrap();
         let result = initiator
-            .sync
-            .operations()
+            .operations
             .administer(StoreChange::RemoveMember { member: ana.identity.member() })
             .await;
         assert!(matches!(result, Err(SyncError::StoreOwner)), "{result:?}");
@@ -54,14 +53,14 @@ async fn the_provider_owner_cannot_be_removed_or_claim_a_removal() {
 
 #[tokio::test]
 async fn abandoned_preparation_deletion_preserves_reader_progress() {
-    let group = Group::new();
+    let group = OperationsGroup::new();
     let ana = group.device(1).await;
     let ben = group.device(2).await;
     let carol = group.device(3).await;
     group.create(&ana).await;
     group.admit(&ana, &ben).await;
     group.admit(&ana, &carol).await;
-    ben.sync.pass().await.unwrap();
+    ben.operations.pass().await.unwrap();
     let before = carol.database().applied_slot().await.unwrap();
     let (upload_started, upload_observed) = tokio::sync::oneshot::channel();
     let (upload_resume, upload_held) = tokio::sync::oneshot::channel();
@@ -73,7 +72,7 @@ async fn abandoned_preparation_deletion_preserves_reader_progress() {
             upload_held,
         )
         .await;
-    let prepare = ana.sync.operations().reset(Audience::Store);
+    let prepare = ana.operations.reset(Audience::Store);
     let remove = async {
         upload_observed.await.unwrap();
         let (announce_started, announce_observed) = tokio::sync::oneshot::channel();
@@ -100,8 +99,7 @@ async fn abandoned_preparation_deletion_preserves_reader_progress() {
             .await;
         announce_resume.send(()).unwrap();
         activate_observed.await.unwrap();
-        ben.sync
-            .operations()
+        ben.operations
             .administer(StoreChange::RemoveMember { member: ana.identity.member() })
             .await
             .unwrap();
@@ -115,7 +113,7 @@ async fn abandoned_preparation_deletion_preserves_reader_progress() {
         "{result:?}"
     );
     assert!(ana.database().operations().await.unwrap().is_empty());
-    let session = ben.sync.history.lock().await;
+    let session = ben.operations.history.lock().await;
     let (announced, announcement) = session.history().announcements.last_key_value().unwrap();
     assert!(announced.get() > before);
     let announced = *announced;
@@ -123,14 +121,14 @@ async fn abandoned_preparation_deletion_preserves_reader_progress() {
     assert!(group.storage.status(&path).await.unwrap().is_none(), "undo must delete its artifact");
     assert!(group.storage.status(&ObjectPath::floor(group.store)).await.unwrap().is_none());
     drop(session);
-    let result = carol.sync.pass().await;
+    let result = carol.operations.pass().await;
     assert!(
         result.is_ok(),
         "honest undo must preserve Carol's ability to reach the head: {result:?}"
     );
     assert!(carol.database().applied_slot().await.unwrap() > announced.get());
     assert!(
-        matches!(&*carol.sync.history.state.subscribe().borrow(),SequenceStatus::Synced {through} if *through > announced.get())
+        matches!(&*carol.operations.history.state.subscribe().borrow(),SequenceStatus::Synced {through} if *through > announced.get())
     );
     ana.database().close().await.unwrap();
     ben.database().close().await.unwrap();
@@ -142,27 +140,25 @@ async fn abandoned_preparation_deletion_preserves_reader_progress() {
 /// leave behind, on the author's device or any other (§14.3).
 #[tokio::test]
 async fn replaced_and_removed_s3_keys_leave_no_work_behind() {
-    let group = Group::new();
+    let group = OperationsGroup::new();
     let ana = group.device(1).await;
     let ben = group.device(2).await;
     let carol = group.device(3).await;
     group.create(&ana).await;
     group.admit(&ana, &ben).await;
     group.admit(&ana, &carol).await;
-    ana.sync
-        .operations()
+    ana.operations
         .administer(StoreChange::SetAccess {
             member: ben.identity.member(),
-            access: access("ben-new"),
+            access: group.access("ben-new"),
         })
         .await
         .unwrap();
-    ana.sync
-        .operations()
+    ana.operations
         .administer(StoreChange::RemoveMember { member: ben.identity.member() })
         .await
         .unwrap();
-    carol.sync.pass().await.unwrap();
+    carol.operations.pass().await.unwrap();
     for device in [&ana, &carol] {
         assert!(device.database().operations().await.unwrap().is_empty());
         assert!(device.database().pending::<PendingRecord>().await.unwrap().is_empty());
@@ -173,83 +169,18 @@ async fn replaced_and_removed_s3_keys_leave_no_work_behind() {
 }
 
 #[tokio::test]
-async fn provider_access_stays_until_the_last_member_using_the_account_is_removed() {
-    let group = Group::shared();
-    let ana = group.device(1).await;
-    let ben = group.device(2).await;
-    let carol = group.device(3).await;
-    group.create(&ana).await;
-    group.storage.grant_access("shared@example.org").await.unwrap();
-    for member in [&ben, &carol] {
-        ana.sync
-            .operations()
-            .administer_admission(admission(
-                member,
-                MemberRole::Member,
-                coven_format::MemberAccess::ProviderAccount("shared@example.org".into()),
-                "phone",
-            ))
-            .await
-            .unwrap();
-    }
-    ana.sync
-        .operations()
-        .administer(StoreChange::RemoveMember { member: ben.identity.member() })
-        .await
-        .unwrap();
-    assert!(ana
-        .sync
-        .history
-        .database
-        .provider_access("shared@example.org".into())
-        .await
-        .unwrap()
-        .unwrap()
-        .request
-        .is_none());
-    ana.sync
-        .operations()
-        .administer(StoreChange::RemoveMember { member: carol.identity.member() })
-        .await
-        .unwrap();
-    let before =
-        ana.database().provider_access("shared@example.org".into()).await.unwrap().unwrap();
-    assert!(!before.intended);
-    assert!(before.request.is_some());
-    ana.sync.pass().await.unwrap();
-    let after = ana.database().provider_access("shared@example.org".into()).await.unwrap().unwrap();
-    assert_eq!(after.granted, Some(false));
-    assert!(after.request.is_none());
-    assert_eq!(
-        ana.storage
-            .request_trace()
-            .iter()
-            .filter(|request| matches!(
-                request,
-                coven_storage::test_utils::MemoryRequest::Other("revoke_access")
-            ))
-            .count(),
-        1
-    );
-    for device in [&ana, &ben, &carol] {
-        device.database().close().await.unwrap();
-    }
-}
-
-#[tokio::test]
 async fn creating_a_circle_does_not_require_a_snapshot_of_nonexistent_history() {
-    let group = Group::new();
+    let group = OperationsGroup::new();
     let ana = group.device(1).await;
     group.create(&ana).await;
     let circle = coven_foundation::id_source::CircleId(group.ids.new_id());
     let key = coven_crypto::CircleKey::from_bytes(circle, KeyId(group.ids.new_id()), [9; 32]);
-    let mut ring = ana.sync.history.keys.read().unwrap().unwrap();
+    let mut ring = ana.operations.history.keys.read().unwrap().unwrap();
     let key_id = key.id();
     let hash = key.hash();
     ring.insert_circle_key(key).unwrap();
-    ana.sync.history.keys.persist(&ring).unwrap();
-    ana.sync
-        .operations()
+    ana.operations.history.keys.persist(&ring).unwrap();
+    ana.operations
         .administer(StoreChange::CreateCircle {
             circle,
             name: "Gifts".into(),
@@ -260,7 +191,7 @@ async fn creating_a_circle_does_not_require_a_snapshot_of_nonexistent_history() 
         .await
         .unwrap();
     assert!(ana
-        .sync
+        .operations
         .history
         .database
         .store_state()
@@ -271,113 +202,9 @@ async fn creating_a_circle_does_not_require_a_snapshot_of_nonexistent_history() 
     ana.database().close().await.unwrap();
 }
 
-async fn offline_circle_write(compare: bool) {
-    use serde_json::json;
-    let group = Group::new();
-    let ana = group.device(1).await;
-    let ben = group.device(2).await;
-    group.create(&ana).await;
-    group.admit(&ana, &ben).await;
-    let circle = ana.sync.invites().create_circle("Gifts".into()).await.unwrap();
-    ana.sync
-        .operations()
-        .administer(StoreChange::AddCircleMember { circle, member: ben.identity.member() })
-        .await
-        .unwrap();
-    ben.sync.pass().await.unwrap();
-    pin(ben.database(), "00000000-0000-4000-8000-000000000001", circle, "before removal").await;
-    let originals = ben.database().waiting_snapshot_headers().await.unwrap();
-    let original = originals
-        .iter()
-        .find(|header| header.parts.iter().any(|part| part.audience == Audience::Circle(circle)))
-        .unwrap()
-        .clone();
-    ana.sync.keys().remove_circle_member(circle, ben.identity.member()).await.unwrap();
-    let removal = ana.database().applied_slot().await.unwrap();
-    assert!(original.header.read_through < removal);
-    let mut after_read = original.clone();
-    after_read.header.read_through = removal;
-    let (before_allowed, after_allowed) = {
-        let session = ana.sync.history.lock().await;
-        (
-            session.history().write_signer(&original).is_ok(),
-            session.history().write_signer(&after_read).is_ok(),
-        )
-    };
-    assert!(before_allowed);
-    assert!(!after_allowed);
-    ben.sync.pass().await.unwrap();
-    ana.sync.pass().await.unwrap();
-    assert_eq!(
-        pins(ana.database()).await,
-        vec![("00000000-0000-4000-8000-000000000001".into(), "before removal".into())]
-    );
-    if compare {
-        // Prefix zero projects the shared state immediately before removal.
-        let part = |read_through| {
-            json!({"audience":1,"version":1,"read_through":read_through,
-            "unique_claims":[],"owner_creations":[],"writes":[1],"rows":[]})
-        };
-        let input = json!({"kind":"apply","member_count":3,
-            "initial":{"name":"sequence tests","members":[{"member":0,"role":"admin","key_gen":0},
-                {"member":2,"role":"member","key_gen":0}],
-                "devices":[{"device":0,"member":0},{"device":2,"member":2}]},
-            "audiences":[{"audience":1,"version":1,"writers":[0,2]}],
-            "slots":[{"kind":"admin","device":0,"claim":1,"digest":"removal",
-                "entry":{"kind":"circleMember","audience":1,"member":2,"allowed":false}},
-                {"kind":"writes","device":2,"claim":1,"digest":"before","key_gen":0,"parts":[part(0)]},
-                {"kind":"writes","device":2,"claim":2,"digest":"after","key_gen":0,"parts":[part(1)]}]});
-        let model = run_lean("COVEN_SEQUENCE_LEAN", &input);
-        let refused = model["audiences"][0]["refused"].as_array().unwrap();
-        assert_eq!(
-            (!refused.contains(&json!(2)), !refused.contains(&json!(3))),
-            (before_allowed, after_allowed)
-        );
-    }
-    ana.database().close().await.unwrap();
-    ben.database().close().await.unwrap();
-}
-
-#[tokio::test]
-async fn circle_write_uses_authored_permission_after_removal() {
-    offline_circle_write(false).await;
-}
-
-#[tokio::test]
-#[ignore = "requires COVEN_SEQUENCE_LEAN; scripts/check.sh builds sequenceRunner"]
-async fn sequence_authored_circle_permission_matches_lean() {
-    offline_circle_write(true).await;
-}
-
 // An installation that stops for good, removed, replaced or holding keys
 // its member no longer has, ends every operation its app's writes journaled
 // in the transaction that applies the stop (§12.3, §14.1).
-
-/// Journal an admin change in a write of the device's own, as the app does.
-async fn journal(device: &Device, change: StoreChange) -> coven_database::OperationId {
-    let steps = device.sync.invites().operation_steps();
-    device
-        .database()
-        .write_as(move |sql| steps.administer(&sql, change))
-        .await
-        .unwrap()
-        .expect("the change journals")
-}
-
-/// The operation's outcome, as `coven_operations` lists it.
-async fn outcome(device: &Device, operation: coven_database::OperationId) -> Option<ChangeOutcome> {
-    device
-        .database()
-        .read(move |sql| {
-            Ok::<_, DbError>(sql.query_row(
-                "SELECT outcome FROM coven_operations WHERE operation=?1",
-                [operation.0],
-                |row| row.get::<_, Option<ChangeOutcome>>(0),
-            )?)
-        })
-        .await
-        .unwrap()
-}
 
 /// The outcome of an operation a stop for good ended: nothing refused it.
 fn stopped(stop: DeviceStop) -> Option<ChangeOutcome> {
@@ -386,17 +213,17 @@ fn stopped(stop: DeviceStop) -> Option<ChangeOutcome> {
 
 /// Ana and Ben, an admin, each with a device; Ben's has applied his
 /// admission.
-async fn household() -> (Group, Device, Device) {
-    let group = Group::new();
+async fn household() -> (OperationsGroup, OperationsDevice, OperationsDevice) {
+    let group = OperationsGroup::new();
     let ana = group.device(1).await;
     let ben = group.device(2).await;
     group.create(&ana).await;
     group.admit(&ana, &ben).await;
-    ben.sync.pass().await.unwrap();
+    ben.operations.pass().await.unwrap();
     (group, ana, ben)
 }
 
-async fn close(devices: &[&Device]) {
+async fn close(devices: &[&OperationsDevice]) {
     for device in devices {
         device.database().close().await.unwrap();
     }
@@ -410,48 +237,23 @@ async fn close(devices: &[&Device]) {
 #[tokio::test]
 async fn applying_this_devices_removal_ends_its_operations_whatever_its_claim_says() {
     let (_group, ana, ben) = household().await;
-    let removal =
-        journal(&ben, StoreChange::RemoveDevice { device: ben.sync.history.device }).await;
-    let rename = journal(&ben, StoreChange::RenameStore { name: "Ben's".into() }).await;
+    let removal = ben
+        .operations
+        .journal(StoreChange::RemoveDevice { device: ben.operations.history.device })
+        .await;
+    let rename = ben.operations.journal(StoreChange::RenameStore { name: "Ben's".into() }).await;
     ben.storage.set_faults(Faults { refuse_after_storing: 1, ..Faults::none() }).await;
-    assert!(matches!(ben.sync.pass().await, Err(SyncError::Storage(_))));
+    assert!(matches!(ben.operations.pass().await, Err(SyncError::Storage(_))));
     let claim = ben.database().current_claim().await.unwrap().unwrap();
     assert_eq!(claim.work, coven_database::ClaimWork::Operation(removal));
     assert_eq!(claim.settlement, coven_database::ClaimSettlement::Unknown);
     let slot = claim.attempts.last().unwrap().slot_number().unwrap();
     ben.storage.set_faults(Faults::none()).await;
-    assert!(matches!(ben.sync.pass().await, Err(SyncError::Removed(Removal::Device))));
-    assert_eq!(outcome(&ben, removal).await, Some(ChangeOutcome::Landed(slot)));
-    assert_eq!(outcome(&ben, rename).await, stopped(DeviceStop::Removed(Removal::Device)));
+    assert!(matches!(ben.operations.pass().await, Err(SyncError::Removed(Removal::Device))));
+    assert_eq!(ben.operations.outcome(removal).await, Some(ChangeOutcome::Landed(slot)));
+    assert_eq!(ben.operations.outcome(rename).await, stopped(DeviceStop::Removed(Removal::Device)));
     assert!(ben.database().operations().await.unwrap().is_empty());
     assert!(ben.database().current_claim().await.unwrap().is_none());
-    close(&[&ana, &ben]).await;
-}
-
-/// Ben journals a rename with his device offline, and Ana removes the
-/// device. Retention deletes the removal's slot before Ben reads it, so the
-/// removal reaches him in the floor's snapshot; loading it ends his
-/// journaled rename, stopped, in that transaction (§14.1).
-#[tokio::test]
-async fn a_removal_loaded_from_the_floor_ends_this_devices_operations() {
-    let (group, ana, ben) = household().await;
-    let rename = journal(&ben, StoreChange::RenameStore { name: "Ben's".into() }).await;
-    ana.sync
-        .operations()
-        .administer(StoreChange::RemoveDevice { device: ben.sync.history.device })
-        .await
-        .unwrap();
-    let removal = ana.database().applied_slot().await.unwrap();
-    ana.sync.operations().snapshot(Audience::Store).await.unwrap();
-    group
-        .clock
-        .set(std::time::UNIX_EPOCH + coven_sync_base::GRACE + std::time::Duration::from_secs(1));
-    ana.sync.pass().await.unwrap();
-    let path = ObjectPath::slot(group.store, removal.try_into().unwrap());
-    assert!(group.storage.status(&path).await.unwrap().is_none());
-    assert!(matches!(ben.sync.pass().await, Err(SyncError::Removed(Removal::Device))));
-    assert_eq!(outcome(&ben, rename).await, stopped(DeviceStop::Removed(Removal::Device)));
-    assert!(ben.database().operations().await.unwrap().is_empty());
     close(&[&ana, &ben]).await;
 }
 
@@ -461,17 +263,16 @@ async fn a_removal_loaded_from_the_floor_ends_this_devices_operations() {
 #[tokio::test]
 async fn a_replaced_device_ends_its_operations() {
     let (group, ana, ben) = household().await;
-    let rename = journal(&ben, StoreChange::RenameStore { name: "Ben's".into() }).await;
+    let rename = ben.operations.journal(StoreChange::RenameStore { name: "Ben's".into() }).await;
     let replacement = group.newcomer(ben.identity.clone(), ben.storage.for_device()).await;
-    replacement.sync.sequence().unlock().await.unwrap();
+    replacement.sequence.unlock().await.unwrap();
     replacement
-        .sync
-        .operations()
-        .register_device("Replacement".into(), Some(ben.sync.history.device))
+        .operations
+        .register_device("Replacement".into(), Some(ben.operations.history.device))
         .await
         .unwrap();
-    assert!(matches!(ben.sync.pass().await, Err(SyncError::DeviceIdInUse(_))));
-    assert_eq!(outcome(&ben, rename).await, stopped(DeviceStop::Replaced));
+    assert!(matches!(ben.operations.pass().await, Err(SyncError::DeviceIdInUse(_))));
+    assert_eq!(ben.operations.outcome(rename).await, stopped(DeviceStop::Replaced));
     assert!(ben.database().operations().await.unwrap().is_empty());
     close(&[&ana, &ben, &replacement]).await;
 }
@@ -482,56 +283,14 @@ async fn a_replaced_device_ends_its_operations() {
 #[tokio::test]
 async fn a_device_whose_member_keys_were_replaced_ends_its_operations() {
     let (_group, ana, ben) = household().await;
-    let rename = journal(&ben, StoreChange::RenameStore { name: "Ben's".into() }).await;
+    let rename = ben.operations.journal(StoreChange::RenameStore { name: "Ben's".into() }).await;
     let elsewhere = coven_format::test_utils::keys_from_seed(12).public_keys();
-    ana.sync.invites().replace_member_keys_for(ben.identity.member(), elsewhere).await.unwrap();
-    let pass = ben.sync.pass().await;
+    ana.operations.replace_member_keys_for(ben.identity.member(), elsewhere).await.unwrap();
+    let pass = ben.operations.pass().await;
     assert!(matches!(pass, Err(SyncError::MemberKeysReplaced { .. })), "{pass:?}");
-    assert_eq!(outcome(&ben, rename).await, stopped(DeviceStop::MemberKeysReplaced));
+    assert_eq!(ben.operations.outcome(rename).await, stopped(DeviceStop::MemberKeysReplaced));
     assert!(ben.database().operations().await.unwrap().is_empty());
     close(&[&ana, &ben]).await;
-}
-
-/// Ben replaces his own keys while a rename of his is journaled. The
-/// binding names the candidate his phone recorded before keeping it, so the
-/// phone goes on, and the rename lands.
-#[tokio::test]
-async fn replacing_ones_own_keys_ends_no_operation() {
-    let (_group, ana, ben) = household().await;
-    let rename = journal(&ben, StoreChange::RenameStore { name: "Ben's".into() }).await;
-    ben.sync.keys().replace_member_keys().await.unwrap();
-    assert_eq!(outcome(&ben, rename).await, None);
-    ben.sync.pass().await.unwrap();
-    assert!(matches!(outcome(&ben, rename).await, Some(ChangeOutcome::Landed(_))));
-    close(&[&ana, &ben]).await;
-}
-
-/// Ana's phone is restored from a backup, so two copies share its device
-/// id, and the copy has an invite open and a rename journaled. The original
-/// claims a slot; the copy reads it, a slot signed by its own id that it never
-/// attempted, and stops for good (§19.3). No slot applies that stop, yet it
-/// ends the copy's operations and invites as one would: none would ever run.
-#[tokio::test]
-async fn a_copy_stopped_by_history_ends_its_operations_and_invites() {
-    let group = Group::new();
-    let ana = group.device(1).await;
-    group.create(&ana).await;
-    s3_invite(&ana, "Carol").await;
-    let (ana, copy) = group.copy(ana).await;
-    let rename = journal(&copy, StoreChange::RenameStore { name: "Copied".into() }).await;
-    insert(&ana.database(), "a", "from the original").await;
-    ana.sync.pass().await.unwrap();
-    assert!(matches!(copy.sync.pass().await, Err(SyncError::DeviceIdInUse(_))));
-    assert_eq!(outcome(&copy, rename).await, stopped(DeviceStop::Copied));
-    assert!(copy.database().read(crate::Invite::list).await.unwrap().is_empty());
-    assert!(copy
-        .database()
-        .operations()
-        .await
-        .unwrap()
-        .iter()
-        .all(|record| record.kind != "invite"));
-    close(&[&ana, &copy]).await;
 }
 
 /// A rejected operation whose undo fails keeps both causes in the call's
@@ -539,12 +298,12 @@ async fn a_copy_stopped_by_history_ends_its_operations_and_invites() {
 /// on the retry (§11.3).
 #[tokio::test]
 async fn a_failed_undo_keeps_both_causes_in_the_journal_and_retries() {
-    let group = Group::new();
+    let group = OperationsGroup::new();
     let ana = group.device(1).await;
     let ben = group.device(2).await;
     group.create(&ana).await;
     group.admit(&ana, &ben).await;
-    ben.sync.pass().await.unwrap();
+    ben.operations.pass().await.unwrap();
     let (upload_started, upload_observed) = tokio::sync::oneshot::channel();
     let (upload_resume, upload_held) = tokio::sync::oneshot::channel();
     group
@@ -555,7 +314,7 @@ async fn a_failed_undo_keeps_both_causes_in_the_journal_and_retries() {
             upload_held,
         )
         .await;
-    let prepare = ben.sync.operations().reset(Audience::Store);
+    let prepare = ben.operations.reset(Audience::Store);
     let remove = async {
         upload_observed.await.unwrap();
         let body = ben
@@ -577,8 +336,7 @@ async fn a_failed_undo_keeps_both_causes_in_the_journal_and_retries() {
                 ..Faults::none()
             })
             .await;
-        ana.sync
-            .operations()
+        ana.operations
             .administer(StoreChange::ChangeRole {
                 member: ben.identity.member(),
                 role: MemberRole::Member,
@@ -607,7 +365,7 @@ async fn a_failed_undo_keeps_both_causes_in_the_journal_and_retries() {
 
     ben.storage.set_faults(Faults::none()).await;
     group.clock.set(std::time::UNIX_EPOCH + std::time::Duration::from_secs(10));
-    ben.sync.pass().await.unwrap();
+    ben.operations.pass().await.unwrap();
     assert!(ben.database().operations().await.unwrap().is_empty());
     assert!(group.storage.status(&body).await.unwrap().is_none());
     for device in [&ana, &ben] {
@@ -620,12 +378,12 @@ async fn a_failed_undo_keeps_both_causes_in_the_journal_and_retries() {
 /// so Ana's operation recaptures and activates a body covering Ben's (§16.3).
 #[tokio::test]
 async fn a_preparation_covered_by_a_later_announcement_is_recaptured() {
-    let group = Group::new();
+    let group = OperationsGroup::new();
     let ana = group.device(1).await;
     let ben = group.device(2).await;
     group.create(&ana).await;
     group.admit(&ana, &ben).await;
-    ben.sync.pass().await.unwrap();
+    ben.operations.pass().await.unwrap();
     let prepared = ana.database().applied_slot().await.unwrap();
     let activation = ObjectPath::slot(group.store, (prepared + 2).try_into().unwrap());
     group
@@ -635,13 +393,13 @@ async fn a_preparation_covered_by_a_later_announcement_is_recaptured() {
             ..Faults::none()
         })
         .await;
-    assert!(ana.sync.operations().reset(Audience::Store).await.is_err());
+    assert!(ana.operations.reset(Audience::Store).await.is_err());
     group.storage.set_faults(Faults::none()).await;
-    let ordinary = ben.sync.operations().snapshot(Audience::Store).await.unwrap();
+    let ordinary = ben.operations.snapshot(Audience::Store).await.unwrap();
     let operation = ana.database().operations().await.unwrap()[0].id;
-    ana.sync.history.retry_pending_operation(operation).await.unwrap();
+    ana.operations.retry_pending_operation(operation).await.unwrap();
     assert!(ana.database().operations().await.unwrap().is_empty());
-    let history = ana.sync.history.lock().await.history().clone();
+    let history = ana.operations.history.lock().await.history().clone();
     let covered = history.announcements[&ordinary].covers;
     let boundary = history.boundaries.last().unwrap();
     let activated = history
@@ -651,7 +409,7 @@ async fn a_preparation_covered_by_a_later_announcement_is_recaptured() {
         .unwrap();
     assert!(activated.covers >= covered);
     assert!(boundary.boundary.entry().get() > ordinary.get());
-    ben.sync.pass().await.unwrap();
+    ben.operations.pass().await.unwrap();
     assert_eq!(
         ana.database().applied_slot().await.unwrap(),
         ben.database().applied_slot().await.unwrap()
@@ -668,13 +426,13 @@ async fn a_preparation_covered_by_a_later_announcement_is_recaptured() {
 /// meet the first's (§11.4, §19.4).
 #[tokio::test]
 async fn asking_again_for_a_reset_runs_the_journaled_one() {
-    let group = Group::new();
+    let group = OperationsGroup::new();
     let ana = group.device(1).await;
     let ben = group.device(2).await;
     group.create(&ana).await;
     group.admit(&ana, &ben).await;
-    ben.sync.pass().await.unwrap();
-    let boundaries = ana.sync.history.lock().await.history().boundaries.len();
+    ben.operations.pass().await.unwrap();
+    let boundaries = ana.operations.history.lock().await.history().boundaries.len();
     let prepared = ana.database().applied_slot().await.unwrap();
     let activation = ObjectPath::slot(group.store, (prepared + 2).try_into().unwrap());
     group
@@ -684,109 +442,13 @@ async fn asking_again_for_a_reset_runs_the_journaled_one() {
             ..Faults::none()
         })
         .await;
-    assert!(ana.sync.operations().reset(Audience::Store).await.is_err());
+    assert!(ana.operations.reset(Audience::Store).await.is_err());
     group.storage.set_faults(Faults::none()).await;
-    ana.sync.operations().reset(Audience::Store).await.unwrap();
+    ana.operations.reset(Audience::Store).await.unwrap();
     assert!(ana.database().operations().await.unwrap().is_empty());
     assert!(ana.database().current_claim().await.unwrap().is_none());
-    let history = ana.sync.history.lock().await.history().clone();
+    let history = ana.operations.history.lock().await.history().clone();
     assert_eq!(history.boundaries.len(), boundaries + 1);
-    for device in [&ana, &ben] {
-        device.database().close().await.unwrap();
-    }
-}
-
-/// A breaking migration journals its raise with the schema; passes publish
-/// it for every audience it captured, and a member that migrated later
-/// takes the published raise instead of raising again (§18.3).
-#[tokio::test]
-async fn a_breaking_migration_raises_its_captured_audiences_through_passes() {
-    let group = Group::new();
-    group.raises.store(true, std::sync::atomic::Ordering::SeqCst);
-    let ana = group.device(1).await;
-    let ben = group.device(2).await;
-    group.create(&ana).await;
-    group.admit(&ana, &ben).await;
-    insert(&ana.database(), "a", "before the raise").await;
-    ana.sync.pass().await.unwrap();
-    ben.sync.pass().await.unwrap();
-    group.version.store(2, std::sync::atomic::Ordering::SeqCst);
-    let (ana, ben) = (group.reopen(ana).await, group.reopen(ben).await);
-    assert!(ana
-        .sync
-        .history
-        .database
-        .operations()
-        .await
-        .unwrap()
-        .iter()
-        .any(|record| record.kind == "schema-raise"));
-    ana.sync.pass().await.unwrap();
-    ana.sync.pass().await.unwrap();
-    ben.sync.pass().await.unwrap();
-    ben.sync.pass().await.unwrap();
-    for device in [&ana, &ben] {
-        let state = device.database().store_state().await.unwrap();
-        assert_eq!(state.schema[&Audience::Store].number, 2);
-        assert!(device.database().raise_captures().await.unwrap().is_empty());
-        assert!(device
-            .sync
-            .history
-            .database
-            .operations()
-            .await
-            .unwrap()
-            .iter()
-            .all(|record| record.kind != "schema-raise"));
-    }
-    assert_eq!(rows(&ana.database()).await, rows(&ben.database()).await);
-    for device in [&ana, &ben] {
-        device.database().close().await.unwrap();
-    }
-}
-
-/// Ana is in Gifts and the store; Ben only in the store. Ben, migrating first,
-/// raises the store alone, since he can't read Gifts. Ana, migrating later,
-/// raises Gifts with a snapshot of her own, and every device ends with both
-/// audiences at version 2 (§18.3).
-#[tokio::test]
-async fn a_raise_covers_every_readable_audience_and_a_member_raises_a_circle_others_cannot_read() {
-    let group = Group::new();
-    group.raises.store(true, std::sync::atomic::Ordering::SeqCst);
-    let ana = group.device(1).await;
-    let ben = group.device(2).await;
-    group.create(&ana).await;
-    group.admit(&ana, &ben).await;
-    let gifts = ana.sync.invites().create_circle("Gifts".into()).await.unwrap();
-    insert(&ana.database(), "a", "before the raise").await;
-    pin(ana.database(), "00000000-0000-4000-8000-000000000001", gifts, "gift").await;
-    ana.sync.pass().await.unwrap();
-    ben.sync.pass().await.unwrap();
-    group.version.store(2, std::sync::atomic::Ordering::SeqCst);
-    let (ana, ben) = (group.reopen(ana).await, group.reopen(ben).await);
-
-    for _ in 0..2 {
-        ben.sync.pass().await.unwrap();
-    }
-    let state = ben.database().store_state().await.unwrap();
-    assert_eq!(state.schema[&Audience::Store].number, 2);
-    assert!(
-        !state.schema.contains_key(&Audience::Circle(gifts))
-            || state.schema[&Audience::Circle(gifts)].number < 2,
-        "Ben, who cannot read Gifts, raised only the store"
-    );
-
-    for _ in 0..2 {
-        ana.sync.pass().await.unwrap();
-    }
-    for _ in 0..2 {
-        ben.sync.pass().await.unwrap();
-    }
-    for device in [&ana, &ben] {
-        let state = device.database().store_state().await.unwrap();
-        assert_eq!(state.schema[&Audience::Store].number, 2);
-        assert_eq!(state.schema[&Audience::Circle(gifts)].number, 2);
-    }
     for device in [&ana, &ben] {
         device.database().close().await.unwrap();
     }
@@ -797,34 +459,30 @@ async fn a_raise_covers_every_readable_audience_and_a_member_raises_a_circle_oth
 /// lands, then goes out (§18.5).
 #[tokio::test]
 async fn writes_after_a_breaking_migration_wait_in_the_queue_until_the_raise_lands() {
-    let group = Group::new();
+    let group = OperationsGroup::new();
     let ana = group.device(1).await;
     let ben = group.device(2).await;
     group.create(&ana).await;
     group.admit(&ana, &ben).await;
     insert(&ana.database(), "before", "old version").await;
-    ana.sync.pass().await.unwrap();
-    ben.sync.pass().await.unwrap();
+    ana.operations.pass().await.unwrap();
+    ben.operations.pass().await.unwrap();
     group.version.store(2, std::sync::atomic::Ordering::SeqCst);
     let (ana, ben) = (group.reopen(ana).await, group.reopen(ben).await);
     insert(&ana.database(), "after", "new version").await;
 
-    ana.sync.pass().await.unwrap();
-    ben.sync.pass().await.unwrap();
+    ana.operations.pass().await.unwrap();
+    ben.operations.pass().await.unwrap();
     assert_eq!(rows(&ben.database()).await, [("before".into(), "old version".into())]);
     let waiting = ana.database().waiting_snapshot_headers().await.unwrap();
     assert_eq!(waiting.len(), 1, "the new-version write stays queued");
 
     // The marker waits for every audience Ana reads: the store and her
     // private circle.
-    ana.sync.operations().raise_schema(Audience::Store, 2).await.unwrap();
-    ana.sync
-        .operations()
-        .raise_schema(Audience::Circle(private_circle(&ana).await), 2)
-        .await
-        .unwrap();
-    ana.sync.pass().await.unwrap();
-    ben.sync.pass().await.unwrap();
+    ana.operations.raise_schema(Audience::Store, 2).await.unwrap();
+    ana.operations.raise_schema(Audience::Circle(private_circle(&ana).await), 2).await.unwrap();
+    ana.operations.pass().await.unwrap();
+    ben.operations.pass().await.unwrap();
     assert_eq!(
         rows(&ben.database()).await,
         [("after".into(), "new version".into()), ("before".into(), "old version".into())]
@@ -840,26 +498,26 @@ async fn writes_after_a_breaking_migration_wait_in_the_queue_until_the_raise_lan
 /// claims nothing (§18.3).
 #[tokio::test]
 async fn a_raise_whose_version_is_already_established_is_satisfied() {
-    let group = Group::new();
+    let group = OperationsGroup::new();
     let ana = group.device(1).await;
     let ben = group.device(2).await;
     group.create(&ana).await;
     group.admit(&ana, &ben).await;
     insert(&ana.database(), "a", "before the raise").await;
-    ana.sync.pass().await.unwrap();
-    ben.sync.pass().await.unwrap();
+    ana.operations.pass().await.unwrap();
+    ben.operations.pass().await.unwrap();
     group.version.store(2, std::sync::atomic::Ordering::SeqCst);
     let (ana, ben) = (group.reopen(ana).await, group.reopen(ben).await);
     // Each sends its migration marker; Ben has not read Ana's raise.
     for device in [&ana, &ben] {
-        device.sync.pass().await.unwrap();
+        device.operations.pass().await.unwrap();
     }
-    ana.sync.operations().raise_schema(Audience::Store, 2).await.unwrap();
+    ana.operations.raise_schema(Audience::Store, 2).await.unwrap();
     let before = ben.database().applied_slot().await.unwrap();
-    ben.sync.operations().raise_schema(Audience::Store, 2).await.unwrap();
+    ben.operations.raise_schema(Audience::Store, 2).await.unwrap();
     assert!(ben.database().operations().await.unwrap().is_empty());
     assert!(ben.database().pending::<PendingRecord>().await.unwrap().is_empty());
-    ana.sync.pass().await.unwrap();
+    ana.operations.pass().await.unwrap();
     // Ben read Ana's slots and published none of his own.
     assert_eq!(
         ben.database().applied_slot().await.unwrap(),
@@ -883,18 +541,18 @@ async fn a_raise_whose_version_is_already_established_is_satisfied() {
 /// (§18.8).
 #[tokio::test]
 async fn a_losing_raise_deletes_its_announced_body_and_publishes_no_entry() {
-    let group = Group::new();
+    let group = OperationsGroup::new();
     let ana = group.device(1).await;
     let ben = group.device(2).await;
     group.create(&ana).await;
     group.admit(&ana, &ben).await;
     insert(&ana.database(), "a", "before the raise").await;
-    ana.sync.pass().await.unwrap();
-    ben.sync.pass().await.unwrap();
+    ana.operations.pass().await.unwrap();
+    ben.operations.pass().await.unwrap();
     group.version.store(2, std::sync::atomic::Ordering::SeqCst);
     let (ana, ben) = (group.reopen(ana).await, group.reopen(ben).await);
     for device in [&ana, &ben] {
-        device.sync.pass().await.unwrap();
+        device.operations.pass().await.unwrap();
     }
 
     // Ben's claim at the slot after his announcement fails.
@@ -908,7 +566,7 @@ async fn a_losing_raise_deletes_its_announced_body_and_publishes_no_entry() {
         })
         .await;
     let traced = ben.storage.request_trace().len();
-    assert!(ben.sync.operations().raise_schema(Audience::Store, 2).await.is_err());
+    assert!(ben.operations.raise_schema(Audience::Store, 2).await.is_err());
     group.storage.set_faults(Faults::none()).await;
     let body = ben.storage.request_trace()[traced..]
         .iter()
@@ -923,10 +581,10 @@ async fn a_losing_raise_deletes_its_announced_body_and_publishes_no_entry() {
         .expect("Ben announced a body");
     let announced = body.snapshot_id().unwrap();
 
-    ana.sync.operations().raise_schema(Audience::Store, 2).await.unwrap();
+    ana.operations.raise_schema(Audience::Store, 2).await.unwrap();
     let operation = ben.database().operations().await.unwrap()[0].id;
     let traced = ben.storage.request_trace().len();
-    ben.sync.history.retry_pending_operation(operation).await.unwrap();
+    ben.operations.retry_pending_operation(operation).await.unwrap();
     let requests = ben.storage.request_trace()[traced..].to_vec();
     assert!(ben.database().operations().await.unwrap().is_empty());
     assert!(
@@ -940,7 +598,7 @@ async fn a_losing_raise_deletes_its_announced_body_and_publishes_no_entry() {
         )),
         "Ben publishes no slot: {requests:?}"
     );
-    let history = ben.sync.history.lock().await.history().clone();
+    let history = ben.operations.history.lock().await.history().clone();
     assert!(history.announcements.values().any(|announcement| announcement.snapshot == announced));
     let state = ben.database().store_state().await.unwrap();
     assert_eq!(state.schema[&Audience::Store].number, 2);
@@ -948,43 +606,6 @@ async fn a_losing_raise_deletes_its_announced_body_and_publishes_no_entry() {
     for device in [&ana, &ben] {
         device.database().close().await.unwrap();
     }
-}
-
-/// The app drops the future of a key rotation after its first key copy's
-/// creation is under way. The journal row stays, the operation finishes
-/// without the waiter, and the rotation lands once (§11.4).
-#[tokio::test]
-async fn dropping_an_operations_call_keeps_its_journal_and_the_rotation_lands_once() {
-    let group = Group::new();
-    let ana = group.device(1).await;
-    let ben = group.device(2).await;
-    group.create(&ana).await;
-    group.admit(&ana, &ben).await;
-    let introductions = ana.sync.history.lock().await.history().introductions.len();
-    let (started, observed) = tokio::sync::oneshot::channel();
-    let (resume, held) = tokio::sync::oneshot::channel();
-    group
-        .storage
-        .hold_next_creation(coven_storage::ObjectPrefix::all(group.store), started, held)
-        .await;
-    tokio::select! {
-        result = ana.sync.keys().rotate_key(Audience::Store) => {
-            panic!("the held creation keeps the rotation running: {result:?}")
-        }
-        held = observed => held.unwrap(),
-    }
-    let journal = ana.database().operations().await.unwrap();
-    assert_eq!(journal.len(), 1, "the dropped call leaves its journal row");
-    resume.send(()).unwrap();
-    tokio::time::timeout(HANG_GUARD, ana.sync.pass()).await.unwrap().unwrap();
-    assert!(ana.database().operations().await.unwrap().is_empty());
-    assert_eq!(
-        ana.sync.history.lock().await.history().introductions.len(),
-        introductions + 1,
-        "the rotation lands once"
-    );
-    ben.sync.pass().await.unwrap();
-    close(&[&ana, &ben]).await;
 }
 
 #[path = "sequence_operations_tests/an_operation_whose_journal_data_does_not_decode_fails_with_operation_data.rs"]

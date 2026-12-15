@@ -362,7 +362,7 @@ async fn a_captured_floor_body_counts_until_its_write_deletes_it() {
     ana.sync.operations().snapshot(coven_merge::Audience::Store).await.unwrap();
     ana.sync.pass().await.unwrap();
     ana.sync.operations().snapshot(coven_merge::Audience::Store).await.unwrap();
-    assert_eq!(captured_bytes(&ana).await, 0);
+    assert_eq!(captured_bytes(ana.database()).await, 0);
     ana.storage.set_faults(Faults { drop_part: true, ..Faults::none() }).await;
     ana.sync.pass().await.unwrap();
     let records = ana.database().operations().await.unwrap();
@@ -371,7 +371,7 @@ async fn a_captured_floor_body_counts_until_its_write_deletes_it() {
     else {
         panic!("upload lost its artifact");
     };
-    assert_eq!(captured_bytes(&ana).await, i64::try_from(artifact.size).unwrap());
+    assert_eq!(captured_bytes(ana.database()).await, i64::try_from(artifact.size).unwrap());
     ana.storage.set_faults(Faults::none()).await;
     ana.sync.history.retry_pending_operation(record.id).await.unwrap();
     assert!(ana
@@ -381,6 +381,6 @@ async fn a_captured_floor_body_counts_until_its_write_deletes_it() {
         .unwrap()
         .open_reader()
         .is_err());
-    assert_eq!(captured_bytes(&ana).await, 0);
+    assert_eq!(captured_bytes(ana.database()).await, 0);
     ana.database().close().await.unwrap();
 }
