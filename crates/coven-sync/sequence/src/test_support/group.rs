@@ -394,18 +394,7 @@ impl Device {
 
     /// The floor storage holds, which must exist.
     pub async fn stored_floor(&self) -> coven_sync_objects::floor_object::FloorObject {
-        let mut ring = self.ring();
-        coven_sync_objects::floor_object::FloorObject::read(
-            self.database(),
-            self.sync.history.storage.as_ref(),
-            &coven_storage::ObjectPath::floor(self.sync.history.store()),
-            None,
-            &mut ring,
-            &self.identity,
-        )
-        .await
-        .unwrap()
-        .unwrap()
+        self.sync.history.stored_floor(&self.identity).await
     }
 }
 
@@ -671,22 +660,5 @@ pub fn refuse_snapshots(
     device: &Device,
     audiences: &[coven_merge::Audience],
 ) -> coven_storage::test_utils::Faults {
-    let refused: std::collections::BTreeMap<_, _> = audiences
-        .iter()
-        .flat_map(|audience| {
-            (1..=8).map(move |number| {
-                let path = coven_storage::ObjectPath::snapshot(
-                    group.store,
-                    audience.clone(),
-                    device.device_id(),
-                    std::num::NonZeroU64::new(number).unwrap(),
-                );
-                (path, (coven_storage::StorageFailure::Network, 503))
-            })
-        })
-        .collect();
-    coven_storage::test_utils::Faults {
-        create_failures: refused,
-        ..coven_storage::test_utils::Faults::none()
-    }
+    super::history::refuse_snapshots(group.store, device.device_id(), audiences)
 }

@@ -185,6 +185,25 @@ impl HistoryDevice {
 }
 
 impl SequenceHistory {
+    /// The floor storage holds, which must exist.
+    pub(crate) async fn stored_floor(
+        &self,
+        identity: &MemberIdentity,
+    ) -> coven_sync_objects::floor_object::FloorObject {
+        let mut ring = self.keys.read().unwrap().unwrap();
+        coven_sync_objects::floor_object::FloorObject::read(
+            &self.database,
+            self.storage.as_ref(),
+            &coven_storage::ObjectPath::floor(self.store()),
+            None,
+            &mut ring,
+            identity,
+        )
+        .await
+        .unwrap()
+        .unwrap()
+    }
+
     /// `SequenceSync::pass` through this part.
     #[cfg(test)]
     pub(crate) async fn pass(&self) -> Result<SequenceStatus, SyncError> {
@@ -596,6 +615,33 @@ impl HistoryGroup {
     pub async fn create(&self, device: &HistoryDevice) {
         device.decide_creation("sequence tests", "Ana", vec![], &self.ring).await.unwrap();
         self.plant_slot_1(device).await;
+    }
+}
+
+/// Faults refusing every snapshot `device` would create in `store`
+/// of `audiences`.
+pub fn refuse_snapshots(
+    store: StoreId,
+    device: coven_foundation::id_source::DeviceId,
+    audiences: &[coven_merge::Audience],
+) -> coven_storage::test_utils::Faults {
+    let refused: std::collections::BTreeMap<_, _> = audiences
+        .iter()
+        .flat_map(|audience| {
+            (1..=8).map(move |number| {
+                let path = ObjectPath::snapshot(
+                    store,
+                    audience.clone(),
+                    device,
+                    std::num::NonZeroU64::new(number).unwrap(),
+                );
+                (path, (StorageFailure::Network, 503))
+            })
+        })
+        .collect();
+    coven_storage::test_utils::Faults {
+        create_failures: refused,
+        ..coven_storage::test_utils::Faults::none()
     }
 }
 
