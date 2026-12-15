@@ -20,11 +20,7 @@ pub(crate) fn count(database: &StoreDatabase, table: &str) -> i64 {
     })
 }
 
-pub(crate) const NOTES: &str = "CREATE TABLE notes(id TEXT NOT NULL PRIMARY KEY, title TEXT NOT NULL, body TEXT NOT NULL DEFAULT ''); CREATE TABLE local_rows(id TEXT NOT NULL PRIMARY KEY);";
-
-pub(crate) fn notes() -> Vec<SyncedTable> {
-    vec![SyncedTable::new("notes", RowIdentity::SharedKey)]
-}
+pub(crate) use coven_database_transactions::test_support::{notes, NOTES};
 
 #[tokio::test]
 async fn an_unknown_circle_refuses_the_whole_local_write() {

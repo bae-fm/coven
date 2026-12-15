@@ -8,14 +8,11 @@ use crate::DatabaseBuilder;
 use coven_database_base::DbError;
 use coven_database_transactions::Migration;
 
-/// `store`'s builder with `notes()`, a migration for each text of `sql` and
-/// sync's computations, whose functions coven's setup lists.
-fn builder(store: &TestStore, sql: &[&'static str]) -> DatabaseBuilder {
-    let migrations = sql.iter().zip(1..).map(|(sql, version)| {
-        Migration::addition(version, ["one", "two", "three", "four"][version as usize - 1], sql)
-    });
+/// `store`'s builder with `notes()`, `NOTES` as its one migration and sync's
+/// computations, whose functions coven's setup lists.
+fn builder(store: &TestStore) -> DatabaseBuilder {
     store
-        .builder(crate::write::tests::notes(), migrations.collect())
+        .builder(crate::write::tests::notes(), vec![Migration::addition(1, "one", NOTES)])
         .sync_functions(sync_functions())
 }
 
@@ -25,8 +22,7 @@ fn builder(store: &TestStore, sql: &[&'static str]) -> DatabaseBuilder {
 #[tokio::test]
 async fn the_main_schema_stays_as_the_open_checked_it() {
     let store = TestStore::new();
-    let db =
-        builder(&store, &[NOTES]).compiled_schema(&[fingerprint(&[NOTES])]).open().await.unwrap();
+    let db = builder(&store).compiled_schema(&[fingerprint(&[NOTES])]).open().await.unwrap();
     let created = db.inspect_writer(|sql, _| sql.batch("CREATE TABLE late(id TEXT)"));
     match created.map_err(DbError::from) {
         Err(DbError::StatementForbidden { operation }) => {

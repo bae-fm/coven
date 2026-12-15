@@ -1,8 +1,5 @@
 //! Schema fixtures and crash checkpoints for tests of the production database.
 
-use coven_database_base::{RowIdentity, SyncedTable};
-use coven_database_transactions::Migration;
-
 #[path = "readable_objects.rs"]
 pub(crate) mod readable_objects;
 pub use coven_database_base::internal_schema::sync_status::{
@@ -129,15 +126,7 @@ pub async fn stage_plaintext(
     Ok(staging)
 }
 
-/// Declarations for a UUID-keyed notes table in the store audience.
-pub fn notes_tables() -> Vec<SyncedTable> {
-    vec![SyncedTable::new("notes", RowIdentity::IndependentUuid)]
-}
-
-/// The corresponding app migration sequence.
-pub fn notes_migrations() -> Vec<Migration> {
-    vec![Migration::addition(1, "notes", "CREATE TABLE notes (id TEXT NOT NULL PRIMARY KEY, title TEXT NOT NULL, body TEXT NOT NULL DEFAULT '')")]
-}
+pub use coven_database_transactions::test_support::{notes_migrations, notes_tables};
 
 /// Authorship of test writes, sealed and hashed with one fixed test key for
 /// every audience. It opens headers it sealed itself and checks no signature:

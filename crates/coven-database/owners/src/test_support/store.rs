@@ -149,12 +149,7 @@ impl TestStore {
     }
 }
 
-pub use coven_database_transactions::test_support::fingerprint;
-
-/// A row key as coven encodes a single text primary key (format.md D3).
-pub fn text_key(id: &str) -> Vec<u8> {
-    coven_format::key::encode_key(&[coven_format::value::Value::Text(id.into())]).unwrap()
-}
+pub use coven_database_transactions::test_support::{database_error, fingerprint, text_key};
 
 /// The store audience's row of `table` whose single text key is `id`.
 pub fn store_row(table: &str, id: &str) -> coven_merge::RowId {
@@ -217,14 +212,6 @@ impl Gate {
             entered.send(()).unwrap();
             released.recv_timeout(HANG_GUARD).unwrap();
         }
-    }
-}
-
-pub fn database_error(error: OpenError) -> DbError {
-    match error {
-        OpenError::Database(error) => error,
-        OpenError::Migration(coven_database_base::MigrationError::Failed { source, .. }) => *source,
-        error => panic!("expected database error, received {error:?}"),
     }
 }
 

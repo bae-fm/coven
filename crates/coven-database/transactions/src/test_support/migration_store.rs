@@ -11,11 +11,11 @@ use coven_database_base::store_call::{outside_store, StoreCall};
 use coven_database_base::store_failure::StoreHandle;
 use coven_database_base::{DbError, OpenError, OpenStep, SqliteSettings, SyncedTable};
 use coven_database_domains::sql::before_commit::BeforeCommits;
-use coven_database_domains::test_support::{AppStore, AppStoreSetup};
+use coven_database_domains::test_support::{store_id, AppStore, AppStoreSetup};
 use coven_database_domains::{SqlFunctions, SyncFunctions};
 use coven_foundation::clock::{ClockRef, SystemClock};
 use coven_foundation::files::{StoreDir, StoreDirAccess, StoreDirectories};
-use coven_foundation::id_source::{DeviceId, IdSource, SequentialIds, StoreId};
+use coven_foundation::id_source::{DeviceId, IdSource, SequentialIds};
 use coven_foundation::progress::{ProgressChannel, ProgressReport};
 use sqlive::{Database, Options};
 use std::path::PathBuf;
@@ -39,7 +39,7 @@ impl MigrationStore {
         // The id the owners' test stores draw first, so a store's folder
         // names match theirs.
         ids.new_id();
-        let id = StoreId(SequentialIds::new().new_id());
+        let id = store_id();
         let directory = layout.create_store_dir(id, &ids).unwrap();
         Self { directory, _temporary: temporary }
     }
