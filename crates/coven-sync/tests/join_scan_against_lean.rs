@@ -2,27 +2,21 @@
 //! retention deleted the slots below a floor and when storage refuses a read,
 //! against the Lean model's `JoinScan` (§13.2).
 #![cfg(feature = "test-utils")]
-use coven_format::admin::{MemberRole, StoreChange};
+use coven_format::admin::StoreChange;
 use coven_foundation::clock::FixedClock;
-use coven_foundation::files::StoreDirAccess;
 use coven_merge::Audience;
 use coven_storage::{
-    test_utils::MemoryStorage, CloudProvider, InviteStorage, ObjectPath, Storage, StorageFailure,
+    test_utils::MemoryStorage, CloudProvider, ObjectPath, Storage, StorageFailure,
 };
 use coven_sync::test_support::group::*;
-use coven_sync::{read_invite_code, InviteAccess, InviteLifetime, JoinOutcome, JoiningIdentity};
+use coven_sync::test_support::group_invites::{invite, join, Joining};
+use coven_sync::JoinOutcome;
 use coven_sync_base::test_support::{assert_lean_agrees, LeanCase};
 use coven_sync_objects::floor_object::FloorObject;
 use std::{
     sync::Arc,
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
-
-/// A joining device for an account invite, its request prepared and sent.
-struct Joining {
-    device: Device,
-    request: JoiningIdentity,
-}
 
 /// A group on Dropbox whose provider reads `provider`'s time and whose own
 /// clock reads `deleting`.
@@ -43,35 +37,8 @@ async fn waiting(group: &Group) -> (Device, Joining) {
     group.create(&ana).await;
     // The whole pass publishes the floor the scan checks against.
     ana.sync.pass().await.unwrap();
-    let invitation = ana
-        .sync
-        .invites()
-        .create_invite(
-            MemberRole::Member,
-            InviteAccess::ProviderAccount { email: "Carol@example.org".into() },
-            InviteLifetime::SevenDays,
-        )
-        .await
-        .unwrap();
-    let code = read_invite_code(invitation.shown_code()).unwrap();
-    let InviteStorage::Account(share) = InviteStorage::decode(code.storage.as_bytes()).unwrap()
-    else {
-        panic!("an account invite");
-    };
-    let (temp, directory) = group.directory();
-    let request = JoiningIdentity::prepare_for_test(
-        &directory,
-        &code,
-        directory.settings().unwrap().device_id,
-        "Carol's phone",
-        Some("Carol".into()),
-    )
-    .unwrap();
-    let storage = MemoryStorage::for_recipient(&group.storage, "carol@example.org").unwrap();
-    let device = group.open_with(temp, request.identity(), None, storage).await;
-    device.sync.invites().accept_join(&share).await.unwrap();
-    assert!(device.sync.invites().submit_join(&request).await.unwrap(), "the invite is open");
-    let mut carol = Joining { device, request };
+    let invite = invite(&ana).await;
+    let mut carol = join(group, &invite).await;
     assert_eq!(
         carol.device.sync.invites().join_outcome(&mut carol.request).await.unwrap(),
         JoinOutcome::Waiting

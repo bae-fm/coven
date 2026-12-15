@@ -1,12 +1,11 @@
 //! A joiner admitted soon after a snapshot starts from it, with no slot
 //! deleted and no grace passed (§16.4).
 #![cfg(feature = "test-utils")]
-use coven_format::admin::MemberRole;
-use coven_foundation::files::StoreDirAccess;
 use coven_merge::Audience;
-use coven_storage::{test_utils::MemoryStorage, InviteStorage, ObjectPath};
+use coven_storage::ObjectPath;
 use coven_sync::test_support::group::*;
-use coven_sync::{read_invite_code, InviteAccess, InviteLifetime, JoinOutcome, JoiningIdentity};
+use coven_sync::test_support::group_invites::{invite, join, Joining};
+use coven_sync::JoinOutcome;
 use coven_sync_objects::floor_object::FloorObject;
 
 /// A joiner admitted soon after a snapshot starts from it, with no slot
@@ -18,34 +17,8 @@ async fn an_admitted_joiner_starts_from_a_fresh_snapshot_without_waiting_for_gra
     let group = Group::shared();
     let ana = group.device(1).await;
     group.create(&ana).await;
-    let invitation = ana
-        .sync
-        .invites()
-        .create_invite(
-            MemberRole::Member,
-            InviteAccess::ProviderAccount { email: "Carol@example.org".into() },
-            InviteLifetime::SevenDays,
-        )
-        .await
-        .unwrap();
-    let code = read_invite_code(invitation.shown_code()).unwrap();
-    let InviteStorage::Account(share) = InviteStorage::decode(code.storage.as_bytes()).unwrap()
-    else {
-        panic!("an account invite");
-    };
-    let (temp, directory) = group.directory();
-    let mut request = JoiningIdentity::prepare_for_test(
-        &directory,
-        &code,
-        directory.settings().unwrap().device_id,
-        "Carol's phone",
-        Some("Carol".into()),
-    )
-    .unwrap();
-    let storage = MemoryStorage::for_recipient(&group.storage, "carol@example.org").unwrap();
-    let carol = group.open_with(temp, request.identity(), None, storage).await;
-    carol.sync.invites().accept_join(&share).await.unwrap();
-    assert!(carol.sync.invites().submit_join(&request).await.unwrap(), "the invite is open");
+    let invite = invite(&ana).await;
+    let Joining { device: carol, mut request } = join(&group, &invite).await;
     assert_eq!(
         carol.sync.invites().join_outcome(&mut request).await.unwrap(),
         JoinOutcome::Waiting
