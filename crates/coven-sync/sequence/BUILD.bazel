@@ -1,10 +1,10 @@
 # Written by coven's tools/bazel-build-gen/gen.py from the Cargo manifests; do not edit.
 
 load("//bazel:check_srcs.bzl", "check_srcs")
+load("//bazel:mac.bzl", "mac_build_test", "mac_rust_doc_test", "mac_rust_test")
 load("@bazel_skylib//rules:build_test.bzl", "build_test")
 load("@rules_rust//cargo:defs.bzl", "extract_cargo_lints")
 load("@rules_rust//rust:defs.bzl", "rust_doc", "rust_doc_test", "rust_library", "rust_test")
-load("//bazel:mac.bzl", "mac_build_test")
 
 package(default_visibility = ["//visibility:public"])
 
@@ -47,6 +47,7 @@ rust_library(
             "@crates//:futures-util-0.3.34",
             "@crates//:serde-1.0.230",
             "@crates//:serde_json-1.0.157",
+            "@crates//:tempfile-3.27.0",
             "@crates//:tokio-1.54.1",
             "@crates//:tracing-0.1.44",
             "@crates//:zeroize-1.9.0",
@@ -64,6 +65,7 @@ rust_library(
             "@crates_linux_x86_64//:futures-util-0.3.34",
             "@crates_linux_x86_64//:serde-1.0.230",
             "@crates_linux_x86_64//:serde_json-1.0.157",
+            "@crates_linux_x86_64//:tempfile-3.27.0",
             "@crates_linux_x86_64//:tokio-1.54.1",
             "@crates_linux_x86_64//:tracing-0.1.44",
             "@crates_linux_x86_64//:zeroize-1.9.0",
@@ -174,6 +176,144 @@ rust_doc_test(
         "//conditions:default": [],
     }),
     size = "medium",
+)
+
+rust_library(
+    name = "coven-sync-sequence_no_features",
+    crate_name = "coven_sync_sequence",
+    srcs = glob(["src/**/*.rs"]),
+    crate_root = "src/lib.rs",
+    edition = "2021",
+    version = "0.1.0",
+    rustc_env = {"CARGO_PKG_NAME": "coven-sync-sequence"},
+    rustc_flags = [],
+    crate_features = [],
+    deps = [
+        "//crates/coven-crypto:coven-crypto",
+        "//crates/coven-database:coven-database",
+        "//crates/coven-format:coven-format",
+        "//crates/coven-foundation:coven-foundation",
+        "//crates/coven-merge:coven-merge",
+        "//crates/coven-storage:coven-storage",
+        "//crates/coven-sync/base:coven-sync-base",
+        "//crates/coven-sync/files:coven-sync-files",
+        "//crates/coven-sync/objects:coven-sync-objects",
+        "@crates//:futures-util-0.3.34",
+        "@crates//:serde-1.0.230",
+        "@crates//:serde_json-1.0.157",
+        "@crates//:tokio-1.54.1",
+        "@crates//:tracing-0.1.44",
+        "@crates//:zeroize-1.9.0",
+    ],
+    proc_macro_deps = [
+        "@crates//:async-trait-0.1.92",
+    ],
+    aliases = {},
+    lint_config = ":lints",
+    exec_properties = {"cpu_count": "2"},
+    tags = ["manual", "noclippy"],
+    target_compatible_with = select({
+        "//bazel/config:dev": [],
+        "//conditions:default": ["@platforms//:incompatible"],
+    }),
+)
+
+mac_rust_test(
+    name = "unit_tests_no_features",
+    crate = ":coven-sync-sequence_no_features",
+    compile_data = [
+        "//crates/coven-format:fixtures/sealed-creation.hex",
+        "//crates/coven-format:fixtures/sealed-floor-pointer.hex",
+        "//crates/coven-format:fixtures/sealed-floor.hex",
+        "//crates/coven-format:fixtures/sealed-store-key.hex",
+    ],
+    crate_features = [],
+    deps = select({
+        "//bazel/config:dev": [
+            "//crates/coven-crypto:coven-crypto",
+            "//crates/coven-database:coven-database",
+            "//crates/coven-foundation:coven-foundation",
+            "//crates/coven-merge:coven-merge",
+            "//crates/coven-storage:coven-storage",
+            "//crates/coven-sync/base:coven-sync-base",
+            "//crates/coven-sync/files:coven-sync-files",
+            "//crates/coven-sync/objects:coven-sync-objects",
+            "@crates//:axum-0.8.9",
+            "@crates//:tempfile-3.27.0",
+            "@crates//:tokio-1.54.1",
+            "@crates//:uuid-1.27.0",
+        ],
+        "//bazel/config:linux_x86_64": [
+            "//crates/coven-crypto:coven-crypto",
+            "//crates/coven-database:coven-database",
+            "//crates/coven-foundation:coven-foundation",
+            "//crates/coven-merge:coven-merge",
+            "//crates/coven-storage:coven-storage",
+            "//crates/coven-sync/base:coven-sync-base",
+            "//crates/coven-sync/files:coven-sync-files",
+            "//crates/coven-sync/objects:coven-sync-objects",
+            "@crates_linux_x86_64//:axum-0.8.9",
+            "@crates_linux_x86_64//:tempfile-3.27.0",
+            "@crates_linux_x86_64//:tokio-1.54.1",
+            "@crates_linux_x86_64//:uuid-1.27.0",
+        ],
+        "//conditions:default": [],
+    }),
+    proc_macro_deps = [],
+    aliases = {},
+    data = [
+        "//crates/coven-crypto:files",
+        "//crates/coven-database:files",
+        "//crates/coven-format:files",
+        "//crates/coven-foundation:files",
+        "//crates/coven-merge:files",
+        "//crates/coven-storage:files",
+        "//crates/coven-sync/base:files",
+        "//crates/coven-sync/files:files",
+        "//crates/coven-sync/objects:files",
+        ":files",
+    ],
+    lint_config = ":lints",
+    size = "large",
+    tags = ["ci-only", "noclippy"],
+)
+
+mac_rust_doc_test(
+    name = "doc_tests_no_features",
+    crate = ":coven-sync-sequence_no_features",
+    deps = select({
+        "//bazel/config:dev": [
+            "//crates/coven-crypto:coven-crypto",
+            "//crates/coven-database:coven-database",
+            "//crates/coven-foundation:coven-foundation",
+            "//crates/coven-merge:coven-merge",
+            "//crates/coven-storage:coven-storage",
+            "//crates/coven-sync/base:coven-sync-base",
+            "//crates/coven-sync/files:coven-sync-files",
+            "//crates/coven-sync/objects:coven-sync-objects",
+            "@crates//:axum-0.8.9",
+            "@crates//:tempfile-3.27.0",
+            "@crates//:tokio-1.54.1",
+            "@crates//:uuid-1.27.0",
+        ],
+        "//bazel/config:linux_x86_64": [
+            "//crates/coven-crypto:coven-crypto",
+            "//crates/coven-database:coven-database",
+            "//crates/coven-foundation:coven-foundation",
+            "//crates/coven-merge:coven-merge",
+            "//crates/coven-storage:coven-storage",
+            "//crates/coven-sync/base:coven-sync-base",
+            "//crates/coven-sync/files:coven-sync-files",
+            "//crates/coven-sync/objects:coven-sync-objects",
+            "@crates_linux_x86_64//:axum-0.8.9",
+            "@crates_linux_x86_64//:tempfile-3.27.0",
+            "@crates_linux_x86_64//:tokio-1.54.1",
+            "@crates_linux_x86_64//:uuid-1.27.0",
+        ],
+        "//conditions:default": [],
+    }),
+    size = "medium",
+    tags = ["ci-only", "noclippy"],
 )
 
 rust_library(

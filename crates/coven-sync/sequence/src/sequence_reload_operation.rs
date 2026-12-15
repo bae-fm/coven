@@ -19,6 +19,29 @@ enum Selection {
 
 impl OperationState for ReloadWork {}
 
+#[cfg(any(test, feature = "test-utils"))]
+impl Sequence {
+    /// The slot of the first snapshot the retained reload selected, which must
+    /// be a stored announcement.
+    pub async fn retained_reload_selection(&self) -> Slot {
+        let record = self
+            .history
+            .database
+            .first_operation(coven_database::operation_kind::SEQUENCE_RELOAD)
+            .await
+            .unwrap()
+            .expect("a reload is retained");
+        let ReloadWork::Loading { selections, .. } = serde_json::from_slice(&record.data).unwrap()
+        else {
+            panic!("reload must retain its selection")
+        };
+        let Selection::Stored((slot, _)) = &selections[0] else {
+            panic!("store has announced snapshots")
+        };
+        *slot
+    }
+}
+
 /// The newest usable announcement of each readable audience (§16.2).
 fn selections(history: &History, member: &MemberIdentity) -> Vec<Selection> {
     history

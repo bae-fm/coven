@@ -12,12 +12,7 @@ pub(crate) async fn decide_for(group: &Group, ana: &Device) -> Result<(), SyncEr
         .map(drop)
 }
 
-/// The private circle `device`'s member's creation or admission made, from
-/// the join facts its applied state holds.
-pub(crate) async fn private_circle(device: &Device) -> coven_foundation::id_source::CircleId {
-    let state = device.database().store_state().await.unwrap();
-    state.members[&device.identity.member()].joined.circle
-}
+pub(crate) use crate::test_support::group::private_circle;
 
 use crate::sequence_sync::tests::insert;
 use coven_storage::{test_utils::Faults, ObjectPath, Storage};

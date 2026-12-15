@@ -1,26 +1,25 @@
-use crate::sequence_sync::tests::*;
+use crate::test_support::sequence::{insert, rows, SequenceDevice, SequenceGroup};
 use coven_database::DbError;
 use coven_format::admin::StoreChange;
 use coven_foundation::clock::Clock;
 use coven_storage::{test_utils::Faults, ObjectPath, Storage};
-use coven_sync_base::{OperationRejection, Refusal, SequenceStatus, SyncError, SyncFailure};
-use coven_sync_objects::floor_object::FloorObject;
+use coven_sync_base::{Refusal, SequenceStatus, SyncError, SyncFailure};
 
 #[tokio::test]
 async fn a_lost_create_reply_settles_exact_bytes_without_a_second_slot() {
-    let group = Group::new();
+    let group = SequenceGroup::new();
     let ana = group.device(1).await;
     group.create(&ana).await;
     insert(&ana.database(), "a", "one").await;
     ana.storage.set_faults(Faults { lose_completion_reply: true, ..Faults::none() }).await;
-    assert!(matches!(ana.sync.pass().await, Err(SyncError::Storage(_))));
+    assert!(matches!(ana.sequence.pass().await, Err(SyncError::Storage(_))));
     assert!(ana.database().current_claim().await.unwrap().is_some());
-    ana.sync.pass().await.unwrap();
-    assert_eq!(ana.database().applied_slot().await.unwrap(), 3);
+    ana.sequence.pass().await.unwrap();
+    assert_eq!(ana.database().applied_slot().await.unwrap(), 2);
     assert!(ana.database().current_claim().await.unwrap().is_none());
     assert!(group
         .storage
-        .status(&ObjectPath::slot(group.store, 4.try_into().unwrap()))
+        .status(&ObjectPath::slot(group.store, 3.try_into().unwrap()))
         .await
         .unwrap()
         .is_none());
@@ -32,23 +31,22 @@ async fn a_lost_create_reply_settles_exact_bytes_without_a_second_slot() {
 /// them queued, and settling it applies them once (§6.3).
 #[tokio::test]
 async fn queued_writes_leave_the_queue_only_once_their_claim_settles() {
-    let group = Group::new();
+    let group = SequenceGroup::new();
     let ana = group.device(1).await;
-    let ben = group.device(2).await;
+    let ben = group.reader(&ana).await;
     group.create(&ana).await;
-    group.admit(&ana, &ben).await;
-    ana.sync.pass().await.unwrap();
+    ana.sequence.pass().await.unwrap();
     insert(&ana.database(), "a", "one").await;
     insert(&ana.database(), "b", "two").await;
     let queued = ana.database().test_queued_writes().await.unwrap().len();
     assert!(queued >= 2);
     ana.storage.set_faults(Faults { lose_completion_reply: true, ..Faults::none() }).await;
-    assert!(matches!(ana.sync.pass().await, Err(SyncError::Storage(_))));
+    assert!(matches!(ana.sequence.pass().await, Err(SyncError::Storage(_))));
     assert_eq!(ana.database().test_queued_writes().await.unwrap().len(), queued);
 
-    ana.sync.pass().await.unwrap();
+    ana.sequence.pass().await.unwrap();
     assert!(ana.database().test_queued_writes().await.unwrap().is_empty());
-    ben.sync.pass().await.unwrap();
+    ben.sequence.pass().await.unwrap();
     let expected = [("a".into(), "one".into()), ("b".into(), "two".into())];
     assert_eq!(rows(&ana.database()).await, expected);
     assert_eq!(rows(&ben.database()).await, expected);
@@ -58,162 +56,13 @@ async fn queued_writes_leave_the_queue_only_once_their_claim_settles() {
 }
 
 #[tokio::test]
-async fn administrative_contention_reuses_the_claim_number() {
-    let group = Group::new();
-    let ana = group.device(1).await;
-    let ben = group.device(2).await;
-    group.create(&ana).await;
-    group.admit(&ana, &ben).await;
-    let counter = ana.database().claim_counter().await.unwrap();
-    let (started, observed) = tokio::sync::oneshot::channel();
-    let (resume, held) = tokio::sync::oneshot::channel();
-    group
-        .storage
-        .hold_next_creation(coven_storage::ObjectPrefix::all(group.store), started, held)
-        .await;
-    ana.hold_key("ana-new").await;
-    ben.hold_key("ben-new").await;
-    let first = ana.sync.operations().administer(StoreChange::SetAccess {
-        member: ana.identity.member(),
-        access: access("ana-new"),
-    });
-    let second = async {
-        observed.await.unwrap();
-        ben.sync
-            .operations()
-            .administer(StoreChange::SetAccess {
-                member: ben.identity.member(),
-                access: access("ben-new"),
-            })
-            .await
-            .unwrap();
-        resume.send(()).unwrap();
-    };
-    let (result, ()) = tokio::join!(first, second);
-    result.unwrap();
-    assert_eq!(ana.database().claim_counter().await.unwrap(), counter + 1);
-    ben.sync.pass().await.unwrap();
-    assert_eq!(
-        ana.database().applied_slot().await.unwrap(),
-        ben.database().applied_slot().await.unwrap()
-    );
-    ana.database().close().await.unwrap();
-    ben.database().close().await.unwrap();
-}
-
-#[tokio::test]
-async fn a_stale_create_below_the_floor_is_removed_and_reclaimed_above_it() {
-    let group = Group::new();
-    let ana = group.device(1).await;
-    let ben = group.device(2).await;
-    group.create(&ana).await;
-    group.admit(&ana, &ben).await;
-    insert(&ana.database(), "ana", "waiting").await;
-    let stale = ana.database().applied_slot().await.unwrap() + 1;
-    let path = ObjectPath::slot(group.store, stale.try_into().unwrap());
-    let (started, observed) = tokio::sync::oneshot::channel();
-    let (resume, held) = tokio::sync::oneshot::channel();
-    group
-        .storage
-        .hold_next_creation(coven_storage::ObjectPrefix::all(group.store), started, held)
-        .await;
-    let retention = async {
-        observed.await.unwrap();
-        insert(&ben.database(), "ben", "first claimant").await;
-        ben.sync.pass().await.unwrap();
-        ben.sync.operations().snapshot(coven_merge::Audience::Store).await.unwrap();
-        group.clock.set(
-            std::time::UNIX_EPOCH + coven_sync_base::GRACE + std::time::Duration::from_secs(1),
-        );
-        ben.sync.pass().await.unwrap();
-        assert!(group.storage.status(&path).await.unwrap().is_none());
-        resume.send(()).unwrap();
-    };
-    let (result, ()) = tokio::join!(ana.sync.pass(), retention);
-    result.unwrap();
-    assert!(
-        group.storage.status(&path).await.unwrap().is_none(),
-        "a settled stale attempt must not leave recreated bytes below the floor"
-    );
-    ben.sync.pass().await.unwrap();
-    assert_eq!(rows(&ana.database()).await, rows(&ben.database()).await);
-    assert_eq!(rows(&ana.database()).await.len(), 2);
-    ana.database().close().await.unwrap();
-    ben.database().close().await.unwrap();
-}
-
-/// Ana's writes and Ben's snapshot both go for the slot after the last one
-/// either has read. Ben's snapshot lands its slots, and his retention writes
-/// a floor whose `at` is past every slot Ana has read. Ana's create then finds
-/// the slot taken. Settling it, she reads the slots through the floor's `at`
-/// before she checks the floor, accepts it, applies Ben's slots and claims the
-/// next one (§5.1, §16.4).
-#[tokio::test]
-async fn a_lost_claim_accepts_a_floor_past_the_slots_it_has_read() {
-    let group = Group::new();
-    let ana = group.device(1).await;
-    let ben = group.device(2).await;
-    group.create(&ana).await;
-    group.admit(&ana, &ben).await;
-    ben.sync.pass().await.unwrap();
-    let contested = ana.database().applied_slot().await.unwrap() + 1;
-    assert_eq!(ben.database().applied_slot().await.unwrap() + 1, contested);
-    insert(&ana.database(), "ana", "waiting").await;
-    let (started, observed) = tokio::sync::oneshot::channel();
-    let (resume, held) = tokio::sync::oneshot::channel();
-    group
-        .storage
-        .hold_next_creation(coven_storage::ObjectPrefix::all(group.store), started, held)
-        .await;
-    let retention = async {
-        observed.await.unwrap();
-        ben.sync.operations().snapshot(coven_merge::Audience::Store).await.unwrap();
-        group.clock.set(
-            std::time::UNIX_EPOCH + coven_sync_base::GRACE + std::time::Duration::from_secs(1),
-        );
-        ben.sync.pass().await.unwrap();
-        let floor = FloorObject::read(
-            ben.database(),
-            &group.storage,
-            &ObjectPath::floor(group.store),
-            None,
-            &mut group.ring.clone(),
-            &ben.identity,
-        )
-        .await
-        .unwrap()
-        .expect("retention wrote a floor");
-        // The floor keeps the contested slot, and its `at` is past every
-        // slot Ana has read.
-        assert!(
-            floor.header.first.get() <= contested && floor.header.at >= contested,
-            "{:?}",
-            floor.header
-        );
-        resume.send(()).unwrap();
-        floor.header.at
-    };
-    let (result, at) = tokio::join!(ana.sync.pass(), retention);
-    result.unwrap();
-    // Her writes land in the slot after the floor's.
-    assert_eq!(ana.database().applied_slot().await.unwrap(), at + 1);
-    assert!(ana.database().current_claim().await.unwrap().is_none());
-    ben.sync.pass().await.unwrap();
-    assert_eq!(rows(&ana.database()).await, rows(&ben.database()).await);
-    assert_eq!(rows(&ben.database()).await, [("ana".into(), "waiting".into())]);
-    for device in [&ana, &ben] {
-        device.database().close().await.unwrap();
-    }
-}
-
-#[tokio::test]
 async fn contending_writes_slots_apply_the_winner_and_claim_the_next_slot() {
-    let group = Group::new();
+    let group = SequenceGroup::new();
     let ana = group.device(1).await;
-    let ben = group.device(2).await;
     group.create(&ana).await;
-    group.admit(&ana, &ben).await;
-    ben.sync.pass().await.unwrap();
+    let ben = group.laptop(&ana).await;
+    ana.sequence.pass().await.unwrap();
+    ben.sequence.pass().await.unwrap();
     let contested = ana.database().applied_slot().await.unwrap() + 1;
     let counter = ana.database().claim_counter().await.unwrap();
     insert(&ana.database(), "ana", "second").await;
@@ -226,10 +75,10 @@ async fn contending_writes_slots_apply_the_winner_and_claim_the_next_slot() {
         .await;
     let ben_first = async {
         observed.await.unwrap();
-        ben.sync.pass().await.unwrap();
+        ben.sequence.pass().await.unwrap();
         resume.send(()).unwrap();
     };
-    let (result, ()) = tokio::join!(ana.sync.pass(), ben_first);
+    let (result, ()) = tokio::join!(ana.sequence.pass(), ben_first);
     result.unwrap();
     assert_eq!(ana.database().applied_slot().await.unwrap(), contested + 1);
     assert_eq!(
@@ -238,7 +87,7 @@ async fn contending_writes_slots_apply_the_winner_and_claim_the_next_slot() {
         "contention keeps the claim number"
     );
     assert!(ana.database().current_claim().await.unwrap().is_none());
-    ben.sync.pass().await.unwrap();
+    ben.sequence.pass().await.unwrap();
     let rows_ben = rows(&ben.database()).await;
     assert_eq!(rows(&ana.database()).await, rows_ben);
     assert_eq!(rows_ben, [("ana".into(), "second".into()), ("ben".into(), "first".into())]);
@@ -249,7 +98,7 @@ async fn contending_writes_slots_apply_the_winner_and_claim_the_next_slot() {
 
 #[tokio::test]
 async fn equal_claim_numbers_from_two_copies_at_one_slot_are_not_contention() {
-    let group = Group::new();
+    let group = SequenceGroup::new();
     let ana = group.device(1).await;
     group.create(&ana).await;
     let (ana, copy) = group.copy(ana).await;
@@ -263,13 +112,13 @@ async fn equal_claim_numbers_from_two_copies_at_one_slot_are_not_contention() {
         .await;
     let copy_first = async {
         observed.await.unwrap();
-        copy.sync.pass().await.unwrap();
+        copy.sequence.pass().await.unwrap();
         resume.send(()).unwrap();
     };
-    let (result, ()) = tokio::join!(ana.sync.pass(), copy_first);
+    let (result, ()) = tokio::join!(ana.sequence.pass(), copy_first);
     assert!(matches!(result, Err(SyncError::DeviceIdInUse(_))), "{result:?}");
     assert!(matches!(
-        &*ana.sync.history.state.subscribe().borrow(),
+        &*ana.sequence.history.state.subscribe().borrow(),
         SequenceStatus::Stopped(SyncFailure::DeviceIdInUse(_))
     ));
     for device in [&ana, &copy] {
@@ -277,184 +126,15 @@ async fn equal_claim_numbers_from_two_copies_at_one_slot_are_not_contention() {
     }
 }
 
-#[tokio::test]
-async fn another_devices_slot_1_makes_setup_report_that_the_store_exists() {
-    let group = Group::new();
-    let ana = group.device(1).await;
-    let ben = group.device(2).await;
-    let (started, observed) = tokio::sync::oneshot::channel();
-    let (resume, held) = tokio::sync::oneshot::channel();
-    group
-        .storage
-        .hold_next_creation(coven_storage::ObjectPrefix::all(group.store), started, held)
-        .await;
-    let first = group.create_result(&ana);
-    let second = async {
-        observed.await.unwrap();
-        group.create(&ben).await;
-        resume.send(()).unwrap();
-    };
-    let (result, ()) = tokio::join!(first, second);
-    assert!(
-        matches!(&result, Err(SyncError::Storage(error)) if error.failure() == coven_storage::StorageFailure::StoreExists),
-        "{result:?}"
-    );
-    // Ana's laptop keeps the store it created, unsynced.
-    assert_eq!(
-        ana.database().store_state().await.unwrap().members.keys().copied().collect::<Vec<_>>(),
-        [ana.identity.member()]
-    );
-    for device in [&ana, &ben] {
-        device.database().close().await.unwrap();
-    }
-}
-
-mod differential {
-    use crate::sequence_sync::tests::*;
-    use coven_database::{ClaimAttempt, ClaimSettlement, ClaimWork};
-    use coven_format::{
-        admin::StoreChange,
-        sealed_slot::{SlotKind, SlotObjectPrefix},
-        sequence::{SlotFrame, SlotHeader},
-    };
-    use coven_storage::{ObjectPath, Storage};
-    use coven_sync_base::test_support::{assert_lean_agrees, LeanCase};
-    use coven_sync_base::SyncError;
-    use coven_sync_objects::slot_object;
-    use serde_json::json;
-    use std::io::Cursor;
-
-    async fn compare(prior: usize, current: usize, offset: u64) -> LeanCase {
-        let group = Group::new();
-        let ana = group.device(1).await;
-        group.create(&ana).await;
-        for i in 0..prior {
-            ana.hold_key(&format!("prior-{i}")).await;
-            ana.sync
-                .operations()
-                .administer(StoreChange::SetAccess {
-                    member: ana.identity.member(),
-                    access: access(&format!("prior-{i}")),
-                })
-                .await
-                .unwrap();
-        }
-        let after = ana.database().applied_slot().await.unwrap();
-        let number = ana.database().claim_counter().await.unwrap() + 1;
-        let path = ObjectPath::slot(group.store, (after + 1).try_into().unwrap());
-        let seal = |n, name: &str| {
-            slot_object::seal_bounded(
-                &path,
-                &SlotHeader {
-                    device: ana.sync.history.device,
-                    claim: n,
-                    author: ana.identity.member(),
-                    after,
-                },
-                &SlotFrame::Admin(StoreChange::SetAccess {
-                    member: ana.identity.member(),
-                    access: access(name),
-                }),
-                SlotObjectPrefix {
-                    format: coven_format::FormatVersion::CURRENT,
-                    key: group.ring.store_key_ids().next().unwrap(),
-                    kind: SlotKind::Admin,
-                },
-                &group.ring,
-                &ana.identity,
-            )
-            .unwrap()
-        };
-        let own = seal(number, "own");
-        let mut hash = coven_crypto::ObjectHasher::new();
-        hash.update(&own);
-        let digest = format!("{:?}", hash.finish().as_bytes());
-        let journal = own.clone();
-        let attempted = path.clone();
-        ana.sync
-            .history
-            .database
-            .begin_claim(ClaimWork::Writes(0), move |n| {
-                assert_eq!(n, number);
-                Ok::<_, SyncError>(ClaimAttempt { path: attempted, bytes: Cursor::new(journal) })
-            })
-            .await
-            .unwrap();
-        let incoming_number = match current {
-            3 => number + offset,
-            4 => number - 1,
-            _ => number,
-        };
-        let current_json = match current {
-            0 => serde_json::Value::Null,
-            1 => {
-                group.storage.create(&path, &own).await.unwrap();
-                json!({"device":ana.sync.history.device.0,"number":number,"bytes":"own"})
-            }
-            2..=4 => {
-                group.storage.create(&path, &seal(incoming_number, "copy")).await.unwrap();
-                json!({"device":ana.sync.history.device.0,"number":incoming_number,"bytes":"different"})
-            }
-            _ => unreachable!(),
-        };
-        let input = json!({"kind":"settle","recorded":{"device":ana.sync.history.device.0,"number":number,"slot":after+1,"bytes":"own","digest":digest},
-            "current":current_json,"floor":{"first_kept":1,"last_claims":[]}});
-        let result = {
-            let mut session = ana.sync.history.lock().await;
-            ana.sync
-                .sequence()
-                .settle_open(&mut session, &mut group.ring.clone(), &ana.identity)
-                .await
-        };
-        let verdict = match result {
-            Ok(Some(ClaimSettlement::Landed)) => "landed",
-            Ok(Some(ClaimSettlement::Retry)) => "retry",
-            Err(SyncError::DeviceIdInUse(_)) => "copy",
-            other => panic!("unexpected settlement {other:?}: {input}"),
-        };
-        ana.database().close().await.unwrap();
-        LeanCase::new(input, json!(verdict))
-    }
-
-    #[tokio::test]
-    #[ignore = "requires COVEN_SEQUENCE_LEAN; scripts/check.sh builds sequenceRunner"]
-    async fn sequence_kept_settlement_exhaustive_matches_lean() {
-        let mut cases = Vec::new();
-        for prior in 0..3 {
-            for current in 0..5 {
-                cases.push(compare(prior, current, 1).await);
-            }
-        }
-        assert_lean_agrees(cases);
-    }
-
-    #[tokio::test]
-    #[ignore = "requires COVEN_SEQUENCE_LEAN; scripts/check.sh builds sequenceRunner"]
-    async fn sequence_kept_settlement_seeded_matches_lean() {
-        let mut cases = Vec::new();
-        let mut rng = 0xc01d_u64;
-        for _ in 0..16 {
-            rng ^= rng << 13;
-            rng ^= rng >> 7;
-            rng ^= rng << 17;
-            cases.push(
-                compare((rng % 6) as usize, ((rng >> 8) % 5) as usize, 1 + ((rng >> 16) % 100))
-                    .await,
-            );
-        }
-        assert_lean_agrees(cases);
-    }
-}
-
 /// Ana's library holds `notes` notes, and she writes one more while Ben's
 /// edit arrives. How many rows applying Ben's slot kept aside or put back.
 async fn rows_rebuilt_beside_an_unsent_write(notes: usize) -> usize {
-    let group = Group::new();
+    let group = SequenceGroup::new();
     let ana = group.device(1).await;
-    let ben = group.device(2).await;
     group.create(&ana).await;
-    group.admit(&ana, &ben).await;
-    ana.sync
+    let ben = group.laptop(&ana).await;
+    ana.sequence.pass().await.unwrap();
+    ana.sequence
         .history
         .database
         .write(move |sql| {
@@ -465,10 +145,10 @@ async fn rows_rebuilt_beside_an_unsent_write(notes: usize) -> usize {
         })
         .await
         .unwrap();
-    ana.sync.pass().await.unwrap();
-    ben.sync.pass().await.unwrap();
+    ana.sequence.pass().await.unwrap();
+    ben.sequence.pass().await.unwrap();
     insert(&ana.database(), "unsent", "Ana's").await;
-    ben.sync
+    ben.sequence
         .history
         .database
         .write(|sql| {
@@ -477,9 +157,9 @@ async fn rows_rebuilt_beside_an_unsent_write(notes: usize) -> usize {
         })
         .await
         .unwrap();
-    ben.sync.pass().await.unwrap();
+    ben.sequence.pass().await.unwrap();
     ana.work.take();
-    ana.sync.pass().await.unwrap();
+    ana.sequence.pass().await.unwrap();
     let rebuilt = ana.work.take().published_rows;
     let titles = rows(&ana.database()).await;
     assert!(titles.contains(&("note 001".into(), "edited".into())));
@@ -507,10 +187,10 @@ async fn a_slot_applied_beside_an_unsent_write_rebuilds_only_the_rows_they_reach
 /// as an import's next write lands during the pass sending the one before.
 /// How many rows applying her own slot kept aside or put back.
 async fn rows_rebuilt_as_the_next_write_lands(notes: usize) -> usize {
-    let group = Group::new();
+    let group = SequenceGroup::new();
     let ana = group.device(1).await;
     group.create(&ana).await;
-    ana.sync
+    ana.sequence
         .history
         .database
         .write(move |sql| {
@@ -521,7 +201,7 @@ async fn rows_rebuilt_as_the_next_write_lands(notes: usize) -> usize {
         })
         .await
         .unwrap();
-    ana.sync.pass().await.unwrap();
+    ana.sequence.pass().await.unwrap();
     insert(&ana.database(), "sent", "first").await;
     let (started, observed) = tokio::sync::oneshot::channel();
     let (resume, held) = tokio::sync::oneshot::channel();
@@ -535,7 +215,7 @@ async fn rows_rebuilt_as_the_next_write_lands(notes: usize) -> usize {
         insert(&ana.database(), "next", "second").await;
         resume.send(()).unwrap();
     };
-    let (sent, ()) = tokio::join!(ana.sync.pass(), next);
+    let (sent, ()) = tokio::join!(ana.sequence.pass(), next);
     sent.unwrap();
     let rebuilt = ana.work.take().published_rows;
     let titles = rows(&ana.database()).await;
@@ -559,10 +239,13 @@ async fn a_slot_applied_as_the_next_write_lands_rebuilds_only_the_rows_it_reache
     );
 }
 
-/// A device of `group` whose notes each belong to a folder, removed with it.
-async fn folders_device(group: &Group, seed: u8) -> Device {
+/// An installation of `identity` in `group` whose notes each belong to a
+/// folder, removed with it.
+async fn folders_device(
+    group: &SequenceGroup,
+    identity: coven_crypto::MemberIdentity,
+) -> SequenceDevice {
     use coven_database::{DatabaseBuilder, Migration, RowIdentity, SyncedTable};
-    use coven_foundation::id_source::{IdSource, MemberId};
     let (temp, directory) = group.directory();
     let database = DatabaseBuilder::new(directory, coven_database::test_utils::BUILD)
         .synced_tables(vec![
@@ -579,10 +262,6 @@ async fn folders_device(group: &Group, seed: u8) -> Device {
         .open()
         .await
         .unwrap();
-    let identity = coven_crypto::MemberIdentity::new(
-        MemberId(group.ids.new_id()),
-        coven_format::test_utils::keys_from_seed(seed),
-    );
     group
         .attach(temp, identity, Some(group.ring.clone()), group.storage.for_device(), database)
         .await
@@ -621,17 +300,25 @@ async fn folders_state(db: &coven_database::StoreDatabase) -> (Vec<(String, Stri
 /// hold the same notes and lost values (§6.2).
 #[tokio::test]
 async fn a_slot_changes_a_row_an_unsent_removal_reached() {
-    let group = Group::new();
-    let ana = folders_device(&group, 1).await;
-    let ben = folders_device(&group, 2).await;
+    let group = SequenceGroup::new();
+    let identity = coven_crypto::MemberIdentity::new(
+        coven_foundation::id_source::MemberId(coven_foundation::id_source::IdSource::new_id(
+            group.ids.as_ref(),
+        )),
+        coven_format::test_utils::keys_from_seed(1),
+    );
+    let ana = folders_device(&group, identity.clone()).await;
     group.create(&ana).await;
-    group.admit(&ana, &ben).await;
+    let ben = folders_device(&group, identity).await;
+    ben.land_change(StoreChange::AddDevice { name: "Ana's laptop".into(), replaces: None })
+        .await
+        .unwrap();
     write(&ana.database(), "INSERT INTO folders VALUES('drafts')").await;
-    ana.sync.pass().await.unwrap();
-    ben.sync.pass().await.unwrap();
+    ana.sequence.pass().await.unwrap();
+    ben.sequence.pass().await.unwrap();
     write(&ana.database(), "DELETE FROM folders WHERE id='drafts'").await;
     write(&ben.database(), "INSERT INTO notes VALUES('plan','first','drafts')").await;
-    ben.sync.pass().await.unwrap();
+    ben.sequence.pass().await.unwrap();
     // Ana applies each of Ben's slots while her delete waits: sending it
     // fails.
     let refuse_next_slot = || async {
@@ -644,21 +331,21 @@ async fn a_slot_changes_a_row_an_unsent_removal_reached() {
         ana.storage.set_faults(faults).await;
     };
     refuse_next_slot().await;
-    assert!(ana.sync.pass().await.is_err());
+    assert!(ana.sequence.pass().await.is_err());
     ana.storage.set_faults(coven_storage::test_utils::Faults::none()).await;
     write(&ben.database(), "UPDATE notes SET title='second' WHERE id='plan'").await;
-    ben.sync.pass().await.unwrap();
+    ben.sequence.pass().await.unwrap();
     refuse_next_slot().await;
-    assert!(ana.sync.pass().await.is_err());
+    assert!(ana.sequence.pass().await.is_err());
     assert_eq!(
         ana.database().applied_slot().await.unwrap(),
         ben.database().applied_slot().await.unwrap()
     );
     ana.storage.set_faults(coven_storage::test_utils::Faults::none()).await;
     assert!(folders_state(&ana.database()).await.0.is_empty());
-    ana.sync.pass().await.unwrap();
-    ben.sync.pass().await.unwrap();
-    ana.sync.pass().await.unwrap();
+    ana.sequence.pass().await.unwrap();
+    ben.sequence.pass().await.unwrap();
+    ana.sequence.pass().await.unwrap();
     assert_eq!(folders_state(&ana.database()).await, folders_state(&ben.database()).await);
     for device in [&ana, &ben] {
         device.database().close().await.unwrap();
@@ -671,7 +358,7 @@ async fn a_slot_changes_a_row_an_unsent_removal_reached() {
 /// (§20.6).
 #[tokio::test]
 async fn a_slot_past_the_providers_copy_limit_waits_naming_copy_too_large() {
-    let group = Group::new();
+    let group = SequenceGroup::new();
     let ana = group.device(1).await;
     group.create(&ana).await;
     let next = ana.database().applied_slot().await.unwrap() + 1;
@@ -688,7 +375,7 @@ async fn a_slot_past_the_providers_copy_limit_waits_naming_copy_too_large() {
         .await;
     insert(ana.database(), "big", "queued note").await;
 
-    let error = ana.sync.pass().await.unwrap_err();
+    let error = ana.sequence.pass().await.unwrap_err();
     assert!(
         matches!(&error, SyncError::Storage(source)
             if source.failure() == (coven_storage::StorageFailure::CopyTooLarge { size: 9, limit: 5 })),
@@ -698,7 +385,7 @@ async fn a_slot_past_the_providers_copy_limit_waits_naming_copy_too_large() {
     assert!(ana.storage.status(&refused).await.unwrap().is_none());
 
     ana.storage.set_faults(Faults::none()).await;
-    ana.sync.pass().await.unwrap();
+    ana.sequence.pass().await.unwrap();
     assert!(ana.database().waiting_snapshot_headers().await.unwrap().is_empty());
     assert!(ana.storage.status(&refused).await.unwrap().is_some());
     ana.database().close().await.unwrap();
@@ -709,17 +396,16 @@ async fn a_slot_past_the_providers_copy_limit_waits_naming_copy_too_large() {
 /// slot's path has no object and another device finds no new slot (§6.3).
 #[tokio::test]
 async fn a_large_writes_slot_is_visible_only_once_complete() {
-    let mut group = Group::new();
+    let mut group = SequenceGroup::new();
     group.storage = coven_storage::test_utils::MemoryStorage::builder()
         .clock(group.clock.clone())
         .transfer_limits(256, 128)
         .build()
         .unwrap();
     let ana = group.device(1).await;
-    let ben = group.device(2).await;
+    let ben = group.reader(&ana).await;
     group.create(&ana).await;
-    group.admit(&ana, &ben).await;
-    ben.sync.pass().await.unwrap();
+    ben.sequence.pass().await.unwrap();
     let slot = ana.database().applied_slot().await.unwrap() + 1;
     let path = ObjectPath::slot(group.store, slot.try_into().unwrap());
     let title: &'static str = Box::leak("x".repeat(1000).into_boxed_str());
@@ -730,8 +416,8 @@ async fn a_large_writes_slot_is_visible_only_once_complete() {
     let traced = ana.storage.request_trace().len();
     let mut requests = ana.storage.subscribe_requests();
     let sending = tokio::spawn({
-        let sync = ana.sync.clone();
-        async move { sync.pass().await }
+        let sequence = ana.sequence.clone();
+        async move { sequence.pass().await }
     });
     let part = coven_storage::test_utils::MemoryRequest::Other("upload_part");
     let parts = || ana.storage.request_trace()[traced..].iter().filter(|r| **r == part).count();
@@ -751,14 +437,14 @@ async fn a_large_writes_slot_is_visible_only_once_complete() {
         }
     }
     assert!(group.storage.status(&path).await.unwrap().is_none());
-    ben.sync.pass().await.unwrap();
+    ben.sequence.pass().await.unwrap();
     assert_eq!(ben.database().applied_slot().await.unwrap(), slot - 1);
     assert!(rows(ben.database()).await.is_empty());
 
     gate.add_permits(64);
     sending.await.unwrap().unwrap();
     assert!(group.storage.status(&path).await.unwrap().is_some());
-    ben.sync.pass().await.unwrap();
+    ben.sequence.pass().await.unwrap();
     assert_eq!(rows(ben.database()).await, [("big".into(), title.into())]);
     for device in [&ana, &ben] {
         device.database().close().await.unwrap();
@@ -774,7 +460,7 @@ async fn a_large_writes_slot_is_visible_only_once_complete() {
 #[tokio::test]
 async fn a_claim_refused_before_its_first_part_goes_on_from_its_plan() {
     use coven_storage::test_utils::MemoryRequest;
-    let mut group = Group::new();
+    let mut group = SequenceGroup::new();
     group.storage = coven_storage::test_utils::MemoryStorage::builder()
         .clock(group.clock.clone())
         .transfer_limits(256, 128)
@@ -791,8 +477,8 @@ async fn a_claim_refused_before_its_first_part_goes_on_from_its_plan() {
     let (resume, held) = tokio::sync::oneshot::channel();
     group.storage.hold_next_request_of(MemoryRequest::Other("begin_upload"), started, held).await;
     let sending = tokio::spawn({
-        let sync = ana.sync.clone();
-        async move { sync.pass().await }
+        let sequence = ana.sequence.clone();
+        async move { sequence.pass().await }
     });
     coven_foundation::clock::within(planning).await.expect("the claim plans").unwrap();
     ana.storage
@@ -814,7 +500,7 @@ async fn a_claim_refused_before_its_first_part_goes_on_from_its_plan() {
     assert!(group.storage.unfinished_uploads().await.is_empty(), "nothing started");
 
     group.clock.set(group.clock.now() + std::time::Duration::from_secs(60));
-    ana.sync.pass().await.unwrap();
+    ana.sequence.pass().await.unwrap();
     assert!(group.storage.status(&path).await.unwrap().is_some());
     assert_eq!(ana.database().applied_slot().await.unwrap(), slot);
     assert_eq!(rows(ana.database()).await, [("big".into(), title.into())]);
@@ -827,151 +513,30 @@ async fn a_claim_refused_before_its_first_part_goes_on_from_its_plan() {
 /// every device (§7.1).
 #[tokio::test]
 async fn the_first_devices_writes_before_storage_read_through_the_creation() {
-    let group = Group::new();
+    let group = SequenceGroup::new();
     let ana = group.device(1).await;
-    let ben = group.device(2).await;
-    crate::creation::tests::decide_for(&group, &ana).await.unwrap();
+    ana.sequence.decide_creation("sequence tests", "Ana", vec![], &group.ring).await.unwrap();
     insert(ana.database(), "offline", "before storage").await;
     group.create(&ana).await;
-    group.admit(&ana, &ben).await;
-    ana.sync.pass().await.unwrap();
-    ben.sync.pass().await.unwrap();
+    let ben = group.laptop(&ana).await;
+    ana.sequence.pass().await.unwrap();
+    ben.sequence.pass().await.unwrap();
     assert_eq!(rows(ben.database()).await, [("offline".into(), "before storage".into())]);
     assert_eq!(rows(ana.database()).await, rows(ben.database()).await);
 
-    let history = ana.sync.history.lock().await.history().clone();
-    let first = history.added(ana.sync.history.device).expect("slot 1 registers the first device");
+    let history = ana.sequence.history.lock().await.history().clone();
+    let first = history.added(ana.sequence.history.device).expect("slot 1 registers the first device");
     assert_eq!(first, 1);
     let (member, _) =
-        history.owner(ana.sync.history.device, first).expect("it writes once it read slot 1");
+        history.owner(ana.sequence.history.device, first).expect("it writes once it read slot 1");
     assert_eq!(member, ana.identity.member());
-    assert!(matches!(history.owner(ana.sync.history.device, 0), Err(Refusal::NotAuthorized)));
-    assert!(matches!(history.owner(ben.sync.history.device, 0), Err(Refusal::NotAuthorized)));
+    assert!(matches!(history.owner(ana.sequence.history.device, 0), Err(Refusal::NotAuthorized)));
+    assert!(matches!(history.owner(ben.sequence.history.device, 0), Err(Refusal::NotAuthorized)));
     // Once the device has been added, reading slot 1 is enough for its own.
     assert!(history
-        .owner(ben.sync.history.device, history.added(ben.sync.history.device).unwrap())
+        .owner(ben.sequence.history.device, history.added(ben.sequence.history.device).unwrap())
         .is_ok());
     for device in [&ana, &ben] {
         device.database().close().await.unwrap();
     }
 }
-
-/// Ana and Ben share the Gifts circle.
-async fn gifts() -> (Group, Device, Device, coven_foundation::id_source::CircleId) {
-    let group = Group::new();
-    let ana = group.device(1).await;
-    let ben = group.device(2).await;
-    group.create(&ana).await;
-    group.admit(&ana, &ben).await;
-    let circle = ana.sync.invites().create_circle("Gifts".into()).await.unwrap();
-    ana.sync
-        .operations()
-        .administer(StoreChange::AddCircleMember { circle, member: ben.identity.member() })
-        .await
-        .unwrap();
-    ben.sync.pass().await.unwrap();
-    (group, ana, ben, circle)
-}
-
-/// The slots `device` has tried to create.
-fn slot_creates(device: &Device) -> usize {
-    device
-        .storage
-        .request_trace()
-        .into_iter()
-        .filter(|request| {
-            matches!(request, coven_storage::test_utils::MemoryRequest::Create(path)
-                if path.slot_number().is_some())
-        })
-        .count()
-}
-
-/// How many slots Ben's rotation of Gifts creates: its key copies, then its entry.
-async fn rotation_creates() -> usize {
-    let (_group, ana, ben, circle) = gifts().await;
-    let before = slot_creates(&ben);
-    ben.sync.keys().rotate_key(coven_merge::Audience::Circle(circle)).await.unwrap();
-    let creates = slot_creates(&ben) - before;
-    for device in [&ana, &ben] {
-        device.database().close().await.unwrap();
-    }
-    creates
-}
-
-/// Hold each of Ben's rotation creations in turn. `at_entry` runs while the
-/// last, the entry's own, is held.
-async fn rotating(
-    group: &Group,
-    ben: &Device,
-    circle: coven_foundation::id_source::CircleId,
-    creates: usize,
-    at_entry: impl AsyncFnOnce(),
-) -> Result<(), SyncError> {
-    let arm = || async {
-        let (started, observed) = tokio::sync::oneshot::channel();
-        let (resume, held) = tokio::sync::oneshot::channel();
-        group
-            .storage
-            .hold_next_creation(coven_storage::ObjectPrefix::all(group.store), started, held)
-            .await;
-        (observed, resume)
-    };
-    let mut current = Some(arm().await);
-    let rotation = ben.sync.keys().rotate_key(coven_merge::Audience::Circle(circle));
-    let steering = async {
-        let mut at_entry = Some(at_entry);
-        for step in 0..creates {
-            let (observed, resume) = current.take().unwrap();
-            observed.await.unwrap();
-            if step + 1 < creates {
-                current = Some(arm().await);
-            } else {
-                at_entry.take().unwrap()().await;
-            }
-            resume.send(()).unwrap();
-        }
-    };
-    let (result, ()) = tokio::join!(rotation, steering);
-    result
-}
-
-/// Ben rotates the Gifts key. His key copies land, and his entry's slot is
-/// created with its reply lost. After a restart his first pass settles that
-/// slot, finishes the rotation, and claims no second entry (§11.1, §11.4).
-#[tokio::test]
-async fn a_rotation_whose_reply_was_lost_settles_its_slot_before_finishing() {
-    let creates = rotation_creates().await;
-    let (group, ana, ben, circle) = gifts().await;
-    let introductions = ben.sync.history.lock().await.history().introductions.len();
-    let result = rotating(&group, &ben, circle, creates, async || {
-        ben.storage.set_faults(Faults { lose_completion_reply: true, ..Faults::none() }).await;
-    })
-    .await;
-    assert!(matches!(result, Err(SyncError::Storage(_))), "{result:?}");
-    assert_eq!(ben.database().operations().await.unwrap().len(), 1);
-
-    let ben = group.reopen(ben).await;
-    group.clock.set(group.clock.now() + std::time::Duration::from_secs(600));
-    ben.sync.pass().await.unwrap();
-    let left = ben.database().operations().await.unwrap();
-    assert!(left.is_empty(), "{left:?}");
-    assert!(ben.database().current_claim().await.unwrap().is_none());
-    let session = ben.sync.history.lock().await;
-    assert_eq!(session.history().introductions.len(), introductions + 1, "the rotation lands once");
-    let slot = ben.database().applied_slot().await.unwrap();
-    drop(session);
-    assert!(group
-        .storage
-        .status(&ObjectPath::slot(group.store, (slot + 1).try_into().unwrap()))
-        .await
-        .unwrap()
-        .is_none());
-    ana.sync.pass().await.unwrap();
-    assert_eq!(ana.database().applied_slot().await.unwrap(), slot);
-    for device in [&ana, &ben] {
-        device.database().close().await.unwrap();
-    }
-}
-
-#[path = "sequence_claim_tests/a_rotation_beaten_to_its_slot_by_a_removal_is_rejected_and_its_copies_stay_exposed.rs"]
-mod a_rotation_beaten_to_its_slot_by_a_removal_is_rejected_and_its_copies_stay_exposed;

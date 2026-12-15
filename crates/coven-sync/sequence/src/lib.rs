@@ -8,7 +8,8 @@ mod saved_code;
 mod sequence_sync;
 mod sign_in;
 #[cfg(any(test, feature = "test-utils"))]
-mod test_support;
+#[doc(hidden)]
+pub mod test_support;
 
 pub use creation::{decide_creation, Creation, NewCircle};
 pub use credential_custody::{commit_credentials, CredentialKeychains, CredentialRollback};

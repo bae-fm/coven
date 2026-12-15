@@ -5,7 +5,7 @@ edition.workspace = true
 license.workspace = true
 
 [features]
-test-utils = ["coven-database/test-utils", "coven-foundation/test-utils", "coven-sync-base/test-utils", "coven-sync-files/test-utils", "coven-sync-objects/test-utils"]
+test-utils = ["coven-crypto/test-utils", "coven-database/test-utils", "coven-foundation/test-utils", "coven-format/test-utils", "coven-storage/test-utils", "coven-sync-base/test-utils", "coven-sync-files/test-utils", "coven-sync-objects/test-utils", "dep:tempfile"]
 
 [dependencies]
 async-trait.workspace = true
@@ -24,6 +24,7 @@ zeroize.workspace = true
 coven-sync-base.workspace = true
 coven-sync-files.workspace = true
 coven-sync-objects.workspace = true
+tempfile = { workspace = true, optional = true }
 
 [dev-dependencies]
 coven-merge = { workspace = true, features = ["test-utils"] }

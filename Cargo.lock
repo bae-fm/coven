@@ -1237,12 +1237,19 @@ version = "0.1.0"
 dependencies = [
  "coven-crypto",
  "coven-database",
+ "coven-foundation",
+ "coven-format",
+ "coven-merge",
+ "coven-storage",
  "coven-sync-base",
  "coven-sync-files",
  "coven-sync-objects",
  "coven-sync-sequence",
  "libc",
+ "serde_json",
+ "tempfile",
  "thiserror 2.0.21",
+ "tokio",
  "windows-sys 0.61.2",
 ]
 

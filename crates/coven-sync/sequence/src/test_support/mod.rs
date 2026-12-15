@@ -2,12 +2,13 @@
 //! write steps that its tests make. A part's pass is `SequenceSync::pass`'s
 //! function run through the part and the parts below it.
 
+pub mod group;
 mod history;
 mod invites;
 mod keys;
 mod operations;
 mod retention;
-mod sequence;
+pub mod sequence;
 
 #[cfg(test)]
 #[path = "mod_tests.rs"]

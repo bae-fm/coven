@@ -44,3 +44,6 @@ pub use coven_sync_sequence::{
     StorageRollback, SyncLoop, UnreadableSavedCode,
 };
 pub use coven_sync_sequence::{Invites, Keys, Operations, Retention, Sequence};
+#[cfg(any(test, feature = "test-utils"))]
+#[doc(hidden)]
+pub use coven_sync_sequence::test_support;

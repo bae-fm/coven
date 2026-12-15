@@ -702,7 +702,7 @@ pub(crate) fn is_floor_write(record: &OperationRecord) -> bool {
 
 /// Whether a journaled operation only waits to delete the floor body the
 /// floor named when it was journaled.
-#[cfg(test)]
+#[cfg(any(test, feature = "test-utils"))]
 pub(crate) fn is_live_body(record: &OperationRecord) -> bool {
     matches!(
         serde_json::from_slice::<RetentionWork>(&record.data),

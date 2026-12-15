@@ -17,7 +17,7 @@ use std::sync::Arc;
 /// owner below it.
 #[derive(Clone)]
 pub struct SequenceSync {
-    history: SequenceHistory,
+    pub(crate) history: SequenceHistory,
     sequence: Sequence,
     operations: Operations,
     keys: Keys,
@@ -58,7 +58,7 @@ impl SequenceSync {
     }
 
     /// The facets over `history`, each over the parts below it.
-    fn over(history: SequenceHistory) -> Self {
+    pub(crate) fn over(history: SequenceHistory) -> Self {
         let sequence = Sequence::new(history.clone());
         let operations = Operations::new(history.clone(), sequence.clone());
         let keys = Keys::new(history.clone(), sequence.clone(), operations.clone());
