@@ -812,9 +812,9 @@ fn artist_insert(id: &str) -> coven_format::write::RowChange {
     }
 }
 
-/// Ana's unsent writes create the artist `prince` with an album, then delete
+/// Ana's unsent writes create the artist `artist-1` with an album, then delete
 /// the artist, the delete carrying to the album through ON DELETE CASCADE.
-/// Ben's slot created `prince` first, which makes him its owner: her insert
+/// Ben's slot created `artist-1` first, which makes him its owner: her insert
 /// and delete of the artist are refused, and the album's delete with them,
 /// though his slot never touched the album. Both her writes change the
 /// artist, so the slot reaches them and their album (§6.2).
@@ -833,10 +833,10 @@ async fn a_slot_reaches_every_row_of_the_queued_writes_it_reaches() {
     TestStore::register(&db, store.device(), 1);
     sql(&db, "INSERT INTO artists VALUES('ana')").await.unwrap();
     count_own(&db).await;
-    sql(&db, "INSERT INTO artists VALUES('prince'); INSERT INTO albums VALUES('purple','prince')")
+    sql(&db, "INSERT INTO artists VALUES('artist-1'); INSERT INTO albums VALUES('album-1','artist-1')")
         .await
         .unwrap();
-    sql(&db, "DELETE FROM artists WHERE id='prince'").await.unwrap();
+    sql(&db, "DELETE FROM artists WHERE id='artist-1'").await.unwrap();
     let albums = |db: &crate::StoreDatabase| -> Vec<String> {
         db.inspect_writer(|db, _| {
             db.query("SELECT id FROM albums ORDER BY id", [], |r| r.get(0)).unwrap()
@@ -845,8 +845,8 @@ async fn a_slot_reaches_every_row_of_the_queued_writes_it_reaches() {
     assert!(albums(&db).is_empty());
     let ben = coven_foundation::id_source::DeviceId(10_000 + db.applied_slot().await.unwrap());
     TestStore::register(&db, ben, 2);
-    crate::test_support::remote_write_beside_queue(&db, artist_insert("prince")).await;
-    assert_eq!(albums(&db), ["purple"], "Ana's delete of Ben's artist is refused");
+    crate::test_support::remote_write_beside_queue(&db, artist_insert("artist-1")).await;
+    assert_eq!(albums(&db), ["album-1"], "Ana's delete of Ben's artist is refused");
     db.close().await.unwrap();
 }
 
