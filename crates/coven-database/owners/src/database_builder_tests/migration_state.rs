@@ -219,6 +219,7 @@ mod queued {
     };
     use coven_database_base::*;
     use coven_database_domains::*;
+    use coven_database_transactions::*;
     use coven_format::{value::Value as WireValue, write::WriteDisposition};
     use coven_merge::{Operation, RowId, RowState};
     use std::sync::Arc;

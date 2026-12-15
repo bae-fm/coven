@@ -53,7 +53,12 @@ pub fn write<E>(
 ) -> Result<u32, SnapshotWriteError<E>> {
     let covers = coven_database_base::sequence::applied(db)?;
     let audience = id.audience.clone();
-    let removed = coven_database_domains::history::published::removals(db, call, &schema.schema, &schema.rules)?;
+    let removed = coven_database_domains::history::published::removals(
+        db,
+        call,
+        &schema.schema,
+        &schema.rules,
+    )?;
     let mut counts = [0; SECTIONS];
     let mut columns = BTreeSet::new();
     coven_database_domains::history::snapshot_view::rows(db, call, schema, &audience, |row| {
@@ -63,13 +68,19 @@ pub fn write<E>(
         );
         Ok::<_, DbError>(())
     })?;
-    coven_database_domains::history::snapshot_view::losses(db, call, &removed, &audience, |loss| {
-        counts[section::LOSS] += 1;
-        if let coven_format::loss::LossValues::Cell { column, .. } = &loss.values {
-            columns.insert((loss.row.table.clone(), column.clone()));
-        }
-        Ok::<_, DbError>(())
-    })?;
+    coven_database_domains::history::snapshot_view::losses(
+        db,
+        call,
+        &removed,
+        &audience,
+        |loss| {
+            counts[section::LOSS] += 1;
+            if let coven_format::loss::LossValues::Cell { column, .. } = &loss.values {
+                columns.insert((loss.row.table.clone(), column.clone()));
+            }
+            Ok::<_, DbError>(())
+        },
+    )?;
     counts[section::WRITE] = db
         .query_row(
             "SELECT count(*) FROM _coven_writes WHERE slot<=?1",
@@ -93,7 +104,9 @@ pub fn write<E>(
         &audience,
         coven_database_domains::history::authorship::Author {
             device: id.device,
-            member: coven_database_domains::store::store_state_tables::device_member(db, id.device)?,
+            member: coven_database_domains::store::store_state_tables::device_member(
+                db, id.device,
+            )?,
         },
     )?;
     counts[section::EVIDENCE] = evidence.len() as u64;
@@ -131,9 +144,13 @@ pub fn write<E>(
     coven_database_domains::history::snapshot_view::rows(db, call, schema, &audience, |row| {
         record(SnapshotRecord::Merge(row))
     })?;
-    coven_database_domains::history::snapshot_view::losses(db, call, &removed, &audience, |loss| {
-        record(SnapshotRecord::Loss(loss))
-    })?;
+    coven_database_domains::history::snapshot_view::losses(
+        db,
+        call,
+        &removed,
+        &audience,
+        |loss| record(SnapshotRecord::Loss(loss)),
+    )?;
     coven_database_domains::history::write_sources::visit_evidence(db, &audience, |authored| {
         record(SnapshotRecord::Authored(authored))
     })?;

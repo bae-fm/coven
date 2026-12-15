@@ -418,7 +418,9 @@ impl<'a> MergeStore<'a> {
         {
             let retained = crate::merge::loss_record::removed(self.database, id, generation)?;
             let staged = match self.values {
-                RowValues::Staged(schema) => crate::staging::staged_rows::values(self.database, schema, id)?,
+                RowValues::Staged(schema) => {
+                    crate::staging::staged_rows::values(self.database, schema, id)?
+                }
                 _ => None,
             };
             let raw_staged = staged.is_some();

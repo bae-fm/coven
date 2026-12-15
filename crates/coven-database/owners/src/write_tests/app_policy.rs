@@ -3,7 +3,7 @@ use crate::{
     *,
 };
 use coven_database_base::*;
-use coven_database_domains::*;
+use coven_database_transactions::*;
 
 /// Coven refuses to open the database when an app migration runs `attack`,
 /// because the statement reaches an internal object. A domain's tests show

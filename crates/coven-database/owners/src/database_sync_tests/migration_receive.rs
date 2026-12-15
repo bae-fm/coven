@@ -296,7 +296,7 @@ mod data_sources {
     //! rule runs on original changes before any converter (E13).
     use crate::{test_support::records, test_support::TestStore, write::tests::sql, *};
     use coven_database_base::*;
-    use coven_database_domains::*;
+    use coven_database_transactions::*;
     use coven_format::write::WriteRecord;
     use coven_foundation::id_source::SequentialIds;
     use std::sync::atomic::{AtomicUsize, Ordering};

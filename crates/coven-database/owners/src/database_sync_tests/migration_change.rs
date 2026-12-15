@@ -3,7 +3,7 @@
 //! writes on an old-schema device and receives them on a migrated one.
 use crate::{test_support::records, test_support::TestStore, write::tests::sql, *};
 use coven_database_base::*;
-use coven_database_domains::*;
+use coven_database_transactions::*;
 use coven_format::value::Value as WireValue;
 use coven_format::write::WriteRecord;
 use coven_foundation::id_source::SequentialIds;

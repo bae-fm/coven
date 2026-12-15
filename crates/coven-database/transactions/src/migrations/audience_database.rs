@@ -73,9 +73,17 @@ impl AudienceDatabase {
         directory.remove_audience_database()?;
         let before =
             Schema::read(live, &coven_database_base::file_table::registered_columns(live)?)?;
-        let facts = coven_database_domains::sql::memory_facts::ProcessFacts::new(observer.clone(), host_tables)?;
+        let facts = coven_database_domains::sql::memory_facts::ProcessFacts::new(
+            observer.clone(),
+            host_tables,
+        )?;
         let views = |setup: &Setup<'_, coven_database_base::app_policy::CovenPolicy>| {
-            coven_database_domains::sql::coven_functions::register_views(setup, device, &facts, sync_functions)
+            coven_database_domains::sql::coven_functions::register_views(
+                setup,
+                device,
+                &facts,
+                sync_functions,
+            )
         };
         let database = StoreSql::open(
             &directory.audience_database_path(),

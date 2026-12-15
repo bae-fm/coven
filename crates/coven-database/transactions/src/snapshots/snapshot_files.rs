@@ -12,10 +12,10 @@
 //! losses, and the rules' own rows are after materializing.
 
 use crate::local::file_write::FileWrite;
-use coven_database_domains::staging::snapshot_layout::{SnapshotLayout, TableLayout};
 use coven_database_base::sqlite::StoreSql;
 use coven_database_base::write_schema::WriteSchema;
 use coven_database_base::DbError;
+use coven_database_domains::staging::snapshot_layout::{SnapshotLayout, TableLayout};
 use coven_foundation::id_source::FileId;
 use sqlive::rusqlite::params;
 use sqlive::sql::identifier;
@@ -112,11 +112,10 @@ pub fn references(db: &StoreSql, table: &TableLayout, column: &str) -> Result<()
 /// and, for a record with any of its own here, what this device keeps for
 /// it, as one row at a time would settle it.
 pub fn records(db: &StoreSql, table: &TableLayout, files: &FileWrite<'_>) -> Result<(), DbError> {
-    let Some(j) = table
-        .columns
-        .iter()
-        .position(|name| Some(name.as_str()) == coven_database_domains::merge::file_protection::location(&table.table))
-    else {
+    let Some(j) = table.columns.iter().position(|name| {
+        Some(name.as_str())
+            == coven_database_domains::merge::file_protection::location(&table.table)
+    }) else {
         return Err(DbError::Invariant { what: "coven's file records have coordinates" });
     };
     let key = table.column("key");

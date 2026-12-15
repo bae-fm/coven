@@ -246,7 +246,8 @@ pub fn forget_in_part(
             return Ok(false);
         };
         let row = RowId { table, key: key.to_vec(), audience: audience.clone() };
-        Ok(crate::store::ownership::creation(db, &row)?.is_some_and(|creation| creation.write == id))
+        Ok(crate::store::ownership::creation(db, &row)?
+            .is_some_and(|creation| creation.write == id))
     };
     let leaves = crate::history::authorship::holds_leaves(db, id, audience)?;
     let records = if leaves {

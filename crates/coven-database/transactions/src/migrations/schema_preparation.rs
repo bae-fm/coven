@@ -2,12 +2,12 @@
 //! tables, then the app's rebuilt indexes and migrations.
 
 use crate::migrations::migration::validate_versions;
-use coven_database_domains::sql::sql_versions::prepare_internal_schema;
 use crate::{Migration, MigrationOutcome};
 use coven_database_base::schema::Schema;
 use coven_database_base::sqlite::StoreSql;
 use coven_database_base::store_call::StoreCall;
 use coven_database_base::{DbError, MigrationError, OpenError, SyncedTable};
+use coven_database_domains::sql::sql_versions::prepare_internal_schema;
 
 /// The app's schema, read and checked against `tables`, the declarations it
 /// opens with, when no migration is left to run.
@@ -94,7 +94,9 @@ pub fn prepare_schema(
     // Rebuild the indexes, or on a read-only connection require them rebuilt,
     // before the app's migrations run, since their statements use the indexes.
     match &preparation {
-        Preparation::ReadOnly { .. } => coven_database_domains::sql::sql_versions::require_built(sql, versions)?,
+        Preparation::ReadOnly { .. } => {
+            coven_database_domains::sql::sql_versions::require_built(sql, versions)?
+        }
         Preparation::Writable { .. } => {
             coven_database_domains::sql::sql_versions::rebuild(sql, tables, versions, progress)?
         }
@@ -147,7 +149,10 @@ pub fn prepare_schema(
     // with a breaking migration against each copy (§18.3).
     let pending: Vec<&Migration> = migrations.iter().filter(|m| m.version > current).collect();
     let mut staged = None;
-    if pending.iter().any(|m| matches!(m.kind, crate::migrations::migration::MigrationKind::Breaking(_))) {
+    if pending
+        .iter()
+        .any(|m| matches!(m.kind, crate::migrations::migration::MigrationKind::Breaking(_)))
+    {
         let first = pending[0];
         let before = audiences(sql, call);
         staged = Some(before.map_err(|source| MigrationError::Failed {

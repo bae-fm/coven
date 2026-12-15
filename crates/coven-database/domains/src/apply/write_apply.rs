@@ -1,6 +1,6 @@
 //! The shared merge, removal, and materialization transaction body.
-use crate::merge::merge_store::MergeStore;
 use crate::history::removal_view::DatabaseRemovalView;
+use crate::merge::merge_store::MergeStore;
 use coven_database_base::sqlite::StoreSql;
 use coven_database_base::store_call::StoreCall;
 use coven_database_base::write_rows::AppView;
@@ -196,8 +196,10 @@ impl<'a> WriteApply<'a> {
         touched: BTreeSet<RowId>,
         unjudged: &BTreeSet<RowId>,
         write: Option<coven_merge::WriteId>,
-        persist: impl FnOnce()
-            -> Result<BTreeMap<RowId, crate::merge::write_commit::StoredGeneration>, DbError>,
+        persist: impl FnOnce() -> Result<
+            BTreeMap<RowId, crate::merge::write_commit::StoredGeneration>,
+            DbError,
+        >,
     ) -> Result<BTreeSet<RowId>, DbError> {
         old.prime(touched.iter().cloned())?;
         new.prime(touched.iter().cloned())?;
@@ -212,7 +214,9 @@ impl<'a> WriteApply<'a> {
         // stored state is the counted state, and nothing needs keeping. A
         // slot or a snapshot changes the counted state itself, beside the
         // kept rows it put back.
-        if write.is_some() || (self.keeps_recomputed && crate::history::published::exists(self.database)?) {
+        if write.is_some()
+            || (self.keeps_recomputed && crate::history::published::exists(self.database)?)
+        {
             crate::history::published::capture_rows(
                 self.database,
                 self.call,

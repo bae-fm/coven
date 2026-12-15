@@ -1,8 +1,8 @@
 //! What a snapshot does to the stored files waiting to be deleted (§17.10).
 
-use coven_database_domains::merge::file_protection::value as retain_value;
 use coven_database_base::sqlite::StoreSql;
 use coven_database_base::DbError;
+use coven_database_domains::merge::file_protection::value as retain_value;
 use coven_foundation::id_source::{DeviceId, ObjectId};
 use std::collections::BTreeSet;
 

@@ -1,7 +1,7 @@
 //! App bytes staged before the write that puts them in rows (§17.2).
 
-use coven_database_domains::files::file_removals::OwnedFile;
 use crate::local::file_write::StagedFile;
+use coven_database_domains::files::file_removals::OwnedFile;
 use std::sync::Arc;
 
 /// App bytes `stage_files` wrote to coven's copies of them, under names

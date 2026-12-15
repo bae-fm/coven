@@ -8,13 +8,13 @@
 //! gives up is free before an installed row takes it, and the app's triggers
 //! see every change once, a parent's before its children's.
 
-use coven_database_domains::apply::removal::Deferral;
-use coven_database_domains::staging::snapshot_layout::{SnapshotLayout, TableLayout};
 use coven_database_base::sqlite::StoreSql;
 use coven_database_base::write_encoding::{sql_value, value};
 use coven_database_base::write_rows::{key_columns, key_parameters, key_predicate, AppValues};
 use coven_database_base::write_schema::WriteSchema;
 use coven_database_base::DbError;
+use coven_database_domains::apply::removal::Deferral;
+use coven_database_domains::staging::snapshot_layout::{SnapshotLayout, TableLayout};
 use coven_merge::RowId;
 use sqlive::rusqlite::{params, params_from_iter};
 use sqlive::sql::identifier;

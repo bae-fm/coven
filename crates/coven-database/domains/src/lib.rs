@@ -12,29 +12,33 @@ pub mod store;
 #[cfg(any(test, feature = "test-utils"))]
 #[doc(hidden)]
 pub mod test_support;
+pub use files::file_pins::PinRequest;
+pub use files::file_queue::{
+    FileUpload, UnsentWork, UploadCompletion, UploadProgress, UploadQueueState,
+};
+pub use files::file_ref::{FilePlace, FileRef, LocalFileError, LocalFileStream, Located};
+pub use files::folder_copies::{CopyDownload, FolderCopy};
+pub use files::prepared_pin::PreparedPin;
 pub use history::authorship::{Authorship, HeaderEvidence};
-pub use sql::before_commit::CommitSql;
+pub use history::forget_records::Writers;
 pub use sending::claim::{
     Claim, ClaimAttempt, ClaimBytes, ClaimRead, ClaimSettlement, ClaimUpload, ClaimWork,
 };
-pub use files::file_pins::PinRequest;
-pub use files::file_queue::{FileUpload, UnsentWork, UploadCompletion, UploadProgress, UploadQueueState};
-pub use files::file_ref::{FilePlace, FileRef, LocalFileError, LocalFileStream, Located};
-pub use files::folder_copies::{CopyDownload, FolderCopy};
-pub use history::forget_records::Writers;
-pub use store::members::{Circle, CircleMemberInfo, DeviceInfo, MemberInfo};
 pub use sending::operation::{NewOperation, OperationRecord, OperationUpdate};
-pub use files::prepared_pin::PreparedPin;
-pub use store::prerequisite_rows::PrerequisiteRows;
 pub use sending::provider_access::{
     ProviderAccess, ProviderAccessChange, ProviderAccessRequest, REQUEST_FIXED_STEP,
 };
+#[cfg(any(test, feature = "test-utils"))]
+pub use sending::upload::UploadReadError;
+pub use sending::upload::{
+    PreparedUploads, UploadBytes, UploadParts, UploadPlaintext, WaitingUpload,
+};
+pub use sql::before_commit::CommitSql;
 pub use sql::sql_functions::{Determinism, FunctionArguments, SqlFunctions};
 pub use sql::sql_read::SqlRead;
 pub use sql::sync_facts::{
     QueueFacts, SyncFacts, TransferHolds, UploadFacts, UploadPhaseFacts, UploadRecords,
 };
 pub use sql::sync_functions::{SyncFunctions, SyncStateRow, UploadPhaseRow};
-#[cfg(any(test, feature = "test-utils"))]
-pub use sending::upload::UploadReadError;
-pub use sending::upload::{PreparedUploads, UploadBytes, UploadParts, UploadPlaintext, WaitingUpload};
+pub use store::members::{Circle, CircleMemberInfo, DeviceInfo, MemberInfo};
+pub use store::prerequisite_rows::PrerequisiteRows;

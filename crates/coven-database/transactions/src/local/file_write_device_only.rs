@@ -48,7 +48,11 @@ pub fn permitted(
     if !matches!(record.place, Place::Cloud(_)) {
         return Err(DbError::NotInCloud { file });
     }
-    coven_database_domains::store::store_state_tables::check_membership(db, device, &record.audience)?;
+    coven_database_domains::store::store_state_tables::check_membership(
+        db,
+        device,
+        &record.audience,
+    )?;
     let mut permissions = coven_database_domains::store::permission::Permissions::new(
         db,
         call,
@@ -64,7 +68,10 @@ pub fn permitted(
     )? {
         let row = RowId { table, key, audience: record.audience.clone() };
         if let Some(denial) = permissions.denial(&row)? {
-            return Err(coven_database_domains::store::permission::refusal(&row, &denial.failure())?);
+            return Err(coven_database_domains::store::permission::refusal(
+                &row,
+                &denial.failure(),
+            )?);
         }
     }
     Ok(record)

@@ -1,7 +1,7 @@
 //! Checked entry boundaries, their immutable coverage, and slot selection.
-use coven_database_domains::store::store_state_tables::{retained_boundary, RetainedBoundary};
 use coven_database_base::sqlite::StoreSql;
 use coven_database_base::{Boundary, DbError, StoreState};
+use coven_database_domains::store::store_state_tables::{retained_boundary, RetainedBoundary};
 use coven_format::{snapshot_rows::ChangeVerdict, value::Slot, write::WriteHeader};
 use coven_merge::Audience;
 use sqlive::rusqlite::params;
@@ -173,7 +173,9 @@ impl WriteBoundary {
     /// audience already realized a raise to its version adds nothing.
     pub fn judging(database: &StoreSql) -> Result<Vec<Self>, DbError> {
         let mut boundaries = Self::load(database)?;
-        for (audience, version, included) in crate::migrations::raise_capture::provisional(database)? {
+        for (audience, version, included) in
+            crate::migrations::raise_capture::provisional(database)?
+        {
             let realized = boundaries.iter().any(|b| {
                 b.audience == audience
                     && matches!(b.rule, BoundaryRule::Raise(number) if number >= version)

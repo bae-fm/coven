@@ -33,9 +33,15 @@ pub fn queue(
         )?;
         // Each record is encoded, and so validated, once for the write: the
         // queued plaintext holds these bytes.
-        let frames = coven_database_domains::history::write_sources::encode_records(&record.header, part)?;
+        let frames =
+            coven_database_domains::history::write_sources::encode_records(&record.header, part)?;
         for row in part.records() {
-            coven_database_domains::history::write_sources::validate(database, call, &record.header, row)?;
+            coven_database_domains::history::write_sources::validate(
+                database,
+                call,
+                &record.header,
+                row,
+            )?;
         }
         encoded.push(frames);
     }
@@ -46,7 +52,9 @@ pub fn queue(
     if record.parts.is_empty() {
         return Ok(());
     }
-    coven_database_domains::judging::author_judgement::judge_own_write(database, call, schema, record)
+    coven_database_domains::judging::author_judgement::judge_own_write(
+        database, call, schema, record,
+    )
 }
 
 /// Retain already committed work even after its author leaves a circle (§15.8).
@@ -62,10 +70,19 @@ pub fn retain_queue(
     frames: &[Vec<Vec<u8>>],
     replaced: BTreeSet<(DeviceId, ObjectId)>,
 ) -> Result<(), DbError> {
-    let form = coven_database_domains::history::write_sources::KeptForm::new(schema, record.header.schema_version);
+    let form = coven_database_domains::history::write_sources::KeptForm::new(
+        schema,
+        record.header.schema_version,
+    );
     for part in &record.parts {
         for row in part.records() {
-            coven_database_domains::history::write_sources::retain_authored(database, call, &form, &record.header, row)?;
+            coven_database_domains::history::write_sources::retain_authored(
+                database,
+                call,
+                &form,
+                &record.header,
+                row,
+            )?;
         }
     }
     let encoder = encoded(WriteEncoder::with_records(record, frames))?;

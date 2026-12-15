@@ -197,8 +197,11 @@ pub fn apply_in<P: coven_database_base::PendingValue>(
         // kept row is put back and the whole queue folds again. Any other
         // slot puts back only the kept rows its writes reach (§6.2).
         let whole = matches!(&incoming.content, SlotContent::Admin { effect: Some(_), .. });
-        let mut touched =
-            if whole { coven_database_domains::history::published::restore(db, call, schema)? } else { BTreeSet::new() };
+        let mut touched = if whole {
+            coven_database_domains::history::published::restore(db, call, schema)?
+        } else {
+            BTreeSet::new()
+        };
         let mut reach = crate::slots::queued_writes::Reach::new();
         coven_database_base::pending::clear_slot(db, incoming.slot)?;
         match incoming.content {
@@ -215,9 +218,10 @@ pub fn apply_in<P: coven_database_base::PendingValue>(
             SlotContent::Admin { original, effect } => {
                 retain(db, "admin", &original)?;
                 if let Some(effect) = effect {
-                    let old = coven_database_domains::store::store_state_tables::deleted_circles(db)?;
-                    let created =
-                        !coven_database_domains::store::store_state_tables::created(db)? && effect.state.store.is_some();
+                    let old =
+                        coven_database_domains::store::store_state_tables::deleted_circles(db)?;
+                    let created = !coven_database_domains::store::store_state_tables::created(db)?
+                        && effect.state.store.is_some();
                     coven_database_base::sequence::cutoff(db, incoming.slot, &effect.change)?;
                     coven_database_domains::store::store_state_tables::replace(db, &effect.state)?;
                     crate::migrations::rebuild_wait::release(db, call, &effect.state)?;
@@ -233,7 +237,11 @@ pub fn apply_in<P: coven_database_base::PendingValue>(
                             raises,
                         )?;
                     }
-                    coven_database_domains::sending::provider_access::adopt::<P>(db, call, &effect.provider_access)?;
+                    coven_database_domains::sending::provider_access::adopt::<P>(
+                        db,
+                        call,
+                        &effect.provider_access,
+                    )?;
                     touched.extend(newly_deleted_rows(db, &old, &effect.state)?);
                     if let Some(boundary) = effect.boundary {
                         crate::slots::write_boundary::record(db, &boundary)?;
@@ -313,7 +321,11 @@ pub fn snapshot_announced(
     announcement: &coven_format::sequence::SnapshotAnnouncement,
 ) -> Result<(), DbError> {
     // No later reset of the audience names less coverage (§16.3).
-    coven_database_domains::merge::reset_bytes::bound(db, &announcement.snapshot.audience, announcement.covers)?;
+    coven_database_domains::merge::reset_bytes::bound(
+        db,
+        &announcement.snapshot.audience,
+        announcement.covers,
+    )?;
     if announcement.purpose != coven_format::sequence::Purpose::Ordinary {
         return Ok(());
     }

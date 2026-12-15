@@ -320,7 +320,8 @@ pub fn row_files(
         if !unmerged.is_empty() {
             let visible =
                 coven_database_base::write_rows::AppView::after(db, schema).without_row_cache();
-            let store = crate::merge::merge_store::MergeStore::new(db, call, &visible).without_row_cache();
+            let store =
+                crate::merge::merge_store::MergeStore::new(db, call, &visible).without_row_cache();
             for row in &unmerged {
                 // Its live lost values are among the loss records below.
                 let state = store.row_without_losses(row)?.state;

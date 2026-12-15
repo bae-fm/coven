@@ -2,14 +2,14 @@
 //! merge's own result for the write's rows, so the write itself deletes
 //! their records.
 
-use coven_database_domains::merge::file_protection::{loss_files, state_files};
-use coven_database_domains::merge::merge_store::MergeStore;
 use coven_database_base::file_table::Record;
 use coven_database_base::sqlite::StoreSql;
 use coven_database_base::store_call::StoreCall;
 use coven_database_base::write_rows::AppKey;
 use coven_database_base::write_schema::WriteSchema;
 use coven_database_base::DbError;
+use coven_database_domains::merge::file_protection::{loss_files, state_files};
+use coven_database_domains::merge::merge_store::MergeStore;
 use coven_format::{
     dismissal::Dismissal,
     value::Value,
@@ -93,7 +93,12 @@ pub fn deletions(
         let record = Record::read(db, *file)?
             .ok_or(DbError::Invariant { what: "an unreferenced file to delete has its record" })?;
         let row = coven_database_base::file_table::row(*file, record.audience)?;
-        let change = coven_database_domains::apply::dismissal::deletion(db, call, store, &store.row(&row)?.state)?;
+        let change = coven_database_domains::apply::dismissal::deletion(
+            db,
+            call,
+            store,
+            &store.row(&row)?.state,
+        )?;
         let step = Step { sequence, change: change.change.clone(), half: Half::Whole };
         sequence = sequence
             .checked_add(1)
@@ -125,9 +130,9 @@ pub fn files_after(
         .collect();
     rows.extend(updates.keys().filter(|row| row.table == key.0 && row.key == key.1).cloned());
     let kept = |row: &RowId, column: &str, write: WriteId| {
-        !dismissals
-            .iter()
-            .any(|dismissal| coven_database_domains::apply::dismissal::dismisses_cell(dismissal, row, column, write))
+        !dismissals.iter().any(|dismissal| {
+            coven_database_domains::apply::dismissal::dismisses_cell(dismissal, row, column, write)
+        })
     };
     let mut files = BTreeSet::new();
     for row in &rows {

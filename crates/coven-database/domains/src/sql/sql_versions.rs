@@ -8,8 +8,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use sqlite3_parser::ast::{ColumnConstraint, CreateTableBody, Stmt, TableConstraint};
 use sqlite3_parser::Bump;
 
-use coven_database_base::schema_sql::stored_statement;
 use coven_database_base::internal_schema;
+use coven_database_base::schema_sql::stored_statement;
 use coven_database_base::{CovenSchemaError, DbError, OpenError, OpenStep};
 use coven_foundation::progress::ProgressReport;
 use sqlive::sql::{identifier, tokens, Token};

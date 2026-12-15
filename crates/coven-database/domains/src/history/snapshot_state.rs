@@ -30,7 +30,10 @@ pub fn begin(database: &StoreSql, audience: &Audience) -> Result<(), DbError> {
          SELECT DISTINCT table_name,key FROM _coven_lost WHERE audience=?1 ON CONFLICT DO NOTHING",
         [&audience],
     )?;
-    crate::merge::write_commit::forget(database, &crate::merge::write_commit::StoredRows::InAudience(audience))?;
+    crate::merge::write_commit::forget(
+        database,
+        &crate::merge::write_commit::StoredRows::InAudience(audience),
+    )?;
     crate::merge::loss_record::forget_audience(database, audience)?;
     // The deleted merge rows and lost values no longer name their writes.
     crate::history::forget_entries::look_again_all(database)

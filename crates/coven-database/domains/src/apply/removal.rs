@@ -217,7 +217,13 @@ pub fn record(
                 claims.insert(constraint, claim.value.clone());
             }
         }
-        crate::merge::write_commit::store_claims(database, row_ordinal, fresh, &id.audience, &claims)?;
+        crate::merge::write_commit::store_claims(
+            database,
+            row_ordinal,
+            fresh,
+            &id.audience,
+            &claims,
+        )?;
         if let Some(rules) = result.removed.get(id) {
             let setters = state.cells().iter().map(|(n, c)| (n.clone(), c.write)).collect();
             crate::merge::loss_record::put_rules_loss(

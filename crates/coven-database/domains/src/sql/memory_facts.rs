@@ -12,7 +12,9 @@
 //! snapshot saw them, and a change to a row runs again the live queries that
 //! read what its key gives them (sqlive's SPEC.md section 3).
 
-use crate::files::folder_copies::{CopyDownload, CopyNames, CopyPaths, ReservedCopies, ReservedCopy};
+use crate::files::folder_copies::{
+    CopyDownload, CopyNames, CopyPaths, ReservedCopies, ReservedCopy,
+};
 use coven_database_base::app_host_tables::{AppHostTables, HostTableRows};
 use coven_database_base::network_facts::NetworkFacts;
 use coven_database_base::store_failure::StoreHandle;

@@ -562,7 +562,8 @@ pub fn check(
     })?;
     // The loaded rows are still the snapshot's staged values.
     let loaded = BTreeSet::from([audience.clone()]);
-    let store = crate::merge::merge_store::MergeStore::from_snapshot(db, call, &schema.schema, &loaded);
+    let store =
+        crate::merge::merge_store::MergeStore::from_snapshot(db, call, &schema.schema, &loaded);
     for declaration in schema
         .declarations
         .iter()

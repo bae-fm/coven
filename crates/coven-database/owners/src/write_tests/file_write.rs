@@ -2,6 +2,7 @@ use crate::test_support::lease;
 use crate::{test_support::TestStore, write::tests::records, *};
 use coven_database_base::*;
 use coven_database_domains::*;
+use coven_database_transactions::*;
 #[cfg(unix)]
 use coven_foundation::clock::HANG_GUARD;
 use coven_foundation::{

@@ -4,8 +4,8 @@
 //! back with the app's SQL. Sync owns what the rows mean.
 
 use super::FileWrite;
-use coven_database_domains::{NewOperation, OperationRecord, OperationUpdate};
 use coven_database_base::{DbError, OperationId, RetrySubject, StoreState};
+use coven_database_domains::{NewOperation, OperationRecord, OperationUpdate};
 
 /// The journal inside one write, for sync's steps.
 pub struct Journal<'write> {
@@ -71,7 +71,11 @@ impl<'write> Journal<'write> {
         operation: &NewOperation,
         kind: &str,
     ) -> Result<OperationId, DbError> {
-        coven_database_domains::sending::operation::insert_for_app(self.files.database, operation, kind)
+        coven_database_domains::sending::operation::insert_for_app(
+            self.files.database,
+            operation,
+            kind,
+        )
     }
 
     /// End the app's record of a finished operation: it leaves

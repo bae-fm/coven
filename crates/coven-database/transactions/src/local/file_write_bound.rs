@@ -78,7 +78,9 @@ impl FileWrite<'_> {
                     }
                     Place::DeviceOnly(device)
                         if device == self.files.device
-                            && coven_database_domains::files::file_queue::held_upload_of(db, record.id)? => {}
+                            && coven_database_domains::files::file_queue::held_upload_of(
+                                db, record.id,
+                            )? => {}
                     Place::DeviceOnly(_) => {
                         return Err(DbError::DeviceOnly { file: record.id });
                     }

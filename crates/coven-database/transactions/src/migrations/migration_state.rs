@@ -315,7 +315,8 @@ pub fn refresh(
                 // Each row gets its own cache. Renaming a table must not retain all
                 // of that table's merge state until the migration finishes.
                 let visible = coven_database_base::write_rows::AppView::after(db, schema);
-                let store = coven_database_domains::merge::merge_store::MergeStore::new(db, call, &visible);
+                let store =
+                    coven_database_domains::merge::merge_store::MergeStore::new(db, call, &visible);
                 coven_database_domains::apply::write_apply::WriteApply::new(
                     db, call, schema, &store, &visible, &visible, &deleted,
                 )

@@ -1,7 +1,7 @@
 //! Authenticated inputs installed at one fixed store slot.
 use crate::{BoundaryCoverage, IncomingSlot};
-use coven_database_domains::OperationUpdate;
 use coven_database_base::StoreState;
+use coven_database_domains::OperationUpdate;
 use coven_format::admin::{SnapshotId, StoreChange};
 use coven_foundation::id_source::{DeviceId, MemberId, ObjectId};
 use coven_merge::{Audience, Slot};

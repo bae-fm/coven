@@ -2,7 +2,6 @@
 //! the input connection once, check the copies with SQL, and write the merge
 //! records from them one table at a time (§16.2, §21.2).
 
-use coven_database_domains::staging::snapshot_layout::SnapshotLayout;
 use crate::snapshots::snapshot_preparation::PreparedSnapshot;
 use coven_database_base::internal_schema::WRITE_DEVICE_SQL;
 use coven_database_base::snapshot_error::invalid;
@@ -11,6 +10,7 @@ use coven_database_base::store_call::StoreCall;
 use coven_database_base::write_encoding::value;
 use coven_database_base::write_schema::WriteSchema;
 use coven_database_base::{DbError, LoadStep};
+use coven_database_domains::staging::snapshot_layout::SnapshotLayout;
 use coven_foundation::progress::ProgressReport;
 use coven_merge::Audience;
 use sqlive::rusqlite::types::ToSqlOutput;
@@ -346,11 +346,10 @@ pub fn file_locations(
     else {
         return Ok(());
     };
-    let Some(j) = table
-        .columns
-        .iter()
-        .position(|column| Some(column.as_str()) == coven_database_domains::merge::file_protection::location(&table.table))
-    else {
+    let Some(j) = table.columns.iter().position(|column| {
+        Some(column.as_str())
+            == coven_database_domains::merge::file_protection::location(&table.table)
+    }) else {
         return Ok(());
     };
     db.for_each(

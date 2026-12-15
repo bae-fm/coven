@@ -18,8 +18,12 @@ pub fn judge_own_write(
     schema: &WriteSchema,
     record: &WriteRecord,
 ) -> Result<(), DbError> {
-    let judgement =
-        crate::judging::judge::judge(database, call, schema, crate::judging::judge::Originals::Held(record))?;
+    let judgement = crate::judging::judge::judge(
+        database,
+        call,
+        schema,
+        crate::judging::judge::Originals::Held(record),
+    )?;
     #[cfg(any(test, feature = "test-utils"))]
     call.judged((record.clone(), judgement.clone()));
     // A refused action follows from its root, so name a refused direct

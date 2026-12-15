@@ -100,7 +100,8 @@ where
     // A write runs no migration and no DDL.
     let _constants = coven_database_base::transaction_constants::keep_constants(database, call);
     let files = &crate::local::file_write::FileWrite::new(database, call, files);
-    let deleted_circles = coven_database_domains::store::store_state_tables::deleted_circles(database)?;
+    let deleted_circles =
+        coven_database_domains::store::store_state_tables::deleted_circles(database)?;
     let _scope = database.write_scope();
     let result = sql(files)?;
     // SQLite ending the transaction says more than the
@@ -129,12 +130,14 @@ pub fn host_phase<R, E: coven_database_base::WriteFailure>(
     let before = coven_database_base::write_rows::AppView::before(database, schema, &captured)?;
     let after = coven_database_base::write_rows::AppView::after(database, schema)
         .with_rows_read(files.take_rows_read());
-    let store = coven_database_domains::merge::merge_store::MergeStore::new(database, call, &before);
+    let store =
+        coven_database_domains::merge::merge_store::MergeStore::new(database, call, &before);
     // Capturing and building the record write no app row, so coven reads a
     // parent that many rows name only once.
     let parents = (before.remembering_parents(), after.remembering_parents());
-    let mut steps =
-        coven_database_domains::apply::execution_capture::capture(database, schema, &store, &before, &after, events)?;
+    let mut steps = coven_database_domains::apply::execution_capture::capture(
+        database, schema, &store, &before, &after, events,
+    )?;
     let changed = before.changes(&after, captured.keys().cloned())?;
     // The write's own moves already named their shown rows' new
     // files; only a taken-out row's insert names one (§17.2).
@@ -162,12 +165,18 @@ pub fn host_phase<R, E: coven_database_base::WriteFailure>(
     )?;
     let record = files.delete_unreferenced(&store, changes, steps, |changes, steps| {
         coven_database_domains::apply::dismissal::recorded(
-            crate::local::write_record::record(database, call, device, now, changes, steps, &store)?,
+            crate::local::write_record::record(
+                database, call, device, now, changes, steps, &store,
+            )?,
             &acknowledgements,
             || crate::local::write_record::changed(database, call, device, now, BTreeMap::new()),
         )
     })?;
-    if record.is_some() && coven_database_domains::store::store_state_tables::awaiting_registration(database, device)? {
+    if record.is_some()
+        && coven_database_domains::store::store_state_tables::awaiting_registration(
+            database, device,
+        )?
+    {
         return Err(DbError::NotRegistered.into());
     }
     // Read the paths that the record's updates move off before the write
@@ -213,3 +222,7 @@ pub fn host_phase<R, E: coven_database_base::WriteFailure>(
     files.app_before_commit()?;
     Ok(result)
 }
+
+#[cfg(test)]
+#[path = "local_write_tests.rs"]
+mod tests;

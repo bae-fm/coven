@@ -9,8 +9,8 @@
 //! shows, and its removal loss, are worked out under the schema that reads
 //! them (`removals`); a breaking migration can change those rules (§6.2).
 
-use crate::merge::merge_store::MergeStore;
 use crate::history::removal_view::DatabaseRemovalView;
+use crate::merge::merge_store::MergeStore;
 use coven_database_base::removal_schema::TableRules;
 use coven_database_base::schema::Schema;
 use coven_database_base::sqlite::StoreSql;

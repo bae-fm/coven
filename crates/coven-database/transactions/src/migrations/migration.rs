@@ -21,7 +21,8 @@ pub struct MigrationOutcome {
 }
 
 /// What makes the operation that a raise to a version journals.
-pub type MigrationOperation = dyn Fn(u32) -> Result<coven_database_domains::NewOperation, DbError> + Send + Sync;
+pub type MigrationOperation =
+    dyn Fn(u32) -> Result<coven_database_domains::NewOperation, DbError> + Send + Sync;
 
 type MigrationBody = dyn Fn(&MigrationContext<'_>) -> Result<(), DbError> + Send + Sync;
 

@@ -1,5 +1,4 @@
 //! Session changes, audience moves, and one causal write record.
-use coven_database_domains::merge::merge_store::MergeStore;
 use coven_database_base::sqlite::StoreSql;
 use coven_database_base::store_call::StoreCall;
 use coven_database_base::write_encoding::timestamp;
@@ -8,6 +7,7 @@ use coven_database_base::write_rows::{
 };
 use coven_database_base::write_schema::WriteSchema;
 use coven_database_base::DbError;
+use coven_database_domains::merge::merge_store::MergeStore;
 use coven_format::{
     value::Value,
     write::{RowChange, RowExecution, WriteDisposition, WriteHeader, WritePart, WriteRecord},
@@ -270,7 +270,11 @@ pub fn changes(
                     // A file lives in one audience, and only its rows
                     // reference it (§17.2).
                     if fk.is_file() && parent.audience != row.audience {
-                        return Err(crate::local::file_write::unknown(table, &row.values, &fk.columns[0]));
+                        return Err(crate::local::file_write::unknown(
+                            table,
+                            &row.values,
+                            &fk.columns[0],
+                        ));
                     }
                     if parent.audience != Audience::Store && parent.audience != row.audience {
                         return Err(reference_error(table, &row.values, &fk.columns[0]));
@@ -286,8 +290,8 @@ pub fn changes(
         };
         if change.change.generation == 0 && matches!(change.change.operation, Operation::Insert(_))
         {
-            let creation =
-                coven_database_domains::store::ownership::creation(database, old)?.ok_or(DbError::DamagedDatabase)?;
+            let creation = coven_database_domains::store::ownership::creation(database, old)?
+                .ok_or(DbError::DamagedDatabase)?;
             change.creator = Some(creation.creator);
         }
     }
@@ -315,7 +319,11 @@ pub fn changes(
                             .get(column_name(table, &fk.columns[0]))
                             .is_some_and(|value| value.value != Value::Null)
                     {
-                        return Err(crate::local::file_write::unknown(table, &app.values, &fk.columns[0]));
+                        return Err(crate::local::file_write::unknown(
+                            table,
+                            &app.values,
+                            &fk.columns[0],
+                        ));
                     }
                     continue;
                 };
@@ -370,7 +378,11 @@ pub fn changes(
                     if coven_database_base::file_table::is_files(&parent.row.table)
                         && parent.row.audience != row.audience
                     {
-                        return Err(crate::local::file_write::unknown(table, &values, &name.columns.0[0]));
+                        return Err(crate::local::file_write::unknown(
+                            table,
+                            &values,
+                            &name.columns.0[0],
+                        ));
                     }
                     if parent.row.audience != Audience::Store && parent.row.audience != row.audience
                     {
@@ -412,8 +424,9 @@ pub fn record(
                 )?;
             }
             None => {
-                let execution =
-                    coven_database_domains::history::write_sources::executed(database, call, store, &row, steps, None)?;
+                let execution = coven_database_domains::history::write_sources::executed(
+                    database, call, store, &row, steps, None,
+                )?;
                 executions
                     .entry(row.audience.clone())
                     .or_default()
@@ -553,3 +566,7 @@ pub fn columns(values: &AppValues) -> BTreeMap<String, ColumnValue<Value>> {
         })
         .collect()
 }
+
+#[cfg(test)]
+#[path = "write_record_tests.rs"]
+mod tests;

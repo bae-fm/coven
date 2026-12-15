@@ -3,7 +3,7 @@ use crate::{
     test_utils::{notes_migrations, notes_tables},
 };
 use coven_database_base::*;
-use coven_database_domains::*;
+use coven_database_transactions::*;
 
 async fn rejects(sql: &'static str, tables: Vec<SyncedTable>, expected: SchemaError) {
     let store = TestStore::new();

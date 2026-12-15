@@ -10,10 +10,10 @@
 //! other installed row is shown as its merged values, with no loss, claim or
 //! written value.
 
-use coven_database_domains::staging::snapshot_layout::{SnapshotLayout, TableLayout};
 use coven_database_base::sqlite::StoreSql;
 use coven_database_base::write_schema::WriteSchema;
 use coven_database_base::DbError;
+use coven_database_domains::staging::snapshot_layout::{SnapshotLayout, TableLayout};
 use coven_foundation::id_source::CircleId;
 use coven_merge::{Audience, RowId};
 use sqlive::rusqlite::params;

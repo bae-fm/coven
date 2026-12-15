@@ -3,9 +3,9 @@
 //! the write has committed and the writer is free (Appendix C.3).
 
 use super::FileWrite;
-use coven_database_domains::{FilePlace, FileRef};
 use coven_database_base::file_table::Record;
 use coven_database_base::DbError;
+use coven_database_domains::{FilePlace, FileRef};
 use coven_foundation::id_source::FileId;
 
 impl FileWrite<'_> {
@@ -24,8 +24,16 @@ impl FileWrite<'_> {
             let file = FileRef::of(record)?;
             if let FilePlace::Cloud { .. } = file.place() {
                 let object = coven_database_domains::files::cache_records::object_path_of(&file)?;
-                coven_database_domains::files::cache_records::remove_entries(db, file.namespace(), &object)?;
-                coven_database_domains::files::cache_records::remove_partial(db, file.namespace(), &object)?;
+                coven_database_domains::files::cache_records::remove_entries(
+                    db,
+                    file.namespace(),
+                    &object,
+                )?;
+                coven_database_domains::files::cache_records::remove_partial(
+                    db,
+                    file.namespace(),
+                    &object,
+                )?;
                 // The app no longer wants the file kept here, so coven
                 // doesn't make the pin a switch asked for either (§17.8).
                 coven_database_domains::files::file_pins::end(db, id)?;
@@ -45,9 +53,9 @@ impl FileWrite<'_> {
         let (copies, kept) = prepared.take();
         // The names go free once the write has decided, whatever the rest
         // of it does.
-        self.files.brought.borrow_mut().extend(
-            copies.iter().map(|(_, name)| coven_database_domains::files::file_removals::OwnedFile::Cached(name.clone())),
-        );
+        self.files.brought.borrow_mut().extend(copies.iter().map(|(_, name)| {
+            coven_database_domains::files::file_removals::OwnedFile::Cached(name.clone())
+        }));
         for (file, name) in copies {
             if !coven_database_domains::files::cache_records::publish(db, &file, &name)? {
                 return Err(DbError::NoLongerStored { file: file.id() });
@@ -93,7 +101,11 @@ impl FileWrite<'_> {
         let file = FileRef::of(record)?;
         if let FilePlace::Cloud { .. } = file.place() {
             let object = coven_database_domains::files::cache_records::object_path_of(&file)?;
-            coven_database_domains::files::cache_records::remove_entries(db, file.namespace(), &object)?;
+            coven_database_domains::files::cache_records::remove_entries(
+                db,
+                file.namespace(),
+                &object,
+            )?;
         }
         Ok(())
     }

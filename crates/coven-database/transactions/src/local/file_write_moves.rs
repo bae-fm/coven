@@ -151,7 +151,11 @@ impl FileWrite<'_> {
             }
             Some(MoveState::Moving | MoveState::Failed) => {
                 self.files.moving.borrow_mut().retain(|moving| moving.id != id);
-                coven_database_domains::files::file_queue::end_unswitched(db, id, MoveState::Cancelled)?;
+                coven_database_domains::files::file_queue::end_unswitched(
+                    db,
+                    id,
+                    MoveState::Cancelled,
+                )?;
                 coven_database_base::pending::clear_move(db, id)
             }
         }

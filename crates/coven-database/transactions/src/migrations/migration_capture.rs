@@ -141,7 +141,10 @@ impl<'c> MigrationCapture<'c> {
             let failed = |e| sqlive::rusqlite::Error::UserFunctionError(Box::new(e));
             changes.extend(named);
             changes.retain(|table| self.synced.contains(table));
-            coven_database_domains::history::published::before_migrating(db, self.call, before, &changes).map_err(failed)?;
+            coven_database_domains::history::published::before_migrating(
+                db, self.call, before, &changes,
+            )
+            .map_err(failed)?;
             if self.snapshot.is_none() {
                 self.snapshot =
                     Some(MigrationSnapshot::capture(db, before, &self.synced).map_err(failed)?);

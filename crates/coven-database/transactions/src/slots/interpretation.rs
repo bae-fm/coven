@@ -136,8 +136,12 @@ impl<'a> Interpreter<'a> {
         // about its changes (§9.6).
         let mut sources = BTreeMap::new();
         let mut fixed = BTreeMap::new();
-        let authoring =
-            coven_database_domains::judging::judge_view::Authoring::new(database, call, schema, header.schema_version)?;
+        let authoring = coven_database_domains::judging::judge_view::Authoring::new(
+            database,
+            call,
+            schema,
+            header.schema_version,
+        )?;
         coven_database_domains::judging::judge::visit_write(database, header, |record| {
             let row = record.row().clone();
             // A record whose values could merge or be kept as lost names no
@@ -155,7 +159,9 @@ impl<'a> Interpreter<'a> {
             match interpreter.parts.get(&row.audience) {
                 Some(PartAdmission::Judged(_)) => {
                     if let OriginalRow::Change(change) = &record {
-                        coven_database_domains::store::ownership::offer_change(database, call, header, change)?;
+                        coven_database_domains::store::ownership::offer_change(
+                            database, call, header, change,
+                        )?;
                     }
                     sources.insert(row, provenance(&record));
                 }
@@ -169,7 +175,8 @@ impl<'a> Interpreter<'a> {
                     fixed.insert(row, ChangeVerdict::Refused);
                 }
                 None => {
-                    let verdict = coven_database_domains::judging::judge::stored(database, header, &row)?;
+                    let verdict =
+                        coven_database_domains::judging::judge::stored(database, header, &row)?;
                     fixed.insert(row, verdict);
                 }
             }
@@ -277,7 +284,13 @@ impl<'a> Interpreter<'a> {
                 let mut applied = Vec::new();
                 for change in std::mem::take(&mut part.rows) {
                     let verdict = self.verdict(&change.row)?;
-                    coven_database_domains::history::write_sources::admit(database, self.call, header, &change.row, verdict)?;
+                    coven_database_domains::history::write_sources::admit(
+                        database,
+                        self.call,
+                        header,
+                        &change.row,
+                        verdict,
+                    )?;
                     let cause = match verdict {
                         ChangeVerdict::NotAuthorized(reason) => LossCause::NotAuthorized {
                             write: header.position,
@@ -309,9 +322,9 @@ impl<'a> Interpreter<'a> {
                             &mut part,
                         )?
                     }
-                    Interpretation::Captured => {
-                        crate::migrations::captured_changes::project(database, schema, header, &mut part)?
-                    }
+                    Interpretation::Captured => crate::migrations::captured_changes::project(
+                        database, schema, header, &mut part,
+                    )?,
                     Interpretation::Native => (),
                 }
                 if !matches!(converts, Interpretation::Captured) {
@@ -381,7 +394,9 @@ pub fn verdicts(
             if source.write != header.position && !retained.contains_key(source) {
                 retained.insert(
                     source.clone(),
-                    coven_database_domains::history::write_sources::retained(database, header, source)?,
+                    coven_database_domains::history::write_sources::retained(
+                        database, header, source,
+                    )?,
                 );
             }
         }

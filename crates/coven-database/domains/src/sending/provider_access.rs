@@ -133,8 +133,8 @@ pub fn adopt<P: PendingValue>(
             (change.intended, &change.account),
         )?;
         if let Some(request) = &before.request {
-            let record =
-                crate::sending::operation::find(db, request.operation)?.ok_or(DbError::DamagedDatabase)?;
+            let record = crate::sending::operation::find(db, request.operation)?
+                .ok_or(DbError::DamagedDatabase)?;
             // An in-flight completion must first account for its fixed target.
             // Unchanged membership also preserves a previously reported failure.
             if record.last_step == REQUEST_FIXED_STEP
@@ -189,8 +189,8 @@ pub fn retake<P: PendingValue>(
 ) -> Result<(), DbError> {
     for change in changes {
         if let Some(request) = read(db, &change.account)?.and_then(|state| state.request) {
-            let record =
-                crate::sending::operation::find(db, request.operation)?.ok_or(DbError::DamagedDatabase)?;
+            let record = crate::sending::operation::find(db, request.operation)?
+                .ok_or(DbError::DamagedDatabase)?;
             if record.last_step == REQUEST_FIXED_STEP {
                 return Err(DbError::ProviderRequestRunning);
             }

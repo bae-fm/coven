@@ -65,7 +65,8 @@ impl FileWrite<'_> {
         }
         let before = AppView::before(db, self.files.schema, captured)?;
         let after = AppView::after(db, self.files.schema);
-        let store = coven_database_domains::merge::merge_store::MergeStore::new(db, self.call, &before);
+        let store =
+            coven_database_domains::merge::merge_store::MergeStore::new(db, self.call, &before);
         let (moved, _) = crate::local::write_record::moved(
             db,
             self.files.schema,
@@ -158,7 +159,11 @@ impl FileWrite<'_> {
         audience: Audience,
     ) -> Result<(), DbError> {
         let db = self.database;
-        coven_database_domains::store::store_state_tables::check_membership(db, self.files.device, &audience)?;
+        coven_database_domains::store::store_state_tables::check_membership(
+            db,
+            self.files.device,
+            &audience,
+        )?;
         match record.place {
             Place::DeviceOnly(device) if device != self.files.device => {
                 return Err(DbError::NotThisDevice { file: record.id });

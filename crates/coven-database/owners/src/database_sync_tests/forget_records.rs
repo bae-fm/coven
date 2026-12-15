@@ -1,6 +1,7 @@
 use crate::{test_support::TestStore, *};
 use coven_database_base::*;
 use coven_database_domains::*;
+use coven_database_transactions::*;
 use coven_format::{
     merge_fields,
     sequence::SlotHeader,

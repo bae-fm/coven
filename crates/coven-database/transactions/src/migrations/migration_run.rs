@@ -78,7 +78,9 @@ pub fn run<'a>(
     }
     let mut files = coven_database_base::file_table::registered_columns(database)?;
     let mut before = Schema::read(database, &files)?;
-    let removed = coven_database_domains::history::published::removal_losses_before_migrating(database, call, &before)?;
+    let removed = coven_database_domains::history::published::removal_losses_before_migrating(
+        database, call, &before,
+    )?;
     let mut capture = MigrationCapture::new(database, call, tables)?;
     // Changing an existing table's write permission or file references is
     // breaking (§18.1): the raise captures the state before any statement
@@ -195,8 +197,9 @@ pub fn run<'a>(
     // device's registration is as unregistered as the installation that
     // published it.
     let installation = if matches!(installation, Installation::Own)
-        && coven_database_domains::store::store_state_tables::awaiting_registration(database, device)?
-    {
+        && coven_database_domains::store::store_state_tables::awaiting_registration(
+            database, device,
+        )? {
         Installation::Loading
     } else {
         installation
@@ -374,11 +377,21 @@ pub fn finish(
         coven_database_base::write_schema::WriteSchema::read(database, call, tables.to_vec())?;
     coven_database_base::write_schema::with_evaluators(database, &schema, || {
         database.batch("CREATE TEMP TABLE _coven_migration_frozen(audience TEXT NOT NULL,record BLOB NOT NULL)")?;
-        let counted_frozen = crate::migrations::published_migration::carry(database, names, &schema, removed)?;
-        let hidden =
-            crate::migrations::migration_hidden::Hidden::before(database, call, initial_schema, names)?;
-        let refresh =
-            crate::migrations::migration_state::carry(database, call, initial_schema, names, &schema)?;
+        let counted_frozen =
+            crate::migrations::published_migration::carry(database, names, &schema, removed)?;
+        let hidden = crate::migrations::migration_hidden::Hidden::before(
+            database,
+            call,
+            initial_schema,
+            names,
+        )?;
+        let refresh = crate::migrations::migration_state::carry(
+            database,
+            call,
+            initial_schema,
+            names,
+            &schema,
+        )?;
         crate::migrations::migration_files::carry(database, names)?;
         coven_database_base::row_queries::register_schema(database, &schema.schema, tables)?;
         snapshot.rename(baseline_names)?;
@@ -397,7 +410,8 @@ pub fn finish(
                 }
             }
         }
-        let store = coven_database_domains::merge::merge_store::MergeStore::new(database, call, &before);
+        let store =
+            coven_database_domains::merge::merge_store::MergeStore::new(database, call, &before);
         crate::migrations::migration_references::changes(
             database,
             &schema,
@@ -457,13 +471,35 @@ pub fn finish(
         record.header.disposition = WriteDisposition::Migration;
         // Migration row changes belong to the published snapshot, but remain
         // original source evidence for writes authored after the migration.
-        let form = coven_database_domains::history::write_sources::KeptForm::new(&schema, record.header.schema_version);
+        let form = coven_database_domains::history::write_sources::KeptForm::new(
+            &schema,
+            record.header.schema_version,
+        );
         for part in &record.parts {
-            coven_database_domains::store::ownership::offer_part(database, call, &record.header, part)?;
-            let frames = coven_database_domains::history::write_sources::encode_records(&record.header, part)?;
+            coven_database_domains::store::ownership::offer_part(
+                database,
+                call,
+                &record.header,
+                part,
+            )?;
+            let frames = coven_database_domains::history::write_sources::encode_records(
+                &record.header,
+                part,
+            )?;
             for (row, bytes) in part.records().zip(&frames) {
-                coven_database_domains::history::write_sources::validate(database, call, &record.header, row)?;
-                coven_database_domains::history::write_sources::retain_authored(database, call, &form, &record.header, row)?;
+                coven_database_domains::history::write_sources::validate(
+                    database,
+                    call,
+                    &record.header,
+                    row,
+                )?;
+                coven_database_domains::history::write_sources::retain_authored(
+                    database,
+                    call,
+                    &form,
+                    &record.header,
+                    row,
+                )?;
                 coven_database_base::migration_records::retain_record(
                     database,
                     &record.header,

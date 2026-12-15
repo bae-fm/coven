@@ -35,7 +35,10 @@ pub fn stage(
             return Ok(());
         }
         let mut opened = Vec::new();
-        let form = coven_database_domains::history::write_sources::KeptForm::new(schema, header.header.schema_version);
+        let form = coven_database_domains::history::write_sources::KeptForm::new(
+            schema,
+            header.header.schema_version,
+        );
         for (part, mut bytes) in parts {
             if coven_database_base::reload_gate::reloading(db, &part.audience)? {
                 continue;
@@ -51,17 +54,29 @@ pub fn stage(
                     Ok(())
                 },
                 |frame| {
-                    crate::slots::download_stage::frame(db, call, &form, &header.header, ignored, frame)
+                    crate::slots::download_stage::frame(
+                        db,
+                        call,
+                        &form,
+                        &header.header,
+                        ignored,
+                        frame,
+                    )
                 },
             )?;
             opened.push(audience);
         }
-        let dismissed = coven_database_domains::sending::upload::dismissed(db, header.header.position)?;
+        let dismissed =
+            coven_database_domains::sending::upload::dismissed(db, header.header.position)?;
         let rows = rows(db, call, schema, &header.header, dismissed)?;
         coven_database_domains::history::published::capture_rows(
             db,
             call,
-            &coven_database_domains::merge::merge_store::MergeStore::from_staged(db, call, &schema.schema),
+            &coven_database_domains::merge::merge_store::MergeStore::from_staged(
+                db,
+                call,
+                &schema.schema,
+            ),
             &rows.present,
         )?;
         coven_database_domains::history::published::capture_dropped(db, &rows.dropped)?;
@@ -132,7 +147,9 @@ pub fn rows(
         }
     }
     let mut dropped = Vec::new();
-    for row in dismissed.into_iter().chain(crate::migrations::captured_changes::loss_rows(db, header)?) {
+    for row in
+        dismissed.into_iter().chain(crate::migrations::captured_changes::loss_rows(db, header)?)
+    {
         if schema.schema.tables.contains_key(&row.table.to_ascii_lowercase()) {
             present.push(row);
         } else {
@@ -179,7 +196,8 @@ impl Queue {
             if !folded(db, &header.header)? {
                 return Ok(());
             }
-            let dismissed = coven_database_domains::sending::upload::dismissed(db, header.header.position)?;
+            let dismissed =
+                coven_database_domains::sending::upload::dismissed(db, header.header.position)?;
             let rows = rows(db, call, schema, &header.header, dismissed)?;
             writes.push((
                 header.header.position,
@@ -255,7 +273,9 @@ pub fn put_back(
             }
         }
     }
-    reach.restored.extend(coven_database_domains::history::published::restore_rows(db, call, schema, &reached)?);
+    reach.restored.extend(coven_database_domains::history::published::restore_rows(
+        db, call, schema, &reached,
+    )?);
     Ok(())
 }
 

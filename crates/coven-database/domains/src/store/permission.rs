@@ -118,11 +118,11 @@ impl<'a> Permissions<'a> {
                     return Ok(None);
                 }
                 // Every applied write's device is registered before it applies.
-                let owner =
-                    crate::store::store_state_tables::device_member(db, creation.creator.write.device)?
-                        .ok_or(DbError::Invariant {
-                            what: "an applied write's device has a member",
-                        })?;
+                let owner = crate::store::store_state_tables::device_member(
+                    db,
+                    creation.creator.write.device,
+                )?
+                .ok_or(DbError::Invariant { what: "an applied write's device has a member" })?;
                 Ok((self.member != Some(owner)).then_some(Denial::NotOwner(owner)))
             }
         }

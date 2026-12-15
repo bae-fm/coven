@@ -17,8 +17,8 @@ pub fn rows<E: From<DbError>>(
     audience: &Audience,
     mut visit: impl FnMut(MergeRow) -> Result<(), E>,
 ) -> Result<(), E> {
-    let store =
-        crate::merge::merge_store::MergeStore::from_schema(db, call, &schema.schema).without_row_cache();
+    let store = crate::merge::merge_store::MergeStore::from_schema(db, call, &schema.schema)
+        .without_row_cache();
     db.for_each("SELECT table_name,key FROM _coven_rows WHERE audience=?1 UNION SELECT table_name,key FROM _coven_published_rows WHERE audience=?1 ORDER BY table_name,key",[audience],|r| hosted(|| {
         let id=RowId {table:r.get(0).map_err(DbError::from)?,key:r.get(1).map_err(DbError::from)?,audience:audience.clone()};
         let state=match crate::history::published::kept_state(db,&id)? {

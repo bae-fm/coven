@@ -3,7 +3,7 @@ use crate::{
     test_utils::{notes_migrations, notes_tables},
 };
 use coven_database_base::*;
-use coven_database_domains::*;
+use coven_database_transactions::*;
 
 #[tokio::test]
 async fn final_declarations_validate_only_after_the_whole_run() {

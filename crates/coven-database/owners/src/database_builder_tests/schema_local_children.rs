@@ -3,7 +3,7 @@ use crate::{
     *,
 };
 use coven_database_base::*;
-use coven_database_domains::*;
+use coven_database_transactions::*;
 use coven_format::value::Value;
 
 fn shared(name: &str) -> SyncedTable {

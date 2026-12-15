@@ -1,5 +1,5 @@
-use coven_database_domains::test_support::coven_tables;
 use coven_database_base::{Boundary, DbError};
+use coven_database_domains::test_support::coven_tables;
 use coven_format::admin::SnapshotId;
 use coven_foundation::id_source::DeviceId;
 use coven_merge::Audience;

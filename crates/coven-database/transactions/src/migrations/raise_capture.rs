@@ -152,8 +152,11 @@ pub fn capture_circle(
     // The migration's journal may have finished with its own raises; passes
     // publish captures while one is open.
     if let Some(operation) = operation {
-        if coven_database_domains::sending::operation::of_kind(db, coven_database_base::operation_kind::SCHEMA_RAISE)?
-            .is_empty()
+        if coven_database_domains::sending::operation::of_kind(
+            db,
+            coven_database_base::operation_kind::SCHEMA_RAISE,
+        )?
+        .is_empty()
         {
             journal(
                 db,

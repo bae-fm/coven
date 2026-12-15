@@ -134,7 +134,8 @@ impl<'a> ChildView<'a> {
         // A setter that doesn't count for this write has no value this
         // device may read; the change replacing it is lost with that setter
         // on every device alike (§9.5).
-        let Some(evidence) = crate::history::write_sources::counting(db, call, self.header, &setter.change)?
+        let Some(evidence) =
+            crate::history::write_sources::counting(db, call, self.header, &setter.change)?
         else {
             return Ok(None);
         };

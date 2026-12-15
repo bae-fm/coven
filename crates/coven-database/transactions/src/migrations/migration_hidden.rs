@@ -2,12 +2,12 @@
 //! (§18.7), including rows hidden by irreversible circle deletions. Each becomes a delete at its generation in the migration write,
 //! with one frozen whole-row loss keeping its written values, old names and
 //! setters.
-use coven_database_domains::merge::merge_store::MergeStore;
 use coven_database_base::migration_names::MigrationMatch;
 use coven_database_base::sqlite::StoreSql;
 use coven_database_base::store_call::StoreCall;
 use coven_database_base::write_schema::WriteSchema;
 use coven_database_base::DbError;
+use coven_database_domains::merge::merge_store::MergeStore;
 use coven_format::loss::{Loss, LossCause, LossValues};
 use coven_format::value::Value;
 use coven_format::write::RowChange;

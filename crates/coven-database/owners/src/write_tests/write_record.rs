@@ -1,28 +1,5 @@
 use crate::test_support::TestStore;
-use crate::write::tests::{notes, NOTES};
-use coven_database_base::DbError;
-use coven_database_transactions::local::write_record::*;
-use coven_foundation::id_source::DeviceId;
-use coven_merge::Timestamp;
 use std::collections::BTreeMap;
-use std::time::UNIX_EPOCH;
-
-#[tokio::test]
-async fn exhausted_write_numbers_return_an_error_before_timestamp_exhaustion() {
-    let store = TestStore::new();
-    let database = store.schema(notes(), NOTES).await.unwrap();
-    database.inspect_writer(|db, call| {
-        let device = DeviceId(41);
-        // Starting at timestamp zero permits one more timestamp than the
-        // positive write-number representation has identities.
-        let latest = Timestamp::new(Timestamp::MAX_MILLISECONDS, u16::MAX - 1, device).unwrap();
-        let timestamp = coven_format::merge_fields::encode_timestamp(&latest).unwrap();
-        coven_database_domains::merge::write_commit::record_write(db, &timestamp, u64::MAX, 0, None);
-        let error = changed(db, call, device, UNIX_EPOCH, BTreeMap::new()).unwrap_err();
-        assert!(matches!(error, DbError::WriteNumberExhausted));
-    });
-    database.close().await.unwrap();
-}
 
 /// Finding the rows a write moves reads only rows that were shown before
 /// it: an inserted row's shown values are read once, for its change, and
@@ -135,42 +112,4 @@ fn reprepares(statements: &[sqlive::ProfiledStatement]) -> BTreeMap<String, i32>
         }
     }
     again
-}
-
-/// A reference already of the type its parent's key column keeps names the
-/// parent as it is, so it isn't staged for SQLite to convert.
-#[tokio::test]
-async fn a_reference_of_its_parents_type_is_not_staged() {
-    let store = TestStore::new();
-    let db = store
-        .schema(
-            vec![
-                coven_database_base::SyncedTable::new(
-                    "parents",
-                    coven_database_base::RowIdentity::SharedKey,
-                ),
-                coven_database_base::SyncedTable::new(
-                    "children",
-                    coven_database_base::RowIdentity::SharedKey,
-                ),
-            ],
-            "CREATE TABLE parents(id TEXT NOT NULL PRIMARY KEY);
-             CREATE TABLE children(id TEXT NOT NULL PRIMARY KEY,
-                 parent TEXT NOT NULL REFERENCES parents(id) ON DELETE CASCADE)",
-        )
-        .await
-        .unwrap();
-    db.write(|sql| {
-        sql.execute("INSERT INTO parents VALUES('p')", [])?;
-        for i in 0..20 {
-            sql.execute("INSERT INTO children VALUES(?1,'p')", [format!("c{i}")])?;
-        }
-        Ok(())
-    })
-    .await
-    .unwrap();
-    let statements = db.inspect_writer(|writer, _| writer.profiled_statements());
-    let staged = statements.iter().filter(|s| s.sql.contains("_coven_affinity_")).count();
-    assert_eq!(staged, 0);
-    db.close().await.unwrap();
 }

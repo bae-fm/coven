@@ -30,20 +30,24 @@ pub fn apply<P: coven_database_base::PendingValue>(
             return Err(DbError::SequenceGap { applied, received: incoming.slot });
         }
         match incoming.content {
-            SlotContent::Writes { size, writes } => crate::slots::sequence_apply::stage_writes::<P>(
-                db,
-                call,
-                schema,
-                incoming.slot,
-                &incoming.header,
-                size,
-                writes,
-                crate::slots::sequence_apply::Staging::Reload(coverage),
-            )?,
+            SlotContent::Writes { size, writes } => {
+                crate::slots::sequence_apply::stage_writes::<P>(
+                    db,
+                    call,
+                    schema,
+                    incoming.slot,
+                    &incoming.header,
+                    size,
+                    writes,
+                    crate::slots::sequence_apply::Staging::Reload(coverage),
+                )?
+            }
             SlotContent::Admin { original, .. } => {
                 crate::slots::sequence_apply::retain(db, "admin", &original)?
             }
-            SlotContent::KeyCopy(original) => crate::slots::sequence_apply::retain(db, "key", &original)?,
+            SlotContent::KeyCopy(original) => {
+                crate::slots::sequence_apply::retain(db, "key", &original)?
+            }
             SlotContent::Announcement { original, accepted: Some(announcement) } => {
                 crate::slots::sequence_apply::retain(db, "announcement", &original)?;
                 coven_database_domains::merge::reset_bytes::bound(

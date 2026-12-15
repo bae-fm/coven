@@ -280,7 +280,9 @@ pub fn persist(
         }
         for change in &update.lost_changes {
             match change {
-                LostChange::Remove(key) => crate::merge::loss_record::delete(database, old.lost_ids[key])?,
+                LostChange::Remove(key) => {
+                    crate::merge::loss_record::delete(database, old.lost_ids[key])?
+                }
                 LostChange::Put(key, value) => crate::merge::loss_record::put_write_loss(
                     database,
                     call,

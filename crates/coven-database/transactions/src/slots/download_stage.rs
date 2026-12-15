@@ -1,12 +1,12 @@
 //! Stage a write's merged values in SQLite before changing app-visible rows.
-use coven_database_domains::merge::merge_store::MergeStore;
-use coven_database_domains::staging::staged_rows::{put_values, records_table};
 use coven_database_base::sqlite::StoreSql;
 use coven_database_base::store_call::StoreCall;
 use coven_database_base::write_encoding::{decoded, encoded};
 use coven_database_base::write_rows::AppView;
 use coven_database_base::write_schema::WriteSchema;
 use coven_database_base::DbError;
+use coven_database_domains::merge::merge_store::MergeStore;
+use coven_database_domains::staging::staged_rows::{put_values, records_table};
 use coven_format::{
     dismissal::WriteFrame,
     merge_fields,
@@ -109,8 +109,9 @@ pub fn stage(
         .into_iter()
         .collect();
     let opened = &audiences;
-    let interpreter =
-        crate::slots::interpretation::Interpreter::new(database, call, schema, header, opened, ahead)?;
+    let interpreter = crate::slots::interpretation::Interpreter::new(
+        database, call, schema, header, opened, ahead,
+    )?;
     let write = merge_fields::encode_write_id(&header.position)?;
     for audience in opened {
         // One record at a time, past the last: admitting it updates its row.
@@ -173,10 +174,16 @@ pub fn stage(
                         &update.state,
                         slot,
                     )?;
-                    coven_database_domains::history::forget_entries::changed(database, &before, &update.state)?;
+                    coven_database_domains::history::forget_entries::changed(
+                        database,
+                        &before,
+                        &update.state,
+                    )?;
                 }
             }
-            coven_database_domains::merge::write_commit::commit(database, call, &record, &store, &updates)?;
+            coven_database_domains::merge::write_commit::commit(
+                database, call, &record, &store, &updates,
+            )?;
             if let Some(slot) = slot {
                 if !coven_database_domains::history::forget_records::applied(
                     header.position,
@@ -224,7 +231,9 @@ pub fn stage(
         call,
         &WriteRecord { header: header.clone(), parts: parts.into_values().collect() },
     )? {
-        coven_database_domains::merge::file_protection::refresh_received(database, call, schema, &key)?;
+        coven_database_domains::merge::file_protection::refresh_received(
+            database, call, schema, &key,
+        )?;
     }
     database.execute("DELETE FROM temp._coven_download_dismissals", [])?;
     Ok(())
@@ -276,8 +285,10 @@ pub fn rules(
         None,
     )?;
     let current = MergeStore::from_staged(database, call, &schema.schema).with_recent_rows();
-    coven_database_domains::apply::write_apply::WriteApply::new(database, call, schema, &current, &prior, &prior, deleted)
-        .replace(&old, touched)
+    coven_database_domains::apply::write_apply::WriteApply::new(
+        database, call, schema, &current, &prior, &prior, deleted,
+    )
+    .replace(&old, touched)
 }
 
 /// Empty the staging once the transaction's rows are materialized.

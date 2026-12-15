@@ -4,7 +4,7 @@ use crate::{
     *,
 };
 use coven_database_base::*;
-use coven_database_domains::*;
+use coven_database_transactions::*;
 use coven_format::{
     admin::StoreChange,
     sequence::SlotHeader,

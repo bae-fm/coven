@@ -1,14 +1,14 @@
 //! Install prepared records with row replacement and local replay in one commit.
 
-use coven_database_domains::staging::snapshot_layout::SnapshotLayout;
-use coven_database_domains::history::snapshot_metadata::SnapshotMetadata;
-use coven_database_domains::history::snapshot_metadata::STAGED_WRITES;
 use crate::snapshots::snapshot_preparation::PreparedSnapshot;
 use coven_database_base::snapshot_error::{invalid, SnapshotError};
 use coven_database_base::sqlite::StoreSql;
 use coven_database_base::store_call::StoreCall;
 use coven_database_base::write_schema::WriteSchema;
 use coven_database_base::{DbError, LoadStep};
+use coven_database_domains::history::snapshot_metadata::SnapshotMetadata;
+use coven_database_domains::history::snapshot_metadata::STAGED_WRITES;
+use coven_database_domains::staging::snapshot_layout::SnapshotLayout;
 use coven_format::snapshot::{section, SnapshotHeader, SnapshotRecord};
 use coven_foundation::progress::ProgressReport;
 use sqlive::rusqlite::params;
@@ -31,7 +31,10 @@ pub fn load<P: coven_database_base::PendingValue>(
     before: &StoreSql,
     before_call: &StoreCall<'_>,
     schema: &WriteSchema,
-    reload: crate::SnapshotReload<PreparedSnapshot<'_>, crate::slots::download_stream::PreparedWrite<'_>>,
+    reload: crate::SnapshotReload<
+        PreparedSnapshot<'_>,
+        crate::slots::download_stream::PreparedWrite<'_>,
+    >,
     files: &crate::local::file_write::WriteFiles<'_>,
     progress: &mut ProgressReport<LoadStep>,
     rebuilding: Option<coven_database_base::snapshot_coverage::Rebuilding>,
@@ -41,8 +44,15 @@ pub fn load<P: coven_database_base::PendingValue>(
 ) -> Result<Vec<crate::LoadedSnapshot>, DbError> {
     // A load that brings the state registering this device runs the app's
     // joining write in the same transaction (§13.2).
-    let registering =
-        crate::local::joining_write::owed(database, call, joining, &reload.state, schema, now, files)?;
+    let registering = crate::local::joining_write::owed(
+        database,
+        call,
+        joining,
+        &reload.state,
+        schema,
+        now,
+        files,
+    )?;
     crate::local::local_write::stream_registering(database, call, files, registering, |database| {
         let files = &crate::local::file_write::FileWrite::new(database, call, files);
         let crate::SnapshotReload {
@@ -63,7 +73,11 @@ pub fn load<P: coven_database_base::PendingValue>(
         }
         call.set_reset_change(Some(coven_database_base::store_call::ResetChange::Slot(target)));
         coven_database_domains::store::store_state_tables::replace(database, &state)?;
-        coven_database_domains::sending::provider_access::adopt::<P>(database, call, &provider_access)?;
+        coven_database_domains::sending::provider_access::adopt::<P>(
+            database,
+            call,
+            &provider_access,
+        )?;
         if cutoffs.iter().any(|(slot, _)| slot.get() > target) {
             return Err(invalid("cut-off exceeds reload target"));
         }
@@ -81,7 +95,8 @@ pub fn load<P: coven_database_base::PendingValue>(
             None => coven_database_base::snapshot_coverage::SnapshotCoverage::new(target),
         };
         coven_database_domains::staging::staged_rows::begin(database)?;
-        let mut touched = coven_database_domains::history::published::restore(database, call, schema)?;
+        let mut touched =
+            coven_database_domains::history::published::restore(database, call, schema)?;
         coven_database_domains::history::snapshot_state::create_tables(database)?;
         crate::snapshots::snapshot_install::create_tables(database, schema)?;
         let mut loaded = Vec::new();
@@ -113,7 +128,11 @@ pub fn load<P: coven_database_base::PendingValue>(
                         &id.audience,
                     )?;
                     coverage.loaded(id.audience.clone(), header.covers)?;
-                    crate::migrations::raise_capture::loaded(database, &id.audience, header.schema_version)?;
+                    crate::migrations::raise_capture::loaded(
+                        database,
+                        &id.audience,
+                        header.schema_version,
+                    )?;
                     coven_database_base::migration_records::forget_audience(
                         database,
                         &id.audience,
@@ -140,7 +159,9 @@ pub fn load<P: coven_database_base::PendingValue>(
                 .execute("DELETE FROM temp._coven_download_rows WHERE audience=?1", [audience])?;
         }
         coven_database_domains::history::snapshot_state::drop_tables(database)?;
-        crate::snapshots::snapshot_writes::apply::<P>(database, call, schema, slots, &coverage, progress)?;
+        crate::snapshots::snapshot_writes::apply::<P>(
+            database, call, schema, slots, &coverage, progress,
+        )?;
         for audience in &selected {
             coven_database_base::reload_gate::clear_reload(database, audience)?;
         }
@@ -264,9 +285,14 @@ pub fn read(
     crate::snapshots::snapshot_install::persist_rows(database, call, &layout, audience, progress)?;
     let mut loss_state = None;
     prepared.frames(section::LOSS..=section::LOSS, &metadata, |record| match record {
-        SnapshotRecord::Loss(loss) => {
-            coven_database_domains::history::snapshot_state::loss(database, call, schema, loss, &metadata, &mut loss_state)
-        }
+        SnapshotRecord::Loss(loss) => coven_database_domains::history::snapshot_state::loss(
+            database,
+            call,
+            schema,
+            loss,
+            &metadata,
+            &mut loss_state,
+        ),
         _ => Err(invalid("staged loss section holds another record")),
     })?;
     prepared.refuse(section::AUTHORED)?;
@@ -318,7 +344,10 @@ pub fn read(
         call,
         schema,
         audience,
-        coven_database_domains::history::authorship::Author { device: expected.device, member: author },
+        coven_database_domains::history::authorship::Author {
+            device: expected.device,
+            member: author,
+        },
         &authenticated,
     )?;
     database.batch(

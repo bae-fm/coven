@@ -1,11 +1,11 @@
 //! A staged snapshot's write evidence authenticated before installation, and
 //! its staged tables read back without decoding the snapshot again.
-use coven_database_domains::history::authorship::Authorship;
-use coven_database_domains::history::snapshot_metadata::SnapshotMetadata;
 use coven_database_base::snapshot_error::invalid;
 use coven_database_base::sqlite::StoreSql;
 use coven_database_base::write_metadata::MetadataFailure;
 use coven_database_base::DbError;
+use coven_database_domains::history::authorship::Authorship;
+use coven_database_domains::history::snapshot_metadata::SnapshotMetadata;
 use coven_format::snapshot::{SnapshotHeader, SnapshotRecord};
 use std::collections::VecDeque;
 
@@ -52,8 +52,11 @@ pub fn prepare<'a>(
             let SnapshotRecord::Evidence(original) = record else {
                 return Err(invalid("staged evidence is another record"));
             };
-            let verified =
-                coven_database_domains::history::authorship::authenticate(authorship, &header.id.audience, &original)?;
+            let verified = coven_database_domains::history::authorship::authenticate(
+                authorship,
+                &header.id.audience,
+                &original,
+            )?;
             evidence.push_back(PreparedEvidence { original, verified });
             Ok::<_, DbError>(())
         },
@@ -113,7 +116,10 @@ impl PreparedSnapshot<'_> {
         self.db.for_each(
             &format!(
                 "SELECT evidence,record FROM {} WHERE section BETWEEN ?1 AND ?2 ORDER BY rowid",
-                coven_database_domains::staging::snapshot_layout::staged_table_name(self.staging, "records")
+                coven_database_domains::staging::snapshot_layout::staged_table_name(
+                    self.staging,
+                    "records"
+                )
             ),
             [*sections.start() as i64, *sections.end() as i64],
             |row| {

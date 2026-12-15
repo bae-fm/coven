@@ -36,7 +36,8 @@ impl WriteAuthorship {
     pub fn root(
         &self,
         part: usize,
-    ) -> Result<coven_database_domains::history::authorship::PartRoot, coven_database_base::DbError> {
+    ) -> Result<coven_database_domains::history::authorship::PartRoot, coven_database_base::DbError>
+    {
         let hasher = self.hashers.get(part).cloned().flatten().ok_or(
             coven_database_base::DbError::Invariant {
                 what: "an opened part has its authorship hasher",
@@ -176,17 +177,30 @@ pub fn stage_selected(
         }
     }
     if !refused {
-        coven_database_domains::merge::merge_store::MergeStore::from_staged(database, call, &schema.schema).apply(
-            &coven_format::write::WriteRecord {
-                header: write.header.header.clone(),
-                parts: vec![],
-            },
-        )?;
+        coven_database_domains::merge::merge_store::MergeStore::from_staged(
+            database,
+            call,
+            &schema.schema,
+        )
+        .apply(&coven_format::write::WriteRecord {
+            header: write.header.header.clone(),
+            parts: vec![],
+        })?;
     }
-    coven_database_domains::history::forget_entries::superseded(database, write.header.header.position)?;
-    coven_database_domains::merge::write_commit::retain_original(database, &write.header.header, Some(slot))?;
+    coven_database_domains::history::forget_entries::superseded(
+        database,
+        write.header.header.position,
+    )?;
+    coven_database_domains::merge::write_commit::retain_original(
+        database,
+        &write.header.header,
+        Some(slot),
+    )?;
     let original_header = write.header.clone();
-    let form = coven_database_domains::history::write_sources::KeptForm::new(schema, original_header.header.schema_version);
+    let form = coven_database_domains::history::write_sources::KeptForm::new(
+        schema,
+        original_header.header.schema_version,
+    );
     let boundaries = crate::slots::write_boundary::WriteBoundary::judging(database)?;
     let mut dismissed = Vec::new();
     read_authenticated(database, call, write, |header, audience, frame| {
@@ -198,7 +212,9 @@ pub fn stage_selected(
         }
         if refused {
             if let Some(record) = frame.record() {
-                coven_database_domains::history::write_sources::retain(database, call, &form, header, record)?;
+                coven_database_domains::history::write_sources::retain(
+                    database, call, &form, header, record,
+                )?;
                 coven_database_domains::history::write_sources::admit(
                     database,
                     call,
@@ -209,8 +225,12 @@ pub fn stage_selected(
             }
             return Ok(());
         }
-        let ignored =
-            crate::slots::write_boundary::WriteBoundary::ignore(&boundaries, header, audience, Some(slot));
+        let ignored = crate::slots::write_boundary::WriteBoundary::ignore(
+            &boundaries,
+            header,
+            audience,
+            Some(slot),
+        );
         crate::slots::download_stage::frame(database, call, &form, header, ignored, frame)
     })?;
     if let Some(reach) = reach {
@@ -256,10 +276,15 @@ pub fn retain_sources(
 ) -> Result<(), coven_database_base::DbError> {
     coven_database_domains::staging::staged_rows::begin(db)?;
     let header = write.header.header.clone();
-    let form = coven_database_domains::history::write_sources::KeptForm::new(schema, header.schema_version);
+    let form = coven_database_domains::history::write_sources::KeptForm::new(
+        schema,
+        header.schema_version,
+    );
     read_authenticated(db, call, write, |header, _, frame| {
         if let Some(record) = frame.record() {
-            coven_database_domains::history::write_sources::retain(db, call, &form, header, record)?;
+            coven_database_domains::history::write_sources::retain(
+                db, call, &form, header, record,
+            )?;
         }
         Ok(())
     })?;
@@ -281,7 +306,8 @@ pub fn read_authenticated(
     ) -> Result<(), coven_database_base::DbError>,
 ) -> Result<(), coven_database_base::DbError> {
     let position = write.header.header.position;
-    let evidence = coven_database_domains::history::authorship::keeps_evidence(database, call, position)?;
+    let evidence =
+        coven_database_domains::history::authorship::keeps_evidence(database, call, position)?;
     for (header, part) in write.header.parts.iter().zip(write.parts) {
         let Some(part) = part else {
             continue;
@@ -290,12 +316,21 @@ pub fn read_authenticated(
             consume(&write.header.header, &header.audience, WriteFrame::decode(&bytes)?)
         })?;
         if evidence {
-            coven_database_domains::history::authorship::retain_leaves(database, position, &header.audience, &part.hashes)?;
+            coven_database_domains::history::authorship::retain_leaves(
+                database,
+                position,
+                &header.audience,
+                &part.hashes,
+            )?;
         }
     }
     coven_database_base::write_headers::retain(database, &write.header)?;
     if evidence {
-        coven_database_domains::history::authorship::retain_header(database, position, &write.evidence)?;
+        coven_database_domains::history::authorship::retain_header(
+            database,
+            position,
+            &write.evidence,
+        )?;
     }
     Ok(())
 }

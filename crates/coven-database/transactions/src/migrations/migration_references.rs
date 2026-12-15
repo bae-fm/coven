@@ -1,10 +1,10 @@
 //! Recheck references reached from changed parents, using the reverse indexes.
 
-use coven_database_domains::merge::merge_store::MergeStore;
 use coven_database_base::sqlite::StoreSql;
 use coven_database_base::write_rows::{row_id, AppKey, AppView};
 use coven_database_base::write_schema::WriteSchema;
 use coven_database_base::DbError;
+use coven_database_domains::merge::merge_store::MergeStore;
 use coven_merge::Parent;
 use std::collections::{BTreeMap, BTreeSet};
 

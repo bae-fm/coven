@@ -2,7 +2,6 @@
 //! changes and deletes for them, and the uploads it queues, all in the
 //! write's own transaction.
 
-use coven_database_domains::files::file_queue::StagedSource;
 use coven_database_base::file_location::{FileLocation, Place};
 use coven_database_base::file_table::Record;
 use coven_database_base::sqlite::StoreSql;
@@ -10,6 +9,7 @@ use coven_database_base::store_call::StoreCall;
 use coven_database_base::write_rows::{AppKey, AppValues, AppView};
 use coven_database_base::write_schema::WriteSchema;
 use coven_database_base::{file_table, DbError};
+use coven_database_domains::files::file_queue::StagedSource;
 use coven_format::value::Value;
 use coven_foundation::{
     files::StagedName,
@@ -514,7 +514,11 @@ impl<'a> FileWrite<'a> {
                     file: file.id,
                 });
             };
-            coven_database_domains::store::store_state_tables::check_membership(db, self.files.device, &audience)?;
+            coven_database_domains::store::store_state_tables::check_membership(
+                db,
+                self.files.device,
+                &audience,
+            )?;
             file_table::insert(
                 db,
                 &Record {
@@ -646,7 +650,12 @@ impl<'a> FileWrite<'a> {
         let deleted = self.files.deleted.borrow();
         let Some(deleted) = deleted.as_ref() else {
             for key in &keys {
-                coven_database_domains::merge::file_protection::refresh_received(db, self.call, self.files.schema, key)?;
+                coven_database_domains::merge::file_protection::refresh_received(
+                    db,
+                    self.call,
+                    self.files.schema,
+                    key,
+                )?;
             }
             return coven_database_domains::merge::file_protection::settle_unreferenced(db);
         };
@@ -664,7 +673,9 @@ impl<'a> FileWrite<'a> {
             )?);
         }
         for file in released {
-            if !coven_database_domains::merge::file_protection::referenced(db, file)? && Record::read(db, file)?.is_some() {
+            if !coven_database_domains::merge::file_protection::referenced(db, file)?
+                && Record::read(db, file)?.is_some()
+            {
                 return Err(DbError::Invariant {
                     what: "a write removing a file's last reference deletes its record",
                 });
@@ -689,7 +700,12 @@ impl<'a> FileWrite<'a> {
                 what: "a transaction applying received changes deletes no record of its own",
             });
         }
-        coven_database_domains::merge::file_protection::refresh_received(self.database, self.call, self.files.schema, key)
+        coven_database_domains::merge::file_protection::refresh_received(
+            self.database,
+            self.call,
+            self.files.schema,
+            key,
+        )
     }
 
     /// Settle the files the rows `retain_received` visited left unreferenced.
@@ -763,7 +779,10 @@ impl<'a> FileWrite<'a> {
                 let write = write.ok_or(DbError::Invariant {
                     what: "a write setting a bound reference is recorded",
                 })?;
-                Some(coven_database_domains::files::file_queue::first_held(db)?.map_or(write, |first| first.min(write)))
+                Some(
+                    coven_database_domains::files::file_queue::first_held(db)?
+                        .map_or(write, |first| first.min(write)),
+                )
             } else {
                 None
             };
