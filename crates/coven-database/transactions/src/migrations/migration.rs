@@ -264,3 +264,7 @@ impl<'connection> MigrationContext<'connection> {
         self.statement(sql, || self.database.app_query(sqlive::Recorded::No, sql, params, map))
     }
 }
+
+#[cfg(test)]
+#[path = "migration_tests.rs"]
+mod tests;

@@ -539,3 +539,7 @@ pub fn finish(
         Ok(record.header.position)
     })
 }
+
+#[cfg(test)]
+#[path = "migration_run_tests.rs"]
+mod tests;

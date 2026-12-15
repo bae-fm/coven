@@ -428,3 +428,7 @@ pub fn row_audiences(live: &StoreSql, table: &str) -> Result<BTreeMap<Vec<u8>, A
         .map(|(key, audience, _)| (key, audience))
         .collect())
 }
+
+#[cfg(test)]
+#[path = "audience_database_tests.rs"]
+mod tests;

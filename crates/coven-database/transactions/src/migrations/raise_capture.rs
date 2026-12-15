@@ -368,3 +368,7 @@ pub fn scan_reason(file: &str, template: &str, _sql: &str, relation: &str) -> Op
         _ => None,
     }
 }
+
+#[cfg(test)]
+#[path = "raise_capture_tests.rs"]
+mod tests;

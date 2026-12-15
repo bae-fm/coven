@@ -230,3 +230,7 @@ pub fn prepare_schema(
         }
     })
 }
+
+#[cfg(test)]
+#[path = "schema_preparation_tests.rs"]
+mod tests;

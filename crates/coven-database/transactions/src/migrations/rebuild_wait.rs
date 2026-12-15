@@ -87,3 +87,7 @@ pub fn queue_marker(
     crate::migrations::raise_capture::follow(db, marker.header.position)?;
     Ok(marker)
 }
+
+#[cfg(test)]
+#[path = "rebuild_wait_tests.rs"]
+mod tests;

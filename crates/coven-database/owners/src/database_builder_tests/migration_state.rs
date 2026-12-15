@@ -218,7 +218,6 @@ mod queued {
         *,
     };
     use coven_database_base::*;
-    use coven_database_domains::*;
     use coven_database_transactions::*;
     use coven_format::{value::Value as WireValue, write::WriteDisposition};
     use coven_merge::{Operation, RowId, RowState};
@@ -240,40 +239,6 @@ mod queued {
                 .unwrap()
                 .state
         })
-    }
-
-    #[tokio::test]
-    async fn neither_additions_nor_breaking_changes_touch_queued_records_or_call_converters() {
-        let store = TestStore::new();
-        let db = store.schema(notes(), NOTES).await.unwrap();
-        sql(&db, "INSERT INTO notes VALUES('42','one','body')").await.unwrap();
-        // A chunked record keeps its bytes as one write.
-        sql(&db,"WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<1200) INSERT INTO notes SELECT printf('%04d',i),'title',zeroblob(256) FROM n").await.unwrap();
-        let original = queued_bytes(&db);
-        assert!(original[1].len() > 4 * coven_format::chunks::CHUNK_SIZE);
-        db.close().await.unwrap();
-        let migrations = || {
-            vec![
-                initial(),
-                Migration::addition(2, "color", "ALTER TABLE notes ADD COLUMN color TEXT"),
-                Migration::breaking(
-                    3,
-                    "rename",
-                    "ALTER TABLE notes RENAME COLUMN title TO name",
-                    coven_database_base::OldWrites::Convert(std::sync::Arc::new(|_| {
-                        panic!("a local migration never converts the queue")
-                    })),
-                    notes(),
-                ),
-            ]
-        };
-        let db = store.builder(notes(), migrations()).open().await.unwrap();
-        assert_eq!(queued_bytes(&db)[..2], original[..]);
-        assert_eq!(records(&db)[2].header.disposition, WriteDisposition::Migration);
-        db.close().await.unwrap();
-        let db = store.builder(notes(), migrations()).open().await.unwrap();
-        assert_eq!(queued_bytes(&db)[..2], original[..]);
-        db.close().await.unwrap();
     }
 
     #[tokio::test]
@@ -353,41 +318,6 @@ mod queued {
     }
 
     #[tokio::test]
-    async fn removed_and_added_columns_take_new_setters_without_reusing_positions() {
-        let store = TestStore::new();
-        let db = store.schema(notes(), NOTES).await.unwrap();
-        sql(&db, "INSERT INTO notes VALUES('42','one','body')").await.unwrap();
-        let original = queued_bytes(&db);
-        db.close().await.unwrap();
-        let db = store
-            .builder(
-                notes(),
-                vec![
-                    initial(),
-                    Migration::breaking(
-                        2,
-                        "replace body",
-                        "ALTER TABLE notes DROP COLUMN body; ALTER TABLE notes ADD COLUMN extra TEXT",
-                        coven_database_base::OldWrites::Drop,
-notes(),
-                    ),
-                ],
-            )
-            .open()
-            .await
-            .unwrap();
-        assert_eq!(queued_bytes(&db)[..1], original[..]);
-        let queue = records(&db);
-        let current = state(&db, &queue[0].parts[0].rows[0].row);
-        assert!(!current.cells().contains_key("body"));
-        assert_eq!(current.cells()["title"].write, queue[0].header.position);
-        assert_eq!(current.cells()["extra"].write, queue[1].header.position);
-        assert_eq!(current.cells()["extra"].value.value, WireValue::Null);
-        sql(&db, "UPDATE notes SET extra='edited'").await.unwrap();
-        db.close().await.unwrap();
-    }
-
-    #[tokio::test]
     async fn a_column_used_only_by_attempted_writes_can_be_dropped() {
         let store = TestStore::new();
         let db = store.schema(notes(), NOTES).await.unwrap();
@@ -416,110 +346,6 @@ notes(),
         let current = state(&db, &actual[1].parts[0].rows[0].row);
         assert!(!current.cells().contains_key("body"));
         assert_eq!(current.cells()["title"].write, actual[1].header.position);
-        db.close().await.unwrap();
-    }
-
-    #[tokio::test]
-    async fn additions_around_the_breaking_change_keep_their_distinct_setters() {
-        let store = TestStore::new();
-        let db = store.schema(notes(), NOTES).await.unwrap();
-        crate::database::tests::snapshots::raise_capture::connect(&db).await;
-        sql(&db, "INSERT INTO notes VALUES('42','one','body')").await.unwrap();
-        db.close().await.unwrap();
-        let db = store
-            .builder(
-                notes(),
-                vec![
-                    initial(),
-                    Migration::addition(2, "color", "ALTER TABLE notes ADD COLUMN color TEXT DEFAULT 'blue'"),
-                    Migration::breaking(3, "rename and index", "ALTER TABLE notes RENAME COLUMN title TO name; CREATE UNIQUE INDEX colors ON notes(color)", coven_database_base::OldWrites::Drop, notes()),
-                    Migration::addition(4, "length", "ALTER TABLE notes ADD COLUMN length INTEGER DEFAULT 7"),
-                ],
-            )
-            .open()
-            .await
-            .unwrap();
-        let actual = records(&db);
-        // The original record keeps its schema; the batch raises once, to 4.
-        assert_eq!(actual[0].header.schema_version, 1);
-        assert_eq!(db.raise_captures().await.unwrap().first().map_or(0, |c| c.version), 4);
-        let current = state(&db, &actual[0].parts[0].rows[0].row);
-        assert!(!current.cells().contains_key("color"));
-        assert_eq!(current.cells()["length"].write, actual[1].header.position);
-        assert_eq!(
-            db.read(|sql| Ok::<_, DbError>(sql.query_row(
-                "SELECT color,length FROM notes",
-                [],
-                |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?))
-            )?))
-            .await
-            .unwrap(),
-            ("blue".into(), 7)
-        );
-        sql(&db, "UPDATE notes SET name='two'").await.unwrap();
-        db.close().await.unwrap();
-    }
-
-    #[tokio::test]
-    async fn publication_intent_commits_with_the_schema_queue_and_migration_write() {
-        let migrations = || {
-            vec![
-                Migration::addition(1, "notes", NOTES),
-                Migration::breaking(
-                    2,
-                    "rename",
-                    "ALTER TABLE notes RENAME COLUMN title TO name",
-                    coven_database_base::OldWrites::Drop,
-                    notes(),
-                ),
-            ]
-        };
-        let store = TestStore::new();
-        let db = store.schema(notes(), NOTES).await.unwrap();
-        crate::database::tests::snapshots::raise_capture::connect(&db).await;
-        sql(&db, "INSERT INTO notes VALUES('42','title','body')").await.unwrap();
-        let original = records(&db);
-        db.close().await.unwrap();
-        assert!(store
-            .builder(notes(), migrations())
-            .migration_operation(|_| Err(DbError::ClockOutOfRange))
-            .open()
-            .await
-            .is_err());
-        let db = store.schema(notes(), NOTES).await.unwrap();
-        assert_eq!(db.schema_version().await.unwrap(), 1);
-        assert_eq!(records(&db), original);
-        assert!(db.operations().await.unwrap().is_empty());
-        assert!(db.raise_captures().await.unwrap().is_empty());
-        assert_eq!(db.raise_captures().await.unwrap().first().map_or(0, |c| c.version), 0);
-        db.close().await.unwrap();
-        let db = store
-            .builder(notes(), migrations())
-            .migration_operation(|version| {
-                Ok(NewOperation {
-                    kind: "test-publication".into(),
-                    data: version.to_be_bytes().to_vec(),
-                    started_by: "coven".into(),
-                    pauses_writes: false,
-                })
-            })
-            .open()
-            .await
-            .unwrap();
-        let pending = db.operations().await.unwrap().remove(0);
-        assert_eq!(pending.last_step, 1);
-        assert_eq!(pending.data, 2u32.to_be_bytes());
-        assert_eq!(db.schema_version().await.unwrap(), 2);
-        assert_eq!(records(&db).last().unwrap().header.disposition, WriteDisposition::Migration);
-        assert_eq!(db.raise_captures().await.unwrap().len(), 1);
-        db.close().await.unwrap();
-        let db = store
-            .builder(notes(), migrations())
-            .migration_operation(|_| panic!("already committed"))
-            .open()
-            .await
-            .unwrap();
-        assert_eq!(db.operations().await.unwrap()[0].id, pending.id);
         db.close().await.unwrap();
     }
 

@@ -196,55 +196,6 @@ async fn the_unconfirmed_prefix_names_each_own_write_through_the_marker() {
     db.close().await.unwrap();
 }
 
-#[tokio::test]
-async fn without_a_store_nothing_is_captured_and_no_raise_is_intended() {
-    let store = TestStore::new();
-    let db = store.schema(notes(), NOTES).await.unwrap();
-    sql(&db, "INSERT INTO notes VALUES('n','title','body')").await.unwrap();
-    db.close().await.unwrap();
-    let db = store
-        .builder(notes(), vec![initial(), index(2, coven_database_base::OldWrites::Drop)])
-        .open()
-        .await
-        .unwrap();
-    assert!(db.raise_captures().await.unwrap().is_empty());
-    assert_eq!(db.raise_captures().await.unwrap().first().map_or(0, |c| c.version), 0);
-    assert_eq!(records(&db)[1].header.disposition, WriteDisposition::Migration);
-    db.close().await.unwrap();
-}
-
-#[tokio::test]
-async fn a_failed_migration_leaves_no_capture() {
-    let store = TestStore::new();
-    let db = store.schema(notes(), NOTES).await.unwrap();
-    connect(&db).await;
-    sql(&db, "INSERT INTO notes VALUES('n','title','body')").await.unwrap();
-    let original = queue(&db);
-    db.close().await.unwrap();
-    assert!(store
-        .builder(
-            notes(),
-            vec![
-                initial(),
-                index(2, coven_database_base::OldWrites::Drop),
-                Migration::breaking(
-                    3,
-                    "broken",
-                    "CREATE INDEX broken ON missing(x)",
-                    coven_database_base::OldWrites::Drop,
-                    notes()
-                )
-            ]
-        )
-        .open()
-        .await
-        .is_err());
-    let db = store.schema(notes(), NOTES).await.unwrap();
-    assert!(db.raise_captures().await.unwrap().is_empty());
-    assert_eq!(queue(&db), original);
-    db.close().await.unwrap();
-}
-
 /// Index version 2 with a converter that keeps an old write's changes.
 fn converted_index() -> Migration {
     index(2, coven_database_base::OldWrites::Convert(std::sync::Arc::new(|_| Ok(()))))
