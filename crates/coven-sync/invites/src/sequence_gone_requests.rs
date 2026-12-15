@@ -4,7 +4,7 @@
 //! applied the stop ends them for it.
 
 use crate::Invites;
-use coven_crypto::MemberIdentity;
+use coven_crypto::{MemberIdentity, StoreKeyring};
 use coven_format::device_gone::DeviceGone;
 use coven_foundation::id_source::DeviceId;
 use coven_storage::{ObjectPath, ObjectPrefix, StorageFailure};
@@ -12,6 +12,19 @@ use coven_sync_base::SyncError;
 use coven_sync_history::Session;
 
 impl Invites {
+    /// The invites' run of a pass: advance invites, look at every pairing,
+    /// and end the requests of gone devices.
+    pub async fn resume_requests(
+        &self,
+        session: &mut Session,
+        ring: &mut StoreKeyring,
+        member: &MemberIdentity,
+    ) -> Result<(), SyncError> {
+        self.resume_invites(session, ring, member).await?;
+        self.resume_pairings(session).await?;
+        self.end_gone_requests(session, member).await
+    }
+
     /// For each device gone for good at a slot this registered device
     /// applied, put its gone marker in its join requests' folder, then
     /// delete everything else there: the requests, and its ended invites'

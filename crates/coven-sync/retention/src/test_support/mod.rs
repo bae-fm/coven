@@ -17,26 +17,11 @@ impl Retention {
     pub async fn pass(&self) -> Result<SequenceStatus, SyncError> {
         let history = &self.history;
         let mut session = history.lock().await;
-        let (member, queued) = history.begin_pass().await?;
-        let mut ring = self.sequence.ring(&mut session, &member).await?;
-        self.sequence.read_forward(&mut session, &mut ring, &member).await?;
-        history.check_admitted(&session, &member).await?;
-        self.sequence.settle_open(&mut session, &mut ring, &member).await?;
-        history.resume_rebuilds(&mut session, &ring, &member).await?;
-        if let Some(queued) = &queued {
-            let sent =
-                self.sequence.send_writes(&mut session, &mut ring, &member, queued.through()).await;
-            history.settle_send(&session, &member, queued, sent).await?;
-        }
+        let (mut ring, member) = self.sequence.read_and_send(&mut session).await?;
         self.operations.resume_administration(&mut session, &mut ring, &member).await?;
         if history.registered(&session) {
             self.operations.send_owed_copies(&mut session, &mut ring, &member).await?;
-            self.publish_raises(&mut session, &mut ring, &member).await?;
-            // A snapshot announced here is named by this pass's floor write.
-            self.request_snapshots(&mut session, &mut ring, &member).await?;
-            self.retain_sequence(&mut session, &mut ring, &member).await?;
-            self.retain_snapshots(&mut session, &mut ring, &member).await?;
-            self.retain_files(&session, &ring, &member).await?;
+            self.retain(&mut session, &mut ring, &member).await?;
         }
         Ok(history.end_pass(&session))
     }

@@ -8,7 +8,7 @@ use coven_crypto::{
     custody::{Keychain, PersonEntries},
     MemberIdentity, StoreKeyring,
 };
-use coven_database::{OperationId, StoreDatabase};
+use coven_database::StoreDatabase;
 use coven_format::admin::{MemberRole, StoreChange};
 use coven_foundation::id_source::{CircleId, MemberId};
 use coven_storage::test_utils::MemoryStorage;
@@ -23,17 +23,7 @@ impl Keys {
     pub async fn pass(&self) -> Result<SequenceStatus, SyncError> {
         let history = &self.history;
         let mut session = history.lock().await;
-        let (member, queued) = history.begin_pass().await?;
-        let mut ring = self.sequence.ring(&mut session, &member).await?;
-        self.sequence.read_forward(&mut session, &mut ring, &member).await?;
-        history.check_admitted(&session, &member).await?;
-        self.sequence.settle_open(&mut session, &mut ring, &member).await?;
-        history.resume_rebuilds(&mut session, &ring, &member).await?;
-        if let Some(queued) = &queued {
-            let sent =
-                self.sequence.send_writes(&mut session, &mut ring, &member, queued.through()).await;
-            history.settle_send(&session, &member, queued, sent).await?;
-        }
+        let (mut ring, member) = self.sequence.read_and_send(&mut session).await?;
         self.operations.resume_administration(&mut session, &mut ring, &member).await?;
         if history.registered(&session) {
             self.resume_access(&mut session, &mut ring, &member).await?;

@@ -28,23 +28,11 @@ impl Invites {
     pub async fn pass(&self) -> Result<SequenceStatus, SyncError> {
         let history = &self.history;
         let mut session = history.lock().await;
-        let (member, queued) = history.begin_pass().await?;
-        let mut ring = self.sequence.ring(&mut session, &member).await?;
-        self.sequence.read_forward(&mut session, &mut ring, &member).await?;
-        history.check_admitted(&session, &member).await?;
-        self.sequence.settle_open(&mut session, &mut ring, &member).await?;
-        history.resume_rebuilds(&mut session, &ring, &member).await?;
-        if let Some(queued) = &queued {
-            let sent =
-                self.sequence.send_writes(&mut session, &mut ring, &member, queued.through()).await;
-            history.settle_send(&session, &member, queued, sent).await?;
-        }
+        let (mut ring, member) = self.sequence.read_and_send(&mut session).await?;
         self.operations.resume_administration(&mut session, &mut ring, &member).await?;
         if history.registered(&session) {
             self.keys.resume_access(&mut session, &mut ring, &member).await?;
-            self.resume_invites(&mut session, &mut ring, &member).await?;
-            self.resume_pairings(&session).await?;
-            self.end_gone_requests(&session, &member).await?;
+            self.resume_requests(&mut session, &mut ring, &member).await?;
             self.keys.resume_member_keys(&mut session, &mut ring).await?;
             let member = history.pass_member()?;
             self.keys.rotate_exposed(&mut session, &mut ring, &member).await?;

@@ -24,6 +24,22 @@ impl Retention {
         })
     }
 
+    /// The retention's run of a pass: publish raises, request snapshots and
+    /// retain the sequence, snapshots and files.
+    pub async fn retain(
+        &self,
+        session: &mut Session,
+        ring: &mut StoreKeyring,
+        member: &MemberIdentity,
+    ) -> Result<(), SyncError> {
+        self.publish_raises(session, ring, member).await?;
+        // A snapshot announced here is named by this pass's floor write.
+        self.request_snapshots(session, ring, member).await?;
+        self.retain_sequence(session, ring, member).await?;
+        self.retain_snapshots(session, ring, member).await?;
+        self.retain_files(session, ring, member).await
+    }
+
     /// Raise every captured audience to its migration's version through the
     /// operation path, then finish the migration's journal. An audience
     /// another device already raised to that version, or a circle deleted

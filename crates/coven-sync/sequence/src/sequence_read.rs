@@ -27,6 +27,28 @@ impl Skip {
 }
 
 impl Sequence {
+    /// The front of every pass: begin it, read forward, check admission,
+    /// settle the open work, resume rebuilds, then send the queue captured at
+    /// the start and settle that send. Returns the keyring and the member the
+    /// parts after the reads run with.
+    pub async fn read_and_send(
+        &self,
+        session: &mut Session,
+    ) -> Result<(StoreKeyring, MemberIdentity), SyncError> {
+        let history = &self.history;
+        let (member, queued) = history.begin_pass().await?;
+        let mut ring = self.ring(session, &member).await?;
+        self.read_forward(session, &mut ring, &member).await?;
+        history.check_admitted(session, &member).await?;
+        self.settle_open(session, &mut ring, &member).await?;
+        history.resume_rebuilds(session, &ring, &member).await?;
+        if let Some(queued) = &queued {
+            let sent = self.send_writes(session, &mut ring, &member, queued.through()).await;
+            history.settle_send(session, &member, queued, sent).await?;
+        }
+        Ok((ring, member))
+    }
+
     /// Exponential existence checks bracket the end; binary checks narrow it.
     /// These observations never supply data or advance the applied prefix.
     pub(super) async fn locate_end(&self, start: u64) -> Result<u64, SyncError> {
