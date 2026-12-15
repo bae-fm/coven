@@ -57,7 +57,7 @@ common:remote --remote_executor=grpc://127.0.0.1:50051
 common:remote --remote_instance_name=main
 common:remote --remote_default_exec_properties=OSFamily=macos
 common:remote --remote_default_exec_properties=cpu_arch=arm64
-common:remote --remote_default_exec_properties=xcode_build=27B52
+common:remote --remote_default_exec_properties=xcode_build=27C47
 common:remote --remote_default_exec_properties=cpu_count=1
 common:remote --remote_default_exec_properties=pool=main
 common:remote --remote_timeout=3600
