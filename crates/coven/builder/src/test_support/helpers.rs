@@ -321,28 +321,6 @@ pub fn readable(entries: Vec<SavedRestoreEntry>) -> Vec<SavedRestoreCode> {
         .collect()
 }
 
-/// `location` recording the account `label`.
-pub fn labelled(mut location: StorageConfig, label: &str) -> StorageConfig {
-    match &mut location {
-        StorageConfig::Dropbox { account_label, .. }
-        | StorageConfig::OneDrive { account_label, .. } => *account_label = Some(label.into()),
-        _ => panic!("OAuth location"),
-    }
-    location
-}
-
-/// Where the memory provider says the folder `location` names opens.
-fn folder_address(location: &StorageConfig) -> url::Url {
-    let id = match location {
-        StorageConfig::Dropbox {
-            location: DropboxLocation::SharedFolder { namespace_id }, ..
-        } => namespace_id,
-        StorageConfig::OneDrive { folder_id, .. } => folder_id,
-        _ => panic!("a folder location"),
-    };
-    format!("https://storage.example.test/folders/{id}").parse().unwrap()
-}
-
 /// A code's `location` as a device connected to the memory provider's
 /// folder keeps it: with the folder's label, where it has a folder.
 pub fn with_folder_label(location: &StorageConfig) -> StorageConfig {
@@ -353,22 +331,4 @@ pub fn with_folder_label(location: &StorageConfig) -> StorageConfig {
         }
         _ => location.clone(),
     }
-}
-
-/// `location` as setup records it, with the account and folder it read.
-pub fn recorded(location: StorageConfig, account: &str, folder: &str) -> StorageConfig {
-    let mut location = labelled(location, account);
-    let label = match &location {
-        StorageConfig::Dropbox { location: DropboxLocation::AppFolder, .. } => None,
-        _ => Some(coven_storage::FolderLabel {
-            name: folder.into(),
-            web_url: folder_address(&location),
-        }),
-    };
-    match &mut location {
-        StorageConfig::Dropbox { folder_label, .. }
-        | StorageConfig::OneDrive { folder_label, .. } => *folder_label = label,
-        _ => panic!("an OAuth location"),
-    }
-    location
 }

@@ -9,7 +9,7 @@ license.workspace = true
 # (api.md E1). The app adds Google's library with it.
 block-store = ["coven-crypto/block-store"]
 in-memory-keychain = ["coven-crypto/in-memory-keychain", "coven-foundation/in-memory-keychain"]
-test-utils = ["in-memory-keychain", "dep:tempfile", "dep:uuid", "coven-storage/test-utils", "coven-sync/test-utils", "coven-foundation/test-utils", "coven-crypto/test-utils", "coven-database/test-utils"]
+test-utils = ["in-memory-keychain", "dep:async-trait", "dep:tempfile", "dep:uuid", "coven-storage/test-utils", "coven-sync/test-utils", "coven-foundation/test-utils", "coven-crypto/test-utils", "coven-database/test-utils"]
 dev-tools = ["coven-storage/dev-tools"]
 
 [dependencies]
@@ -23,6 +23,7 @@ coven-sync.workspace = true
 thiserror.workspace = true
 tokio = { workspace = true, features = ["rt", "sync", "macros", "time"] }
 tracing.workspace = true
+async-trait = { workspace = true, optional = true }
 tempfile = { workspace = true, optional = true }
 uuid = { workspace = true, optional = true }
 
