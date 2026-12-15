@@ -1,6 +1,6 @@
 use crate::{
+    test_support::{database_error, TestStore},
     test_utils::{notes_migrations, notes_tables},
-    tests::{database_error, TestStore},
 };
 use coven_database_base::*;
 use coven_database_domains::*;
@@ -528,7 +528,7 @@ async fn moving_an_index_or_trigger_between_local_and_synced_tables_is_breaking(
 }
 
 pub(crate) mod declarations {
-    use crate::tests::{database_error, TestStore};
+    use crate::test_support::{database_error, TestStore};
     use crate::write::tests::{notes, sql, NOTES};
     use coven_database_base::{DbError, OldWrites};
     use coven_database_domains::Migration;

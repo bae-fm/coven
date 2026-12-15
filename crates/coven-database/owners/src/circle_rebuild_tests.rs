@@ -1,7 +1,7 @@
 use super::*;
 use crate::database::tests::snapshots::raise_capture::connect;
 use crate::database::tests::snapshots::snapshot_write::{author, frames, SnapshotFrames};
-use crate::tests::TestStore;
+use crate::test_support::TestStore;
 use crate::write::tests::{count, sql};
 use coven_database_base::{OldWrites, RowIdentity, SyncedTable};
 use coven_database_domains::Migration;
@@ -129,7 +129,7 @@ async fn snapshots_and_slots_of_version_one_load_into_it() {
         });
     }
     rebuild
-        .load::<crate::database::tests::operations::pending::Record, std::io::Empty>(
+        .load::<crate::test_support::pending::Record, std::io::Empty>(
             coven_database_domains::SnapshotReload {
                 snapshots,
                 slots: vec![],
@@ -236,7 +236,7 @@ pub(crate) async fn reload_into(
             (id, prefix, input, author)
         })
         .collect();
-    let mut reload = crate::tests::reload(
+    let mut reload = crate::test_support::reload(
         scratch,
         inputs,
         writes.iter().map(crate::database::tests::snapshots::snapshot_write::stream).collect(),
@@ -269,15 +269,12 @@ async fn a_rebuild_reads_the_store_only_through_its_input_slot() {
             })
             .await
             .unwrap();
-        writes.push(crate::write::tests::records(&source).pop().unwrap());
+        writes.push(crate::test_support::records(&source).pop().unwrap());
     }
     let rebuild = app.open_rebuild(Audience::Circle(garden()), 1).await.unwrap();
     let reload = reload_into(&rebuild, &source, [&store_frames, &circle], &writes).await;
     // The store's input slot is the first of the three slots.
-    rebuild
-        .load::<crate::database::tests::operations::pending::Record, _>(reload, first + 1)
-        .await
-        .unwrap();
+    rebuild.load::<crate::test_support::pending::Record, _>(reload, first + 1).await.unwrap();
     let ids = pin_ids(&rebuild);
     assert_eq!(
         ids,
@@ -316,15 +313,12 @@ async fn writes_above_the_rebuilds_version_are_kept_as_lost_values_not_waited_fo
             .unwrap();
     }
     // Its migration marker comes first, as in the slots the rebuild reads.
-    let writes = crate::write::tests::records(&newest);
+    let writes = crate::test_support::records(&newest);
     assert!(writes.iter().all(|write| write.header.schema_version == 3));
     let rebuild = app.open_rebuild(Audience::Circle(garden()), 1).await.unwrap();
     let reload = reload_into(&rebuild, &source, [&store_frames, &circle], &writes).await;
     let through = reload.target;
-    rebuild
-        .load::<crate::database::tests::operations::pending::Record, _>(reload, through)
-        .await
-        .unwrap();
+    rebuild.load::<crate::test_support::pending::Record, _>(reload, through).await.unwrap();
     assert_eq!(
         pin_ids(&rebuild),
         ["00000000-0000-4000-8000-000000000001"],
@@ -347,12 +341,12 @@ async fn the_rebuilds_files_count_in_the_storage_figures_while_it_lives() {
     let store = TestStore::new();
     let app = open_app(&store).await;
     let mut bytes = app.subscribe_local_bytes::<DbError>();
-    let before = crate::tests::next(&mut bytes).await.library;
+    let before = crate::test_support::next(&mut bytes).await.library;
     let rebuild = app.open_rebuild(Audience::Circle(garden()), 1).await.unwrap();
-    let during = crate::tests::next(&mut bytes).await.library;
+    let during = crate::test_support::next(&mut bytes).await.library;
     assert!(during > before, "the rebuild's database is on disk: {during} against {before}");
     rebuild.discard().await.unwrap();
-    let after = crate::tests::next(&mut bytes).await.library;
+    let after = crate::test_support::next(&mut bytes).await.library;
     assert!(after < during, "its bytes go with it: {after} against {during}");
     app.close().await.unwrap();
 }
@@ -378,7 +372,7 @@ async fn newest_writes(
             .await
             .unwrap();
     }
-    let writes = crate::write::tests::records(&newest);
+    let writes = crate::test_support::records(&newest);
     (store, newest, writes)
 }
 
@@ -399,10 +393,7 @@ async fn this_devices_migration_marker_is_consumed_without_waiting() {
     let rebuild = app.open_rebuild(Audience::Circle(garden()), 1).await.unwrap();
     let reload = reload_into(&rebuild, &source, [&store_frames, &circle], &marker).await;
     let through = reload.target;
-    rebuild
-        .load::<crate::database::tests::operations::pending::Record, _>(reload, through)
-        .await
-        .unwrap();
+    rebuild.load::<crate::test_support::pending::Record, _>(reload, through).await.unwrap();
     assert_eq!(pin_ids(&rebuild), ["00000000-0000-4000-8000-000000000001"]);
     assert!(
         rebuild.database.as_ref().unwrap().lost_values().await.unwrap().is_empty(),
@@ -438,15 +429,12 @@ async fn a_write_ahead_of_its_audience_is_kept_as_a_lost_value_and_the_writes_af
             })
             .await
             .unwrap();
-        let after = crate::write::tests::records(&source).pop().unwrap();
+        let after = crate::test_support::records(&source).pop().unwrap();
         let rebuild = app.open_rebuild(Audience::Circle(garden()), 1).await.unwrap();
         let reload =
             reload_into(&rebuild, &source, [&store_frames, &circle], &[ahead, after]).await;
         let through = reload.target;
-        rebuild
-            .load::<crate::database::tests::operations::pending::Record, _>(reload, through)
-            .await
-            .unwrap();
+        rebuild.load::<crate::test_support::pending::Record, _>(reload, through).await.unwrap();
         assert_eq!(
             pin_ids(&rebuild),
             ["00000000-0000-4000-8000-000000000001", "00000000-0000-4000-8000-000000000007"],
@@ -502,7 +490,7 @@ async fn a_write_into_a_table_the_rebuilds_version_lacks_is_kept_as_a_lost_value
         })
         .await
         .unwrap();
-    let write = crate::write::tests::records(&newest)
+    let write = crate::test_support::records(&newest)
         .into_iter()
         .find(|w| w.header.disposition != coven_format::write::WriteDisposition::Migration)
         .unwrap();
@@ -510,10 +498,7 @@ async fn a_write_into_a_table_the_rebuilds_version_lacks_is_kept_as_a_lost_value
     let rebuild = app.open_rebuild(Audience::Circle(garden()), 1).await.unwrap();
     let reload = reload_into(&rebuild, &source, [&store_frames, &circle], &[write]).await;
     let through = reload.target;
-    rebuild
-        .load::<crate::database::tests::operations::pending::Record, _>(reload, through)
-        .await
-        .unwrap();
+    rebuild.load::<crate::test_support::pending::Record, _>(reload, through).await.unwrap();
     assert_eq!(pin_ids(&rebuild), ["00000000-0000-4000-8000-000000000001"]);
     let lost = rebuild.database.as_ref().unwrap().lost_values().await.unwrap();
     assert_eq!(lost.len(), 1, "{lost:#?}");

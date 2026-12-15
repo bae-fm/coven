@@ -1,6 +1,7 @@
 use crate::database::tests::snapshots::snapshot_write::{decode, prefix, SnapshotFrames};
-use crate::tests::TestStore;
-use crate::write::tests::{notes, records, sql, NOTES};
+use crate::test_support::records;
+use crate::test_support::TestStore;
+use crate::write::tests::{notes, sql, NOTES};
 use crate::StoreDatabase;
 use coven_database_base::DbError;
 use coven_database_domains::Migration;
@@ -18,8 +19,8 @@ pub(crate) async fn connect(db: &StoreDatabase) {
     TestStore::register(db, device, 1);
     let mut state = db.store_state().await.unwrap();
     state.store = Some(coven_database_base::StoreIdentity {
-        id: crate::tests::store_id(),
-        name: crate::tests::STORE_NAME.into(),
+        id: crate::test_support::store_id(),
+        name: crate::test_support::STORE_NAME.into(),
         named_at: coven_merge::slot(1),
     });
     db.admin_fixture(
@@ -59,7 +60,7 @@ fn queue(db: &StoreDatabase) -> Vec<(u64, Vec<u8>, Option<Vec<u8>>)> {
 
 async fn raise_frames(db: &StoreDatabase, number: u64, version: u32) -> SnapshotFrames {
     let through = db.raise_captures().await.unwrap()[0].through.number;
-    crate::tests::publish_through(db, through).await.unwrap();
+    crate::test_support::publish_through(db, through).await.unwrap();
     db.prepare_raise_capture(Audience::Store, version).await.unwrap();
     let frames = Arc::new(Mutex::new(Vec::new()));
     let metadata = Arc::new(Mutex::new(None));
@@ -187,7 +188,7 @@ async fn the_unconfirmed_prefix_names_each_own_write_through_the_marker() {
             db.unconfirmed_own_prefix(through).await.unwrap(),
             Some(WriteId { device: through.device, number })
         );
-        crate::tests::publish_through(&db, number).await.unwrap();
+        crate::test_support::publish_through(&db, number).await.unwrap();
     }
     // The later app write is still queued; it is not part of the prefix.
     assert_eq!(db.unconfirmed_own_prefix(through).await.unwrap(), None);
@@ -272,7 +273,7 @@ async fn a_migrated_device_judges_received_writes_under_its_capture() {
     let capture = db.raise_captures().await.unwrap().remove(0);
     // An old-schema write from a peer that has not updated converts as the
     // kept raise will judge it, instead of waiting for that raise (§18.5).
-    let outcome = crate::tests::try_remote_update_at(
+    let outcome = crate::test_support::try_remote_update_at(
         &db,
         "notes",
         "n",
@@ -304,7 +305,7 @@ async fn refreshing_coverage_preserves_the_original_captured_prefix() {
     let db = migrated(&store).await;
     let capture = db.raise_captures().await.unwrap().remove(0);
     sql(&db, "UPDATE notes SET title='after the marker'").await.unwrap();
-    crate::tests::publish_through(&db, capture.through.number).await.unwrap();
+    crate::test_support::publish_through(&db, capture.through.number).await.unwrap();
     let again = db.prepare_raise_capture(Audience::Store, 2).await.unwrap().unwrap();
     assert_eq!(again.through, capture.through);
     assert_eq!(again.covers, db.applied_slot().await.unwrap());
@@ -368,7 +369,7 @@ async fn a_second_breaking_migration_captures_the_writes_between_its_markers() {
             db.unconfirmed_own_prefix(through).await.unwrap(),
             Some(WriteId { device, number })
         );
-        crate::tests::publish_through(&db, number).await.unwrap();
+        crate::test_support::publish_through(&db, number).await.unwrap();
     }
     assert_eq!(db.unconfirmed_own_prefix(through).await.unwrap(), None);
     assert_eq!(queue(&db).len(), 1);
@@ -388,7 +389,7 @@ async fn a_raise_snapshot_after_another_slot_applies_fails_as_capture_changed() 
     let store = TestStore::new();
     let db = migrated(&store).await;
     let capture = db.raise_captures().await.unwrap().remove(0);
-    let outcome = crate::tests::try_remote_update_at(
+    let outcome = crate::test_support::try_remote_update_at(
         &db,
         "notes",
         "n",
@@ -399,7 +400,7 @@ async fn a_raise_snapshot_after_another_slot_applies_fails_as_capture_changed() 
     .unwrap();
     assert_eq!(outcome, coven_database_base::ApplyOutcome::Applied);
     assert!(capture.covers < db.applied_slot().await.unwrap());
-    crate::tests::publish_through(&db, capture.through.number).await.unwrap();
+    crate::test_support::publish_through(&db, capture.through.number).await.unwrap();
     let device = db.local_device().unwrap();
     let id = SnapshotId { audience: Audience::Store, device, number: 3 };
     let refused =
@@ -556,9 +557,9 @@ async fn a_reload_replays_a_captured_write_only_into_the_audiences_it_loads() {
     // slots before the write's (§16.2, §18.3).
     db.discard_raise_capture(Audience::Circle(circle), 2).await.unwrap();
     let circle_snapshot = unpublished_frames(&db, Audience::Circle(circle)).await;
-    crate::tests::publish_through(&db, written.header.position.number).await.unwrap();
-    db.load_snapshots::<crate::database::tests::operations::pending::Record, _>(
-        crate::tests::reload(
+    crate::test_support::publish_through(&db, written.header.position.number).await.unwrap();
+    db.load_snapshots::<crate::test_support::pending::Record, _>(
+        crate::test_support::reload(
             &db,
             vec![circle_snapshot.input()],
             vec![crate::database::tests::snapshots::snapshot_write::stream(&written)],
@@ -619,7 +620,7 @@ async fn a_file_write_after_the_marker_survives_another_devices_raise() {
     }
     stage(&a, b"cover".to_vec(), true).await.unwrap();
     let staged = records(&a).remove(0);
-    crate::tests::publish(&a).await.unwrap();
+    crate::test_support::publish(&a).await.unwrap();
     b.receive(staged.clone().into()).await.unwrap();
     let mut migrated = Vec::new();
     for (store, db) in [(&a_store, a), (&b_store, b)] {

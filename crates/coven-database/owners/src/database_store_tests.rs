@@ -3,7 +3,7 @@
 /// the follow alone.
 #[tokio::test]
 async fn the_store_name_follows_a_rename() {
-    use crate::tests::{next, TestStore};
+    use crate::test_support::{next, TestStore};
     use coven_database_base::DbError;
     let store = TestStore::new();
     let db = store.builder(vec![], vec![]).open().await.unwrap();

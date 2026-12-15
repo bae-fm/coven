@@ -1,5 +1,5 @@
 use crate::{
-    tests::{database_error, remote_update, try_remote_update, TestStore},
+    test_support::{database_error, remote_update, try_remote_update, TestStore},
     *,
 };
 use coven_database_base::*;

@@ -1,4 +1,4 @@
-use crate::tests::TestStore;
+use crate::test_support::TestStore;
 use crate::write::tests::{notes, NOTES};
 use coven_database_base::DbError;
 use coven_database_domains::write_record::*;

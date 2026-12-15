@@ -2,9 +2,9 @@
 //! is uploaded, and this device keeps their bytes by file, the user's
 //! original or coven's copy, while their records exist.
 
-use crate::tests::TestStore;
+use crate::test_support::records;
+use crate::test_support::TestStore;
 use crate::write::tests::file_write::{has_record, local_count, open, owned_paths};
-use crate::write::tests::records;
 use coven_database_base::{DbError, Place, Provenance};
 use coven_database_domains::{FilePlace, LocalFileError};
 use coven_foundation::files::{FileLease, LeasePlace};
@@ -557,7 +557,7 @@ async fn a_move_of_a_file_on_another_device_only_fails() {
         .await
         .unwrap();
     for record in records(&a) {
-        crate::tests::publish_through(&a, record.header.position.number).await.unwrap();
+        crate::test_support::publish_through(&a, record.header.position.number).await.unwrap();
         b.receive(record.into()).await.unwrap();
     }
     let error = b
@@ -637,11 +637,11 @@ async fn a_removed_devices_files_stay_on_it() {
     let file =
         stage_row(&a, |batch| batch.put_file("files", b"on a".to_vec(), Place::DeviceOnly)).await;
     for record in records(&a) {
-        crate::tests::publish_through(&a, record.header.position.number).await.unwrap();
+        crate::test_support::publish_through(&a, record.header.position.number).await.unwrap();
         b.receive(record.into()).await.unwrap();
     }
     let device = a_store.device();
-    crate::tests::remove_device(&b, device).await;
+    crate::test_support::remove_device(&b, device).await;
     assert!(has_record(&b, file));
     assert_eq!(b.file_ref(file).await.unwrap().place(), FilePlace::DeviceOnly { device });
     let referenced: Option<FileId> = b

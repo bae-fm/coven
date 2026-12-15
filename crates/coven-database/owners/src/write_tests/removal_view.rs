@@ -1,5 +1,6 @@
-use crate::tests::TestStore;
-use crate::write::tests::{count, records, sql};
+use crate::test_support::records;
+use crate::test_support::TestStore;
+use crate::write::tests::{count, sql};
 use coven_database_base::DbError;
 use coven_database_base::{Lost, RemovalRule, Replacement, RowIdentity, SyncedTable};
 use coven_foundation::id_source::SequentialIds;

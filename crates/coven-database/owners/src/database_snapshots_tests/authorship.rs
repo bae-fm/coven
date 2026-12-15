@@ -1,9 +1,9 @@
 use crate::database::tests::snapshots::snapshot_write::{
     decode, frames, frames_for, id, load_one, load_one_by, stream, SnapshotFrames,
 };
+use crate::test_support::TestStore;
 use crate::test_utils::tests::{insert, SCHEMA};
 use crate::test_utils::TestAuthorship;
-use crate::tests::TestStore;
 use crate::StoreDatabase;
 use coven_database_base::DbError;
 use coven_database_base::{RowIdentity, SyncedTable};
@@ -25,7 +25,7 @@ fn owned() -> Vec<SyncedTable> {
 }
 
 fn row() -> RowId {
-    crate::tests::store_row("rows", "0")
+    crate::test_support::store_row("rows", "0")
 }
 
 /// Device 101 replaces column `a` of device 100's row, having read it.
@@ -172,7 +172,7 @@ async fn a_write_by_this_devices_member_keeps_no_evidence() {
     let target = target_store.schema(owned(), SCHEMA).await.unwrap();
     register(&target);
     let (_, prefix, input, _) = snapshot.input();
-    load_one_by(&target, snapshot_id, prefix, input, crate::tests::member(1)).await.unwrap();
+    load_one_by(&target, snapshot_id, prefix, input, crate::test_support::member(1)).await.unwrap();
     for db in [db, target] {
         db.close().await.unwrap();
     }

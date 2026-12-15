@@ -1,5 +1,6 @@
-use crate::test_utils::readable_objects::tests::{build_probe, sync_functions};
-use crate::tests::{database_error, TestStore};
+use crate::test_support::sync_functions;
+use crate::test_support::{database_error, TestStore};
+use crate::test_utils::readable_objects::tests::build_probe;
 use crate::write::tests::sql;
 use coven_database_base::{DbError, RowIdentity, SyncedTable};
 use coven_database_domains::Migration;
@@ -470,7 +471,7 @@ async fn a_read_of_one_releases_transfers_ignores_another_releases_transfers() {
         )
         .one(),
     );
-    assert_eq!(crate::tests::next(&mut release).await, (false, false));
+    assert_eq!(crate::test_support::next(&mut release).await, (false, false));
     let progress = coven_database_base::TransferProgress { bytes_transferred: 0, bytes_total: 1 };
     let start = |transfers: coven_database_base::InFlight,
                  location: &coven_database_base::FileLocation,
@@ -487,7 +488,7 @@ async fn a_read_of_one_releases_transfers_ignores_another_releases_transfers() {
         )
         .one(),
     );
-    assert_eq!(crate::tests::next(&mut listed).await, 0);
+    assert_eq!(crate::test_support::next(&mut listed).await, 0);
     db.record_network(coven_foundation::network_watch::NetworkState {
         usable: Some(true),
         metered: true,
@@ -497,9 +498,9 @@ async fn a_read_of_one_releases_transfers_ignores_another_releases_transfers() {
     // `release` reads `coven_uploads` without its `metered`.
     assert!(!release.is_marked_for_rerun());
     let sending = start(db.uploads_in_flight(), &own, file);
-    assert_eq!(crate::tests::next(&mut release).await, (true, true));
+    assert_eq!(crate::test_support::next(&mut release).await, (true, true));
     drop(sending);
-    assert_eq!(crate::tests::next(&mut release).await, (false, false));
+    assert_eq!(crate::test_support::next(&mut release).await, (false, false));
     // A pin downloads stored files.
     crate::write::tests::file_write::complete_uploads(&db).await;
     let mut pinning: coven_database_base::LiveQuery<_, DbError> =
@@ -508,13 +509,13 @@ async fn a_read_of_one_releases_transfers_ignores_another_releases_transfers() {
              WHERE f.id='a'",
             |r| r.get::<_, coven_foundation::id_source::FileId>(0),
         ));
-    assert!(crate::tests::next(&mut pinning).await.is_empty());
+    assert!(crate::test_support::next(&mut pinning).await.is_empty());
     drop(start(db.downloads_in_flight(), &other, file));
     assert!(!pinning.is_marked_for_rerun(), "downloading");
     let downloading = start(db.downloads_in_flight(), &own, file);
-    assert_eq!(crate::tests::next(&mut pinning).await, [file]);
+    assert_eq!(crate::test_support::next(&mut pinning).await, [file]);
     drop(downloading);
-    assert!(crate::tests::next(&mut pinning).await.is_empty());
+    assert!(crate::test_support::next(&mut pinning).await.is_empty());
     db.close().await.unwrap();
 }
 

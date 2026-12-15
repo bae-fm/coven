@@ -5,7 +5,7 @@
 use crate::database::file_retention::tests::{files_table, insert, stored, write, FILES};
 use crate::database::tests::snapshots::snapshot_reload::{everything, publish};
 use crate::database::tests::snapshots::snapshot_write::{frames, id, load_one};
-use crate::tests::TestStore;
+use crate::test_support::TestStore;
 use crate::write::tests::count;
 use crate::StoreDatabase;
 use coven_format::value::Value;
@@ -217,7 +217,7 @@ async fn installed_rows_protect_what_the_snapshots_device_does() {
         db.inspect_writer(|db, _| {
             db.query(
                 "SELECT file FROM _coven_file_references WHERE key=?1 ORDER BY file",
-                [crate::tests::text_key("five")],
+                [crate::test_support::text_key("five")],
                 |r| r.get::<_, String>(0),
             )
             .unwrap()

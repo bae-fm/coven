@@ -1,5 +1,6 @@
-use crate::tests::TestStore;
-use crate::write::tests::{count, records, sql};
+use crate::test_support::records;
+use crate::test_support::TestStore;
+use crate::write::tests::{count, sql};
 use crate::StoreDatabase;
 use coven_database_base::DbError;
 use coven_database_base::{RowIdentity, SyncedTable};
@@ -66,7 +67,7 @@ async fn restored_parents_restore_live_references_while_losses_keep_written_valu
         }
         // Save only the parent's input metadata for the reset fixture. The
         // production recompute below owns all changes to the child.
-        let parent = crate::tests::store_row("parents", "parent");
+        let parent = crate::test_support::store_row("parents", "parent");
         let cells = b.inspect_writer(|db, _| db.query("SELECT c.column_id,c.row_id,c.write_id FROM _coven_cells c JOIN _coven_rows r ON r.id=c.row_id WHERE r.table_name='parents' AND r.key=?1", [&parent.key], |r| Ok((r.get::<_,i64>(0)?,r.get::<_,i64>(1)?,r.get::<_,i64>(2)?))).unwrap());
         sql(&a, "DELETE FROM parents WHERE id='parent'").await.unwrap();
         b.receive(records(&a).remove(1).into()).await.unwrap();
@@ -74,7 +75,7 @@ async fn restored_parents_restore_live_references_while_losses_keep_written_valu
         b.inspect_writer_schema(|db, call, schema| {
             let app = coven_database_base::write_rows::AppView::after(db, schema);
             let merge = coven_database_domains::merge_store::MergeStore::new(db, call, &app);
-            let child = crate::tests::store_row("children", "child");
+            let child = crate::test_support::store_row("children", "child");
             let state = merge.row(&child).unwrap().state;
             let written = if lost {
                 &state.lost().iter().find(|(key, _)| key.column == "parent").unwrap().1.value
@@ -252,7 +253,7 @@ async fn migrations_freeze_deleted_rows_and_preserve_surviving_written_reference
         .unwrap();
         let app = coven_database_base::write_rows::AppView::after(db, schema);
         let merge = coven_database_domains::merge_store::MergeStore::new(db, call, &app);
-        let live = crate::tests::store_row("children", "live");
+        let live = crate::test_support::store_row("children", "live");
         assert_eq!(
             merge.row(&live).unwrap().state.cells()["root"].value.value,
             Value::Text("parent".into())
@@ -434,8 +435,11 @@ async fn generated_outcome(
     // The listing's order follows local column ids; compare as a set.
     let mut listed: Vec<_> = losses.iter().map(|loss| format!("{loss:?}")).collect();
     listed.sort();
-    let outcome =
-        (listed, crate::tests::data(&receiver, Audience::Store), count(&receiver, "_coven_lost"));
+    let outcome = (
+        listed,
+        crate::test_support::data(&receiver, Audience::Store),
+        count(&receiver, "_coven_lost"),
+    );
     receiver.close().await.unwrap();
     outcome
 }

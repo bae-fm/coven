@@ -3,7 +3,7 @@
 //! queries and readers run. The measurements run explicitly, in the release
 //! profile, as scenarios of `scripts/perf.sh`.
 
-use crate::tests::TestStore;
+use crate::test_support::TestStore;
 use coven_database_base::{DbError, RowIdentity, SqliteSettings, SyncedTable, WalAutocheckpoint};
 use sqlive::triggered_inserts::SCHEMA as TRIGGERED;
 use std::time::Duration;

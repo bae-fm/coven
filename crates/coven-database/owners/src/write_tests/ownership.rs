@@ -1,6 +1,6 @@
 use crate::database::tests::snapshots::snapshot_write::{frames, load_one, stream};
+use crate::test_support::TestStore;
 use crate::test_utils::tests::{insert, SCHEMA};
-use crate::tests::TestStore;
 use crate::write::tests::sql;
 use crate::StoreDatabase;
 use coven_database_base::DbError;
@@ -14,7 +14,7 @@ fn owned() -> Vec<SyncedTable> {
 }
 
 fn row(n: usize) -> RowId {
-    crate::tests::store_row("rows", &n.to_string())
+    crate::test_support::store_row("rows", &n.to_string())
 }
 
 fn selected(db: &StoreDatabase, row: &RowId) -> Option<Creation> {
@@ -67,7 +67,7 @@ async fn later_generations_keep_the_original_creation() {
     assert_eq!(selected(&db, &row(0)), original);
     // A new row is created by this device's own write.
     sql(&db, "INSERT INTO rows VALUES('5','a','b')").await.unwrap();
-    let local = crate::write::tests::records(&db).pop().unwrap().header.position;
+    let local = crate::test_support::records(&db).pop().unwrap().header.position;
     assert_eq!(selected(&db, &row(5)), Some(own(local, row(5))));
     db.close().await.unwrap();
 }
@@ -86,7 +86,7 @@ async fn an_owner_declaration_change_refuses_to_open() {
         .expect("a changed declaration refuses");
     assert!(
         matches!(
-            crate::tests::database_error(error),
+            crate::test_support::database_error(error),
             DbError::Schema(coven_database_base::SchemaError::WritePermissionChanged { table }) if table == "rows"
         ),
         "a changed owner declaration"
@@ -164,7 +164,7 @@ async fn a_queued_creation_yields_to_a_published_owner() {
     TestStore::register(&db, theirs.header.position.device, 2);
     sql(&db, "INSERT INTO rows VALUES('0','mine','b')").await.unwrap();
     sql(&db, "UPDATE rows SET a='changed' WHERE id='0'").await.unwrap();
-    assert_eq!(crate::write::tests::records(&db).len(), 2);
+    assert_eq!(crate::test_support::records(&db).len(), 2);
 
     db.receive(theirs.clone().into()).await.unwrap();
     assert_eq!(selected(&db, &row(0)), Some(own(theirs.header.position, row(0))));
@@ -180,7 +180,7 @@ async fn a_queued_creation_yields_to_a_published_owner() {
             coven_database_base::Replacement::NotAuthorized {
                 reason: coven_database_base::RowAuthorizationFailure::NotOwner { owner },
                 ..
-            } if *owner == crate::tests::member(2)
+            } if *owner == crate::test_support::member(2)
         )),
         "{lost:?}"
     );

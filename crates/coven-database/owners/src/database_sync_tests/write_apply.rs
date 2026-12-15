@@ -1,5 +1,6 @@
-use crate::tests::{contents, next, TestStore};
-use crate::write::tests::{count, notes, records, sql, NOTES};
+use crate::test_support::records;
+use crate::test_support::{contents, next, TestStore};
+use crate::write::tests::{count, notes, sql, NOTES};
 use crate::StoreDatabase;
 use coven_database_base::{ApplyOutcome, DbError};
 use coven_database_base::{RowIdentity, SyncedTable};
@@ -393,13 +394,21 @@ async fn another_devices_writes_record_scoped_values() {
             "SELECT title FROM tracks WHERE release='a' ORDER BY id",
             |r| r.get::<_, String>(0),
         ));
-    assert_eq!(crate::tests::next(&mut query).await, ["one"]);
-    crate::tests::remote_update(&db, "tracks", "2", &[("title", Value::Text("deux".into()))]).await;
+    assert_eq!(crate::test_support::next(&mut query).await, ["one"]);
+    crate::test_support::remote_update(
+        &db,
+        "tracks",
+        "2",
+        &[("title", Value::Text("deux".into()))],
+    )
+    .await;
     assert!(!query.is_marked_for_rerun());
-    crate::tests::remote_update(&db, "tracks", "1", &[("title", Value::Text("uno".into()))]).await;
-    assert_eq!(crate::tests::next(&mut query).await, ["uno"]);
-    crate::tests::remote_update(&db, "tracks", "2", &[("release", Value::Text("a".into()))]).await;
-    assert_eq!(crate::tests::next(&mut query).await, ["uno", "deux"]);
+    crate::test_support::remote_update(&db, "tracks", "1", &[("title", Value::Text("uno".into()))])
+        .await;
+    assert_eq!(crate::test_support::next(&mut query).await, ["uno"]);
+    crate::test_support::remote_update(&db, "tracks", "2", &[("release", Value::Text("a".into()))])
+        .await;
+    assert_eq!(crate::test_support::next(&mut query).await, ["uno", "deux"]);
     db.close().await.unwrap();
 }
 
@@ -415,7 +424,7 @@ async fn remote(db: &StoreDatabase, rng: &mut Rng, rows: &[String]) -> String {
         _ => ("c", Value::Integer(rng.below(10) as i64)),
     };
     let described = format!("another device sets {CAPTURED}.{column} = {value:?} where id = {id}");
-    crate::tests::try_remote_update(db, CAPTURED, &id, &[(column, value)]).await.unwrap();
+    crate::test_support::try_remote_update(db, CAPTURED, &id, &[(column, value)]).await.unwrap();
     described
 }
 

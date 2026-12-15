@@ -5,6 +5,10 @@ mod database;
 mod live_results;
 mod read;
 mod sql_write;
+/// Fixtures and hooks the tests of the whole store use.
+#[cfg(any(test, feature = "test-utils"))]
+#[doc(hidden)]
+pub mod test_support;
 #[cfg(any(test, feature = "test-utils"))]
 pub mod test_utils;
 #[cfg(test)]

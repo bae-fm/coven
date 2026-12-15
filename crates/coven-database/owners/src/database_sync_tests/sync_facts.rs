@@ -1,12 +1,11 @@
-use crate::tests::TestStore;
+use crate::test_support::sync_facts::Record;
+use crate::test_support::TestStore;
 use crate::{FileDatabase, StoreDatabase};
 use coven_database_base::{
-    BuildId, DbError, FileColumn, FileWork, Namespace, PendingValue, Place, Provenance,
-    RowIdentity, SyncedTable,
+    DbError, FileColumn, Namespace, Place, Provenance, RowIdentity, SyncedTable,
 };
 use coven_database_domains::Migration;
-use coven_foundation::id_source::{DeviceId, FileId, ObjectId};
-use serde::{Deserialize, Serialize};
+use coven_foundation::id_source::FileId;
 
 const SCHEMA: &str = "CREATE TABLE covers(id TEXT NOT NULL PRIMARY KEY,file TEXT);
     CREATE TABLE photos(id TEXT NOT NULL PRIMARY KEY,file TEXT);";
@@ -111,66 +110,6 @@ async fn the_upload_read_does_not_scan_the_queue() {
         "{plan:#?}"
     );
     assert!(plan.contains(&"SEARCH u USING INTEGER PRIMARY KEY (rowid=?)".to_string()));
-}
-
-/// A pending record about an upload's stored bytes or about a move.
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
-pub(crate) enum Record {
-    Upload(DeviceId, ObjectId),
-    Move(coven_database_base::MoveId),
-}
-
-impl PendingValue for Record {
-    fn writes_refused(
-        _: coven_database_base::Slot,
-        _: coven_database_base::Slot,
-        _: coven_database_base::WriteCutoff,
-    ) -> Self {
-        unreachable!("no slot in this test")
-    }
-    fn reload(_: coven_merge::Audience) -> Self {
-        unreachable!("no audience in this test")
-    }
-    fn provider_access(_: coven_database_base::OperationId, _: String, _: bool) -> Self {
-        unreachable!("no operation in this test")
-    }
-    type Subject = Record;
-    fn subject(&self) -> &Self::Subject {
-        self
-    }
-    fn operation(&self) -> Option<coven_database_base::OperationId> {
-        None
-    }
-    fn object(&self) -> Option<(FileWork, DeviceId, ObjectId)> {
-        match self {
-            Self::Upload(device, object) => Some((FileWork::Upload, *device, *object)),
-            Self::Move(_) => None,
-        }
-    }
-    fn move_of(&self) -> Option<coven_database_base::MoveId> {
-        match self {
-            Self::Move(id) => Some(*id),
-            Self::Upload(..) => None,
-        }
-    }
-    fn pin_of(&self) -> Option<FileId> {
-        None
-    }
-    fn slot(&self) -> Option<coven_database_base::Slot> {
-        None
-    }
-    fn ends_when_covered(&self) -> bool {
-        false
-    }
-    fn can_retry(&self, _: BuildId, _: BuildId, _: u32) -> bool {
-        false
-    }
-    fn cause(&self) -> Option<&str> {
-        None
-    }
-    fn with_cause(self, _: Option<String>) -> Self {
-        self
-    }
 }
 
 fn upload_record(upload: &coven_database_domains::FileUpload) -> Record {

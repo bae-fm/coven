@@ -1,4 +1,4 @@
-use crate::tests::TestStore;
+use crate::test_support::TestStore;
 use crate::write::tests::file_write::{complete_uploads, namespaces, open, stage, tables, SCHEMA};
 use coven_database_base::DbError;
 use coven_database_base::Provenance;
@@ -291,7 +291,7 @@ async fn app_sql_reads_what_is_being_sent_only_through_the_views() {
         .expect("an app view of what is being sent is refused");
     assert!(
         matches!(
-            crate::tests::database_error(error),
+            crate::test_support::database_error(error),
             coven_database_base::DbError::InternalTable { .. }
         ),
         "app view"

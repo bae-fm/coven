@@ -1,5 +1,6 @@
-use crate::tests::TestStore;
-use crate::write::tests::{count, notes, records, sql, NOTES};
+use crate::test_support::records;
+use crate::test_support::TestStore;
+use crate::write::tests::{count, notes, sql, NOTES};
 use coven_database_base::{Boundary, DbError, StoreVersion};
 use coven_database_domains::BoundaryCoverage;
 use coven_format::admin::{SnapshotId, StoreChange};

@@ -1,5 +1,5 @@
+use crate::test_support::{next, TestStore};
 use crate::test_utils::{notes_migrations, notes_tables, FootprintSize};
-use crate::tests::{next, TestStore};
 use coven_database_base::work_counts::WorkCounter;
 use coven_database_base::DbError;
 

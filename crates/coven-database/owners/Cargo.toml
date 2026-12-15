@@ -5,7 +5,7 @@ edition.workspace = true
 license.workspace = true
 
 [features]
-test-utils = ["coven-format/test-utils", "coven-foundation/test-utils", "sqlive/test-utils", "coven-database-base/test-utils", "coven-database-domains/test-utils"]
+test-utils = ["coven-format/test-utils", "coven-foundation/test-utils", "sqlive/test-utils", "coven-database-base/test-utils", "coven-database-domains/test-utils", "coven-schema/compiler", "dep:tempfile", "tokio/time"]
 
 [dependencies]
 coven-database-base.workspace = true
@@ -23,6 +23,7 @@ thiserror.workspace = true
 tracing.workspace = true
 tokio = { workspace = true, features = ["rt", "sync", "macros", "io-util"] }
 uuid.workspace = true
+tempfile = { workspace = true, optional = true }
 
 [dev-dependencies]
 proc-macro2.workspace = true

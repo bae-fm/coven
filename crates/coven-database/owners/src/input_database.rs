@@ -800,6 +800,19 @@ impl UnprovenFiles {
     }
 }
 
+#[cfg(any(test, feature = "test-utils"))]
+impl InputDatabase {
+    /// Visit each of the input database's connections, each under its own
+    /// lock.
+    pub(crate) fn each_connection(
+        &self,
+        visit: impl FnMut(&coven_database_base::sqlite::StoreSql),
+    ) {
+        let database = coven_foundation::locks::read_unpoisoned(&self.database);
+        database.as_ref().expect("the store keeps its input database open").each_connection(visit);
+    }
+}
+
 #[cfg(test)]
 #[path = "input_database_tests.rs"]
 mod tests;

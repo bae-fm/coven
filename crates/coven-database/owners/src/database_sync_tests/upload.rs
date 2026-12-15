@@ -1,5 +1,6 @@
-use crate::tests::TestStore;
-use crate::write::tests::{count, notes, records, sql, NOTES};
+use crate::test_support::records;
+use crate::test_support::TestStore;
+use crate::write::tests::{count, notes, sql, NOTES};
 use crate::StoreDatabase;
 use coven_database_base::DbError;
 use coven_database_domains::upload::*;
@@ -82,7 +83,7 @@ async fn landed(db: &StoreDatabase, through: WriteId) {
     db.begin_claim(coven_database_domains::ClaimWork::Writes(through.number), |_| {
         Ok::<_, coven_database_base::DbError>(coven_database_domains::ClaimAttempt {
             path: coven_format::path::ObjectPath::slot(
-                crate::tests::store_id(),
+                crate::test_support::store_id(),
                 1u64.try_into().unwrap(),
             ),
             bytes: Box::new(std::io::Cursor::new(vec![1, 2])),

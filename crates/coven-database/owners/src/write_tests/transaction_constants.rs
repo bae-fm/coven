@@ -1,4 +1,4 @@
-use crate::tests::TestStore;
+use crate::test_support::TestStore;
 use crate::write::tests::count;
 use coven_database_base::SyncedTable;
 

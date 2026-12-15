@@ -1,4 +1,4 @@
-use crate::tests::TestStore;
+use crate::test_support::TestStore;
 use crate::write::tests::sql;
 use coven_database_base::{RowIdentity, SyncedTable};
 
@@ -7,7 +7,8 @@ async fn unnamed_checks_on_one_generated_column_keep_each_loss_identity_of(
     changed: i64,
     expected: Vec<&str>,
 ) {
-    use crate::write::tests::{count, records};
+    use crate::test_support::records;
+    use crate::write::tests::count;
     use coven_database_base::{RemovalRule, Replacement};
     let ids = coven_foundation::id_source::SequentialIds::new();
     let sa = TestStore::with_ids(&ids);
@@ -72,7 +73,7 @@ async fn unnamed_checks_on_one_generated_column_keep_each_loss_identity_of(
                 .collect::<Vec<_>>(),
             [&expected]
         );
-        snapshots.push(crate::tests::data(&db, coven_merge::Audience::Store));
+        snapshots.push(crate::test_support::data(&db, coven_merge::Audience::Store));
         let target_store = TestStore::new();
         let target = target_store.builder(tables(), migrations()).open().await.unwrap();
         crate::database::tests::snapshots::snapshot_write::assert_loaded_losses(&db, &target).await;
@@ -154,7 +155,7 @@ async fn unnamed_check_sqlite_differential() {
         .await
         .unwrap();
     sql(&db, "INSERT INTO notes VALUES('row',5)").await.unwrap();
-    let record = crate::write::tests::records(&db).remove(0);
+    let record = crate::test_support::records(&db).remove(0);
     db.inspect_writer_schema(|writer, call, schema| {
         let app = coven_database_base::write_rows::AppView::after(writer, schema);
         let store = coven_database_domains::merge_store::MergeStore::new(writer, call, &app);

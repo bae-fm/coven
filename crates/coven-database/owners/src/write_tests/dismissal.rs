@@ -1,5 +1,6 @@
-use crate::tests::TestStore;
-use crate::write::tests::{count, notes, records, sql, NOTES};
+use crate::test_support::records;
+use crate::test_support::TestStore;
+use crate::write::tests::{count, notes, sql, NOTES};
 use crate::StoreDatabase;
 use coven_database_base::DbError;
 use coven_database_domains::Migration;
@@ -22,7 +23,7 @@ async fn open(store: &TestStore, schema: &'static str) -> StoreDatabase {
 async fn data(
     db: &StoreDatabase,
 ) -> (Vec<coven_merge::RowState<coven_format::value::Value>>, Vec<coven_format::loss::Loss>) {
-    crate::tests::data(db, Audience::Store)
+    crate::test_support::data(db, Audience::Store)
 }
 
 #[tokio::test]
@@ -306,7 +307,7 @@ pub(crate) async fn cascade_deletions(
     mut compare: impl FnMut(&crate::StoreDatabase, &coven_format::write::WriteRecord),
 ) {
     use crate::database::tests::sync::judge::{causes, verdict};
-    use crate::tests::store_row;
+    use crate::test_support::store_row;
     use crate::write::tests::author_judgement::deliver;
     use coven_format::snapshot_rows::ChangeVerdict;
     use coven_merge::Operation;
@@ -522,20 +523,4 @@ async fn an_empty_frozen_delete_can_be_dismissed_after_receipt_and_snapshot() {
     b.close().await.unwrap();
     a.close().await.unwrap();
     source.close().await.unwrap();
-}
-
-impl crate::StoreDatabase {
-    /// Dismiss lost values in a write of their own, as the app's
-    /// `dismiss_lost_values` does.
-    pub(crate) async fn dismiss_lost_values(
-        &self,
-        values: &[coven_database_base::LostValue],
-    ) -> Result<(), DbError> {
-        let values = values.to_vec();
-        self.staged_write::<_, _, _, _, coven_database_base::DbError>(
-            |_| Ok(()),
-            move |sql, ()| sql.dismiss_lost_values(&values),
-        )
-        .await
-    }
 }

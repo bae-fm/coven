@@ -1,6 +1,7 @@
 use crate::database::tests::sync::write_boundary::version_two;
-use crate::tests::{database_error, TestStore};
-use crate::write::tests::{count, notes, records, sql, NOTES};
+use crate::test_support::records;
+use crate::test_support::{database_error, TestStore};
+use crate::write::tests::{count, notes, sql, NOTES};
 use crate::StoreDatabase;
 use coven_database_base::download::*;
 use coven_database_base::DbError;
@@ -62,8 +63,8 @@ async fn downloaded_writes_share_merge_and_observation_without_uploading() {
     assert_eq!(count(&receiver, "_coven_uploads"), 0);
     assert_eq!(count(&receiver, "_coven_writes"), 2);
     assert_eq!(
-        crate::tests::data(&source, Audience::Store),
-        crate::tests::data(&receiver, Audience::Store)
+        crate::test_support::data(&source, Audience::Store),
+        crate::test_support::data(&receiver, Audience::Store)
     );
     receiver.close().await.unwrap();
     let receiver = open(&receiver_store).await;
@@ -258,7 +259,7 @@ async fn local_delete_trigger_refuses_only_that_device_and_rolls_back_apply() {
     let inserted = records(&source).remove(0);
     receiver.receive(inserted.into()).await.unwrap();
     sql(&receiver, "INSERT INTO pins VALUES(NULL,'n')").await.unwrap();
-    let before = crate::tests::data(&receiver, Audience::Store);
+    let before = crate::test_support::data(&receiver, Audience::Store);
     assert!(
         matches!(sql(&receiver,"DELETE FROM notes").await,Err(DbError::Sqlite(sqlive::rusqlite::Error::SqliteFailure(_,Some(message)))) if message=="pinned locally")
     );
@@ -273,7 +274,7 @@ async fn local_delete_trigger_refuses_only_that_device_and_rolls_back_apply() {
     assert_eq!(count(&receiver, "_coven_writes"), 1);
     assert_eq!(count(&receiver, "_coven_lost"), 0);
     assert_eq!(count(&receiver, "_coven_uploads"), 0);
-    assert_eq!(crate::tests::data(&receiver, Audience::Store), before);
+    assert_eq!(crate::test_support::data(&receiver, Audience::Store), before);
     receiver.close().await.unwrap();
     source.close().await.unwrap();
 }
@@ -400,7 +401,7 @@ async fn lost_references_keep_the_written_parent_in_every_arrival_order() {
         } else {
             expected_losses = Some(stored);
         }
-        let actual = crate::tests::data(&db, Audience::Store);
+        let actual = crate::test_support::data(&db, Audience::Store);
         if let Some(expected) = &expected {
             assert_eq!(&actual, expected, "{order:?}");
         } else {
@@ -453,7 +454,7 @@ async fn deleted_circle_takes_out_late_downloads_and_deletion_rolls_back_on_trig
     let source = circle_db(&source_store).await;
     let receiver = circle_db(&receiver_store).await;
     let circle = CircleId(uuid::Uuid::from_u128(10));
-    crate::tests::delete_circle(&receiver, circle).await.unwrap();
+    crate::test_support::delete_circle(&receiver, circle).await.unwrap();
     source_store.join_circle(&source, circle);
     circle_note(&source, circle, "00000000-0000-4000-8000-000000000002").await;
     assert_eq!(
@@ -465,7 +466,7 @@ async fn deleted_circle_takes_out_late_downloads_and_deletion_rolls_back_on_trig
     assert_eq!(count(&receiver, "_coven_lost"), 2);
     source.inspect_writer(|sql, _| sql.fail_at("refuse", "BEFORE DELETE ON notes", "keep circle"));
     assert!(
-        matches!(crate::tests::delete_circle(&source, circle).await,Err(DbError::Sqlite(sqlive::rusqlite::Error::SqliteFailure(_,Some(message)))) if message=="keep circle")
+        matches!(crate::test_support::delete_circle(&source, circle).await,Err(DbError::Sqlite(sqlive::rusqlite::Error::SqliteFailure(_,Some(message)))) if message=="keep circle")
     );
     assert_eq!(count(&source, "notes"), 1);
     assert_eq!(count(&source, "children"), 1);
@@ -473,10 +474,10 @@ async fn deleted_circle_takes_out_late_downloads_and_deletion_rolls_back_on_trig
     assert!(!state.circle_deletions.contains_key(&circle));
     assert_eq!(count(&source, "_coven_lost"), 0);
     source.inspect_writer(|sql, _| sql.batch("DROP TRIGGER refuse").unwrap());
-    crate::tests::delete_circle(&source, circle).await.unwrap();
+    crate::test_support::delete_circle(&source, circle).await.unwrap();
     assert_eq!(
-        crate::tests::data(&source, Audience::Circle(circle)),
-        crate::tests::data(&receiver, Audience::Circle(circle))
+        crate::test_support::data(&source, Audience::Circle(circle)),
+        crate::test_support::data(&receiver, Audience::Circle(circle))
     );
     for db in [source, receiver] {
         db.close().await.unwrap();
@@ -723,7 +724,7 @@ async fn a_reset_successor_can_read_another_post_reset_write() {
 async fn migration_download_advances_position_without_rows_or_losses() {
     let store = TestStore::new();
     let db = open(&store).await;
-    let before = crate::tests::data(&db, Audience::Store);
+    let before = crate::test_support::data(&db, Audience::Store);
     let device = DeviceId(99);
     let record = WriteRecord {
         header: WriteHeader {
@@ -741,7 +742,7 @@ async fn migration_download_advances_position_without_rows_or_losses() {
     for table in ["notes", "_coven_rows", "_coven_cells", "_coven_lost", "_coven_uploads"] {
         assert_eq!(count(&db, table), 0);
     }
-    assert_eq!(crate::tests::data(&db, Audience::Store), before);
+    assert_eq!(crate::test_support::data(&db, Audience::Store), before);
     sql(&db, "INSERT INTO notes VALUES('n','after migration','')").await.unwrap();
     assert_eq!(records(&db)[0].header.read_through, 1);
     db.close().await.unwrap();

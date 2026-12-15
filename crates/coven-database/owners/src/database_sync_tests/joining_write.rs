@@ -1,8 +1,9 @@
 //! The app's joining write runs in the transaction that first applies this
 //! device's registration, as a local write whose past is that slot (§13.2).
 
-use crate::tests::{member, TestStore};
-use crate::write::tests::{count, notes, records, NOTES};
+use crate::test_support::records;
+use crate::test_support::{member, TestStore};
+use crate::write::tests::{count, notes, NOTES};
 use crate::StoreDatabase;
 use coven_database_base::{DbError, DeviceState, Joined, StoreDevice, StoreMember, StoreState};
 use coven_database_domains::{Joining, JoiningWrite, Migration};
@@ -51,7 +52,7 @@ pub(crate) fn registered(store: &TestStore, joined: Joined) -> StoreState {
     state.members.insert(
         member(7),
         StoreMember {
-            keys: crate::tests::keys(7),
+            keys: crate::test_support::keys(7),
             keys_by: coven_foundation::id_source::DeviceId(1),
             access: None,
             role: MemberRole::Member,
@@ -171,7 +172,7 @@ async fn a_load_that_brings_the_registration_commits_the_joining_write_with_it()
     let store = TestStore::new();
     let runs = Arc::new(AtomicUsize::new(0));
     let db = open(&store, recording(&runs)).await;
-    let mut reload = crate::tests::reload::<std::io::Empty, std::io::Empty>(
+    let mut reload = crate::test_support::reload::<std::io::Empty, std::io::Empty>(
         &db,
         Vec::new(),
         Vec::new(),
@@ -181,11 +182,9 @@ async fn a_load_that_brings_the_registration_commits_the_joining_write_with_it()
     reload.state = registered(&store, dan());
     reload.snapshots =
         vec![coven_database_domains::SnapshotSource::Empty(coven_merge::Audience::Store, 0)];
-    db.load_snapshots::<crate::database::tests::operations::pending::Record, std::io::Empty>(
-        reload, None,
-    )
-    .await
-    .unwrap();
+    db.load_snapshots::<crate::test_support::pending::Record, std::io::Empty>(reload, None)
+        .await
+        .unwrap();
     assert_eq!(runs.load(Ordering::SeqCst), 1);
     assert_eq!(count(&db, "notes"), 1);
     assert_eq!(count(&db, "local_rows"), 1);

@@ -1,4 +1,4 @@
-use crate::tests::TestStore;
+use crate::test_support::TestStore;
 use coven_database_base::DbError;
 
 /// One of coven's SQL functions panics. rusqlite would turn the panic into

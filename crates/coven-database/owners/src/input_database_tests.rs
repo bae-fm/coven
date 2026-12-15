@@ -1,18 +1,9 @@
 use super::*;
-use crate::tests::TestStore;
+use crate::test_support::TestStore;
 use coven_database_base::sqlite::StoreSql;
 use coven_database_base::store_call::StoreCall;
 use coven_format::{path::ObjectPath, value::Slot};
 use coven_foundation::clock::HANG_GUARD;
-
-impl InputDatabase {
-    /// Visit each of the input database's connections, each under its own
-    /// lock.
-    pub(crate) fn each_connection(&self, visit: impl FnMut(&StoreSql)) {
-        let database = read_unpoisoned(&self.database);
-        database.as_ref().expect("the store keeps its input database open").each_connection(visit);
-    }
-}
 
 /// A test's name for an object as a valid path in the test store; a path
 /// already is one.
@@ -21,9 +12,13 @@ fn named(name: &str) -> String {
         return name.to_owned();
     }
     let id = name.bytes().fold(0u128, |id, byte| id * 257 + u128::from(byte));
-    ObjectPath::file(crate::tests::store_id(), DeviceId(1), ObjectId(uuid::Uuid::from_u128(id)))
-        .as_str()
-        .to_owned()
+    ObjectPath::file(
+        crate::test_support::store_id(),
+        DeviceId(1),
+        ObjectId(uuid::Uuid::from_u128(id)),
+    )
+    .as_str()
+    .to_owned()
 }
 
 async fn input(db: &StoreDatabase, path: &str, version: u8, replaceable: bool) -> RetainedInput {
@@ -298,9 +293,12 @@ async fn a_floor_past_a_slot_forgets_its_record() {
     let store = TestStore::new();
     let db = store.builder(vec![], vec![]).open().await.unwrap();
     let slot = |number: u64| {
-        ObjectPath::slot(crate::tests::store_id(), std::num::NonZeroU64::new(number).unwrap())
-            .as_str()
-            .to_owned()
+        ObjectPath::slot(
+            crate::test_support::store_id(),
+            std::num::NonZeroU64::new(number).unwrap(),
+        )
+        .as_str()
+        .to_owned()
     };
     let mut held = None;
     for number in 1..=3u64 {

@@ -1,6 +1,7 @@
 use crate::database::tests::snapshots::snapshot_write::{frames, id, stream};
-use crate::tests::TestStore;
-use crate::write::tests::{notes, records, sql, NOTES};
+use crate::test_support::records;
+use crate::test_support::TestStore;
+use crate::write::tests::{notes, sql, NOTES};
 use coven_database_base::load_step::LoadStep;
 use coven_foundation::clock::Clock;
 use coven_foundation::id_source::SequentialIds;
@@ -62,7 +63,7 @@ async fn loading_reports_its_tables_then_its_slots() {
     let (sender, watch) = watch::channel(None);
     let clock = Arc::new(RecordingClock::new(Arc::new(Stepping(Mutex::new(Duration::ZERO)))));
     clock.watch(watch);
-    let reload = crate::tests::reload(
+    let reload = crate::test_support::reload(
         &b,
         vec![(
             id(Audience::Store),
@@ -74,7 +75,7 @@ async fn loading_reports_its_tables_then_its_slots() {
         Arc::new(crate::test_utils::TestAuthorship),
     )
     .await;
-    b.load_snapshots::<crate::database::tests::operations::pending::Record, _>(
+    b.load_snapshots::<crate::test_support::pending::Record, _>(
         reload,
         Some(ProgressReport::new(sender, clock.clone())),
     )

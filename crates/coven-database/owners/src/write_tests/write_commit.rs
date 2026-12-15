@@ -3,8 +3,9 @@ use coven_foundation::files::FileLease;
 use coven_foundation::id_source::{DeviceId, StoreId};
 use coven_merge::{Timestamp, WriteId};
 
-use crate::tests::{contents, TestStore};
-use crate::write::tests::{count, notes, records, sql, NOTES};
+use crate::test_support::records;
+use crate::test_support::{contents, TestStore};
+use crate::write::tests::{count, notes, sql, NOTES};
 use crate::StoreDatabase;
 use coven_database_base::{DbError, SyncedTable};
 use coven_database_domains::Migration;
@@ -37,21 +38,21 @@ fn circle_tables() -> Vec<SyncedTable> {
 }
 
 fn leave_circle(db: &StoreDatabase) {
-    let member = crate::tests::member(2);
+    let member = crate::test_support::member(2);
     db.inspect_writer(|db, _| {
         db.transaction(|db| {
             let mut state = coven_database_domains::store_state_tables::read(db)?;
             state.members.insert(
                 member,
                 coven_database_base::store_state::StoreMember {
-                    keys: crate::tests::keys(2),
+                    keys: crate::test_support::keys(2),
                     keys_by: coven_foundation::id_source::DeviceId(1),
                     access: Some(coven_format::MemberAccess::S3AccessKey {
                         access_key_id: "other-access-key".into(),
                     }),
                     role: coven_format::admin::MemberRole::Member,
                     removed: false,
-                    joined: crate::tests::joined(2),
+                    joined: crate::test_support::joined(2),
                 },
             );
             let circle = state.circles.get_mut(&circle()).expect("the circle exists");
@@ -251,7 +252,7 @@ async fn a_file_written_into_a_deleted_circle_is_refused_as_deleted() {
     )
     .await
     .unwrap();
-    crate::tests::delete_circle(&db, circle()).await.unwrap();
+    crate::test_support::delete_circle(&db, circle()).await.unwrap();
     let before = contents(&db);
     let staged = db
         .staged_write::<_, _, _, _, coven_database_base::DbError>(
@@ -294,7 +295,7 @@ async fn a_deleted_circles_lost_values_stay_listed_and_dismissal_names_the_delet
     let db = store.schema(circle_tables(), CIRCLE_SCHEMA).await.unwrap();
     store.join_circle(&db, circle());
     sql(&db, "INSERT INTO roots VALUES('00000000-0000-4000-8000-000000000001','00000000-0000-4000-8000-00000000000a','gift')").await.unwrap();
-    let slot = crate::tests::delete_circle(&db, circle()).await.unwrap();
+    let slot = crate::test_support::delete_circle(&db, circle()).await.unwrap();
     leave_circle(&db);
     assert_eq!(count(&db, "roots"), 0);
     let lost = db.lost_values().await.unwrap();
@@ -576,7 +577,7 @@ fn a_process_crash_during_removal_or_restoration_keeps_the_previous_database() {
         if restoring {
             runtime.block_on(sql(&db, "INSERT INTO notes VALUES('45','Groceries',NULL)")).unwrap();
             runtime.block_on(sql(&db, "INSERT INTO notes VALUES('46','Shopping',NULL)")).unwrap();
-            runtime.block_on(crate::tests::remote_update(
+            runtime.block_on(crate::test_support::remote_update(
                 &db,
                 "notes",
                 "46",
@@ -589,7 +590,11 @@ fn a_process_crash_during_removal_or_restoration_keeps_the_previous_database() {
         runtime.block_on(db.close()).unwrap();
         for (target, action) in points {
             let output = std::process::Command::new(std::env::current_exe().unwrap())
-                .args(["--exact", "write::tests::write_commit::crashing_removal_writer", "--nocapture"])
+                .args([
+                    "--exact",
+                    "write::tests::write_commit::crashing_removal_writer",
+                    "--nocapture",
+                ])
                 .env("COVEN_REMOVAL_FILE", store.database_path())
                 .env("COVEN_REMOVAL_STORE", store.id().to_string())
                 .env("COVEN_REMOVAL_RESTORE", restoring.to_string())

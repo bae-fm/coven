@@ -48,7 +48,7 @@ pub(crate) fn fill_for_plans(db: &sqlive::rusqlite::Connection) {
 }
 
 use crate::database::file_database::{tests::stored, FileDatabase};
-use crate::tests::TestStore;
+use crate::test_support::TestStore;
 use crate::write::tests::file_write::{complete_uploads, open};
 use crate::{NamespaceBytes, StoreDatabase};
 use coven_database_base::{DbError, Provenance};
@@ -360,7 +360,7 @@ async fn the_local_bytes_query_ignores_a_namespace_the_app_no_longer_declares() 
     let store = TestStore::new();
     let db = open(&store, Provenance::AppProvided).await;
     let mut bytes = db.subscribe_local_bytes::<DbError>();
-    let first = crate::tests::next(&mut bytes).await;
+    let first = crate::test_support::next(&mut bytes).await;
     assert_eq!(first.namespaces.len(), 1);
     db.inspect_writer(|sql, _| {
         coven_database_domains::cache_records::declare_budgets(
@@ -371,7 +371,7 @@ async fn the_local_bytes_query_ignores_a_namespace_the_app_no_longer_declares() 
     });
     assert!(!bytes.is_marked_for_rerun());
     db.write(|sql| sql.set_cache_budget("files", 50)).await.unwrap();
-    let next = crate::tests::next(&mut bytes).await;
+    let next = crate::test_support::next(&mut bytes).await;
     assert_eq!(next.namespaces.iter().map(|n| n.budget).collect::<Vec<_>>(), [50]);
     db.close().await.unwrap();
 }
@@ -386,18 +386,18 @@ async fn the_local_bytes_query_runs_for_what_it_counts_and_not_a_reads_recency()
     let file = stored(&db, vec![5; 2 * 64 * 1024]).await;
     let owner = FileDatabase::new(db.clone());
     let mut bytes = db.subscribe_local_bytes::<DbError>();
-    let first = crate::tests::next(&mut bytes).await;
+    let first = crate::test_support::next(&mut bytes).await;
     assert_eq!(first.namespaces[0].cached, 0);
     owner.cache_range(&file, 0, 1, FileName::new("chunk").unwrap(), vec![2; 100]).await.unwrap();
-    assert_eq!(crate::tests::next(&mut bytes).await.namespaces[0].cached, 100);
+    assert_eq!(crate::test_support::next(&mut bytes).await.namespaces[0].cached, 100);
     db.write(|sql| sql.set_cache_budget("files", 50)).await.unwrap();
-    assert_eq!(crate::tests::next(&mut bytes).await.namespaces[0].budget, 50);
+    assert_eq!(crate::test_support::next(&mut bytes).await.namespaces[0].budget, 50);
     // A read of the cached range updates only its recency.
     db.write(|sql| sql.set_cache_budget("files", 1 << 30)).await.unwrap();
-    crate::tests::next(&mut bytes).await;
+    crate::test_support::next(&mut bytes).await;
     let header = vec![1; coven_format::file::FILE_HEADER_LEN];
     owner.cache_range(&file, -1, 1, FileName::new("again").unwrap(), header.clone()).await.unwrap();
-    let cached = crate::tests::next(&mut bytes).await.namespaces[0].cached;
+    let cached = crate::test_support::next(&mut bytes).await.namespaces[0].cached;
     assert_eq!(cached, header.len() as u64);
     assert_eq!(owner.cached(&file, -1).await.unwrap(), Some(header));
     assert!(bytes.run_changed().is_none(), "a read's recency starts no run");

@@ -1,4 +1,4 @@
-use crate::tests::TestStore;
+use crate::test_support::TestStore;
 use coven_database_base::{RowIdentity, SyncedTable};
 use coven_database_domains::Migration;
 use coven_format::value::Value;
@@ -18,7 +18,7 @@ async fn migrations_change_present_values_without_a_second_copy() {
     let store = TestStore::new();
     let db = store.builder(declarations(), migrations()).open().await.unwrap();
     crate::write::tests::sql(&db, "INSERT INTO notes VALUES('f47ac10b-58cc-4372-a567-0e02b2c3d479',1,'store','before',x'00ff2a')").await.unwrap();
-    let original = crate::write::tests::records(&db).remove(0);
+    let original = crate::test_support::records(&db).remove(0);
     db.close().await.unwrap();
     let mut migrations = migrations();
     migrations.push(Migration::breaking(
@@ -29,7 +29,7 @@ async fn migrations_change_present_values_without_a_second_copy() {
         declarations(),
     ));
     let db = store.builder(declarations(), migrations).open().await.unwrap();
-    let migration = crate::write::tests::records(&db).pop().unwrap();
+    let migration = crate::test_support::records(&db).pop().unwrap();
     db.inspect_writer_schema(|sql, call, schema| {
         let visible = coven_database_base::write_rows::AppView::after(sql, schema);
         let merge = coven_database_domains::merge_store::MergeStore::new(sql, call, &visible);

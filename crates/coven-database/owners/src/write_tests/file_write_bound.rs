@@ -1,6 +1,6 @@
 //! Bound references at commit (§17.4): what a write setting one may name,
 //! and the write its file's upload holds.
-use crate::{tests::TestStore, write::tests::records, *};
+use crate::{test_support::TestStore, write::tests::records, *};
 use coven_database_base::*;
 use coven_database_domains::*;
 use coven_foundation::files::FileLease;

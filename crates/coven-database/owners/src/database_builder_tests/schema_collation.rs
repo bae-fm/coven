@@ -1,5 +1,5 @@
 use crate::database::tests::builder::schema::shared;
-use crate::tests::{database_error, TestStore};
+use crate::test_support::{database_error, TestStore};
 use coven_database_base::{DbError, SchemaError};
 
 /// Schema validation refuses a key in an order of the app's by name, like

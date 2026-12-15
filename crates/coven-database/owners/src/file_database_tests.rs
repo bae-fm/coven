@@ -1,5 +1,5 @@
 use super::*;
-use crate::tests::TestStore;
+use crate::test_support::TestStore;
 use crate::write::tests::file_write::{complete_uploads, namespaces, open, stage, tables, SCHEMA};
 use coven_database_base::{DbError, Namespace, Provenance, SchemaError};
 use coven_database_domains::Migration;
@@ -57,7 +57,7 @@ async fn reopen_waits_for_a_cache_reservation_after_its_database_owner_drops() {
     // so the store stays closing until it drops, not live.
     let waits = store.when_open_waits();
     let mut reopen = Box::pin(open(&store, Provenance::AppProvided));
-    crate::tests::until_waiting(&mut reopen, waits).await;
+    crate::test_support::until_waiting(&mut reopen, waits).await;
     drop(reservation);
     let reopened = reopen.await;
     assert_eq!(local_count(&reopened, "_coven_file_removals"), 0);

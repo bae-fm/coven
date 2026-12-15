@@ -1,24 +1,9 @@
 use coven_format::value::Value;
-use coven_format::write::WriteRecord;
 use coven_merge::Operation;
 
-use crate::tests::TestStore;
+use crate::test_support::{records, TestStore};
 use crate::StoreDatabase;
 use coven_database_base::{DbError, RowIdentity, SyncedTable};
-
-/// The queue's original records, exactly as they upload.
-pub(crate) fn records(database: &StoreDatabase) -> Vec<WriteRecord> {
-    database
-        .inspect_writer(|db, _| {
-            db.query("SELECT record FROM _coven_uploads ORDER BY number", [], |r| {
-                r.get::<_, Vec<u8>>(0)
-            })
-            .unwrap()
-        })
-        .into_iter()
-        .map(|bytes| coven_format::write_stream::decode_plaintext(&bytes).unwrap())
-        .collect()
-}
 
 pub(crate) async fn sql(database: &StoreDatabase, sql: &'static str) -> Result<(), DbError> {
     database
@@ -48,7 +33,7 @@ async fn an_unknown_circle_refuses_the_whole_local_write() {
         vec![SyncedTable::new("notes", RowIdentity::IndependentUuid).audience_column("audience")],
         "CREATE TABLE notes(id TEXT NOT NULL PRIMARY KEY,audience TEXT NOT NULL); CREATE TABLE local_rows(id TEXT NOT NULL PRIMARY KEY)",
     ).await.unwrap();
-    let before = crate::tests::contents(&db);
+    let before = crate::test_support::contents(&db);
     let circle = coven_foundation::id_source::CircleId(uuid::Uuid::from_u128(10));
     let error = db
         .write(move |sql| {
@@ -66,7 +51,7 @@ async fn an_unknown_circle_refuses_the_whole_local_write() {
         .await
         .unwrap_err();
     assert!(matches!(error, DbError::NotInCircle(id) if id == circle));
-    assert_eq!(crate::tests::contents(&db), before);
+    assert_eq!(crate::test_support::contents(&db), before);
     sql(&db, "INSERT INTO notes VALUES('00000000-0000-4000-8000-000000000001','store')")
         .await
         .unwrap();
@@ -601,7 +586,7 @@ async fn writes_visit_only_indexed_rows_in_a_store_of_hundreds_of_rows() {
     .await
     .unwrap();
     assert_indexed(&db);
-    crate::tests::remote_update(
+    crate::test_support::remote_update(
         &db,
         "notes",
         "00000000-0000-4000-8000-000000000002",
@@ -762,8 +747,8 @@ async fn deleted_circles_remove_rows_and_remain_refused_after_reopening() {
     let db = store.schema(tables(), SCHEMA).await.unwrap();
     store.join_circle(&db, circle);
     sql(&db,"INSERT INTO roots VALUES('r','before'),('other','unrelated'); INSERT INTO notes VALUES('00000000-0000-4000-8000-000000000001','00000000-0000-4000-8000-00000000000a','r')").await.unwrap();
-    crate::tests::delete_circle(&db, circle).await.unwrap();
-    crate::tests::delete_circle(&db, circle).await.unwrap();
+    crate::test_support::delete_circle(&db, circle).await.unwrap();
+    crate::test_support::delete_circle(&db, circle).await.unwrap();
     assert_eq!(count(&db, "notes"), 0);
     assert_eq!(records(&db).len(), 1);
     db.close().await.unwrap();

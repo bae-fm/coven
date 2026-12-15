@@ -1,5 +1,5 @@
-use crate::tests::lease;
-use crate::{tests::TestStore, write::tests::records, *};
+use crate::test_support::lease;
+use crate::{test_support::TestStore, write::tests::records, *};
 use coven_database_base::*;
 use coven_database_domains::*;
 #[cfg(unix)]
@@ -591,7 +591,7 @@ async fn two_rows_share_a_file_and_it_stays_until_both_go() {
         db.inspect_writer(|c, _| c.query_row(candidates, [], |r| r.get::<_, i64>(0)).unwrap())
     };
     assert_eq!(candidate(), 0);
-    crate::tests::publish(&db).await.unwrap();
+    crate::test_support::publish(&db).await.unwrap();
     assert_eq!(candidate(), 1);
     db.close().await.unwrap();
 }

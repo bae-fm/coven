@@ -1,7 +1,8 @@
 use crate::database::tests::snapshots::snapshot_write::{decode, frames, id, load_one};
-use crate::tests::contents;
-use crate::tests::TestStore;
-use crate::write::tests::{count, notes, records, sql};
+use crate::test_support::contents;
+use crate::test_support::records;
+use crate::test_support::TestStore;
+use crate::write::tests::{count, notes, sql};
 use coven_format::loss::{LossCause, LossValues};
 use coven_format::snapshot::{SnapshotEncoder, SnapshotRecord};
 use coven_foundation::{clock::FixedClock, id_source::SequentialIds};

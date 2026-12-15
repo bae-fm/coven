@@ -1,8 +1,8 @@
 //! Which audience a written file's record belongs to, and what deleting a
 //! circle does with its files.
 
-use crate::tests::lease;
-use crate::{tests::TestStore, write::tests::records};
+use crate::test_support::lease;
+use crate::{test_support::TestStore, write::tests::records};
 use coven_database_base::*;
 use coven_database_domains::*;
 use coven_foundation::id_source::CircleId;
@@ -113,7 +113,7 @@ async fn a_deleted_circles_queued_upload_retires() {
     .unwrap();
     let files = crate::FileDatabase::new(db.clone());
     assert_eq!(files.uploads().await.unwrap().len(), 1);
-    crate::tests::delete_circle(&db, circle).await.unwrap();
+    crate::test_support::delete_circle(&db, circle).await.unwrap();
     assert!(files.uploads().await.unwrap().is_empty());
     let retired = files.retire_unlinked(std::collections::BTreeSet::new(), |_| ()).await.unwrap();
     assert_eq!(retired.len(), 1);
@@ -154,7 +154,7 @@ async fn a_deleted_circles_user_original_is_forgotten() {
         .await
         .unwrap();
     assert_eq!(db.user_file(file).await.unwrap().unwrap().path, original.path());
-    crate::tests::delete_circle(&db, circle).await.unwrap();
+    crate::test_support::delete_circle(&db, circle).await.unwrap();
     assert_eq!(db.user_file(file).await.unwrap(), None);
     assert_eq!(local_count(&db, "_coven_user_files"), 0);
     assert_eq!(std::fs::read(original.path()).unwrap(), b"original");

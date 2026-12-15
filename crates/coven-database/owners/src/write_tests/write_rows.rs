@@ -1,8 +1,9 @@
 use coven_foundation::id_source::CircleId;
 use coven_merge::{Audience, Operation};
 
-use crate::tests::TestStore;
-use crate::write::tests::{count, records, sql};
+use crate::test_support::records;
+use crate::test_support::TestStore;
+use crate::write::tests::{count, sql};
 use coven_database_base::{DbError, RowIdentity, SyncedTable};
 
 const ANA: &str = "00000000-0000-4000-8000-00000000000a";
@@ -170,7 +171,7 @@ async fn a_note_cannot_be_added_to_gifts_after_its_deletion_was_applied() {
     let store = TestStore::new();
     let database = store.schema(tables(), SCHEMA).await.unwrap();
     let gifts = CircleId(uuid::Uuid::parse_str(ANA).unwrap());
-    crate::tests::delete_circle(&database, gifts).await.unwrap();
+    crate::test_support::delete_circle(&database, gifts).await.unwrap();
     let error = database
         .write(|context| {
             context.execute("INSERT INTO notes VALUES(?1,'Gift nine',?2)", [NOTE, ANA])?;
@@ -198,12 +199,12 @@ async fn a_migration_cannot_write_into_gifts_after_its_deletion_was_applied() {
     let initial = || vec![Migration::addition(1, "schema", SCHEMA)];
     let database = store.builder(tables(), initial()).open().await.unwrap();
     let gifts = CircleId(uuid::Uuid::parse_str(ANA).unwrap());
-    crate::tests::delete_circle(&database, gifts).await.unwrap();
+    crate::test_support::delete_circle(&database, gifts).await.unwrap();
     database.close().await.unwrap();
     let mut migrations = initial();
     migrations.push(Migration::breaking(2, "gift", GIFT, OldWrites::Drop, tables()));
     let error = store.builder(tables(), migrations).open().await.err().unwrap();
-    let error = crate::tests::database_error(error);
+    let error = crate::test_support::database_error(error);
     assert!(matches!(error, DbError::DeletedCircle(circle) if circle == gifts), "{error:?}");
     let database = store.builder(tables(), initial()).open().await.unwrap();
     assert_eq!(database.schema_version().await.unwrap(), 1);
@@ -231,7 +232,7 @@ async fn references_use_the_parents_affinity_before_and_after_cascade() {
 }
 
 mod typed_bindings {
-    use crate::tests::TestStore;
+    use crate::test_support::TestStore;
     use coven_database_base::{DbError, RowIdentity, SyncedTable};
     use coven_foundation::id_source::CircleId;
     use coven_foundation::uuid_text::UuidText;
@@ -389,7 +390,7 @@ async fn a_migration_adding_a_deferred_key_over_a_dangling_row_fails_as_its_comm
         artists_and_albums(),
     ));
     let error = store.builder(artists_and_albums(), migrations).open().await.err().unwrap();
-    let error = crate::tests::database_error(error);
+    let error = crate::test_support::database_error(error);
     assert!(foreign_key_failure(&error), "{error:?}");
     let db = store.builder(artists_and_albums(), initial()).open().await.unwrap();
     assert_eq!(db.schema_version().await.unwrap(), 1);

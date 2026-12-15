@@ -328,10 +328,10 @@ impl Drop for SnapshotStaging {
                 self.database.inner.clone(),
                 remove,
             );
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-utils"))]
             coven_foundation::locks::lock_unpoisoned(&self.database.writer.abandoned_stagings)
                 .push(removing);
-            #[cfg(not(test))]
+            #[cfg(not(any(test, feature = "test-utils")))]
             drop(removing);
         } else if let Some(inner) = read_unpoisoned(&self.database.inner).as_ref() {
             let _removed = remove(inner);

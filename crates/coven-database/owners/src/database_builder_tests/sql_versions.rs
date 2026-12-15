@@ -1,4 +1,4 @@
-use crate::tests::{database_error, TestStore};
+use crate::test_support::{database_error, TestStore};
 use crate::write::tests::sql;
 use crate::StoreDatabase;
 use coven_database_base::sqlite::StoreSql;

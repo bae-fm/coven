@@ -1,5 +1,5 @@
 use super::*;
-use crate::tests::TestStore;
+use crate::test_support::TestStore;
 use coven_database_base::{FileColumn, RowIdentity, SyncedTable};
 use coven_format::write::RowChange;
 use coven_foundation::id_source::FileId;
@@ -118,7 +118,7 @@ pub(crate) fn stored(device: u64, object: ObjectId, key: &str) -> Value {
 pub(crate) fn insert(table: &str, key: &str, columns: Vec<(&str, Value)>) -> RowChange {
     use coven_merge::Change;
     RowChange {
-        row: crate::tests::store_row(table, key),
+        row: crate::test_support::store_row(table, key),
         creator: None,
         execution: Default::default(),
         change: Change {
@@ -453,7 +453,7 @@ async fn a_frozen_loss_protects_its_file_until_its_last_local_reference_goes() {
     db.dismiss_lost_values(&db.lost_values().await.unwrap()).await.unwrap();
     assert!(db.file_candidates(candidates_of(device)).await.unwrap().is_empty());
     // The dismissal is published in slot 4, which the candidate counts from.
-    crate::tests::publish(&db).await.unwrap();
+    crate::test_support::publish(&db).await.unwrap();
     assert_eq!(
         db.file_candidates(candidates_of(device)).await.unwrap(),
         vec![FileCandidate { device, object: file, protected: false, since: slot(4) }]
@@ -494,7 +494,7 @@ async fn a_scan_needs_a_counted_removal_and_survives_reopening() {
     let db = store.builder(vec![], vec![]).open().await.unwrap();
     let uploader = DeviceId(5);
     TestStore::register(&db, uploader, 1);
-    let removal = crate::tests::remove_device(&db, uploader).await;
+    let removal = crate::test_support::remove_device(&db, uploader).await;
     let found = ObjectId(uuid::Uuid::from_u128(11));
     let later = ObjectId(uuid::Uuid::from_u128(12));
     assert!(!db
@@ -530,10 +530,10 @@ async fn a_scan_is_recorded_against_a_replacement_of_its_members_keys() {
     let (uploader, other) = (DeviceId(5), DeviceId(6));
     TestStore::register(&db, uploader, 1);
     TestStore::register(&db, other, 2);
-    let member = crate::tests::member(1);
+    let member = crate::test_support::member(1);
     let mut state = db.store_state().await.unwrap();
     let expected = state.members[&member].keys;
-    let keys = crate::tests::keys(3);
+    let keys = crate::test_support::keys(3);
     state.members.get_mut(&member).unwrap().keys = keys;
     state.bound_keys.insert(keys);
     let replaced = coven_merge::slot(db.applied_slot().await.unwrap() + 1);
@@ -600,7 +600,7 @@ async fn a_deleted_circles_lost_value_keeps_its_stored_file() {
         )
         .await
         .unwrap();
-    crate::tests::delete_circle(&db, circle).await.unwrap();
+    crate::test_support::delete_circle(&db, circle).await.unwrap();
     let file = ObjectId(uuid::Uuid::from_u128(7));
     let mut late = write(2, 1, stored(2, file, "ab"));
     let part = &mut late.parts[0];
@@ -611,7 +611,7 @@ async fn a_deleted_circles_lost_value_keeps_its_stored_file() {
         let text = audience.to_string();
         if row.row.table == "t" {
             let id = "00000000-0000-4000-8000-000000000046";
-            row.row.key = crate::tests::text_key(id);
+            row.row.key = crate::test_support::text_key(id);
             columns.insert("id".into(), coven_format::test_utils::column(Value::Text(id.into())));
             columns.insert("audience".into(), coven_format::test_utils::column(Value::Text(text)));
         } else {

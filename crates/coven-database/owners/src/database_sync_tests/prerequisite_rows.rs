@@ -1,4 +1,4 @@
-use crate::tests::TestStore;
+use crate::test_support::TestStore;
 use coven_database_base::CommitScope;
 use coven_database_domains::prerequisite_rows::*;
 use coven_foundation::clock::HANG_GUARD;

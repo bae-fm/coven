@@ -1,4 +1,4 @@
-use crate::tests::TestStore;
+use crate::test_support::TestStore;
 use crate::write::tests::sql;
 use coven_database_base::open_step::OpenStep;
 use coven_database_base::{RowIdentity, SyncedTable};

@@ -1,6 +1,6 @@
 use coven_database_base::declaration::*;
 
-use crate::tests::{database_error, TestStore};
+use crate::test_support::{database_error, TestStore};
 use coven_database_base::{DbError, SchemaError};
 use coven_database_domains::Migration;
 

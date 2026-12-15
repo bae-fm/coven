@@ -1,5 +1,5 @@
 use crate::database::tests::snapshots::snapshot_write::{frames, id, SnapshotFrames};
-use crate::tests::TestStore;
+use crate::test_support::TestStore;
 use crate::write::tests::{notes, sql, NOTES};
 use crate::{SnapshotStaging, StoreDatabase};
 use coven_database_base::DbError;
@@ -62,7 +62,7 @@ async fn a_load_removes_the_records_it_staged() {
     let (db, snapshot) = fixture(&store).await;
     let staged = staged(&db, &snapshot).await;
     assert!(db.staged_snapshot_records().await.unwrap() > 0);
-    db.load_snapshots::<crate::database::tests::operations::pending::Record, _>(
+    db.load_snapshots::<crate::test_support::pending::Record, _>(
         reload(&db, snapshot.prefix.covers, vec![staged]),
         None,
     )
@@ -83,7 +83,7 @@ async fn a_load_of_a_staging_changed_since_it_ended_fails() {
     let staged = staged(&db, &snapshot).await;
     db.damage_next_staged_read(crate::StagedDamage::Row).await.unwrap();
     assert!(matches!(
-        db.load_snapshots::<crate::database::tests::operations::pending::Record, _>(
+        db.load_snapshots::<crate::test_support::pending::Record, _>(
             reload(&db, snapshot.prefix.covers, vec![staged]),
             None
         )
@@ -104,7 +104,7 @@ async fn a_failed_load_removes_the_records_it_staged() {
     let second = staged(&db, &snapshot).await;
     assert!(db.staged_snapshot_records().await.unwrap() > 0);
     assert!(matches!(
-        db.load_snapshots::<crate::database::tests::operations::pending::Record, _>(
+        db.load_snapshots::<crate::test_support::pending::Record, _>(
             reload(&db, snapshot.prefix.covers, vec![first, second]),
             None
         )
@@ -129,7 +129,7 @@ async fn an_unfinished_staging_does_not_load() {
     staging.stage(bytes[..bytes.len() / 2].to_vec()).await.unwrap();
     assert!(db.staged_snapshot_records().await.unwrap() > 0);
     assert!(matches!(
-        db.load_snapshots::<crate::database::tests::operations::pending::Record, _>(
+        db.load_snapshots::<crate::test_support::pending::Record, _>(
             reload(&db, snapshot.prefix.covers, vec![staging]),
             None
         )
@@ -189,7 +189,7 @@ async fn another_store_cannot_load_a_staged_snapshot() {
     let staged = staged(&db, &snapshot).await;
     assert!(matches!(
         elsewhere
-            .load_snapshots::<crate::database::tests::operations::pending::Record, _>(
+            .load_snapshots::<crate::test_support::pending::Record, _>(
                 reload(&elsewhere, snapshot.prefix.covers, vec![staged]),
                 None
             )
@@ -221,7 +221,7 @@ async fn a_failed_load_whose_staging_cant_be_removed_keeps_both_failures() {
         }
     });
     let refused = elsewhere
-        .load_snapshots::<crate::database::tests::operations::pending::Record, _>(
+        .load_snapshots::<crate::test_support::pending::Record, _>(
             reload(&elsewhere, snapshot.prefix.covers, vec![staged]),
             None,
         )

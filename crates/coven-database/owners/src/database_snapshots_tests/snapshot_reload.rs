@@ -5,8 +5,9 @@
 use crate::database::tests::snapshots::snapshot_write::{
     decode, frames, id, load_one, SnapshotFrames,
 };
-use crate::tests::TestStore;
-use crate::write::tests::{count, records, sql};
+use crate::test_support::records;
+use crate::test_support::TestStore;
+use crate::write::tests::{count, sql};
 use crate::StoreDatabase;
 use coven_database_base::sqlite::StoreSql;
 use coven_database_base::{RowIdentity, SyncedTable};
@@ -60,7 +61,7 @@ pub(crate) async fn publish(writer: &StoreDatabase, devices: &[&StoreDatabase]) 
 pub(crate) fn app_rows(
     db: &StoreDatabase,
 ) -> BTreeMap<String, Vec<Vec<coven_database_base::types::Value>>> {
-    let contents = crate::tests::contents(db);
+    let contents = crate::test_support::contents(db);
     TABLES.iter().map(|table| (table.to_string(), contents[*table].clone())).collect()
 }
 
@@ -145,8 +146,8 @@ pub(crate) async fn assert_installed(
     assert_eq!(recorded(loaded), recorded(source));
     for audience in audiences {
         assert_eq!(
-            crate::tests::data(loaded, audience.clone()),
-            crate::tests::data(source, audience.clone())
+            crate::test_support::data(loaded, audience.clone()),
+            crate::test_support::data(source, audience.clone())
         );
         assert_eq!(frames(loaded, audience.clone()).await, frames(source, audience.clone()).await);
     }
@@ -426,7 +427,7 @@ pub(crate) async fn circle_device(store: &TestStore) -> StoreDatabase {
 pub(crate) fn circle_rows(
     db: &StoreDatabase,
 ) -> BTreeMap<String, Vec<Vec<coven_database_base::types::Value>>> {
-    let contents = crate::tests::contents(db);
+    let contents = crate::test_support::contents(db);
     ["folders", "notes"].iter().map(|table| (table.to_string(), contents[*table].clone())).collect()
 }
 
@@ -436,8 +437,8 @@ pub(crate) async fn assert_circles_installed(source: &StoreDatabase, loaded: &St
     assert_eq!(recorded(loaded), recorded(source));
     for audience in [Audience::Store, Audience::Circle(GIFTS)] {
         assert_eq!(
-            crate::tests::data(loaded, audience.clone()),
-            crate::tests::data(source, audience)
+            crate::test_support::data(loaded, audience.clone()),
+            crate::test_support::data(source, audience)
         );
     }
 }
@@ -505,8 +506,8 @@ async fn circles_install_with_their_store_parents_and_keys_in_two_audiences() {
             frames(&a, Audience::Circle(GIFTS)).await.input(),
         ]
     };
-    c.load_snapshots::<crate::database::tests::operations::pending::Record, std::io::Empty>(
-        crate::tests::reload(
+    c.load_snapshots::<crate::test_support::pending::Record, std::io::Empty>(
+        crate::test_support::reload(
             &c,
             both().await,
             vec![],
@@ -522,8 +523,8 @@ async fn circles_install_with_their_store_parents_and_keys_in_two_audiences() {
     sql(&a, "DELETE FROM notes WHERE id='00000000-0000-4000-8000-000000000006'").await.unwrap();
     publish(&a, &[&a]).await;
     let store = frames(&a, Audience::Store).await;
-    c.load_snapshots::<crate::database::tests::operations::pending::Record, std::io::Empty>(
-        crate::tests::reload(
+    c.load_snapshots::<crate::test_support::pending::Record, std::io::Empty>(
+        crate::test_support::reload(
             &c,
             vec![store.input()],
             vec![],
@@ -536,10 +537,10 @@ async fn circles_install_with_their_store_parents_and_keys_in_two_audiences() {
     .unwrap();
     assert_circles_installed(&a, &c).await;
     // A deleted circle's rows are installed taken out.
-    crate::tests::delete_circle(&a, GIFTS).await.unwrap();
-    crate::tests::delete_circle(&c, GIFTS).await.unwrap();
-    c.load_snapshots::<crate::database::tests::operations::pending::Record, std::io::Empty>(
-        crate::tests::reload(
+    crate::test_support::delete_circle(&a, GIFTS).await.unwrap();
+    crate::test_support::delete_circle(&c, GIFTS).await.unwrap();
+    c.load_snapshots::<crate::test_support::pending::Record, std::io::Empty>(
+        crate::test_support::reload(
             &c,
             both().await,
             vec![],
@@ -652,7 +653,7 @@ fn edit_track_key(
 
 /// Change track `key`'s cells with `edit`.
 fn edit_track(records: &mut [SnapshotRecord], key: &str, edit: impl FnOnce(&mut TrackCells)) {
-    edit_track_key(records, crate::tests::text_key(key), edit);
+    edit_track_key(records, crate::test_support::text_key(key), edit);
 }
 
 #[tokio::test]
@@ -665,7 +666,7 @@ async fn inconsistent_library_snapshots_are_refused_with_their_reason_and_change
     let c = open(&c_store).await;
     concurrent_library(&a, &b).await;
     let snapshot = frames(&a, Audience::Store).await;
-    let original = crate::tests::contents(&c);
+    let original = crate::test_support::contents(&c);
     type Edit = Box<dyn FnOnce(&mut SnapshotHeader, &mut Vec<SnapshotRecord>)>;
     let cases: Vec<(&str, Edit)> = vec![
         (
@@ -714,7 +715,7 @@ async fn inconsistent_library_snapshots_are_refused_with_their_reason_and_change
             matches!(&error, coven_database_base::DbError::Snapshot(coven_database_base::SnapshotError::Inconsistent(r)) if *r == reason),
             "{reason}: {error:?}"
         );
-        assert_eq!(crate::tests::contents(&c), original);
+        assert_eq!(crate::test_support::contents(&c), original);
     }
     for db in [a, b, c] {
         db.close().await.unwrap();
@@ -784,7 +785,10 @@ async fn a_column_no_cell_sets_takes_its_default() {
     load_one(&c, id(Audience::Store), snapshot.prefix.clone(), Cursor::new(snapshot.concat()))
         .await
         .unwrap();
-    assert_eq!(crate::tests::data(&c, Audience::Store), crate::tests::data(&a, Audience::Store));
+    assert_eq!(
+        crate::test_support::data(&c, Audience::Store),
+        crate::test_support::data(&a, Audience::Store)
+    );
     for db in [a, c] {
         db.close().await.unwrap();
     }

@@ -1,12 +1,10 @@
 use super::*;
+use crate::test_support::TestStore;
 use crate::test_utils::{notes_migrations, notes_tables};
-use crate::tests::TestStore;
 use coven_database_base::OpenError;
 use coven_foundation::clock::HANG_GUARD;
 use coven_foundation::files::{SettingsError, StoreLockError};
 
-#[path = "database_test_hooks.rs"]
-pub(super) mod hooks;
 #[tokio::test]
 async fn writer_is_exclusive_readers_coexist_and_clones_close_together() {
     let store = TestStore::new();
@@ -236,7 +234,7 @@ async fn dropped_bootstrap_reopen_waits_for_the_active_read_to_finish() {
     drop(pending);
     let waits = coven_foundation::files::when_reached(&writer);
     let mut reopen = Box::pin(layout.begin_bootstrap(id, &UuidIds));
-    crate::tests::until_waiting(&mut reopen, waits).await;
+    crate::test_support::until_waiting(&mut reopen, waits).await;
     release.send(()).unwrap();
     let resumed = reopen.await.unwrap();
     let database = DatabaseBuilder::new(resumed.directory(), crate::test_utils::BUILD)
@@ -280,7 +278,7 @@ async fn reopening_a_dropped_or_closing_database_waits_for_its_active_read() {
         drop(database);
         let waits = store.when_open_waits();
         let mut reopen = Box::pin(store.builder(notes_tables(), notes_migrations()).open());
-        crate::tests::until_waiting(&mut reopen, waits).await;
+        crate::test_support::until_waiting(&mut reopen, waits).await;
         assert_other_process_refuses_writer(&store);
         release.send(()).unwrap();
         read.await.unwrap();
@@ -325,7 +323,7 @@ async fn a_dropped_open_waits_for_its_blocking_migration_before_reopening() {
             )
             .open(),
     );
-    crate::tests::until_waiting(&mut reopen, waits).await;
+    crate::test_support::until_waiting(&mut reopen, waits).await;
     release.send(()).unwrap();
     let reopened = reopen.await.unwrap();
     assert_eq!(reopened.schema_version().await.unwrap(), 1);
@@ -357,7 +355,7 @@ async fn dropping_a_write_caller_makes_reopen_wait_for_its_commit() {
     let mut reopen = Box::pin(store.builder(notes_tables(), notes_migrations()).open());
     // Blocking work does not keep its dropped caller live: the reopen waits
     // for it as for a closing instance.
-    crate::tests::until_waiting(&mut reopen, waits).await;
+    crate::test_support::until_waiting(&mut reopen, waits).await;
     release.send(()).unwrap();
     let reopened = reopen.await.unwrap();
     assert_eq!(
@@ -392,7 +390,7 @@ async fn cancelling_close_while_file_work_is_held_does_not_cancel_release() {
     drop(closing);
     let waits = store.when_open_waits();
     let mut reopen = Box::pin(store.builder(vec![], vec![]).open());
-    crate::tests::until_waiting(&mut reopen, waits).await;
+    crate::test_support::until_waiting(&mut reopen, waits).await;
     drop(lease);
     let reopened = reopen.await.unwrap();
     assert!(matches!(database.schema_version().await, Err(DbError::StoreClosed)));
@@ -513,7 +511,7 @@ async fn callback_panics_release_the_writer_and_reserve_nothing() {
             .begin_claim(coven_database_domains::ClaimWork::Writes(1), |_| {
                 Ok::<_, coven_database_base::DbError>(coven_database_domains::ClaimAttempt {
                     path: coven_format::path::ObjectPath::slot(
-                        crate::tests::store_id(),
+                        crate::test_support::store_id(),
                         1u64.try_into().unwrap(),
                     ),
                     bytes: Box::new(std::io::Cursor::new(vec![7])),
@@ -554,9 +552,7 @@ async fn journal_lookups_read_current_steps_and_keep_failed_rows_in_order() {
     })
     .await
     .unwrap();
-    db.record_pending(crate::database::tests::operations::pending::operation_record(ids[1]))
-        .await
-        .unwrap();
+    db.record_pending(crate::test_support::pending::operation_record(ids[1])).await.unwrap();
     let first = db.first_operation("reload-snapshots").await.unwrap().unwrap();
     let exact = db.operation(ids[1]).await.unwrap().unwrap();
     for record in [first, exact] {
@@ -566,7 +562,7 @@ async fn journal_lookups_read_current_steps_and_keep_failed_rows_in_order() {
         assert_eq!(record.data, [2, 3]);
         assert_eq!(record.started_by, "coven");
         assert!(db
-            .operation_pending::<crate::database::tests::operations::pending::Record>(record.id)
+            .operation_pending::<crate::test_support::pending::Record>(record.id)
             .await
             .unwrap()
             .is_some());

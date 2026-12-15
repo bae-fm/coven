@@ -1,5 +1,5 @@
-use crate::database::tests::operations::pending::Record;
-use crate::tests::TestStore;
+use crate::test_support::pending::Record;
+use crate::test_support::TestStore;
 use coven_crypto::SecretBytes;
 use coven_database_base::*;
 use coven_database_domains::*;
@@ -220,7 +220,7 @@ async fn grants_left_in_place_fail_the_revocation_only_while_it_is_intended() {
             .await
             .unwrap();
         }
-        let failure = crate::database::tests::operations::pending::failed_operation_record(id);
+        let failure = crate::test_support::pending::failed_operation_record(id);
         let recorded = db
             .fail_provider_request::<Record>(
                 "account@example.com".into(),
@@ -240,10 +240,7 @@ async fn grants_left_in_place_fail_the_revocation_only_while_it_is_intended() {
                 state.request.unwrap(),
                 ProviderAccessRequest { operation: id, target: None }
             );
-            assert_eq!(
-                pending,
-                vec![crate::database::tests::operations::pending::operation_record(id)]
-            );
+            assert_eq!(pending, vec![crate::test_support::pending::operation_record(id)]);
             assert!(db
                 .start_provider_request::<Record>("account@example.com".into(), id)
                 .await

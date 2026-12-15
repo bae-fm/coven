@@ -1,5 +1,6 @@
-use crate::tests::TestStore;
-use crate::write::tests::{count, notes, records, sql, NOTES};
+use crate::test_support::records;
+use crate::test_support::TestStore;
+use crate::write::tests::{count, notes, sql, NOTES};
 use crate::StoreDatabase;
 use coven_database_base::DbError;
 use coven_database_base::{MigrationChange, RowIdentity, SyncedTable};
@@ -77,7 +78,7 @@ async fn migrations_leave_unrelated_merge_rows_unloaded_in_a_store_of_hundreds_o
 }
 
 fn setters(db: &StoreDatabase, table: &str, key: &str) -> BTreeMap<String, u64> {
-    let key = crate::tests::text_key(key);
+    let key = crate::test_support::text_key(key);
     db.inspect_writer(|db, _| db.query("SELECT c.column_name,w.number FROM _coven_cells v JOIN _coven_columns c ON c.id=v.column_id JOIN _coven_writes w ON w.id=v.write_id JOIN _coven_rows r ON r.id=v.row_id WHERE r.table_name=?1 AND r.key=?2 ORDER BY c.column_name", sqlive::rusqlite::params![table,key], |r| Ok((r.get(0)?, coven_database_base::write_encoding::counter(r.get(1)?)?))).unwrap().into_iter().collect())
 }
 
@@ -290,7 +291,7 @@ async fn a_migration_write_failure_rolls_back_schema_data_and_metadata() {
         .err()
         .unwrap();
     assert!(matches!(
-        crate::tests::database_error(error),
+        crate::test_support::database_error(error),
         coven_database_base::DbError::ClockOutOfRange
     ));
     let db = store.builder(notes(), sequence(vec![])).open().await.unwrap();
@@ -491,7 +492,7 @@ async fn migration_inserts_obey_the_independent_key_rule() {
     let store = TestStore::new();
     let error = store.builder(vec![SyncedTable::new("notes",RowIdentity::IndependentUuid)],vec![Migration::breaking(1, "invalid key", "CREATE TABLE notes(id TEXT NOT NULL PRIMARY KEY); INSERT INTO notes VALUES('not-a-uuid')", coven_database_base::OldWrites::Drop, Vec::new())]).open().await.err().unwrap();
     assert!(matches!(
-        crate::tests::database_error(error),
+        crate::test_support::database_error(error),
         coven_database_base::DbError::KeyNotUuid { .. }
     ));
     let db = store.schema(notes(), NOTES).await.unwrap();
@@ -785,7 +786,7 @@ fn downloaded_update(
     original.header.position = id;
     original.header.timestamp = Timestamp::new(after.milliseconds() + 1, 0, id.device).unwrap();
     original.header.read_through = past.number;
-    let key = crate::tests::text_key(key);
+    let key = crate::test_support::text_key(key);
     original.parts[0].rows.retain(|row| row.row.key == key);
     assert_eq!(original.parts[0].rows.len(), 1);
     let row = &mut original.parts[0].rows[0];
@@ -841,7 +842,7 @@ fn assert_same_loss_values(
 /// migration too: writing an FTS5 index's own data table fails it (§4).
 #[tokio::test]
 async fn a_migration_writing_an_indexs_own_table_fails() {
-    let error = crate::tests::TestStore::new()
+    let error = crate::test_support::TestStore::new()
         .builder(
             vec![],
             vec![coven_database_domains::Migration::addition(
@@ -855,7 +856,7 @@ async fn a_migration_writing_an_indexs_own_table_fails() {
         .await
         .err()
         .unwrap();
-    match crate::tests::database_error(error) {
+    match crate::test_support::database_error(error) {
         DbError::Sqlite(error) => {
             assert!(error.to_string().contains("may not be modified"), "{error}")
         }

@@ -6,9 +6,9 @@
 //! stages sharing that file's upload; a circle's file giving a new file in
 //! the store; and the refusal of a file on another device only.
 
-use crate::tests::TestStore;
+use crate::test_support::records;
+use crate::test_support::TestStore;
 use crate::write::tests::file_write::{complete_uploads, has_record, local_count, owned_paths};
-use crate::write::tests::records;
 use crate::FileCandidate;
 use coven_database_base::{DbError, FileColumn, Place, Provenance, RowIdentity, SyncedTable};
 use coven_database_domains::{FilePlace, Migration};
@@ -182,14 +182,14 @@ async fn identical_bytes_staged_twice_are_two_stored_files() {
         panic!("both are stored");
     };
     assert_ne!(first.object(), second.object());
-    crate::tests::publish(&db).await.unwrap();
+    crate::test_support::publish(&db).await.unwrap();
     db.write(|sql| {
         sql.execute("DELETE FROM photos WHERE id='00000000-0000-4000-8000-000000000001'", [])?;
         Ok(())
     })
     .await
     .unwrap();
-    crate::tests::publish(&db).await.unwrap();
+    crate::test_support::publish(&db).await.unwrap();
     assert!(!has_record(&db, files[0]));
     assert!(has_record(&db, files[1]));
     let candidates = unprotected(&db, store.device()).await;
@@ -379,9 +379,9 @@ async fn making_the_store_file_device_only_leaves_the_circles_stored() {
     let db = open(&store, Provenance::UserProvided).await;
     let (track, location) = stored_track(&db).await;
     let copy = share_into(&db, 2, CIRCLE, track).await;
-    crate::tests::publish(&db).await.unwrap();
+    crate::test_support::publish(&db).await.unwrap();
     make_device_only(&db, track, location.clone()).await;
-    crate::tests::publish(&db).await.unwrap();
+    crate::test_support::publish(&db).await.unwrap();
     assert_eq!(
         record(&db, track).place,
         coven_database_base::file_location::Place::DeviceOnly(store.device())
@@ -411,12 +411,12 @@ async fn a_switch_off_stored_bytes_keeps_them_until_it_is_published() {
     let store = TestStore::new();
     let db = open(&store, Provenance::UserProvided).await;
     let (track, location) = stored_track(&db).await;
-    crate::tests::publish(&db).await.unwrap();
+    crate::test_support::publish(&db).await.unwrap();
     make_device_only(&db, track, location.clone()).await;
     let switch = records(&db).pop().unwrap();
     assert!(switch.parts[0].rows.iter().all(|row| row.old.is_empty()));
     assert!(!unprotected(&db, store.device()).await.contains(&location.object()));
-    crate::tests::publish(&db).await.unwrap();
+    crate::test_support::publish(&db).await.unwrap();
     assert!(unprotected(&db, store.device()).await.contains(&location.object()));
     db.close().await.unwrap();
 }
@@ -434,7 +434,7 @@ async fn stored_bytes_go_only_when_neither_record_names_them() {
     else {
         panic!("the photo is stored");
     };
-    crate::tests::publish(&db).await.unwrap();
+    crate::test_support::publish(&db).await.unwrap();
     let delete = |n: u8| {
         db.write(move |sql| {
             sql.execute(
@@ -445,12 +445,12 @@ async fn stored_bytes_go_only_when_neither_record_names_them() {
         })
     };
     delete(1).await.unwrap();
-    crate::tests::publish(&db).await.unwrap();
+    crate::test_support::publish(&db).await.unwrap();
     assert!(!has_record(&db, photo));
     assert!(has_record(&db, copy));
     assert!(!unprotected(&db, store.device()).await.contains(&location.object()));
     delete(2).await.unwrap();
-    crate::tests::publish(&db).await.unwrap();
+    crate::test_support::publish(&db).await.unwrap();
     assert!(!has_record(&db, copy));
     assert!(unprotected(&db, store.device()).await.contains(&location.object()));
     db.close().await.unwrap();
@@ -532,7 +532,7 @@ async fn a_new_file_over_a_file_on_another_device_only_fails() {
         .await
         .unwrap();
     for write in records(&a) {
-        crate::tests::publish_through(&a, write.header.position.number).await.unwrap();
+        crate::test_support::publish_through(&a, write.header.position.number).await.unwrap();
         b.receive(write.into()).await.unwrap();
     }
     let error = b

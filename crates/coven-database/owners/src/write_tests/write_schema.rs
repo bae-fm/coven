@@ -1,10 +1,11 @@
-use crate::tests::TestStore;
+use crate::test_support::TestStore;
 use coven_database_base::{RowIdentity, SyncedTable};
 use coven_database_domains::Migration;
 
 #[tokio::test]
 async fn declaration_case_preserves_downloads_and_file_retention() {
-    use crate::write::tests::{count, records, sql};
+    use crate::test_support::records;
+    use crate::write::tests::{count, sql};
     let source_store = TestStore::new();
     let receiver_store = TestStore::new();
     let schema = "CREATE TABLE Notes(id TEXT NOT NULL PRIMARY KEY, body TEXT)";
@@ -80,7 +81,7 @@ async fn foreign_key_column_identities_survive_sqlite_id_reordering() {
     db.close().await.unwrap();
     let db=store.builder(tables(),vec![Migration::addition(1, "schema", SCHEMA),Migration::breaking(2, "reorder references", "CREATE TABLE rebuilt(id TEXT NOT NULL PRIMARY KEY,a TEXT,b TEXT,FOREIGN KEY(b) REFERENCES parents(id),FOREIGN KEY(a) REFERENCES parents(id)); INSERT INTO rebuilt SELECT * FROM notes; DROP TABLE notes; ALTER TABLE rebuilt RENAME TO notes", coven_database_base::OldWrites::Drop, tables())]).open().await.unwrap();
     crate::write::tests::sql(&db, "UPDATE notes SET a='2' WHERE id='3'").await.unwrap();
-    let record = crate::write::tests::records(&db).pop().unwrap();
+    let record = crate::test_support::records(&db).pop().unwrap();
     let coven_merge::Operation::Update(columns) = &record.parts[0].rows[0].change.operation else {
         panic!("update")
     };
@@ -105,7 +106,7 @@ async fn foreign_keys_on_one_column_keep_both_target_tables() {
         "CREATE TABLE lefts(id TEXT NOT NULL PRIMARY KEY); CREATE TABLE rights(id TEXT NOT NULL PRIMARY KEY); CREATE TABLE children(id TEXT NOT NULL PRIMARY KEY,parent TEXT,FOREIGN KEY(parent) REFERENCES lefts(id),FOREIGN KEY(parent) REFERENCES rights(id))",
     ).await.unwrap();
     crate::write::tests::sql(&db, "INSERT INTO lefts VALUES('1'); INSERT INTO rights VALUES('1'); INSERT INTO children VALUES('c','1')").await.unwrap();
-    let record = crate::write::tests::records(&db).pop().unwrap();
+    let record = crate::test_support::records(&db).pop().unwrap();
     let child =
         record.parts.iter().flat_map(|p| &p.rows).find(|r| r.row.table == "children").unwrap();
     let coven_merge::Operation::Insert(columns) = &child.change.operation else { panic!("insert") };
@@ -128,7 +129,7 @@ async fn foreign_keys_keep_both_primary_key_column_orders() {
     )
     .await
     .unwrap();
-    let record = crate::write::tests::records(&db).pop().unwrap();
+    let record = crate::test_support::records(&db).pop().unwrap();
     let child =
         record.parts.iter().flat_map(|p| &p.rows).find(|r| r.row.table == "children").unwrap();
     let coven_merge::Operation::Insert(columns) = &child.change.operation else { panic!("insert") };
@@ -157,7 +158,8 @@ async fn removing_and_restoring_two_parents_keeps_each_foreign_key_reason() {
     sql(&db, "INSERT INTO lefts VALUES('1',1); INSERT INTO rights VALUES('1',1); INSERT INTO children VALUES('c','1')").await.unwrap();
     let right = Rule::ForeignKey(ForeignKey::new(["parent"], "rights", ["id"]));
     for parent in ["lefts", "rights"] {
-        crate::tests::remote_update(&db, parent, "1", &[("enabled", Value::Integer(0))]).await;
+        crate::test_support::remote_update(&db, parent, "1", &[("enabled", Value::Integer(0))])
+            .await;
     }
     sql(&db, "INSERT INTO lefts VALUES('1',1)").await.unwrap();
     assert_eq!(count(&db, "children"), 0);
@@ -221,7 +223,7 @@ async fn column_expression_and_partial_unique_identities_keep_each_reason() {
         };
         let expected: BTreeSet<_> =
             [Rule::Unique(column.clone()), Rule::Unique(other.clone())].into();
-        crate::tests::remote_update(
+        crate::test_support::remote_update(
             &db,
             "notes",
             "46",

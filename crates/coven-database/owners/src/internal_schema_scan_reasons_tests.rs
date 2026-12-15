@@ -210,7 +210,7 @@ mod fixture {
     #[tokio::test]
     #[ignore = "one database-size measurement, run explicitly"]
     async fn ten_thousand_row_store_size() {
-        let store = crate::tests::TestStore::new();
+        let store = crate::test_support::TestStore::new();
         let db = store.schema(
     vec![coven_database_base::SyncedTable::new("notes", coven_database_base::RowIdentity::IndependentUuid)],
     "CREATE TABLE notes(id TEXT PRIMARY KEY NOT NULL,title TEXT NOT NULL,body TEXT NOT NULL)",

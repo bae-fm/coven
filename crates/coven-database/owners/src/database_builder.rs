@@ -510,9 +510,9 @@ impl DatabaseBuilder {
             facts: facts.clone(),
             writer: WriterParts {
                 file_tasks: Arc::new(tokio::sync::RwLock::new(())),
-                #[cfg(test)]
+                #[cfg(any(test, feature = "test-utils"))]
                 close_waits: Arc::new(Mutex::new(None)),
-                #[cfg(test)]
+                #[cfg(any(test, feature = "test-utils"))]
                 abandoned_stagings: Arc::new(Mutex::new(Vec::new())),
             },
             bugs: self.directory.bugs().clone(),
@@ -530,7 +530,7 @@ impl DatabaseBuilder {
                     build: self.build,
                     lock,
                     tests: coven_database_base::store_call::TestRecords::new(),
-                    #[cfg(test)]
+                    #[cfg(any(test, feature = "test-utils"))]
                     local_open_gate: Mutex::new(None),
                 },
                 migrations: outcomes,
@@ -541,9 +541,9 @@ impl DatabaseBuilder {
                 clock,
                 ids,
                 facts,
-                #[cfg(test)]
+                #[cfg(any(test, feature = "test-utils"))]
                 removal_gate: Mutex::new(None),
-                #[cfg(test)]
+                #[cfg(any(test, feature = "test-utils"))]
                 flush_hook: Mutex::new(None),
                 #[cfg(any(test, feature = "test-utils"))]
                 retry_end_failures: std::sync::atomic::AtomicUsize::new(0),
@@ -651,7 +651,7 @@ impl DatabaseBuilder {
                 device: settings.device_id,
                 build: self.build,
                 tests: coven_database_base::store_call::TestRecords::new(),
-                #[cfg(test)]
+                #[cfg(any(test, feature = "test-utils"))]
                 local_open_gate: Mutex::new(None),
             }))),
         })

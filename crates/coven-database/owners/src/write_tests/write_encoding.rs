@@ -10,8 +10,10 @@ use coven_merge::{Audience, Timestamp, WriteId};
 use serde_json::{json, Value};
 
 use crate::database::tests::snapshots::snapshot_write::{frames, stream};
-use crate::tests::{applied, contents, lean_model, TestStore};
-use crate::write::tests::{count, notes, records, sql, NOTES};
+use crate::test_support::records;
+use crate::test_support::{applied, contents, TestStore};
+use crate::tests::lean_model;
+use crate::write::tests::{count, notes, sql, NOTES};
 use crate::StoreDatabase;
 use coven_database_base::{ApplyOutcome, DbError, WriteWait};
 use coven_database_domains::Migration;
@@ -232,8 +234,8 @@ async fn far_future_snapshot_and_tail_apply_with_their_causes_and_preserve_queue
     let writes = records(&source);
     let before = contents(&receiver);
     assert!(receiver
-        .load_snapshots::<crate::database::tests::operations::pending::Record, _>(
-            crate::tests::reload(
+        .load_snapshots::<crate::test_support::pending::Record, _>(
+            crate::test_support::reload(
                 &receiver,
                 vec![snapshot.input()],
                 vec![stream(&writes[2])],
@@ -246,8 +248,8 @@ async fn far_future_snapshot_and_tail_apply_with_their_causes_and_preserve_queue
         .is_err());
     assert_eq!(contents(&receiver), before);
     receiver
-        .load_snapshots::<crate::database::tests::operations::pending::Record, _>(
-            crate::tests::reload(
+        .load_snapshots::<crate::test_support::pending::Record, _>(
+            crate::test_support::reload(
                 &receiver,
                 vec![snapshot.input()],
                 vec![]
@@ -264,8 +266,8 @@ async fn far_future_snapshot_and_tail_apply_with_their_causes_and_preserve_queue
     assert!(queued[0].header.timestamp > writes[0].header.timestamp);
     receiver_clock.set(UNIX_EPOCH - Duration::from_secs(1));
     receiver
-        .load_snapshots::<crate::database::tests::operations::pending::Record, _>(
-            crate::tests::reload(
+        .load_snapshots::<crate::test_support::pending::Record, _>(
+            crate::test_support::reload(
                 &receiver,
                 vec![snapshot.input()],
                 writes[1..].iter().map(stream).collect(),
@@ -386,8 +388,8 @@ async fn lean_differential_clocks() {
                             "snapshot": true, "causes": true,
                         }),
                     );
-                    db.load_snapshots::<crate::database::tests::operations::pending::Record, _>(
-                        crate::tests::reload(
+                    db.load_snapshots::<crate::test_support::pending::Record, _>(
+                        crate::test_support::reload(
                             &db,
                             vec![snapshot.input()],
                             Vec::<

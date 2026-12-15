@@ -1,12 +1,12 @@
-use crate::tests::TestStore;
+use crate::test_support::pending::{
+    missing, moving, operation_record, record, Reason, Record, Subject, ORIGINAL_PATH,
+};
+use crate::test_support::TestStore;
 use coven_database_base::pending::*;
 use coven_database_base::DbError;
-use coven_database_base::OperationId;
 use coven_database_domains::{NewOperation, OperationUpdate};
 use coven_foundation::clock::HANG_GUARD;
 use coven_foundation::id_source::DeviceId;
-use serde::Deserialize;
-use serde::Serialize;
 
 /// The pending records as the app's SQL reads them from `coven_pending`,
 /// as a live query.
@@ -20,144 +20,6 @@ fn records(db: &crate::StoreDatabase) -> coven_database_base::LiveQuery<Vec<Reco
                 .collect()
         },
     )
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub(crate) struct Record {
-    subject: Subject,
-    reason: Reason,
-    operation: Option<OperationId>,
-    #[serde(skip)]
-    cause: Option<String>,
-}
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
-pub(crate) enum Subject {
-    Number(u64),
-    Audience(String),
-    Slot(u64),
-}
-impl From<u64> for Subject {
-    fn from(value: u64) -> Self {
-        Self::Number(value)
-    }
-}
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-enum Reason {
-    Missing,
-    Refused,
-    Update(u32),
-    WritesRefused,
-    /// A move's original is missing: the record names the move and the
-    /// original's path, as `PendingReason::Original` serializes it: a JSON
-    /// array of the path's bytes.
-    Original {
-        path: Vec<u8>,
-        of: i64,
-    },
-}
-impl PendingValue for Record {
-    fn provider_access(id: OperationId, _account: String, _grant: bool) -> Self {
-        operation_record(id)
-    }
-    fn reload(audience: coven_merge::Audience) -> Self {
-        Self {
-            subject: Subject::Audience(audience.to_string()),
-            reason: Reason::Missing,
-            operation: None,
-            cause: None,
-        }
-    }
-    fn writes_refused(
-        slot: coven_database_base::Slot,
-        _cutoff: coven_database_base::Slot,
-        _cause: coven_database_base::WriteCutoff,
-    ) -> Self {
-        Self {
-            subject: Subject::Slot(slot.get()),
-            reason: Reason::WritesRefused,
-            operation: None,
-            cause: None,
-        }
-    }
-    type Subject = Subject;
-    fn subject(&self) -> &Subject {
-        &self.subject
-    }
-    fn object(
-        &self,
-    ) -> Option<(
-        coven_database_base::FileWork,
-        coven_foundation::id_source::DeviceId,
-        coven_foundation::id_source::ObjectId,
-    )> {
-        None
-    }
-    fn operation(&self) -> Option<OperationId> {
-        self.operation
-    }
-    fn move_of(&self) -> Option<coven_database_base::MoveId> {
-        match self.reason {
-            Reason::Original { of, .. } => Some(coven_database_base::MoveId(of)),
-            _ => None,
-        }
-    }
-    fn pin_of(&self) -> Option<coven_foundation::id_source::FileId> {
-        None
-    }
-    fn slot(&self) -> Option<coven_database_base::Slot> {
-        match self.subject {
-            Subject::Slot(number) => coven_database_base::Slot::new(number),
-            _ => None,
-        }
-    }
-    fn ends_when_covered(&self) -> bool {
-        !matches!(self.reason, Reason::Refused | Reason::WritesRefused)
-    }
-    fn can_retry(&self, recorded: BuildId, current: BuildId, schema: u32) -> bool {
-        match self.reason {
-            Reason::Missing | Reason::Original { .. } => true,
-            Reason::WritesRefused => false,
-            Reason::Refused => recorded != current,
-            Reason::Update(required) => schema >= required,
-        }
-    }
-    fn cause(&self) -> Option<&str> {
-        self.cause.as_deref()
-    }
-    fn with_cause(self, cause: Option<String>) -> Self {
-        Self { cause, ..self }
-    }
-}
-/// A missing-object record about a numbered subject with no operation.
-pub(crate) fn missing(subject: u64) -> Record {
-    Record { subject: subject.into(), reason: Reason::Missing, operation: None, cause: None }
-}
-/// The bytes of the path every move record names its original by.
-const ORIGINAL_PATH: &[u8] = b"/music/Caf\xC3\xA9/01 Intro.flac";
-/// A record that a move's original is missing, about a numbered subject.
-pub(crate) fn moving(subject: u64, of: coven_database_base::MoveId) -> Record {
-    Record {
-        subject: subject.into(),
-        reason: Reason::Original { path: ORIGINAL_PATH.to_vec(), of: of.0 },
-        operation: None,
-        cause: None,
-    }
-}
-pub(crate) fn operation_record(id: OperationId) -> Record {
-    Record {
-        subject: Subject::Number(id.0.try_into().unwrap()),
-        reason: Reason::Missing,
-        operation: Some(id),
-        cause: None,
-    }
-}
-/// A failure an operation reported, as a provider request's grants left in
-/// place are.
-pub(crate) fn failed_operation_record(id: OperationId) -> Record {
-    Record { reason: Reason::Refused, ..operation_record(id) }
-}
-fn record(subject: u64) -> Record {
-    Record { subject: subject.into(), reason: Reason::Refused, operation: None, cause: None }
 }
 
 #[tokio::test]
@@ -296,7 +158,7 @@ async fn losing_a_pending_update_fails_an_already_running_subscription() {
     db.inspect_writer(|sql, _| {
         sql.batch("CREATE TEMP TRIGGER fail_pending BEFORE INSERT ON _coven_pending BEGIN SELECT RAISE(ABORT,'injected pending failure'); END;").unwrap();
     });
-    let gate = crate::tests::Gate::new();
+    let gate = crate::test_support::Gate::new();
     let (entry, release) = gate.close();
     let live: coven_database_base::LiveQuery<_, DbError> = db.subscribe(
         crate::test_utils::LiveSql::of("SELECT count(*) FROM coven_pending", move |r| {
@@ -351,7 +213,7 @@ async fn judgments_clear_only_with_a_committed_changed_reset() {
             header: coven_format::sequence::SlotHeader {
                 device: DeviceId(99),
                 claim: 1,
-                author: crate::tests::member(1),
+                author: crate::test_support::member(1),
                 after: 0,
             },
             content: coven_database_domains::SlotContent::Admin {
@@ -375,14 +237,14 @@ async fn judgments_clear_only_with_a_committed_changed_reset() {
     };
     db.record_pending(record(1)).await.unwrap();
     assert!(db
-        .load_snapshots::<crate::database::tests::operations::pending::Record, std::io::Empty>(
+        .load_snapshots::<crate::test_support::pending::Record, std::io::Empty>(
             reload(Vec::new()),
             None
         )
         .await
         .is_err());
     assert_eq!(db.pending::<Record>().await.unwrap().len(), 1);
-    db.load_snapshots::<crate::database::tests::operations::pending::Record, std::io::Empty>(
+    db.load_snapshots::<crate::test_support::pending::Record, std::io::Empty>(
         reload(vec![coven_database_domains::SnapshotSource::Empty(
             coven_merge::Audience::Store,
             0,
@@ -393,7 +255,7 @@ async fn judgments_clear_only_with_a_committed_changed_reset() {
     .unwrap();
     assert!(db.pending::<Record>().await.unwrap().is_empty());
     db.record_pending(record(1)).await.unwrap();
-    db.load_snapshots::<crate::database::tests::operations::pending::Record, std::io::Empty>(
+    db.load_snapshots::<crate::test_support::pending::Record, std::io::Empty>(
         reload(vec![coven_database_domains::SnapshotSource::Empty(
             coven_merge::Audience::Store,
             0,

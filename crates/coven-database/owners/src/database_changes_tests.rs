@@ -1,5 +1,5 @@
 use crate::database::tests::sync::upload::attempt;
-use crate::tests::TestStore;
+use crate::test_support::TestStore;
 use crate::write::tests::{notes, NOTES};
 use serde_json::{json, Value};
 use std::collections::VecDeque;
@@ -65,7 +65,7 @@ async fn io_differential_wakes() {
                     assert_eq!(attempt(&db, written as u8).await.unwrap(), Some(head));
                     actions.push(json!({"op": "update"}));
                 } else {
-                    crate::tests::publish_through(&db, head.number).await.unwrap();
+                    crate::test_support::publish_through(&db, head.number).await.unwrap();
                     queued.pop_front();
                     actions.push(json!({"op": "remove"}));
                 }

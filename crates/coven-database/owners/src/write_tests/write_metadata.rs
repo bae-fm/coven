@@ -1,4 +1,4 @@
-use crate::tests::TestStore;
+use crate::test_support::TestStore;
 use crate::write::tests::{notes, sql, NOTES};
 use coven_database_base::migration_names::MigrationMatch;
 use coven_database_base::sqlite::StoreSql;
@@ -17,8 +17,13 @@ async fn unreadable_metadata(
     let store = TestStore::new();
     let database = store.schema(notes(), NOTES).await.unwrap();
     sql(&database, "INSERT INTO notes(id,title) VALUES('a','A')").await.unwrap();
-    crate::tests::remote_update(&database, "notes", "a", &[("title", Value::Text("B".into()))])
-        .await;
+    crate::test_support::remote_update(
+        &database,
+        "notes",
+        "a",
+        &[("title", Value::Text("B".into()))],
+    )
+    .await;
     database.inspect_writer_schema(|db, call, schema| {
         db.batch("SAVEPOINT unreadable").unwrap();
         let store =

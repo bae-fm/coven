@@ -1,6 +1,7 @@
 use crate::database::tests::sync::write_boundary::version_two;
-use crate::tests::TestStore;
-use crate::write::tests::{count, notes, records, sql, NOTES};
+use crate::test_support::records;
+use crate::test_support::TestStore;
+use crate::write::tests::{count, notes, sql, NOTES};
 use crate::StoreDatabase;
 use coven_database_base::DbError;
 use coven_database_base::{RowIdentity, SyncedTable};
@@ -248,7 +249,7 @@ pub(crate) async fn load_one_by<R: std::io::Read + Send + 'static>(
     let staged =
         crate::test_utils::stage_plaintext(database, expected.clone(), prefix, plaintext).await?;
     database
-        .load_snapshots::<crate::database::tests::operations::pending::Record, std::io::Empty>(
+        .load_snapshots::<crate::test_support::pending::Record, std::io::Empty>(
             coven_database_domains::SnapshotReload {
                 target,
                 snapshots: vec![coven_database_domains::SnapshotSource::Stored {
@@ -841,8 +842,8 @@ coven_foundation::test_cases! {
 pub(crate) async fn assert_loaded_losses(source: &StoreDatabase, target: &StoreDatabase) {
     let snapshot = frames(source, Audience::Store).await;
     target
-        .load_snapshots::<crate::database::tests::operations::pending::Record, std::io::Cursor<Vec<u8>>>(
-            crate::tests::reload(
+        .load_snapshots::<crate::test_support::pending::Record, std::io::Cursor<Vec<u8>>>(
+            crate::test_support::reload(
                 target,
                 vec![snapshot.input()],
                 vec![],
@@ -943,7 +944,7 @@ async fn a_loaded_snapshot_reruns_a_joined_query_by_the_rows_it_changes() {
     let ben = phone.schema(tables(), SYNCED_MUSIC).await.unwrap();
     let mut query: coven_database_base::LiveQuery<_, DbError> =
         ben.subscribe(crate::test_utils::LiveSql::of(ALBUM_X, |r| r.get::<_, String>(0)));
-    assert!(crate::tests::next(&mut query).await.is_empty());
+    assert!(crate::test_support::next(&mut query).await.is_empty());
     for (change, reruns) in [
         ("INSERT INTO releases VALUES ('r1','x',2001),('r2','y',2002); INSERT INTO tracks VALUES ('t1','r1',1,'one'),('t2','r2',1,'two'),('t3','r2',2,'three')", true),
         ("UPDATE tracks SET title = 'deux' WHERE id = 't2'", false),
@@ -963,7 +964,7 @@ async fn a_loaded_snapshot_reruns_a_joined_query_by_the_rows_it_changes() {
         .await
         .unwrap();
         if reruns {
-            let rows = crate::tests::next(&mut query).await;
+            let rows = crate::test_support::next(&mut query).await;
             let fresh = ben
                 .read(|sql| Ok::<_, DbError>(sql.query(ALBUM_X, [], |r| r.get::<_, String>(0))?))
                 .await

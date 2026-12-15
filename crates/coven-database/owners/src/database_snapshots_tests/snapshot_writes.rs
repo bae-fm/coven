@@ -1,7 +1,8 @@
 use crate::database::tests::snapshots::snapshot_write::{frames, id, load_one, stream};
-use crate::tests::contents;
-use crate::tests::TestStore;
-use crate::write::tests::{notes, records, sql, NOTES};
+use crate::test_support::contents;
+use crate::test_support::records;
+use crate::test_support::TestStore;
+use crate::write::tests::{notes, sql, NOTES};
 use coven_database_base::DbError;
 use coven_foundation::id_source::SequentialIds;
 use coven_merge::Audience;
@@ -50,8 +51,8 @@ async fn waiting_changes_and_their_missing_history_commit_in_one_reload() {
     assert_eq!(contents(&b), original);
     assert!(!query.is_marked_for_rerun());
     b.inspect_writer(|db, _| db.batch("CREATE TEMP TRIGGER refuse_waiting AFTER UPDATE ON notes WHEN new.title='waiting' BEGIN SELECT RAISE(ABORT,'replay failed'); END").unwrap());
-    b.load_snapshots::<crate::database::tests::operations::pending::Record, _>(
-        crate::tests::reload(
+    b.load_snapshots::<crate::test_support::pending::Record, _>(
+        crate::test_support::reload(
             &b,
             vec![(
                 id(Audience::Store),
@@ -76,8 +77,8 @@ async fn waiting_changes_and_their_missing_history_commit_in_one_reload() {
         if duplicate {
             supplied.push(stream(&waiting[0]));
         }
-        b.load_snapshots::<crate::database::tests::operations::pending::Record, _>(
-            crate::tests::reload(
+        b.load_snapshots::<crate::test_support::pending::Record, _>(
+            crate::test_support::reload(
                 &b,
                 vec![(
                     id(Audience::Store),
@@ -95,8 +96,8 @@ async fn waiting_changes_and_their_missing_history_commit_in_one_reload() {
         .unwrap();
         assert_eq!(records(&b), waiting);
         assert_eq!(
-            crate::tests::data(&b, Audience::Store),
-            crate::tests::data(&c, Audience::Store)
+            crate::test_support::data(&b, Audience::Store),
+            crate::test_support::data(&c, Audience::Store)
         );
     }
     for write in &waiting {
@@ -117,7 +118,7 @@ async fn waiting_changes_and_their_missing_history_commit_in_one_reload() {
 
 async fn upload(db: &crate::StoreDatabase, record: &coven_format::write::WriteRecord) {
     crate::database::tests::sync::upload::attempt(db, 17).await.unwrap();
-    crate::tests::publish_through(db, record.header.position.number).await.unwrap();
+    crate::test_support::publish_through(db, record.header.position.number).await.unwrap();
 }
 
 #[tokio::test]
@@ -142,7 +143,7 @@ async fn waiting_files_survive_intermediate_snapshot_and_gap_write_states() {
     assert!(!has_record(&db, original));
     let waiting = db.file_ref(file).await.unwrap();
     let paths = owned_paths(&store);
-    let expected = crate::tests::data(&db, Audience::Store);
+    let expected = crate::test_support::data(&db, Audience::Store);
     let before = contents(&db);
     assert!(load_one(
         &db,
@@ -154,8 +155,8 @@ async fn waiting_files_survive_intermediate_snapshot_and_gap_write_states() {
     .is_err());
     assert_eq!(contents(&db), before);
     assert_eq!(owned_paths(&store), paths);
-    db.load_snapshots::<crate::database::tests::operations::pending::Record, _>(
-        crate::tests::reload(
+    db.load_snapshots::<crate::test_support::pending::Record, _>(
+        crate::test_support::reload(
             &db,
             vec![(
                 id(Audience::Store),
@@ -171,7 +172,7 @@ async fn waiting_files_survive_intermediate_snapshot_and_gap_write_states() {
     )
     .await
     .unwrap();
-    assert_eq!(crate::tests::data(&db, Audience::Store), expected);
+    assert_eq!(crate::test_support::data(&db, Audience::Store), expected);
     // Both uploads keep their own copies until they end.
     assert_eq!(owned_paths(&store), paths);
     let mut bytes: Vec<_> = paths.iter().map(|path| std::fs::read(path).unwrap()).collect();
@@ -242,8 +243,8 @@ async fn supplied_write_streams_are_bounded_and_fail_atomically() {
             }
         }
         assert!(b
-            .load_snapshots::<crate::database::tests::operations::pending::Record, _>(
-                crate::tests::reload(
+            .load_snapshots::<crate::test_support::pending::Record, _>(
+                crate::test_support::reload(
                     &b,
                     vec![(
                         id(Audience::Store),
@@ -267,8 +268,8 @@ async fn supplied_write_streams_are_bounded_and_fail_atomically() {
         assert_eq!(contents(&b), before);
     }
     assert!(b
-        .load_snapshots::<crate::database::tests::operations::pending::Record, _>(
-            crate::tests::reload(
+        .load_snapshots::<crate::test_support::pending::Record, _>(
+            crate::test_support::reload(
                 &b,
                 vec![(
                     id(Audience::Store),
@@ -293,8 +294,8 @@ async fn supplied_write_streams_are_bounded_and_fail_atomically() {
     let mut file = tempfile::tempfile().unwrap();
     file.write_all(&original).unwrap();
     file.rewind().unwrap();
-    b.load_snapshots::<crate::database::tests::operations::pending::Record, _>(
-        crate::tests::reload(
+    b.load_snapshots::<crate::test_support::pending::Record, _>(
+        crate::test_support::reload(
             &b,
             vec![(
                 id(Audience::Store),
@@ -379,8 +380,8 @@ async fn snapshots_with_the_same_key_in_different_audiences_recompute_together()
     }
     disagreeing.extend(encoder.finish().unwrap());
     let failed = c
-        .load_snapshots::<crate::database::tests::operations::pending::Record, _>(
-            crate::tests::reload(
+        .load_snapshots::<crate::test_support::pending::Record, _>(
+            crate::test_support::reload(
                 &c,
                 vec![
                     (
@@ -417,7 +418,7 @@ async fn snapshots_with_the_same_key_in_different_audiences_recompute_together()
     );
     assert_eq!(contents(&c), original);
     for audience in [Audience::Store, circle.clone()] {
-        assert_eq!(crate::tests::data(&c, audience), (Vec::new(), Vec::new()));
+        assert_eq!(crate::test_support::data(&c, audience), (Vec::new(), Vec::new()));
     }
     for mode in [0, 1] {
         let mut snapshots = vec![
@@ -441,8 +442,8 @@ async fn snapshots_with_the_same_key_in_different_audiences_recompute_together()
                 snapshots.pop();
             }
         }
-        c.load_snapshots::<crate::database::tests::operations::pending::Record, _>(
-            crate::tests::reload(
+        c.load_snapshots::<crate::test_support::pending::Record, _>(
+            crate::test_support::reload(
                 &c,
                 snapshots,
                 vec![stream(&b_write)],
@@ -508,8 +509,8 @@ async fn supplied_dismissals_apply_before_waiting_changes_and_validate_their_pas
         coven_merge::Timestamp::new(dismissal.header.timestamp.milliseconds() + 1, 0, device)
             .unwrap();
     assert!(matches!(
-        b.load_snapshots::<crate::database::tests::operations::pending::Record, _>(
-            crate::tests::reload(
+        b.load_snapshots::<crate::test_support::pending::Record, _>(
+            crate::test_support::reload(
                 &b,
                 vec![(
                     id(Audience::Store),
@@ -531,8 +532,8 @@ async fn supplied_dismissals_apply_before_waiting_changes_and_validate_their_pas
         ))
     ));
     assert_eq!(contents(&b), before);
-    b.load_snapshots::<crate::database::tests::operations::pending::Record, _>(
-        crate::tests::reload(
+    b.load_snapshots::<crate::test_support::pending::Record, _>(
+        crate::test_support::reload(
             &b,
             vec![(
                 id(Audience::Store),
@@ -573,7 +574,7 @@ async fn a_reload_keeps_no_refused_announcements_original() {
         header: coven_format::sequence::SlotHeader {
             device: ben,
             claim: slot,
-            author: crate::tests::member(1),
+            author: crate::test_support::member(1),
             after: slot - 1,
         },
         content: coven_database_domains::SlotContent::Announcement {
@@ -594,7 +595,7 @@ async fn a_reload_keeps_no_refused_announcements_original() {
             }),
         },
     };
-    db.load_snapshots::<crate::database::tests::operations::pending::Record, std::io::Empty>(
+    db.load_snapshots::<crate::test_support::pending::Record, std::io::Empty>(
         coven_database_domains::SnapshotReload {
             snapshots: vec![coven_database_domains::SnapshotSource::Empty(Audience::Store, 0)],
             slots: vec![announcement(1, false), announcement(2, true)],

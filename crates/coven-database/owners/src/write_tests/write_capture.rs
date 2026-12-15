@@ -1,5 +1,6 @@
-use crate::tests::TestStore;
-use crate::write::tests::{count, records, sql, NOTES};
+use crate::test_support::records;
+use crate::test_support::TestStore;
+use crate::write::tests::{count, sql, NOTES};
 use coven_database_base::{DbError, RowIdentity, RowKey, SyncedTable};
 use coven_merge::Operation;
 use sqlive::rusqlite::types::Value;
@@ -205,7 +206,7 @@ async fn readding_a_rule_removed_row_keeps_its_generation() {
     })
     .await
     .unwrap();
-    crate::tests::remote_update(
+    crate::test_support::remote_update(
         &db,
         "notes",
         V4,

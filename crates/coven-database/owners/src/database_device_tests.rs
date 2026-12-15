@@ -1,6 +1,6 @@
 use super::*;
-use crate::database::tests::operations::pending::Record;
-use crate::tests::TestStore;
+use crate::test_support::pending::Record;
+use crate::test_support::TestStore;
 use coven_database_domains::ProviderAccessChange;
 use coven_foundation::id_source::DeviceId;
 

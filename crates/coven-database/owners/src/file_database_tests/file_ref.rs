@@ -1,5 +1,5 @@
 use crate::write::tests::file_write::{complete_uploads, namespaces, open, stage, tables, SCHEMA};
-use crate::{tests::TestStore, *};
+use crate::{test_support::TestStore, *};
 use coven_database_base::*;
 use coven_database_domains::*;
 use coven_foundation::files::{FileLease, LeasePlace};

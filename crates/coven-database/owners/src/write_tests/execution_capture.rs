@@ -1,5 +1,6 @@
-use crate::tests::TestStore;
-use crate::write::tests::{records, sql};
+use crate::test_support::records;
+use crate::test_support::TestStore;
+use crate::write::tests::sql;
 use crate::StoreDatabase;
 use coven_database_base::{RowIdentity, SyncedTable};
 use coven_format::value::Value;
@@ -41,7 +42,7 @@ async fn database(store: &TestStore) -> StoreDatabase {
 }
 
 fn row(table: &str, key: &str) -> RowId {
-    crate::tests::store_row(table, key)
+    crate::test_support::store_row(table, key)
 }
 
 /// A queued write's steps by row, and the cause its judgement found for each
@@ -620,7 +621,7 @@ async fn an_insert_carries_the_rows_still_naming_its_key() {
 /// not a check: run it with `--ignored --nocapture` on two commits and
 /// compare the statements; wall time follows the machine's load.
 mod write_cost {
-    use crate::tests::TestStore;
+    use crate::test_support::TestStore;
     use coven_database_base::{RowIdentity, SyncedTable};
     use coven_foundation::id_source::CircleId;
     use sqlive::ProfiledStatement;

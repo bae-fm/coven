@@ -1,7 +1,8 @@
-use crate::database::tests::operations::pending::Record;
 use crate::database::tests::snapshots::raise_capture::connect;
-use crate::tests::TestStore;
-use crate::write::tests::{notes, records, sql, NOTES};
+use crate::test_support::pending::Record;
+use crate::test_support::records;
+use crate::test_support::TestStore;
+use crate::write::tests::{notes, sql, NOTES};
 use coven_database_base::OldWrites;
 use coven_database_domains::rebuild_wait::*;
 use coven_database_domains::Migration;

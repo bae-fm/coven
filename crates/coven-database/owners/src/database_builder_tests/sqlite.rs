@@ -1,9 +1,10 @@
 use crate::read::tests::AppError;
-use crate::tests::next;
-use crate::write::tests::{count, records, sql};
+use crate::test_support::next;
+use crate::test_support::records;
+use crate::write::tests::{count, sql};
 use crate::{
+    test_support::TestStore,
     test_utils::{notes_migrations, notes_tables},
-    tests::TestStore,
 };
 use coven_database_base::DbError;
 use coven_database_base::{internal_schema, CovenSchemaError, RowIdentity, SyncedTable};
@@ -152,7 +153,7 @@ async fn a_nonnull_set_null_reference_cycle_is_refused_on_open() {
         "CREATE TABLE nodes(id TEXT NOT NULL PRIMARY KEY,audience TEXT NOT NULL,parent TEXT NOT NULL REFERENCES nodes(id) ON DELETE SET NULL DEFERRABLE INITIALLY DEFERRED); CREATE INDEX nodes_parent ON nodes(parent)",
     ).await.err().expect("impossible action must be refused");
     assert!(
-        matches!(crate::tests::database_error(error), DbError::Schema(coven_database_base::SchemaError::ImpossibleAction { table, column }) if table == "nodes" && column == "parent")
+        matches!(crate::test_support::database_error(error), DbError::Schema(coven_database_base::SchemaError::ImpossibleAction { table, column }) if table == "nodes" && column == "parent")
     );
 }
 
@@ -243,7 +244,7 @@ async fn materialization_takes_out_synced_cycles_with_foreign_keys_on() {
             materialize_cycle(&db).unwrap();
             assert_eq!(crate::write::tests::count(&db, "nodes"), 0, "{action} {timing}");
             assert_eq!(crate::write::tests::count(&db, "_coven_lost"), 2);
-            assert_eq!(crate::write::tests::records(&db).len(), 1);
+            assert_eq!(crate::test_support::records(&db).len(), 1);
             db.inspect_writer(|db, _| {
                 assert!(db.query_row("PRAGMA foreign_keys", [], |r| r.get::<_, bool>(0)).unwrap());
                 assert!(db.query("PRAGMA foreign_key_check", [], |_| Ok(())).unwrap().is_empty());
@@ -278,7 +279,7 @@ async fn restoration_triggers_cannot_leave_invalid_local_references() {
                 .await
                 .unwrap();
             sql(&db,"INSERT INTO notes VALUES('45','Groceries'); INSERT INTO notes VALUES('46','Shopping')").await.unwrap();
-            crate::tests::remote_update(
+            crate::test_support::remote_update(
                 &db,
                 "notes",
                 "46",
@@ -298,7 +299,7 @@ async fn restoration_trigger_cannot_orphan_unchanged_local_children() {
     let store = TestStore::new();
     let db=store.schema(vec![SyncedTable::new("notes",RowIdentity::SharedKey)],"CREATE TABLE notes(id TEXT NOT NULL PRIMARY KEY,title TEXT UNIQUE); CREATE TABLE folders(id TEXT NOT NULL PRIMARY KEY); CREATE TABLE links(id INTEGER PRIMARY KEY, folder TEXT REFERENCES folders(id)); CREATE TRIGGER restore AFTER INSERT ON notes WHEN coven_applying() BEGIN DELETE FROM folders WHERE id='Work'; END").await.unwrap();
     sql(&db,"INSERT INTO folders VALUES('Work'); INSERT INTO links VALUES(NULL,'Work'); INSERT INTO notes VALUES('45','Groceries'),('46','Shopping')").await.unwrap();
-    crate::tests::remote_update(
+    crate::test_support::remote_update(
         &db,
         "notes",
         "46",
@@ -401,7 +402,7 @@ async fn observation_and_local_write_sessions_cover_app_and_materialized_changes
     .await
     .unwrap();
     assert_eq!(next(&mut notes).await, ["title"]);
-    crate::tests::delete_circle(&db, circle).await.unwrap();
+    crate::test_support::delete_circle(&db, circle).await.unwrap();
     assert!(next(&mut notes).await.is_empty());
     assert_eq!(next(&mut audit).await, ["title"]);
     let losses = next(&mut lost).await;
@@ -460,7 +461,7 @@ async fn local_restrict_children_are_refused_before_circle_removal() {
         vec![SyncedTable::new("notes", RowIdentity::IndependentUuid).audience_column("audience")],
         "CREATE TABLE notes(id TEXT NOT NULL PRIMARY KEY,audience TEXT NOT NULL); CREATE TABLE pins(id INTEGER PRIMARY KEY, note TEXT REFERENCES notes(id) ON DELETE RESTRICT)",
     ).await;
-    let error = crate::tests::database_error(
+    let error = crate::test_support::database_error(
         result.err().expect("local pins must not block a synced deletion"),
     );
     assert!(

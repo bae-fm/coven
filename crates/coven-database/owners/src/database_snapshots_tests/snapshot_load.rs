@@ -1,9 +1,10 @@
 use crate::database::tests::snapshots::snapshot_write::{
     frames, id, load_one, stream, SnapshotFrames,
 };
-use crate::tests::{contents, TestStore};
+use crate::test_support::records;
+use crate::test_support::{contents, TestStore};
 use crate::write::tests::file_write::{complete_uploads, local_count, open, owned_paths, stage};
-use crate::write::tests::{count, notes, records, sql, NOTES};
+use crate::write::tests::{count, notes, sql, NOTES};
 use crate::StoreDatabase;
 use coven_database_base::DbError;
 use coven_database_base::{Provenance, RowIdentity, SyncedTable};
@@ -71,8 +72,8 @@ async fn store_at_40_and_circle_at_38_replay_only_the_circles_missing_parts() {
     let writes = records(&a);
     for supplied in [vec![], vec![stream(&writes[39])], vec![stream(&writes[38])]] {
         assert!(b
-            .load_snapshots::<crate::database::tests::operations::pending::Record, _>(
-                crate::tests::reload(
+            .load_snapshots::<crate::test_support::pending::Record, _>(
+                crate::test_support::reload(
                     &b,
                     snapshots(),
                     supplied,
@@ -91,8 +92,8 @@ async fn store_at_40_and_circle_at_38_replay_only_the_circles_missing_parts() {
         b.subscribe(crate::test_utils::LiveSql::of(values, |r| r.get::<_, i64>(0)));
     assert!(query.next_inline().await.expect("the live query answers").unwrap().is_empty());
     // Supply the consecutive suffix required by the earlier circle snapshot.
-    b.load_snapshots::<crate::database::tests::operations::pending::Record, _>(
-        crate::tests::reload(
+    b.load_snapshots::<crate::test_support::pending::Record, _>(
+        crate::test_support::reload(
             &b,
             snapshots(),
             writes[38..].iter().map(stream).collect(),
@@ -281,8 +282,8 @@ async fn loading_a_parent_snapshot_recomputes_other_audiences_without_rewriting_
         sql(&c, "DELETE FROM parents WHERE id='parent'").await.unwrap();
         let deletion = records(&c)[0].clone();
         a.receive(deletion.clone().into()).await.unwrap();
-        b.load_snapshots::<crate::database::tests::operations::pending::Record, _>(
-            crate::tests::reload(
+        b.load_snapshots::<crate::test_support::pending::Record, _>(
+            crate::test_support::reload(
                 &b,
                 vec![frames(&a, Audience::Store).await.input(), circle.input()],
                 vec![stream(&deletion)],
@@ -505,8 +506,8 @@ async fn an_empty_loaded_audience_still_limits_later_snapshot_reloads() {
     let b = b_store.schema(tables(), SCHEMA).await.unwrap();
     let circle_prefix = frames(&b, circle.clone()).await;
     sql(&a,"UPDATE notes SET value=3; INSERT INTO notes VALUES('00000000-0000-4000-8000-000000000002','00000000-0000-0000-0000-00000000000a',3)").await.unwrap();
-    b.load_snapshots::<crate::database::tests::operations::pending::Record, _>(
-        crate::tests::reload(
+    b.load_snapshots::<crate::test_support::pending::Record, _>(
+        crate::test_support::reload(
             &b,
             vec![frames(&a, Audience::Store).await.input(), circle_prefix.input()],
             vec![stream(&records(&a)[2])],
@@ -533,8 +534,8 @@ async fn reloading_keeps_uploaded_own_history_before_authoring_another() {
     sql(&db, "UPDATE notes SET title='second'").await.unwrap();
     let uploaded = records(&db);
     crate::database::tests::sync::upload::empty_queue(&db);
-    db.load_snapshots::<crate::database::tests::operations::pending::Record, _>(
-        crate::tests::reload(
+    db.load_snapshots::<crate::test_support::pending::Record, _>(
+        crate::test_support::reload(
             &db,
             vec![(
                 id(Audience::Store),
@@ -663,9 +664,7 @@ async fn a_load_keeps_the_devices_pending_records_journals_and_cached_files() {
         .cache_range(&file, 0, 1, FileName::new("cached").unwrap(), vec![9; 20])
         .await
         .unwrap();
-    db.record_pending(crate::database::tests::operations::pending::Record::reload(Audience::Store))
-        .await
-        .unwrap();
+    db.record_pending(crate::test_support::pending::Record::reload(Audience::Store)).await.unwrap();
     db.start_operation(NewOperation {
         kind: "journaled".into(),
         data: vec![1, 2, 3],
@@ -777,10 +776,10 @@ async fn waiting_changes_replay_after_their_missing_own_predecessor() {
         crate::database::tests::sync::upload::empty_queue(&db);
         sql(&db, waiting_sql).await.unwrap();
         let waiting = records(&db);
-        let expected = crate::tests::data(&db, Audience::Store);
+        let expected = crate::test_support::data(&db, Audience::Store);
         for _ in 0..2 {
-            db.load_snapshots::<crate::database::tests::operations::pending::Record, _>(
-                crate::tests::reload(
+            db.load_snapshots::<crate::test_support::pending::Record, _>(
+                crate::test_support::reload(
                     &db,
                     vec![(
                         id(Audience::Store),
@@ -798,9 +797,9 @@ async fn waiting_changes_replay_after_their_missing_own_predecessor() {
             .unwrap();
             assert_eq!(records(&db), waiting);
         }
-        assert_eq!(crate::tests::data(&db, Audience::Store), expected);
+        assert_eq!(crate::test_support::data(&db, Audience::Store), expected);
         load_one(&db, id(Audience::Store), ready_prefix.clone(), Cursor::new(ready)).await.unwrap();
-        assert_eq!(crate::tests::data(&db, Audience::Store), expected);
+        assert_eq!(crate::test_support::data(&db, Audience::Store), expected);
         db.close().await.unwrap();
     }
 }
@@ -817,8 +816,8 @@ async fn an_edit_after_reload_reads_the_generation_from_the_newer_snapshot() {
     let empty_prefix = empty.prefix.clone();
     let empty = empty.concat();
     sql(&a, "INSERT INTO notes VALUES('n','born after circle snapshot','')").await.unwrap();
-    b.load_snapshots::<crate::database::tests::operations::pending::Record, _>(
-        crate::tests::reload(
+    b.load_snapshots::<crate::test_support::pending::Record, _>(
+        crate::test_support::reload(
             &b,
             vec![
                 (

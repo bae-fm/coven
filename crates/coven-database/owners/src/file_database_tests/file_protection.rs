@@ -13,7 +13,7 @@ fn references(db: &crate::StoreDatabase) -> Vec<(coven_foundation::id_source::Fi
 #[tokio::test]
 async fn a_local_writes_references_follow_the_cells_it_merged() {
     use crate::write::tests::file_write::{has_record, open, stage};
-    let store = crate::tests::TestStore::new();
+    let store = crate::test_support::TestStore::new();
     let db = open(&store, coven_database_base::Provenance::AppProvided).await;
     db.write(|sql| {
         sql.execute("INSERT INTO files(id) VALUES('7')", [])?;

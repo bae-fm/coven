@@ -4,10 +4,11 @@
 //! tables, so its writes carry whatever Ben's member did: what a receiver
 //! accepts is decided by its own check alone.
 use crate::database::tests::snapshots::snapshot_write::stream;
-use crate::tests::store_row;
-use crate::tests::TestStore;
+use crate::test_support::records;
+use crate::test_support::store_row;
+use crate::test_support::TestStore;
 use crate::write::tests::author_judgement::{deliver, member, tables, ANA, BEN, SCHEMA};
-use crate::write::tests::{count, records, sql};
+use crate::write::tests::{count, sql};
 use crate::StoreDatabase;
 use coven_database_base::{
     LostValue, Replacement, RowAuthorizationFailure, RowIdentity, SyncedTable,

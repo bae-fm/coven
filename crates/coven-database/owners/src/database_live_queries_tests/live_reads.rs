@@ -1,4 +1,4 @@
-use crate::tests::{next_result, TestStore};
+use crate::test_support::{next_result, TestStore};
 use crate::write::tests::{notes, NOTES};
 use coven_database_base::live_reads::{Both, ReadAs};
 use coven_database_base::DbError;

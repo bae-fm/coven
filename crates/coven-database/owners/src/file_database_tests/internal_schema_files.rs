@@ -1,4 +1,4 @@
-use crate::tests::{database_error, TestStore};
+use crate::test_support::{database_error, TestStore};
 use crate::write::tests::file_write::{complete_uploads, namespaces, stage, tables};
 use coven_database_base::{DbError, Provenance, SchemaError};
 use coven_database_domains::Migration;
@@ -98,7 +98,7 @@ async fn a_local_trigger_follows_each_record_another_device_changes() {
     let deliver = |delivered: usize| {
         let (ana, ben) = (ana.clone(), ben.clone());
         async move {
-            let records = crate::write::tests::records(&ana);
+            let records = crate::test_support::records(&ana);
             assert_eq!(records.len(), delivered + 1, "one more write of Ana's");
             let record = records[delivered].clone();
             ana.receive(record.clone().into()).await.unwrap();

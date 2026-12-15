@@ -2,8 +2,8 @@
 //! schema the app's build compiled its statements against, or the merge of
 //! the build's pieces for the parts it creates (§4.2).
 
-use crate::test_utils::readable_objects::tests::sync_functions;
-use crate::tests::{database_error, fingerprint, TestStore};
+use crate::test_support::sync_functions;
+use crate::test_support::{database_error, fingerprint, TestStore};
 use crate::write::tests::{notes, NOTES};
 use crate::DatabaseBuilder;
 use coven_database_base::DbError;

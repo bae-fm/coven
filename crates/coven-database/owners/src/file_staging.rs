@@ -171,7 +171,7 @@ impl FileStaging {
             let inner = slot.as_ref().expect("staging holds close guard");
             let bugs = inner.access.directory.bugs().clone();
             let batch = FlushBatch::new(bugs.clone());
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-utils"))]
             let batch = batch
                 .with_hook(coven_foundation::locks::lock_unpoisoned(&inner.flush_hook).clone());
             (bugs, batch)

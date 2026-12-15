@@ -1,5 +1,5 @@
+use crate::test_support::{next, next_result, Gate, TestStore};
 use crate::test_utils::{notes_migrations, notes_tables, LiveSql};
-use crate::tests::{next, next_result, Gate, TestStore};
 use coven_database_base::{DbError, LiveQuery, LiveQueryCause, LiveQueryClosed, LiveQueryRevision};
 use coven_foundation::clock::HANG_GUARD;
 use std::future::Future;
@@ -28,7 +28,7 @@ async fn reopen_after_drop_waits_only_for_a_subscriptions_active_read() {
     let mut reopen = Box::pin(store.builder(vec![], vec![]).open());
     // A subscription does not keep its dropped instance live: the reopen
     // waits for it as for a closing instance.
-    crate::tests::until_waiting(&mut reopen, waits).await;
+    crate::test_support::until_waiting(&mut reopen, waits).await;
     release.send(()).unwrap();
     let reopened = reopen.await.unwrap();
     let crate::LiveResult::Next(query, Ok(first)) = answer.await else {
@@ -786,7 +786,7 @@ async fn an_apps_write_keeps_a_local_fts5_index_and_its_live_query() {
     crate::write::tests::sql(&db, "INSERT INTO notes VALUES ('1','green apples')").await.unwrap();
     assert_eq!(next_result(&mut search).await.unwrap(), ["green apples"]);
     // Another device's write fires the local trigger as it applies.
-    crate::tests::remote_update(
+    crate::test_support::remote_update(
         &db,
         "notes",
         "1",

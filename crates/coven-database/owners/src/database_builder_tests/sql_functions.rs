@@ -1,5 +1,6 @@
-use crate::tests::{database_error, remote_update, try_remote_update, TestStore};
-use crate::write::tests::{records, sql};
+use crate::test_support::records;
+use crate::test_support::{database_error, remote_update, try_remote_update, TestStore};
+use crate::write::tests::sql;
 use coven_database_base::sqlite::StoreSql;
 use coven_database_base::DbError;
 use coven_database_base::{RowIdentity, SyncedTable};
@@ -265,11 +266,15 @@ fn a_panicking_comparison_ends_the_process_before_its_write_commits() {
     };
     let database = runtime.block_on(open()).unwrap();
     runtime.block_on(sql(&database, "INSERT INTO notes VALUES ('1','apples')")).unwrap();
-    let before = crate::tests::contents(&database);
+    let before = crate::test_support::contents(&database);
     runtime.block_on(database.close()).unwrap();
 
     let output = std::process::Command::new(std::env::current_exe().unwrap())
-        .args(["--exact", "database::builder::tests::sql_functions::panicking_collation_writer", "--nocapture"])
+        .args([
+            "--exact",
+            "database::builder::tests::sql_functions::panicking_collation_writer",
+            "--nocapture",
+        ])
         .env("COVEN_COLLATION_PANIC_FILE", store.database_path())
         .env("COVEN_COLLATION_PANIC_STORE", store.id().to_string())
         .output()
@@ -287,7 +292,7 @@ fn a_panicking_comparison_ends_the_process_before_its_write_commits() {
 
     // The write never committed, and the index is intact.
     let database = runtime.block_on(open()).unwrap();
-    assert_eq!(crate::tests::contents(&database), before);
+    assert_eq!(crate::test_support::contents(&database), before);
     runtime.block_on(database.close()).unwrap();
 }
 
@@ -527,10 +532,10 @@ async fn a_functions_error_fails_the_write_or_apply_and_commits_nothing() {
         &[("title", coven_format::value::Value::Text("pears".into()))],
     )
     .await;
-    let before = crate::tests::contents(&database);
+    let before = crate::test_support::contents(&database);
     let refused = sql(&database, "INSERT INTO notes VALUES ('2','poison')").await;
     assert_eq!(sqlite_message(refused.unwrap_err()), "fold refuses poison");
-    assert_eq!(crate::tests::contents(&database), before);
+    assert_eq!(crate::test_support::contents(&database), before);
     // Another device's write computes the same index entry when it applies.
     let applied = try_remote_update(
         &database,
@@ -540,7 +545,7 @@ async fn a_functions_error_fails_the_write_or_apply_and_commits_nothing() {
     )
     .await;
     assert_eq!(sqlite_message(applied.unwrap_err()), "fold refuses poison");
-    assert_eq!(crate::tests::contents(&database), before);
+    assert_eq!(crate::test_support::contents(&database), before);
     database.close().await.unwrap();
 }
 
@@ -630,11 +635,15 @@ fn a_panicking_function_ends_the_process_before_its_write_commits() {
     };
     let database = runtime.block_on(open()).unwrap();
     runtime.block_on(sql(&database, "INSERT INTO notes VALUES ('1','apples')")).unwrap();
-    let before = crate::tests::contents(&database);
+    let before = crate::test_support::contents(&database);
     runtime.block_on(database.close()).unwrap();
 
     let output = std::process::Command::new(std::env::current_exe().unwrap())
-        .args(["--exact", "database::builder::tests::sql_functions::panicking_function_writer", "--nocapture"])
+        .args([
+            "--exact",
+            "database::builder::tests::sql_functions::panicking_function_writer",
+            "--nocapture",
+        ])
         .env("COVEN_FUNCTION_PANIC_FILE", store.database_path())
         .env("COVEN_FUNCTION_PANIC_STORE", store.id().to_string())
         .output()
@@ -652,7 +661,7 @@ fn a_panicking_function_ends_the_process_before_its_write_commits() {
 
     // The write never committed, and the index is intact.
     let database = runtime.block_on(open()).unwrap();
-    assert_eq!(crate::tests::contents(&database), before);
+    assert_eq!(crate::test_support::contents(&database), before);
     runtime.block_on(database.close()).unwrap();
 }
 

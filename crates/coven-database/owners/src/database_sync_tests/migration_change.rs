@@ -1,11 +1,7 @@
 //! A received late old-schema change converts through the winning raise's
 //! callback (§18.6, E13). Upload records never change; each case authors
 //! writes on an old-schema device and receives them on a migrated one.
-use crate::{
-    tests::TestStore,
-    write::tests::{records, sql},
-    *,
-};
+use crate::{test_support::records, test_support::TestStore, write::tests::sql, *};
 use coven_database_base::*;
 use coven_database_domains::*;
 use coven_format::value::Value as WireValue;
@@ -545,7 +541,7 @@ async fn a_write_cut_off_by_key_replacement_stays_refused_under_a_converter() {
     let state = ana.store_state().await.unwrap();
     ana.admin_fixture(
         coven_format::admin::StoreChange::ReplaceMemberKeys {
-            member: crate::tests::member(2),
+            member: crate::test_support::member(2),
             expected: coven_format::test_utils::keys_from_seed(0xA5).public_keys(),
             keys: coven_format::test_utils::keys_from_seed(2).public_keys(),
         },
@@ -596,7 +592,7 @@ async fn an_old_write_the_owner_rule_refuses_never_reaches_the_converter() {
     }
     sql(&ana, "INSERT INTO notes VALUES('n','mine')").await.unwrap();
     let created = records(&ana).remove(0);
-    crate::tests::publish(&ana).await.unwrap();
+    crate::test_support::publish(&ana).await.unwrap();
     mallory.receive(created.into()).await.unwrap();
     sql(&mallory, "UPDATE notes SET title='taken'").await.unwrap();
     let forged = records(&mallory).remove(0);
@@ -614,7 +610,7 @@ async fn an_old_write_the_owner_rule_refuses_never_reaches_the_converter() {
         losses,
         [Replacement::NotAuthorized {
             write: forged.header.position,
-            reason: RowAuthorizationFailure::NotOwner { owner: crate::tests::member(1) },
+            reason: RowAuthorizationFailure::NotOwner { owner: crate::test_support::member(1) },
         }]
     );
     ana.close().await.unwrap();

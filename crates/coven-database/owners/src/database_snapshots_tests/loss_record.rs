@@ -1,4 +1,4 @@
-use crate::tests::TestStore;
+use crate::test_support::TestStore;
 use crate::StoreDatabase;
 use coven_database_base::DbError;
 use coven_database_base::{Lost, LostCell, RemovalRule, Replacement, WriteId};

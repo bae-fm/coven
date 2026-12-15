@@ -1,4 +1,4 @@
-use crate::tests::TestStore;
+use crate::test_support::TestStore;
 use crate::write::tests::file_write::{local_count, open, owned_paths};
 use crate::*;
 use coven_database_base::*;

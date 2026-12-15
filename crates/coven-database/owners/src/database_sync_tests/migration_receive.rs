@@ -1,5 +1,6 @@
-use crate::tests::TestStore;
-use crate::write::tests::{records, sql};
+use crate::test_support::records;
+use crate::test_support::TestStore;
+use crate::write::tests::sql;
 use crate::StoreDatabase;
 use coven_database_base::ApplyOutcome;
 use coven_database_base::DbError;
@@ -293,11 +294,7 @@ async fn conversion_chain_matches_lean() {
 mod data_sources {
     //! Ben's late old-schema writes 9 and 10 after a raise (§18.6): the data
     //! rule runs on original changes before any converter (E13).
-    use crate::{
-        tests::TestStore,
-        write::tests::{records, sql},
-        *,
-    };
+    use crate::{test_support::records, test_support::TestStore, write::tests::sql, *};
     use coven_database_base::*;
     use coven_database_domains::*;
     use coven_format::write::WriteRecord;
@@ -500,8 +497,8 @@ mod data_sources {
         let loader = open(&loader_store, migrations(converting)).await;
         loader.exclude_later_writes(2).await;
         loader
-            .load_snapshots::<crate::database::tests::operations::pending::Record, std::io::Cursor<Vec<u8>>>(
-                crate::tests::reload(
+            .load_snapshots::<crate::test_support::pending::Record, std::io::Cursor<Vec<u8>>>(
+                crate::test_support::reload(
                     &loader,
                     vec![snapshot.input()],
                     vec![],

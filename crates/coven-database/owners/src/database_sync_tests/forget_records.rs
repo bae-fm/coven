@@ -1,4 +1,4 @@
-use crate::{tests::TestStore, *};
+use crate::{test_support::TestStore, *};
 use coven_database_base::*;
 use coven_database_domains::*;
 use coven_format::{
@@ -105,19 +105,19 @@ async fn try_land(
 ) -> Result<ApplyOutcome, DbError> {
     let device = write.header.position.device;
     let seed = if device == BEN { 2 } else { 3 };
-    db.apply_slot::<crate::database::tests::operations::pending::Record, _, _>(
+    db.apply_slot::<crate::test_support::pending::Record, _, _>(
         IncomingSlot {
             slot: coven_merge::slot(slot),
             header: SlotHeader {
                 device,
                 claim: slot,
-                author: crate::tests::member(seed),
+                author: crate::test_support::member(seed),
                 after: slot - 1,
             },
             digest: [slot as u8; 32],
             content: SlotContent::Writes {
                 size: 1,
-                writes: vec![crate::database::tests::sync::sequence::stream(write.into())],
+                writes: vec![crate::test_support::stream(write.into())],
             },
         },
         Writers::new(writers.iter().map(|device| (*device, None)).collect()),
@@ -415,13 +415,13 @@ async fn reload_from_empty(db: &StoreDatabase, history: Vec<(u64, WriteRecord)>)
                 header: SlotHeader {
                     device,
                     claim: slot,
-                    author: crate::tests::member(if device == BEN { 2 } else { 3 }),
+                    author: crate::test_support::member(if device == BEN { 2 } else { 3 }),
                     after: slot - 1,
                 },
                 digest: [slot as u8; 32],
                 content: SlotContent::Writes {
                     size: 1,
-                    writes: vec![crate::database::tests::sync::sequence::stream(write.into())],
+                    writes: vec![crate::test_support::stream(write.into())],
                 },
             }
         })
@@ -438,9 +438,7 @@ async fn reload_from_empty(db: &StoreDatabase, history: Vec<(u64, WriteRecord)>)
         rebuilds: Vec::new(),
         authorship: std::sync::Arc::new(crate::test_utils::TestAuthorship),
     };
-    db.load_snapshots::<crate::database::tests::operations::pending::Record, _>(reload, None)
-        .await
-        .unwrap();
+    db.load_snapshots::<crate::test_support::pending::Record, _>(reload, None).await.unwrap();
 }
 
 /// Once Ben's write 2's entry is forgotten, a reload that starts the store
@@ -456,11 +454,11 @@ async fn a_reload_stages_a_write_whose_entry_was_forgotten_again() {
         land(&db, slot, write, writers).await;
     }
     assert_eq!(entry(&db, id(BEN, 2)), (false, false));
-    let rows = crate::database::tests::sync::sequence::data(&db, Audience::Store);
+    let rows = crate::test_support::data(&db, Audience::Store);
 
     reload_from_empty(&db, history()).await;
     assert_eq!(entry(&db, id(BEN, 2)), (true, true));
-    assert_eq!(crate::database::tests::sync::sequence::data(&db, Audience::Store), rows);
+    assert_eq!(crate::test_support::data(&db, Audience::Store), rows);
 
     land(&db, 6, insert(id(BEN, 4), 6, 5, 4), writers).await;
     assert_eq!(entry(&db, id(BEN, 2)), (false, false));
@@ -477,14 +475,14 @@ async fn a_claim_finishes_when_a_write_it_landed_lost_its_entry() {
     let (_store, db) = store().await;
     let alone = || Writers::new(BTreeMap::new());
     crate::write::tests::sql(&db, "INSERT INTO rows VALUES('1','a','b')").await.unwrap();
-    crate::database::tests::sync::sequence::publish_with(&db, u64::MAX, alone()).await.unwrap();
+    crate::test_support::publish_with(&db, u64::MAX, alone()).await.unwrap();
     crate::write::tests::sql(&db, "UPDATE rows SET b='c'").await.unwrap();
     crate::write::tests::sql(&db, "UPDATE rows SET b='d'").await.unwrap();
     let edits: Vec<WriteId> =
-        crate::write::tests::records(&db).iter().map(|record| record.header.position).collect();
+        crate::test_support::records(&db).iter().map(|record| record.header.position).collect();
     assert_eq!(edits.len(), 2);
 
-    crate::database::tests::sync::sequence::publish_with(&db, u64::MAX, alone()).await.unwrap();
+    crate::test_support::publish_with(&db, u64::MAX, alone()).await.unwrap();
     assert_eq!(entry(&db, edits[0]), (false, false));
     assert_eq!(entry(&db, edits[1]), (true, true));
     assert!(db.current_claim().await.unwrap().is_none());

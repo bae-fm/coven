@@ -1,5 +1,5 @@
+use crate::test_support::TestStore;
 use crate::test_utils::{notes_migrations, notes_tables};
-use crate::tests::TestStore;
 use coven_database_base::DbError;
 use coven_database_domains::Migration;
 use std::io::{Read, Seek, SeekFrom, Write};
@@ -228,7 +228,7 @@ async fn a_refused_upkeep_thread_fails_the_open_and_the_store_opens_again() {
             .await
             .err()
             .unwrap_or_else(|| panic!("the thread after {started} is refused"));
-        let error = crate::tests::database_error(error);
+        let error = crate::test_support::database_error(error);
         assert!(matches!(error, DbError::Thread(_)), "{error:?}");
         assert_eq!(notes_after_opening(&store).await, 1);
     }
@@ -328,7 +328,7 @@ async fn a_setting_sqlite_cannot_hold_fails_the_open() {
         .err()
         .unwrap();
     assert!(matches!(
-        crate::tests::database_error(error),
+        crate::test_support::database_error(error),
         DbError::SqliteSettingOutOfRange {
             setting: "busy_timeout",
             maximum,

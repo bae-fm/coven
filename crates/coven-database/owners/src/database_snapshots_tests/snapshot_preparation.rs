@@ -1,5 +1,5 @@
 use crate::database::tests::snapshots::snapshot_write::{author, frames, id, load_one};
-use crate::tests::TestStore;
+use crate::test_support::TestStore;
 use crate::write::tests::{notes, sql, NOTES};
 use coven_foundation::clock::HANG_GUARD;
 use coven_merge::Audience;

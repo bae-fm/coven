@@ -1,5 +1,5 @@
 use super::*;
-use crate::tests::TestStore;
+use crate::test_support::{sync_functions, TestStore};
 use coven_database_base::internal_schema::{FOLLOWED, OUTSIDE_STORE_TABLES, READABLE};
 
 /// Each object of the readable objects and of `OUTSIDE_STORE_TABLES`, as
@@ -15,22 +15,6 @@ const OBJECTS: &str = "SELECT type,name,sql FROM sqlite_schema
 
 /// This device's id outside a store.
 const DEVICE: DeviceId = DeviceId(7);
-
-/// Computations that decode the facts the views pass and show every state
-/// as synced and every upload as queued: sync's own computations are in
-/// coven-sync, which this crate can't reach.
-pub(crate) fn sync_functions() -> coven_database_domains::SyncFunctions {
-    coven_database_domains::SyncFunctions::new::<crate::database::tests::sync::sync_facts::Record>(
-        |_facts| {
-            Ok(coven_database_domains::SyncStateRow {
-                state: "synced",
-                pending: None,
-                detail: serde_json::json!({}),
-            })
-        },
-        |_facts| Ok(coven_database_domains::UploadPhaseRow::Waiting("queued")),
-    )
-}
 
 /// A connection outside any store, with coven's readable objects made on it.
 fn outside_store() -> Connection {

@@ -1,6 +1,7 @@
 use crate::database::tests::snapshots::snapshot_write::stream;
-use crate::tests::TestStore;
-use crate::write::tests::{count, records, sql};
+use crate::test_support::records;
+use crate::test_support::TestStore;
+use crate::write::tests::{count, sql};
 use crate::StoreDatabase;
 use coven_database_base::DbError;
 use coven_database_base::{RowIdentity, SyncedTable};
@@ -52,7 +53,7 @@ pub(crate) const ANA: u8 = 1;
 pub(crate) const BEN: u8 = 2;
 
 pub(crate) fn member(seed: u8) -> MemberId {
-    crate::tests::member(seed)
+    crate::test_support::member(seed)
 }
 
 /// Deliver every write `from` has queued that `to` has not applied.
@@ -689,7 +690,7 @@ async fn actions_on_rows_nobody_owns_match_with_generated_columns() {
     use crate::database::tests::sync::judge::{
         album_kept, generated_tables, verdict, ALBUM_GONE, GENERATED,
     };
-    use crate::tests::store_row;
+    use crate::test_support::store_row;
     for statement in ALBUM_GONE {
         let pair = Pair::with(generated_tables(false), GENERATED).await;
         sql(
@@ -723,7 +724,7 @@ async fn actions_on_rows_nobody_owns_match_with_generated_columns() {
 #[tokio::test]
 async fn a_derived_change_the_schema_doesnt_make_refuses_the_authors_write() {
     use crate::database::tests::sync::judge::{album_kept, generated_tables, GENERATED};
-    use crate::tests::store_row;
+    use crate::test_support::store_row;
     let pair = Pair::with(generated_tables(false), GENERATED).await;
     sql(
         &pair.ben,
@@ -757,7 +758,7 @@ async fn a_derived_change_the_schema_doesnt_make_refuses_the_authors_write() {
 /// reading back whole records staged from it: it keeps only their kept forms.
 #[tokio::test]
 async fn the_author_judges_its_write_without_reading_it_back() {
-    let store = crate::tests::TestStore::new();
+    let store = crate::test_support::TestStore::new();
     let db = store.schema(crate::write::tests::notes(), crate::write::tests::NOTES).await.unwrap();
     crate::write::tests::sql(
         &db,
@@ -787,7 +788,7 @@ async fn the_author_judges_its_write_without_reading_it_back() {
 #[tokio::test]
 async fn a_record_naming_a_generated_column_is_refused() {
     use crate::database::tests::sync::judge::{generated_tables, GENERATED};
-    use crate::tests::store_row;
+    use crate::test_support::store_row;
     use coven_format::value::Value;
     use coven_format::write::WriteRecord;
     use coven_merge::{ColumnValue, Operation};

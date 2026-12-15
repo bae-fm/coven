@@ -1,6 +1,6 @@
 use crate::{
+    test_support::{database_error, TestStore},
     test_utils::{notes_migrations, notes_tables},
-    tests::{database_error, TestStore},
 };
 use coven_database_base::*;
 use coven_database_domains::*;
@@ -555,7 +555,7 @@ async fn nonprimary_reference_migration_preserves_the_previous_database() {
     )
     .await
     .unwrap();
-    let before = crate::tests::contents(&db);
+    let before = crate::test_support::contents(&db);
     db.close().await.unwrap();
     let error = store.builder(tables(), vec![Migration::addition(1, "schema", INITIAL), Migration::breaking(2, "nonprimary", "CREATE TABLE rebuilt(id TEXT NOT NULL PRIMARY KEY,parent TEXT REFERENCES parents(code)); INSERT INTO rebuilt SELECT * FROM children; DROP TABLE children; ALTER TABLE rebuilt RENAME TO children", coven_database_base::OldWrites::Drop, tables())]).open().await.err().expect("invalid target refused");
     assert!(matches!(
@@ -564,7 +564,7 @@ async fn nonprimary_reference_migration_preserves_the_previous_database() {
     ));
     let db = store.schema(tables(), INITIAL).await.unwrap();
     assert_eq!(db.schema_version().await.unwrap(), 1);
-    assert_eq!(crate::tests::contents(&db), before);
+    assert_eq!(crate::test_support::contents(&db), before);
     db.close().await.unwrap();
 }
 

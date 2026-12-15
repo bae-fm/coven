@@ -1,5 +1,6 @@
-use crate::tests::TestStore;
-use crate::write::tests::{notes, records, sql, NOTES};
+use crate::test_support::records;
+use crate::test_support::TestStore;
+use crate::write::tests::{notes, sql, NOTES};
 use coven_database_base::sqlite::StoreSql;
 
 use coven_database_base::store_call::StoreCall;
@@ -257,13 +258,13 @@ async fn forged_roles_refuse_without_consumption_or_partial_rows() {
             5 => record.header.timestamp = history[0].header.timestamp,
             _ => unreachable!(),
         }
-        let before = crate::tests::contents(&receiver);
+        let before = crate::test_support::contents(&receiver);
         let error = receiver.receive(record.into()).await.unwrap_err();
         assert!(
             matches!(error, DbError::WriteFormat(_) | DbError::InvalidWrite { .. }),
             "{forgery}: {error:?}"
         );
-        assert_eq!(crate::tests::contents(&receiver), before, "{forgery}");
+        assert_eq!(crate::test_support::contents(&receiver), before, "{forgery}");
         receiver.close().await.unwrap();
     }
     author.close().await.unwrap();
@@ -374,12 +375,12 @@ async fn old_incarnation_setters_and_nonexistent_rows_refuse_before_consumption(
         match damage {
             0 => source.change.write = history[0].header.position,
             1 => source.change.write = history[1].header.position,
-            2 => source.change.row.key = crate::tests::text_key("absent"),
+            2 => source.change.row.key = crate::test_support::text_key("absent"),
             _ => unreachable!(),
         }
-        let before = crate::tests::contents(&target);
+        let before = crate::test_support::contents(&target);
         assert!(target.receive(record.into()).await.is_err(), "damage {damage}");
-        assert_eq!(crate::tests::contents(&target), before);
+        assert_eq!(crate::test_support::contents(&target), before);
     }
     for db in [db, target] {
         db.close().await.unwrap();
@@ -490,10 +491,10 @@ async fn covered_source_streams_authenticate_atomically_and_refuse_conflicting_c
     skipped.parts = vec![coven_database_domains::DownloadedPartStream::Skipped];
     skipped.authorship.hashers = vec![None];
     target.receive_stream(skipped, || Ok(())).await.unwrap();
-    let before = crate::tests::contents(&target);
+    let before = crate::test_support::contents(&target);
     let stream = || crate::database::tests::snapshots::snapshot_write::stream(&writes[0]);
     assert!(target.retain_write_sources(stream(), || Err(DbError::DamagedDatabase)).await.is_err());
-    assert_eq!(crate::tests::contents(&target), before);
+    assert_eq!(crate::test_support::contents(&target), before);
     assert_eq!(target.retain_write_sources(stream(), || Ok(())).await.unwrap(), ());
     assert_eq!(crate::write::tests::count(&target, "notes"), 0);
     target.inspect_writer(|db, _| {
@@ -506,7 +507,7 @@ async fn covered_source_streams_authenticate_atomically_and_refuse_conflicting_c
             .unwrap();
         assert_eq!(unknown, 2);
     });
-    let retained = crate::tests::contents(&target);
+    let retained = crate::test_support::contents(&target);
     // A copy naming another row of the part is kept as a further record: a
     // part may hold fewer records than its write made, so a held part proves
     // no row absent, and a copy's rows answer to its part's signed root.
@@ -537,7 +538,7 @@ async fn covered_source_streams_authenticate_atomically_and_refuse_conflicting_c
             )
             .await
             .is_err());
-        assert_eq!(crate::tests::contents(&target), retained);
+        assert_eq!(crate::test_support::contents(&target), retained);
     }
     for db in [source, target] {
         db.close().await.unwrap();

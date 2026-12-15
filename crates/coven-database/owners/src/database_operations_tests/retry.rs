@@ -1,4 +1,4 @@
-use crate::tests::TestStore;
+use crate::test_support::TestStore;
 use crate::write::tests::file_write::{local_count, open, stage};
 use crate::FileDatabase;
 use coven_crypto::SecretBytes;
@@ -90,7 +90,7 @@ async fn an_operation_wait_ends_with_its_condition() {
 
 #[tokio::test]
 async fn an_upload_failure_records_its_wait_and_pending_record_and_completion_removes_both() {
-    use crate::database::tests::operations::pending::{missing, Record, Subject};
+    use crate::test_support::pending::{missing, Record, Subject};
     let store = TestStore::new();
     let db = open(&store, Provenance::AppProvided).await;
     let owner = FileDatabase::new(db.clone());
@@ -152,7 +152,7 @@ async fn the_pause_setting_and_queue_survive_reopening() {
 /// again for that subject's row, and leaves another subject's row alone.
 #[tokio::test]
 async fn the_follow_of_a_wait_ignores_the_waits_of_other_subjects() {
-    use crate::tests::next;
+    use crate::test_support::next;
     let store = TestStore::new();
     let db = store.builder(vec![], vec![]).open().await.unwrap();
     let mut join = db.subscribe_retry_wait(RetrySubject::Join);

@@ -2,9 +2,10 @@
 //! can't see could take them out (§9.3). Each test compares the device that
 //! made the write with a device that receives it and judges every row in full.
 
-use crate::tests::TestStore;
+use crate::test_support::records;
+use crate::test_support::TestStore;
 use crate::write::tests::author_judgement::{deliver, Pair};
-use crate::write::tests::{count, records};
+use crate::write::tests::count;
 use crate::StoreDatabase;
 use coven_database_base::{ApplyOutcome, OldWrites, RowIdentity, SyncedTable};
 use coven_database_domains::Migration;

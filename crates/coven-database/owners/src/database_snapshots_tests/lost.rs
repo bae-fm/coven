@@ -3,8 +3,9 @@
 /// old names with its original cause and setters.
 mod dropped_schema {
     use crate::database::tests::snapshots::snapshot_write::assert_loaded_losses;
-    use crate::tests::TestStore;
-    use crate::write::tests::{count, records, sql};
+    use crate::test_support::records;
+    use crate::test_support::TestStore;
+    use crate::write::tests::{count, sql};
     use crate::StoreDatabase;
     use coven_database_base::{Lost, Replacement, RowIdentity};
     use coven_database_base::{LostValue, SyncedTable};
@@ -277,7 +278,7 @@ mod dropped_schema {
         let row = circle_row();
         db.receive(row.into()).await.unwrap();
         let circle = coven_foundation::id_source::CircleId(uuid::Uuid::from_u128(1));
-        crate::tests::delete_circle(&db, circle).await.unwrap();
+        crate::test_support::delete_circle(&db, circle).await.unwrap();
         let hidden = db.lost_values().await.unwrap();
         assert_eq!(hidden.len(), 1);
         db.close().await.unwrap();

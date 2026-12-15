@@ -1,5 +1,5 @@
+use crate::test_support::{next_result, Gate, TestStore};
 use crate::test_utils::{notes_migrations, notes_tables, LiveSql};
-use crate::tests::{next_result, Gate, TestStore};
 use coven_database_base::{DbError, LiveQuery, WaitedCount};
 use coven_foundation::clock::HANG_GUARD;
 use std::sync::atomic::{AtomicUsize, Ordering};

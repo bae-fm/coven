@@ -1,5 +1,5 @@
 use super::*;
-use crate::tests::TestStore;
+use crate::test_support::TestStore;
 use crate::write::tests::file_write::{local_count, open};
 use coven_database_base::Provenance;
 
@@ -190,7 +190,7 @@ async fn reopen_waits_for_a_copy_reservation_after_its_database_owner_drops() {
     drop(owner);
     let waits = store.when_open_waits();
     let mut reopen = Box::pin(open(&store, Provenance::UserProvided));
-    crate::tests::until_waiting(&mut reopen, waits).await;
+    crate::test_support::until_waiting(&mut reopen, waits).await;
     assert!(temporary.exists(), "the call is still writing");
     drop(reservation);
     let reopened = reopen.await;

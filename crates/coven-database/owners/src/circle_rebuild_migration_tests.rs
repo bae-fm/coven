@@ -2,7 +2,7 @@ use super::*;
 use crate::database::circle_rebuild::tests::{garden, rebuild_folder, reload_into};
 use crate::database::tests::snapshots::raise_capture::connect;
 use crate::database::tests::snapshots::snapshot_write::SnapshotFrames;
-use crate::tests::TestStore;
+use crate::test_support::TestStore;
 use coven_database_base::{OldWrites, RowIdentity, SyncedTable};
 use coven_database_domains::Migration;
 use coven_foundation::files::StoreDirAccess;
@@ -59,7 +59,7 @@ async fn count_queue(db: &StoreDatabase) {
 }
 
 fn records_of(db: &StoreDatabase) -> Vec<WriteRecord> {
-    crate::write::tests::records(db)
+    crate::test_support::records(db)
 }
 
 fn garden_pin(position: u32, title: &str, note: &str) -> String {
@@ -273,7 +273,7 @@ async fn read_forward(
                     author: state
                         .devices
                         .get(&device)
-                        .map_or(crate::tests::member(1), |d| d.member),
+                        .map_or(crate::test_support::member(1), |d| d.member),
                     after: slot.get() - 1,
                 },
                 content: coven_database_domains::SlotContent::Writes {
@@ -311,10 +311,7 @@ async fn rebuild_through_applied(app: &StoreDatabase, holder: &Holder) -> Rebuil
     )
     .await;
     assert_eq!(reload.target, holder.applied);
-    rebuild
-        .load::<crate::database::tests::operations::pending::Record, _>(reload, holder.applied)
-        .await
-        .unwrap();
+    rebuild.load::<crate::test_support::pending::Record, _>(reload, holder.applied).await.unwrap();
     rebuild
 }
 
@@ -391,10 +388,7 @@ async fn a_rebuilt_circle_is_the_circle_of_a_device_that_held_it_and_migrated(
     rebuild.migrate(marker.header.clone()).await.unwrap();
     let forward = read_forward(&holder, holder.applied, &next).await;
     let target = forward.target;
-    rebuild
-        .load::<crate::database::tests::operations::pending::Record, _>(forward, target)
-        .await
-        .unwrap();
+    rebuild.load::<crate::test_support::pending::Record, _>(forward, target).await.unwrap();
     let scratch = rebuild.database.as_ref().unwrap();
     for audience in [Audience::Circle(garden()), Audience::Store] {
         let rebuilt = body_of(&counted_frames(scratch, audience.clone()).await);
@@ -402,8 +396,8 @@ async fn a_rebuilt_circle_is_the_circle_of_a_device_that_held_it_and_migrated(
         assert_eq!(rebuilt.0, held.0, "{audience}: covered slot");
         assert_eq!(rebuilt.1, held.1, "{audience}: records");
     }
-    let pins = crate::tests::contents(scratch)["pins"].clone();
-    assert_eq!(pins, crate::tests::contents(&holder.db)["pins"]);
+    let pins = crate::test_support::contents(scratch)["pins"].clone();
+    assert_eq!(pins, crate::test_support::contents(&holder.db)["pins"]);
     assert!(format!("{pins:?}").contains("alpha two"), "the fill read the store's note: {pins:?}");
     let held = body_of(&counted_frames(&holder.db, Audience::Circle(garden())).await).1;
     assert_eq!(
@@ -435,7 +429,7 @@ async fn a_rebuilt_circle_is_the_circle_of_a_device_that_held_it_and_converted_o
 
 fn open_error(error: RebuildError) -> coven_database_base::DbError {
     match error {
-        RebuildError::Open(error) => crate::tests::database_error(error),
+        RebuildError::Open(error) => crate::test_support::database_error(error),
         other => panic!("expected an open error, found {other:?}"),
     }
 }
@@ -523,10 +517,7 @@ async fn a_header_the_rebuilds_store_cannot_make_is_refused_before_any_statement
     let mut rebuild = rebuild_through_applied(&app, &holder).await;
     let early = read_forward(&holder, holder.applied, &holder.late[..2]).await;
     let target = early.target;
-    rebuild
-        .load::<crate::database::tests::operations::pending::Record, _>(early, target)
-        .await
-        .unwrap();
+    rebuild.load::<crate::test_support::pending::Record, _>(early, target).await.unwrap();
     match open_error(rebuild.migrate(good).await.unwrap_err()) {
         coven_database_base::DbError::RebuildHeader { reason } => {
             assert_eq!(reason, "it did not read through the slot the store has applied");
@@ -569,10 +560,7 @@ async fn rebuilt_to_the_end(
     rebuild.migrate(marker.header.clone()).await.unwrap();
     let forward = read_forward(holder, holder.applied, next).await;
     let target = forward.target;
-    rebuild
-        .load::<crate::database::tests::operations::pending::Record, _>(forward, target)
-        .await
-        .unwrap();
+    rebuild.load::<crate::test_support::pending::Record, _>(forward, target).await.unwrap();
     rebuild
 }
 
@@ -608,18 +596,18 @@ async fn an_exported_circle_loads_as_the_circle_of_the_holder_and_the_rebuild_is
             .await
             .unwrap();
     let state = holder.db.store_state().await.unwrap();
-    app.load_snapshots::<crate::database::tests::operations::pending::Record, std::io::Empty>(
+    app.load_snapshots::<crate::test_support::pending::Record, std::io::Empty>(
         coven_database_domains::SnapshotReload {
             snapshots: vec![
                 coven_database_domains::SnapshotSource::Stored {
                     id: store_id,
                     input: store_staging,
-                    author: crate::tests::member(1),
+                    author: crate::test_support::member(1),
                 },
                 coven_database_domains::SnapshotSource::Stored {
                     id: circle_snapshot_id(&holder),
                     input: staging,
-                    author: crate::tests::member(1),
+                    author: crate::test_support::member(1),
                 },
             ],
             slots: vec![],

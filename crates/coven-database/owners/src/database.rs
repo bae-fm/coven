@@ -4,11 +4,11 @@
 
 use coven_database_base::store_call::StoreCall;
 use coven_database_domains::StagedFiles;
-#[cfg(test)]
+#[cfg(any(test, feature = "test-utils"))]
 use coven_foundation::locks::lock_unpoisoned;
 use coven_foundation::locks::{read_unpoisoned, write_unpoisoned};
 use coven_foundation::task::{blocking_completing, CarriesBug};
-#[cfg(test)]
+#[cfg(any(test, feature = "test-utils"))]
 use std::sync::Mutex;
 use std::sync::{Arc, RwLock};
 
@@ -168,12 +168,12 @@ pub struct WriterParts {
     file_tasks: Arc<tokio::sync::RwLock<()>>,
     /// Told when a close finds a call holding the open store and waits for
     /// it to end.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-utils"))]
     close_waits: Arc<Mutex<Option<tokio::sync::oneshot::Sender<()>>>>,
     /// The removals of snapshot stagings their callers abandoned, for a test
     /// to wait on.
-    #[cfg(test)]
-    abandoned_stagings: Arc<Mutex<Vec<tests::hooks::StagingRemoval>>>,
+    #[cfg(any(test, feature = "test-utils"))]
+    abandoned_stagings: Arc<Mutex<Vec<test_hooks::StagingRemoval>>>,
 }
 
 /// The writer's open store.
@@ -208,11 +208,11 @@ pub struct DatabaseInner {
     facts: coven_database_domains::memory_facts::ProcessFacts,
     /// Runs where released files' bytes are about to go, after the writer is
     /// free, so a test can stall that disk work.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-utils"))]
     removal_gate: Mutex<Option<Arc<dyn Fn() + Send + Sync>>>,
     /// Runs where a write's staged files have been flushed, before its
     /// commit, so a test can see the order or fail the flush.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-utils"))]
     flush_hook: Mutex<Option<coven_foundation::files::FlushHook>>,
     /// Fail this many coming `end_retry_waits` transactions with a disk
     /// error, so a test can show that a failed end leaves every wait.
@@ -243,7 +243,7 @@ pub struct DatabaseAccess<L> {
     /// Runs once, where the next read of a file on this device only has
     /// found where its bytes are and is about to open them, so a test can
     /// commit between the two.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-utils"))]
     local_open_gate: Mutex<Option<Box<dyn FnOnce() + Send>>>,
 }
 
@@ -333,7 +333,7 @@ impl<L> DatabaseAccess<L> {
             Ok(found) => found,
             Err(elsewhere) => return Ok(elsewhere),
         };
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-utils"))]
         if let Some(gate) = lock_unpoisoned(&self.local_open_gate).take() {
             gate();
         }
@@ -462,7 +462,7 @@ impl DatabaseInner {
     /// Remove what `chosen` names, after the writer that chose it is
     /// released (§21.2, Appendix C.3).
     fn remove_chosen(&self, chosen: coven_database_domains::file_removals::Chosen) -> Vec<DbError> {
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-utils"))]
         {
             let gate = lock_unpoisoned(&self.removal_gate).clone();
             if let Some(gate) = gate {
@@ -864,7 +864,7 @@ impl StoreDatabase {
                     bugs,
                     coven_database_base::commit_task::bind(move || {
                         let _file_tasks = file_tasks;
-                        #[cfg(test)]
+                        #[cfg(any(test, feature = "test-utils"))]
                         database.tell_close_wait();
                         let mut slot = write_unpoisoned(&database.inner);
                         let Some(inner) = slot.take() else {
@@ -928,6 +928,10 @@ impl StoreDatabase<ReadOnly> {
         )
     }
 }
+
+#[cfg(any(test, feature = "test-utils"))]
+#[path = "database_test_hooks.rs"]
+mod test_hooks;
 
 #[cfg(test)]
 #[path = "database_tests.rs"]

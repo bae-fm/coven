@@ -721,9 +721,10 @@ async fn cascade_delete_old_matches_the_model() {
 }
 
 async fn cascade_delete(mut observed: impl FnMut(&StoreDatabase, &WriteRecord)) {
-    use crate::tests::TestStore;
+    use crate::test_support::records;
+    use crate::test_support::TestStore;
     use crate::write::tests::author_judgement::deliver;
-    use crate::write::tests::{records, sql};
+    use crate::write::tests::sql;
     use coven_database_base::{RowIdentity, SyncedTable};
     use coven_foundation::id_source::SequentialIds;
     const SCHEMA: &str = "CREATE TABLE tracks(id TEXT NOT NULL PRIMARY KEY);
@@ -758,7 +759,7 @@ CREATE TABLE reviews(id TEXT NOT NULL PRIMARY KEY, track TEXT REFERENCES tracks(
     assert_eq!(shown, None);
     sql(ben, "DELETE FROM tracks").await.unwrap();
     let genuine = records(ben).pop().unwrap();
-    let review = crate::tests::store_row("reviews", "r");
+    let review = crate::test_support::store_row("reviews", "r");
     let change = genuine.parts[0].rows.iter().find(|change| change.row == review).unwrap();
     let text = |s: &str| Value::Text(s.into());
     assert_eq!(

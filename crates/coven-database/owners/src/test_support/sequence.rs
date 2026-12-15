@@ -7,7 +7,7 @@ use coven_format::write::WriteRecord;
 use coven_merge::slot;
 use std::io::Cursor;
 
-pub(crate) fn stream(write: DownloadedWrite) -> DownloadedWriteStream<Cursor<Vec<u8>>> {
+pub fn stream(write: DownloadedWrite) -> DownloadedWriteStream<Cursor<Vec<u8>>> {
     use coven_format::{
         dismissal::WriteFrame,
         merge_fields::encode_write_frame,
@@ -62,23 +62,23 @@ pub(crate) fn stream(write: DownloadedWrite) -> DownloadedWriteStream<Cursor<Vec
     DownloadedWriteStream { header, parts, signer: crate::test_utils::signer(), authorship }
 }
 
-pub(crate) async fn publish(db: &StoreDatabase) -> Result<(), DbError> {
+pub async fn publish(db: &StoreDatabase) -> Result<(), DbError> {
     publish_through(db, u64::MAX).await
 }
 
-pub(crate) async fn publish_through(db: &StoreDatabase, through: u64) -> Result<(), DbError> {
+pub async fn publish_through(db: &StoreDatabase, through: u64) -> Result<(), DbError> {
     publish_with(db, through, crate::test_utils::idle_writers()).await
 }
 
 /// Claim, land and finish this device's queued writes numbered through
 /// `through` as the next slot, with `writers` the other devices that can
 /// still write.
-pub(crate) async fn publish_with(
+pub async fn publish_with(
     db: &StoreDatabase,
     through: u64,
     writers: coven_database_domains::Writers,
 ) -> Result<(), DbError> {
-    let records: Vec<_> = crate::write::tests::records(db)
+    let records: Vec<_> = crate::test_support::records(db)
         .into_iter()
         .filter(|r| r.header.position.number <= through)
         .collect();
@@ -88,7 +88,7 @@ pub(crate) async fn publish_with(
     let through = records.last().unwrap().header.position.number;
     let applied = db.applied_slot().await?;
     let path = coven_format::path::ObjectPath::slot(
-        crate::tests::store_id(),
+        crate::test_support::store_id(),
         (applied + 1).try_into().unwrap(),
     );
     let bytes = records.iter().flat_map(plaintext).collect::<Vec<_>>();
@@ -120,9 +120,10 @@ pub(crate) async fn publish_with(
     }
     let device = records[0].header.position.device;
     let state = db.store_state().await.unwrap();
-    let author = state.devices.get(&device).map_or_else(|| crate::tests::member(1), |d| d.member);
+    let author =
+        state.devices.get(&device).map_or_else(|| crate::test_support::member(1), |d| d.member);
     let outcome = db
-        .apply_slot::<crate::database::tests::operations::pending::Record, _, _>(
+        .apply_slot::<crate::test_support::pending::Record, _, _>(
             coven_database_domains::IncomingSlot {
                 digest: [0x31; 32],
                 slot: slot(applied + 1),
@@ -145,11 +146,12 @@ pub(crate) async fn publish_with(
     db.finish_claim(None).await
 }
 
+#[doc(hidden)]
 impl StoreDatabase {
-    pub(crate) async fn receive(&self, write: DownloadedWrite) -> Result<ApplyOutcome, DbError> {
+    pub async fn receive(&self, write: DownloadedWrite) -> Result<ApplyOutcome, DbError> {
         self.receive_stream(stream(write), || Ok(())).await
     }
-    pub(crate) async fn receive_stream<R, F>(
+    pub async fn receive_stream<R, F>(
         &self,
         write: DownloadedWriteStream<R>,
         authenticate: F,
@@ -173,8 +175,8 @@ impl StoreDatabase {
         };
         let state = self.store_state().await.unwrap();
         let author =
-            state.devices.get(&device).map_or_else(|| crate::tests::member(1), |d| d.member);
-        self.apply_slot::<crate::database::tests::operations::pending::Record, _, _>(
+            state.devices.get(&device).map_or_else(|| crate::test_support::member(1), |d| d.member);
+        self.apply_slot::<crate::test_support::pending::Record, _, _>(
             coven_database_domains::IncomingSlot {
                 digest: [0x31; 32],
                 slot,
@@ -196,15 +198,16 @@ impl StoreDatabase {
     }
 }
 
-pub(crate) fn plaintext(record: &WriteRecord) -> Vec<u8> {
+pub fn plaintext(record: &WriteRecord) -> Vec<u8> {
     let encoder = coven_format::write_stream::WriteEncoder::new(record).unwrap();
     let mut bytes = vec![0; encoder.plaintext_length() as usize];
     encoder.encode_plaintext(&mut bytes).unwrap();
     bytes
 }
 
+#[doc(hidden)]
 impl StoreDatabase {
-    pub(crate) async fn admin_fixture(
+    pub async fn admin_fixture(
         &self,
         change: coven_format::admin::StoreChange,
         state: coven_database_base::StoreState,
@@ -213,14 +216,14 @@ impl StoreDatabase {
         let applied = self.applied_slot().await?;
         let slot =
             boundary.as_ref().map_or(slot(applied + 1), coven_database_base::Boundary::entry);
-        self.apply_slot::<crate::database::tests::operations::pending::Record, std::io::Empty, _>(
+        self.apply_slot::<crate::test_support::pending::Record, std::io::Empty, _>(
             coven_database_domains::IncomingSlot {
                 digest: [0x31; 32],
                 slot,
                 header: coven_format::sequence::SlotHeader {
                     device: coven_foundation::id_source::DeviceId(99),
                     claim: slot.get(),
-                    author: crate::tests::member(1),
+                    author: crate::test_support::member(1),
                     after: slot.get() - 1,
                 },
                 content: coven_database_domains::SlotContent::Admin {
@@ -247,13 +250,13 @@ fn admin_original(
     change: &coven_format::admin::StoreChange,
 ) -> coven_format::floor::OriginalSlot {
     let path = coven_format::path::ObjectPath::slot(
-        crate::tests::store_id(),
+        crate::test_support::store_id(),
         slot.get().try_into().unwrap(),
     );
     let header = coven_format::sequence::SlotHeader {
         device: coven_foundation::id_source::DeviceId(99),
         claim: slot.get(),
-        author: crate::tests::member(1),
+        author: crate::test_support::member(1),
         after: slot.get() - 1,
     };
     // Boundary tests inject the checked policy result directly. Keep the real
@@ -276,7 +279,7 @@ fn admin_original(
     coven_format::floor::OriginalSlot { slot, object }
 }
 
-pub(crate) async fn delete_circle(
+pub async fn delete_circle(
     db: &StoreDatabase,
     circle: coven_foundation::id_source::CircleId,
 ) -> Result<Slot, DbError> {
@@ -291,7 +294,7 @@ pub(crate) async fn delete_circle(
     Ok(slot)
 }
 
-pub(crate) async fn remove_device(
+pub async fn remove_device(
     db: &StoreDatabase,
     device: coven_foundation::id_source::DeviceId,
 ) -> Slot {
@@ -306,7 +309,7 @@ pub(crate) async fn remove_device(
     slot
 }
 
-pub(crate) fn data(
+pub fn data(
     db: &StoreDatabase,
     audience: coven_merge::Audience,
 ) -> (Vec<coven_merge::RowState<coven_format::value::Value>>, Vec<coven_format::loss::Loss>) {
@@ -321,7 +324,7 @@ pub(crate) fn data(
 }
 
 /// A reload of `snapshots`, each staged from its plaintext first (§16.2).
-pub(crate) async fn reload<R: std::io::Read, W>(
+pub async fn reload<R: std::io::Read, W>(
     db: &StoreDatabase,
     snapshots: Vec<(
         coven_format::admin::SnapshotId,
@@ -381,7 +384,7 @@ pub(crate) async fn reload<R: std::io::Read, W>(
                     author: state
                         .devices
                         .get(&device)
-                        .map_or(crate::tests::member(1), |d| d.member),
+                        .map_or(crate::test_support::member(1), |d| d.member),
                     after: slot.get() - 1,
                 },
                 content: coven_database_domains::SlotContent::Writes {

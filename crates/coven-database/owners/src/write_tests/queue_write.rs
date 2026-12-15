@@ -1,5 +1,6 @@
-use crate::tests::TestStore;
-use crate::write::tests::{count, notes, records, sql, NOTES};
+use crate::test_support::records;
+use crate::test_support::TestStore;
+use crate::write::tests::{count, notes, sql, NOTES};
 
 #[tokio::test]
 async fn queued_value_errors_preserve_full_width_lengths() {

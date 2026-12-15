@@ -1,5 +1,6 @@
-use crate::tests::TestStore;
-use crate::write::tests::{records, sql};
+use crate::test_support::records;
+use crate::test_support::TestStore;
+use crate::write::tests::sql;
 use coven_database_base::{RowIdentity, SyncedTable};
 use coven_format::{merge_fields, value::Value};
 use coven_merge::{Operation, WriteId};
@@ -26,7 +27,7 @@ async fn a_lost_composite_key_cell_keeps_the_parent_its_own_write_named() {
         device,
     )
     .unwrap();
-    crate::tests::publish_through(&db, records[0].header.position.number).await.unwrap();
+    crate::test_support::publish_through(&db, records[0].header.position.number).await.unwrap();
     incoming.header.read_through = 1;
     let Operation::Update(columns) = &mut incoming.parts[0].rows[0].change.operation else {
         panic!("update")
@@ -99,7 +100,7 @@ async fn keys_read_together_match_keys_read_one_by_one() {
     other.row.audience = Audience::Store;
     let Operation::Insert(columns) = &mut other.change.operation else { panic!("insert") };
     columns.get_mut("audience").unwrap().value = Value::Text("store".into());
-    crate::tests::remote_write(&db, other).await;
+    crate::test_support::remote_write(&db, other).await;
     db.inspect_writer_schema(|db, call, schema| {
         let mut keys: Vec<(String, Vec<u8>)> =
             db.query("SELECT DISTINCT table_name,key FROM _coven_rows", [], |r| {

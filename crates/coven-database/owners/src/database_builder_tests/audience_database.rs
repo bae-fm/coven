@@ -1,6 +1,6 @@
 use crate::database::tests::snapshots::raise_capture::connect;
-use crate::tests::database_error;
-use crate::tests::TestStore;
+use crate::test_support::database_error;
+use crate::test_support::TestStore;
 use crate::write::tests::sql;
 use crate::StoreDatabase;
 use coven_database_base::{

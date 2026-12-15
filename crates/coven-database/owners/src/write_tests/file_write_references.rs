@@ -3,11 +3,11 @@
 //! file other devices' writes leave with no reference goes in this device's
 //! next write.
 
-use crate::tests::TestStore;
+use crate::test_support::records;
+use crate::test_support::TestStore;
 use crate::write::tests::file_write::{
     complete_uploads, has_record, local_count, namespaces, open, stage, tables, SCHEMA,
 };
-use crate::write::tests::records;
 use crate::StoreDatabase;
 use coven_database_base::{DbError, Provenance};
 use coven_database_domains::Migration;
@@ -32,7 +32,7 @@ fn candidates(db: &StoreDatabase) -> i64 {
 async fn share(from: &StoreDatabase, to: &StoreDatabase) -> Vec<coven_format::write::WriteRecord> {
     let mut shared = Vec::new();
     for record in records(from) {
-        crate::tests::publish_through(from, record.header.position.number).await.unwrap();
+        crate::test_support::publish_through(from, record.header.position.number).await.unwrap();
         to.receive(record.clone().into()).await.unwrap();
         shared.push(record);
     }

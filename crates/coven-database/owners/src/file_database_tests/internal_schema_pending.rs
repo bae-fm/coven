@@ -1,4 +1,4 @@
-use crate::tests::TestStore;
+use crate::test_support::TestStore;
 use crate::write::tests::file_write::{namespaces, tables, SCHEMA};
 use crate::{FileDatabase, StoreDatabase};
 use coven_database_base::{BuildId, DbError, FileWork, MoveId, PendingValue, Provenance};
@@ -238,7 +238,7 @@ async fn coven_refuses_a_pending_trigger_that_could_break_its_rules() {
             .await
             .err()
             .expect("coven refuses the trigger");
-        let error = crate::tests::database_error(error);
+        let error = crate::test_support::database_error(error);
         assert_eq!(error.to_string(), expected.to_string(), "{trigger}");
     }
     let store = TestStore::new();

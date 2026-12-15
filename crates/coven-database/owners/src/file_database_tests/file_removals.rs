@@ -1,5 +1,5 @@
 use crate::read::tests::AppError;
-use crate::tests::TestStore;
+use crate::test_support::TestStore;
 use crate::write::tests::file_write::{
     local_count, namespaces, open, owned_paths, stage, tables, SCHEMA,
 };
@@ -98,7 +98,11 @@ fn process_crashes_keep_every_unclaimed_file_recorded_and_reopen_removes_it() {
         let original = owned_paths(&store).remove(0);
         runtime.block_on(db.close()).unwrap();
         let output = std::process::Command::new(std::env::current_exe().unwrap())
-            .args(["--exact", "database::file_database::tests::file_removals::crashing_file_writer", "--nocapture"])
+            .args([
+                "--exact",
+                "database::file_database::tests::file_removals::crashing_file_writer",
+                "--nocapture",
+            ])
             .env("COVEN_FILE_CRASH_PATH", store.database_path())
             .env("COVEN_FILE_CRASH_STORE", store.id().to_string())
             .env("COVEN_FILE_CRASH_PHASE", phase)
@@ -243,7 +247,7 @@ async fn a_downloaded_reference_change_keeps_the_queued_copy_until_upload() {
     let db = open(&store, Provenance::AppProvided).await;
     let peer = open(&other, Provenance::AppProvided).await;
     let file = stage(&db, b"original".to_vec(), true).await.unwrap();
-    for record in crate::write::tests::records(&db) {
+    for record in crate::test_support::records(&db) {
         db.receive(record.clone().into()).await.unwrap();
         peer.receive(record.into()).await.unwrap();
     }
@@ -254,7 +258,7 @@ async fn a_downloaded_reference_change_keeps_the_queued_copy_until_upload() {
     .await
     .unwrap();
     let upload = FileDatabase::new(db.clone()).uploads().await.unwrap().remove(0);
-    db.receive(crate::write::tests::records(&peer).remove(0).into()).await.unwrap();
+    db.receive(crate::test_support::records(&peer).remove(0).into()).await.unwrap();
     assert!(!crate::write::tests::file_write::has_record(&db, file));
     // No file waits for the upload, which still owns its source.
     assert!(FileDatabase::new(db.clone()).uploads().await.unwrap().is_empty());
@@ -265,9 +269,9 @@ async fn a_downloaded_reference_change_keeps_the_queued_copy_until_upload() {
         .await
         .unwrap()
         .is_some());
-    let writes = crate::write::tests::records(&db).len();
+    let writes = crate::test_support::records(&db).len();
     complete(&db).await.unwrap();
-    assert_eq!(crate::write::tests::records(&db).len(), writes);
+    assert_eq!(crate::test_support::records(&db).len(), writes);
     db.test_past_every_reset().await;
     assert_eq!(local_count(&db, "_coven_device_files"), 0);
     assert_eq!(local_count(&db, "_coven_file_removals"), 0);

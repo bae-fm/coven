@@ -1,5 +1,5 @@
 use crate::{
-    tests::{database_error, TestStore},
+    test_support::{database_error, TestStore},
     *,
 };
 use coven_database_base::*;
@@ -183,7 +183,7 @@ async fn a_bulk_write_to_a_synced_table_is_refused() {
         .await
         .unwrap();
     crate::write::tests::sql(&db, "INSERT INTO notes VALUES('n1', 'Groceries')").await.unwrap();
-    let records = crate::write::tests::records(&db).len();
+    let records = crate::test_support::records(&db).len();
     bulk(&db, "INSERT INTO queue(position, track) SELECT 0, title FROM notes").await.unwrap();
     let error = bulk(&db, "INSERT INTO other VALUES(1); UPDATE notes SET title = 'Shopping'")
         .await
@@ -194,7 +194,7 @@ async fn a_bulk_write_to_a_synced_table_is_refused() {
     );
     assert_eq!(crate::write::tests::count(&db, "other"), 0);
     assert_eq!(crate::write::tests::count(&db, "queue"), 1);
-    assert_eq!(crate::write::tests::records(&db).len(), records);
+    assert_eq!(crate::test_support::records(&db).len(), records);
     db.close().await.unwrap();
 }
 

@@ -39,7 +39,7 @@ async fn rejects_schema_violation(
     for streamed in [false, true] {
         let store = TestStore::new();
         let db = store.schema(tables.clone(), schema).await.unwrap();
-        let before = crate::tests::data(&db, Audience::Store);
+        let before = crate::test_support::data(&db, Audience::Store);
         let result = if streamed {
             db.receive_stream(stream(&record), || Ok(())).await
         } else {
@@ -51,7 +51,7 @@ async fn rejects_schema_violation(
                 assert_eq!(count(&db, "_coven_writes"), 0);
                 assert_eq!(db.applied_slot().await.unwrap(), 0);
                 assert_eq!(count(&db, "_coven_rows"), 0);
-                assert_eq!(crate::tests::data(&db, Audience::Store), before);
+                assert_eq!(crate::test_support::data(&db, Audience::Store), before);
             }
             Err(error) => panic!("expected schema validation failure: {error:?}"),
         }
@@ -146,7 +146,10 @@ async fn streamed_retarget_is_one_write_including_local_trigger_effects() {
     b.receive_stream(stream(&records(&a)[1]), || Ok(())).await.unwrap();
     assert_eq!(count(&b, "links"), 1);
     assert_eq!(count(&b, "audit"), 1);
-    assert_eq!(crate::tests::data(&a, Audience::Store), crate::tests::data(&b, Audience::Store));
+    assert_eq!(
+        crate::test_support::data(&a, Audience::Store),
+        crate::test_support::data(&b, Audience::Store)
+    );
 }
 
 #[tokio::test]
@@ -163,7 +166,7 @@ async fn authentication_failure_rolls_back_rows_slot_losses_and_observation() {
     assert!(observed.next_inline().await.expect("the live query answers").unwrap().is_empty());
     sql(&a, "INSERT INTO notes VALUES('one','first',''),('two','second','')").await.unwrap();
     let record = records(&a).remove(0);
-    let before = crate::tests::data(&b, Audience::Store);
+    let before = crate::test_support::data(&b, Audience::Store);
     assert!(b
         .receive_stream(stream(&record), || Err(
             coven_database_base::SnapshotError::Unauthorized.into()
@@ -173,7 +176,7 @@ async fn authentication_failure_rolls_back_rows_slot_losses_and_observation() {
     assert_eq!(count(&b, "notes"), 0);
     assert_eq!(count(&b, "_coven_writes"), 0);
     assert_eq!(b.applied_slot().await.unwrap(), 0);
-    assert_eq!(crate::tests::data(&b, Audience::Store), before);
+    assert_eq!(crate::test_support::data(&b, Audience::Store), before);
     // A commit marks the queries it changes as it commits; the rolled-back
     // receive marked none.
     assert!(!observed.is_marked_for_rerun());
@@ -272,17 +275,17 @@ async fn an_unread_slot_prevents_a_later_slot_from_committing() {
     let a = open(&sa).await;
     let b = open(&sb).await;
     sql(&a, "INSERT INTO notes VALUES('one','first','')").await.unwrap();
-    crate::tests::delete_circle(&b, CircleId(uuid::Uuid::from_u128(8))).await.unwrap();
+    crate::test_support::delete_circle(&b, CircleId(uuid::Uuid::from_u128(8))).await.unwrap();
     let record = records(&a).remove(0);
     assert!(matches!(
-        b.apply_slot::<crate::database::tests::operations::pending::Record, _, _>(
+        b.apply_slot::<crate::test_support::pending::Record, _, _>(
             coven_database_domains::IncomingSlot {
                 digest: [0x31; 32],
                 slot: coven_merge::slot(3),
                 header: coven_format::sequence::SlotHeader {
                     device: record.header.position.device,
                     claim: 1,
-                    author: crate::tests::member(1),
+                    author: crate::test_support::member(1),
                     after: 2
                 },
                 content: coven_database_domains::SlotContent::Writes {
@@ -486,7 +489,7 @@ mod memory {
             assert!(extra < BOUND, "{statement:?}: streamed merge retained {extra} additional heap bytes (Rust {rust_extra}, SQLite {sqlite_extra})");
             drop(held);
             assert_eq!(count(receiver, "links"), expected);
-            assert_eq!(crate::tests::data(&a,Audience::Store), crate::tests::data(&b,Audience::Store));
+            assert_eq!(crate::test_support::data(&a,Audience::Store), crate::test_support::data(&b,Audience::Store));
             assert_eq!(crate::write::tests::file_write::owned_paths(&sa).len(), 1, "queued copy");
         }
     });
@@ -518,7 +521,10 @@ async fn retargeting_a_reference_replaces_its_retained_pre_null_value() {
     }
     sql(&c, "UPDATE links SET parent='new'").await.unwrap();
     b.receive_stream(stream(&records(&c)[0]), || Ok(())).await.unwrap();
-    assert_eq!(crate::tests::data(&b, Audience::Store), crate::tests::data(&c, Audience::Store));
+    assert_eq!(
+        crate::test_support::data(&b, Audience::Store),
+        crate::test_support::data(&c, Audience::Store)
+    );
     for db in [a, b, c] {
         db.close().await.unwrap();
     }
@@ -541,7 +547,7 @@ async fn a_constraint_refused_at_commit_reports_itself_and_keeps_the_handle_usab
         }));
     assert!(observed.next_inline().await.expect("the live query answers").unwrap().is_empty());
     for streamed in [false, true] {
-        let before = crate::tests::contents(&b);
+        let before = crate::test_support::contents(&b);
         let error = if streamed {
             b.receive_stream(stream(&write), || Ok(())).await
         } else {
@@ -552,7 +558,7 @@ async fn a_constraint_refused_at_commit_reports_itself_and_keeps_the_handle_usab
             matches!(&error, DbError::Sqlite(sqlive::rusqlite::Error::SqliteFailure(e, _)) if e.extended_code == sqlive::rusqlite::ffi::SQLITE_CONSTRAINT_FOREIGNKEY),
             "{error:?}"
         );
-        assert_eq!(crate::tests::contents(&b), before);
+        assert_eq!(crate::test_support::contents(&b), before);
     }
     sql(&b, "INSERT INTO parents VALUES('absent')").await.unwrap();
     b.receive(write.into()).await.unwrap();
@@ -670,7 +676,7 @@ async fn compare(lean: bool) {
                     if lean {
                         compare_lean(&writes, &order, &db);
                     }
-                    states.push(crate::tests::data(&db, Audience::Store));
+                    states.push(crate::test_support::data(&db, Audience::Store));
                     db.close().await.unwrap();
                 }
             }
@@ -809,7 +815,7 @@ async fn incomplete_or_inconsistent_composite_references_are_refused() {
                 let fixture = TestStore::new();
                 let db = fixture.schema(tables(), SCHEMA).await.unwrap();
                 db.receive(writes[0].clone().into()).await.unwrap();
-                let before = crate::tests::contents(&db);
+                let before = crate::test_support::contents(&db);
                 let result = if streamed {
                     db.receive_stream(stream(&write), || Ok(())).await
                 } else {
@@ -819,7 +825,7 @@ async fn incomplete_or_inconsistent_composite_references_are_refused() {
                     matches!(result, Err(DbError::Snapshot(_))),
                     "{null} {broken} {streamed}: {result:?}"
                 );
-                assert_eq!(crate::tests::contents(&db), before);
+                assert_eq!(crate::test_support::contents(&db), before);
                 db.close().await.unwrap();
             }
         }
@@ -884,10 +890,10 @@ async fn snapshots_require_one_setter_for_a_composite_reference() {
         bytes.extend(encoder.record(row).unwrap());
     }
     bytes.extend(encoder.finish().unwrap());
-    let before = crate::tests::contents(&b);
+    let before = crate::test_support::contents(&b);
     let result = load_one(&b, id(Audience::Store), snapshot.prefix, Cursor::new(bytes)).await;
     assert!(matches!(result, Err(DbError::Snapshot(_))), "{result:?}");
-    assert_eq!(crate::tests::contents(&b), before);
+    assert_eq!(crate::test_support::contents(&b), before);
     crate::database::tests::snapshots::snapshot_write::assert_loaded_losses(&a, &b).await;
     a.close().await.unwrap();
     b.close().await.unwrap();

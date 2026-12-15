@@ -1,6 +1,7 @@
+use crate::test_support::records;
+use crate::test_support::TestStore;
 use crate::test_utils::tests::*;
-use crate::tests::TestStore;
-use crate::write::tests::{count, records};
+use crate::write::tests::count;
 use crate::StoreDatabase;
 use coven_database_base::{RowIdentity, SyncedTable};
 use coven_format::value::Value as Scalar;
@@ -23,7 +24,7 @@ pub(crate) fn migration_insert(n: u64, key: usize, audience: Audience) -> WriteR
     let key =
         uuid::Uuid::from_u128(0x00000000000040008000000000000000 + key as u128 + 1).to_string();
     let row = &mut write.parts[0].rows[0];
-    row.row.key = crate::tests::text_key(&key);
+    row.row.key = crate::test_support::text_key(&key);
     row.row.audience = audience.clone();
     let Operation::Insert(cols) = &mut row.change.operation else { unreachable!() };
     cols.get_mut("id").unwrap().value = Scalar::Text(key);
@@ -116,7 +117,7 @@ async fn deleted_circle_rows_are_included_in_migration_removals() {
             coven_database_base::ApplyOutcome::Applied
         );
     }
-    crate::tests::delete_circle(&db, circle_id()).await.unwrap();
+    crate::test_support::delete_circle(&db, circle_id()).await.unwrap();
     assert_eq!(count(&db, "rows"), 1);
     let hidden = db.lost_values().await.unwrap();
     assert_eq!(hidden.len(), 3);
@@ -211,8 +212,9 @@ mod queued {
     //! A local breaking migration leaves every queued original record as it
     //! was authored (§18.5); only the local state and its marker change.
     use crate::{
-        tests::TestStore,
-        write::tests::{notes, records, sql, NOTES},
+        test_support::records,
+        test_support::TestStore,
+        write::tests::{notes, sql, NOTES},
         *,
     };
     use coven_database_base::*;

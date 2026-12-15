@@ -1,5 +1,5 @@
+use crate::test_support::TestStore;
 use crate::test_utils::{notes_migrations, notes_tables};
-use crate::tests::TestStore;
 
 /// Changing `temp_store` drops temporary objects, so the app's SQLite
 /// settings apply before coven's temporary rowid guards, which every

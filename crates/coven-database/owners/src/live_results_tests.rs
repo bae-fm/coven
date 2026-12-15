@@ -1,7 +1,7 @@
 use crate::LiveResult;
 use crate::{
+    test_support::TestStore,
     test_utils::{notes_migrations, notes_tables},
-    tests::TestStore,
 };
 use coven_database_base::DbError;
 
@@ -49,7 +49,7 @@ fn next_result_after_a_skipped_write_waits_without_holding_a_pool_thread() {
         let store = TestStore::new();
         let db = store.builder(notes_tables(), notes_migrations()).open().await.unwrap();
         db.commit_writer(|sql, _| sql.batch("INSERT INTO notes VALUES ('a','Plan','')").unwrap());
-        let gate = crate::tests::Gate::new();
+        let gate = crate::test_support::Gate::new();
         let reader = std::sync::Arc::clone(&gate);
         let sql = "SELECT count(*) > 0 FROM notes";
         let query: coven_database_base::LiveQuery<_, DbError> =
