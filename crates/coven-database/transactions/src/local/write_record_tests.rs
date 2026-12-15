@@ -1,8 +1,8 @@
 use super::*;
 use crate::test_support::{local_write, AppStore};
 use coven_database_base::{DbError, RowIdentity, SyncedTable};
-use std::collections::BTreeMap;
 use coven_merge::Timestamp;
+use std::collections::BTreeMap;
 use std::time::UNIX_EPOCH;
 
 #[test]
