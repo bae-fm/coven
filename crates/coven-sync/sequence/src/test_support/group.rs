@@ -302,7 +302,8 @@ impl Group {
     /// the key "ben", elsewhere an account named for his member id, so each
     /// admitted member's account is their own.
     pub async fn admit(&self, ana: &Device, ben: &Device) {
-        let admission = admission(ben, MemberRole::Admin, self.admitted_access(&ben.identity), "Ben");
+        let admission =
+            admission(ben, MemberRole::Admin, self.admitted_access(&ben.identity), "Ben");
         ana.sync.operations().administer_admission(admission).await.unwrap();
         ben.sync.pass().await.unwrap();
         ana.sync.pass().await.unwrap();
@@ -591,6 +592,27 @@ impl Device {
 }
 
 impl Device {
+    /// Open the owner again over this installation's own handles, as the
+    /// app's opening does, without the history this installation applied.
+    pub async fn open_owner(&self) -> Result<SequenceSync, SyncError> {
+        let held = &self.sync;
+        SequenceSync::open(
+            held.history.database.clone(),
+            held.history.storage.clone(),
+            held.history.directory.clone(),
+            held.history.device,
+            held.history.keys.clone(),
+            held.history.member.clone(),
+            held.history.person.clone(),
+            Arc::new(coven_sync_base::SequenceState::new()),
+            held.history.clock.clone(),
+            held.history.ids.clone(),
+            held.history.waits.clone(),
+            held.history.files.clone(),
+        )
+        .await
+    }
+
     /// The member identity this installation's custody holds now.
     pub fn member_identity(&self) -> MemberIdentity {
         self.sync.history.member.read().unwrap().unwrap()

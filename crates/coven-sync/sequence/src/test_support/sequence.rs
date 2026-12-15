@@ -2,11 +2,15 @@
 //! create a store and read, claim and send slots through `Sequence` alone,
 //! with no operations engine.
 
+use super::history::Custody as CustodyKind;
 use crate::sequence_sync::PassReach;
 use crate::sequence_sync::Sequence;
 use crate::sequence_sync::SequenceHistory;
 use coven_crypto::{
-    custody::{InMemoryCustody, KeySession, Keychain, PersonEntries},
+    custody::{
+        InMemoryCustody, KeySession, Keychain, KeyringCustody, Passphrase, PassphraseCustody,
+        PersonEntries, StoreKeychain,
+    },
     MemberIdentity, StoreKey, StoreKeyring,
 };
 use coven_database::{
@@ -19,7 +23,7 @@ use coven_format::{
     sequence::{SlotFrame, SlotHeader},
 };
 use coven_foundation::{
-    files::{StoreDir, StoreDirAccess, StoreDirectories},
+    files::{StoreDir, StoreDirAccess, StoreDirectories, StoreFile},
     id_source::{IdSource, KeyId, MemberId, SequentialIds, StoreId},
 };
 use coven_storage::{test_utils::MemoryStorage, Storage, StorageFailure};
@@ -214,6 +218,8 @@ pub(crate) struct Custody {
 /// adds their device.
 pub struct SequenceGroup {
     pub shared: GroupState,
+    /// Where installations keep their keys.
+    pub custody: CustodyKind,
 }
 
 /// What every fixture group shares: the store, its keys, the memory storage
@@ -253,6 +259,15 @@ impl GroupState {
             .create_store_dir(self.store, self.ids.as_ref())
             .unwrap();
         (temp, directory)
+    }
+
+    /// How `name` reaches this group's storage: an account where the
+    /// provider shares stores with accounts, an S3 key on S3.
+    pub fn access(&self, name: &str) -> coven_format::MemberAccess {
+        match coven_storage::Storage::config(&self.storage).provider() {
+            coven_storage::CloudProvider::S3 => coven_sync_base::test_support::access(name),
+            _ => coven_format::MemberAccess::ProviderAccount(format!("{name}@example.org")),
+        }
     }
 
     /// A member with the keys `seed` makes.
@@ -392,7 +407,24 @@ impl Default for SequenceGroup {
 
 impl SequenceGroup {
     pub fn new() -> Self {
-        Self { shared: GroupState::new(MemoryStorage::builder()) }
+        Self::on(MemoryStorage::builder())
+    }
+
+    /// A group whose installations reach the deterministic provider
+    /// `storage` builds, on the group's clock.
+    pub fn on(storage: coven_storage::test_utils::MemoryStorageBuilder) -> Self {
+        Self { shared: GroupState::new(storage), custody: CustodyKind::Memory }
+    }
+
+    /// A group on a provider that shares the store with accounts.
+    pub fn shared() -> Self {
+        let mut group = Self::new();
+        group.storage = MemoryStorage::builder()
+            .provider(coven_storage::CloudProvider::Dropbox)
+            .clock(group.clock.clone())
+            .build()
+            .unwrap();
+        group
     }
 
     /// A new installation of a new member whose custody holds the store's
@@ -534,12 +566,39 @@ impl SequenceGroup {
         let directory =
             StoreDirectories::new(temp.path().into(), self.bugs.clone()).store_dir(&self.store);
         let keychain = Keychain::in_memory("sequence-test").unwrap();
-        let store_keys = KeySession::open(Arc::new(InMemoryCustody::empty())).unwrap();
-        let member_keys = KeySession::open(Arc::new(InMemoryCustody::empty())).unwrap();
-        if let Some(ring) = &ring {
+        let (store_keys, member_keys) = match self.custody {
+            CustodyKind::Memory => (
+                KeySession::open(Arc::new(InMemoryCustody::empty())).unwrap(),
+                KeySession::open(Arc::new(InMemoryCustody::empty())).unwrap(),
+            ),
+            CustodyKind::Passphrase => (
+                KeySession::open(Arc::new(PassphraseCustody::new(
+                    Passphrase::new("store test phrase".into()),
+                    directory.owned_file(StoreFile::StoreKeys),
+                    self.store,
+                )))
+                .unwrap(),
+                KeySession::open(Arc::new(PassphraseCustody::new(
+                    Passphrase::new("member test phrase".into()),
+                    directory.owned_file(StoreFile::MemberKeys),
+                    self.store,
+                )))
+                .unwrap(),
+            ),
+            CustodyKind::Keychain => {
+                let keys = Arc::new(StoreKeychain::new(keychain.clone(), self.store));
+                (
+                    KeySession::open(Arc::new(KeyringCustody::new(keys.clone()))).unwrap(),
+                    KeySession::open(Arc::new(KeyringCustody::new(keys))).unwrap(),
+                )
+            }
+        };
+        if let (None, Some(ring)) = (store_keys.read().unwrap(), &ring) {
             store_keys.persist(ring).unwrap();
         }
-        member_keys.persist(&identity).unwrap();
+        if member_keys.read().unwrap().is_none() {
+            member_keys.persist(&identity).unwrap();
+        }
         let custody = Custody {
             store_keys: Arc::new(store_keys),
             member_keys: Arc::new(member_keys),
@@ -547,13 +606,7 @@ impl SequenceGroup {
         };
         let Opened { history, storage, work } =
             open_history(&self.ids, clock, directory, database, storage, custody).await;
-        SequenceDevice {
-            _temp: temp,
-            sequence: Sequence::new(history),
-            storage,
-            identity,
-            work,
-        }
+        SequenceDevice { _temp: temp, sequence: Sequence::new(history), storage, identity, work }
     }
 
     /// Ana makes the store: she decides slot 1, claims the storage's

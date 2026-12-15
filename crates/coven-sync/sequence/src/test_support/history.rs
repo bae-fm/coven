@@ -14,8 +14,8 @@ use coven_crypto::{
     MemberIdentity, StoreKey, StoreKeyring,
 };
 use coven_database::{
-    DatabaseBuilder, DbError, Migration, NewOperation, OldWrites, RowIdentity,
-    StoreDatabase, SyncedTable,
+    DatabaseBuilder, DbError, Migration, NewOperation, OldWrites, RowIdentity, StoreDatabase,
+    SyncedTable,
 };
 use coven_foundation::{
     files::{StoreDirAccess, StoreDirectories, StoreFile},

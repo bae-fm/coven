@@ -1,4 +1,4 @@
-use crate::sequence_sync::tests::*;
+use crate::test_support::keys::{admission, KeysGroup};
 use coven_format::{
     admin::{MemberRole, StoreChange},
     MemberAccess,
@@ -13,14 +13,14 @@ use coven_sync_objects::test_support::{account, member, share, Household};
 /// wait it could never see end. Ana's device takes Dan's access back (§14.2).
 #[tokio::test]
 async fn only_the_owners_device_records_the_work_a_removal_needs() {
-    let group = Group::shared();
+    let group = KeysGroup::shared();
     let ana = group.device(1).await;
     let ben = group.device(2).await;
     let dan = group.device(3).await;
     group.create(&ana).await;
     for (device, account) in [(&ben, "ben@example.org"), (&dan, "dan@example.org")] {
-        ana.sync
-            .operations()
+        ana.keys
+            .operations
             .administer_admission(admission(
                 device,
                 MemberRole::Admin,
@@ -30,17 +30,17 @@ async fn only_the_owners_device_records_the_work_a_removal_needs() {
             .await
             .unwrap();
     }
-    ben.sync.pass().await.unwrap();
-    ben.sync
-        .operations()
+    ben.pass().await.unwrap();
+    ben.keys
+        .operations
         .administer(StoreChange::RemoveMember { member: dan.identity.member() })
         .await
         .unwrap();
-    ben.sync.pass().await.unwrap();
+    ben.pass().await.unwrap();
     assert!(ben.database().operations().await.unwrap().is_empty());
     assert!(ben.database().pending::<coven_sync_base::PendingRecord>().await.unwrap().is_empty());
-    ana.sync.pass().await.unwrap();
-    ana.sync.pass().await.unwrap();
+    ana.pass().await.unwrap();
+    ana.pass().await.unwrap();
     let access = ana.database().provider_access("dan@example.org".into()).await.unwrap().unwrap();
     assert_eq!((access.intended, access.granted), (false, Some(false)));
     for device in [&ana, &ben, &dan] {
@@ -55,7 +55,7 @@ async fn only_the_owners_device_records_the_work_a_removal_needs() {
 /// (§14.2, E9).
 #[tokio::test]
 async fn retained_grants_stay_one_record_per_account_whoever_removed_the_member() {
-    let group = Group::shared();
+    let group = KeysGroup::shared();
     let ana = group.device(1).await;
     let ben = group.device(2).await;
     let dan = group.device(3).await;
@@ -64,8 +64,8 @@ async fn retained_grants_stay_one_record_per_account_whoever_removed_the_member(
         (&ben, MemberRole::Admin, "ben@example.org"),
         (&dan, MemberRole::Member, "dan@example.org"),
     ] {
-        ana.sync
-            .operations()
+        ana.keys
+            .operations
             .administer_admission(admission(
                 device,
                 role,
@@ -76,18 +76,18 @@ async fn retained_grants_stay_one_record_per_account_whoever_removed_the_member(
             .unwrap();
     }
     for device in [&ben, &dan] {
-        device.sync.pass().await.unwrap();
+        device.pass().await.unwrap();
     }
-    dan.sync
-        .operations()
+    dan.keys
+        .operations
         .administer(StoreChange::SetAccess {
             member: dan.identity.member(),
             access: MemberAccess::ProviderAccount("dan-work@example.org".into()),
         })
         .await
         .unwrap();
-    ben.sync
-        .operations()
+    ben.keys
+        .operations
         .administer(StoreChange::RemoveMember { member: dan.identity.member() })
         .await
         .unwrap();
@@ -123,7 +123,7 @@ async fn retained_grants_stay_one_record_per_account_whoever_removed_the_member(
     for _ in 0..3 {
         // A retained grant keeps its revocation failing, so each pass ends in
         // that pending reason.
-        drop(ana.sync.pass().await);
+        drop(ana.pass().await);
         assert_eq!(remaining(ana.database().pending().await.unwrap()), expected);
     }
     assert!(remaining(ben.database().pending().await.unwrap()).is_empty());
@@ -156,9 +156,12 @@ fn no_access_entry_admission_or_invite_share_applies_before_set_up_storage() {
     assert_eq!(household.history.store_access(), None);
     for change in [
         admit_ben(account("ben@example.org")),
-        admit_ben(crate::sequence_sync::tests::access("ben")),
+        admit_ben(coven_sync_base::test_support::access("ben")),
         StoreChange::SetAccess { member: ana, access: account("ana@example.org") },
-        StoreChange::SetAccess { member: ana, access: crate::sequence_sync::tests::access("ana") },
+        StoreChange::SetAccess {
+            member: ana,
+            access: coven_sync_base::test_support::access("ana"),
+        },
         share(1, "dan@example.org"),
     ] {
         assert_eq!(
@@ -193,7 +196,7 @@ fn set_up_storage_applies_once() {
             .check(
                 1,
                 ana,
-                StoreChange::SetUpStorage { access: crate::sequence_sync::tests::access("ana") }
+                StoreChange::SetUpStorage { access: coven_sync_base::test_support::access("ana") }
             )
             .err(),
         Some(OperationRejection::NotAllowed)
