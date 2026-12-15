@@ -221,60 +221,94 @@ fn a_new_function_version_rebuilds_exactly_the_indexes_that_call_it() {
 /// A CHECK and a synced table's unique index decide which rows every
 /// device keeps, and a generated column keeps what it computed, so a
 /// version they use can't change: the open refuses it and changes nothing,
-/// and the old version still opens.
-#[test]
-fn a_version_a_check_unique_index_or_generated_column_uses_cannot_change() {
-    for (schema, functions, name, table) in [
-        (
-            "CREATE TABLE words(word TEXT NOT NULL PRIMARY KEY CHECK (fold(word) <> 'banned'))",
-            folding as fn(u32) -> SqlFunctions,
-            "fold",
-            "words",
-        ),
-        (
-            "CREATE TABLE words(word TEXT NOT NULL PRIMARY KEY, folded TEXT AS (fold(word)) STORED)",
-            folding,
-            "fold",
-            "words",
-        ),
-        (
-            "CREATE TABLE words(word TEXT NOT NULL PRIMARY KEY, CHECK (word REGEXP '[a-z]'))",
-            folding,
-            "regexp",
-            "words",
-        ),
-        (
-            "CREATE TABLE words(word TEXT NOT NULL PRIMARY KEY COLLATE ordered, CHECK (word <> 'banned'))",
-            ordered,
-            "ordered",
-            "words",
-        ),
-        (
-            "CREATE TABLE words(word TEXT NOT NULL PRIMARY KEY, CHECK (word >= 'a' COLLATE ordered))",
-            ordered,
-            "ordered",
-            "words",
-        ),
-        ("CREATE UNIQUE INDEX notes_folded ON notes(fold(title))", folding, "fold", "notes"),
-        (
-            "CREATE UNIQUE INDEX notes_titled ON notes(id) WHERE title > 'm' COLLATE ordered",
-            ordered,
-            "ordered",
-            "notes",
-        ),
-    ] {
-        let directory = tempfile::tempdir().unwrap();
-        let path = directory.path().join("store.db");
-        drop(create(&path, schema, &functions(1)));
-        match open(&path, &functions(2)) {
-            Err(DbError::VersionChangeRefused { name: refused, table: refused_table }) => {
-                assert_eq!((refused.as_str(), refused_table.as_str()), (name, table), "{schema}")
-            }
-            error => panic!("{schema}: expected VersionChangeRefused, received {:?}", error.err()),
+/// and the old version still opens. Each schema is its own test.
+fn a_version_the_schema_uses_cannot_change(
+    schema: &str,
+    functions: fn(u32) -> SqlFunctions,
+    name: &str,
+    table: &str,
+) {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("store.db");
+    drop(create(&path, schema, &functions(1)));
+    match open(&path, &functions(2)) {
+        Err(DbError::VersionChangeRefused { name: refused, table: refused_table }) => {
+            assert_eq!((refused.as_str(), refused_table.as_str()), (name, table))
         }
-        let sql = open(&path, &functions(1)).unwrap();
-        assert!(reindexed(&sql).is_empty(), "{schema}");
+        error => panic!("expected VersionChangeRefused, received {:?}", error.err()),
     }
+    let sql = open(&path, &functions(1)).unwrap();
+    assert!(reindexed(&sql).is_empty());
+}
+
+#[test]
+fn a_version_a_check_calls_cannot_change() {
+    a_version_the_schema_uses_cannot_change(
+        "CREATE TABLE words(word TEXT NOT NULL PRIMARY KEY CHECK (fold(word) <> 'banned'))",
+        folding,
+        "fold",
+        "words",
+    );
+}
+
+#[test]
+fn a_version_a_generated_column_calls_cannot_change() {
+    a_version_the_schema_uses_cannot_change(
+        "CREATE TABLE words(word TEXT NOT NULL PRIMARY KEY, folded TEXT AS (fold(word)) STORED)",
+        folding,
+        "fold",
+        "words",
+    );
+}
+
+#[test]
+fn a_regexp_a_check_calls_cannot_change() {
+    a_version_the_schema_uses_cannot_change(
+        "CREATE TABLE words(word TEXT NOT NULL PRIMARY KEY, CHECK (word REGEXP '[a-z]'))",
+        folding,
+        "regexp",
+        "words",
+    );
+}
+
+#[test]
+fn a_collation_a_primary_key_and_check_use_cannot_change() {
+    a_version_the_schema_uses_cannot_change(
+        "CREATE TABLE words(word TEXT NOT NULL PRIMARY KEY COLLATE ordered, CHECK (word <> 'banned'))",
+        ordered,
+        "ordered",
+        "words",
+    );
+}
+
+#[test]
+fn a_collation_a_check_applies_cannot_change() {
+    a_version_the_schema_uses_cannot_change(
+        "CREATE TABLE words(word TEXT NOT NULL PRIMARY KEY, CHECK (word >= 'a' COLLATE ordered))",
+        ordered,
+        "ordered",
+        "words",
+    );
+}
+
+#[test]
+fn a_version_a_unique_index_calls_cannot_change() {
+    a_version_the_schema_uses_cannot_change(
+        "CREATE UNIQUE INDEX notes_folded ON notes(fold(title))",
+        folding,
+        "fold",
+        "notes",
+    );
+}
+
+#[test]
+fn a_collation_a_partial_unique_index_applies_cannot_change() {
+    a_version_the_schema_uses_cannot_change(
+        "CREATE UNIQUE INDEX notes_titled ON notes(id) WHERE title > 'm' COLLATE ordered",
+        ordered,
+        "ordered",
+        "notes",
+    );
 }
 
 /// A read-only connection, such as a widget's, can't rebuild indexes, so it
