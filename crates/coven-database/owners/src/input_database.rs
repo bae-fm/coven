@@ -201,7 +201,7 @@ impl InputDatabase {
             Ok(())
         })
     }
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-utils"))]
     pub(super) fn test_track_work(&self, counter: &crate::test_utils::WorkCounter) {
         let database = read_unpoisoned(&self.database);
         let database = database.as_ref().expect("the store keeps its input database open");

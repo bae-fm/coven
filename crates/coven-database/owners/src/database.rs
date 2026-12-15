@@ -51,7 +51,6 @@ mod live_queries;
 mod snapshots;
 pub use circle_rebuild::{ExportStopped, RebuildDatabase, RebuildError};
 
-#[cfg(any(test, feature = "test-utils"))]
 use coven_foundation::clock::{ClockRef, SystemClock};
 use coven_foundation::files::{StoreDir, StoreLock};
 use coven_foundation::id_source::FileId;

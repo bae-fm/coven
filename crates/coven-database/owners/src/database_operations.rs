@@ -562,6 +562,6 @@ impl StoreDatabase {
     }
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-utils"))]
 #[path = "database_operations_tests.rs"]
 pub(crate) mod tests;

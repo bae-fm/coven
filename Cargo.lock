@@ -1021,9 +1021,11 @@ dependencies = [
  "coven-format",
  "coven-foundation",
  "coven-merge",
+ "serde",
  "sqlive",
  "tempfile",
  "tokio",
+ "uuid",
 ]
 
 [[package]]

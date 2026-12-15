@@ -33,8 +33,8 @@ pub struct WaitingUpload<'a> {
 }
 
 /// A captured queue prefix whose writes all have their first-attempt keys
-/// fixed, in queue order. Only [`crate::StoreDatabase::prepare_uploads`]
-/// makes one, and [`crate::StoreDatabase::read_uploads`] reads its
+/// fixed, in queue order. Only `StoreDatabase::prepare_uploads`
+/// makes one, and `StoreDatabase::read_uploads` reads its
 /// writes' plaintext.
 pub struct PreparedUploads {
     writes: Vec<PreparedUpload>,

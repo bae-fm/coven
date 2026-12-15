@@ -113,10 +113,9 @@ pub use sqlive::{
     CheckpointMode, CommitScope, CompiledStatement, DatabaseChanges, IncrementalVacuum,
     JournalSizeLimit, LiveQuery, LiveQueryCause, LiveQueryClosed, LiveQueryRequests,
     LiveQueryRevision, PageSize, ReaderWaits, ReconfigurableLiveQuery,
-    ReconfigurableLiveQueryEvent, WaitedCount, Waiting,
-    SchemaDiffers, SecureDelete, SqliteSettings, SqliteSettingsInEffect, TempStore,
-    TemporaryDirectoryError, UndecodableFootprint, UnusableFingerprint, Values, WalAutocheckpoint,
-    WalCheckpoint,
+    ReconfigurableLiveQueryEvent, SchemaDiffers, SecureDelete, SqliteSettings,
+    SqliteSettingsInEffect, TempStore, TemporaryDirectoryError, UndecodableFootprint,
+    UnusableFingerprint, Values, WaitedCount, Waiting, WalAutocheckpoint, WalCheckpoint,
 };
 pub use store_state::{
     Boundary, DeviceState, Joined, StoreCircle, StoreDevice, StoreIdentity, StoreMember,

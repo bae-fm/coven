@@ -13,6 +13,8 @@ coven-database-domains.workspace = true
 coven-database-owners.workspace = true
 
 [dev-dependencies]
+serde = { workspace = true, features = ["derive"] }
+uuid.workspace = true
 coven-crypto = { workspace = true, features = ["test-utils"] }
 coven-merge = { workspace = true, features = ["test-utils"] }
 coven-format = { workspace = true, features = ["test-utils"] }
