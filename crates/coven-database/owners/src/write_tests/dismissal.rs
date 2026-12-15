@@ -34,11 +34,11 @@ async fn dismissed_cell_is_removed_on_both_devices_and_after_reopen() {
     let a = open(&sa, NOTES).await;
     let b = open(&sb, NOTES).await;
     sql(&a, "INSERT INTO notes VALUES('n','initial','')").await.unwrap();
-    crate::write::tests::author_judgement::deliver(&a, &b).await;
+    crate::test_support::judging::deliver(&a, &b).await;
     sql(&a, "UPDATE notes SET title='a'").await.unwrap();
     sql(&b, "UPDATE notes SET title='b'").await.unwrap();
-    crate::write::tests::author_judgement::deliver(&a, &b).await;
-    crate::write::tests::author_judgement::deliver(&b, &a).await;
+    crate::test_support::judging::deliver(&a, &b).await;
+    crate::test_support::judging::deliver(&b, &a).await;
     let loss = a.lost_values().await.unwrap();
     assert_eq!(loss.len(), 1);
     assert_eq!(loss, b.lost_values().await.unwrap());
@@ -76,11 +76,11 @@ async fn restoring_a_lost_value_and_dismissing_it_is_one_write() {
     let a = open(&sa, NOTES).await;
     let b = open(&sb, NOTES).await;
     sql(&a, "INSERT INTO notes VALUES('n','initial','')").await.unwrap();
-    crate::write::tests::author_judgement::deliver(&a, &b).await;
+    crate::test_support::judging::deliver(&a, &b).await;
     sql(&a, "UPDATE notes SET title='a'").await.unwrap();
     sql(&b, "UPDATE notes SET title='b'").await.unwrap();
-    crate::write::tests::author_judgement::deliver(&a, &b).await;
-    crate::write::tests::author_judgement::deliver(&b, &a).await;
+    crate::test_support::judging::deliver(&a, &b).await;
+    crate::test_support::judging::deliver(&b, &a).await;
     let loss = a.lost_values().await.unwrap();
     let [lost] = loss.as_slice() else { panic!("one lost title: {loss:?}") };
     let coven_database_base::Lost::Cell(cell) = &lost.lost else { panic!("a lost cell: {lost:?}") };
@@ -124,8 +124,8 @@ async fn a_write_that_changes_a_row_it_dismisses_is_refused() {
     let b = open(&sb, UNIQUE).await;
     sql(&a, "INSERT INTO notes VALUES('a','same','a body')").await.unwrap();
     sql(&b, "INSERT INTO notes VALUES('b','same','b body')").await.unwrap();
-    crate::write::tests::author_judgement::deliver(&a, &b).await;
-    crate::write::tests::author_judgement::deliver(&b, &a).await;
+    crate::test_support::judging::deliver(&a, &b).await;
+    crate::test_support::judging::deliver(&b, &a).await;
     let loss = a.lost_values().await.unwrap();
     assert_eq!(loss.len(), 1);
     let queued = records(&a).len();
@@ -164,15 +164,15 @@ async fn dismissed_removed_row_stays_deleted_and_concurrent_edit_is_lost() {
     let b = open(&sb, UNIQUE).await;
     sql(&a, "INSERT INTO notes VALUES('a','same','a body')").await.unwrap();
     sql(&b, "INSERT INTO notes VALUES('b','same','b body')").await.unwrap();
-    crate::write::tests::author_judgement::deliver(&a, &b).await;
-    crate::write::tests::author_judgement::deliver(&b, &a).await;
+    crate::test_support::judging::deliver(&a, &b).await;
+    crate::test_support::judging::deliver(&b, &a).await;
     let loss = a.lost_values().await.unwrap();
     assert_eq!(loss.len(), 1);
     a.dismiss_lost_values(&loss).await.unwrap();
     assert_eq!(count(&a, "_coven_lost"), 0);
     sql(&b, "INSERT INTO notes VALUES('b','changed','concurrent body')").await.unwrap();
-    crate::write::tests::author_judgement::deliver(&b, &a).await;
-    crate::write::tests::author_judgement::deliver(&a, &b).await;
+    crate::test_support::judging::deliver(&b, &a).await;
+    crate::test_support::judging::deliver(&a, &b).await;
     assert_eq!(a.lost_values().await.unwrap(), b.lost_values().await.unwrap());
     assert!(a.lost_values().await.unwrap().iter().any(|loss| matches!(&loss.lost, coven_database_base::Lost::Cell(cell) if cell.value == coven_database_base::types::Value::Text("concurrent body".into()))));
     assert_eq!(data(&a).await, data(&b).await);
@@ -218,8 +218,8 @@ async fn set_null_child_returns_when_its_removed_parent_is_dismissed() {
     sql(&b, "INSERT INTO parents VALUES('b','same'); INSERT INTO children VALUES('c','b')")
         .await
         .unwrap();
-    crate::write::tests::author_judgement::deliver(&a, &b).await;
-    crate::write::tests::author_judgement::deliver(&b, &a).await;
+    crate::test_support::judging::deliver(&a, &b).await;
+    crate::test_support::judging::deliver(&b, &a).await;
     assert_eq!(count(&a, "children"), 0);
     let losses = a
         .lost_values()
@@ -306,8 +306,8 @@ pub(crate) async fn cascade_deletions(
     mut compare: impl FnMut(&crate::StoreDatabase, &coven_format::write::WriteRecord),
 ) {
     use crate::database::tests::sync::judge::{causes, verdict};
+    use crate::test_support::judging::deliver;
     use crate::test_support::store_row;
-    use crate::write::tests::author_judgement::deliver;
     use coven_format::snapshot_rows::ChangeVerdict;
     use coven_merge::Operation;
 
@@ -437,8 +437,8 @@ async fn a_dismissal_records_each_row_of_a_cascade_cycle_once() {
     let b = sb.schema(tables(), schema).await.unwrap();
     sql(&a, "INSERT INTO nodes VALUES('a','same',NULL)").await.unwrap();
     sql(&b, "INSERT INTO nodes VALUES('b','same',NULL),('c','other','b'); UPDATE nodes SET parent='c' WHERE id='b'").await.unwrap();
-    crate::write::tests::author_judgement::deliver(&a, &b).await;
-    crate::write::tests::author_judgement::deliver(&b, &a).await;
+    crate::test_support::judging::deliver(&a, &b).await;
+    crate::test_support::judging::deliver(&b, &a).await;
     let losses: Vec<_> = a
         .lost_values()
         .await

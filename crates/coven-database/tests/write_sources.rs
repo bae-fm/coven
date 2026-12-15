@@ -1,6 +1,7 @@
-use crate::test_support::records;
-use crate::test_support::TestStore;
-use crate::write::tests::{notes, sql, NOTES};
+//! The sources each cell of a write names, and how a store stores and reads them.
+use coven_database::test_support::records;
+use coven_database::test_support::TestStore;
+use coven_database::test_support::{notes, sql, NOTES};
 use coven_database_base::sqlite::StoreSql;
 
 use coven_database_base::store_call::StoreCall;
@@ -105,7 +106,7 @@ async fn captures_each_actual_setter_and_keeps_empty_delete_sources() {
     db.close().await.unwrap();
 }
 
-async fn clocked(store: &TestStore, milliseconds: u64) -> crate::StoreDatabase {
+async fn clocked(store: &TestStore, milliseconds: u64) -> coven_database::StoreDatabase {
     store
         .builder(notes(), vec![coven_database_transactions::Migration::addition(1, "notes", NOTES)])
         .clock(std::sync::Arc::new(coven_foundation::clock::FixedClock::new(
@@ -169,7 +170,11 @@ async fn equal_scalars_keep_distinct_setters() {
 }
 
 /// The verdict `db` gave the change of `write` at `row`.
-fn verdict(db: &crate::StoreDatabase, write: WriteId, row: &coven_merge::RowId) -> ChangeVerdict {
+fn verdict(
+    db: &coven_database::StoreDatabase,
+    write: WriteId,
+    row: &coven_merge::RowId,
+) -> ChangeVerdict {
     db.inspect_writer(|c, _| {
         let admission: Vec<u8> = c
             .query_row(
@@ -258,13 +263,13 @@ async fn forged_roles_refuse_without_consumption_or_partial_rows() {
             5 => record.header.timestamp = history[0].header.timestamp,
             _ => unreachable!(),
         }
-        let before = crate::test_support::contents(&receiver);
+        let before = coven_database::test_support::contents(&receiver);
         let error = receiver.receive(record.into()).await.unwrap_err();
         assert!(
             matches!(error, DbError::WriteFormat(_) | DbError::InvalidWrite { .. }),
             "{forgery}: {error:?}"
         );
-        assert_eq!(crate::test_support::contents(&receiver), before, "{forgery}");
+        assert_eq!(coven_database::test_support::contents(&receiver), before, "{forgery}");
         receiver.close().await.unwrap();
     }
     author.close().await.unwrap();
@@ -375,12 +380,12 @@ async fn old_incarnation_setters_and_nonexistent_rows_refuse_before_consumption(
         match damage {
             0 => source.change.write = history[0].header.position,
             1 => source.change.write = history[1].header.position,
-            2 => source.change.row.key = crate::test_support::text_key("absent"),
+            2 => source.change.row.key = coven_database::test_support::text_key("absent"),
             _ => unreachable!(),
         }
-        let before = crate::test_support::contents(&target);
+        let before = coven_database::test_support::contents(&target);
         assert!(target.receive(record.into()).await.is_err(), "damage {damage}");
-        assert_eq!(crate::test_support::contents(&target), before);
+        assert_eq!(coven_database::test_support::contents(&target), before);
     }
     for db in [db, target] {
         db.close().await.unwrap();
@@ -487,16 +492,16 @@ async fn covered_source_streams_authenticate_atomically_and_refuse_conflicting_c
     sql(&source, "INSERT INTO notes VALUES('a','one',''),('b','two','')").await.unwrap();
     sql(&source, "UPDATE notes SET title='changed'").await.unwrap();
     let writes = records(&source);
-    let mut skipped = crate::test_support::snapshots::stream(&writes[0]);
+    let mut skipped = coven_database::test_support::snapshots::stream(&writes[0]);
     skipped.parts = vec![coven_database_transactions::DownloadedPartStream::Skipped];
     skipped.authorship.hashers = vec![None];
     target.receive_stream(skipped, || Ok(())).await.unwrap();
-    let before = crate::test_support::contents(&target);
-    let stream = || crate::test_support::snapshots::stream(&writes[0]);
+    let before = coven_database::test_support::contents(&target);
+    let stream = || coven_database::test_support::snapshots::stream(&writes[0]);
     assert!(target.retain_write_sources(stream(), || Err(DbError::DamagedDatabase)).await.is_err());
-    assert_eq!(crate::test_support::contents(&target), before);
+    assert_eq!(coven_database::test_support::contents(&target), before);
     assert_eq!(target.retain_write_sources(stream(), || Ok(())).await.unwrap(), ());
-    assert_eq!(crate::write::tests::count(&target, "notes"), 0);
+    assert_eq!(coven_database::test_support::count(&target, "notes"), 0);
     target.inspect_writer(|db, _| {
         let unknown: i64 = db
             .query_row(
@@ -507,7 +512,7 @@ async fn covered_source_streams_authenticate_atomically_and_refuse_conflicting_c
             .unwrap();
         assert_eq!(unknown, 2);
     });
-    let retained = crate::test_support::contents(&target);
+    let retained = coven_database::test_support::contents(&target);
     // A copy naming another row of the part is kept as a further record: a
     // part may hold fewer records than its write made, so a held part proves
     // no row absent, and a copy's rows answer to its part's signed root.
@@ -532,10 +537,12 @@ async fn covered_source_streams_authenticate_atomically_and_refuse_conflicting_c
             _ => unreachable!(),
         }
         assert!(target
-            .retain_write_sources(crate::test_support::snapshots::stream(&record), || Ok(()))
+            .retain_write_sources(coven_database::test_support::snapshots::stream(&record), || Ok(
+                ()
+            ))
             .await
             .is_err());
-        assert_eq!(crate::test_support::contents(&target), retained);
+        assert_eq!(coven_database::test_support::contents(&target), retained);
     }
     for db in [source, target] {
         db.close().await.unwrap();
@@ -610,7 +617,7 @@ fn input(history: &[WriteRecord]) -> serde_json::Value {
     let row_id = |row: &RowId| rows.iter().position(|r| r == row).unwrap();
     let column_id = |name: &str| columns.iter().position(|n| *n == name).unwrap();
     let writes: Vec<_> = history.iter().enumerate().map(|(index,w)| {
-        let past = crate::test_support::lean::merge_write(w,history).had_read;
+        let past = coven_database::test_support::lean::merge_write(w,history).had_read;
         let changes: Vec<_> = w.parts.iter().flat_map(|p| &p.rows).map(|row| {
             let (kind,columns) = match &row.change.operation {
                 Operation::Insert(c) => (0,c.keys().map(|c| column_id(c)).collect::<Vec<_>>()),
@@ -635,7 +642,7 @@ async fn authored_sources_differential() {
     let runner = std::env::var_os("COVEN_AUTHORED_LEAN").expect("built authoredRunner");
     let ids = coven_foundation::id_source::SequentialIds::new();
     for seed in 0..24 {
-        let mut random = crate::test_support::lean::Generator::new(seed);
+        let mut random = coven_database::test_support::lean::Generator::new(seed);
         let stores: Vec<_> = (0..3).map(|_| TestStore::with_ids(&ids)).collect();
         let mut databases = Vec::new();
         for store in &stores {
@@ -705,7 +712,7 @@ async fn authored_sources_differential() {
             history.sort_by_key(|w| w.header.timestamp);
         }
         let model_input = input(&history);
-        let model = crate::tests::lean_model(&runner, model_input.clone());
+        let model = coven_database::test_support::lean::lean_model(&runner, model_input.clone());
         assert_eq!(model["authored"], true, "seed {seed}: {model_input}");
         assert_eq!(model["dataValid"], true, "seed {seed}");
         for expected in model["expected"].as_array().unwrap() {
@@ -733,7 +740,7 @@ async fn authored_sources_differential() {
         let mut forged = history.clone();
         let write = forged[index].header.position;
         forged[index].parts[0].rows[0].sources.generation.as_mut().unwrap().write = write;
-        let refused = crate::tests::lean_model(&runner, input(&forged));
+        let refused = coven_database::test_support::lean::lean_model(&runner, input(&forged));
         assert_eq!(refused["authored"], false);
         assert_eq!(refused["dataValid"], false);
         databases[0].inspect_writer(|db, call| {

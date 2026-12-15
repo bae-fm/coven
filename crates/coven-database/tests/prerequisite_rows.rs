@@ -1,4 +1,5 @@
-use crate::test_support::TestStore;
+//! The rows a write needs before it commits, found through a store's own write.
+use coven_database::test_support::TestStore;
 use coven_database_base::CommitScope;
 use coven_database_domains::store::prerequisite_rows::*;
 use coven_foundation::clock::HANG_GUARD;

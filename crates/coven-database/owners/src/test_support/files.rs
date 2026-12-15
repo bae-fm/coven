@@ -3,6 +3,7 @@
 
 use crate::test_support::TestStore;
 use crate::StoreDatabase;
+use coven_database_base::sqlite::StoreSql;
 use coven_database_base::{DbError, FileColumn, Namespace, Provenance, RowIdentity, SyncedTable};
 use coven_database_transactions::Migration;
 use coven_foundation::id_source::FileId;
@@ -86,4 +87,20 @@ pub fn local_count(db: &StoreDatabase, table: &str) -> i64 {
 pub fn has_record(db: &StoreDatabase, file: FileId) -> bool {
     let record = "SELECT EXISTS(SELECT 1 FROM main.coven_files WHERE id=?1)";
     db.inspect_writer(|c, _| c.query_row(record, [file], |r| r.get(0)).unwrap())
+}
+
+/// Record a cache entry of `size` bytes at `path`, for chunk 0 of the stored
+/// object at `object_path` in the `files` namespace, last read at `read`.
+pub fn cached(
+    db: &StoreSql,
+    object_path: &str,
+    path: &str,
+    size: i64,
+    read: i64,
+) -> Result<usize, coven_database_base::DbError> {
+    Ok(db.execute(
+        "INSERT INTO _coven_cache(namespace,object_path,chunk,path,size,last_read)
+         VALUES('files',?1,0,?2,?3,?4)",
+        (object_path, path, size, read),
+    )?)
 }

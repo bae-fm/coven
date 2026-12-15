@@ -7,8 +7,8 @@
 //! sources of each dependent one (`dependencies`,
 //! `dropped_contributing_root_no_effect`).
 use crate::database::tests::sync::judge::{receipts, verdict, CAROL};
+use crate::test_support::judging::{member, ANA, BEN};
 use crate::test_support::lean::run_lean;
-use crate::write::tests::author_judgement::{member, ANA, BEN};
 use crate::StoreDatabase;
 use coven_database_base::judgement::Judgement;
 use coven_database_base::sqlite::StoreSql;
@@ -732,9 +732,9 @@ async fn cascade_delete_old_matches_the_model() {
 }
 
 async fn cascade_delete(mut observed: impl FnMut(&StoreDatabase, &WriteRecord)) {
+    use crate::test_support::judging::deliver;
     use crate::test_support::records;
     use crate::test_support::TestStore;
-    use crate::write::tests::author_judgement::deliver;
     use crate::write::tests::sql;
     use coven_database_base::{RowIdentity, SyncedTable};
     use coven_foundation::id_source::SequentialIds;

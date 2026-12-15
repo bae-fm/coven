@@ -10,14 +10,6 @@ pub(crate) fn fill_for_plans(db: &sqlive::rusqlite::Connection) {
 }
 
 #[cfg(test)]
-#[path = "database_operations_tests/journal.rs"]
-pub(crate) mod journal;
-
-#[cfg(test)]
-#[path = "database_operations_tests/operation.rs"]
-pub(crate) mod operation;
-
-#[cfg(test)]
 #[path = "database_operations_tests/pending.rs"]
 pub(crate) mod pending;
 

@@ -1,7 +1,8 @@
-use crate::test_support::records;
-use crate::test_support::{database_error, TestStore};
-use crate::write::tests::author_judgement::{deliver, member, value, Pair, ANA, BEN};
-use crate::write::tests::{count, sql};
+//! Which writes the store's permission rules refuse or accept, member by member.
+use coven_database::test_support::judging::{deliver, member, value, Pair, ANA, BEN};
+use coven_database::test_support::records;
+use coven_database::test_support::{count, sql};
+use coven_database::test_support::{database_error, TestStore};
 use coven_database_base::{DbError, RowAuthorizationFailure, RowIdentity, SyncedTable};
 use coven_format::admin::MemberRole;
 
@@ -19,7 +20,7 @@ fn tables() -> Vec<SyncedTable> {
 
 /// Give member `seed` `role` in `db`'s counted state, as an applied role
 /// change would.
-fn set_role(db: &crate::StoreDatabase, seed: u8, role: MemberRole) {
+fn set_role(db: &coven_database::StoreDatabase, seed: u8, role: MemberRole) {
     db.inspect_writer(|c, _| {
         c.transaction(|c| {
             let mut state = coven_database_domains::store::store_state_tables::read(c)?;

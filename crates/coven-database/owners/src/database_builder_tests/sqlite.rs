@@ -1,4 +1,4 @@
-use crate::read::tests::AppError;
+use crate::test_support::app::AppError;
 use crate::test_support::next;
 use crate::test_support::records;
 use crate::write::tests::{count, sql};
@@ -270,10 +270,14 @@ async fn restoration_triggers_cannot_leave_invalid_local_references() {
             let db = store
                 .builder(
                     vec![SyncedTable::new("notes", RowIdentity::SharedKey)],
-                    vec![coven_database_transactions::Migration::addition_with(1, "schema", move |c| {
-                        c.execute_batch(&schema)?;
-                        Ok(())
-                    })],
+                    vec![coven_database_transactions::Migration::addition_with(
+                        1,
+                        "schema",
+                        move |c| {
+                            c.execute_batch(&schema)?;
+                            Ok(())
+                        },
+                    )],
                 )
                 .open()
                 .await

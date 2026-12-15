@@ -134,8 +134,9 @@ impl StoreDatabase {
         self.call(move |inner| {
             inner.inputs.prepare_claim(attempt, |prepared| {
                 inner.access.with_writer(|writer, _| {
-                    writer
-                        .stream_transaction(|db| coven_database_domains::sending::claim::retry(db, prepared))
+                    writer.stream_transaction(|db| {
+                        coven_database_domains::sending::claim::retry(db, prepared)
+                    })
                 })
             })
         })
@@ -149,7 +150,9 @@ impl StoreDatabase {
     ) -> Result<coven_database_domains::ClaimSettlement, DbError> {
         self.call(move |inner| {
             inner.access.with_writer(|writer, _| {
-                writer.stream_transaction(|db| coven_database_domains::sending::claim::settle(db, read))
+                writer.stream_transaction(|db| {
+                    coven_database_domains::sending::claim::settle(db, read)
+                })
             })
         })
         .await
@@ -181,12 +184,10 @@ impl StoreDatabase {
         path: coven_format::path::ObjectPath,
     ) -> Result<bool, DbError> {
         self.call(move |inner| {
-            inner.access.with_committed(|db, _| coven_database_domains::sending::claim::attempted(db, &path))
+            inner.access.with_committed(|db, _| {
+                coven_database_domains::sending::claim::attempted(db, &path)
+            })
         })
         .await
     }
 }
-
-#[cfg(test)]
-#[path = "database_claims_tests.rs"]
-mod tests;

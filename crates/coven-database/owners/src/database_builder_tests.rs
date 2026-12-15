@@ -343,9 +343,6 @@ pub(crate) mod app_host_tables;
 #[path = "database_builder_tests/audience_database.rs"]
 pub(crate) mod audience_database;
 
-#[path = "database_builder_tests/coven_functions.rs"]
-pub(crate) mod coven_functions;
-
 #[path = "database_builder_tests/declaration.rs"]
 pub(crate) mod declaration;
 
@@ -396,9 +393,6 @@ pub(crate) mod schema_local_children;
 
 #[path = "database_builder_tests/schema_preparation.rs"]
 pub(crate) mod schema_preparation;
-
-#[path = "database_builder_tests/sql_functions.rs"]
-pub(crate) mod sql_functions;
 
 #[path = "database_builder_tests/sqlite.rs"]
 pub(crate) mod sqlite;

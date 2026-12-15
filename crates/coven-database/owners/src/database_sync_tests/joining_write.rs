@@ -1,18 +1,15 @@
 //! The app's joining write runs in the transaction that first applies this
 //! device's registration, as a local write whose past is that slot (§13.2).
 
+use crate::test_support::joining::{dan, registered, registration, CIRCLE};
 use crate::test_support::records;
 use crate::test_support::{member, TestStore};
 use crate::write::tests::{count, notes, NOTES};
 use crate::StoreDatabase;
-use coven_database_base::{DbError, DeviceState, Joined, StoreDevice, StoreMember, StoreState};
+use coven_database_base::{DbError, Joined};
 use coven_database_transactions::{Joining, JoiningWrite, Migration};
-use coven_format::admin::{MemberRole, StoreChange};
-use coven_foundation::id_source::CircleId;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Arc;
-
-const CIRCLE: CircleId = CircleId(uuid::Uuid::from_u128(77));
 
 /// A joining write that counts its runs in a table of the device's own and
 /// records the person in a synced one, once.
@@ -43,36 +40,6 @@ async fn open(
         .open()
         .await
         .unwrap()
-}
-
-/// The state after an admission that registered `store`'s device for a
-/// member whose admission recorded `joined`.
-pub(crate) fn registered(store: &TestStore, joined: Joined) -> StoreState {
-    let mut state = StoreState::default();
-    state.members.insert(
-        member(7),
-        StoreMember {
-            keys: crate::test_support::keys(7),
-            keys_by: coven_foundation::id_source::DeviceId(1),
-            access: None,
-            role: MemberRole::Member,
-            removed: false,
-            joined,
-        },
-    );
-    state.devices.insert(
-        store.device(),
-        StoreDevice { member: member(7), name: "Phone".into(), state: DeviceState::Active },
-    );
-    state
-}
-
-pub(crate) fn dan() -> Joined {
-    Joined { person: Some("Dan".into()), circle: CIRCLE }
-}
-
-pub(crate) fn registration() -> StoreChange {
-    StoreChange::AddDevice { name: "Phone".into(), replaces: None }
 }
 
 #[tokio::test]

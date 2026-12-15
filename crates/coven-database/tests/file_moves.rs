@@ -2,13 +2,13 @@
 //! cloud together, in one write once every one is stored; a move survives
 //! reopening; a cancelled move switches nothing.
 
-use crate::test_support::records;
-use crate::test_support::TestStore;
-use crate::write::tests::file_write::{has_record, local_count, open};
-use crate::{FileDatabase, StoreDatabase};
+use coven_database::test_support::files::{has_record, local_count, open};
+use coven_database::test_support::records;
+use coven_database::test_support::TestStore;
+use coven_database::{FileDatabase, StoreDatabase};
 use coven_database_base::{DbError, MoveId, Place, Provenance};
-use coven_database_domains::{FilePlace};
-use coven_database_transactions::{MoveFile};
+use coven_database_domains::FilePlace;
+use coven_database_transactions::MoveFile;
 use coven_foundation::files::FileLease;
 use coven_foundation::id_source::{FileId, SequentialIds};
 
@@ -261,8 +261,8 @@ async fn coven_pending_names_the_move_a_record_is_about() {
     let db = open(&store, Provenance::AppProvided).await;
     let local = stage(&db, &["a"], Place::DeviceOnly).await;
     let moved = move_files(&db, local.iter().copied().map(MoveFile::App).collect()).await.unwrap();
-    db.record_pending(crate::test_support::pending::moving(1, moved)).await.unwrap();
-    db.record_pending(crate::test_support::pending::missing(2)).await.unwrap();
+    db.record_pending(coven_database::test_support::pending::moving(1, moved)).await.unwrap();
+    db.record_pending(coven_database::test_support::pending::missing(2)).await.unwrap();
     let listed = db
         .read(|sql| {
             Ok::<_, DbError>(sql.query(
@@ -302,7 +302,9 @@ async fn a_move_takes_only_this_devices_files_waiting_for_no_upload() {
     let local = stage(&a, &["local"], Place::DeviceOnly).await[0];
     let uploading = stage(&a, &["uploading"], Place::Cloud).await[0];
     for record in records(&a) {
-        crate::test_support::publish_through(&a, record.header.position.number).await.unwrap();
+        coven_database::test_support::publish_through(&a, record.header.position.number)
+            .await
+            .unwrap();
         b.receive(record.into()).await.unwrap();
     }
     let refused = |db: &StoreDatabase, file| {
@@ -487,17 +489,17 @@ async fn a_local_trigger_follows_each_pin_request_coven_adds_and_ends() {
     let store = TestStore::new();
     let db = store
         .builder(
-            crate::write::tests::file_write::tables(),
+            coven_database::test_support::files::tables(),
             vec![
                 coven_database_transactions::Migration::addition(
                     1,
                     "files",
-                    crate::write::tests::file_write::SCHEMA,
+                    coven_database::test_support::files::SCHEMA,
                 ),
                 coven_database_transactions::Migration::addition(2, "keeping", KEEPING),
             ],
         )
-        .namespaces(crate::write::tests::file_write::namespaces(Provenance::AppProvided))
+        .namespaces(coven_database::test_support::files::namespaces(Provenance::AppProvided))
         .open()
         .await
         .unwrap();
@@ -598,7 +600,7 @@ async fn a_failed_move_lists_its_files_until_the_app_cancels_it() {
     complete(&db, files[0]).await;
     let uploads = FileDatabase::new(db.clone());
     let failing = uploads.uploads().await.unwrap()[0].id;
-    uploads.fail_move(failing, crate::test_support::pending::moving(1, id)).await.unwrap();
+    uploads.fail_move(failing, coven_database::test_support::pending::moving(1, id)).await.unwrap();
     assert_eq!(listed(&db).await, listing(id, "failed", &files));
     assert!(uploads.uploads().await.unwrap().is_empty());
     assert_eq!(local_count(&db, "_coven_upload_files"), 0);
@@ -645,17 +647,17 @@ async fn a_local_trigger_follows_each_move_coven_lists_fails_and_ends() {
     let store = TestStore::new();
     let db = store
         .builder(
-            crate::write::tests::file_write::tables(),
+            coven_database::test_support::files::tables(),
             vec![
                 coven_database_transactions::Migration::addition(
                     1,
                     "files",
-                    crate::write::tests::file_write::SCHEMA,
+                    coven_database::test_support::files::SCHEMA,
                 ),
                 coven_database_transactions::Migration::addition(2, "following", FOLLOWING),
             ],
         )
-        .namespaces(crate::write::tests::file_write::namespaces(Provenance::AppProvided))
+        .namespaces(coven_database::test_support::files::namespaces(Provenance::AppProvided))
         .open()
         .await
         .unwrap();
@@ -663,7 +665,7 @@ async fn a_local_trigger_follows_each_move_coven_lists_fails_and_ends() {
     let id = move_files(&db, files.iter().copied().map(MoveFile::App).collect()).await.unwrap();
     let uploads = FileDatabase::new(db.clone());
     let failing = uploads.uploads().await.unwrap()[0].id;
-    uploads.fail_move(failing, crate::test_support::pending::moving(1, id)).await.unwrap();
+    uploads.fail_move(failing, coven_database::test_support::pending::moving(1, id)).await.unwrap();
     db.write(move |sql| sql.cancel_move(id)).await.unwrap();
     let again = move_files(&db, vec![MoveFile::App(files[0])]).await.unwrap();
     complete(&db, files[0]).await;

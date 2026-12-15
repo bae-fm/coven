@@ -1,11 +1,10 @@
-use crate::read::tests::AppError;
-use crate::test_support::TestStore;
-use crate::write::tests::file_write::{
+//! Removing files: what a write, a release or a cleanup leaves of a file's bytes and records.
+use coven_database::test_support::app::AppError;
+use coven_database::test_support::files::{
     local_count, namespaces, open, owned_paths, stage, tables, SCHEMA,
 };
-use crate::*;
-use coven_database_base::*;
-use coven_database_transactions::*;
+use coven_database::test_support::TestStore;
+use coven_database::*;
 use coven_foundation::clock::HANG_GUARD;
 use coven_foundation::files::LeasePlace;
 
@@ -98,11 +97,7 @@ fn process_crashes_keep_every_unclaimed_file_recorded_and_reopen_removes_it() {
         let original = owned_paths(&store).remove(0);
         runtime.block_on(db.close()).unwrap();
         let output = std::process::Command::new(std::env::current_exe().unwrap())
-            .args([
-                "--exact",
-                "database::file_database::tests::file_removals::crashing_file_writer",
-                "--nocapture",
-            ])
+            .args(["--exact", "crashing_file_writer", "--nocapture"])
             .env("COVEN_FILE_CRASH_PATH", store.database_path())
             .env("COVEN_FILE_CRASH_STORE", store.id().to_string())
             .env("COVEN_FILE_CRASH_PHASE", phase)
@@ -158,7 +153,7 @@ fn crashing_file_writer() {
     let runtime = tokio::runtime::Runtime::new().unwrap();
     let db = runtime
         .block_on(
-            DatabaseBuilder::new(layout.store_dir(&store), crate::test_utils::BUILD)
+            DatabaseBuilder::new(layout.store_dir(&store), coven_database::test_utils::BUILD)
                 .synced_tables(tables())
                 .namespaces(namespaces(Provenance::AppProvided))
                 .migrations(vec![Migration::addition(1, "files", SCHEMA)])
@@ -247,7 +242,7 @@ async fn a_downloaded_reference_change_keeps_the_queued_copy_until_upload() {
     let db = open(&store, Provenance::AppProvided).await;
     let peer = open(&other, Provenance::AppProvided).await;
     let file = stage(&db, b"original".to_vec(), true).await.unwrap();
-    for record in crate::test_support::records(&db) {
+    for record in coven_database::test_support::records(&db) {
         db.receive(record.clone().into()).await.unwrap();
         peer.receive(record.into()).await.unwrap();
     }
@@ -258,8 +253,8 @@ async fn a_downloaded_reference_change_keeps_the_queued_copy_until_upload() {
     .await
     .unwrap();
     let upload = FileDatabase::new(db.clone()).uploads().await.unwrap().remove(0);
-    db.receive(crate::test_support::records(&peer).remove(0).into()).await.unwrap();
-    assert!(!crate::write::tests::file_write::has_record(&db, file));
+    db.receive(coven_database::test_support::records(&peer).remove(0).into()).await.unwrap();
+    assert!(!coven_database::test_support::files::has_record(&db, file));
     // No file waits for the upload, which still owns its source.
     assert!(FileDatabase::new(db.clone()).uploads().await.unwrap().is_empty());
     assert_eq!(local_count(&db, "_coven_file_uploads"), 1);
@@ -269,9 +264,9 @@ async fn a_downloaded_reference_change_keeps_the_queued_copy_until_upload() {
         .await
         .unwrap()
         .is_some());
-    let writes = crate::test_support::records(&db).len();
+    let writes = coven_database::test_support::records(&db).len();
     complete(&db).await.unwrap();
-    assert_eq!(crate::test_support::records(&db).len(), writes);
+    assert_eq!(coven_database::test_support::records(&db).len(), writes);
     db.test_past_every_reset().await;
     assert_eq!(local_count(&db, "_coven_device_files"), 0);
     assert_eq!(local_count(&db, "_coven_file_removals"), 0);
@@ -460,7 +455,7 @@ async fn a_referenced_path_cannot_be_recorded_for_removal() {
     let cached = db.inspect_writer(|sql, _| {
         sql.transaction(|db| {
             coven_database_domains::files::file_removals::record_cached_path(db)?;
-            crate::database::file_database::cache::tests::cached(db, "file", "released", 1, 1)
+            coven_database::test_support::files::cached(db, "file", "released", 1, 1)
         })
     });
     assert!(cached.is_err(), "{cached:?}");

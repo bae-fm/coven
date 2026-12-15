@@ -1,6 +1,7 @@
-use crate::test_support::records;
-use crate::test_support::{database_error, remote_update, try_remote_update, TestStore};
-use crate::write::tests::sql;
+//! Coven's SQL functions as an app's statements call them in a store.
+use coven_database::test_support::records;
+use coven_database::test_support::sql;
+use coven_database::test_support::{database_error, remote_update, try_remote_update, TestStore};
 use coven_database_base::sqlite::StoreSql;
 use coven_database_base::DbError;
 use coven_database_base::{RowIdentity, SyncedTable};
@@ -197,16 +198,16 @@ async fn reading_a_discarded_database_needs_none_of_the_apps_collations() {
     sql(&database, "INSERT INTO notes VALUES ('1','apples')").await.unwrap();
     database.close().await.unwrap();
 
-    let operations = crate::discarded_operations(
+    let operations = coven_database::discarded_operations(
         store.database_path(),
         coven_foundation::files::StoreDirAccess::bugs(&store.directory()),
     )
     .await
     .unwrap();
     assert!(operations.is_empty());
-    assert_eq!(crate::read_store_name(store.directory()).await.unwrap(), "Household");
+    assert_eq!(coven_database::read_store_name(store.directory()).await.unwrap(), "Household");
     assert_eq!(
-        crate::discarded_store_name(
+        coven_database::discarded_store_name(
             store.database_path(),
             coven_foundation::files::StoreDirAccess::bugs(&store.directory())
         )
@@ -234,20 +235,23 @@ fn panicking_collation_writer() {
     let runtime = tokio::runtime::Runtime::new().unwrap();
     let database = runtime
         .block_on(
-            crate::DatabaseBuilder::new(layout.store_dir(&store), crate::test_utils::BUILD)
-                .synced_tables(notes())
-                .migrations(vec![Migration::addition(1, "notes", ORDERED_NOTES)])
-                .sql_functions(SqlFunctions::default().collation(
-                    "reversed",
-                    1,
-                    |left: &str, right: &str| {
-                        // Opening may compare the stored titles; only
-                        // the new one panics.
-                        assert!(left != "bananas" && right != "bananas", "the comparison panicked");
-                        right.cmp(left)
-                    },
-                ))
-                .open(),
+            coven_database::DatabaseBuilder::new(
+                layout.store_dir(&store),
+                coven_database::test_utils::BUILD,
+            )
+            .synced_tables(notes())
+            .migrations(vec![Migration::addition(1, "notes", ORDERED_NOTES)])
+            .sql_functions(SqlFunctions::default().collation(
+                "reversed",
+                1,
+                |left: &str, right: &str| {
+                    // Opening may compare the stored titles; only
+                    // the new one panics.
+                    assert!(left != "bananas" && right != "bananas", "the comparison panicked");
+                    right.cmp(left)
+                },
+            ))
+            .open(),
         )
         .unwrap();
     let written = runtime.block_on(sql(&database, "INSERT INTO notes VALUES ('2','bananas')"));
@@ -266,15 +270,11 @@ fn a_panicking_comparison_ends_the_process_before_its_write_commits() {
     };
     let database = runtime.block_on(open()).unwrap();
     runtime.block_on(sql(&database, "INSERT INTO notes VALUES ('1','apples')")).unwrap();
-    let before = crate::test_support::contents(&database);
+    let before = coven_database::test_support::contents(&database);
     runtime.block_on(database.close()).unwrap();
 
     let output = std::process::Command::new(std::env::current_exe().unwrap())
-        .args([
-            "--exact",
-            "database::builder::tests::sql_functions::panicking_collation_writer",
-            "--nocapture",
-        ])
+        .args(["--exact", "panicking_collation_writer", "--nocapture"])
         .env("COVEN_COLLATION_PANIC_FILE", store.database_path())
         .env("COVEN_COLLATION_PANIC_STORE", store.id().to_string())
         .output()
@@ -292,7 +292,7 @@ fn a_panicking_comparison_ends_the_process_before_its_write_commits() {
 
     // The write never committed, and the index is intact.
     let database = runtime.block_on(open()).unwrap();
-    assert_eq!(crate::test_support::contents(&database), before);
+    assert_eq!(coven_database::test_support::contents(&database), before);
     runtime.block_on(database.close()).unwrap();
 }
 
@@ -532,10 +532,10 @@ async fn a_functions_error_fails_the_write_or_apply_and_commits_nothing() {
         &[("title", coven_format::value::Value::Text("pears".into()))],
     )
     .await;
-    let before = crate::test_support::contents(&database);
+    let before = coven_database::test_support::contents(&database);
     let refused = sql(&database, "INSERT INTO notes VALUES ('2','poison')").await;
     assert_eq!(sqlite_message(refused.unwrap_err()), "fold refuses poison");
-    assert_eq!(crate::test_support::contents(&database), before);
+    assert_eq!(coven_database::test_support::contents(&database), before);
     // Another device's write computes the same index entry when it applies.
     let applied = try_remote_update(
         &database,
@@ -545,7 +545,7 @@ async fn a_functions_error_fails_the_write_or_apply_and_commits_nothing() {
     )
     .await;
     assert_eq!(sqlite_message(applied.unwrap_err()), "fold refuses poison");
-    assert_eq!(crate::test_support::contents(&database), before);
+    assert_eq!(coven_database::test_support::contents(&database), before);
     database.close().await.unwrap();
 }
 
@@ -564,16 +564,16 @@ async fn reading_a_discarded_database_needs_none_of_the_apps_functions() {
     sql(&database, "INSERT INTO notes VALUES ('1','École')").await.unwrap();
     database.close().await.unwrap();
 
-    let operations = crate::discarded_operations(
+    let operations = coven_database::discarded_operations(
         store.database_path(),
         coven_foundation::files::StoreDirAccess::bugs(&store.directory()),
     )
     .await
     .unwrap();
     assert!(operations.is_empty());
-    assert_eq!(crate::read_store_name(store.directory()).await.unwrap(), "Household");
+    assert_eq!(coven_database::read_store_name(store.directory()).await.unwrap(), "Household");
     assert_eq!(
-        crate::discarded_store_name(
+        coven_database::discarded_store_name(
             store.database_path(),
             coven_foundation::files::StoreDirAccess::bugs(&store.directory())
         )
@@ -601,22 +601,25 @@ fn panicking_function_writer() {
     let runtime = tokio::runtime::Runtime::new().unwrap();
     let database = runtime
         .block_on(
-            crate::DatabaseBuilder::new(layout.store_dir(&store), crate::test_utils::BUILD)
-                .synced_tables(notes())
-                .migrations(vec![Migration::addition(1, "notes", FOLDED_NOTES)])
-                .sql_functions(SqlFunctions::default().scalar(
-                    "fold",
-                    1,
-                    Determinism::Deterministic { version: 1 },
-                    |arguments| {
-                        let title = arguments.get::<String>(0)?;
-                        // Opening may fold the stored title; only the
-                        // new one panics.
-                        assert!(title != "bananas", "the function panicked");
-                        Ok(title.to_lowercase())
-                    },
-                ))
-                .open(),
+            coven_database::DatabaseBuilder::new(
+                layout.store_dir(&store),
+                coven_database::test_utils::BUILD,
+            )
+            .synced_tables(notes())
+            .migrations(vec![Migration::addition(1, "notes", FOLDED_NOTES)])
+            .sql_functions(SqlFunctions::default().scalar(
+                "fold",
+                1,
+                Determinism::Deterministic { version: 1 },
+                |arguments| {
+                    let title = arguments.get::<String>(0)?;
+                    // Opening may fold the stored title; only the
+                    // new one panics.
+                    assert!(title != "bananas", "the function panicked");
+                    Ok(title.to_lowercase())
+                },
+            ))
+            .open(),
         )
         .unwrap();
     let written = runtime.block_on(sql(&database, "INSERT INTO notes VALUES ('2','bananas')"));
@@ -635,15 +638,11 @@ fn a_panicking_function_ends_the_process_before_its_write_commits() {
     };
     let database = runtime.block_on(open()).unwrap();
     runtime.block_on(sql(&database, "INSERT INTO notes VALUES ('1','apples')")).unwrap();
-    let before = crate::test_support::contents(&database);
+    let before = coven_database::test_support::contents(&database);
     runtime.block_on(database.close()).unwrap();
 
     let output = std::process::Command::new(std::env::current_exe().unwrap())
-        .args([
-            "--exact",
-            "database::builder::tests::sql_functions::panicking_function_writer",
-            "--nocapture",
-        ])
+        .args(["--exact", "panicking_function_writer", "--nocapture"])
         .env("COVEN_FUNCTION_PANIC_FILE", store.database_path())
         .env("COVEN_FUNCTION_PANIC_STORE", store.id().to_string())
         .output()
@@ -661,7 +660,7 @@ fn a_panicking_function_ends_the_process_before_its_write_commits() {
 
     // The write never committed, and the index is intact.
     let database = runtime.block_on(open()).unwrap();
-    assert_eq!(crate::test_support::contents(&database), before);
+    assert_eq!(coven_database::test_support::contents(&database), before);
     runtime.block_on(database.close()).unwrap();
 }
 
@@ -670,7 +669,7 @@ fn a_panicking_function_ends_the_process_before_its_write_commits() {
 async fn analyzed_words(
     store: &TestStore,
     determinism: Determinism,
-) -> Result<crate::StoreDatabase, coven_database_base::OpenError> {
+) -> Result<coven_database::StoreDatabase, coven_database_base::OpenError> {
     store
         .builder(
             notes(),

@@ -1,20 +1,20 @@
-use crate::test_support::records;
-use crate::test_support::TestStore;
-use crate::write::tests::{count, notes, sql, NOTES};
-use crate::StoreDatabase;
+//! The writes waiting for upload: key selection, attempts, landing and the batch a claim captures.
+use coven_database::test_support::records;
+use coven_database::test_support::upload::{attempt, selected};
+use coven_database::test_support::TestStore;
+use coven_database::test_support::{count, notes, sql, NOTES};
+use coven_database::StoreDatabase;
 use coven_database_base::DbError;
 use coven_database_domains::sending::upload::*;
 use coven_format::sealed_write::WriteObjectPrefix;
 use coven_format::write_stream::WriteHeaderFrame;
 use coven_merge::WriteId;
 
-pub(crate) use crate::test_support::upload::{attempt, selected};
-
 async fn landed(db: &StoreDatabase, through: WriteId) {
     db.begin_claim(coven_database_domains::ClaimWork::Writes(through.number), |_| {
         Ok::<_, coven_database_base::DbError>(coven_database_domains::ClaimAttempt {
             path: coven_format::path::ObjectPath::slot(
-                crate::test_support::store_id(),
+                coven_database::test_support::store_id(),
                 1u64.try_into().unwrap(),
             ),
             bytes: Box::new(std::io::Cursor::new(vec![1, 2])),
@@ -217,7 +217,7 @@ fn a_crash_after_recording_an_attempt_keeps_its_plaintext_and_keys() {
     let expected = original[0].header.position;
     runtime.block_on(db.close()).unwrap();
     let output = std::process::Command::new(std::env::current_exe().unwrap())
-        .args(["--exact", "database::sync::tests::upload::crashing_upload_attempt", "--nocapture"])
+        .args(["--exact", "crashing_upload_attempt", "--nocapture"])
         .env("COVEN_UPLOAD_DATABASE", store.database_path())
         .env("COVEN_UPLOAD_STORE", store.id().to_string())
         .output()
@@ -277,12 +277,13 @@ fn crashing_upload_attempt() {
     let runtime = tokio::runtime::Runtime::new().unwrap();
     let db = runtime
         .block_on(
-            crate::DatabaseBuilder::new(layout.store_dir(&store), crate::test_utils::BUILD)
-                .synced_tables(notes())
-                .migrations(vec![coven_database_transactions::Migration::addition(
-                    1, "schema", NOTES,
-                )])
-                .open(),
+            coven_database::DatabaseBuilder::new(
+                layout.store_dir(&store),
+                coven_database::test_utils::BUILD,
+            )
+            .synced_tables(notes())
+            .migrations(vec![coven_database_transactions::Migration::addition(1, "schema", NOTES)])
+            .open(),
         )
         .unwrap();
     runtime.block_on(attempt(&db, 71)).unwrap();
@@ -300,7 +301,7 @@ fn upload_completion_does_not_retain_the_object_in_sqlite_observation() {
         let output = std::process::Command::new(std::env::current_exe().unwrap())
             .args([
                 "--exact",
-                "database::sync::tests::upload::upload_completion_does_not_retain_the_object_in_sqlite_observation",
+                "upload_completion_does_not_retain_the_object_in_sqlite_observation",
                 "--nocapture",
             ])
             .env(CHILD, "1")

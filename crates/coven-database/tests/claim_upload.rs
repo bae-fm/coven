@@ -1,7 +1,8 @@
-use crate::test_support::lean::{run_lean_batch, Generator};
-use crate::test_support::TestStore;
-use crate::DatabaseBuilder;
+//! The sequence claims of uploads: how a claim reads, settles and lands the writes it covers.
 use coven_crypto::{ObjectDigest, ObjectHasher};
+use coven_database::test_support::lean::{run_lean_batch, Generator};
+use coven_database::test_support::TestStore;
+use coven_database::DatabaseBuilder;
 use coven_database_domains::{ClaimAttempt, ClaimRead, ClaimSettlement, ClaimWork};
 use coven_database_transactions::Migration;
 use coven_foundation::files::StoreDirAccess;
@@ -176,12 +177,12 @@ impl IdSource for FixtureDevice {
 
 #[tokio::test]
 async fn pinned_last_claims_settle_lost_replies_for_every_slot_kind() {
-    let snapshots = include_str!("../../../coven-format/fixtures/snapshot-settlement-claims.hex");
+    let snapshots = include_str!("../../coven-format/fixtures/snapshot-settlement-claims.hex");
     let slots = [
-        (1, 1, include_str!("../../../coven-format/fixtures/sealed-creation.hex")),
-        (2, 2, include_str!("../../../coven-format/fixtures/sealed-store-key.hex")),
-        (6, 5, include_str!("../../../coven-format/fixtures/sealed-writes-slot.hex")),
-        (9, 8, include_str!("../../../coven-format/fixtures/sealed-circle-announcement.hex")),
+        (1, 1, include_str!("../../coven-format/fixtures/sealed-creation.hex")),
+        (2, 2, include_str!("../../coven-format/fixtures/sealed-store-key.hex")),
+        (6, 5, include_str!("../../coven-format/fixtures/sealed-writes-slot.hex")),
+        (9, 8, include_str!("../../coven-format/fixtures/sealed-circle-announcement.hex")),
     ];
     assert_eq!(snapshots.lines().count(), slots.len());
     let mut cases: Vec<_> = slots
@@ -189,14 +190,10 @@ async fn pinned_last_claims_settle_lost_replies_for_every_slot_kind() {
         .zip(snapshots.lines())
         .map(|((slot, number, object), snapshot)| (slot, number, object, hex(snapshot), None))
         .collect();
-    let refused = include_str!("../../../coven-format/fixtures/snapshot-claims.hex");
+    let refused = include_str!("../../coven-format/fixtures/snapshot-claims.hex");
     for ((slot, number, object), snapshot) in [
-        (9, 8, include_str!("../../../coven-format/fixtures/sealed-refused-writes-slot.hex")),
-        (
-            10,
-            9,
-            include_str!("../../../coven-format/fixtures/sealed-reset-ignored-writes-slot.hex"),
-        ),
+        (9, 8, include_str!("../../coven-format/fixtures/sealed-refused-writes-slot.hex")),
+        (10, 9, include_str!("../../coven-format/fixtures/sealed-reset-ignored-writes-slot.hex")),
     ]
     .into_iter()
     .zip(refused.lines())
@@ -215,7 +212,7 @@ async fn pinned_last_claims_settle_lost_replies_for_every_slot_kind() {
         .create_store_dir(coven_format::test_utils::STORE_ID, &FixtureDevice(SequentialIds::new()))
         .unwrap();
         let device = directory.settings().unwrap().device_id;
-        let database = DatabaseBuilder::new(directory, crate::test_utils::BUILD)
+        let database = DatabaseBuilder::new(directory, coven_database::test_utils::BUILD)
             .synced_tables(vec![])
             .migrations(vec![Migration::addition(
                 1,

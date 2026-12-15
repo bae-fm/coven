@@ -1,6 +1,7 @@
-use crate::test_support::records;
-use crate::test_support::TestStore;
-use crate::write::tests::{count, sql};
+//! The removal view of the published state.
+use coven_database::test_support::records;
+use coven_database::test_support::TestStore;
+use coven_database::test_support::{count, sql};
 use coven_database_base::DbError;
 use coven_database_base::{Lost, RemovalRule, Replacement, RowIdentity, SyncedTable};
 use coven_foundation::id_source::SequentialIds;

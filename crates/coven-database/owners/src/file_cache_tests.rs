@@ -1,20 +1,4 @@
 use coven_database_base::sqlite::StoreSql;
-/// Record a cache entry of `size` bytes at `path`, for chunk 0 of the stored
-/// object at `object_path` in the `files` namespace, last read at `read`.
-pub(crate) fn cached(
-    db: &StoreSql,
-    object_path: &str,
-    path: &str,
-    size: i64,
-    read: i64,
-) -> Result<usize, coven_database_base::DbError> {
-    Ok(db.execute(
-        "INSERT INTO _coven_cache(namespace,object_path,chunk,path,size,last_read)
-         VALUES('files',?1,0,?2,?3,?4)",
-        (object_path, path, size, read),
-    )?)
-}
-
 /// Record a partial download of `size` bytes at `path`, as a stopped pin
 /// leaves it.
 pub(crate) fn partial(db: &StoreSql, object_path: &str, path: &str, size: i64) {
@@ -242,7 +226,10 @@ async fn clearing_a_namespace_removes_only_its_unpinned_entries() {
     let mut declared = namespaces(Provenance::AppProvided);
     declared.push(coven_database_base::Namespace::new("other", Provenance::AppProvided, 1 << 30));
     let db = store
-        .builder(tables(), vec![coven_database_transactions::Migration::addition(1, "files", SCHEMA)])
+        .builder(
+            tables(),
+            vec![coven_database_transactions::Migration::addition(1, "files", SCHEMA)],
+        )
         .namespaces(declared)
         .open()
         .await
@@ -320,7 +307,10 @@ async fn cache_bytes_are_the_counters_in_declaration_order() {
         vec![coven_database_base::Namespace::new("zz_first", Provenance::AppProvided, 7)];
     declared.extend(namespaces(Provenance::AppProvided));
     let db = store
-        .builder(tables(), vec![coven_database_transactions::Migration::addition(1, "files", SCHEMA)])
+        .builder(
+            tables(),
+            vec![coven_database_transactions::Migration::addition(1, "files", SCHEMA)],
+        )
         .namespaces(declared)
         .open()
         .await

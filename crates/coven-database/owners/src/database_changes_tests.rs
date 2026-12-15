@@ -1,4 +1,4 @@
-use crate::database::tests::sync::upload::attempt;
+use crate::test_support::upload::attempt;
 use crate::test_support::TestStore;
 use crate::write::tests::{notes, NOTES};
 use serde_json::{json, Value};

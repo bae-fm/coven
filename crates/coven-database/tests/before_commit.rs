@@ -3,14 +3,14 @@
 //! write, an applied slot, a snapshot load and a migration as the store opens
 //! (§9.4).
 
-use crate::database::tests::sync::joining_write::{dan, registered, registration};
-use crate::test_support::records;
-use crate::test_support::{
+use coven_database::test_support::count;
+use coven_database::test_support::joining::{dan, registered, registration};
+use coven_database::test_support::records;
+use coven_database::test_support::{
     next, remote_update, remote_update_beside_queue, try_remote_update, TestStore,
 };
-use crate::test_utils::LiveSql;
-use crate::write::tests::count;
-use crate::StoreDatabase;
+use coven_database::test_utils::LiveSql;
+use coven_database::StoreDatabase;
 use coven_database_base::{DbError, SyncedTable};
 use coven_database_domains::CommitSql;
 use coven_database_transactions::Migration;
@@ -258,13 +258,13 @@ async fn a_function_writing_a_table_an_earlier_one_follows_fails_the_transaction
         .open()
         .await
         .unwrap();
-    let before = crate::test_support::contents(&db);
+    let before = coven_database::test_support::contents(&db);
     let refused = write_note(&db, "n1", "milk").await;
     assert!(
         matches!(&refused, Err(DbError::BeforeCommitOrder { table }) if table == "other"),
         "{refused:?}"
     );
-    assert_eq!(crate::test_support::contents(&db), before);
+    assert_eq!(coven_database::test_support::contents(&db), before);
     db.close().await.unwrap();
 }
 
@@ -274,10 +274,10 @@ async fn a_failing_function_rolls_the_local_write_back() {
     let failing = Arc::new(AtomicBool::new(false));
     let db = open(&store, computing(&failing)).await;
     failing.store(true, Ordering::SeqCst);
-    let before = crate::test_support::contents(&db);
+    let before = coven_database::test_support::contents(&db);
     let refused = write_note(&db, "n1", "milk").await;
     assert!(matches!(refused, Err(DbError::Invariant { .. })), "{refused:?}");
-    assert_eq!(crate::test_support::contents(&db), before);
+    assert_eq!(coven_database::test_support::contents(&db), before);
     failing.store(false, Ordering::SeqCst);
     write_note(&db, "n1", "milk").await.unwrap();
     assert_eq!(shown(&db), shown_as("n1", "MILK"));
@@ -378,11 +378,11 @@ async fn load(
     db: &StoreDatabase,
     state: Option<coven_database_base::StoreState>,
 ) -> Result<(), DbError> {
-    let mut reload = crate::test_support::reload::<std::io::Empty, std::io::Empty>(
+    let mut reload = coven_database::test_support::reload::<std::io::Empty, std::io::Empty>(
         db,
         Vec::new(),
         Vec::new(),
-        Arc::new(crate::test_utils::TestAuthorship),
+        Arc::new(coven_database::test_utils::TestAuthorship),
     )
     .await;
     if let Some(state) = state {
@@ -390,7 +390,10 @@ async fn load(
     }
     reload.snapshots =
         vec![coven_database_transactions::SnapshotSource::Empty(coven_merge::Audience::Store, 0)];
-    db.load_snapshots::<crate::test_support::pending::Record, std::io::Empty>(reload, None).await?;
+    db.load_snapshots::<coven_database::test_support::pending::Record, std::io::Empty>(
+        reload, None,
+    )
+    .await?;
     Ok(())
 }
 
@@ -437,7 +440,7 @@ async fn the_function_writes_device_local_tables_only() {
     })
     .await;
     synced.store(true, Ordering::SeqCst);
-    let before = crate::test_support::contents(&db);
+    let before = coven_database::test_support::contents(&db);
     // The write runs the same statement first, which a write may: the
     // function's run of it is judged again, not taken from the write's.
     let refused = db
@@ -450,7 +453,7 @@ async fn the_function_writes_device_local_tables_only() {
         matches!(&refused, Err(DbError::SyncedTableBeforeCommit { table }) if table == "notes"),
         "{refused:?}"
     );
-    assert_eq!(crate::test_support::contents(&db), before);
+    assert_eq!(coven_database::test_support::contents(&db), before);
     db.close().await.unwrap();
 }
 

@@ -14,35 +14,51 @@ pub(super) fn reason(statement: &Statement, relation: &str) -> Option<&'static s
     let (file, template, sql) = (&statement.file, &statement.template, &statement.sql);
     database_reason(statement, relation)
         .or_else(|| {
-            coven_database_domains::store::store_state_tables::scan_reason(file, template, sql, relation)
+            coven_database_domains::store::store_state_tables::scan_reason(
+                file, template, sql, relation,
+            )
         })
-        .or_else(|| coven_database_domains::history::published::scan_reason(file, template, sql, relation))
         .or_else(|| {
-            coven_database_transactions::snapshots::snapshot_install::scan_reason(file, template, sql, relation)
+            coven_database_domains::history::published::scan_reason(file, template, sql, relation)
+        })
+        .or_else(|| {
+            coven_database_transactions::snapshots::snapshot_install::scan_reason(
+                file, template, sql, relation,
+            )
         })
         .or_else(|| {
             coven_database_domains::merge::write_commit::scan_reason(file, template, sql, relation)
         })
         .or_else(|| {
-            coven_database_domains::merge::write_commit_store::scan_reason(file, template, sql, relation)
+            coven_database_domains::merge::write_commit_store::scan_reason(
+                file, template, sql, relation,
+            )
         })
         .or_else(|| {
-            crate::database::tests::sync::merge_store::scan_reason(file, template, sql, relation)
+            coven_database_domains::merge::merge_store::scan_reason(file, template, sql, relation)
         })
-        .or_else(|| coven_database_domains::files::file_queue::scan_reason(file, template, sql, relation))
+        .or_else(|| {
+            coven_database_domains::files::file_queue::scan_reason(file, template, sql, relation)
+        })
         .or_else(|| coven_database_base::file_moves::scan_reason(file, template, sql, relation))
         .or_else(|| coven_database_base::row_queries::scan_reason(file, template, sql, relation))
         .or_else(|| {
-            coven_database_domains::history::write_sources::scan_reason(file, template, sql, relation)
+            coven_database_domains::history::write_sources::scan_reason(
+                file, template, sql, relation,
+            )
         })
         .or_else(|| {
-            coven_database_domains::history::forget_records::scan_reason(file, template, sql, relation)
+            coven_database_domains::history::forget_records::scan_reason(
+                file, template, sql, relation,
+            )
         })
         .or_else(|| {
             coven_database_domains::files::file_removals::scan_reason(file, template, sql, relation)
         })
         .or_else(|| {
-            coven_database_domains::merge::file_protection::scan_reason(file, template, sql, relation)
+            coven_database_domains::merge::file_protection::scan_reason(
+                file, template, sql, relation,
+            )
         })
         .or_else(|| {
             crate::database::file_retention::tests::scan_reason(file, template, sql, relation)
@@ -52,7 +68,9 @@ pub(super) fn reason(statement: &Statement, relation: &str) -> Option<&'static s
         })
         .or_else(|| coven_database_base::pending::scan_reason(file, template, sql, relation))
         .or_else(|| {
-            coven_database_transactions::migrations::raise_capture::scan_reason(file, template, sql, relation)
+            coven_database_transactions::migrations::raise_capture::scan_reason(
+                file, template, sql, relation,
+            )
         })
 }
 

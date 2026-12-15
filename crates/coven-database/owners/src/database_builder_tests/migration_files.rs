@@ -4,8 +4,8 @@ use crate::write::tests::file_write::{complete_uploads, has_record};
 use coven_database_base::{
     DbError, FileColumn, Namespace, OldWrites, Provenance, RowIdentity, SyncedTable,
 };
-use coven_database_domains::{FilePlace};
-use coven_database_transactions::{Migration};
+use coven_database_domains::FilePlace;
+use coven_database_transactions::Migration;
 use coven_foundation::files::FileLease;
 
 /// §18: a migration renaming a table, or its file column, keeps the row's

@@ -28,9 +28,6 @@ rust_library(
     crate_root = "src/lib.rs",
     edition = "2021",
     version = "0.1.0",
-    compile_data = [
-        "//crates/coven-format:fixtures/file-reference.txt",
-    ],
     rustc_env = {"CARGO_PKG_NAME": "coven-database-owners"},
     rustc_flags = [],
     crate_features = [
@@ -85,16 +82,6 @@ rust_library(
 rust_test(
     name = "unit_tests",
     crate = ":coven-database-owners",
-    compile_data = [
-        "//crates/coven-format:fixtures/sealed-circle-announcement.hex",
-        "//crates/coven-format:fixtures/sealed-creation.hex",
-        "//crates/coven-format:fixtures/sealed-refused-writes-slot.hex",
-        "//crates/coven-format:fixtures/sealed-reset-ignored-writes-slot.hex",
-        "//crates/coven-format:fixtures/sealed-store-key.hex",
-        "//crates/coven-format:fixtures/sealed-writes-slot.hex",
-        "//crates/coven-format:fixtures/snapshot-claims.hex",
-        "//crates/coven-format:fixtures/snapshot-settlement-claims.hex",
-    ],
     exec_properties = {"cpu_count": "2"},
     crate_features = [
         "test-utils",
@@ -197,9 +184,6 @@ rust_library(
     crate_root = "src/lib.rs",
     edition = "2021",
     version = "0.1.0",
-    compile_data = [
-        "//crates/coven-format:fixtures/file-reference.txt",
-    ],
     rustc_env = {"CARGO_PKG_NAME": "coven-database-owners"},
     rustc_flags = [],
     crate_features = [],
@@ -234,16 +218,6 @@ rust_library(
 mac_rust_test(
     name = "unit_tests_no_features",
     crate = ":coven-database-owners_no_features",
-    compile_data = [
-        "//crates/coven-format:fixtures/sealed-circle-announcement.hex",
-        "//crates/coven-format:fixtures/sealed-creation.hex",
-        "//crates/coven-format:fixtures/sealed-refused-writes-slot.hex",
-        "//crates/coven-format:fixtures/sealed-reset-ignored-writes-slot.hex",
-        "//crates/coven-format:fixtures/sealed-store-key.hex",
-        "//crates/coven-format:fixtures/sealed-writes-slot.hex",
-        "//crates/coven-format:fixtures/snapshot-claims.hex",
-        "//crates/coven-format:fixtures/snapshot-settlement-claims.hex",
-    ],
     exec_properties = {"cpu_count": "2"},
     crate_features = [],
     deps = select({
@@ -346,9 +320,6 @@ rust_library(
     crate_root = "src/lib.rs",
     edition = "2021",
     version = "0.1.0",
-    compile_data = [
-        "//crates/coven-format:fixtures/file-reference.txt",
-    ],
     rustc_env = {"CARGO_PKG_NAME": "coven-database-owners"},
     rustc_flags = [],
     crate_features = [],

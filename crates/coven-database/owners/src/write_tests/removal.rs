@@ -1,8 +1,9 @@
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
-use coven_format::{merge_fields, value::Value};
-use coven_merge::{ColumnValue, ForeignKey, Operation, Rule};
+use coven_format::value::Value;
+use coven_merge::{ForeignKey, Operation, Rule};
 
+use crate::test_support::losses::{hidden_plan_note, losses};
 use crate::test_support::records;
 use crate::test_support::TestStore;
 use crate::write::tests::{count, sql};
@@ -11,12 +12,6 @@ use coven_database_base::{RowIdentity, SyncedTable};
 
 fn table(name: &str) -> SyncedTable {
     SyncedTable::new(name, RowIdentity::SharedKey)
-}
-
-pub(crate) type RemovedRow = (String, BTreeMap<String, ColumnValue<Value>>, BTreeSet<Rule>);
-
-fn losses(database: &StoreDatabase) -> Vec<RemovedRow> {
-    database.inspect_writer(|db, _| db.query("SELECT table_name,value,replaced_by FROM _coven_lost WHERE column_id IS NULL ORDER BY table_name,key", [], |r| Ok((r.get(0)?, merge_fields::decode_columns(&r.get::<_, Vec<u8>>(1)?).unwrap(), merge_fields::decode_rules(&r.get::<_, Vec<u8>>(2)?).unwrap()))).unwrap())
 }
 
 #[tokio::test]
@@ -808,20 +803,6 @@ pub(crate) fn materialize_deleted(
 }
 
 /// A competing title hides the child while its parent remains writable.
-pub(crate) async fn hidden_plan_note(db: &StoreDatabase) {
-    sql(
-        db,
-        "INSERT INTO notes VALUES('1','Ideas',NULL); INSERT INTO notes VALUES('3','Plan',NULL)",
-    )
-    .await
-    .unwrap();
-    sql(db, "INSERT INTO notes VALUES('2','Draft','1')").await.unwrap();
-    crate::test_support::remote_update(db, "notes", "2", &[("title", Value::Text("Plan".into()))])
-        .await;
-    assert_eq!(count(db, "notes"), 2);
-    assert_eq!(losses(db)[0].2, [Rule::Unique(["title"].into())].into());
-}
-
 fn deleting_entry() -> coven_database_base::Slot {
     coven_merge::slot(1)
 }
@@ -869,7 +850,7 @@ fn arrivals(db: &StoreDatabase) -> Vec<(String, String, bool)> {
 async fn a_child_arrives_before_its_parent_when_the_parent_takes_a_value_given_up_for_it() {
     let (ana, ben, _stores) = two_devices(NODES).await;
     sql(&ana, "INSERT INTO nodes VALUES('a','x',NULL)").await.unwrap();
-    crate::write::tests::author_judgement::deliver(&ana, &ben).await;
+    crate::test_support::judging::deliver(&ana, &ben).await;
     sql(
         &ana,
         "UPDATE nodes SET name='y' WHERE id='a';
@@ -879,7 +860,7 @@ async fn a_child_arrives_before_its_parent_when_the_parent_takes_a_value_given_u
     )
     .await
     .unwrap();
-    crate::write::tests::author_judgement::deliver(&ana, &ben).await;
+    crate::test_support::judging::deliver(&ana, &ben).await;
 
     let seen = |kind: &str, id: &str, parent_here| (kind.to_string(), id.to_string(), parent_here);
     assert_eq!(

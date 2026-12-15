@@ -178,7 +178,7 @@ async fn compare_case(runner: Option<&std::ffi::OsStr>, case: usize, streamed: b
             "digit": if number % 2 == 0 && converters[(number / 2 - 1) as usize] { Some(number) } else { None },
         })).collect();
         let input = json!({"version": version, "raise": raise, "steps": steps, "values": [5]});
-        assert_eq!(crate::tests::lean_model(runner, input), actual);
+        assert_eq!(crate::test_support::lean::lean_model(runner, input), actual);
     }
     receiver.close().await.unwrap();
     let receiver = receiver_store
@@ -238,7 +238,7 @@ async fn an_attempted_write_arriving_after_the_raise_converts_like_an_untried_on
             .unwrap();
         sql(&source, "INSERT INTO notes(id,value) VALUES('ben',5)").await.unwrap();
         if attempted {
-            crate::database::tests::sync::upload::attempt(&source, 9).await.unwrap();
+            crate::test_support::upload::attempt(&source, 9).await.unwrap();
         }
         let queued = |db: &StoreDatabase| {
             db.inspect_writer(|db, _| {

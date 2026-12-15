@@ -1,5 +1,6 @@
-use crate::test_support::TestStore;
-use crate::test_support::{keys, member};
+//! The store's members, devices and circles: who is listed, what changes them and what listeners see.
+use coven_database::test_support::TestStore;
+use coven_database::test_support::{keys, member};
 use coven_database_base::store_state::DeviceState;
 use coven_database_base::DbError;
 use coven_database_base::{StoreCircle, StoreDevice, StoreMember};
@@ -28,7 +29,7 @@ fn store_member(seed: u8, role: MemberRole, removed: bool) -> (MemberId, StoreMe
             access: Some(access(seed)),
             role,
             removed,
-            joined: crate::test_support::joined(seed),
+            joined: coven_database::test_support::joined(seed),
         },
     )
 }
@@ -36,7 +37,7 @@ fn store_member(seed: u8, role: MemberRole, removed: bool) -> (MemberId, StoreMe
 /// Replay state with this device's member 1, member 2 with an active, a
 /// removed and a replaced device, and removed member 3; circle 7 holds 1 and
 /// 2, and deleted circle 8 held 1.
-async fn fixture(db: &crate::StoreDatabase) {
+async fn fixture(db: &coven_database::StoreDatabase) {
     let own = db.inspect_writer(|_, call| call.local_device()).unwrap();
     let mut state = db.store_state().await.unwrap();
     state.members = [
@@ -264,11 +265,11 @@ const DEVICES: &str = "SELECT device,member,name,state,is_self FROM coven_device
 type MemberRow = (MemberId, String, bool, bool);
 type DeviceRow = (DeviceId, MemberId, String, String, bool);
 
-fn member_rows(sql: crate::SqlReadContext<'_>) -> Result<Vec<MemberRow>, DbError> {
+fn member_rows(sql: coven_database::SqlReadContext<'_>) -> Result<Vec<MemberRow>, DbError> {
     Ok(sql.query(MEMBERS, [], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?)
 }
 
-fn device_rows(sql: crate::SqlReadContext<'_>) -> Result<Vec<DeviceRow>, DbError> {
+fn device_rows(sql: coven_database::SqlReadContext<'_>) -> Result<Vec<DeviceRow>, DbError> {
     Ok(sql.query(DEVICES, [], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)))?)
 }
 
@@ -282,7 +283,7 @@ async fn the_apps_sql_reads_members_and_devices_former_ones_included() {
     let followed =
         |r: &coven_database_base::Row<'_>| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?));
     let mut members: coven_database_base::LiveQuery<Vec<MemberRow>, DbError> =
-        db.subscribe(crate::test_utils::LiveSql::of(MEMBERS, followed));
+        db.subscribe(coven_database::test_utils::LiveSql::of(MEMBERS, followed));
     assert!(members.next_inline().await.expect("the live query answers").unwrap().is_empty());
     fixture(&db).await;
     let mut expected = vec![
@@ -488,7 +489,7 @@ async fn a_member_with_no_recorded_access_has_none_and_null_columns() {
             access: None,
             role: MemberRole::Admin,
             removed: false,
-            joined: crate::test_support::joined(1),
+            joined: coven_database::test_support::joined(1),
         },
     )]
     .into();
@@ -528,7 +529,7 @@ async fn the_circles_follow_runs_again_only_for_the_local_members_circles() {
     let db = store.builder(vec![], vec![]).open().await.unwrap();
     fixture(&db).await;
     let mut circles = db.subscribe_circles::<DbError>();
-    let listed = crate::test_support::next(&mut circles).await;
+    let listed = coven_database::test_support::next(&mut circles).await;
     assert_eq!(listed, db.circles().await.unwrap());
     assert_eq!(listed.len(), 1);
     let mut state = db.store_state().await.unwrap();
@@ -556,7 +557,7 @@ async fn the_circles_follow_runs_again_only_for_the_local_members_circles() {
     .await
     .unwrap();
     assert!(circles.is_marked_for_rerun());
-    assert!(crate::test_support::next(&mut circles).await.is_empty());
+    assert!(coven_database::test_support::next(&mut circles).await.is_empty());
     db.close().await.unwrap();
 }
 
@@ -570,7 +571,7 @@ async fn the_circle_members_follow_runs_again_only_for_its_circle() {
     fixture(&db).await;
     let gifts = CircleId(uuid::Uuid::from_u128(7));
     let mut members = db.subscribe_circle_members::<DbError>(gifts);
-    let listed = crate::test_support::next(&mut members).await;
+    let listed = coven_database::test_support::next(&mut members).await;
     assert_eq!(listed, db.circle_members(gifts).await.unwrap());
     assert_eq!(listed.len(), 2);
     let mut state = db.store_state().await.unwrap();
@@ -587,7 +588,7 @@ async fn the_circle_members_follow_runs_again_only_for_its_circle() {
     state.circles.get_mut(&gifts).unwrap().members.remove(&member(2));
     db.admin_fixture(fixture_change(), state, None).await.unwrap();
     assert!(members.is_marked_for_rerun());
-    let listed = crate::test_support::next(&mut members).await;
+    let listed = coven_database::test_support::next(&mut members).await;
     assert_eq!(listed, [CircleMemberInfo { member: member(1), is_self: true }]);
     db.close().await.unwrap();
 }
@@ -600,9 +601,12 @@ async fn the_state_follow_delivers_the_applied_state_whole() {
     let store = TestStore::new();
     let db = store.builder(vec![], vec![]).open().await.unwrap();
     let mut state = db.subscribe_store_state();
-    assert_eq!(crate::test_support::next(&mut state).await, db.store_state().await.unwrap());
+    assert_eq!(
+        coven_database::test_support::next(&mut state).await,
+        db.store_state().await.unwrap()
+    );
     fixture(&db).await;
-    let applied = crate::test_support::next(&mut state).await;
+    let applied = coven_database::test_support::next(&mut state).await;
     assert_eq!(applied, db.store_state().await.unwrap());
     assert_eq!(applied.members.len(), 3);
     assert_eq!(applied.devices.len(), 6);

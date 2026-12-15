@@ -809,7 +809,7 @@ async fn a_namespace_has_the_budget_its_declaration_gives_until_set() {
     // The cache holds its budget: the older entry goes once the total exceeds it.
     let removed = db.inspect_writer(|sql, _| {
         for (path, read) in [("old", 1), ("new", 2)] {
-            super::cache::tests::cached(sql, path, path, 30, read).unwrap();
+            crate::test_support::files::cached(sql, path, path, 30, read).unwrap();
         }
         coven_database_domains::files::cache_records::trim(sql, "files").unwrap()
     });
@@ -827,7 +827,7 @@ async fn a_budget_and_its_eviction_go_with_their_write() {
     let db = open(&store, Provenance::AppProvided).await;
     db.inspect_writer(|sql, _| {
         for (path, read) in [("old", 1), ("new", 2)] {
-            super::cache::tests::cached(sql, path, path, 30, read).unwrap();
+            crate::test_support::files::cached(sql, path, path, 30, read).unwrap();
         }
     });
     let failed = db
@@ -946,18 +946,6 @@ pub(crate) async fn pin_whole(
     db.write(move |sql| sql.pin(prepared)).await
 }
 
-#[path = "file_database_tests/file_moves.rs"]
-pub(crate) mod file_moves;
-
-#[path = "file_database_tests/file_protection.rs"]
-pub(crate) mod file_protection;
-
-#[path = "file_database_tests/file_ref.rs"]
-pub(crate) mod file_ref;
-
-#[path = "file_database_tests/file_removals.rs"]
-pub(crate) mod file_removals;
-
 #[path = "file_database_tests/internal_schema_files.rs"]
 pub(crate) mod internal_schema_files;
 
@@ -969,6 +957,3 @@ pub(crate) mod internal_schema_pins;
 
 #[path = "file_database_tests/internal_schema_upload_queue.rs"]
 pub(crate) mod internal_schema_upload_queue;
-
-#[path = "file_database_tests/transfers_in_flight.rs"]
-pub(crate) mod transfers_in_flight;

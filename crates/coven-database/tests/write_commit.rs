@@ -1,12 +1,13 @@
+//! A write's commit: its records, files and metadata, written through a whole store.
 use coven_format::value::Value;
 use coven_foundation::files::FileLease;
 use coven_foundation::id_source::{DeviceId, StoreId};
 use coven_merge::{Timestamp, WriteId};
 
-use crate::test_support::records;
-use crate::test_support::{contents, TestStore};
-use crate::write::tests::{count, notes, sql, NOTES};
-use crate::StoreDatabase;
+use coven_database::test_support::records;
+use coven_database::test_support::{contents, TestStore};
+use coven_database::test_support::{count, notes, sql, NOTES};
+use coven_database::StoreDatabase;
 use coven_database_base::{DbError, SyncedTable};
 use coven_database_transactions::Migration;
 use coven_foundation::clock::HANG_GUARD;
@@ -38,21 +39,21 @@ fn circle_tables() -> Vec<SyncedTable> {
 }
 
 fn leave_circle(db: &StoreDatabase) {
-    let member = crate::test_support::member(2);
+    let member = coven_database::test_support::member(2);
     db.inspect_writer(|db, _| {
         db.transaction(|db| {
             let mut state = coven_database_domains::store::store_state_tables::read(db)?;
             state.members.insert(
                 member,
                 coven_database_base::store_state::StoreMember {
-                    keys: crate::test_support::keys(2),
+                    keys: coven_database::test_support::keys(2),
                     keys_by: coven_foundation::id_source::DeviceId(1),
                     access: Some(coven_format::MemberAccess::S3AccessKey {
                         access_key_id: "other-access-key".into(),
                     }),
                     role: coven_format::admin::MemberRole::Member,
                     removed: false,
-                    joined: crate::test_support::joined(2),
+                    joined: coven_database::test_support::joined(2),
                 },
             );
             let circle = state.circles.get_mut(&circle()).expect("the circle exists");
@@ -166,7 +167,7 @@ async fn membership_is_rechecked_after_file_staging_and_refusal_discards_bytes()
     let error = tokio::time::timeout(HANG_GUARD, writing).await.unwrap().unwrap().unwrap_err();
     assert!(matches!(error, coven_database_base::DbError::NotInCircle(id) if id == circle()));
     assert_eq!(contents(&db), before);
-    assert!(crate::write::tests::file_write::owned_paths(&store).is_empty());
+    assert!(coven_database::test_support::files::owned_paths(&store).is_empty());
     db.close().await.unwrap();
 }
 
@@ -191,7 +192,7 @@ async fn a_refused_attachment_rolls_back_its_file_and_keeps_the_original() {
         .await
         .unwrap();
         let user = kind == coven_database_base::Provenance::UserProvided;
-        let insert = |sql: &crate::SqlContext<'_, '_>, file| {
+        let insert = |sql: &coven_database::SqlContext<'_, '_>, file| {
             sql.execute(
                 "INSERT INTO files(id,file,audience) VALUES(?1,?2,?3)",
                 (ROOT, file, CIRCLE),
@@ -225,7 +226,7 @@ async fn a_refused_attachment_rolls_back_its_file_and_keeps_the_original() {
         };
         assert!(matches!(error, coven_database_base::DbError::NotInCircle(id) if id == circle()));
         assert_eq!(contents(&db), before);
-        assert!(crate::write::tests::file_write::owned_paths(&store).is_empty());
+        assert!(coven_database::test_support::files::owned_paths(&store).is_empty());
         assert_eq!(std::fs::read(original.path()).unwrap(), b"original");
         db.close().await.unwrap();
     }
@@ -252,7 +253,7 @@ async fn a_file_written_into_a_deleted_circle_is_refused_as_deleted() {
     )
     .await
     .unwrap();
-    crate::test_support::delete_circle(&db, circle()).await.unwrap();
+    coven_database::test_support::delete_circle(&db, circle()).await.unwrap();
     let before = contents(&db);
     let staged = db
         .staged_write::<_, _, _, _, coven_database_base::DbError>(
@@ -295,7 +296,7 @@ async fn a_deleted_circles_lost_values_stay_listed_and_dismissal_names_the_delet
     let db = store.schema(circle_tables(), CIRCLE_SCHEMA).await.unwrap();
     store.join_circle(&db, circle());
     sql(&db, "INSERT INTO roots VALUES('00000000-0000-4000-8000-000000000001','00000000-0000-4000-8000-00000000000a','gift')").await.unwrap();
-    let slot = crate::test_support::delete_circle(&db, circle()).await.unwrap();
+    let slot = coven_database::test_support::delete_circle(&db, circle()).await.unwrap();
     leave_circle(&db);
     assert_eq!(count(&db, "roots"), 0);
     let lost = db.lost_values().await.unwrap();
@@ -485,7 +486,7 @@ fn a_process_crash_after_every_step_leaves_no_partial_write() {
     runtime.block_on(database.close()).unwrap();
     for (table, action) in STEPS {
         let output = std::process::Command::new(std::env::current_exe().unwrap())
-            .args(["--exact", "write::tests::write_commit::crashing_writer", "--nocapture"])
+            .args(["--exact", "crashing_writer", "--nocapture"])
             .env("COVEN_CRASH_FILE", store.database_path())
             .env("COVEN_CRASH_STORE", store.id().to_string())
             .env("COVEN_CRASH_TABLE", table)
@@ -525,10 +526,13 @@ fn crashing_writer() {
     let runtime = tokio::runtime::Runtime::new().unwrap();
     let database = runtime
         .block_on(
-            crate::DatabaseBuilder::new(layout.store_dir(&store), crate::test_utils::BUILD)
-                .synced_tables(tables())
-                .migrations(migrations())
-                .open(),
+            coven_database::DatabaseBuilder::new(
+                layout.store_dir(&store),
+                coven_database::test_utils::BUILD,
+            )
+            .synced_tables(tables())
+            .migrations(migrations())
+            .open(),
         )
         .unwrap();
     database.inspect_writer(|db, _| {
@@ -577,24 +581,20 @@ fn a_process_crash_during_removal_or_restoration_keeps_the_previous_database() {
         if restoring {
             runtime.block_on(sql(&db, "INSERT INTO notes VALUES('45','Groceries',NULL)")).unwrap();
             runtime.block_on(sql(&db, "INSERT INTO notes VALUES('46','Shopping',NULL)")).unwrap();
-            runtime.block_on(crate::test_support::remote_update(
+            runtime.block_on(coven_database::test_support::remote_update(
                 &db,
                 "notes",
                 "46",
                 &[("title", Value::Text("Groceries".into()))],
             ));
         } else {
-            runtime.block_on(crate::write::tests::removal::hidden_plan_note(&db));
+            runtime.block_on(coven_database::test_support::losses::hidden_plan_note(&db));
         }
         let before = contents(&db);
         runtime.block_on(db.close()).unwrap();
         for (target, action) in points {
             let output = std::process::Command::new(std::env::current_exe().unwrap())
-                .args([
-                    "--exact",
-                    "write::tests::write_commit::crashing_removal_writer",
-                    "--nocapture",
-                ])
+                .args(["--exact", "crashing_removal_writer", "--nocapture"])
                 .env("COVEN_REMOVAL_FILE", store.database_path())
                 .env("COVEN_REMOVAL_STORE", store.id().to_string())
                 .env("COVEN_REMOVAL_RESTORE", restoring.to_string())
@@ -647,17 +647,20 @@ fn crashing_removal_writer() {
     let runtime = tokio::runtime::Runtime::new().unwrap();
     let db = runtime
         .block_on(
-            crate::DatabaseBuilder::new(layout.store_dir(&store), crate::test_utils::BUILD)
-                .synced_tables(vec![SyncedTable::new(
-                    "notes",
-                    coven_database_base::RowIdentity::SharedKey,
-                )])
-                .migrations(vec![coven_database_transactions::Migration::addition(
-                    1,
-                    "schema",
-                    CRASH_SCHEMA,
-                )])
-                .open(),
+            coven_database::DatabaseBuilder::new(
+                layout.store_dir(&store),
+                coven_database::test_utils::BUILD,
+            )
+            .synced_tables(vec![SyncedTable::new(
+                "notes",
+                coven_database_base::RowIdentity::SharedKey,
+            )])
+            .migrations(vec![coven_database_transactions::Migration::addition(
+                1,
+                "schema",
+                CRASH_SCHEMA,
+            )])
+            .open(),
         )
         .unwrap();
     db.inspect_writer(|db, _| {

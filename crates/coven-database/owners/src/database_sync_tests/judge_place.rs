@@ -3,8 +3,8 @@
 //! first, places that parent where the write's earlier steps leave it, and
 //! accepts SQLite's action (§9.6, D5).
 use crate::database::tests::sync::judge::{not_owner, receive, verdict};
+use crate::test_support::judging::{deliver, value, Pair, ANA};
 use crate::test_support::records;
-use crate::write::tests::author_judgement::{deliver, value, Pair, ANA};
 use crate::write::tests::sql;
 use coven_database_base::{RowIdentity, SyncedTable};
 use coven_format::snapshot_rows::ChangeVerdict;

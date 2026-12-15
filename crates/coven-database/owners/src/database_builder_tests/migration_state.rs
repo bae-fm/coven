@@ -249,7 +249,7 @@ mod queued {
         let store = TestStore::new();
         let db = store.schema(notes(), NOTES).await.unwrap();
         sql(&db, "INSERT INTO notes VALUES('42','one','body')").await.unwrap();
-        crate::database::tests::sync::upload::attempt(&db, 255).await.unwrap();
+        crate::test_support::upload::attempt(&db, 255).await.unwrap();
         sql(&db, "UPDATE notes SET title='two'").await.unwrap();
         let original = queued_bytes(&db);
         let writes = records(&db);
@@ -325,7 +325,7 @@ mod queued {
         let store = TestStore::new();
         let db = store.schema(notes(), NOTES).await.unwrap();
         sql(&db, "INSERT INTO notes VALUES('42','one','body')").await.unwrap();
-        crate::database::tests::sync::upload::attempt(&db, 1).await.unwrap();
+        crate::test_support::upload::attempt(&db, 1).await.unwrap();
         sql(&db, "UPDATE notes SET title='two'").await.unwrap();
         db.close().await.unwrap();
         let db = store

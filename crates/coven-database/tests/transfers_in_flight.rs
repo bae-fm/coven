@@ -1,5 +1,8 @@
-use crate::test_support::TestStore;
-use crate::write::tests::file_write::{complete_uploads, namespaces, open, stage, tables, SCHEMA};
+//! Transfers of files in flight when a write, a removal or a migration reaches the store.
+use coven_database::test_support::files::{
+    complete_uploads, namespaces, open, stage, tables, SCHEMA,
+};
+use coven_database::test_support::TestStore;
 use coven_database_base::DbError;
 use coven_database_base::Provenance;
 use coven_database_transactions::Migration;
@@ -7,9 +10,9 @@ use coven_foundation::id_source::{DeviceId, FileId, ObjectId};
 
 /// Stage one file for row `7`: the file, and its upload's uploader and
 /// stored object, which transfers in flight name.
-async fn queued(db: &crate::StoreDatabase) -> (FileId, DeviceId, ObjectId) {
+async fn queued(db: &coven_database::StoreDatabase) -> (FileId, DeviceId, ObjectId) {
     let file = stage(db, b"take".to_vec(), true).await.unwrap();
-    let upload = crate::FileDatabase::new(db.clone()).uploads().await.unwrap().remove(0);
+    let upload = coven_database::FileDatabase::new(db.clone()).uploads().await.unwrap().remove(0);
     (file, upload.location.uploader(), upload.location.object())
 }
 use coven_foundation::clock::HANG_GUARD;
@@ -42,11 +45,13 @@ async fn a_live_query_of_sending_runs_again_as_an_upload_starts_or_ends() {
     let db = open(&store, Provenance::AppProvided).await;
     let (file, uploader, object) = queued(&db).await;
     let mut counts = db.subscribe(
-        crate::test_utils::LiveSql::of(COUNTS, |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?)))
-            .one(),
+        coven_database::test_utils::LiveSql::of(COUNTS, |r| {
+            Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?))
+        })
+        .one(),
     );
     // A row read by its key reruns too: the change names no key.
-    let mut row = db.subscribe(crate::test_utils::LiveSql::of("SELECT u.sending FROM coven_uploads AS u JOIN files AS f ON f.file=u.file WHERE f.id='7'", |r| r.get::<_, bool>(0)).one());
+    let mut row = db.subscribe(coven_database::test_utils::LiveSql::of("SELECT u.sending FROM coven_uploads AS u JOIN files AS f ON f.file=u.file WHERE f.id='7'", |r| r.get::<_, bool>(0)).one());
     assert_eq!(next(&mut counts).await, (0, 1));
     assert!(!next(&mut row).await);
     let sending = db.uploads_in_flight().start(uploader, object, vec![file], PROGRESS);
@@ -118,12 +123,13 @@ async fn a_live_query_that_reads_no_sending_state_stays_idle() {
     let (file, uploader, object) = queued(&db).await;
     let sql = "SELECT count(*),max(position) FROM coven_uploads";
     let mut queued: coven_database_base::LiveQuery<_, DbError> =
-        db.subscribe(crate::test_utils::LiveSql::of(sql, |r| r.get::<_, i64>(0)).one());
+        db.subscribe(coven_database::test_utils::LiveSql::of(sql, |r| r.get::<_, i64>(0)).one());
     assert_eq!(queued.next_inline().await.unwrap().unwrap(), 1);
-    let mut sending_list: coven_database_base::LiveQuery<_, DbError> =
-        db.subscribe(crate::test_utils::LiveSql::of("SELECT file FROM coven_sending", |r| {
+    let mut sending_list: coven_database_base::LiveQuery<_, DbError> = db.subscribe(
+        coven_database::test_utils::LiveSql::of("SELECT file FROM coven_sending", |r| {
             r.get::<_, String>(0)
-        }));
+        }),
+    );
     assert!(sending_list.next_inline().await.unwrap().unwrap().is_empty());
     let _sending = db.uploads_in_flight().start(uploader, object, vec![file], PROGRESS);
     assert_eq!(sending_list.next_inline().await.unwrap().unwrap(), [file.to_string()]);
@@ -167,7 +173,7 @@ async fn a_read_only_handle_reads_every_file_as_waiting() {
 /// queued, and three of them being sent.
 async fn queued_tracks(
     files: usize,
-) -> (TestStore, crate::StoreDatabase, Vec<coven_database_base::Transferring>) {
+) -> (TestStore, coven_database::StoreDatabase, Vec<coven_database_base::Transferring>) {
     use coven_database_base::{FileColumn, RowIdentity, SyncedTable};
     let store = TestStore::new();
     let db = store
@@ -243,7 +249,7 @@ async fn reading_what_is_being_sent_costs() {
                     .unwrap();
                 best = best.min(started.elapsed());
             }
-            crate::test_utils::report_time(&format!("sending_state/{files}/{name}"), best);
+            coven_database::test_utils::report_time(&format!("sending_state/{files}/{name}"), best);
             timings.push(format!("{name} {answer} in {best:?}"));
         }
         eprintln!("{files} queued: {}", timings.join("; "));
@@ -291,7 +297,7 @@ async fn app_sql_reads_what_is_being_sent_only_through_the_views() {
         .expect("an app view of what is being sent is refused");
     assert!(
         matches!(
-            crate::test_support::database_error(error),
+            coven_database::test_support::database_error(error),
             coven_database_base::DbError::InternalTable { .. }
         ),
         "app view"
@@ -307,15 +313,16 @@ async fn counting_the_files_being_sent_follows_each_start_and_end() {
     let db = open(&store, Provenance::AppProvided).await;
     let (file, uploader, object) = queued(&db).await;
     let mut counted = db.subscribe(
-        crate::test_utils::LiveSql::of("SELECT count(*) FROM coven_sending", |r| {
+        coven_database::test_utils::LiveSql::of("SELECT count(*) FROM coven_sending", |r| {
             r.get::<_, i64>(0)
         })
         .one(),
     );
     let mut any = db.subscribe(
-        crate::test_utils::LiveSql::of("SELECT EXISTS(SELECT 1 FROM coven_sending)", |r| {
-            r.get::<_, bool>(0)
-        })
+        coven_database::test_utils::LiveSql::of(
+            "SELECT EXISTS(SELECT 1 FROM coven_sending)",
+            |r| r.get::<_, bool>(0),
+        )
         .one(),
     );
     assert_eq!(next(&mut counted).await, 0);
@@ -336,7 +343,7 @@ async fn counting_a_view_follows_its_tables() {
     let store = TestStore::new();
     let db = open(&store, Provenance::AppProvided).await;
     let mut queued = db.subscribe(
-        crate::test_utils::LiveSql::of("SELECT count(*) FROM coven_uploads", |r| {
+        coven_database::test_utils::LiveSql::of("SELECT count(*) FROM coven_uploads", |r| {
             r.get::<_, i64>(0)
         })
         .one(),
@@ -357,12 +364,12 @@ async fn a_live_query_of_downloading_runs_again_as_a_download_starts_or_ends() {
     let db = open(&store, Provenance::AppProvided).await;
     let (file, uploader, object) = queued(&db).await;
     complete_uploads(&db).await;
-    let mut rows = db
-        .subscribe(crate::test_utils::LiveSql::of("SELECT file FROM coven_downloading", |r| {
-            r.get::<_, FileId>(0)
-        }));
+    let mut rows = db.subscribe(coven_database::test_utils::LiveSql::of(
+        "SELECT file FROM coven_downloading",
+        |r| r.get::<_, FileId>(0),
+    ));
     let mut sending = db.subscribe(
-        crate::test_utils::LiveSql::of("SELECT count(*) FROM coven_sending", |r| {
+        coven_database::test_utils::LiveSql::of("SELECT count(*) FROM coven_sending", |r| {
             r.get::<_, i64>(0)
         })
         .one(),

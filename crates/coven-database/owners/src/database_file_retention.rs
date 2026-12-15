@@ -14,8 +14,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::ops::RangeInclusive;
 
 /// Local references read in one database transaction.
-#[cfg(test)]
-pub(crate) struct FileRetention {
+#[cfg(any(test, feature = "test-utils"))]
+pub struct FileRetention {
     /// Fixed paths named by rows, losses, published rows, waiting writes or
     /// this device's upload queue.
     pub references: BTreeSet<(DeviceId, ObjectId)>,
@@ -90,8 +90,9 @@ impl StoreDatabase {
     }
 
     /// Every fixed path local data protects, in one read transaction.
-    #[cfg(test)]
-    pub(crate) async fn retained_files(&self) -> Result<FileRetention, DbError> {
+    #[cfg(any(test, feature = "test-utils"))]
+    #[doc(hidden)]
+    pub async fn retained_files(&self) -> Result<FileRetention, DbError> {
         self.call(move |inner| {
             inner.access.with_committed(|db, _| {
                 let references = db.query("SELECT device,object FROM _coven_row_file_refs UNION SELECT device,object FROM _coven_published_file_refs UNION SELECT device,object FROM _coven_queued_file_refs UNION SELECT device,object FROM _coven_file_uploads", [], |r| Ok((r.get::<_, DeviceId>(0)?,r.get::<_, ObjectId>(1)?)))?.into_iter().collect();
@@ -141,12 +142,16 @@ impl StoreDatabase {
                 let DownloadedPartStream::Opened(input) = part else {
                     unreachable!("every part opened");
                 };
-                coven_database_transactions::slots::download_stream::read_part(input, header, |frame| {
-                    if let coven_format::dismissal::WriteFrame::Change(row) = frame {
-                        retain_change(&row, &mut references)?;
-                    }
-                    Ok::<_, DbError>(())
-                })?;
+                coven_database_transactions::slots::download_stream::read_part(
+                    input,
+                    header,
+                    |frame| {
+                        if let coven_format::dismissal::WriteFrame::Change(row) = frame {
+                            retain_change(&row, &mut references)?;
+                        }
+                        Ok::<_, DbError>(())
+                    },
+                )?;
             }
             Ok(FileEvidence::Complete(references))
         })

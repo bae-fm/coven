@@ -30,9 +30,9 @@ async fn the_queue_limit_reserves_key_ids_without_reserving_ciphertext() {
     assert!(sealed > limit);
     db.inspect_writer(|db, _| db.set_value_limit(limit as i32));
     sql(&db, INSERT).await.unwrap();
-    crate::database::tests::sync::upload::attempt(&db, 17).await.unwrap();
+    crate::test_support::upload::attempt(&db, 17).await.unwrap();
     assert_eq!(records(&db)[0].parts, record.parts);
-    assert!(crate::database::tests::sync::upload::selected(&db).await.1.is_some());
+    assert!(crate::test_support::upload::selected(&db).await.1.is_some());
     db.inspect_writer(|db, _| db.set_value_limit(old));
     db.close().await.unwrap();
     source.close().await.unwrap();

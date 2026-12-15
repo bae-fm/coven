@@ -1,6 +1,7 @@
-use crate::test_support::pending::Record;
-use crate::test_support::TestStore;
+//! The requests for provider access that a store keeps and settles as operations.
 use coven_crypto::SecretBytes;
+use coven_database::test_support::pending::Record;
+use coven_database::test_support::TestStore;
 use coven_database_base::*;
 use coven_database_domains::*;
 
@@ -220,7 +221,7 @@ async fn grants_left_in_place_fail_the_revocation_only_while_it_is_intended() {
             .await
             .unwrap();
         }
-        let failure = crate::test_support::pending::failed_operation_record(id);
+        let failure = coven_database::test_support::pending::failed_operation_record(id);
         let recorded = db
             .fail_provider_request::<Record>(
                 "account@example.com".into(),
@@ -240,7 +241,7 @@ async fn grants_left_in_place_fail_the_revocation_only_while_it_is_intended() {
                 state.request.unwrap(),
                 ProviderAccessRequest { operation: id, target: None }
             );
-            assert_eq!(pending, vec![crate::test_support::pending::operation_record(id)]);
+            assert_eq!(pending, vec![coven_database::test_support::pending::operation_record(id)]);
             assert!(db
                 .start_provider_request::<Record>("account@example.com".into(), id)
                 .await

@@ -1,6 +1,7 @@
-use crate::test_support::sync_facts::Record;
-use crate::test_support::TestStore;
-use crate::{FileDatabase, StoreDatabase};
+//! The facts that coven's sync functions read from a store.
+use coven_database::test_support::sync_facts::Record;
+use coven_database::test_support::TestStore;
+use coven_database::{FileDatabase, StoreDatabase};
 use coven_database_base::{
     DbError, FileColumn, Namespace, Place, Provenance, RowIdentity, SyncedTable,
 };
@@ -37,8 +38,10 @@ async fn queue(owner: &FileDatabase) -> Vec<coven_database_domains::FileUpload> 
 }
 
 /// The facts as one read of the database gives them.
-async fn read_facts(db: &crate::StoreDatabase) -> coven_database_domains::SyncFacts<Record> {
-    db.read_committed(coven_database_domains::sql::sync_facts::read::<Record>).await.unwrap()
+async fn read_facts(
+    db: &coven_database::StoreDatabase,
+) -> coven_database_domains::SyncFacts<Record> {
+    db.test_read_committed(coven_database_domains::sql::sync_facts::read::<Record>).await.unwrap()
 }
 
 fn upload_record(upload: &coven_database_domains::FileUpload) -> Record {

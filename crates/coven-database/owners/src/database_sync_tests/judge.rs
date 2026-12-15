@@ -3,11 +3,11 @@
 //! Mallory is another device of Ben's member whose app declares no owner
 //! tables, so its writes carry whatever Ben's member did: what a receiver
 //! accepts is decided by its own check alone.
+use crate::test_support::judging::{deliver, member, tables, ANA, BEN, SCHEMA};
 use crate::test_support::records;
 use crate::test_support::snapshots::stream;
 use crate::test_support::store_row;
 use crate::test_support::TestStore;
-use crate::write::tests::author_judgement::{deliver, member, tables, ANA, BEN, SCHEMA};
 use crate::write::tests::{count, sql};
 use crate::StoreDatabase;
 use coven_database_base::{

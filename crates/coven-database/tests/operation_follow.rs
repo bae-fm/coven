@@ -1,8 +1,9 @@
+//! The follow of one kind of operation in the journal.
 /// The follow of one kind's operations lists them oldest first, runs again
 /// for a row of that kind, and leaves a row of another kind alone.
 #[tokio::test]
 async fn the_follow_of_one_kind_ignores_the_journal_rows_of_other_kinds() {
-    use crate::test_support::{next, TestStore};
+    use coven_database::test_support::{next, TestStore};
     use coven_database_base::DbError;
     use coven_database_domains::NewOperation;
     let operation = |kind: &str| NewOperation {

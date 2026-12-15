@@ -146,7 +146,7 @@ async fn applying_a_write_reads_its_constants_once() {
     .unwrap();
     let counter = crate::test_utils::WorkCounter::new();
     b.test_track_work(counter.clone()).await.unwrap();
-    crate::write::tests::author_judgement::deliver(&a, &b).await;
+    crate::test_support::judging::deliver(&a, &b).await;
     // The schema version as the write arrives and again in the transaction
     // applying it, the schema cookie the transaction's capture reads the
     // tables' shapes by as it begins, and again as its materialized rows are

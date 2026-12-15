@@ -1,8 +1,9 @@
-use crate::test_support::contents;
-use crate::test_support::records;
-use crate::test_support::snapshots::{decode, frames, id, load_one};
-use crate::test_support::TestStore;
-use crate::write::tests::{count, notes, sql};
+//! The state a snapshot records and a store restores.
+use coven_database::test_support::contents;
+use coven_database::test_support::records;
+use coven_database::test_support::snapshots::{decode, frames, id, load_one};
+use coven_database::test_support::TestStore;
+use coven_database::test_support::{count, notes, sql};
 use coven_format::loss::{LossCause, LossValues};
 use coven_format::snapshot::{SnapshotEncoder, SnapshotRecord};
 use coven_foundation::{clock::FixedClock, id_source::SequentialIds};
@@ -13,9 +14,12 @@ use std::{
     time::{Duration, UNIX_EPOCH},
 };
 
-async fn measured_load(source: &crate::StoreDatabase, target: &crate::StoreDatabase) -> usize {
+async fn measured_load(
+    source: &coven_database::StoreDatabase,
+    target: &coven_database::StoreDatabase,
+) -> usize {
     let before = target.inspect_writer(|_, call| call.merge_loads().values().sum::<usize>());
-    crate::test_support::snapshots::assert_loaded_losses(source, target).await;
+    coven_database::test_support::snapshots::assert_loaded_losses(source, target).await;
     target.inspect_writer(|_, call| call.merge_loads().values().sum::<usize>()) - before
 }
 
@@ -159,7 +163,7 @@ async fn active_loss_records_require_their_merge_history_and_removed_rows_can_re
         .unwrap()
         .iter()
         .all(|loss| matches!(loss.lost, coven_database_base::Lost::Cell(_))));
-    crate::test_support::snapshots::assert_loaded_losses(a, target).await;
+    coven_database::test_support::snapshots::assert_loaded_losses(a, target).await;
     for database in databases {
         database.close().await.unwrap();
     }

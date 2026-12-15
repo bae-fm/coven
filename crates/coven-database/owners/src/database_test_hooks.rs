@@ -18,6 +18,19 @@ impl StoreDatabase {
         notices
     }
 
+    /// Run `read`, coven's own SQL on its tables, in one committed state on
+    /// an idle reader.
+    pub async fn test_read_committed<R, E>(
+        &self,
+        read: impl FnOnce(&StoreSql) -> Result<R, E> + Send + 'static,
+    ) -> Result<R, E>
+    where
+        R: Send + 'static,
+        E: From<DbError> + coven_foundation::task::CarriesBug + Send + 'static,
+    {
+        self.read_committed(read).await
+    }
+
     /// Run `gate` where released files' bytes are about to go, after the
     /// writer is free, so a test can stall that disk work.
     pub async fn test_gate_file_removal(&self, gate: impl Fn() + Send + Sync + 'static) {

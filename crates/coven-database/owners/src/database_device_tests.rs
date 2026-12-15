@@ -62,6 +62,3 @@ async fn reset_notice_and_carried_cleanup_commit_once_or_roll_back_together() {
 
 #[path = "database_device_tests/device_reset.rs"]
 pub(crate) mod device_reset;
-
-#[path = "database_device_tests/members.rs"]
-pub(crate) mod members;

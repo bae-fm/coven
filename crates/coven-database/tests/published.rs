@@ -1,9 +1,9 @@
 //! Test support for the published merge state's tables: filling them for the
 //! plan audit, and the full scans their statements' plans may contain.
 
-use crate::test_support::records;
-use crate::test_support::TestStore;
-use crate::write::tests::sql;
+use coven_database::test_support::records;
+use coven_database::test_support::sql;
+use coven_database::test_support::TestStore;
 use coven_database_base::{DbError, OldWrites, RowIdentity, SyncedTable};
 use coven_database_transactions::Migration;
 use coven_format::value::Value;
@@ -14,13 +14,13 @@ fn synced(tables: &[&str]) -> Vec<SyncedTable> {
 }
 
 /// Count every write this device has made so far, as its slots coming back would.
-async fn count_own(database: &crate::StoreDatabase) {
+async fn count_own(database: &coven_database::StoreDatabase) {
     for record in records(database) {
         database.receive(record.into()).await.unwrap();
     }
 }
 
-fn published(database: &crate::StoreDatabase, table: &str) -> i64 {
+fn published(database: &coven_database::StoreDatabase, table: &str) -> i64 {
     database.inspect_writer(|db, _| {
         db.query_row(
             "SELECT count(*) FROM _coven_published_rows WHERE table_name=?1",
@@ -100,11 +100,11 @@ async fn slots_beside_unsent_rows_put_back_only_the_rows_they_reach() {
     .await
     .unwrap();
     assert_eq!(published(&db, "notes"), UNSENT);
-    let counter = crate::test_utils::WorkCounter::new();
+    let counter = coven_database::test_utils::WorkCounter::new();
     db.test_track_work(counter.clone()).await.unwrap();
     for slot in 0..SLOTS {
         let title = [("title", Value::Text(format!("edit {slot}")))];
-        crate::test_support::remote_update_beside_queue(
+        coven_database::test_support::remote_update_beside_queue(
             &db,
             "notes",
             &format!("counted {slot}"),
@@ -140,10 +140,10 @@ async fn slots_beside_unsent_rows_put_back_only_the_rows_they_reach() {
 /// The merge state of `albums` row `id` the counted projection a snapshot
 /// reads shows, or `None` while it shows no such row.
 fn counted_state(
-    database: &crate::StoreDatabase,
+    database: &coven_database::StoreDatabase,
     id: &str,
 ) -> Option<coven_merge::RowState<Value>> {
-    let key = crate::test_support::text_key(id);
+    let key = coven_database::test_support::text_key(id);
     let album = |row: &coven_merge::RowId| row.table == "albums" && row.key == key;
     database.inspect_writer_schema(|db, call, schema| {
         let mut state = None;
@@ -186,7 +186,7 @@ fn counted_state(
 }
 
 /// Whether the counted projection a snapshot reads shows `albums` row `id`.
-fn counted_visible(database: &crate::StoreDatabase, id: &str) -> bool {
+fn counted_visible(database: &coven_database::StoreDatabase, id: &str) -> bool {
     counted_state(database, id).is_some()
 }
 
@@ -225,7 +225,7 @@ async fn a_migrations_recomputed_rows_keep_their_counted_state() {
     migrations.push(Migration::breaking(2, "reference", REFERENCE, OldWrites::Drop, tables()));
     let db = store.builder(tables(), migrations).open().await.unwrap();
     assert!(counted_visible(&db, "first"));
-    crate::test_support::remote_update(
+    coven_database::test_support::remote_update(
         &db,
         "artists",
         "ana",
@@ -241,7 +241,7 @@ async fn a_migrations_recomputed_rows_keep_their_counted_state() {
 
 /// The counted projection a snapshot reads of `albums` row `id`: its
 /// `artist`, or `None` while it shows no such row.
-fn counted_artist(database: &crate::StoreDatabase, id: &str) -> Option<Value> {
+fn counted_artist(database: &coven_database::StoreDatabase, id: &str) -> Option<Value> {
     counted_state(database, id).map(|state| state.cells()["artist"].value.value.clone())
 }
 
@@ -250,7 +250,7 @@ fn counted_artist(database: &crate::StoreDatabase, id: &str) -> Option<Value> {
 async fn migrate_counted_album(
     schema: &'static str,
     migration: &'static str,
-) -> (TestStore, crate::StoreDatabase) {
+) -> (TestStore, coven_database::StoreDatabase) {
     let store = TestStore::new();
     let initial = || vec![Migration::addition(1, "schema", schema)];
     let tables = || synced(&["artists", "albums"]);
@@ -269,9 +269,10 @@ async fn migrate_counted_album(
 
 /// Apply a slot from another device that renames counted artist Ana, ahead
 /// of the migration's write still in the queue.
-async fn rename_ana(database: &crate::StoreDatabase) {
+async fn rename_ana(database: &coven_database::StoreDatabase) {
     let name = [("name", Value::Text("Ana B".into()))];
-    crate::test_support::remote_update_beside_queue(database, "artists", "ana", &name).await;
+    coven_database::test_support::remote_update_beside_queue(database, "artists", "ana", &name)
+        .await;
     let waiting = database.inspect_writer(|db, _| {
         coven_database_transactions::slots::queued_writes::present(db).unwrap()
     });
@@ -358,7 +359,7 @@ async fn a_kept_row_shows_under_the_rules_a_migration_leaves() {
     sql(&db, "INSERT INTO albums VALUES('first','First',1)").await.unwrap();
     count_own(&db).await;
     sql(&db, "UPDATE albums SET title='Queued' WHERE id='first'").await.unwrap();
-    crate::test_support::remote_update_beside_queue(
+    coven_database::test_support::remote_update_beside_queue(
         &db,
         "albums",
         "first",
@@ -376,7 +377,7 @@ async fn a_kept_row_shows_under_the_rules_a_migration_leaves() {
 }
 
 /// The counted losses a snapshot of the store reads.
-fn counted_losses(database: &crate::StoreDatabase) -> Vec<coven_format::loss::Loss> {
+fn counted_losses(database: &coven_database::StoreDatabase) -> Vec<coven_format::loss::Loss> {
     database.inspect_writer_schema(|db, call, schema| {
         let removed = coven_database_domains::history::published::removals(
             db,
@@ -410,7 +411,7 @@ fn lost_title(loss: &coven_format::loss::Loss) -> &Value {
 }
 
 /// The losses the app shows.
-fn app_losses(database: &crate::StoreDatabase) -> Vec<coven_format::loss::Loss> {
+fn app_losses(database: &coven_database::StoreDatabase) -> Vec<coven_format::loss::Loss> {
     database.inspect_writer(|db, _| {
         let mut losses = Vec::new();
         coven_database_domains::merge::loss_record::visit(db, &Audience::Store, |loss| {
@@ -453,7 +454,7 @@ async fn a_dropped_table_freezes_a_kept_rows_counted_removal() {
         .unwrap();
     count_own(&db).await;
     sql(&db, "UPDATE albums SET title='Queued' WHERE id='first'").await.unwrap();
-    crate::test_support::remote_update_beside_queue(
+    coven_database::test_support::remote_update_beside_queue(
         &db,
         "albums",
         "first",
@@ -480,7 +481,7 @@ async fn a_dropped_table_freezes_a_kept_rows_counted_removal() {
     // The next slot puts the counted state back and folds the queue again:
     // the migration write's freeze replaces the counted one in the app.
     let note = [("title", Value::Text("Ben's note".into()))];
-    crate::test_support::remote_update_beside_queue(&db, "notes", "n", &note).await;
+    coven_database::test_support::remote_update_beside_queue(&db, "notes", "n", &note).await;
     assert_eq!(frozen_title(&counted_losses(&db)), &first);
     assert_eq!(frozen_title(&app_losses(&db)), &queued);
     // Her edit and her migration write count.
@@ -510,7 +511,7 @@ async fn a_migration_write_reaches_the_counted_removal_it_replaces_with_none() {
         .unwrap();
     count_own(&db).await;
     sql(&db, "UPDATE albums SET a=1 WHERE id='first'").await.unwrap();
-    crate::test_support::remote_update_beside_queue(
+    coven_database::test_support::remote_update_beside_queue(
         &db,
         "albums",
         "first",
@@ -568,7 +569,10 @@ async fn a_slot_reaching_a_kept_row_folds_the_migration_write_that_replaces_its_
     count_own(&db).await;
     sql(&db, "UPDATE albums SET title='Ana' WHERE id='first'").await.unwrap();
     let rename = [("title", Value::Text("Ben".into()))];
-    crate::test_support::remote_update_concurrent_with_queue(&db, "albums", "first", &rename).await;
+    coven_database::test_support::remote_update_concurrent_with_queue(
+        &db, "albums", "first", &rename,
+    )
+    .await;
     count_own(&db).await;
     assert_eq!(db.lost_values().await.unwrap().len(), 1);
     sql(&db, "UPDATE albums SET title='Ana again' WHERE id='first'").await.unwrap();
@@ -588,7 +592,7 @@ async fn a_slot_reaching_a_kept_row_folds_the_migration_write_that_replaces_its_
     assert!(counted.frozen);
     assert!(app_losses(&db).is_empty(), "{:?}", app_losses(&db));
     let year = [("year", Value::Integer(1991))];
-    crate::test_support::remote_update_beside_queue(&db, "albums", "first", &year).await;
+    coven_database::test_support::remote_update_beside_queue(&db, "albums", "first", &year).await;
     let [counted] = &counted_losses(&db)[..] else { panic!("one counted lost value") };
     assert!(counted.frozen);
     assert!(app_losses(&db).is_empty(), "{:?}", app_losses(&db));
@@ -613,7 +617,7 @@ async fn a_dropped_table_keeps_a_kept_row_without_the_queues_losses() {
         .unwrap();
     count_own(&db).await;
     sql(&db, "UPDATE albums SET title='Queued' WHERE id='first'").await.unwrap();
-    crate::test_support::remote_update_concurrent_with_queue(
+    coven_database::test_support::remote_update_concurrent_with_queue(
         &db,
         "albums",
         "first",
@@ -638,7 +642,7 @@ async fn a_dropped_table_keeps_a_kept_row_without_the_queues_losses() {
     // its migration's frozen loss included; the counted state still keeps
     // none.
     let note = [("title", Value::Text("Ben's note".into()))];
-    crate::test_support::remote_update_beside_queue(&db, "notes", "n", &note).await;
+    coven_database::test_support::remote_update_beside_queue(&db, "notes", "n", &note).await;
     assert_eq!(db.lost_values().await.unwrap().len(), 1);
     assert!(counted_losses(&db).is_empty(), "{:?}", counted_losses(&db));
     db.close().await.unwrap();
@@ -651,7 +655,7 @@ fn album_insert(id: &str, title: &str) -> coven_format::write::RowChange {
     let value =
         |value: &str| ColumnValue { value: Value::Text(value.into()), parents: Default::default() };
     coven_format::write::RowChange {
-        row: crate::test_support::store_row("albums", id),
+        row: coven_database::test_support::store_row("albums", id),
         change: Change {
             generation: 0,
             operation: Operation::Insert(
@@ -686,7 +690,10 @@ async fn a_recreated_tables_row_keeps_its_counted_state_under_a_dropped_rows_nam
     count_own(&db).await;
     sql(&db, "UPDATE albums SET title='Queued' WHERE id='first'").await.unwrap();
     let rename = [("title", Value::Text("Ben".into()))];
-    crate::test_support::remote_update_concurrent_with_queue(&db, "albums", "first", &rename).await;
+    coven_database::test_support::remote_update_concurrent_with_queue(
+        &db, "albums", "first", &rename,
+    )
+    .await;
     db.close().await.unwrap();
     migrations.push(Migration::breaking(
         2,
@@ -703,15 +710,16 @@ async fn a_recreated_tables_row_keeps_its_counted_state_under_a_dropped_rows_nam
         "CREATE TABLE albums(id TEXT NOT NULL PRIMARY KEY, title TEXT)",
     ));
     let db = store.builder(synced(&["albums", "notes"]), migrations).open().await.unwrap();
-    crate::test_support::remote_write_beside_queue(&db, album_insert("first", "Ben's")).await;
-    let shown = |db: &crate::StoreDatabase| -> Vec<(String, String)> {
+    coven_database::test_support::remote_write_beside_queue(&db, album_insert("first", "Ben's"))
+        .await;
+    let shown = |db: &coven_database::StoreDatabase| -> Vec<(String, String)> {
         db.inspect_writer(|db, _| {
             db.query("SELECT id,title FROM albums", [], |r| Ok((r.get(0)?, r.get(1)?))).unwrap()
         })
     };
     assert_eq!(shown(&db), [("first".to_owned(), "Ben's".to_owned())]);
     let note = [("title", Value::Text("Ben's note".into()))];
-    crate::test_support::remote_update_beside_queue(&db, "notes", "n", &note).await;
+    coven_database::test_support::remote_update_beside_queue(&db, "notes", "n", &note).await;
     assert_eq!(shown(&db), [("first".to_owned(), "Ben's".to_owned())]);
     assert!(counted_visible(&db, "first"));
     assert!(counted_losses(&db).is_empty(), "{:?}", counted_losses(&db));
@@ -720,7 +728,7 @@ async fn a_recreated_tables_row_keeps_its_counted_state_under_a_dropped_rows_nam
 }
 
 /// The notes the app shows, by id, with their titles.
-fn note_titles(database: &crate::StoreDatabase) -> Vec<(String, String)> {
+fn note_titles(database: &coven_database::StoreDatabase) -> Vec<(String, String)> {
     database.inspect_writer(|db, _| {
         db.query("SELECT id,title FROM notes ORDER BY id", [], |r| Ok((r.get(0)?, r.get(1)?)))
             .unwrap()
@@ -745,14 +753,15 @@ async fn a_slot_reaching_a_dismissed_row_keeps_the_queued_dismissal() {
     count_own(&db).await;
     sql(&db, "UPDATE notes SET title='Ana' WHERE id='n'").await.unwrap();
     let ben = [("title", Value::Text("Ben".into()))];
-    crate::test_support::remote_update_concurrent_with_queue(&db, "notes", "n", &ben).await;
+    coven_database::test_support::remote_update_concurrent_with_queue(&db, "notes", "n", &ben)
+        .await;
     let lost = db.lost_values().await.unwrap();
     assert_eq!(lost.len(), 1, "{lost:?}");
     db.dismiss_lost_values(&lost).await.unwrap();
     assert!(db.lost_values().await.unwrap().is_empty());
     let shown = note_titles(&db);
     let body = [("body", Value::Text("Ben's body".into()))];
-    crate::test_support::remote_update_beside_queue(&db, "notes", "n", &body).await;
+    coven_database::test_support::remote_update_beside_queue(&db, "notes", "n", &body).await;
     assert!(db.lost_values().await.unwrap().is_empty(), "{:?}", db.lost_values().await);
     assert_eq!(note_titles(&db), shown);
     db.close().await.unwrap();
@@ -777,17 +786,17 @@ async fn a_refused_queued_write_comes_off_its_rows() {
     sql(&db, "INSERT INTO notes VALUES('counted','Counted')").await.unwrap();
     count_own(&db).await;
     sql(&db, "INSERT INTO notes VALUES('x','Ana')").await.unwrap();
-    let ana = crate::test_support::member(1);
+    let ana = coven_database::test_support::member(1);
     let mut state = db.store_state().await.unwrap();
-    state.members.get_mut(&ana).unwrap().keys = crate::test_support::keys(8);
+    state.members.get_mut(&ana).unwrap().keys = coven_database::test_support::keys(8);
     db.admin_fixture(
         coven_format::admin::StoreChange::ReplaceMemberKeys {
             member: ana,
             expected: coven_crypto::MemberPublicKeys {
-                signing: crate::test_utils::signer(),
-                sealing: crate::test_support::keys(1).sealing,
+                signing: coven_database::test_utils::signer(),
+                sealing: coven_database::test_support::keys(1).sealing,
             },
-            keys: crate::test_support::keys(8),
+            keys: coven_database::test_support::keys(8),
         },
         state,
         None,
@@ -815,7 +824,7 @@ fn artist_insert(id: &str) -> coven_format::write::RowChange {
     use coven_merge::{Change, ColumnValue, Operation};
     let value = ColumnValue { value: Value::Text(id.into()), parents: Default::default() };
     coven_format::write::RowChange {
-        row: crate::test_support::store_row("artists", id),
+        row: coven_database::test_support::store_row("artists", id),
         change: Change {
             generation: 0,
             operation: Operation::Insert([("id".to_owned(), value)].into()),
@@ -855,7 +864,7 @@ async fn a_slot_reaches_every_row_of_the_queued_writes_it_reaches() {
     .await
     .unwrap();
     sql(&db, "DELETE FROM artists WHERE id='artist-1'").await.unwrap();
-    let albums = |db: &crate::StoreDatabase| -> Vec<String> {
+    let albums = |db: &coven_database::StoreDatabase| -> Vec<String> {
         db.inspect_writer(|db, _| {
             db.query("SELECT id FROM albums ORDER BY id", [], |r| r.get(0)).unwrap()
         })
@@ -863,14 +872,14 @@ async fn a_slot_reaches_every_row_of_the_queued_writes_it_reaches() {
     assert!(albums(&db).is_empty());
     let ben = coven_foundation::id_source::DeviceId(10_000 + db.applied_slot().await.unwrap());
     TestStore::register(&db, ben, 2);
-    crate::test_support::remote_write_beside_queue(&db, artist_insert("artist-1")).await;
+    coven_database::test_support::remote_write_beside_queue(&db, artist_insert("artist-1")).await;
     assert_eq!(albums(&db), ["album-1"], "Ana's delete of Ben's artist is refused");
     db.close().await.unwrap();
 }
 
 /// The kept record of `table` row `id`, as stored.
-fn kept_record(database: &crate::StoreDatabase, table: &str, id: &str) -> Option<Vec<u8>> {
-    let key = crate::test_support::text_key(id);
+fn kept_record(database: &coven_database::StoreDatabase, table: &str, id: &str) -> Option<Vec<u8>> {
+    let key = coven_database::test_support::text_key(id);
     database.inspect_writer(|db, _| {
         db.query(
             "SELECT record FROM _coven_published_rows WHERE table_name=?1 AND key=?2",
@@ -907,7 +916,7 @@ async fn a_write_beside_a_kept_row_keeps_the_first_capture_and_the_new_rows_empt
         .inspect_writer(|db, _| {
             coven_database_domains::history::published::kept_state(
                 db,
-                &crate::test_support::store_row("notes", "b"),
+                &coven_database::test_support::store_row("notes", "b"),
             )
             .unwrap()
         })
@@ -922,8 +931,8 @@ async fn a_write_beside_a_kept_row_keeps_the_first_capture_and_the_new_rows_empt
     assert_eq!(
         put_back,
         [
-            crate::test_support::store_row("notes", "a"),
-            crate::test_support::store_row("notes", "b")
+            coven_database::test_support::store_row("notes", "a"),
+            coven_database::test_support::store_row("notes", "b")
         ]
         .into()
     );

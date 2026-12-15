@@ -91,7 +91,7 @@ async fn attempted_and_untried_records_survive_successive_migrations() {
     let db = store.schema(notes(), NOTES).await.unwrap();
     connect(&db).await;
     sql(&db, "INSERT INTO notes VALUES('9','attempted','body')").await.unwrap();
-    crate::database::tests::sync::upload::attempt(&db, 9).await.unwrap();
+    crate::test_support::upload::attempt(&db, 9).await.unwrap();
     sql(&db, "UPDATE notes SET title='untried'").await.unwrap();
     let original = queue(&db);
     assert!(original[0].2.is_some() && original[1].2.is_none());

@@ -1,8 +1,9 @@
-use crate::test_support::lean::{insert, SCHEMA};
-use crate::test_support::snapshots::{frames, load_one, stream};
-use crate::test_support::TestStore;
-use crate::write::tests::sql;
-use crate::StoreDatabase;
+//! Which device or member owns a synced row, and how a write or a loaded snapshot keeps that owner.
+use coven_database::test_support::lean::{insert, SCHEMA};
+use coven_database::test_support::snapshots::{frames, load_one, stream};
+use coven_database::test_support::sql;
+use coven_database::test_support::TestStore;
+use coven_database::StoreDatabase;
 use coven_database_base::DbError;
 use coven_database_base::{RowIdentity, SyncedTable};
 use coven_database_domains::store::ownership::*;
@@ -14,7 +15,7 @@ fn owned() -> Vec<SyncedTable> {
 }
 
 fn row(n: usize) -> RowId {
-    crate::test_support::store_row("rows", &n.to_string())
+    coven_database::test_support::store_row("rows", &n.to_string())
 }
 
 fn selected(db: &StoreDatabase, row: &RowId) -> Option<Creation> {
@@ -67,7 +68,7 @@ async fn later_generations_keep_the_original_creation() {
     assert_eq!(selected(&db, &row(0)), original);
     // A new row is created by this device's own write.
     sql(&db, "INSERT INTO rows VALUES('5','a','b')").await.unwrap();
-    let local = crate::test_support::records(&db).pop().unwrap().header.position;
+    let local = coven_database::test_support::records(&db).pop().unwrap().header.position;
     assert_eq!(selected(&db, &row(5)), Some(own(local, row(5))));
     db.close().await.unwrap();
 }
@@ -80,13 +81,13 @@ async fn an_owner_declaration_change_refuses_to_open() {
     let db = store.schema(owned(), SCHEMA).await.unwrap();
     db.close().await.unwrap();
     let error = store
-        .schema(crate::test_support::lean::tables(), SCHEMA)
+        .schema(coven_database::test_support::lean::tables(), SCHEMA)
         .await
         .err()
         .expect("a changed declaration refuses");
     assert!(
         matches!(
-            crate::test_support::database_error(error),
+            coven_database::test_support::database_error(error),
             DbError::Schema(coven_database_base::SchemaError::WritePermissionChanged { table }) if table == "rows"
         ),
         "a changed owner declaration"
@@ -164,7 +165,7 @@ async fn a_queued_creation_yields_to_a_published_owner() {
     TestStore::register(&db, theirs.header.position.device, 2);
     sql(&db, "INSERT INTO rows VALUES('0','mine','b')").await.unwrap();
     sql(&db, "UPDATE rows SET a='changed' WHERE id='0'").await.unwrap();
-    assert_eq!(crate::test_support::records(&db).len(), 2);
+    assert_eq!(coven_database::test_support::records(&db).len(), 2);
 
     db.receive(theirs.clone().into()).await.unwrap();
     assert_eq!(selected(&db, &row(0)), Some(own(theirs.header.position, row(0))));
@@ -180,7 +181,7 @@ async fn a_queued_creation_yields_to_a_published_owner() {
             coven_database_base::Replacement::NotAuthorized {
                 reason: coven_database_base::RowAuthorizationFailure::NotOwner { owner },
                 ..
-            } if *owner == crate::test_support::member(2)
+            } if *owner == coven_database::test_support::member(2)
         )),
         "{lost:?}"
     );

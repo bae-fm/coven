@@ -22,6 +22,7 @@ coven-merge = { workspace = true, features = ["test-utils"] }
 coven-format = { workspace = true, features = ["test-utils"] }
 coven-foundation = { workspace = true, features = ["test-utils"] }
 sqlive = { workspace = true, features = ["test-utils", "profiles"] }
+sqlive-compose.workspace = true
 tempfile.workspace = true
 tokio = { workspace = true, features = ["rt-multi-thread", "macros", "time", "net", "fs"] }
 
@@ -95,3 +96,123 @@ required-features = ["test-utils"]
 [[test]]
 name = "sequence_apply"
 required-features = ["test-utils"]
+[[test]]
+name = "members"
+required-features = ["test-utils"]
+
+[[test]]
+name = "row_ownership"
+required-features = ["test-utils"]
+
+[[test]]
+name = "write_permission"
+required-features = ["test-utils"]
+
+[[test]]
+name = "prerequisite_rows"
+required-features = ["test-utils"]
+
+[[test]]
+name = "file_moves"
+required-features = ["test-utils"]
+
+[[test]]
+name = "file_protection"
+required-features = ["test-utils"]
+
+[[test]]
+name = "file_ref"
+required-features = ["test-utils"]
+
+[[test]]
+name = "file_removals"
+required-features = ["test-utils"]
+
+[[test]]
+name = "transfers_in_flight"
+required-features = ["test-utils"]
+
+[[test]]
+name = "sql_functions"
+required-features = ["test-utils"]
+
+[[test]]
+name = "coven_functions"
+required-features = ["test-utils"]
+
+[[test]]
+name = "before_commit"
+required-features = ["test-utils"]
+
+[[test]]
+name = "sql_read"
+required-features = ["test-utils"]
+
+[[test]]
+name = "sync_facts"
+required-features = ["test-utils"]
+
+[[test]]
+name = "upload"
+required-features = ["test-utils"]
+
+[[test]]
+name = "operation_follow"
+required-features = ["test-utils"]
+
+[[test]]
+name = "operation_journal"
+required-features = ["test-utils"]
+
+[[test]]
+name = "claim_upload"
+required-features = ["test-utils"]
+
+[[test]]
+name = "provider_access"
+required-features = ["test-utils"]
+
+[[test]]
+name = "merge_store"
+required-features = ["test-utils"]
+
+[[test]]
+name = "write_commit"
+required-features = ["test-utils"]
+
+[[test]]
+name = "written_values"
+required-features = ["test-utils"]
+
+[[test]]
+name = "loss_record"
+required-features = ["test-utils"]
+
+[[test]]
+name = "write_sources"
+required-features = ["test-utils"]
+
+[[test]]
+name = "forget_records"
+required-features = ["test-utils"]
+
+[[test]]
+name = "authorship"
+required-features = ["test-utils"]
+
+[[test]]
+name = "published"
+required-features = ["test-utils"]
+
+[[test]]
+name = "removal_view"
+required-features = ["test-utils"]
+
+[[test]]
+name = "snapshot_state"
+required-features = ["test-utils"]
+
+[[test]]
+name = "snapshot_metadata"
+required-features = ["test-utils"]
+

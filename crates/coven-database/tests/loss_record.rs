@@ -1,5 +1,6 @@
-use crate::test_support::TestStore;
-use crate::StoreDatabase;
+//! The record a store keeps of each lost cell.
+use coven_database::test_support::TestStore;
+use coven_database::StoreDatabase;
 use coven_database_base::{DbError, WriteId};
 use coven_format::{key::encode_key, merge_fields::*, value::Value as WireValue};
 use coven_foundation::clock::HANG_GUARD;

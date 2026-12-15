@@ -1,8 +1,8 @@
-use crate::write::tests::file_write::{complete_uploads, namespaces, open, stage, tables, SCHEMA};
-use crate::{test_support::TestStore, *};
-use coven_database_base::*;
-use coven_database_domains::*;
-use coven_database_transactions::*;
+//! File references: where a file's bytes are, how the store pins and moves them, and what a reference keeps.
+use coven_database::test_support::files::{
+    complete_uploads, namespaces, open, stage, tables, SCHEMA,
+};
+use coven_database::{test_support::TestStore, *};
 use coven_foundation::files::{FileLease, LeasePlace};
 use coven_foundation::id_source::{CircleId, DeviceId, FileId, ObjectId};
 
@@ -108,10 +108,8 @@ async fn stored_paths_are_found_by_retention() {
             })
             .unwrap()
     });
-    let text = include_str!("../../../../coven-format/fixtures/file-reference.txt")
-        .lines()
-        .nth(1)
-        .unwrap();
+    let text =
+        include_str!("../../coven-format/fixtures/file-reference.txt").lines().nth(1).unwrap();
     db.inspect_writer_schema(|sql, call, schema| {
         sql.transaction(|sql| {
             sql.execute("UPDATE main.coven_files SET coordinates=?1,hash=zeroblob(32)", [text])?;
@@ -317,7 +315,7 @@ async fn a_copy_its_upload_deletes_as_a_read_opens_it_reads_from_storage() {
         complete_uploads(&db).await;
         db.test_past_every_reset().await;
         assert!(
-            crate::write::tests::file_write::owned_paths(&store).is_empty(),
+            coven_database::test_support::files::owned_paths(&store).is_empty(),
             "the copy is gone"
         );
     })
@@ -370,7 +368,7 @@ async fn a_copy_missing_while_its_record_names_it_is_damage() {
     let db = open(&store, Provenance::AppProvided).await;
     let file = stage(&db, b"avatar".to_vec(), true).await.unwrap();
     let uploading = db.file_ref(file).await.unwrap();
-    let [copy] = crate::write::tests::file_write::owned_paths(&store).try_into().unwrap();
+    let [copy] = coven_database::test_support::files::owned_paths(&store).try_into().unwrap();
     let opened = open_local_around(&db, uploading, async {
         std::fs::remove_file(&copy).unwrap();
     })

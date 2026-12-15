@@ -2,8 +2,8 @@
 //! until a write acknowledges it, and its journal row ends only with its
 //! outcome (§11.4).
 
-use crate::test_support::TestStore;
-use crate::StoreDatabase;
+use coven_database::test_support::TestStore;
+use coven_database::StoreDatabase;
 use coven_database_base::DbError;
 use coven_database_domains::NewOperation;
 

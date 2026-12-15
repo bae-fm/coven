@@ -890,7 +890,7 @@ async fn a_panicking_query_reports_its_bug_once_then_ends() {
 /// the query ends after it.
 #[tokio::test]
 async fn a_panicking_query_ends_with_its_bug_in_the_apps_own_error() {
-    use crate::read::tests::AppError;
+    use crate::test_support::app::AppError;
     let store = TestStore::new();
     let db = store.builder(notes_tables(), notes_migrations()).open().await.unwrap();
     let mut query: LiveQuery<_, AppError> = db.subscribe(no_notes());

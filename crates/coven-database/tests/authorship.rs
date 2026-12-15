@@ -1,10 +1,11 @@
-use crate::test_support::lean::{insert, SCHEMA};
-use crate::test_support::snapshots::{
+//! Who authored each change, and how a snapshot's authorship evidence is checked.
+use coven_database::test_support::lean::{insert, SCHEMA};
+use coven_database::test_support::snapshots::{
     decode, frames, frames_for, id, load_one, load_one_by, stream, SnapshotFrames,
 };
-use crate::test_support::TestStore;
-use crate::test_utils::TestAuthorship;
-use crate::StoreDatabase;
+use coven_database::test_support::TestStore;
+use coven_database::test_utils::TestAuthorship;
+use coven_database::StoreDatabase;
 use coven_database_base::DbError;
 use coven_database_base::{RowIdentity, SyncedTable};
 use coven_format::admin::SnapshotId;
@@ -25,7 +26,7 @@ fn owned() -> Vec<SyncedTable> {
 }
 
 fn row() -> RowId {
-    crate::test_support::store_row("rows", "0")
+    coven_database::test_support::store_row("rows", "0")
 }
 
 /// Device 101 replaces column `a` of device 100's row, having read it.
@@ -172,7 +173,9 @@ async fn a_write_by_this_devices_member_keeps_no_evidence() {
     let target = target_store.schema(owned(), SCHEMA).await.unwrap();
     register(&target);
     let (_, prefix, input, _) = snapshot.input();
-    load_one_by(&target, snapshot_id, prefix, input, crate::test_support::member(1)).await.unwrap();
+    load_one_by(&target, snapshot_id, prefix, input, coven_database::test_support::member(1))
+        .await
+        .unwrap();
     for db in [db, target] {
         db.close().await.unwrap();
     }

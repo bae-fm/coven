@@ -421,7 +421,7 @@ async fn a_null_key_is_refused_by_sqlite_before_capture() {
 /// both from the title it merges, as Ana's does.
 #[tokio::test]
 async fn generated_columns_never_sync() {
-    use crate::write::tests::author_judgement::deliver;
+    use crate::test_support::judging::deliver;
     const ALBUMS: &str = "CREATE TABLE albums(id TEXT NOT NULL PRIMARY KEY, title TEXT,
       sort TEXT GENERATED ALWAYS AS (lower(title)) VIRTUAL,
       shout TEXT GENERATED ALWAYS AS (upper(title)) STORED)";
@@ -762,9 +762,6 @@ pub(crate) mod app_policy;
 #[path = "write_tests/author_judgement.rs"]
 pub(crate) mod author_judgement;
 
-#[path = "write_tests/before_commit.rs"]
-pub(crate) mod before_commit;
-
 #[path = "write_tests/dismissal.rs"]
 pub(crate) mod dismissal;
 
@@ -795,32 +792,17 @@ pub(crate) mod inserted_rows;
 #[path = "write_tests/local_write.rs"]
 pub(crate) mod local_write;
 
-#[path = "write_tests/ownership.rs"]
-pub(crate) mod ownership;
-
-#[path = "write_tests/permission.rs"]
-pub(crate) mod permission;
-
 #[path = "write_tests/queue_write.rs"]
 pub(crate) mod queue_write;
 
 #[path = "write_tests/removal.rs"]
 pub(crate) mod removal;
 
-#[path = "write_tests/removal_view.rs"]
-pub(crate) mod removal_view;
-
-#[path = "write_tests/sql_read.rs"]
-pub(crate) mod sql_read;
-
 #[path = "write_tests/transaction_constants.rs"]
 pub(crate) mod transaction_constants;
 
 #[path = "write_tests/write_capture.rs"]
 pub(crate) mod write_capture;
-
-#[path = "write_tests/write_commit.rs"]
-pub(crate) mod write_commit;
 
 #[path = "write_tests/write_encoding.rs"]
 pub(crate) mod write_encoding;
@@ -833,9 +815,3 @@ pub(crate) mod write_rows;
 
 #[path = "write_tests/write_schema.rs"]
 pub(crate) mod write_schema;
-
-#[path = "write_tests/write_sources.rs"]
-pub(crate) mod write_sources;
-
-#[path = "write_tests/written_values.rs"]
-pub(crate) mod written_values;

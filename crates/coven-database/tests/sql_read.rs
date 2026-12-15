@@ -1,5 +1,6 @@
-use crate::test_support::TestStore;
-use crate::write::tests::{notes, NOTES};
+//! The app's SQL reads of a store.
+use coven_database::test_support::TestStore;
+use coven_database::test_support::{notes, NOTES};
 use coven_database_base::DbError;
 use coven_database_domains::sql::sql_read::*;
 

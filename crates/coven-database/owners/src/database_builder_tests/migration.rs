@@ -88,15 +88,16 @@ pub(crate) mod declarations {
                             sql(&db, "INSERT INTO notes VALUES('n','original','body')")
                                 .await
                                 .unwrap();
-                            crate::database::tests::sync::upload::attempt(&db, 255).await.unwrap();
+                            crate::test_support::upload::attempt(&db, 255).await.unwrap();
                             sql(&db, "UPDATE notes SET title='waiting'").await.unwrap();
                         }
                         db.close().await.unwrap();
                         let before = committed(&store);
-                        let body = move |context: &coven_database_transactions::MigrationContext<'_>| {
-                            context.execute_batch(statement)?;
-                            Ok(())
-                        };
+                        let body =
+                            move |context: &coven_database_transactions::MigrationContext<'_>| {
+                                context.execute_batch(statement)?;
+                                Ok(())
+                            };
                         let migration = if actual_breaking {
                             if code {
                                 Migration::addition_with(3, "mismatch", body)
@@ -160,7 +161,7 @@ pub(crate) mod declarations {
                             } else {
                                 "drop"
                             };
-                            let model = crate::tests::lean_model(
+                            let model = crate::test_support::lean::lean_model(
                                 runner,
                                 json!({
                                     "version": before.version, "raise": 4, "values": [5], "steps": [

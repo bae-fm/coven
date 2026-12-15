@@ -48,7 +48,9 @@ impl crate::StoreDatabase {
                 db.transaction(|db| {
                     coven_database_domains::sending::operation::advance(db, &update)?;
                     if let Some(child) = child {
-                        coven_database_domains::sending::operation::finish_with_outcome(db, child, None)?;
+                        coven_database_domains::sending::operation::finish_with_outcome(
+                            db, child, None,
+                        )?;
                     }
                     adopt::<P>(db, call, &changes)
                 })
@@ -145,7 +147,9 @@ impl crate::StoreDatabase {
                     }
                     let target = request.target.ok_or(DbError::OperationChanged(update.id))?;
                     if state.intended != target {
-                        coven_database_domains::sending::provider_access::requeue(db, &account, update.id)?;
+                        coven_database_domains::sending::provider_access::requeue(
+                            db, &account, update.id,
+                        )?;
                         coven_database_base::pending::save(
                             db,
                             call,
@@ -184,7 +188,9 @@ impl crate::StoreDatabase {
                     {
                         return Err(DbError::OperationChanged(grant));
                     }
-                    coven_database_domains::sending::provider_access::confirm(db, &account, false, None)?;
+                    coven_database_domains::sending::provider_access::confirm(
+                        db, &account, false, None,
+                    )?;
                     finish(db, &account, grant)
                 })
             })
@@ -220,7 +226,9 @@ impl crate::StoreDatabase {
                         finish(db, &account, id)?;
                         Ok(true)
                     } else {
-                        coven_database_domains::sending::provider_access::requeue(db, &account, id)?;
+                        coven_database_domains::sending::provider_access::requeue(
+                            db, &account, id,
+                        )?;
                         coven_database_base::pending::save(
                             db,
                             call,
@@ -234,7 +242,3 @@ impl crate::StoreDatabase {
         .await
     }
 }
-
-#[cfg(test)]
-#[path = "database_provider_access_tests.rs"]
-mod tests;

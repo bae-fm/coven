@@ -1,7 +1,8 @@
-use crate::test_support::records;
-use crate::test_support::TestStore;
-use crate::write::tests::{count, sql};
-use crate::StoreDatabase;
+//! The values a write records for each column and how a store reads them back.
+use coven_database::test_support::records;
+use coven_database::test_support::TestStore;
+use coven_database::test_support::{count, sql};
+use coven_database::StoreDatabase;
 use coven_database_base::DbError;
 use coven_database_base::{RowIdentity, SyncedTable};
 use coven_format::value::Value;
@@ -67,7 +68,7 @@ async fn restored_parents_restore_live_references_while_losses_keep_written_valu
         }
         // Save only the parent's input metadata for the reset fixture. The
         // production recompute below owns all changes to the child.
-        let parent = crate::test_support::store_row("parents", "parent");
+        let parent = coven_database::test_support::store_row("parents", "parent");
         let cells = b.inspect_writer(|db, _| db.query("SELECT c.column_id,c.row_id,c.write_id FROM _coven_cells c JOIN _coven_rows r ON r.id=c.row_id WHERE r.table_name='parents' AND r.key=?1", [&parent.key], |r| Ok((r.get::<_,i64>(0)?,r.get::<_,i64>(1)?,r.get::<_,i64>(2)?))).unwrap());
         sql(&a, "DELETE FROM parents WHERE id='parent'").await.unwrap();
         b.receive(records(&a).remove(1).into()).await.unwrap();
@@ -75,7 +76,7 @@ async fn restored_parents_restore_live_references_while_losses_keep_written_valu
         b.inspect_writer_schema(|db, call, schema| {
             let app = coven_database_base::write_rows::AppView::after(db, schema);
             let merge = coven_database_domains::merge::merge_store::MergeStore::new(db, call, &app);
-            let child = crate::test_support::store_row("children", "child");
+            let child = coven_database::test_support::store_row("children", "child");
             let state = merge.row(&child).unwrap().state;
             let written = if lost {
                 &state.lost().iter().find(|(key, _)| key.column == "parent").unwrap().1.value
@@ -130,7 +131,7 @@ async fn restored_parents_restore_live_references_while_losses_keep_written_valu
             Some("parent".into()),
             "lost={lost}, assigned={assigned}"
         );
-        assert_eq!(crate::write::tests::count(&b, "_coven_written_values"), 0);
+        assert_eq!(coven_database::test_support::count(&b, "_coven_written_values"), 0);
         for db in [a, b] {
             db.close().await.unwrap();
         }
@@ -204,7 +205,7 @@ async fn migrations_freeze_deleted_rows_and_preserve_surviving_written_reference
     );
     let snapshot_store = TestStore::with_ids(&ids);
     let snapshot_target = snapshot_store.builder(tables(), migrations(false)).open().await.unwrap();
-    crate::test_support::snapshots::assert_loaded_losses(&a, &snapshot_target).await;
+    coven_database::test_support::snapshots::assert_loaded_losses(&a, &snapshot_target).await;
     snapshot_target.close().await.unwrap();
     a.close().await.unwrap();
     let a = a_store.builder(tables(), migrations(true)).open().await.unwrap();
@@ -256,7 +257,7 @@ async fn migrations_freeze_deleted_rows_and_preserve_surviving_written_reference
         .unwrap();
         let app = coven_database_base::write_rows::AppView::after(db, schema);
         let merge = coven_database_domains::merge::merge_store::MergeStore::new(db, call, &app);
-        let live = crate::test_support::store_row("children", "live");
+        let live = coven_database::test_support::store_row("children", "live");
         assert_eq!(
             merge.row(&live).unwrap().state.cells()["root"].value.value,
             Value::Text("parent".into())
@@ -266,7 +267,7 @@ async fn migrations_freeze_deleted_rows_and_preserve_surviving_written_reference
     for write in records(&snapshot_target) {
         a.receive(write.into()).await.unwrap();
     }
-    crate::test_support::snapshots::assert_loaded_losses(&a, &snapshot_target).await;
+    coven_database::test_support::snapshots::assert_loaded_losses(&a, &snapshot_target).await;
     snapshot_target.close().await.unwrap();
     for db in [a, b] {
         db.close().await.unwrap();
@@ -443,7 +444,7 @@ async fn generated_outcome(
     listed.sort();
     let outcome = (
         listed,
-        crate::test_support::data(&receiver, Audience::Store),
+        coven_database::test_support::data(&receiver, Audience::Store),
         count(&receiver, "_coven_lost"),
     );
     receiver.close().await.unwrap();
@@ -474,11 +475,11 @@ async fn a_snapshot_of_a_generated_column_loads_the_same(case: usize) {
     for write in [&initial, &writes[0], &writes[1]] {
         source.receive(write.clone().into()).await.unwrap();
     }
-    crate::test_support::snapshots::assert_loaded_losses(&source, &target).await;
+    coven_database::test_support::snapshots::assert_loaded_losses(&source, &target).await;
     for db in [&source, &target] {
         db.receive(writes[2].clone().into()).await.unwrap();
     }
-    crate::test_support::snapshots::assert_loaded_losses(&source, &target).await;
+    coven_database::test_support::snapshots::assert_loaded_losses(&source, &target).await;
     for db in [source, target] {
         db.close().await.unwrap();
     }

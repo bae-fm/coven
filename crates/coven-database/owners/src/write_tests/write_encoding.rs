@@ -9,10 +9,10 @@ use coven_foundation::{
 use coven_merge::{Audience, Timestamp, WriteId};
 use serde_json::{json, Value};
 
+use crate::test_support::lean::lean_model;
 use crate::test_support::records;
 use crate::test_support::snapshots::{frames, stream};
 use crate::test_support::{applied, contents, TestStore};
-use crate::tests::lean_model;
 use crate::write::tests::{count, notes, sql, NOTES};
 use crate::StoreDatabase;
 use coven_database_base::{ApplyOutcome, DbError, WriteWait};

@@ -1,5 +1,6 @@
-use crate::test_support::TestStore;
-use crate::test_utils::{notes_migrations, notes_tables};
+//! The metadata a snapshot records for the writes it covers.
+use coven_database::test_support::TestStore;
+use coven_database::test_utils::{notes_migrations, notes_tables};
 use coven_database_base::snapshot_error::SnapshotError;
 use coven_database_base::sqlite::StoreSql;
 
