@@ -10,8 +10,7 @@ use coven_sync_base::{PendingReason, PendingRecord, PendingSubject, SequenceStat
 /// reaches the facets under it.
 pub(crate) enum PassReach<'a> {
     Whole(&'a SequenceSync),
-    #[cfg(any(test, feature = "test-utils"))]
-    #[cfg_attr(not(test), allow(dead_code))]
+    #[cfg(test)]
     History(&'a SequenceHistory),
     #[cfg(any(test, feature = "test-utils"))]
     Sequence(&'a Sequence),
@@ -29,7 +28,7 @@ impl PassReach<'_> {
     fn history(&self) -> &SequenceHistory {
         match self {
             Self::Whole(sync) => &sync.history,
-            #[cfg(any(test, feature = "test-utils"))]
+            #[cfg(test)]
             Self::History(history) => history,
             #[cfg(any(test, feature = "test-utils"))]
             Self::Sequence(part) => &part.history,
@@ -47,7 +46,7 @@ impl PassReach<'_> {
     fn sequence(&self) -> Option<&Sequence> {
         match self {
             Self::Whole(sync) => Some(&sync.sequence),
-            #[cfg(any(test, feature = "test-utils"))]
+            #[cfg(test)]
             Self::History(_) => None,
             #[cfg(any(test, feature = "test-utils"))]
             Self::Sequence(part) => Some(part),
@@ -65,8 +64,10 @@ impl PassReach<'_> {
     fn operations(&self) -> Option<&Operations> {
         match self {
             Self::Whole(sync) => Some(&sync.operations),
+            #[cfg(test)]
+            Self::History(_) => None,
             #[cfg(any(test, feature = "test-utils"))]
-            Self::History(_) | Self::Sequence(_) => None,
+            Self::Sequence(_) => None,
             #[cfg(any(test, feature = "test-utils"))]
             Self::Operations(part) => Some(part),
             #[cfg(any(test, feature = "test-utils"))]
@@ -85,8 +86,10 @@ impl PassReach<'_> {
             Self::Keys(part) => Some(part),
             #[cfg(any(test, feature = "test-utils"))]
             Self::Invites(part) => Some(&part.keys),
+            #[cfg(test)]
+            Self::History(_) => None,
             #[cfg(any(test, feature = "test-utils"))]
-            Self::History(_) | Self::Sequence(_) | Self::Operations(_) | Self::Retention(_) => None,
+            Self::Sequence(_) | Self::Operations(_) | Self::Retention(_) => None,
         }
     }
 
@@ -95,9 +98,10 @@ impl PassReach<'_> {
             Self::Whole(sync) => Some(&sync.invites),
             #[cfg(any(test, feature = "test-utils"))]
             Self::Invites(part) => Some(part),
+            #[cfg(test)]
+            Self::History(_) => None,
             #[cfg(any(test, feature = "test-utils"))]
-            Self::History(_)
-            | Self::Sequence(_)
+            Self::Sequence(_)
             | Self::Operations(_)
             | Self::Keys(_)
             | Self::Retention(_) => None,
@@ -109,9 +113,10 @@ impl PassReach<'_> {
             Self::Whole(sync) => Some(&sync.retention),
             #[cfg(any(test, feature = "test-utils"))]
             Self::Retention(part) => Some(part),
+            #[cfg(test)]
+            Self::History(_) => None,
             #[cfg(any(test, feature = "test-utils"))]
-            Self::History(_)
-            | Self::Sequence(_)
+            Self::Sequence(_)
             | Self::Operations(_)
             | Self::Keys(_)
             | Self::Invites(_) => None,
