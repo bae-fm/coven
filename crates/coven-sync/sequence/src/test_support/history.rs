@@ -1,7 +1,7 @@
 //! The history's test support.
 
 #[cfg(test)]
-use super::Parts;
+use crate::sequence_sync::PassReach;
 #[cfg(test)]
 use crate::sequence_sync::SequenceHistory;
 #[cfg(test)]
@@ -11,19 +11,9 @@ use coven_sync_base::{SequenceStatus, SyncError};
 
 #[cfg(test)]
 impl SequenceHistory {
-    /// The steps of `SequenceSync::pass` that this part and the parts below
-    /// it run, in the pass's order.
+    /// `SequenceSync::pass` through this part and the parts below it.
     pub(crate) async fn pass(&self) -> Result<SequenceStatus, SyncError> {
-        Parts {
-            history: self,
-            sequence: None,
-            operations: None,
-            keys: None,
-            invites: None,
-            retention: None,
-        }
-        .pass()
-        .await
+        PassReach::History(self).pass().await
     }
 
     /// Retry an operation and run a pass, as the app's retry does through a

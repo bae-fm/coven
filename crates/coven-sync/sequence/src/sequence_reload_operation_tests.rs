@@ -1,7 +1,6 @@
 use super::{ReloadWork, Selection};
 use crate::sequence_sync::sequence_reload::tests::stored_floor;
 use crate::sequence_sync::tests::*;
-use crate::SequenceSync;
 use coven_database::DbError;
 use coven_format::admin::StoreChange;
 use coven_foundation::clock::HANG_GUARD;

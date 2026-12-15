@@ -1,22 +1,12 @@
 //! The keys part's test support.
 
-use super::Parts;
 use crate::sequence_sync::Keys;
+use crate::sequence_sync::PassReach;
 use coven_sync_base::{SequenceStatus, SyncError};
 
 impl Keys {
-    /// The steps of `SequenceSync::pass` that this part and the parts below
-    /// it run, in the pass's order.
+    /// `SequenceSync::pass` through this part and the parts below it.
     pub async fn pass(&self) -> Result<SequenceStatus, SyncError> {
-        Parts {
-            history: &self.history,
-            sequence: Some(&self.sequence),
-            operations: Some(&self.operations),
-            keys: Some(self),
-            invites: None,
-            retention: None,
-        }
-        .pass()
-        .await
+        PassReach::Keys(self).pass().await
     }
 }

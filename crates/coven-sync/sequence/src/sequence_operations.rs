@@ -18,8 +18,6 @@ use coven_format::{
 };
 use coven_merge::{Audience, Slot};
 use coven_sync_base::operation_outcome::EntryOutcome;
-#[cfg(test)]
-use coven_sync_base::operation_outcome::SettledByPass;
 use coven_sync_base::{OperationRejection, SyncError};
 use serde::{Deserialize, Serialize};
 

@@ -1,7 +1,7 @@
 //! Read forward: the slots after the applied prefix, until one is missing,
 //! then the floor, before applying any of them (§6.1, §6.2).
 
-use super::{Sequence, Session, SlotReading, SlotReads};
+use super::{next_slot, Sequence, Session, SlotReading, SlotReads};
 use coven_crypto::{MemberIdentity, StoreKeyring};
 use coven_database::{LoadStep, PassMove, SlotContent};
 use coven_foundation::{id_source::CircleId, progress::ProgressReport};
@@ -23,12 +23,6 @@ impl Skip {
     fn covers(&self, audience: &Audience, slot: Slot) -> bool {
         *audience == Audience::Circle(self.circle) && slot <= self.through
     }
-}
-
-/// The slot after `slot`. Slot numbers are `u64`s, so none follows the last
-/// one: there the sequence is exhausted (E5).
-pub(crate) fn next_slot(slot: u64) -> Result<Slot, SyncError> {
-    slot.checked_add(1).and_then(Slot::new).ok_or(SyncError::SequenceExhausted)
 }
 
 impl Sequence {

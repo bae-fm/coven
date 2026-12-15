@@ -1,7 +1,6 @@
 //! Rust and Lean agree on what a read pass does around a published floor.
 
 use crate::sequence_sync::tests::*;
-use crate::SequenceSync;
 use coven_merge::Audience;
 use coven_storage::{test_utils::Faults, ObjectPath, Storage, StorageFailure};
 use coven_sync_base::SyncError;

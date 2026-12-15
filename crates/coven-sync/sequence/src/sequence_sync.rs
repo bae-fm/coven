@@ -7,10 +7,8 @@ use coven_crypto::{
 };
 use coven_database::{LoadStep, StoreDatabase};
 use coven_foundation::id_source::DeviceId;
-use coven_storage::{Storage, StorageFailure};
-use coven_sync_base::{
-    PendingReason, PendingRecord, PendingSubject, SequenceState, SequenceStatus, SyncError,
-};
+use coven_storage::Storage;
+use coven_sync_base::{SequenceState, SequenceStatus, SyncError};
 use std::sync::Arc;
 
 /// Owns sequence progress. App commits use the database independently; every
@@ -112,76 +110,7 @@ impl SequenceSync {
     /// Reach the current read end, publish this pass's captured eligible queue,
     /// then perform the effects of its applied administrative state.
     pub async fn pass(&self) -> Result<SequenceStatus, SyncError> {
-        let mut session = self.history.lock().await;
-        // What earlier passes' slots left for this device's files goes out
-        // in this pass, in a write of this device's own (§17.2).
-        self.history.database.settle_files().await?;
-        let waiting = self.history.database.waiting_snapshot_headers().await?;
-        let first = waiting.first().map(|write| write.header.position);
-        // What the queue lets out, if anything: a raise's capture and a
-        // bound upload's hold keep later writes waiting (§6.3).
-        let sendable = self
-            .history
-            .database
-            .sendable_through()
-            .await?
-            .zip(first)
-            .filter(|(through, first)| *through >= first.number);
-        let member = self.history.member.read()?.ok_or(StorageFailure::MemberKeysMissing)?;
-        let mut ring = self.sequence.ring(&mut session, &member).await?;
-        self.sequence.read_forward(&mut session, &mut ring, &member).await?;
-        self.history.check_admitted(&session, &member).await?;
-        self.sequence.settle_open(&mut session, &mut ring, &member).await?;
-        self.history.resume_rebuilds(&mut session, &ring, &member).await?;
-        if let Some((through, first)) = sendable {
-            // The queue's first write names a wait for its sealing key; a
-            // later send that succeeds settles that condition.
-            let subject = PendingSubject::Write(coven_merge::WriteId {
-                device: first.device,
-                number: first.number,
-            });
-            match self.sequence.send_writes(&mut session, &mut ring, &member, through).await {
-                Ok(()) => self.history.database.clear_pending(subject).await?,
-                Err(SyncError::KeyUnavailable { audience, key }) => {
-                    let holders =
-                        Some(session.history().key_holders(&audience, key, member.member()));
-                    self.history
-                        .database
-                        .record_pending(PendingRecord::new(
-                            subject,
-                            PendingReason::KeyUnavailable { audience, key, holders },
-                        ))
-                        .await?;
-                }
-                Err(error) => return Err(error),
-            }
-        }
-        self.operations.resume_administration(&mut session, &mut ring, &member).await?;
-        // Provider work, rotation and retention send for this installation;
-        // one still loading before its registration sends none of them.
-        if self.history.registered(&session) {
-            self.keys.resume_access(&mut session, &mut ring, &member).await?;
-            self.invites.resume_invites(&mut session, &mut ring, &member).await?;
-            self.invites.resume_pairings(&session).await?;
-            self.invites.end_gone_requests(&session, &member).await?;
-            self.keys.resume_member_keys(&mut session, &mut ring).await?;
-            let member = self
-                .history
-                .member
-                .read()?
-                .ok_or(coven_storage::StorageFailure::MemberKeysMissing)?;
-            self.keys.rotate_exposed(&mut session, &mut ring, &member).await?;
-            self.operations.send_owed_copies(&mut session, &mut ring, &member).await?;
-            self.retention.publish_raises(&mut session, &mut ring, &member).await?;
-            // A snapshot announced here is named by this pass's floor write.
-            self.retention.request_snapshots(&mut session, &mut ring, &member).await?;
-            self.retention.retain_sequence(&mut session, &mut ring, &member).await?;
-            self.retention.retain_snapshots(&mut session, &mut ring, &member).await?;
-            self.retention.retain_files(&session, &ring, &member).await?;
-        }
-        let status = SequenceStatus::Synced { through: session.through() };
-        self.history.state.set(status.clone());
-        Ok(status)
+        PassReach::Whole(self).pass().await
     }
 }
 
@@ -213,6 +142,9 @@ pub use sequence_facet::Sequence;
 mod sequence_history;
 pub(crate) use sequence_history::next_slot;
 pub(crate) use sequence_history::SequenceHistory;
+#[path = "sequence_pass.rs"]
+mod sequence_pass;
+pub(crate) use sequence_pass::PassReach;
 #[path = "session.rs"]
 mod session;
 pub(crate) use session::Session;

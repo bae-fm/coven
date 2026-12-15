@@ -1,8 +1,8 @@
 //! The invites part's test support: its pass, and the calls of the app's
 //! write steps that tests of invites, pairings, circles and member keys make.
 
-use super::Parts;
 use crate::sequence_sync::Invites;
+use crate::sequence_sync::PassReach;
 use coven_database::{OperationId, SqlContext};
 use coven_format::admin::MemberRole;
 use coven_foundation::id_source::{InviteId, MemberId};
@@ -15,19 +15,9 @@ use std::sync::Arc;
 use crate::sequence_sync::sequence_invites::{Invite, NewInvite};
 
 impl Invites {
-    /// The steps of `SequenceSync::pass` that this part and the parts below
-    /// it run, in the pass's order.
+    /// `SequenceSync::pass` through this part and the parts below it.
     pub async fn pass(&self) -> Result<SequenceStatus, SyncError> {
-        Parts {
-            history: &self.history,
-            sequence: Some(&self.sequence),
-            operations: Some(&self.operations),
-            keys: Some(&self.keys),
-            invites: Some(self),
-            retention: None,
-        }
-        .pass()
-        .await
+        PassReach::Invites(self).pass().await
     }
 
     /// Make an invite for a new person as the app's write step does, then

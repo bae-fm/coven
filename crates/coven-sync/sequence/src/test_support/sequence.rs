@@ -1,6 +1,6 @@
 //! The sequence part's test support.
 
-use super::Parts;
+use crate::sequence_sync::PassReach;
 use crate::sequence_sync::Sequence;
 use coven_crypto::StoreKeyring;
 use coven_storage::StorageFailure;
@@ -8,19 +8,9 @@ use coven_sync_base::{SequenceStatus, SyncError};
 use coven_sync_objects::history::History;
 
 impl Sequence {
-    /// The steps of `SequenceSync::pass` that this part and the parts below
-    /// it run, in the pass's order.
+    /// `SequenceSync::pass` through this part and the parts below it.
     pub async fn pass(&self) -> Result<SequenceStatus, SyncError> {
-        Parts {
-            history: &self.history,
-            sequence: Some(self),
-            operations: None,
-            keys: None,
-            invites: None,
-            retention: None,
-        }
-        .pass()
-        .await
+        PassReach::Sequence(self).pass().await
     }
 
     /// Decide this device's slot 1 in its database, as creating the store
