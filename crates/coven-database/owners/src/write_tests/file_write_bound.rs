@@ -4,7 +4,6 @@ use crate::{test_support::TestStore, write::tests::records, *};
 use coven_database_base::*;
 use coven_database_domains::*;
 use coven_database_transactions::*;
-use coven_foundation::files::FileLease;
 use coven_foundation::id_source::FileId;
 
 const SCHEMA: &str = "CREATE TABLE covers(id TEXT NOT NULL PRIMARY KEY,file TEXT);
@@ -105,32 +104,6 @@ async fn a_bound_file_one_byte_over_its_limit_fails_the_write() {
         stage(&db, "photos", "1", large, Place::Cloud).await.unwrap();
         db.close().await.unwrap();
     }
-}
-
-#[tokio::test]
-async fn a_bound_reference_to_a_users_file_fails_the_write() {
-    let store = TestStore::new();
-    let db = open(&store, FileColumn::new("file").bound()).await;
-    let path = store.database_path().parent().unwrap().join("original");
-    std::fs::write(&path, b"the person's bytes").unwrap();
-    for place in [Place::DeviceOnly, Place::Cloud] {
-        let prepared =
-            prepare_user_file(&path, &FileLease::for_test().await, |_| {}).await.unwrap();
-        let staged = db
-            .write_as::<_, _, DbError>(move |sql| {
-                let file = sql.put_user_file("originals", prepared, place)?;
-                sql.execute("INSERT INTO originals(id,file) VALUES('1',?1)", [file])?;
-                Ok(())
-            })
-            .await;
-        assert!(matches!(
-            staged,
-            Err(DbError::NamespaceKind { namespace, kind: Provenance::UserProvided })
-                if namespace == "originals"
-        ));
-    }
-    assert!(waiting(&db).is_empty());
-    db.close().await.unwrap();
 }
 
 #[tokio::test]

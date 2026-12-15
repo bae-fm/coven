@@ -203,3 +203,7 @@ pub struct Copies {
     made: Copied,
     pub(crate) taken_out: Copied,
 }
+
+#[cfg(test)]
+#[path = "file_write_copies_tests.rs"]
+mod tests;

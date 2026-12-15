@@ -97,3 +97,7 @@ impl FileWrite<'_> {
         })
     }
 }
+
+#[cfg(test)]
+#[path = "file_write_bound_tests.rs"]
+mod tests;

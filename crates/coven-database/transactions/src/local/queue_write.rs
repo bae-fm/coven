@@ -123,3 +123,7 @@ pub fn check_value_length(
     }
     Ok(length as usize)
 }
+
+#[cfg(test)]
+#[path = "queue_write_tests.rs"]
+mod tests;

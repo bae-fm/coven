@@ -850,9 +850,6 @@ pub(crate) mod write_encoding;
 #[path = "write_tests/write_metadata.rs"]
 pub(crate) mod write_metadata;
 
-#[path = "write_tests/write_record.rs"]
-pub(crate) mod write_record;
-
 #[path = "write_tests/write_rows.rs"]
 pub(crate) mod write_rows;
 

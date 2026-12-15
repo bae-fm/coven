@@ -3,35 +3,6 @@ use crate::test_support::TestStore;
 use crate::write::tests::{count, notes, sql, NOTES};
 
 #[tokio::test]
-async fn queued_value_errors_preserve_full_width_lengths() {
-    let store = TestStore::new();
-    let database = store.schema(notes(), NOTES).await.unwrap();
-    database.inspect_writer(|db, _| {
-        db.set_value_limit(4096);
-        assert_eq!(
-            coven_database_transactions::local::queue_write::check_value_length(db, "write plaintext", 4096)
-                .unwrap(),
-            4096
-        );
-        for length in [4097, u64::from(u32::MAX) + 1, u64::MAX] {
-            let error = coven_database_transactions::local::queue_write::check_value_length(
-                db,
-                "write plaintext",
-                length,
-            )
-            .unwrap_err();
-            let coven_database_base::DbError::TooLarge { field, actual, maximum } = error else {
-                panic!("expected TooLarge, got {error:?}");
-            };
-            assert_eq!(field, "write plaintext");
-            assert_eq!(actual, length);
-            assert_eq!(maximum, 4096u64);
-        }
-    });
-    database.close().await.unwrap();
-}
-
-#[tokio::test]
 async fn the_queue_limit_reserves_key_ids_without_reserving_ciphertext() {
     let source = TestStore::new();
     let source = source.schema(notes(), NOTES).await.unwrap();

@@ -199,24 +199,6 @@ async fn identical_bytes_staged_twice_are_two_stored_files() {
     db.close().await.unwrap();
 }
 
-/// A file this device has no record of gives no new file: the write fails
-/// with `FileAbsent`, naming it.
-#[tokio::test]
-async fn a_new_file_over_a_file_this_device_has_no_record_of_fails() {
-    let store = TestStore::new();
-    let db = open(&store, Provenance::AppProvided).await;
-    let unknown = FileId(uuid::Uuid::from_u128(0x0000_0000_0000_4000_8000_0000_0000_0099));
-    let error = db
-        .write_as::<_, _, DbError>(move |sql| {
-            let file = sql.existing_file(unknown);
-            insert(&sql, "photos", 2, CIRCLE, file)
-        })
-        .await
-        .unwrap_err();
-    assert!(matches!(error, DbError::FileAbsent { file } if file == unknown));
-    db.close().await.unwrap();
-}
-
 /// A user track stored in a store `photos` row `1`, and where it is stored.
 async fn stored_track(db: &crate::StoreDatabase) -> (FileId, coven_database_base::FileLocation) {
     let originals = tempfile::tempdir().unwrap();
