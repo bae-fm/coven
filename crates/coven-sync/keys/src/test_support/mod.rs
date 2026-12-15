@@ -31,7 +31,6 @@ impl Keys {
         self.resume_access(session, &mut ring, &member).await?;
         let member = self.member_key_steps(session, &mut ring).await?;
         self.operations.send_owed_copies(session, &mut ring, &member).await
-
     }
 
     /// `SequenceSync::pass` through this part and the parts below it.
