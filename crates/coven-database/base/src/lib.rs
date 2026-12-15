@@ -115,7 +115,8 @@ pub use sqlive::{
     LiveQueryRevision, PageSize, ReaderWaits, ReconfigurableLiveQuery,
     ReconfigurableLiveQueryEvent, SchemaDiffers, SecureDelete, SqliteSettings,
     SqliteSettingsInEffect, TempStore, TemporaryDirectoryError, UndecodableFootprint,
-    UnusableFingerprint, Values, WaitedCount, Waiting, WalAutocheckpoint, WalCheckpoint,
+    UnseenChanges, UnusableFingerprint, Values, WaitedCount, Waiting, WalAutocheckpoint,
+    WalCheckpoint,
 };
 pub use store_state::{
     Boundary, DeviceState, Joined, StoreCircle, StoreDevice, StoreIdentity, StoreMember,

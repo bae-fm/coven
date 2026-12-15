@@ -22,6 +22,7 @@ mod operation_types;
 mod pairing_ask;
 mod pairing_types;
 mod parks;
+mod pass_owed;
 pub mod pending;
 pub mod pending_encoding;
 mod refusal;
@@ -65,6 +66,7 @@ pub use operation_types::*;
 pub use pairing_ask::{PairingAsk, PairingCheck};
 pub use pairing_types::{AddDevice, AddDeviceEnd, AddDeviceId, AddDeviceRequest, AddDeviceStatus};
 pub use parks::Parks;
+pub use pass_owed::PassOwes;
 pub use pending::{
     FileMissingReason, FileSourceFailure, KeyHolder, LocalFailure, NamedDevice, PendingReason,
     PendingRecord, PendingSubject, Prerequisite, ProviderAccessAction, ReplacingDevice,

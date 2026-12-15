@@ -29,9 +29,9 @@ pub use coven_database_base::{
     StorageSetupOutcome, StoreCircle, StoreDevice, StoreIdentity, StoreMember, StoreState,
     StoreVersion, StoredLocation, SyncStatusRow, SyncedTable, TempStore, TemporaryDirectoryError,
     TransferChange, TransferEnd, TransferMeter, TransferProgress, TransferWatch, Transferring,
-    UndecodableFootprint, UndoCause, UnusableFingerprint, UserFile, Values, WaitedCount, Waiting,
-    WalAutocheckpoint, WalCheckpoint, WriteBatch, WriteCutoff, WriteFailure, WriteId,
-    WritePermission, WriteWait, BOUND_FILE_LIMIT,
+    UndecodableFootprint, UndoCause, UnseenChanges, UnusableFingerprint, UserFile, Values,
+    WaitedCount, Waiting, WalAutocheckpoint, WalCheckpoint, WriteBatch, WriteCutoff, WriteFailure,
+    WriteId, WritePermission, WriteWait, BOUND_FILE_LIMIT,
 };
 #[cfg(any(test, feature = "test-utils"))]
 pub use coven_database_domains::UploadReadError;

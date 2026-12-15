@@ -59,6 +59,12 @@ impl<E> DatabaseChanges<E> {
         }
     }
 
+    /// A reader of whether a relevant commit happened that `take_changed`
+    /// and `next` have not yet taken, which takes none itself.
+    pub fn unseen(&self) -> UnseenChanges {
+        UnseenChanges(self.commits.clone())
+    }
+
     /// The initial state, then each relevant commit. `next` waits on the
     /// commit subscription, with no timer or polling.
     pub async fn next(&mut self) -> Result<(), E> {
@@ -75,5 +81,18 @@ impl<E> DatabaseChanges<E> {
             }
             self.commits.changed().await;
         }
+    }
+}
+
+/// Whether a relevant commit happened that its [`DatabaseChanges`] has not
+/// taken (`DatabaseChanges::unseen`).
+#[derive(Clone)]
+pub struct UnseenChanges(CommitSubscription);
+
+impl UnseenChanges {
+    /// Whether a relevant commit is waiting to be taken. The initial state,
+    /// which a change watch made with `first` reports, is not one.
+    pub fn any(&self) -> bool {
+        self.0.state().changed
     }
 }

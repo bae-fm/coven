@@ -73,6 +73,8 @@ pub struct SequenceState {
     /// it claimed: what the sync state shows as syncing (§19.1).
     moving: watch::Sender<Option<PassMove>>,
     registered: Mutex<bool>,
+    /// What the current sync loop owes: the last one to register.
+    owes: Mutex<Option<std::sync::Arc<crate::PassOwes>>>,
     /// App work outside the database that the next pass serves.
     wake: tokio::sync::Notify,
     /// The intervals apps hold for idle passes, across connections.
@@ -89,6 +91,7 @@ impl SequenceState {
             status: watch::channel(SequenceStatus::Opening).0,
             moving: watch::channel(None).0,
             registered: Mutex::new(false),
+            owes: Mutex::new(None),
             wake: tokio::sync::Notify::new(),
             often: crate::sync_often::SyncOften::new(),
             checks: Mutex::new(BTreeSet::new()),
@@ -122,6 +125,17 @@ impl SequenceState {
     /// The running pass read a slot it hadn't, or claimed one.
     pub fn moved(&self, moved: PassMove) {
         self.moving.send_if_modified(|moving| moving.replace(moved) != Some(moved));
+    }
+    /// `owes` is what the sync loop that now serves this installation owes.
+    pub fn register_loop(&self, owes: std::sync::Arc<crate::PassOwes>) {
+        *lock_unpoisoned(&self.owes) = Some(owes);
+    }
+    /// Whether a sync pass is owed or running: a write that the loop has not
+    /// taken, a request for a pass that it has not read, or a pass it may
+    /// begin now. False while sync is stopped or paused, and while a cooldown
+    /// or a retry's backoff holds the pass.
+    pub fn pass_owed(&self) -> bool {
+        lock_unpoisoned(&self.owes).as_ref().is_some_and(|owes| owes.owed())
     }
     /// Ask the running loop for a pass, retained until it waits.
     pub fn request_pass(&self) {

@@ -4645,6 +4645,17 @@ impl CovenHandle {
     #[cfg(debug_assertions)]
     pub fn undelivered_live_queries(&self) -> usize;
 
+    /// In debug builds, whether a sync pass is owed or running: a write that
+    /// the sync loop has not taken, a request for a pass (a start, a
+    /// `sync_now` or a resume) that it has not read, or a pass it may begin
+    /// now, including the one running. It is false while sync is stopped or
+    /// paused, after the handle closes, and while a cooldown or a retry's
+    /// backoff holds the pass, so it ends whatever the provider answers. A
+    /// write's call returns after the commit has set it. An app's test that
+    /// waits until it is false waits for a sync pass to end.
+    #[cfg(debug_assertions)]
+    pub fn sync_pass_owed(&self) -> bool;
+
     /// Every lost value and removed row, as `_coven_lost` holds them (§8.2, §8.4).
     /// References show what was written, even if their parents were deleted.
     pub async fn lost_values(&self) -> CovenResult<Vec<LostValue>>;

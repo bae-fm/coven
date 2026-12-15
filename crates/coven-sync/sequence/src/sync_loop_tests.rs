@@ -841,6 +841,57 @@ async fn a_write_while_offline_shows_unsent_changes_with_no_pass() {
     ana.database().close().await.unwrap();
 }
 
+/// A sync pass is owed from the request for one, or the commit of a write
+/// to send, until the loop has run it, and no longer while the loop waits
+/// out a backoff (E4).
+#[tokio::test]
+async fn a_pass_is_owed_from_its_request_until_it_has_run() {
+    let group = Group::new();
+    let ana = group.device(1).await;
+    group.create(&ana).await;
+    let (ana_codes, _) = codes(&ana, Keychain::in_memory("owed-ana").unwrap());
+    let ana_loop = SyncLoop::new(ana.sync.clone(), ana_codes);
+    assert!(!ana.sync.state.pass_owed(), "a stopped loop owes no pass");
+    ana_loop.start().await.unwrap();
+    assert!(ana.sync.state.pass_owed(), "the start's pass is owed at once");
+    ana_loop.parked_from_now().await;
+    assert!(!ana.sync.state.pass_owed(), "the pass has run");
+    insert(ana.database(), "a", "owed").await;
+    assert!(ana.sync.state.pass_owed(), "a committed write owes a pass at once");
+    ana_loop.parked_from_now().await;
+    assert!(!ana.sync.state.pass_owed(), "the write's pass has run");
+    ana_loop.sync_now().unwrap();
+    assert!(ana.sync.state.pass_owed(), "a requested pass is owed at once");
+    ana_loop.parked_from_now().await;
+    assert!(!ana.sync.state.pass_owed(), "the requested pass has run");
+    ana_loop.close().await.unwrap();
+    assert!(!ana.sync.state.pass_owed(), "a closed loop owes no pass");
+    ana.database().close().await.unwrap();
+}
+
+/// A pass that fails offline waits out its backoff, and a pass waiting is
+/// not owed (E4).
+#[tokio::test]
+async fn a_pass_held_by_a_backoff_is_not_owed() {
+    use coven_storage::{test_utils::Faults, StorageFailure};
+    let group = Group::new();
+    let ana = group.device(1).await;
+    group.create(&ana).await;
+    let end = ana.database().applied_slot().await.unwrap() + 1;
+    let mut faults = Faults::none();
+    faults.read_failures.insert(ana.sync.path(coven_merge::slot(end)), StorageFailure::Network);
+    ana.storage.set_faults(faults).await;
+    let mut status = follow(&ana);
+    let (ana_codes, _) = codes(&ana, Keychain::in_memory("owed-offline-ana").unwrap());
+    let ana_loop = SyncLoop::new(ana.sync.clone(), ana_codes);
+    ana_loop.start().await.unwrap();
+    status.wait_for(|status| matches!(status.state, SyncState::Offline(_))).await;
+    ana_loop.parked_from_now().await;
+    assert!(!ana.sync.state.pass_owed(), "the retry waits out its backoff");
+    ana_loop.close().await.unwrap();
+    ana.database().close().await.unwrap();
+}
+
 /// §5.4, §12.1, §19.1: Ben's new phone opens before Carol's Gifts copy lands
 /// and stops at Carol's Gifts write, whose key it has no copy of. Its state is
 /// waiting to sync on that key, naming the Gifts audience and the key the

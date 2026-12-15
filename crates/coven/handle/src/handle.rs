@@ -522,6 +522,17 @@ impl CovenHandle {
         self.database.undelivered_live_queries()
     }
 
+    /// In debug builds, whether a sync pass is owed or running: a write the
+    /// sync loop has not taken, a request for a pass it has not read, or a
+    /// pass it may begin now. It is false while sync is stopped or paused and
+    /// while a cooldown or a retry's backoff holds the pass, so it ends
+    /// whatever the provider answers. An app's test that waits until it is
+    /// false waits for a sync pass to end (E4).
+    #[cfg(debug_assertions)]
+    pub fn sync_pass_owed(&self) -> bool {
+        self.state.pass_owed()
+    }
+
     /// The SQLite settings the store's connections have in effect (§4).
     pub async fn sqlite_settings(&self) -> Result<SqliteSettingsInEffect, DbError> {
         self.database.sqlite_settings().await

@@ -68,7 +68,7 @@ pub use connection::ProfiledStatement;
 pub use connection::{CookieScope, HostSql, LiveStatement, Operation, Recorded};
 pub use connection_setup::Setup;
 pub use database::{Database, Options, Reader, SetupFn};
-pub use database_changes::DatabaseChanges;
+pub use database_changes::{DatabaseChanges, UnseenChanges};
 pub use error::{EngineFailure, Error, RollbackJoin};
 pub use handle::{
     AttemptCommits, CommitState, CommitSubscription, Handle, Judged, UnrecordedTables,

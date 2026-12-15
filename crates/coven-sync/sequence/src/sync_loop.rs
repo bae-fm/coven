@@ -14,6 +14,8 @@ pub struct SyncLoop {
     commands: mpsc::UnboundedSender<Command>,
     /// Where the person's retry requests wait for this loop's passes.
     waits: Arc<RetryWaits>,
+    /// What the loop owes: a pass, while one is owed or running.
+    owes: Arc<coven_sync_base::PassOwes>,
     /// Why the loop ended, once it has: what a command to it fails with
     /// from then on (E15).
     ended: Arc<std::sync::OnceLock<LoopEnd>>,
@@ -96,6 +98,8 @@ impl SyncLoop {
     pub fn new(sync: Arc<SequenceSync>, codes: crate::RestoreCodes) -> Self {
         let (commands, receiver) = mpsc::unbounded_channel();
         let waits = sync.waits.clone();
+        let owes = coven_sync_base::PassOwes::new();
+        sync.state.register_loop(owes.clone());
         // Weak, so the connection's owners go when the loop lets them go.
         let owner = Arc::downgrade(&sync);
         let ended = Arc::new(std::sync::OnceLock::new());
@@ -106,7 +110,7 @@ impl SyncLoop {
         drop(coven_foundation::task::spawn_owned(
             "the sync loop",
             sync.database.bugs().clone(),
-            run(sync, codes, receiver, parks.clone(), ended.clone()),
+            run(sync, codes, receiver, parks.clone(), ended.clone(), owes.clone()),
             |bug| async move {
                 unwound.get_or_init(|| LoopEnd::Bug(bug.clone()));
                 if let Some(owner) = owner.upgrade() {
@@ -117,6 +121,7 @@ impl SyncLoop {
         Self {
             commands,
             waits,
+            owes,
             ended,
             #[cfg(any(test, feature = "test-utils"))]
             parks,
@@ -162,7 +167,9 @@ impl SyncLoop {
     /// requests wait for this loop's passes.
     pub async fn start(&self) -> Result<(), SyncError> {
         self.waits.sync_started().await?;
+        self.owes.requested();
         if self.commands.send(Command::Start).is_err() {
+            self.owes.unsent();
             self.waits.sync_stopped().await?;
             return Err(self.gone());
         }
@@ -170,7 +177,11 @@ impl SyncLoop {
     }
     /// Retain one pass request, including while a pass is running.
     pub fn sync_now(&self) -> Result<(), SyncError> {
-        self.commands.send(Command::Now).map_err(|_| self.gone())
+        self.owes.requested();
+        self.commands.send(Command::Now).map_err(|_| {
+            self.owes.unsent();
+            self.gone()
+        })
     }
     /// Queue stopping after the active pass and this connection's transfers.
     /// Stopping writes nothing the sync state reads; a release failure is
@@ -193,7 +204,11 @@ impl SyncLoop {
     }
     /// Continue the retained loop after a failed connection or custody change.
     pub fn resume(&self) -> Result<(), SyncError> {
-        self.commands.send(Command::Resume).map_err(|_| self.gone())
+        self.owes.requested();
+        self.commands.send(Command::Resume).map_err(|_| {
+            self.owes.unsent();
+            self.gone()
+        })
     }
     /// Finish active work and this connection's transfers, then end this
     /// loop. The store's owner closes its transfers and database.
@@ -368,6 +383,7 @@ async fn run(
     mut commands: mpsc::UnboundedReceiver<Command>,
     parks: coven_sync_base::Parks,
     why_ended: Arc<std::sync::OnceLock<LoopEnd>>,
+    owes: Arc<coven_sync_base::PassOwes>,
 ) {
     let _running = parks.running();
     let bugs = sync.database.bugs().clone();
@@ -375,9 +391,10 @@ async fn run(
     let mut closing = None;
     let served = coven_foundation::task::caught(
         "the sync loop",
-        serve(sync, codes, &mut commands, &parks, &mut closing),
+        serve(sync, codes, &mut commands, &parks, &mut closing, &owes),
     )
     .await;
+    owes.ended();
     let (end, closed) = match served {
         Ok(served) => served,
         Err(bug) => {
@@ -410,8 +427,10 @@ async fn serve(
     commands: &mut mpsc::UnboundedReceiver<Command>,
     parks: &coven_sync_base::Parks,
     closing: &mut Option<oneshot::Sender<Result<(), SyncError>>>,
+    owes: &coven_sync_base::PassOwes,
 ) -> (LoopEnd, Result<(), SyncError>) {
     let mut changes = sync.database.sync_changes();
+    owes.watch(changes.unseen());
     let mut rearmed = sync.waits.rearmed();
     let mut retry = match coven_sync_base::ConnectionRetry::open(&sync.database).await {
         Ok(retry) => retry,
@@ -489,6 +508,7 @@ async fn serve(
             let due = !paused
                 && retry.held(&sync.waits).is_none()
                 && sync.waits.due(RetrySubject::Sync, previous.as_ref());
+            owes.plan(started && !paused, started && !paused && pending && due);
             tokio::select! {
                 biased;
                 never = parks.polling() => match never {},
@@ -509,8 +529,12 @@ async fn serve(
                                 }
                             }
                         }
+                        owes.read_request(started && !paused, started && !paused && pending && due);
                     }
-                    Some(Command::Now) => pending |= started,
+                    Some(Command::Now) => {
+                        pending |= started;
+                        owes.read_request(started && !paused, started && !paused && pending && due);
+                    }
                     Some(Command::Pause(reply)) => {
                         paused = true;
                         #[expect(
@@ -519,7 +543,10 @@ async fn serve(
                         )]
                         let _ = reply.send(());
                     }
-                    Some(Command::Resume) => paused = false,
+                    Some(Command::Resume) => {
+                        paused = false;
+                        owes.read_request(started && !paused, started && !paused && pending && due);
+                    }
                     Some(Command::Stop) => {
                         started = false;
                         pending = false;
@@ -553,8 +580,12 @@ async fn serve(
                         break LoopEnd::Released;
                     }
                 },
-                changed = changes.next(), if started && !paused => match changed {
-                    Ok(()) => pending = true,
+                () = changes.changed(), if started && !paused => match owes.take(|| {
+                    let taken = changes.take_changed();
+                    let owes = taken.is_ok() && due;
+                    (taken, owes)
+                }) {
+                    Ok(_) => pending = true,
                     Err(DbError::StoreClosed) => break LoopEnd::StoreClosed,
                     Err(error) => {
                         started = false;
