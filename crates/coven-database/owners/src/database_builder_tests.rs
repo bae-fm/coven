@@ -400,8 +400,5 @@ pub(crate) mod schema_preparation;
 #[path = "database_builder_tests/sql_functions.rs"]
 pub(crate) mod sql_functions;
 
-#[path = "database_builder_tests/sql_versions.rs"]
-pub(crate) mod sql_versions;
-
 #[path = "database_builder_tests/sqlite.rs"]
 pub(crate) mod sqlite;

@@ -374,3 +374,7 @@ pub fn read_queue<P: coven_database_base::PendingValue + Clone>(
     };
     Ok(QueueFacts { sync: read(db)?, holds, queue: crate::files::file_queue::state(db)?, recorded })
 }
+
+#[cfg(test)]
+#[path = "sync_facts_tests.rs"]
+mod tests;

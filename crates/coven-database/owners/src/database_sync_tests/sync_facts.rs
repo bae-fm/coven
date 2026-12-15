@@ -5,7 +5,6 @@ use coven_database_base::{
     DbError, FileColumn, Namespace, Place, Provenance, RowIdentity, SyncedTable,
 };
 use coven_database_transactions::Migration;
-use coven_foundation::id_source::FileId;
 
 const SCHEMA: &str = "CREATE TABLE covers(id TEXT NOT NULL PRIMARY KEY,file TEXT);
     CREATE TABLE photos(id TEXT NOT NULL PRIMARY KEY,file TEXT);";
@@ -32,24 +31,6 @@ async fn open(store: &TestStore) -> StoreDatabase {
         .unwrap()
 }
 
-/// Stage `bytes` into `table`'s namespace and point row `id` at them.
-async fn stage(
-    db: &StoreDatabase,
-    table: &'static str,
-    id: &'static str,
-    bytes: Vec<u8>,
-) -> FileId {
-    db.staged_write::<_, _, _, _, DbError>(
-        move |batch| Ok(batch.put_file(table, bytes, Place::Cloud)),
-        move |sql, file| {
-            sql.execute(&format!("INSERT INTO {table}(id,file) VALUES(?1,?2)"), (id, file))?;
-            Ok(file)
-        },
-    )
-    .await
-    .unwrap()
-}
-
 /// The upload queue ids of `owner`'s uploads, oldest first.
 async fn queue(owner: &FileDatabase) -> Vec<coven_database_domains::FileUpload> {
     owner.uploads().await.unwrap()
@@ -58,58 +39,6 @@ async fn queue(owner: &FileDatabase) -> Vec<coven_database_domains::FileUpload> 
 /// The facts as one read of the database gives them.
 async fn read_facts(db: &crate::StoreDatabase) -> coven_database_domains::SyncFacts<Record> {
     db.read_committed(coven_database_domains::sql::sync_facts::read::<Record>).await.unwrap()
-}
-
-/// The upload read starts from the pending records, the bound files in
-/// flight and an id-ordered walk that stops at its first match, and reads
-/// the queue's rows only through the primary key: no part scans the whole
-/// queue, whose table is `_coven_file_uploads` (§19.1). Beside it, the
-/// facts count both queues and list the records the state reads.
-#[tokio::test]
-async fn the_upload_read_does_not_scan_the_queue() {
-    let store = TestStore::new();
-    let db = open(&store).await;
-    stage(&db, "covers", "a", vec![1]).await;
-    let plan: Vec<String> = db.inspect_writer(|sql, _| {
-        sql.query(
-            &format!("EXPLAIN QUERY PLAN {}", coven_database_domains::sql::sync_facts::READ),
-            [],
-            |r| r.get(3),
-        )
-        .unwrap()
-    });
-    let scans: Vec<&str> = plan
-        .iter()
-        .map(String::as_str)
-        .filter(|line| line.starts_with("SCAN") && !line.starts_with("SCAN (subquery"))
-        .collect();
-    // `c` is the sync record's one row, and `u` the sync run's, which the
-    // views of the status and of the retry effect each read; `w` and `q` count
-    // the send queue and the upload queue; `f` is the id-ordered walk under
-    // LIMIT 1 over the unstored bound uploads alone, `p` first the pending
-    // records with an object, then every record the state reads, and the other
-    // `s` the table of files in flight, read once by each of the two walks that leave out the
-    // upload being sent and once to mark the uploads being sent. SQLite
-    // searches `u`, the outer read of the queue, only by its primary key, and
-    // the retry rows through their upload index.
-    assert_eq!(
-        scans,
-        [
-            "SCAN c",
-            "SCAN u VIRTUAL TABLE INDEX 0:",
-            "SCAN u VIRTUAL TABLE INDEX 0:",
-            "SCAN w USING COVERING INDEX sqlite_autoindex__coven_uploads_1",
-            "SCAN q USING COVERING INDEX _coven_file_uploads_move",
-            "SCAN p USING INDEX _coven_pending_object",
-            "SCAN f USING INDEX _coven_file_uploads_bound_unstored",
-            "SCAN s VIRTUAL TABLE INDEX 0:",
-            "SCAN s VIRTUAL TABLE INDEX 0:",
-            "SCAN s VIRTUAL TABLE INDEX 0:",
-            "SCAN p"
-        ],
-        "{plan:#?}"
-    );
-    assert!(plan.contains(&"SEARCH u USING INTEGER PRIMARY KEY (rowid=?)".to_string()));
 }
 
 fn upload_record(upload: &coven_database_domains::FileUpload) -> Record {

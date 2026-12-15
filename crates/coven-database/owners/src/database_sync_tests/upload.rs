@@ -4,10 +4,7 @@ use crate::write::tests::{count, notes, sql, NOTES};
 use crate::StoreDatabase;
 use coven_database_base::DbError;
 use coven_database_domains::sending::upload::*;
-use coven_format::dismissal::WriteFrame;
 use coven_format::sealed_write::WriteObjectPrefix;
-use coven_format::write::{WritePart, WriteRecord};
-use coven_format::write_stream::PartDecoder;
 use coven_format::write_stream::WriteHeaderFrame;
 use coven_merge::WriteId;
 
@@ -26,57 +23,6 @@ pub(crate) async fn attempt(db: &StoreDatabase, byte: u8) -> Result<Option<Write
         })
     })
     .await
-}
-
-#[tokio::test]
-async fn reads_only_the_oldest_write_as_header_and_audience_streams() {
-    let store = TestStore::new();
-    let db = store.schema(notes(), NOTES).await.unwrap();
-    assert!(db.read_oldest_upload(|_| Ok::<_, DbError>(())).await.unwrap().is_none());
-    db.write(|sql| {
-        for i in 0..2000 {
-            sql.execute(
-                "INSERT INTO notes VALUES(?1,'title',?2)",
-                (i.to_string(), "body".repeat(100)),
-            )?;
-        }
-        Ok(())
-    })
-    .await
-    .unwrap();
-    let original = records(&db).remove(0);
-    sql(&db, "INSERT INTO notes VALUES('later','title','body')").await.unwrap();
-    db.inspect_writer(|db, _| coven_database_domains::sending::upload::damage_newest_record(db));
-    let streamed = db
-        .read_oldest_upload(|upload| {
-            let UploadPlaintext { header, header_frame, parts } = upload;
-            assert_eq!(WriteHeaderFrame::decode(&header_frame).unwrap(), header);
-            let mut decoded = Vec::new();
-            for (part, bytes) in parts {
-                let mut decoder = PartDecoder::new(part.clone()).unwrap();
-                let mut rows = Vec::new();
-                let mut executions = Vec::new();
-                let mut dismissals = Vec::new();
-                for chunk in bytes {
-                    for frame in decoder.chunk(&chunk?).unwrap() {
-                        match frame {
-                            WriteFrame::Change(row) => rows.push(row),
-                            WriteFrame::Execution(execution) => executions.push(execution),
-                            WriteFrame::Dismissal(dismissal) => dismissals.push(dismissal),
-                        }
-                    }
-                }
-                decoder.finish().unwrap();
-                decoded.push(WritePart { executions, audience: part.audience, rows, dismissals });
-            }
-            Ok::<_, DbError>(WriteRecord { header: header.header, parts: decoded })
-        })
-        .await
-        .unwrap()
-        .unwrap();
-    assert_eq!(streamed, original);
-    assert_eq!(count(&db, "_coven_uploads"), 2);
-    db.close().await.unwrap();
 }
 
 async fn landed(db: &StoreDatabase, through: WriteId) {
@@ -210,7 +156,10 @@ async fn a_large_write_goes_to_the_wal_once_and_never_again_as_it_is_sent() {
         ..coven_database_base::SqliteSettings::default()
     };
     let db = store
-        .builder(notes(), vec![coven_database_transactions::Migration::addition(1, "schema", NOTES)])
+        .builder(
+            notes(),
+            vec![coven_database_transactions::Migration::addition(1, "schema", NOTES)],
+        )
         .sqlite_settings(settings)
         .open()
         .await
@@ -345,7 +294,9 @@ fn crashing_upload_attempt() {
         .block_on(
             crate::DatabaseBuilder::new(layout.store_dir(&store), crate::test_utils::BUILD)
                 .synced_tables(notes())
-                .migrations(vec![coven_database_transactions::Migration::addition(1, "schema", NOTES)])
+                .migrations(vec![coven_database_transactions::Migration::addition(
+                    1, "schema", NOTES,
+                )])
                 .open(),
         )
         .unwrap();
@@ -490,19 +441,4 @@ async fn a_captured_batch_keeps_original_keys_and_excludes_later_commits() {
 /// Empty `db`'s upload queue, as though every write in it were sent.
 pub(crate) fn empty_queue(db: &crate::StoreDatabase) {
     db.inspect_writer(|db, _| coven_database_domains::sending::upload::empty_queue(db));
-}
-
-/// The app's SQL can't write the upload queue, in a migration or in a
-/// write.
-#[tokio::test]
-async fn app_statements_cannot_write_the_queue() {
-    crate::write::tests::app_policy::refused_as_internal(
-        coven_database_domains::sending::upload::APP_QUEUE_DELETE,
-    )
-    .await;
-    let store = TestStore::new();
-    let database = store.schema(notes(), NOTES).await.unwrap();
-    let error = sql(&database, coven_database_domains::sending::upload::APP_QUEUE_INSERT).await.unwrap_err();
-    assert!(matches!(error, DbError::InternalTable { .. }), "{error:?}");
-    database.close().await.unwrap();
 }

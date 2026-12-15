@@ -521,3 +521,7 @@ pub const APP_QUEUE_DELETE: &str = "DELETE FROM _coven_uploads";
 #[cfg(any(test, feature = "test-utils"))]
 pub const APP_QUEUE_INSERT: &str =
     "INSERT INTO _coven_uploads(device,number,record) VALUES(x'',x'',x'')";
+
+#[cfg(test)]
+#[path = "upload_tests.rs"]
+mod tests;
