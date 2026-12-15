@@ -25,9 +25,10 @@ impl Operations {
         &self,
         session: &mut Session,
     ) -> Result<Option<(StoreKeyring, MemberIdentity)>, SyncError> {
-        let Some((mut ring, member)) = self.begin_pass(session).await? else {
+        let (mut ring, member) = self.begin_pass(session).await?;
+        if !self.history.registered(session) {
             return Ok(None);
-        };
+        }
         self.send_owed_copies(session, &mut ring, &member).await?;
         Ok(Some((ring, member)))
     }

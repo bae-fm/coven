@@ -23,14 +23,15 @@ impl Operations {
 
     /// The front of every pass: the sequence's reads and send, then the
     /// advance of each journaled operation. Returns the keyring and member
-    /// the steps after it run with, or none when this installation is still
-    /// loading before its registration, which sends no later step.
+    /// the steps after it run with. A caller whose later steps send for this
+    /// installation checks `registered` first: one still loading before its
+    /// registration sends none of them.
     pub async fn begin_pass(
         &self,
         session: &mut Session,
-    ) -> Result<Option<(StoreKeyring, MemberIdentity)>, SyncError> {
+    ) -> Result<(StoreKeyring, MemberIdentity), SyncError> {
         let (mut ring, member) = self.sequence.read_and_send(session).await?;
         self.resume_administration(session, &mut ring, &member).await?;
-        Ok(self.history.registered(session).then_some((ring, member)))
+        Ok((ring, member))
     }
 }

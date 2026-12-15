@@ -36,9 +36,10 @@ impl Invites {
         &self,
         session: &mut Session,
     ) -> Result<Option<(StoreKeyring, MemberIdentity)>, SyncError> {
-        let Some((mut ring, member)) = self.operations.begin_pass(session).await? else {
+        let (mut ring, member) = self.operations.begin_pass(session).await?;
+        if !self.history.registered(session) {
             return Ok(None);
-        };
+        }
         self.keys.resume_access(session, &mut ring, &member).await?;
         self.resume_requests(session, &mut ring, &member).await?;
         let member = self.keys.member_key_steps(session, &mut ring).await?;

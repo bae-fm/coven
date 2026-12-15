@@ -23,17 +23,15 @@ impl Keys {
     /// The pass's steps through the keys part and the parts below it. The
     /// owed copies, the operations part's, run after the member keys because
     /// they seal to the keys that step replaces.
-    pub async fn pass_steps(
-        &self,
-        session: &mut Session,
-    ) -> Result<Option<(StoreKeyring, MemberIdentity)>, SyncError> {
-        let Some((mut ring, member)) = self.operations.begin_pass(session).await? else {
-            return Ok(None);
-        };
+    pub async fn pass_steps(&self, session: &mut Session) -> Result<(), SyncError> {
+        let (mut ring, member) = self.operations.begin_pass(session).await?;
+        if !self.history.registered(session) {
+            return Ok(());
+        }
         self.resume_access(session, &mut ring, &member).await?;
         let member = self.member_key_steps(session, &mut ring).await?;
-        self.operations.send_owed_copies(session, &mut ring, &member).await?;
-        Ok(Some((ring, member)))
+        self.operations.send_owed_copies(session, &mut ring, &member).await
+
     }
 
     /// `SequenceSync::pass` through this part and the parts below it.
