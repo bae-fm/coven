@@ -1,9 +1,9 @@
 use super::{record_coverage, retained, selected, BoundaryRule, WriteBoundary};
-use crate::test_support::{notes, MigrationStore, NOTES};
 use coven_database_base::{Boundary, DbError, StoreVersion};
 use coven_database_domains::test_support::coven_tables;
 use coven_format::admin::SnapshotId;
 use coven_format::snapshot_rows::ChangeVerdict;
+use coven_format::write::{WriteDisposition, WriteHeader};
 use coven_foundation::id_source::{CircleId, DeviceId};
 use coven_merge::{slot, Audience};
 
@@ -28,13 +28,16 @@ fn raise(audience: Audience, version: u32, entry: u64) -> Boundary {
     })
 }
 
-/// The header of a write that the store's device made.
-fn a_write_header() -> coven_format::write::WriteHeader {
-    let store = MigrationStore::new().schema(notes(), NOTES).unwrap();
-    store.sql("INSERT INTO notes VALUES('n','title','body')").unwrap();
-    let header = store.records().remove(0).header;
-    store.close();
-    header
+/// The header of a write at schema version 1 that read through no slot.
+fn a_write_header() -> WriteHeader {
+    let device = DeviceId(1);
+    WriteHeader {
+        position: coven_merge::WriteId { device, number: 1 },
+        timestamp: coven_merge::Timestamp::new(1, 0, device).unwrap(),
+        read_through: 0,
+        schema_version: 1,
+        disposition: WriteDisposition::Apply,
+    }
 }
 
 /// §19.3: a stored boundary of no kind coven writes is damage, not a query
