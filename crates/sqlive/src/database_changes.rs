@@ -59,7 +59,7 @@ impl<E> DatabaseChanges<E> {
         }
     }
 
-    /// A reader of whether a relevant commit happened that `take_changed`
+    /// A new reader of whether a relevant commit happened that `take_changed`
     /// and `next` have not yet taken, which takes none itself.
     pub fn unseen(&self) -> UnseenChanges {
         UnseenChanges(self.commits.clone())
