@@ -89,7 +89,7 @@ impl OperationsGroup {
     }
 
     fn on(storage: coven_storage::test_utils::MemoryStorageBuilder) -> Self {
-        Self { base: SequenceGroup { shared: GroupState::new(storage) }, version: 1.into() }
+        Self { base: SequenceGroup::on(storage), version: 1.into() }
     }
 
     /// A new installation of a new member whose custody holds the store's
