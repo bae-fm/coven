@@ -12,10 +12,26 @@ use coven_foundation::id_source::{CircleId, KeyId};
 use coven_storage::test_utils::MemoryStorage;
 use coven_sync_base::operation_outcome::SettledByPass;
 use coven_sync_base::{SequenceStatus, SyncError};
+use coven_sync_history::Session;
 use coven_sync_sequence::test_support::{GroupState, SequenceDevice, SequenceGroup};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
 impl Operations {
+    /// The pass's steps through the operations part and the parts below it.
+    /// The owed copies come after the steps of every part above this one
+    /// (key rotation replaces member keys that the copies seal to), so the
+    /// parts above name them in their own steps and not here.
+    pub async fn pass_steps(
+        &self,
+        session: &mut Session,
+    ) -> Result<Option<(StoreKeyring, MemberIdentity)>, SyncError> {
+        let Some((mut ring, member)) = self.begin_pass(session).await? else {
+            return Ok(None);
+        };
+        self.send_owed_copies(session, &mut ring, &member).await?;
+        Ok(Some((ring, member)))
+    }
+
     /// `SequenceSync::pass` through this part and the parts below it.
     pub async fn pass(&self) -> Result<SequenceStatus, SyncError> {
         let history = &self.history;

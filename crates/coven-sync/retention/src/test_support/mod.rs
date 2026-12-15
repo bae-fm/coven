@@ -9,10 +9,22 @@ use coven_database::OperationId;
 use coven_format::admin::{MemberRole, StoreChange};
 use coven_storage::test_utils::MemoryStorage;
 use coven_sync_base::{SequenceStatus, SyncError};
+use coven_sync_history::Session;
 use coven_sync_operations::test_support::{admission, OperationsDevice, OperationsGroup};
 pub use coven_sync_sequence::test_support::{insert, pin, pins, rows};
 
 impl Retention {
+    /// The pass's steps through the retention part and the parts below it:
+    /// the operations part's, then `retain`. The full pass runs `retain`
+    /// after the invites part's steps as well, which this part does not
+    /// sit above; see `SequenceSync::pass`.
+    pub async fn pass_steps(&self, session: &mut Session) -> Result<(), SyncError> {
+        if let Some((mut ring, member)) = self.operations.pass_steps(session).await? {
+            self.retain(session, &mut ring, &member).await?;
+        }
+        Ok(())
+    }
+
     /// `SequenceSync::pass` through this part and the parts below it.
     pub async fn pass(&self) -> Result<SequenceStatus, SyncError> {
         let history = &self.history;

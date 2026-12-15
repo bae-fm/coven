@@ -14,11 +14,28 @@ use coven_foundation::id_source::{CircleId, MemberId};
 use coven_storage::test_utils::MemoryStorage;
 use coven_sync_base::{SequenceStatus, SyncError};
 use coven_sync_files::Files;
+use coven_sync_history::Session;
 use coven_sync_operations::Operations;
 use coven_sync_sequence::test_support::{SequenceDevice, SequenceGroup};
 use std::sync::Arc;
 
 impl Keys {
+    /// The pass's steps through the keys part and the parts below it. The
+    /// owed copies, the operations part's, run after the member keys because
+    /// they seal to the keys that step replaces.
+    pub async fn pass_steps(
+        &self,
+        session: &mut Session,
+    ) -> Result<Option<(StoreKeyring, MemberIdentity)>, SyncError> {
+        let Some((mut ring, member)) = self.operations.begin_pass(session).await? else {
+            return Ok(None);
+        };
+        self.resume_access(session, &mut ring, &member).await?;
+        let member = self.member_key_steps(session, &mut ring).await?;
+        self.operations.send_owed_copies(session, &mut ring, &member).await?;
+        Ok(Some((ring, member)))
+    }
+
     /// `SequenceSync::pass` through this part and the parts below it.
     pub async fn pass(&self) -> Result<SequenceStatus, SyncError> {
         let history = &self.history;

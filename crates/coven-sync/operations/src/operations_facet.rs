@@ -33,19 +33,4 @@ impl Operations {
         self.resume_administration(session, &mut ring, &member).await?;
         Ok(self.history.registered(session).then_some((ring, member)))
     }
-
-    /// The pass's steps through the operations part and the parts below it.
-    /// The owed copies come after the steps of every part above this one
-    /// (key rotation replaces member keys that the copies seal to), so the
-    /// parts above name them in their own steps and not here.
-    pub async fn pass_steps(
-        &self,
-        session: &mut Session,
-    ) -> Result<Option<(StoreKeyring, MemberIdentity)>, SyncError> {
-        let Some((mut ring, member)) = self.begin_pass(session).await? else {
-            return Ok(None);
-        };
-        self.send_owed_copies(session, &mut ring, &member).await?;
-        Ok(Some((ring, member)))
-    }
 }
