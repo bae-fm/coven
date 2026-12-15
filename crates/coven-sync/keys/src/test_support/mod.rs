@@ -23,15 +23,7 @@ impl Keys {
     pub async fn pass(&self) -> Result<SequenceStatus, SyncError> {
         let history = &self.history;
         let mut session = history.lock().await;
-        let (mut ring, member) = self.sequence.read_and_send(&mut session).await?;
-        self.operations.resume_administration(&mut session, &mut ring, &member).await?;
-        if history.registered(&session) {
-            self.resume_access(&mut session, &mut ring, &member).await?;
-            self.resume_member_keys(&mut session, &mut ring).await?;
-            let member = history.pass_member()?;
-            self.rotate_exposed(&mut session, &mut ring, &member).await?;
-            self.operations.send_owed_copies(&mut session, &mut ring, &member).await?;
-        }
+        self.pass_steps(&mut session).await?;
         Ok(history.end_pass(&session))
     }
 }

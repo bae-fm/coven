@@ -1,6 +1,8 @@
 //! Invites, requests, approvals and shares, invite expiry and resets, pairings, the joining device's side and the gone devices' requests for one installation.
 
-use coven_sync_history::SequenceHistory;
+use coven_crypto::{MemberIdentity, StoreKeyring};
+use coven_sync_base::SyncError;
+use coven_sync_history::{Session, SequenceHistory};
 use coven_sync_keys::Keys;
 use coven_sync_operations::Operations;
 use coven_sync_sequence::Sequence;
@@ -24,5 +26,23 @@ impl Invites {
         keys: Keys,
     ) -> Self {
         Self { history, sequence, operations, keys }
+    }
+
+    /// The pass's steps through the invites part and the parts below it. The
+    /// requests run between the keys part's provider access and its member
+    /// keys, and the operations part's owed copies run last, after the keys
+    /// they seal to.
+    pub async fn pass_steps(
+        &self,
+        session: &mut Session,
+    ) -> Result<Option<(StoreKeyring, MemberIdentity)>, SyncError> {
+        let Some((mut ring, member)) = self.operations.begin_pass(session).await? else {
+            return Ok(None);
+        };
+        self.keys.resume_access(session, &mut ring, &member).await?;
+        self.resume_requests(session, &mut ring, &member).await?;
+        let member = self.keys.member_key_steps(session, &mut ring).await?;
+        self.operations.send_owed_copies(session, &mut ring, &member).await?;
+        Ok(Some((ring, member)))
     }
 }

@@ -17,12 +17,7 @@ impl Retention {
     pub async fn pass(&self) -> Result<SequenceStatus, SyncError> {
         let history = &self.history;
         let mut session = history.lock().await;
-        let (mut ring, member) = self.sequence.read_and_send(&mut session).await?;
-        self.operations.resume_administration(&mut session, &mut ring, &member).await?;
-        if history.registered(&session) {
-            self.operations.send_owed_copies(&mut session, &mut ring, &member).await?;
-            self.retain(&mut session, &mut ring, &member).await?;
-        }
+        self.pass_steps(&mut session).await?;
         Ok(history.end_pass(&session))
     }
 

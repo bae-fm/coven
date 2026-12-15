@@ -114,21 +114,16 @@ impl SequenceSync {
     }
 
     /// Reach the current read end, publish this pass's captured eligible queue,
-    /// then perform the effects of its applied administrative state.
+    /// then perform the effects of its applied administrative state. The
+    /// invites part's steps contain those of every part below it; `retain`
+    /// runs after them although the retention part is no part below the
+    /// invites, because it retains what they and the owed copies have sent.
     pub async fn pass(&self) -> Result<SequenceStatus, SyncError> {
         let history = &self.history;
         let mut session = history.lock().await;
-        let (mut ring, member) = self.sequence.read_and_send(&mut session).await?;
-        self.operations.resume_administration(&mut session, &mut ring, &member).await?;
         // Provider work, rotation and retention send for this installation;
         // one still loading before its registration sends none of them.
-        if history.registered(&session) {
-            self.keys.resume_access(&mut session, &mut ring, &member).await?;
-            self.invites.resume_requests(&mut session, &mut ring, &member).await?;
-            self.keys.resume_member_keys(&mut session, &mut ring).await?;
-            let member = history.pass_member()?;
-            self.keys.rotate_exposed(&mut session, &mut ring, &member).await?;
-            self.operations.send_owed_copies(&mut session, &mut ring, &member).await?;
+        if let Some((mut ring, member)) = self.invites.pass_steps(&mut session).await? {
             self.retention.retain(&mut session, &mut ring, &member).await?;
         }
         Ok(history.end_pass(&session))
