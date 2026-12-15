@@ -157,7 +157,3 @@ impl SequenceHistory {
         }
     }
 }
-
-#[cfg(test)]
-#[path = "snapshot_staged_tests.rs"]
-mod tests;

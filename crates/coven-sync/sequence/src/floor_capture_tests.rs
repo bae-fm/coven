@@ -1,5 +1,4 @@
 //! Which audiences a floor names and which history it deletes (§16.4, §16.6).
-use crate::sequence_sync::sequence_reload::tests::stored_floor;
 use crate::sequence_sync::tests::*;
 use coven_format::admin::StoreChange;
 use coven_merge::Audience;
@@ -39,7 +38,7 @@ async fn a_floor_names_deleted_circles_and_ones_its_writer_cannot_open() {
     ben.sync.operations().snapshot(Audience::Circle(gifts)).await.unwrap();
     group.clock.set(std::time::UNIX_EPOCH + 2 * GRACE + std::time::Duration::from_secs(2));
     ana.sync.pass().await.unwrap();
-    let floor = stored_floor(&ana).await;
+    let floor = ana.stored_floor().await;
     let session = ana.sync.history.lock().await;
     let named: std::collections::BTreeSet<_> = floor
         .header
@@ -82,7 +81,7 @@ async fn a_later_floor_advances_while_a_slot_deletion_is_still_failing() {
         .await;
     group.clock.set(grace(1));
     ana.sync.pass().await.unwrap();
-    let first_floor = stored_floor(&ana).await.header.first.get();
+    let first_floor = ana.stored_floor().await.header.first.get();
     assert!(first_floor > 1);
     let failing = ana
         .database()
@@ -110,7 +109,7 @@ async fn a_later_floor_advances_while_a_slot_deletion_is_still_failing() {
     ana.sync.operations().snapshot(Audience::Store).await.unwrap();
     group.clock.set(grace(3));
     ana.sync.pass().await.unwrap();
-    let second_floor = stored_floor(&ana).await.header.first.get();
+    let second_floor = ana.stored_floor().await.header.first.get();
     assert!(second_floor > first_floor, "{second_floor} {first_floor}");
     // The new floor's own deletions ran past the refused one.
     let between = ObjectPath::slot(group.store, first_floor.try_into().unwrap());
@@ -141,7 +140,7 @@ async fn history_a_circle_already_covers_is_deleted_while_its_members_are_away()
     ana.sync.operations().snapshot(Audience::Store).await.unwrap();
     group.clock.set(std::time::UNIX_EPOCH + GRACE + std::time::Duration::from_secs(1));
     ana.sync.pass().await.unwrap();
-    let floor = stored_floor(&ana).await;
+    let floor = ana.stored_floor().await;
     assert_eq!(floor.header.first.get(), gifts_covers + 1);
     let slot = |number: u64| ObjectPath::slot(group.store, number.try_into().unwrap());
     for deleted in 1..=gifts_covers {
@@ -174,7 +173,7 @@ async fn a_circle_nobody_can_snapshot_does_not_hold_floors_back() {
     ana.sync.operations().snapshot(Audience::Store).await.unwrap();
     group.clock.set(std::time::UNIX_EPOCH + GRACE + std::time::Duration::from_secs(1));
     ana.sync.pass().await.unwrap();
-    let floor = stored_floor(&ana).await;
+    let floor = ana.stored_floor().await;
     assert!(floor.header.first.get() > 1);
     let session = ana.sync.history.lock().await;
     let named: Vec<_> = floor
@@ -207,7 +206,7 @@ async fn a_circle_that_gains_a_part_holds_the_floor_until_it_has_a_snapshot() {
     ana.sync.operations().snapshot(Audience::Store).await.unwrap();
     group.clock.set(std::time::UNIX_EPOCH + GRACE + std::time::Duration::from_secs(1));
     ana.sync.pass().await.unwrap();
-    let before = stored_floor(&ana).await.header.first.get();
+    let before = ana.stored_floor().await.header.first.get();
     assert!(before > 1);
 
     // Ben was behind the floor, so his first pass reloads from it. His clock
@@ -224,7 +223,7 @@ async fn a_circle_that_gains_a_part_holds_the_floor_until_it_has_a_snapshot() {
     group.clock.set(std::time::UNIX_EPOCH + 3 * GRACE + std::time::Duration::from_secs(3));
     ana.sync.pass().await.unwrap();
     assert_eq!(
-        stored_floor(&ana).await.header.first.get(),
+        ana.stored_floor().await.header.first.get(),
         before,
         "Gifts holds a part, unsnapshotted"
     );
@@ -234,7 +233,7 @@ async fn a_circle_that_gains_a_part_holds_the_floor_until_it_has_a_snapshot() {
     ben.sync.operations().snapshot(Audience::Circle(gifts)).await.unwrap();
     group.clock.set(std::time::UNIX_EPOCH + 5 * GRACE + std::time::Duration::from_secs(5));
     ana.sync.pass().await.unwrap();
-    let floor = stored_floor(&ana).await;
+    let floor = ana.stored_floor().await;
     assert!(floor.header.first.get() > part);
     let session = ana.sync.history.lock().await;
     assert!(floor.header.snapshots.iter().any(|slot| {
@@ -264,7 +263,7 @@ async fn a_returning_member_loads_a_floor_that_does_not_name_their_bare_circle()
     ana.sync.operations().snapshot(Audience::Store).await.unwrap();
     group.clock.set(std::time::UNIX_EPOCH + GRACE + std::time::Duration::from_secs(1));
     ana.sync.pass().await.unwrap();
-    let floor = stored_floor(&ana).await;
+    let floor = ana.stored_floor().await;
     assert!(floor.header.first.get() > ben.database().applied_slot().await.unwrap() + 1);
     assert_eq!(floor.header.snapshots.len(), 1, "the floor leaves Mine out");
     group.clock.set(std::time::UNIX_EPOCH);
@@ -300,7 +299,7 @@ async fn a_circle_the_floor_leaves_out_loads_for_a_member_added_after_it() {
     ana.sync.operations().snapshot(Audience::Store).await.unwrap();
     group.clock.set(std::time::UNIX_EPOCH + GRACE + std::time::Duration::from_secs(1));
     ana.sync.pass().await.unwrap();
-    let floor = stored_floor(&ana).await;
+    let floor = ana.stored_floor().await;
     assert!(floor.header.first.get() > carol.database().applied_slot().await.unwrap() + 1);
     assert_eq!(floor.header.snapshots.len(), 1, "the floor leaves Mine out");
 
@@ -344,7 +343,7 @@ async fn a_write_queued_before_a_reload_from_a_floor_without_the_circle_is_still
     group.clock.set(std::time::UNIX_EPOCH + GRACE + std::time::Duration::from_secs(1));
     ana.sync.pass().await.unwrap();
     assert!(
-        stored_floor(&ana).await.header.first.get()
+        ana.stored_floor().await.header.first.get()
             > ben.database().applied_slot().await.unwrap() + 1
     );
     group.clock.set(std::time::UNIX_EPOCH);

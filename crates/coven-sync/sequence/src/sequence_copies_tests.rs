@@ -238,7 +238,7 @@ async fn a_new_device_finds_the_circle_key_of_a_floor_snapshot_above_the_floor()
     carol.sync.operations().snapshot(Audience::Circle(gifts)).await.unwrap();
     carol.sync.operations().snapshot(Audience::Store).await.unwrap();
     carol.sync.pass().await.unwrap();
-    let floor = crate::sequence_sync::sequence_reload::tests::stored_floor(&carol).await;
+    let floor = carol.stored_floor().await;
     assert_eq!(floor.header.snapshots.len(), 2, "the floor names Gifts' snapshot too");
     ana.sync.pass().await.unwrap();
     let replacement = coven_crypto::MemberIdentity::new(

@@ -466,6 +466,127 @@ impl Device {
 }
 
 impl Device {
+    /// Retry an operation and run the whole pass, as the app's retry does
+    /// through a write.
+    pub async fn retry_pending_operation(
+        &self,
+        id: coven_database::OperationId,
+    ) -> Result<SequenceStatus, SyncError> {
+        self.sync.history.retry_operation(id).await?;
+        self.sync.pass().await
+    }
+
+    /// Retain the sequence as a pass does once the grace period has passed:
+    /// the floor, and the deletion of the slots below it.
+    pub async fn retain_sequence(&self) -> Result<(), SyncError> {
+        let mut session = self.sync.history.lock().await;
+        let mut ring = self.sync.sequence().ring(&mut session, &self.identity).await?;
+        self.sync.retention().retain_sequence(&mut session, &mut ring, &self.identity).await
+    }
+
+    /// Load `floor` as a pass that meets it does, with the session locked.
+    pub async fn reload_floor(
+        &self,
+        floor: coven_sync_objects::floor_object::FloorObject,
+    ) -> Result<(), SyncError> {
+        let mut session = self.sync.history.lock().await;
+        let mut ring = self.sync.sequence().ring(&mut session, &self.identity).await?;
+        self.sync
+            .history
+            .reload_floor(&mut session, floor, &mut ring, &self.identity, None)
+            .await
+    }
+}
+
+/// Decide Ana's slot 1 in her database, as creating the store does, and let
+/// her owner see it.
+pub async fn decide_for(group: &Group, ana: &Device) -> Result<(), SyncError> {
+    ana.sync
+        .sequence()
+        .decide_creation("sequence tests", "Ana", vec![], &group.ring)
+        .await
+        .map(drop)
+}
+
+impl Device {
+    /// The retry waits this installation keeps.
+    pub fn waits(&self) -> &Arc<coven_sync_base::RetryWaits> {
+        &self.sync.history.waits
+    }
+
+    /// The store this installation belongs to.
+    pub fn store(&self) -> coven_foundation::id_source::StoreId {
+        self.sync.history.store()
+    }
+
+    /// Slot 1 as this device decided it, the bytes its creation kept.
+    pub async fn kept_slot_1(&self) -> Vec<u8> {
+        self.database()
+            .read_current_attempt::<_, SyncError, _>(|chunks| {
+                let mut kept = Vec::new();
+                for chunk in chunks {
+                    kept.extend(chunk?);
+                }
+                Ok(kept)
+            })
+            .await
+            .unwrap()
+    }
+
+    /// Replace the store keys this device's custody holds.
+    pub fn persist_ring(&self, ring: &StoreKeyring) {
+        self.sync.history.keys.persist(ring).unwrap();
+    }
+
+    /// Read the announced snapshot's prefix as a reload does, and check it
+    /// against its announcement.
+    pub async fn snapshot_prefix(
+        &self,
+        announcement: &coven_format::sequence::SnapshotAnnouncement,
+    ) -> Result<coven_sync_objects::snapshot_object::SnapshotObject, SyncError> {
+        self.sync.history.snapshot_prefix(announcement).await
+    }
+
+    /// Read the announced snapshot, and the member who wrote it as each of
+    /// `histories` resolves its author.
+    pub async fn snapshot_authors(
+        &self,
+        announced: coven_format::sequence::SnapshotAnnouncement,
+        histories: &[&coven_sync_objects::history::History],
+    ) -> Result<Vec<Result<MemberId, SyncError>>, SyncError> {
+        let ring = self.ring();
+        let object = self.sync.history.snapshot_prefix(&announced).await?;
+        let read = self
+            .sync
+            .history
+            .read_snapshot(announced, object, &ring, None, None)
+            .await
+            .map_err(|failure| failure.error)?;
+        Ok(histories.iter().map(|history| read.authenticate(history)).collect())
+    }
+
+    /// Check `floor`'s signer and copies against `history`, as a reload does
+    /// before it commits.
+    pub async fn authenticate_floor(
+        &self,
+        floor: &coven_sync_objects::floor_object::FloorObject,
+        history: &coven_sync_objects::history::History,
+    ) -> Result<(), SyncError> {
+        let mut ring = self.ring();
+        self.sync.history.authenticate_floor(floor, history, &mut ring, &self.identity).await
+    }
+
+    /// Stream the announced snapshot into staging, as a load does.
+    pub async fn select_snapshot(
+        &self,
+        announcement: coven_format::sequence::SnapshotAnnouncement,
+    ) -> Result<(), SyncError> {
+        let ring = self.ring();
+        self.sync.history.select(announcement, &ring, None).await.map(drop)
+    }
+}
+
+impl Device {
     /// The member identity this installation's custody holds now.
     pub fn member_identity(&self) -> MemberIdentity {
         self.sync.history.member.read().unwrap().unwrap()
@@ -592,5 +713,40 @@ impl Group {
             .unwrap();
         self.attach(temp, identity, Some(self.ring.clone()), self.storage.for_device(), database)
             .await
+    }
+}
+
+/// Raise and snapshot, at `version`, the circle `ben`'s admission made, the one
+/// circle of his below the store's version: retention keeps what a rebuild of
+/// a circle below the store would read until he does (§16.6).
+pub async fn raise_admitted_circle(ben: &Device, version: u32) {
+    let audience = coven_merge::Audience::Circle(private_circle(ben).await);
+    ben.sync.operations().raise_schema(audience.clone(), version).await.unwrap();
+    ben.sync.operations().snapshot(audience).await.unwrap();
+}
+
+/// Faults refusing every snapshot `device` would create of `audiences`.
+pub fn refuse_snapshots(
+    group: &Group,
+    device: &Device,
+    audiences: &[coven_merge::Audience],
+) -> coven_storage::test_utils::Faults {
+    let refused: std::collections::BTreeMap<_, _> = audiences
+        .iter()
+        .flat_map(|audience| {
+            (1..=8).map(move |number| {
+                let path = coven_storage::ObjectPath::snapshot(
+                    group.store,
+                    audience.clone(),
+                    device.device_id(),
+                    std::num::NonZeroU64::new(number).unwrap(),
+                );
+                (path, (coven_storage::StorageFailure::Network, 503))
+            })
+        })
+        .collect();
+    coven_storage::test_utils::Faults {
+        create_failures: refused,
+        ..coven_storage::test_utils::Faults::none()
     }
 }

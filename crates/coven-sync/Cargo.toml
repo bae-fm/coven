@@ -42,6 +42,7 @@ coven-sync-objects = { workspace = true, features = ["test-utils"] }
 serde_json.workspace = true
 tempfile.workspace = true
 tokio = { workspace = true, features = ["macros", "rt-multi-thread", "time"] }
+uuid.workspace = true
 
 [lints]
 workspace = true

@@ -1,6 +1,9 @@
-use crate::sequence_sync::tests::*;
+//! A snapshot a device stages before it loads it: damage on the device's own
+//! disk is not the snapshot's, and a refusal is judged once (§16.2, §19.1).
+#![cfg(feature = "test-utils")]
 use coven_database::StagedDamage;
 use coven_merge::Audience;
+use coven_sync::test_support::group::*;
 use coven_sync_base::DamagedObject;
 use coven_sync_base::Refusal;
 use coven_sync_base::SyncError;
@@ -12,7 +15,7 @@ async fn snapshotted() -> (Group, Device, Device) {
     let ben = group.device(2).await;
     group.create(&ana).await;
     group.admit(&ana, &ben).await;
-    insert(&ana.sync.history.database, "a", "in the snapshot").await;
+    insert(ana.database(), "a", "in the snapshot").await;
     ana.sync.pass().await.unwrap();
     ana.sync.operations().snapshot(Audience::Store).await.unwrap();
     ben.sync.pass().await.unwrap();
@@ -28,10 +31,10 @@ async fn reloads_after_local_damage(ana: &Device, ben: &Device) {
         "{result:?}"
     );
     ben.sync.sequence().reload_from_snapshot().await.unwrap();
-    assert_eq!(rows(&ben.sync.history.database).await, rows(&ana.sync.history.database).await);
-    assert_eq!(rows(&ben.sync.history.database).await.len(), 1);
-    ana.sync.history.database.close().await.unwrap();
-    ben.sync.history.database.close().await.unwrap();
+    assert_eq!(rows(ben.database()).await, rows(ana.database()).await);
+    assert_eq!(rows(ben.database()).await.len(), 1);
+    ana.database().close().await.unwrap();
+    ben.database().close().await.unwrap();
 }
 
 /// Ben's staged copy of Ana's snapshot changes on his disk before his load
@@ -39,12 +42,7 @@ async fn reloads_after_local_damage(ana: &Device, ben: &Device) {
 #[tokio::test]
 async fn a_staged_snapshot_damaged_before_its_load_is_not_refused() {
     let (_group, ana, ben) = snapshotted().await;
-    ben.sync
-        .history
-        .database
-        .damage_next_staged_read(coven_database::StagedDamage::Record)
-        .await
-        .unwrap();
+    ben.database().damage_next_staged_read(coven_database::StagedDamage::Record).await.unwrap();
     reloads_after_local_damage(&ana, &ben).await;
 }
 
@@ -55,7 +53,7 @@ async fn a_staged_snapshot_damaged_before_its_load_is_not_refused() {
 #[tokio::test]
 async fn a_staged_snapshot_changed_to_valid_records_is_not_loaded() {
     let (_group, ana, ben) = snapshotted().await;
-    ben.sync.history.database.damage_next_staged_read(StagedDamage::Row).await.unwrap();
+    ben.database().damage_next_staged_read(StagedDamage::Row).await.unwrap();
     reloads_after_local_damage(&ana, &ben).await;
 }
 
@@ -63,7 +61,7 @@ async fn a_staged_snapshot_changed_to_valid_records_is_not_loaded() {
 #[tokio::test]
 async fn a_staged_snapshot_damaged_while_it_stages_is_not_refused() {
     let (_group, ana, ben) = snapshotted().await;
-    ben.sync.history.database.damage_staged_finishes(StagedDamage::Writes, 1).await.unwrap();
+    ben.database().damage_staged_finishes(StagedDamage::Writes, 1).await.unwrap();
     reloads_after_local_damage(&ana, &ben).await;
 }
 
@@ -74,7 +72,7 @@ async fn a_staged_snapshot_damaged_while_it_stages_is_not_refused() {
 async fn a_snapshot_whose_stagings_agree_is_refused() {
     for damage in [StagedDamage::Writes, StagedDamage::Record] {
         let (_group, ana, ben) = snapshotted().await;
-        ben.sync.history.database.damage_staged_finishes(damage, 2).await.unwrap();
+        ben.database().damage_staged_finishes(damage, 2).await.unwrap();
         let result = ben.sync.sequence().reload_from_snapshot().await;
         let refused = match damage {
             StagedDamage::Writes => matches!(
@@ -91,8 +89,8 @@ async fn a_snapshot_whose_stagings_agree_is_refused() {
             StagedDamage::Row => unreachable!("the loop names the damages that fail records"),
         };
         assert!(refused, "{damage:?}: {result:?}");
-        ana.sync.history.database.close().await.unwrap();
-        ben.sync.history.database.close().await.unwrap();
+        ana.database().close().await.unwrap();
+        ben.database().close().await.unwrap();
     }
 }
 
@@ -103,7 +101,7 @@ async fn a_snapshot_whose_stagings_agree_is_refused() {
 async fn a_refusal_a_second_read_confirmed_is_not_staged_again() {
     use coven_storage::{test_utils::MemoryRequest, Storage};
     let (group, ana, ben) = snapshotted().await;
-    let history = ben.sync.history.lock().await.history().clone();
+    let history = ben.history().await;
     let announced = history.announcements.values().find(|a| a.snapshot.audience == Audience::Store);
     let path = coven_sync_objects::snapshot_object::path(group.store, &announced.unwrap().snapshot)
         .unwrap();
@@ -127,8 +125,8 @@ async fn a_refusal_a_second_read_confirmed_is_not_staged_again() {
         .count();
     // The body's stream, and the second read that confirms its digest.
     assert_eq!(streams, 2, "{:?}", &ben.storage.request_trace()[before..]);
-    ana.sync.history.database.close().await.unwrap();
-    ben.sync.history.database.close().await.unwrap();
+    ana.database().close().await.unwrap();
+    ben.database().close().await.unwrap();
 }
 
 /// A chunk of the stored snapshot fails to open, and its announcement names
@@ -139,7 +137,7 @@ async fn a_refusal_a_second_read_confirmed_is_not_staged_again() {
 async fn a_refusal_of_announced_bytes_is_not_staged_again() {
     use coven_storage::{test_utils::MemoryRequest, Storage};
     let (group, ana, ben) = snapshotted().await;
-    let history = ben.sync.history.lock().await.history().clone();
+    let history = ben.history().await;
     let mut announcement = history
         .announcements
         .values()
@@ -155,9 +153,8 @@ async fn a_refusal_of_announced_bytes_is_not_staged_again() {
     let mut hash = coven_crypto::ObjectHasher::new();
     hash.update(&stored);
     announcement.digest = *hash.finish().as_bytes();
-    let ring = ben.sync.history.keys.read().unwrap().unwrap();
     let before = ben.storage.request_trace().len();
-    let result = ben.sync.history.select(announcement, &ring, None).await.err();
+    let result = ben.select_snapshot(announcement).await.err();
     assert!(
         matches!(
             &result,
@@ -173,8 +170,8 @@ async fn a_refusal_of_announced_bytes_is_not_staged_again() {
         })
         .count();
     assert_eq!(streams, 1, "{:?}", &ben.storage.request_trace()[before..]);
-    ana.sync.history.database.close().await.unwrap();
-    ben.sync.history.database.close().await.unwrap();
+    ana.database().close().await.unwrap();
+    ben.database().close().await.unwrap();
 }
 
 /// Ben's load of the snapshot fails its check, and removing the staging it
@@ -188,21 +185,14 @@ async fn a_body_failure_is_judged_when_removing_its_staging_fails() {
     for agreeing in [true, false] {
         let (_group, ana, ben) = snapshotted().await;
         if agreeing {
-            ben.sync
-                .history
-                .database
-                .damage_staged_finishes(StagedDamage::Record, 2)
-                .await
-                .unwrap();
+            ben.database().damage_staged_finishes(StagedDamage::Record, 2).await.unwrap();
         } else {
-            ben.sync
-                .history
-                .database
+            ben.database()
                 .damage_next_staged_read(coven_database::StagedDamage::Record)
                 .await
                 .unwrap();
         }
-        ben.sync.history.database.fail_next_staging_removal().await.unwrap();
+        ben.database().fail_next_staging_removal().await.unwrap();
         let result = ben.sync.sequence().reload_from_snapshot().await;
         let Err(SyncError::Cleanup { operation, cleanup }) = &result else {
             panic!("{agreeing}: {result:?}");
@@ -223,12 +213,9 @@ async fn a_body_failure_is_judged_when_removing_its_staging_fails() {
         assert!(judged, "{agreeing}: {operation:?}");
         if !agreeing {
             ben.sync.sequence().reload_from_snapshot().await.unwrap();
-            assert_eq!(
-                rows(&ben.sync.history.database).await,
-                rows(&ana.sync.history.database).await
-            );
+            assert_eq!(rows(ben.database()).await, rows(ana.database()).await);
         }
-        ana.sync.history.database.close().await.unwrap();
-        ben.sync.history.database.close().await.unwrap();
+        ana.database().close().await.unwrap();
+        ben.database().close().await.unwrap();
     }
 }

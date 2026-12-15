@@ -87,7 +87,7 @@ impl SequenceHistory {
     /// Stream the body once, staging its plaintext into `staging` if given,
     /// and counting its bytes toward the step `progress` is on. Only the
     /// prefix it read is kept, released for eviction.
-    pub(super) async fn read_snapshot(
+    pub(crate) async fn read_snapshot(
         &self,
         announcement: SnapshotAnnouncement,
         object: SnapshotObject,

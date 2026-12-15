@@ -814,7 +814,3 @@ pub(crate) fn retained_slot(
         content,
     }
 }
-
-#[cfg(test)]
-#[path = "sequence_reload_tests.rs"]
-pub(crate) mod tests;

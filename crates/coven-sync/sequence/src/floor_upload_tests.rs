@@ -63,7 +63,7 @@ async fn floors_above_the_request_limit_create_and_replace_atomically() {
     // A delayed create at the name of the body that was deleted lands there
     // again. Nothing reads it: readers follow the pointer.
     group.storage.create(&written[0], b"a delayed create").await.unwrap();
-    let floor = crate::sequence_sync::sequence_reload::tests::stored_floor(&ana).await;
+    let floor = ana.stored_floor().await;
     assert_eq!(floor.body().1.get(), written[1].floor_body_id().unwrap().1.get());
     ana.database().close().await.unwrap();
 }
@@ -111,7 +111,7 @@ async fn a_floor_body_whose_path_holds_another_copys_bytes_takes_the_next_number
     for _ in 0..3 {
         ana.sync.pass().await.unwrap();
     }
-    let floor = crate::sequence_sync::sequence_reload::tests::stored_floor(&ana).await;
+    let floor = ana.stored_floor().await;
     assert!(
         floor.body().1.get() > planned,
         "the floor names a later number than the burned {planned}"

@@ -1,4 +1,3 @@
-use crate::sequence_sync::sequence_reload::tests::stored_floor;
 use crate::sequence_sync::tests::*;
 use coven_foundation::clock::Clock;
 use coven_storage::{
@@ -208,9 +207,7 @@ async fn a_lost_floor_reply_accepts_a_newer_floor_written_past_the_applied_slots
     ben.sync.operations().snapshot(coven_merge::Audience::Store).await.unwrap();
     ben.sync.pass().await.unwrap();
     let applied = ana.sync.history.database.applied_slot().await.unwrap();
-    assert!(
-        crate::sequence_sync::sequence_reload::tests::stored_floor(&ben).await.header.at > applied
-    );
+    assert!(ben.stored_floor().await.header.at > applied);
     // Retention alone again, once its retry is due, as in a pass whose read
     // forward came before Ben's floor.
     group
@@ -269,7 +266,7 @@ async fn a_lost_floor_reply_confirms_a_floor_moved_past_the_applied_slots() {
         .unwrap();
     drop(session);
     ana.storage.set_faults(Faults::none()).await;
-    let own = crate::sequence_sync::sequence_reload::tests::stored_floor(&ana).await;
+    let own = ana.stored_floor().await;
     let applied = ana.sync.history.database.applied_slot().await.unwrap();
     let path = ObjectPath::slot(group.store, covered.try_into().unwrap());
     assert!(group.storage.status(&path).await.unwrap().is_some());
@@ -282,7 +279,7 @@ async fn a_lost_floor_reply_confirms_a_floor_moved_past_the_applied_slots() {
     ben.sync.operations().snapshot(coven_merge::Audience::Store).await.unwrap();
     group.clock.set(std::time::UNIX_EPOCH + grace * 2 + second * 3);
     ben.sync.pass().await.unwrap();
-    let moved = crate::sequence_sync::sequence_reload::tests::stored_floor(&ben).await;
+    let moved = ben.stored_floor().await;
     assert_ne!(moved.object(), own.object());
     assert!(moved.header.first.get() > applied + 1, "{:?} after {applied}", moved.header);
     let next = ObjectPath::slot(group.store, (applied + 1).try_into().unwrap());
@@ -553,7 +550,7 @@ async fn a_failed_slot_deletion_stays_journaled_and_the_next_floor_does_not_wait
                 + (coven_sync_base::GRACE + std::time::Duration::from_secs(1)) * (index as u32 + 1),
         );
         ana.sync.pass().await.unwrap();
-        firsts.push(stored_floor(&ana).await.header.first.get());
+        firsts.push(ana.stored_floor().await.header.first.get());
     }
     assert!(firsts[1] > firsts[0] && firsts[0] > 1);
     let retention: Vec<_> = ana

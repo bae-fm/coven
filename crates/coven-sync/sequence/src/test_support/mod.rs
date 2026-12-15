@@ -3,7 +3,7 @@
 //! function run through the part and the parts below it.
 
 pub mod group;
-mod history;
+pub mod history;
 mod invites;
 mod keys;
 mod operations;

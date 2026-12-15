@@ -1,5 +1,5 @@
-use crate::creation::tests::private_circle;
 use crate::sequence_sync::tests::*;
+use crate::test_support::group::private_circle;
 use coven_database::{DbError, Removal};
 use coven_format::admin::{MemberRole, StoreChange};
 use coven_foundation::clock::HANG_GUARD;

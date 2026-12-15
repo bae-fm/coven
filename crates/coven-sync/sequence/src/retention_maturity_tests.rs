@@ -1,5 +1,5 @@
-use crate::creation::tests::private_circle;
 use crate::sequence_sync::tests::*;
+use crate::test_support::group::private_circle;
 use coven_foundation::id_source::IdSource;
 use coven_merge::slot;
 use coven_merge::Audience;
@@ -55,7 +55,7 @@ async fn retention_never_reads_an_announcement_slot_below_the_floor() {
     ana.sync.operations().snapshot(Audience::Store).await.unwrap();
     group.clock.set(UNIX_EPOCH + coven_sync_base::GRACE + std::time::Duration::from_secs(1));
     ana.sync.pass().await.unwrap();
-    let floor = crate::sequence_sync::sequence_reload::tests::stored_floor(&ana).await;
+    let floor = ana.stored_floor().await;
     assert!(older < floor.header.first.get(), "{:?}", floor.header);
     for slot in [his, older] {
         let path = ObjectPath::slot(group.store, slot.try_into().unwrap());

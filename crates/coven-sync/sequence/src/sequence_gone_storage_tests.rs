@@ -1,6 +1,5 @@
-use crate::creation::tests::private_circle;
-use crate::sequence_sync::sequence_reload::tests::stored_floor;
 use crate::sequence_sync::tests::*;
+use crate::test_support::group::private_circle;
 use coven_format::admin::StoreChange;
 use coven_foundation::id_source::ObjectId;
 use coven_merge::Audience;
@@ -270,7 +269,7 @@ async fn a_raises_announcement_stays_after_the_floor_passes_it() {
     }
     past_grace(&group);
     ana.sync.pass().await.unwrap();
-    let floor = stored_floor(&ana).await;
+    let floor = ana.stored_floor().await;
     assert!(floor.header.first > raised, "the floor passed the raise's announcement");
     let held: Vec<_> =
         ana.sync.history.lock().await.history().announcements.keys().copied().collect();
@@ -394,7 +393,7 @@ async fn a_listing_leaves_a_body_its_operation_has_yet_to_announce() {
         .id;
     ana.sync.history.retry_pending_operation(operation).await.unwrap();
     ana.sync.pass().await.unwrap();
-    let named = stored_floor(&ana).await.header.snapshots;
+    let named = ana.stored_floor().await.header.snapshots;
     assert_eq!(
         announced_body(&group, &ana, named[0]).await,
         waiting[0],

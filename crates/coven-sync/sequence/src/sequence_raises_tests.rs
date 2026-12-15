@@ -1,8 +1,8 @@
 //! Which device raises a circle, and the writes that wait for a circle's
 //! raise.
 
-use crate::creation::tests::private_circle;
 use crate::sequence_sync::tests::*;
+use crate::test_support::group::private_circle;
 use coven_database::{DbError, Replacement, StoreDatabase};
 use coven_merge::Audience;
 
@@ -873,15 +873,6 @@ async fn a_second_breaking_migration_does_not_capture_a_circle_awaiting_its_rebu
     }
 }
 
-/// Raise and snapshot, at `version`, the circle `ben`'s admission made, the one
-/// circle of his below the store's version: retention keeps what a rebuild of
-/// a circle below the store would read until he does (§16.6).
-pub(crate) async fn raise_admitted_circle(ben: &Device, version: u32) {
-    let audience = coven_merge::Audience::Circle(private_circle(ben).await);
-    ben.sync.operations().raise_schema(audience.clone(), version).await.unwrap();
-    ben.sync.operations().snapshot(audience).await.unwrap();
-}
-
 // A part ahead of its audience's version, §18.5: a write a device made on its
 // new app and sent in a capture before its raise.
 
@@ -892,31 +883,7 @@ async fn store_raise(device: &Device) -> (u32, coven_foundation::id_source::Devi
     (version.number, version.snapshot.device)
 }
 
-/// Faults refusing every snapshot `device` would create of `audiences`.
-pub(crate) fn refuse_snapshots(
-    group: &Group,
-    device: &Device,
-    audiences: &[Audience],
-) -> coven_storage::test_utils::Faults {
-    let refused: std::collections::BTreeMap<_, _> = audiences
-        .iter()
-        .flat_map(|audience| {
-            (1..=8).map(move |number| {
-                let path = coven_storage::ObjectPath::snapshot(
-                    group.store,
-                    audience.clone(),
-                    device.sync.history.device,
-                    std::num::NonZeroU64::new(number).unwrap(),
-                );
-                (path, (coven_storage::StorageFailure::Network, 503))
-            })
-        })
-        .collect();
-    coven_storage::test_utils::Faults {
-        create_failures: refused,
-        ..coven_storage::test_utils::Faults::none()
-    }
-}
+use crate::test_support::group::refuse_snapshots;
 
 /// Ana writes note `b` at version 2, then both devices reach version 4, where
 /// the migrations to 2 and 4 are breaking with `Drop` and 3 is an addition.
