@@ -139,6 +139,9 @@ impl SequenceState {
     }
     /// Ask the running loop for a pass, retained until it waits.
     pub fn request_pass(&self) {
+        if let Some(owes) = lock_unpoisoned(&self.owes).as_ref() {
+            owes.woken();
+        }
         self.wake.notify_one();
     }
     /// A pass was requested for app work outside the database.

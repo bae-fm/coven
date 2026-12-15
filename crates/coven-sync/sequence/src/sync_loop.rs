@@ -394,6 +394,9 @@ async fn run(
         serve(sync, codes, &mut commands, &parks, &mut closing, &owes),
     )
     .await;
+    // Closed first, so that a command sent from now on fails and uncounts
+    // itself, and none stays counted with nobody to read it.
+    commands.close();
     owes.ended();
     let (end, closed) = match served {
         Ok(served) => served,
@@ -508,7 +511,13 @@ async fn serve(
             let due = !paused
                 && retry.held(&sync.waits).is_none()
                 && sync.waits.due(RetrySubject::Sync, previous.as_ref());
-            owes.plan(started && !paused, started && !paused && pending && due);
+            // What the report derives from the loop's state, in one place.
+            macro_rules! plan {
+                () => {
+                    coven_sync_base::LoopPlan { started, paused, pending, due }
+                };
+            }
+            owes.plan(plan!());
             tokio::select! {
                 biased;
                 never = parks.polling() => match never {},
@@ -529,11 +538,11 @@ async fn serve(
                                 }
                             }
                         }
-                        owes.read_request(started && !paused, started && !paused && pending && due);
+                        owes.read_request(plan!());
                     }
                     Some(Command::Now) => {
                         pending |= started;
-                        owes.read_request(started && !paused, started && !paused && pending && due);
+                        owes.read_request(plan!());
                     }
                     Some(Command::Pause(reply)) => {
                         paused = true;
@@ -545,7 +554,7 @@ async fn serve(
                     }
                     Some(Command::Resume) => {
                         paused = false;
-                        owes.read_request(started && !paused, started && !paused && pending && due);
+                        owes.read_request(plan!());
                     }
                     Some(Command::Stop) => {
                         started = false;
@@ -580,11 +589,7 @@ async fn serve(
                         break LoopEnd::Released;
                     }
                 },
-                () = changes.changed(), if started && !paused => match owes.take(|| {
-                    let taken = changes.take_changed();
-                    let owes = taken.is_ok() && due;
-                    (taken, owes)
-                }) {
+                () = changes.changed(), if started && !paused => match owes.take(plan!(), || changes.take_changed()) {
                     Ok(_) => pending = true,
                     Err(DbError::StoreClosed) => break LoopEnd::StoreClosed,
                     Err(error) => {
@@ -595,7 +600,10 @@ async fn serve(
                 },
                 () = interval.changed() => idle = idle_wait(&sync, idle_from, interval.idle_wait()),
                 _ = &mut idle, if started && !paused && !pending => pending = true,
-                _ = sync.state.pass_requested(), if started && !paused && !pending => pending = true,
+                _ = sync.state.pass_requested(), if started && !paused && !pending => {
+                    pending = true;
+                    owes.read_wake(plan!());
+                }
                 // A wait armed outside this loop changes the schedule to wake on.
                 // The waits, which send it, go only with the store.
                 changed = rearmed.changed(), if started && !paused => if changed.is_err() { break LoopEnd::StoreClosed },

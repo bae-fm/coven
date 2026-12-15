@@ -66,7 +66,7 @@ pub use operation_types::*;
 pub use pairing_ask::{PairingAsk, PairingCheck};
 pub use pairing_types::{AddDevice, AddDeviceEnd, AddDeviceId, AddDeviceRequest, AddDeviceStatus};
 pub use parks::Parks;
-pub use pass_owed::PassOwes;
+pub use pass_owed::{LoopPlan, PassOwes};
 pub use pending::{
     FileMissingReason, FileSourceFailure, KeyHolder, LocalFailure, NamedDevice, PendingReason,
     PendingRecord, PendingSubject, Prerequisite, ProviderAccessAction, ReplacingDevice,

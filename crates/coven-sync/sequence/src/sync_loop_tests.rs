@@ -864,8 +864,14 @@ async fn a_pass_is_owed_from_its_request_until_it_has_run() {
     assert!(ana.sync.state.pass_owed(), "a requested pass is owed at once");
     ana_loop.parked_from_now().await;
     assert!(!ana.sync.state.pass_owed(), "the requested pass has run");
+    ana.sync.state.request_pass();
+    assert!(ana.sync.state.pass_owed(), "a pass asked of the loop by a write is owed at once");
+    ana_loop.parked_from_now().await;
+    assert!(!ana.sync.state.pass_owed(), "the asked pass has run");
     ana_loop.close().await.unwrap();
     assert!(!ana.sync.state.pass_owed(), "a closed loop owes no pass");
+    assert!(ana_loop.sync_now().is_err(), "a closed loop takes no request");
+    assert!(!ana.sync.state.pass_owed(), "a request a closed loop refused is not owed");
     ana.database().close().await.unwrap();
 }
 

@@ -12,6 +12,21 @@ use coven_database::UnseenChanges;
 use coven_foundation::locks::lock_unpoisoned;
 use std::sync::{Arc, Mutex};
 
+/// What the loop knows when it plans: whether it is started and paused,
+/// whether a pass is requested, and whether the retry schedule lets a pass
+/// begin now. From these the report derives what is owed.
+#[derive(Clone, Copy)]
+pub struct LoopPlan {
+    /// Whether the loop is started.
+    pub started: bool,
+    /// Whether the loop is paused.
+    pub paused: bool,
+    /// Whether a pass is requested and not yet begun.
+    pub pending: bool,
+    /// Whether no cooldown or backoff holds a pass.
+    pub due: bool,
+}
+
 /// One sync loop's share of the report.
 #[derive(Default)]
 pub struct PassOwes {
@@ -22,12 +37,26 @@ pub struct PassOwes {
 struct Owes {
     /// Commands that ask for a pass, sent and not yet read by the loop.
     requests: usize,
+    /// Whether another part of the sync asked the loop for a pass
+    /// (`SequenceState::request_pass`) that the loop has not read. A flag,
+    /// because the loop's wake keeps at most one request.
+    woken: bool,
     /// Whether the loop is started and not paused, so that it takes commits.
     listening: bool,
+    /// Whether the retry schedule lets a pass begin now.
+    due: bool,
     /// Whether a pass is running or may begin now.
     owes: bool,
     /// The commits to the send queue that the loop has not taken.
     unseen: Option<UnseenChanges>,
+}
+
+impl Owes {
+    fn plan(&mut self, plan: LoopPlan) {
+        self.listening = plan.started && !plan.paused;
+        self.due = plan.due;
+        self.owes = self.listening && plan.pending && plan.due;
+    }
 }
 
 impl PassOwes {
@@ -53,29 +82,42 @@ impl PassOwes {
         state.requests = state.requests.saturating_sub(1);
     }
 
-    /// The loop reads a command that asks for a pass, and from here on is as
-    /// `listening` and `owes` say.
-    pub fn read_request(&self, listening: bool, owes: bool) {
-        let mut state = lock_unpoisoned(&self.state);
-        state.requests = state.requests.saturating_sub(1);
-        state.listening = listening;
-        state.owes = owes;
+    /// Something other than a command asks the loop for a pass.
+    pub fn woken(&self) {
+        lock_unpoisoned(&self.state).woken = true;
     }
 
-    /// The loop plans: it is as `listening` and `owes` say.
-    pub fn plan(&self, listening: bool, owes: bool) {
+    /// The loop reads a command that asks for a pass and plans as `plan` says.
+    pub fn read_request(&self, plan: LoopPlan) {
         let mut state = lock_unpoisoned(&self.state);
-        state.listening = listening;
-        state.owes = owes;
+        state.requests = state.requests.saturating_sub(1);
+        state.plan(plan);
+    }
+
+    /// The loop reads the wake that `woken` marked and plans as `plan` says.
+    pub fn read_wake(&self, plan: LoopPlan) {
+        let mut state = lock_unpoisoned(&self.state);
+        state.woken = false;
+        state.plan(plan);
+    }
+
+    /// The loop plans as `plan` says.
+    pub fn plan(&self, plan: LoopPlan) {
+        lock_unpoisoned(&self.state).plan(plan);
     }
 
     /// Take the commits the loop watches, with `take` running while the
     /// report cannot be read, so that no read sees them neither unseen nor
-    /// owed. `take` returns whether the loop owes a pass after it.
-    pub fn take<R>(&self, take: impl FnOnce() -> (R, bool)) -> R {
+    /// owed. After a taken commit the loop plans as `plan` says, with a pass
+    /// pending.
+    pub fn take<R, E>(&self, plan: LoopPlan, take: impl FnOnce() -> Result<R, E>) -> Result<R, E> {
         let mut state = lock_unpoisoned(&self.state);
-        let (taken, owes) = take();
-        state.owes = owes;
+        let taken = take();
+        if taken.is_ok() {
+            state.plan(LoopPlan { pending: true, ..plan });
+        } else {
+            state.owes = false;
+        }
         taken
     }
 
@@ -89,6 +131,8 @@ impl PassOwes {
         let state = lock_unpoisoned(&self.state);
         state.requests > 0
             || state.owes
-            || (state.listening && state.unseen.as_ref().is_some_and(UnseenChanges::any))
+            || (state.listening
+                && state.due
+                && (state.woken || state.unseen.as_ref().is_some_and(UnseenChanges::any)))
     }
 }
