@@ -31,7 +31,7 @@ use coven_base::StoreDeletionError;
 use coven_base::StoreKeyState;
 #[cfg(test)]
 use coven_base::UseAccessKeyError;
-#[cfg(any(test, feature = "test-utils"))]
+#[cfg(any(test, feature = "in-memory-keychain"))]
 use coven_crypto::custody::Custody;
 use coven_crypto::custody::IdentityError;
 use coven_crypto::custody::KeyError;
