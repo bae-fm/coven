@@ -1,5 +1,5 @@
+use crate::test_support::sql;
 use crate::test_support::TestStore;
-use crate::write::tests::sql;
 use coven_database_base::{RowIdentity, SyncedTable};
 
 async fn unnamed_checks_on_one_generated_column_keep_each_loss_identity_of(
@@ -7,8 +7,8 @@ async fn unnamed_checks_on_one_generated_column_keep_each_loss_identity_of(
     changed: i64,
     expected: Vec<&str>,
 ) {
+    use crate::test_support::count;
     use crate::test_support::records;
-    use crate::write::tests::count;
     use coven_database_base::{RemovalRule, Replacement};
     let ids = coven_foundation::id_source::SequentialIds::new();
     let sa = TestStore::with_ids(&ids);

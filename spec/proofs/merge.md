@@ -1150,7 +1150,7 @@ behind each action the receiver found, each row's direct effect, each derived
 row's paths combined with `together`, its proposed net change, and the
 generation, setter and execution sources of every change with those that do
 not survive. `store` gives a cascaded key as the child's column stores it.
-`judge_view::tests::receipt_matches_the_model` receives direct,
+`receipts_against_the_model::receipt_matches_the_model` receives direct,
 derived, transitive, coalesced, trigger and unauthorized-root writes, a forged
 action payload, actions across affinities, through references recorded by
 value alone and through columns another reference shares, an action whose
@@ -1173,7 +1173,7 @@ column the receiver reads in full is `ReferenceSetters`' rule, below. `delete_ol
 refuses any different map; `cascade_delete_keeps_written_values` and
 `changed_delete_old_refused` check unchanged values, omissions, additions
 and a displayed NULL substituted for a written reference.
-`judge_view::tests::cascade_delete_old_matches_the_model` compares the real
+`receipts_against_the_model::cascade_delete_old_matches_the_model` compares the real
 receiver's acceptance and refusal after a concurrent parent deletion has
 made that reference display NULL.
 The `classify` mode compares the receiver's classification itself, which
@@ -1185,7 +1185,7 @@ and returns `Classification.cause` under `heldRule`
 columns, the other cells sharing a reference with them and the parents the
 other references name, and `heldConsequence` builds the whole recorded step,
 named parents included. `held_follows_cause` is `follows_cause` for it.
-`judge_view::tests::classification_matches_the_model` requires the
+`receipts_against_the_model::classification_matches_the_model` requires the
 receiver's cause of every step of the same writes to be the model's. The
 replayed references stay inputs, as `Trace.refs` is.
 
@@ -1232,13 +1232,17 @@ model's comparison is in [storage.md](storage.md#signed-roots-and-row-authorship
 
 ```sh
 COVEN_MERGE_LEAN="$PWD/spec/proofs/merge/.lake/build/bin/mergeRunner" \
-  cargo test -p coven-database -- --ignored --exact \
-  execution_capture::tests::lean::captured_actions_are_the_models_consequences \
-  author_judgement::tests::local_admission_matches_the_model \
-  judge_view::tests::receipt_matches_the_model \
-  judge_view::tests::classification_matches_the_model \
-  judge_view::tests::cascade_delete_old_matches_the_model \
-  judge::place::tests::model::places_match_the_model
+  cargo test -p coven-database --all-features \
+  --test execution_capture --test owned_rows_written_locally \
+  --test receipts_against_the_model -- --ignored --exact \
+  captured_actions_are_the_models_consequences \
+  local_admission_matches_the_model \
+  receipt_matches_the_model \
+  classification_matches_the_model \
+  cascade_delete_old_matches_the_model
+COVEN_MERGE_LEAN="$PWD/spec/proofs/merge/.lake/build/bin/mergeRunner" \
+  cargo test -p coven-database-domains --all-features -- --ignored --exact \
+  judging::judge::place::tests::model::places_match_the_model
 ```
 
 ### B19 Local keys into values coven updates

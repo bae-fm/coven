@@ -1,5 +1,6 @@
+use crate::test_support::count;
+use crate::test_support::files::{open, owned_paths};
 use crate::test_support::TestStore;
-use crate::write::tests::file_write::{local_count, open, owned_paths};
 use crate::*;
 use coven_database_base::*;
 use coven_foundation::clock::HANG_GUARD;
@@ -266,8 +267,8 @@ async fn a_refused_file_key_fails_the_write_and_commits_nothing() {
     assert_eq!(committed_rows(&store), 0);
     assert!(owned_paths(&store).is_empty());
     assert!(db.unsent().await.unwrap().is_empty());
-    assert_eq!(local_count(&db, "main.coven_files"), 0, "the same transaction made its record");
-    assert_eq!(local_count(&db, "coven_moves"), 0, "and its move");
+    assert_eq!(count(&db, "main.coven_files"), 0, "the same transaction made its record");
+    assert_eq!(count(&db, "coven_moves"), 0, "and its move");
     write_two(&db, Arc::new(AtomicBool::new(false))).await.unwrap();
     assert_eq!(committed_rows(&store), 2);
     db.close().await.unwrap();
@@ -291,7 +292,7 @@ async fn a_failed_flush_fails_the_write_and_commits_nothing() {
     assert!(!ran.load(Ordering::SeqCst));
     assert_eq!(committed_rows(&store), 0);
     assert!(owned_paths(&store).is_empty());
-    assert_eq!(local_count(&db, "_coven_file_removals"), 0);
+    assert_eq!(count(&db, "_coven_file_removals"), 0);
     db.close().await.unwrap();
 }
 
@@ -373,7 +374,7 @@ async fn a_socket_stream_leaves_the_writer_available_and_keeps_its_pending_bytes
     let file = writing.await.unwrap().unwrap();
     assert!(unrelated.is_ok(), "waiting for file input must not hold the writer");
     assert_eq!(db.file_ref(file).await.unwrap().size(), 12);
-    assert_eq!(local_count(&db, "_coven_file_removals"), 0);
+    assert_eq!(count(&db, "_coven_file_removals"), 0);
     assert_eq!(std::fs::read(owned_paths(&store).remove(0)).unwrap(), b"socket bytes");
     db.close().await.unwrap();
 }
@@ -427,7 +428,7 @@ async fn close_waits_for_staging_and_reopen_removes_bytes_no_write_took() {
         drop(sql);
         let reopened = open(&store, Provenance::AppProvided).await;
         assert!(owned_paths(&store).is_empty());
-        assert_eq!(local_count(&reopened, "_coven_file_removals"), 0);
+        assert_eq!(count(&reopened, "_coven_file_removals"), 0);
         if let Some(staged) = staged {
             assert!(matches!(
                 db.write(|_| Ok(())).await,
@@ -460,8 +461,10 @@ async fn staged_files_no_write_takes_go_with_the_next_write() {
     let other = open(&other_store, Provenance::AppProvided).await;
     async fn stage(
         db: &crate::StoreDatabase,
-    ) -> Result<coven_database_transactions::StagedFiles<coven_foundation::id_source::FileId>, DbError>
-    {
+    ) -> Result<
+        coven_database_transactions::StagedFiles<coven_foundation::id_source::FileId>,
+        DbError,
+    > {
         db.stage_files(|batch| {
             Ok(batch.put_file("files", b"photo".to_vec(), coven_database_base::Place::Cloud))
         })
@@ -471,7 +474,7 @@ async fn staged_files_no_write_takes_go_with_the_next_write() {
     assert_eq!(owned_paths(&store).len(), 1);
     db.write(|_| Ok(())).await.unwrap();
     assert!(owned_paths(&store).is_empty());
-    assert_eq!(local_count(&db, "_coven_file_removals"), 0);
+    assert_eq!(count(&db, "_coven_file_removals"), 0);
     let staged = stage(&db).await.unwrap();
     let refused = other
         .write(move |sql| {

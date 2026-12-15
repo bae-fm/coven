@@ -1,5 +1,5 @@
+use crate::test_support::files::{complete_uploads, namespaces, stage, tables};
 use crate::test_support::{database_error, TestStore};
-use crate::write::tests::file_write::{complete_uploads, namespaces, stage, tables};
 use coven_database_base::{DbError, Provenance, SchemaError};
 use coven_database_transactions::Migration;
 use coven_foundation::id_source::FileId;

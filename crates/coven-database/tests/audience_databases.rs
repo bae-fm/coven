@@ -1,6 +1,7 @@
-use crate::database::tests::snapshots::raise_capture::connect;
-use crate::test_support::database_error;
-use crate::test_support::TestStore;
+//! A migration that reads file records sees the audiences they belong to.
+
+use coven_database::test_support::migrations::connect;
+use coven_database::test_support::{database_error, TestStore};
 use coven_database_base::{
     DbError, FileColumn, Namespace, OldWrites, Provenance, RowIdentity, SyncedTable,
 };

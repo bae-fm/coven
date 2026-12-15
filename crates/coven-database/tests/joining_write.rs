@@ -1,11 +1,9 @@
 //! The app's joining write runs in the transaction that first applies this
 //! device's registration, as a local write whose past is that slot (§13.2).
 
-use crate::test_support::joining::{dan, registered, registration, CIRCLE};
-use crate::test_support::records;
-use crate::test_support::{member, TestStore};
-use crate::write::tests::{count, notes, NOTES};
-use crate::StoreDatabase;
+use coven_database::test_support::joining::{dan, registered, registration, CIRCLE};
+use coven_database::test_support::{count, member, notes, records, TestStore, NOTES};
+use coven_database::StoreDatabase;
 use coven_database_base::{DbError, Joined};
 use coven_database_transactions::{Joining, JoiningWrite, Migration};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -139,19 +137,21 @@ async fn a_load_that_brings_the_registration_commits_the_joining_write_with_it()
     let store = TestStore::new();
     let runs = Arc::new(AtomicUsize::new(0));
     let db = open(&store, recording(&runs)).await;
-    let mut reload = crate::test_support::reload::<std::io::Empty, std::io::Empty>(
+    let mut reload = coven_database::test_support::reload::<std::io::Empty, std::io::Empty>(
         &db,
         Vec::new(),
         Vec::new(),
-        Arc::new(crate::test_utils::TestAuthorship),
+        Arc::new(coven_database::test_utils::TestAuthorship),
     )
     .await;
     reload.state = registered(&store, dan());
     reload.snapshots =
         vec![coven_database_transactions::SnapshotSource::Empty(coven_merge::Audience::Store, 0)];
-    db.load_snapshots::<crate::test_support::pending::Record, std::io::Empty>(reload, None)
-        .await
-        .unwrap();
+    db.load_snapshots::<coven_database::test_support::pending::Record, std::io::Empty>(
+        reload, None,
+    )
+    .await
+    .unwrap();
     assert_eq!(runs.load(Ordering::SeqCst), 1);
     assert_eq!(count(&db, "notes"), 1);
     assert_eq!(count(&db, "local_rows"), 1);

@@ -32,8 +32,8 @@ pub(crate) fn fill_for_plans(db: &sqlive::rusqlite::Connection) {
 }
 
 use crate::database::file_database::{tests::stored, FileDatabase};
+use crate::test_support::files::{complete_uploads, open};
 use crate::test_support::TestStore;
-use crate::write::tests::file_write::{complete_uploads, open};
 use crate::{NamespaceBytes, StoreDatabase};
 use coven_database_base::{DbError, Provenance};
 use coven_database_domains::FileRef;
@@ -195,7 +195,7 @@ async fn a_pinned_copy_over_the_budget_crowds_out_no_cached_bytes() {
 /// counters follow.
 #[tokio::test]
 async fn unpinning_removes_cached_chunks_and_headers() {
-    use crate::write::tests::file_write::local_count;
+    use crate::test_support::count;
     let store = TestStore::new();
     let db = open(&store, Provenance::AppProvided).await;
     let file = stored(&db, vec![5; 2 * 64 * 1024]).await;
@@ -206,9 +206,9 @@ async fn unpinning_removes_cached_chunks_and_headers() {
     assert_eq!(counters(&db), (111, 0));
     let id = file.id();
     db.write(move |sql| sql.unpin(&[id])).await.unwrap();
-    assert_eq!(local_count(&db, "_coven_cache"), 0);
+    assert_eq!(count(&db, "_coven_cache"), 0);
     assert_eq!(counters(&db), (0, 0));
-    assert_eq!(local_count(&db, "_coven_file_removals"), 0);
+    assert_eq!(count(&db, "_coven_file_removals"), 0);
     let cache = store.database_path().parent().unwrap().join("cache");
     assert!(!cache.join("header").exists() && !cache.join("chunk").exists());
     db.close().await.unwrap();
@@ -219,9 +219,8 @@ async fn unpinning_removes_cached_chunks_and_headers() {
 /// follow and the bytes go once the write has committed (§17.8).
 #[tokio::test]
 async fn clearing_a_namespace_removes_only_its_unpinned_entries() {
-    use crate::write::tests::file_write::{
-        complete_uploads, local_count, namespaces, tables, SCHEMA,
-    };
+    use crate::test_support::count;
+    use crate::test_support::files::{complete_uploads, namespaces, tables, SCHEMA};
     let store = TestStore::new();
     let mut declared = namespaces(Provenance::AppProvided);
     declared.push(coven_database_base::Namespace::new("other", Provenance::AppProvided, 1 << 30));
@@ -270,7 +269,7 @@ async fn clearing_a_namespace_removes_only_its_unpinned_entries() {
         .await
         .unwrap();
     let (_, pinned_bytes) = counters(&db);
-    assert_eq!(local_count(&db, "_coven_cache"), 4);
+    assert_eq!(count(&db, "_coven_cache"), 4);
     let failed = db
         .write(|sql| {
             sql.clear_cache("files")?;
@@ -278,7 +277,7 @@ async fn clearing_a_namespace_removes_only_its_unpinned_entries() {
         })
         .await;
     assert!(matches!(failed, Err(DbError::Invariant { .. })));
-    assert_eq!(local_count(&db, "_coven_cache"), 4);
+    assert_eq!(count(&db, "_coven_cache"), 4);
     db.write(|sql| sql.clear_cache("files")).await.unwrap();
     let left = db.inspect_writer(|sql, _| {
         sql.query("SELECT path FROM _coven_cache ORDER BY path", [], |r| r.get::<_, String>(0))
@@ -286,7 +285,7 @@ async fn clearing_a_namespace_removes_only_its_unpinned_entries() {
     });
     assert_eq!(left, ["other", "whole"]);
     assert_eq!(counters(&db), (0, pinned_bytes));
-    assert_eq!(local_count(&db, "_coven_file_removals"), 0);
+    assert_eq!(count(&db, "_coven_file_removals"), 0);
     assert!(!cache.join("header").exists() && !cache.join("chunk").exists());
     assert!(cache.join("whole").exists() && cache.join("other").exists());
     assert!(matches!(
@@ -301,7 +300,7 @@ async fn clearing_a_namespace_removes_only_its_unpinned_entries() {
 /// downloads' sizes beside them (§17.8).
 #[tokio::test]
 async fn cache_bytes_are_the_counters_in_declaration_order() {
-    use crate::write::tests::file_write::{namespaces, tables, SCHEMA};
+    use crate::test_support::files::{namespaces, tables, SCHEMA};
     let store = TestStore::new();
     let mut declared =
         vec![coven_database_base::Namespace::new("zz_first", Provenance::AppProvided, 7)];

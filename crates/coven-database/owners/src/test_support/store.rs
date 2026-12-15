@@ -229,3 +229,8 @@ pub async fn until_waiting<F: std::future::Future>(
         _ = opening.as_mut() => panic!("the open finished without waiting"),
     }
 }
+
+/// The device `database` writes as.
+pub fn local_device(database: &crate::StoreDatabase) -> coven_foundation::id_source::DeviceId {
+    database.local_device().unwrap()
+}

@@ -92,12 +92,12 @@ LIB = "unit_tests"
 SCENARIOS: tuple[Scenario, ...] = (
     Scenario(
         "app-statements",
-        test_command(LIB, "a_triggered_statements_cost", "coven-database/owners"),
+        test_command("test_local_write_cost", "a_triggered_statements_cost"),
         "an app statement whose triggers reach a view, against plain SQLite",
     ),
     Scenario(
         "local-table-writes",
-        test_command(LIB, "local_table_writes_against_plain_sqlite", "coven-database/owners"),
+        test_command("test_local_write_cost", "local_table_writes_against_plain_sqlite"),
         "filling and clearing a device-local table, against plain SQLite",
     ),
     Scenario(
@@ -112,7 +112,7 @@ SCENARIOS: tuple[Scenario, ...] = (
     ),
     Scenario(
         "commits-under-live-query",
-        test_command(LIB, "commits_under_a_rerunning_live_query_cost", "coven-database/owners"),
+        test_command("test_local_write_cost", "commits_under_a_rerunning_live_query_cost"),
         "a writer's commits while a live query reruns or a reader reads",
     ),
     Scenario(
@@ -157,7 +157,7 @@ SCENARIOS: tuple[Scenario, ...] = (
     ),
     Scenario(
         "write-cost-per-row",
-        test_command(LIB, "write_cost_per_row_as_the_table_grows", "coven-database/owners"),
+        test_command("test_execution_capture", "write_cost_per_row_as_the_table_grows"),
         "a write's cost as a synced table grows",
     ),
     Scenario(

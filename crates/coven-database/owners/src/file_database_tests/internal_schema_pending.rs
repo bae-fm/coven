@@ -1,5 +1,5 @@
+use crate::test_support::files::{namespaces, tables, SCHEMA};
 use crate::test_support::TestStore;
-use crate::write::tests::file_write::{namespaces, tables, SCHEMA};
 use crate::{FileDatabase, StoreDatabase};
 use coven_database_base::{BuildId, DbError, FileWork, MoveId, PendingValue, Provenance};
 use coven_database_transactions::Migration;
@@ -242,7 +242,7 @@ async fn coven_refuses_a_pending_trigger_that_could_break_its_rules() {
         assert_eq!(error.to_string(), expected.to_string(), "{trigger}");
     }
     let store = TestStore::new();
-    let db = crate::write::tests::file_write::open(&store, Provenance::AppProvided).await;
+    let db = crate::test_support::files::open(&store, Provenance::AppProvided).await;
     for statement in
         ["INSERT INTO coven_pending(record,position) VALUES(x'',1)", "DELETE FROM coven_pending"]
     {

@@ -1,8 +1,6 @@
 //! Loading snapshots into a store keeps what the store holds and replays what waits.
 use coven_database::test_support;
-use coven_database::test_support::files::{
-    complete_uploads, local_count, open, owned_paths, stage,
-};
+use coven_database::test_support::files::{complete_uploads, open, owned_paths, stage};
 use coven_database::test_support::records;
 use coven_database::test_support::snapshots::{frames, id, load_one, stream, SnapshotFrames};
 use coven_database::test_support::{contents, TestStore};
@@ -646,7 +644,7 @@ async fn replaying_waiting_files_keeps_every_queued_copy() {
         load_one(&db, id(Audience::Store), empty_prefix.clone(), Cursor::new(empty.clone()))
             .await
             .unwrap();
-        assert_eq!(local_count(&db, "_coven_device_files"), 2);
+        assert_eq!(count(&db, "_coven_device_files"), 2);
         assert_eq!(owned_paths(&store), paths);
         assert_eq!(contents(&db)["_coven_uploads"], original["_coven_uploads"]);
     }
@@ -750,13 +748,13 @@ async fn a_snapshot_removing_a_queued_files_row_keeps_its_upload_source() {
     assert_eq!(contents(&db), before);
     assert_eq!(std::fs::read(&paths[0]).unwrap(), b"keep until commit");
     load_one(&db, id(Audience::Store), empty_prefix.clone(), Cursor::new(empty)).await.unwrap();
-    assert_eq!(local_count(&db, "files"), 0);
-    assert_eq!(local_count(&db, "_coven_file_uploads"), 1);
+    assert_eq!(count(&db, "files"), 0);
+    assert_eq!(count(&db, "_coven_file_uploads"), 1);
     assert_eq!(owned_paths(&store), paths);
     complete_uploads(&db).await;
     db.test_past_every_reset().await;
-    assert_eq!(local_count(&db, "_coven_device_files"), 0);
-    assert_eq!(local_count(&db, "_coven_file_removals"), 0);
+    assert_eq!(count(&db, "_coven_device_files"), 0);
+    assert_eq!(count(&db, "_coven_file_removals"), 0);
     assert!(owned_paths(&store).is_empty());
     db.close().await.unwrap();
     source.close().await.unwrap();

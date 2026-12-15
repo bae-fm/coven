@@ -1,21 +1,18 @@
-pub(crate) use crate::test_support::files::{
-    complete_uploads, has_record, local_count, namespaces, open, owned_paths, stage, tables, SCHEMA,
+//! Writing files with a row: streaming bytes within a memory budget, the references
+//! a write may name, files on this device and in the cloud, and what a failed write
+//! leaves behind (§17).
+
+use coven_database::test_support::count;
+use coven_database::test_support::files::{
+    complete_uploads, has_record, namespaces, open, owned_paths, stage, tables, SCHEMA,
 };
-use crate::test_support::lease;
-use crate::{test_support::TestStore, write::tests::records};
-use coven_database_base::*;
-use coven_database_domains::*;
-use coven_database_transactions::*;
+use coven_database::test_support::{lease, records, TestStore};
+use coven_database::*;
 #[cfg(unix)]
-use coven_foundation::clock::HANG_GUARD;
-use coven_foundation::{
-    clock::FixedClock,
-    id_source::{CircleId, FileId, SequentialIds},
-};
-use std::{
-    sync::Arc,
-    time::{Duration, UNIX_EPOCH},
-};
+use coven_foundation::clock::{FixedClock, HANG_GUARD};
+use coven_foundation::id_source::{CircleId, SequentialIds};
+use std::sync::Arc;
+use std::time::{Duration, UNIX_EPOCH};
 
 #[tokio::test]
 async fn a_stream_exceeds_its_memory_budget_and_is_read_once() {
@@ -90,7 +87,7 @@ async fn a_stream_exceeds_its_memory_budget_and_is_read_once() {
         c.query_row("SELECT hash FROM _coven_file_uploads", [], |r| r.get(0)).unwrap()
     });
     assert_eq!(hash, prepared.hashes.content.as_bytes());
-    assert_eq!(local_count(&db, "_coven_device_files"), 1);
+    assert_eq!(count(&db, "_coven_device_files"), 1);
     db.close().await.unwrap();
 }
 
@@ -141,11 +138,11 @@ async fn failed_sql_stream_and_commit_discard_new_bytes_and_preserve_old_bytes()
             "commit" => assert!(matches!(error, DbError::Sqlite(_)), "{error:?}"),
             _ => unreachable!(),
         }
-        assert_eq!(local_count(&db, "_coven_file_removals"), 0);
+        assert_eq!(count(&db, "_coven_file_removals"), 0);
         assert_eq!(owned_paths(&store), paths);
         assert_eq!(std::fs::read(&paths[0]).unwrap(), b"original");
-        assert_eq!(local_count(&db, "_coven_device_files"), 1);
-        assert_eq!(local_count(&db, "coven_files"), 1);
+        assert_eq!(count(&db, "_coven_device_files"), 1);
+        assert_eq!(count(&db, "coven_files"), 1);
         assert_eq!(records(&db).len(), 1);
     }
     // The replaced file goes with its last reference, in the replacing
@@ -160,18 +157,19 @@ async fn failed_sql_stream_and_commit_discard_new_bytes_and_preserve_old_bytes()
     })
     .await
     .unwrap();
-    assert_eq!(local_count(&db, "coven_files"), 0);
+    assert_eq!(count(&db, "coven_files"), 0);
     assert_eq!(owned_paths(&store).len(), 2);
     complete_uploads(&db).await;
     db.test_past_every_reset().await;
     assert!(owned_paths(&store).is_empty());
-    assert_eq!(local_count(&db, "_coven_device_files"), 0);
+    assert_eq!(count(&db, "_coven_device_files"), 0);
     db.close().await.unwrap();
 }
 
 struct FailingReader {
     started: bool,
 }
+
 impl tokio::io::AsyncRead for FailingReader {
     fn poll_read(
         mut self: std::pin::Pin<&mut Self>,
@@ -224,7 +222,7 @@ async fn originals_are_checked_while_prepared_and_never_under_the_writer() {
     .await
     .expect("a write waited on its original")
     .unwrap();
-    assert_eq!(local_count(&db, "_coven_user_files"), 1);
+    assert_eq!(count(&db, "_coven_user_files"), 1);
     db.close().await.unwrap();
 }
 
@@ -274,9 +272,9 @@ async fn a_user_files_last_reference_forgets_its_original_and_leaves_it() {
     .unwrap();
     assert!(!has_record(&db, file));
     assert_eq!(db.user_file(file).await.unwrap(), None);
-    assert_eq!(local_count(&db, "_coven_user_files"), 1, "a reset may bring it back");
+    assert_eq!(count(&db, "_coven_user_files"), 1, "a reset may bring it back");
     db.test_past_every_reset().await;
-    assert_eq!(local_count(&db, "_coven_user_files"), 0);
+    assert_eq!(count(&db, "_coven_user_files"), 0);
     assert_eq!(std::fs::read(original.path()).unwrap(), b"original");
     db.close().await.unwrap();
 }
@@ -305,7 +303,7 @@ async fn an_applied_deletion_forgets_a_users_original_once_no_reset_can_undo_it(
         a.receive(write.clone().into()).await.unwrap();
         b.receive(write.into()).await.unwrap();
     }
-    assert_eq!(local_count(&a, "_coven_user_files"), 1);
+    assert_eq!(count(&a, "_coven_user_files"), 1);
     assert!(a.user_file(file).await.unwrap().is_some());
     b.write(|sql| {
         sql.execute("DELETE FROM files WHERE id='7'", [])?;
@@ -319,8 +317,8 @@ async fn an_applied_deletion_forgets_a_users_original_once_no_reset_can_undo_it(
     assert!(!has_record(&a, file));
     assert_eq!(a.user_file(file).await.unwrap(), None);
     a.test_past_every_reset().await;
-    assert_eq!(local_count(&a, "_coven_user_files"), 0);
-    assert_eq!(local_count(&a, "_coven_user_chunks"), 0);
+    assert_eq!(count(&a, "_coven_user_files"), 0);
+    assert_eq!(count(&a, "_coven_user_chunks"), 0);
     assert_eq!(std::fs::read(original.path()).unwrap(), b"original");
     a.close().await.unwrap();
     b.close().await.unwrap();
@@ -376,9 +374,9 @@ async fn the_wrong_kind_or_an_undeclared_namespace_fails() {
             ),
         }
     }
-    assert_eq!(local_count(&db, "files"), 0);
+    assert_eq!(count(&db, "files"), 0);
     assert!(owned_paths(&store).is_empty());
-    assert_eq!(local_count(&db, "_coven_file_removals"), 0);
+    assert_eq!(count(&db, "_coven_file_removals"), 0);
     db.close().await.unwrap();
 }
 
@@ -449,7 +447,7 @@ async fn a_reference_naming_no_file_or_another_audiences_fails_the_write() {
         .await
         .unwrap_err();
     assert!(matches!(error, DbError::FileUnknown { .. }), "{error:?}");
-    assert_eq!(local_count(&db, "photos"), 1);
+    assert_eq!(count(&db, "photos"), 1);
     assert_eq!(records(&db).len(), 1);
     db.close().await.unwrap();
 }
@@ -474,8 +472,8 @@ async fn two_rows_share_a_file_and_it_stays_until_both_go() {
         .await
         .unwrap();
     // One file, one upload and one copy for both rows.
-    assert_eq!(local_count(&db, "coven_files"), 1);
-    assert_eq!(local_count(&db, "_coven_file_uploads"), 1);
+    assert_eq!(count(&db, "coven_files"), 1);
+    assert_eq!(count(&db, "_coven_file_uploads"), 1);
     assert_eq!(owned_paths(&store).len(), 1);
     complete_uploads(&db).await;
     db.write(|sql| {
@@ -510,7 +508,7 @@ async fn two_rows_share_a_file_and_it_stays_until_both_go() {
         db.inspect_writer(|c, _| c.query_row(candidates, [], |r| r.get::<_, i64>(0)).unwrap())
     };
     assert_eq!(candidate(), 0);
-    crate::test_support::publish(&db).await.unwrap();
+    coven_database::test_support::publish(&db).await.unwrap();
     assert_eq!(candidate(), 1);
     db.close().await.unwrap();
 }
@@ -554,15 +552,6 @@ async fn write_once_refuses_changing_a_reference_that_names_a_file() {
     db.close().await.unwrap();
 }
 
-/// The file `photos` row `row` names.
-pub(super) async fn photo_file(db: &crate::StoreDatabase, row: &'static str) -> FileId {
-    db.read(move |sql| {
-        Ok::<_, DbError>(sql.query_row("SELECT file FROM photos WHERE id=?1", [row], |r| r.get(0))?)
-    })
-    .await
-    .unwrap()
-}
-
 #[tokio::test]
 async fn a_downloaded_deletion_keeps_the_queued_copy_until_upload() {
     let ids = SequentialIds::new();
@@ -584,13 +573,13 @@ async fn a_downloaded_deletion_keeps_the_queued_copy_until_upload() {
     a.receive(deletion.into()).await.unwrap();
     // The row and its file are gone, but the upload still owns the copy
     // until its attempt ends (§17.9).
-    assert_eq!(local_count(&a, "files"), 0);
-    assert_eq!(local_count(&a, "coven_files"), 0);
-    assert_eq!(local_count(&a, "_coven_file_uploads"), 1);
+    assert_eq!(count(&a, "files"), 0);
+    assert_eq!(count(&a, "coven_files"), 0);
+    assert_eq!(count(&a, "_coven_file_uploads"), 1);
     assert_eq!(owned_paths(&a_store), paths);
     complete_uploads(&a).await;
     a.test_past_every_reset().await;
-    assert_eq!(local_count(&a, "_coven_device_files"), 0);
+    assert_eq!(count(&a, "_coven_device_files"), 0);
     assert!(owned_paths(&a_store).is_empty());
     a.close().await.unwrap();
     b.close().await.unwrap();
@@ -695,10 +684,10 @@ async fn a_trigger_cannot_leave_a_new_owned_file_without_its_row() {
         stage(&db, b"original".to_vec(), true).await,
         Err(DbError::FileUnreferenced { namespace, .. }) if namespace == "files"
     ));
-    assert_eq!(local_count(&db, "files"), 0);
-    assert_eq!(local_count(&db, "coven_files"), 0);
-    assert_eq!(local_count(&db, "_coven_device_files"), 0);
-    assert_eq!(local_count(&db, "_coven_file_removals"), 0);
+    assert_eq!(count(&db, "files"), 0);
+    assert_eq!(count(&db, "coven_files"), 0);
+    assert_eq!(count(&db, "_coven_device_files"), 0);
+    assert_eq!(count(&db, "_coven_file_removals"), 0);
     assert!(owned_paths(&store).is_empty());
     db.close().await.unwrap();
 }

@@ -1,10 +1,8 @@
 //! An open checks the store's whole schema against the fingerprint of the
 //! schema the app's build compiled its statements against (§4.2).
 
-use crate::test_support::sync_functions;
-use crate::test_support::{fingerprint, TestStore};
-use crate::write::tests::NOTES;
-use crate::DatabaseBuilder;
+use coven_database::test_support::{fingerprint, sync_functions, TestStore, NOTES};
+use coven_database::DatabaseBuilder;
 use coven_database_base::DbError;
 use coven_database_transactions::Migration;
 
@@ -12,7 +10,7 @@ use coven_database_transactions::Migration;
 /// computations, whose functions coven's setup lists.
 fn builder(store: &TestStore) -> DatabaseBuilder {
     store
-        .builder(crate::write::tests::notes(), vec![Migration::addition(1, "one", NOTES)])
+        .builder(coven_database::test_support::notes(), vec![Migration::addition(1, "one", NOTES)])
         .sync_functions(sync_functions())
 }
 

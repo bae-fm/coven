@@ -2,7 +2,8 @@
 //! cloud together, in one write once every one is stored; a move survives
 //! reopening; a cancelled move switches nothing.
 
-use coven_database::test_support::files::{has_record, local_count, open};
+use coven_database::test_support::count;
+use coven_database::test_support::files::{has_record, open};
 use coven_database::test_support::records;
 use coven_database::test_support::TestStore;
 use coven_database::{FileDatabase, StoreDatabase};
@@ -134,7 +135,7 @@ async fn a_move_resumes_after_reopening_and_switches_its_files_in_one_write() {
     let moved = files.clone();
     move_files(&db, moved.into_iter().map(MoveFile::App).collect()).await.unwrap();
     let writes = records(&db).len();
-    assert_eq!(local_count(&db, "_coven_file_uploads"), 2);
+    assert_eq!(count(&db, "_coven_file_uploads"), 2);
     db.close().await.unwrap();
     let db = open(&store, Provenance::AppProvided).await;
     complete(&db, files[1]).await;
@@ -145,9 +146,9 @@ async fn a_move_resumes_after_reopening_and_switches_its_files_in_one_write() {
     assert_eq!(switched_in_last_write(&db), 2);
     // Each switched file's copy goes once no reset can switch it back
     // (§17.11).
-    assert_eq!(local_count(&db, "_coven_device_files"), 2);
+    assert_eq!(count(&db, "_coven_device_files"), 2);
     db.test_past_every_reset().await;
-    assert_eq!(local_count(&db, "_coven_device_files"), 0);
+    assert_eq!(count(&db, "_coven_device_files"), 0);
     db.close().await.unwrap();
 }
 
@@ -169,7 +170,7 @@ async fn a_file_whose_last_reference_goes_drops_out_of_its_move() {
     assert!(!cloud(&db, files[0]));
     FileDatabase::new(db.clone()).retire_unlinked(Default::default(), |_| ()).await.unwrap();
     assert!(cloud(&db, files[0]));
-    assert_eq!(local_count(&db, "_coven_file_uploads"), 0);
+    assert_eq!(count(&db, "_coven_file_uploads"), 0);
     db.close().await.unwrap();
 }
 
@@ -189,13 +190,13 @@ async fn cancelling_a_move_switches_nothing() {
     let uploads = FileDatabase::new(db.clone());
     assert!(uploads.uploads().await.unwrap().is_empty());
     uploads.retire_unlinked(Default::default(), |_| ()).await.unwrap();
-    assert_eq!(local_count(&db, "_coven_file_uploads"), 0);
+    assert_eq!(count(&db, "_coven_file_uploads"), 0);
     let device = store.device();
     for file in &files {
         assert_eq!(db.file_ref(*file).await.unwrap().place(), FilePlace::DeviceOnly { device });
     }
     // Their copies stay, and a new move can take them.
-    assert_eq!(local_count(&db, "_coven_device_files"), 2);
+    assert_eq!(count(&db, "_coven_device_files"), 2);
     let again = move_files(&db, vec![MoveFile::App(files[0])]).await.unwrap();
     complete(&db, files[0]).await;
     assert!(cloud(&db, files[0]));
@@ -423,8 +424,8 @@ async fn a_moved_original_uploads_with_what_its_staging_recorded() {
     complete(&db, file).await;
     assert!(cloud(&db, file));
     db.test_past_every_reset().await;
-    assert_eq!(local_count(&db, "_coven_user_chunks"), 0);
-    assert_eq!(local_count(&db, "_coven_user_files"), 1);
+    assert_eq!(count(&db, "_coven_user_chunks"), 0);
+    assert_eq!(count(&db, "_coven_user_files"), 1);
     db.close().await.unwrap();
 }
 
@@ -448,7 +449,7 @@ async fn a_move_kept_here_asks_for_its_pins_in_the_switch() {
     // Once no reset can switch them back (§17.11), the plain file's copy
     // goes; the kept one's stays for its pin.
     db.test_past_every_reset().await;
-    assert_eq!(local_count(&db, "_coven_device_files"), 0);
+    assert_eq!(count(&db, "_coven_device_files"), 0);
     let copies: i64 = db.inspect_writer(|sql, _| {
         sql.query_row(
             "SELECT count(*) FROM _coven_file_removals WHERE path=?1",
@@ -603,7 +604,7 @@ async fn a_failed_move_lists_its_files_until_the_app_cancels_it() {
     uploads.fail_move(failing, coven_database::test_support::pending::moving(1, id)).await.unwrap();
     assert_eq!(listed(&db).await, listing(id, "failed", &files));
     assert!(uploads.uploads().await.unwrap().is_empty());
-    assert_eq!(local_count(&db, "_coven_upload_files"), 0);
+    assert_eq!(count(&db, "_coven_upload_files"), 0);
     assert!(matches!(
         move_files(&db, vec![MoveFile::App(files[1])]).await,
         Err(DbError::FileInMove { file, id: of }) if file == files[1] && of == id

@@ -1,6 +1,7 @@
 use super::*;
+use crate::test_support::count;
+use crate::test_support::files::open;
 use crate::test_support::TestStore;
-use crate::write::tests::file_write::{local_count, open};
 use coven_database_base::Provenance;
 
 /// A failed call can still be dropping its reservation after cleanup
@@ -77,8 +78,8 @@ async fn opening_removes_what_a_crashed_call_made() {
     drop(reservation);
     db.close().await.unwrap();
     let db = open(&store, Provenance::UserProvided).await;
-    assert_eq!(local_count(&db, "_coven_copies"), 0);
-    assert_eq!(local_count(&db, "_coven_copy_folders"), 0);
+    assert_eq!(count(&db, "_coven_copies"), 0);
+    assert_eq!(count(&db, "_coven_copy_folders"), 0);
     assert!(!album.exists());
     assert!(music.path().exists());
     db.close().await.unwrap();
@@ -117,7 +118,7 @@ async fn abandoning_leaves_a_copy_the_person_changed() {
     owner.abandon_copies(copies.iter().map(|copy| copy.path.clone()).collect()).await.unwrap();
     assert!(!copies[0].path.exists());
     assert_eq!(std::fs::read(&copies[1].path).unwrap(), b"the person's edit");
-    assert_eq!(local_count(&db, "_coven_copies"), 0);
+    assert_eq!(count(&db, "_coven_copies"), 0);
     drop(reservation);
     db.close().await.unwrap();
 }
@@ -161,7 +162,7 @@ async fn the_next_write_removes_what_a_dropped_call_made() {
     write().await.unwrap();
     assert!(!album.exists());
     assert!(theirs.exists(), "a folder the call didn't make stays");
-    assert_eq!(local_count(&db, "_coven_copies"), 0);
+    assert_eq!(count(&db, "_coven_copies"), 0);
     db.close().await.unwrap();
 }
 
@@ -195,7 +196,7 @@ async fn reopen_waits_for_a_copy_reservation_after_its_database_owner_drops() {
     drop(reservation);
     let reopened = reopen.await;
     assert!(!temporary.exists());
-    assert_eq!(local_count(&reopened, "_coven_copies"), 0);
+    assert_eq!(count(&reopened, "_coven_copies"), 0);
     reopened.close().await.unwrap();
 }
 
@@ -232,7 +233,7 @@ async fn a_closing_store_lets_a_failing_call_remove_its_copies() {
     drop(owner);
     closing.await.unwrap();
     let reopened = open(&store, Provenance::UserProvided).await;
-    assert_eq!(local_count(&reopened, "_coven_copies"), 0);
+    assert_eq!(count(&reopened, "_coven_copies"), 0);
     reopened.close().await.unwrap();
 }
 

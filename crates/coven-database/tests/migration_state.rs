@@ -1,42 +1,17 @@
-use crate::test_support::lean::*;
-use crate::test_support::records;
-use crate::test_support::TestStore;
-use crate::write::tests::count;
-use crate::StoreDatabase;
-use coven_database_base::{RowIdentity, SyncedTable};
+//! What a migration keeps of the store's rows and their writes: circle rows,
+//! late edits to deleted rows, attempted and untried records, and the setters of each
+//! cell.
+
+use coven_database::test_support::migrations::{
+    circle_id, migration_insert, migration_tables, setters, MIGRATION_SCHEMA,
+};
+use coven_database::test_support::{count, records, TestStore};
+use coven_database::StoreDatabase;
 use coven_format::value::Value as Scalar;
 use coven_format::write::WriteRecord;
-use coven_foundation::id_source::CircleId;
-use coven_merge::{Audience, ColumnValue, Operation, RowId};
-use coven_merge::{ForeignKey, Parent};
+use coven_merge::{Audience, ColumnValue, ForeignKey, Operation, Parent, RowId};
 use std::collections::BTreeMap;
 
-const MIGRATION_SCHEMA: &str = "CREATE TABLE rows(id TEXT NOT NULL PRIMARY KEY,audience TEXT NOT NULL,a INTEGER CHECK(a>=0),b TEXT,parent TEXT REFERENCES rows(id) ON DELETE CASCADE,UNIQUE(audience,b)); CREATE INDEX rows_parent ON rows(parent)";
-fn migration_tables() -> Vec<SyncedTable> {
-    vec![SyncedTable::new("rows", RowIdentity::IndependentUuid).audience_column("audience")]
-}
-pub(crate) fn circle_id() -> CircleId {
-    CircleId(uuid::Uuid::from_u128(1))
-}
-
-pub(crate) fn migration_insert(n: u64, key: usize, audience: Audience) -> WriteRecord {
-    let mut write = insert(n, key);
-    let key =
-        uuid::Uuid::from_u128(0x00000000000040008000000000000000 + key as u128 + 1).to_string();
-    let row = &mut write.parts[0].rows[0];
-    row.row.key = crate::test_support::text_key(&key);
-    row.row.audience = audience.clone();
-    let Operation::Insert(cols) = &mut row.change.operation else { unreachable!() };
-    cols.get_mut("id").unwrap().value = Scalar::Text(key);
-    cols.get_mut("a").unwrap().value = Scalar::Integer(1);
-    cols.insert("parent".into(), ColumnValue { value: Scalar::Null, parents: BTreeMap::new() });
-    cols.insert(
-        "audience".into(),
-        ColumnValue { value: Scalar::Text(audience.to_string()), parents: BTreeMap::new() },
-    );
-    write.parts[0].audience = audience;
-    write
-}
 fn generations(db: &StoreDatabase, row: &RowId) -> Vec<(u64, coven_merge::WriteId)> {
     db.inspect_writer_schema(|db, call, schema| {
         let store = coven_database_domains::merge::merge_store::MergeStore::from_schema(
@@ -51,22 +26,11 @@ fn generations(db: &StoreDatabase, row: &RowId) -> Vec<(u64, coven_merge::WriteI
     .unwrap()
 }
 
-fn setters(loss: &coven_database_base::LostValue) -> Vec<(String, coven_merge::WriteId)> {
-    let mut cells: Vec<_> = match &loss.lost {
-        coven_database_base::Lost::Cell(cell) => vec![(cell.column.clone(), cell.set_by)],
-        coven_database_base::Lost::Row(cells) => {
-            cells.iter().map(|c| (c.column.clone(), c.set_by)).collect()
-        }
-    };
-    cells.sort();
-    cells
-}
-
 fn row_of(write: &WriteRecord) -> RowId {
     write.parts[0].rows[0].row.clone()
 }
 
-fn migrated(store: &TestStore, converter: bool) -> crate::DatabaseBuilder {
+fn migrated(store: &TestStore, converter: bool) -> coven_database::DatabaseBuilder {
     let old_writes = if converter {
         coven_database_base::OldWrites::Convert(std::sync::Arc::new(|_| Ok(())))
     } else {
@@ -120,7 +84,7 @@ async fn deleted_circle_rows_are_included_in_migration_removals() {
             coven_database_base::ApplyOutcome::Applied
         );
     }
-    crate::test_support::delete_circle(&db, circle_id()).await.unwrap();
+    coven_database::test_support::delete_circle(&db, circle_id()).await.unwrap();
     assert_eq!(count(&db, "rows"), 1);
     let hidden = db.lost_values().await.unwrap();
     assert_eq!(hidden.len(), 3);
@@ -145,7 +109,7 @@ async fn deleted_circle_rows_are_included_in_migration_removals() {
 /// same prefix keeps its generations, original evidence and frozen values.
 #[tokio::test]
 async fn late_edits_to_a_migration_deleted_row_lose_to_its_delete() {
-    use crate::write::tests::sql;
+    use coven_database::test_support::sql;
     let ids = coven_foundation::id_source::SequentialIds::new();
     let stores: Vec<_> = (0..4).map(|_| TestStore::with_ids(&ids)).collect();
     let ana = stores[0].schema(migration_tables(), MIGRATION_SCHEMA).await.unwrap();
@@ -167,7 +131,7 @@ async fn late_edits_to_a_migration_deleted_row_lose_to_its_delete() {
     for write in records(&fresh) {
         target.receive(write.into()).await.unwrap();
     }
-    crate::test_support::snapshots::assert_loaded_losses(&target, &fresh).await;
+    coven_database::test_support::snapshots::assert_loaded_losses(&target, &fresh).await;
     for db in [&target, &fresh] {
         db.receive(edit.clone().into()).await.unwrap();
         assert_eq!(generations(db, &row_of(&created)), [(1, created.header.position), (2, marker)]);
@@ -185,43 +149,15 @@ async fn late_edits_to_a_migration_deleted_row_lose_to_its_delete() {
     }
 }
 
-pub(crate) fn circle_tables() -> Vec<SyncedTable> {
-    migration_tables()
-}
-
-/// The circle fixture schema, optionally with a droppable column `c`.
-pub(crate) fn circle_schema(with_c: bool) -> &'static str {
-    if with_c {
-        "CREATE TABLE rows(id TEXT NOT NULL PRIMARY KEY,audience TEXT NOT NULL,a INTEGER CHECK(a>=0),b TEXT,parent TEXT REFERENCES rows(id) ON DELETE CASCADE,c TEXT,UNIQUE(audience,b)); CREATE INDEX rows_parent ON rows(parent)"
-    } else {
-        MIGRATION_SCHEMA
-    }
-}
-
-/// One circle row setting every column of `circle_schema(true)`.
-pub(crate) fn circle_row() -> WriteRecord {
-    let mut write = migration_insert(0, 0, Audience::Circle(circle_id()));
-    let Operation::Insert(columns) = &mut write.parts[0].rows[0].change.operation else {
-        unreachable!()
-    };
-    columns.insert(
-        "c".into(),
-        ColumnValue { value: Scalar::Text("extra".into()), parents: BTreeMap::new() },
-    );
-    write
-}
-
 mod queued {
     //! A local breaking migration leaves every queued original record as it
     //! was authored (§18.5); only the local state and its marker change.
-    use crate::{
+    use coven_database::{
         test_support::records,
         test_support::TestStore,
-        write::tests::{notes, sql, NOTES},
+        test_support::{notes, sql, NOTES},
         *,
     };
-    use coven_database_base::*;
-    use coven_database_transactions::*;
     use coven_format::{value::Value as WireValue, write::WriteDisposition};
     use coven_merge::{Operation, RowId, RowState};
     use std::sync::Arc;
@@ -249,7 +185,7 @@ mod queued {
         let store = TestStore::new();
         let db = store.schema(notes(), NOTES).await.unwrap();
         sql(&db, "INSERT INTO notes VALUES('42','one','body')").await.unwrap();
-        crate::test_support::upload::attempt(&db, 255).await.unwrap();
+        coven_database::test_support::upload::attempt(&db, 255).await.unwrap();
         sql(&db, "UPDATE notes SET title='two'").await.unwrap();
         let original = queued_bytes(&db);
         let writes = records(&db);
@@ -325,7 +261,7 @@ mod queued {
         let store = TestStore::new();
         let db = store.schema(notes(), NOTES).await.unwrap();
         sql(&db, "INSERT INTO notes VALUES('42','one','body')").await.unwrap();
-        crate::test_support::upload::attempt(&db, 1).await.unwrap();
+        coven_database::test_support::upload::attempt(&db, 1).await.unwrap();
         sql(&db, "UPDATE notes SET title='two'").await.unwrap();
         db.close().await.unwrap();
         let db = store

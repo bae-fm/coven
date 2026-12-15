@@ -1,6 +1,6 @@
 use super::*;
+use crate::test_support::files::{complete_uploads, namespaces, open, stage, tables, SCHEMA};
 use crate::test_support::TestStore;
-use crate::write::tests::file_write::{complete_uploads, namespaces, open, stage, tables, SCHEMA};
 use coven_database_base::{DbError, Namespace, Provenance, SchemaError};
 use coven_database_transactions::Migration;
 #[cfg(unix)]
@@ -43,7 +43,7 @@ async fn a_cache_reservation_refuses_a_name_the_cache_still_uses() {
 
 #[tokio::test]
 async fn reopen_waits_for_a_cache_reservation_after_its_database_owner_drops() {
-    use crate::write::tests::file_write::local_count;
+    use crate::test_support::count;
     let store = TestStore::new();
     let db = open(&store, Provenance::AppProvided).await;
     let file = stored(&db, vec![5; 3]).await;
@@ -60,13 +60,13 @@ async fn reopen_waits_for_a_cache_reservation_after_its_database_owner_drops() {
     crate::test_support::until_waiting(&mut reopen, waits).await;
     drop(reservation);
     let reopened = reopen.await;
-    assert_eq!(local_count(&reopened, "_coven_file_removals"), 0);
+    assert_eq!(count(&reopened, "_coven_file_removals"), 0);
     reopened.close().await.unwrap();
 }
 
 #[test]
 fn cancelled_cache_reservations_drop_outside_a_runtime_and_record_cleanup_failures() {
-    use crate::write::tests::file_write::local_count;
+    use crate::test_support::count;
     let runtime = tokio::runtime::Runtime::new().unwrap();
     let mut panicked = Vec::new();
     for refuse_cleanup in [false, true] {
@@ -85,7 +85,7 @@ fn cancelled_cache_reservations_drop_outside_a_runtime_and_record_cleanup_failur
         if std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| drop(reservation))).is_err() {
             panicked.push(refuse_cleanup);
         }
-        assert_eq!(local_count(&db, "_coven_file_removals"), 1);
+        assert_eq!(count(&db, "_coven_file_removals"), 1);
         runtime.block_on(db.close()).unwrap();
         let opened = runtime.block_on(
             store
@@ -112,7 +112,7 @@ fn cancelled_cache_reservations_drop_outside_a_runtime_and_record_cleanup_failur
         } else {
             opened.unwrap()
         };
-        assert_eq!(local_count(&reopened, "_coven_file_removals"), 0);
+        assert_eq!(count(&reopened, "_coven_file_removals"), 0);
         assert!(!path.exists());
         runtime.block_on(reopened.close()).unwrap();
     }
@@ -153,7 +153,7 @@ async fn stage_kind(
 
 #[tokio::test]
 async fn chunk_hashes_belong_to_the_queued_upload_whatever_its_rows_become() {
-    use crate::write::tests::file_write::local_count;
+    use crate::test_support::count;
     use coven_crypto::ContentHasher;
     use coven_format::chunks::CHUNK_SIZE;
     let hashes = |bytes: &[u8]| {
@@ -177,7 +177,7 @@ async fn chunk_hashes_belong_to_the_queued_upload_whatever_its_rows_become() {
                 .unwrap();
             let first = FileDatabase::new(db.clone()).uploads().await.unwrap().remove(0);
             // One hash per chunk, recorded with the queue in the staging write.
-            assert_eq!(local_count(&db, "_coven_file_chunks"), 2);
+            assert_eq!(count(&db, "_coven_file_chunks"), 2);
             let second_bytes = vec![18; CHUNK_SIZE * 2];
             match change {
                 "retarget" => {
@@ -217,7 +217,7 @@ async fn chunk_hashes_belong_to_the_queued_upload_whatever_its_rows_become() {
                     .into_iter()
                     .find(|upload| upload.id != first.id)
                     .unwrap();
-                assert_eq!(local_count(&db, "_coven_file_chunks"), 4);
+                assert_eq!(count(&db, "_coven_file_chunks"), 4);
                 for (index, expected) in hashes(&second_bytes).into_iter().enumerate() {
                     assert_eq!(
                         owner.upload_chunk_hash(&second.location, index as u64).await.unwrap(),
@@ -227,10 +227,7 @@ async fn chunk_hashes_belong_to_the_queued_upload_whatever_its_rows_become() {
             }
             owner.complete_upload(first.id, ()).await.unwrap();
             // Completing one upload cannot delete another's facts.
-            assert_eq!(
-                local_count(&db, "_coven_file_chunks"),
-                if change == "retarget" { 2 } else { 0 }
-            );
+            assert_eq!(count(&db, "_coven_file_chunks"), if change == "retarget" { 2 } else { 0 });
             assert!(matches!(
                 owner.upload_chunk_hash(&first.location, 0).await,
                 Err(DbError::DamagedDatabase)
@@ -242,19 +239,19 @@ async fn chunk_hashes_belong_to_the_queued_upload_whatever_its_rows_become() {
 
 #[tokio::test]
 async fn an_empty_file_queues_no_chunk_hash_and_a_missing_one_is_damage() {
-    use crate::write::tests::file_write::local_count;
+    use crate::test_support::count;
     let store = TestStore::new();
     let db = open(&store, Provenance::AppProvided).await;
     let owner = FileDatabase::new(db.clone());
     stage(&db, Vec::new(), true).await.unwrap();
-    assert_eq!(local_count(&db, "_coven_file_chunks"), 0);
+    assert_eq!(count(&db, "_coven_file_chunks"), 0);
     assert_eq!(owner.uploads().await.unwrap().len(), 1);
     stage(&db, vec![5; 3], false).await.unwrap();
     // The empty file went with its last reference; its upload waits only
     // for retirement.
     let uploads = owner.uploads().await.unwrap();
     assert_eq!(uploads.len(), 1);
-    assert_eq!(local_count(&db, "_coven_file_chunks"), 1);
+    assert_eq!(count(&db, "_coven_file_chunks"), 1);
     db.commit_writer(|db, _| coven_database_domains::files::file_queue::lose_chunk_hashes(db));
     assert!(matches!(
         owner.upload_chunk_hash(&uploads[0].location, 0).await,
@@ -278,7 +275,8 @@ async fn a_damaged_queue_row_fails_the_query_instead_of_emptying_it() {
 
 #[tokio::test]
 async fn a_staged_file_and_its_upload_commit_or_roll_back_together() {
-    use crate::write::tests::file_write::{local_count, owned_paths};
+    use crate::test_support::count;
+    use crate::test_support::files::owned_paths;
     for provenance in [Provenance::AppProvided, Provenance::UserProvided] {
         let store = TestStore::new();
         let database = open(&store, provenance.clone()).await;
@@ -294,11 +292,11 @@ async fn a_staged_file_and_its_upload_commit_or_roll_back_together() {
         let rejected =
             stage_kind(&database, &provenance, originals.path(), b"source".to_vec(), true).await;
         assert!(matches!(rejected, Err(DbError::Sqlite(_))), "{rejected:?}");
-        assert_eq!(local_count(&database, "files"), 0);
-        assert_eq!(local_count(&database, "coven_files"), 0);
-        assert_eq!(local_count(&database, "_coven_device_files"), 0);
-        assert_eq!(local_count(&database, "_coven_user_files"), 0);
-        assert_eq!(local_count(&database, "_coven_file_chunks"), 0);
+        assert_eq!(count(&database, "files"), 0);
+        assert_eq!(count(&database, "coven_files"), 0);
+        assert_eq!(count(&database, "_coven_device_files"), 0);
+        assert_eq!(count(&database, "_coven_user_files"), 0);
+        assert_eq!(count(&database, "_coven_file_chunks"), 0);
         assert!(owned_paths(&store).is_empty());
         assert!(owner.uploads().await.unwrap().is_empty());
         database.inspect_writer(|sql, _| sql.batch("DROP TRIGGER _coven_refuse_upload").unwrap());
@@ -338,7 +336,7 @@ async fn a_staged_file_and_its_upload_commit_or_roll_back_together() {
 /// (Appendix C.3).
 #[tokio::test]
 async fn cache_ranges_publish_whole_and_never_overlap() {
-    use crate::write::tests::file_write::local_count;
+    use crate::test_support::count;
     const CHUNK: usize = 64 * 1024 + 16;
     let store = TestStore::new();
     let reopen = || open(&store, Provenance::AppProvided);
@@ -347,7 +345,7 @@ async fn cache_ranges_publish_whole_and_never_overlap() {
     let owner = FileDatabase::new(db.clone());
     let range: Vec<u8> = (0..2 * CHUNK + 21).map(|i| (i % 251) as u8).collect();
     owner.cache_range(&file, 0, 3, FileName::new("range").unwrap(), range.clone()).await.unwrap();
-    assert_eq!(local_count(&db, "_coven_cache"), 1);
+    assert_eq!(count(&db, "_coven_cache"), 1);
     assert_eq!(owner.cached(&file, 1).await.unwrap().unwrap(), range[CHUNK..2 * CHUNK]);
     assert_eq!(owner.cached(&file, 2).await.unwrap().unwrap(), range[2 * CHUNK..]);
     assert_eq!(owner.cached(&file, -1).await.unwrap(), None);
@@ -361,7 +359,7 @@ async fn cache_ranges_publish_whole_and_never_overlap() {
         )
         .await
         .unwrap();
-    assert_eq!(local_count(&db, "_coven_cache"), 1);
+    assert_eq!(count(&db, "_coven_cache"), 1);
     let cache = store.database_path().parent().unwrap().join("cache");
     assert!(!cache.join("overlap").exists());
     // A crash after the range's name was recorded and its bytes written.
@@ -373,8 +371,8 @@ async fn cache_ranges_publish_whole_and_never_overlap() {
     let db = reopen().await;
     assert!(!cache.join("interrupted").exists());
     assert!(cache.join("range").exists());
-    assert_eq!(local_count(&db, "_coven_cache_writes"), 0);
-    assert_eq!(local_count(&db, "_coven_file_removals"), 0);
+    assert_eq!(count(&db, "_coven_cache_writes"), 0);
+    assert_eq!(count(&db, "_coven_file_removals"), 0);
     db.close().await.unwrap();
 }
 
@@ -431,7 +429,7 @@ async fn a_cache_file_cut_short_takes_back_its_size() {
 /// writer is free (§17.8, Appendix C.3).
 #[tokio::test]
 async fn cached_bytes_go_with_the_last_record_naming_them() {
-    use crate::write::tests::file_write::local_count;
+    use crate::test_support::count;
     let store = TestStore::new();
     let db = open(&store, Provenance::AppProvided).await;
     let file = stored(&db, vec![5; 2 * 64 * 1024]).await;
@@ -443,8 +441,8 @@ async fn cached_bytes_go_with_the_last_record_naming_them() {
     std::fs::write(cache.join("whole"), b"whole file").unwrap();
     let prepared = owner.prepared_pin(vec![reservation], Vec::new()).unwrap();
     db.write(move |sql| sql.pin(prepared)).await.unwrap();
-    assert_eq!(local_count(&db, "_coven_cache"), 1);
-    assert_eq!(local_count(&db, "coven_pins"), 1);
+    assert_eq!(count(&db, "_coven_cache"), 1);
+    assert_eq!(count(&db, "coven_pins"), 1);
     assert!(cache.join("whole").exists());
     db.write(|sql| {
         sql.execute("DELETE FROM files WHERE id='7'", [])?;
@@ -452,9 +450,9 @@ async fn cached_bytes_go_with_the_last_record_naming_them() {
     })
     .await
     .unwrap();
-    assert_eq!(local_count(&db, "_coven_cache"), 0);
-    assert_eq!(local_count(&db, "coven_pins"), 0);
-    assert_eq!(local_count(&db, "_coven_file_removals"), 0);
+    assert_eq!(count(&db, "_coven_cache"), 0);
+    assert_eq!(count(&db, "coven_pins"), 0);
+    assert_eq!(count(&db, "_coven_file_removals"), 0);
     assert!(!cache.join("whole").exists());
     assert!(!cache.join("header").exists());
     db.close().await.unwrap();
@@ -533,7 +531,7 @@ async fn a_released_fifo_writer_goes_on_however_the_opens_overlap() {
 #[cfg(unix)]
 #[tokio::test]
 async fn a_stalled_cache_range_write_holds_back_no_app_write() {
-    use crate::write::tests::file_write::local_count;
+    use crate::test_support::count;
     let store = TestStore::new();
     let db = open(&store, Provenance::AppProvided).await;
     let file = stored(&db, vec![5; 3]).await;
@@ -560,15 +558,15 @@ async fn a_stalled_cache_range_write_holds_back_no_app_write() {
         }),
     )
     .await;
-    assert_eq!(local_count(&db, "_coven_cache_writes"), 1);
+    assert_eq!(count(&db, "_coven_cache_writes"), 1);
     // Release the write before judging, so a held writer fails the test
     // instead of hanging it.
     release_fifo_writer(path.clone()).await;
     written.expect("an app write waited for a stalled cache range write").unwrap();
     assert!(writing.await.unwrap().is_err());
-    assert_eq!(local_count(&db, "_coven_cache"), 0);
-    assert_eq!(local_count(&db, "_coven_cache_writes"), 0);
-    assert_eq!(local_count(&db, "_coven_file_removals"), 0);
+    assert_eq!(count(&db, "_coven_cache"), 0);
+    assert_eq!(count(&db, "_coven_cache_writes"), 0);
+    assert_eq!(count(&db, "_coven_file_removals"), 0);
     assert!(!path.exists());
     db.close().await.unwrap();
 }
@@ -580,7 +578,8 @@ async fn a_stalled_cache_range_write_holds_back_no_app_write() {
 #[cfg(unix)]
 #[tokio::test]
 async fn another_handles_removals_leave_a_range_being_written() {
-    use crate::write::tests::file_write::{local_count, owned_paths};
+    use crate::test_support::count;
+    use crate::test_support::files::owned_paths;
     let store = TestStore::new();
     let db = open(&store, Provenance::AppProvided).await;
     let file = stored(&db, vec![5; 3]).await;
@@ -621,8 +620,8 @@ async fn another_handles_removals_leave_a_range_being_written() {
     assert!(owned_paths(&store).is_empty());
     assert!(left, "the writer removed a range another handle was writing");
     assert!(writing.await.unwrap().is_err());
-    assert_eq!(local_count(&db, "_coven_cache_writes"), 0);
-    assert_eq!(local_count(&db, "_coven_file_removals"), 0);
+    assert_eq!(count(&db, "_coven_cache_writes"), 0);
+    assert_eq!(count(&db, "_coven_file_removals"), 0);
     assert!(!path.exists());
     read_only.close().await.unwrap();
     db.close().await.unwrap();
@@ -635,7 +634,7 @@ async fn another_handles_removals_leave_a_range_being_written() {
 #[cfg(unix)]
 #[tokio::test]
 async fn opening_waits_for_a_range_being_written_and_removes_abandoned_ones() {
-    use crate::write::tests::file_write::local_count;
+    use crate::test_support::count;
     let store = TestStore::new();
     let reopen = || open(&store, Provenance::AppProvided);
     let db = reopen().await;
@@ -681,8 +680,8 @@ async fn opening_waits_for_a_range_being_written_and_removes_abandoned_ones() {
     assert!(writing.await.unwrap().is_err());
     assert!(!abandoned.exists());
     assert!(!live.exists());
-    assert_eq!(local_count(&db, "_coven_cache_writes"), 0);
-    assert_eq!(local_count(&db, "_coven_file_removals"), 0);
+    assert_eq!(count(&db, "_coven_cache_writes"), 0);
+    assert_eq!(count(&db, "_coven_file_removals"), 0);
     read_only.close().await.unwrap();
     db.close().await.unwrap();
 }
@@ -694,7 +693,7 @@ async fn opening_waits_for_a_range_being_written_and_removes_abandoned_ones() {
 #[cfg(unix)]
 #[tokio::test]
 async fn a_stalled_cache_read_holds_back_no_app_write() {
-    use crate::write::tests::file_write::local_count;
+    use crate::test_support::count;
     let store = TestStore::new();
     let db = open(&store, Provenance::AppProvided).await;
     let file = stored(&db, vec![5; 3]).await;
@@ -730,7 +729,7 @@ async fn a_stalled_cache_read_holds_back_no_app_write() {
     .unwrap();
     written.expect("an app write waited for a stalled cache read").unwrap();
     assert!(reading.await.unwrap().is_err());
-    assert_eq!(local_count(&db, "_coven_cache"), 1);
+    assert_eq!(count(&db, "_coven_cache"), 1);
     db.close().await.unwrap();
 }
 
@@ -740,7 +739,7 @@ async fn a_stalled_cache_read_holds_back_no_app_write() {
 #[cfg(unix)]
 #[tokio::test]
 async fn a_stalled_upload_source_holds_back_no_app_write() {
-    use crate::write::tests::file_write::owned_paths;
+    use crate::test_support::files::owned_paths;
     let store = TestStore::new();
     let db = open(&store, Provenance::AppProvided).await;
     stage(&db, vec![5; 3], true).await.unwrap();
@@ -822,7 +821,7 @@ async fn a_namespace_has_the_budget_its_declaration_gives_until_set() {
 /// keeps neither.
 #[tokio::test]
 async fn a_budget_and_its_eviction_go_with_their_write() {
-    use crate::write::tests::file_write::local_count;
+    use crate::test_support::count;
     let store = TestStore::new();
     let db = open(&store, Provenance::AppProvided).await;
     db.inspect_writer(|sql, _| {
@@ -837,7 +836,7 @@ async fn a_budget_and_its_eviction_go_with_their_write() {
         })
         .await;
     assert!(matches!(failed, Err(DbError::Invariant { .. })));
-    assert_eq!(local_count(&db, "_coven_cache"), 2);
+    assert_eq!(count(&db, "_coven_cache"), 2);
     db.write(|sql| {
         sql.execute("INSERT INTO files(id) VALUES('settings')", [])?;
         sql.set_cache_budget("files", 30)?;
@@ -859,7 +858,7 @@ async fn a_budget_and_its_eviction_go_with_their_write() {
 /// fails keeps the pin and every entry (§17.8).
 #[tokio::test]
 async fn unpinning_removes_the_files_copies_in_its_write() {
-    use crate::write::tests::file_write::local_count;
+    use crate::test_support::count;
     let store = TestStore::new();
     let db = open(&store, Provenance::AppProvided).await;
     let file = stored(&db, vec![5; 3]).await;
@@ -874,8 +873,8 @@ async fn unpinning_removes_the_files_copies_in_its_write() {
     let other = super::cache::tests::stored_second(&db, vec![6; 2 * 64 * 1024]).await;
     owner.cache_range(&other, 0, 1, FileName::new("range").unwrap(), vec![2; 30]).await.unwrap();
     db.write(|sql| sql.set_cache_budget("files", 1 << 30)).await.unwrap();
-    assert_eq!(local_count(&db, "_coven_cache"), 2);
-    assert_eq!(local_count(&db, "coven_pins"), 1);
+    assert_eq!(count(&db, "_coven_cache"), 2);
+    assert_eq!(count(&db, "coven_pins"), 1);
     let id = file.id();
     let failed = db
         .write(move |sql| {
@@ -884,13 +883,13 @@ async fn unpinning_removes_the_files_copies_in_its_write() {
         })
         .await;
     assert!(matches!(failed, Err(DbError::Invariant { .. })));
-    assert_eq!(local_count(&db, "_coven_cache"), 2);
-    assert_eq!(local_count(&db, "coven_pins"), 1);
+    assert_eq!(count(&db, "_coven_cache"), 2);
+    assert_eq!(count(&db, "coven_pins"), 1);
     assert!(cache.join("whole").exists());
     db.write(move |sql| sql.unpin(&[id])).await.unwrap();
-    assert_eq!(local_count(&db, "_coven_cache"), 1);
-    assert_eq!(local_count(&db, "coven_pins"), 0);
-    assert_eq!(local_count(&db, "_coven_file_removals"), 0);
+    assert_eq!(count(&db, "_coven_cache"), 1);
+    assert_eq!(count(&db, "coven_pins"), 0);
+    assert_eq!(count(&db, "_coven_file_removals"), 0);
     assert!(!cache.join("whole").exists());
     assert!(cache.join("range").exists());
     db.close().await.unwrap();
@@ -901,17 +900,18 @@ async fn unpinning_removes_the_files_copies_in_its_write() {
 /// remove (§17.8).
 #[tokio::test]
 async fn evicting_a_file_waiting_to_upload_leaves_its_copy_and_upload() {
-    use crate::write::tests::file_write::{local_count, owned_paths};
+    use crate::test_support::count;
+    use crate::test_support::files::owned_paths;
     let store = TestStore::new();
     let db = open(&store, Provenance::AppProvided).await;
     let file = stage(&db, vec![5; 3], true).await.unwrap();
     let owned = owned_paths(&store);
     assert_eq!(owned.len(), 1);
-    assert_eq!(local_count(&db, "_coven_file_uploads"), 1);
+    assert_eq!(count(&db, "_coven_file_uploads"), 1);
     db.write(move |sql| sql.evict_file(file)).await.unwrap();
     assert_eq!(owned_paths(&store), owned);
-    assert_eq!(local_count(&db, "_coven_file_uploads"), 1);
-    assert_eq!(local_count(&db, "_coven_file_removals"), 0);
+    assert_eq!(count(&db, "_coven_file_uploads"), 1);
+    assert_eq!(count(&db, "_coven_file_removals"), 0);
     db.close().await.unwrap();
 }
 

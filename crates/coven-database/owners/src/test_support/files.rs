@@ -77,12 +77,6 @@ pub async fn complete_uploads(db: &StoreDatabase) {
     }
 }
 
-pub fn local_count(db: &StoreDatabase, table: &str) -> i64 {
-    db.inspect_writer(|c, _| {
-        c.query_row(&format!("SELECT count(*) FROM {table}"), [], |r| r.get(0)).unwrap()
-    })
-}
-
 /// Whether this device has a record of `file`.
 pub fn has_record(db: &StoreDatabase, file: FileId) -> bool {
     let record = "SELECT EXISTS(SELECT 1 FROM main.coven_files WHERE id=?1)";
@@ -103,4 +97,13 @@ pub fn cached(
          VALUES('files',?1,0,?2,?3,?4)",
         (object_path, path, size, read),
     )?)
+}
+
+/// The file `photos` row `row` names.
+pub async fn photo_file(db: &StoreDatabase, row: &'static str) -> FileId {
+    db.read(move |sql| {
+        Ok::<_, DbError>(sql.query_row("SELECT file FROM photos WHERE id=?1", [row], |r| r.get(0))?)
+    })
+    .await
+    .unwrap()
 }

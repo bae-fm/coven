@@ -3,19 +3,18 @@
 //! file other devices' writes leave with no reference goes in this device's
 //! next write.
 
-use crate::test_support::records;
-use crate::test_support::TestStore;
-use crate::write::tests::file_write::{
-    complete_uploads, has_record, local_count, namespaces, open, stage, tables, SCHEMA,
+use coven_database::test_support::count;
+use coven_database::test_support::files::{
+    complete_uploads, has_record, namespaces, open, stage, tables, SCHEMA,
 };
-use crate::StoreDatabase;
+use coven_database::test_support::{records, TestStore};
+use coven_database::StoreDatabase;
 use coven_database_base::{DbError, Provenance};
 use coven_database_transactions::Migration;
-use coven_foundation::{clock::FixedClock, id_source::SequentialIds};
-use std::{
-    sync::Arc,
-    time::{Duration, UNIX_EPOCH},
-};
+use coven_foundation::clock::FixedClock;
+use coven_foundation::id_source::SequentialIds;
+use std::sync::Arc;
+use std::time::{Duration, UNIX_EPOCH};
 
 fn rows(db: &StoreDatabase) -> Vec<String> {
     db.inspect_writer(|sql, _| {
@@ -24,7 +23,7 @@ fn rows(db: &StoreDatabase) -> Vec<String> {
 }
 
 fn candidates(db: &StoreDatabase) -> i64 {
-    local_count(db, "_coven_file_candidates")
+    count(db, "_coven_file_candidates")
 }
 
 /// Publish each of `from`'s waiting writes in a slot of its own, and apply
@@ -32,7 +31,9 @@ fn candidates(db: &StoreDatabase) -> i64 {
 async fn share(from: &StoreDatabase, to: &StoreDatabase) -> Vec<coven_format::write::WriteRecord> {
     let mut shared = Vec::new();
     for record in records(from) {
-        crate::test_support::publish_through(from, record.header.position.number).await.unwrap();
+        coven_database::test_support::publish_through(from, record.header.position.number)
+            .await
+            .unwrap();
         to.receive(record.clone().into()).await.unwrap();
         shared.push(record);
     }
@@ -171,10 +172,10 @@ async fn a_file_others_leave_without_references_goes_in_this_devices_next_write(
     for db in [&a, &b] {
         assert!(rows(db).is_empty());
         assert!(has_record(db, file));
-        assert_eq!(local_count(db, "_coven_unreferenced_files"), 1);
+        assert_eq!(count(db, "_coven_unreferenced_files"), 1);
         db.settle_files().await.unwrap();
         assert!(!has_record(db, file));
-        assert_eq!(local_count(db, "_coven_unreferenced_files"), 0);
+        assert_eq!(count(db, "_coven_unreferenced_files"), 0);
         let settled = records(db).pop().unwrap();
         assert_eq!(settled.parts[0].rows[0].row.table, "coven_files");
     }

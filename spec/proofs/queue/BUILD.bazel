@@ -33,14 +33,14 @@ lean_differential_test(
     variable = "COVEN_AUTHORED_LEAN",
 )
 
-# coven-database-owners's tests against conversionRunner.
+# coven-database's migration_receipt tests against conversionRunner.
 lean_differential_test(
-    name = "coven-database-owners_conversionRunner",
+    name = "coven-database_migration_receipt_conversionRunner",
     cases = [
-        "database::sync::tests::migration_receive::conversion_chain_matches_lean",
+        "conversion_chain_matches_lean",
     ],
-    package = "crates/coven-database/owners",
+    package = "crates/coven-database",
     runner = ":conversionRunner",
-    tests = "//crates/coven-database/owners:unit_tests",
+    tests = "//crates/coven-database:test_migration_receipt",
     variable = "COVEN_CONVERSION_LEAN",
 )

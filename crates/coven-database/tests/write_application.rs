@@ -1,12 +1,13 @@
-use crate::test_support::records;
-use crate::test_support::{contents, next, TestStore};
-use crate::write::tests::{count, notes, sql, NOTES};
-use crate::StoreDatabase;
-use coven_database_base::{ApplyOutcome, DbError};
-use coven_database_base::{RowIdentity, SyncedTable};
+//! Applying a downloaded write: its triggers, its failure atomicity, and the
+//! timestamps and generations it must name.
+
+use coven_database::test_support::{contents, count, next, notes, records, sql, TestStore, NOTES};
+use coven_database::StoreDatabase;
+use coven_database_base::{ApplyOutcome, DbError, RowIdentity, SyncedTable};
 use coven_foundation::id_source::SequentialIds;
-use sqlive::random_scopes::{a_value, b_value, key, query, write, Generated, Rng};
-use sqlive::random_scopes::{CAPTURED, SCHEMA, TABLES};
+use sqlive::random_scopes::{
+    a_value, b_value, key, query, write, Generated, Rng, CAPTURED, SCHEMA, TABLES,
+};
 use sqlive::SqlValue;
 
 #[tokio::test]
@@ -134,11 +135,11 @@ async fn failure_after_every_remote_mutation_rolls_back_rows_metadata_and_notifi
         db.receive(initial.clone().into()).await.unwrap();
         sql(&db, "UPDATE notes SET body='local' WHERE id='a'; INSERT INTO notes VALUES('c','collision','local')").await.unwrap();
         let before = contents(&db);
-        let mut query: coven_database_base::LiveQuery<_, DbError> = db.subscribe(
-            crate::test_utils::LiveSql::of("SELECT id,title,body FROM notes ORDER BY id", |r| {
-                Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?))
-            }),
-        );
+        let mut query: coven_database_base::LiveQuery<_, DbError> =
+            db.subscribe(coven_database::test_utils::LiveSql::of(
+                "SELECT id,title,body FROM notes ORDER BY id",
+                |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?)),
+            ));
         let old_rows = query.next_inline().await.expect("the live query answers").unwrap();
         // Count actual row mutations, including repeated changes to one table,
         // local trigger effects, losses and the applied slot.
@@ -158,8 +159,8 @@ async fn failure_after_every_remote_mutation_rolls_back_rows_metadata_and_notifi
             let result = if streamed {
                 let encoder = coven_format::write_stream::WriteEncoder::new(&incoming).unwrap();
                 let input = coven_database_transactions::DownloadedWriteStream {
-                    signer: crate::test_utils::signer(),
-                    authorship: crate::test_utils::TestAuthorship::write(&incoming),
+                    signer: coven_database::test_utils::signer(),
+                    authorship: coven_database::test_utils::TestAuthorship::write(&incoming),
                     header: encoder.header().clone(),
                     parts: (0..incoming.parts.len())
                         .map(|i| {
@@ -250,13 +251,13 @@ async fn failure_after_every_remote_mutation_rolls_back_rows_metadata_and_notifi
 }
 
 async fn assert_rejected_download(
-    database: &crate::StoreDatabase,
+    database: &coven_database::StoreDatabase,
     record: coven_database_base::download::DownloadedWrite,
     expected: coven_merge::MergeError,
 ) {
     let before = contents(database);
     let mut query: coven_database_base::LiveQuery<_, DbError> =
-        database.subscribe(crate::test_utils::LiveSql::of("SELECT * FROM notes", |r| {
+        database.subscribe(coven_database::test_utils::LiveSql::of("SELECT * FROM notes", |r| {
             r.get::<_, String>(0)
         }));
     query.next_inline().await.expect("the live query answers").unwrap();
@@ -349,7 +350,7 @@ async fn rejected_timestamps_cannot_advance_skipped_or_excluded_writes() {
     let writes = records(&a);
     b.receive(writes[0].clone().into()).await.unwrap();
     b.close().await.unwrap();
-    let b = crate::test_support::boundary::version_two(&b_store, true).await;
+    let b = coven_database::test_support::boundary::version_two(&b_store, true).await;
     b.exclude_later_writes(2).await;
     for lost in [false, true] {
         let mut invalid: coven_database_base::download::DownloadedWrite = writes[1].clone().into();
@@ -393,12 +394,12 @@ async fn another_devices_writes_record_scoped_values() {
         .unwrap();
     sql(&db, "INSERT INTO tracks VALUES ('1','a','one'),('2','b','two')").await.unwrap();
     let mut query: coven_database_base::LiveQuery<_, DbError> =
-        db.subscribe(crate::test_utils::LiveSql::of(
+        db.subscribe(coven_database::test_utils::LiveSql::of(
             "SELECT title FROM tracks WHERE release='a' ORDER BY id",
             |r| r.get::<_, String>(0),
         ));
-    assert_eq!(crate::test_support::next(&mut query).await, ["one"]);
-    crate::test_support::remote_update(
+    assert_eq!(coven_database::test_support::next(&mut query).await, ["one"]);
+    coven_database::test_support::remote_update(
         &db,
         "tracks",
         "2",
@@ -406,12 +407,22 @@ async fn another_devices_writes_record_scoped_values() {
     )
     .await;
     assert!(!query.is_marked_for_rerun());
-    crate::test_support::remote_update(&db, "tracks", "1", &[("title", Value::Text("uno".into()))])
-        .await;
-    assert_eq!(crate::test_support::next(&mut query).await, ["uno"]);
-    crate::test_support::remote_update(&db, "tracks", "2", &[("release", Value::Text("a".into()))])
-        .await;
-    assert_eq!(crate::test_support::next(&mut query).await, ["uno", "deux"]);
+    coven_database::test_support::remote_update(
+        &db,
+        "tracks",
+        "1",
+        &[("title", Value::Text("uno".into()))],
+    )
+    .await;
+    assert_eq!(coven_database::test_support::next(&mut query).await, ["uno"]);
+    coven_database::test_support::remote_update(
+        &db,
+        "tracks",
+        "2",
+        &[("release", Value::Text("a".into()))],
+    )
+    .await;
+    assert_eq!(coven_database::test_support::next(&mut query).await, ["uno", "deux"]);
     db.close().await.unwrap();
 }
 
@@ -427,14 +438,16 @@ async fn remote(db: &StoreDatabase, rng: &mut Rng, rows: &[String]) -> String {
         _ => ("c", Value::Integer(rng.below(10) as i64)),
     };
     let described = format!("another device sets {CAPTURED}.{column} = {value:?} where id = {id}");
-    crate::test_support::try_remote_update(db, CAPTURED, &id, &[(column, value)]).await.unwrap();
+    coven_database::test_support::try_remote_update(db, CAPTURED, &id, &[(column, value)])
+        .await
+        .unwrap();
     described
 }
 
 type Rows = Vec<Vec<SqlValue>>;
 
 fn read(
-    sql: &crate::SqlReadContext<'_>,
+    sql: &coven_database::SqlReadContext<'_>,
     text: &str,
     parameters: &[SqlValue],
 ) -> coven_database_base::SqliteResult<Rows> {
@@ -483,7 +496,7 @@ async fn run_seed(seed: u64) {
         let values: Vec<&dyn sqlive::rusqlite::ToSql> =
             query.parameters.iter().map(|value| value as _).collect();
         let mut subscription: coven_database_base::LiveQuery<_, DbError> =
-            db.subscribe(crate::test_utils::LiveSql::new(&query.sql, &values, |row| {
+            db.subscribe(coven_database::test_utils::LiveSql::new(&query.sql, &values, |row| {
                 let columns = 0..row.as_ref().column_count();
                 columns.map(|index| row.get::<_, SqlValue>(index)).collect::<Result<Vec<_>, _>>()
             }));

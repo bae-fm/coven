@@ -6,11 +6,11 @@
 //! roots of each derived change (`applied_derived_recorded`) and the failed
 //! sources of each dependent one (`dependencies`,
 //! `dropped_contributing_root_no_effect`).
-use crate::database::tests::sync::judge::{receipts, verdict, CAROL};
-use crate::test_support::judging::{member, ANA, BEN};
-use crate::test_support::lean::run_lean;
-use crate::StoreDatabase;
+
+use coven_database::test_support::judging::{member, receipts, verdict, ANA, BEN, CAROL};
+use coven_database::StoreDatabase;
 use coven_database_base::judgement::Judgement;
+use coven_database_base::lean_test_utils::run_lean;
 use coven_database_base::sqlite::StoreSql;
 use coven_database_base::store_call::StoreCall;
 use coven_database_base::write_rows::{column_name, key_columns, target_columns};
@@ -19,13 +19,11 @@ use coven_database_domains::judging::judge::{consistent, judge};
 use coven_format::loss::AuthorizationFailure;
 use coven_format::snapshot_rows::{ChangeVerdict, KeptValue};
 use coven_format::value::Value;
-use coven_format::write::WriteRecord;
-use coven_format::write::{Half, Step};
+use coven_format::write::{Half, Step, WriteRecord};
 use coven_format::write_sources::ChangeId;
 use coven_merge::RowId;
 use serde_json::{json, Value as Json};
-use std::collections::BTreeMap;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// Dense numbers for rows, columns, values and other writes' changes.
 #[derive(Default)]
@@ -700,7 +698,7 @@ async fn classification_matches_the_model() {
         actions += found;
     })
     .await;
-    crate::write::tests::dismissal::cascade_deletions(|db, record| {
+    coven_database::test_support::judging::cascade_deletions(|db, record| {
         let (steps, found) = classify(&runner, db, record);
         assert_eq!((steps, found), (3, 2));
         compared += steps;
@@ -732,10 +730,10 @@ async fn cascade_delete_old_matches_the_model() {
 }
 
 async fn cascade_delete(mut observed: impl FnMut(&StoreDatabase, &WriteRecord)) {
-    use crate::test_support::judging::deliver;
-    use crate::test_support::records;
-    use crate::test_support::TestStore;
-    use crate::write::tests::sql;
+    use coven_database::test_support::judging::deliver;
+    use coven_database::test_support::records;
+    use coven_database::test_support::sql;
+    use coven_database::test_support::TestStore;
     use coven_database_base::{RowIdentity, SyncedTable};
     use coven_foundation::id_source::SequentialIds;
     const SCHEMA: &str = "CREATE TABLE tracks(id TEXT NOT NULL PRIMARY KEY);
@@ -770,7 +768,7 @@ CREATE TABLE reviews(id TEXT NOT NULL PRIMARY KEY, track TEXT REFERENCES tracks(
     assert_eq!(shown, None);
     sql(ben, "DELETE FROM tracks").await.unwrap();
     let genuine = records(ben).pop().unwrap();
-    let review = crate::test_support::store_row("reviews", "r");
+    let review = coven_database::test_support::store_row("reviews", "r");
     let change = genuine.parts[0].rows.iter().find(|change| change.row == review).unwrap();
     let text = |s: &str| Value::Text(s.into());
     assert_eq!(
@@ -788,15 +786,15 @@ CREATE TABLE reviews(id TEXT NOT NULL PRIMARY KEY, track TEXT REFERENCES tracks(
             change.old.insert("body".into(), text("forged"));
         }
     }
-    crate::database::tests::sync::judge::receive(dan, &forged).await;
+    coven_database::test_support::judging::receive(dan, &forged).await;
     assert_eq!(
-        crate::database::tests::sync::judge::verdict(dan, &forged, &review),
+        coven_database::test_support::judging::verdict(dan, &forged, &review),
         ChangeVerdict::NotAuthorized(AuthorizationFailure::InvalidForeignKeyEffect)
     );
     observed(dan, &forged);
     deliver(ana, carol).await;
-    crate::database::tests::sync::judge::receive(carol, &genuine).await;
-    let verdict = crate::database::tests::sync::judge::verdict(carol, &genuine, &review);
+    coven_database::test_support::judging::receive(carol, &genuine).await;
+    let verdict = coven_database::test_support::judging::verdict(carol, &genuine, &review);
     assert!(matches!(verdict, ChangeVerdict::Derived(_)), "{verdict:?}");
     observed(carol, &genuine);
     for db in dbs {

@@ -1,6 +1,11 @@
-use std::sync::Arc;
-use std::time::{Duration, UNIX_EPOCH};
-
+use crate::test_support::lean::lean_model;
+use crate::test_support::records;
+use crate::test_support::snapshots::{frames, stream};
+use crate::test_support::{applied, contents, TestStore};
+use crate::test_support::{count, notes, sql, NOTES};
+use crate::StoreDatabase;
+use coven_database_base::{ApplyOutcome, DbError, WriteWait};
+use coven_database_transactions::Migration;
 use coven_format::write::WriteRecord;
 use coven_foundation::{
     clock::FixedClock,
@@ -8,15 +13,8 @@ use coven_foundation::{
 };
 use coven_merge::{Audience, Timestamp, WriteId};
 use serde_json::{json, Value};
-
-use crate::test_support::lean::lean_model;
-use crate::test_support::records;
-use crate::test_support::snapshots::{frames, stream};
-use crate::test_support::{applied, contents, TestStore};
-use crate::write::tests::{count, notes, sql, NOTES};
-use crate::StoreDatabase;
-use coven_database_base::{ApplyOutcome, DbError, WriteWait};
-use coven_database_transactions::Migration;
+use std::sync::Arc;
+use std::time::{Duration, UNIX_EPOCH};
 
 #[tokio::test]
 async fn bens_clock_behind_anas_write_raises_the_counter_and_records_every_applied_log() {

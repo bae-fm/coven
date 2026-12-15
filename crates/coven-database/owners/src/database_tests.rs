@@ -988,5 +988,3 @@ async fn a_dropped_calls_panic_goes_to_the_bug_sink() {
 // fixtures they share.
 pub(crate) use super::builder::tests as builder;
 pub(crate) use super::operations::tests as operations;
-pub(crate) use super::snapshots::tests as snapshots;
-pub(crate) use super::sync::tests as sync;

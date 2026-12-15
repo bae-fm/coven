@@ -1,8 +1,8 @@
 use super::*;
-use crate::database::tests::snapshots::raise_capture::connect;
+use crate::test_support::migrations::connect;
 use crate::test_support::snapshots::{author, frames, SnapshotFrames};
 use crate::test_support::TestStore;
-use crate::write::tests::{count, sql};
+use crate::test_support::{count, sql};
 use coven_database_base::{OldWrites, RowIdentity, SyncedTable};
 use coven_database_transactions::Migration;
 use coven_foundation::files::FileArea;

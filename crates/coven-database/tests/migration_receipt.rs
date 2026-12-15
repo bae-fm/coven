@@ -1,18 +1,14 @@
-use crate::test_support::records;
-use crate::test_support::TestStore;
-use crate::write::tests::sql;
-use crate::StoreDatabase;
-use coven_database_base::ApplyOutcome;
-use coven_database_base::DbError;
-use coven_database_base::Replacement;
-use coven_database_base::RowIdentity;
-use coven_database_base::SyncedTable;
-use coven_database_transactions::Migration;
-use serde_json::Value;
+//! Writes that arrive after a raise (§18.6): an attempted write converts like an
+//! untried one, an excluded write's dependents stay frozen, and repeated raises
+//! convert in version order.
 
+use coven_database::test_support::{records, sql, TestStore};
+use coven_database::StoreDatabase;
+use coven_database_base::{ApplyOutcome, DbError, Replacement, RowIdentity, SyncedTable};
+use coven_database_transactions::Migration;
 use coven_foundation::id_source::SequentialIds;
 use coven_merge::Audience;
-use serde_json::json;
+use serde_json::{json, Value};
 use std::sync::{Arc, Mutex};
 
 const SCHEMA: &str = "CREATE TABLE notes(id TEXT NOT NULL PRIMARY KEY,value INTEGER NOT NULL)";
@@ -150,7 +146,9 @@ async fn compare_case(runner: Option<&std::ffi::OsStr>, case: usize, streamed: b
     receiver.install_schema_fixture(Audience::Store, raise, 0).await.unwrap();
     for write in &originals {
         let outcome = if streamed {
-            receiver.receive_stream(crate::test_support::snapshots::stream(write), || Ok(())).await
+            receiver
+                .receive_stream(coven_database::test_support::snapshots::stream(write), || Ok(()))
+                .await
         } else {
             receiver.receive(write.clone().into()).await
         };
@@ -178,7 +176,7 @@ async fn compare_case(runner: Option<&std::ffi::OsStr>, case: usize, streamed: b
             "digit": if number % 2 == 0 && converters[(number / 2 - 1) as usize] { Some(number) } else { None },
         })).collect();
         let input = json!({"version": version, "raise": raise, "steps": steps, "values": [5]});
-        assert_eq!(crate::test_support::lean::lean_model(runner, input), actual);
+        assert_eq!(coven_database::test_support::lean::lean_model(runner, input), actual);
     }
     receiver.close().await.unwrap();
     let receiver = receiver_store
@@ -238,7 +236,7 @@ async fn an_attempted_write_arriving_after_the_raise_converts_like_an_untried_on
             .unwrap();
         sql(&source, "INSERT INTO notes(id,value) VALUES('ben',5)").await.unwrap();
         if attempted {
-            crate::test_support::upload::attempt(&source, 9).await.unwrap();
+            coven_database::test_support::upload::attempt(&source, 9).await.unwrap();
         }
         let queued = |db: &StoreDatabase| {
             db.inspect_writer(|db, _| {
@@ -283,15 +281,13 @@ async fn an_attempted_write_arriving_after_the_raise_converts_like_an_untried_on
 async fn conversion_chain_matches_lean() {
     let runner = std::env::var_os("COVEN_CONVERSION_LEAN").expect("built conversionRunner");
     compare(Some(&runner)).await;
-    crate::database::tests::builder::migration::declarations::compare(Some(&runner)).await;
+    coven_database::test_support::migration_kinds::compare(Some(&runner)).await;
 }
 
 mod data_sources {
     //! Ben's late old-schema writes 9 and 10 after a raise (§18.6): the data
     //! rule runs on original changes before any converter (E13).
-    use crate::{test_support::records, test_support::TestStore, write::tests::sql, *};
-    use coven_database_base::*;
-    use coven_database_transactions::*;
+    use coven_database::{test_support::records, test_support::sql, test_support::TestStore, *};
     use coven_format::write::WriteRecord;
     use coven_foundation::id_source::SequentialIds;
     use std::sync::atomic::{AtomicUsize, Ordering};
@@ -478,8 +474,11 @@ mod data_sources {
             open(&receiver_store, migrations(coven_database_base::OldWrites::Drop)).await;
         receiver.exclude_later_writes(2).await;
         receiver.receive(writes[1].clone().into()).await.unwrap();
-        let snapshot =
-            crate::test_support::snapshots::frames(&receiver, coven_merge::Audience::Store).await;
+        let snapshot = coven_database::test_support::snapshots::frames(
+            &receiver,
+            coven_merge::Audience::Store,
+        )
+        .await;
         open(&loader_store, vec![initial()]).await.close().await.unwrap();
         let counted = calls.clone();
         let converting = coven_database_base::OldWrites::Convert(Arc::new(move |_| {
@@ -489,12 +488,12 @@ mod data_sources {
         let loader = open(&loader_store, migrations(converting)).await;
         loader.exclude_later_writes(2).await;
         loader
-            .load_snapshots::<crate::test_support::pending::Record, std::io::Cursor<Vec<u8>>>(
-                crate::test_support::reload(
+            .load_snapshots::<coven_database::test_support::pending::Record, std::io::Cursor<Vec<u8>>>(
+                coven_database::test_support::reload(
                     &loader,
                     vec![snapshot.input()],
                     vec![],
-                    Arc::new(crate::test_utils::TestAuthorship),
+                    Arc::new(coven_database::test_utils::TestAuthorship),
                 )
                 .await,
                 None,

@@ -1,8 +1,10 @@
-use crate::test_support::records;
-use crate::test_support::snapshots::{decode, prefix, SnapshotFrames};
-use crate::test_support::TestStore;
-use crate::write::tests::{notes, sql, NOTES};
-use crate::StoreDatabase;
+//! What a breaking migration captures of the writes waiting in the queue, and how a
+//! device judges, reloads and republishes them (§18).
+
+use coven_database::test_support::migrations::connect;
+use coven_database::test_support::snapshots::{decode, prefix, SnapshotFrames};
+use coven_database::test_support::{notes, records, sql, TestStore, NOTES};
+use coven_database::StoreDatabase;
 use coven_database_base::DbError;
 use coven_database_transactions::Migration;
 use coven_format::admin::SnapshotId;
@@ -12,29 +14,10 @@ use coven_format::write::WriteDisposition;
 use coven_merge::{Audience, WriteId};
 use std::sync::{Arc, Mutex};
 
-/// Make this database's own device the creator of a store, so a breaking
-/// migration has audiences to capture.
-pub(crate) async fn connect(db: &StoreDatabase) {
-    let device = db.local_device().unwrap();
-    TestStore::register(db, device, 1);
-    let mut state = db.store_state().await.unwrap();
-    state.store = Some(coven_database_base::StoreIdentity {
-        id: crate::test_support::store_id(),
-        name: crate::test_support::STORE_NAME.into(),
-        named_at: coven_merge::slot(1),
-    });
-    db.admin_fixture(
-        coven_format::admin::StoreChange::AddDevice { name: "Local".into(), replaces: None },
-        state,
-        None,
-    )
-    .await
-    .unwrap();
-}
-
 fn initial() -> Migration {
     Migration::addition(1, "notes", NOTES)
 }
+
 fn index(version: u32, old_writes: coven_database_base::OldWrites) -> Migration {
     Migration::breaking(
         version,
@@ -60,12 +43,12 @@ fn queue(db: &StoreDatabase) -> Vec<(u64, Vec<u8>, Option<Vec<u8>>)> {
 
 async fn raise_frames(db: &StoreDatabase, number: u64, version: u32) -> SnapshotFrames {
     let through = db.raise_captures().await.unwrap()[0].through.number;
-    crate::test_support::publish_through(db, through).await.unwrap();
+    coven_database::test_support::publish_through(db, through).await.unwrap();
     db.prepare_raise_capture(Audience::Store, version).await.unwrap();
     let frames = Arc::new(Mutex::new(Vec::new()));
     let metadata = Arc::new(Mutex::new(None));
     let (output, start) = (frames.clone(), metadata.clone());
-    let device = db.local_device().unwrap();
+    let device = coven_database::test_support::local_device(db);
     db.write_raise_snapshot(
         SnapshotId { audience: Audience::Store, device, number },
         version,
@@ -91,7 +74,7 @@ async fn attempted_and_untried_records_survive_successive_migrations() {
     let db = store.schema(notes(), NOTES).await.unwrap();
     connect(&db).await;
     sql(&db, "INSERT INTO notes VALUES('9','attempted','body')").await.unwrap();
-    crate::test_support::upload::attempt(&db, 9).await.unwrap();
+    coven_database::test_support::upload::attempt(&db, 9).await.unwrap();
     sql(&db, "UPDATE notes SET title='untried'").await.unwrap();
     let original = queue(&db);
     assert!(original[0].2.is_some() && original[1].2.is_none());
@@ -136,7 +119,7 @@ async fn the_capture_stops_at_the_marker_and_later_app_writes_stay_outside() {
         .open()
         .await
         .unwrap();
-    let device = db.local_device().unwrap();
+    let device = coven_database::test_support::local_device(&db);
     sql(&db, "UPDATE notes SET title='after the marker'").await.unwrap();
     let capture = db.raise_captures().await.unwrap().remove(0);
     assert_eq!(capture.audience, Audience::Store);
@@ -188,7 +171,7 @@ async fn the_unconfirmed_prefix_names_each_own_write_through_the_marker() {
             db.unconfirmed_own_prefix(through).await.unwrap(),
             Some(WriteId { device: through.device, number })
         );
-        crate::test_support::publish_through(&db, number).await.unwrap();
+        coven_database::test_support::publish_through(&db, number).await.unwrap();
     }
     // The later app write is still queued; it is not part of the prefix.
     assert_eq!(db.unconfirmed_own_prefix(through).await.unwrap(), None);
@@ -224,7 +207,7 @@ async fn a_migrated_device_judges_received_writes_under_its_capture() {
     let capture = db.raise_captures().await.unwrap().remove(0);
     // An old-schema write from a peer that has not updated converts as the
     // kept raise will judge it, instead of waiting for that raise (§18.5).
-    let outcome = crate::test_support::try_remote_update_at(
+    let outcome = coven_database::test_support::try_remote_update_at(
         &db,
         "notes",
         "n",
@@ -256,7 +239,7 @@ async fn refreshing_coverage_preserves_the_original_captured_prefix() {
     let db = migrated(&store).await;
     let capture = db.raise_captures().await.unwrap().remove(0);
     sql(&db, "UPDATE notes SET title='after the marker'").await.unwrap();
-    crate::test_support::publish_through(&db, capture.through.number).await.unwrap();
+    coven_database::test_support::publish_through(&db, capture.through.number).await.unwrap();
     let again = db.prepare_raise_capture(Audience::Store, 2).await.unwrap().unwrap();
     assert_eq!(again.through, capture.through);
     assert_eq!(again.covers, db.applied_slot().await.unwrap());
@@ -289,7 +272,7 @@ async fn a_second_breaking_migration_captures_the_writes_between_its_markers() {
     migrations.push(index(3, coven_database_base::OldWrites::Drop));
     let db = store.builder(notes(), migrations.clone()).open().await.unwrap();
     sql(&db, "UPDATE notes SET title='five'").await.unwrap();
-    let device = db.local_device().unwrap();
+    let device = coven_database::test_support::local_device(&db);
     let positions = |db: &StoreDatabase| {
         records(db)
             .iter()
@@ -320,7 +303,7 @@ async fn a_second_breaking_migration_captures_the_writes_between_its_markers() {
             db.unconfirmed_own_prefix(through).await.unwrap(),
             Some(WriteId { device, number })
         );
-        crate::test_support::publish_through(&db, number).await.unwrap();
+        coven_database::test_support::publish_through(&db, number).await.unwrap();
     }
     assert_eq!(db.unconfirmed_own_prefix(through).await.unwrap(), None);
     assert_eq!(queue(&db).len(), 1);
@@ -340,7 +323,7 @@ async fn a_raise_snapshot_after_another_slot_applies_fails_as_capture_changed() 
     let store = TestStore::new();
     let db = migrated(&store).await;
     let capture = db.raise_captures().await.unwrap().remove(0);
-    let outcome = crate::test_support::try_remote_update_at(
+    let outcome = coven_database::test_support::try_remote_update_at(
         &db,
         "notes",
         "n",
@@ -351,8 +334,8 @@ async fn a_raise_snapshot_after_another_slot_applies_fails_as_capture_changed() 
     .unwrap();
     assert_eq!(outcome, coven_database_base::ApplyOutcome::Applied);
     assert!(capture.covers < db.applied_slot().await.unwrap());
-    crate::test_support::publish_through(&db, capture.through.number).await.unwrap();
-    let device = db.local_device().unwrap();
+    coven_database::test_support::publish_through(&db, capture.through.number).await.unwrap();
+    let device = coven_database::test_support::local_device(&db);
     let id = SnapshotId { audience: Audience::Store, device, number: 3 };
     let refused =
         db.write_raise_snapshot(id, 2, |_| Ok::<_, std::convert::Infallible>(()), |_| Ok(())).await;
@@ -435,7 +418,7 @@ async fn an_adopted_raise_replaces_an_unpublished_migrations_setters() {
     let own = records(b).pop().unwrap().header;
     assert_eq!(own.disposition, WriteDisposition::Migration);
     assert_ne!(own.position, marker);
-    crate::test_support::snapshots::load_one(
+    coven_database::test_support::snapshots::load_one(
         b,
         decode(&raise).0.id,
         raise.prefix.clone(),
@@ -457,7 +440,7 @@ async fn unpublished_frames(db: &StoreDatabase, audience: Audience) -> SnapshotF
     let metadata = Arc::new(Mutex::new(None));
     let (output, start) = (frames.clone(), metadata.clone());
     db.write_snapshot(
-        crate::test_support::snapshots::id(audience),
+        coven_database::test_support::snapshots::id(audience),
         move |header| {
             *start.lock().unwrap() = Some(prefix(header));
             Ok::<_, std::convert::Infallible>(())
@@ -508,13 +491,15 @@ async fn a_reload_replays_a_captured_write_only_into_the_audiences_it_loads() {
     // slots before the write's (§16.2, §18.3).
     db.discard_raise_capture(Audience::Circle(circle), 2).await.unwrap();
     let circle_snapshot = unpublished_frames(&db, Audience::Circle(circle)).await;
-    crate::test_support::publish_through(&db, written.header.position.number).await.unwrap();
-    db.load_snapshots::<crate::test_support::pending::Record, _>(
-        crate::test_support::reload(
+    coven_database::test_support::publish_through(&db, written.header.position.number)
+        .await
+        .unwrap();
+    db.load_snapshots::<coven_database::test_support::pending::Record, _>(
+        coven_database::test_support::reload(
             &db,
             vec![circle_snapshot.input()],
-            vec![crate::test_support::snapshots::stream(&written)],
-            Arc::new(crate::test_utils::TestAuthorship),
+            vec![coven_database::test_support::snapshots::stream(&written)],
+            Arc::new(coven_database::test_utils::TestAuthorship),
         )
         .await,
         None,
@@ -541,7 +526,9 @@ async fn a_reload_replays_a_captured_write_only_into_the_audiences_it_loads() {
 /// §18.5).
 #[tokio::test]
 async fn a_file_write_after_the_marker_survives_another_devices_raise() {
-    use crate::write::tests::file_write::{complete_uploads, namespaces, stage, tables, SCHEMA};
+    use coven_database::test_support::files::{
+        complete_uploads, namespaces, stage, tables, SCHEMA,
+    };
     let ids = coven_foundation::id_source::SequentialIds::new();
     let a_store = TestStore::with_ids(&ids);
     let b_store = TestStore::with_ids(&ids);
@@ -571,7 +558,7 @@ async fn a_file_write_after_the_marker_survives_another_devices_raise() {
     }
     stage(&a, b"cover".to_vec(), true).await.unwrap();
     let staged = records(&a).remove(0);
-    crate::test_support::publish(&a).await.unwrap();
+    coven_database::test_support::publish(&a).await.unwrap();
     b.receive(staged.clone().into()).await.unwrap();
     let mut migrated = Vec::new();
     for (store, db) in [(&a_store, a), (&b_store, b)] {
@@ -582,7 +569,7 @@ async fn a_file_write_after_the_marker_survives_another_devices_raise() {
     complete_uploads(a).await;
     let completion = records(a).pop().unwrap();
     let raise = raise_frames(b, 1, 2).await;
-    crate::test_support::snapshots::load_one(
+    coven_database::test_support::snapshots::load_one(
         a,
         decode(&raise).0.id,
         raise.prefix.clone(),

@@ -563,18 +563,18 @@ proofs() {
             dependency::tests::mg_differential_data_dependency
     fi
 
-    if proof_selected merge || crate_selected coven-database-domains || crate_selected coven-database-owners; then
+    if proof_selected merge || crate_selected coven-database-domains || crate_selected coven-database-owners || crate_selected coven-database; then
         step "Rust / Lean composite references, frozen losses and owner permissions"
         with_runner COVEN_MERGE_LEAN merge mergeRunner exact_ignored coven-database-domains --all-features -- \
             judging::judge::place::tests::model::places_match_the_model
-        with_runner COVEN_MERGE_LEAN merge mergeRunner exact_ignored coven-database-owners --all-features -- \
-            database::builder::tests::migration_hidden::freeze_differential_histories \
-            database::builder::tests::migration_hidden::freeze_differential_agreement \
-            write::tests::execution_capture::lean::captured_actions_are_the_models_consequences \
-            write::tests::author_judgement::local_admission_matches_the_model \
-            database::sync::tests::judge_view::receipt_matches_the_model \
-            database::sync::tests::judge_view::cascade_delete_old_matches_the_model \
-            database::sync::tests::judge_view::classification_matches_the_model
+        with_runner COVEN_MERGE_LEAN merge mergeRunner exact_ignored coven-database --all-features -- \
+            freeze_differential_histories \
+            freeze_differential_agreement \
+            captured_actions_are_the_models_consequences \
+            local_admission_matches_the_model \
+            receipt_matches_the_model \
+            cascade_delete_old_matches_the_model \
+            classification_matches_the_model
     fi
 
     if proof_selected merge || crate_selected coven-database; then
@@ -594,13 +594,13 @@ proofs() {
             write::tests::write_encoding::lean_differential_clocks
     fi
 
-    if proof_selected queue || crate_selected coven-database-owners; then
+    if proof_selected queue || crate_selected coven-database-owners || crate_selected coven-database; then
         step "Rust / Lean authored source evidence and data validity"
         with_runner COVEN_AUTHORED_LEAN queue authoredRunner exact_ignored coven-database-owners --all-features -- \
             write::tests::write_sources::authored_sources_differential
         step "Rust / Lean conversion across breaking changes and additions"
-        with_runner COVEN_CONVERSION_LEAN queue conversionRunner exact_ignored coven-database-owners --all-features -- \
-            database::sync::tests::migration_receive::conversion_chain_matches_lean
+        with_runner COVEN_CONVERSION_LEAN queue conversionRunner exact_ignored coven-database --all-features -- \
+            conversion_chain_matches_lean
     fi
 
     if proof_selected io || crate_selected coven-sync-base; then

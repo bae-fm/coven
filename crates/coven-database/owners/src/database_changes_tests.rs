@@ -1,6 +1,6 @@
 use crate::test_support::upload::attempt;
 use crate::test_support::TestStore;
-use crate::write::tests::{notes, NOTES};
+use crate::test_support::{notes, NOTES};
 use serde_json::{json, Value};
 use std::collections::VecDeque;
 

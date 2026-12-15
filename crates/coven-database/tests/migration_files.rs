@@ -1,6 +1,7 @@
 //! This device's file references follow a migration's renames (§18).
-use crate::test_support::TestStore;
-use crate::write::tests::file_write::{complete_uploads, has_record};
+
+use coven_database::test_support::files::{complete_uploads, has_record};
+use coven_database::test_support::TestStore;
 use coven_database_base::{
     DbError, FileColumn, Namespace, OldWrites, Provenance, RowIdentity, SyncedTable,
 };
@@ -98,11 +99,11 @@ async fn file_references_follow_a_rename() {
 /// raise instead.
 #[tokio::test]
 async fn a_migration_leaves_file_records_and_references_with_their_writes() {
-    use crate::write::tests::file_write::{open, stage, tables, SCHEMA};
+    use coven_database::test_support::files::{open, stage, tables, SCHEMA};
     let store = TestStore::new();
     let db = open(&store, Provenance::AppProvided).await;
     stage(&db, b"cover".to_vec(), true).await.unwrap();
-    let staged = crate::test_support::records(&db)[0].header.position;
+    let staged = coven_database::test_support::records(&db)[0].header.position;
     db.close().await.unwrap();
     let db = store
         .builder(
@@ -118,11 +119,11 @@ async fn a_migration_leaves_file_records_and_references_with_their_writes() {
                 ),
             ],
         )
-        .namespaces(crate::write::tests::file_write::namespaces(Provenance::AppProvided))
+        .namespaces(coven_database::test_support::files::namespaces(Provenance::AppProvided))
         .open()
         .await
         .unwrap();
-    let marker = crate::test_support::records(&db)[1].header.position;
+    let marker = coven_database::test_support::records(&db)[1].header.position;
     let set: i64 = db.inspect_writer(|sql, _| {
         sql.query_row(
             "SELECT (SELECT count(*) FROM _coven_rows r JOIN _coven_writes w ON w.id=r.write_id
@@ -142,7 +143,7 @@ async fn a_migration_leaves_file_records_and_references_with_their_writes() {
     })
     .await
     .unwrap();
-    let records = crate::test_support::records(&db);
+    let records = coven_database::test_support::records(&db);
     let mut sources = Vec::new();
     for record in &records[records.len() - 2..] {
         for part in &record.parts {

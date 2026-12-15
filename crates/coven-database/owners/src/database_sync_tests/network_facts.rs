@@ -1,6 +1,6 @@
+use crate::test_support::files::{namespaces, open, stage, tables, SCHEMA};
 use crate::test_support::next;
 use crate::test_support::TestStore;
-use crate::write::tests::file_write::{namespaces, open, stage, tables, SCHEMA};
 use coven_database_base::DbError;
 use coven_database_base::Provenance;
 use coven_database_transactions::Migration;

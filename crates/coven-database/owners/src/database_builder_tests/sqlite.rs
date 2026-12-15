@@ -1,7 +1,7 @@
 use crate::test_support::app::AppError;
 use crate::test_support::next;
 use crate::test_support::records;
-use crate::write::tests::{count, sql};
+use crate::test_support::{count, sql};
 use crate::{
     test_support::TestStore,
     test_utils::{notes_migrations, notes_tables},
@@ -224,7 +224,7 @@ async fn native_cycle_deletes_commit_with_enforcement_and_transaction_deferral()
                         .unwrap()
                         .is_empty());
                 });
-                assert_eq!(crate::write::tests::count(&db, "nodes"), 0);
+                assert_eq!(crate::test_support::count(&db, "nodes"), 0);
                 db.close().await.unwrap();
             }
         }
@@ -242,8 +242,8 @@ async fn materialization_takes_out_synced_cycles_with_foreign_keys_on() {
             )
             .await;
             materialize_cycle(&db).unwrap();
-            assert_eq!(crate::write::tests::count(&db, "nodes"), 0, "{action} {timing}");
-            assert_eq!(crate::write::tests::count(&db, "_coven_lost"), 2);
+            assert_eq!(crate::test_support::count(&db, "nodes"), 0, "{action} {timing}");
+            assert_eq!(crate::test_support::count(&db, "_coven_lost"), 2);
             assert_eq!(crate::test_support::records(&db).len(), 1);
             db.inspect_writer(|db, _| {
                 assert!(db.query_row("PRAGMA foreign_keys", [], |r| r.get::<_, bool>(0)).unwrap());
@@ -317,7 +317,7 @@ async fn restoration_trigger_cannot_orphan_unchanged_local_children() {
 }
 
 fn materialize_cycle(db: &crate::StoreDatabase) -> Result<(), DbError> {
-    crate::write::tests::removal::materialize_deleted(
+    crate::test_support::removal::materialize_deleted(
         db,
         "nodes",
         &[CYCLE_FIRST, CYCLE_SECOND],

@@ -1,11 +1,10 @@
-use coven_format::value::Value;
-use coven_merge::Operation;
-
+pub(crate) use crate::test_support::{count, sql};
+pub(crate) use crate::test_support::{notes, NOTES};
 use crate::test_support::{records, TestStore};
 use crate::StoreDatabase;
 use coven_database_base::{DbError, RowIdentity, SyncedTable};
-
-pub(crate) use crate::test_support::{count, notes, sql, NOTES};
+use coven_format::value::Value;
+use coven_merge::Operation;
 
 #[tokio::test]
 async fn an_unknown_circle_refuses_the_whole_local_write() {
@@ -758,45 +757,6 @@ async fn deleted_circles_remove_rows_and_remain_refused_after_reopening() {
 
 #[path = "write_tests/app_policy.rs"]
 pub(crate) mod app_policy;
-
-#[path = "write_tests/author_judgement.rs"]
-pub(crate) mod author_judgement;
-
-#[path = "write_tests/dismissal.rs"]
-pub(crate) mod dismissal;
-
-#[path = "write_tests/execution_capture.rs"]
-pub(crate) mod execution_capture;
-
-#[path = "write_tests/file_write.rs"]
-pub(crate) mod file_write;
-
-#[path = "write_tests/file_write_audiences.rs"]
-mod file_write_audiences;
-
-#[path = "write_tests/file_write_bound.rs"]
-pub(crate) mod file_write_bound;
-
-#[path = "write_tests/file_write_copies.rs"]
-pub(crate) mod file_write_copies;
-
-#[path = "write_tests/file_write_references.rs"]
-pub(crate) mod file_write_references;
-
-#[path = "write_tests/file_write_uploads.rs"]
-pub(crate) mod file_write_uploads;
-
-#[path = "write_tests/inserted_rows.rs"]
-pub(crate) mod inserted_rows;
-
-#[path = "write_tests/local_write.rs"]
-pub(crate) mod local_write;
-
-#[path = "write_tests/queue_write.rs"]
-pub(crate) mod queue_write;
-
-#[path = "write_tests/removal.rs"]
-pub(crate) mod removal;
 
 #[path = "write_tests/transaction_constants.rs"]
 pub(crate) mod transaction_constants;

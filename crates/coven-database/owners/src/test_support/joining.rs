@@ -1,4 +1,5 @@
-//! The admission that registers a test store's device, as the joining write sees it.
+//! The registered device, the member it joined as and the change that registers
+//! it, for the tests of the app's joining write.
 
 use crate::test_support::{member, TestStore};
 use coven_database_base::{DeviceState, Joined, StoreDevice, StoreMember, StoreState};

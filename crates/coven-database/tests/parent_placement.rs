@@ -2,17 +2,20 @@
 //! acts on her row through another reference. Every receiver, his own device
 //! first, places that parent where the write's earlier steps leave it, and
 //! accepts SQLite's action (§9.6, D5).
-use crate::database::tests::sync::judge::{not_owner, receive, verdict};
-use crate::test_support::judging::{deliver, value, Pair, ANA};
-use crate::test_support::records;
-use crate::write::tests::sql;
+
+use coven_database::test_support::judging::{
+    deliver, not_owner, receive, value, verdict, Pair, ANA,
+};
+use coven_database::test_support::{records, sql};
 use coven_database_base::{RowIdentity, SyncedTable};
 use coven_format::snapshot_rows::ChangeVerdict;
 use coven_foundation::id_source::CircleId;
 use coven_merge::Operation;
 
 const TRACK: &str = "00000000-0000-4000-8000-0000000000e1";
+
 const REVIEW: &str = "00000000-0000-4000-8000-0000000000e2";
+
 const ALBUM: &str = "00000000-0000-4000-8000-0000000000e3";
 
 fn circle() -> CircleId {

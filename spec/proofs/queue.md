@@ -59,7 +59,7 @@ depends on. `guard_none_iff` states when the guard keeps a change.
 stays frozen with that cause, and `converted_passed_checks` that a change the
 converter reaches passed every check. The owner policy, the reconstructed
 execution and the dependency edges are inputs, as in the merge package. The
-merge package's `judge_view::tests::receipt_matches_the_model` compares Rust's
+merge package's `receipts_against_the_model::receipt_matches_the_model` compares Rust's
 verdicts with the guard; Rust's received interpretation converts only the
 changes those verdicts keep.
 
@@ -126,7 +126,7 @@ the root and [Axioms.lean](queue/CovenQueue/Axioms.lean) audits the results.
 merge package's authored-source validation.
 `write_sources::tests::authored_sources_differential` compares Rust's actual
 source checks using `COVEN_AUTHORED_LEAN`.
-`migration_receive::tests::conversion_chain_matches_lean` uses
+`migration_receipt::conversion_chain_matches_lean` uses
 `COVEN_CONVERSION_LEAN` to compare `conversionRunner` with actual database
 receipt and migration refusal: additions after a breaking raise, explicit
 drop choices, unchanged values, mismatched declarations with complete rollback,

@@ -6,10 +6,10 @@
 //! stages sharing that file's upload; a circle's file giving a new file in
 //! the store; and the refusal of a file on another device only.
 
-use crate::test_support::records;
-use crate::test_support::TestStore;
-use crate::write::tests::file_write::{complete_uploads, has_record, local_count, owned_paths};
-use crate::FileCandidate;
+use coven_database::test_support::count;
+use coven_database::test_support::files::{complete_uploads, has_record, owned_paths};
+use coven_database::test_support::{records, TestStore};
+use coven_database::FileCandidate;
 use coven_database_base::{DbError, FileColumn, Place, Provenance, RowIdentity, SyncedTable};
 use coven_database_domains::FilePlace;
 use coven_database_transactions::Migration;
@@ -18,6 +18,7 @@ use coven_foundation::id_source::{CircleId, FileId, ObjectId, SequentialIds};
 use std::collections::BTreeSet;
 
 const CIRCLE: &str = "00000000-0000-4000-8000-000000000002";
+
 const SCHEMA: &str =
     "CREATE TABLE photos(id TEXT NOT NULL PRIMARY KEY,file TEXT,audience TEXT NOT NULL);
     CREATE INDEX photos_file ON photos(file);
@@ -27,7 +28,7 @@ const SCHEMA: &str =
 /// A store whose `photos` rows reference a file each, trailing, and whose
 /// `covers` rows a bound one, every row naming its audience, with this
 /// device in `CIRCLE` and one namespace, `files`, of this kind.
-async fn open(store: &TestStore, kind: Provenance) -> crate::StoreDatabase {
+async fn open(store: &TestStore, kind: Provenance) -> coven_database::StoreDatabase {
     let db = store
         .builder(
             vec![
@@ -40,7 +41,7 @@ async fn open(store: &TestStore, kind: Provenance) -> crate::StoreDatabase {
             ],
             vec![Migration::addition(1, "photos", SCHEMA)],
         )
-        .namespaces(crate::write::tests::file_write::namespaces(kind))
+        .namespaces(coven_database::test_support::files::namespaces(kind))
         .open()
         .await
         .unwrap();
@@ -50,7 +51,7 @@ async fn open(store: &TestStore, kind: Provenance) -> crate::StoreDatabase {
 
 /// Row `n` of `table`, in `audience`, naming `file`.
 fn insert(
-    sql: &crate::SqlContext<'_, '_>,
+    sql: &coven_database::SqlContext<'_, '_>,
     table: &str,
     n: u8,
     audience: &str,
@@ -66,7 +67,7 @@ fn insert(
 /// Write a `photos` row `n` in `audience` naming a new file over `from`'s
 /// bytes, returning the new file.
 async fn share_into(
-    db: &crate::StoreDatabase,
+    db: &coven_database::StoreDatabase,
     n: u8,
     audience: &'static str,
     from: FileId,
@@ -81,7 +82,7 @@ async fn share_into(
 }
 
 /// Stage `bytes` for the cloud in a store `photos` row `1` and store them.
-async fn stored(db: &crate::StoreDatabase, bytes: &[u8]) -> FileId {
+async fn stored(db: &coven_database::StoreDatabase, bytes: &[u8]) -> FileId {
     let bytes = bytes.to_vec();
     let file = db
         .staged_write::<_, _, _, _, DbError>(
@@ -97,14 +98,17 @@ async fn stored(db: &crate::StoreDatabase, bytes: &[u8]) -> FileId {
     file
 }
 
-fn record(db: &crate::StoreDatabase, file: FileId) -> coven_database_base::file_table::Record {
+fn record(
+    db: &coven_database::StoreDatabase,
+    file: FileId,
+) -> coven_database_base::file_table::Record {
     db.inspect_writer(|sql, _| coven_database_base::file_table::Record::read(sql, file).unwrap())
         .unwrap()
 }
 
 /// The candidates of this device's own stored bytes nothing local protects.
 async fn unprotected(
-    db: &crate::StoreDatabase,
+    db: &coven_database::StoreDatabase,
     device: coven_foundation::id_source::DeviceId,
 ) -> Vec<ObjectId> {
     db.file_candidates(BTreeSet::from([device]))
@@ -138,7 +142,7 @@ async fn a_circle_row_names_a_store_files_bytes_through_a_new_file_with_no_uploa
     assert_eq!(shared.place, source.place);
     assert_eq!(shared.hash, source.hash);
     assert_eq!(shared.namespace, source.namespace);
-    assert_eq!(local_count(&a, "_coven_file_uploads"), 0, "nothing uploads");
+    assert_eq!(count(&a, "_coven_file_uploads"), 0, "nothing uploads");
     assert_eq!(owned_paths(&a_store).len(), owned);
     for write in records(&a) {
         b.receive(write.into()).await.unwrap();
@@ -183,14 +187,14 @@ async fn identical_bytes_staged_twice_are_two_stored_files() {
         panic!("both are stored");
     };
     assert_ne!(first.object(), second.object());
-    crate::test_support::publish(&db).await.unwrap();
+    coven_database::test_support::publish(&db).await.unwrap();
     db.write(|sql| {
         sql.execute("DELETE FROM photos WHERE id='00000000-0000-4000-8000-000000000001'", [])?;
         Ok(())
     })
     .await
     .unwrap();
-    crate::test_support::publish(&db).await.unwrap();
+    coven_database::test_support::publish(&db).await.unwrap();
     assert!(!has_record(&db, files[0]));
     assert!(has_record(&db, files[1]));
     let candidates = unprotected(&db, store.device()).await;
@@ -200,7 +204,9 @@ async fn identical_bytes_staged_twice_are_two_stored_files() {
 }
 
 /// A user track stored in a store `photos` row `1`, and where it is stored.
-async fn stored_track(db: &crate::StoreDatabase) -> (FileId, coven_database_base::FileLocation) {
+async fn stored_track(
+    db: &coven_database::StoreDatabase,
+) -> (FileId, coven_database_base::FileLocation) {
     let originals = tempfile::tempdir().unwrap();
     let original = originals.path().join("track.flac");
     std::fs::write(&original, b"track").unwrap();
@@ -227,7 +233,7 @@ async fn stored_track(db: &crate::StoreDatabase) -> (FileId, coven_database_base
 /// copy of its bytes and switch the file to it, in a write not yet
 /// published.
 async fn make_device_only(
-    db: &crate::StoreDatabase,
+    db: &coven_database::StoreDatabase,
     track: FileId,
     location: coven_database_base::FileLocation,
 ) {
@@ -238,12 +244,12 @@ async fn make_device_only(
 
 /// Place the track's copy and prepare its switch into one write.
 async fn prepare_device_only(
-    db: &crate::StoreDatabase,
+    db: &coven_database::StoreDatabase,
     track: FileId,
     location: coven_database_base::FileLocation,
     music: &std::path::Path,
-) -> crate::PreparedDeviceOnly {
-    let owner = crate::FileDatabase::new(db.clone());
+) -> coven_database::PreparedDeviceOnly {
+    let owner = coven_database::FileDatabase::new(db.clone());
     let path = music.join("track.flac");
     let reservation = owner
         .record_copies(vec![coven_database_domains::FolderCopy {
@@ -326,10 +332,10 @@ async fn a_failed_device_only_write_releases_its_copy_reservations_together() {
     let second_folder = tempfile::tempdir().unwrap();
     let first = prepare_device_only(&db, file, location.clone(), first_folder.path()).await;
     let second = prepare_device_only(&db, other, location, second_folder.path()).await;
-    let count_placed =
-        crate::test_utils::LiveSql::of("SELECT count(*) FROM coven_device_only_placed", |row| {
-            row.get::<_, i64>(0)
-        });
+    let count_placed = coven_database::test_utils::LiveSql::of(
+        "SELECT count(*) FROM coven_device_only_placed",
+        |row| row.get::<_, i64>(0),
+    );
     let mut placed: coven_database_base::LiveQuery<_, DbError> = db.subscribe(count_placed.one());
     assert_eq!(placed.next_inline().await.unwrap().unwrap(), 2);
     let notices = db.collect_commit_notices();
@@ -362,9 +368,9 @@ async fn making_the_store_file_device_only_leaves_the_circles_stored() {
     let db = open(&store, Provenance::UserProvided).await;
     let (track, location) = stored_track(&db).await;
     let copy = share_into(&db, 2, CIRCLE, track).await;
-    crate::test_support::publish(&db).await.unwrap();
+    coven_database::test_support::publish(&db).await.unwrap();
     make_device_only(&db, track, location.clone()).await;
-    crate::test_support::publish(&db).await.unwrap();
+    coven_database::test_support::publish(&db).await.unwrap();
     assert_eq!(
         record(&db, track).place,
         coven_database_base::file_location::Place::DeviceOnly(store.device())
@@ -394,12 +400,12 @@ async fn a_switch_off_stored_bytes_keeps_them_until_it_is_published() {
     let store = TestStore::new();
     let db = open(&store, Provenance::UserProvided).await;
     let (track, location) = stored_track(&db).await;
-    crate::test_support::publish(&db).await.unwrap();
+    coven_database::test_support::publish(&db).await.unwrap();
     make_device_only(&db, track, location.clone()).await;
     let switch = records(&db).pop().unwrap();
     assert!(switch.parts[0].rows.iter().all(|row| row.old.is_empty()));
     assert!(!unprotected(&db, store.device()).await.contains(&location.object()));
-    crate::test_support::publish(&db).await.unwrap();
+    coven_database::test_support::publish(&db).await.unwrap();
     assert!(unprotected(&db, store.device()).await.contains(&location.object()));
     db.close().await.unwrap();
 }
@@ -417,7 +423,7 @@ async fn stored_bytes_go_only_when_neither_record_names_them() {
     else {
         panic!("the photo is stored");
     };
-    crate::test_support::publish(&db).await.unwrap();
+    coven_database::test_support::publish(&db).await.unwrap();
     let delete = |n: u8| {
         db.write(move |sql| {
             sql.execute(
@@ -428,12 +434,12 @@ async fn stored_bytes_go_only_when_neither_record_names_them() {
         })
     };
     delete(1).await.unwrap();
-    crate::test_support::publish(&db).await.unwrap();
+    coven_database::test_support::publish(&db).await.unwrap();
     assert!(!has_record(&db, photo));
     assert!(has_record(&db, copy));
     assert!(!unprotected(&db, store.device()).await.contains(&location.object()));
     delete(2).await.unwrap();
-    crate::test_support::publish(&db).await.unwrap();
+    coven_database::test_support::publish(&db).await.unwrap();
     assert!(!has_record(&db, copy));
     assert!(unprotected(&db, store.device()).await.contains(&location.object()));
     db.close().await.unwrap();
@@ -515,7 +521,9 @@ async fn a_new_file_over_a_file_on_another_device_only_fails() {
         .await
         .unwrap();
     for write in records(&a) {
-        crate::test_support::publish_through(&a, write.header.position.number).await.unwrap();
+        coven_database::test_support::publish_through(&a, write.header.position.number)
+            .await
+            .unwrap();
         b.receive(write.into()).await.unwrap();
     }
     let error = b
@@ -526,8 +534,8 @@ async fn a_new_file_over_a_file_on_another_device_only_fails() {
         .await
         .unwrap_err();
     assert!(matches!(error, DbError::NotThisDevice { file } if file == track), "{error:?}");
-    assert_eq!(local_count(&b, "photos"), 1);
-    assert_eq!(local_count(&b, "coven_files"), 1);
+    assert_eq!(count(&b, "photos"), 1);
+    assert_eq!(count(&b, "coven_files"), 1);
     assert!(records(&b).is_empty());
     a.close().await.unwrap();
     b.close().await.unwrap();
@@ -564,7 +572,7 @@ async fn a_store_row_names_a_circles_files_bytes_through_a_new_file() {
     assert_eq!(shared.place, source.place);
     assert_eq!(shared.hash, source.hash);
     assert_eq!(shared.namespace, source.namespace);
-    assert_eq!(local_count(&db, "_coven_file_uploads"), 0, "nothing uploads");
+    assert_eq!(count(&db, "_coven_file_uploads"), 0, "nothing uploads");
     assert_eq!(owned_paths(&store).len(), owned);
     db.close().await.unwrap();
 }
@@ -593,7 +601,7 @@ async fn a_new_file_over_a_file_the_same_write_stages_shares_its_upload() {
         })
         .await
         .unwrap();
-    assert_eq!(local_count(&db, "_coven_file_uploads"), 1);
+    assert_eq!(count(&db, "_coven_file_uploads"), 1);
     let write = records(&db).pop().unwrap().header.position.number;
     assert_eq!(
         db.inspect_writer(
@@ -635,7 +643,7 @@ async fn a_new_file_over_a_new_file_over_a_staged_file_shares_its_upload() {
         })
         .await
         .unwrap();
-    assert_eq!(local_count(&db, "_coven_file_uploads"), 1);
+    assert_eq!(count(&db, "_coven_file_uploads"), 1);
     complete_uploads(&db).await;
     let stored = record(&db, photo).place;
     assert!(matches!(stored, coven_database_base::file_location::Place::Cloud(_)));
@@ -663,7 +671,7 @@ async fn a_new_file_over_a_moving_file_joins_its_move() {
         .await
         .unwrap();
     let copy = share_into(&db, 2, CIRCLE, photo).await;
-    let listed = |db: &crate::StoreDatabase| {
+    let listed = |db: &coven_database::StoreDatabase| {
         let db = db.clone();
         async move {
             db.read(|sql| {
@@ -703,16 +711,16 @@ async fn unpinning_one_of_two_records_over_the_same_bytes_removes_the_shared_cop
     let photo = stored(&db, b"photo").await;
     let copy = share_into(&db, 2, CIRCLE, photo).await;
     assert_ne!(copy, photo);
-    let owner = crate::FileDatabase::new(db.clone());
+    let owner = coven_database::FileDatabase::new(db.clone());
     let file = db.file_ref(photo).await.unwrap();
     let name = coven_foundation::files::FileName::new("whole").unwrap();
     let reservation = owner.reserve_cache_file(&file, name).await.unwrap();
     std::fs::write(store.database_path().parent().unwrap().join("cache").join("whole"), b"photo")
         .unwrap();
     owner.commit_pin(owner.prepared_pin(vec![reservation], Vec::new()).unwrap()).await.unwrap();
-    assert_eq!(local_count(&db, "_coven_cache"), 1);
+    assert_eq!(count(&db, "_coven_cache"), 1);
     db.write(move |sql| sql.unpin(&[copy])).await.unwrap();
-    assert_eq!(local_count(&db, "_coven_cache"), 0);
+    assert_eq!(count(&db, "_coven_cache"), 0);
     assert!(!store.database_path().parent().unwrap().join("cache").join("whole").exists());
     db.close().await.unwrap();
 }

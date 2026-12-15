@@ -1,11 +1,12 @@
-use crate::test_support::judging::*;
-use crate::test_support::records;
-use crate::test_support::snapshots::stream;
-use crate::test_support::TestStore;
-use crate::write::tests::{count, sql};
-use crate::StoreDatabase;
-use coven_database_base::DbError;
-use coven_database_base::{RowIdentity, SyncedTable};
+//! A device's own writes against rows other members own (§9.6): foreign-key
+//! actions of an authorized root need no permission of their own, and a direct change
+//! of another member's row refuses the whole transaction.
+
+use coven_database::test_support::judging::{deliver, member, value, Pair, ANA, BEN};
+use coven_database::test_support::snapshots::stream;
+use coven_database::test_support::{count, records, sql, TestStore};
+use coven_database::StoreDatabase;
+use coven_database_base::{DbError, RowIdentity, SyncedTable};
 use coven_database_domains::judging::author_judgement::*;
 use coven_format::loss::AuthorizationFailure;
 use coven_format::snapshot_rows::ChangeVerdict;
@@ -153,9 +154,9 @@ async fn only_the_owner_dismisses_a_removed_row() {
 #[tokio::test]
 #[ignore = "requires COVEN_MERGE_LEAN; scripts/check.sh supplies the merge runner"]
 async fn local_admission_matches_the_model() {
-    use crate::test_support::lean::run_lean;
-    use crate::write::tests::execution_capture::classified;
-    use crate::write::tests::execution_capture::lean::effects;
+    use coven_database::test_support::judging::classified;
+    use coven_database::test_support::lean_effects::effects;
+    use coven_database_base::lean_test_utils::run_lean;
     let runner = std::env::var_os("COVEN_MERGE_LEAN").expect("built mergeRunner");
     let cases = [
         ("DELETE FROM tracks WHERE id='t'", true),
@@ -578,10 +579,10 @@ async fn a_trigger_making_a_cascades_exact_effect_commits_as_receivers_admit_it(
 /// from the action, as an invalid foreign-key effect (§9.6).
 #[tokio::test]
 async fn actions_on_rows_nobody_owns_match_with_generated_columns() {
-    use crate::database::tests::sync::judge::{
+    use coven_database::test_support::judging::{
         album_kept, generated_tables, verdict, ALBUM_GONE, GENERATED,
     };
-    use crate::test_support::store_row;
+    use coven_database::test_support::store_row;
     for statement in ALBUM_GONE {
         let pair = Pair::with(generated_tables(false), GENERATED).await;
         sql(
@@ -614,8 +615,8 @@ async fn actions_on_rows_nobody_owns_match_with_generated_columns() {
 /// the tables (§9.6).
 #[tokio::test]
 async fn a_derived_change_the_schema_doesnt_make_refuses_the_authors_write() {
-    use crate::database::tests::sync::judge::{album_kept, generated_tables, GENERATED};
-    use crate::test_support::store_row;
+    use coven_database::test_support::judging::{album_kept, generated_tables, GENERATED};
+    use coven_database::test_support::store_row;
     let pair = Pair::with(generated_tables(false), GENERATED).await;
     sql(
         &pair.ben,
@@ -649,9 +650,12 @@ async fn a_derived_change_the_schema_doesnt_make_refuses_the_authors_write() {
 /// reading back whole records staged from it: it keeps only their kept forms.
 #[tokio::test]
 async fn the_author_judges_its_write_without_reading_it_back() {
-    let store = crate::test_support::TestStore::new();
-    let db = store.schema(crate::write::tests::notes(), crate::write::tests::NOTES).await.unwrap();
-    crate::write::tests::sql(
+    let store = coven_database::test_support::TestStore::new();
+    let db = store
+        .schema(coven_database::test_support::notes(), coven_database::test_support::NOTES)
+        .await
+        .unwrap();
+    coven_database::test_support::sql(
         &db,
         "INSERT INTO notes VALUES('00000000-0000-4000-8000-000000000001','title','body')",
     )
@@ -678,8 +682,8 @@ async fn the_author_judges_its_write_without_reading_it_back() {
 /// name one either: no write sets a generated cell to be its source.
 #[tokio::test]
 async fn a_record_naming_a_generated_column_is_refused() {
-    use crate::database::tests::sync::judge::{generated_tables, GENERATED};
-    use crate::test_support::store_row;
+    use coven_database::test_support::judging::{generated_tables, GENERATED};
+    use coven_database::test_support::store_row;
     use coven_format::value::Value;
     use coven_format::write::WriteRecord;
     use coven_merge::{ColumnValue, Operation};

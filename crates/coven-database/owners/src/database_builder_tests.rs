@@ -340,9 +340,6 @@ async fn a_setting_sqlite_cannot_hold_fails_the_open() {
 #[path = "database_builder_tests/app_host_tables.rs"]
 pub(crate) mod app_host_tables;
 
-#[path = "database_builder_tests/audience_database.rs"]
-pub(crate) mod audience_database;
-
 #[path = "database_builder_tests/declaration.rs"]
 pub(crate) mod declaration;
 
@@ -354,21 +351,6 @@ pub(crate) mod internal_schema;
 
 #[path = "database_builder_tests/internal_schema_views.rs"]
 pub(crate) mod internal_schema_views;
-
-#[path = "database_builder_tests/migration.rs"]
-pub(crate) mod migration;
-
-#[path = "database_builder_tests/migration_files.rs"]
-pub(crate) mod migration_files;
-
-#[path = "database_builder_tests/migration_hidden.rs"]
-pub(crate) mod migration_hidden;
-
-#[path = "database_builder_tests/migration_run.rs"]
-pub(crate) mod migration_run;
-
-#[path = "database_builder_tests/migration_state.rs"]
-pub(crate) mod migration_state;
 
 #[path = "database_builder_tests/open_step.rs"]
 pub(crate) mod open_step;
@@ -390,9 +372,6 @@ pub(crate) mod schema_collation;
 
 #[path = "database_builder_tests/schema_local_children.rs"]
 pub(crate) mod schema_local_children;
-
-#[path = "database_builder_tests/schema_preparation.rs"]
-pub(crate) mod schema_preparation;
 
 #[path = "database_builder_tests/sqlite.rs"]
 pub(crate) mod sqlite;

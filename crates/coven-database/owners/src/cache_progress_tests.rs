@@ -1,6 +1,6 @@
 use super::*;
+use crate::test_support::files::{complete_uploads, open, stage};
 use crate::test_support::TestStore;
-use crate::write::tests::file_write::{complete_uploads, open, stage};
 use coven_database_base::Provenance;
 
 /// A file still queued here is whole on this device: pin progress counts

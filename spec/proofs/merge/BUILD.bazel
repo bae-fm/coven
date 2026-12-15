@@ -72,20 +72,27 @@ lean_differential_test(
     variable = "COVEN_MERGE_LEAN",
 )
 
-# coven-database-owners's tests against mergeRunner.
-lean_differential_test(
-    name = "coven-database-owners_mergeRunner",
-    cases = [
-        "database::builder::tests::migration_hidden::freeze_differential_histories",
-        "database::builder::tests::migration_hidden::freeze_differential_agreement",
-        "write::tests::execution_capture::lean::captured_actions_are_the_models_consequences",
-        "write::tests::author_judgement::local_admission_matches_the_model",
-        "database::sync::tests::judge_view::receipt_matches_the_model",
-        "database::sync::tests::judge_view::cascade_delete_old_matches_the_model",
-        "database::sync::tests::judge_view::classification_matches_the_model",
-    ],
-    package = "crates/coven-database/owners",
-    runner = ":mergeRunner",
-    tests = "//crates/coven-database/owners:unit_tests",
-    variable = "COVEN_MERGE_LEAN",
-)
+# coven-database's integration tests against mergeRunner, one for each test file.
+[
+    lean_differential_test(
+        name = "coven-database_%s_mergeRunner" % file,
+        cases = cases,
+        package = "crates/coven-database",
+        runner = ":mergeRunner",
+        tests = "//crates/coven-database:test_%s" % file,
+        variable = "COVEN_MERGE_LEAN",
+    )
+    for file, cases in {
+        "execution_capture": ["captured_actions_are_the_models_consequences"],
+        "migration_hidden_rows": [
+            "freeze_differential_histories",
+            "freeze_differential_agreement",
+        ],
+        "owned_rows_written_locally": ["local_admission_matches_the_model"],
+        "receipts_against_the_model": [
+            "receipt_matches_the_model",
+            "cascade_delete_old_matches_the_model",
+            "classification_matches_the_model",
+        ],
+    }.items()
+]

@@ -216,3 +216,110 @@ required-features = ["test-utils"]
 name = "snapshot_metadata"
 required-features = ["test-utils"]
 
+[[test]]
+name = "removal_rules"
+required-features = ["test-utils"]
+
+[[test]]
+name = "dismissal_of_lost_values"
+required-features = ["test-utils"]
+
+[[test]]
+name = "inserted_rows_evaluation"
+required-features = ["test-utils"]
+
+[[test]]
+name = "execution_capture"
+required-features = ["test-utils"]
+
+[[test]]
+name = "write_application"
+required-features = ["test-utils"]
+
+[[test]]
+name = "owned_rows_written_locally"
+required-features = ["test-utils"]
+
+[[test]]
+name = "owned_rows_received"
+required-features = ["test-utils"]
+
+[[test]]
+name = "parent_placement"
+required-features = ["test-utils"]
+
+[[test]]
+name = "receipts_against_the_model"
+required-features = ["test-utils"]
+
+[[test]]
+name = "file_writes"
+required-features = ["test-utils"]
+
+[[test]]
+name = "file_audiences"
+required-features = ["test-utils"]
+
+[[test]]
+name = "bound_file_references"
+required-features = ["test-utils"]
+
+[[test]]
+name = "file_copies"
+required-features = ["test-utils"]
+
+[[test]]
+name = "file_reference_deletion"
+required-features = ["test-utils"]
+
+[[test]]
+name = "device_only_files"
+required-features = ["test-utils"]
+
+[[test]]
+name = "local_write_cost"
+required-features = ["test-utils"]
+
+[[test]]
+name = "queue_limit"
+required-features = ["test-utils"]
+
+[[test]]
+name = "joining_write"
+required-features = ["test-utils"]
+
+[[test]]
+name = "migration_declarations"
+required-features = ["test-utils"]
+
+[[test]]
+name = "migration_files"
+required-features = ["test-utils"]
+
+[[test]]
+name = "migration_hidden_rows"
+required-features = ["test-utils"]
+
+[[test]]
+name = "migration_runs"
+required-features = ["test-utils"]
+
+[[test]]
+name = "migration_state"
+required-features = ["test-utils"]
+
+[[test]]
+name = "audience_databases"
+required-features = ["test-utils"]
+
+[[test]]
+name = "schema_preparation"
+required-features = ["test-utils"]
+
+[[test]]
+name = "migration_receipt"
+required-features = ["test-utils"]
+
+[[test]]
+name = "raise_capture"
+required-features = ["test-utils"]

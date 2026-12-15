@@ -4,11 +4,10 @@
 //! rows are already frozen by an earlier breaking migration; schema drops
 //! preserve them while `migration_state::freeze` freezes affected cell losses.
 
-use crate::database::tests::builder::migration_state::{circle_id, migration_insert};
-use crate::test_support::lean::{run_lean, Generator};
-use crate::test_support::records;
-use crate::test_support::TestStore;
-use crate::StoreDatabase;
+use coven_database::test_support::lean::{run_lean, Generator};
+use coven_database::test_support::migrations::{circle_id, migration_insert};
+use coven_database::test_support::{records, TestStore};
+use coven_database::StoreDatabase;
 use coven_database_base::{RowIdentity, SyncedTable};
 use coven_database_transactions::Migration;
 use coven_format::loss::{Loss, LossCause, LossValues};
@@ -274,7 +273,7 @@ async fn losses(history: &FreezeHistory) -> Vec<Vec<Loss>> {
         a.receive(write.into()).await.unwrap();
     }
     if !history.circle_rows.is_empty() {
-        crate::test_support::delete_circle(&a, circle_id()).await.unwrap();
+        coven_database::test_support::delete_circle(&a, circle_id()).await.unwrap();
     }
     a.close().await.unwrap();
     b.close().await.unwrap();

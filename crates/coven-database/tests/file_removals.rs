@@ -1,8 +1,7 @@
 //! Removing files: what a write, a release or a cleanup leaves of a file's bytes and records.
 use coven_database::test_support::app::AppError;
-use coven_database::test_support::files::{
-    local_count, namespaces, open, owned_paths, stage, tables, SCHEMA,
-};
+use coven_database::test_support::count;
+use coven_database::test_support::files::{namespaces, open, owned_paths, stage, tables, SCHEMA};
 use coven_database::test_support::TestStore;
 use coven_database::*;
 use coven_foundation::clock::HANG_GUARD;
@@ -34,9 +33,9 @@ async fn failed_deletions_remain_recorded_until_a_write_or_open_retries_them() {
         db.test_past_every_reset().await;
         // Later writes still commit and return their results.
         assert_eq!(db.write(|_| Ok(7)).await.unwrap(), 7);
-        assert_eq!(local_count(&db, "files"), 1);
-        assert_eq!(local_count(&db, "_coven_device_files"), 0);
-        assert_eq!(local_count(&db, "_coven_file_removals"), 1);
+        assert_eq!(count(&db, "files"), 1);
+        assert_eq!(count(&db, "_coven_device_files"), 0);
+        assert_eq!(count(&db, "_coven_file_removals"), 1);
         if reopen {
             db.close().await.unwrap();
             let error = store
@@ -63,7 +62,7 @@ async fn failed_deletions_remain_recorded_until_a_write_or_open_retries_them() {
             db.write(|_| Ok(())).await.unwrap();
             db
         };
-        assert_eq!(local_count(&db, "_coven_file_removals"), 0);
+        assert_eq!(count(&db, "_coven_file_removals"), 0);
         assert!(owned_paths(&store).is_empty());
         db.close().await.unwrap();
     }
@@ -79,11 +78,11 @@ async fn deleting_a_pending_record_can_fail_without_losing_the_retry() {
     });
     complete(&db).await.unwrap();
     db.test_past_every_reset().await;
-    assert_eq!(local_count(&db, "_coven_file_removals"), 1);
+    assert_eq!(count(&db, "_coven_file_removals"), 1);
     assert!(owned_paths(&store).is_empty());
     db.inspect_writer(|sql, _| sql.batch("DROP TRIGGER _coven_fail_cleanup").unwrap());
     db.write(|_| Ok(())).await.unwrap();
-    assert_eq!(local_count(&db, "_coven_file_removals"), 0);
+    assert_eq!(count(&db, "_coven_file_removals"), 0);
     db.close().await.unwrap();
 }
 
@@ -126,7 +125,7 @@ fn process_crashes_keep_every_unclaimed_file_recorded_and_reopen_removes_it() {
         raw.execute_batch("DROP TRIGGER IF EXISTS _coven_crash").unwrap();
         drop(raw);
         let db = runtime.block_on(open(&store, Provenance::AppProvided));
-        assert_eq!(local_count(&db, "_coven_file_removals"), 0);
+        assert_eq!(count(&db, "_coven_file_removals"), 0);
         assert_eq!(owned_paths(&store).len(), usize::from(attached));
         if attached {
             assert_eq!(std::fs::read(&original).unwrap(), b"original");
@@ -257,7 +256,7 @@ async fn a_downloaded_reference_change_keeps_the_queued_copy_until_upload() {
     assert!(!coven_database::test_support::files::has_record(&db, file));
     // No file waits for the upload, which still owns its source.
     assert!(FileDatabase::new(db.clone()).uploads().await.unwrap().is_empty());
-    assert_eq!(local_count(&db, "_coven_file_uploads"), 1);
+    assert_eq!(count(&db, "_coven_file_uploads"), 1);
     assert_eq!(owned_paths(&store).len(), 1);
     assert!(FileDatabase::new(db.clone())
         .open_upload_source(&upload, LeasePlace::for_test().await)
@@ -268,8 +267,8 @@ async fn a_downloaded_reference_change_keeps_the_queued_copy_until_upload() {
     complete(&db).await.unwrap();
     assert_eq!(coven_database::test_support::records(&db).len(), writes);
     db.test_past_every_reset().await;
-    assert_eq!(local_count(&db, "_coven_device_files"), 0);
-    assert_eq!(local_count(&db, "_coven_file_removals"), 0);
+    assert_eq!(count(&db, "_coven_device_files"), 0);
+    assert_eq!(count(&db, "_coven_file_removals"), 0);
     assert!(owned_paths(&store).is_empty());
     db.close().await.unwrap();
     peer.close().await.unwrap();
@@ -297,7 +296,7 @@ async fn a_reused_id_cannot_claim_or_delete_a_kept_file() {
     ));
     assert_eq!(std::fs::read(original).unwrap(), b"original");
     assert_eq!(file_size(&db), 8);
-    assert_eq!(local_count(&db, "_coven_file_removals"), 0);
+    assert_eq!(count(&db, "_coven_file_removals"), 0);
     db.close().await.unwrap();
 }
 
@@ -321,12 +320,12 @@ async fn a_failed_write_keeps_its_error_when_pending_deletion_also_fails() {
     assert!(
         matches!(error, DbError::FileCleanup {write: Err(error), failures} if matches!(*error, DbError::StoreClosed) && matches!(failures.as_slice(), [DbError::Sqlite(_)]))
     );
-    assert_eq!(local_count(&db, "files"), 0);
-    assert_eq!(local_count(&db, "_coven_file_removals"), 1);
+    assert_eq!(count(&db, "files"), 0);
+    assert_eq!(count(&db, "_coven_file_removals"), 1);
     assert!(std::fs::read_dir(directory).unwrap().next().is_none());
     db.inspect_writer(|sql, _| sql.batch("DROP TRIGGER _coven_fail_cleanup").unwrap());
     db.write(|_| Ok(())).await.unwrap();
-    assert_eq!(local_count(&db, "_coven_file_removals"), 0);
+    assert_eq!(count(&db, "_coven_file_removals"), 0);
     db.close().await.unwrap();
 }
 
@@ -383,7 +382,7 @@ async fn a_failed_rollback_cannot_release_bytes_using_uncommitted_records() {
     db.close().await.unwrap();
     let db = open(&store, Provenance::AppProvided).await;
     assert_eq!(file_size(&db), 8);
-    assert_eq!(local_count(&db, "_coven_file_removals"), 0);
+    assert_eq!(count(&db, "_coven_file_removals"), 0);
     db.close().await.unwrap();
 }
 
@@ -418,8 +417,8 @@ async fn a_stalled_file_removal_holds_back_no_app_write() {
         }
     });
     tokio::task::spawn_blocking(move || stalled.recv_timeout(HANG_GUARD).unwrap()).await.unwrap();
-    assert_eq!(local_count(&db, "_coven_device_files"), 0);
-    assert_eq!(local_count(&db, "_coven_file_removals"), 1);
+    assert_eq!(count(&db, "_coven_device_files"), 0);
+    assert_eq!(count(&db, "_coven_file_removals"), 1);
     let written = tokio::time::timeout(
         HANG_GUARD,
         db.write(|sql| {
@@ -433,7 +432,7 @@ async fn a_stalled_file_removal_holds_back_no_app_write() {
     release.send(()).unwrap();
     written.expect("an app write waited for a stalled file removal").unwrap();
     completing.await.unwrap().unwrap();
-    assert_eq!(local_count(&db, "_coven_file_removals"), 0);
+    assert_eq!(count(&db, "_coven_file_removals"), 0);
     assert!(owned_paths(&store).is_empty());
     db.close().await.unwrap();
 }
@@ -459,8 +458,8 @@ async fn a_referenced_path_cannot_be_recorded_for_removal() {
         })
     });
     assert!(cached.is_err(), "{cached:?}");
-    assert_eq!(local_count(&db, "_coven_file_removals"), 0);
-    assert_eq!(local_count(&db, "_coven_cache"), 0);
+    assert_eq!(count(&db, "_coven_file_removals"), 0);
+    assert_eq!(count(&db, "_coven_cache"), 0);
     assert_eq!(std::fs::read(path).unwrap(), b"original");
     db.close().await.unwrap();
 }

@@ -1,6 +1,6 @@
-use crate::test_support::records;
-use crate::test_support::TestStore;
-use crate::write::tests::{count, notes, sql, NOTES};
+//! The queue's size limit reserves key ids without reserving ciphertext.
+
+use coven_database::test_support::{count, notes, records, sql, TestStore, NOTES};
 
 #[tokio::test]
 async fn the_queue_limit_reserves_key_ids_without_reserving_ciphertext() {
@@ -30,9 +30,9 @@ async fn the_queue_limit_reserves_key_ids_without_reserving_ciphertext() {
     assert!(sealed > limit);
     db.inspect_writer(|db, _| db.set_value_limit(limit as i32));
     sql(&db, INSERT).await.unwrap();
-    crate::test_support::upload::attempt(&db, 17).await.unwrap();
+    coven_database::test_support::upload::attempt(&db, 17).await.unwrap();
     assert_eq!(records(&db)[0].parts, record.parts);
-    assert!(crate::test_support::upload::selected(&db).await.1.is_some());
+    assert!(coven_database::test_support::upload::selected(&db).await.1.is_some());
     db.inspect_writer(|db, _| db.set_value_limit(old));
     db.close().await.unwrap();
     source.close().await.unwrap();

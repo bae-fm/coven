@@ -1,7 +1,7 @@
 use crate::database::file_database::{cache, tests::stored, FileDatabase};
+use crate::test_support::files::open;
 use crate::test_support::TestStore;
 use crate::test_utils::LiveSql;
-use crate::write::tests::file_write::open;
 use crate::NamespaceBytes;
 use coven_database_base::{DbError, LiveQuery, Provenance};
 use coven_foundation::files::FileName;
@@ -111,7 +111,7 @@ fn copy_bytes() -> LiveSql<i64> {
 /// (§17.11).
 #[tokio::test]
 async fn a_kept_copy_counts_until_it_is_released() {
-    use crate::write::tests::file_write::{complete_uploads, owned_paths, stage};
+    use crate::test_support::files::{complete_uploads, owned_paths, stage};
     let store = TestStore::new();
     let db = open(&store, Provenance::AppProvided).await;
     let mut copies: LiveQuery<_, DbError> =

@@ -1,5 +1,5 @@
+use crate::test_support::count;
 use crate::test_support::TestStore;
-use crate::write::tests::count;
 use coven_database_base::SyncedTable;
 
 /// A local write reads what it can't change once, not once a row: the
@@ -14,7 +14,7 @@ async fn a_write_reads_its_constants_once() {
         )
         .await
         .unwrap();
-    crate::write::tests::sql(
+    crate::test_support::sql(
         &db,
         "WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<50)
          INSERT INTO notes SELECT 'note ' || i, 'title', 'body' FROM n",
@@ -69,7 +69,7 @@ async fn a_read_reads_the_schema_cookie_once() {
         )
         .await
         .unwrap();
-    crate::write::tests::sql(&db, "INSERT INTO notes VALUES('note','title','body')").await.unwrap();
+    crate::test_support::sql(&db, "INSERT INTO notes VALUES('note','title','body')").await.unwrap();
     let counter = crate::test_utils::WorkCounter::new();
     db.test_track_work(counter.clone()).await.unwrap();
     let titles = db
@@ -137,7 +137,7 @@ async fn applying_a_write_reads_its_constants_once() {
     const NOTES: &str = "CREATE TABLE notes(id TEXT NOT NULL PRIMARY KEY, title TEXT, body TEXT)";
     let a = author.schema(tables(), NOTES).await.unwrap();
     let b = receiver.schema(tables(), NOTES).await.unwrap();
-    crate::write::tests::sql(
+    crate::test_support::sql(
         &a,
         "WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<50)
          INSERT INTO notes SELECT 'note ' || i, 'title', 'body' FROM n",

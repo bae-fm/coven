@@ -3,7 +3,7 @@
 //! queries and readers run. The measurements run explicitly, in the release
 //! profile, as scenarios of `scripts/perf.sh`.
 
-use crate::test_support::TestStore;
+use coven_database::test_support::TestStore;
 use coven_database_base::{DbError, RowIdentity, SqliteSettings, SyncedTable, WalAutocheckpoint};
 use sqlive::triggered_inserts::SCHEMA as TRIGGERED;
 use std::time::Duration;
@@ -93,7 +93,7 @@ async fn a_triggered_statements_cost() {
         ("triggered_miss/plain_preparing_each", fresh_miss),
         ("triggered_miss/plain_cached", cached_miss),
     ] {
-        crate::test_utils::report_time(metric, time);
+        coven_database::test_utils::report_time(metric, time);
     }
     eprintln!(
         "insert per statement: coven {coven:?}; plain SQLite preparing each {fresh:?}, from its cache {cached:?}"
@@ -146,34 +146,36 @@ async fn local_table_writes_against_plain_sqlite() {
             .await
             .unwrap();
         let mut live: coven_database_base::LiveQuery<_, DbError> = db.subscribe(
-            crate::test_utils::LiveSql::of("SELECT count(*) FROM queue", |r| r.get::<_, i64>(0))
-                .one(),
+            coven_database::test_utils::LiveSql::of("SELECT count(*) FROM queue", |r| {
+                r.get::<_, i64>(0)
+            })
+            .one(),
         );
         assert_eq!(live.next_inline().await.expect("the live query answers").unwrap(), 0);
         let insert: &'static str = Box::leak(fill(rows).into_boxed_str());
         let started = std::time::Instant::now();
-        crate::write::tests::sql(&db, insert).await.unwrap();
+        coven_database::test_support::sql(&db, insert).await.unwrap();
         let coven_insert = started.elapsed();
         assert_eq!(
             live.next_inline().await.expect("the live query answers").unwrap(),
             i64::from(rows)
         );
         let started = std::time::Instant::now();
-        crate::write::tests::sql(&db, "DELETE FROM queue").await.unwrap();
+        coven_database::test_support::sql(&db, "DELETE FROM queue").await.unwrap();
         let coven_delete = started.elapsed();
         assert_eq!(live.next_inline().await.expect("the live query answers").unwrap(), 0);
         drop(live);
         let mut narrow: coven_database_base::LiveQuery<_, DbError> =
-            db.subscribe(crate::test_utils::LiveSql::of(
+            db.subscribe(coven_database::test_utils::LiveSql::of(
                 "SELECT position FROM queue WHERE track = 'none'",
                 |r| r.get::<_, i64>(0),
             ));
         assert!(narrow.next_inline().await.expect("the live query answers").unwrap().is_empty());
         let started = std::time::Instant::now();
-        crate::write::tests::sql(&db, insert).await.unwrap();
+        coven_database::test_support::sql(&db, insert).await.unwrap();
         let narrowed_insert = started.elapsed();
         let started = std::time::Instant::now();
-        crate::write::tests::sql(&db, "DELETE FROM queue").await.unwrap();
+        coven_database::test_support::sql(&db, "DELETE FROM queue").await.unwrap();
         let narrowed_delete = started.elapsed();
         // Past the bound, the write keeps only that the table changed.
         assert_eq!(narrow.is_marked_for_rerun(), rows as usize > sqlive::ROWS_PER_TABLE);
@@ -186,7 +188,10 @@ async fn local_table_writes_against_plain_sqlite() {
             ("narrowed_delete", narrowed_delete),
             ("plain_delete", plain_delete),
         ] {
-            crate::test_utils::report_time(&format!("local_table_{rows}_rows/{metric}"), time);
+            coven_database::test_utils::report_time(
+                &format!("local_table_{rows}_rows/{metric}"),
+                time,
+            );
         }
         eprintln!(
             "{rows} rows: insert {coven_insert:?} through coven, {narrowed_insert:?} narrowed, {plain_insert:?} plain; delete {coven_delete:?} through coven, {narrowed_delete:?} narrowed, {plain_delete:?} plain"
@@ -235,7 +240,7 @@ async fn timed_writes(
     };
     let size = || std::fs::metadata(&wal).map_or(0, |m| m.len());
     const WHOLE: &str = "SELECT count(*),sum(length(body)) FROM blobs";
-    let read = |sql: crate::SqlReadContext<'_>| -> Result<(i64, Option<i64>), DbError> {
+    let read = |sql: coven_database::SqlReadContext<'_>| -> Result<(i64, Option<i64>), DbError> {
         Ok(sql.query_row(WHOLE, [], |r| Ok((r.get(0)?, r.get(1)?)))?)
     };
     let reader = match reading {
@@ -245,7 +250,7 @@ async fn timed_writes(
                 Ok((r.get::<_, i64>(0)?, r.get::<_, Option<i64>>(1)?))
             };
             let mut query: coven_database_base::LiveQuery<_, DbError> =
-                db.subscribe(crate::test_utils::LiveSql::of(WHOLE, whole).one());
+                db.subscribe(coven_database::test_utils::LiveSql::of(WHOLE, whole).one());
             Some(tokio::spawn(async move { while let Some(Ok(_)) = query.next_inline().await {} }))
         }
         Reading::Unpaused => {
@@ -292,13 +297,13 @@ async fn commits_under_a_rerunning_live_query_cost() {
         for reading in [Reading::None, Reading::LiveQuery, Reading::Unpaused] {
             let (elapsed, largest, ended) = timed_writes(2000, reading, settings.clone()).await;
             let metric = format!("commits/{name}/{reading:?}");
-            crate::test_utils::report_time(&format!("{metric}/elapsed"), elapsed);
-            crate::test_utils::report_cost(
+            coven_database::test_utils::report_time(&format!("{metric}/elapsed"), elapsed);
+            coven_database::test_utils::report_cost(
                 &format!("{metric}/wal_largest_kb"),
                 (largest / 1024) as f64,
                 "count",
             );
-            crate::test_utils::report_cost(
+            coven_database::test_utils::report_cost(
                 &format!("{metric}/wal_end_kb"),
                 (ended / 1024) as f64,
                 "count",

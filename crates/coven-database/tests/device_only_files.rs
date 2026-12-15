@@ -2,9 +2,9 @@
 //! is uploaded, and this device keeps their bytes by file, the user's
 //! original or coven's copy, while their records exist.
 
-use crate::test_support::records;
-use crate::test_support::TestStore;
-use crate::write::tests::file_write::{has_record, local_count, open, owned_paths};
+use coven_database::test_support::count;
+use coven_database::test_support::files::{has_record, open, owned_paths};
+use coven_database::test_support::{records, TestStore};
 use coven_database_base::{DbError, Place, Provenance};
 use coven_database_domains::{FilePlace, LocalFileError};
 use coven_foundation::files::{FileLease, LeasePlace};
@@ -13,7 +13,7 @@ use std::time::Duration;
 
 /// Stage `source` in the `files` namespace for row `7`.
 async fn stage_row(
-    db: &crate::StoreDatabase,
+    db: &coven_database::StoreDatabase,
     stage: impl FnOnce(&mut coven_database_base::WriteBatch<'_>) -> FileId + Send + 'static,
 ) -> FileId {
     db.staged_write::<_, _, _, _, DbError>(
@@ -29,7 +29,7 @@ async fn stage_row(
 
 /// Stage a user's original as row 7's file, in one write.
 async fn original_row(
-    db: &crate::StoreDatabase,
+    db: &coven_database::StoreDatabase,
     original: coven_database_base::PreparedUserFile,
     place: coven_database_base::Place,
 ) -> FileId {
@@ -42,7 +42,10 @@ async fn original_row(
     .unwrap()
 }
 
-async fn read_local(db: &crate::StoreDatabase, file: FileId) -> Result<Vec<u8>, LocalFileError> {
+async fn read_local(
+    db: &coven_database::StoreDatabase,
+    file: FileId,
+) -> Result<Vec<u8>, LocalFileError> {
     let reference = db.file_ref(file).await.unwrap();
     let coven_database_domains::Located::Here(stream) =
         db.open_local_file(&reference, LeasePlace::for_test().await).await?
@@ -126,8 +129,8 @@ async fn an_app_file_staged_on_this_device_only_keeps_coven_copy_and_uploads_not
     let file =
         stage_row(&a, |batch| batch.put_file("files", b"local bytes".to_vec(), Place::DeviceOnly))
             .await;
-    assert_eq!(local_count(&a, "_coven_file_uploads"), 0);
-    assert_eq!(local_count(&a, "_coven_device_files"), 1);
+    assert_eq!(count(&a, "_coven_file_uploads"), 0);
+    assert_eq!(count(&a, "_coven_device_files"), 1);
     assert_eq!(owned_paths(&a_store).len(), 1);
     let device = a_store.device();
     assert_eq!(a.file_ref(file).await.unwrap().place(), FilePlace::DeviceOnly { device });
@@ -153,9 +156,9 @@ async fn an_app_file_staged_on_this_device_only_keeps_coven_copy_and_uploads_not
     .unwrap();
     assert!(!has_record(&a, file));
     // A reset may still bring the record back, and needs the copy (§17.11).
-    assert_eq!(local_count(&a, "_coven_device_files"), 1);
+    assert_eq!(count(&a, "_coven_device_files"), 1);
     a.test_past_every_reset().await;
-    assert_eq!(local_count(&a, "_coven_device_files"), 0);
+    assert_eq!(count(&a, "_coven_device_files"), 0);
     assert!(owned_paths(&a_store).is_empty());
     a.close().await.unwrap();
     b.close().await.unwrap();
@@ -179,7 +182,7 @@ async fn an_original_staged_on_this_device_only_is_read_from_disk() {
     .await
     .unwrap();
     let file = original_row(&db, prepared, coven_database_base::Place::DeviceOnly).await;
-    assert_eq!(local_count(&db, "_coven_file_uploads"), 0);
+    assert_eq!(count(&db, "_coven_file_uploads"), 0);
     let (modified_seconds, modified_nanos) = coven_database_base::unix_seconds_and_nanos(
         std::fs::metadata(original.path()).unwrap().modified().unwrap(),
     );
@@ -229,8 +232,8 @@ async fn an_original_staged_on_this_device_only_is_read_from_disk() {
     .unwrap();
     assert!(!has_record(&db, file));
     db.test_past_every_reset().await;
-    assert_eq!(local_count(&db, "_coven_user_files"), 0);
-    assert_eq!(local_count(&db, "_coven_user_chunks"), 0);
+    assert_eq!(count(&db, "_coven_user_files"), 0);
+    assert_eq!(count(&db, "_coven_user_chunks"), 0);
     assert_eq!(std::fs::read(original.path()).unwrap(), b"edited original!!");
     db.close().await.unwrap();
 }
@@ -288,7 +291,7 @@ async fn staging_an_original_on_this_device_only_records_its_hashes() {
     assert_eq!(content, hash(&bytes));
     assert_eq!(chunks, bytes.chunks(chunk).map(hash).collect::<Vec<_>>());
     assert_eq!(record, None);
-    assert_eq!(local_count(&db, "_coven_file_uploads"), 0);
+    assert_eq!(count(&db, "_coven_file_uploads"), 0);
     db.close().await.unwrap();
 }
 
@@ -462,7 +465,7 @@ const CIRCLE: &str = "00000000-0000-4000-8000-000000000002";
 
 /// A store whose `photos` rows each reference one file and name their
 /// audience, with this device in `CIRCLE`.
-async fn photos(store: &TestStore) -> crate::StoreDatabase {
+async fn photos(store: &TestStore) -> coven_database::StoreDatabase {
     use coven_database_base::{FileColumn, RowIdentity, SyncedTable};
     use coven_database_transactions::Migration;
     let declaration = SyncedTable::new("photos", RowIdentity::IndependentUuid)
@@ -471,7 +474,7 @@ async fn photos(store: &TestStore) -> crate::StoreDatabase {
     let schema = "CREATE TABLE photos(id TEXT NOT NULL PRIMARY KEY,file TEXT,audience TEXT NOT NULL); CREATE INDEX photos_file ON photos(file)";
     let db = store
         .builder(vec![declaration], vec![Migration::addition(1, "photos", schema)])
-        .namespaces(crate::write::tests::file_write::namespaces(Provenance::AppProvided))
+        .namespaces(coven_database::test_support::files::namespaces(Provenance::AppProvided))
         .open()
         .await
         .unwrap();
@@ -482,13 +485,13 @@ async fn photos(store: &TestStore) -> crate::StoreDatabase {
     db
 }
 
-async fn photo_file(db: &crate::StoreDatabase) -> FileId {
+async fn photo_file(db: &coven_database::StoreDatabase) -> FileId {
     db.read(|sql| Ok::<_, DbError>(sql.query_row("SELECT file FROM photos", [], |r| r.get(0))?))
         .await
         .unwrap()
 }
 
-async fn move_to_circle(db: &crate::StoreDatabase) {
+async fn move_to_circle(db: &coven_database::StoreDatabase) {
     db.write(move |sql| {
         sql.execute("UPDATE photos SET audience=?1", [CIRCLE])?;
         Ok(())
@@ -526,7 +529,7 @@ async fn a_moved_rows_device_only_file_shares_coven_copy() {
         db.file_ref(after).await.unwrap().place(),
         FilePlace::DeviceOnly { device: store.device() }
     );
-    assert_eq!(local_count(&db, "_coven_file_uploads"), 0);
+    assert_eq!(count(&db, "_coven_file_uploads"), 0);
     assert_eq!(owned_paths(&store).len(), 1);
     assert_eq!(read_local(&db, after).await.unwrap(), b"photo");
     db.close().await.unwrap();
@@ -557,7 +560,9 @@ async fn a_move_of_a_file_on_another_device_only_fails() {
         .await
         .unwrap();
     for record in records(&a) {
-        crate::test_support::publish_through(&a, record.header.position.number).await.unwrap();
+        coven_database::test_support::publish_through(&a, record.header.position.number)
+            .await
+            .unwrap();
         b.receive(record.into()).await.unwrap();
     }
     let error = b
@@ -619,7 +624,7 @@ async fn a_row_moved_out_of_a_circle_shares_coven_copy() {
         db.file_ref(after).await.unwrap().place(),
         FilePlace::DeviceOnly { device: store.device() }
     );
-    assert_eq!(local_count(&db, "_coven_file_uploads"), 0);
+    assert_eq!(count(&db, "_coven_file_uploads"), 0);
     assert_eq!(owned_paths(&store).len(), 1);
     assert_eq!(read_local(&db, after).await.unwrap(), b"photo");
     db.close().await.unwrap();
@@ -637,11 +642,13 @@ async fn a_removed_devices_files_stay_on_it() {
     let file =
         stage_row(&a, |batch| batch.put_file("files", b"on a".to_vec(), Place::DeviceOnly)).await;
     for record in records(&a) {
-        crate::test_support::publish_through(&a, record.header.position.number).await.unwrap();
+        coven_database::test_support::publish_through(&a, record.header.position.number)
+            .await
+            .unwrap();
         b.receive(record.into()).await.unwrap();
     }
     let device = a_store.device();
-    crate::test_support::remove_device(&b, device).await;
+    coven_database::test_support::remove_device(&b, device).await;
     assert!(has_record(&b, file));
     assert_eq!(b.file_ref(file).await.unwrap().place(), FilePlace::DeviceOnly { device });
     let referenced: Option<FileId> = b
@@ -740,6 +747,6 @@ async fn files_queued_together_each_keep_their_own_upload() {
         moves.insert(upload_move);
     }
     assert_eq!(moves.len(), 1, "the write's trailing files are one move");
-    assert_eq!(local_count(&db, "_coven_file_uploads"), sizes.len() as i64);
+    assert_eq!(count(&db, "_coven_file_uploads"), sizes.len() as i64);
     db.close().await.unwrap();
 }

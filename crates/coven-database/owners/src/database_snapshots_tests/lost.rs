@@ -5,7 +5,7 @@ mod dropped_schema {
     use crate::test_support::records;
     use crate::test_support::snapshots::assert_loaded_losses;
     use crate::test_support::TestStore;
-    use crate::write::tests::{count, sql};
+    use crate::test_support::{count, sql};
     use crate::StoreDatabase;
     use coven_database_base::{Lost, Replacement, RowIdentity};
     use coven_database_base::{LostValue, SyncedTable};
@@ -270,9 +270,7 @@ mod dropped_schema {
     /// Migration freezes deleted-circle values with their original columns.
     #[tokio::test]
     async fn a_hidden_rows_dropped_column_is_kept_in_a_frozen_whole_row_loss() {
-        use crate::database::tests::builder::migration_state::{
-            circle_row, circle_schema, circle_tables,
-        };
+        use crate::test_support::migrations::{circle_row, circle_schema, circle_tables};
         let store = TestStore::new();
         let db = store.schema(circle_tables(), circle_schema(true)).await.unwrap();
         let row = circle_row();

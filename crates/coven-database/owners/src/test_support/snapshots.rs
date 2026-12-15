@@ -14,7 +14,7 @@ use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 
 #[derive(Default)]
-pub struct Oracle(BTreeMap<WriteId, AppliedWrite>);
+pub struct Oracle(pub BTreeMap<WriteId, AppliedWrite>);
 impl WriteOracle for Oracle {
     type Error = coven_format::Error;
     fn timestamp(&self, id: WriteId) -> Result<Option<Timestamp>, coven_format::Error> {

@@ -215,7 +215,7 @@ async fn coven_key_encodes_a_rows_key_and_an_index_can_hold_it() {
 /// stored (§17.2, E4).
 #[tokio::test]
 async fn coven_files_holds_each_record_beside_the_apps_rows() {
-    use crate::write::tests::file_write::{complete_uploads, open, stage};
+    use crate::test_support::files::{complete_uploads, open, stage};
     use coven_database_base::Provenance;
     let store = TestStore::new();
     let db = open(&store, Provenance::AppProvided).await;
@@ -265,7 +265,7 @@ async fn a_malformed_key_reads_as_damage() {
 /// reference it do, so the app can find its own files in the queue (E4).
 #[tokio::test]
 async fn coven_uploads_names_each_queued_file() {
-    use crate::write::tests::file_write::{open, stage};
+    use crate::test_support::files::{open, stage};
     use coven_database_base::Provenance;
     use coven_foundation::id_source::FileId;
     let store = TestStore::new();
@@ -290,7 +290,7 @@ async fn coven_uploads_names_each_queued_file() {
 /// summed over an album, is SQL (E4).
 #[tokio::test]
 async fn coven_uploads_gives_each_files_confirmed_bytes() {
-    use crate::write::tests::file_write::{open, stage};
+    use crate::test_support::files::{open, stage};
     use crate::FileDatabase;
     use coven_crypto::SecretBytes;
     use coven_database_base::Provenance;
@@ -336,7 +336,7 @@ async fn coven_uploads_gives_each_files_confirmed_bytes() {
 /// the write.
 #[tokio::test]
 async fn coven_upload_pause_says_whether_uploads_are_paused() {
-    use crate::write::tests::file_write::open;
+    use crate::test_support::files::open;
     use coven_database_base::Provenance;
     let store = TestStore::new();
     let db = open(&store, Provenance::AppProvided).await;
@@ -389,7 +389,7 @@ async fn stage_row(db: &crate::StoreDatabase, id: &'static str, bytes: &[u8]) {
 /// release's file does (§4).
 #[tokio::test]
 async fn a_read_of_one_releases_uploads_ignores_another_releases_upload() {
-    use crate::write::tests::file_write::open;
+    use crate::test_support::files::open;
     use coven_database_base::Provenance;
     let store = TestStore::new();
     let db = open(&store, Provenance::AppProvided).await;
@@ -417,7 +417,7 @@ async fn a_read_of_one_releases_uploads_ignores_another_releases_upload() {
 /// (§4).
 #[tokio::test]
 async fn a_write_commits_beside_a_read_of_a_view_joining_covens_tables() {
-    use crate::write::tests::file_write::open;
+    use crate::test_support::files::open;
     use coven_database_base::Provenance;
     let store = TestStore::new();
     let db = open(&store, Provenance::AppProvided).await;
@@ -438,7 +438,7 @@ async fn a_write_commits_beside_a_read_of_a_view_joining_covens_tables() {
 /// that shows the network doesn't run again as the network changes (§4).
 #[tokio::test]
 async fn a_read_of_one_releases_transfers_ignores_another_releases_transfers() {
-    use crate::write::tests::file_write::open;
+    use crate::test_support::files::open;
     use coven_database_base::Provenance;
     let store = TestStore::new();
     let db = open(&store, Provenance::AppProvided).await;
@@ -502,7 +502,7 @@ async fn a_read_of_one_releases_transfers_ignores_another_releases_transfers() {
     drop(sending);
     assert_eq!(crate::test_support::next(&mut release).await, (false, false));
     // A pin downloads stored files.
-    crate::write::tests::file_write::complete_uploads(&db).await;
+    crate::test_support::files::complete_uploads(&db).await;
     let mut pinning: coven_database_base::LiveQuery<_, DbError> =
         db.subscribe(crate::test_utils::LiveSql::of(
             "SELECT d.file FROM files AS f JOIN coven_downloading AS d ON d.file=f.file
@@ -547,7 +547,7 @@ async fn a_read_only_handle_reads_every_readable_table_and_view() {
 /// read finds each as the build found it (§4).
 #[tokio::test]
 async fn a_store_finds_what_a_build_found_in_every_readable_table_and_view() {
-    use crate::write::tests::file_write::{namespaces, tables, SCHEMA};
+    use crate::test_support::files::{namespaces, tables, SCHEMA};
     use coven_database_base::Provenance;
     let probe = build_probe();
     let store = TestStore::new();

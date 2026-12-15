@@ -1,18 +1,17 @@
 use super::*;
 use crate::database::circle_rebuild::tests::{garden, rebuild_folder, reload_into};
-use crate::database::tests::snapshots::raise_capture::connect;
+use crate::test_support::migrations::connect;
 use crate::test_support::snapshots::SnapshotFrames;
 use crate::test_support::TestStore;
 use coven_database_base::{OldWrites, RowIdentity, SyncedTable};
 use coven_database_transactions::Migration;
-use coven_foundation::files::StoreDirAccess;
-use coven_foundation::id_source::SequentialIds;
-use coven_merge::Audience;
-
 use coven_format::snapshot::SnapshotRecord;
 use coven_format::value::Value;
 use coven_format::write::{RowChange, WriteDisposition, WriteHeader, WritePart, WriteRecord};
+use coven_foundation::files::StoreDirAccess;
+use coven_foundation::id_source::SequentialIds;
 use coven_foundation::id_source::{DeviceId, KeyId};
+use coven_merge::Audience;
 
 const FILLED_V1: &str = "CREATE TABLE notes(id TEXT NOT NULL PRIMARY KEY, title TEXT NOT NULL); CREATE TABLE pins(id TEXT NOT NULL PRIMARY KEY, audience TEXT NOT NULL, title TEXT NOT NULL, note TEXT NOT NULL)";
 

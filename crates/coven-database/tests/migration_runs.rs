@@ -1,14 +1,16 @@
-use crate::test_support::records;
-use crate::test_support::TestStore;
-use crate::write::tests::{count, notes, sql};
-use crate::StoreDatabase;
+//! What a migration run does to rows, their deletions and their unique constraints:
+//! hidden rows deleted at their generation, frozen old names, and renamed unique
+//! constraints.
+
+use coven_database::test_support::{count, notes, records, sql, TestStore};
+use coven_database::StoreDatabase;
 use coven_database_base::{RowIdentity, SyncedTable};
 use coven_database_transactions::Migration;
 use coven_format::write::WriteDisposition;
 use std::collections::BTreeMap;
 
 fn setters(db: &StoreDatabase, table: &str, key: &str) -> BTreeMap<String, u64> {
-    let key = crate::test_support::text_key(key);
+    let key = coven_database::test_support::text_key(key);
     db.inspect_writer(|db, _| db.query("SELECT c.column_name,w.number FROM _coven_cells v JOIN _coven_columns c ON c.id=v.column_id JOIN _coven_writes w ON w.id=v.write_id JOIN _coven_rows r ON r.id=v.row_id WHERE r.table_name=?1 AND r.key=?2 ORDER BY c.column_name", sqlive::rusqlite::params![table,key], |r| Ok((r.get(0)?, coven_database_base::write_encoding::counter(r.get(1)?)?))).unwrap().into_iter().collect())
 }
 
@@ -236,7 +238,7 @@ fn downloaded_update(
     original.header.position = id;
     original.header.timestamp = Timestamp::new(after.milliseconds() + 1, 0, id.device).unwrap();
     original.header.read_through = past.number;
-    let key = crate::test_support::text_key(key);
+    let key = coven_database::test_support::text_key(key);
     original.parts[0].rows.retain(|row| row.row.key == key);
     assert_eq!(original.parts[0].rows.len(), 1);
     let row = &mut original.parts[0].rows[0];

@@ -1,5 +1,6 @@
+use crate::test_support::count;
+use crate::test_support::files::{complete_uploads, namespaces, stage, tables};
 use crate::test_support::{database_error, TestStore};
-use crate::write::tests::file_write::{complete_uploads, local_count, namespaces, stage, tables};
 use crate::FileDatabase;
 use coven_database_base::sqlite::StoreSql;
 use coven_database_base::{DbError, Provenance, SchemaError};
@@ -81,7 +82,7 @@ async fn a_local_trigger_follows_each_pin_as_it_changes() {
     assert!(agrees(&db));
     let writes = pins.runs().writes();
     let id = file.id();
-    assert_eq!(local_count(&db, "_coven_cache"), 1);
+    assert_eq!(count(&db, "_coven_cache"), 1);
     db.write(|sql| sql.set_cache_budget("files", 0)).await.unwrap();
     db.write(move |sql| {
         sql.execute("UPDATE files SET title='kept elsewhere' WHERE id='7'", [])?;
@@ -103,8 +104,8 @@ async fn a_local_trigger_follows_each_pin_as_it_changes() {
     assert!(pins.next_inline().await.unwrap().unwrap().is_empty());
     assert_eq!(pins.runs().writes(), writes + 1);
     assert!(agrees(&db));
-    assert_eq!(local_count(&db, "_coven_cache"), 0);
-    assert_eq!(local_count(&db, "_coven_file_removals"), 0);
+    assert_eq!(count(&db, "_coven_cache"), 0);
+    assert_eq!(count(&db, "_coven_file_removals"), 0);
     let title = db
         .read(|sql| {
             Ok::<_, DbError>(
@@ -134,7 +135,7 @@ async fn an_eviction_goes_with_its_write() {
         })
         .await;
     assert!(matches!(failed, Err(DbError::Invariant { .. })));
-    assert_eq!(local_count(&db, "_coven_cache"), 1);
+    assert_eq!(count(&db, "_coven_cache"), 1);
     db.write(move |sql| {
         sql.execute("UPDATE files SET title='not kept' WHERE id='7'", [])?;
         sql.evict_file(id)?;
@@ -146,8 +147,8 @@ async fn an_eviction_goes_with_its_write() {
     })
     .await
     .unwrap();
-    assert_eq!(local_count(&db, "_coven_cache"), 0);
-    assert_eq!(local_count(&db, "_coven_file_removals"), 0);
+    assert_eq!(count(&db, "_coven_cache"), 0);
+    assert_eq!(count(&db, "_coven_file_removals"), 0);
     assert_eq!(db.files_pinned(vec![id]).await.unwrap(), vec![Some(false)]);
     assert!(agrees(&db));
     db.close().await.unwrap();

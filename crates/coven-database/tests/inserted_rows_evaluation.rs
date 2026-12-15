@@ -2,11 +2,9 @@
 //! can't see could take them out (§9.3). Each test compares the device that
 //! made the write with a device that receives it and judges every row in full.
 
-use crate::test_support::judging::{deliver, Pair};
-use crate::test_support::records;
-use crate::test_support::TestStore;
-use crate::write::tests::count;
-use crate::StoreDatabase;
+use coven_database::test_support::judging::{deliver, Pair};
+use coven_database::test_support::{count, records, TestStore};
+use coven_database::StoreDatabase;
 use coven_database_base::{ApplyOutcome, OldWrites, RowIdentity, SyncedTable};
 use coven_database_transactions::Migration;
 use coven_foundation::id_source::{CircleId, SequentialIds};
@@ -14,7 +12,9 @@ use coven_merge::{Audience, Rule};
 use std::collections::BTreeSet;
 
 const GIFTS: CircleId = CircleId(uuid::Uuid::from_u128(10));
+
 const K: &str = "00000000-0000-4000-8000-00000000000a";
+
 const M: &str = "00000000-0000-4000-8000-00000000000b";
 
 /// Run `statements` as one write.
@@ -224,7 +224,7 @@ const LIBRARY: &str = "CREATE TABLE albums(id TEXT NOT NULL PRIMARY KEY,
 
 /// A library holding album `a`, its release `r` and tracks `t1` and `t2`,
 /// counting what its removal views evaluate.
-async fn library() -> (StoreDatabase, TestStore, crate::test_utils::WorkCounter) {
+async fn library() -> (StoreDatabase, TestStore, coven_database::test_utils::WorkCounter) {
     let store = TestStore::new();
     let tables = ["albums", "releases", "tracks"]
         .into_iter()
@@ -239,7 +239,7 @@ async fn library() -> (StoreDatabase, TestStore, crate::test_utils::WorkCounter)
             .into(),
     )
     .await;
-    let counter = crate::test_utils::WorkCounter::new();
+    let counter = coven_database::test_utils::WorkCounter::new();
     db.test_track_work(counter.clone()).await.unwrap();
     (db, store, counter)
 }

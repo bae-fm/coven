@@ -1,25 +1,23 @@
-use std::collections::BTreeSet;
+//! Rows that removal rules take out of the store and bring back: uniqueness claims,
+//! checks, foreign keys and triggers decide which row a write or a received change
+//! removes, and the removal record keeps the removed row's values.
 
+use coven_database::test_support::removal::{
+    deleting_entry, hidden_plan_note, losses, materialize_deleted, table,
+};
+use coven_database::test_support::{count, records, sql, TestStore};
+use coven_database::StoreDatabase;
+use coven_database_base::{RowIdentity, SyncedTable};
 use coven_format::value::Value;
 use coven_merge::{ForeignKey, Operation, Rule};
-
-use crate::test_support::losses::{hidden_plan_note, losses};
-use crate::test_support::records;
-use crate::test_support::TestStore;
-use crate::write::tests::{count, sql};
-use crate::StoreDatabase;
-use coven_database_base::{RowIdentity, SyncedTable};
-
-fn table(name: &str) -> SyncedTable {
-    SyncedTable::new(name, RowIdentity::SharedKey)
-}
+use std::collections::BTreeSet;
 
 #[tokio::test]
 async fn readding_a_removed_shared_key_updates_every_column_and_clears_its_check() {
     let store = TestStore::new();
     let db = store.schema(vec![table("ranges")], "CREATE TABLE ranges(id TEXT NOT NULL PRIMARY KEY, start INT, end INT, CONSTRAINT ordered CHECK(start <= end))").await.unwrap();
     sql(&db, "INSERT INTO ranges VALUES('urgent',5,12)").await.unwrap();
-    crate::test_support::remote_update(
+    coven_database::test_support::remote_update(
         &db,
         "ranges",
         "urgent",
@@ -47,7 +45,7 @@ async fn readding_a_removed_row_without_its_removal_record_is_a_damaged_database
     let store = TestStore::new();
     let db = store.schema(vec![table("ranges")], "CREATE TABLE ranges(id TEXT NOT NULL PRIMARY KEY, start INT, end INT, CONSTRAINT ordered CHECK(start <= end))").await.unwrap();
     sql(&db, "INSERT INTO ranges VALUES('urgent',5,12)").await.unwrap();
-    crate::test_support::remote_update(
+    coven_database::test_support::remote_update(
         &db,
         "ranges",
         "urgent",
@@ -73,7 +71,7 @@ async fn deleting_groceries_winner_returns_note_46_and_its_link() {
         .await
         .unwrap();
 
-    crate::test_support::remote_update(
+    coven_database::test_support::remote_update(
         &db,
         "notes",
         "46",
@@ -127,7 +125,7 @@ async fn deleted_note_43_nulls_link_6_but_takes_out_stale_children() {
             records(&db)[0].parts[0].rows.iter().find(|r| r.row.table == "notes").unwrap().clone();
         deletion.change.generation = 1;
         deletion.change.operation = Operation::Delete;
-        crate::test_support::remote_write(&db, deletion).await;
+        coven_database::test_support::remote_write(&db, deletion).await;
         sql(&db, "DELETE FROM notes").await.unwrap();
         assert_eq!(count(&db, "links"), i64::from(restored), "{action}");
         if restored {
@@ -235,7 +233,7 @@ async fn every_final_check_and_foreign_key_reason_is_retained() {
     sql(&db, "INSERT INTO lists VALUES('Work'); INSERT INTO todos VALUES('7','Work',5,12)")
         .await
         .unwrap();
-    crate::test_support::remote_update(
+    coven_database::test_support::remote_update(
         &db,
         "todos",
         "7",
@@ -259,8 +257,13 @@ async fn checks_keep_sqlite_affinity_and_quoted_expressions() {
     let store = TestStore::new();
     let db = store.schema(vec![table("ranges")], "CREATE TABLE ranges(id TEXT NOT NULL PRIMARY KEY, start TEXT, end TEXT, CONSTRAINT \"numeric test\" CHECK(CAST(ranges.start AS REAL) <= CAST(end AS REAL) + 0.25), CHECK(start < '9'))").await.unwrap();
     sql(&db, "INSERT INTO ranges VALUES('7','10','12')").await.unwrap();
-    crate::test_support::remote_update(&db, "ranges", "7", &[("end", Value::Text("8".into()))])
-        .await;
+    coven_database::test_support::remote_update(
+        &db,
+        "ranges",
+        "7",
+        &[("end", Value::Text("8".into()))],
+    )
+    .await;
     sql(&db, "SELECT 1").await.unwrap();
     assert_eq!(losses(&db)[0].2, BTreeSet::from([Rule::Check("numeric test".into())]));
     db.close().await.unwrap();
@@ -272,15 +275,15 @@ async fn expression_and_partial_unique_claims_use_sqlite_equality() {
     let db = store.schema(vec![table("notes")], "CREATE TABLE notes(id TEXT NOT NULL PRIMARY KEY,title TEXT,folder TEXT,active INTEGER,ignored INTEGER); CREATE UNIQUE INDEX claimed ON notes(lower(title) DESC,folder COLLATE BINARY) WHERE active=1").await.unwrap();
     sql(&db, "INSERT INTO notes VALUES('45','Groceries','Work',1,0)").await.unwrap();
     sql(&db, "INSERT INTO notes VALUES('46','Shopping','Work',1,0); INSERT INTO notes VALUES('47',NULL,'Work',1,0)").await.unwrap();
-    let before = crate::test_support::contents(&db);
+    let before = coven_database::test_support::contents(&db);
     let error = sql(&db, "UPDATE notes SET title='GROCERIES' WHERE id='46'").await.unwrap_err();
     assert!(
         matches!(error, coven_database_base::DbError::Sqlite(sqlive::rusqlite::Error::SqliteFailure(e, _))
         if e.extended_code == sqlive::rusqlite::ffi::SQLITE_CONSTRAINT_UNIQUE),
         "{error:?}"
     );
-    assert_eq!(crate::test_support::contents(&db), before);
-    crate::test_support::remote_update(
+    assert_eq!(coven_database::test_support::contents(&db), before);
+    coven_database::test_support::remote_update(
         &db,
         "notes",
         "46",
@@ -310,7 +313,7 @@ async fn an_expression_over_a_folded_column_claims_by_bytes_like_its_index() {
     let store = TestStore::new();
     let db = store.schema(vec![table("notes")], "CREATE TABLE notes(id TEXT NOT NULL PRIMARY KEY,title TEXT COLLATE NOCASE,edited INTEGER); CREATE UNIQUE INDEX titled ON notes(+title)").await.unwrap();
     sql(&db, "INSERT INTO notes VALUES('45','Groceries',0),('46','Shopping',0)").await.unwrap();
-    crate::test_support::remote_update(
+    coven_database::test_support::remote_update(
         &db,
         "notes",
         "46",
@@ -329,7 +332,7 @@ async fn restoration_skips_shared_triggers_and_runs_local_triggers() {
     let db = store.schema(vec![table("notes").shared_trigger("edited")], "CREATE TABLE notes(id TEXT NOT NULL PRIMARY KEY,title TEXT UNIQUE,edited INT); CREATE TRIGGER edited AFTER INSERT ON notes WHEN NOT coven_applying() BEGIN UPDATE notes SET edited=edited+1 WHERE id=new.id; END; CREATE TABLE counts(n INT NOT NULL PRIMARY KEY); INSERT INTO counts VALUES(0); CREATE TRIGGER counted_insert AFTER INSERT ON notes BEGIN UPDATE counts SET n=n+1; END; CREATE TRIGGER counted_delete AFTER DELETE ON notes BEGIN UPDATE counts SET n=n-1; END;").await.unwrap();
     sql(&db, "INSERT INTO notes VALUES('45','Groceries',0)").await.unwrap();
     sql(&db, "INSERT INTO notes VALUES('46','Shopping',0)").await.unwrap();
-    crate::test_support::remote_update(
+    coven_database::test_support::remote_update(
         &db,
         "notes",
         "46",
@@ -379,20 +382,20 @@ async fn materialization_and_loss_failures_roll_back_the_entire_write() {
         )
         .await
         .unwrap();
-        crate::test_support::remote_update(
+        coven_database::test_support::remote_update(
             &db,
             "notes",
             "46",
             &[("title", Value::Text("Groceries".into()))],
         )
         .await;
-        let before = crate::test_support::contents(&db);
+        let before = coven_database::test_support::contents(&db);
         db.inspect_writer(|db, _| db.fail_at("_coven_fail", point, "materialization failed"));
         assert!(
             matches!(sql(&db, statement).await, Err(coven_database_base::DbError::Sqlite(_))),
             "{point}"
         );
-        assert_eq!(crate::test_support::contents(&db), before, "{point}");
+        assert_eq!(coven_database::test_support::contents(&db), before, "{point}");
         db.inspect_writer(|db, _| db.batch("DROP TRIGGER _coven_fail").unwrap());
         db.close().await.unwrap();
     }
@@ -427,7 +430,7 @@ async fn a_trigger_cannot_silently_ignore_a_required_restoration() {
     let db = store.schema(vec![table("notes")], "CREATE TABLE notes(id TEXT NOT NULL PRIMARY KEY,title TEXT UNIQUE); CREATE TRIGGER refuse_restore BEFORE INSERT ON notes WHEN coven_applying() BEGIN SELECT RAISE(IGNORE); END;").await.unwrap();
     sql(&db, "INSERT INTO notes VALUES('45','Groceries')").await.unwrap();
     sql(&db, "INSERT INTO notes VALUES('46','Shopping')").await.unwrap();
-    crate::test_support::remote_update(
+    coven_database::test_support::remote_update(
         &db,
         "notes",
         "46",
@@ -460,7 +463,7 @@ async fn moving_note_42_also_moves_its_removed_attachments() {
     )
     .await
     .unwrap();
-    crate::test_support::remote_update(
+    coven_database::test_support::remote_update(
         &db,
         "attachments",
         "00000000-0000-4000-8000-000000000008",
@@ -521,7 +524,7 @@ async fn store_wins_one_key_and_circles_use_their_generation_start() {
         let Operation::Insert(columns) = &mut other_row.change.operation else { panic!("insert") };
         columns.get_mut("audience").unwrap().value = Value::Text(other.into());
         columns.get_mut("title").unwrap().value = Value::Text("Other".into());
-        crate::test_support::remote_write(&db, other_row).await;
+        coven_database::test_support::remote_write(&db, other_row).await;
         let winner: String = db.inspect_writer(|db, _| {
             db.query_row("SELECT audience FROM notes", [], |r| r.get(0)).unwrap()
         });
@@ -587,7 +590,7 @@ async fn the_earlier_slot_decides_between_circles_rows_not_the_timestamp() {
     let Operation::Insert(columns) = &mut other_row.change.operation else { panic!("insert") };
     columns.get_mut("audience").unwrap().value = Value::Text(BEN.into());
     columns.get_mut("title").unwrap().value = Value::Text("Ben".into());
-    crate::test_support::remote_write_stamped_earlier(&db, other_row).await;
+    coven_database::test_support::remote_write_stamped_earlier(&db, other_row).await;
     let shown: String = db.inspect_writer(|db, _| {
         db.query_row("SELECT audience FROM notes", [], |r| r.get(0)).unwrap()
     });
@@ -688,7 +691,7 @@ async fn unique_constraint_identity_preserves_repeated_columns() {
     let db=store.schema(vec![table("notes")],"CREATE TABLE notes(id TEXT NOT NULL PRIMARY KEY,title TEXT,edited INT,UNIQUE(title,title))").await.unwrap();
     sql(&db, "INSERT INTO notes VALUES('45','Groceries',0)").await.unwrap();
     sql(&db, "INSERT INTO notes VALUES('46','Shopping',0)").await.unwrap();
-    crate::test_support::remote_update(
+    coven_database::test_support::remote_update(
         &db,
         "notes",
         "46",
@@ -706,7 +709,7 @@ async fn unique_indexes_with_the_same_columns_keep_each_claim() {
     let db=store.schema(vec![table("notes")],"CREATE TABLE notes(id TEXT NOT NULL PRIMARY KEY,title TEXT,parent TEXT REFERENCES notes(id),edited INT); CREATE UNIQUE INDEX whole_title ON notes(lower(title)); CREATE UNIQUE INDEX initial ON notes(lower(substr(title,1,1)))").await.unwrap();
     sql(&db, "INSERT INTO notes VALUES('45','alpha',NULL,0)").await.unwrap();
     sql(&db, "INSERT INTO notes VALUES('46','beta','45',0)").await.unwrap();
-    crate::test_support::remote_update(
+    coven_database::test_support::remote_update(
         &db,
         "notes",
         "46",
@@ -728,10 +731,10 @@ async fn a_constant_unique_index_keeps_its_expression_term() {
     let db=store.schema(vec![table("notes")],"CREATE TABLE notes(id TEXT NOT NULL PRIMARY KEY); CREATE UNIQUE INDEX one_note ON notes((1))").await.unwrap();
     sql(&db, "INSERT INTO notes VALUES('45')").await.unwrap();
     let mut second = records(&db)[0].parts[0].rows[0].clone();
-    second.row.key = crate::test_support::text_key("46");
+    second.row.key = coven_database::test_support::text_key("46");
     let Operation::Insert(columns) = &mut second.change.operation else { panic!("insert") };
     columns.get_mut("id").unwrap().value = Value::Text("46".into());
-    crate::test_support::remote_write(&db, second).await;
+    coven_database::test_support::remote_write(&db, second).await;
 
     assert_eq!(count(&db, "notes"), 1);
     assert_eq!(
@@ -749,62 +752,13 @@ async fn references_to_mutable_nonkey_columns_are_refused() {
     let fixture = TestStore::new();
     let schema = "CREATE TABLE parents(id TEXT NOT NULL PRIMARY KEY,code TEXT UNIQUE); CREATE TABLE children(id TEXT NOT NULL PRIMARY KEY,parent TEXT REFERENCES parents(code) ON UPDATE CASCADE)";
     let result = fixture.schema(vec![table("parents"), table("children")], schema).await;
-    let error =
-        crate::test_support::database_error(result.err().expect("mutable parent key refused"));
+    let error = coven_database::test_support::database_error(
+        result.err().expect("mutable parent key refused"),
+    );
     assert!(
         matches!(error, coven_database_base::DbError::Schema(coven_database_base::SchemaError::ForeignKeyNotPrimaryKey { table, key })
         if table == "children" && key == "(\"parent\") REFERENCES \"parents\" (\"code\")")
     );
-}
-
-pub(crate) fn materialize_deleted(
-    db: &crate::StoreDatabase,
-    table: &str,
-    keys: &[&str],
-    circle: coven_foundation::id_source::CircleId,
-) -> Result<(), coven_database_base::DbError> {
-    db.inspect_writer_schema(|db, call, schema| {
-        db.transaction(|db| {
-            db.batch("PRAGMA defer_foreign_keys=ON")?;
-            let app = coven_database_base::write_rows::AppView::after(db, schema);
-            let store = coven_database_domains::merge::merge_store::MergeStore::new(db, call, &app);
-            let updates = std::collections::BTreeMap::new();
-            let deleted = [(circle, deleting_entry())].into();
-            let view = coven_database_domains::history::removal_view::DatabaseRemovalView::new(
-                db, call, &store, schema, &app, &updates, &deleted, None,
-            )?;
-            let rows = keys.iter().map(|key| coven_merge::RowId {
-                table: table.into(),
-                key: crate::test_support::text_key(key),
-                audience: coven_merge::Audience::Circle(circle),
-            });
-            let result = match coven_merge::recompute(&view, &view, rows) {
-                Ok(result) => result,
-                Err(coven_database_domains::history::removal_view::RemovalFailure::Database(
-                    error,
-                )) => return Err(error),
-                Err(coven_database_domains::history::removal_view::RemovalFailure::Merge(
-                    error,
-                )) => {
-                    panic!("database removal view: {error}")
-                }
-            };
-            coven_database_domains::apply::removal::materialize(
-                db,
-                call,
-                schema,
-                &app,
-                &view,
-                &result,
-                &std::collections::BTreeMap::new(),
-            )
-        })
-    })
-}
-
-/// A competing title hides the child while its parent remains writable.
-fn deleting_entry() -> coven_database_base::Slot {
-    coven_merge::slot(1)
 }
 
 /// Nodes with unique names under parent nodes, and a local log of each
@@ -850,7 +804,7 @@ fn arrivals(db: &StoreDatabase) -> Vec<(String, String, bool)> {
 async fn a_child_arrives_before_its_parent_when_the_parent_takes_a_value_given_up_for_it() {
     let (ana, ben, _stores) = two_devices(NODES).await;
     sql(&ana, "INSERT INTO nodes VALUES('a','x',NULL)").await.unwrap();
-    crate::test_support::judging::deliver(&ana, &ben).await;
+    coven_database::test_support::judging::deliver(&ana, &ben).await;
     sql(
         &ana,
         "UPDATE nodes SET name='y' WHERE id='a';
@@ -860,7 +814,7 @@ async fn a_child_arrives_before_its_parent_when_the_parent_takes_a_value_given_u
     )
     .await
     .unwrap();
-    crate::test_support::judging::deliver(&ana, &ben).await;
+    coven_database::test_support::judging::deliver(&ana, &ben).await;
 
     let seen = |kind: &str, id: &str, parent_here| (kind.to_string(), id.to_string(), parent_here);
     assert_eq!(

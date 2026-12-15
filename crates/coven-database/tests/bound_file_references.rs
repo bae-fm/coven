@@ -1,9 +1,8 @@
 //! Bound references at commit (§17.4): what a write setting one may name,
 //! and the write its file's upload holds.
-use crate::{test_support::TestStore, write::tests::records, *};
-use coven_database_base::*;
-use coven_database_domains::*;
-use coven_database_transactions::*;
+
+use coven_database::test_support::{records, TestStore};
+use coven_database::*;
 use coven_foundation::id_source::FileId;
 
 const SCHEMA: &str = "CREATE TABLE covers(id TEXT NOT NULL PRIMARY KEY,file TEXT);
@@ -123,7 +122,7 @@ async fn a_bound_reference_to_a_file_no_bound_upload_stores_fails_the_write() {
         Err(DbError::DeviceOnly { file }) if file == photo
     ));
     // Once stored, any write may bind it.
-    crate::write::tests::file_write::complete_uploads(&db).await;
+    coven_database::test_support::files::complete_uploads(&db).await;
     point(&db, "covers", "1", photo).await.unwrap();
     assert!(holds(&db).is_empty());
     db.close().await.unwrap();
@@ -170,7 +169,7 @@ async fn a_bound_upload_holds_its_write_and_every_later_one_until_it_is_stored()
     assert_eq!(holds(&db).iter().filter(|(_, h)| h.is_some()).count(), 1);
     assert_eq!(db.sendable_through().await.unwrap(), Some(before));
     // The completion stores the cover and lifts the hold in one write.
-    crate::write::tests::file_write::complete_uploads(&db).await;
+    coven_database::test_support::files::complete_uploads(&db).await;
     let newest = *waiting(&db).last().unwrap();
     assert!(newest > held);
     assert_eq!(db.sendable_through().await.unwrap(), Some(newest));
@@ -193,7 +192,7 @@ async fn a_held_write_whose_file_a_later_write_drops_goes_with_that_write() {
     })
     .await
     .unwrap();
-    assert!(!crate::write::tests::file_write::has_record(&db, cover));
+    assert!(!coven_database::test_support::files::has_record(&db, cover));
     let newest = *waiting(&db).last().unwrap();
     assert_eq!(db.sendable_through().await.unwrap(), Some(newest));
     db.close().await.unwrap();
@@ -251,7 +250,7 @@ async fn overlapping_bound_uploads_hold_from_the_first_held_write_until_both_are
     // The second cover's completion can follow the first's held write only
     // after the second's own held write, so it holds from the first's too.
     assert_eq!(holds(&db), [(vec![first], Some(held)), (vec![second], Some(held))]);
-    let owner = crate::FileDatabase::new(db.clone());
+    let owner = coven_database::FileDatabase::new(db.clone());
     let upload = |file: FileId| {
         db.inspect_writer(|db, _| {
             coven_database_domains::files::file_queue::upload_of(db, file).unwrap().unwrap()

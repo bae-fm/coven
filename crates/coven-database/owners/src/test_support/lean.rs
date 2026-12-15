@@ -63,7 +63,7 @@ pub fn merge_write(record: &WriteRecord, earlier: &[WriteRecord]) -> Write<Scala
             .collect(),
     }
 }
-fn row(n: usize) -> RowId {
+pub fn row(n: usize) -> RowId {
     crate::test_support::store_row("rows", &n.to_string())
 }
 pub fn insert(n: u64, r: usize) -> WriteRecord {
