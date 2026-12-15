@@ -38,3 +38,26 @@ where
         )
     })
 }
+
+/// Run `statements` as one local write of `store`.
+pub fn write_batch(store: &AppStore, statements: &str) {
+    local_write(store, |files| {
+        files.execute_batch(statements)?;
+        Ok::<_, coven_database_base::DbError>(())
+    })
+    .unwrap();
+}
+
+/// The records of the writes `store` queued, oldest first.
+pub fn queued_records(store: &AppStore) -> Vec<coven_format::write::WriteRecord> {
+    store
+        .on_writer(|writer, _| {
+            writer.query("SELECT record FROM _coven_uploads ORDER BY number", [], |r| {
+                r.get::<_, Vec<u8>>(0)
+            })
+        })
+        .unwrap()
+        .into_iter()
+        .map(|bytes| coven_format::write_stream::decode_plaintext(&bytes).unwrap())
+        .collect()
+}

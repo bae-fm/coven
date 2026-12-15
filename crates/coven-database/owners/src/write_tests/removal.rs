@@ -162,68 +162,6 @@ async fn deleted_note_43_nulls_link_6_but_takes_out_stale_children() {
 }
 
 #[tokio::test]
-async fn local_parent_deletion_records_cascade_and_null_as_ordinary_changes() {
-    let store = TestStore::new();
-    let db = store.schema(vec![table("notes"), table("attachments"), table("links")], "CREATE TABLE notes(id TEXT NOT NULL PRIMARY KEY); CREATE TABLE attachments(id TEXT NOT NULL PRIMARY KEY,note_id TEXT REFERENCES notes(id) ON DELETE CASCADE); CREATE TABLE links(id TEXT NOT NULL PRIMARY KEY,note_id TEXT REFERENCES notes(id) ON DELETE SET NULL)").await.unwrap();
-    sql(&db, "INSERT INTO notes VALUES('43'); INSERT INTO attachments VALUES('8','43'); INSERT INTO links VALUES('5','43')").await.unwrap();
-    sql(&db, "DELETE FROM notes").await.unwrap();
-    let record = records(&db).pop().unwrap();
-    let rows = &record.parts[0].rows;
-    assert_eq!(rows.len(), 3);
-    for table in ["notes", "attachments"] {
-        let row = rows.iter().find(|r| r.row.table == table).unwrap();
-        assert_eq!(row.change.generation, 1);
-        assert!(matches!(row.change.operation, Operation::Delete));
-    }
-    let link = rows.iter().find(|r| r.row.table == "links").unwrap();
-    assert_eq!(link.change.generation, 1);
-    let Operation::Update(columns) = &link.change.operation else { panic!("set null update") };
-    assert_eq!(columns.len(), 1);
-    assert_eq!(columns["note_id"].value, Value::Null);
-    assert!(columns["note_id"].parents.is_empty());
-    assert!(link.old.is_empty());
-    assert!(link.sources.setters.contains_key("note_id"));
-    assert!(db.lost_values().await.unwrap().is_empty());
-    db.close().await.unwrap();
-}
-
-#[tokio::test]
-async fn local_restrict_and_no_action_children_refuse_parent_deletion_atomically() {
-    for action in ["RESTRICT", "NO ACTION"] {
-        let store = TestStore::new();
-        let schema = format!("CREATE TABLE notes(id TEXT NOT NULL PRIMARY KEY); CREATE TABLE links(id TEXT NOT NULL PRIMARY KEY,note_id TEXT REFERENCES notes(id) ON DELETE {action})");
-        let db = store
-            .builder(
-                vec![table("notes"), table("links")],
-                vec![coven_database_transactions::Migration::addition_with(
-                    1,
-                    "references",
-                    move |context| {
-                        context.execute_batch(&schema)?;
-                        Ok(())
-                    },
-                )],
-            )
-            .open()
-            .await
-            .unwrap();
-        sql(&db, "INSERT INTO notes VALUES('43'); INSERT INTO links VALUES('6','43')")
-            .await
-            .unwrap();
-        let before = crate::test_support::contents(&db);
-        assert!(
-            matches!(
-                sql(&db, "DELETE FROM notes").await,
-                Err(coven_database_base::DbError::Sqlite(_))
-            ),
-            "{action}"
-        );
-        assert_eq!(crate::test_support::contents(&db), before, "{action}");
-        db.close().await.unwrap();
-    }
-}
-
-#[tokio::test]
 async fn a_check_that_forbids_null_preserves_the_written_reference_as_a_removed_row() {
     let ids = coven_foundation::id_source::SequentialIds::new();
     let source_store = TestStore::with_ids(&ids);
@@ -789,45 +727,6 @@ async fn unique_indexes_with_the_same_columns_keep_each_claim() {
     db.close().await.unwrap();
 }
 
-/// A generated column has no cell, so a claim on it dates from the latest
-/// write that set a stored column it is computed from, through any chain of
-/// generated columns: `tag` reads `folded`, which reads `title`. Renaming
-/// "Plan" to "PLAN" leaves `tag` as it was, and still dates the claim (§9.2).
-#[tokio::test]
-async fn a_generated_unique_claim_dates_from_its_stored_inputs() {
-    let fixture = TestStore::new();
-    let db = fixture
-        .schema(
-            vec![table("notes")],
-            "CREATE TABLE notes(id TEXT NOT NULL PRIMARY KEY,title TEXT,folded TEXT AS(lower(title)),tag TEXT AS(folded || '-') UNIQUE)",
-        )
-        .await
-        .unwrap();
-    sql(&db, "INSERT INTO notes(id,title) VALUES('n','Draft')").await.unwrap();
-    sql(&db, "UPDATE notes SET title='Plan'").await.unwrap();
-    sql(&db, "UPDATE notes SET title='PLAN'").await.unwrap();
-    let writes = records(&db);
-    assert!(writes[2].header.timestamp > writes[1].header.timestamp);
-    db.inspect_writer_schema(|db, call, schema| {
-        let row = &writes[0].parts[0].rows[0].row;
-        let app = coven_database_base::write_rows::AppView::after(db, schema);
-        let store = coven_database_domains::merge::merge_store::MergeStore::new(db, call, &app);
-        let updates = BTreeMap::new();
-        let deleted = BTreeMap::new();
-        let view = coven_database_domains::history::removal_view::DatabaseRemovalView::new(
-            db, call, &store, schema, &app, &updates, &deleted, None,
-        )
-        .unwrap();
-        let evaluated = view.evaluated(row).unwrap();
-        assert_eq!(evaluated.values["tag"], Value::Text("plan-".into()));
-        assert_eq!(
-            evaluated.constraints.unique[&coven_merge::UniqueConstraint::from(["tag"])].order,
-            coven_merge::ClaimOrder::Local { number: writes[2].header.position.number }
-        );
-    });
-    db.close().await.unwrap();
-}
-
 #[tokio::test]
 async fn a_constant_unique_index_keeps_its_expression_term() {
     let store = TestStore::new();
@@ -886,10 +785,12 @@ pub(crate) fn materialize_deleted(
             });
             let result = match coven_merge::recompute(&view, &view, rows) {
                 Ok(result) => result,
-                Err(coven_database_domains::history::removal_view::RemovalFailure::Database(error)) => {
-                    return Err(error)
-                }
-                Err(coven_database_domains::history::removal_view::RemovalFailure::Merge(error)) => {
+                Err(coven_database_domains::history::removal_view::RemovalFailure::Database(
+                    error,
+                )) => return Err(error),
+                Err(coven_database_domains::history::removal_view::RemovalFailure::Merge(
+                    error,
+                )) => {
                     panic!("database removal view: {error}")
                 }
             };

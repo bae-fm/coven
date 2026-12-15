@@ -267,8 +267,8 @@ async fn only_the_owner_dismisses_a_removed_row() {
 #[ignore = "requires COVEN_MERGE_LEAN; scripts/check.sh supplies the merge runner"]
 async fn local_admission_matches_the_model() {
     use crate::test_utils::tests::run_lean;
+    use crate::write::tests::execution_capture::classified;
     use crate::write::tests::execution_capture::lean::effects;
-    use crate::write::tests::execution_capture::Classified;
     let runner = std::env::var_os("COVEN_MERGE_LEAN").expect("built mergeRunner");
     let cases = [
         ("DELETE FROM tracks WHERE id='t'", true),
@@ -285,7 +285,7 @@ async fn local_admission_matches_the_model() {
         let pair = Pair::seeded().await;
         let committed = sql(&pair.ben, statement).await;
         assert_eq!(committed.is_ok(), expected, "{statement}: {committed:?}");
-        let operations = Classified::last(&pair.ben);
+        let operations = classified(&pair.ben);
         let (mut input, ids) =
             pair.ben.inspect_writer_schema(|_, _, schema| effects(schema, &operations, true));
         // Owners as the rolled-back database holds them; a new row is Ben's.
@@ -293,17 +293,18 @@ async fn local_admission_matches_the_model() {
             ids.rows
                 .iter()
                 .map(|(row, id)| {
-                    let owner = match coven_database_domains::store::ownership::creation(c, row).unwrap() {
-                        Some(creation) => {
-                            coven_database_domains::store::store_state_tables::device_member(
-                                c,
-                                creation.creator.write.device,
-                            )
-                            .unwrap()
-                            .unwrap()
-                        }
-                        None => member(BEN),
-                    };
+                    let owner =
+                        match coven_database_domains::store::ownership::creation(c, row).unwrap() {
+                            Some(creation) => {
+                                coven_database_domains::store::store_state_tables::device_member(
+                                    c,
+                                    creation.creator.write.device,
+                                )
+                                .unwrap()
+                                .unwrap()
+                            }
+                            None => member(BEN),
+                        };
                     let owner = if owner == member(ANA) { ANA } else { BEN };
                     serde_json::json!({"row": id, "owner": owner,
                         "table": tables.iter().position(|t| *t == row.table).unwrap()})
@@ -568,7 +569,9 @@ async fn dismissing_a_frozen_loss_rewrites_no_row() {
     owners.close().await.unwrap();
     refused_for(db.dismiss_lost_values(&removed).await.unwrap_err(), "labels", owner);
     let creation = |db: &StoreDatabase| {
-        db.inspect_writer(|c, _| coven_database_domains::store::ownership::creation(c, &row).unwrap())
+        db.inspect_writer(|c, _| {
+            coven_database_domains::store::ownership::creation(c, &row).unwrap()
+        })
     };
     let created = creation(&db);
     assert!(created.is_some());
@@ -649,7 +652,8 @@ async fn a_trigger_making_a_cascades_exact_effect_commits_as_receivers_admit_it(
                 .flat_map(|part| part.records())
                 .map(|r| {
                     let verdict =
-                        coven_database_domains::judging::judge::stored(c, &record.header, r.row()).unwrap();
+                        coven_database_domains::judging::judge::stored(c, &record.header, r.row())
+                            .unwrap();
                     (r.row().table.clone(), verdict)
                 })
                 .collect::<std::collections::BTreeMap<_, _>>()

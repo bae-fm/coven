@@ -1,4 +1,4 @@
-use crate::test_support::{local_write, AppStore};
+use crate::test_support::{local_write, queued_records, AppStore};
 use coven_database_base::{DbError, RowIdentity, SyncedTable};
 use coven_database_domains::sending::upload::{self, UploadPlaintext};
 use coven_format::dismissal::WriteFrame;
@@ -71,20 +71,6 @@ fn a_new_write_offers_creations_and_retains_sources_without_reading() {
     let all = creations();
     assert_eq!(all.len(), 3);
     assert_eq!(all[..2], first[..], "an update leaves the earlier creations");
-}
-
-/// The records of the queued writes, oldest first.
-fn queued_records(store: &AppStore) -> Vec<WriteRecord> {
-    store
-        .on_writer(|writer, _| {
-            writer.query("SELECT record FROM _coven_uploads ORDER BY number", [], |r| {
-                r.get::<_, Vec<u8>>(0)
-            })
-        })
-        .unwrap()
-        .into_iter()
-        .map(|bytes| coven_format::write_stream::decode_plaintext(&bytes).unwrap())
-        .collect()
 }
 
 #[test]
