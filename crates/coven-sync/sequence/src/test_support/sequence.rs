@@ -270,23 +270,6 @@ impl GroupState {
         }
     }
 
-    /// A member with the keys `seed` makes.
-    pub fn member(&self, seed: u8) -> MemberIdentity {
-        MemberIdentity::new(
-            MemberId(self.ids.new_id()),
-            coven_format::test_utils::keys_from_seed(seed),
-        )
-    }
-
-    /// How `name` reaches this group's storage: an account where the
-    /// provider shares stores with accounts, an S3 key on S3.
-    pub fn access(&self, name: &str) -> coven_format::MemberAccess {
-        match self.storage.config().provider() {
-            coven_storage::CloudProvider::S3 => coven_sync_base::test_support::access(name),
-            _ => coven_format::MemberAccess::ProviderAccount(format!("{name}@example.org")),
-        }
-    }
-
     /// The access `ben` is admitted with: on S3 the key "ben", elsewhere an
     /// account named for his member id, so each admitted member's account is
     /// their own.
@@ -295,6 +278,14 @@ impl GroupState {
             coven_storage::CloudProvider::S3 => self.access("ben"),
             _ => self.access(&ben.member().to_string()),
         }
+    }
+
+    /// A member with the keys `seed` makes.
+    pub fn member(&self, seed: u8) -> MemberIdentity {
+        MemberIdentity::new(
+            MemberId(self.ids.new_id()),
+            coven_format::test_utils::keys_from_seed(seed),
+        )
     }
 }
 
@@ -399,6 +390,158 @@ impl SequenceDevice {
     }
 }
 
+/// The store and member key sessions an installation opens over `custody`,
+/// holding `ring` and `identity` when the custody holds none yet.
+pub(crate) fn open_key_sessions(
+    custody: &CustodyKind,
+    directory: &StoreDir,
+    store: StoreId,
+    keychain: &Arc<Keychain>,
+    ring: Option<&StoreKeyring>,
+    identity: &MemberIdentity,
+) -> (KeySession<StoreKeyring>, KeySession<MemberIdentity>) {
+    let (store_keys, member_keys) = match custody {
+        CustodyKind::Memory => (
+            KeySession::open(Arc::new(InMemoryCustody::empty())).unwrap(),
+            KeySession::open(Arc::new(InMemoryCustody::empty())).unwrap(),
+        ),
+        CustodyKind::Passphrase => (
+            KeySession::open(Arc::new(PassphraseCustody::new(
+                Passphrase::new("store test phrase".into()),
+                directory.owned_file(StoreFile::StoreKeys),
+                store,
+            )))
+            .unwrap(),
+            KeySession::open(Arc::new(PassphraseCustody::new(
+                Passphrase::new("member test phrase".into()),
+                directory.owned_file(StoreFile::MemberKeys),
+                store,
+            )))
+            .unwrap(),
+        ),
+        CustodyKind::Keychain => {
+            let keys = Arc::new(StoreKeychain::new(keychain.clone(), store));
+            (
+                KeySession::open(Arc::new(KeyringCustody::new(keys.clone()))).unwrap(),
+                KeySession::open(Arc::new(KeyringCustody::new(keys))).unwrap(),
+            )
+        }
+    };
+    if let (None, Some(ring)) = (store_keys.read().unwrap(), ring) {
+        store_keys.persist(ring).unwrap();
+    }
+    if member_keys.read().unwrap().is_none() {
+        member_keys.persist(identity).unwrap();
+    }
+    (store_keys, member_keys)
+}
+
+/// The person's restore codes, over `history`'s custody and `keychain`, and
+/// the person's entries they keep. `storage` is the provider the installation
+/// reaches.
+pub(crate) fn restore_codes(
+    history: &SequenceHistory,
+    storage: &MemoryStorage,
+    keychain: Arc<Keychain>,
+) -> (crate::RestoreCodes, Arc<PersonEntries>) {
+    let store = Arc::new(StoreKeychain::new(keychain.clone(), history.store()));
+    let person = Arc::new(PersonEntries::new(keychain, history.store()));
+    coven_storage::record_config(&history.directory, &coven_storage::Storage::config(storage))
+        .unwrap();
+    (
+        crate::RestoreCodes::new(
+            history.directory.clone(),
+            history.database.clone(),
+            history.member.clone(),
+            Arc::new(crate::DeviceCredentials::new(
+                store,
+                person.clone(),
+                history.directory.clone(),
+                None,
+            )),
+        ),
+        person,
+    )
+}
+
+/// The admission of the member `identity` makes on the installation `history`
+/// opens, with `role` and `access`, registering the device as `name`, and the
+/// member's own circle key copy (§13.2).
+pub(crate) fn admission(
+    history: &SequenceHistory,
+    identity: &MemberIdentity,
+    role: coven_format::admin::MemberRole,
+    access: coven_format::MemberAccess,
+    name: &str,
+) -> (coven_format::admin::StoreChange, coven_format::sealed_key::CopyBox) {
+    coven_sync_base::admitting(
+        history.store(),
+        identity.member(),
+        identity.keys().public_keys(),
+        role,
+        access,
+        history.device,
+        name,
+        &coven_foundation::id_source::UuidIds,
+    )
+    .unwrap()
+}
+
+/// The outcome `coven_operations` lists for `operation`, read as `O`, the
+/// outcome type of its kind.
+pub(crate) async fn operation_outcome<O: coven_database::types::FromSql + Send + 'static>(
+    database: &StoreDatabase,
+    operation: coven_database::OperationId,
+) -> Result<O, SyncError> {
+    Ok(database
+        .read(move |sql| {
+            Ok::<_, coven_database::DbError>(sql.query_row(
+                "SELECT outcome FROM coven_operations WHERE operation=?1",
+                [operation.0],
+                |row| row.get::<_, O>(0),
+            )?)
+        })
+        .await?)
+}
+
+impl GroupState {
+    /// Ana makes the store with `access` to its storage: she decides slot 1
+    /// unless the installation has applied it, claims the storage's
+    /// location, sends it, and claims Set up storage.
+    pub(crate) async fn create_store(
+        &self,
+        sequence: &Sequence,
+        operations: &crate::sequence_sync::Operations,
+        access: coven_format::MemberAccess,
+    ) -> Result<(), SyncError> {
+        if sequence.history.database.applied_slot().await? == 0 {
+            sequence.decide_creation("sequence tests", "Ana", vec![], &self.ring).await?;
+        }
+        self.storage.claim_location(self.store).await?;
+        operations.publish_creation().await?;
+        operations.administer(coven_format::admin::StoreChange::SetUpStorage { access }).await
+    }
+
+    /// Ana admits `ben` as an admin, with access of the store's kind: on S3
+    /// the key "ben", elsewhere an account named for his member id, so each
+    /// admitted member's account is their own. Neither device has passed yet.
+    pub(crate) async fn admit_as_admin(
+        &self,
+        operations: &crate::sequence_sync::Operations,
+        ben: &SequenceHistory,
+        ben_identity: &MemberIdentity,
+    ) {
+        let admission = admission(
+            ben,
+            ben_identity,
+            coven_format::admin::MemberRole::Admin,
+            self.admitted_access(ben_identity),
+            "Ben",
+        );
+        operations.administer_admission(admission).await.unwrap();
+    }
+}
+
 impl Default for SequenceGroup {
     fn default() -> Self {
         Self::new()
@@ -418,13 +561,7 @@ impl SequenceGroup {
 
     /// A group on a provider that shares the store with accounts.
     pub fn shared() -> Self {
-        let mut group = Self::new();
-        group.storage = MemoryStorage::builder()
-            .provider(coven_storage::CloudProvider::Dropbox)
-            .clock(group.clock.clone())
-            .build()
-            .unwrap();
-        group
+        Self::on(MemoryStorage::builder().provider(coven_storage::CloudProvider::Dropbox))
     }
 
     /// A new installation of a new member whose custody holds the store's
@@ -566,39 +703,14 @@ impl SequenceGroup {
         let directory =
             StoreDirectories::new(temp.path().into(), self.bugs.clone()).store_dir(&self.store);
         let keychain = Keychain::in_memory("sequence-test").unwrap();
-        let (store_keys, member_keys) = match self.custody {
-            CustodyKind::Memory => (
-                KeySession::open(Arc::new(InMemoryCustody::empty())).unwrap(),
-                KeySession::open(Arc::new(InMemoryCustody::empty())).unwrap(),
-            ),
-            CustodyKind::Passphrase => (
-                KeySession::open(Arc::new(PassphraseCustody::new(
-                    Passphrase::new("store test phrase".into()),
-                    directory.owned_file(StoreFile::StoreKeys),
-                    self.store,
-                )))
-                .unwrap(),
-                KeySession::open(Arc::new(PassphraseCustody::new(
-                    Passphrase::new("member test phrase".into()),
-                    directory.owned_file(StoreFile::MemberKeys),
-                    self.store,
-                )))
-                .unwrap(),
-            ),
-            CustodyKind::Keychain => {
-                let keys = Arc::new(StoreKeychain::new(keychain.clone(), self.store));
-                (
-                    KeySession::open(Arc::new(KeyringCustody::new(keys.clone()))).unwrap(),
-                    KeySession::open(Arc::new(KeyringCustody::new(keys))).unwrap(),
-                )
-            }
-        };
-        if let (None, Some(ring)) = (store_keys.read().unwrap(), &ring) {
-            store_keys.persist(ring).unwrap();
-        }
-        if member_keys.read().unwrap().is_none() {
-            member_keys.persist(&identity).unwrap();
-        }
+        let (store_keys, member_keys) = open_key_sessions(
+            &self.custody,
+            &directory,
+            self.store,
+            &keychain,
+            ring.as_ref(),
+            &identity,
+        );
         let custody = Custody {
             store_keys: Arc::new(store_keys),
             member_keys: Arc::new(member_keys),

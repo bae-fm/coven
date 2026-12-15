@@ -3,19 +3,17 @@
 //! it, with no invite, retention or sync loop.
 
 use super::sequence::{SequenceDevice, SequenceGroup};
-use crate::sequence_sync::admin_journal::{journal_change, registered};
-use crate::sequence_sync::sequence_operations::SequenceOperation;
 use crate::sequence_sync::Keys;
 use crate::sequence_sync::Operations;
 use crate::sequence_sync::PassReach;
-use crate::{DeviceCredentials, RestoreCodes};
+use crate::RestoreCodes;
 use coven_crypto::{
-    custody::{Keychain, PersonEntries, StoreKeychain},
+    custody::{Keychain, PersonEntries},
     MemberIdentity, StoreKeyring,
 };
 use coven_database::{OperationId, StoreDatabase};
 use coven_format::admin::{MemberRole, StoreChange};
-use coven_foundation::id_source::{CircleId, KeyId, MemberId, UuidIds};
+use coven_foundation::id_source::{CircleId, MemberId};
 use coven_storage::test_utils::MemoryStorage;
 use coven_sync_base::{
     operation_outcome::SettledByPass, FreshChangeOutcome, SequenceStatus, SyncError,
@@ -98,113 +96,58 @@ impl KeysDevice {
         self.keys.pass().await
     }
 
+    /// The app's write steps over this installation's own fields.
+    fn steps(&self) -> crate::OperationSteps {
+        super::invites::operation_steps(&self.keys.history)
+    }
+
     /// Make a circle as the app's write step does, and run the pass that
     /// lands it, returning its rejection as the error.
     pub async fn create_circle(&self, name: &str) -> Result<CircleId, SyncError> {
-        let history = &self.keys.history;
-        let circle = CircleId(history.ids.new_id());
-        let key = KeyId(history.ids.new_id());
-        let (device, held, state) =
-            (history.device, history.member.read()?.unwrap(), history.state.clone());
+        let steps = self.steps();
         let name = name.to_owned();
-        let operation = history
-            .database
-            .write_as(move |sql| {
-                let operation = sql.journal_step(|journal| {
-                    registered(&journal.store_state()?, device, &held)?;
-                    SequenceOperation::circle(circle, name, key).start(journal, "key")
-                })?;
-                sql.after_commit(move || state.request_pass());
-                Ok::<_, SyncError>(operation)
-            })
-            .await?;
+        let (circle, operation) =
+            self.keys.history.database.write_as(move |sql| steps.create_circle(&sql, name)).await?;
         self.pass().await?;
-        self.settled::<FreshChangeOutcome>(operation).await?.settled()?;
+        let outcome: FreshChangeOutcome = self.settled(operation).await?;
+        outcome.settled()?;
         Ok(circle)
     }
 
-    /// Publish a prepared public pair for another active member, journaled as
-    /// the app's write step does, then run a pass that settles it, returning
+    /// Publish a prepared public pair for another active member, journaled
+    /// by the app's write step, then run a pass that settles it, returning
     /// its rejection as the error.
     pub async fn replace_member_keys_for(
         &self,
         member: MemberId,
         keys: coven_crypto::MemberPublicKeys,
     ) -> Result<(), SyncError> {
-        let history = &self.keys.history;
-        let (device, held, state) =
-            (history.device, history.member.read()?.unwrap(), history.state.clone());
-        let journaled = history
+        let steps = self.steps();
+        let journaled = self
+            .keys
+            .history
             .database
-            .write_as(move |sql| {
-                journal_change(&sql, device, &held, state, |applied, author| {
-                    if member == author {
-                        return Err(SyncError::Rejected(
-                            coven_sync_base::OperationRejection::NotAllowed,
-                        ));
-                    }
-                    let expected = applied
-                        .active_member(&member)
-                        .ok_or(SyncError::Rejected(
-                            coven_sync_base::OperationRejection::TargetGone(
-                                coven_sync_base::EntryTarget::Member(member),
-                            ),
-                        ))?
-                        .keys;
-                    Ok(StoreChange::ReplaceMemberKeys { member, expected, keys })
-                })
-            })
+            .write_as(move |sql| steps.replace_member_keys_for(&sql, member, keys))
             .await?;
         let Some(operation) = journaled else {
             return Ok(());
         };
         self.pass().await?;
-        self.settled::<FreshChangeOutcome>(operation).await?.settled()
+        let outcome: FreshChangeOutcome = self.settled(operation).await?;
+        outcome.settled()
     }
 
     async fn settled<O: coven_database::types::FromSql + Send + 'static>(
         &self,
         operation: OperationId,
     ) -> Result<O, SyncError> {
-        Ok(self
-            .keys
-            .history
-            .database
-            .read(move |sql| {
-                Ok::<_, coven_database::DbError>(sql.query_row(
-                    "SELECT outcome FROM coven_operations WHERE operation=?1",
-                    [operation.0],
-                    |row| row.get::<_, O>(0),
-                )?)
-            })
-            .await?)
+        super::sequence::operation_outcome(&self.keys.history.database, operation).await
     }
 
     /// The person's restore codes, over this installation's custody and
     /// `keychain`, and the person's entries they keep.
     pub fn restore_codes(&self, keychain: Arc<Keychain>) -> (RestoreCodes, Arc<PersonEntries>) {
-        let history = &self.keys.history;
-        let store = Arc::new(StoreKeychain::new(keychain.clone(), history.store()));
-        let person = Arc::new(PersonEntries::new(keychain, history.store()));
-        coven_storage::record_config(
-            &history.directory,
-            &coven_storage::Storage::config(&self.storage),
-        )
-        .unwrap();
-        (
-            RestoreCodes::new(
-                history.directory.clone(),
-                history.database.clone(),
-                history.member.clone(),
-                Arc::new(DeviceCredentials::new(
-                    store,
-                    person.clone(),
-                    history.directory.clone(),
-                    None,
-                )),
-            ),
-            person,
-        )
+        super::sequence::restore_codes(&self.keys.history, &self.storage, keychain)
     }
 }
 
@@ -251,32 +194,14 @@ impl KeysGroup {
     /// Ana makes the store: she decides slot 1, claims the storage's
     /// location, sends it, and records her access to the storage.
     pub async fn create(&self, ana: &KeysDevice) {
-        if ana.database().applied_slot().await.unwrap() == 0 {
-            ana.keys
-                .sequence
-                .decide_creation("sequence tests", "Ana", vec![], &self.ring)
-                .await
-                .unwrap();
-        }
-        self.storage.claim_location(self.store).await.unwrap();
-        ana.keys.operations.publish_creation().await.unwrap();
-        ana.keys
-            .operations
-            .administer(StoreChange::SetUpStorage { access: self.access("ana") })
+        self.create_store(&ana.keys.sequence, &ana.keys.operations, self.access("ana"))
             .await
             .unwrap();
     }
 
-    /// Ana admits `ben` as an admin, with access of the store's kind: on S3
-    /// the key "ben", elsewhere an account named for his member id, so each
-    /// admitted member's account is their own.
+    /// Ana admits `ben` as an admin, with access of the store's kind.
     pub async fn admit(&self, ana: &KeysDevice, ben: &KeysDevice) {
-        let name = match coven_storage::Storage::config(&self.storage).provider() {
-            coven_storage::CloudProvider::S3 => "ben".to_owned(),
-            _ => ben.identity.member().to_string(),
-        };
-        let admission = admission(ben, MemberRole::Admin, self.access(&name), "Ben");
-        ana.keys.operations.administer_admission(admission).await.unwrap();
+        self.admit_as_admin(&ana.keys.operations, &ben.keys.history, &ben.identity).await;
         ben.pass().await.unwrap();
         ana.pass().await.unwrap();
     }
@@ -290,15 +215,5 @@ pub fn admission(
     access: coven_format::MemberAccess,
     name: &str,
 ) -> (StoreChange, coven_format::sealed_key::CopyBox) {
-    coven_sync_base::admitting(
-        device.keys.history.store(),
-        device.identity.member(),
-        device.identity.keys().public_keys(),
-        role,
-        access,
-        device.keys.history.device,
-        name,
-        &UuidIds,
-    )
-    .unwrap()
+    super::sequence::admission(&device.keys.history, &device.identity, role, access, name)
 }

@@ -3,14 +3,12 @@
 //! A test places a store's slots, floors and snapshots in the storage the
 //! devices share.
 
+use super::sequence::open_key_sessions;
 #[cfg(test)]
 use crate::sequence_sync::PassReach;
 use crate::sequence_sync::SequenceHistory;
 use coven_crypto::{
-    custody::{
-        InMemoryCustody, KeySession, Keychain, KeyringCustody, Passphrase, PassphraseCustody,
-        PersonEntries, StoreKeychain,
-    },
+    custody::{Keychain, PersonEntries},
     MemberIdentity, StoreKey, StoreKeyring,
 };
 use coven_database::{
@@ -18,7 +16,7 @@ use coven_database::{
     SyncedTable,
 };
 use coven_foundation::{
-    files::{StoreDirAccess, StoreDirectories, StoreFile},
+    files::{StoreDirAccess, StoreDirectories},
     id_source::{IdSource, KeyId, MemberId, SequentialIds, StoreId},
 };
 use coven_storage::{test_utils::MemoryStorage, ObjectPath, Storage, StorageFailure};
@@ -331,13 +329,7 @@ impl HistoryGroup {
 
     /// A group on a provider that shares the store with accounts.
     pub fn shared() -> Self {
-        let mut group = Self::new();
-        group.storage = MemoryStorage::builder()
-            .provider(coven_storage::CloudProvider::Dropbox)
-            .clock(group.clock.clone())
-            .build()
-            .unwrap();
-        group
+        Self::on(MemoryStorage::builder().provider(coven_storage::CloudProvider::Dropbox))
     }
 
     /// A new installation of a new member whose keys come from `seed`.
@@ -528,39 +520,14 @@ impl HistoryGroup {
         let work = coven_database::test_utils::WorkCounter::new();
         database.test_track_work(work.clone()).await.unwrap();
         let keychain = Keychain::in_memory("sequence-test").unwrap();
-        let (store_keys, member_keys) = match self.custody {
-            Custody::Memory => (
-                KeySession::open(Arc::new(InMemoryCustody::empty())).unwrap(),
-                KeySession::open(Arc::new(InMemoryCustody::empty())).unwrap(),
-            ),
-            Custody::Passphrase => (
-                KeySession::open(Arc::new(PassphraseCustody::new(
-                    Passphrase::new("store test phrase".into()),
-                    directory.owned_file(StoreFile::StoreKeys),
-                    self.store,
-                )))
-                .unwrap(),
-                KeySession::open(Arc::new(PassphraseCustody::new(
-                    Passphrase::new("member test phrase".into()),
-                    directory.owned_file(StoreFile::MemberKeys),
-                    self.store,
-                )))
-                .unwrap(),
-            ),
-            Custody::Keychain => {
-                let keys = Arc::new(StoreKeychain::new(keychain.clone(), self.store));
-                (
-                    KeySession::open(Arc::new(KeyringCustody::new(keys.clone()))).unwrap(),
-                    KeySession::open(Arc::new(KeyringCustody::new(keys))).unwrap(),
-                )
-            }
-        };
-        if let (None, Some(ring)) = (store_keys.read().unwrap(), &ring) {
-            store_keys.persist(ring).unwrap();
-        }
-        if member_keys.read().unwrap().is_none() {
-            member_keys.persist(&identity).unwrap();
-        }
+        let (store_keys, member_keys) = open_key_sessions(
+            &self.custody,
+            &directory,
+            self.store,
+            &keychain,
+            ring.as_ref(),
+            &identity,
+        );
         let device = directory.settings().unwrap().device_id;
         let state = Arc::new(SequenceState::new());
         let waits = Arc::new(RetryWaits::open(database.clone(), clock.clone()).await.unwrap());

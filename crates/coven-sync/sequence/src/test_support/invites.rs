@@ -94,28 +94,7 @@ impl Invites {
     /// The app's write steps over this owner's own fields, for tests that
     /// run a step beside the pass.
     pub fn operation_steps(&self) -> crate::OperationSteps {
-        // Custody holding no storage credentials: these tests give an
-        // invite's key in the call.
-        let keychain = coven_crypto::custody::Keychain::in_memory("operation steps").unwrap();
-        let credentials = crate::DeviceCredentials::new(
-            Arc::new(coven_crypto::custody::StoreKeychain::new(
-                keychain.clone(),
-                self.history.store(),
-            )),
-            Arc::new(coven_crypto::custody::PersonEntries::new(keychain, self.history.store())),
-            self.history.directory.clone(),
-            None,
-        );
-        crate::OperationSteps::new(
-            self.history.device,
-            self.history.member.clone(),
-            self.history.ids.clone(),
-            self.history.clock.clone(),
-            self.history.directory.clone(),
-            Arc::new(credentials),
-            self.history.waits.clone(),
-            self.history.state.clone(),
-        )
+        operation_steps(&self.history)
     }
 
     /// Run one of the app's journal steps in a write of its own, then a
@@ -133,17 +112,7 @@ impl Invites {
             return Ok(None);
         };
         self.pass().await?;
-        let outcome = self
-            .history
-            .database
-            .read(move |sql| {
-                Ok::<_, coven_database::DbError>(sql.query_row(
-                    "SELECT outcome FROM coven_operations WHERE operation=?1",
-                    [id.0],
-                    |row| row.get::<_, O>(0),
-                )?)
-            })
-            .await?;
+        let outcome = super::sequence::operation_outcome(&self.history.database, id).await?;
         Ok(Some(outcome))
     }
 
@@ -181,4 +150,29 @@ impl Invites {
             .await?;
         outcome.map_or(Ok(()), SettledByPass::settled)
     }
+}
+
+/// The app's write steps over `history`'s own fields.
+pub(crate) fn operation_steps(
+    history: &crate::sequence_sync::SequenceHistory,
+) -> crate::OperationSteps {
+    // Custody holding no storage credentials: these tests give an
+    // invite's key in the call.
+    let keychain = coven_crypto::custody::Keychain::in_memory("operation steps").unwrap();
+    let credentials = crate::DeviceCredentials::new(
+        Arc::new(coven_crypto::custody::StoreKeychain::new(keychain.clone(), history.store())),
+        Arc::new(coven_crypto::custody::PersonEntries::new(keychain, history.store())),
+        history.directory.clone(),
+        None,
+    );
+    crate::OperationSteps::new(
+        history.device,
+        history.member.clone(),
+        history.ids.clone(),
+        history.clock.clone(),
+        history.directory.clone(),
+        Arc::new(credentials),
+        history.waits.clone(),
+        history.state.clone(),
+    )
 }
