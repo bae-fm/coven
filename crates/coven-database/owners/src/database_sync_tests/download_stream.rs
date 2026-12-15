@@ -393,7 +393,7 @@ mod memory {
         const BOUND: usize = 12 * 1024 * 1024;
         if std::env::var_os(CHILD).is_none() {
             let output = std::process::Command::new(std::env::current_exe().unwrap())
-            .args(["--exact", "download_tests::streams::memory::connected_rows_do_not_retain_the_whole_streamed_write_in_memory", "--nocapture"])
+            .args(["--exact", "database::sync::tests::download::streams::memory::connected_rows_do_not_retain_the_whole_streamed_write_in_memory", "--nocapture"])
             .env(CHILD, "1").output().unwrap();
             assert_eq!(
                 output.status.code(),

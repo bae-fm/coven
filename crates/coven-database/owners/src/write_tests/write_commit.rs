@@ -484,7 +484,7 @@ fn a_process_crash_after_every_step_leaves_no_partial_write() {
     runtime.block_on(database.close()).unwrap();
     for (table, action) in STEPS {
         let output = std::process::Command::new(std::env::current_exe().unwrap())
-            .args(["--exact", "write_commit_tests::crashing_writer", "--nocapture"])
+            .args(["--exact", "write::tests::write_commit::crashing_writer", "--nocapture"])
             .env("COVEN_CRASH_FILE", store.database_path())
             .env("COVEN_CRASH_STORE", store.id().to_string())
             .env("COVEN_CRASH_TABLE", table)
@@ -589,7 +589,7 @@ fn a_process_crash_during_removal_or_restoration_keeps_the_previous_database() {
         runtime.block_on(db.close()).unwrap();
         for (target, action) in points {
             let output = std::process::Command::new(std::env::current_exe().unwrap())
-                .args(["--exact", "write_commit_tests::crashing_removal_writer", "--nocapture"])
+                .args(["--exact", "write::tests::write_commit::crashing_removal_writer", "--nocapture"])
                 .env("COVEN_REMOVAL_FILE", store.database_path())
                 .env("COVEN_REMOVAL_STORE", store.id().to_string())
                 .env("COVEN_REMOVAL_RESTORE", restoring.to_string())

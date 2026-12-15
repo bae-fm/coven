@@ -282,7 +282,7 @@ fn a_crash_after_recording_an_attempt_keeps_its_plaintext_and_keys() {
     let expected = original[0].header.position;
     runtime.block_on(db.close()).unwrap();
     let output = std::process::Command::new(std::env::current_exe().unwrap())
-        .args(["--exact", "upload_tests::crashing_upload_attempt", "--nocapture"])
+        .args(["--exact", "database::sync::tests::upload::crashing_upload_attempt", "--nocapture"])
         .env("COVEN_UPLOAD_DATABASE", store.database_path())
         .env("COVEN_UPLOAD_STORE", store.id().to_string())
         .output()
@@ -363,7 +363,7 @@ fn upload_completion_does_not_retain_the_object_in_sqlite_observation() {
         let output = std::process::Command::new(std::env::current_exe().unwrap())
             .args([
                 "--exact",
-                "upload_tests::upload_completion_does_not_retain_the_object_in_sqlite_observation",
+                "database::sync::tests::upload::upload_completion_does_not_retain_the_object_in_sqlite_observation",
                 "--nocapture",
             ])
             .env(CHILD, "1")

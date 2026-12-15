@@ -269,7 +269,7 @@ fn a_panicking_comparison_ends_the_process_before_its_write_commits() {
     runtime.block_on(database.close()).unwrap();
 
     let output = std::process::Command::new(std::env::current_exe().unwrap())
-        .args(["--exact", "sql_functions_tests::panicking_collation_writer", "--nocapture"])
+        .args(["--exact", "database::builder::tests::sql_functions::panicking_collation_writer", "--nocapture"])
         .env("COVEN_COLLATION_PANIC_FILE", store.database_path())
         .env("COVEN_COLLATION_PANIC_STORE", store.id().to_string())
         .output()
@@ -634,7 +634,7 @@ fn a_panicking_function_ends_the_process_before_its_write_commits() {
     runtime.block_on(database.close()).unwrap();
 
     let output = std::process::Command::new(std::env::current_exe().unwrap())
-        .args(["--exact", "sql_functions_tests::panicking_function_writer", "--nocapture"])
+        .args(["--exact", "database::builder::tests::sql_functions::panicking_function_writer", "--nocapture"])
         .env("COVEN_FUNCTION_PANIC_FILE", store.database_path())
         .env("COVEN_FUNCTION_PANIC_STORE", store.id().to_string())
         .output()

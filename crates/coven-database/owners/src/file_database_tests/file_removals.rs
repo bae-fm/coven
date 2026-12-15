@@ -98,7 +98,7 @@ fn process_crashes_keep_every_unclaimed_file_recorded_and_reopen_removes_it() {
         let original = owned_paths(&store).remove(0);
         runtime.block_on(db.close()).unwrap();
         let output = std::process::Command::new(std::env::current_exe().unwrap())
-            .args(["--exact", "file_removals_tests::crashing_file_writer", "--nocapture"])
+            .args(["--exact", "database::file_database::tests::file_removals::crashing_file_writer", "--nocapture"])
             .env("COVEN_FILE_CRASH_PATH", store.database_path())
             .env("COVEN_FILE_CRASH_STORE", store.id().to_string())
             .env("COVEN_FILE_CRASH_PHASE", phase)
