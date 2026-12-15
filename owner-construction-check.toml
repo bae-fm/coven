@@ -581,6 +581,9 @@ closed_session_types = [
 "sqlive::handle::CommitSubscription" = "sqlive::handle::Handle"
 # Commits to the rows a worker waits on, coalesced (§4).
 "sqlive::database_changes::DatabaseChanges" = "sqlive::handle::Handle"
+# Whether a commit waits that its changes have not taken, which a reader of the
+# sync loop's pass owes asks without taking it (§4).
+"sqlive::database_changes::UnseenChanges" = "sqlive::database_changes::DatabaseChanges"
 # The main database file's size after each checkpoint, for the host.
 "sqlive::checkpointed_size::CheckpointedSize" = "sqlive::database::Database"
 # Whether the open's check of the schema passed, for each connection's
