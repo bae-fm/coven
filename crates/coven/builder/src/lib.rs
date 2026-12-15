@@ -101,7 +101,7 @@ use coven_foundation::clock::ClockRef;
 use coven_foundation::clock::SystemClock;
 #[cfg(test)]
 use coven_foundation::files::DeviceReset;
-#[cfg(any(test, feature = "test-utils"))]
+#[cfg(any(test, feature = "in-memory-keychain"))]
 use coven_foundation::files::DirectoryCreationError;
 use coven_foundation::files::FileError;
 #[cfg(test)]
@@ -117,7 +117,7 @@ use coven_foundation::id_source::CircleId;
 use coven_foundation::id_source::DeviceId;
 #[cfg(test)]
 use coven_foundation::id_source::FileId;
-#[cfg(any(test, feature = "test-utils"))]
+#[cfg(any(test, feature = "in-memory-keychain"))]
 use coven_foundation::id_source::IdSource;
 use coven_foundation::id_source::IdSourceRef;
 use coven_foundation::id_source::KeyId;
