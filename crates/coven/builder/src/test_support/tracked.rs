@@ -4,9 +4,8 @@
 use super::*;
 use coven_base::test_support::{migrations, namespaces, synced_tables};
 use coven_base::StorageSetup;
-use coven_base::{StorageSetupError, StorageSetupStep};
+use coven_base::StorageSetupError;
 use coven_foundation::files::StoreDir;
-use coven_foundation::progress::RecordingClock;
 use std::time::{Duration, UNIX_EPOCH};
 
 /// A store opened on in-memory storage through a [`TrackingConnector`].
@@ -44,8 +43,7 @@ impl TrackedStore {
         );
         let directory = app.create_closed_store("Loop", Arc::new(UuidIds)).await.unwrap();
         let connector = TrackingConnector::new(storage.clone());
-        let recorder = Arc::new(RecordingClock::new(clock.clone()));
-        let handle = tracked_builder(&app, recorder, connector.clone())
+        let handle = tracked_builder(&app, clock.clone(), connector.clone())
             .open(directory.id(), |_| ())
             .await
             .unwrap();
