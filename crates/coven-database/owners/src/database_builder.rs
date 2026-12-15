@@ -752,7 +752,7 @@ pub async fn closed_sync_facts<P: coven_database_base::PendingValue + Clone + Se
             let mut database = coven_only(&directory.database_path(), true, Some(&views))?;
             coven_database_base::store_call::outside_store(|call| {
                 let database = &mut database;
-                coven_database_domains::schema_preparation::prepare_internal_schema(database)?;
+                coven_database_domains::sql_versions::prepare_internal_schema(database)?;
                 let db = &*database;
                 let _constants =
                     coven_database_base::transaction_constants::keep_constants(db, call);

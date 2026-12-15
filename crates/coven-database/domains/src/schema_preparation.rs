@@ -2,43 +2,12 @@
 //! tables, then the app's rebuilt indexes and migrations.
 
 use crate::migration::validate_versions;
+use crate::sql_versions::prepare_internal_schema;
 use crate::{Migration, MigrationOutcome};
-use coven_database_base::internal_schema;
 use coven_database_base::schema::Schema;
 use coven_database_base::sqlite::StoreSql;
 use coven_database_base::store_call::StoreCall;
-use coven_database_base::{CovenSchemaError, DbError, MigrationError, OpenError, SyncedTable};
-
-/// Create coven's internal tables on a database that has none, before the
-/// app's migrations or any other work reads them. A read-only connection
-/// requires the database to hold the current internal version already.
-pub fn prepare_internal_schema(sql: &mut StoreSql) -> Result<(), OpenError> {
-    let internal: i32 = sql.query_row("PRAGMA application_id", [], |r| r.get(0))?;
-    let internal = internal as u32;
-    if internal > internal_schema::VERSION {
-        return Err(CovenSchemaError::SchemaTooNew {
-            current: internal,
-            supported: internal_schema::VERSION,
-        }
-        .into());
-    }
-    if internal < internal_schema::VERSION {
-        if sql.read_only()? {
-            return Err(CovenSchemaError::ReadOnly.into());
-        }
-        // Coven creates its current internal schema on a database that holds
-        // none, which reads as version zero, and has no upgrade from an older
-        // version. The check above refuses a newer schema, so coven never
-        // rewrites one.
-        sql.transaction(|db| {
-            db.batch(&internal_schema::initial_schema())?;
-            crate::sql_versions::record_library(db)?;
-            Ok(db.batch(&format!("PRAGMA application_id = {}", internal_schema::VERSION))?)
-        })
-        .map_err(|source| CovenSchemaError::Failed { source: Box::new(source) })?;
-    }
-    Ok(())
-}
+use coven_database_base::{DbError, MigrationError, OpenError, SyncedTable};
 
 /// The app's schema, read and checked against `tables`, the declarations it
 /// opens with, when no migration is left to run.

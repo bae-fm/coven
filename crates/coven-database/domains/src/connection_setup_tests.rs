@@ -16,7 +16,7 @@ pub(crate) fn coven_tables(path: &std::path::Path) -> StoreSql {
         &super::setup(&functions, None),
     )
     .unwrap();
-    crate::schema_preparation::prepare_internal_schema(&mut connection).unwrap();
+    crate::sql_versions::prepare_internal_schema(&mut connection).unwrap();
     connection
 }
 

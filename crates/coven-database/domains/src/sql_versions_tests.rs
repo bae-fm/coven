@@ -28,6 +28,6 @@ fn a_new_database_records_the_sqlite_that_created_it() {
     )
     .unwrap();
     let connection = &mut connection;
-    crate::schema_preparation::prepare_internal_schema(connection).unwrap();
+    crate::sql_versions::prepare_internal_schema(connection).unwrap();
     assert_eq!(recorded_library_in(connection), [i64::from(sqlive::rusqlite::version_number())]);
 }

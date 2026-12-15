@@ -9,7 +9,8 @@ use sqlite3_parser::ast::{ColumnConstraint, CreateTableBody, Stmt, TableConstrai
 use sqlite3_parser::Bump;
 
 use coven_database_base::schema_sql::stored_statement;
-use coven_database_base::{DbError, OpenStep};
+use coven_database_base::internal_schema;
+use coven_database_base::{CovenSchemaError, DbError, OpenError, OpenStep};
 use coven_foundation::progress::ProgressReport;
 use sqlive::sql::{identifier, tokens, Token};
 
@@ -164,6 +165,37 @@ pub fn recorded_library(db: &StoreSql) -> Result<Option<u32>, DbError> {
         )?
         .into_iter()
         .next())
+}
+
+/// Create coven's internal tables on a database that has none, before the
+/// app's migrations or any other work reads them. A read-only connection
+/// requires the database to hold the current internal version already.
+pub fn prepare_internal_schema(sql: &mut StoreSql) -> Result<(), OpenError> {
+    let internal: i32 = sql.query_row("PRAGMA application_id", [], |r| r.get(0))?;
+    let internal = internal as u32;
+    if internal > internal_schema::VERSION {
+        return Err(CovenSchemaError::SchemaTooNew {
+            current: internal,
+            supported: internal_schema::VERSION,
+        }
+        .into());
+    }
+    if internal < internal_schema::VERSION {
+        if sql.read_only()? {
+            return Err(CovenSchemaError::ReadOnly.into());
+        }
+        // Coven creates its current internal schema on a database that holds
+        // none, which reads as version zero, and has no upgrade from an older
+        // version. The check above refuses a newer schema, so coven never
+        // rewrites one.
+        sql.transaction(|db| {
+            db.batch(&internal_schema::initial_schema())?;
+            record_library(db)?;
+            Ok(db.batch(&format!("PRAGMA application_id = {}", internal_schema::VERSION))?)
+        })
+        .map_err(|source| CovenSchemaError::Failed { source: Box::new(source) })?;
+    }
+    Ok(())
 }
 
 /// Record the SQLite library a writable open runs, as the one that built
