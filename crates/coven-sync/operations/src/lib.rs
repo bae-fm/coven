@@ -19,6 +19,8 @@ mod snapshot_upload;
 pub mod test_support;
 
 pub use creation::decide_creation;
+#[cfg(any(test, feature = "test-utils"))]
+pub use creation::creation_operation;
 pub use operations_facet::Operations;
 #[cfg(any(test, feature = "test-utils"))]
 pub use sequence_operations::change_operation;

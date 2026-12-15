@@ -23,6 +23,3 @@ pub use restore_codes::{
     location_code, read_connection, read_location, RestoreCodes, StorageCommit, StorageRollback,
 };
 pub use sign_in::{DeviceCredentials, SessionSignIn};
-
-// BEGIN CROSS-PART
-// END CROSS-PART

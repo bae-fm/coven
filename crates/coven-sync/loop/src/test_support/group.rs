@@ -384,7 +384,13 @@ impl Device {
 pub async fn decide_for(group: &Group, ana: &Device) -> Result<(), SyncError> {
     ana.sync
         .sequence()
-        .decide_creation("sequence tests", "Ana", vec![], &group.ring)
+        .decide_creation_through(
+            coven_sync_operations::creation_operation,
+            "sequence tests",
+            "Ana",
+            vec![],
+            &group.ring,
+        )
         .await
         .map(drop)
 }

@@ -17,6 +17,3 @@ pub mod test_support;
 pub use retention_facet::Retention;
 #[cfg(any(test, feature = "test-utils"))]
 pub use sequence_retention::is_live_body;
-
-// BEGIN CROSS-PART
-// END CROSS-PART

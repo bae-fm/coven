@@ -7,7 +7,7 @@ use coven_sync_base::SyncError;
 use coven_sync_history::Creation;
 
 /// The operation row that sends the slot 1 `change` carries.
-pub(crate) fn creation_operation(change: &StoreChange) -> Result<NewOperation, SyncError> {
+pub fn creation_operation(change: &StoreChange) -> Result<NewOperation, SyncError> {
     SequenceOperation {
         request: Request::Change(change.clone()),
         progress: OperationProgress::Running(OperationStep::Claiming),

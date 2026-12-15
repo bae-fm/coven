@@ -21,6 +21,3 @@ pub use sequence_invites::{invite_operation, RecordedInvite, RecordedInviteStage
 pub use sequence_invites::{Invite, NewInvite};
 pub use sequence_join::{ApprovalWaits, JoinOutcome, JoinPoll};
 pub use sequence_pairings::{pairing_status, pairings_opened};
-
-// BEGIN CROSS-PART
-// END CROSS-PART
