@@ -601,8 +601,9 @@ async fn serve(
                 () = interval.changed() => idle = idle_wait(&sync, idle_from, interval.idle_wait()),
                 _ = &mut idle, if started && !paused && !pending => pending = true,
                 _ = sync.state.pass_requested(), if started && !paused && !pending => {
-                    pending = true;
-                    owes.read_wake(owes.wake_taken(), plan!());
+                    // A wake whose ask an earlier read took starts no pass.
+                    let plan = coven_sync_base::LoopPlan { pending: true, ..plan!() };
+                    pending = sync.state.take_request(owes, plan);
                 }
                 // A wait armed outside this loop changes the schedule to wake on.
                 // The waits, which send it, go only with the store.

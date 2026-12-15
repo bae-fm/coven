@@ -66,6 +66,15 @@ impl Drop for ProviderCheckPermit<'_> {
     }
 }
 
+/// The sync loop's report and the ask for a pass that it has not read.
+#[derive(Default)]
+struct LoopOwes {
+    owes: Option<std::sync::Arc<crate::PassOwes>>,
+    /// Whether another part of the sync asked for a pass that the loop has
+    /// not read: the wake itself, whatever the count of asks.
+    asked: bool,
+}
+
 /// Shared state of this open installation. It carries no time-based permission.
 pub struct SequenceState {
     status: watch::Sender<SequenceStatus>,
@@ -73,9 +82,12 @@ pub struct SequenceState {
     /// it claimed: what the sync state shows as syncing (§19.1).
     moving: watch::Sender<Option<PassMove>>,
     registered: Mutex<bool>,
-    /// What the current sync loop owes: the last one to register.
-    owes: Mutex<Option<std::sync::Arc<crate::PassOwes>>>,
-    /// App work outside the database that the next pass serves.
+    /// What the current sync loop owes (the last one to register) and
+    /// whether the loop's wake is asked and unread. They sit under one lock
+    /// because the loop reads the ask and plans in one step.
+    owes: Mutex<LoopOwes>,
+    /// Tells the loop that `owes.asked` may be set. A stored permit with the
+    /// ask already read wakes the loop for nothing.
     wake: tokio::sync::Notify,
     /// The intervals apps hold for idle passes, across connections.
     often: crate::sync_often::SyncOften,
@@ -91,7 +103,7 @@ impl SequenceState {
             status: watch::channel(SequenceStatus::Opening).0,
             moving: watch::channel(None).0,
             registered: Mutex::new(false),
-            owes: Mutex::new(None),
+            owes: Mutex::new(LoopOwes::default()),
             wake: tokio::sync::Notify::new(),
             often: crate::sync_often::SyncOften::new(),
             checks: Mutex::new(BTreeSet::new()),
@@ -128,25 +140,36 @@ impl SequenceState {
     }
     /// `owes` is what the sync loop that now serves this installation owes.
     pub fn register_loop(&self, owes: std::sync::Arc<crate::PassOwes>) {
-        *lock_unpoisoned(&self.owes) = Some(owes);
+        lock_unpoisoned(&self.owes).owes = Some(owes);
     }
     /// Whether a sync pass is owed or running: a write that the loop has not
     /// taken, a request for a pass that it has not read, or a pass it may
     /// begin now. False while sync is stopped or paused, and while a cooldown
     /// or a retry's backoff holds the pass.
     pub fn pass_owed(&self) -> bool {
-        lock_unpoisoned(&self.owes).as_ref().is_some_and(|owes| owes.owed())
+        let state = lock_unpoisoned(&self.owes);
+        state.owes.as_ref().is_some_and(|owes| owes.owed(state.asked))
     }
     /// Ask the running loop for a pass, retained until it waits.
     pub fn request_pass(&self) {
-        if let Some(owes) = lock_unpoisoned(&self.owes).as_ref() {
-            owes.woken();
-        }
+        lock_unpoisoned(&self.owes).asked = true;
         self.wake.notify_one();
     }
-    /// A pass was requested for app work outside the database.
+    /// The loop may have a pass requested for app work outside the database:
+    /// it then calls `take_request`.
     pub async fn pass_requested(&self) {
         self.wake.notified().await;
+    }
+    /// The loop reads the ask for a pass and plans as `plan` says, in one
+    /// step, so that an ask that comes meanwhile stays owed. Whether there
+    /// was an ask: not when an earlier read already took it.
+    pub fn take_request(&self, owes: &crate::PassOwes, plan: crate::LoopPlan) -> bool {
+        let mut state = lock_unpoisoned(&self.owes);
+        let asked = std::mem::take(&mut state.asked);
+        if asked {
+            owes.plan(plan);
+        }
+        asked
     }
     /// Run idle passes at most `interval` apart, instead of every 30
     /// seconds, until the guard drops. With several held, the shortest wins.
