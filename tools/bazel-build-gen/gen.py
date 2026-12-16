@@ -158,10 +158,10 @@ class Settings:
     TEST_DATA_ALL: list = field(default_factory=list)
     # Crate name -> {variable: Starlark value} of its tests' environment.
     TEST_ENV: dict = field(default_factory=dict)
-    # Crate name -> {"lib" or "unit_tests": cores}: the cpu_count NativeLink
-    # holds the crate's library compiles (every variant) or its unit tests'
-    # compile to (/Volumes/Builds/nativelink/CLIENT.md, "Ask cpu_count");
-    # one core when the table names none.
+    # Crate name -> {"lib", "link", or "unit_tests": cores}. "link" covers
+    # the static and shared library wrappers. A core count can be an integer
+    # or a dict from Bazel config_setting labels to integers. An unmatched
+    # configuration uses the worker's default.
     CPU_COUNT: dict = field(default_factory=dict)
     # Bazel's size of a crate's unit and integration test targets, which
     # sets their timeout; TEST_SIZE when the crate has none here.
@@ -1037,6 +1037,13 @@ def compile_data(labels):
 
 def exec_properties(name, kind):
     cores = S.CPU_COUNT.get(name, {}).get(kind)
+    if isinstance(cores, dict):
+        lines = ["select({"]
+        for label, count in sorted(cores.items()):
+            properties = json.dumps({"cpu_count": str(count)})
+            lines.append(f"        {json.dumps(label)}: {properties},")
+        lines += ['        "//conditions:default": {},', "    })"]
+        return "\n".join(lines)
     return json.dumps({"cpu_count": str(cores)}) if cores else None
 
 
@@ -1260,6 +1267,7 @@ class Package:
                         ("deps", starlark_list([label], 4)),
                         ("aliases", render_aliases({label: alias})),
                         ("lint_config", '":lints"'),
+                        ("exec_properties", exec_properties(self.name, "link")),
                         ("target_compatible_with", compatible),
                         ("tags", '["manual"]'),
                     ],

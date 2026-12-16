@@ -20,6 +20,38 @@ def write_crate(directory, name, manifest):
     )
 
 
+class LinkCpuCountTest(unittest.TestCase):
+    def test_link_targets_select_cpu_count(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            workspace = Path(temporary)
+            write_crate(workspace / "bridge", "bridge", '\n[lib]\ncrate-type = ["rlib", "staticlib", "cdylib"]\n')
+            (workspace / "Cargo.toml").write_text('[workspace]\nmembers = ["bridge"]\nresolver = "2"\n')
+            (workspace / "bazel").mkdir()
+            (workspace / "bazel/build_gen_config.py").write_text(
+                'CONFIGS = [Config("dev", [HOST], ["--workspace"], universe_folder="bazel/dev-crates")]\n'
+                'CPU_COUNT = {"bridge": {"link": {"//release:optimized_thin_lto": 4}}}\n'
+            )
+            env = dict(os.environ, CARGO=CARGO, RUSTC=RUSTC, CARGO_HOME=str(workspace / "cargo"))
+            subprocess.run([CARGO, "generate-lockfile", "--offline"], cwd=workspace, env=env, check=True)
+            subprocess.run(
+                [sys.executable, str(GENERATOR), "--root", str(workspace), "--crates-of", "bridge"],
+                env=env,
+                check=True,
+            )
+
+            build = (workspace / "bridge/BUILD.bazel").read_text()
+            properties = (
+                'exec_properties = select({\n'
+                '        "//release:optimized_thin_lto": {"cpu_count": "4"},\n'
+                '        "//conditions:default": {},\n'
+                '    }),'
+            )
+            for kind in ("rust_static_library", "rust_shared_library"):
+                target = build.split(f"\n{kind}(\n", 1)[1].split("\n)\n", 1)[0]
+                self.assertIn(properties, target)
+            self.assertEqual(build.count("exec_properties"), 2)
+
+
 class BuildToolDependenciesTest(unittest.TestCase):
     def test_shared_universe_resolves_workspace_tools_for_linux(self):
         with tempfile.TemporaryDirectory() as temporary:
