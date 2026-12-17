@@ -98,7 +98,8 @@ impl SyncLoop {
     pub fn new(sync: Arc<SequenceSync>, codes: coven_sync_keys::RestoreCodes) -> Self {
         let (commands, receiver) = mpsc::unbounded_channel();
         let waits = sync.history.waits.clone();
-        let owes = coven_sync_base::PassOwes::new();
+        let changes = sync.history.database.sync_changes();
+        let owes = coven_sync_base::PassOwes::new(changes.unseen());
         sync.history.state.register_loop(owes.clone());
         // Weak, so the connection's owners go when the loop lets them go.
         let owner = Arc::downgrade(&sync);
@@ -110,7 +111,7 @@ impl SyncLoop {
         drop(coven_foundation::task::spawn_owned(
             "the sync loop",
             sync.history.database.bugs().clone(),
-            run(sync, codes, receiver, parks.clone(), ended.clone(), owes.clone()),
+            run(sync, codes, receiver, parks.clone(), ended.clone(), owes.clone(), changes),
             |bug| async move {
                 unwound.get_or_init(|| LoopEnd::Bug(bug.clone()));
                 if let Some(owner) = owner.upgrade() {
@@ -386,6 +387,7 @@ async fn run(
     parks: coven_sync_base::Parks,
     why_ended: Arc<std::sync::OnceLock<LoopEnd>>,
     owes: Arc<coven_sync_base::PassOwes>,
+    changes: coven_database::DatabaseChanges<coven_database::DbError>,
 ) {
     let _running = parks.running();
     let bugs = sync.history.database.bugs().clone();
@@ -393,7 +395,7 @@ async fn run(
     let mut closing = None;
     let served = coven_foundation::task::caught(
         "the sync loop",
-        serve(sync, codes, &mut commands, &parks, &mut closing, &owes),
+        serve(sync, codes, &mut commands, &parks, &mut closing, &owes, changes),
     )
     .await;
     // Closed first, so that a command sent from now on fails and uncounts
@@ -433,9 +435,8 @@ async fn serve(
     parks: &coven_sync_base::Parks,
     closing: &mut Option<oneshot::Sender<Result<(), SyncError>>>,
     owes: &coven_sync_base::PassOwes,
+    mut changes: coven_database::DatabaseChanges<coven_database::DbError>,
 ) -> (LoopEnd, Result<(), SyncError>) {
-    let mut changes = sync.history.database.sync_changes();
-    owes.watch(changes.unseen());
     let mut rearmed = sync.history.waits.rearmed();
     let mut retry = match coven_sync_base::ConnectionRetry::open(&sync.history.database).await {
         Ok(retry) => retry,

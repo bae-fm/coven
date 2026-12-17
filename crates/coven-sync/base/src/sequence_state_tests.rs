@@ -44,8 +44,9 @@ async fn a_dropped_provider_check_permit_stops_permitting_its_object() {
 #[tokio::test]
 async fn a_request_between_the_wake_and_its_read_stays_owed() {
     let running = crate::LoopPlan { started: true, paused: false, pending: false, due: true };
+    let (database, _) = crate::retry_waits::tests::Fixture::new().open().await;
     let state = SequenceState::new();
-    let owes = crate::PassOwes::new();
+    let owes = crate::PassOwes::new(database.sync_changes().unseen());
     state.register_loop(owes.clone());
     owes.plan(running);
 

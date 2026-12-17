@@ -67,7 +67,6 @@ impl Drop for ProviderCheckPermit<'_> {
 }
 
 /// The sync loop's report and the ask for a pass that it has not read.
-#[derive(Default)]
 struct LoopOwes {
     owes: Option<std::sync::Arc<crate::PassOwes>>,
     /// Whether another part of the sync asked for a pass that the loop has
@@ -103,7 +102,7 @@ impl SequenceState {
             status: watch::channel(SequenceStatus::Opening).0,
             moving: watch::channel(None).0,
             registered: Mutex::new(false),
-            owes: Mutex::new(LoopOwes::default()),
+            owes: Mutex::new(LoopOwes { owes: None, asked: false }),
             wake: tokio::sync::Notify::new(),
             often: crate::sync_often::SyncOften::new(),
             checks: Mutex::new(BTreeSet::new()),

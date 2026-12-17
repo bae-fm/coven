@@ -28,12 +28,10 @@ pub struct LoopPlan {
 }
 
 /// One sync loop's share of the report.
-#[derive(Default)]
 pub struct PassOwes {
     state: Mutex<Owes>,
 }
 
-#[derive(Default)]
 struct Owes {
     /// Commands that ask for a pass, sent and not yet read by the loop.
     requests: usize,
@@ -44,10 +42,18 @@ struct Owes {
     /// Whether a pass is running or may begin now.
     owes: bool,
     /// The commits to the send queue that the loop has not taken.
-    unseen: Option<UnseenChanges>,
+    unseen: UnseenChanges,
 }
 
 impl Owes {
+    /// Nothing is owed: the loop has ended.
+    fn end(&mut self) {
+        self.requests = 0;
+        self.listening = false;
+        self.due = false;
+        self.owes = false;
+    }
+
     fn plan(&mut self, plan: LoopPlan) {
         self.listening = plan.started && !plan.paused;
         self.due = plan.due;
@@ -56,15 +62,18 @@ impl Owes {
 }
 
 impl PassOwes {
-    /// A loop's share, with nothing owed.
-    pub fn new() -> Arc<Self> {
-        Arc::default()
-    }
-
-    /// The commits the loop watches, for it to count as owed until it takes
-    /// them.
-    pub fn watch(&self, unseen: UnseenChanges) {
-        lock_unpoisoned(&self.state).unseen = Some(unseen);
+    /// A loop's share, with nothing owed. `unseen` reads the commits the
+    /// loop watches, which count as owed until it takes them.
+    pub fn new(unseen: UnseenChanges) -> Arc<Self> {
+        Arc::new(Self {
+            state: Mutex::new(Owes {
+                requests: 0,
+                listening: false,
+                due: false,
+                owes: false,
+                unseen,
+            }),
+        })
     }
 
     /// A command that asks for a pass is sent.
@@ -107,7 +116,7 @@ impl PassOwes {
 
     /// The loop has ended: nothing is owed.
     pub fn ended(&self) {
-        *lock_unpoisoned(&self.state) = Owes::default();
+        lock_unpoisoned(&self.state).end();
     }
 
     /// Whether a pass is owed or running. `asked` is whether another part of
@@ -118,8 +127,6 @@ impl PassOwes {
         let state = lock_unpoisoned(&self.state);
         state.requests > 0
             || state.owes
-            || (state.listening
-                && state.due
-                && (asked || state.unseen.as_ref().is_some_and(UnseenChanges::any)))
+            || (state.listening && state.due && (asked || state.unseen.any()))
     }
 }

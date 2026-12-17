@@ -1680,6 +1680,9 @@ tables = [
 # One per open store: it keeps the store's watch of the network and follows
 # it in a task of its own, which closing stops (§6.7).
 "crates/coven-sync/base/src/network_follow.rs" = ["NetworkFollow::start"]
+# One per sync loop, made with it: what the loop owes, and the commits it has
+# not taken.
+"crates/coven-sync/base/src/pass_owed.rs" = ["PassOwes::new"]
 # One sequence state per opened installation, which the store's bootstrap or
 # builder makes and gives to its sequence and storage owners.
 "crates/coven-sync/base/src/sequence_state.rs" = ["SequenceState::new"]
