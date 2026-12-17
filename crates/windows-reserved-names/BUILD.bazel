@@ -54,7 +54,9 @@ rust_test(
 rust_doc_test(
     name = "doc_tests",
     crate = ":windows-reserved-names",
+    crate_features = [],
     deps = [],
+    proc_macro_deps = [],
     size = "medium",
 )
 

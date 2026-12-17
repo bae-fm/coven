@@ -123,6 +123,11 @@ rust_test(
 rust_doc_test(
     name = "doc_tests",
     crate = ":coven-crypto",
+    crate_features = [
+        "block-store",
+        "in-memory-keychain",
+        "test-utils",
+    ],
     deps = select({
         "//bazel/config:dev": [
             "//crates/coven-foundation:coven-foundation",
@@ -136,6 +141,7 @@ rust_doc_test(
         ],
         "//conditions:default": [],
     }),
+    proc_macro_deps = [],
     size = "medium",
 )
 
@@ -215,6 +221,7 @@ mac_rust_test(
 mac_rust_doc_test(
     name = "doc_tests_no_features",
     crate = ":coven-crypto_no_features",
+    crate_features = [],
     deps = select({
         "//bazel/config:dev": [
             "//crates/coven-foundation:coven-foundation",
@@ -228,6 +235,7 @@ mac_rust_doc_test(
         ],
         "//conditions:default": [],
     }),
+    proc_macro_deps = [],
     size = "medium",
     tags = ["ci-only", "noclippy"],
 )

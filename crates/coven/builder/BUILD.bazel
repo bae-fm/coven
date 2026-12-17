@@ -148,6 +148,12 @@ rust_test(
 rust_doc_test(
     name = "doc_tests",
     crate = ":coven-builder",
+    crate_features = [
+        "block-store",
+        "dev-tools",
+        "in-memory-keychain",
+        "test-utils",
+    ],
     deps = select({
         "//bazel/config:dev": [
             "//crates/coven-crypto:coven-crypto",
@@ -163,7 +169,6 @@ rust_doc_test(
             "@crates//:tempfile-3.27.0",
             "@crates//:tokio-1.54.1",
             "@crates//:uuid-1.27.0",
-            "@crates//:async-trait-0.1.92",
         ],
         "//bazel/config:linux_x86_64": [
             "//crates/coven-crypto:coven-crypto",
@@ -179,10 +184,12 @@ rust_doc_test(
             "@crates_linux_x86_64//:tempfile-3.27.0",
             "@crates_linux_x86_64//:tokio-1.54.1",
             "@crates_linux_x86_64//:uuid-1.27.0",
-            "@crates//:async-trait-0.1.92",
         ],
         "//conditions:default": [],
     }),
+    proc_macro_deps = [
+        "@crates//:async-trait-0.1.92",
+    ],
     size = "medium",
 )
 
@@ -282,6 +289,7 @@ mac_rust_test(
 mac_rust_doc_test(
     name = "doc_tests_no_features",
     crate = ":coven-builder_no_features",
+    crate_features = [],
     deps = select({
         "//bazel/config:dev": [
             "//crates/coven-crypto:coven-crypto",
@@ -297,7 +305,6 @@ mac_rust_doc_test(
             "@crates//:tempfile-3.27.0",
             "@crates//:tokio-1.54.1",
             "@crates//:uuid-1.27.0",
-            "@crates//:async-trait-0.1.92",
         ],
         "//bazel/config:linux_x86_64": [
             "//crates/coven-crypto:coven-crypto",
@@ -313,10 +320,12 @@ mac_rust_doc_test(
             "@crates_linux_x86_64//:tempfile-3.27.0",
             "@crates_linux_x86_64//:tokio-1.54.1",
             "@crates_linux_x86_64//:uuid-1.27.0",
-            "@crates//:async-trait-0.1.92",
         ],
         "//conditions:default": [],
     }),
+    proc_macro_deps = [
+        "@crates//:async-trait-0.1.92",
+    ],
     size = "medium",
     tags = ["ci-only", "noclippy"],
 )

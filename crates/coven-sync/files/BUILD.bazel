@@ -119,6 +119,9 @@ rust_test(
 rust_doc_test(
     name = "doc_tests",
     crate = ":coven-sync-files",
+    crate_features = [
+        "test-utils",
+    ],
     deps = select({
         "//bazel/config:dev": [
             "//crates/coven-crypto:coven-crypto",
@@ -131,7 +134,6 @@ rust_doc_test(
             "@crates//:tempfile-3.27.0",
             "@crates//:tokio-1.54.1",
             "@crates//:uuid-1.27.0",
-            "@crates//:async-trait-0.1.92",
         ],
         "//bazel/config:linux_x86_64": [
             "//crates/coven-crypto:coven-crypto",
@@ -144,10 +146,12 @@ rust_doc_test(
             "@crates_linux_x86_64//:tempfile-3.27.0",
             "@crates_linux_x86_64//:tokio-1.54.1",
             "@crates_linux_x86_64//:uuid-1.27.0",
-            "@crates//:async-trait-0.1.92",
         ],
         "//conditions:default": [],
     }),
+    proc_macro_deps = [
+        "@crates//:async-trait-0.1.92",
+    ],
     size = "medium",
 )
 

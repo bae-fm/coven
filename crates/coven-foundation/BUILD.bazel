@@ -112,6 +112,10 @@ rust_test(
 rust_doc_test(
     name = "doc_tests",
     crate = ":coven-foundation",
+    crate_features = [
+        "in-memory-keychain",
+        "test-utils",
+    ],
     deps = select({
         "//bazel/config:dev": [
             "@crates//:tokio-1.54.1",
@@ -121,6 +125,7 @@ rust_doc_test(
         ],
         "//conditions:default": [],
     }),
+    proc_macro_deps = [],
     size = "medium",
 )
 
@@ -194,6 +199,7 @@ mac_rust_test(
 mac_rust_doc_test(
     name = "doc_tests_no_features",
     crate = ":coven-foundation_no_features",
+    crate_features = [],
     deps = select({
         "//bazel/config:dev": [
             "@crates//:tokio-1.54.1",
@@ -203,6 +209,7 @@ mac_rust_doc_test(
         ],
         "//conditions:default": [],
     }),
+    proc_macro_deps = [],
     size = "medium",
     tags = ["ci-only", "noclippy"],
 )

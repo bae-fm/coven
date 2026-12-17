@@ -101,6 +101,10 @@ rust_test(
 rust_doc_test(
     name = "doc_tests",
     crate = ":sqlive",
+    crate_features = [
+        "profiles",
+        "test-utils",
+    ],
     deps = select({
         "//bazel/config:dev": [
             "@crates//:rusqlite-0.42.0",
@@ -116,6 +120,7 @@ rust_doc_test(
         ],
         "//conditions:default": [],
     }),
+    proc_macro_deps = [],
     size = "medium",
 )
 
@@ -186,6 +191,7 @@ mac_rust_test(
 mac_rust_doc_test(
     name = "doc_tests_no_features",
     crate = ":sqlive_no_features",
+    crate_features = [],
     deps = select({
         "//bazel/config:dev": [
             "@crates//:rusqlite-0.42.0",
@@ -201,6 +207,7 @@ mac_rust_doc_test(
         ],
         "//conditions:default": [],
     }),
+    proc_macro_deps = [],
     size = "medium",
     tags = ["ci-only", "noclippy"],
 )

@@ -61,7 +61,11 @@ rust_test(
 rust_doc_test(
     name = "doc_tests",
     crate = ":coven-schema",
+    crate_features = [
+        "compiler",
+    ],
     deps = [],
+    proc_macro_deps = [],
     size = "medium",
 )
 

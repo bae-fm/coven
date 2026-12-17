@@ -81,6 +81,9 @@ rust_test(
 rust_doc_test(
     name = "doc_tests",
     crate = ":coven-merge",
+    crate_features = [
+        "test-utils",
+    ],
     deps = select({
         "//bazel/config:dev": [
             "@crates//:serde_json-1.0.157",
@@ -92,6 +95,7 @@ rust_doc_test(
         ],
         "//conditions:default": [],
     }),
+    proc_macro_deps = [],
     size = "medium",
 )
 

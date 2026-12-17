@@ -99,6 +99,7 @@ rust_test(
 rust_doc_test(
     name = "doc_tests",
     crate = ":example-notes",
+    crate_features = [],
     deps = select({
         "//bazel/config:dev": [
             "//crates/coven:coven",
@@ -114,6 +115,7 @@ rust_doc_test(
         ],
         "//conditions:default": [],
     }),
+    proc_macro_deps = [],
     size = "medium",
 )
 

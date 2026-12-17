@@ -89,6 +89,9 @@ rust_test(
 rust_doc_test(
     name = "doc_tests",
     crate = ":sqlive-reads",
+    crate_features = [
+        "test-utils",
+    ],
     deps = select({
         "//bazel/config:dev": [
             "@crates//:rusqlite-0.42.0",
@@ -98,6 +101,7 @@ rust_doc_test(
         ],
         "//conditions:default": [],
     }),
+    proc_macro_deps = [],
     size = "medium",
 )
 

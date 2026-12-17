@@ -85,7 +85,11 @@ rust_test(
 rust_doc_test(
     name = "doc_tests",
     crate = ":sqlive-compose",
+    crate_features = [
+        "compiler",
+    ],
     deps = [],
+    proc_macro_deps = [],
     size = "medium",
 )
 
@@ -138,7 +142,9 @@ mac_rust_test(
 mac_rust_doc_test(
     name = "doc_tests_no_features",
     crate = ":sqlive-compose_no_features",
+    crate_features = [],
     deps = [],
+    proc_macro_deps = [],
     size = "medium",
     tags = ["ci-only", "noclippy"],
 )

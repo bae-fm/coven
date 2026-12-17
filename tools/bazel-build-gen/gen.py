@@ -1412,21 +1412,18 @@ class Package:
             first_config,
         )
 
-    def doc_tests(self, target, crate, tags=None, first_config=False):
-        deps = {}
-        for config in TEST_CONFIGS:
-            build = self.tested.get(config.name)
-            if build is not None:
-                d, m, _ = split_deps(
-                    [e for e in build.deps["dev"] if e[0] != self.package["id"]], lambda p, c=config: dep_label(c, p)
-                )
-                deps[config.name] = starlark_list(d + m, 8)
+    def doc_tests(self, target, crate, features, tags=None, first_config=False):
+        attrs = self.test_attrs(["dev"], features)
         return rule(
             self.test_kind("rust_doc_test", "@rules_rust//rust:defs.bzl", first_config),
             [
                 ("name", json.dumps(target)),
                 ("crate", json.dumps(":" + crate)),
-                ("deps", by_test_config(deps, "[]")),
+                # rust_doc_test collects the doctests from the crate's source
+                # with the features it is given, not its crate's.
+                ("crate_features", attrs["crate_features"]),
+                ("deps", attrs["deps"]),
+                ("proc_macro_deps", attrs["proc_macro_deps"]),
                 ("size", '"medium"'),
                 ("tags", tags),
                 ("target_compatible_with", self.tests_compatible),
@@ -1485,7 +1482,7 @@ class Package:
         if self.lib:
             self.body.append(self.unit_tests("unit_tests", name, None))
             if S.DOC_TESTS and "proc-macro" not in self.lib["kind"]:
-                self.body.append(self.doc_tests("doc_tests", name))
+                self.body.append(self.doc_tests("doc_tests", name, None))
         # A binary's own tests, which cargo test runs as it runs a library's.
         for target in self.bins if S.BINARY_TESTS else []:
             test = "unit_tests" if not self.lib and len(self.bins) == 1 else f"{target['name']}_unit_tests"
@@ -1524,7 +1521,7 @@ class Package:
                         )
                     )
         if S.DOC_TESTS:
-            self.body.append(self.doc_tests("doc_tests_no_features", off, CI_ONLY_UNLINTED, first_config=True))
+            self.body.append(self.doc_tests("doc_tests_no_features", off, [], CI_ONLY_UNLINTED, first_config=True))
 
     def active_without_features(self):
         """The member's dependencies cargo activates for it with no features of

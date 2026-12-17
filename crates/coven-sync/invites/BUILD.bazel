@@ -143,6 +143,9 @@ rust_test(
 rust_doc_test(
     name = "doc_tests",
     crate = ":coven-sync-invites",
+    crate_features = [
+        "test-utils",
+    ],
     deps = select({
         "//bazel/config:dev": [
             "//crates/coven-crypto:coven-crypto",
@@ -178,6 +181,7 @@ rust_doc_test(
         ],
         "//conditions:default": [],
     }),
+    proc_macro_deps = [],
     size = "medium",
 )
 
@@ -283,6 +287,7 @@ mac_rust_test(
 mac_rust_doc_test(
     name = "doc_tests_no_features",
     crate = ":coven-sync-invites_no_features",
+    crate_features = [],
     deps = select({
         "//bazel/config:dev": [
             "//crates/coven-crypto:coven-crypto",
@@ -318,6 +323,7 @@ mac_rust_doc_test(
         ],
         "//conditions:default": [],
     }),
+    proc_macro_deps = [],
     size = "medium",
     tags = ["ci-only", "noclippy"],
 )

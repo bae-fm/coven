@@ -96,7 +96,14 @@ rust_test(
 rust_doc_test(
     name = "doc_tests",
     crate = ":coven-handle",
+    crate_features = [
+        "block-store",
+        "dev-tools",
+        "in-memory-keychain",
+        "test-utils",
+    ],
     deps = [],
+    proc_macro_deps = [],
     size = "medium",
 )
 

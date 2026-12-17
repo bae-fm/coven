@@ -70,6 +70,7 @@ rust_test(
 rust_doc_test(
     name = "doc_tests",
     crate = ":panic-as-error",
+    crate_features = [],
     deps = select({
         "//bazel/config:dev": [
             "@crates//:futures-lite-2.6.1",
@@ -79,6 +80,7 @@ rust_doc_test(
         ],
         "//conditions:default": [],
     }),
+    proc_macro_deps = [],
     size = "medium",
 )
 
