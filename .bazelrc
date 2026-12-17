@@ -46,9 +46,9 @@ build --@rules_rust//rust/settings:per_crate_rustc_flag=examples/@-Cdebuginfo=li
 test --test_output=errors
 
 # Every action runs on the NativeLink service, which is also the one cache
-# that every checkout on either Mac shares (/Volumes/Builds/nativelink/CLIENT.md;
-# agent-instructions' scripts/builds/nativelink installs it). No local disk cache: it
-# would keep a second copy of every output.
+# that every checkout on either Mac shares (`builds help NATIVELINK`; builds'
+# scripts/builds/nativelink installs it). No local disk cache: it would keep a
+# second copy of every output.
 common --config=remote
 common:remote --remote_executor=grpc://127.0.0.1:50051
 common:remote --remote_instance_name=main
