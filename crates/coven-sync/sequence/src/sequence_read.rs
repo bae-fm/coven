@@ -271,7 +271,7 @@ impl Sequence {
             }
             // A failed keychain change fails this pass before any of its
             // slots applies; it is not a fault of the slot, so nothing blocks.
-            self.history.follow_person_entries(&session.history(), &virtual_history, member)?;
+            self.history.follow_person_entries(session.history(), &virtual_history, member)?;
             // The slots before the stop apply under the floor's first kept
             // slot; the session keeps the last floor it checked.
             if floor.as_ref().is_none_or(|floor| floor.header.at < next.get()) {

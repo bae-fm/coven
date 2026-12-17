@@ -530,7 +530,7 @@ impl Retention {
         }
         if let RetentionWork::OwnListing = work {
             let journaled = self.journaled_snapshots().await?;
-            self.list_own_snapshots(&session.history(), &journaled).await?;
+            self.list_own_snapshots(session.history(), &journaled).await?;
             self.history.database.finish_operation(record.id).await?;
             return Ok(());
         }

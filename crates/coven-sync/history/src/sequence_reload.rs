@@ -684,7 +684,7 @@ impl SequenceHistory {
                 ReloadStart::Current(_) | ReloadStart::Empty(..) => Ok(None),
             })
             .collect::<Result<Vec<_>, SyncError>>()?;
-        self.follow_person_entries(&session.history(), &at_target, member)?;
+        self.follow_person_entries(session.history(), &at_target, member)?;
         self.keys.persist(ring)?;
         // A failure in a stored start's body is judged at its object, once a
         // second staging agrees (§19.1).
@@ -797,7 +797,7 @@ impl SequenceHistory {
         removed: OwnRemoval,
         member: &MemberIdentity,
     ) -> SyncError {
-        if let Err(error) = self.follow_person_entries(&session.history(), history, member) {
+        if let Err(error) = self.follow_person_entries(session.history(), history, member) {
             return error;
         }
         if let Err(error) = self.database.stop_at_removal(removed.state).await {

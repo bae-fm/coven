@@ -86,7 +86,7 @@ impl Sequence {
                     self.settle_open(&mut session, &mut ring, &member).await?;
                     // An explicit reload chooses the newest applicable announcements
                     // (§16.2).
-                    let selections = selections(&session.history(), &member);
+                    let selections = selections(session.history(), &member);
                     if !selections.iter().any(|selection| matches!(selection, Selection::Stored(_)))
                     {
                         return Err(coven_storage::StorageFailure::NotFound

@@ -29,7 +29,7 @@ impl Retention {
         self.history.state.check()?;
         self.history.storage.end_device_uploads(self.history.store(), device).await?;
         self.history.storage.end_settled_claims(self.history.store(), session.through()).await?;
-        self.list_gone_snapshots(&session.history(), device).await?;
+        self.list_gone_snapshots(session.history(), device).await?;
         self.list_gone_floor_bodies(session, device).await
     }
 

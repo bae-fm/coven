@@ -71,7 +71,7 @@ impl Sequence {
                 };
                 let bytes = input.local_bytes().await?;
                 let received =
-                    slot_object::open(bytes.clone(), path, ring, &session.history(), |audience| {
+                    slot_object::open(bytes.clone(), path, ring, session.history(), |audience| {
                         coven_sync_base::effects::belongs(
                             &session.history().state,
                             audience,
@@ -191,7 +191,7 @@ impl Sequence {
                     self.history
                         .authenticate_floor_from(
                             floor,
-                            &session.history(),
+                            session.history(),
                             session.through(),
                             ring,
                             member,
@@ -290,7 +290,7 @@ impl Sequence {
                 input.local_bytes().await?,
                 path,
                 ring,
-                &session.history(),
+                session.history(),
                 |audience| {
                     coven_sync_base::effects::belongs(
                         &session.history().state,
@@ -302,7 +302,7 @@ impl Sequence {
             let mut history = session.history().clone();
             let incoming = history.consume(received, member.member());
             history.acquire(ring, member)?;
-            self.history.follow_person_entries(&session.history(), &history, member)?;
+            self.history.follow_person_entries(session.history(), &history, member)?;
             self.history.apply(session, incoming, history, ring, member).await?;
             input.release().await?;
         } else if let Some(input) =

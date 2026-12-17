@@ -739,7 +739,7 @@ impl Operations {
                     // An admission carries its copies in its own slot.
                     Request::Admission(_) => OperationStep::Claiming,
                     Request::Change(change) => {
-                        match required_copies(&session.history(), ring, change, member.member())
+                        match required_copies(session.history(), ring, change, member.member())
                             .into_iter()
                             .find(|route| !session.history().has_copy(route))
                         {

@@ -82,7 +82,7 @@ impl Retention {
         member: &MemberIdentity,
     ) -> Result<(), SyncError> {
         let uploaders = self.file_uploaders(session, member);
-        let scans = self.uploader_scans(&session.history(), &uploaders, Listing::AtStop).await?;
+        let scans = self.uploader_scans(session.history(), &uploaders, Listing::AtStop).await?;
         let candidates = self.history.database.file_candidates(uploaders.clone()).await?;
         let records = self.history.database.operations().await?;
         let existing = records.iter().find(|record| record.kind == operation_kind::SEQUENCE_FILES);
@@ -148,7 +148,7 @@ impl Retention {
             return Err(SyncError::Rejected(OperationRejection::NotAllowed));
         }
         let uploaders = self.file_uploaders(&session, &member);
-        let scans = self.uploader_scans(&session.history(), &uploaders, Listing::Every).await?;
+        let scans = self.uploader_scans(session.history(), &uploaders, Listing::Every).await?;
         let records = self.history.database.operations().await?;
         if let Some(capture) = Self::unfinished_capture(&records)? {
             return Err(SyncError::SnapshotPending(capture));
@@ -234,16 +234,16 @@ impl Retention {
                 Some(input) => input,
                 None => self.history.fetch(&path).await?.ok_or(StorageFailure::NotFound)?,
             };
-            let evidence = self.slot_files(&input, &session.history(), ring, member).await?;
-            referenced.extend(self.complete_files(evidence, id, &session.history(), member)?);
+            let evidence = self.slot_files(&input, session.history(), ring, member).await?;
+            referenced.extend(self.complete_files(evidence, id, session.history(), member)?);
             input.release().await?;
         }
         for announcement in session.history().announcements.values() {
             if self.history.database.snapshot_absent(announcement.snapshot.clone()).await? {
                 continue;
             }
-            let evidence = self.snapshot_files(announcement, &session.history(), ring).await?;
-            referenced.extend(self.complete_files(evidence, id, &session.history(), member)?);
+            let evidence = self.snapshot_files(announcement, session.history(), ring).await?;
+            referenced.extend(self.complete_files(evidence, id, session.history(), member)?);
         }
         // Local protection is checked after the asynchronous reference reads.
         for file in self

@@ -187,10 +187,11 @@ impl OperationsGroup {
     ) -> OperationsDevice {
         let directory =
             StoreDirectories::new(temp.path().into(), self.bugs.clone()).store_dir(&self.store);
+        let raises = *self.raises.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let database = coven_sync_history::test_support::open_database(
             directory,
             self.version.load(Ordering::SeqCst),
-            *self.raises.lock().unwrap_or_else(std::sync::PoisonError::into_inner),
+            raises,
             self.owned.load(Ordering::SeqCst),
             false,
         )
@@ -359,14 +360,14 @@ impl Operations {
         let (device, state) = (history.device, history.state.clone());
         let held =
             history.member.read()?.ok_or(coven_storage::StorageFailure::MemberKeysMissing)?;
-        Ok(history
+        history
             .database
             .write_as(move |sql| {
                 crate::admin_journal::journal_member_keys_replacement(
                     &sql, device, &held, state, member, keys,
                 )
             })
-            .await?)
+            .await
     }
 
     /// Replace another active member's public pair with `keys` as the app's

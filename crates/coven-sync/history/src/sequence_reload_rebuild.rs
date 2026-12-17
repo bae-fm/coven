@@ -149,7 +149,7 @@ impl SequenceHistory {
                     slots: Vec::new(),
                     target: session.through(),
                     state: session.history().state.clone(),
-                    cutoffs: Self::cutoffs(&session.history()),
+                    cutoffs: Self::cutoffs(session.history()),
                     provider_access: session.history().provider_access(member.member())?,
                     boundaries: session.history().boundaries.clone(),
                     operation: None,
@@ -279,7 +279,7 @@ impl SequenceHistory {
             Some(announcement) => {
                 let snapshot =
                     self.select_into(announcement.clone(), ring, None, Some(rebuild)).await?;
-                let author = match snapshot.authenticate(&session.history()) {
+                let author = match snapshot.authenticate(session.history()) {
                     Ok(author) => author,
                     Err(error) => {
                         return release(vec![ReloadStart::Stored(snapshot)], Err(error)).await
@@ -390,9 +390,7 @@ impl SequenceHistory {
         let authors = selected
             .iter()
             .map(|start| match start {
-                ReloadStart::Stored(snapshot) => {
-                    snapshot.authenticate(&session.history()).map(Some)
-                }
+                ReloadStart::Stored(snapshot) => snapshot.authenticate(session.history()).map(Some),
                 ReloadStart::Current(_) | ReloadStart::Empty(..) => Ok(None),
             })
             .collect::<Result<Vec<_>, SyncError>>()?;
@@ -458,7 +456,7 @@ impl SequenceHistory {
                 input.local_bytes().await?,
                 &path,
                 ring,
-                &session.history(),
+                session.history(),
                 |opened| (store_parts && *opened == Audience::Store) || opened == audience,
             )?;
             slots.push(if number.get() > store_covers {

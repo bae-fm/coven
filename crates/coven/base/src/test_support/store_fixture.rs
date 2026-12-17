@@ -26,7 +26,7 @@ use coven_storage::test_utils::{MemoryStorage, SignIn};
 use coven_storage::{Storage, TransferBudget, TransferLimits};
 use coven_sync::{
     DeviceCredentials, Files, LastPass, NetworkFollow, OperationSteps, RestoreCodes, Retention,
-    RetryWaits, SequenceState, SequenceSync, SyncError, SyncStatus,
+    RetryWaits, SequenceState, SyncError, SyncStatus,
 };
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};

@@ -73,7 +73,7 @@ impl Operations {
                         unreachable!("an admin claim is a change or an admission")
                     };
                     let change = &admission.change;
-                    let copies = required_copies(&session.history(), ring, change, member.member());
+                    let copies = required_copies(session.history(), ring, change, member.member());
                     let frame = SlotFrame::Admin(change.clone());
                     let header = self.operation_header(session, member, 1);
                     let plaintext = frame.encode(&header, &path)?.len();

@@ -212,7 +212,7 @@ async fn a_member_replacing_their_keys_copies_their_admitted_circles_key_to_the_
     };
     let ring = ben.operations.history.keys.read().unwrap().unwrap();
     let session = ben.operations.history.lock().await;
-    let routes = coven_sync_history::required_copies(&session.history(), &ring, &change, member);
+    let routes = coven_sync_history::required_copies(session.history(), &ring, &change, member);
     assert!(
         routes
             .iter()

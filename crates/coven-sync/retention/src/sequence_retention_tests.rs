@@ -74,7 +74,7 @@ async fn independent_sealings_of_the_same_floor_differ_and_both_authenticate() {
         .await
         .unwrap()
         .unwrap();
-        floor.authenticate(&session.history()).unwrap();
+        floor.authenticate(session.history()).unwrap();
         if let Some(previous) = &previous {
             assert_eq!(floor.header, previous.header);
             assert_eq!(floor.announcements, previous.announcements);
