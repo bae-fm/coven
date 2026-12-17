@@ -321,7 +321,7 @@ async fn a_replacement_connection_keeps_progress_when_the_original_continues() {
     let group = Group::new();
     let ana = group.device(1).await;
     group.create(&ana).await;
-    let replacement = ana.sync.history.reconnect(Arc::new(ana.storage.clone()));
+    let replacement = ana.sync.reconnect(Arc::new(ana.storage.clone()));
     insert(ana.database(), "candidate", "applied before custody failure").await;
     replacement.pass().await.unwrap();
     let applied = ana.database().applied_slot().await.unwrap();
