@@ -20,8 +20,8 @@ type SlotRead<'a> =
 /// It starts with one read, so a quiet pass sends only the one miss, and a
 /// pass that finds one new slot only the miss after it. From the second
 /// slot the provider sends, it doubles the reads in flight with each, up to
-/// [`AHEAD`]; slots this device already holds don't widen it. So reading a
-/// long history waits for one round trip per [`AHEAD`] slots rather than one
+/// `AHEAD` (16); slots this device already holds don't widen it. So reading a
+/// long history waits for one round trip per `AHEAD` slots rather than one
 /// per slot, and past the end it sends at most `AHEAD - 1` reads whose slots
 /// are absent. Dropping it cancels the reads still in flight; what they
 /// received stays retained for the next read of the slot.
