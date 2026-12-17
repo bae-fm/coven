@@ -105,6 +105,32 @@
 //! ```compile_fail
 //! use coven::MigrationOutcome;
 //! ```
+//!
+//! `CovenReadHandle` cannot write.
+//! ```compile_fail
+//! async fn no_writes(handle: &coven::CovenReadHandle) {
+//!     handle.write(|_| Ok::<_, coven::CovenError>(())).await;
+//! }
+//! ```
+//!
+//! `CovenReadHandle` has no live query.
+//! ```compile_fail
+//! fn no_live_query(handle: &coven::CovenReadHandle) {
+//!     handle.subscribe::<_, coven::CovenError>(coven::SyncStatus::live());
+//! }
+//! ```
+//!
+//! `CovenReadHandle` runs every compiled read, as the other handle does.
+//! ```
+//! fn read(sql: coven::SqlReadContext<'_>, statement: coven::CompiledStatement) {
+//!     let _ = sql.query_compiled(statement, [], |row| row.get::<_, i64>(0));
+//! }
+//! async fn on_a_read_only_handle(handle: &coven::CovenReadHandle) {
+//!     let _ = handle.read(|_: coven::SqlReadContext<'_>| {
+//!         Ok::<_, coven::CovenError>(())
+//!     }).await;
+//! }
+//! ```
 
 //!
 //! SQL callback types are available without another application dependency.

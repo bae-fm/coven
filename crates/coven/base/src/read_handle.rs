@@ -8,30 +8,6 @@ use coven_database::{ReadOnly, StoreDatabase};
 /// Its SQL reads every table and view the writer's reads. The sync it shows
 /// is its own, and it runs none: `coven_sync_state` shows sync not running,
 /// with the location its open recorded (E5).
-///
-/// ```compile_fail
-/// async fn no_writes(handle: &coven::CovenReadHandle) {
-///     handle.write(|_| Ok::<_, coven::CovenError>(())).await;
-/// }
-/// ```
-/// ```compile_fail
-/// fn no_live_query(handle: &coven::CovenReadHandle) {
-///     handle.subscribe::<_, coven::CovenError>(coven::SyncStatus::live());
-/// }
-/// ```
-///
-/// It runs every compiled read, as the other handle does:
-///
-/// ```
-/// fn read(sql: coven::SqlReadContext<'_>, statement: coven::CompiledStatement) {
-///     let _ = sql.query_compiled(statement, [], |row| row.get::<_, i64>(0));
-/// }
-/// async fn on_a_read_only_handle(handle: &coven::CovenReadHandle) {
-///     let _ = handle.read(|_: coven::SqlReadContext<'_>| {
-///         Ok::<_, coven::CovenError>(())
-///     }).await;
-/// }
-/// ```
 #[derive(Clone)]
 pub struct CovenReadHandle {
     database: StoreDatabase<ReadOnly>,
