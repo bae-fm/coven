@@ -283,7 +283,7 @@ mac_rust_test(
     ],
     lint_config = ":lints",
     size = "large",
-    tags = ["ci-only", "noclippy"],
+    tags = ["ci", "manual", "noclippy"],
 )
 
 mac_rust_doc_test(
@@ -327,7 +327,7 @@ mac_rust_doc_test(
         "@crates//:async-trait-0.1.92",
     ],
     size = "medium",
-    tags = ["ci-only", "noclippy"],
+    tags = ["ci", "manual", "noclippy"],
 )
 
 rust_library(

@@ -4910,7 +4910,7 @@ mac_rust_test(
     ],
     lint_config = ":lints",
     size = "large",
-    tags = ["ci-only", "noclippy"],
+    tags = ["ci", "manual", "noclippy"],
 )
 
 mac_rust_test(
@@ -4998,7 +4998,7 @@ mac_rust_test(
     ],
     lint_config = ":lints",
     size = "large",
-    tags = ["ci-only", "noclippy"],
+    tags = ["ci", "manual", "noclippy"],
 )
 
 mac_rust_test(
@@ -5086,7 +5086,7 @@ mac_rust_test(
     ],
     lint_config = ":lints",
     size = "large",
-    tags = ["ci-only", "noclippy"],
+    tags = ["ci", "manual", "noclippy"],
 )
 
 mac_rust_test(
@@ -5174,7 +5174,7 @@ mac_rust_test(
     ],
     lint_config = ":lints",
     size = "large",
-    tags = ["ci-only", "noclippy"],
+    tags = ["ci", "manual", "noclippy"],
 )
 
 mac_rust_test(
@@ -5262,7 +5262,7 @@ mac_rust_test(
     ],
     lint_config = ":lints",
     size = "large",
-    tags = ["ci-only", "noclippy"],
+    tags = ["ci", "manual", "noclippy"],
 )
 
 mac_rust_test(
@@ -5350,7 +5350,7 @@ mac_rust_test(
     ],
     lint_config = ":lints",
     size = "large",
-    tags = ["ci-only", "noclippy"],
+    tags = ["ci", "manual", "noclippy"],
 )
 
 mac_rust_test(
@@ -5438,7 +5438,7 @@ mac_rust_test(
     ],
     lint_config = ":lints",
     size = "large",
-    tags = ["ci-only", "noclippy"],
+    tags = ["ci", "manual", "noclippy"],
 )
 
 mac_rust_test(
@@ -5526,7 +5526,7 @@ mac_rust_test(
     ],
     lint_config = ":lints",
     size = "large",
-    tags = ["ci-only", "noclippy"],
+    tags = ["ci", "manual", "noclippy"],
 )
 
 mac_rust_test(
@@ -5614,7 +5614,7 @@ mac_rust_test(
     ],
     lint_config = ":lints",
     size = "large",
-    tags = ["ci-only", "noclippy"],
+    tags = ["ci", "manual", "noclippy"],
 )
 
 mac_rust_test(
@@ -5702,7 +5702,7 @@ mac_rust_test(
     ],
     lint_config = ":lints",
     size = "large",
-    tags = ["ci-only", "noclippy"],
+    tags = ["ci", "manual", "noclippy"],
 )
 
 mac_rust_test(
@@ -5790,7 +5790,7 @@ mac_rust_test(
     ],
     lint_config = ":lints",
     size = "large",
-    tags = ["ci-only", "noclippy"],
+    tags = ["ci", "manual", "noclippy"],
 )
 
 mac_rust_test(
@@ -5878,7 +5878,7 @@ mac_rust_test(
     ],
     lint_config = ":lints",
     size = "large",
-    tags = ["ci-only", "noclippy"],
+    tags = ["ci", "manual", "noclippy"],
 )
 
 mac_rust_test(
@@ -5966,7 +5966,7 @@ mac_rust_test(
     ],
     lint_config = ":lints",
     size = "large",
-    tags = ["ci-only", "noclippy"],
+    tags = ["ci", "manual", "noclippy"],
 )
 
 mac_rust_test(
@@ -6054,7 +6054,7 @@ mac_rust_test(
     ],
     lint_config = ":lints",
     size = "large",
-    tags = ["ci-only", "noclippy"],
+    tags = ["ci", "manual", "noclippy"],
 )
 
 mac_rust_test(
@@ -6142,7 +6142,7 @@ mac_rust_test(
     ],
     lint_config = ":lints",
     size = "large",
-    tags = ["ci-only", "noclippy"],
+    tags = ["ci", "manual", "noclippy"],
 )
 
 mac_rust_test(
@@ -6230,7 +6230,7 @@ mac_rust_test(
     ],
     lint_config = ":lints",
     size = "large",
-    tags = ["ci-only", "noclippy"],
+    tags = ["ci", "manual", "noclippy"],
 )
 
 mac_rust_test(
@@ -6318,7 +6318,7 @@ mac_rust_test(
     ],
     lint_config = ":lints",
     size = "large",
-    tags = ["ci-only", "noclippy"],
+    tags = ["ci", "manual", "noclippy"],
 )
 
 mac_rust_test(
@@ -6406,7 +6406,7 @@ mac_rust_test(
     ],
     lint_config = ":lints",
     size = "large",
-    tags = ["ci-only", "noclippy"],
+    tags = ["ci", "manual", "noclippy"],
 )
 
 mac_rust_test(
@@ -6494,7 +6494,7 @@ mac_rust_test(
     ],
     lint_config = ":lints",
     size = "large",
-    tags = ["ci-only", "noclippy"],
+    tags = ["ci", "manual", "noclippy"],
 )
 
 mac_rust_test(
@@ -6582,7 +6582,7 @@ mac_rust_test(
     ],
     lint_config = ":lints",
     size = "large",
-    tags = ["ci-only", "noclippy"],
+    tags = ["ci", "manual", "noclippy"],
 )
 
 mac_rust_test(
@@ -6670,7 +6670,7 @@ mac_rust_test(
     ],
     lint_config = ":lints",
     size = "large",
-    tags = ["ci-only", "noclippy"],
+    tags = ["ci", "manual", "noclippy"],
 )
 
 mac_rust_test(
@@ -6758,7 +6758,7 @@ mac_rust_test(
     ],
     lint_config = ":lints",
     size = "large",
-    tags = ["ci-only", "noclippy"],
+    tags = ["ci", "manual", "noclippy"],
 )
 
 mac_rust_test(
@@ -6846,7 +6846,7 @@ mac_rust_test(
     ],
     lint_config = ":lints",
     size = "large",
-    tags = ["ci-only", "noclippy"],
+    tags = ["ci", "manual", "noclippy"],
 )
 
 mac_rust_test(
@@ -6934,7 +6934,7 @@ mac_rust_test(
     ],
     lint_config = ":lints",
     size = "large",
-    tags = ["ci-only", "noclippy"],
+    tags = ["ci", "manual", "noclippy"],
 )
 
 mac_rust_test(
@@ -7022,7 +7022,7 @@ mac_rust_test(
     ],
     lint_config = ":lints",
     size = "large",
-    tags = ["ci-only", "noclippy"],
+    tags = ["ci", "manual", "noclippy"],
 )
 
 mac_rust_test(
@@ -7110,7 +7110,7 @@ mac_rust_test(
     ],
     lint_config = ":lints",
     size = "large",
-    tags = ["ci-only", "noclippy"],
+    tags = ["ci", "manual", "noclippy"],
 )
 
 mac_rust_test(
@@ -7198,7 +7198,7 @@ mac_rust_test(
     ],
     lint_config = ":lints",
     size = "large",
-    tags = ["ci-only", "noclippy"],
+    tags = ["ci", "manual", "noclippy"],
 )
 
 mac_rust_test(
@@ -7286,7 +7286,7 @@ mac_rust_test(
     ],
     lint_config = ":lints",
     size = "large",
-    tags = ["ci-only", "noclippy"],
+    tags = ["ci", "manual", "noclippy"],
 )
 
 mac_rust_test(
@@ -7374,7 +7374,7 @@ mac_rust_test(
     ],
     lint_config = ":lints",
     size = "large",
-    tags = ["ci-only", "noclippy"],
+    tags = ["ci", "manual", "noclippy"],
 )
 
 mac_rust_test(
@@ -7462,7 +7462,7 @@ mac_rust_test(
     ],
     lint_config = ":lints",
     size = "large",
-    tags = ["ci-only", "noclippy"],
+    tags = ["ci", "manual", "noclippy"],
 )
 
 mac_rust_test(
@@ -7550,7 +7550,7 @@ mac_rust_test(
     ],
     lint_config = ":lints",
     size = "large",
-    tags = ["ci-only", "noclippy"],
+    tags = ["ci", "manual", "noclippy"],
 )
 
 mac_rust_test(
@@ -7638,7 +7638,7 @@ mac_rust_test(
     ],
     lint_config = ":lints",
     size = "large",
-    tags = ["ci-only", "noclippy"],
+    tags = ["ci", "manual", "noclippy"],
 )
 
 mac_rust_test(
@@ -7726,7 +7726,7 @@ mac_rust_test(
     ],
     lint_config = ":lints",
     size = "large",
-    tags = ["ci-only", "noclippy"],
+    tags = ["ci", "manual", "noclippy"],
 )
 
 mac_rust_test(
@@ -7814,7 +7814,7 @@ mac_rust_test(
     ],
     lint_config = ":lints",
     size = "large",
-    tags = ["ci-only", "noclippy"],
+    tags = ["ci", "manual", "noclippy"],
 )
 
 mac_rust_test(
@@ -7902,7 +7902,7 @@ mac_rust_test(
     ],
     lint_config = ":lints",
     size = "large",
-    tags = ["ci-only", "noclippy"],
+    tags = ["ci", "manual", "noclippy"],
 )
 
 mac_rust_test(
@@ -7990,7 +7990,7 @@ mac_rust_test(
     ],
     lint_config = ":lints",
     size = "large",
-    tags = ["ci-only", "noclippy"],
+    tags = ["ci", "manual", "noclippy"],
 )
 
 mac_rust_test(
@@ -8078,7 +8078,7 @@ mac_rust_test(
     ],
     lint_config = ":lints",
     size = "large",
-    tags = ["ci-only", "noclippy"],
+    tags = ["ci", "manual", "noclippy"],
 )
 
 mac_rust_test(
@@ -8166,7 +8166,7 @@ mac_rust_test(
     ],
     lint_config = ":lints",
     size = "large",
-    tags = ["ci-only", "noclippy"],
+    tags = ["ci", "manual", "noclippy"],
 )
 
 mac_rust_test(
@@ -8254,7 +8254,7 @@ mac_rust_test(
     ],
     lint_config = ":lints",
     size = "large",
-    tags = ["ci-only", "noclippy"],
+    tags = ["ci", "manual", "noclippy"],
 )
 
 mac_rust_test(
@@ -8342,7 +8342,7 @@ mac_rust_test(
     ],
     lint_config = ":lints",
     size = "large",
-    tags = ["ci-only", "noclippy"],
+    tags = ["ci", "manual", "noclippy"],
 )
 
 mac_rust_test(
@@ -8430,7 +8430,7 @@ mac_rust_test(
     ],
     lint_config = ":lints",
     size = "large",
-    tags = ["ci-only", "noclippy"],
+    tags = ["ci", "manual", "noclippy"],
 )
 
 mac_rust_test(
@@ -8518,7 +8518,7 @@ mac_rust_test(
     ],
     lint_config = ":lints",
     size = "large",
-    tags = ["ci-only", "noclippy"],
+    tags = ["ci", "manual", "noclippy"],
 )
 
 mac_rust_test(
@@ -8606,7 +8606,7 @@ mac_rust_test(
     ],
     lint_config = ":lints",
     size = "large",
-    tags = ["ci-only", "noclippy"],
+    tags = ["ci", "manual", "noclippy"],
 )
 
 mac_rust_test(
@@ -8694,7 +8694,7 @@ mac_rust_test(
     ],
     lint_config = ":lints",
     size = "large",
-    tags = ["ci-only", "noclippy"],
+    tags = ["ci", "manual", "noclippy"],
 )
 
 mac_rust_test(
@@ -8782,7 +8782,7 @@ mac_rust_test(
     ],
     lint_config = ":lints",
     size = "large",
-    tags = ["ci-only", "noclippy"],
+    tags = ["ci", "manual", "noclippy"],
 )
 
 mac_rust_test(
@@ -8870,7 +8870,7 @@ mac_rust_test(
     ],
     lint_config = ":lints",
     size = "large",
-    tags = ["ci-only", "noclippy"],
+    tags = ["ci", "manual", "noclippy"],
 )
 
 mac_rust_test(
@@ -8958,7 +8958,7 @@ mac_rust_test(
     ],
     lint_config = ":lints",
     size = "large",
-    tags = ["ci-only", "noclippy"],
+    tags = ["ci", "manual", "noclippy"],
 )
 
 mac_rust_test(
@@ -9046,7 +9046,7 @@ mac_rust_test(
     ],
     lint_config = ":lints",
     size = "large",
-    tags = ["ci-only", "noclippy"],
+    tags = ["ci", "manual", "noclippy"],
 )
 
 mac_rust_test(
@@ -9134,7 +9134,7 @@ mac_rust_test(
     ],
     lint_config = ":lints",
     size = "large",
-    tags = ["ci-only", "noclippy"],
+    tags = ["ci", "manual", "noclippy"],
 )
 
 mac_rust_test(
@@ -9222,7 +9222,7 @@ mac_rust_test(
     ],
     lint_config = ":lints",
     size = "large",
-    tags = ["ci-only", "noclippy"],
+    tags = ["ci", "manual", "noclippy"],
 )
 
 mac_rust_test(
@@ -9310,7 +9310,7 @@ mac_rust_test(
     ],
     lint_config = ":lints",
     size = "large",
-    tags = ["ci-only", "noclippy"],
+    tags = ["ci", "manual", "noclippy"],
 )
 
 mac_rust_test(
@@ -9398,7 +9398,7 @@ mac_rust_test(
     ],
     lint_config = ":lints",
     size = "large",
-    tags = ["ci-only", "noclippy"],
+    tags = ["ci", "manual", "noclippy"],
 )
 
 mac_rust_test(
@@ -9486,7 +9486,7 @@ mac_rust_test(
     ],
     lint_config = ":lints",
     size = "large",
-    tags = ["ci-only", "noclippy"],
+    tags = ["ci", "manual", "noclippy"],
 )
 
 mac_rust_doc_test(
@@ -9526,7 +9526,7 @@ mac_rust_doc_test(
     }),
     proc_macro_deps = [],
     size = "medium",
-    tags = ["ci-only", "noclippy"],
+    tags = ["ci", "manual", "noclippy"],
 )
 
 rust_library(

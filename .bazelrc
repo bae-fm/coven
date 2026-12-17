@@ -44,9 +44,6 @@ build --@rules_rust//rust/settings:per_crate_rustc_flag=examples/@-Cdebug-assert
 build --@rules_rust//rust/settings:per_crate_rustc_flag=examples/@-Cdebuginfo=line-tables-only
 
 test --test_output=errors
-# The whole suites only CI runs (scripts/check.sh's runs without a crate's
-# features); name `--test_tag_filters=` to run one.
-test --test_tag_filters=-ci-only
 
 # Every action runs on the NativeLink service, which is also the one cache
 # that every checkout on either Mac shares (/Volumes/Builds/nativelink/CLIENT.md;

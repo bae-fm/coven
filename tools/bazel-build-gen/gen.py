@@ -1050,8 +1050,10 @@ def exec_properties(name, kind):
 # clippy lints the build with every feature (cargo clippy --all-features): the
 # builds without them and the variants are compiled, and not linted again.
 MANUAL_UNLINTED = '["manual", "noclippy"]'
-# The runs without a crate's features are whole suites that only CI makes.
-CI_ONLY_UNLINTED = '["ci-only", "noclippy"]'
+# The runs without a crate's features are whole suites that only CI makes:
+# `ci`, which CI on main names, and `manual`, which keeps them out of `//...`
+# and `--affected`.
+CI_ONLY_UNLINTED = '["ci", "manual", "noclippy"]'
 
 
 MODULE_PATH = re.compile(r'#\[path\s*=\s*"([^"]+)"\]')
