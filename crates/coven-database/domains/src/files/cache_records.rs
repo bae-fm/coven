@@ -142,6 +142,24 @@ pub fn publish_range(
     Ok(true)
 }
 
+/// A test fixture: a cache entry of `size` bytes at `path`, for chunk 0 of
+/// the stored object at `object_path` in the `files` namespace, last read at
+/// `last_read`.
+#[cfg(any(test, feature = "test-utils"))]
+pub fn insert_fixture_entry(
+    db: &StoreSql,
+    object_path: &str,
+    path: &str,
+    size: i64,
+    last_read: i64,
+) -> Result<usize, DbError> {
+    Ok(db.execute(
+        "INSERT INTO _coven_cache(namespace,object_path,chunk,path,size,last_read)
+         VALUES('files',?1,0,?2,?3,?4)",
+        (object_path, path, size, last_read),
+    )?)
+}
+
 /// Give each namespace its declared budget the first time it is declared;
 /// `set_cache_budget` changes it after (E8). Two declarations of one
 /// namespace are refused.
