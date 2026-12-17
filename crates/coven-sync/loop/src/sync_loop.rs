@@ -335,6 +335,19 @@ async fn give_up(sync: &SequenceSync, error: impl Into<SyncError>) -> LoopEnd {
     end
 }
 
+/// A pass's own work failed with `error`: its bug goes to the sink and the
+/// last pass shows it, as when the loop gives up outside a pass. Returns how
+/// the loop ends and what the pass's retries hear.
+async fn fail_pass(sync: &SequenceSync, error: impl Into<SyncError>) -> (LoopEnd, SyncFailure) {
+    let (end, shown) = LoopEnd::on(reported(sync, error));
+    #[expect(
+        clippy::let_underscore_must_use,
+        reason = "the loop ends either way; a bug has gone to the sink, and any other failed write has failed the handle, which reports it"
+    )]
+    let _ = show(sync, LastPass::failed(shown.clone())).await;
+    (end, shown)
+}
+
 /// Sync stopped as the loop ends or gives up: the waiting retries hear so.
 /// A failed write has answered them with its failure, and its bug has gone
 /// to the sink or it has failed the handle, so the loop goes on to end
@@ -652,7 +665,7 @@ async fn serve(
                     let connection_version = sync.history.waits.connection_version();
                     let (passed, moving) = moving_pass(&sync, &codes).await;
                     if let Err(error) = moving {
-                        let (end, shown) = LoopEnd::on(reported(&sync, error));
+                        let (end, shown) = fail_pass(&sync, error).await;
                         requests.answer(&PassFailure::Failed { error: shown }.into());
                         break end;
                     }
@@ -665,7 +678,7 @@ async fn serve(
                                 None => {
                                     let finished_at = sync.history.clock.now();
                                     if let Err(error) = LastPass::Synced.record_end(&sync.history.database, finished_at).await {
-                                        let (end, shown) = LoopEnd::on(reported(&sync, error));
+                                        let (end, shown) = fail_pass(&sync, error).await;
                                         requests.answer(&PassFailure::Failed { error: shown }.into());
                                         break end;
                                     }
@@ -703,7 +716,7 @@ async fn serve(
                     // with sync stopping, before the row records it or the
                     // person hears it.
                     if let Err(error) = sync.history.waits.holds(retry.held(&sync.history.waits)).await {
-                        let (end, shown) = LoopEnd::on(reported(&sync, error));
+                        let (end, shown) = fail_pass(&sync, error).await;
                         requests.answer(&PassFailure::Failed { error: shown }.into());
                         break end;
                     }
