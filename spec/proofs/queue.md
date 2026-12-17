@@ -124,7 +124,7 @@ the root and [Axioms.lean](queue/CovenQueue/Axioms.lean) audits the results.
 
 `authoredRunner` calls [Checked.lean](queue/CovenQueue/Checked.lean) and the
 merge package's authored-source validation.
-`write_sources::tests::authored_sources_differential` compares Rust's actual
+`write_sources::authored_sources_differential` compares Rust's actual
 source checks using `COVEN_AUTHORED_LEAN`.
 `migration_receipt::conversion_chain_matches_lean` uses
 `COVEN_CONVERSION_LEAN` to compare `conversionRunner` with actual database

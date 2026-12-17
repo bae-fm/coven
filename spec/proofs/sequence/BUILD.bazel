@@ -39,18 +39,18 @@ lean_differential_test(
     variable = "COVEN_SEQUENCE_LEAN",
 )
 
-# coven-database-owners's tests against sequenceRunner.
+# coven-database's claim_upload tests against sequenceRunner.
 lean_differential_test(
-    name = "coven-database-owners_sequenceRunner",
+    name = "coven-database_claim_upload_sequenceRunner",
     cases = [
-        "database::claims::tests::sequence_settlement_slot_1_matches_lean",
-        "database::claims::tests::sequence_settlement_slot_2_matches_lean",
-        "database::claims::tests::sequence_settlement_slot_3_matches_lean",
-        "database::claims::tests::sequence_settlement_seeded_matches_lean",
+        "sequence_settlement_slot_1_matches_lean",
+        "sequence_settlement_slot_2_matches_lean",
+        "sequence_settlement_slot_3_matches_lean",
+        "sequence_settlement_seeded_matches_lean",
     ],
-    package = "crates/coven-database/owners",
+    package = "crates/coven-database",
     runner = ":sequenceRunner",
-    tests = "//crates/coven-database/owners:unit_tests",
+    tests = "//crates/coven-database:test_claim_upload",
     variable = "COVEN_SEQUENCE_LEAN",
 )
 

@@ -464,13 +464,13 @@ proofs() {
             sequence::tests::differential::sequence_past_seeded_2_matches_lean \
             sequence::tests::differential::sequence_past_seeded_3_matches_lean
     fi
-    if proof_selected sequence || crate_selected coven-database-owners; then
+    if proof_selected sequence || crate_selected coven-database; then
         step "Rust / Lean sequence settlement, first-slot claims and cut-off"
-        with_runner COVEN_SEQUENCE_LEAN sequence sequenceRunner exact_ignored coven-database-owners --all-features -- --nocapture \
-            database::claims::tests::sequence_settlement_slot_1_matches_lean \
-            database::claims::tests::sequence_settlement_slot_2_matches_lean \
-            database::claims::tests::sequence_settlement_slot_3_matches_lean \
-            database::claims::tests::sequence_settlement_seeded_matches_lean
+        with_runner COVEN_SEQUENCE_LEAN sequence sequenceRunner exact_ignored coven-database --all-features -- --nocapture \
+            sequence_settlement_slot_1_matches_lean \
+            sequence_settlement_slot_2_matches_lean \
+            sequence_settlement_slot_3_matches_lean \
+            sequence_settlement_seeded_matches_lean
     fi
     if proof_selected sequence || crate_selected coven-database; then
         step "Rust / Lean sequence application of received slots"
@@ -583,12 +583,12 @@ proofs() {
             composite_reference_differential
     fi
 
-    if proof_selected storage || crate_selected coven-database-domains || crate_selected coven-database-owners; then
+    if proof_selected storage || crate_selected coven-database-domains || crate_selected coven-database-owners || crate_selected coven-database; then
         step "Rust / Lean authorship multiproofs"
         with_runner COVEN_AUTHORSHIP_LEAN storage authorshipRunner exact_ignored coven-database-domains --all-features -- \
             history::authorship::tests::multiproofs_match_the_storage_model
-        with_runner COVEN_AUTHORSHIP_LEAN storage authorshipRunner exact_ignored coven-database-owners --all-features -- \
-            database::snapshots::tests::authorship::retained_openings_match_the_cell_proof_model
+        with_runner COVEN_AUTHORSHIP_LEAN storage authorshipRunner exact_ignored coven-database --all-features -- \
+            retained_openings_match_the_cell_proof_model
         step "Rust / Lean hybrid timestamps"
         with_runner COVEN_CLOCK_LEAN storage clockRunner exact_ignored coven-database-owners --all-features -- \
             write::tests::write_encoding::lean_differential_clocks
@@ -596,8 +596,8 @@ proofs() {
 
     if proof_selected queue || crate_selected coven-database-owners || crate_selected coven-database; then
         step "Rust / Lean authored source evidence and data validity"
-        with_runner COVEN_AUTHORED_LEAN queue authoredRunner exact_ignored coven-database-owners --all-features -- \
-            write::tests::write_sources::authored_sources_differential
+        with_runner COVEN_AUTHORED_LEAN queue authoredRunner exact_ignored coven-database --all-features -- \
+            authored_sources_differential
         step "Rust / Lean conversion across breaking changes and additions"
         with_runner COVEN_CONVERSION_LEAN queue conversionRunner exact_ignored coven-database --all-features -- \
             conversion_chain_matches_lean

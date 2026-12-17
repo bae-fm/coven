@@ -38,15 +38,15 @@ lean_differential_test(
     variable = "COVEN_AUTHORSHIP_LEAN",
 )
 
-# coven-database-owners's tests against authorshipRunner.
+# coven-database's authorship tests against authorshipRunner.
 lean_differential_test(
-    name = "coven-database-owners_authorshipRunner",
+    name = "coven-database_authorship_authorshipRunner",
     cases = [
-        "database::snapshots::tests::authorship::retained_openings_match_the_cell_proof_model",
+        "retained_openings_match_the_cell_proof_model",
     ],
-    package = "crates/coven-database/owners",
+    package = "crates/coven-database",
     runner = ":authorshipRunner",
-    tests = "//crates/coven-database/owners:unit_tests",
+    tests = "//crates/coven-database:test_authorship",
     variable = "COVEN_AUTHORSHIP_LEAN",
 )
 

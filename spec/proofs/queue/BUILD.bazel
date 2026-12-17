@@ -21,15 +21,15 @@ build_test(
     size = "small",
 )
 
-# coven-database-owners's tests against authoredRunner.
+# coven-database's write_sources tests against authoredRunner.
 lean_differential_test(
-    name = "coven-database-owners_authoredRunner",
+    name = "coven-database_write_sources_authoredRunner",
     cases = [
-        "write::tests::write_sources::authored_sources_differential",
+        "authored_sources_differential",
     ],
-    package = "crates/coven-database/owners",
+    package = "crates/coven-database",
     runner = ":authoredRunner",
-    tests = "//crates/coven-database/owners:unit_tests",
+    tests = "//crates/coven-database:test_write_sources",
     variable = "COVEN_AUTHORED_LEAN",
 )
 
