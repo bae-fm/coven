@@ -265,17 +265,27 @@ fn normalize(sql: &str) -> String {
 
 fn sources() -> BTreeMap<String, Source> {
     let mut sources = BTreeMap::new();
+    // Files of different crates can share a name, such as lib.rs. A name the
+    // scan looks up is unique, and a lookup of a shared name finds nothing.
+    let mut shared_names = std::collections::BTreeSet::new();
     for path in super::source_files() {
         let name = path.file_name().unwrap().to_str().unwrap();
         // The scan reasons are this test's own table, not shipping SQL.
         if path.extension().is_some_and(|e| e == "rs")
             && !name.ends_with("_tests.rs")
             && name != "test_utils.rs"
+            && name != "database_test_hooks.rs"
             && name != "internal_schema_scan_reasons.rs"
             && name != "internal_schema_scan_source.rs"
         {
-            sources.insert(name.to_owned(), read_source(&path));
+            let replaced = sources.insert(name.to_owned(), read_source(&path));
+            if replaced.is_some() {
+                shared_names.insert(name.to_owned());
+            }
         }
+    }
+    for name in shared_names {
+        sources.remove(&name);
     }
     let writes = "sync_status/writes.rs";
     sources.insert(

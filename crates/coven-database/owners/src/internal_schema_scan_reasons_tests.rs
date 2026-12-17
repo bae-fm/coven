@@ -14,13 +14,27 @@ fn database_folder() -> std::path::PathBuf {
         .join("..")
 }
 
-/// Every source file of coven-database's three parts.
+/// Every shipping source file of coven-database's four parts, in their
+/// folders. The folders of tests and of test support are test code.
 fn source_files() -> Vec<std::path::PathBuf> {
-    ["base", "domains", "owners"]
-        .iter()
-        .flat_map(|part| std::fs::read_dir(database_folder().join(part).join("src")).unwrap())
-        .map(|entry| entry.unwrap().path())
-        .collect()
+    fn walk(folder: &std::path::Path, files: &mut Vec<std::path::PathBuf>) {
+        for entry in std::fs::read_dir(folder).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                let name = path.file_name().unwrap().to_str().unwrap();
+                if name != "test_support" && !name.ends_with("_tests") {
+                    walk(&path, files);
+                }
+            } else {
+                files.push(path);
+            }
+        }
+    }
+    let mut files = Vec::new();
+    for part in ["base", "domains", "transactions", "owners"] {
+        walk(&database_folder().join(part).join("src"), &mut files);
+    }
+    files
 }
 
 #[path = "internal_schema_scan_literals.rs"]
