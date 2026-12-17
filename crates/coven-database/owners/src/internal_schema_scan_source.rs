@@ -265,9 +265,10 @@ fn normalize(sql: &str) -> String {
 
 fn sources() -> BTreeMap<String, Source> {
     let mut sources = BTreeMap::new();
-    // Files of different crates can share a name, such as lib.rs. A name the
-    // scan looks up is unique, and a lookup of a shared name finds nothing.
-    let mut shared_names = std::collections::BTreeSet::new();
+    // Files of different crates can share a name, such as lib.rs. A unique
+    // name keys its file; a shared name keys each of its files by its path,
+    // so the scan reads their SQL and no lookup by name finds one of them.
+    let mut by_name: BTreeMap<String, Vec<std::path::PathBuf>> = BTreeMap::new();
     for path in super::source_files() {
         let name = path.file_name().unwrap().to_str().unwrap();
         // The scan reasons are this test's own table, not shipping SQL.
@@ -278,14 +279,19 @@ fn sources() -> BTreeMap<String, Source> {
             && name != "internal_schema_scan_reasons.rs"
             && name != "internal_schema_scan_source.rs"
         {
-            let replaced = sources.insert(name.to_owned(), read_source(&path));
-            if replaced.is_some() {
-                shared_names.insert(name.to_owned());
-            }
+            by_name.entry(name.to_owned()).or_default().push(path);
         }
     }
-    for name in shared_names {
-        sources.remove(&name);
+    for (name, paths) in by_name {
+        if let [path] = paths.as_slice() {
+            sources.insert(name, read_source(path));
+        } else {
+            for path in paths {
+                let key =
+                    path.strip_prefix(super::database_folder()).unwrap().display().to_string();
+                sources.insert(key, read_source(&path));
+            }
+        }
     }
     let writes = "sync_status/writes.rs";
     sources.insert(

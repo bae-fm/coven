@@ -326,13 +326,7 @@ async fn moving_pass(
 /// The loop's own work failed with `error`: its bug goes to the sink, the
 /// last pass shows it, and the loop ends on it (E15).
 async fn give_up(sync: &SequenceSync, error: impl Into<SyncError>) -> LoopEnd {
-    let (end, shown) = LoopEnd::on(reported(sync, error));
-    #[expect(
-        clippy::let_underscore_must_use,
-        reason = "the loop ends either way; a bug has gone to the sink, and any other failed write has failed the handle, which reports it"
-    )]
-    let _ = show(sync, LastPass::failed(shown)).await;
-    end
+    fail_pass(sync, error).await.0
 }
 
 /// A pass's own work failed with `error`: its bug goes to the sink and the
