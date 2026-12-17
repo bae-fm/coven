@@ -159,8 +159,9 @@ impl SyncLoop {
         match self.ended.get() {
             Some(end) => end.error(),
             // The loop records why it ends before it lets its commands go,
-            // except on a panic: the panic drops them as it unwinds, before
-            // its bug is recorded, so a command in between hears this.
+            // except on a panic in how it ends: that panic drops them as it
+            // unwinds, before its bug is recorded, so a command in between
+            // hears this.
             None => DbError::StoreClosed.into(),
         }
     }
@@ -398,6 +399,12 @@ async fn run(
         serve(sync, codes, &mut commands, &parks, &mut closing, &owes, changes),
     )
     .await;
+    // A panic's bug is recorded before the sink hears it and before the
+    // commands close, so a command that the report or the close turns away
+    // hears the bug, not a closed store.
+    if let Err(bug) = &served {
+        why_ended.get_or_init(|| LoopEnd::Bug(bug.clone()));
+    }
     // Closed first, so that a command sent from now on fails and uncounts
     // itself, and none stays counted with nobody to read it.
     commands.close();
