@@ -145,7 +145,8 @@ impl InputDatabase {
     ) -> Result<T, DbError> {
         self.with_writer(|writer, _| {
             writer.transaction(|db| {
-                let inputs = coven_database_domains::staging::input_preparation::PreparedInputs::new(db)?;
+                let inputs =
+                    coven_database_domains::staging::input_preparation::PreparedInputs::new(db)?;
                 let result = consume(&inputs)?;
                 inputs.finish()?;
                 Ok(result)

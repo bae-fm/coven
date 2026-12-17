@@ -10,8 +10,8 @@ use std::num::NonZeroUsize;
 const READERS: NonZeroUsize = NonZeroUsize::new(4).expect("four is not zero");
 
 use coven_database_base::{AutoVacuum, OpenError, OpenStep};
-use coven_database_transactions::migrations::migration::MigrationOperation;
 use coven_database_domains::NewOperation;
+use coven_database_transactions::migrations::migration::MigrationOperation;
 use coven_foundation::progress::{ProgressChannel, ProgressReport, ProgressWatch};
 
 /// What opening the store took that a rebuild needs again: the app's
@@ -127,7 +127,8 @@ impl DatabaseBuilder {
     /// write, since the device isn't registered yet and the load replaces
     /// what they changed (§18.4).
     pub fn loading_store(mut self) -> Self {
-        self.installation = coven_database_transactions::migrations::migration_run::Installation::Loading;
+        self.installation =
+            coven_database_transactions::migrations::migration_run::Installation::Loading;
         self
     }
 
@@ -135,7 +136,10 @@ impl DatabaseBuilder {
     /// breaking migration writes are made under `header`, the migration write
     /// the device's real database queued for the rebuild (§18.3).
     pub(crate) fn rebuilding(mut self, header: coven_format::write::WriteHeader) -> Self {
-        self.installation = coven_database_transactions::migrations::migration_run::Installation::Rebuilding(header);
+        self.installation =
+            coven_database_transactions::migrations::migration_run::Installation::Rebuilding(
+                header,
+            );
         self
     }
 
@@ -422,7 +426,10 @@ impl DatabaseBuilder {
                         &mut progress,
                     )?;
                 coven_foundation::task::operation_step("reading the store's state after migrating");
-                coven_database_domains::files::cache_records::declare_budgets(writer, &self.namespaces)?;
+                coven_database_domains::files::cache_records::declare_budgets(
+                    writer,
+                    &self.namespaces,
+                )?;
                 coven_database_domains::files::file_removals::finish_at_open(
                     writer,
                     call,
@@ -437,7 +444,10 @@ impl DatabaseBuilder {
                     schema,
                 )?;
                 write_schema.conversions =
-                    coven_database_transactions::migrations::migration_receive::read(db, &migrations)?;
+                    coven_database_transactions::migrations::migration_receive::read(
+                        db,
+                        &migrations,
+                    )?;
                 write_schema.namespaces = self.namespaces;
                 coven_database_base::write_schema::prepare_evaluators(db, &write_schema)?;
                 let migrated = clock.elapsed();
@@ -458,7 +468,8 @@ impl DatabaseBuilder {
         // failure in it fails the store.
         coven_foundation::task::operation_step("opening the input database");
         let functions = coven_database_domains::SqlFunctions::default();
-        let input_setup = coven_database_domains::sql::connection_setup::owned_setup(functions, None);
+        let input_setup =
+            coven_database_domains::sql::connection_setup::owned_setup(functions, None);
         let input_rowids = Arc::new(coven_database_base::sqlite::SharedRowids::new());
         let (input, ()) = Database::open_with(
             &self.directory.input_database_path(),
@@ -518,9 +529,11 @@ impl DatabaseBuilder {
             bugs: self.directory.bugs().clone(),
             inner: Arc::new(RwLock::new(Some(DatabaseInner {
                 inputs,
-                staging: Arc::new(coven_database_domains::files::reserved_names::ReservedNames::new(
-                    observer.clone(),
-                )),
+                staging: Arc::new(
+                    coven_database_domains::files::reserved_names::ReservedNames::new(
+                        observer.clone(),
+                    ),
+                ),
                 access: DatabaseAccess {
                     database,
                     observer,

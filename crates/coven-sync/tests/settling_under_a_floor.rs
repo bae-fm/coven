@@ -123,11 +123,10 @@ async fn compare_settle_floor(
         // a later slot's claim or to work that can meet the lost slot; only
         // a claim still unsettled at its slot shows the check's own failure.
         let contested = ObjectPath::slot(group.store, (*applied + 1).try_into().unwrap());
-        let unsettled =
-            ana.database().current_claim().await.unwrap().is_some_and(|claim| {
-                claim.attempts.last() == Some(&contested)
-                    && claim.settlement == coven_database::ClaimSettlement::Unknown
-            });
+        let unsettled = ana.database().current_claim().await.unwrap().is_some_and(|claim| {
+            claim.attempts.last() == Some(&contested)
+                && claim.settlement == coven_database::ClaimSettlement::Unknown
+        });
         let actual = match &result {
             _ if !unsettled => serde_json::json!("accepted"),
             Ok(_) => panic!("an unsettled claim after a successful pass; {input}"),

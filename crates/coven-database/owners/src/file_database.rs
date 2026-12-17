@@ -661,11 +661,16 @@ impl FileDatabase {
                         )? {
                             return Err(DbError::FileNameReused { name: name.as_str().to_owned() });
                         }
-                        coven_database_domains::files::file_removals::record_cached(db, name.as_str())?;
+                        coven_database_domains::files::file_removals::record_cached(
+                            db,
+                            name.as_str(),
+                        )?;
                         Ok(())
                     })?;
                     inner.staging.reserve([
-                        coven_database_domains::files::file_removals::OwnedFile::Cached(name.clone()),
+                        coven_database_domains::files::file_removals::OwnedFile::Cached(
+                            name.clone(),
+                        ),
                     ]);
                     Ok::<_, DbError>(())
                 })?;
@@ -768,8 +773,9 @@ impl Drop for CacheReservation {
         let Some(_writing) = self.writing.take() else {
             return;
         };
-        self.reserved
-            .release([coven_database_domains::files::file_removals::OwnedFile::Cached(self.name.clone())]);
+        self.reserved.release([coven_database_domains::files::file_removals::OwnedFile::Cached(
+            self.name.clone(),
+        )]);
     }
 }
 /// One upload's completion (§17.9): a local write that switches the files

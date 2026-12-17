@@ -42,7 +42,9 @@ async fn a_key_nobody_holds_is_recorded_with_no_holder() {
         ben.identity.member(),
         coven_format::test_utils::keys_from_seed(12),
     );
-    ana.sync.invites().replace_member_keys_for(ben.identity.member(), replacement.keys().public_keys())
+    ana.sync
+        .invites()
+        .replace_member_keys_for(ben.identity.member(), replacement.keys().public_keys())
         .await
         .unwrap();
 

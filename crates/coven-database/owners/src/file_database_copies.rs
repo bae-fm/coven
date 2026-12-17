@@ -7,8 +7,8 @@ use super::{BytesWriting, FileDatabase, StoreDatabase};
 use coven_database_base::sqlite::StoreSql;
 use coven_database_base::DbError;
 use coven_database_domains::files::folder_copies::{text, CopyDownload, CopyNames, FolderCopy};
-use coven_database_domains::{FileRef};
-use coven_database_transactions::{DeviceOnlyCopy};
+use coven_database_domains::FileRef;
+use coven_database_transactions::DeviceOnlyCopy;
 use coven_foundation::task::{BugSinkRef, CarriesBug, TaskFailed};
 use coven_foundation::{
     files::{Flushed, ObservedFile},

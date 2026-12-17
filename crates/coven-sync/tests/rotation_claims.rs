@@ -3,8 +3,8 @@
 //! stay in history and count as exposed (§11.1, §11.3, §11.4, §12.2).
 
 #![cfg(feature = "test-utils")]
-use coven_foundation::clock::Clock;
 use coven_format::admin::StoreChange;
+use coven_foundation::clock::Clock;
 use coven_storage::test_utils::Faults;
 use coven_storage::{ObjectPath, Storage};
 use coven_sync::test_support::group::{Device, Group};
@@ -110,7 +110,11 @@ async fn a_rotation_whose_reply_was_lost_settles_its_slot_before_finishing() {
     let left = ben.database().operations().await.unwrap();
     assert!(left.is_empty(), "{left:?}");
     assert!(ben.database().current_claim().await.unwrap().is_none());
-    assert_eq!(ben.history().await.introductions.len(), introductions + 1, "the rotation lands once");
+    assert_eq!(
+        ben.history().await.introductions.len(),
+        introductions + 1,
+        "the rotation lands once"
+    );
     let slot = ben.database().applied_slot().await.unwrap();
     assert!(group
         .storage

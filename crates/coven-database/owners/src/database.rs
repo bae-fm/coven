@@ -185,7 +185,8 @@ pub struct DatabaseInner {
     /// composition root supplied one (`DatabaseBuilder::migration_operation`):
     /// a circle captured after the migration's journal finished opens it
     /// again (§18.3).
-    raise_operation: Option<Box<coven_database_transactions::migrations::migration::MigrationOperation>>,
+    raise_operation:
+        Option<Box<coven_database_transactions::migrations::migration::MigrationOperation>>,
     /// The app's write for a member's device as its registration applies:
     /// the transaction that first applies this device's registration runs it
     /// (§13.2).
@@ -461,7 +462,10 @@ impl DatabaseInner {
 
     /// Remove what `chosen` names, after the writer that chose it is
     /// released (§21.2, Appendix C.3).
-    fn remove_chosen(&self, chosen: coven_database_domains::files::file_removals::Chosen) -> Vec<DbError> {
+    fn remove_chosen(
+        &self,
+        chosen: coven_database_domains::files::file_removals::Chosen,
+    ) -> Vec<DbError> {
         #[cfg(any(test, feature = "test-utils"))]
         {
             let gate = lock_unpoisoned(&self.removal_gate).clone();

@@ -2,7 +2,7 @@
 
 use coven_crypto::{MemberIdentity, StoreKeyring};
 use coven_sync_base::SyncError;
-use coven_sync_history::{Session, SequenceHistory};
+use coven_sync_history::{SequenceHistory, Session};
 use coven_sync_operations::Operations;
 use coven_sync_sequence::Sequence;
 

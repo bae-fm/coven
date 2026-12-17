@@ -52,7 +52,9 @@ impl FileDatabase {
         self.database
             .call(move |inner| {
                 inner.with_files("drop a pin's copy", |writer, _, _| {
-                    writer.transaction(|db| coven_database_domains::files::file_pins::drop_copy(db, id))
+                    writer.transaction(|db| {
+                        coven_database_domains::files::file_pins::drop_copy(db, id)
+                    })
                 })
             })
             .await

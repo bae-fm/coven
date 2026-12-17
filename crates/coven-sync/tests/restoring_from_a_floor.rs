@@ -35,10 +35,7 @@ async fn a_restored_device_opens_the_floor_copies_when_old_slots_are_deleted() {
         .is_none());
     let laptop = group.newcomer(ana.identity.clone(), group.storage.for_device()).await;
     laptop.sync.pass().await.unwrap();
-    assert_eq!(
-        rows(laptop.database()).await,
-        [("a".into(), "covered by the snapshot".into())]
-    );
+    assert_eq!(rows(laptop.database()).await, [("a".into(), "covered by the snapshot".into())]);
     laptop.sync.operations().register_device("Ana's laptop".into(), None).await.unwrap();
     ana.sync.pass().await.unwrap();
     assert_eq!(

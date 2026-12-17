@@ -328,9 +328,11 @@ impl<'tcx> OwnerRules<'tcx> {
         let asked_of = method.then(|| impl_type(tcx, callee)).flatten();
         let asked_for = |facet: DefId| {
             asked_of.is_some_and(|asked| {
-                owners.rows.facets.get(&facet).is_some_and(|owner| {
-                    owner.types.contains(&asked) || asked == facet
-                })
+                owners
+                    .rows
+                    .facets
+                    .get(&facet)
+                    .is_some_and(|owner| owner.types.contains(&asked) || asked == facet)
             })
         };
         let mut built = Vec::new();

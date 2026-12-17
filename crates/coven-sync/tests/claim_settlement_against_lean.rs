@@ -37,12 +37,7 @@ async fn compare(prior: usize, current: usize, offset: u64) -> LeanCase {
     let seal = |n, name: &str| {
         slot_object::seal_bounded(
             &path,
-            &SlotHeader {
-                device: ana.device_id(),
-                claim: n,
-                author: ana.identity.member(),
-                after,
-            },
+            &SlotHeader { device: ana.device_id(), claim: n, author: ana.identity.member(), after },
             &SlotFrame::Admin(StoreChange::SetAccess {
                 member: ana.identity.member(),
                 access: access(name),
@@ -122,8 +117,7 @@ async fn sequence_kept_settlement_seeded_matches_lean() {
         rng ^= rng >> 7;
         rng ^= rng << 17;
         cases.push(
-            compare((rng % 6) as usize, ((rng >> 8) % 5) as usize, 1 + ((rng >> 16) % 100))
-                .await,
+            compare((rng % 6) as usize, ((rng >> 8) % 5) as usize, 1 + ((rng >> 16) % 100)).await,
         );
     }
     assert_lean_agrees(cases);

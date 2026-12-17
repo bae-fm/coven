@@ -11,7 +11,9 @@ impl StoreDatabase {
     /// Read every unfinished operation, including permanently failed ones.
     pub async fn operations(&self) -> Result<Vec<OperationRecord>, DbError> {
         self.call(move |inner| {
-            inner.access.with_committed(|db, _| coven_database_domains::sending::operation::read(db))
+            inner
+                .access
+                .with_committed(|db, _| coven_database_domains::sending::operation::read(db))
         })
         .await
     }
@@ -20,9 +22,9 @@ impl StoreDatabase {
     /// Absence means the operation has finished or never existed.
     pub async fn operation(&self, id: OperationId) -> Result<Option<OperationRecord>, DbError> {
         self.call(move |inner| {
-            inner
-                .access
-                .with_committed(|writer, _| coven_database_domains::sending::operation::find(writer, id))
+            inner.access.with_committed(|writer, _| {
+                coven_database_domains::sending::operation::find(writer, id)
+            })
         })
         .await
     }
@@ -30,7 +32,10 @@ impl StoreDatabase {
     /// The journal's rows of `kind`, oldest first, in one committed state.
     pub async fn operations_of_kind(&self, kind: &str) -> Result<Vec<OperationRecord>, DbError> {
         let kind = kind.to_owned();
-        self.read_committed(move |db| coven_database_domains::sending::operation::of_kind(db, &kind)).await
+        self.read_committed(move |db| {
+            coven_database_domains::sending::operation::of_kind(db, &kind)
+        })
+        .await
     }
 
     /// The same rows, live: a status that follows one operation reads them
@@ -49,9 +54,9 @@ impl StoreDatabase {
     pub async fn first_operation(&self, kind: &str) -> Result<Option<OperationRecord>, DbError> {
         let kind = kind.to_owned();
         self.call(move |inner| {
-            inner
-                .access
-                .with_committed(|writer, _| coven_database_domains::sending::operation::first(writer, &kind))
+            inner.access.with_committed(|writer, _| {
+                coven_database_domains::sending::operation::first(writer, &kind)
+            })
         })
         .await
     }
@@ -60,7 +65,9 @@ impl StoreDatabase {
     pub async fn start_operation(&self, operation: NewOperation) -> Result<OperationId, DbError> {
         self.call(move |inner| {
             inner.access.with_writer(|writer, _| {
-                writer.transaction(|db| coven_database_domains::sending::operation::insert(db, &operation))
+                writer.transaction(|db| {
+                    coven_database_domains::sending::operation::insert(db, &operation)
+                })
             })
         })
         .await
@@ -77,7 +84,9 @@ impl StoreDatabase {
         self.call(move |inner| {
             inner.access.with_writer(|writer, _| {
                 writer.transaction(|db| {
-                    coven_database_domains::sending::operation::insert_for_app(db, &operation, &kind)
+                    coven_database_domains::sending::operation::insert_for_app(
+                        db, &operation, &kind,
+                    )
                 })
             })
         })
@@ -100,7 +109,8 @@ impl StoreDatabase {
                 writer
                     .transaction(|db| {
                         hosted(|| {
-                            let id = coven_database_domains::sending::operation::insert(db, &operation)?;
+                            let id =
+                                coven_database_domains::sending::operation::insert(db, &operation)?;
                             coven_database_domains::sending::operation::advance(db, &update(id)?)?;
                             Ok(id)
                         })
@@ -127,7 +137,9 @@ impl StoreDatabase {
     pub async fn advance_operation(&self, update: OperationUpdate) -> Result<(), DbError> {
         self.call(move |inner| {
             inner.access.with_writer(|writer, _| {
-                writer.transaction(|db| coven_database_domains::sending::operation::advance(db, &update))
+                writer.transaction(|db| {
+                    coven_database_domains::sending::operation::advance(db, &update)
+                })
             })
         })
         .await
@@ -244,7 +256,9 @@ impl StoreDatabase {
     ) -> Result<(), DbError> {
         self.call(move |inner| {
             inner.access.with_writer(|writer, _| {
-                writer.transaction(|db| coven_database_domains::sending::operation::hold_keys(db, &keys))
+                writer.transaction(|db| {
+                    coven_database_domains::sending::operation::hold_keys(db, &keys)
+                })
             })
         })
         .await
@@ -308,7 +322,11 @@ impl StoreDatabase {
         self.call(move |inner| {
             inner.access.with_writer(|writer, _| {
                 writer.transaction(|db| {
-                    coven_database_domains::sending::operation::finish_with_outcome(db, id, outcome.as_ref())
+                    coven_database_domains::sending::operation::finish_with_outcome(
+                        db,
+                        id,
+                        outcome.as_ref(),
+                    )
                 })
             })
         })
@@ -335,7 +353,9 @@ impl StoreDatabase {
                     // until the app acknowledges it, the journal row's end
                     // requiring it written first.
                     if let Some((kind, outcome)) = &outcome {
-                        coven_database_domains::sending::operation::list_outcome(db, id, kind, outcome)?;
+                        coven_database_domains::sending::operation::list_outcome(
+                            db, id, kind, outcome,
+                        )?;
                     }
                     for id in children.iter().copied().chain([id]) {
                         if coven_database_domains::sending::operation::finish(db, id)? != 1 {
@@ -457,7 +477,9 @@ impl StoreDatabase {
     /// reads it for the facts (§13.1).
     pub async fn device_stop(&self) -> Result<Option<coven_database_base::DeviceStop>, DbError> {
         self.call(|inner| {
-            inner.access.with_committed(|db, _| coven_database_domains::sending::operation::stopped(db))
+            inner
+                .access
+                .with_committed(|db, _| coven_database_domains::sending::operation::stopped(db))
         })
         .await
     }
@@ -555,7 +577,9 @@ impl StoreDatabase {
     pub async fn finish_operation(&self, id: OperationId) -> Result<(), DbError> {
         self.call(move |inner| {
             inner.access.with_writer(|writer, _| {
-                writer.transaction(|db| coven_database_domains::sending::operation::finish(db, id).map(drop))
+                writer.transaction(|db| {
+                    coven_database_domains::sending::operation::finish(db, id).map(drop)
+                })
             })
         })
         .await

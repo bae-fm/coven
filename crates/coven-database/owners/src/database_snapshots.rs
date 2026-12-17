@@ -246,7 +246,10 @@ impl StoreDatabase {
     ) -> Result<Vec<coven_database_transactions::RaiseCapture>, DbError> {
         self.call(move |inner| {
             inner.access.with_reader(|reader, _| {
-                coven_database_transactions::migrations::raise_capture::captures(reader, inner.access.device)
+                coven_database_transactions::migrations::raise_capture::captures(
+                    reader,
+                    inner.access.device,
+                )
             })
         })
         .await
@@ -315,7 +318,9 @@ impl StoreDatabase {
                     reader,
                     &inner.access.write_schema,
                 )?;
-                coven_database_transactions::migrations::raise_capture::check(reader, &id, version)?;
+                coven_database_transactions::migrations::raise_capture::check(
+                    reader, &id, version,
+                )?;
                 coven_database_transactions::snapshots::snapshot_write::write(
                     reader,
                     call,
@@ -338,7 +343,9 @@ impl StoreDatabase {
         self.call(move |inner| {
             inner.access.with_writer(|writer, _| {
                 writer.transaction(|writer| {
-                    coven_database_transactions::migrations::raise_capture::discard(writer, &audience, version)
+                    coven_database_transactions::migrations::raise_capture::discard(
+                        writer, &audience, version,
+                    )
                 })
             })
         })

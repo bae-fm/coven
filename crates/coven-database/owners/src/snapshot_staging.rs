@@ -13,9 +13,9 @@ use coven_database_base::write_encoding::{encoded, sql_value};
 use coven_database_base::write_metadata::MetadataFailure;
 use coven_database_base::write_schema::WriteSchema;
 use coven_database_base::DbError;
+use coven_database_domains::history::snapshot_metadata::SnapshotMetadata;
 use coven_database_domains::staging::snapshot_layout::staged_table_name;
 use coven_database_domains::staging::snapshot_layout::{SnapshotLayout, TableLayout};
-use coven_database_domains::history::snapshot_metadata::SnapshotMetadata;
 use coven_format::{
     admin::SnapshotId,
     merge_fields,
@@ -198,7 +198,8 @@ impl InputDatabase {
             }
             let read = writer.transaction(|db| {
                 stagings.as_mut().iter().try_for_each(|staging| damage::unchanged(db, staging))?;
-                let inputs = coven_database_domains::staging::input_preparation::PreparedInputs::new(db)?;
+                let inputs =
+                    coven_database_domains::staging::input_preparation::PreparedInputs::new(db)?;
                 let result = consume(db, &inputs, stagings)?;
                 inputs.finish()?;
                 remove_all(db, stagings.as_mut())?;
@@ -567,7 +568,10 @@ pub(crate) fn prepare_staged<'a>(
     staging: &mut SnapshotStaging,
     db: &'a StoreSql,
     authorship: &dyn coven_database_domains::Authorship,
-) -> Result<coven_database_transactions::snapshots::snapshot_preparation::PreparedSnapshot<'a>, DbError> {
+) -> Result<
+    coven_database_transactions::snapshots::snapshot_preparation::PreparedSnapshot<'a>,
+    DbError,
+> {
     let id = staging.id()?;
     let Phase::Staged { header, refusal, .. } = &mut staging.phase else {
         return Err(DbError::Invariant {

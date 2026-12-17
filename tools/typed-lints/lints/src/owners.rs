@@ -264,12 +264,7 @@ impl<'tcx> OwnerRows<'tcx> {
     /// Stops the compile at a handle or facet of `row` whose owner, a type of
     /// the crate being compiled, has no method whose result holds it: a row
     /// whose owner returns none covers nothing.
-    fn check_makers(
-        &self,
-        tcx: TyCtxt<'tcx>,
-        row: &str,
-        listed: &FxHashMap<DefId, ListedOwner>,
-    ) {
+    fn check_makers(&self, tcx: TyCtxt<'tcx>, row: &str, listed: &FxHashMap<DefId, ListedOwner>) {
         let returns = |method: DefId, made: DefId| {
             let output =
                 tcx.fn_sig(method).instantiate_identity().skip_norm_wip().output().skip_binder();
@@ -326,7 +321,8 @@ fn listed_owners(
     let mut listed = FxHashMap::<DefId, ListedOwner>::default();
     for (name, owner) in rows {
         if name == owner {
-            tcx.dcx().fatal(format!("typed lints: {FILE_NAME}'s {row} names {name} as its own owner"));
+            tcx.dcx()
+                .fatal(format!("typed lints: {FILE_NAME}'s {row} names {name} as its own owner"));
         }
         let types = resolve_type_ids(tcx, row, owner);
         for id in resolve_type_ids(tcx, row, name) {

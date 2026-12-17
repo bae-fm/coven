@@ -1,8 +1,8 @@
 //! Loading a snapshot from a provider that reads whole parts moves each part
 //! once.
 #![cfg(feature = "test-utils")]
-use coven_sync::test_support::group::*;
 use coven_storage::Storage;
+use coven_sync::test_support::group::*;
 
 /// Ana publishes Gifts' snapshot to the Household store on iCloud, where a
 /// read moves each part it reaches whole. When she adds Ben to Gifts, his

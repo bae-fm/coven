@@ -40,7 +40,9 @@ impl FileDatabase {
                     };
                     let name = FileName::new(&path).map_err(|_| DbError::DamagedDatabase)?;
                     inner.staging.reserve([
-                        coven_database_domains::files::file_removals::OwnedFile::Cached(name.clone()),
+                        coven_database_domains::files::file_removals::OwnedFile::Cached(
+                            name.clone(),
+                        ),
                     ]);
                     Ok::<_, DbError>(Some((
                         CacheReservation {

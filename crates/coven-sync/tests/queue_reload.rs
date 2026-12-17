@@ -9,7 +9,6 @@ use coven_merge::Audience;
 use coven_sync::test_support::group::{during_load, insert, pin, pins, rows, Device, Group};
 use serde_json::{json, Value};
 
-
 // An original authored without the reset has the same past whether queued
 // before the reload gate or admitted through a hypothetical gate-free commit.
 async fn reset(count: usize) -> (Value, Value) {
@@ -25,8 +24,7 @@ async fn reset(count: usize) -> (Value, Value) {
         insert(ben.database(), key, "value").await;
     }
     let originals = ben.database().waiting_snapshot_headers().await.unwrap();
-    let boundary =
-        ana.history().await.boundaries.last().unwrap().boundary.clone();
+    let boundary = ana.history().await.boundaries.last().unwrap().boundary.clone();
     let reset_at = boundary.entry().get();
     let snapshot = boundary.snapshot().clone();
     let path = coven_sync_objects::snapshot_object::path(group.store, &snapshot).unwrap();
@@ -351,8 +349,8 @@ async fn self_replacement() -> (Value, Value) {
     assert!(ana.database().waiting_snapshot_headers().await.unwrap().is_empty());
     insert(ana.database(), "new", "new binding").await;
     let after = ana.database().waiting_snapshot_headers().await.unwrap().pop().unwrap();
-    let after_send = ana.history().await.write_signer(&after).unwrap()
-        == current.keys().public_keys().signing;
+    let after_send =
+        ana.history().await.write_signer(&after).unwrap() == current.keys().public_keys().signing;
     assert!(after_send);
     ana.sync.pass().await.unwrap();
     ana.sync.pass().await.unwrap();

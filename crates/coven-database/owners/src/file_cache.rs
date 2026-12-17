@@ -188,9 +188,9 @@ fn release<L>(access: &DatabaseAccess<L>, name: &FileName) -> Vec<DbError> {
     });
     match recorded {
         Ok(()) => {
-            access.remove_released(coven_database_domains::files::file_removals::choose_cache(&[name
-                .as_str()
-                .to_owned()]))
+            access.remove_released(coven_database_domains::files::file_removals::choose_cache(&[
+                name.as_str().to_owned(),
+            ]))
         }
         Err(error) => vec![error],
     }
