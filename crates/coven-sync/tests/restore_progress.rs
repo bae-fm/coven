@@ -37,7 +37,7 @@ async fn a_restore_reports_each_snapshot_then_the_slots_after_them() {
     let group = Group::new();
     let ana = group.device(1).await;
     group.create(&ana).await;
-    let gifts = ana.sync.invites().create_circle("Gifts".into()).await.unwrap();
+    let gifts = ana.invites().create_circle("Gifts".into()).await.unwrap();
     pin(ana.database(), "00000000-0000-4000-8000-000000000001", gifts, "a scarf").await;
     insert(ana.database(), "a", "covered by the snapshot").await;
     ana.sync.pass().await.unwrap();

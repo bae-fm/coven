@@ -111,7 +111,7 @@ async fn abandoned_preparation_deletion_preserves_reader_progress() {
         "{result:?}"
     );
     assert!(ana.database().operations().await.unwrap().is_empty());
-    let session = ben.operations.history.lock().await;
+    let session = ben.history.lock().await;
     let (announced, announcement) = session.history().announcements.last_key_value().unwrap();
     assert!(announced.get() > before);
     let announced = *announced;
@@ -126,7 +126,7 @@ async fn abandoned_preparation_deletion_preserves_reader_progress() {
     );
     assert!(carol.database().applied_slot().await.unwrap() > announced.get());
     assert!(
-        matches!(&*carol.operations.history.state.subscribe().borrow(),SequenceStatus::Synced {through} if *through > announced.get())
+        matches!(&*carol.state.subscribe().borrow(),SequenceStatus::Synced {through} if *through > announced.get())
     );
     ana.database().close().await.unwrap();
     ben.database().close().await.unwrap();
@@ -173,11 +173,11 @@ async fn creating_a_circle_does_not_require_a_snapshot_of_nonexistent_history() 
     group.create(&ana).await;
     let circle = coven_foundation::id_source::CircleId(group.ids.new_id());
     let key = coven_crypto::CircleKey::from_bytes(circle, KeyId(group.ids.new_id()), [9; 32]);
-    let mut ring = ana.operations.history.keys.read().unwrap().unwrap();
+    let mut ring = ana.keys.read().unwrap().unwrap();
     let key_id = key.id();
     let hash = key.hash();
     ring.insert_circle_key(key).unwrap();
-    ana.operations.history.keys.persist(&ring).unwrap();
+    ana.keys.persist(&ring).unwrap();
     ana.operations
         .administer(StoreChange::CreateCircle {
             circle,
@@ -188,14 +188,7 @@ async fn creating_a_circle_does_not_require_a_snapshot_of_nonexistent_history() 
         })
         .await
         .unwrap();
-    assert!(ana
-        .operations
-        .history
-        .database
-        .store_state()
-        .await
-        .unwrap()
-        .reads_circle(circle, &ana.identity.member()));
+    assert!(ana.database.store_state().await.unwrap().reads_circle(circle, &ana.identity.member()));
     assert!(ana.database().reloading_audiences().await.unwrap().is_empty());
     ana.database().close().await.unwrap();
 }
@@ -235,10 +228,7 @@ async fn close(devices: &[&OperationsDevice]) {
 #[tokio::test]
 async fn applying_this_devices_removal_ends_its_operations_whatever_its_claim_says() {
     let (_group, ana, ben) = household().await;
-    let removal = ben
-        .operations
-        .journal(StoreChange::RemoveDevice { device: ben.operations.history.device })
-        .await;
+    let removal = ben.operations.journal(StoreChange::RemoveDevice { device: ben.device }).await;
     let rename = ben.operations.journal(StoreChange::RenameStore { name: "Ben's".into() }).await;
     ben.storage.set_faults(Faults { refuse_after_storing: 1, ..Faults::none() }).await;
     assert!(matches!(ben.operations.pass().await, Err(SyncError::Storage(_))));
@@ -264,11 +254,7 @@ async fn a_replaced_device_ends_its_operations() {
     let rename = ben.operations.journal(StoreChange::RenameStore { name: "Ben's".into() }).await;
     let replacement = group.newcomer(ben.identity.clone(), ben.storage.for_device()).await;
     replacement.sequence.unlock().await.unwrap();
-    replacement
-        .operations
-        .register_device("Replacement".into(), Some(ben.operations.history.device))
-        .await
-        .unwrap();
+    replacement.operations.register_device("Replacement".into(), Some(ben.device)).await.unwrap();
     assert!(matches!(ben.operations.pass().await, Err(SyncError::DeviceIdInUse(_))));
     assert_eq!(ben.operations.outcome(rename).await, stopped(DeviceStop::Replaced));
     assert!(ben.database().operations().await.unwrap().is_empty());
@@ -397,7 +383,7 @@ async fn a_preparation_covered_by_a_later_announcement_is_recaptured() {
     let operation = ana.database().operations().await.unwrap()[0].id;
     ana.operations.retry_pending_operation(operation).await.unwrap();
     assert!(ana.database().operations().await.unwrap().is_empty());
-    let history = ana.operations.history.lock().await.history().clone();
+    let history = ana.history.lock().await.history().clone();
     let covered = history.announcements[&ordinary].covers;
     let boundary = history.boundaries.last().unwrap();
     let activated = history
@@ -430,7 +416,7 @@ async fn asking_again_for_a_reset_runs_the_journaled_one() {
     group.create(&ana).await;
     group.admit(&ana, &ben).await;
     ben.operations.pass().await.unwrap();
-    let boundaries = ana.operations.history.lock().await.history().boundaries.len();
+    let boundaries = ana.history.lock().await.history().boundaries.len();
     let prepared = ana.database().applied_slot().await.unwrap();
     let activation = ObjectPath::slot(group.store, (prepared + 2).try_into().unwrap());
     group
@@ -445,7 +431,7 @@ async fn asking_again_for_a_reset_runs_the_journaled_one() {
     ana.operations.reset(Audience::Store).await.unwrap();
     assert!(ana.database().operations().await.unwrap().is_empty());
     assert!(ana.database().current_claim().await.unwrap().is_none());
-    let history = ana.operations.history.lock().await.history().clone();
+    let history = ana.history.lock().await.history().clone();
     assert_eq!(history.boundaries.len(), boundaries + 1);
     for device in [&ana, &ben] {
         device.database().close().await.unwrap();
@@ -596,7 +582,7 @@ async fn a_losing_raise_deletes_its_announced_body_and_publishes_no_entry() {
         )),
         "Ben publishes no slot: {requests:?}"
     );
-    let history = ben.operations.history.lock().await.history().clone();
+    let history = ben.history.lock().await.history().clone();
     assert!(history.announcements.values().any(|announcement| announcement.snapshot == announced));
     let state = ben.database().store_state().await.unwrap();
     assert_eq!(state.schema[&Audience::Store].number, 2);

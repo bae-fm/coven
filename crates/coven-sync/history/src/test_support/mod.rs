@@ -28,6 +28,10 @@ use std::sync::Arc;
 pub struct HistoryDevice {
     pub(crate) _temp: tempfile::TempDir,
     pub(crate) history: SequenceHistory,
+    /// The source of the ids this installation makes.
+    pub ids: coven_foundation::id_source::IdSourceRef,
+    /// The installation's file transfers.
+    pub files: Files,
     /// The provider this installation reaches the store through.
     pub storage: MemoryStorage,
     /// The member this installation belongs to.
@@ -68,7 +72,7 @@ impl HistoryDevice {
 
     /// The installation's files.
     pub fn files(&self) -> &coven_sync_files::Files {
-        &self.history.files
+        &self.files
     }
 
     /// The store keys this device holds, as its custody reads them.
@@ -179,7 +183,7 @@ impl HistoryDevice {
         circles: Vec<crate::NewCircle>,
         ring: &StoreKeyring,
     ) -> Result<coven_format::admin::NewCircle, SyncError> {
-        self.history.decide_creation(name, device_name, circles, ring).await
+        self.history.decide_creation(&self.ids, name, device_name, circles, ring).await
     }
 }
 
@@ -218,12 +222,14 @@ impl SequenceHistory {
     /// to belong to.
     pub async fn decide_creation(
         &self,
+        ids: &coven_foundation::id_source::IdSourceRef,
         name: &str,
         device_name: &str,
         circles: Vec<crate::NewCircle>,
         ring: &StoreKeyring,
     ) -> Result<coven_format::admin::NewCircle, SyncError> {
         self.decide_creation_through(
+            ids,
             |_| {
                 Ok(coven_database::NewOperation {
                     kind: coven_database::operation_kind::SEQUENCE.into(),
@@ -244,6 +250,7 @@ impl SequenceHistory {
     /// the change slot 1 carries: the operations part's, which sends the slot.
     pub async fn decide_creation_through(
         &self,
+        ids: &coven_foundation::id_source::IdSourceRef,
         journal: impl FnOnce(
             &coven_format::admin::StoreChange,
         ) -> Result<coven_database::NewOperation, SyncError>,
@@ -254,9 +261,9 @@ impl SequenceHistory {
     ) -> Result<coven_format::admin::NewCircle, SyncError> {
         let member = self.member.read()?.ok_or(StorageFailure::MemberKeysMissing)?;
         let circle = crate::NewCircle {
-            circle: coven_foundation::id_source::CircleId(self.ids.new_id()),
+            circle: coven_foundation::id_source::CircleId(ids.new_id()),
             name: "Private".into(),
-            key: coven_foundation::id_source::KeyId(self.ids.new_id()),
+            key: coven_foundation::id_source::KeyId(ids.new_id()),
         };
         let mut ring = ring.clone();
         ring.insert_circle_key(coven_crypto::CircleKey::generate(circle.circle, circle.key)?)?;
@@ -605,13 +612,21 @@ impl HistoryGroup {
             Arc::new(PersonEntries::new(keychain.clone(), self.store)),
             state,
             clock,
-            self.ids.clone(),
             waits,
-            files,
+            coven_foundation::progress::ProgressChannel::new(),
         )
         .await
         .unwrap();
-        HistoryDevice { _temp: temp, history, storage, identity, work, keychain }
+        HistoryDevice {
+            _temp: temp,
+            history,
+            ids: self.ids.clone(),
+            files,
+            storage,
+            identity,
+            work,
+            keychain,
+        }
     }
 
     /// How `name` reaches this group's storage: an account where the

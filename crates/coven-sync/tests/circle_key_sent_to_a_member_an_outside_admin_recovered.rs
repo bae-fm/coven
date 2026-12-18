@@ -16,7 +16,7 @@ async fn a_circle_member_sends_the_circle_key_to_a_member_an_outside_admin_recov
     group.create(&ana).await;
     group.admit(&ana, &ben).await;
     group.admit(&ana, &carol).await;
-    let circle = ben.sync.invites().create_circle("Ben's".into()).await.unwrap();
+    let circle = ben.invites().create_circle("Ben's".into()).await.unwrap();
     ben.sync
         .operations()
         .administer(StoreChange::AddCircleMember { circle, member: carol.identity.member() })
@@ -29,8 +29,7 @@ async fn a_circle_member_sends_the_circle_key_to_a_member_an_outside_admin_recov
         ben.identity.member(),
         coven_format::test_utils::keys_from_seed(12),
     );
-    ana.sync
-        .invites()
+    ana.invites()
         .replace_member_keys_for(ben.identity.member(), replacement.keys().public_keys())
         .await
         .unwrap();

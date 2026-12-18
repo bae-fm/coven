@@ -2,7 +2,7 @@
 //! holds none, and the registration that follows its admission (§13), and
 //! the circle key a stuck slot waits on (§5.4, §12.1).
 
-use crate::{sequence_read::SlotStep, Sequence};
+use crate::{sequence_facet::sequence_read::SlotStep, Sequence};
 use coven_crypto::{MemberIdentity, StoreKeyring};
 use coven_database::LoadStep;
 use coven_sync_history::{next_slot, Session};
@@ -69,7 +69,7 @@ impl Sequence {
         member: &MemberIdentity,
         progress: Option<&mut ProgressReport<LoadStep>>,
     ) -> Result<StoreKeyring, SyncError> {
-        let mut ring = match self.history.keys.read()? {
+        let mut ring = match self.keys.read()? {
             Some(ring) => ring,
             None => match self
                 .bootstrap_keys(session, member, progress.map(KeyScan::new).as_mut())
@@ -103,14 +103,14 @@ impl Sequence {
         member: &MemberIdentity,
     ) -> Result<(), SyncError> {
         if session.locked() {
-            let originals = self.history.database.original_slots().await?;
+            let originals = self.database.original_slots().await?;
             let history = coven_sync_objects::history::History::restore(
                 &originals,
                 self.history.store(),
                 ring,
                 member,
             )?;
-            self.history.keys.persist(ring)?;
+            self.keys.persist(ring)?;
             session.unlocked(history);
         }
         Ok(())
@@ -142,11 +142,8 @@ impl Sequence {
     /// steps go to `subscribe_progress` as they run (§13.4).
     pub async fn unlock(&self) -> Result<(), SyncError> {
         let mut session = self.history.lock().await;
-        self.unlock_reporting(
-            &mut session,
-            ProgressReport::of(&self.history.progress, self.history.clock.clone()),
-        )
-        .await
+        self.unlock_reporting(&mut session, ProgressReport::of(&self.progress, self.clock.clone()))
+            .await
     }
 
     async fn unlock_reporting(
@@ -154,10 +151,10 @@ impl Sequence {
         session: &mut Session,
         mut progress: ProgressReport<LoadStep>,
     ) -> Result<(), SyncError> {
-        let member = self.history.member.read()?.ok_or(StorageFailure::MemberKeysMissing)?;
+        let member = self.member.read()?.ok_or(StorageFailure::MemberKeysMissing)?;
         let mut ring = self.ring_reporting(session, &member, Some(&mut progress)).await?;
         self.read_forward_reporting(session, &mut ring, &member, Some(&mut progress)).await?;
-        self.history.keys.persist(&ring)?;
+        self.keys.persist(&ring)?;
         Ok(())
     }
 
@@ -172,12 +169,9 @@ impl Sequence {
         >,
     ) -> Result<(), SyncError> {
         let mut session = self.history.lock().await;
-        self.unlock_reporting(
-            &mut session,
-            ProgressReport::new(progress, self.history.clock.clone()),
-        )
-        .await?;
-        let member = self.history.member.read()?.ok_or(StorageFailure::MemberKeysMissing)?;
+        self.unlock_reporting(&mut session, ProgressReport::new(progress, self.clock.clone()))
+            .await?;
+        let member = self.member.read()?.ok_or(StorageFailure::MemberKeysMissing)?;
         self.history.check_admitted(&session, &member).await
     }
 
@@ -200,7 +194,7 @@ impl Sequence {
         member: &MemberIdentity,
         mut scan: Option<&mut KeyScan<'_>>,
     ) -> Result<Bootstrap, SyncError> {
-        let started = self.history.clock.elapsed();
+        let started = self.clock.elapsed();
         let mut floors = 0;
         let mut scanned = 0;
         let mut bytes = 0;
@@ -211,8 +205,8 @@ impl Sequence {
         let mut missed = false;
         loop {
             let first = match floor_object::routed_keys(
-                &self.history.database,
-                self.history.storage.as_ref(),
+                &self.database,
+                self.storage.as_ref(),
                 &ObjectPath::floor(self.history.store()),
                 member,
             )
@@ -298,7 +292,7 @@ impl Sequence {
             floors,
             scanned_slots = scanned,
             bytes,
-            time = ?(self.history.clock.elapsed() - started),
+            time = ?(self.clock.elapsed() - started),
             "read this member's store keys from their copies"
         );
         Ok(result)

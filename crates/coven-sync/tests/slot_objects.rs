@@ -96,7 +96,7 @@ async fn stored_objects_never_hold_names_values_or_operation_contents() {
     let ben = group.device(2).await;
     group.create(&ana).await;
     group.admit(&ana, &ben).await;
-    let gifts = ana.sync.invites().create_circle("Moonlit Gifts".into()).await.unwrap();
+    let gifts = ana.invites().create_circle("Moonlit Gifts".into()).await.unwrap();
     pin(ana.database(), "00000000-0000-4000-8000-000000000001", gifts, "a distinctive pin value")
         .await;
     insert(ana.database(), "note-id-distinct", "a distinctive note title").await;
@@ -145,7 +145,7 @@ async fn a_writes_slots_device_claim_and_audiences_are_under_the_store_key() {
     let ana = group.device(1).await;
     let reader = group.device(2).await;
     group.create(&ana).await;
-    let gifts = ana.sync.invites().create_circle("Gifts".into()).await.unwrap();
+    let gifts = ana.invites().create_circle("Gifts".into()).await.unwrap();
     ana.database()
         .write(move |sql| {
             sql.execute("INSERT INTO notes VALUES('n','a store part')", ())?;

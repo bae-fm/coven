@@ -1,6 +1,6 @@
 //! A store's slot 1, decided when the store is created (§10.3).
 
-use crate::key_copies::{admission_prefix, required_copies};
+use crate::sequence_history::key_copies::{admission_prefix, required_copies};
 use coven_crypto::{MemberIdentity, StoreKeyring};
 use coven_database::{ClaimAttempt, ClaimWork, NewOperation, StoreDatabase};
 use coven_format::{

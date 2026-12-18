@@ -8,7 +8,7 @@ use coven_crypto::{MemberIdentity, StoreKeyring};
 use coven_database::OperationId;
 use coven_format::admin::{MemberRole, StoreChange};
 use coven_foundation::files::StoreDirectories;
-use coven_foundation::id_source::{CircleId, KeyId};
+use coven_foundation::id_source::{CircleId, IdSource, KeyId};
 use coven_storage::test_utils::MemoryStorage;
 use coven_sync_base::operation_outcome::SettledByPass;
 use coven_sync_base::{SequenceStatus, SyncError};
@@ -223,7 +223,7 @@ impl OperationsGroup {
     ) -> OperationsDevice {
         let inner =
             self.base.attach_with_clock(temp, identity, ring, storage, database, clock).await;
-        let operations = Operations::new(inner.sequence.history.clone(), inner.sequence.clone());
+        let operations = operations(&inner.dependencies, inner.sequence.clone());
         OperationsDevice { inner, operations }
     }
 
@@ -242,10 +242,29 @@ impl OperationsGroup {
     /// the key "ben", elsewhere an account named for his member id, so each
     /// admitted member's account is their own.
     pub async fn admit(&self, ana: &OperationsDevice, ben: &OperationsDevice) {
-        admit_as_admin(self, &ana.operations, &ben.operations.history, &ben.identity).await;
+        admit_as_admin(self, &ana.operations, ben, &ben.identity).await;
         ben.operations.pass().await.unwrap();
         ana.operations.pass().await.unwrap();
     }
+}
+
+/// The operations facet over `sequence`, which `dependencies` opened.
+pub fn operations(
+    dependencies: &coven_sync_sequence::test_support::Dependencies,
+    sequence: coven_sync_sequence::Sequence,
+) -> Operations {
+    Operations::new(
+        dependencies.history.clone(),
+        sequence,
+        dependencies.database.clone(),
+        dependencies.storage.clone(),
+        dependencies.keys.clone(),
+        dependencies.member.clone(),
+        dependencies.directory.clone(),
+        dependencies.device,
+        dependencies.state.clone(),
+        dependencies.waits.clone(),
+    )
 }
 
 /// The private circle `device`'s member's creation or admission made, from the
@@ -262,24 +281,16 @@ pub fn admission(
     access: coven_format::MemberAccess,
     name: &str,
 ) -> (StoreChange, coven_format::sealed_key::CopyBox) {
-    coven_sync_sequence::test_support::admission(
-        &device.operations.history,
-        &device.identity,
-        role,
-        access,
-        name,
-    )
+    coven_sync_sequence::test_support::admission(device, &device.identity, role, access, name)
 }
 
 impl Operations {
     /// Journal an admin change in a write of the device's own, as the app's
     /// write step does, and ask for a pass.
     pub async fn journal(&self, change: StoreChange) -> OperationId {
-        let history = &self.history;
-        let (device, state) = (history.device, history.state.clone());
-        let held = history.member.read().unwrap().unwrap();
-        history
-            .database
+        let (device, state) = (self.device, self.state.clone());
+        let held = self.member.read().unwrap().unwrap();
+        self.database
             .write_as(move |sql| {
                 crate::admin_journal::journal_change(&sql, device, &held, state, |_, _| Ok(change))
             })
@@ -290,8 +301,7 @@ impl Operations {
 
     /// The operation's outcome, as `coven_operations` lists it.
     pub async fn outcome(&self, operation: OperationId) -> Option<coven_sync_base::ChangeOutcome> {
-        self.history
-            .database
+        self.database
             .read(move |sql| {
                 Ok::<_, coven_database::DbError>(sql.query_row(
                     "SELECT outcome FROM coven_operations WHERE operation=?1",
@@ -306,14 +316,12 @@ impl Operations {
     /// Journal the making of a circle as the app's write step does, without a
     /// pass: the circle and the operation that makes it.
     pub async fn journal_circle(&self, name: &str) -> Result<(CircleId, OperationId), SyncError> {
-        let history = &self.history;
-        let (device, state) = (history.device, history.state.clone());
-        let held =
-            history.member.read()?.ok_or(coven_storage::StorageFailure::MemberKeysMissing)?;
-        let circle = CircleId(history.ids.new_id());
-        let key = KeyId(history.ids.new_id());
+        let (device, state) = (self.device, self.state.clone());
+        let held = self.member.read()?.ok_or(coven_storage::StorageFailure::MemberKeysMissing)?;
+        let circle = CircleId(coven_foundation::id_source::UuidIds.new_id());
+        let key = KeyId(coven_foundation::id_source::UuidIds.new_id());
         let name = name.to_owned();
-        let operation = history
+        let operation = self
             .database
             .write_as(move |sql| {
                 crate::admin_journal::journal_circle(&sql, device, &held, state, circle, key, name)
@@ -326,7 +334,6 @@ impl Operations {
     /// was refused.
     pub async fn settled_change(&self, operation: OperationId) -> Result<(), SyncError> {
         let outcome: coven_sync_base::FreshChangeOutcome = self
-            .history
             .database
             .read(move |sql| {
                 Ok::<_, coven_database::DbError>(sql.query_row(
@@ -356,12 +363,9 @@ impl Operations {
         member: coven_foundation::id_source::MemberId,
         keys: coven_crypto::MemberPublicKeys,
     ) -> Result<Option<OperationId>, SyncError> {
-        let history = &self.history;
-        let (device, state) = (history.device, history.state.clone());
-        let held =
-            history.member.read()?.ok_or(coven_storage::StorageFailure::MemberKeysMissing)?;
-        history
-            .database
+        let (device, state) = (self.device, self.state.clone());
+        let held = self.member.read()?.ok_or(coven_storage::StorageFailure::MemberKeysMissing)?;
+        self.database
             .write_as(move |sql| {
                 crate::admin_journal::journal_member_keys_replacement(
                     &sql, device, &held, state, member, keys,
@@ -392,9 +396,10 @@ pub async fn create_store(
     operations: &Operations,
     access: coven_format::MemberAccess,
 ) -> Result<(), SyncError> {
-    if sequence.history.database.applied_slot().await? == 0 {
+    if operations.database.applied_slot().await? == 0 {
         sequence
             .decide_creation_through(
+                &(state.ids.clone() as coven_foundation::id_source::IdSourceRef),
                 crate::creation_operation,
                 "sequence tests",
                 "Ana",
@@ -414,11 +419,11 @@ pub async fn create_store(
 pub async fn admit_as_admin(
     state: &GroupState,
     operations: &Operations,
-    ben: &coven_sync_history::SequenceHistory,
+    opened: &coven_sync_sequence::test_support::Dependencies,
     ben_identity: &MemberIdentity,
 ) {
     let admission = coven_sync_sequence::test_support::admission(
-        ben,
+        opened,
         ben_identity,
         MemberRole::Admin,
         state.admitted_access(ben_identity),

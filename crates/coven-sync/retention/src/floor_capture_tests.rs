@@ -39,7 +39,7 @@ async fn a_floor_names_deleted_circles_and_ones_its_writer_cannot_open() {
     group.clock.set(std::time::UNIX_EPOCH + 2 * GRACE + std::time::Duration::from_secs(2));
     ana.retention.pass().await.unwrap();
     let floor = ana.stored_floor().await;
-    let session = ana.retention.history.lock().await;
+    let session = ana.history.lock().await;
     let named: std::collections::BTreeSet<_> = floor
         .header
         .snapshots
@@ -54,7 +54,7 @@ async fn a_floor_names_deleted_circles_and_ones_its_writer_cannot_open() {
     assert!(!named.contains(&Audience::Circle(idle)));
     drop(session);
     for device in [&ana, &ben] {
-        device.retention.history.database.close().await.unwrap();
+        device.database.close().await.unwrap();
     }
 }
 
@@ -133,7 +133,7 @@ async fn history_a_circle_already_covers_is_deleted_while_its_members_are_away()
     pin(ben.database(), "00000000-0000-4000-8000-000000000001", gifts, "for Ben alone").await;
     ben.retention.pass().await.unwrap();
     let covered = ben.operations.snapshot(Audience::Circle(gifts)).await.unwrap();
-    let gifts_covers = ben.retention.history.lock().await.history().announcements[&covered].covers;
+    let gifts_covers = ben.history.lock().await.history().announcements[&covered].covers;
     // Ben is away from here on: only Ana passes.
     insert(ana.database(), "a", "written after Gifts' snapshot").await;
     ana.retention.pass().await.unwrap();
@@ -196,13 +196,13 @@ async fn a_circle_that_gains_a_part_holds_the_floor_until_it_has_a_snapshot() {
     ana.retention.pass().await.unwrap();
     let floor = ana.stored_floor().await;
     assert!(floor.header.first.get() > part);
-    let session = ana.retention.history.lock().await;
+    let session = ana.history.lock().await;
     assert!(floor.header.snapshots.iter().any(|slot| {
         session.history().announcements[slot].snapshot.audience == Audience::Circle(gifts)
     }));
     drop(session);
     for device in [&ana, &ben] {
-        device.retention.history.database.close().await.unwrap();
+        device.database.close().await.unwrap();
     }
 }
 
@@ -236,7 +236,7 @@ async fn a_returning_member_loads_a_floor_that_does_not_name_their_bare_circle()
         vec![("00000000-0000-4000-8000-000000000002".into(), "after the reload".into())]
     );
     for device in [&ana, &ben] {
-        device.retention.history.database.close().await.unwrap();
+        device.database.close().await.unwrap();
     }
 }
 
@@ -281,7 +281,7 @@ async fn a_circle_the_floor_leaves_out_loads_for_a_member_added_after_it() {
         vec![("00000000-0000-4000-8000-000000000002".into(), "for Carol too".into())]
     );
     for device in [&ana, &ben, &carol] {
-        device.retention.history.database.close().await.unwrap();
+        device.database.close().await.unwrap();
     }
 }
 
@@ -312,6 +312,6 @@ async fn a_write_queued_before_a_reload_from_a_floor_without_the_circle_is_still
     }
     assert!(ben.database().audience_holds_parts(Audience::Circle(mine)).await.unwrap());
     for device in [&ana, &ben] {
-        device.retention.history.database.close().await.unwrap();
+        device.database.close().await.unwrap();
     }
 }

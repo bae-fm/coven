@@ -20,7 +20,7 @@ async fn a_new_device_finds_the_circle_key_of_a_floor_snapshot_above_the_floor()
     group.create(&ana).await;
     group.admit(&ana, &ben).await;
     group.admit(&ana, &carol).await;
-    let gifts = carol.sync.invites().create_circle("Gifts".into()).await.unwrap();
+    let gifts = carol.invites().create_circle("Gifts".into()).await.unwrap();
     carol
         .sync
         .operations()
@@ -39,8 +39,7 @@ async fn a_new_device_finds_the_circle_key_of_a_floor_snapshot_above_the_floor()
         ben.identity.member(),
         coven_format::test_utils::keys_from_seed(12),
     );
-    ana.sync
-        .invites()
+    ana.invites()
         .replace_member_keys_for(ben.identity.member(), replacement.keys().public_keys())
         .await
         .unwrap();

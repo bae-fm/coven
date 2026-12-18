@@ -140,7 +140,7 @@ async fn a_retried_operation_still_waits_out_a_provider_cooldown() {
     let group = Group::new();
     let ana = group.device(1).await;
     group.create(&ana).await;
-    let steps = ana.sync.invites().operation_steps();
+    let steps = ana.invites().operation_steps();
     let operation = ana
         .database()
         .write_as(move |sql| steps.create_circle(&sql, "Gifts".into()).map(|(_, id)| id))
@@ -149,7 +149,7 @@ async fn a_retried_operation_still_waits_out_a_provider_cooldown() {
     ana.storage.set_faults(rate_limited(200)).await;
     let worker = started(&ana).await;
     LastPass::follow(ana.database()).wait_for(unsynced).await;
-    let steps = ana.sync.invites().operation_steps();
+    let steps = ana.invites().operation_steps();
     ana.database()
         .write_as(move |sql| steps.retry_pending_operation(&sql, operation))
         .await

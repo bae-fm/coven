@@ -13,7 +13,7 @@ async fn offline_circle_write(compare: bool) {
     let ben = group.device(2).await;
     group.create(&ana).await;
     group.admit(&ana, &ben).await;
-    let circle = ana.sync.invites().create_circle("Gifts".into()).await.unwrap();
+    let circle = ana.invites().create_circle("Gifts".into()).await.unwrap();
     ana.sync
         .operations()
         .administer(StoreChange::AddCircleMember { circle, member: ben.identity.member() })

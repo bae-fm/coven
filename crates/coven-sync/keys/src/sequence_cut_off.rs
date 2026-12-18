@@ -23,7 +23,7 @@ impl Keys {
     /// made again once it ends.
     pub async fn confirm_device_cut_off(&self, device: DeviceId) -> Result<(), SyncError> {
         let mut session = self.history.lock().await;
-        let member = self.history.member.read()?.ok_or(StorageFailure::MemberKeysMissing)?;
+        let member = self.member.read()?.ok_or(StorageFailure::MemberKeysMissing)?;
         let mut ring = self.sequence.ring(&mut session, &member).await?;
         self.sequence.read_forward(&mut session, &mut ring, &member).await?;
         self.sequence.settle_open(&mut session, &mut ring, &member).await?;
@@ -36,7 +36,7 @@ impl Keys {
     /// forward first, so it answers for the history as it stands.
     pub async fn holds_store(&self) -> Result<bool, SyncError> {
         let mut session = self.history.lock().await;
-        let member = self.history.member.read()?.ok_or(StorageFailure::MemberKeysMissing)?;
+        let member = self.member.read()?.ok_or(StorageFailure::MemberKeysMissing)?;
         let mut ring = self.sequence.ring(&mut session, &member).await?;
         self.sequence.read_forward(&mut session, &mut ring, &member).await?;
         Ok(session.history().holds_store(member.member()))
@@ -49,7 +49,7 @@ impl Keys {
         device: DeviceId,
     ) -> Result<(), SyncError> {
         let changes = session.history().cut_off_retakes(member, device)?;
-        Ok(self.history.database.retake_provider_access::<PendingRecord>(changes).await?)
+        Ok(self.database.retake_provider_access::<PendingRecord>(changes).await?)
     }
 }
 

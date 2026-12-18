@@ -1,4 +1,4 @@
-use crate::sequence_invites::InviteWork;
+use crate::invites_facet::sequence_invites::InviteWork;
 use crate::test_support::*;
 use crate::*;
 use coven_database::operation_kind;
@@ -18,7 +18,7 @@ async fn an_approved_request_admits_its_pair_and_registers_its_device() {
     let group = InvitesGroup::shared();
     let ana = group.device(1).await;
     group.create(&ana).await;
-    insert(&ana.invites.history.database, "a", "before the invite").await;
+    insert(&ana.database, "a", "before the invite").await;
     ana.invites.pass().await.unwrap();
     let invite = invite(&ana).await;
     let mut carol = join(&group, invite.shown_code(), "Carol's phone").await;
@@ -51,29 +51,19 @@ async fn an_approved_request_admits_its_pair_and_registers_its_device() {
     );
     // The admission registered Carol's phone: it applies it and writes.
     carol.device.invites.pass().await.unwrap();
-    let state = carol.device.invites.history.database.store_state().await.unwrap();
-    assert_eq!(state.devices[&carol.device.invites.history.device].member, invite.member);
-    assert_eq!(
-        rows(&carol.device.invites.history.database).await,
-        rows(&ana.invites.history.database).await
-    );
-    insert(&carol.device.invites.history.database, "c", "from Carol").await;
+    let state = carol.device.database.store_state().await.unwrap();
+    assert_eq!(state.devices[&carol.device.device].member, invite.member);
+    assert_eq!(rows(&carol.device.database).await, rows(&ana.database).await);
+    insert(&carol.device.database, "c", "from Carol").await;
     carol.device.invites.pass().await.unwrap();
     ana.invites.pass().await.unwrap();
-    assert_eq!(rows(&ana.invites.history.database).await.len(), 2);
+    assert_eq!(rows(&ana.database).await.len(), 2);
     assert!(requests(&ana).await.is_empty());
     assert!(
-        ana.invites
-            .history
-            .database
-            .provider_access("carol@example.org".into())
-            .await
-            .unwrap()
-            .unwrap()
-            .intended
+        ana.database.provider_access("carol@example.org".into()).await.unwrap().unwrap().intended
     );
     for device in [&ana, &carol.device] {
-        device.invites.history.database.close().await.unwrap();
+        device.database.close().await.unwrap();
     }
 }
 
@@ -96,7 +86,7 @@ async fn the_admission_makes_the_requests_circle_and_carries_its_copy() {
     assert_eq!(asked.circle.name, "Circle");
     // Exactly one slot is an admission, and its own box is the request's.
     let mut own = Vec::new();
-    for number in 1..=ana.invites.history.database.applied_slot().await.unwrap() {
+    for number in 1..=ana.database.applied_slot().await.unwrap() {
         let path = ObjectPath::slot(group.store, number.try_into().unwrap());
         let bytes = group.storage.read(&path).await.unwrap();
         if let SlotKind::Admission { own: Some(found), .. } =
@@ -112,27 +102,19 @@ async fn the_admission_makes_the_requests_circle_and_carries_its_copy() {
     );
     carol.device.invites.pass().await.unwrap();
     for device in [&ana.invites, &carol.device.invites] {
-        let state = device.history.database.store_state().await.unwrap();
+        let state = device.database.store_state().await.unwrap();
         let circle = &state.circles[&asked.circle.circle];
         assert_eq!(circle.members, [invite.member].into());
         assert_eq!((circle.name.as_str(), circle.base), ("Circle", 0));
     }
     // The key is Carol's alone: opened from the admission's own box.
     let held = |device: &InvitesDevice| {
-        device
-            .invites
-            .history
-            .keys
-            .read()
-            .unwrap()
-            .unwrap()
-            .circle_key_ids(asked.circle.circle)
-            .count()
+        device.keys.read().unwrap().unwrap().circle_key_ids(asked.circle.circle).count()
     };
     assert_eq!(held(&ana), 0);
     assert_eq!(held(&carol.device), 1);
     for device in [&ana, &carol.device] {
-        device.invites.history.database.close().await.unwrap();
+        device.database.close().await.unwrap();
     }
 }
 
@@ -150,7 +132,7 @@ async fn an_approval_under_way_refuses_the_apps_decisions() {
     ana.invites.pass().await.unwrap();
     let request = requests(&ana).await.remove(0);
     approve(&ana, &request).await;
-    let next = ana.invites.history.database.applied_slot().await.unwrap() + 1;
+    let next = ana.database.applied_slot().await.unwrap() + 1;
     ana.storage
         .set_faults(Faults {
             create_failures: [(
@@ -174,8 +156,6 @@ async fn an_approval_under_way_refuses_the_apps_decisions() {
     }
     ana.storage.set_faults(Faults::none()).await;
     let operation = ana
-        .invites
-        .history
         .database
         .operations()
         .await
@@ -191,7 +171,7 @@ async fn an_approval_under_way_refuses_the_apps_decisions() {
         JoinOutcome::Admitted
     );
     for device in [&ana, &carol.device] {
-        device.invites.history.database.close().await.unwrap();
+        device.database.close().await.unwrap();
     }
 }
 
@@ -210,7 +190,7 @@ async fn a_join_waits_until_its_admission_lands_whole() {
     let mut carol = join(&group, invite.shown_code(), "Carol's phone").await;
     ana.invites.pass().await.unwrap();
     approve(&ana, &requests(&ana).await.remove(0)).await;
-    let admission = ana.invites.history.database.applied_slot().await.unwrap() + 1;
+    let admission = ana.database.applied_slot().await.unwrap() + 1;
     ana.storage
         .set_faults(Faults {
             create_failures: [(
@@ -230,8 +210,6 @@ async fn a_join_waits_until_its_admission_lands_whole() {
     }
     ana.storage.set_faults(Faults::none()).await;
     let operation = ana
-        .invites
-        .history
         .database
         .operations()
         .await
@@ -246,7 +224,7 @@ async fn a_join_waits_until_its_admission_lands_whole() {
         JoinOutcome::Admitted
     );
     for device in [&ana, &carol.device] {
-        device.invites.history.database.close().await.unwrap();
+        device.database.close().await.unwrap();
     }
 }
 
@@ -277,7 +255,7 @@ async fn no_device_rotates_the_store_key_during_an_approval() {
     ana.invites.pass().await.unwrap();
     approve(&ana, &requests(&ana).await.remove(0)).await;
     // The approval's first slot lands; whatever it posts after fails.
-    let second = ana.invites.history.database.applied_slot().await.unwrap() + 2;
+    let second = ana.database.applied_slot().await.unwrap() + 2;
     ana.storage
         .set_faults(Faults {
             create_failures: [(
@@ -294,7 +272,7 @@ async fn no_device_rotates_the_store_key_during_an_approval() {
     ben.invites.pass().await.unwrap();
     assert_eq!(store_keys(&ben).await, before, "Ben's pass rotated the store key");
     for device in [&ana, &ben, &carol.device] {
-        device.invites.history.database.close().await.unwrap();
+        device.database.close().await.unwrap();
     }
 }
 
@@ -333,30 +311,14 @@ async fn a_demoted_approvers_approval_is_refused_by_its_pass() {
         Some(ChangeOutcome::Rejected(OperationRejection::NotAllowed))
     );
     assert!(listed(&ana).await.is_empty());
-    assert!(ana
-        .invites
-        .history
-        .database
-        .operations()
-        .await
-        .unwrap()
-        .iter()
-        .all(|record| record.kind != "invite"));
-    assert!(!ana
-        .invites
-        .history
-        .database
-        .store_state()
-        .await
-        .unwrap()
-        .members
-        .contains_key(&invite.member));
+    assert!(ana.database.operations().await.unwrap().iter().all(|record| record.kind != "invite"));
+    assert!(!ana.database.store_state().await.unwrap().members.contains_key(&invite.member));
     assert_eq!(
         carol.device.invites.join_outcome(&mut carol.request).await.unwrap(),
         JoinOutcome::Declined
     );
     for device in [&ana, &ben, &carol.device] {
-        device.invites.history.database.close().await.unwrap();
+        device.database.close().await.unwrap();
     }
 }
 
@@ -426,7 +388,7 @@ async fn coven_invites_shows_the_stage_and_the_requests_member_and_joiner() {
         .unwrap();
     assert_eq!(running, [(binding.0, None, None)]);
     for device in [&ana, &carol.device] {
-        device.invites.history.database.close().await.unwrap();
+        device.database.close().await.unwrap();
     }
 }
 
@@ -491,8 +453,6 @@ async fn a_replacement_invite_keeps_its_expected_pair_across_approval_and_retry(
         ana.invites.pass().await.unwrap();
         let request = requests(&ana).await.remove(0);
         let operation = ana
-            .invites
-            .history
             .database
             .operations()
             .await
@@ -502,7 +462,7 @@ async fn a_replacement_invite_keeps_its_expected_pair_across_approval_and_retry(
             .unwrap()
             .id;
         let interrupted_binding = if interrupted {
-            let next = ana.invites.history.database.applied_slot().await.unwrap() + 1;
+            let next = ana.database.applied_slot().await.unwrap() + 1;
             ana.storage
                 .set_faults(coven_storage::test_utils::Faults {
                     create_failures: [(
@@ -567,12 +527,10 @@ async fn a_replacement_invite_keeps_its_expected_pair_across_approval_and_retry(
             ana.invites.retry_pending_operation(operation).await.unwrap();
         }
         assert!(
-            ana.invites.history.database.operation(operation).await.unwrap().is_none(),
+            ana.database.operation(operation).await.unwrap().is_none(),
             "rejection must finish the parent undo"
         );
         assert!(ana
-            .invites
-            .history
             .database
             .operations()
             .await
@@ -581,12 +539,9 @@ async fn a_replacement_invite_keeps_its_expected_pair_across_approval_and_retry(
             .all(|record| record.started_by != "invite"));
         assert!(no_request(&group.storage, &request_path(&invite)).await);
         ana.invites.pass().await.unwrap();
-        assert_eq!(
-            ana.invites.history.database.store_state().await.unwrap().members[&target].keys,
-            competing
-        );
+        assert_eq!(ana.database.store_state().await.unwrap().members[&target].keys, competing);
         for device in [&ana, &ben, &carol.device] {
-            device.invites.history.database.close().await.unwrap();
+            device.database.close().await.unwrap();
         }
     }
 }
@@ -651,13 +606,13 @@ async fn a_recovery_on_s3_records_the_invites_key_in_its_admission() {
     ana.invites.pass().await.unwrap();
     let checked = requests(&ana).await;
     ana.invites.approve_join_request(&checked[0]).await.unwrap();
-    let state = ana.invites.history.database.store_state().await.unwrap();
+    let state = ana.database.store_state().await.unwrap();
     assert_eq!(state.members[&carol.member()].access, Some(access("carol-new")));
     assert_eq!(state.devices[&device].member, carol.member());
-    assert!(ana.invites.history.database.operations().await.unwrap().is_empty());
+    assert!(ana.database.operations().await.unwrap().is_empty());
     assert_eq!(phone.invites.join_outcome(&mut request).await.unwrap(), JoinOutcome::Admitted);
     for device in [&ana, &phone] {
-        device.invites.history.database.close().await.unwrap();
+        device.database.close().await.unwrap();
     }
 }
 
@@ -704,7 +659,7 @@ async fn a_crash_between_any_two_commits_leaves_the_approval_and_its_binding_agr
         crashed.database().close().await.unwrap();
     }
     for device in [&ana, &carol.device] {
-        device.invites.history.database.close().await.unwrap();
+        device.database.close().await.unwrap();
     }
 }
 
@@ -728,8 +683,6 @@ async fn carol_request_slot(
     let invite = invite(ana).await;
     let code = read_invite_code(invite.shown_code()).unwrap();
     let record = ana
-        .invites
-        .history
         .database
         .operations()
         .await
@@ -791,7 +744,7 @@ async fn a_request_failing_a_check_ends_its_invite() {
             _ => (carol.public_keys(), member, &carol),
         };
         let device = match check {
-            "device" => ben.invites.history.device,
+            "device" => ben.device,
             _ => coven_foundation::id_source::DeviceId(70),
         };
         let mut request = coven_format::objects::JoinRequest {
@@ -820,16 +773,11 @@ async fn a_request_failing_a_check_ends_its_invite() {
         assert!(pass.is_ok(), "{check}: {:?}", pass.err());
         assert!(listed(&ana).await.is_empty(), "{check}");
         assert_eq!(
-            ana.invites
-                .history
-                .database
-                .operation_pending::<PendingRecord>(operation)
-                .await
-                .unwrap(),
+            ana.database.operation_pending::<PendingRecord>(operation).await.unwrap(),
             None,
             "{check}"
         );
-        let journaled = ana.invites.history.database.operations().await.unwrap();
+        let journaled = ana.database.operations().await.unwrap();
         assert!(
             journaled.iter().all(|record| {
                 record.kind != operation_kind::INVITE && record.kind != operation_kind::SEQUENCE
@@ -847,7 +795,7 @@ async fn a_request_failing_a_check_ends_its_invite() {
             "{check}: the account goes back"
         );
         for device in [&ana, &ben] {
-            device.invites.history.database.close().await.unwrap();
+            device.database.close().await.unwrap();
         }
     }
 }
@@ -874,11 +822,11 @@ async fn only_the_inviting_device_lists_and_decides_its_invite() {
     ] {
         assert!(matches!(result, Err(SyncError::InvitationChanged)), "{result:?}");
     }
-    assert!(laptop.invites.history.database.operations().await.unwrap().is_empty());
+    assert!(laptop.database.operations().await.unwrap().is_empty());
     assert_eq!(requests(&phone).await, [request]);
     assert!(!no_request(&group.storage, &request_path(&invite)).await);
     for device in [&phone, &laptop, &carol.device] {
-        device.invites.history.database.close().await.unwrap();
+        device.database.close().await.unwrap();
     }
 }
 
@@ -897,19 +845,15 @@ async fn an_approval_missing_a_key_it_must_copy_waits_for_it() {
     let carol = join(&group, invite.shown_code(), "Carol's phone").await;
     ana.invites.pass().await.unwrap();
     let [request] = requests(&ana).await.try_into().expect("the phone shows Carol's request");
-    let full = ana.invites.history.keys.read().unwrap().unwrap();
-    let newest = ana.invites.history.lock().await.history().metadata_key(&full).unwrap();
+    let full = ana.keys.read().unwrap().unwrap();
+    let newest = ana.history.lock().await.history().metadata_key(&full).unwrap();
     assert_eq!(full.store_key_ids().count(), 2, "the rotation leaves an older key");
-    ana.invites
-        .history
-        .keys
+    ana.keys
         .persist(&coven_crypto::StoreKeyring::new(full.store_key(newest).unwrap().clone()))
         .unwrap();
-    let applied = ana.invites.history.database.applied_slot().await.unwrap();
+    let applied = ana.database.applied_slot().await.unwrap();
     let binding = approve(&ana, &request).await;
     let invite_operation = ana
-        .invites
-        .history
         .database
         .operations()
         .await
@@ -919,32 +863,25 @@ async fn an_approval_missing_a_key_it_must_copy_waits_for_it() {
         .unwrap()
         .id;
     let member = request.member;
-    let enrolled = || async {
-        ana.invites.history.database.store_state().await.unwrap().members.contains_key(&member)
-    };
+    let enrolled =
+        || async { ana.database.store_state().await.unwrap().members.contains_key(&member) };
     ana.invites.pass().await.unwrap();
     ana.invites.retry_pending_operation(invite_operation).await.unwrap();
-    assert_eq!(
-        ana.invites.history.database.applied_slot().await.unwrap(),
-        applied,
-        "no copy, no entry"
-    );
+    assert_eq!(ana.database.applied_slot().await.unwrap(), applied, "no copy, no entry");
     assert_eq!(outcome(&ana, binding).await, None);
     assert!(!enrolled().await);
     assert!(ana
-        .invites
-        .history
         .database
         .operation_pending::<PendingRecord>(invite_operation)
         .await
         .unwrap()
         .is_some());
-    ana.invites.history.keys.persist(&full).unwrap();
+    ana.keys.persist(&full).unwrap();
     ana.invites.retry_pending_operation(invite_operation).await.unwrap();
     assert!(enrolled().await);
     assert!(matches!(outcome(&ana, binding).await, Some(ChangeOutcome::Landed(_))));
     for device in [&ana, &carol.device] {
-        device.invites.history.database.close().await.unwrap();
+        device.database.close().await.unwrap();
     }
 }
 
@@ -965,17 +902,11 @@ async fn a_recovered_member_syncs_past_their_old_circle() {
     ana.invites.operations.administer_admission(admission).await.unwrap();
     carol.invites.pass().await.unwrap();
     let member = carol.identity.member();
-    let state = carol.invites.history.database.store_state().await.unwrap();
+    let state = carol.database.store_state().await.unwrap();
     let old = state.members[&member].joined.circle;
-    pin(
-        &carol.invites.history.database,
-        "00000000-0000-4000-8000-000000000001",
-        old,
-        "kept in her circle",
-    )
-    .await;
+    pin(&carol.database, "00000000-0000-4000-8000-000000000001", old, "kept in her circle").await;
     carol.invites.pass().await.unwrap();
-    carol.invites.history.database.close().await.unwrap();
+    carol.database.close().await.unwrap();
     ana.invites.pass().await.unwrap();
 
     let invite = key_replacement_invite(&ana, member).await;
@@ -988,13 +919,13 @@ async fn a_recovered_member_syncs_past_their_old_circle() {
         JoinOutcome::Admitted
     );
     phone.device.invites.pass().await.unwrap();
-    let state = phone.device.invites.history.database.store_state().await.unwrap();
+    let state = phone.device.database.store_state().await.unwrap();
     let new = phone.request.circle().circle.circle;
     assert!(state.circle_deletions.contains_key(&old), "the recovery deletes her old circle");
     assert!(!state.reads_circle(old, &member));
     assert_eq!(state.circles[&new].members, [member].into());
-    assert!(pins(&phone.device.invites.history.database).await.is_empty());
+    assert!(pins(&phone.device.database).await.is_empty());
     for device in [&ana, &phone.device] {
-        device.invites.history.database.close().await.unwrap();
+        device.database.close().await.unwrap();
     }
 }

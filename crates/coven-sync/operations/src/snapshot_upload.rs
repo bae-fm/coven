@@ -1,8 +1,10 @@
 //! Fixed snapshot bytes and each provider-confirmed upload session share a journal.
 
 use crate::{
-    sequence_operations::{OperationProgress, OperationStep, Request, SequenceOperation},
-    snapshot_capture::{Capture, SnapshotArtifact},
+    operations_facet::sequence_operations::{
+        OperationProgress, OperationStep, Request, SequenceOperation,
+    },
+    operations_facet::snapshot_capture::{Capture, SnapshotArtifact},
     Operations,
 };
 use coven_database::OperationRecord;
@@ -33,7 +35,7 @@ impl UploadSource for SnapshotUploadSource<'_> {
         };
         let update = work.update(&self.record)?;
         let next = update.last_step;
-        self.sync.history.database.advance_operation(update).await?;
+        self.sync.database.advance_operation(update).await?;
         self.record.last_step = next;
         Ok(())
     }
@@ -50,14 +52,14 @@ impl Operations {
     ) -> Result<(), SyncError> {
         let path =
             coven_sync_objects::snapshot_object::path(self.history.store(), &artifact.capture.id)?;
-        let lock = self.history.directory.lock_read_only()?;
+        let lock = self.directory.lock_read_only()?;
         let reader = self.artifact_file(&artifact.capture.name)?.open_reader()?;
         let mut source =
             SnapshotUploadSource { sync: self, record, request, artifact, reader, _lock: lock };
         let total = source.artifact.size;
         let recorded = source.artifact.session.clone();
         let publication = match recorded_upload::create(
-            self.history.storage.as_ref(),
+            self.storage.as_ref(),
             &path,
             total,
             recorded,
@@ -67,12 +69,8 @@ impl Operations {
         {
             Uploaded::Stored(object) => object,
             Uploaded::Occupied(expected) => {
-                if !coven_sync_base::identity::occupant_is(
-                    self.history.storage.as_ref(),
-                    &path,
-                    expected,
-                )
-                .await?
+                if !coven_sync_base::identity::occupant_is(self.storage.as_ref(), &path, expected)
+                    .await?
                 {
                     return self.recapture_under_next_number(source).await;
                 }
@@ -84,10 +82,8 @@ impl Operations {
             Some(object) => object,
             None => self.immutable_metadata(&path).await?,
         };
-        coven_sync_base::object_input::ObjectInput::observe(&self.history.database, &object)
-            .await?;
-        self.history
-            .database
+        coven_sync_base::object_input::ObjectInput::observe(&self.database, &object).await?;
+        self.database
             .advance_operation(
                 SequenceOperation {
                     request: source.request,
@@ -113,14 +109,13 @@ impl Operations {
         drop(reader);
         drop(_lock);
         self.remove_artifact(&artifact.capture.name).await?;
-        let number = self.history.database.reserve_snapshot_number().await?.get();
+        let number = self.database.reserve_snapshot_number().await?.get();
         let capture = Capture {
             id: coven_format::admin::SnapshotId { number, ..artifact.capture.id },
             name: format!("snapshot-{number}.sealed"),
             ..artifact.capture
         };
-        self.history
-            .database
+        self.database
             .advance_operation(
                 SequenceOperation {
                     request,

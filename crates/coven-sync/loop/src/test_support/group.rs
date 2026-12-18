@@ -25,6 +25,7 @@ use std::sync::Arc;
 pub use coven_sync_sequence::test_support::{insert, pin, pins, rows, GroupState};
 
 pub struct Device {
+    pub dependencies: coven_sync_sequence::test_support::Dependencies,
     pub _temp: tempfile::TempDir,
     pub sync: Arc<SequenceSync>,
     pub storage: MemoryStorage,
@@ -33,7 +34,23 @@ pub struct Device {
     /// Holds the person's entries, and keys under `Custody::Keychain`.
     pub keychain: Arc<Keychain>,
 }
+impl std::ops::Deref for Device {
+    type Target = coven_sync_sequence::test_support::Dependencies;
+
+    fn deref(&self) -> &Self::Target {
+        &self.dependencies
+    }
+}
+
 impl Device {
+    /// The invites facet, with the app's write steps over this installation.
+    pub fn invites(&self) -> coven_sync_invites::test_support::AppInvites {
+        coven_sync_invites::test_support::AppInvites {
+            invites: self.sync.invites().clone(),
+            opened: self.dependencies.clone(),
+        }
+    }
+
     /// Make this device's connection sign with the S3 key `id`, as taking
     /// that key does, so an entry recording it as the member's runs (§14.3).
     pub async fn hold_key(&self, id: &str) {
@@ -46,13 +63,13 @@ impl Device {
             .unwrap();
     }
     pub fn device_id(&self) -> coven_foundation::id_source::DeviceId {
-        self.sync.history.device
+        self.device
     }
     pub fn database(&self) -> &StoreDatabase {
-        &self.sync.history.database
+        &self.database
     }
     pub fn files(&self) -> &Files {
-        &self.sync.history.files
+        &self.files
     }
 }
 pub struct Group {
@@ -124,7 +141,7 @@ impl Group {
     /// Close `device` and open it again beside a copy of its installation,
     /// device id included, as restoring a backup with intact custody does.
     pub async fn copy(&self, device: Device) -> (Device, Device) {
-        device.sync.history.database.close().await.unwrap();
+        device.database.close().await.unwrap();
         let temp = tempfile::tempdir().unwrap();
         coven_foundation::files::copy_tree(device._temp.path(), temp.path());
         let identity = device.identity.clone();
@@ -134,7 +151,7 @@ impl Group {
     /// Close `device` and open its installation again at the group's
     /// current schema version.
     pub async fn reopen(&self, device: Device) -> Device {
-        device.sync.history.database.close().await.unwrap();
+        device.database.close().await.unwrap();
         self.open(device._temp, device.identity).await
     }
     pub async fn open(&self, temp: tempfile::TempDir, identity: MemberIdentity) -> Device {
@@ -233,8 +250,32 @@ impl Group {
             &self.ids, clock, directory, database, storage, custody,
         )
         .await;
-        let sync = Arc::new(SequenceSync::over(opened.history));
-        Device { _temp: temp, sync, storage: opened.storage, identity, work: opened.work, keychain }
+        let dependencies = opened.dependencies;
+        let sync = Arc::new(SequenceSync::over(
+            dependencies.history.clone(),
+            dependencies.database.clone(),
+            dependencies.storage.clone(),
+            dependencies.directory.clone(),
+            dependencies.device,
+            dependencies.keys.clone(),
+            dependencies.member.clone(),
+            dependencies.person.clone(),
+            dependencies.state.clone(),
+            dependencies.clock.clone(),
+            dependencies.ids.clone(),
+            dependencies.waits.clone(),
+            dependencies.files.clone(),
+            dependencies.progress.clone(),
+        ));
+        Device {
+            dependencies,
+            _temp: temp,
+            sync,
+            storage: opened.storage,
+            identity,
+            work: opened.work,
+            keychain,
+        }
     }
     /// Ana makes the store: from her provider account where the provider
     /// shares stores with accounts, with her S3 key on S3.
@@ -262,7 +303,7 @@ impl Group {
         coven_sync_operations::test_support::admit_as_admin(
             self,
             ana.sync.operations(),
-            &ben.sync.history,
+            ben,
             &ben.identity,
         )
         .await;
@@ -296,56 +337,50 @@ pub fn admission(
     access: coven_format::MemberAccess,
     name: &str,
 ) -> (StoreChange, coven_format::sealed_key::CopyBox) {
-    coven_sync_sequence::test_support::admission(
-        &device.sync.history,
-        &device.identity,
-        role,
-        access,
-        name,
-    )
+    coven_sync_sequence::test_support::admission(device, &device.identity, role, access, name)
 }
 
 impl Device {
     /// What the sync state shows.
     pub fn status(&self) -> SequenceStatus {
-        self.sync.history.state.subscribe().borrow().clone()
+        self.state.subscribe().borrow().clone()
     }
 
     /// The slot this installation is blocked at, if any.
     pub async fn blocked(&self) -> Option<coven_sync_base::PendingRecord> {
-        self.sync.history.lock().await.blocked().cloned()
+        self.history.lock().await.blocked().cloned()
     }
 
     /// The history this installation has applied.
     pub async fn history(&self) -> coven_sync_objects::history::History {
-        self.sync.history.lock().await.history().clone()
+        self.history.lock().await.history().clone()
     }
 
     /// The floor this installation has read, if any.
     pub async fn floor(&self) -> Option<coven_sync_objects::floor_object::FloorObject> {
-        self.sync.history.lock().await.floor().cloned()
+        self.history.lock().await.floor().cloned()
     }
 
     /// Whether this installation's custody holds store keys.
     pub fn holds_store_keys(&self) -> bool {
-        self.sync.history.keys.read().unwrap().is_some()
+        self.keys.read().unwrap().is_some()
     }
 
     /// The store keys in this installation's custody.
     pub fn ring(&self) -> StoreKeyring {
-        self.sync.history.keys.read().unwrap().unwrap()
+        self.keys.read().unwrap().unwrap()
     }
 
     /// The floor storage holds, read as a pass reads it: against the floor
     /// this installation has not read yet.
     pub async fn read_floor(&self) -> Option<coven_sync_objects::floor_object::FloorObject> {
         let mut ring = self.ring();
-        self.sync.history.read_floor(None, &mut ring, &self.identity).await.unwrap()
+        self.history.read_floor(None, &mut ring, &self.identity).await.unwrap()
     }
 
     /// The floor storage holds, which must exist.
     pub async fn stored_floor(&self) -> coven_sync_objects::floor_object::FloorObject {
-        self.sync.history.stored_floor(&self.identity).await
+        self.history.stored_floor(&self.identity).await
     }
 }
 
@@ -356,14 +391,14 @@ impl Device {
         &self,
         id: coven_database::OperationId,
     ) -> Result<SequenceStatus, SyncError> {
-        self.sync.history.retry_operation(id).await?;
+        self.history.retry_operation(id).await?;
         self.sync.pass().await
     }
 
     /// Retain the sequence as a pass does once the grace period has passed:
     /// the floor, and the deletion of the slots below it.
     pub async fn retain_sequence(&self) -> Result<(), SyncError> {
-        let mut session = self.sync.history.lock().await;
+        let mut session = self.history.lock().await;
         let mut ring = self.sync.sequence().ring(&mut session, &self.identity).await?;
         self.sync.retention().retain_sequence(&mut session, &mut ring, &self.identity).await
     }
@@ -373,9 +408,9 @@ impl Device {
         &self,
         floor: coven_sync_objects::floor_object::FloorObject,
     ) -> Result<(), SyncError> {
-        let mut session = self.sync.history.lock().await;
+        let mut session = self.history.lock().await;
         let mut ring = self.sync.sequence().ring(&mut session, &self.identity).await?;
-        self.sync.history.reload_floor(&mut session, floor, &mut ring, &self.identity, None).await
+        self.history.reload_floor(&mut session, floor, &mut ring, &self.identity, None).await
     }
 }
 
@@ -385,6 +420,7 @@ pub async fn decide_for(group: &Group, ana: &Device) -> Result<(), SyncError> {
     ana.sync
         .sequence()
         .decide_creation_through(
+            &ana.ids,
             coven_sync_operations::creation_operation,
             "sequence tests",
             "Ana",
@@ -398,12 +434,12 @@ pub async fn decide_for(group: &Group, ana: &Device) -> Result<(), SyncError> {
 impl Device {
     /// The retry waits this installation keeps.
     pub fn waits(&self) -> &Arc<coven_sync_base::RetryWaits> {
-        &self.sync.history.waits
+        &self.waits
     }
 
     /// The store this installation belongs to.
     pub fn store(&self) -> coven_foundation::id_source::StoreId {
-        self.sync.history.store()
+        self.history.store()
     }
 
     /// Slot 1 as this device decided it, the bytes its creation kept.
@@ -422,7 +458,7 @@ impl Device {
 
     /// Replace the store keys this device's custody holds.
     pub fn persist_ring(&self, ring: &StoreKeyring) {
-        self.sync.history.keys.persist(ring).unwrap();
+        self.keys.persist(ring).unwrap();
     }
 
     /// Read the announced snapshot's prefix as a reload does, and check it
@@ -431,7 +467,7 @@ impl Device {
         &self,
         announcement: &coven_format::sequence::SnapshotAnnouncement,
     ) -> Result<coven_sync_objects::snapshot_object::SnapshotObject, SyncError> {
-        self.sync.history.snapshot_prefix(announcement).await
+        self.history.snapshot_prefix(announcement).await
     }
 
     /// Read the announced snapshot, and the member who wrote it as each of
@@ -442,9 +478,8 @@ impl Device {
         histories: &[&coven_sync_objects::history::History],
     ) -> Result<Vec<Result<MemberId, SyncError>>, SyncError> {
         let ring = self.ring();
-        let object = self.sync.history.snapshot_prefix(&announced).await?;
+        let object = self.history.snapshot_prefix(&announced).await?;
         let read = self
-            .sync
             .history
             .read_snapshot(announced, object, &ring, None, None)
             .await
@@ -460,7 +495,7 @@ impl Device {
         history: &coven_sync_objects::history::History,
     ) -> Result<(), SyncError> {
         let mut ring = self.ring();
-        self.sync.history.authenticate_floor(floor, history, &mut ring, &self.identity).await
+        self.history.authenticate_floor(floor, history, &mut ring, &self.identity).await
     }
 
     /// Stream the announced snapshot into staging, as a load does.
@@ -469,7 +504,7 @@ impl Device {
         announcement: coven_format::sequence::SnapshotAnnouncement,
     ) -> Result<(), SyncError> {
         let ring = self.ring();
-        self.sync.history.select(announcement, &ring, None).await.map(drop)
+        self.history.select(announcement, &ring, None).await.map(drop)
     }
 }
 
@@ -477,42 +512,42 @@ impl Device {
     /// Open the owner again over this installation's own handles, as the
     /// app's opening does, without the history this installation applied.
     pub async fn open_owner(&self) -> Result<SequenceSync, SyncError> {
-        let held = &self.sync;
+        let held = &self.dependencies;
         SequenceSync::open(
-            held.history.database.clone(),
-            held.history.storage.clone(),
-            held.history.directory.clone(),
-            held.history.device,
-            held.history.keys.clone(),
-            held.history.member.clone(),
-            held.history.person.clone(),
+            held.database.clone(),
+            held.storage.clone(),
+            held.directory.clone(),
+            held.device,
+            held.keys.clone(),
+            held.member.clone(),
+            held.person.clone(),
             Arc::new(coven_sync_base::SequenceState::new()),
-            held.history.clock.clone(),
-            held.history.ids.clone(),
-            held.history.waits.clone(),
-            held.history.files.clone(),
+            held.clock.clone(),
+            held.ids.clone(),
+            held.waits.clone(),
+            held.files.clone(),
         )
         .await
     }
 
     /// The member identity this installation's custody holds now.
     pub fn member_identity(&self) -> MemberIdentity {
-        self.sync.history.member.read().unwrap().unwrap()
+        self.member.read().unwrap().unwrap()
     }
 
     /// The slot a join's scan of the sequence has read through.
     pub async fn scanned(&self) -> coven_merge::Slot {
-        self.sync.history.lock().await.scanned()
+        self.history.lock().await.scanned()
     }
 
     /// The slot this installation's session has applied through.
     pub async fn through(&self) -> u64 {
-        self.sync.history.lock().await.through()
+        self.history.lock().await.through()
     }
 
     /// Read to the end of the sequence, as a pass does first.
     pub async fn read_forward(&self) {
-        let mut session = self.sync.history.lock().await;
+        let mut session = self.history.lock().await;
         let mut ring = self.ring();
         self.sync.sequence().read_forward(&mut session, &mut ring, &self.identity).await.unwrap();
     }
@@ -522,20 +557,20 @@ impl Device {
         &self,
         ring: &mut StoreKeyring,
     ) -> Result<Option<coven_database::ClaimSettlement>, SyncError> {
-        let mut session = self.sync.history.lock().await;
+        let mut session = self.history.lock().await;
         self.sync.sequence().settle_open(&mut session, ring, &self.identity).await
     }
 
     /// Whether `identity` may still send, as the pass checks before it sends.
     pub async fn check_binding(&self, identity: &MemberIdentity) -> Result<(), SyncError> {
-        let session = self.sync.history.lock().await;
-        self.sync.history.check_binding(&session, identity)
+        let session = self.history.lock().await;
+        self.history.check_binding(&session, identity)
     }
 
     /// The person's restore codes, over this installation's custody and
     /// `keychain`, and the person's entries they keep.
     pub fn restore_codes(&self, keychain: Arc<Keychain>) -> (RestoreCodes, Arc<PersonEntries>) {
-        coven_sync_keys::test_support::restore_codes(&self.sync.history, &self.storage, keychain)
+        coven_sync_keys::test_support::restore_codes(self, &self.storage, keychain)
     }
 }
 

@@ -13,7 +13,7 @@ impl Invites {
         member: &MemberIdentity,
         id: OperationId,
     ) -> Result<InviteProgress, SyncError> {
-        let scope = self.history.waits.begin_attempt(id);
+        let scope = self.waits.begin_attempt(id);
         let mut step = None;
         let result = coven_database::in_commit_scope(
             scope,
@@ -44,7 +44,7 @@ impl Invites {
                     .await?;
             }
         } else {
-            self.history.waits.operation_advanced(id);
+            self.waits.operation_advanced(id);
         }
         result
     }
@@ -74,7 +74,7 @@ impl Invites {
             progress: OperationProgress::Running(OperationStep::Preparing),
         };
         let child = work.journaled(operation_kind::INVITE)?;
-        Ok(Child::Journaled(self.history.database.start_operation_advancing(child, parent).await?))
+        Ok(Child::Journaled(self.database.start_operation_advancing(child, parent).await?))
     }
 
     /// Settle the open claim of `id`, an operation an invite started whose
@@ -91,14 +91,13 @@ impl Invites {
         member: &MemberIdentity,
         id: OperationId,
     ) -> Result<(), SyncError> {
-        let Some(claim) = self.history.database.current_claim().await? else { return Ok(()) };
+        let Some(claim) = self.database.current_claim().await? else { return Ok(()) };
         if claim.work != ClaimWork::Operation(id) {
             return Ok(());
         }
         match self.operations.settle_claim(session, ring, member, &claim).await? {
             ClaimSettlement::Landed => {
                 let record = self
-                    .history
                     .database
                     .operation(id)
                     .await?
@@ -120,9 +119,9 @@ impl Invites {
                 let update =
                     SequenceOperation { request, progress: OperationProgress::Running(step) }
                         .update(&record)?;
-                self.history.database.finish_claim(Some(update)).await?;
+                self.database.finish_claim(Some(update)).await?;
             }
-            ClaimSettlement::NotLanded => self.history.database.finish_claim(None).await?,
+            ClaimSettlement::NotLanded => self.database.finish_claim(None).await?,
             ClaimSettlement::DeviceIdInUse => {
                 return Err(self
                     .history

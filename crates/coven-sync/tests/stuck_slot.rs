@@ -27,7 +27,7 @@ async fn a_stuck_slot_has_one_record_and_nothing_gets_past_it() {
     ana.sync.pass().await.unwrap();
     insert(ana.database(), "b", "written by the newer app").await;
     ana.sync.pass().await.unwrap();
-    ana.sync.invites().create_circle("Gifts".into()).await.unwrap();
+    ana.invites().create_circle("Gifts".into()).await.unwrap();
     ana.sync.operations().reset(coven_merge::Audience::Store).await.unwrap();
     group
         .clock

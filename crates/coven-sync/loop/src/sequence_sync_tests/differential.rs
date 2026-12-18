@@ -17,9 +17,7 @@ async fn compare(
     group.create(&ana).await;
     group.admit(&ana, &ben).await;
     for i in 0..count {
-        ana.sync
-            .history
-            .database
+        ana.database
             .write(move |sql| {
                 sql.execute(
                     "INSERT INTO notes VALUES(?1,?2)",
@@ -34,15 +32,14 @@ async fn compare(
             ben.sync.pass().await.unwrap();
         }
     }
-    let covers = ana.sync.history.database.applied_slot().await.unwrap();
+    let covers = ana.database.applied_slot().await.unwrap();
     let announcement = ana.sync.operations().snapshot(Audience::Store).await.unwrap();
-    let last = ana.sync.history.database.applied_slot().await.unwrap();
+    let last = ana.database.applied_slot().await.unwrap();
     if already > count {
         ben.sync.pass().await.unwrap();
     }
-    let applied = ben.sync.history.database.applied_slot().await.unwrap();
-    let snapshot =
-        ana.sync.history.lock().await.history().announcements[&announcement].snapshot.clone();
+    let applied = ben.database.applied_slot().await.unwrap();
+    let snapshot = ana.history.lock().await.history().announcements[&announcement].snapshot.clone();
     let snapshot_path = coven_sync_objects::snapshot_object::path(group.store, &snapshot).unwrap();
     let fetched: Vec<_> = (applied + 1..=last).collect();
     let input = json!({"kind":"read","stopped":false,"applied":applied,"fetched":fetched,
@@ -61,7 +58,7 @@ async fn compare(
                     ..Faults::none()
                 })
                 .await;
-            let mut session = ana.sync.history.lock().await;
+            let mut session = ana.history.lock().await;
             ana.sync
                 .retention()
                 .retain_sequence(&mut session, &mut group.ring.clone(), &ana.identity)
@@ -84,7 +81,7 @@ async fn compare(
         }
     };
     let read = async {
-        let mut session = ben.sync.history.lock().await;
+        let mut session = ben.history.lock().await;
         let mut ring = group.ring.clone();
         ben.sync.sequence().read_forward(&mut session, &mut ring, &ben.identity).await
     };
@@ -111,9 +108,9 @@ async fn compare(
         Err(SyncError::Storage(error)) if error.failure() == StorageFailure::NotFound => true,
         Err(error) => panic!("unexpected read error: {error:?}; {input}"),
     };
-    let through = ben.sync.history.database.applied_slot().await.unwrap();
+    let through = ben.database.applied_slot().await.unwrap();
     for device in [&ana, &ben] {
-        device.sync.history.database.close().await.unwrap();
+        device.database.close().await.unwrap();
     }
     coven_sync_base::test_support::LeanCase::new(
         input,

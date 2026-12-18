@@ -25,11 +25,11 @@ async fn retained_reload(older_circle_coverage: bool, departure: bool) {
     group.create(&ana).await;
     group.admit(&ana, &ben).await;
     if departure {
-        let keeper = ana.sync.invites().create_circle("Private".into()).await.unwrap();
+        let keeper = ana.invites().create_circle("Private".into()).await.unwrap();
         ana.sync.operations().snapshot(Audience::Circle(keeper)).await.unwrap();
     }
     let circle = if older_circle_coverage {
-        let circle = ana.sync.invites().create_circle("Ana's".into()).await.unwrap();
+        let circle = ana.invites().create_circle("Ana's".into()).await.unwrap();
         if departure {
             ana.sync
                 .operations()

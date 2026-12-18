@@ -17,11 +17,10 @@ use coven_sync_base::{read_invite_code, test_joining_circle, InviteAdmits, Joini
 use coven_sync_base::{
     InviteAccess, InviteLifetime, JoinRequest, PendingRecord, SequenceStatus, SyncError,
 };
-use coven_sync_keys::Keys;
 use coven_sync_operations::test_support::{OperationsDevice, OperationsGroup};
 use std::sync::Arc;
 
-use crate::sequence_invites::{Invite, NewInvite};
+use crate::invites_facet::sequence_invites::{Invite, NewInvite};
 
 impl Invites {
     /// `SequenceSync::pass` through this part and the parts below it.
@@ -41,7 +40,25 @@ impl Invites {
         self.history.retry_operation(id).await?;
         self.pass().await
     }
+}
 
+/// The invites facet of one installation with what that installation opened
+/// with, from which the app's write steps are built.
+#[derive(Clone)]
+pub struct AppInvites {
+    pub invites: Invites,
+    pub opened: coven_sync_sequence::test_support::Dependencies,
+}
+
+impl std::ops::Deref for AppInvites {
+    type Target = Invites;
+
+    fn deref(&self) -> &Invites {
+        &self.invites
+    }
+}
+
+impl AppInvites {
     /// Make an invite for a new person as the app's write step does, then
     /// run a pass, and return the invite once it shows its code, or its
     /// pending record as the error.
@@ -65,18 +82,18 @@ impl Invites {
     }
     async fn made_invite(&self, made: NewInvite) -> Result<Invite, SyncError> {
         let steps = self.operation_steps();
-        let location = self.history.storage.config().clone();
-        coven_storage::record_config(&self.history.directory, &location)?;
+        let location = self.storage.config().clone();
+        coven_storage::record_config(&self.opened.directory, &location)?;
         let (invite, _, operation) =
-            self.history.database.write_as(move |sql| steps.create_invite(&sql, made)).await?;
+            self.database.write_as(move |sql| steps.create_invite(&sql, made)).await?;
         self.pass().await?;
-        let shown = self.history.database.read(Invite::list).await?.into_iter().find(|listed| {
+        let shown = self.database.read(Invite::list).await?.into_iter().find(|listed| {
             listed.id == invite && !matches!(listed.stage, coven_sync_base::InviteStage::Granting)
         });
         if let Some(shown) = shown {
             return Ok(shown);
         }
-        match self.history.database.operation_pending::<PendingRecord>(operation).await? {
+        match self.database.operation_pending::<PendingRecord>(operation).await? {
             Some(pending) => Err(SyncError::Pending(Box::new(pending))),
             None => Err(SyncError::InvitationChanged),
         }
@@ -110,13 +127,13 @@ impl Invites {
         &self,
         step: impl FnOnce(&SqlContext<'_, '_>) -> Result<(), SyncError> + Send + 'static,
     ) -> Result<(), SyncError> {
-        self.history.database.write_as(move |sql| step(&sql)).await?;
+        self.database.write_as(move |sql| step(&sql)).await?;
         self.pass().await.map(drop)
     }
-    /// The app's write steps over this owner's own fields, for tests that
+    /// The app's write steps over what this installation opened with, for tests that
     /// run a step beside the pass.
     pub fn operation_steps(&self) -> crate::OperationSteps {
-        operation_steps(&self.history)
+        operation_steps(&self.opened)
     }
 
     /// Run one of the app's journal steps in a write of its own, then a
@@ -129,14 +146,13 @@ impl Invites {
             + Send
             + 'static,
     ) -> Result<Option<O>, SyncError> {
-        let journaled = self.history.database.write_as(move |sql| step(&sql)).await?;
+        let journaled = self.database.write_as(move |sql| step(&sql)).await?;
         let Some(id) = journaled else {
             return Ok(None);
         };
         self.pass().await?;
         let outcome =
-            coven_sync_sequence::test_support::operation_outcome(&self.history.database, id)
-                .await?;
+            coven_sync_sequence::test_support::operation_outcome(&self.database, id).await?;
         Ok(Some(outcome))
     }
 
@@ -176,28 +192,31 @@ impl Invites {
     }
 }
 
-/// The app's write steps over `history`'s own fields.
+/// The app's write steps over what `opened` holds.
 pub(crate) fn operation_steps(
-    history: &coven_sync_history::SequenceHistory,
+    opened: &coven_sync_sequence::test_support::Dependencies,
 ) -> crate::OperationSteps {
     // Custody holding no storage credentials: these tests give an
     // invite's key in the call.
     let keychain = coven_crypto::custody::Keychain::in_memory("operation steps").unwrap();
     let credentials = coven_sync_keys::DeviceCredentials::new(
-        Arc::new(coven_crypto::custody::StoreKeychain::new(keychain.clone(), history.store())),
-        Arc::new(coven_crypto::custody::PersonEntries::new(keychain, history.store())),
-        history.directory.clone(),
+        Arc::new(coven_crypto::custody::StoreKeychain::new(
+            keychain.clone(),
+            opened.history.store(),
+        )),
+        Arc::new(coven_crypto::custody::PersonEntries::new(keychain, opened.history.store())),
+        opened.directory.clone(),
         None,
     );
     crate::OperationSteps::new(
-        history.device,
-        history.member.clone(),
-        history.ids.clone(),
-        history.clock.clone(),
-        history.directory.clone(),
+        opened.device,
+        opened.member.clone(),
+        opened.ids.clone(),
+        opened.clock.clone(),
+        opened.directory.clone(),
         Arc::new(credentials),
-        history.waits.clone(),
-        history.state.clone(),
+        opened.waits.clone(),
+        opened.state.clone(),
     )
 }
 
@@ -226,7 +245,7 @@ impl std::ops::DerefMut for InvitesGroup {
 /// One installation of an [`InvitesGroup`].
 pub struct InvitesDevice {
     pub inner: OperationsDevice,
-    pub invites: Invites,
+    pub invites: AppInvites,
 }
 
 impl std::ops::Deref for InvitesDevice {
@@ -241,13 +260,26 @@ impl InvitesDevice {
     /// The installation `inner` opened, with the parts of invites over its
     /// own.
     fn over(inner: OperationsDevice) -> Self {
-        let (history, sequence, operations) = (
-            inner.operations.history.clone(),
-            inner.operations.sequence.clone(),
-            inner.operations.clone(),
+        let dependencies = &inner.dependencies;
+        let (sequence, operations) = (inner.sequence.clone(), inner.operations.clone());
+        let keys =
+            coven_sync_keys::test_support::keys(dependencies, sequence.clone(), operations.clone());
+        let invites = Invites::new(
+            dependencies.history.clone(),
+            sequence,
+            operations,
+            keys,
+            dependencies.database.clone(),
+            dependencies.storage.clone(),
+            dependencies.keys.clone(),
+            dependencies.member.clone(),
+            dependencies.device,
+            dependencies.state.clone(),
+            dependencies.clock.clone(),
+            dependencies.waits.clone(),
+            dependencies.progress.clone(),
         );
-        let keys = Keys::new(history.clone(), sequence.clone(), operations.clone());
-        let invites = Invites::new(history, sequence, operations, keys);
+        let invites = AppInvites { invites, opened: inner.dependencies.clone() };
         Self { inner, invites }
     }
 }

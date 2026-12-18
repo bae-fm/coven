@@ -58,7 +58,6 @@ fn grants(device: &Device) -> usize {
 /// The device's invite for Carol, a new member, through Carol's account.
 async fn invite(device: &Device) {
     device
-        .sync
         .invites()
         .create_invite(
             MemberRole::Member,
@@ -83,7 +82,8 @@ async fn confirming_a_lost_device_cut_off_takes_back_a_share_that_landed_late() 
     let (entered, entering) = tokio::sync::oneshot::channel();
     let (release, released) = tokio::sync::oneshot::channel();
     phone.storage.hold_next_access(CAROL, true, entered, released).await;
-    let making = phone.sync.invites().create_invite(
+    let invites = phone.invites();
+    let making = invites.create_invite(
         MemberRole::Member,
         InviteAccess::ProviderAccount { email: CAROL.into() },
         InviteLifetime::SevenDays,

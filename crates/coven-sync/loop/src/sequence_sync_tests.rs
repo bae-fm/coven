@@ -34,9 +34,9 @@ async fn idle_pass_reads_only_the_next_slot_and_floor() {
     // Reopening reconstructs history once; unchanged passes reuse it.
     ana.sync.pass().await.unwrap();
     assert_idle_work(&ana).await;
-    assert!(ana.sync.history.database.current_claim().await.unwrap().is_none());
-    assert!(ana.sync.history.database.operations().await.unwrap().is_empty());
-    ana.sync.history.database.close().await.unwrap();
+    assert!(ana.database.current_claim().await.unwrap().is_none());
+    assert!(ana.database.operations().await.unwrap().is_empty());
+    ana.database.close().await.unwrap();
 }
 
 #[tokio::test]
@@ -46,19 +46,16 @@ async fn one_slot_carries_the_captured_queue_and_ben_applies_it_in_order() {
     let ben = group.device(2).await;
     group.create(&ana).await;
     group.admit(&ana, &ben).await;
-    let before = ana.sync.history.database.applied_slot().await.unwrap();
-    insert(&ana.sync.history.database, "a", "one").await;
-    insert(&ana.sync.history.database, "b", "two").await;
+    let before = ana.database.applied_slot().await.unwrap();
+    insert(&ana.database, "a", "one").await;
+    insert(&ana.database, "b", "two").await;
     ana.sync.pass().await.unwrap();
-    assert_eq!(ana.sync.history.database.applied_slot().await.unwrap(), before + 1);
+    assert_eq!(ana.database.applied_slot().await.unwrap(), before + 1);
     ben.sync.pass().await.unwrap();
-    assert_eq!(rows(&ana.sync.history.database).await, rows(&ben.sync.history.database).await);
-    assert_eq!(
-        rows(&ben.sync.history.database).await,
-        [("a".into(), "one".into()), ("b".into(), "two".into())]
-    );
-    ana.sync.history.database.close().await.unwrap();
-    ben.sync.history.database.close().await.unwrap();
+    assert_eq!(rows(&ana.database).await, rows(&ben.database).await);
+    assert_eq!(rows(&ben.database).await, [("a".into(), "one".into()), ("b".into(), "two".into())]);
+    ana.database.close().await.unwrap();
+    ben.database.close().await.unwrap();
 }
 
 #[tokio::test]
@@ -68,23 +65,23 @@ async fn a_blocked_slot_stops_reads_and_sends_but_preserves_app_writes() {
     let ben = group.device(2).await;
     group.create(&ana).await;
     group.admit(&ana, &ben).await;
-    insert(&ben.sync.history.database, "bad", "first").await;
+    insert(&ben.database, "bad", "first").await;
     ben.sync.pass().await.unwrap();
-    let blocked = ben.sync.history.database.applied_slot().await.unwrap();
+    let blocked = ben.database.applied_slot().await.unwrap();
     let path = ObjectPath::slot(group.store, blocked.try_into().unwrap());
     group.storage.corrupt_byte(&path, 0).await.unwrap();
-    insert(&ben.sync.history.database, "later", "second").await;
+    insert(&ben.database, "later", "second").await;
     ben.sync.pass().await.unwrap();
     assert!(ana.sync.pass().await.is_err());
-    assert_eq!(ana.sync.history.database.applied_slot().await.unwrap(), blocked - 1);
-    assert!(matches!(&*ana.sync.history.state.subscribe().borrow(), SequenceStatus::Blocked(_)));
-    insert(&ana.sync.history.database, "local", "retained").await;
+    assert_eq!(ana.database.applied_slot().await.unwrap(), blocked - 1);
+    assert!(matches!(&*ana.state.subscribe().borrow(), SequenceStatus::Blocked(_)));
+    insert(&ana.database, "local", "retained").await;
     let count = ana.storage.request_count();
     assert!(ana.sync.pass().await.is_err());
     assert_eq!(ana.storage.request_count(), count);
-    assert_eq!(rows(&ana.sync.history.database).await, [("local".into(), "retained".into())]);
-    ana.sync.history.database.close().await.unwrap();
-    ben.sync.history.database.close().await.unwrap();
+    assert_eq!(rows(&ana.database).await, [("local".into(), "retained".into())]);
+    ana.database.close().await.unwrap();
+    ben.database.close().await.unwrap();
 }
 
 /// Ana adds Ben to Gifts, whose snapshot she published. Applying the change,
@@ -99,7 +96,7 @@ async fn a_slot_whose_reload_read_fails_blocks_and_the_next_pass_loads_it() {
     let ben = group.device(2).await;
     group.create(&ana).await;
     group.admit(&ana, &ben).await;
-    let gifts = ana.sync.invites().create_circle("Gifts".into()).await.unwrap();
+    let gifts = ana.invites().create_circle("Gifts".into()).await.unwrap();
     pin(ana.database(), "00000000-0000-4000-8000-000000000001", gifts, "gift").await;
     ana.sync.pass().await.unwrap();
     let traced = ana.storage.request_trace().len();
@@ -131,8 +128,7 @@ async fn a_slot_whose_reload_read_fails_blocks_and_the_next_pass_loads_it() {
         .await
         .unwrap();
     assert!(ben.sync.pass().await.is_err());
-    let SequenceStatus::Blocked(record) = ben.sync.history.state.subscribe().borrow().clone()
-    else {
+    let SequenceStatus::Blocked(record) = ben.state.subscribe().borrow().clone() else {
         panic!("the change's slot blocks on the reload's read");
     };
     assert!(
@@ -162,9 +158,7 @@ async fn a_stalled_slot_body_leaves_the_application_writer_available() {
     group.create(&ana).await;
     group.admit(&ana, &ben).await;
     let title = "x".repeat(150_000);
-    ana.sync
-        .history
-        .database
+    ana.database
         .write(move |sql| {
             sql.execute("INSERT INTO notes VALUES('remote',?1)", [title])?;
             Ok(())
@@ -172,26 +166,23 @@ async fn a_stalled_slot_body_leaves_the_application_writer_available() {
         .await
         .unwrap();
     ana.sync.pass().await.unwrap();
-    let number = ana.sync.history.database.applied_slot().await.unwrap();
+    let number = ana.database.applied_slot().await.unwrap();
     let path = ObjectPath::slot(group.store, number.try_into().unwrap());
     let (stalled, observed) = tokio::sync::oneshot::channel();
     let (resume, held) = tokio::sync::oneshot::channel();
     group.storage.hold_body_at(path, 65_537, stalled, held).await;
     let app = async {
         observed.await.unwrap();
-        tokio::time::timeout(
-            HANG_GUARD,
-            insert(&ben.sync.history.database, "local", "during download"),
-        )
-        .await
-        .expect("network input held the application writer");
+        tokio::time::timeout(HANG_GUARD, insert(&ben.database, "local", "during download"))
+            .await
+            .expect("network input held the application writer");
         resume.send(()).unwrap();
     };
     let (person, ()) = tokio::join!(ben.sync.pass(), app);
     person.unwrap();
-    assert_eq!(rows(&ben.sync.history.database).await.len(), 2);
-    ana.sync.history.database.close().await.unwrap();
-    ben.sync.history.database.close().await.unwrap();
+    assert_eq!(rows(&ben.database).await.len(), 2);
+    ana.database.close().await.unwrap();
+    ben.database.close().await.unwrap();
 }
 
 #[tokio::test]
@@ -201,19 +192,17 @@ async fn committed_slots_release_their_received_and_local_claim_bytes() {
     let ben = group.device(2).await;
     group.create(&ana).await;
     group.admit(&ana, &ben).await;
-    insert(&ana.sync.history.database, "a", "applied").await;
+    insert(&ana.database, "a", "applied").await;
     ana.sync.pass().await.unwrap();
     ben.sync.pass().await.unwrap();
     for device in [&ana, &ben] {
         let budget = device
-            .sync
-            .history
             .database
             .set_input_budget(0)
             .await
             .expect("applied inputs are eligible for eviction");
         assert_eq!(budget.retained, 0);
-        device.sync.history.database.close().await.unwrap();
+        device.database.close().await.unwrap();
     }
 }
 
@@ -228,26 +217,24 @@ async fn writes_claimed_after_their_device_removal_are_consumed_and_refused() {
     let ben = group.device(2).await;
     group.create(&ana).await;
     group.admit(&ana, &ben).await;
-    insert(&ben.sync.history.database, "kept", "before removal").await;
+    insert(&ben.database, "kept", "before removal").await;
     ben.sync.pass().await.unwrap();
     ana.sync.pass().await.unwrap();
     ana.sync
         .operations()
-        .administer(StoreChange::RemoveDevice { device: ben.sync.history.device })
+        .administer(StoreChange::RemoveDevice { device: ben.device })
         .await
         .unwrap();
-    let removal = ana.sync.history.database.applied_slot().await.unwrap();
-    insert(&ben.sync.history.database, "late", "after removal").await;
+    let removal = ana.database.applied_slot().await.unwrap();
+    insert(&ben.database, "late", "after removal").await;
     {
         // A device that ignores its removal claims the slot after it.
-        let mut session = ben.sync.history.lock().await;
+        let mut session = ben.history.lock().await;
         let history = session.history().clone();
         session.applied(history, removal);
-        let member = ben.sync.history.member.read().unwrap().unwrap();
-        let mut ring = ben.sync.history.keys.read().unwrap().unwrap();
+        let member = ben.member.read().unwrap().unwrap();
+        let mut ring = ben.keys.read().unwrap().unwrap();
         let captured = ben
-            .sync
-            .history
             .database
             .waiting_snapshot_headers()
             .await
@@ -268,20 +255,20 @@ async fn writes_claimed_after_their_device_removal_are_consumed_and_refused() {
     assert!(
         matches!(ana.sync.pass().await.unwrap(), SequenceStatus::Synced {through} if through == removal + 1)
     );
-    assert_eq!(rows(&ana.sync.history.database).await, [("kept".into(), "before removal".into())]);
-    let refused: Vec<_> = ana.sync.history.database.pending::<PendingRecord>().await.unwrap().into_iter()
+    assert_eq!(rows(&ana.database).await, [("kept".into(), "before removal".into())]);
+    let refused: Vec<_> = ana.database.pending::<PendingRecord>().await.unwrap().into_iter()
         .filter(|record| matches!(record.reason, PendingReason::WritesRefused {cutoff, ..} if cutoff.get() == removal)).collect();
     assert_eq!(refused.len(), 1);
     assert_eq!(refused[0].subject, PendingSubject::Slot(coven_merge::slot(removal + 1)));
-    insert(&ana.sync.history.database, "after", "refusal").await;
+    insert(&ana.database, "after", "refusal").await;
     ana.sync.pass().await.unwrap();
     assert_eq!(
-        ana.sync.history.database.applied_slot().await.unwrap(),
+        ana.database.applied_slot().await.unwrap(),
         removal + 2,
         "a refused slot does not stop later slots"
     );
     for device in [&ana, &ben] {
-        device.sync.history.database.close().await.unwrap();
+        device.database.close().await.unwrap();
     }
 }
 
@@ -291,25 +278,25 @@ async fn a_slot_this_copy_never_attempted_shows_another_copy_of_its_device_id() 
     let ana = group.device(1).await;
     group.create(&ana).await;
     let (ana, copy) = group.copy(ana).await;
-    let applied = copy.sync.history.database.applied_slot().await.unwrap();
-    insert(&ana.sync.history.database, "a", "from the original").await;
+    let applied = copy.database.applied_slot().await.unwrap();
+    insert(&ana.database, "a", "from the original").await;
     ana.sync.pass().await.unwrap();
-    insert(&copy.sync.history.database, "b", "never sent").await;
+    insert(&copy.database, "b", "never sent").await;
     let result = copy.sync.pass().await;
     assert!(
         matches!(result, Err(SyncError::DeviceIdInUse(DeviceIdEvidence::UnattemptedSlot {slot})) if slot.get() == applied + 1),
         "{result:?}"
     );
     assert!(matches!(
-        &*copy.sync.history.state.subscribe().borrow(),
+        &*copy.state.subscribe().borrow(),
         SequenceStatus::Stopped(SyncFailure::DeviceIdInUse(_))
     ));
-    assert_eq!(copy.sync.history.database.applied_slot().await.unwrap(), applied);
+    assert_eq!(copy.database.applied_slot().await.unwrap(), applied);
     let count = copy.storage.request_count();
     assert!(copy.sync.pass().await.is_err());
     assert_eq!(copy.storage.request_count(), count, "a stopped copy sends nothing");
     for device in [&ana, &copy] {
-        device.sync.history.database.close().await.unwrap();
+        device.database.close().await.unwrap();
     }
 }
 

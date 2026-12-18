@@ -26,7 +26,7 @@ async fn a_stuck_reader_finds_a_late_circle_copy_and_reads_on() {
         .unwrap();
     pin(carol.database(), "00000000-0000-4000-8000-000000000001", gifts, "scarf").await;
     carol.operations.pass().await.unwrap();
-    let write = carol.operations.history.lock().await.through();
+    let write = carol.history.lock().await.through();
     ana.operations.pass().await.unwrap();
     let replacement = coven_crypto::MemberIdentity::new(
         ben.identity.member(),
@@ -50,10 +50,7 @@ async fn a_stuck_reader_finds_a_late_circle_copy_and_reads_on() {
     }));
     // The record names the member who can send the copy, and her device, as
     // the history the phone applied does.
-    let name = carol.operations.history.lock().await.history().state.devices
-        [&carol.operations.history.device]
-        .name
-        .clone();
+    let name = carol.history.lock().await.history().state.devices[&carol.device].name.clone();
     let holders = pending
         .iter()
         .find_map(|record| match &record.reason {
@@ -70,10 +67,7 @@ async fn a_stuck_reader_finds_a_late_circle_copy_and_reads_on() {
         [coven_sync_base::KeyHolder {
             member: carol.identity.member(),
             reads_audience: true,
-            devices: vec![coven_sync_base::NamedDevice {
-                id: carol.operations.history.device,
-                name
-            }],
+            devices: vec![coven_sync_base::NamedDevice { id: carol.device, name }],
         }]
     );
 
@@ -91,7 +85,7 @@ async fn a_stuck_reader_finds_a_late_circle_copy_and_reads_on() {
         .iter()
         .all(|record| record.subject != PendingSubject::Slot(stuck)));
     for device in [&ana, &ben, &carol, &phone] {
-        device.operations.history.database.close().await.unwrap();
+        device.database.close().await.unwrap();
     }
 }
 
@@ -108,8 +102,8 @@ async fn a_device_without_the_key_owes_nothing() {
     ana.operations.pass().await.unwrap();
     let keys = coven_format::test_utils::keys_from_seed(12).public_keys();
     ana.operations.replace_member_keys_for(ben.identity.member(), keys).await.unwrap();
-    let session = ana.operations.history.lock().await;
-    let ana_ring = ana.operations.history.keys.read().unwrap().unwrap();
+    let session = ana.history.lock().await;
+    let ana_ring = ana.keys.read().unwrap().unwrap();
     // Ana is outside the circle.
     assert!(session.history().owed_copies(&ana_ring, ana.identity.member()).is_empty());
     // Ben belongs to it, but Ana's ring holds none of its keys.
@@ -120,7 +114,7 @@ async fn a_device_without_the_key_owes_nothing() {
         .all(|route| route.audience == Audience::Store));
     drop(session);
     for device in [&ana, &ben] {
-        device.operations.history.database.close().await.unwrap();
+        device.database.close().await.unwrap();
     }
 }
 
@@ -201,7 +195,7 @@ async fn a_member_replacing_their_keys_copies_their_admitted_circles_key_to_the_
     group.create(&ana).await;
     group.admit(&ana, &ben).await;
     let member = ben.identity.member();
-    let state = ben.operations.history.database.store_state().await.unwrap();
+    let state = ben.database.store_state().await.unwrap();
     let (circle, _) =
         state.circles.iter().find(|(_, held)| held.members == [member].into()).unwrap();
     let fresh = coven_format::test_utils::keys_from_seed(12).public_keys();
@@ -210,8 +204,8 @@ async fn a_member_replacing_their_keys_copies_their_admitted_circles_key_to_the_
         expected: ben.identity.keys().public_keys(),
         keys: fresh,
     };
-    let ring = ben.operations.history.keys.read().unwrap().unwrap();
-    let session = ben.operations.history.lock().await;
+    let ring = ben.keys.read().unwrap().unwrap();
+    let session = ben.history.lock().await;
     let routes = coven_sync_history::required_copies(session.history(), &ring, &change, member);
     assert!(
         routes
@@ -224,6 +218,6 @@ async fn a_member_replacing_their_keys_copies_their_admitted_circles_key_to_the_
     assert!(routes.iter().all(|route| route.member == member && route.sealing == fresh.sealing));
     drop(session);
     for device in [&ana, &ben] {
-        device.operations.history.database.close().await.unwrap();
+        device.database.close().await.unwrap();
     }
 }

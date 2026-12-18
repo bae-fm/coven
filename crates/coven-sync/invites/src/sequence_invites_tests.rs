@@ -49,12 +49,7 @@ async fn a_decline_ends_the_invite_in_its_write_and_a_pass_deletes_the_request()
     ana.invites.pass().await.unwrap();
     let request = requests(&ana).await.remove(0);
     let steps = ana.invites.operation_steps();
-    ana.invites
-        .history
-        .database
-        .write_as(move |sql| steps.decline_join_request(&sql, &request))
-        .await
-        .unwrap();
+    ana.database.write_as(move |sql| steps.decline_join_request(&sql, &request)).await.unwrap();
     assert!(listed(&ana).await.is_empty());
     let path = request_path(&invite);
     assert!(group.storage.status(&path).await.unwrap().is_some());
@@ -221,19 +216,12 @@ async fn a_replacement_invite_rebinds_an_existing_member_on_a_new_device() {
     );
     carol.device.invites.pass().await.unwrap();
     let state = carol.device.database().store_state().await.unwrap();
-    assert_eq!(state.devices[&carol.device.invites.history.device].member, carol_id.member());
+    assert_eq!(state.devices[&carol.device.device].member, carol_id.member());
     // The recovery made her a new circle, with her alone in it.
     let circle = carol.request.circle().circle.circle;
     assert_eq!(state.circles[&circle].members, [carol_id.member()].into());
     assert!(
-        ana.invites
-            .history
-            .database
-            .provider_access("carol@example.org".into())
-            .await
-            .unwrap()
-            .unwrap()
-            .intended
+        ana.database.provider_access("carol@example.org".into()).await.unwrap().unwrap().intended
     );
     for device in [&ana, &carol.device] {
         device.database().close().await.unwrap();
@@ -248,8 +236,6 @@ async fn an_explicit_retry_reads_a_request_before_its_backoff_is_due() {
     let invite = invite(&ana).await;
     ana.invites.pass().await.unwrap();
     let operation = ana
-        .invites
-        .history
         .database
         .operations()
         .await
@@ -303,15 +289,7 @@ async fn a_refused_grant_is_the_invites_pending_record_until_cancelled() {
     );
     ana.invites.cancel_invite(open[0].id).await.unwrap();
     assert!(listed(&ana).await.is_empty());
-    assert!(ana
-        .invites
-        .history
-        .database
-        .operations()
-        .await
-        .unwrap()
-        .iter()
-        .all(|record| record.kind != "invite"));
+    assert!(ana.database.operations().await.unwrap().iter().all(|record| record.kind != "invite"));
     let access =
         ana.database().provider_access("owner@example.test".into()).await.unwrap().unwrap();
     assert!(!access.intended);
@@ -490,15 +468,7 @@ async fn an_invite_waiting_for_a_decision_still_expires() {
     group.clock.set(invite.expires_at);
     ana.invites.pass().await.unwrap();
     assert!(requests(&ana).await.is_empty());
-    assert!(ana
-        .invites
-        .history
-        .database
-        .operations()
-        .await
-        .unwrap()
-        .iter()
-        .all(|record| record.kind != "invite"));
+    assert!(ana.database.operations().await.unwrap().iter().all(|record| record.kind != "invite"));
     for device in [&ana, &carol.device] {
         device.database().close().await.unwrap();
     }
@@ -539,11 +509,11 @@ async fn a_network_report_ends_an_offline_invite_wait() {
     ana.storage.set_faults(coven_storage::test_utils::Faults::none()).await;
     ana.invites.pass().await.unwrap();
     assert!(reason().await.offline(), "a pass before the wait is due leaves it");
-    ana.invites.history.waits.report_network();
+    ana.waits.report_network();
     // The upload worker's report leaves the operation to the connection.
-    ana.invites.history.waits.end_reported_waits(NetworkOwner::Uploads).await.unwrap();
+    ana.waits.end_reported_waits(NetworkOwner::Uploads).await.unwrap();
     assert_eq!(ana.database().retry_wait(subject).await.unwrap(), Some(wait));
-    assert!(ana.invites.history.waits.end_reported_waits(NetworkOwner::Connection).await.unwrap());
+    assert!(ana.waits.end_reported_waits(NetworkOwner::Connection).await.unwrap());
     let ended = ana.database().retry_wait(subject).await.unwrap().unwrap();
     assert_eq!((ended.failures, ended.wait), (wait.failures, std::time::Duration::ZERO));
     ana.invites.pass().await.unwrap();
@@ -699,9 +669,7 @@ async fn a_stop_for_good_ends_this_devices_invites() {
     ben.invites.pass().await.unwrap();
     ben.invites
         .operations
-        .administer(coven_format::admin::StoreChange::RemoveDevice {
-            device: ana.invites.history.device,
-        })
+        .administer(coven_format::admin::StoreChange::RemoveDevice { device: ana.device })
         .await
         .unwrap();
     assert!(matches!(

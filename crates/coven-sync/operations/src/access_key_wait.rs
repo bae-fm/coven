@@ -1,5 +1,5 @@
 //! Whether a journaled S3 key was ever taken by this connection (§14.3).
-use crate::sequence_operations::Request;
+use crate::operations_facet::sequence_operations::Request;
 use crate::Operations;
 use coven_crypto::MemberIdentity;
 use coven_format::{admin::StoreChange, MemberAccess};
@@ -21,8 +21,7 @@ impl Operations {
             return false;
         };
         *recorded == member.member()
-            && self.history.storage.config().provider() == coven_storage::CloudProvider::S3
-            && self.history.storage.s3_access_key_id().await.as_deref()
-                != Some(access_key_id.as_str())
+            && self.storage.config().provider() == coven_storage::CloudProvider::S3
+            && self.storage.s3_access_key_id().await.as_deref() != Some(access_key_id.as_str())
     }
 }

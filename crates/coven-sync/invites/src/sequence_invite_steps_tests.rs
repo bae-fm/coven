@@ -5,7 +5,7 @@
 //! the request in storage, whether Carol's account is shared, and which of
 //! the app's steps a write accepts.
 
-use crate::sequence_invites::expiry;
+use crate::invites_facet::sequence_invites::expiry;
 use crate::test_support::*;
 use crate::*;
 use coven_database::DbError;
@@ -193,7 +193,7 @@ impl Case {
             .hold_next_read(
                 coven_storage::ObjectPath::join_request(
                     self.group.store,
-                    self.ana.invites.history.device,
+                    self.ana.device,
                     self.invite.id,
                 ),
                 observed,
@@ -218,7 +218,7 @@ impl Case {
 
     async fn expire(&self) {
         self.group.clock.set(self.group.clock.now().max(self.invite.expires_at));
-        let (waits, state) = (&self.ana.invites.history.waits, &self.ana.invites.history.state);
+        let (waits, state) = (&self.ana.waits, &self.ana.state);
         expiry::expire(self.ana.database(), self.group.clock.now(), waits, state).await.unwrap();
     }
 
@@ -320,7 +320,7 @@ impl Case {
                 }
                 self.removed = true;
                 self.ben.invites.pass().await.unwrap();
-                let change = StoreChange::RemoveDevice { device: self.ana.invites.history.device };
+                let change = StoreChange::RemoveDevice { device: self.ana.device };
                 self.ben.invites.operations.administer(change).await.unwrap();
                 // Ben's pass ends the requests of Ana's device, gone for good,
                 // and her laptop's takes back the share it recorded.
@@ -419,7 +419,7 @@ impl Case {
         };
         let path = coven_storage::ObjectPath::join_request(
             self.group.store,
-            self.ana.invites.history.device,
+            self.ana.device,
             self.invite.id,
         );
         // An ended invite's marker in the request's place is no request.
@@ -594,8 +594,6 @@ async fn a_statement_over_coven_invites_decodes_the_invites_list_returns() {
     carol_invite(&ana, InviteLifetime::SevenDays).await;
 
     let decoded = ana
-        .invites
-        .history
         .database
         .read(|sql| {
             Ok::<_, DbError>(sql.query(
@@ -613,7 +611,7 @@ async fn a_statement_over_coven_invites_decodes_the_invites_list_returns() {
         .collect::<Result<Vec<_>, _>>()
         .unwrap();
 
-    let listed = ana.invites.history.database.read(Invite::list).await.unwrap();
+    let listed = ana.database.read(Invite::list).await.unwrap();
     assert_eq!(listed.len(), 2);
     assert_eq!(decoded, listed);
 }

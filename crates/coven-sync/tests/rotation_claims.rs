@@ -17,7 +17,7 @@ async fn gifts() -> (Group, Device, Device, coven_foundation::id_source::CircleI
     let ben = group.device(2).await;
     group.create(&ana).await;
     group.admit(&ana, &ben).await;
-    let circle = ana.sync.invites().create_circle("Gifts".into()).await.unwrap();
+    let circle = ana.invites().create_circle("Gifts".into()).await.unwrap();
     ana.sync
         .operations()
         .administer(StoreChange::AddCircleMember { circle, member: ben.identity.member() })

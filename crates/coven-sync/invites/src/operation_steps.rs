@@ -1,7 +1,7 @@
 //! The steps of the app's write that journal an operation (§4, §11.1).
 
-use crate::sequence_invites::{approve_request, end_invite, make_invite, NewInvite};
-use crate::sequence_pairings;
+use crate::invites_facet::sequence_invites::{approve_request, end_invite, make_invite, NewInvite};
+use crate::invites_facet::sequence_pairings;
 use coven_crypto::{custody::KeySession, MemberIdentity};
 use coven_database::{OperationId, SqlContext};
 use coven_format::admin::StoreChange;

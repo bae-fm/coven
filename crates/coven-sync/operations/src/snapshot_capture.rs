@@ -50,13 +50,13 @@ impl SnapshotArtifact {
     }
 }
 
-impl crate::sequence_operations::SequenceOperation {
+impl crate::operations_facet::sequence_operations::SequenceOperation {
     /// The snapshot body this operation owns: the one it is capturing,
     /// uploading, announcing, activating or finishing, or whose upload its
     /// undo deletes. Its journal still owns the references the capture
     /// holds (§17.10), and a listing of its folder leaves it (§16.8).
     pub fn snapshot(&self) -> Option<&SnapshotId> {
-        use crate::sequence_operations::{OperationProgress, OperationStep};
+        use crate::operations_facet::sequence_operations::{OperationProgress, OperationStep};
         let (OperationProgress::Running(step) | OperationProgress::Undo { step, .. }) =
             &self.progress;
         match step {
@@ -114,7 +114,7 @@ impl Operations {
         &self,
         name: &str,
     ) -> Result<coven_foundation::files::AtomicFile, SyncError> {
-        Ok(self.history.directory.file(FileArea::AppProvided, &artifact_name(name)?))
+        Ok(self.directory.file(FileArea::AppProvided, &artifact_name(name)?))
     }
 
     /// Delete a capture's artifact, deleting its size's row first, so
@@ -122,7 +122,7 @@ impl Operations {
     /// Appendix C.3).
     pub async fn remove_artifact(&self, name: &str) -> Result<(), SyncError> {
         let file = self.artifact_file(name)?;
-        self.history.database.forget_capture(name.to_owned()).await?;
+        self.database.forget_capture(name.to_owned()).await?;
         file.remove()?;
         Ok(())
     }
@@ -133,7 +133,7 @@ impl Operations {
         &self,
         name: &str,
     ) -> Result<coven_foundation::files::FileWriter, SyncError> {
-        Ok(self.history.directory.create_writer(FileArea::AppProvided, &artifact_name(name)?)?)
+        Ok(self.directory.create_writer(FileArea::AppProvided, &artifact_name(name)?)?)
     }
 
     /// Take `capture`'s snapshot into its artifact. A raise takes its
@@ -156,7 +156,7 @@ impl Operations {
         self.remove_artifact(&capture.name).await?;
         if let Purpose::Raise(version) = capture.purpose {
             let audience = capture.id.audience.clone();
-            if self.history.database.prepare_raise_capture(audience, version).await?.is_none() {
+            if self.database.prepare_raise_capture(audience, version).await?.is_none() {
                 return Ok(None);
             }
         }
@@ -185,12 +185,11 @@ impl Operations {
         let produce = async {
             match capture.purpose {
                 Purpose::Raise(version) => {
-                    self.history
-                        .database
+                    self.database
                         .write_raise_snapshot(capture.id.clone(), version, begin, emit)
                         .await
                 }
-                _ => self.history.database.write_snapshot(capture.id.clone(), begin, emit).await,
+                _ => self.database.write_snapshot(capture.id.clone(), begin, emit).await,
             }
         };
         let consume = seal_frames(writer, header_receiver, receiver, &path, key, member);

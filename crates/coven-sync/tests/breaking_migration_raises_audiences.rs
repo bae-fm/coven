@@ -61,7 +61,7 @@ async fn a_raise_covers_every_readable_audience_and_a_member_raises_a_circle_oth
     let ben = group.device(2).await;
     group.create(&ana).await;
     group.admit(&ana, &ben).await;
-    let gifts = ana.sync.invites().create_circle("Gifts".into()).await.unwrap();
+    let gifts = ana.invites().create_circle("Gifts".into()).await.unwrap();
     insert(ana.database(), "a", "before the raise").await;
     pin(ana.database(), "00000000-0000-4000-8000-000000000001", gifts, "gift").await;
     ana.sync.pass().await.unwrap();

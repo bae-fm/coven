@@ -13,7 +13,7 @@ use coven_sync_operations::Request;
 impl Keys {
     /// Replace an audience key through the administrative journal.
     pub async fn rotate_key(&self, audience: Audience) -> Result<(), SyncError> {
-        let key = KeyId(self.history.ids.new_id());
+        let key = KeyId(self.ids.new_id());
         self.run_key(KeyPreparation::Rotation { audience, key }).await
     }
 
@@ -24,7 +24,7 @@ impl Keys {
         circle: CircleId,
         member: MemberId,
     ) -> Result<(), SyncError> {
-        let key = KeyId(self.history.ids.new_id());
+        let key = KeyId(self.ids.new_id());
         self.run_key(KeyPreparation::CircleRemoval { circle, member, key }).await
     }
 
@@ -34,11 +34,8 @@ impl Keys {
         // operation's submission does.
         let rotating = async move {
             let mut session = owner.history.lock().await;
-            let member = owner
-                .history
-                .member
-                .read()?
-                .ok_or(coven_storage::StorageFailure::MemberKeysMissing)?;
+            let member =
+                owner.member.read()?.ok_or(coven_storage::StorageFailure::MemberKeysMissing)?;
             let mut ring = owner.sequence.ring(&mut session, &member).await?;
             owner.sequence.read_forward(&mut session, &mut ring, &member).await?;
             owner.sequence.settle_open(&mut session, &mut ring, &member).await?;
@@ -47,7 +44,7 @@ impl Keys {
         };
         coven_foundation::task::spawn_completing(
             "replace a key",
-            self.history.database.bugs().clone(),
+            self.database.bugs().clone(),
             rotating,
         )
         .await?
@@ -92,7 +89,7 @@ impl Keys {
                 if self.operations.journaled(rotates).await?.is_some() {
                     continue;
                 }
-                let key = KeyId(self.history.ids.new_id());
+                let key = KeyId(self.ids.new_id());
                 let target = KeyPreparation::Rotation { audience: audience.clone(), key };
                 let result = self.install_key(session, ring, member, target).await;
                 self.operations.own_work(result, rotates).await?;

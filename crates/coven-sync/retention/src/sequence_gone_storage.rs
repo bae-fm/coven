@@ -26,9 +26,9 @@ impl Retention {
         session: &Session,
         device: DeviceId,
     ) -> Result<(), SyncError> {
-        self.history.state.check()?;
-        self.history.storage.end_device_uploads(self.history.store(), device).await?;
-        self.history.storage.end_settled_claims(self.history.store(), session.through()).await?;
+        self.state.check()?;
+        self.storage.end_device_uploads(self.history.store(), device).await?;
+        self.storage.end_settled_claims(self.history.store(), session.through()).await?;
         self.list_gone_snapshots(session.history(), device).await?;
         self.list_gone_floor_bodies(session, device).await
     }
@@ -42,11 +42,8 @@ impl Retention {
         device: DeviceId,
     ) -> Result<(), SyncError> {
         let named = session.floor().map(|floor| floor.body());
-        for object in self
-            .history
-            .storage
-            .list(&ObjectPrefix::device_floors(self.history.store(), device))
-            .await?
+        for object in
+            self.storage.list(&ObjectPrefix::device_floors(self.history.store(), device)).await?
         {
             let (writer, number) = object
                 .path
@@ -58,8 +55,8 @@ impl Retention {
             if named == Some((writer, number.into())) {
                 continue;
             }
-            self.history.state.check()?;
-            self.history.storage.delete(&object.path).await?;
+            self.state.check()?;
+            self.storage.delete(&object.path).await?;
         }
         Ok(())
     }
@@ -74,7 +71,7 @@ impl Retention {
         history: &History,
         journaled: &BTreeSet<SnapshotId>,
     ) -> Result<(), SyncError> {
-        self.list_snapshots(history, self.history.device, journaled).await
+        self.list_snapshots(history, self.device, journaled).await
     }
 
     /// List `device`'s folder of each audience's snapshots and delete every
@@ -101,7 +98,7 @@ impl Retention {
         for audience in history.introduced_audiences() {
             let folder =
                 ObjectPrefix::device_snapshots(self.history.store(), audience.clone(), device);
-            for object in self.history.storage.list(&folder).await? {
+            for object in self.storage.list(&folder).await? {
                 let id = object
                     .path
                     .snapshot_id()
@@ -118,8 +115,8 @@ impl Retention {
                 {
                     continue;
                 }
-                self.history.state.check()?;
-                self.history.storage.delete(&object.path).await?;
+                self.state.check()?;
+                self.storage.delete(&object.path).await?;
             }
         }
         Ok(())

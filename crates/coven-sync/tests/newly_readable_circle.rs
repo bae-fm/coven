@@ -22,7 +22,7 @@ async fn a_newly_readable_circle_starts_from_the_floor_snapshot_announced_after_
     let ben = group.device(2).await;
     group.create(&ana).await;
     group.admit(&ana, &ben).await;
-    let gifts = ana.sync.invites().create_circle("Gifts".into()).await.unwrap();
+    let gifts = ana.invites().create_circle("Gifts".into()).await.unwrap();
     pin(ana.database(), PIN_1, gifts, "before Ben").await;
     insert(ana.database(), "a", "store").await;
     ana.sync.pass().await.unwrap();
@@ -76,7 +76,7 @@ async fn a_newly_readable_circle_accepts_a_floor_written_past_the_addition() {
     let ben = group.device(2).await;
     group.create(&ana).await;
     group.admit(&ana, &ben).await;
-    let gifts = ana.sync.invites().create_circle("Gifts".into()).await.unwrap();
+    let gifts = ana.invites().create_circle("Gifts".into()).await.unwrap();
     pin(ana.database(), PIN_1, gifts, "before Ben").await;
     ana.sync.pass().await.unwrap();
     ana.sync.operations().snapshot(Audience::Circle(gifts)).await.unwrap();
@@ -108,7 +108,7 @@ async fn a_newly_readable_circle_without_snapshot_or_floor_loads_every_slot() {
     let ben = group.device(2).await;
     group.create(&ana).await;
     group.admit(&ana, &ben).await;
-    let gifts = ana.sync.invites().create_circle("Gifts".into()).await.unwrap();
+    let gifts = ana.invites().create_circle("Gifts".into()).await.unwrap();
     pin(ana.database(), PIN_1, gifts, "before Ben").await;
     ana.sync.pass().await.unwrap();
     ben.sync.pass().await.unwrap();
@@ -140,7 +140,7 @@ async fn a_newly_readable_circle_whose_snapshot_is_missing_reports_it() {
     let ben = group.device(2).await;
     group.create(&ana).await;
     group.admit(&ana, &ben).await;
-    let gifts = ana.sync.invites().create_circle("Gifts".into()).await.unwrap();
+    let gifts = ana.invites().create_circle("Gifts".into()).await.unwrap();
     pin(ana.database(), PIN_1, gifts, "before Ben").await;
     ana.sync.pass().await.unwrap();
     let announced = ana.sync.operations().snapshot(Audience::Circle(gifts)).await.unwrap();

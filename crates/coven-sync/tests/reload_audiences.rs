@@ -19,7 +19,7 @@ async fn a_reloading_circle_leaves_the_store_audience_writable() {
     let ben = group.circle_device(2).await;
     group.create(&ana).await;
     group.admit(&ana, &ben).await;
-    let circle = ana.sync.invites().create_circle("Shared keys".into()).await.unwrap();
+    let circle = ana.invites().create_circle("Shared keys".into()).await.unwrap();
     pin(ana.database(), "7", circle, "loaded").await;
     ana.sync.pass().await.unwrap();
     let snapshot = ana.sync.operations().snapshot(Audience::Circle(circle)).await.unwrap();
@@ -61,7 +61,7 @@ async fn other_audiences_take_writes_while_a_newly_readable_circle_loads() {
     let ben = group.device(2).await;
     group.create(&ana).await;
     group.admit(&ana, &ben).await;
-    let circle = ana.sync.invites().create_circle("Gifts".into()).await.unwrap();
+    let circle = ana.invites().create_circle("Gifts".into()).await.unwrap();
     pin(ana.database(), "00000000-0000-4000-8000-000000000001", circle, "loaded").await;
     ana.sync.pass().await.unwrap();
     let snapshot = ana.sync.operations().snapshot(Audience::Circle(circle)).await.unwrap();
@@ -152,7 +152,7 @@ async fn a_departed_reader_consumes_old_key_parts_unopened_until_rejoining() {
     group.create(&ana).await;
     group.admit(&ana, &ben).await;
     group.admit(&ana, &cy).await;
-    let circle = ana.sync.invites().create_circle("Gifts".into()).await.unwrap();
+    let circle = ana.invites().create_circle("Gifts".into()).await.unwrap();
     ana.sync
         .operations()
         .administer(StoreChange::AddCircleMember { circle, member: ben.identity.member() })

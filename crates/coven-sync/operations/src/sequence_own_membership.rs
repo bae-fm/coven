@@ -1,7 +1,7 @@
 //! Whether this installation's own registration or removal is journaled in
 //! the store's sequence operations and has not ended.
 
-use crate::sequence_operations::{Request, SequenceOperation};
+use crate::operations_facet::sequence_operations::{Request, SequenceOperation};
 use coven_database::operation_kind;
 use coven_format::admin::StoreChange;
 use coven_sync_base::SyncError;

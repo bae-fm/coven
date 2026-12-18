@@ -167,22 +167,32 @@ impl RetentionGroup {
 
 impl RetentionDevice {
     fn over(inner: OperationsDevice) -> Self {
+        let dependencies = &inner.dependencies;
         let retention = Retention::new(
-            inner.sequence.history.clone(),
+            dependencies.history.clone(),
             inner.sequence.clone(),
             inner.operations.clone(),
+            dependencies.database.clone(),
+            dependencies.storage.clone(),
+            dependencies.member.clone(),
+            dependencies.directory.clone(),
+            dependencies.device,
+            dependencies.state.clone(),
+            dependencies.clock.clone(),
+            dependencies.ids.clone(),
+            dependencies.waits.clone(),
         );
         Self { inner, retention }
     }
 
     /// The store keys in this installation's custody.
     pub fn ring(&self) -> StoreKeyring {
-        self.retention.history.keys.read().unwrap().unwrap()
+        self.keys.read().unwrap().unwrap()
     }
 
     /// The floor storage holds, which must exist.
     pub async fn stored_floor(&self) -> coven_sync_objects::floor_object::FloorObject {
-        self.retention.history.stored_floor(&self.identity).await
+        self.history.stored_floor(&self.identity).await
     }
 }
 
@@ -211,9 +221,5 @@ pub fn refuse_snapshots(
     device: &RetentionDevice,
     audiences: &[coven_merge::Audience],
 ) -> coven_storage::test_utils::Faults {
-    coven_sync_history::test_support::refuse_snapshots(
-        group.store,
-        device.retention.history.device,
-        audiences,
-    )
+    coven_sync_history::test_support::refuse_snapshots(group.store, device.device, audiences)
 }

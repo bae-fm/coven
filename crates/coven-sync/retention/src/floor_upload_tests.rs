@@ -3,7 +3,7 @@ use coven_storage::{test_utils::Faults, ObjectPath, ObjectPrefix, Storage};
 
 /// The floor bodies `ana` has in storage, by path.
 async fn bodies(group: &RetentionGroup, ana: &RetentionDevice) -> Vec<coven_storage::StoredObject> {
-    let folder = ObjectPrefix::device_floors(group.store, ana.retention.history.device);
+    let folder = ObjectPrefix::device_floors(group.store, ana.device);
     group.storage.list(&folder).await.unwrap()
 }
 
@@ -101,11 +101,7 @@ async fn a_floor_body_whose_path_holds_another_copys_bytes_takes_the_next_number
         })
         .expect("the floor write is journaled");
     ana.storage.set_faults(Faults::none()).await;
-    let taken = ObjectPath::floor_body(
-        group.store,
-        ana.retention.history.device,
-        planned.try_into().unwrap(),
-    );
+    let taken = ObjectPath::floor_body(group.store, ana.device, planned.try_into().unwrap());
     let other = b"another copy's floor body".to_vec();
     group.storage.plant(&taken, &other).await.unwrap();
     group.clock.set(std::time::UNIX_EPOCH + coven_sync_base::GRACE * 3);
@@ -165,7 +161,7 @@ async fn an_interrupted_floor_write_that_moves_only_the_names_publishes_on_retry
         .unwrap()
         .read_at(0, artifact.size as usize)
         .unwrap();
-    let body = artifact.capture.body_path(group.store, ana.retention.history.device);
+    let body = artifact.capture.body_path(group.store, ana.device);
     let operation = record.id;
     let ana = group.reopen(ana).await;
     ana.storage.set_faults(Faults::none()).await;
@@ -230,7 +226,7 @@ async fn an_interrupted_floor_upload_keeps_its_journal_across_reopening(
         .await;
     // Retention alone, so the fault hits the floor's upload: a whole
     // pass would first take a snapshot of the slots past grace.
-    let mut session = ana.retention.history.lock().await;
+    let mut session = ana.history.lock().await;
     ana.retention
         .retain_sequence(&mut session, &mut group.ring.clone(), &ana.identity)
         .await
@@ -258,7 +254,7 @@ async fn an_interrupted_floor_upload_keeps_its_journal_across_reopening(
     let operation = record.id;
     let ana = group.reopen(ana).await;
     ana.retention.retry_pending_operation(operation).await.unwrap();
-    let body = artifact.capture.body_path(group.store, ana.retention.history.device);
+    let body = artifact.capture.body_path(group.store, ana.device);
     assert_eq!(group.storage.read(&body).await.unwrap(), bytes);
     assert_ne!(group.storage.status(&path).await.unwrap(), before);
     assert!(group.storage.status(&covered).await.unwrap().is_none());
@@ -309,11 +305,7 @@ async fn a_failed_body_deletion_keeps_the_record_and_prevents_deletion() {
     // won the race, and the device's own body then cannot be deleted.
     let bodies = (1..40)
         .map(|number| {
-            let body = ObjectPath::floor_body(
-                group.store,
-                ana.retention.history.device,
-                number.try_into().unwrap(),
-            );
+            let body = ObjectPath::floor_body(group.store, ana.device, number.try_into().unwrap());
             (body, coven_storage::StorageFailure::PermissionDenied)
         })
         .collect();

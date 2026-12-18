@@ -85,7 +85,7 @@ impl DeviceCredentials {
     ) -> Result<CredentialRollback, SyncError> {
         self.write(|keychains| {
             held_tokens(keychains)?;
-            crate::credential_custody::commit_account_code(keychains, code, name)
+            crate::keys_facet::credential_custody::commit_account_code(keychains, code, name)
         })
     }
 }

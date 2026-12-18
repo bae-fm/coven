@@ -15,7 +15,7 @@ async fn no_copy_is_owed_to_a_removed_member() {
     group.create(&ana).await;
     group.admit(&ana, &ben).await;
     group.admit(&ana, &carol).await;
-    let circle = ben.sync.invites().create_circle("Ben's".into()).await.unwrap();
+    let circle = ben.invites().create_circle("Ben's".into()).await.unwrap();
     ben.sync
         .operations()
         .administer(StoreChange::AddCircleMember { circle, member: carol.identity.member() })
@@ -24,14 +24,14 @@ async fn no_copy_is_owed_to_a_removed_member() {
     carol.sync.pass().await.unwrap();
     ana.sync.pass().await.unwrap();
     let keys = coven_format::test_utils::keys_from_seed(12).public_keys();
-    ana.sync.invites().replace_member_keys_for(ben.identity.member(), keys).await.unwrap();
+    ana.invites().replace_member_keys_for(ben.identity.member(), keys).await.unwrap();
     carol.sync.pass().await.unwrap();
     // Ben's copy for his new key is already there; take him out of the circle
     // and replace his keys again, so the new key has none.
     carol.sync.keys().remove_circle_member(circle, ben.identity.member()).await.unwrap();
     ana.sync.pass().await.unwrap();
     let again = coven_format::test_utils::keys_from_seed(13).public_keys();
-    ana.sync.invites().replace_member_keys_for(ben.identity.member(), again).await.unwrap();
+    ana.invites().replace_member_keys_for(ben.identity.member(), again).await.unwrap();
     carol.sync.pass().await.unwrap();
     let history = carol.history().await;
     let ring = carol.ring();

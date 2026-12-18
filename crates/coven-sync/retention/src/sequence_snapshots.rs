@@ -30,18 +30,12 @@ impl Retention {
         ring: &mut StoreKeyring,
         member: &MemberIdentity,
     ) -> Result<(), SyncError> {
-        if !session
-            .history()
-            .state
-            .devices
-            .get(&self.history.device)
-            .is_some_and(|device| device.active())
-            || self.history.database.current_claim().await?.is_some()
+        if !session.history().state.devices.get(&self.device).is_some_and(|device| device.active())
+            || self.database.current_claim().await?.is_some()
         {
             return Ok(());
         }
         let pending: BTreeSet<_> = self
-            .history
             .database
             .operations()
             .await?
@@ -60,7 +54,7 @@ impl Retention {
         // gets no ordinary snapshot: it would carry this device's newer schema
         // version before the history holds it, and its announcement would not
         // count (§16.2, §16.3).
-        let breaking = self.history.database.breaking_version().await?;
+        let breaking = self.database.breaking_version().await?;
         for audience in session.history().state.readable_audiences(&member.member()) {
             if pending.contains(&audience) || session.history().state.reached(&audience) < breaking
             {
@@ -73,7 +67,7 @@ impl Retention {
             // needs none: no floor names it (§16.4).
             if previous.is_none()
                 && audience != coven_merge::Audience::Store
-                && !self.history.database.audience_holds_parts(audience.clone()).await?
+                && !self.database.audience_holds_parts(audience.clone()).await?
             {
                 continue;
             }
@@ -97,8 +91,7 @@ impl Retention {
                 }
                 None => (0, FIRST_SNAPSHOT_BYTES),
             };
-            let growth =
-                self.history.database.snapshot_slot_bytes(audience.clone(), covers).await?;
+            let growth = self.database.snapshot_slot_bytes(audience.clone(), covers).await?;
             let next = next_slot(covers)?
                 .max(session.floor().map_or(Slot::FIRST, |floor| floor.header.first));
             // History older than grace also asks for coverage, so retention can
@@ -107,9 +100,7 @@ impl Retention {
             // Age comes from the exact slot observation already made by reading
             // or claiming it. An idle pass never probes metadata to find work.
             let aged = if next.get() <= session.through() {
-                match ObjectInput::retained(&self.history.database, &self.history.path(next))
-                    .await?
-                {
+                match ObjectInput::retained(&self.database, &self.history.path(next)).await? {
                     Some(input) => self.past_grace(input.object()),
                     None => false,
                 }

@@ -2,7 +2,9 @@
 //! journal names it, and custody holds it only once the history accepts the
 //! entry that introduces it (§12.4).
 use crate::{
-    sequence_operations::{OperationProgress, OperationStep, Request, SequenceOperation},
+    operations_facet::sequence_operations::{
+        OperationProgress, OperationStep, Request, SequenceOperation,
+    },
     Operations,
 };
 use coven_crypto::{MemberIdentity, StoreKeyring};
@@ -119,7 +121,7 @@ impl Operations {
                 name,
                 key,
                 key_hash: hash,
-                breaking_version: self.history.database.breaking_version().await?,
+                breaking_version: self.database.breaking_version().await?,
             },
             KeyPreparation::Rotation { audience, key } => {
                 StoreChange::RotateKey { audience, key, key_hash: hash }
@@ -130,7 +132,7 @@ impl Operations {
         };
         let progress = match session.history().validate(
             &coven_format::sequence::SlotHeader {
-                device: self.history.device,
+                device: self.device,
                 claim: 1,
                 author: member.member(),
                 after: session.through(),
@@ -139,14 +141,13 @@ impl Operations {
             &change,
         ) {
             Ok(_) => {
-                self.history.keys.persist(&prepared)?;
+                self.keys.persist(&prepared)?;
                 *ring = prepared;
                 OperationProgress::Running(OperationStep::Preparing)
             }
             Err(reason) => OperationProgress::Undo { step: OperationStep::Preparing, reason },
         };
-        self.history
-            .database
+        self.database
             .advance_operation(
                 SequenceOperation { request: Request::Change(change), progress }.update(record)?,
             )

@@ -2,7 +2,7 @@
 
 use crate::Keys;
 use crate::{
-    restore_codes::{install_session, refuse_after_leaving},
+    keys_facet::restore_codes::{install_session, refuse_after_leaving},
     StorageCommit,
 };
 use coven_storage::{ConnectionCredentials, StorageFailure};
@@ -18,20 +18,20 @@ impl Keys {
         next: ConnectionCredentials,
         commit: StorageCommit,
     ) -> Result<(), SyncError> {
-        if !self.history.storage.config().same_location(&next.location) {
+        if !self.storage.config().same_location(&next.location) {
             return Err(StorageFailure::InvitationMismatch.into());
         }
         let previous = previous.ok_or_else(|| {
             StorageFailure::InvalidConfiguration
                 .with_source("connected storage has no held credentials")
         })?;
-        refuse_after_leaving(&self.history.database, &self.history.member).await?;
+        refuse_after_leaving(&self.database, &self.member).await?;
         let rollback = commit()?;
-        if let Err(error) = install_session(self.history.storage.as_ref(), next.credentials).await {
+        if let Err(error) = install_session(self.storage.as_ref(), next.credentials).await {
             let mut error = SyncError::from(error);
             for result in [
                 rollback(),
-                install_session(self.history.storage.as_ref(), previous.credentials)
+                install_session(self.storage.as_ref(), previous.credentials)
                     .await
                     .map_err(SyncError::from),
             ] {
@@ -42,7 +42,7 @@ impl Keys {
             return Err(error);
         }
         // New credentials are evidence for work waiting on storage.
-        self.history.waits.connection_changed();
+        self.waits.connection_changed();
         Ok(())
     }
 }

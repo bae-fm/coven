@@ -25,7 +25,7 @@ async fn a_rebuild_whose_history_retention_removed_restarts_under_a_new_marker()
     let ben = group.device(2).await;
     group.create(&ana).await;
     group.admit(&ana, &ben).await;
-    let garden = ana.sync.invites().create_circle("Garden".into()).await.unwrap();
+    let garden = ana.invites().create_circle("Garden".into()).await.unwrap();
     ben.sync.pass().await.unwrap();
     group.version.store(2, std::sync::atomic::Ordering::SeqCst);
     let ben = group.reopen(ben).await;
@@ -82,7 +82,7 @@ async fn a_rebuild_starts_the_store_from_a_reset_body() {
     let ben = group.device(2).await;
     group.create(&ana).await;
     group.admit(&ana, &ben).await;
-    let garden = ana.sync.invites().create_circle("Garden".into()).await.unwrap();
+    let garden = ana.invites().create_circle("Garden".into()).await.unwrap();
     insert(ana.database(), "00000000-0000-4000-8000-0000000000a1", "store row").await;
     ana.sync.pass().await.unwrap();
     ana.sync.operations().reset(Audience::Store).await.unwrap();
@@ -140,7 +140,7 @@ async fn a_floor_reload_leaves_a_circle_below_the_version_gated_for_its_rebuild(
     group.admit(&ana, &cy).await;
     cy.sync.pass().await.unwrap();
     let applied = cy.database().applied_slot().await.unwrap();
-    let garden = ben.sync.invites().create_circle("Garden".into()).await.unwrap();
+    let garden = ben.invites().create_circle("Garden".into()).await.unwrap();
     pin(ben.database(), EARLY, garden, "early").await;
     ben.sync.pass().await.unwrap();
     ben.sync.operations().snapshot(Audience::Circle(garden)).await.unwrap();
@@ -220,7 +220,7 @@ async fn a_rebuild_starts_the_store_from_a_raise_body() {
         ben.sync.pass().await.unwrap();
         cy.sync.pass().await.unwrap();
     }
-    let garden = ben.sync.invites().create_circle("Garden".into()).await.unwrap();
+    let garden = ben.invites().create_circle("Garden".into()).await.unwrap();
     pin(ben.database(), EARLY, garden, "early").await;
     // The pin goes out before the admission, so the rebuild reads it.
     ben.sync.pass().await.unwrap();

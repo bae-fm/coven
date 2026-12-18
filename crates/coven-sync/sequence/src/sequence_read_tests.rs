@@ -170,8 +170,7 @@ async fn a_missing_slot_before_a_known_later_one_is_damage_named_by_its_path() {
     assert_eq!(damaged.path, missing.as_str());
     assert_eq!(ben.database().applied_slot().await.unwrap(), gap - 1);
     assert_eq!(rows(ben.database()).await.len() as u64, gap - 1 - through);
-    let SequenceStatus::Blocked(record) = ben.sequence.history.state.subscribe().borrow().clone()
-    else {
+    let SequenceStatus::Blocked(record) = ben.state.subscribe().borrow().clone() else {
         panic!("the missing slot blocks the device");
     };
     assert!(
@@ -209,10 +208,7 @@ async fn a_slot_damaged_in_its_last_byte_commits_nothing() {
 
     let result = ben.sequence.pass().await;
     assert!(matches!(result, Err(SyncError::Damaged(_))), "{result:?}");
-    assert!(matches!(
-        &*ben.sequence.history.state.subscribe().borrow(),
-        SequenceStatus::Blocked(_)
-    ));
+    assert!(matches!(&*ben.state.subscribe().borrow(), SequenceStatus::Blocked(_)));
     assert_eq!(ben.database().applied_slot().await.unwrap(), through);
     assert!(rows(ben.database()).await.is_empty());
     for device in [&ana, &ben] {
@@ -251,7 +247,7 @@ async fn a_failed_floor_read_while_the_next_slot_is_missing_skips_nothing() {
     );
     assert_eq!(ben.database().applied_slot().await.unwrap(), applied);
     assert!(rows(ben.database()).await.is_empty());
-    assert!(ben.sequence.history.lock().await.blocked().is_none(), "no slot is reported damaged");
+    assert!(ben.history.lock().await.blocked().is_none(), "no slot is reported damaged");
     for device in [&ana, &ben] {
         device.database().close().await.unwrap();
     }
@@ -311,7 +307,7 @@ async fn a_live_query_reruns_as_a_pass_applies_another_devices_slot() {
     ben.sequence.pass().await.unwrap();
     assert_eq!(notes.next().await, ["from-ana"]);
     for device in [&ana, &ben] {
-        device.sequence.history.database.close().await.unwrap();
+        device.database.close().await.unwrap();
     }
 }
 
@@ -335,15 +331,14 @@ async fn a_write_naming_a_source_that_has_not_landed_damages_its_slot() {
     let ana = group.device(1).await;
     group.create(&ana).await;
     let at = coven_merge::slot(5);
-    let error = ana.sequence.history.waiting_slot(at, WriteWait::Sources(Vec::new()));
+    let error = ana.history.waiting_slot(at, WriteWait::Sources(Vec::new()));
     assert!(
         matches!(&error, SyncError::Damaged(object)
-            if object.path == ana.sequence.history.path(at).as_str()
+            if object.path == ana.history.path(at).as_str()
                 && matches!(object.failure, coven_sync_base::Refusal::Parse { .. })),
         "{error:?}"
     );
-    let reload =
-        ana.sequence.history.waiting_slot(at, WriteWait::Reload(coven_merge::Audience::Store));
+    let reload = ana.history.waiting_slot(at, WriteWait::Reload(coven_merge::Audience::Store));
     assert!(
         matches!(&reload, SyncError::Pending(record)
             if record.subject == PendingSubject::Slot(at)
@@ -351,7 +346,7 @@ async fn a_write_naming_a_source_that_has_not_landed_damages_its_slot() {
                     coven_merge::Audience::Store))),
         "{reload:?}"
     );
-    let schema = ana.sequence.history.waiting_slot(at, WriteWait::SchemaVersion(3));
+    let schema = ana.history.waiting_slot(at, WriteWait::SchemaVersion(3));
     assert!(
         matches!(&schema, SyncError::Pending(record)
             if record.reason == PendingReason::UpdateRequired(RequiredUpdate::AppSchema { version: 3 })),

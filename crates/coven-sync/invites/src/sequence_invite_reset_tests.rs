@@ -6,11 +6,7 @@ use coven_storage::test_utils::{Faults, MemoryRequest};
 async fn replacement(group: &InvitesGroup, old: &InvitesDevice) -> InvitesDevice {
     let new = group.newcomer(old.identity.clone(), old.storage.for_device()).await;
     new.invites.sequence.unlock().await.unwrap();
-    new.invites
-        .operations
-        .register_device("Replacement".into(), Some(old.invites.history.device))
-        .await
-        .unwrap();
+    new.invites.operations.register_device("Replacement".into(), Some(old.device)).await.unwrap();
     new
 }
 
@@ -18,10 +14,7 @@ async fn carry(old: &InvitesDevice, new: &InvitesDevice) {
     let records = old.database().operations().await.unwrap();
     new.invites
         .record_device_reset(
-            DeviceReset {
-                old_device: old.invites.history.device,
-                new_device: new.invites.history.device,
-            },
+            DeviceReset { old_device: old.device, new_device: new.device },
             &records,
         )
         .await
@@ -233,10 +226,7 @@ async fn an_undecodable_invite_fails_reset_without_a_completion_notice() {
     assert!(new
         .invites
         .record_device_reset(
-            DeviceReset {
-                old_device: ana.invites.history.device,
-                new_device: new.invites.history.device
-            },
+            DeviceReset { old_device: ana.device, new_device: new.device },
             &records
         )
         .await
@@ -271,7 +261,7 @@ async fn a_carried_invite_ends_its_request_under_the_device_that_made_it() {
     assert!(no_request(&group.storage, &path).await);
     let stored =
         group.storage.list(&coven_storage::ObjectPrefix::join_requests(group.store)).await.unwrap();
-    let gone = coven_storage::ObjectPath::device_gone(group.store, ana.invites.history.device);
+    let gone = coven_storage::ObjectPath::device_gone(group.store, ana.device);
     assert!(stored.iter().any(|object| object.path == gone), "{stored:?}");
     assert!(stored.iter().all(|object| object.path == path || object.path == gone), "{stored:?}");
     for device in [&ana, &carol.device, &new] {

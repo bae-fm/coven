@@ -51,7 +51,6 @@ impl Retention {
         member: &MemberIdentity,
     ) -> Result<(), SyncError> {
         let records: Vec<_> = self
-            .history
             .database
             .operations()
             .await?
@@ -62,7 +61,6 @@ impl Retention {
             return Ok(());
         }
         let pending: BTreeSet<_> = self
-            .history
             .database
             .operations()
             .await?
@@ -78,12 +76,9 @@ impl Retention {
                 _ => None,
             })
             .collect();
-        for capture in self.history.database.raise_captures().await? {
+        for capture in self.database.raise_captures().await? {
             if !session.history().state.awaits_raise(&capture.audience, capture.version) {
-                self.history
-                    .database
-                    .discard_raise_capture(capture.audience, capture.version)
-                    .await?;
+                self.database.discard_raise_capture(capture.audience, capture.version).await?;
                 continue;
             }
             if pending.contains(&capture.audience) {
@@ -93,7 +88,7 @@ impl Retention {
             // marker, so it starts once they have landed. A write a bound
             // upload holds keeps it waiting until the file is stored, and
             // the upload's own record says why (§17.4, §18.5).
-            if self.history.database.unconfirmed_own_prefix(capture.through).await?.is_some() {
+            if self.database.unconfirmed_own_prefix(capture.through).await?.is_some() {
                 continue;
             }
             let result = self
@@ -116,9 +111,9 @@ impl Retention {
             })
             .await?;
         }
-        if self.history.database.raise_captures().await?.is_empty() {
+        if self.database.raise_captures().await?.is_empty() {
             for record in records {
-                self.history.database.finish_operation(record.id).await?;
+                self.database.finish_operation(record.id).await?;
             }
         }
         Ok(())

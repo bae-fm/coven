@@ -8,21 +8,21 @@ async fn a_snapshot_is_uploaded_before_its_counted_announcement() {
     let ben = group.device(2).await;
     group.create(&ana).await;
     group.admit(&ana, &ben).await;
-    insert(&ana.retention.history.database, "a", "recorded").await;
+    insert(&ana.database, "a", "recorded").await;
     ana.retention.pass().await.unwrap();
-    let covered = ana.retention.history.database.applied_slot().await.unwrap();
+    let covered = ana.database.applied_slot().await.unwrap();
     let announced = ana.operations.snapshot(coven_merge::Audience::Store).await.unwrap();
     assert_eq!(announced.get(), covered + 1);
     ben.retention.pass().await.unwrap();
-    let session = ben.retention.history.lock().await;
+    let session = ben.history.lock().await;
     let announcement = &session.history().announcements[&announced];
     assert_eq!(announcement.covers, covered);
     let path =
         coven_sync_objects::snapshot_object::path(group.store, &announcement.snapshot).unwrap();
     assert!(group.storage.status(&path).await.unwrap().is_some());
-    assert!(ana.retention.history.database.operations().await.unwrap().is_empty());
-    ana.retention.history.database.close().await.unwrap();
-    ben.retention.history.database.close().await.unwrap();
+    assert!(ana.database.operations().await.unwrap().is_empty());
+    ana.database.close().await.unwrap();
+    ben.database.close().await.unwrap();
 }
 
 /// §19.3: a copy of Ana's id restored from a backup left a snapshot body at the
@@ -34,20 +34,20 @@ async fn a_snapshot_whose_path_holds_another_copys_body_takes_the_next_number() 
     let group = RetentionGroup::new();
     let ana = group.device(1).await;
     group.create(&ana).await;
-    insert(&ana.retention.history.database, "a", "recorded").await;
+    insert(&ana.database, "a", "recorded").await;
     ana.retention.pass().await.unwrap();
-    let burned = ana.retention.history.database.reserve_snapshot_number().await.unwrap().get() + 1;
+    let burned = ana.database.reserve_snapshot_number().await.unwrap().get() + 1;
     let taken = ObjectPath::snapshot(
         group.store,
         coven_merge::Audience::Store,
-        ana.retention.history.device,
+        ana.device,
         burned.try_into().unwrap(),
     );
     let other = b"another copy's body, never announced".to_vec();
     group.storage.plant(&taken, &other).await.unwrap();
 
     let announced = ana.operations.snapshot(coven_merge::Audience::Store).await.unwrap();
-    let session = ana.retention.history.lock().await;
+    let session = ana.history.lock().await;
     let named = &session.history().announcements[&announced].snapshot;
     assert_eq!(named.number, burned + 1);
     let path = coven_sync_objects::snapshot_object::path(group.store, named).unwrap();
@@ -57,9 +57,9 @@ async fn a_snapshot_whose_path_holds_another_copys_body_takes_the_next_number() 
         coven_sync_base::identity::digest(&other),
         "the burned path keeps the other copy's bytes"
     );
-    assert!(ana.retention.history.database.operations().await.unwrap().is_empty());
+    assert!(ana.database.operations().await.unwrap().is_empty());
     drop(session);
-    ana.retention.history.database.close().await.unwrap();
+    ana.database.close().await.unwrap();
 }
 
 /// Ana's insert lands in a writes slot that Ben applies. Once he applies
@@ -74,28 +74,22 @@ async fn an_applied_snapshot_announcement_stops_counting_the_slots_it_covers() {
     let ben = group.device(2).await;
     group.create(&ana).await;
     group.admit(&ana, &ben).await;
-    insert(&ana.retention.history.database, "a", "recorded").await;
+    insert(&ana.database, "a", "recorded").await;
     ana.retention.pass().await.unwrap();
     ben.retention.pass().await.unwrap();
     let store = coven_merge::Audience::Store;
-    let covered = ana.retention.history.database.applied_slot().await.unwrap();
+    let covered = ana.database.applied_slot().await.unwrap();
     let inserted = sealed(&group, covered - 1, covered).await;
     let below = || async {
-        ben.retention.history.database.snapshot_slot_bytes(store.clone(), 0).await.unwrap()
-            - ben
-                .retention
-                .history
-                .database
-                .snapshot_slot_bytes(store.clone(), covered)
-                .await
-                .unwrap()
+        ben.database.snapshot_slot_bytes(store.clone(), 0).await.unwrap()
+            - ben.database.snapshot_slot_bytes(store.clone(), covered).await.unwrap()
     };
     let before = below().await;
     ana.operations.snapshot(store.clone()).await.unwrap();
     ben.retention.pass().await.unwrap();
     assert_eq!(below().await, before - inserted);
-    ana.retention.history.database.close().await.unwrap();
-    ben.retention.history.database.close().await.unwrap();
+    ana.database.close().await.unwrap();
+    ben.database.close().await.unwrap();
 }
 
 #[tokio::test]
@@ -104,9 +98,7 @@ async fn sealed_slot_growth_requests_a_snapshot_and_an_idle_pass_reuses_its_size
     let ana = group.device(1).await;
     group.create(&ana).await;
     let title = "x".repeat(1_048_577);
-    ana.retention
-        .history
-        .database
+    ana.database
         .write(move |sql| {
             sql.execute("INSERT INTO notes VALUES('large',?1)", [title])?;
             Ok(())
@@ -114,7 +106,7 @@ async fn sealed_slot_growth_requests_a_snapshot_and_an_idle_pass_reuses_its_size
         .await
         .unwrap();
     ana.retention.pass().await.unwrap();
-    let session = ana.retention.history.lock().await;
+    let session = ana.history.lock().await;
     let (_, announcement) =
         session.history().announcements.last_key_value().expect("growth requests a snapshot");
     assert_eq!(announcement.covers, 3);
@@ -123,7 +115,7 @@ async fn sealed_slot_growth_requests_a_snapshot_and_an_idle_pass_reuses_its_size
     // that floor's bytes once.
     ana.retention.pass().await.unwrap();
     assert_idle_work(&ana).await;
-    ana.retention.history.database.close().await.unwrap();
+    ana.database.close().await.unwrap();
 }
 
 #[tokio::test]
@@ -131,27 +123,18 @@ async fn aged_history_requests_missing_coverage_below_the_growth_threshold() {
     let group = RetentionGroup::new();
     let ana = group.device(1).await;
     group.create(&ana).await;
-    insert(&ana.retention.history.database, "old", "retention needs this prefix").await;
+    insert(&ana.database, "old", "retention needs this prefix").await;
     ana.retention.pass().await.unwrap();
-    assert!(ana.retention.history.lock().await.history().announcements.is_empty());
+    assert!(ana.history.lock().await.history().announcements.is_empty());
     group
         .clock
         .set(std::time::UNIX_EPOCH + coven_sync_base::GRACE + std::time::Duration::from_secs(1));
     ana.retention.pass().await.unwrap();
     assert_eq!(
-        ana.retention
-            .history
-            .lock()
-            .await
-            .history()
-            .announcements
-            .last_key_value()
-            .unwrap()
-            .1
-            .covers,
+        ana.history.lock().await.history().announcements.last_key_value().unwrap().1.covers,
         3
     );
-    ana.retention.history.database.close().await.unwrap();
+    ana.database.close().await.unwrap();
 }
 
 /// The sealed bytes of the slots after `after` through `through`, as a new
@@ -169,7 +152,7 @@ async fn sealed(group: &RetentionGroup, after: u64, through: u64) -> u64 {
 async fn newest(
     device: &RetentionDevice,
 ) -> Option<(coven_merge::Slot, u64, coven_format::admin::SnapshotId)> {
-    let session = device.retention.history.lock().await;
+    let session = device.history.lock().await;
     let (slot, announcement) = session.history().announcements.last_key_value()?;
     Some((*slot, announcement.covers, announcement.snapshot.clone()))
 }
@@ -188,7 +171,7 @@ async fn a_large_snapshot_is_followed_after_k_times_its_size_in_slots() {
     const NOTE: usize = 1024 * 1024;
     let mut written = 0usize;
     let write = |ana: &RetentionDevice, index: usize| {
-        let database = ana.retention.history.database.clone();
+        let database = ana.database.clone();
         async move {
             let title = "x".repeat(NOTE);
             database
@@ -217,9 +200,7 @@ async fn a_large_snapshot_is_followed_after_k_times_its_size_in_slots() {
     let gap = size * SNAPSHOT_GAP_PERCENT / 100;
     let mut before;
     let next = loop {
-        before =
-            sealed(&group, covers, ana.retention.history.database.applied_slot().await.unwrap())
-                .await;
+        before = sealed(&group, covers, ana.database.applied_slot().await.unwrap()).await;
         assert!(before < gap, "no snapshot after {before} bytes of slots");
         write(&ana, written).await;
         written += 1;
@@ -234,7 +215,7 @@ async fn a_large_snapshot_is_followed_after_k_times_its_size_in_slots() {
         growth >= gap,
         "a snapshot after {growth} bytes of slots, {before} before its pass, the last one {size} bytes"
     );
-    ana.retention.history.database.close().await.unwrap();
+    ana.database.close().await.unwrap();
 }
 
 /// A young store of small writes. Each write seals to more bytes than its
@@ -250,14 +231,11 @@ async fn sealed_slot_bytes_request_the_first_snapshot_while_the_parts_are_below_
     let mut written = 0;
     let mut before;
     let covers = loop {
-        before =
-            sealed(&group, 0, ana.retention.history.database.applied_slot().await.unwrap()).await;
+        before = sealed(&group, 0, ana.database.applied_slot().await.unwrap()).await;
         assert!(before < FIRST_SNAPSHOT_BYTES, "no snapshot after {before} bytes of slots");
         for _ in 0..250 {
             let id = written.to_string();
-            ana.retention
-                .history
-                .database
+            ana.database
                 .write(move |sql| {
                     sql.execute("INSERT INTO notes VALUES(?1,?2)", (id, "x".repeat(900)))?;
                     Ok(())
@@ -278,7 +256,7 @@ async fn sealed_slot_bytes_request_the_first_snapshot_while_the_parts_are_below_
     );
     // The rows themselves, about 0.9 KiB each, stay well below 1 MiB.
     assert!(written * 1000 < FIRST_SNAPSHOT_BYTES, "{written} writes");
-    ana.retention.history.database.close().await.unwrap();
+    ana.database.close().await.unwrap();
 }
 
 /// A reset preparation that a later announcement covers is abandoned: the
@@ -292,7 +270,7 @@ async fn an_abandoned_preparation_deletes_its_body_and_keeps_a_failed_deletion()
     group.create(&ana).await;
     group.admit(&ana, &ben).await;
     ben.retention.pass().await.unwrap();
-    let prepared = ana.retention.history.database.applied_slot().await.unwrap();
+    let prepared = ana.database.applied_slot().await.unwrap();
     let activation = ObjectPath::slot(group.store, (prepared + 2).try_into().unwrap());
     group
         .storage
@@ -320,7 +298,7 @@ async fn an_abandoned_preparation_deletes_its_body_and_keeps_a_failed_deletion()
     // Ben's ordinary snapshot covers more than the preparation, so Ana's
     // retry abandons the preparation and starts another.
     ben.operations.snapshot(coven_merge::Audience::Store).await.unwrap();
-    let operation = ana.retention.history.database.operations().await.unwrap()[0].id;
+    let operation = ana.database.operations().await.unwrap()[0].id;
     group
         .storage
         .set_faults(Faults {
@@ -330,9 +308,8 @@ async fn an_abandoned_preparation_deletes_its_body_and_keeps_a_failed_deletion()
         .await;
     assert!(ana.retention.retry_pending_operation(operation).await.is_err());
     assert!(group.storage.status(&body).await.unwrap().is_some());
-    assert_eq!(ana.retention.history.database.operations().await.unwrap().len(), 1);
-    let pending =
-        ana.retention.history.database.pending::<coven_sync_base::PendingRecord>().await.unwrap();
+    assert_eq!(ana.database.operations().await.unwrap().len(), 1);
+    let pending = ana.database.pending::<coven_sync_base::PendingRecord>().await.unwrap();
     assert!(
         pending.iter().any(|record| matches!(
             record.reason,
@@ -343,9 +320,9 @@ async fn an_abandoned_preparation_deletes_its_body_and_keeps_a_failed_deletion()
     group.storage.set_faults(Faults::none()).await;
     ana.retention.retry_pending_operation(operation).await.unwrap();
     assert!(group.storage.status(&body).await.unwrap().is_none());
-    assert!(ana.retention.history.database.operations().await.unwrap().is_empty());
+    assert!(ana.database.operations().await.unwrap().is_empty());
     for device in [&ana, &ben] {
-        device.retention.history.database.close().await.unwrap();
+        device.database.close().await.unwrap();
     }
 }
 
@@ -361,10 +338,10 @@ async fn ben_with_an_unannounced_snapshot(
     let ben = group.device(2).await;
     group.create(&ana).await;
     group.admit(&ana, &ben).await;
-    insert(&ana.retention.history.database, "a", "before the snapshot").await;
+    insert(&ana.database, "a", "before the snapshot").await;
     ana.retention.pass().await.unwrap();
     ben.retention.pass().await.unwrap();
-    let covers = ben.retention.history.database.applied_slot().await.unwrap();
+    let covers = ben.database.applied_slot().await.unwrap();
     let claimed = ObjectPath::slot(group.store, (covers + 1).try_into().unwrap());
     group
         .storage
@@ -375,7 +352,7 @@ async fn ben_with_an_unannounced_snapshot(
         .await;
     assert!(ben.operations.snapshot(coven_merge::Audience::Store).await.is_err());
     group.storage.set_faults(Faults::none()).await;
-    let operation = ben.retention.history.database.operations().await.unwrap()[0].id;
+    let operation = ben.database.operations().await.unwrap()[0].id;
     (group, ana, ben, covers, operation)
 }
 
@@ -388,7 +365,7 @@ fn announcement_by(
         coven_format::sequence::SnapshotAnnouncement {
             snapshot: coven_format::admin::SnapshotId {
                 audience: coven_merge::Audience::Store,
-                device: ben.retention.history.device,
+                device: ben.device,
                 number: 99,
             },
             covers,
@@ -397,7 +374,7 @@ fn announcement_by(
             digest: [7; 32],
         },
         coven_format::sequence::SlotHeader {
-            device: ben.retention.history.device,
+            device: ben.device,
             claim: 99,
             author: ben.identity.member(),
             after: 0,
@@ -418,26 +395,26 @@ async fn an_announcement_counts_only_at_or_above_the_coverage_and_the_latest_res
     let ben = group.device(2).await;
     group.create(&ana).await;
     group.admit(&ana, &ben).await;
-    insert(&ana.retention.history.database, "a", "before the snapshot").await;
+    insert(&ana.database, "a", "before the snapshot").await;
     ana.retention.pass().await.unwrap();
     let announced = ana.operations.snapshot(coven_merge::Audience::Store).await.unwrap();
-    let covers = ana.retention.history.lock().await.history().announcements[&announced].covers;
+    let covers = ana.history.lock().await.history().announcements[&announced].covers;
     let allowed = |history: &coven_sync_objects::history::History, covers: u64| {
         let (announcement, header) = announcement_by(&ben, covers);
         history.announcement_allowed(coven_merge::slot(1_000), &header, &announcement)
     };
-    let history = ana.retention.history.lock().await.history().clone();
+    let history = ana.history.lock().await.history().clone();
     assert!(allowed(&history, covers), "equal coverage counts");
     assert!(allowed(&history, covers + 1));
     assert!(!allowed(&history, covers - 1), "lower coverage does not");
 
     ana.operations.reset(coven_merge::Audience::Store).await.unwrap();
-    let history = ana.retention.history.lock().await.history().clone();
+    let history = ana.history.lock().await.history().clone();
     let entry = history.boundaries.last().unwrap().boundary.entry().get();
     assert!(allowed(&history, entry), "covering the reset's entry counts");
     assert!(!allowed(&history, entry - 1), "covering less than the reset does not");
     for device in [&ana, &ben] {
-        device.retention.history.database.close().await.unwrap();
+        device.database.close().await.unwrap();
     }
 }
 
@@ -451,7 +428,7 @@ async fn of_two_announcements_with_equal_coverage_a_reload_uses_the_later() {
     ben.retention.retry_pending_operation(operation).await.unwrap();
     ben.retention.pass().await.unwrap();
     let (later, bodies) = {
-        let session = ben.retention.history.lock().await;
+        let session = ben.history.lock().await;
         let counted: Vec<_> = session
             .history()
             .announcements
@@ -489,7 +466,7 @@ async fn of_two_announcements_with_equal_coverage_a_reload_uses_the_later() {
     assert!(!read.is_empty());
     assert!(read.iter().all(|path| *path == bodies[1]), "{read:?}");
     for device in [&ana, &ben] {
-        device.retention.history.database.close().await.unwrap();
+        device.database.close().await.unwrap();
     }
 }
 
@@ -512,9 +489,7 @@ async fn a_snapshot_past_the_single_request_limit_goes_up_in_parts() {
     for i in 0..30u32 {
         let title: String =
             (0..4096u32).map(|n| char::from(b'a' + ((n * 7 + i * 13) % 26) as u8)).collect();
-        ana.retention
-            .history
-            .database
+        ana.database
             .write(move |sql| {
                 sql.execute("INSERT INTO notes VALUES(?1,?2)", (i.to_string(), title))?;
                 Ok(())
@@ -527,7 +502,7 @@ async fn a_snapshot_past_the_single_request_limit_goes_up_in_parts() {
     let announced = ana.operations.snapshot(coven_merge::Audience::Store).await.unwrap();
     let trace = ana.storage.request_trace().split_off(before);
     let body = {
-        let session = ana.retention.history.lock().await;
+        let session = ana.history.lock().await;
         coven_sync_objects::snapshot_object::path(
             group.store,
             &session.history().announcements[&announced].snapshot,
@@ -545,13 +520,10 @@ async fn a_snapshot_past_the_single_request_limit_goes_up_in_parts() {
     assert!(trace.contains(&MemoryRequest::Other("finish_upload")), "{trace:?}");
     ben.retention.pass().await.unwrap();
     ben.sequence.reload_from_snapshot().await.unwrap();
-    assert_eq!(
-        rows(&ben.retention.history.database).await,
-        rows(&ana.retention.history.database).await
-    );
-    assert_eq!(rows(&ben.retention.history.database).await.len(), 30);
+    assert_eq!(rows(&ben.database).await, rows(&ana.database).await);
+    assert_eq!(rows(&ben.database).await.len(), 30);
     for device in [&ana, &ben] {
-        device.retention.history.database.close().await.unwrap();
+        device.database.close().await.unwrap();
     }
 }
 
@@ -571,7 +543,7 @@ async fn no_ordinary_snapshot_is_captured_while_a_raise_of_its_audience_waits() 
     let ben = group.device(2).await;
     group.create(&ana).await;
     group.admit(&ana, &ben).await;
-    insert(&ana.retention.history.database, "a", "before the update").await;
+    insert(&ana.database, "a", "before the update").await;
     ana.retention.pass().await.unwrap();
     let journaled = ana
         .operations
@@ -587,10 +559,9 @@ async fn no_ordinary_snapshot_is_captured_while_a_raise_of_its_audience_waits() 
     group.version.store(2, std::sync::atomic::Ordering::SeqCst);
     let ana = group.reopen(ana).await;
     // The store's raise, and her private circle's.
-    assert_eq!(ana.retention.history.database.raise_captures().await.unwrap().len(), 2);
-    let announced = async |ana: &RetentionDevice| {
-        ana.retention.history.lock().await.history().announcements.len()
-    };
+    assert_eq!(ana.database.raise_captures().await.unwrap().len(), 2);
+    let announced =
+        async |ana: &RetentionDevice| ana.history.lock().await.history().announcements.len();
     let before = announced(&ana).await;
 
     let explicit = ana.operations.snapshot(coven_merge::Audience::Store).await;
@@ -614,19 +585,11 @@ async fn no_ordinary_snapshot_is_captured_while_a_raise_of_its_audience_waits() 
         "{reset:?}"
     );
     ana.retention.pass().await.unwrap();
-    assert!(ana
-        .retention
-        .history
-        .database
-        .operations()
-        .await
-        .unwrap()
-        .iter()
-        .all(|record| record.id != journaled));
+    assert!(ana.database.operations().await.unwrap().iter().all(|record| record.id != journaled));
     assert_eq!(announced(&ana).await, before);
-    assert!(ana.retention.history.database.store_state().await.unwrap().schema.is_empty());
+    assert!(ana.database.store_state().await.unwrap().schema.is_empty());
     for device in [&ana, &ben] {
-        device.retention.history.database.close().await.unwrap();
+        device.database.close().await.unwrap();
     }
 }
 
@@ -645,13 +608,13 @@ async fn an_announcement_counts_only_at_a_breaking_version_its_audience_reached(
     let ben = group.device(2).await;
     group.create(&ana).await;
     group.admit(&ana, &ben).await;
-    insert(&ana.retention.history.database, "a", "before the raise").await;
+    insert(&ana.database, "a", "before the raise").await;
     ana.retention.pass().await.unwrap();
     let before = ana.operations.snapshot(coven_merge::Audience::Store).await.unwrap();
     let allowed =
         async |ana: &RetentionDevice, ben: &RetentionDevice, breaking_version, purpose| {
-            let history = ana.retention.history.lock().await.history().clone();
-            let covers = ana.retention.history.database.applied_slot().await.unwrap();
+            let history = ana.history.lock().await.history().clone();
+            let covers = ana.database.applied_slot().await.unwrap();
             let (announcement, header) = announcement_by(ben, covers);
             let announcement = coven_format::sequence::SnapshotAnnouncement {
                 breaking_version,
@@ -660,7 +623,7 @@ async fn an_announcement_counts_only_at_a_breaking_version_its_audience_reached(
             };
             history.announcement_allowed(coven_merge::slot(1_000), &header, &announcement)
         };
-    let history = ana.retention.history.lock().await.history().clone();
+    let history = ana.history.lock().await.history().clone();
     assert_eq!(history.announcements[&before].breaking_version, 0);
     assert!(allowed(&ana, &ben, 0, Purpose::Ordinary).await);
     assert!(!allowed(&ana, &ben, 2, Purpose::Ordinary).await, "no raise yet");
@@ -673,16 +636,16 @@ async fn an_announcement_counts_only_at_a_breaking_version_its_audience_reached(
     ana.retention.pass().await.unwrap();
     ana.retention.pass().await.unwrap();
     ben.retention.pass().await.unwrap();
-    let state = ana.retention.history.database.store_state().await.unwrap();
+    let state = ana.database.store_state().await.unwrap();
     assert_eq!(state.schema[&coven_merge::Audience::Store].number, 2);
     assert!(allowed(&ana, &ben, 2, Purpose::Ordinary).await);
     assert!(!allowed(&ana, &ben, 3, Purpose::Ordinary).await);
     assert!(!allowed(&ana, &ben, 3, Purpose::Reset).await);
     let after = ana.operations.snapshot(coven_merge::Audience::Store).await.unwrap();
-    let history = ana.retention.history.lock().await.history().clone();
+    let history = ana.history.lock().await.history().clone();
     assert_eq!(history.announcements[&after].breaking_version, 2);
     for device in [&ana, &ben] {
-        device.retention.history.database.close().await.unwrap();
+        device.database.close().await.unwrap();
     }
 }
 
@@ -702,15 +665,15 @@ async fn a_circle_made_after_its_makers_migration_counts_snapshots_at_its_base()
     let ana = group.reopen(ana).await;
     ana.retention.pass().await.unwrap();
     ana.retention.pass().await.unwrap();
-    let state = ana.retention.history.database.store_state().await.unwrap();
+    let state = ana.database.store_state().await.unwrap();
     assert_eq!(state.schema[&coven_merge::Audience::Store].number, 2);
     let garden = ana.operations.create_circle("Garden").await.unwrap();
     let announced = ana.operations.snapshot(coven_merge::Audience::Circle(garden)).await.unwrap();
-    let history = ana.retention.history.lock().await.history().clone();
+    let history = ana.history.lock().await.history().clone();
     assert_eq!(history.announcements[&announced].breaking_version, 2);
     assert!(!history.state.schema.contains_key(&coven_merge::Audience::Circle(garden)));
     for device in [&ana, &ben] {
-        device.retention.history.database.close().await.unwrap();
+        device.database.close().await.unwrap();
     }
 }
 
@@ -741,7 +704,7 @@ async fn only_a_raise_is_taken_of_an_audience_not_raised_to_the_devices_migratio
         .unwrap();
     ben.retention.pass().await.unwrap();
     ben.retention.pass().await.unwrap();
-    let state = ben.retention.history.database.store_state().await.unwrap();
+    let state = ben.database.store_state().await.unwrap();
     assert_eq!(state.schema[&coven_merge::Audience::Store].number, 2);
     assert!(!state.schema.contains_key(&coven_merge::Audience::Circle(garden)));
     assert!(state.reads_circle(garden, &ben.identity.member()));
@@ -753,7 +716,7 @@ async fn only_a_raise_is_taken_of_an_audience_not_raised_to_the_devices_migratio
         ben.storage.request_trace().into_iter().any(|request| {
             matches!(request, coven_storage::test_utils::MemoryRequest::Create(path)
             if path.snapshot_id().is_some_and(|snapshot| {
-                snapshot.device == ben.retention.history.device && snapshot.audience == audience
+                snapshot.device == ben.device && snapshot.audience == audience
             }))
         })
     };
@@ -761,7 +724,7 @@ async fn only_a_raise_is_taken_of_an_audience_not_raised_to_the_devices_migratio
     // Garden is not raised to his migration when the pass starts: the
     // snapshot he uploads is the raise his rebuild of it makes, not an
     // ordinary one.
-    let history = ben.retention.history.lock().await.history().clone();
+    let history = ben.history.lock().await.history().clone();
     let garden_announcements: Vec<_> = history
         .announcements
         .values()
@@ -776,7 +739,7 @@ async fn only_a_raise_is_taken_of_an_audience_not_raised_to_the_devices_migratio
         "{garden_announcements:?}"
     );
     for device in [&ana, &ben] {
-        device.retention.history.database.close().await.unwrap();
+        device.database.close().await.unwrap();
     }
 }
 
@@ -794,12 +757,11 @@ async fn a_snapshot_changed_on_the_way_is_read_again_not_refused() {
         let ben = group.device(2).await;
         group.create(&ana).await;
         group.admit(&ana, &ben).await;
-        insert(&ana.retention.history.database, "a", "in the snapshot").await;
+        insert(&ana.database, "a", "in the snapshot").await;
         ana.retention.pass().await.unwrap();
         let slot = ana.operations.snapshot(coven_merge::Audience::Store).await.unwrap();
         ben.retention.pass().await.unwrap();
-        let snapshot =
-            ben.retention.history.lock().await.history().announcements[&slot].snapshot.clone();
+        let snapshot = ben.history.lock().await.history().announcements[&slot].snapshot.clone();
         let path = coven_sync_objects::snapshot_object::path(group.store, &snapshot).unwrap();
         let size = group.storage.status(&path).await.unwrap().unwrap().size;
         // Whatever of the prefix Ben's pass kept goes, so the reload reads it.
@@ -827,9 +789,9 @@ async fn a_snapshot_changed_on_the_way_is_read_again_not_refused() {
             "{pending:?}"
         );
         ben.sequence.reload_from_snapshot().await.unwrap();
-        assert_eq!(rows(&ben.retention.history.database).await.len(), 1);
+        assert_eq!(rows(&ben.database).await.len(), 1);
         for device in [&ana, &ben] {
-            device.retention.history.database.close().await.unwrap();
+            device.database.close().await.unwrap();
         }
     }
 }

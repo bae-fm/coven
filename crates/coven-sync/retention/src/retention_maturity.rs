@@ -23,7 +23,7 @@ impl Retention {
     }
 
     pub(crate) fn past_grace(&self, object: &StoredObject) -> bool {
-        let Ok(now) = self.history.clock.now().duration_since(UNIX_EPOCH) else {
+        let Ok(now) = self.clock.now().duration_since(UNIX_EPOCH) else {
             return false;
         };
         object

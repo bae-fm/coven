@@ -1,7 +1,7 @@
 //! Key copies sent beside an operation's entry, in an admission's slot and on
 //! their own (§12.1, §13.2).
 
-use crate::{sequence_operations::Request, Operations};
+use crate::{operations_facet::sequence_operations::Request, Operations};
 use coven_crypto::{MemberIdentity, StoreKeyring};
 use coven_format::{
     admin::StoreChange,
@@ -86,9 +86,9 @@ impl Operations {
         &self,
         (change, own): (StoreChange, CopyBox),
     ) -> Result<(), SyncError> {
-        self.submit(crate::sequence_operations::Request::Admission(ApprovedAdmission::new(
-            change, own,
-        )))
+        self.submit(crate::operations_facet::sequence_operations::Request::Admission(
+            ApprovedAdmission::new(change, own),
+        ))
         .await
         .map(drop)
     }

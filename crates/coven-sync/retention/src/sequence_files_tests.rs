@@ -28,7 +28,7 @@ async fn scan(
     completes: bool,
 ) {
     use coven_storage::{test_utils::Faults, StorageFailure};
-    let history = ana.retention.history.lock().await.history().clone();
+    let history = ana.history.lock().await.history().clone();
     let scans = ana.retention.uploader_scans(&history, &[uploader].into(), listing).await.unwrap();
     let attempted = !scans.is_empty();
     ana.storage
@@ -66,8 +66,7 @@ async fn scan_paths(
 #[tokio::test]
 async fn a_removed_uploader_is_listed_once_at_its_removal() {
     let (group, ana, ben) = removed_fixture().await;
-    let prefix =
-        coven_storage::ObjectPrefix::device_files(group.store, ben.retention.history.device);
+    let prefix = coven_storage::ObjectPrefix::device_files(group.store, ben.device);
     let listings = || {
         ana.storage
             .request_trace()
@@ -79,7 +78,7 @@ async fn a_removed_uploader_is_listed_once_at_its_removal() {
             .count()
     };
     ana.retention.pass().await.unwrap();
-    assert!(ana.database().file_scan(ben.retention.history.device).await.unwrap().is_some());
+    assert!(ana.database().file_scan(ben.device).await.unwrap().is_some());
     assert_eq!(listings(), 1);
     ana.retention.pass().await.unwrap();
     assert_eq!(listings(), 1);
@@ -123,7 +122,7 @@ async fn io_differential_file_scan() {
                     .create(
                         &ObjectPath::file(
                             group.store,
-                            ben.retention.history.device,
+                            ben.device,
                             coven_foundation::id_source::ObjectId(uuid::Uuid::from_u128(
                                 file.as_u64().unwrap().into(),
                             )),
@@ -134,12 +133,12 @@ async fn io_differential_file_scan() {
                     .unwrap();
             } else if let Some(completes) = event.get("pass") {
                 let completes = completes.as_bool().unwrap();
-                scan(&ana, ben.retention.history.device, super::Listing::AtStop, completes).await;
+                scan(&ana, ben.device, super::Listing::AtStop, completes).await;
             } else {
                 let completes = event["clean_up"].as_bool().unwrap();
-                scan(&ana, ben.retention.history.device, super::Listing::Every, completes).await;
+                scan(&ana, ben.device, super::Listing::Every, completes).await;
             }
-            observed.push(scan_paths(&ana, ben.retention.history.device).await);
+            observed.push(scan_paths(&ana, ben.device).await);
         }
         inputs.push(json!({"check":"file_scan","events":events}));
         actual.push(json!(observed));
@@ -312,7 +311,7 @@ async fn a_pass_sends_its_writes_while_their_file_upload_is_held() {
     let (resume, held) = tokio::sync::oneshot::channel();
     ana.storage
         .hold_next_creation(
-            coven_storage::ObjectPrefix::device_files(group.store, ana.retention.history.device),
+            coven_storage::ObjectPrefix::device_files(group.store, ana.device),
             started,
             held,
         )
@@ -569,7 +568,7 @@ async fn file_deletion_reads_the_snapshots_the_floor_names_and_lists_no_snapshot
     let (group, ana, object) = ana_with_an_unreferenced_stored_file().await;
     let snapshots = coven_storage::ObjectPrefix::snapshots(group.store);
     let announced = {
-        let session = ana.retention.history.lock().await;
+        let session = ana.history.lock().await;
         let (_, announcement) = session.history().announcements.last_key_value().unwrap();
         coven_sync_objects::snapshot_object::path(group.store, &announcement.snapshot).unwrap()
     };
@@ -610,7 +609,7 @@ async fn removing_a_member_lists_the_folder_of_each_of_their_devices() {
     for (n, device) in [&ben, &laptop].into_iter().enumerate() {
         let orphan = ObjectPath::file(
             group.store,
-            device.retention.history.device,
+            device.device,
             ObjectId(uuid::Uuid::from_u128(n as u128 + 100)),
         );
         group.storage.create(&orphan, b"never named").await.unwrap();
@@ -654,7 +653,7 @@ async fn unreadable_evidence_keeps_a_file_and_an_unchanged_pass_reads_it_no_more
         .clock
         .set(std::time::UNIX_EPOCH + coven_sync_base::GRACE + std::time::Duration::from_secs(1));
     let gifts_body = {
-        let session = ana.retention.history.lock().await;
+        let session = ana.history.lock().await;
         coven_sync_objects::snapshot_object::path(
             group.store,
             &session.history().announcements[&announced].snapshot,
@@ -939,6 +938,6 @@ async fn announced_body(
     device: &RetentionDevice,
     slot: coven_merge::Slot,
 ) -> ObjectPath {
-    let id = device.retention.history.lock().await.history().announcements[&slot].snapshot.clone();
+    let id = device.history.lock().await.history().announcements[&slot].snapshot.clone();
     coven_sync_objects::snapshot_object::path(group.store, &id).unwrap()
 }

@@ -50,7 +50,7 @@ impl Invites {
             .history()
             .invite_shares
             .get(&work.id)
-            .is_some_and(|share| !share.ended && share.device == self.history.device);
+            .is_some_and(|share| !share.ended && share.device == self.device);
         if !open {
             return Ok(None);
         }

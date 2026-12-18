@@ -19,8 +19,7 @@ async fn close(devices: &[&Device]) {
 
 /// Ana creates an invite for `name` with a key of their own.
 async fn s3_invite(ana: &Device, name: &str) {
-    ana.sync
-        .invites()
+    ana.invites()
         .create_invite(
             coven_format::admin::MemberRole::Member,
             coven_sync::InviteAccess::S3AccessKey {

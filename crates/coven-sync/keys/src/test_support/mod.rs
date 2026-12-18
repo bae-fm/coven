@@ -16,7 +16,9 @@ use coven_sync_base::{SequenceStatus, SyncError};
 use coven_sync_files::Files;
 use coven_sync_history::Session;
 use coven_sync_operations::Operations;
+use coven_sync_sequence::test_support::Dependencies;
 use coven_sync_sequence::test_support::{SequenceDevice, SequenceGroup};
+use coven_sync_sequence::Sequence;
 use std::sync::Arc;
 
 impl Keys {
@@ -68,8 +70,25 @@ impl std::ops::DerefMut for KeysGroup {
     }
 }
 
+/// The keys facet over `sequence` and `operations`, which `dependencies`
+/// opened.
+pub fn keys(dependencies: &Dependencies, sequence: Sequence, operations: Operations) -> Keys {
+    Keys::new(
+        dependencies.history.clone(),
+        sequence,
+        operations,
+        dependencies.database.clone(),
+        dependencies.storage.clone(),
+        dependencies.member.clone(),
+        dependencies.state.clone(),
+        dependencies.ids.clone(),
+        dependencies.waits.clone(),
+    )
+}
+
 /// One installation of a [`KeysGroup`].
 pub struct KeysDevice {
+    pub dependencies: Dependencies,
     pub _temp: tempfile::TempDir,
     pub keys: Keys,
     pub storage: MemoryStorage,
@@ -77,16 +96,26 @@ pub struct KeysDevice {
     pub work: coven_database::test_utils::WorkCounter,
 }
 
+impl std::ops::Deref for KeysDevice {
+    type Target = Dependencies;
+
+    fn deref(&self) -> &Dependencies {
+        &self.dependencies
+    }
+}
+
 impl KeysDevice {
     fn over(device: SequenceDevice) -> Self {
-        let SequenceDevice { _temp, sequence, storage, identity, work } = device;
-        let operations = Operations::new(sequence.history.clone(), sequence.clone());
-        let keys = Keys::new(sequence.history.clone(), sequence, operations);
-        Self { _temp, keys, storage, identity, work }
+        let SequenceDevice { dependencies, _temp, sequence, storage, identity, work } = device;
+        let operations =
+            coven_sync_operations::test_support::operations(&dependencies, sequence.clone());
+        let keys = keys(&dependencies, sequence, operations);
+        Self { _temp, dependencies, keys, storage, identity, work }
     }
 
     fn into_sequence(self) -> SequenceDevice {
         SequenceDevice {
+            dependencies: self.dependencies,
             _temp: self._temp,
             sequence: self.keys.sequence,
             storage: self.storage,
@@ -97,12 +126,12 @@ impl KeysDevice {
 
     /// This installation's database.
     pub fn database(&self) -> &StoreDatabase {
-        &self.keys.history.database
+        &self.database
     }
 
     /// This installation's files.
     pub fn files(&self) -> &Files {
-        &self.keys.history.files
+        &self.files
     }
 
     /// `SequenceSync::pass` through the keys part and the parts below it.
@@ -139,7 +168,7 @@ impl KeysDevice {
     /// The person's restore codes, over this installation's custody and
     /// `keychain`, and the person's entries they keep.
     pub fn restore_codes(&self, keychain: Arc<Keychain>) -> (RestoreCodes, Arc<PersonEntries>) {
-        restore_codes(&self.keys.history, &self.storage, keychain)
+        restore_codes(self, &self.storage, keychain)
     }
 }
 
@@ -201,7 +230,7 @@ impl KeysGroup {
         coven_sync_operations::test_support::admit_as_admin(
             self,
             &ana.keys.operations,
-            &ben.keys.history,
+            ben,
             &ben.identity,
         )
         .await;
@@ -218,37 +247,34 @@ pub fn admission(
     access: coven_format::MemberAccess,
     name: &str,
 ) -> (StoreChange, coven_format::sealed_key::CopyBox) {
-    coven_sync_sequence::test_support::admission(
-        &device.keys.history,
-        &device.identity,
-        role,
-        access,
-        name,
-    )
+    coven_sync_sequence::test_support::admission(device, &device.identity, role, access, name)
 }
 
-/// The person's restore codes, over `history`'s custody and `keychain`, and
+/// The person's restore codes, over `opened`'s custody and `keychain`, and
 /// the person's entries they keep. `storage` is the provider the installation
 /// reaches.
 pub fn restore_codes(
-    history: &coven_sync_history::SequenceHistory,
+    opened: &coven_sync_sequence::test_support::Dependencies,
     storage: &coven_storage::test_utils::MemoryStorage,
     keychain: Arc<coven_crypto::custody::Keychain>,
 ) -> (crate::RestoreCodes, Arc<coven_crypto::custody::PersonEntries>) {
-    let store =
-        Arc::new(coven_crypto::custody::StoreKeychain::new(keychain.clone(), history.store()));
-    let person = Arc::new(coven_crypto::custody::PersonEntries::new(keychain, history.store()));
-    coven_storage::record_config(&history.directory, &coven_storage::Storage::config(storage))
+    let store = Arc::new(coven_crypto::custody::StoreKeychain::new(
+        keychain.clone(),
+        opened.history.store(),
+    ));
+    let person =
+        Arc::new(coven_crypto::custody::PersonEntries::new(keychain, opened.history.store()));
+    coven_storage::record_config(&opened.directory, &coven_storage::Storage::config(storage))
         .unwrap();
     (
         crate::RestoreCodes::new(
-            history.directory.clone(),
-            history.database.clone(),
-            history.member.clone(),
+            opened.directory.clone(),
+            opened.database.clone(),
+            opened.member.clone(),
             Arc::new(crate::DeviceCredentials::new(
                 store,
                 person.clone(),
-                history.directory.clone(),
+                opened.directory.clone(),
                 None,
             )),
         ),

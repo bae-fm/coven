@@ -1,7 +1,7 @@
 //! One journal owns validation, prerequisite artifacts, claims and undo.
 
 use crate::{
-    snapshot_capture::{Capture, SnapshotArtifact, SnapshotRequest},
+    operations_facet::snapshot_capture::{Capture, SnapshotArtifact, SnapshotRequest},
     Operations,
 };
 use coven_crypto::{MemberIdentity, StoreKeyring};
@@ -34,7 +34,7 @@ pub enum Request {
     /// A snapshot of an audience.
     Snapshot(SnapshotRequest),
     /// The preparation of a key.
-    Key(crate::key_preparation::KeyPreparation),
+    Key(crate::operations_facet::key_preparation::KeyPreparation),
     /// One key copy this device's member owes a current member (§12.1).
     Copy(#[serde(with = "route")] KeyCopyPrefix),
 }
@@ -192,11 +192,8 @@ impl Operations {
         let owner = self.clone();
         let settling = async move {
             let mut session = owner.history.lock().await;
-            let member = owner
-                .history
-                .member
-                .read()?
-                .ok_or(coven_storage::StorageFailure::MemberKeysMissing)?;
+            let member =
+                owner.member.read()?.ok_or(coven_storage::StorageFailure::MemberKeysMissing)?;
             let mut ring = owner.sequence.ring(&mut session, &member).await?;
             owner.sequence.read_forward(&mut session, &mut ring, &member).await?;
             owner.sequence.settle_open(&mut session, &mut ring, &member).await?;
@@ -204,7 +201,7 @@ impl Operations {
         };
         coven_foundation::task::spawn_completing(
             "settle operations",
-            self.history.database.bugs().clone(),
+            self.database.bugs().clone(),
             settling,
         )
         .await?
@@ -218,11 +215,8 @@ impl Operations {
         let owner = self.clone();
         let publishing = async move {
             let mut session = owner.history.lock().await;
-            let member = owner
-                .history
-                .member
-                .read()?
-                .ok_or(coven_storage::StorageFailure::MemberKeysMissing)?;
+            let member =
+                owner.member.read()?.ok_or(coven_storage::StorageFailure::MemberKeysMissing)?;
             let mut ring = owner.sequence.ring(&mut session, &member).await?;
             owner.sequence.read_forward(&mut session, &mut ring, &member).await?;
             owner.sequence.settle_open(&mut session, &mut ring, &member).await?;
@@ -243,7 +237,7 @@ impl Operations {
         };
         coven_foundation::task::spawn_completing(
             "publish a store's creation",
-            self.history.database.bugs().clone(),
+            self.database.bugs().clone(),
             publishing,
         )
         .await?
@@ -285,17 +279,14 @@ impl Operations {
         .map(drop)
     }
 
-    pub(super) async fn submit(&self, request: Request) -> Result<Option<Slot>, SyncError> {
+    pub(crate) async fn submit(&self, request: Request) -> Result<Option<Slot>, SyncError> {
         let owner = self.clone();
         // The owned task survives cancellation of the app's waiter, including
         // requests that the provider cannot cancel once sent.
         let submitting = async move {
             let mut session = owner.history.lock().await;
-            let member = owner
-                .history
-                .member
-                .read()?
-                .ok_or(coven_storage::StorageFailure::MemberKeysMissing)?;
+            let member =
+                owner.member.read()?.ok_or(coven_storage::StorageFailure::MemberKeysMissing)?;
             let mut ring = owner.sequence.ring(&mut session, &member).await?;
             owner.sequence.read_forward(&mut session, &mut ring, &member).await?;
             owner.sequence.settle_open(&mut session, &mut ring, &member).await?;
@@ -308,8 +299,7 @@ impl Operations {
                 )?;
                 // A registration journaled before a restart has just ended:
                 // landed, this device is registered and needs no other.
-                if session.history().state.device_acts_for(&owner.history.device, &member.member())
-                {
+                if session.history().state.device_acts_for(&owner.device, &member.member()) {
                     return Ok(None);
                 }
             }
@@ -338,7 +328,7 @@ impl Operations {
         };
         coven_foundation::task::spawn_completing(
             "submit an operation",
-            self.history.database.bugs().clone(),
+            self.database.bugs().clone(),
             submitting,
         )
         .await?
@@ -354,7 +344,7 @@ impl Operations {
             request,
             progress: OperationProgress::Running(OperationStep::Preparing),
         };
-        Ok(self.history.database.start_operation(work.journaled(started_by)?).await?)
+        Ok(self.database.start_operation(work.journaled(started_by)?).await?)
     }
 
     /// Journal `request` as coven's own work and run it.
@@ -379,12 +369,7 @@ impl Operations {
         member: &MemberIdentity,
         claim: u64,
     ) -> SlotHeader {
-        SlotHeader {
-            device: self.history.device,
-            claim,
-            author: member.member(),
-            after: session.through(),
-        }
+        SlotHeader { device: self.device, claim, author: member.member(), after: session.through() }
     }
 
     /// Whether `request` still has work to claim, or the applied history's
@@ -437,9 +422,7 @@ impl Operations {
         }
         let state = &session.history().state;
         let author = member.member();
-        if state.active_member(&author).is_none()
-            || !state.device_acts_for(&self.history.device, &author)
-        {
+        if state.active_member(&author).is_none() || !state.device_acts_for(&self.device, &author) {
             return Err(OperationRejection::NotAllowed);
         }
         // A snapshot of a gone circle meets a gone target, as every
@@ -471,7 +454,7 @@ impl Operations {
         &self,
         carries: impl Fn(&Request) -> bool,
     ) -> Result<Option<OperationId>, SyncError> {
-        for record in self.history.database.operations().await? {
+        for record in self.database.operations().await? {
             if record.kind == operation_kind::SEQUENCE
                 && carries(&serde_json::from_slice::<SequenceOperation>(&record.data)?.request)
             {
@@ -493,7 +476,7 @@ impl Operations {
         match result {
             Ok(()) => Ok(()),
             Err(error) => {
-                self.history.state.check()?;
+                self.state.check()?;
                 if self.journaled(carries).await?.is_some() {
                     Ok(())
                 } else {
@@ -510,8 +493,8 @@ impl Operations {
         ring: &mut StoreKeyring,
         member: &MemberIdentity,
     ) -> Result<(), SyncError> {
-        let records = self.history.database.operations().await?;
-        self.history.waits.retain_operations(&records.iter().map(|r| r.id).collect());
+        let records = self.database.operations().await?;
+        self.waits.retain_operations(&records.iter().map(|r| r.id).collect());
         for record in records {
             if record.kind == operation_kind::SEQUENCE
                 && !parent_owned(&record)
@@ -534,19 +517,19 @@ impl Operations {
         member: &MemberIdentity,
         id: OperationId,
     ) -> Result<EntryOutcome, SyncError> {
-        let record = self.history.database.operation(id).await?.ok_or(SyncError::NotPending(id))?;
+        let record = self.database.operation(id).await?.ok_or(SyncError::NotPending(id))?;
         if parent_owned(&record) {
             // The parent records the failure and owns its retry scope (§11.4).
             return self.advance_administration(session, ring, member, id).await;
         }
-        let scope = self.history.waits.begin_attempt(id);
+        let scope = self.waits.begin_attempt(id);
         let result = coven_database::in_commit_scope(
             scope,
             self.advance_administration(session, ring, member, id),
         )
         .await;
         if let Err(error) = &result {
-            if let Some(record) = self.history.database.operation(id).await? {
+            if let Some(record) = self.database.operation(id).await? {
                 let work: SequenceOperation = serde_json::from_slice(&record.data)?;
                 self.history
                     .record_operation_error(
@@ -558,7 +541,7 @@ impl Operations {
                     .await?;
             }
         } else {
-            self.history.waits.operation_advanced(id);
+            self.waits.operation_advanced(id);
         }
         result
     }
@@ -572,7 +555,6 @@ impl Operations {
     ) -> Result<EntryOutcome, SyncError> {
         loop {
             let record = self
-                .history
                 .database
                 .operation(id)
                 .await?
@@ -607,7 +589,7 @@ impl Operations {
                 self.prepare_audience_key(session, ring, member, &record, target).await?;
                 continue;
             }
-            if let Some(claim) = self.history.database.current_claim().await? {
+            if let Some(claim) = self.database.current_claim().await? {
                 if claim.work != ClaimWork::Operation(id) {
                     return Err(coven_database::DbError::ClaimPending.into());
                 }
@@ -635,8 +617,7 @@ impl Operations {
                             }
                             _ => unreachable!("a publication step owns each claim"),
                         };
-                        self.history
-                            .database
+                        self.database
                             .finish_claim(Some(
                                 SequenceOperation {
                                     request,
@@ -705,8 +686,7 @@ impl Operations {
                 Ok(false) => {
                     self.abandon_settled_claim(id).await?;
                     self.undo_step(&step).await?;
-                    self.history
-                        .database
+                    self.database
                         .advance_operation(
                             SequenceOperation {
                                 request,
@@ -718,8 +698,7 @@ impl Operations {
                     continue;
                 }
                 Err(reason) => {
-                    self.history
-                        .database
+                    self.database
                         .advance_operation(
                             SequenceOperation {
                                 request,
@@ -748,11 +727,11 @@ impl Operations {
                         }
                     }
                     Request::Snapshot(request) => {
-                        let number = self.history.database.reserve_snapshot_number().await?.get();
+                        let number = self.database.reserve_snapshot_number().await?.get();
                         OperationStep::Capturing(Capture {
                             id: coven_format::admin::SnapshotId {
                                 audience: request.audience.clone(),
-                                device: self.history.device,
+                                device: self.device,
                                 number,
                             },
                             purpose: request.purpose,
@@ -765,8 +744,7 @@ impl Operations {
                         })
                     }
                 };
-                self.history
-                    .database
+                self.database
                     .advance_operation(
                         SequenceOperation { request, progress: OperationProgress::Running(step) }
                             .update(&record)?,
@@ -802,12 +780,11 @@ impl Operations {
                     let update = SequenceOperation { request, progress }.update(&record)?;
                     match captured {
                         Some((name, size)) => {
-                            self.history
-                                .database
+                            self.database
                                 .advance_operation_counting_capture(update, name, size)
                                 .await?
                         }
-                        None => self.history.database.advance_operation(update).await?,
+                        None => self.database.advance_operation(update).await?,
                     }
                 }
                 OperationStep::Uploading(artifact) => {
@@ -820,8 +797,7 @@ impl Operations {
                     // No activation has landed. Its counted announcement
                     // remains history while its unusable body is reclaimed.
                     self.undo_step(&step).await?;
-                    self.history
-                        .database
+                    self.database
                         .advance_operation(
                             SequenceOperation {
                                 request,
@@ -850,7 +826,7 @@ impl Operations {
     ) -> Result<EntryOutcome, SyncError> {
         if !parent_owned(record) {
             let listed = kind.listed_outcome(outcome.clone())?;
-            self.history.database.finish_operation_with_outcome(record.id, listed).await?;
+            self.database.finish_operation_with_outcome(record.id, listed).await?;
         }
         Ok(outcome)
     }

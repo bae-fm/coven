@@ -17,14 +17,14 @@ async fn compare_rotation(
     audience: Audience,
 ) -> coven_sync_base::test_support::LeanCase {
     let (before, through) = {
-        let session = ana.keys.history.lock().await;
+        let session = ana.history.lock().await;
         (session.history().clone(), session.through())
     };
-    let old_ring = ana.keys.history.keys.read().unwrap().unwrap();
+    let old_ring = ana.dependencies.keys.read().unwrap().unwrap();
     let outer = before.metadata_key(&old_ring).unwrap();
     ana.keys.rotate_key(audience.clone()).await.unwrap();
-    let ring = ana.keys.history.keys.read().unwrap().unwrap();
-    let session = ana.keys.history.lock().await;
+    let ring = ana.dependencies.keys.read().unwrap().unwrap();
+    let session = ana.history.lock().await;
     let after = &session.history();
     let introduced = after.introductions.last().unwrap();
     assert_eq!(introduced.audience, audience);
@@ -51,7 +51,7 @@ async fn compare_rotation(
         "through":session.through(), "after":projection.result(after, &ring, ana.identity.member())});
     let case = coven_sync_base::test_support::LeanCase::new(input, expected.clone());
 
-    let originals = ana.keys.history.database.original_slots().await.unwrap();
+    let originals = ana.database.original_slots().await.unwrap();
     for original in originals.iter().filter(|o| o.slot.get() > through) {
         let bounded = BoundedSlot::decode(&original.object).unwrap();
         assert_eq!(bounded.prefix.key, outer, "rotation never needs an unheld outer key");
@@ -112,8 +112,8 @@ async fn sequence_rotation_matches_lean() {
         .await
         .unwrap();
     {
-        let session = ana.keys.history.lock().await;
-        let ring = ana.keys.history.keys.read().unwrap().unwrap();
+        let session = ana.history.lock().await;
+        let ring = ana.dependencies.keys.read().unwrap().unwrap();
         let key = session.history().metadata_key(&ring).unwrap();
         assert!(session.history().exposed(&Audience::Store, key));
         assert!(matches!(
@@ -125,7 +125,7 @@ async fn sequence_rotation_matches_lean() {
     // Device removal leaves Carol's shared sealing credential current.
     ana.keys
         .operations
-        .administer(StoreChange::RemoveDevice { device: carol.keys.history.device })
+        .administer(StoreChange::RemoveDevice { device: carol.device })
         .await
         .unwrap();
     let mut cases = Vec::new();
@@ -143,7 +143,7 @@ async fn sequence_rotation_matches_lean() {
     }
     coven_sync_base::test_support::assert_lean_agrees(cases);
     for device in [&ana, &ben, &carol] {
-        device.keys.history.database.close().await.unwrap();
+        device.database.close().await.unwrap();
     }
 }
 
@@ -153,8 +153,8 @@ async fn rotation_does_not_need_preceding_circle_material() {
     let ana = group.device(1).await;
     group.create(&ana).await;
     let circle = ana.create_circle("Circle").await.unwrap();
-    let mut session = ana.keys.history.lock().await;
-    let held = ana.keys.history.keys.read().unwrap().unwrap();
+    let mut session = ana.history.lock().await;
+    let held = ana.dependencies.keys.read().unwrap().unwrap();
     let outer = session.history().metadata_key(&held).unwrap();
     let mut ring = StoreKeyring::new(held.store_key(outer).unwrap().clone());
     assert_eq!(ring.circle_key_ids(circle).count(), 0);
@@ -165,7 +165,7 @@ async fn rotation_does_not_need_preceding_circle_material() {
             &ana.identity,
             KeyPreparation::Rotation {
                 audience: Audience::Circle(circle),
-                key: KeyId(ana.keys.history.ids.new_id()),
+                key: KeyId(ana.ids.new_id()),
             },
         )
         .await
@@ -174,7 +174,7 @@ async fn rotation_does_not_need_preceding_circle_material() {
     assert_eq!(intro.audience, Audience::Circle(circle));
     assert!(session.history().accepted(&ring, &intro.audience, intro.key));
     drop(session);
-    ana.keys.history.database.close().await.unwrap();
+    ana.database.close().await.unwrap();
 }
 
 #[tokio::test]
@@ -187,12 +187,12 @@ async fn audience_keys_never_enter_database_files() {
     for audience in [Audience::Circle(circle), Audience::Store] {
         ana.keys.rotate_key(audience).await.unwrap();
     }
-    let held = ana.keys.history.keys.read().unwrap().unwrap();
+    let held = ana.dependencies.keys.read().unwrap().unwrap();
     assert_database_has_no_keys(&ana, &held, circle);
     let ana = group.reopen(ana).await;
     ana.pass().await.unwrap();
     assert_eq!(
-        ana.keys.history.keys.read().unwrap().unwrap().to_secret_bytes().as_bytes(),
+        ana.dependencies.keys.read().unwrap().unwrap().to_secret_bytes().as_bytes(),
         held.to_secret_bytes().as_bytes()
     );
     assert_database_has_no_keys(&ana, &held, circle);
@@ -212,7 +212,7 @@ fn assert_database_has_no_keys(ana: &KeysDevice, ring: &StoreKeyring, circle: Ci
             encoded.as_bytes()[offset..offset + 32].to_vec()
         })
         .collect();
-    let path = ana.keys.history.directory.database_path();
+    let path = ana.directory.database_path();
     let mut scanned = Vec::new();
     for entry in std::fs::read_dir(path.parent().unwrap()).unwrap() {
         let entry = entry.unwrap();
@@ -254,17 +254,17 @@ async fn resume_key_generation(saved: bool) -> serde_json::Value {
         .unwrap();
     let kept = coven_crypto::CircleKey::from_bytes(circle, key, [29; 32]);
     if saved {
-        let mut ring = ana.keys.history.keys.read().unwrap().unwrap();
+        let mut ring = ana.dependencies.keys.read().unwrap().unwrap();
         ring.insert_circle_key(kept.clone()).unwrap();
-        ana.keys.history.keys.persist(&ring).unwrap();
+        ana.dependencies.keys.persist(&ring).unwrap();
     }
     let ana = group.reopen(ana).await;
     ana.pass().await.unwrap();
     assert!(ana.database().operation(record).await.unwrap().is_none());
-    let ring = ana.keys.history.keys.read().unwrap().unwrap();
+    let ring = ana.dependencies.keys.read().unwrap().unwrap();
     let hash = ring.circle_key(circle, key).unwrap().hash();
     assert_eq!(hash == kept.hash(), saved, "a restart must reuse saved material");
-    let session = ana.keys.history.lock().await;
+    let session = ana.history.lock().await;
     let introduction = session.history().introductions.last().unwrap();
     assert_eq!(introduction.key, key);
     assert_eq!(introduction.audience, Audience::Circle(circle));
@@ -332,7 +332,7 @@ async fn a_device_with_no_usable_key_rotates_before_sending() {
         }
     }
     let sealed_with = written.expect("the write was sent").key;
-    let session = ana.keys.history.lock().await;
+    let session = ana.history.lock().await;
     let introduced = session
         .history()
         .introductions
@@ -351,7 +351,7 @@ async fn a_device_with_no_usable_key_rotates_before_sending() {
     assert!(!session.history().exposed(&Audience::Store, sealed_with));
     drop(session);
     for device in [&ana, &ben] {
-        device.keys.history.database.close().await.unwrap();
+        device.database.close().await.unwrap();
     }
 }
 
@@ -367,7 +367,7 @@ async fn after_a_removal_the_next_write_and_snapshot_open_only_with_the_replacem
     group.create(&ana).await;
     group.admit(&ana, &ben).await;
     ben.pass().await.unwrap();
-    let removed_ring = ben.keys.history.keys.read().unwrap().unwrap();
+    let removed_ring = ben.dependencies.keys.read().unwrap().unwrap();
     let removal = ana.database().applied_slot().await.unwrap() + 1;
     ana.keys
         .operations
@@ -379,8 +379,8 @@ async fn after_a_removal_the_next_write_and_snapshot_open_only_with_the_replacem
     ana.pass().await.unwrap();
     let announcement = ana.keys.operations.snapshot(Audience::Store).await.unwrap();
 
-    let ring = ana.keys.history.keys.read().unwrap().unwrap();
-    let history = ana.keys.history.lock().await.history().clone();
+    let ring = ana.dependencies.keys.read().unwrap().unwrap();
+    let history = ana.history.lock().await.history().clone();
     let last = ana.database().applied_slot().await.unwrap();
     let mut write_slot = None;
     for number in (removal..=last).rev() {
@@ -411,23 +411,23 @@ async fn after_a_removal_the_next_write_and_snapshot_open_only_with_the_replacem
         coven_sync_objects::snapshot_object::path(group.store, &announced.snapshot).unwrap();
     let snapshot = coven_sync_objects::snapshot_object::SnapshotObject::read_prefix(
         ana.database(),
-        ana.keys.history.storage.as_ref(),
+        ana.dependencies.storage.as_ref(),
         &snapshot_path,
     )
     .await
     .unwrap();
     snapshot
-        .read_body(ana.keys.history.storage.as_ref(), &ring, &announced, None, None)
+        .read_body(ana.dependencies.storage.as_ref(), &ring, &announced, None, None)
         .await
         .map(drop)
         .expect("the replacement keys open the snapshot");
     let refused = snapshot
-        .read_body(ana.keys.history.storage.as_ref(), &removed_ring, &announced, None, None)
+        .read_body(ana.dependencies.storage.as_ref(), &removed_ring, &announced, None, None)
         .await
         .map(drop);
     assert!(matches!(refused, Err(SyncError::KeyUnavailable { .. })), "{refused:?}");
     for device in [&ana, &ben] {
-        device.keys.history.database.close().await.unwrap();
+        device.database.close().await.unwrap();
     }
 }
 
@@ -450,7 +450,6 @@ async fn a_member_lacking_an_older_key_gets_a_copy_once() {
     ana.pass().await.unwrap();
     ana.keys.rotate_key(Audience::Store).await.unwrap();
     let keys: Vec<_> = ana
-        .keys
         .history
         .lock()
         .await
@@ -481,7 +480,7 @@ async fn a_member_lacking_an_older_key_gets_a_copy_once() {
     ana.pass().await.unwrap();
 
     {
-        let session = ana.keys.history.lock().await;
+        let session = ana.history.lock().await;
         assert!(session.history().state.members.contains_key(&carol.member()));
         let mut sent: Vec<_> = session
             .history()
@@ -503,7 +502,7 @@ async fn a_member_lacking_an_older_key_gets_a_copy_once() {
         vec![("old".to_owned(), "under the first key".to_owned())]
     );
     for device in [&ana, &phone] {
-        device.keys.history.database.close().await.unwrap();
+        device.database.close().await.unwrap();
     }
 }
 
@@ -529,7 +528,7 @@ async fn a_member_added_after_a_rotation_reads_the_circles_history_under_its_ear
         .await
         .unwrap();
     ben.pass().await.unwrap();
-    assert_eq!(ben.keys.history.keys.read().unwrap().unwrap().circle_key_ids(circle).count(), 2);
+    assert_eq!(ben.dependencies.keys.read().unwrap().unwrap().circle_key_ids(circle).count(), 2);
     assert_eq!(
         pins(ben.database()).await,
         [
@@ -564,8 +563,7 @@ async fn a_member_added_back_gets_keys_made_while_out_and_never_sends_with_an_ex
         .unwrap();
     ben.pass().await.unwrap();
     let exposed = *ben
-        .keys
-        .history
+        .dependencies
         .keys
         .read()
         .unwrap()
@@ -584,9 +582,9 @@ async fn a_member_added_back_gets_keys_made_while_out_and_never_sends_with_an_ex
         .await
         .unwrap();
     ben.pass().await.unwrap();
-    let ring = ben.keys.history.keys.read().unwrap().unwrap();
+    let ring = ben.dependencies.keys.read().unwrap().unwrap();
     let audience = Audience::Circle(circle);
-    let session = ben.keys.history.lock().await;
+    let session = ben.history.lock().await;
     let sending = session.history().sending_key(&ring, ben.identity.member(), &audience).unwrap();
     assert_ne!(sending, exposed, "the key Ben had been sent stays exposed");
     assert!(ring.circle_key_ids(circle).any(|key| key == sending), "Ben holds the newer key");
@@ -622,7 +620,6 @@ async fn a_removed_circle_member_cannot_open_the_write_made_right_after_the_remo
     ben.pass().await.unwrap();
     let audience = Audience::Circle(circle);
     let keys_before = ana
-        .keys
         .history
         .lock()
         .await
@@ -632,18 +629,18 @@ async fn a_removed_circle_member_cannot_open_the_write_made_right_after_the_remo
         .filter(|i| i.audience == audience)
         .count();
     let held_by_ben =
-        ben.keys.history.keys.read().unwrap().unwrap().circle_key_ids(circle).collect::<Vec<_>>();
-    let applied = ana.keys.history.database.applied_slot().await.unwrap();
+        ben.dependencies.keys.read().unwrap().unwrap().circle_key_ids(circle).collect::<Vec<_>>();
+    let applied = ana.database.applied_slot().await.unwrap();
     ana.keys.remove_circle_member(circle, ben.identity.member()).await.unwrap();
     assert_eq!(
-        ana.keys.history.database.applied_slot().await.unwrap(),
+        ana.database.applied_slot().await.unwrap(),
         applied + 2,
         "one copy of the new key for Ana, the member who stays, then the removal"
     );
     // No pass has run since the removal: the write follows it at once.
     let replacement = {
-        let ring = ana.keys.history.keys.read().unwrap().unwrap();
-        let session = ana.keys.history.lock().await;
+        let ring = ana.dependencies.keys.read().unwrap().unwrap();
+        let session = ana.history.lock().await;
         let introduced: Vec<_> =
             session.history().introductions.iter().filter(|i| i.audience == audience).collect();
         assert_eq!(introduced.len(), keys_before + 1, "the removal introduced a new key");
@@ -660,7 +657,7 @@ async fn a_removed_circle_member_cannot_open_the_write_made_right_after_the_remo
     ana.pass().await.unwrap();
     ben.pass().await.unwrap();
     assert!(pins(ben.database()).await.is_empty(), "Ben reads nothing written after the removal");
-    let ring = ben.keys.history.keys.read().unwrap().unwrap();
+    let ring = ben.dependencies.keys.read().unwrap().unwrap();
     assert_eq!(
         ring.circle_key_ids(circle).collect::<Vec<_>>(),
         held_by_ben,
@@ -687,13 +684,13 @@ async fn a_circle_member_cannot_remove_themselves_while_others_stay() {
         .administer(StoreChange::AddCircleMember { circle, member: ben.identity.member() })
         .await
         .unwrap();
-    let applied = ana.keys.history.database.applied_slot().await.unwrap();
+    let applied = ana.database.applied_slot().await.unwrap();
     let result = ana.keys.remove_circle_member(circle, ana.identity.member()).await;
     assert!(
         matches!(result, Err(SyncError::Rejected(coven_sync_base::OperationRejection::NotAllowed))),
         "{result:?}"
     );
-    assert_eq!(ana.keys.history.database.applied_slot().await.unwrap(), applied);
+    assert_eq!(ana.database.applied_slot().await.unwrap(), applied);
     for device in [&ana, &ben] {
         device.database().close().await.unwrap();
     }
@@ -719,7 +716,7 @@ async fn a_member_removed_from_a_circle_keeps_its_rows_and_keys() {
     ben.pass().await.unwrap();
     assert_eq!(pins(ben.database()).await.len(), 1);
     let held =
-        ben.keys.history.keys.read().unwrap().unwrap().circle_key_ids(circle).collect::<Vec<_>>();
+        ben.dependencies.keys.read().unwrap().unwrap().circle_key_ids(circle).collect::<Vec<_>>();
     ana.keys.remove_circle_member(circle, ben.identity.member()).await.unwrap();
     ben.pass().await.unwrap();
     assert!(!ben
@@ -730,7 +727,7 @@ async fn a_member_removed_from_a_circle_keeps_its_rows_and_keys() {
         .reads_circle(circle, &ben.identity.member()));
     assert_eq!(pins(ben.database()).await.len(), 1, "Ben keeps the row");
     assert_eq!(
-        ben.keys.history.keys.read().unwrap().unwrap().circle_key_ids(circle).collect::<Vec<_>>(),
+        ben.dependencies.keys.read().unwrap().unwrap().circle_key_ids(circle).collect::<Vec<_>>(),
         held
     );
     for device in [&ana, &ben] {

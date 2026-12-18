@@ -190,8 +190,8 @@ non_owner_types = [
     "coven_builder::builder::bootstrap::error::BootstrapError",
     "coven_base::error::StoreCreationError",
     "coven_crypto::custody::CustodyChoice",
-    "coven_sync_loop::sync_loop::Command",
-    "coven_sync_operations::sequence_operations::Request",
+    "coven_sync_loop::sequence_sync::sync_loop::Command",
+    "coven_sync_operations::operations_facet::sequence_operations::Request",
     # An approved join request's admission as its operation journals it: the
     # entry and the joiner's own copy, kept as written.
     "coven_sync_operations::sequence_copies::ApprovedAdmission",
@@ -307,20 +307,20 @@ task_types = [
     # One floor observation, snapshot read or upload source.
     "coven_sync_objects::floor_object::FloorObject",
     "coven_sync_objects::snapshot_object::SnapshotObject",
-    "coven_sync_history::sequence_reload::snapshot::ReadSnapshot",
-    "coven_sync_history::sequence_reload::snapshot::SelectedSnapshot",
+    "coven_sync_history::sequence_history::sequence_reload::snapshot::ReadSnapshot",
+    "coven_sync_history::sequence_history::sequence_reload::snapshot::SelectedSnapshot",
     # One snapshot's staging: its records, from the first batch of its
     # body to the load or file check that reads them.
     "coven_database_owners::database::input_database::staging::SnapshotStaging",
     # One rebuild's store, in the real store's folder, until the rebuild
     # discards it (§18.3).
     "coven_database_owners::database::circle_rebuild::RebuildDatabase",
-    "coven_sync_history::sequence_reload::ReloadStart",
+    "coven_sync_history::sequence_history::sequence_reload::ReloadStart",
     # One reload's selected streams and installation target.
-    "coven_sync_history::sequence_reload::ReloadInputs",
-    "coven_sync_sequence::sequence_claim::ClaimSource",
-    "coven_sync_operations::snapshot_upload::SnapshotUploadSource",
-    "coven_sync_retention::sequence_retention::floor_upload::FloorUploadSource",
+    "coven_sync_history::sequence_history::sequence_reload::ReloadInputs",
+    "coven_sync_sequence::sequence_facet::sequence_claim::ClaimSource",
+    "coven_sync_operations::operations_facet::snapshot_upload::SnapshotUploadSource",
+    "coven_sync_retention::retention_facet::sequence_retention::floor_upload::FloorUploadSource",
     "coven_sync_files::files::file_upload::FileTransfer",
     "coven_sync_files::files::file_read::FileRangeStream",
     "coven_database_domains::files::file_ref::local_file::LocalFileStream",
@@ -420,7 +420,7 @@ task_types = [
     "coven_storage::providers::http_client::UploadBody",
     "coven_storage::providers::http_client::DownloadBody",
     # One scan of the sequence for the keys of a join or a reload.
-    "coven_sync_sequence::sequence_bootstrap::KeyScan",
+    "coven_sync_sequence::sequence_facet::sequence_bootstrap::KeyScan",
     # One join's bootstrap file, one folder request's sign-in, one S3
     # detection's probes and one connection attempt (§13.2, §20.7).
     "coven_builder::builder::bootstrap::join::InviteJoin",

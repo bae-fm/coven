@@ -33,7 +33,7 @@ async fn resetting_a_circle_preserves_other_audiences_without_requiring_their_sn
     group.create(&ana).await;
     insert(ana.database(), "store-row", "kept").await;
     ana.sync.pass().await.unwrap();
-    let circle = ana.sync.invites().create_circle("Gifts".into()).await.unwrap();
+    let circle = ana.invites().create_circle("Gifts".into()).await.unwrap();
     ana.sync.operations().reset(coven_merge::Audience::Circle(circle)).await.unwrap();
     assert_eq!(rows(ana.database()).await, [("store-row".into(), "kept".into())]);
     assert!(ana.database().reloading_audiences().await.unwrap().is_empty());
@@ -238,7 +238,7 @@ async fn activation_whose_suffix_is_below_the_floor(raise: bool) {
         insert(ben.database(), "b", "after the preparation").await;
         ben.sync.pass().await.unwrap();
     }
-    let circle = ben.sync.invites().create_circle("Ben's".into()).await.unwrap();
+    let circle = ben.invites().create_circle("Ben's".into()).await.unwrap();
     ben.sync.operations().snapshot(Audience::Circle(circle)).await.unwrap();
     let before = ben.database().applied_slot().await.unwrap();
     let operation = ana.database().operations().await.unwrap()[0].id;

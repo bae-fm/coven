@@ -118,7 +118,7 @@ async fn equal_claim_numbers_from_two_copies_at_one_slot_are_not_contention() {
     let (result, ()) = tokio::join!(ana.sequence.pass(), copy_first);
     assert!(matches!(result, Err(SyncError::DeviceIdInUse(_))), "{result:?}");
     assert!(matches!(
-        &*ana.sequence.history.state.subscribe().borrow(),
+        &*ana.state.subscribe().borrow(),
         SequenceStatus::Stopped(SyncFailure::DeviceIdInUse(_))
     ));
     for device in [&ana, &copy] {
@@ -134,9 +134,7 @@ async fn rows_rebuilt_beside_an_unsent_write(notes: usize) -> usize {
     group.create(&ana).await;
     let ben = group.laptop(&ana).await;
     ana.sequence.pass().await.unwrap();
-    ana.sequence
-        .history
-        .database
+    ana.database
         .write(move |sql| {
             for note in 0..notes {
                 sql.execute("INSERT INTO notes VALUES(?1,'library')", [format!("note {note:03}")])?;
@@ -148,9 +146,7 @@ async fn rows_rebuilt_beside_an_unsent_write(notes: usize) -> usize {
     ana.sequence.pass().await.unwrap();
     ben.sequence.pass().await.unwrap();
     insert(ana.database(), "unsent", "Ana's").await;
-    ben.sequence
-        .history
-        .database
+    ben.database
         .write(|sql| {
             sql.execute("UPDATE notes SET title='edited' WHERE id='note 001'", [])?;
             Ok(())
@@ -190,9 +186,7 @@ async fn rows_rebuilt_as_the_next_write_lands(notes: usize) -> usize {
     let group = SequenceGroup::new();
     let ana = group.device(1).await;
     group.create(&ana).await;
-    ana.sequence
-        .history
-        .database
+    ana.database
         .write(move |sql| {
             for note in 0..notes {
                 sql.execute("INSERT INTO notes VALUES(?1,'library')", [format!("note {note:04}")])?;
@@ -515,7 +509,10 @@ async fn a_claim_refused_before_its_first_part_goes_on_from_its_plan() {
 async fn the_first_devices_writes_before_storage_read_through_the_creation() {
     let group = SequenceGroup::new();
     let ana = group.device(1).await;
-    ana.sequence.decide_creation("sequence tests", "Ana", vec![], &group.ring).await.unwrap();
+    ana.sequence
+        .decide_creation(&ana.ids, "sequence tests", "Ana", vec![], &group.ring)
+        .await
+        .unwrap();
     insert(ana.database(), "offline", "before storage").await;
     group.create(&ana).await;
     let ben = group.laptop(&ana).await;
@@ -524,19 +521,15 @@ async fn the_first_devices_writes_before_storage_read_through_the_creation() {
     assert_eq!(rows(ben.database()).await, [("offline".into(), "before storage".into())]);
     assert_eq!(rows(ana.database()).await, rows(ben.database()).await);
 
-    let history = ana.sequence.history.lock().await.history().clone();
-    let first =
-        history.added(ana.sequence.history.device).expect("slot 1 registers the first device");
+    let history = ana.history.lock().await.history().clone();
+    let first = history.added(ana.device).expect("slot 1 registers the first device");
     assert_eq!(first, 1);
-    let (member, _) =
-        history.owner(ana.sequence.history.device, first).expect("it writes once it read slot 1");
+    let (member, _) = history.owner(ana.device, first).expect("it writes once it read slot 1");
     assert_eq!(member, ana.identity.member());
-    assert!(matches!(history.owner(ana.sequence.history.device, 0), Err(Refusal::NotAuthorized)));
-    assert!(matches!(history.owner(ben.sequence.history.device, 0), Err(Refusal::NotAuthorized)));
+    assert!(matches!(history.owner(ana.device, 0), Err(Refusal::NotAuthorized)));
+    assert!(matches!(history.owner(ben.device, 0), Err(Refusal::NotAuthorized)));
     // Once the device has been added, reading slot 1 is enough for its own.
-    assert!(history
-        .owner(ben.sequence.history.device, history.added(ben.sequence.history.device).unwrap())
-        .is_ok());
+    assert!(history.owner(ben.device, history.added(ben.device).unwrap()).is_ok());
     for device in [&ana, &ben] {
         device.database().close().await.unwrap();
     }

@@ -19,9 +19,9 @@ async fn a_newcomer_without_a_copy_reports_the_key_it_lacks() {
     assert!(
         matches!(device.sequence.pass().await, Err(SyncError::KeyUnavailable { key: missing, .. }) if missing == key)
     );
-    assert_eq!(device.sequence.history.database.applied_slot().await.unwrap(), 0);
+    assert_eq!(device.database.applied_slot().await.unwrap(), 0);
     for device in [&ana, &device] {
-        device.sequence.history.database.close().await.unwrap();
+        device.database.close().await.unwrap();
     }
 }
 
@@ -32,20 +32,20 @@ async fn an_installation_whose_custody_lost_its_keys_unlocks_from_its_copies() {
     let group = SequenceGroup::new();
     let ana = group.device(1).await;
     group.create(&ana).await;
-    insert(&ana.sequence.history.database, "a", "kept").await;
+    insert(&ana.database, "a", "kept").await;
     ana.sequence.pass().await.unwrap();
-    let applied = ana.sequence.history.database.applied_slot().await.unwrap();
-    ana.sequence.history.database.close().await.unwrap();
+    let applied = ana.database.applied_slot().await.unwrap();
+    ana.database.close().await.unwrap();
     let identity = ana.identity.clone();
     let locked = group.open_with(ana._temp, identity, None, group.storage.for_device()).await;
-    assert!(locked.sequence.history.keys.read().unwrap().is_none());
+    assert!(locked.keys.read().unwrap().is_none());
     locked.sequence.unlock().await.unwrap();
-    assert!(locked.sequence.history.keys.read().unwrap().is_some());
-    assert_eq!(locked.sequence.history.database.applied_slot().await.unwrap(), applied);
-    insert(&locked.sequence.history.database, "b", "after unlocking").await;
+    assert!(locked.keys.read().unwrap().is_some());
+    assert_eq!(locked.database.applied_slot().await.unwrap(), applied);
+    insert(&locked.database, "b", "after unlocking").await;
     locked.sequence.pass().await.unwrap();
-    assert_eq!(locked.sequence.history.database.applied_slot().await.unwrap(), applied + 1);
-    locked.sequence.history.database.close().await.unwrap();
+    assert_eq!(locked.database.applied_slot().await.unwrap(), applied + 1);
+    locked.database.close().await.unwrap();
 }
 
 /// The whole-object reads a connection sent for each slot, by slot number.
@@ -70,22 +70,22 @@ async fn a_restore_reads_each_slot_once() {
     let ana = group.device(1).await;
     group.create(&ana).await;
     for id in ["a", "b", "c"] {
-        insert(&ana.sequence.history.database, id, "before restore").await;
+        insert(&ana.database, id, "before restore").await;
         ana.sequence.pass().await.unwrap();
     }
-    let through = ana.sequence.history.database.applied_slot().await.unwrap();
+    let through = ana.database.applied_slot().await.unwrap();
     let storage = group.storage.for_device();
     let laptop = group.newcomer(ana.identity.clone(), storage.clone()).await;
     // Without a floor, the key scan reads every slot; reading forward then
     // uses the bytes the scan retained, with no second request.
     laptop.sequence.unlock().await.unwrap();
-    assert_eq!(rows(&laptop.sequence.history.database).await.len(), 3);
+    assert_eq!(rows(&laptop.database).await.len(), 3);
     let reads = slot_reads(&storage);
     for slot in 1..=through {
         assert_eq!(reads.iter().filter(|read| **read == slot).count(), 1, "{reads:?}");
     }
     for device in [&ana, &laptop] {
-        device.sequence.history.database.close().await.unwrap();
+        device.database.close().await.unwrap();
     }
 }
 
@@ -99,20 +99,20 @@ async fn a_restore_scan_releases_each_slot_it_reads() {
     let ana = group.device(1).await;
     group.create(&ana).await;
     for id in ["a", "b", "c"] {
-        insert(&ana.sequence.history.database, id, "before restore").await;
+        insert(&ana.database, id, "before restore").await;
         ana.sequence.pass().await.unwrap();
     }
     let laptop = group.newcomer(ana.identity.clone(), group.storage.for_device()).await;
     let found = {
-        let mut session = laptop.sequence.history.lock().await;
+        let mut session = laptop.history.lock().await;
         laptop.sequence.bootstrap_keys(&mut session, &laptop.identity, None).await.unwrap()
     };
     assert!(matches!(found, super::Bootstrap::Keys(_)));
-    assert!(laptop.sequence.history.database.input_budget().await.unwrap().retained > 0);
-    let budget = laptop.sequence.history.database.set_input_budget(0).await.unwrap();
+    assert!(laptop.database.input_budget().await.unwrap().retained > 0);
+    let budget = laptop.database.set_input_budget(0).await.unwrap();
     assert_eq!(budget.retained, 0);
     for device in [&ana, &laptop] {
-        device.sequence.history.database.close().await.unwrap();
+        device.database.close().await.unwrap();
     }
 }
 
@@ -126,9 +126,7 @@ async fn a_restore_keeps_sixteen_slot_reads_in_flight_with_one_file_download() {
     let ana = group.device(1).await;
     group.create(&ana).await;
     for id in 0..40 {
-        ana.sequence
-            .history
-            .database
+        ana.database
             .write(move |sql| {
                 sql.execute("INSERT INTO notes VALUES(?1,'before restore')", [format!("{id:02}")])?;
                 Ok(())
@@ -161,9 +159,9 @@ async fn a_restore_keeps_sixteen_slot_reads_in_flight_with_one_file_download() {
     assert!(!slot_reads(&storage).contains(&(held + 16)));
     release.send(()).unwrap();
     restoring.await.unwrap();
-    assert_eq!(rows(&laptop.sequence.history.database).await.len(), 40);
+    assert_eq!(rows(&laptop.database).await.len(), 40);
     for device in [&ana, &laptop] {
-        device.sequence.history.database.close().await.unwrap();
+        device.database.close().await.unwrap();
     }
 }
 
@@ -173,10 +171,10 @@ async fn a_restore_reads_slots_ahead_and_a_quiet_pass_still_sends_one_miss() {
     let ana = group.device(1).await;
     group.create(&ana).await;
     for id in ["a", "b", "c", "d", "e", "f", "g", "h", "i", "j"] {
-        insert(&ana.sequence.history.database, id, "before restore").await;
+        insert(&ana.database, id, "before restore").await;
         ana.sequence.pass().await.unwrap();
     }
-    let through = ana.sequence.history.database.applied_slot().await.unwrap();
+    let through = ana.database.applied_slot().await.unwrap();
     let storage = group.storage.for_device();
     let laptop = group.newcomer(ana.identity.clone(), storage.clone()).await;
     // Slots 1 and 2 are read one at a time; from the second the window
@@ -198,7 +196,7 @@ async fn a_restore_reads_slots_ahead_and_a_quiet_pass_still_sends_one_miss() {
     }
     release.send(()).unwrap();
     restoring.await.unwrap();
-    assert_eq!(rows(&laptop.sequence.history.database).await.len(), 10);
+    assert_eq!(rows(&laptop.database).await.len(), 10);
     let reads = slot_reads(&storage);
     for slot in 1..=through {
         assert_eq!(reads.iter().filter(|read| **read == slot).count(), 1);
@@ -213,7 +211,7 @@ async fn a_restore_reads_slots_ahead_and_a_quiet_pass_still_sends_one_miss() {
     laptop.sequence.pass().await.unwrap();
     assert_eq!(slot_reads(&storage).len(), before + 1);
     for device in [&ana, &laptop] {
-        device.sequence.history.database.close().await.unwrap();
+        device.database.close().await.unwrap();
     }
 }
 
@@ -227,7 +225,7 @@ async fn recorded_newcomer(
     let laptop = group
         .newcomer_with_clock(ana.identity.clone(), group.storage.for_device(), clock.clone())
         .await;
-    clock.watch_progress(laptop.sequence.history.progress.watch());
+    clock.watch_progress(laptop.progress.watch());
     (laptop, clock)
 }
 
@@ -256,7 +254,7 @@ fn land_during(
         if progress.step == step && !landed.swap(true, std::sync::atomic::Ordering::SeqCst) {
             tokio::task::block_in_place(|| {
                 runtime.block_on(async {
-                    insert(&writer.history.database, id, title).await;
+                    insert(&writer.database, id, title).await;
                     writer.pass().await.unwrap();
                 })
             });
@@ -273,10 +271,10 @@ async fn slots_that_land_while_reading_raise_its_total() {
     let ana = group.device(1).await;
     group.create(&ana).await;
     for id in ["a", "b", "c"] {
-        insert(&ana.sequence.history.database, id, "before restore").await;
+        insert(&ana.database, id, "before restore").await;
         ana.sequence.pass().await.unwrap();
     }
-    let before = ana.sequence.history.database.applied_slot().await.unwrap();
+    let before = ana.database.applied_slot().await.unwrap();
     let (laptop, clock) = recorded_newcomer(&group, &ana).await;
     land_during(&clock, LoadStep::Reading, &ana, "d", "while the laptop reads");
     let seen = unlock_reports(&laptop, &clock).await;
@@ -292,9 +290,9 @@ async fn slots_that_land_while_reading_raise_its_total() {
     let last = seen.last().unwrap();
     assert_eq!(last.step, LoadStep::Applying, "{seen:?}");
     assert_eq!(Some(&last.total), totals.last(), "{seen:?}");
-    assert_eq!(rows(&laptop.sequence.history.database).await.len(), 4);
+    assert_eq!(rows(&laptop.database).await.len(), 4);
     for device in [&ana, &laptop] {
-        device.sequence.history.database.close().await.unwrap();
+        device.database.close().await.unwrap();
     }
 }
 
@@ -308,10 +306,10 @@ async fn a_restore_without_a_floor_reports_finding_its_keys_first() {
     let ana = group.device(1).await;
     group.create(&ana).await;
     for id in ["a", "b", "c"] {
-        insert(&ana.sequence.history.database, id, "before restore").await;
+        insert(&ana.database, id, "before restore").await;
         ana.sequence.pass().await.unwrap();
     }
-    let through = ana.sequence.history.database.applied_slot().await.unwrap();
+    let through = ana.database.applied_slot().await.unwrap();
     let (laptop, clock) = recorded_newcomer(&group, &ana).await;
     let seen = unlock_reports(&laptop, &clock).await;
     assert_load_order(&seen);
@@ -329,9 +327,9 @@ async fn a_restore_without_a_floor_reports_finding_its_keys_first() {
     let last = seen.last().unwrap();
     assert_eq!(last.step, LoadStep::Applying, "{seen:?}");
     assert_eq!(last.done, last.total, "{seen:?}");
-    assert_eq!(rows(&laptop.sequence.history.database).await.len(), 3);
+    assert_eq!(rows(&laptop.database).await.len(), 3);
     for device in [&ana, &laptop] {
-        device.sequence.history.database.close().await.unwrap();
+        device.database.close().await.unwrap();
     }
 }
 
@@ -344,9 +342,7 @@ async fn slots_that_land_while_finding_keys_raise_its_total() {
     let ana = group.device(1).await;
     group.create(&ana).await;
     for id in 0..20 {
-        ana.sequence
-            .history
-            .database
+        ana.database
             .write(move |sql| {
                 sql.execute("INSERT INTO notes VALUES(?1,'before restore')", [format!("{id:02}")])?;
                 Ok(())
@@ -355,7 +351,7 @@ async fn slots_that_land_while_finding_keys_raise_its_total() {
             .unwrap();
         ana.sequence.pass().await.unwrap();
     }
-    let before = ana.sequence.history.database.applied_slot().await.unwrap();
+    let before = ana.database.applied_slot().await.unwrap();
     let (laptop, clock) = recorded_newcomer(&group, &ana).await;
     land_during(&clock, LoadStep::FindingKeys, &ana, "zz", "while the laptop scans");
     let seen = unlock_reports(&laptop, &clock).await;
@@ -368,9 +364,9 @@ async fn slots_that_land_while_finding_keys_raise_its_total() {
     // The end found after reading slot 1, then the slot that landed.
     assert_eq!(totals.first(), Some(&before), "{seen:?}");
     assert_eq!(totals.last(), Some(&(before + 1)), "{seen:?}");
-    assert_eq!(rows(&laptop.sequence.history.database).await.len(), 21);
+    assert_eq!(rows(&laptop.database).await.len(), 21);
     for device in [&ana, &laptop] {
-        device.sequence.history.database.close().await.unwrap();
+        device.database.close().await.unwrap();
     }
 }
 
@@ -420,10 +416,7 @@ async fn reads_already_started_past_a_blocked_slot_move_nothing_past_it() {
         assert!(applied < blocked, "applied through {applied}, past the blocked slot {blocked}");
         if has_keys {
             assert_eq!(applied, blocked - 1);
-            assert!(matches!(
-                &*device.sequence.history.state.subscribe().borrow(),
-                SequenceStatus::Blocked(_)
-            ));
+            assert!(matches!(&*device.state.subscribe().borrow(), SequenceStatus::Blocked(_)));
             let count = device.storage.request_count();
             assert!(device.sequence.pass().await.is_err());
             assert_eq!(device.storage.request_count(), count);

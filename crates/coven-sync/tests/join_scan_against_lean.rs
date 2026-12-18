@@ -104,7 +104,7 @@ async fn approved_with_retention(
         // provider's time none is, so Carol's copies stay in the sequence.
         group.clock.set(provider);
     }
-    ana.sync.invites().approve_join_request(&request).await.unwrap();
+    ana.invites().approve_join_request(&request).await.unwrap();
     group.clock.set(deleting);
     let copies: Vec<_> = ana
         .history()
@@ -190,7 +190,7 @@ async fn declined_with_retention() -> LeanCase {
     let scanned = carol.device.scanned().await;
     retained_prefix(&group, &ana).await;
     let request = request_of(&ana).await;
-    ana.sync.invites().decline_join_request(&request).await.unwrap();
+    ana.invites().decline_join_request(&request).await.unwrap();
     // Read the deleted request before the next pass takes back provider access.
     let outcome = carol.device.sync.invites().join_outcome(&mut carol.request).await.unwrap();
     assert_eq!(outcome, JoinOutcome::Declined);
@@ -296,7 +296,7 @@ async fn retention_between_the_miss_and_floor_read_cannot_end_an_approved_join()
         miss.await.unwrap();
         retained_prefix(&group, &ana).await;
         let request = request_of(&ana).await;
-        ana.sync.invites().approve_join_request(&request).await.unwrap();
+        ana.invites().approve_join_request(&request).await.unwrap();
         let (observed, floor_read) = tokio::sync::oneshot::channel();
         let (resume_floor, held_floor) = tokio::sync::oneshot::channel();
         carol

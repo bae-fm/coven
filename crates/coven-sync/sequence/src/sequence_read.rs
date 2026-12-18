@@ -58,7 +58,7 @@ impl Sequence {
             let Some(probe) = start.checked_add(step).and_then(Slot::new) else {
                 break u64::MAX;
             };
-            if self.history.storage.status(&self.history.path(probe)).await?.is_none() {
+            if self.storage.status(&self.history.path(probe)).await?.is_none() {
                 break probe.get();
             }
             low = probe.get();
@@ -71,7 +71,7 @@ impl Sequence {
         while high - low > 1 {
             // Between `low` and `high` the probe is past 0.
             let middle = Slot::new(low + (high - low) / 2).expect("a probe past low is positive");
-            if self.history.storage.status(&self.history.path(middle)).await?.is_some() {
+            if self.storage.status(&self.history.path(middle)).await?.is_some() {
                 low = middle.get();
             } else {
                 high = middle.get();
@@ -101,17 +101,12 @@ impl Sequence {
         member: &MemberIdentity,
         mut progress: Option<&mut ProgressReport<LoadStep>>,
     ) -> Result<(), SyncError> {
-        if let SequenceStatus::Stopped(_) = self.history.state.status() {
-            return self.history.state.check();
+        if let SequenceStatus::Stopped(_) = self.state.status() {
+            return self.state.check();
         }
         self.resume_reload(session, ring, member).await?;
         if let Some(record) = session.blocked() {
-            if !self
-                .history
-                .database
-                .pending_can_retry::<PendingRecord>(record.subject.clone())
-                .await?
-            {
+            if !self.database.pending_can_retry::<PendingRecord>(record.subject.clone()).await? {
                 return Err(SyncError::Pending(Box::new(record.clone())));
             }
         }
@@ -141,19 +136,19 @@ impl Sequence {
             let mut tentative_ring = ring.clone();
             let mut slots = Vec::new();
             let mut failure = None;
-            let mut timing = SlotReading::new(self.history.clock.elapsed());
+            let mut timing = SlotReading::new(self.clock.elapsed());
             let floor = loop {
                 let mut reads = SlotReads::new(&self.history, SlotRange::new(next, u64::MAX));
                 loop {
                     let path = self.history.path(next);
-                    let fetching = self.history.clock.elapsed();
+                    let fetching = self.clock.elapsed();
                     let fetched = reads.next().await;
-                    timing.fetched(self.history.clock.elapsed() - fetching, &fetched);
+                    timing.fetched(self.clock.elapsed() - fetching, &fetched);
                     let input = match fetched {
                         // A slot read moves data: the sync state shows the
                         // pass syncing (§19.1).
                         Ok(Some(input)) => {
-                            self.history.state.moved(PassMove::Read);
+                            self.state.moved(PassMove::Read);
                             input
                         }
                         Ok(None) => {
@@ -173,7 +168,7 @@ impl Sequence {
                             break;
                         }
                     };
-                    let opening = self.history.clock.elapsed();
+                    let opening = self.clock.elapsed();
                     let received = slot_object::open(
                         input.local_bytes().await?,
                         &path,
@@ -187,7 +182,7 @@ impl Sequence {
                             ) && !skips.iter().any(|skip| skip.covers(audience, next))
                         },
                     );
-                    timing.opening += self.history.clock.elapsed() - opening;
+                    timing.opening += self.clock.elapsed() - opening;
                     let received = match received {
                         Ok(slot) => slot,
                         Err(error) => {
@@ -208,9 +203,9 @@ impl Sequence {
                     slots.push((incoming, metadata.then(|| virtual_history.clone()), input));
                     known_end = known_end.max(next.get());
                     if slots.len() == 32 {
-                        let locating = self.history.clock.elapsed();
+                        let locating = self.clock.elapsed();
                         known_end = self.locate_end(next.get()).await?;
-                        timing.locating += self.history.clock.elapsed() - locating;
+                        timing.locating += self.clock.elapsed() - locating;
                     }
                     if let Some(progress) = progress.as_deref_mut() {
                         reading.count(progress, next.get(), known_end);
@@ -220,10 +215,10 @@ impl Sequence {
                 // The final floor observation follows every input read. A
                 // floor written after the ending miss may name new slots: read
                 // them before deciding that a hole or signer is missing.
-                let reading_floor = self.history.clock.elapsed();
+                let reading_floor = self.clock.elapsed();
                 let floor =
                     self.history.read_floor(session.floor(), &mut tentative_ring, member).await?;
-                timing.floor += self.history.clock.elapsed() - reading_floor;
+                timing.floor += self.clock.elapsed() - reading_floor;
                 if floor.as_ref().is_some_and(|floor| floor.header.first > first) {
                     break floor;
                 }
@@ -277,7 +272,7 @@ impl Sequence {
             if floor.as_ref().is_none_or(|floor| floor.header.at < next.get()) {
                 session.found_floor(floor);
             }
-            let applying = self.history.clock.elapsed();
+            let applying = self.clock.elapsed();
             let applied = slots.len();
             if let Some(progress) = progress.as_deref_mut().filter(|_| applied > 0) {
                 progress.begin(LoadStep::Applying, applied as u64);
@@ -316,7 +311,7 @@ impl Sequence {
                 }
             }
             if applied > 0 {
-                timing.log(applied, writes, applying, self.history.clock.elapsed());
+                timing.log(applied, writes, applying, self.clock.elapsed());
             }
             *ring = tentative_ring;
             // Slots past one that replaced or removed this member's pair are
@@ -364,7 +359,7 @@ impl Sequence {
                         }
                         if let Some((_, found)) = found {
                             found.insert(ring)?;
-                            self.history.keys.persist(ring)?;
+                            self.keys.persist(ring)?;
                             continue;
                         }
                     }
@@ -380,7 +375,7 @@ impl Sequence {
             }
             session.resumed();
             self.history.check_binding(session, member)?;
-            self.history.state.set(SequenceStatus::Synced { through: session.through() });
+            self.state.set(SequenceStatus::Synced { through: session.through() });
             return Ok(());
         }
     }

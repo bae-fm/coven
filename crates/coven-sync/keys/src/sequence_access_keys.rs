@@ -38,7 +38,7 @@ impl Keys {
         take: impl Future<Output = Result<(), SyncError>> + Send,
     ) -> Result<Option<String>, SyncError> {
         let mut session = self.history.lock().await;
-        let member = self.history.member.read()?.ok_or(StorageFailure::MemberKeysMissing)?;
+        let member = self.member.read()?.ok_or(StorageFailure::MemberKeysMissing)?;
         let mut ring = self.sequence.ring(&mut session, &member).await?;
         self.sequence.read_forward(&mut session, &mut ring, &member).await?;
         self.sequence.settle_open(&mut session, &mut ring, &member).await?;
@@ -77,7 +77,7 @@ impl Keys {
             // without claiming. One an earlier call journaled stays, and a
             // pass ends it so while custody holds another key.
             if let Some(id) = entry.filter(|_| earlier.is_none()) {
-                let ended = self.history.database.finish_operation_with_outcome(id, None);
+                let ended = self.database.finish_operation_with_outcome(id, None);
                 if let Err(cleanup) = ended.await {
                     return Err(SyncError::cleanup(error, cleanup.into()));
                 }
@@ -91,7 +91,7 @@ impl Keys {
         // operation now, without waiting out its retry wait, with the key.
         // Another key's entry ends without claiming (§11.4).
         let claimed = async {
-            if let Some(claim) = self.history.database.current_claim().await? {
+            if let Some(claim) = self.database.current_claim().await? {
                 match claim.work {
                     ClaimWork::Operation(other) if other != id => {
                         self.history.retry_operation(other).await?;

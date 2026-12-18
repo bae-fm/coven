@@ -29,7 +29,7 @@ async fn an_admitted_joiner_starts_from_a_fresh_snapshot_without_waiting_for_gra
     }
     let open = ana.database().read(coven_sync::Invite::list).await.unwrap();
     let checked = open.into_iter().next().unwrap().shown_request().cloned().unwrap();
-    ana.sync.invites().approve_join_request(&checked).await.unwrap();
+    ana.invites().approve_join_request(&checked).await.unwrap();
     let announced = ana.sync.operations().snapshot(Audience::Store).await.unwrap();
     let covers = ana.history().await.announcements[&announced].covers;
     insert(ana.database(), "d", "after the snapshot").await;

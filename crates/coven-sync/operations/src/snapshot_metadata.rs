@@ -16,13 +16,13 @@ impl Operations {
         &self,
         path: &ObjectPath,
     ) -> Result<Option<StoredObject>, SyncError> {
-        if let Some(input) = ObjectInput::retained(&self.history.database, path).await? {
+        if let Some(input) = ObjectInput::retained(&self.database, path).await? {
             return Ok(Some(input.object().clone()));
         }
-        let Some(object) = self.history.storage.status(path).await? else {
+        let Some(object) = self.storage.status(path).await? else {
             return Ok(None);
         };
-        ObjectInput::observe(&self.history.database, &object).await?;
+        ObjectInput::observe(&self.database, &object).await?;
         Ok(Some(object))
     }
 }

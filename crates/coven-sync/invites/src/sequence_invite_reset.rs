@@ -1,7 +1,7 @@
 //! A device reset keeps provider obligations, without resuming its invitations.
 
 use super::*;
-use crate::sequence_pairings::PairingWork;
+use crate::invites_facet::sequence_pairings::PairingWork;
 use coven_database::operation_kind;
 use coven_foundation::files::DeviceReset;
 
@@ -17,7 +17,7 @@ impl Invites {
         records: &[OperationRecord],
     ) -> Result<(), SyncError> {
         let session = self.history.lock().await;
-        let member = self.history.member.read()?.ok_or(StorageFailure::MemberKeysMissing)?;
+        let member = self.member.read()?.ok_or(StorageFailure::MemberKeysMissing)?;
         let mut operations = coven_sync_base::DetectionRecord::carried(records);
         let mut accounts = BTreeSet::new();
         for record in records {
@@ -77,8 +77,7 @@ impl Invites {
             change.initially_granted = true;
             provider_access.push(change);
         }
-        self.history
-            .database
+        self.database
             .record_device_reset::<PendingRecord>(reset, operations, provider_access)
             .await?;
         Ok(())

@@ -11,11 +11,7 @@ use std::{
 
 /// The approval waits of `sync`'s installation.
 fn approval(sync: &Invites) -> ApprovalWaits {
-    ApprovalWaits::new(
-        sync.history.database.clone(),
-        sync.history.waits.clone(),
-        sync.history.clock.clone(),
-    )
+    ApprovalWaits::new(sync.database.clone(), sync.waits.clone(), sync.clock.clone())
 }
 
 fn clocks(provider: SystemTime, deleting: SystemTime) -> InvitesGroup {
@@ -67,7 +63,7 @@ async fn a_rejected_oauth_sign_in_is_no_lost_access() {
 async fn a_joiner_whose_request_disappears_reads_forward_before_concluding() {
     let group = clocks(UNIX_EPOCH, UNIX_EPOCH);
     let (ana, mut carol) = waiting(&group).await;
-    let scanned = carol.device.invites.history.lock().await.scanned();
+    let scanned = carol.device.history.lock().await.scanned();
     let (missed, miss) = tokio::sync::oneshot::channel();
     let (resume, held) = tokio::sync::oneshot::channel();
     carol
@@ -110,10 +106,10 @@ async fn a_failed_scan_does_not_advance_past_the_keys_it_could_not_keep() {
             ..coven_storage::test_utils::Faults::none()
         })
         .await;
-    let scanned = carol.device.invites.history.lock().await.scanned();
+    let scanned = carol.device.history.lock().await.scanned();
     assert!(matches!(carol.device.invites.join_outcome(&mut carol.request).await,
         Err(coven_sync_base::SyncError::Storage(error)) if error.failure() == coven_storage::StorageFailure::Network));
-    assert_eq!(carol.device.invites.history.lock().await.scanned(), scanned);
+    assert_eq!(carol.device.history.lock().await.scanned(), scanned);
     carol.device.storage.set_faults(coven_storage::test_utils::Faults::none()).await;
     assert_eq!(
         carol.device.invites.join_outcome(&mut carol.request).await.unwrap(),
@@ -138,7 +134,7 @@ async fn a_failed_first_load_keeps_the_scans_keys() {
         carol.device.invites.join_outcome(&mut carol.request).await.unwrap(),
         JoinOutcome::Admitted
     );
-    assert!(carol.device.invites.history.keys.read().unwrap().is_some());
+    assert!(carol.device.keys.read().unwrap().is_some());
     carol
         .device
         .storage
@@ -155,11 +151,11 @@ async fn a_failed_first_load_keeps_the_scans_keys() {
         matches!(carol.device.invites.pass().await, Err(coven_sync_base::SyncError::Storage(error))
         if error.failure() == coven_storage::StorageFailure::Network)
     );
-    assert!(carol.device.invites.history.keys.read().unwrap().is_some());
+    assert!(carol.device.keys.read().unwrap().is_some());
     carol.device.storage.set_faults(coven_storage::test_utils::Faults::none()).await;
     carol.device.invites.pass().await.unwrap();
     let state = carol.device.database().store_state().await.unwrap();
-    assert!(state.devices.contains_key(&carol.device.invites.history.device));
+    assert!(state.devices.contains_key(&carol.device.device));
     for device in [&ana, &carol.device] {
         device.database().close().await.unwrap();
     }
@@ -172,7 +168,7 @@ async fn a_failed_first_load_keeps_the_scans_keys() {
 async fn a_routing_scan_records_no_applied_slot() {
     let group = InvitesGroup::shared();
     let (ana, mut carol) = waiting(&group).await;
-    let before = carol.device.invites.history.lock().await.scanned();
+    let before = carol.device.history.lock().await.scanned();
     for name in ["Family", "Home"] {
         ana.invites
             .operations
@@ -184,10 +180,10 @@ async fn a_routing_scan_records_no_applied_slot() {
         carol.device.invites.join_outcome(&mut carol.request).await.unwrap(),
         JoinOutcome::Waiting
     );
-    let scanned = carol.device.invites.history.lock().await.scanned();
+    let scanned = carol.device.history.lock().await.scanned();
     assert!(scanned > before, "the scan read the slots written while the request waited");
     assert_eq!(carol.device.database().applied_slot().await.unwrap(), 0);
-    assert!(carol.device.invites.history.keys.read().unwrap().is_none());
+    assert!(carol.device.keys.read().unwrap().is_none());
     for device in [&ana, &carol.device] {
         device.database().close().await.unwrap();
     }
@@ -344,9 +340,7 @@ async fn a_provider_cooldown_holds_the_check_a_guard_would_make() {
     let (ana, carol) = waiting(&group).await;
     let sync = &carol.device.invites;
     let (last, _) = backed_off(&group, &carol).await;
-    coven_storage::Cooldown::record(sync.history.waits.as_ref(), Duration::from_secs(600))
-        .await
-        .unwrap();
+    coven_storage::Cooldown::record(sync.waits.as_ref(), Duration::from_secs(600)).await.unwrap();
     let often = coven_sync_base::SyncOften::new();
     let _guard = often.hold(Duration::from_secs(5));
     let parks = coven_sync_base::Parks::new();
@@ -398,7 +392,7 @@ async fn a_store_whose_history_binds_its_pair_nowhere_stops_not_admitted() {
             Err(coven_sync_base::SyncError::Removed(coven_database::Removal::NeverAdmitted))
         ));
         assert!(matches!(
-            &*carol.invites.history.state.subscribe().borrow(),
+            &*carol.state.subscribe().borrow(),
             coven_sync_base::SequenceStatus::Stopped(coven_sync_base::SyncFailure::Removed(
                 coven_database::Removal::NeverAdmitted
             ))

@@ -13,8 +13,8 @@ async fn a_member_removed_from_a_circle_no_longer_snapshots_it() {
     let ben = group.device(2).await;
     group.create(&ana).await;
     group.admit(&ana, &ben).await;
-    let gifts = ana.sync.invites().create_circle("Gifts".into()).await.unwrap();
-    let garden = ana.sync.invites().create_circle("Garden".into()).await.unwrap();
+    let gifts = ana.invites().create_circle("Gifts".into()).await.unwrap();
+    let garden = ana.invites().create_circle("Garden".into()).await.unwrap();
     for circle in [gifts, garden] {
         ana.sync
             .operations()

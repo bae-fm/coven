@@ -8,7 +8,7 @@
 //! provider access, so nothing here starts another operation: the row alone
 //! is the pairing, and the object at the request's one path is its storage.
 
-use crate::sequence_invites::{
+use crate::invites_facet::sequence_invites::{
     decode_request, kept_until, seconds, Expected, Opened, RequestChecks,
 };
 use crate::Invites;
@@ -394,12 +394,12 @@ impl Invites {
     /// device as added. Every pass looks at every pairing; a pairing has no
     /// doubling wait (§13.2).
     pub async fn resume_pairings(&self, session: &Session) -> Result<(), SyncError> {
-        for record in self.history.database.operations().await? {
+        for record in self.database.operations().await? {
             if record.kind != operation_kind::PAIRING {
                 continue;
             }
             self.run_pairing(session, record.id).await?;
-            self.history.state.check()?;
+            self.state.check()?;
         }
         Ok(())
     }
@@ -415,7 +415,7 @@ impl Invites {
             return Ok(());
         };
         let Some(step) = step else { return Err(error) };
-        match self.history.database.operation(id).await? {
+        match self.database.operation(id).await? {
             Some(row) if row.last_step == step => {
                 self.history.record_pairing_error(id, step, &error).await
             }
@@ -433,7 +433,6 @@ impl Invites {
     ) -> Result<(), SyncError> {
         loop {
             let record = self
-                .history
                 .database
                 .operation(id)
                 .await?
@@ -441,14 +440,14 @@ impl Invites {
             *step = Some(record.last_step);
             let mut work = PairingWork::read(&record)?;
             let path = work.path(self.history.store());
-            if work.expired(self.history.clock.now()) {
+            if work.expired(self.clock.now()) {
                 work.expire();
-                self.history.database.advance_operation(work.update(&record)?).await?;
+                self.database.advance_operation(work.update(&record)?).await?;
                 continue;
             }
             match &work.state {
                 PairingState::Waiting { request: None } => {
-                    let bytes = match self.history.storage.read(&path).await {
+                    let bytes = match self.storage.read(&path).await {
                         Ok(bytes) => bytes,
                         Err(error) if error.failure() == StorageFailure::NotFound => {
                             return self.found_nothing(id, record.last_step).await;
@@ -468,7 +467,7 @@ impl Invites {
                         // someone who saw the code may have sent it first.
                         Opened::Checked(request) => {
                             work.state = PairingState::Waiting { request: Some(request) };
-                            self.history.database.advance_operation(work.update(&record)?).await?;
+                            self.database.advance_operation(work.update(&record)?).await?;
                             return Ok(());
                         }
                         // No attempt can pass it, and no other request can
@@ -477,7 +476,7 @@ impl Invites {
                         Opened::Refused(refusal) => {
                             tracing::warn!(?id, %refusal, "a pairing's request failed its checks");
                             work.end(AddDeviceEnd::Refused);
-                            self.history.database.advance_operation(work.update(&record)?).await?;
+                            self.database.advance_operation(work.update(&record)?).await?;
                         }
                     }
                 }
@@ -488,7 +487,7 @@ impl Invites {
                     self.place_handover(&path, handover).await?;
                     let request = request.clone();
                     work.state = PairingState::HandedOver { request };
-                    self.history.database.advance_operation(work.update(&record)?).await?;
+                    self.database.advance_operation(work.update(&record)?).await?;
                 }
                 PairingState::HandedOver { request } => {
                     // The handover stays until history shows the device the
@@ -508,7 +507,7 @@ impl Invites {
                         device: request.device,
                         name: request.device_name,
                     });
-                    self.history.database.advance_operation(work.update(&record)?).await?;
+                    self.database.advance_operation(work.update(&record)?).await?;
                 }
                 PairingState::Ending { .. } | PairingState::Forgetting => {
                     // The marker goes once a new device can no longer send a
@@ -522,14 +521,12 @@ impl Invites {
                     match work.state {
                         PairingState::Ending { how } => {
                             work.state = PairingState::Ended { how };
-                            self.history
-                                .database
+                            self.database
                                 .advance_operation_with_removal(work.update(&record)?, removal)
                                 .await?;
                         }
                         _ => {
-                            self.history
-                                .database
+                            self.database
                                 .finish_operation_with_removal(id, Vec::new(), removal, None)
                                 .await?;
                         }
@@ -544,7 +541,7 @@ impl Invites {
     /// The attempt found nothing to change: whatever it failed at before has
     /// succeeded, so the pairing's pending record at this step ends.
     async fn found_nothing(&self, id: OperationId, step: u32) -> Result<(), SyncError> {
-        self.history.database.clear_operation_pending_at(id, step).await?;
+        self.database.clear_operation_pending_at(id, step).await?;
         Ok(())
     }
 
@@ -554,11 +551,11 @@ impl Invites {
     /// from an earlier attempt, is done.
     async fn place_handover(&self, path: &ObjectPath, handover: &[u8]) -> Result<(), SyncError> {
         loop {
-            match self.history.storage.read(path).await {
+            match self.storage.read(path).await {
                 Ok(found) if found == handover => return Ok(()),
-                Ok(_) => self.history.storage.delete_if_present(path).await?,
+                Ok(_) => self.storage.delete_if_present(path).await?,
                 Err(error) if error.failure() == StorageFailure::NotFound => {
-                    match self.history.storage.create(path, handover).await {
+                    match self.storage.create(path, handover).await {
                         Ok(_) => return Ok(()),
                         Err(error) if error.failure() == StorageFailure::AlreadyExists => (),
                         Err(error) => return Err(error.into()),

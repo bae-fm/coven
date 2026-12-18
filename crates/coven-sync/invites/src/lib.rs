@@ -3,20 +3,17 @@
 //! app's write steps.
 
 mod invites_facet;
-mod operation_steps;
-mod sequence_gone_requests;
-mod sequence_invites;
-mod sequence_join;
-mod sequence_pairings;
 #[cfg(any(test, feature = "test-utils"))]
 #[doc(hidden)]
-pub mod test_support;
+pub use invites_facet::test_support;
 
-pub use invites_facet::Invites;
-pub use operation_steps::OperationSteps;
-pub use sequence_invites::expiry::InviteExpiry;
+pub use invites_facet::operation_steps::OperationSteps;
+pub use invites_facet::sequence_invites::expiry::InviteExpiry;
 #[cfg(any(test, feature = "test-utils"))]
-pub use sequence_invites::{invite_operation, RecordedInvite, RecordedInviteStage, RecordedJoiner};
-pub use sequence_invites::{Invite, NewInvite};
-pub use sequence_join::{ApprovalWaits, JoinOutcome, JoinPoll};
-pub use sequence_pairings::{pairing_status, pairings_opened};
+pub use invites_facet::sequence_invites::{
+    invite_operation, RecordedInvite, RecordedInviteStage, RecordedJoiner,
+};
+pub use invites_facet::sequence_invites::{Invite, NewInvite};
+pub use invites_facet::sequence_join::{ApprovalWaits, JoinOutcome, JoinPoll};
+pub use invites_facet::sequence_pairings::{pairing_status, pairings_opened};
+pub use invites_facet::Invites;

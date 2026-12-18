@@ -50,27 +50,18 @@ async fn a_circle_its_maker_migrated_before_creating_is_raised_by_the_maker() {
     let ana = group.reopen(ana).await;
     ana.retention.pass().await.unwrap();
     ana.retention.pass().await.unwrap();
-    assert_eq!(
-        ana.retention
-            .history
-            .database
-            .store_state()
-            .await
-            .unwrap()
-            .reached(&coven_merge::Audience::Store),
-        2
-    );
-    assert!(ana.retention.history.database.raise_captures().await.unwrap().is_empty());
-    assert!(ana.retention.history.database.operations().await.unwrap().is_empty());
+    assert_eq!(ana.database.store_state().await.unwrap().reached(&coven_merge::Audience::Store), 2);
+    assert!(ana.database.raise_captures().await.unwrap().is_empty());
+    assert!(ana.database.operations().await.unwrap().is_empty());
 
     // The entry as her phone prepared it before the update, its key in
     // custody.
     let garden = CircleId(group.ids.new_id());
     let key = coven_crypto::CircleKey::from_bytes(garden, KeyId(group.ids.new_id()), [9; 32]);
-    let mut ring = ana.retention.history.keys.read().unwrap().unwrap();
+    let mut ring = ana.keys.read().unwrap().unwrap();
     let (key_id, hash) = (key.id(), key.hash());
     ring.insert_circle_key(key).unwrap();
-    ana.retention.history.keys.persist(&ring).unwrap();
+    ana.keys.persist(&ring).unwrap();
     ana.operations
         .start_request_row(
             Request::Change(coven_format::admin::StoreChange::CreateCircle {
@@ -87,16 +78,16 @@ async fn a_circle_its_maker_migrated_before_creating_is_raised_by_the_maker() {
     for _ in 0..3 {
         ana.retention.pass().await.unwrap();
     }
-    let state = ana.retention.history.database.store_state().await.unwrap();
+    let state = ana.database.store_state().await.unwrap();
     assert!(state.reads_circle(garden, &ana.identity.member()));
     assert_eq!(state.circles[&garden].base, 0);
     assert_eq!(state.reached(&coven_merge::Audience::Circle(garden)), 2);
-    assert!(ana.retention.history.database.raise_captures().await.unwrap().is_empty());
+    assert!(ana.database.raise_captures().await.unwrap().is_empty());
     let announced = ana.operations.snapshot(coven_merge::Audience::Circle(garden)).await.unwrap();
-    let history = ana.retention.history.lock().await.history().clone();
+    let history = ana.history.lock().await.history().clone();
     assert_eq!(history.announcements[&announced].breaking_version, 2);
     for device in [&ana, &ben] {
-        device.retention.history.database.close().await.unwrap();
+        device.database.close().await.unwrap();
     }
 }
 
@@ -126,27 +117,24 @@ async fn a_circle_joined_after_migrating_is_raised_by_a_member_who_held_it() {
         .unwrap();
     ben.retention.pass().await.unwrap();
     ben.retention.pass().await.unwrap();
-    let state = ben.retention.history.database.store_state().await.unwrap();
+    let state = ben.database.store_state().await.unwrap();
     assert!(state.reads_circle(garden, &ben.identity.member()));
     assert_eq!(state.reached(&coven_merge::Audience::Store), 2);
     assert_eq!(state.reached(&coven_merge::Audience::Circle(garden)), 0);
-    assert!(ben.retention.history.database.raise_captures().await.unwrap().is_empty());
+    assert!(ben.database.raise_captures().await.unwrap().is_empty());
 
     let ana = group.reopen(ana).await;
     ana.retention.pass().await.unwrap();
     ana.retention.pass().await.unwrap();
     ben.retention.pass().await.unwrap();
-    let state = ben.retention.history.database.store_state().await.unwrap();
+    let state = ben.database.store_state().await.unwrap();
     assert_eq!(state.reached(&coven_merge::Audience::Circle(garden)), 2);
-    assert_eq!(
-        state.schema[&coven_merge::Audience::Circle(garden)].snapshot.device,
-        ana.retention.history.device
-    );
+    assert_eq!(state.schema[&coven_merge::Audience::Circle(garden)].snapshot.device, ana.device);
     let announced = ben.operations.snapshot(coven_merge::Audience::Circle(garden)).await.unwrap();
-    let history = ben.retention.history.lock().await.history().clone();
+    let history = ben.history.lock().await.history().clone();
     assert_eq!(history.announcements[&announced].breaking_version, 2);
     for device in [&ana, &ben] {
-        device.retention.history.database.close().await.unwrap();
+        device.database.close().await.unwrap();
     }
 }
 
@@ -195,7 +183,7 @@ async fn a_raise_started_before_its_circle_is_deleted_claims_nothing() {
             let path = coven_storage::ObjectPath::snapshot(
                 group.store,
                 coven_merge::Audience::Circle(garden),
-                ana.retention.history.device,
+                ana.device,
                 std::num::NonZeroU64::new(number).unwrap(),
             );
             (path, (coven_storage::StorageFailure::Network, 503))
@@ -219,9 +207,9 @@ async fn a_raise_started_before_its_circle_is_deleted_claims_nothing() {
         .unwrap();
     // The pass applies the deletion; the raise waits for its retry.
     ana.retention.pass().await.unwrap();
-    ana.retention.history.retry_operation(raise.id).await.unwrap();
-    let member = ana.retention.history.member.read().unwrap().unwrap();
-    let mut session = ana.retention.history.lock().await;
+    ana.history.retry_operation(raise.id).await.unwrap();
+    let member = ana.member.read().unwrap().unwrap();
+    let mut session = ana.history.lock().await;
     let mut ring = ana.sequence.ring(&mut session, &member).await.unwrap();
     let outcome = ana
         .operations
@@ -232,7 +220,7 @@ async fn a_raise_started_before_its_circle_is_deleted_claims_nothing() {
     drop(session);
     let operations = ana.database().operations().await.unwrap();
     assert!(operations.is_empty(), "{operations:?}");
-    let session = ana.retention.history.lock().await;
+    let session = ana.history.lock().await;
     assert!(!session
         .history()
         .announcements
@@ -242,7 +230,7 @@ async fn a_raise_started_before_its_circle_is_deleted_claims_nothing() {
         ));
     drop(session);
     for device in [&ana, &ben] {
-        device.retention.history.database.close().await.unwrap();
+        device.database.close().await.unwrap();
     }
 }
 
@@ -290,7 +278,7 @@ async fn an_addition_moves_a_raise_journaled_before_its_snapshot() {
     assert!(ana.database().raise_captures().await.unwrap().is_empty());
     let operations = ana.database().operations().await.unwrap();
     assert!(operations.is_empty(), "{operations:?}");
-    ana.retention.history.database.close().await.unwrap();
+    ana.database.close().await.unwrap();
 }
 
 /// Ana's update journals the store's raise to version 2, and her phone stops
@@ -323,8 +311,8 @@ async fn a_raise_resumed_at_its_snapshot_after_a_pass_applied_more_publishes() {
         )
         .await
         .unwrap();
-    let member = ana.retention.history.member.read().unwrap().unwrap();
-    let mut session = ana.retention.history.lock().await;
+    let member = ana.member.read().unwrap().unwrap();
+    let mut session = ana.history.lock().await;
     let mut ring = ana.sequence.ring(&mut session, &member).await.unwrap();
     let stopped = ana.operations.run_administration(&mut session, &mut ring, &member, raise).await;
     assert!(
@@ -338,7 +326,7 @@ async fn a_raise_resumed_at_its_snapshot_after_a_pass_applied_more_publishes() {
 
     insert(ben.database(), "b", "Ben's note").await;
     ben.retention.pass().await.unwrap();
-    ana.retention.history.retry_operation(raise).await.unwrap();
+    ana.history.retry_operation(raise).await.unwrap();
     ana.retention.pass().await.unwrap();
     ana.retention.pass().await.unwrap();
     let state = ana.database().store_state().await.unwrap();
@@ -347,7 +335,7 @@ async fn a_raise_resumed_at_its_snapshot_after_a_pass_applied_more_publishes() {
     let operations = ana.database().operations().await.unwrap();
     assert!(operations.is_empty(), "{operations:?}");
     for device in [&ana, &ben] {
-        device.retention.history.database.close().await.unwrap();
+        device.database.close().await.unwrap();
     }
 }
 
@@ -432,7 +420,7 @@ async fn a_circle_readable_below_the_devices_version_waits_for_its_rebuild_while
     assert!(ben.database().rebuilds_waiting().await.unwrap().is_empty());
     assert!(ben.database().reloading_audiences().await.unwrap().is_empty());
     for device in [&ana, &ben] {
-        device.retention.history.database.close().await.unwrap();
+        device.database.close().await.unwrap();
     }
 }
 
@@ -484,12 +472,9 @@ async fn a_circle_joined_after_migrating_is_rebuilt_and_raised_by_the_member_who
         ben.retention.pass().await.unwrap();
     }
     // He raised Garden himself.
-    let state = ben.retention.history.database.store_state().await.unwrap();
+    let state = ben.database.store_state().await.unwrap();
     assert_eq!(state.reached(&Audience::Circle(garden)), 2);
-    assert_eq!(
-        state.schema[&Audience::Circle(garden)].snapshot.device,
-        ben.retention.history.device
-    );
+    assert_eq!(state.schema[&Audience::Circle(garden)].snapshot.device, ben.device);
     assert!(ben.database().raise_captures().await.unwrap().is_empty());
     let mine = "00000000-0000-4000-8000-000000000003";
     pin(ben.database(), mine, garden, "mine").await;
@@ -499,18 +484,15 @@ async fn a_circle_joined_after_migrating_is_rebuilt_and_raised_by_the_member_who
     let ana = group.reopen(ana).await;
     ana.retention.pass().await.unwrap();
     ana.retention.pass().await.unwrap();
-    let state = ana.retention.history.database.store_state().await.unwrap();
+    let state = ana.database.store_state().await.unwrap();
     assert_eq!(state.reached(&Audience::Circle(garden)), 2);
-    assert_eq!(
-        state.schema[&Audience::Circle(garden)].snapshot.device,
-        ben.retention.history.device
-    );
-    assert!(ana.retention.history.database.raise_captures().await.unwrap().is_empty());
+    assert_eq!(state.schema[&Audience::Circle(garden)].snapshot.device, ben.device);
+    assert!(ana.database.raise_captures().await.unwrap().is_empty());
     ana.retention.pass().await.unwrap();
     assert_eq!(pins(ana.database()).await, pins(ben.database()).await);
     assert_eq!(pins(ana.database()).await.len(), 2);
     for device in [&ana, &ben] {
-        device.retention.history.database.close().await.unwrap();
+        device.database.close().await.unwrap();
     }
 }
 
@@ -549,18 +531,15 @@ async fn a_rebuilt_circle_carries_the_evidence_of_another_members_owned_rows() {
     }
     assert!(ben.database().rebuilds_waiting().await.unwrap().is_empty());
     assert_eq!(deeds(ben.database()).await, [(deed_id.to_string(), "the deed".to_string())]);
-    let state = ben.retention.history.database.store_state().await.unwrap();
+    let state = ben.database.store_state().await.unwrap();
     assert_eq!(state.reached(&Audience::Circle(garden)), 2);
-    assert_eq!(
-        state.schema[&Audience::Circle(garden)].snapshot.device,
-        ben.retention.history.device
-    );
+    assert_eq!(state.schema[&Audience::Circle(garden)].snapshot.device, ben.device);
     let ana = group.reopen(ana).await;
     ana.retention.pass().await.unwrap();
     ana.retention.pass().await.unwrap();
     assert_eq!(deeds(ana.database()).await, deeds(ben.database()).await);
     for device in [&ana, &ben] {
-        device.retention.history.database.close().await.unwrap();
+        device.database.close().await.unwrap();
     }
 }
 
@@ -606,7 +585,7 @@ async fn a_write_into_a_circle_awaiting_its_rebuild_is_refused_until_a_raise_of_
     ana.retention.pass().await.unwrap();
     ana.retention.pass().await.unwrap();
     ben.retention.pass().await.unwrap();
-    let state = ben.retention.history.database.store_state().await.unwrap();
+    let state = ben.database.store_state().await.unwrap();
     assert_eq!(state.reached(&Audience::Circle(garden)), 2);
     assert!(ben.database().rebuilds_waiting().await.unwrap().is_empty());
     assert!(ben.database().reloading_audiences().await.unwrap().is_empty());
@@ -619,7 +598,7 @@ async fn a_write_into_a_circle_awaiting_its_rebuild_is_refused_until_a_raise_of_
         .await
         .contains(&("00000000-0000-4000-8000-000000000002".into(), "after the pin".into())));
     for device in [&ana, &ben] {
-        device.retention.history.database.close().await.unwrap();
+        device.database.close().await.unwrap();
     }
 }
 
@@ -687,7 +666,7 @@ async fn a_circle_deleted_while_it_awaits_its_rebuild_waits_no_more() {
         "{refused:?}"
     );
     for device in [&ana, &ben] {
-        device.retention.history.database.close().await.unwrap();
+        device.database.close().await.unwrap();
     }
 }
 
@@ -727,7 +706,7 @@ async fn a_second_breaking_migration_points_a_waiting_rebuild_at_its_marker() {
     assert_eq!(waiting[&Audience::Circle(garden)], marker.position);
     assert_ne!(waiting[&Audience::Circle(garden)], first);
     for device in [&ana, &ben] {
-        device.retention.history.database.close().await.unwrap();
+        device.database.close().await.unwrap();
     }
 }
 
@@ -786,15 +765,12 @@ async fn a_second_breaking_migration_does_not_capture_a_circle_awaiting_its_rebu
         ben.retention.pass().await.unwrap();
     }
     assert!(ben.database().rebuilds_waiting().await.unwrap().is_empty());
-    let state = ben.retention.history.database.store_state().await.unwrap();
+    let state = ben.database.store_state().await.unwrap();
     assert_eq!(state.reached(&Audience::Circle(garden)), 4);
-    assert_eq!(
-        state.schema[&Audience::Circle(garden)].snapshot.device,
-        ben.retention.history.device
-    );
+    assert_eq!(state.schema[&Audience::Circle(garden)].snapshot.device, ben.device);
     assert!(ben.database().raise_captures().await.unwrap().is_empty());
     for device in [&ana, &ben] {
-        device.retention.history.database.close().await.unwrap();
+        device.database.close().await.unwrap();
     }
 }
 
@@ -803,7 +779,7 @@ async fn a_second_breaking_migration_does_not_capture_a_circle_awaiting_its_rebu
 
 /// The version the store reached and the device whose raise established it.
 async fn store_raise(device: &RetentionDevice) -> (u32, coven_foundation::id_source::DeviceId) {
-    let state = device.retention.history.database.store_state().await.unwrap();
+    let state = device.database.store_state().await.unwrap();
     let version = state.schema.get(&Audience::Store).expect("the store was raised");
     (version.number, version.snapshot.device)
 }
@@ -822,7 +798,7 @@ async fn ana_writes_between_two_breaking_migrations(
     ben.retention.pass().await.unwrap();
     group.version.store(2, std::sync::atomic::Ordering::SeqCst);
     let ana = group.reopen(ana).await;
-    insert(&ana.retention.history.database, "b", "between the migrations").await;
+    insert(&ana.database, "b", "between the migrations").await;
     group.version.store(4, std::sync::atomic::Ordering::SeqCst);
     let ana = group.reopen(ana).await;
     let ben = group.reopen(ben).await;
@@ -838,7 +814,7 @@ async fn a_captured_write_sent_ahead_of_the_raise_is_in_the_writers_raise() {
         ben.retention.pass().await.unwrap();
     }
     for device in [&ana, &ben] {
-        assert_eq!(store_raise(device).await, (4, ana.retention.history.device));
+        assert_eq!(store_raise(device).await, (4, ana.device));
         assert_eq!(
             rows(device.database()).await,
             vec![("b".to_string(), "between the migrations".to_string())]
@@ -846,7 +822,7 @@ async fn a_captured_write_sent_ahead_of_the_raise_is_in_the_writers_raise() {
         assert!(device.database().lost_values().await.unwrap().is_empty());
     }
     for device in [&ana, &ben] {
-        device.retention.history.database.close().await.unwrap();
+        device.database.close().await.unwrap();
     }
 }
 
@@ -866,7 +842,7 @@ async fn a_captured_write_a_racing_raise_covers_is_a_lost_value_everywhere() {
     ben.retention.pass().await.unwrap();
     let mut kept = Vec::new();
     for device in [&ana, &ben] {
-        assert_eq!(store_raise(device).await, (4, ben.retention.history.device));
+        assert_eq!(store_raise(device).await, (4, ben.device));
         assert!(rows(device.database()).await.is_empty());
         let lost = device.database().lost_values().await.unwrap();
         assert_eq!(lost.len(), 1);
@@ -877,6 +853,6 @@ async fn a_captured_write_a_racing_raise_covers_is_a_lost_value_everywhere() {
     }
     assert_eq!(kept[0], kept[1]);
     for device in [&ana, &ben] {
-        device.retention.history.database.close().await.unwrap();
+        device.database.close().await.unwrap();
     }
 }

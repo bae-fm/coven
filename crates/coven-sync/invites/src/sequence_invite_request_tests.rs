@@ -24,8 +24,6 @@ async fn a_request_naming_another_member_than_its_invite_is_refused() {
     let invite = invite(&ana).await;
     let code = read_invite_code(invite.shown_code()).unwrap();
     let record = ana
-        .invites
-        .history
         .database
         .operations()
         .await
@@ -61,7 +59,7 @@ async fn a_request_naming_another_member_than_its_invite_is_refused() {
     );
     let accepted = ana.invites.open_request(&work, &state, &sealed(&request(work.member))).unwrap();
     assert!(matches!(accepted, Opened::Checked(_)));
-    ana.invites.history.database.close().await.unwrap();
+    ana.database.close().await.unwrap();
 }
 
 /// A join request is checked as signed by the pair it names before what it
@@ -86,8 +84,6 @@ async fn a_request_not_signed_by_its_pair_is_refused_before_its_fields() {
     };
     let bytes = sealed_join_request(&code.secret, &code.request_path(), &forged, &signer).unwrap();
     let record = ana
-        .invites
-        .history
         .database
         .operations()
         .await
@@ -99,7 +95,7 @@ async fn a_request_not_signed_by_its_pair_is_refused_before_its_fields() {
     let state = coven_database::StoreState::default();
     let result = ana.invites.open_request(&work, &state, &bytes).unwrap();
     assert!(matches!(result, Opened::Refused(SyncError::Crypto(_))));
-    ana.invites.history.database.close().await.unwrap();
+    ana.database.close().await.unwrap();
 }
 
 /// A request takes only its invite's kind: one that names a person for a
@@ -113,8 +109,6 @@ async fn a_request_of_the_other_kind_than_its_invite_is_refused() {
     let invite = invite(&ana).await;
     let code = read_invite_code(invite.shown_code()).unwrap();
     let record = ana
-        .invites
-        .history
         .database
         .operations()
         .await
@@ -176,7 +170,7 @@ async fn a_request_of_the_other_kind_than_its_invite_is_refused() {
     assert!(matches!(matching, Opened::Checked(_)));
     let matching = ana.invites.open_request(&recovery_invite, &state, &sealed(recovery())).unwrap();
     assert!(matches!(matching, Opened::Checked(_)));
-    ana.invites.history.database.close().await.unwrap();
+    ana.database.close().await.unwrap();
 }
 
 /// A new person's request carries the name they typed, sealed as the rest of

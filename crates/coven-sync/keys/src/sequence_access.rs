@@ -13,8 +13,7 @@ impl Keys {
     /// device, so a member who could never record the access it signed in
     /// with leaves no device behind (§20.9).
     pub async fn check_access(&self, access: &MemberAccess) -> Result<(), SyncError> {
-        let member =
-            self.history.member.read()?.ok_or(coven_storage::StorageFailure::MemberKeysMissing)?;
+        let member = self.member.read()?.ok_or(coven_storage::StorageFailure::MemberKeysMissing)?;
         let session = self.history.lock().await;
         Ok(session.history().access_allowed(member.member(), access)?)
     }
@@ -26,13 +25,13 @@ impl Keys {
         ring: &mut StoreKeyring,
         member: &MemberIdentity,
     ) -> Result<(), SyncError> {
-        for record in self.history.database.operations().await? {
+        for record in self.database.operations().await? {
             if record.kind != operation_kind::PROVIDER_ACCESS
                 || !self.history.operation_ready(&record, ring).await?
             {
                 continue;
             }
-            let scope = self.history.waits.begin_attempt(record.id);
+            let scope = self.waits.begin_attempt(record.id);
             let result = coven_database::in_commit_scope(
                 scope,
                 self.apply_access(session, ring, member, record.id),
@@ -54,9 +53,8 @@ impl Keys {
         id: OperationId,
     ) -> Result<(), SyncError> {
         loop {
-            self.history.state.check()?;
+            self.state.check()?;
             let record = self
-                .history
                 .database
                 .operation(id)
                 .await?
@@ -76,21 +74,17 @@ impl Keys {
                 .into());
             }
             let target = if record.last_step == coven_database::REQUEST_FIXED_STEP {
-                self.history
-                    .database
+                self.database
                     .provider_access(account.clone())
                     .await?
                     .and_then(|state| state.request)
                     .and_then(|request| request.target)
                     .ok_or(coven_database::DbError::DamagedDatabase)?
             } else {
-                self.history
-                    .database
-                    .start_provider_request::<PendingRecord>(account.clone(), id)
-                    .await?
+                self.database.start_provider_request::<PendingRecord>(account.clone(), id).await?
             };
             let invitation = if target {
-                match self.history.storage.grant_access(&account).await? {
+                match self.storage.grant_access(&account).await? {
                     coven_storage::AccessGrant::Granted { invitation } => {
                         Some(invitation.encode()?)
                     }
@@ -101,14 +95,13 @@ impl Keys {
                     }
                 }
             } else {
-                let shares = self.history.storage.revoke_access(&account).await?;
+                let shares = self.storage.revoke_access(&account).await?;
                 if !shares.is_empty() {
                     let pending = condition(PendingReason::AccessRemains {
                         account: account.clone(),
                         shares,
                     });
                     if self
-                        .history
                         .database
                         .fail_provider_request(account, id, record.data, pending.clone())
                         .await?
@@ -122,7 +115,6 @@ impl Keys {
             };
             self.sequence.read_forward(session, ring, member).await?;
             if self
-                .history
                 .database
                 .complete_provider_request::<PendingRecord>(account, id, target, invitation)
                 .await?

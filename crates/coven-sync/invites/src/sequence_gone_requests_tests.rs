@@ -62,7 +62,7 @@ async fn an_admin_ends_the_requests_of_a_device_gone_for_good() {
     let mut carol = s3_joiner(&group, &carols, "Carol's phone").await;
     assert!(carol.device.invites.submit_join(&carol.request).await.unwrap());
     let mut dan = s3_joiner(&group, &dans, "Dan's phone").await;
-    let phone = ana.invites.history.device;
+    let phone = ana.device;
     assert_eq!(folder(&group, phone).await.len(), 2, "Carol's request and Eve's marker");
 
     ben.invites.pass().await.unwrap();
@@ -124,7 +124,7 @@ async fn a_joiner_that_finds_the_gone_marker_deletes_its_waiting_request() {
     ben.invites.pass().await.unwrap();
     ben.invites
         .operations
-        .administer(StoreChange::RemoveDevice { device: ana.invites.history.device })
+        .administer(StoreChange::RemoveDevice { device: ana.device })
         .await
         .unwrap();
     ben.invites.pass().await.unwrap();
@@ -170,7 +170,7 @@ async fn only_an_admins_device_that_applied_the_stop_ends_the_requests() {
     let carols = s3_invite(&ana, "Carol").await;
     let carol = s3_joiner(&group, &carols, "Carol's phone").await;
     assert!(carol.device.invites.submit_join(&carol.request).await.unwrap());
-    let phone = ana.invites.history.device;
+    let phone = ana.device;
     ben.invites.pass().await.unwrap();
     ben.invites.operations.administer(StoreChange::RemoveDevice { device: phone }).await.unwrap();
     let laptop = group.laptop(&ana).await;

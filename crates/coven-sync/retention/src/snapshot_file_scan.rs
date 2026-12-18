@@ -39,9 +39,7 @@ impl Retention {
             let Some(stop) = history.latest_stop(*device) else {
                 continue;
             };
-            if listing == Listing::AtStop
-                && self.history.database.file_scan(*device).await? == Some(stop)
-            {
+            if listing == Listing::AtStop && self.database.file_scan(*device).await? == Some(stop) {
                 continue;
             }
             scans.push(UploaderScan { device: *device, stop });
@@ -53,7 +51,6 @@ impl Retention {
         for scan in scans {
             let mut objects = BTreeSet::new();
             for listed in self
-                .history
                 .storage
                 .list(&ObjectPrefix::device_files(self.history.store(), scan.device))
                 .await?
@@ -69,7 +66,7 @@ impl Retention {
                     }
                 }
             }
-            if !self.history.database.complete_file_scan(scan.device, scan.stop, objects).await? {
+            if !self.database.complete_file_scan(scan.device, scan.stop, objects).await? {
                 return Err(StorageFailure::CatchUpRequired.into());
             }
         }

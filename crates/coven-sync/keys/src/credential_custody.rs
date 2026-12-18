@@ -63,7 +63,7 @@ impl CredentialKeychains {
     pub fn location(
         &self,
     ) -> Result<coven_database::RecordedLocation<coven_storage::StorageConfig>, SyncError> {
-        crate::restore_codes::read_location(&self.directory, &self.device)
+        crate::keys_facet::restore_codes::read_location(&self.directory, &self.device)
     }
 }
 

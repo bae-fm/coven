@@ -1,6 +1,8 @@
 //! A store's slot 1 as the operation that sends it (§10.3).
 
-use crate::sequence_operations::{OperationProgress, OperationStep, Request, SequenceOperation};
+use crate::operations_facet::sequence_operations::{
+    OperationProgress, OperationStep, Request, SequenceOperation,
+};
 use coven_database::NewOperation;
 use coven_format::admin::StoreChange;
 use coven_sync_base::SyncError;

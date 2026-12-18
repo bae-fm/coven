@@ -214,7 +214,7 @@ async fn newly_readable() -> (Value, Value) {
     let ben = group.circle_device(2).await;
     group.create(&ana).await;
     group.admit(&ana, &ben).await;
-    let circle = ana.sync.invites().create_circle("Shared keys".into()).await.unwrap();
+    let circle = ana.invites().create_circle("Shared keys".into()).await.unwrap();
     pin(ana.database(), "7", circle, "loaded").await;
     ana.sync.pass().await.unwrap();
     let snapshot = ana.sync.operations().snapshot(Audience::Circle(circle)).await.unwrap();

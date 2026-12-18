@@ -23,7 +23,7 @@ async fn two_raisers() -> (Group, Device, Device, coven_foundation::id_source::C
     let ben = group.device(2).await;
     group.create(&ana).await;
     group.admit(&ana, &ben).await;
-    let garden = ana.sync.invites().create_circle("Garden".into()).await.unwrap();
+    let garden = ana.invites().create_circle("Garden".into()).await.unwrap();
     pin(ana.database(), EARLY, garden, "early").await;
     ana.sync.pass().await.unwrap();
     ben.sync.pass().await.unwrap();
@@ -118,7 +118,7 @@ async fn a_write_landing_between_a_holders_migration_and_its_raise_is_a_lost_val
     let ben = group.device(2).await;
     group.create(&ana).await;
     group.admit(&ana, &ben).await;
-    let garden = ana.sync.invites().create_circle("Garden".into()).await.unwrap();
+    let garden = ana.invites().create_circle("Garden".into()).await.unwrap();
     pin(ana.database(), EARLY, garden, "early").await;
     ana.sync
         .operations()
@@ -165,7 +165,7 @@ async fn a_member_past_the_circles_version_rebuilds_it_from_an_old_snapshot_with
     let ben = group.device(2).await;
     group.create(&ana).await;
     group.admit(&ana, &ben).await;
-    let garden = ana.sync.invites().create_circle("Garden".into()).await.unwrap();
+    let garden = ana.invites().create_circle("Garden".into()).await.unwrap();
     pin(ana.database(), EARLY, garden, "early").await;
     ana.sync.pass().await.unwrap();
     ana.sync.operations().snapshot(Audience::Circle(garden)).await.unwrap();
@@ -213,7 +213,7 @@ async fn a_circle_whose_updating_holder_left_is_raised_by_a_members_rebuild() {
     group.create(&ana).await;
     group.admit(&ana, &ben).await;
     group.admit(&ana, &cy).await;
-    let garden = ana.sync.invites().create_circle("Garden".into()).await.unwrap();
+    let garden = ana.invites().create_circle("Garden".into()).await.unwrap();
     pin(ana.database(), EARLY, garden, "early").await;
     pin(ana.database(), LATE, garden, "late").await;
     ana.sync.pass().await.unwrap();
@@ -274,7 +274,7 @@ async fn a_circle_made_ahead_of_the_store_is_rebuilt_with_the_store_migrated_alo
     ben.sync.pass().await.unwrap();
     group.version.store(2, std::sync::atomic::Ordering::SeqCst);
     let ana = group.reopen(ana).await;
-    let garden = ana.sync.invites().create_circle("Garden".into()).await.unwrap();
+    let garden = ana.invites().create_circle("Garden".into()).await.unwrap();
     ana.sync
         .operations()
         .administer(coven_format::admin::StoreChange::AddCircleMember {
@@ -315,7 +315,7 @@ async fn a_second_breaking_migration_after_a_rebuild_captures_the_rebuilt_circle
     let ben = group.device(2).await;
     group.create(&ana).await;
     group.admit(&ana, &ben).await;
-    let garden = ana.sync.invites().create_circle("Garden".into()).await.unwrap();
+    let garden = ana.invites().create_circle("Garden".into()).await.unwrap();
     pin(ana.database(), EARLY, garden, "early").await;
     ana.sync.pass().await.unwrap();
     ben.sync.pass().await.unwrap();
@@ -382,7 +382,7 @@ async fn ana_sends_a_pin_ahead_of_garden(
     let ben = group.device(2).await;
     group.create(&ana).await;
     group.admit(&ana, &ben).await;
-    let garden = ana.sync.invites().create_circle("Garden".into()).await.unwrap();
+    let garden = ana.invites().create_circle("Garden".into()).await.unwrap();
     pin(ana.database(), EARLY, garden, "early").await;
     ana.sync.pass().await.unwrap();
     ben.sync.pass().await.unwrap();

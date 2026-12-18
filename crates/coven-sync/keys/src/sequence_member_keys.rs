@@ -55,7 +55,7 @@ impl Keys {
     /// and identity and restore-code custody finish, or replacement fails (§12.3, E9).
     pub async fn replace_member_keys(&self) -> Result<MemberIdentity, SyncError> {
         let mut session = self.history.lock().await;
-        let identity = self.history.member.read()?.ok_or(StorageFailure::MemberKeysMissing)?;
+        let identity = self.member.read()?.ok_or(StorageFailure::MemberKeysMissing)?;
         let mut ring = self.sequence.ring(&mut session, &identity).await?;
         self.sequence.read_forward(&mut session, &mut ring, &identity).await?;
         self.sequence.settle_open(&mut session, &mut ring, &identity).await?;
@@ -63,7 +63,6 @@ impl Keys {
             return Err(SyncError::Rejected(OperationRejection::NotAllowed));
         }
         let id = match self
-            .history
             .database
             .operations()
             .await?
@@ -73,8 +72,7 @@ impl Keys {
             Some(record) => record.id,
             None => {
                 held_current(&session, &identity)?;
-                self.history
-                    .database
+                self.database
                     .start_operation(NewOperation {
                         kind: MEMBER_KEYS.into(),
                         data: serde_json::to_vec(&MemberKeysWork::Draining)?,
@@ -88,7 +86,7 @@ impl Keys {
             Ok(Some(identity)) => Ok(identity),
             Ok(None) => unreachable!("a self-replacement call runs to its binding"),
             Err(error) => {
-                if self.history.database.operation(id).await?.is_some() {
+                if self.database.operation(id).await?.is_some() {
                     self.history
                         .record_operation_error(
                             id,
@@ -115,13 +113,8 @@ impl Keys {
         ) -> Result<coven_crypto::SecretText, SyncError>,
     ) -> Result<Option<coven_crypto::SecretText>, SyncError> {
         let mut session = self.history.lock().await;
-        let Some(record) = self
-            .history
-            .database
-            .operations()
-            .await?
-            .into_iter()
-            .find(|record| record.kind == MEMBER_KEYS)
+        let Some(record) =
+            self.database.operations().await?.into_iter().find(|record| record.kind == MEMBER_KEYS)
         else {
             return Ok(None);
         };
@@ -129,7 +122,7 @@ impl Keys {
         if !matches!(work, MemberKeysWork::RefreshingCode) {
             return Ok(None);
         }
-        let identity = self.history.member.read()?.ok_or(StorageFailure::MemberKeysMissing)?;
+        let identity = self.member.read()?.ok_or(StorageFailure::MemberKeysMissing)?;
         let ring = self.sequence.ring(&mut session, &identity).await?;
         if !foreground && !self.history.operation_ready(&record, &ring).await? {
             return Ok(None);
@@ -137,8 +130,8 @@ impl Keys {
         let store = session.history().state.store.as_ref().ok_or(SyncError::NoStorage)?;
         match refresh(&identity, store) {
             Ok(code) => {
-                self.history.database.finish_operation(record.id).await?;
-                self.history.waits.operation_advanced(record.id);
+                self.database.finish_operation(record.id).await?;
+                self.waits.operation_advanced(record.id);
                 Ok(Some(code))
             }
             Err(error) => {
@@ -161,11 +154,11 @@ impl Keys {
         session: &mut Session,
         ring: &mut StoreKeyring,
     ) -> Result<(), SyncError> {
-        for record in self.history.database.operations().await? {
+        for record in self.database.operations().await? {
             if record.kind != MEMBER_KEYS || !self.history.operation_ready(&record, ring).await? {
                 continue;
             }
-            let scope = self.history.waits.begin_attempt(record.id);
+            let scope = self.waits.begin_attempt(record.id);
             let result = coven_database::in_commit_scope(
                 scope,
                 self.advance_member_keys(session, ring, record.id),
@@ -185,10 +178,9 @@ impl Keys {
         id: OperationId,
     ) -> Result<Option<MemberIdentity>, SyncError> {
         loop {
-            let record =
-                self.history.database.operation(id).await?.ok_or(SyncError::NotPending(id))?;
+            let record = self.database.operation(id).await?.ok_or(SyncError::NotPending(id))?;
             let mut work: MemberKeysWork = serde_json::from_slice(&record.data)?;
-            let identity = self.history.member.read()?.ok_or(StorageFailure::MemberKeysMissing)?;
+            let identity = self.member.read()?.ok_or(StorageFailure::MemberKeysMissing)?;
             let candidate = match work {
                 MemberKeysWork::RefreshingCode => return Ok(Some(identity)),
                 MemberKeysWork::Replacing(candidate) => Some(candidate),
@@ -197,9 +189,9 @@ impl Keys {
             let Some(candidate) = candidate else {
                 // Writes fixed under the pair about to be retired must reach
                 // storage first: after the binding they count for nothing (§12.3).
-                if let Some(through) = self.history.database.sendable_through().await? {
+                if let Some(through) = self.database.sendable_through().await? {
                     self.sequence.send_writes(session, ring, &identity, through).await?;
-                    if self.history.database.waiting_snapshot_headers().await?.last().is_some() {
+                    if self.database.waiting_snapshot_headers().await?.last().is_some() {
                         return Err(SyncError::Pending(Box::new(PendingRecord::new(
                             PendingSubject::Operation {
                                 id,
@@ -217,13 +209,13 @@ impl Keys {
                         let keys = candidate.public_keys();
                         // Recorded before custody keeps it, so no binding to
                         // it can apply unrecorded (§12.3).
-                        self.history.database.hold_member_keys(vec![keys]).await?;
-                        self.history.member.persist(&identity.with_candidate(candidate))?;
+                        self.database.hold_member_keys(vec![keys]).await?;
+                        self.member.persist(&identity.with_candidate(candidate))?;
                         keys
                     }
                 };
                 work = MemberKeysWork::Replacing(candidate);
-                self.history.database.advance_operation(work.update(&record)?).await?;
+                self.database.advance_operation(work.update(&record)?).await?;
                 continue;
             };
             let current =
@@ -234,9 +226,8 @@ impl Keys {
                 let installed = identity.activate(&candidate).ok_or_else(|| {
                     SyncError::keys_replaced(&session.history().state, identity.member())
                 })?;
-                self.history.member.persist(&installed)?;
-                self.history
-                    .database
+                self.member.persist(&installed)?;
+                self.database
                     .advance_operation(MemberKeysWork::RefreshingCode.update(&record)?)
                     .await?;
                 return Ok(Some(installed));
@@ -262,8 +253,8 @@ impl Keys {
                     }
                     // A replacement that never became current leaves its
                     // copies, so its pair stays held as retired (§12.3).
-                    self.history.member.persist(&identity.retire_candidate())?;
-                    self.history.database.finish_operation(id).await?;
+                    self.member.persist(&identity.retire_candidate())?;
+                    self.database.finish_operation(id).await?;
                     return Err(SyncError::Rejected(reason));
                 }
                 Err(error) => return Err(error),

@@ -87,8 +87,7 @@ impl Operations {
                     )? {
                         Ok(prefix) => (frame, prefix.kind),
                         Err(reason) => {
-                            self.history
-                                .database
+                            self.database
                                 .advance_operation(
                                     SequenceOperation {
                                         request: request.clone(),
@@ -127,7 +126,7 @@ impl Operations {
         };
         let held = ring.clone();
         let author = member.clone();
-        let device = self.history.device;
+        let device = self.device;
         let after = session.through();
         let seal = move |claim| {
             let bytes = slot_object::seal_bounded(
@@ -144,10 +143,10 @@ impl Operations {
             )?;
             Ok::<_, SyncError>(ClaimAttempt { path, bytes: Cursor::new(bytes) })
         };
-        if let Some(claim) = self.history.database.current_claim().await? {
-            self.history.database.retry_claim(seal(claim.number)?).await?;
+        if let Some(claim) = self.database.current_claim().await? {
+            self.database.retry_claim(seal(claim.number)?).await?;
         } else {
-            self.history.database.begin_claim(ClaimWork::Operation(record.id), seal).await?;
+            self.database.begin_claim(ClaimWork::Operation(record.id), seal).await?;
         }
         self.sequence.publish_current(session, ring, member).await?;
         Ok(())
@@ -165,12 +164,12 @@ impl Operations {
             _ => return Ok(()),
         };
         if let Some(session) = &artifact.session {
-            self.history.storage.abort_upload(session).await?;
+            self.storage.abort_upload(session).await?;
         }
         let path =
             coven_sync_objects::snapshot_object::path(self.history.store(), &artifact.capture.id)?;
-        self.history.storage.delete(&path).await?;
-        if self.history.storage.status(&path).await?.is_some() {
+        self.storage.delete(&path).await?;
+        if self.storage.status(&path).await?.is_some() {
             return Err(coven_storage::StorageFailure::Protocol
                 .with_source("snapshot remains after deletion")
                 .into());
@@ -180,9 +179,9 @@ impl Operations {
     }
 
     pub(super) async fn abandon_settled_claim(&self, id: OperationId) -> Result<(), SyncError> {
-        if let Some(claim) = self.history.database.current_claim().await? {
+        if let Some(claim) = self.database.current_claim().await? {
             if claim.work == ClaimWork::Operation(id) {
-                self.history.database.finish_claim(None).await?;
+                self.database.finish_claim(None).await?;
             }
         }
         Ok(())

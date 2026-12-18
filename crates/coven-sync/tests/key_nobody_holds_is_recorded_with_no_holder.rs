@@ -19,7 +19,7 @@ async fn a_key_nobody_holds_is_recorded_with_no_holder() {
     group.create(&ana).await;
     group.admit(&ana, &ben).await;
     group.admit(&ana, &carol).await;
-    let gifts = carol.sync.invites().create_circle("Gifts".into()).await.unwrap();
+    let gifts = carol.invites().create_circle("Gifts".into()).await.unwrap();
     carol
         .sync
         .operations()
@@ -42,8 +42,7 @@ async fn a_key_nobody_holds_is_recorded_with_no_holder() {
         ben.identity.member(),
         coven_format::test_utils::keys_from_seed(12),
     );
-    ana.sync
-        .invites()
+    ana.invites()
         .replace_member_keys_for(ben.identity.member(), replacement.keys().public_keys())
         .await
         .unwrap();

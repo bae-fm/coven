@@ -1,7 +1,7 @@
 //! What one installation has applied of the sequence, behind the lock that
 //! serializes every read and write of it (§5, §12.1).
 
-use crate::stuck_key_scan::StuckScan;
+use crate::sequence_history::stuck_key_scan::StuckScan;
 use coven_merge::Slot;
 use coven_storage::StoredObject;
 use coven_sync_base::PendingRecord;

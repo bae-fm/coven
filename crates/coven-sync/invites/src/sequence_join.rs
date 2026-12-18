@@ -24,20 +24,20 @@ pub enum JoinOutcome {
 impl Invites {
     /// Complete provider acceptance before submitting a join request.
     pub async fn accept_join(&self, invitation: &StorageInvitation) -> Result<(), SyncError> {
-        Ok(self.history.storage.join(self.history.store(), invitation).await?)
+        Ok(self.storage.join(self.history.store(), invitation).await?)
     }
 
     /// Take back `accept_join`'s provider acceptance, for a join cancelled
     /// before its request was sent; one already taken back is done (§13.2).
     pub async fn leave_join(&self, invitation: &StorageInvitation) -> Result<(), SyncError> {
-        Ok(self.history.storage.leave(invitation).await?)
+        Ok(self.storage.leave(invitation).await?)
     }
 
     /// Whether the invite still lets the request be sent first now: no
     /// first request goes out once the invite has ended by this device's
     /// clock (§13.2).
     pub fn join_open(&self, request: &JoiningIdentity) -> bool {
-        request.open_at(self.history.clock.now())
+        request.open_at(self.clock.now())
     }
 
     /// Publish the recorded immutable request after provider acceptance.
@@ -46,7 +46,7 @@ impl Invites {
     /// `false` too when the join's access to the location is gone
     /// (`access_lost`).
     pub async fn submit_join(&self, request: &JoiningIdentity) -> Result<bool, SyncError> {
-        self.unless_access_lost(request.publish(self.history.storage.as_ref()).await)
+        self.unless_access_lost(request.publish(self.storage.as_ref()).await)
     }
 
     /// Send the request of a join that recorded its send in an earlier call
@@ -55,9 +55,8 @@ impl Invites {
     /// (`access_lost`).
     pub async fn resend_join(&self, request: &JoiningIdentity) -> Result<bool, SyncError> {
         if self.join_open(request) {
-            return self.unless_access_lost(
-                request.resend(self.history.storage.as_ref()).await.map(|()| true),
-            );
+            return self
+                .unless_access_lost(request.resend(self.storage.as_ref()).await.map(|()| true));
         }
         Ok(true)
     }
@@ -71,7 +70,7 @@ impl Invites {
         let SyncError::Storage(error) = error else { return false };
         let failure = error.failure();
         failure.access_ended()
-            || (self.history.storage.config().provider() == CloudProvider::S3
+            || (self.storage.config().provider() == CloudProvider::S3
                 && failure == StorageFailure::Authentication)
     }
 
@@ -110,12 +109,12 @@ impl Invites {
 
     async fn check_join(&self, request: &mut JoiningIdentity) -> Result<JoinOutcome, SyncError> {
         let mut session = self.history.lock().await;
-        let member = self.history.member.read()?.ok_or(StorageFailure::MemberKeysMissing)?;
+        let member = self.member.read()?.ok_or(StorageFailure::MemberKeysMissing)?;
         if member.keys().public_keys() != request.identity().keys().public_keys() {
             return Err(SyncError::InvitationChanged);
         }
         self.sequence.scan_after(&mut session, request.read_through())?;
-        let held = self.history.keys.read()?;
+        let held = self.store_keys.read()?;
         // The keys first open in a check whose custody held none: a new
         // installation's, or a resumed join's, which may have applied slots
         // before it stopped. Each call's custody starts empty (§13.2).
@@ -123,10 +122,9 @@ impl Invites {
         // Such a check scans for this member's copies, and once they open
         // the store, loads it, or the rest of it, reporting each step as
         // `unlock` does (§13.4). The scan counts aside until then.
-        let mut progress =
-            opening.then(|| ProgressReport::of(&self.history.progress, self.history.clock.clone()));
+        let mut progress = opening.then(|| ProgressReport::of(&self.progress, self.clock.clone()));
         let (counted, scanned) = watch::channel(None);
-        let mut counting = ProgressReport::new(counted, self.history.clock.clone());
+        let mut counting = ProgressReport::new(counted, self.clock.clone());
         let mut scan = KeyScan::new(&mut counting);
         let ring = match held {
             Some(ring) => ring,
@@ -141,7 +139,7 @@ impl Invites {
                     return Err(SyncError::MemberKeysReplaced { member: member.member(), by: None })
                 }
                 Bootstrap::Missing(_) | Bootstrap::Empty => {
-                    if request.pending(self.history.storage.as_ref()).await? {
+                    if request.pending(self.storage.as_ref()).await? {
                         return Ok(JoinOutcome::Waiting);
                     }
                     // Approval may have raced the ending miss. Scan again
@@ -170,7 +168,7 @@ impl Invites {
         // publishes keeps the keys, and loads with them; they are kept
         // before the join records the admission found, so a join whose
         // custody holds them has found it in this call (§13.2).
-        self.history.keys.persist(&ring)?;
+        self.store_keys.persist(&ring)?;
         // The join keeps that before it reports loading, so it never reports
         // waiting for approval again, even resumed (E10).
         if !request.opened() {

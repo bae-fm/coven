@@ -30,7 +30,6 @@ impl Sequence {
     /// be a stored announcement.
     pub async fn retained_reload_selection(&self) -> Slot {
         let record = self
-            .history
             .database
             .first_operation(coven_database::operation_kind::SEQUENCE_RELOAD)
             .await
@@ -69,49 +68,45 @@ impl Sequence {
     /// preserving waiting writes. Repeated calls resume the same journal (§16.5).
     pub async fn reload_from_snapshot(&self) -> Result<(), SyncError> {
         let mut session = self.history.lock().await;
-        if let coven_sync_base::SequenceStatus::Stopped(_) = self.history.state.status() {
-            return self.history.state.check();
+        if let coven_sync_base::SequenceStatus::Stopped(_) = self.state.status() {
+            return self.state.check();
         }
-        let member =
-            self.history.member.read()?.ok_or(coven_storage::StorageFailure::MemberKeysMissing)?;
+        let member = self.member.read()?.ok_or(coven_storage::StorageFailure::MemberKeysMissing)?;
         let mut ring = self.ring(&mut session, &member).await?;
-        let record =
-            match self.history.database.first_operation(operation_kind::SEQUENCE_RELOAD).await? {
-                Some(record) => {
-                    self.history.retry_operation(record.id).await?;
-                    record
+        let record = match self.database.first_operation(operation_kind::SEQUENCE_RELOAD).await? {
+            Some(record) => {
+                self.history.retry_operation(record.id).await?;
+                record
+            }
+            None => {
+                self.read_forward(&mut session, &mut ring, &member).await?;
+                self.settle_open(&mut session, &mut ring, &member).await?;
+                // An explicit reload chooses the newest applicable announcements
+                // (§16.2).
+                let selections = selections(session.history(), &member);
+                if !selections.iter().any(|selection| matches!(selection, Selection::Stored(_))) {
+                    return Err(coven_storage::StorageFailure::NotFound
+                        .with_source("no usable snapshot is announced for a readable audience")
+                        .into());
                 }
-                None => {
-                    self.read_forward(&mut session, &mut ring, &member).await?;
-                    self.settle_open(&mut session, &mut ring, &member).await?;
-                    // An explicit reload chooses the newest applicable announcements
-                    // (§16.2).
-                    let selections = selections(session.history(), &member);
-                    if !selections.iter().any(|selection| matches!(selection, Selection::Stored(_)))
-                    {
-                        return Err(coven_storage::StorageFailure::NotFound
-                            .with_source("no usable snapshot is announced for a readable audience")
-                            .into());
-                    }
-                    let data = serde_json::to_vec(&ReloadWork::Loading {
-                        target: session.through(),
-                        selections,
-                    })?;
-                    let kind = operation_kind::SEQUENCE_RELOAD.to_owned();
-                    let started_by = "reload_from_snapshot".to_owned();
-                    let id = self
-                        .history
-                        .database
-                        .start_operation(NewOperation {
-                            kind: kind.clone(),
-                            data: data.clone(),
-                            started_by: started_by.clone(),
-                            pauses_writes: false,
-                        })
-                        .await?;
-                    OperationRecord { id, kind, last_step: 0, data, started_by }
-                }
-            };
+                let data = serde_json::to_vec(&ReloadWork::Loading {
+                    target: session.through(),
+                    selections,
+                })?;
+                let kind = operation_kind::SEQUENCE_RELOAD.to_owned();
+                let started_by = "reload_from_snapshot".to_owned();
+                let id = self
+                    .database
+                    .start_operation(NewOperation {
+                        kind: kind.clone(),
+                        data: data.clone(),
+                        started_by: started_by.clone(),
+                        pauses_writes: false,
+                    })
+                    .await?;
+                OperationRecord { id, kind, last_step: 0, data, started_by }
+            }
+        };
         Box::pin(self.run_reload(&mut session, &mut ring, &member, record)).await
     }
 
@@ -122,8 +117,7 @@ impl Sequence {
         ring: &mut StoreKeyring,
         member: &MemberIdentity,
     ) -> Result<(), SyncError> {
-        if let Some(record) =
-            self.history.database.first_operation(operation_kind::SEQUENCE_RELOAD).await?
+        if let Some(record) = self.database.first_operation(operation_kind::SEQUENCE_RELOAD).await?
         {
             // Reload staging lives on the heap; ordinary readers and their
             // callers need not reserve its future on every stack frame.
@@ -143,7 +137,7 @@ impl Sequence {
             return Err(SyncError::ReloadPending(record.id));
         }
         let id = record.id;
-        let scope = self.history.waits.begin_attempt(id);
+        let scope = self.waits.begin_attempt(id);
         if let Err(error) = coven_database::in_commit_scope(
             scope,
             self.advance_reload(session, ring, member, record),
@@ -151,7 +145,7 @@ impl Sequence {
         .await
         {
             // A reload whose selection retention deleted has ended (§16.5).
-            if self.history.database.operation(id).await?.is_some() {
+            if self.database.operation(id).await?.is_some() {
                 self.history
                     .record_operation_error(
                         id,
@@ -163,7 +157,7 @@ impl Sequence {
             }
             return Err(error);
         }
-        self.history.waits.operation_advanced(id);
+        self.waits.operation_advanced(id);
         Ok(())
     }
 
@@ -181,11 +175,11 @@ impl Sequence {
                 // in-memory installation. Reconstruct committed state on resume:
                 // both reads first, so a failed or cancelled one leaves the
                 // session's history and applied prefix as they were.
-                let originals = self.history.database.original_slots().await?;
-                let through = self.history.database.applied_slot().await?;
+                let originals = self.database.original_slots().await?;
+                let through = self.database.applied_slot().await?;
                 let history = History::restore(&originals, self.history.store(), ring, member)?;
                 session.reloaded(history, through, None);
-                self.history.database.finish_operation(record.id).await?;
+                self.database.finish_operation(record.id).await?;
                 return Ok(());
             };
             let floor = self.history.read_floor(session.floor(), ring, member).await?;
@@ -203,7 +197,7 @@ impl Sequence {
             if let Some(floor) =
                 floor.as_ref().filter(|floor| floor.header.first.get() > first.saturating_add(1))
             {
-                self.history.database.finish_operation(record.id).await?;
+                self.database.finish_operation(record.id).await?;
                 return Err(coven_storage::StorageFailure::NotFound
                     .with_source(format!(
                         "slots {} to {} this reload needs were deleted",
@@ -224,7 +218,7 @@ impl Sequence {
                                     if error.failure() == coven_storage::StorageFailure::NotFound);
                                 let result = release(starts, Err(error)).await;
                                 if deleted {
-                                    self.history.database.finish_operation(record.id).await?;
+                                    self.database.finish_operation(record.id).await?;
                                 }
                                 return result;
                             }
@@ -256,7 +250,7 @@ impl Sequence {
             {
                 Some(newer) => session.found_floor(Some(newer)),
                 None => {
-                    self.history.database.finish_operation(record.id).await?;
+                    self.database.finish_operation(record.id).await?;
                     return Ok(());
                 }
             }

@@ -188,7 +188,7 @@ async fn a_reload_keeps_its_selected_audiences_when_a_later_floor_records_depart
     let ben = group.device(2).await;
     group.create(&ana).await;
     group.admit(&ana, &ben).await;
-    let circle = ana.sync.invites().create_circle("Gifts".into()).await.unwrap();
+    let circle = ana.invites().create_circle("Gifts".into()).await.unwrap();
     ana.sync
         .operations()
         .administer(StoreChange::AddCircleMember { circle, member: ben.identity.member() })
@@ -337,7 +337,7 @@ async fn blocked_floor(compare: bool) {
     let ben = group.device(2).await;
     group.create(&ana).await;
     group.admit(&ana, &ben).await;
-    let circle = ana.sync.invites().create_circle("Gifts".into()).await.unwrap();
+    let circle = ana.invites().create_circle("Gifts".into()).await.unwrap();
     ana.sync
         .operations()
         .administer(StoreChange::AddCircleMember { circle, member: ben.identity.member() })

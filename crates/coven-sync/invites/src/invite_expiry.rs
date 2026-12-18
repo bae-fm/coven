@@ -11,7 +11,7 @@
 //! pass puts its marker in the place of its request or handover.
 
 use super::InviteWork;
-use crate::sequence_pairings::PairingWork;
+use crate::invites_facet::sequence_pairings::PairingWork;
 use coven_database::operation_kind;
 use coven_database::{DbError, OperationId, StoreDatabase};
 use coven_foundation::clock::ClockRef;

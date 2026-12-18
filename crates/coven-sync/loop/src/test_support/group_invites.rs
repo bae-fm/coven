@@ -16,8 +16,7 @@ pub const CAROL: &str = "carol@example.org";
 /// Ana's invite for Carol, a new member, through Carol's provider account,
 /// spelled as a person may type it: the invite keeps it normalized.
 pub async fn carol_invite(ana: &Device, lifetime: InviteLifetime) -> Invite {
-    ana.sync
-        .invites()
+    ana.invites()
         .create_invite(
             MemberRole::Member,
             InviteAccess::ProviderAccount { email: "Carol@example.org".into() },

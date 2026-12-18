@@ -33,13 +33,7 @@ async fn an_uncancellable_provider_grant_keeps_its_cleanup_until_it_ends() {
         // The app's write step alone: the pass that grants holds the session.
         let steps = phone.invites.operation_steps();
         let id = invite.id;
-        phone
-            .invites
-            .history
-            .database
-            .write_as(move |sql| steps.cancel_invite(&sql, id))
-            .await
-            .unwrap();
+        phone.database.write_as(move |sql| steps.cancel_invite(&sql, id)).await.unwrap();
         assert!(!phone.database().operations().await.unwrap().is_empty());
         release.send(()).unwrap();
     };
@@ -92,7 +86,7 @@ async fn the_owners_other_device_revokes_the_share_of_a_device_gone_for_good() {
     assert_eq!(grants(&laptop), 0, "only the inviting device grants");
     ben.invites
         .operations
-        .administer(StoreChange::RemoveDevice { device: phone.invites.history.device })
+        .administer(StoreChange::RemoveDevice { device: phone.device })
         .await
         .unwrap();
     laptop.invites.pass().await.unwrap();
@@ -116,7 +110,7 @@ async fn a_gone_devices_share_stays_while_another_devices_invite_is_open() {
     ben.invites.pass().await.unwrap();
     ben.invites
         .operations
-        .administer(StoreChange::RemoveDevice { device: phone.invites.history.device })
+        .administer(StoreChange::RemoveDevice { device: phone.device })
         .await
         .unwrap();
     laptop.invites.pass().await.unwrap();
@@ -154,7 +148,7 @@ async fn a_gone_devices_share_stays_for_an_active_member() {
     ben.invites.pass().await.unwrap();
     ben.invites
         .operations
-        .administer(StoreChange::RemoveDevice { device: phone.invites.history.device })
+        .administer(StoreChange::RemoveDevice { device: phone.device })
         .await
         .unwrap();
     laptop.invites.pass().await.unwrap();
@@ -286,7 +280,7 @@ async fn an_invite_cancelled_while_its_share_lands_settles_the_share() {
     let phone = after_the_crash(&group, phone).await;
     phone.invites.cancel_invite(invite.id).await.unwrap();
     phone.invites.pass().await.unwrap();
-    assert!(phone.invites.history.lock().await.history().invite_shares[&invite.id].ended);
+    assert!(phone.history.lock().await.history().invite_shares[&invite.id].ended);
     assert!(!group.storage.shared_with(CAROL).await);
     assert_ended_and_sending(&phone).await;
     phone.database().close().await.unwrap();

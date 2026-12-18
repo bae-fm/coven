@@ -29,6 +29,25 @@ pub fn next_slot(slot: u64) -> Result<Slot, SyncError> {
     slot.checked_add(1).and_then(Slot::new).ok_or(SyncError::SequenceExhausted)
 }
 
+// The crate's other modules are children of this one, so that they read the
+// owner's private fields.
+#[path = "key_copies.rs"]
+pub(crate) mod key_copies;
+#[path = "sequence_pass.rs"]
+pub(crate) mod sequence_pass;
+#[path = "sequence_reload.rs"]
+pub(crate) mod sequence_reload;
+#[path = "sequence_retry.rs"]
+pub(crate) mod sequence_retry;
+#[path = "snapshot_staged.rs"]
+pub(crate) mod snapshot_staged;
+#[path = "stuck_key_scan.rs"]
+pub(crate) mod stuck_key_scan;
+#[cfg(any(test, feature = "test-utils"))]
+#[doc(hidden)]
+#[path = "test_support/mod.rs"]
+pub mod test_support;
+
 /// Owns the handles and the session of one installation's sequence: what each
 /// facet reads, applies and blocks through. App commits use the database
 /// independently; every publisher shares this owner's serialization and
@@ -36,33 +55,29 @@ pub fn next_slot(slot: u64) -> Result<Slot, SyncError> {
 #[derive(Clone)]
 pub struct SequenceHistory {
     /// The store's database.
-    pub database: StoreDatabase,
+    database: StoreDatabase,
     /// The provider the store lives on.
-    pub storage: Arc<dyn Storage>,
+    storage: Arc<dyn Storage>,
     /// Custody of the store's keyring.
-    pub keys: Arc<KeySession<StoreKeyring>>,
+    keys: Arc<KeySession<StoreKeyring>>,
     /// Custody of the member's identity.
-    pub member: Arc<KeySession<MemberIdentity>>,
+    member: Arc<KeySession<MemberIdentity>>,
     /// The person's restore code and S3 key: the code's store name follows
     /// applied renames (§13.1), and both are deleted when they leave (§14.1).
-    pub person: Arc<PersonEntries>,
+    person: Arc<PersonEntries>,
     /// The store's directory, whose recorded location is read for the code
     /// that replaces an unreadable saved entry (§13.1).
-    pub directory: StoreDir,
+    directory: StoreDir,
     /// This installation's device.
-    pub device: DeviceId,
+    device: DeviceId,
     /// What this installation shows of its sequence.
-    pub state: Arc<SequenceState>,
+    state: Arc<SequenceState>,
     /// The clock the sequence's waits and records read.
-    pub clock: coven_foundation::clock::ClockRef,
-    /// The source of the ids this installation makes.
-    pub ids: coven_foundation::id_source::IdSourceRef,
+    clock: coven_foundation::clock::ClockRef,
     /// The retry schedule of this installation.
-    pub waits: Arc<coven_sync_base::RetryWaits>,
-    /// The store's file transfers.
-    pub files: coven_sync_files::Files,
+    waits: Arc<coven_sync_base::RetryWaits>,
     /// The steps `unlock` reports as it loads the store (§13.4).
-    pub progress: coven_foundation::progress::ProgressChannel<LoadStep>,
+    progress: coven_foundation::progress::ProgressChannel<LoadStep>,
     session: Arc<Mutex<Session>>,
 }
 
@@ -79,9 +94,8 @@ impl SequenceHistory {
         person: Arc<PersonEntries>,
         state: Arc<SequenceState>,
         clock: coven_foundation::clock::ClockRef,
-        ids: coven_foundation::id_source::IdSourceRef,
         waits: Arc<coven_sync_base::RetryWaits>,
-        files: coven_sync_files::Files,
+        progress: coven_foundation::progress::ProgressChannel<LoadStep>,
     ) -> Result<Self, SyncError> {
         let originals = database.original_slots().await?;
         let through = database.applied_slot().await?;
@@ -128,10 +142,8 @@ impl SequenceHistory {
             device,
             state,
             clock,
-            ids,
             waits,
-            files,
-            progress: coven_foundation::progress::ProgressChannel::new(),
+            progress,
             session: Arc::new(Mutex::new(Session::new(history, through, blocked, locked))),
         })
     }

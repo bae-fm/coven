@@ -25,7 +25,7 @@ async fn loading_a_snapshot_moves_each_part_once() {
     let ben = group.device(2).await;
     group.create(&ana).await;
     group.admit(&ana, &ben).await;
-    let gifts = ana.sync.invites().create_circle("Gifts".into()).await.unwrap();
+    let gifts = ana.invites().create_circle("Gifts".into()).await.unwrap();
     let wishes = 40;
     ana.database()
         .write(move |sql| {

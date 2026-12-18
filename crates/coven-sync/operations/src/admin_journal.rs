@@ -1,7 +1,7 @@
 //! What the app's administrative write steps share: building a change from the
 //! applied state, checking it there and journaling it in the write (§4, §11.1).
 
-use crate::sequence_operations::SequenceOperation;
+use crate::operations_facet::sequence_operations::SequenceOperation;
 use coven_crypto::MemberIdentity;
 use coven_database::{Journal, OperationId, SqlContext, StoreState};
 use coven_format::{admin::StoreChange, sequence::SlotHeader};

@@ -20,7 +20,7 @@ async fn a_floor_naming_snapshots_out_of_order_or_below_its_first_kept_slot_is_d
     let group = Group::new();
     let ana = group.device(1).await;
     group.create(&ana).await;
-    let gifts = ana.sync.invites().create_circle("Gifts".into()).await.unwrap();
+    let gifts = ana.invites().create_circle("Gifts".into()).await.unwrap();
     insert(ana.database(), "a", "in the store").await;
     ana.sync.pass().await.unwrap();
     ana.sync.operations().snapshot(Audience::Store).await.unwrap();

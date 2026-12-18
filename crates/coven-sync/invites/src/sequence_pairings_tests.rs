@@ -15,29 +15,29 @@ use coven_sync_base::PendingRecord;
 use coven_sync_base::PendingSubject;
 use std::time::Duration;
 
-impl Invites {
+impl AppInvites {
     /// Start a pairing as the app's write step does, on a location that holds
     /// no S3 key.
     async fn add_device(&self) -> Result<coven_sync_base::AddDevice, SyncError> {
-        let location = self.history.storage.config().clone();
-        coven_storage::record_config(&self.history.directory, &location)?;
+        let location = self.storage.config().clone();
+        coven_storage::record_config(&self.opened.directory, &location)?;
         let steps = self.operation_steps();
-        self.history.database.write_as(move |sql| steps.add_device(&sql, None)).await
+        self.database.write_as(move |sql| steps.add_device(&sql, None)).await
     }
 
     async fn approve_request(&self, pairing: InviteId, shown: &[u8]) -> Result<(), SyncError> {
         let (steps, shown) = (self.operation_steps(), shown_request(pairing, shown));
-        self.history.database.write_as(move |sql| steps.approve_add_device(&sql, &shown)).await
+        self.database.write_as(move |sql| steps.approve_add_device(&sql, &shown)).await
     }
 
     async fn decline_request(&self, pairing: InviteId, shown: &[u8]) -> Result<(), SyncError> {
         let (steps, shown) = (self.operation_steps(), shown_request(pairing, shown));
-        self.history.database.write_as(move |sql| steps.decline_add_device(&sql, &shown)).await
+        self.database.write_as(move |sql| steps.decline_add_device(&sql, &shown)).await
     }
 
     async fn end_add_device(&self, pairing: InviteId) -> Result<(), SyncError> {
         let steps = self.operation_steps();
-        self.history.database.write_as(move |sql| steps.end_add_device(&sql, pairing.into())).await
+        self.database.write_as(move |sql| steps.end_add_device(&sql, pairing.into())).await
     }
 }
 
@@ -261,7 +261,7 @@ async fn a_request_that_fails_a_check_ends_the_pairing_with_the_marker_placed() 
         (
             "a registered device id",
             Box::new({
-                let registered = ana.invites.history.device;
+                let registered = ana.device;
                 move |p| {
                     let keys = fresh();
                     (request(p, &keys, registered, Tag::OwnDevice), keys)
@@ -423,7 +423,7 @@ async fn the_new_devices_registration_ends_the_pairing_as_added() {
     group.create(&ana).await;
     let (temp, _) = group.directory();
     let laptop = group.open(temp, ana.identity.clone()).await;
-    let laptop_id = laptop.invites.history.device;
+    let laptop_id = laptop.device;
     let pairing = started(&ana).await;
     let keys = MemberKeys::generate().unwrap();
     let asking = request(&pairing, &keys, laptop_id, Tag::OwnDevice);
@@ -474,11 +474,11 @@ async fn every_ending_leaves_only_the_marker_and_then_no_row() {
                 }
                 "expiry" => {
                     group.clock.advance(LIFETIME);
-                    let waits = ana.invites.history.waits.clone();
-                    let state = ana.invites.history.state.clone();
-                    let next = crate::sequence_invites::expiry::expire(
+                    let waits = ana.waits.clone();
+                    let state = ana.state.clone();
+                    let next = crate::invites_facet::sequence_invites::expiry::expire(
                         ana.database(),
-                        ana.invites.history.clock.now(),
+                        ana.clock.now(),
                         &waits,
                         &state,
                     )
@@ -575,7 +575,7 @@ async fn a_stop_for_good_finishes_the_rows_and_claims_nothing() {
     // The request and the handover are still at their paths: the gone
     // device's marker sweep takes them.
     assert!(group.storage.read(&offered.path).await.is_ok());
-    ana.invites.end_requests(ana.invites.history.device).await.unwrap();
+    ana.invites.end_requests(ana.device).await.unwrap();
     for path in [&offered.path, &handed.path] {
         let gone = group.storage.read(path).await;
         assert!(
@@ -600,22 +600,19 @@ async fn a_reset_carries_the_ending_under_the_old_device_id() {
         new.invites.sequence.unlock().await.unwrap();
         new.invites
             .operations
-            .register_device("Replacement".into(), Some(ana.invites.history.device))
+            .register_device("Replacement".into(), Some(ana.device))
             .await
             .unwrap();
         let records = ana.database().operations().await.unwrap();
         new.invites
             .record_device_reset(
-                DeviceReset {
-                    old_device: ana.invites.history.device,
-                    new_device: new.invites.history.device,
-                },
+                DeviceReset { old_device: ana.device, new_device: new.device },
                 &records,
             )
             .await
             .unwrap();
         let carried = work_of(&new, &pairing).await.expect("carried");
-        assert_eq!(carried.device, ana.invites.history.device, "{at:?}");
+        assert_eq!(carried.device, ana.device, "{at:?}");
         assert!(matches!(carried.state, PairingState::Forgetting), "{at:?}");
         new.invites.pass().await.unwrap();
         assert!(work_of(&new, &pairing).await.is_none(), "{at:?}");
@@ -626,7 +623,7 @@ async fn a_reset_carries_the_ending_under_the_old_device_id() {
             Ok(found) => assert!(InviteEnd::decode(&found).is_ok(), "{at:?}: only the marker"),
             Err(error) => assert_eq!(error.failure(), StorageFailure::NotFound, "{at:?}"),
         }
-        let gone = ObjectPath::device_gone(group.store, ana.invites.history.device);
+        let gone = ObjectPath::device_gone(group.store, ana.device);
         assert!(group.storage.read(&gone).await.is_ok(), "{at:?}: the gone marker");
         ana.database().close().await.unwrap();
         new.database().close().await.unwrap();
@@ -707,12 +704,12 @@ async fn the_expiry_write_covers_pairings_and_wakes_at_the_earliest() {
     let first = started(&ana).await;
     group.clock.advance(Duration::from_secs(60));
     let second = started(&ana).await;
-    let now = ana.invites.history.clock.now();
-    let next = crate::sequence_invites::expiry::expire(
+    let now = ana.clock.now();
+    let next = crate::invites_facet::sequence_invites::expiry::expire(
         ana.database(),
         now,
-        &ana.invites.history.waits,
-        &ana.invites.history.state,
+        &ana.waits,
+        &ana.state,
     )
     .await
     .unwrap();
@@ -720,11 +717,11 @@ async fn the_expiry_write_covers_pairings_and_wakes_at_the_earliest() {
         |pairing: &Shown| std::time::UNIX_EPOCH + Duration::from_secs(pairing.code.expires_at);
     assert_eq!(next, Some(expires(&first)), "the wake is the earliest pairing's expiry");
     group.clock.set(expires(&first));
-    let next = crate::sequence_invites::expiry::expire(
+    let next = crate::invites_facet::sequence_invites::expiry::expire(
         ana.database(),
         expires(&first),
-        &ana.invites.history.waits,
-        &ana.invites.history.state,
+        &ana.waits,
+        &ana.state,
     )
     .await
     .unwrap();

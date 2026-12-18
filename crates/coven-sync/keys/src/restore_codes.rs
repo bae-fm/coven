@@ -239,9 +239,9 @@ impl RestoreCodes {
                     })?,
                     None => owner.credentials.write(|keychain| {
                         let credentials = match &data.credentials {
-                            StorageCredentials::OAuth(_) => {
-                                StorageCredentials::OAuth(crate::sign_in::held_tokens(keychain)?)
-                            }
+                            StorageCredentials::OAuth(_) => StorageCredentials::OAuth(
+                                crate::keys_facet::sign_in::held_tokens(keychain)?,
+                            ),
                             credentials => credentials.clone(),
                         };
                         commit_credentials(keychain, &credentials, Some((&code, &name)))

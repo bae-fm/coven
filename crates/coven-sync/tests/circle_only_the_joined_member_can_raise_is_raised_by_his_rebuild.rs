@@ -19,8 +19,8 @@ async fn a_circle_only_the_joined_member_can_raise_is_raised_by_his_rebuild() {
     group.create(&ana).await;
     group.admit(&ana, &ben).await;
     group.admit(&ana, &cy).await;
-    let garden = ana.sync.invites().create_circle("Garden".into()).await.unwrap();
-    let orchard = ana.sync.invites().create_circle("Orchard".into()).await.unwrap();
+    let garden = ana.invites().create_circle("Garden".into()).await.unwrap();
+    let orchard = ana.invites().create_circle("Orchard".into()).await.unwrap();
     ben.sync.pass().await.unwrap();
     cy.sync.pass().await.unwrap();
     group.version.store(2, std::sync::atomic::Ordering::SeqCst);

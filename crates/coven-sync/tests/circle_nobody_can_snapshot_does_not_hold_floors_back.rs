@@ -15,7 +15,7 @@ async fn a_circle_nobody_can_snapshot_does_not_hold_floors_back() {
     let ben = group.device(2).await;
     group.create(&ana).await;
     group.admit(&ana, &ben).await;
-    let never_opened = ben.sync.invites().create_circle("Never opened".into()).await.unwrap();
+    let never_opened = ben.invites().create_circle("Never opened".into()).await.unwrap();
     ana.sync.pass().await.unwrap();
     ana.sync
         .operations()

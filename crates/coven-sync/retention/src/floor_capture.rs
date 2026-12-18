@@ -102,11 +102,11 @@ impl Retention {
         let prefix = FloorPointerPrefix {
             key: capture.key,
             first: capture.first,
-            device: self.history.device,
+            device: self.device,
             number: capture.number,
             body: digest,
         };
-        let header = FloorPointerHeader { author: self.history.device, at: capture.at };
+        let header = FloorPointerHeader { author: self.device, at: capture.at };
         let (mut sealer, mut bytes) = StreamSealer::start(
             ObjectPath::floor(self.history.store()),
             prefix.encode()?,
@@ -131,7 +131,6 @@ impl Retention {
         self.operations.remove_artifact(&capture.name).await?;
         let mut writer = self.operations.artifact_writer(&capture.name)?;
         let mut originals: BTreeMap<_, _> = self
-            .history
             .database
             .original_slots()
             .await?
@@ -151,7 +150,7 @@ impl Retention {
         }
         routing.finish()?;
         let header = FloorHeader {
-            author: self.history.device,
+            author: self.device,
             at: capture.at,
             first: capture.first,
             snapshots: capture.announcements.clone(),
@@ -169,7 +168,7 @@ impl Retention {
             ended: false,
         };
         let (mut sealer, start) = StreamSealer::start(
-            capture.body_path(self.history.store(), self.history.device),
+            capture.body_path(self.history.store(), self.device),
             prefix,
             None,
             coven_sync_base::write_seal::derive(ring, &Audience::Store, capture.key)?,

@@ -45,18 +45,20 @@ impl Sequence {
     /// circle as slot 1 records it.
     pub async fn decide_creation(
         &self,
+        ids: &coven_foundation::id_source::IdSourceRef,
         name: &str,
         device_name: &str,
         circles: Vec<coven_sync_history::NewCircle>,
         ring: &StoreKeyring,
     ) -> Result<coven_format::admin::NewCircle, SyncError> {
-        self.history.decide_creation(name, device_name, circles, ring).await
+        self.history.decide_creation(ids, name, device_name, circles, ring).await
     }
 
     /// [`Self::decide_creation`], with the operation row `journal` makes from
     /// the change slot 1 carries.
     pub async fn decide_creation_through(
         &self,
+        ids: &coven_foundation::id_source::IdSourceRef,
         journal: impl FnOnce(
             &coven_format::admin::StoreChange,
         ) -> Result<coven_database::NewOperation, SyncError>,
@@ -65,7 +67,7 @@ impl Sequence {
         circles: Vec<coven_sync_history::NewCircle>,
         ring: &StoreKeyring,
     ) -> Result<coven_format::admin::NewCircle, SyncError> {
-        self.history.decide_creation_through(journal, name, device_name, circles, ring).await
+        self.history.decide_creation_through(ids, journal, name, device_name, circles, ring).await
     }
 }
 
@@ -116,11 +118,57 @@ pub async fn rows(db: &StoreDatabase) -> Vec<(String, String)> {
     titles(db, "notes").await
 }
 
-/// An installation opened over a database: its history, its storage as the
+/// The dependencies one installation's history opened with, from which the
+/// fixtures build the facets over it.
+#[derive(Clone)]
+pub struct Dependencies {
+    pub history: SequenceHistory,
+    pub database: StoreDatabase,
+    pub storage: Arc<dyn Storage>,
+    pub keys: Arc<KeySession<StoreKeyring>>,
+    pub member: Arc<KeySession<MemberIdentity>>,
+    pub person: Arc<PersonEntries>,
+    pub directory: StoreDir,
+    pub device: coven_foundation::id_source::DeviceId,
+    pub state: Arc<SequenceState>,
+    pub clock: coven_foundation::clock::ClockRef,
+    pub ids: coven_foundation::id_source::IdSourceRef,
+    pub waits: Arc<RetryWaits>,
+    pub files: Files,
+    pub progress: coven_foundation::progress::ProgressChannel<coven_database::LoadStep>,
+}
+
+impl Dependencies {
+    /// The sequence facet over these.
+    pub fn sequence(&self) -> Sequence {
+        Sequence::new(
+            self.history.clone(),
+            self.database.clone(),
+            self.storage.clone(),
+            self.keys.clone(),
+            self.member.clone(),
+            self.device,
+            self.state.clone(),
+            self.clock.clone(),
+            self.waits.clone(),
+            self.progress.clone(),
+        )
+    }
+}
+
+impl std::ops::Deref for SequenceDevice {
+    type Target = Dependencies;
+
+    fn deref(&self) -> &Dependencies {
+        &self.dependencies
+    }
+}
+
+/// An installation opened over a database: what it opened with, its storage as the
 /// installation reaches it, and the count of its database's work.
 pub struct Opened {
-    /// The installation's history.
-    pub history: SequenceHistory,
+    /// The installation's history and what it opened with.
+    pub dependencies: Dependencies,
     /// The provider as the installation reaches it.
     pub storage: MemoryStorage,
     /// What its database has done.
@@ -170,23 +218,44 @@ pub async fn open_history(
         clock.clone(),
         coven_foundation::network_watch::NetworkWatch::unwatched().view(),
     );
+    let keys = custody.store_keys;
+    let member = custody.member_keys;
+    let person = custody.person;
+    let ids: coven_foundation::id_source::IdSourceRef = ids.clone();
+    let progress = coven_foundation::progress::ProgressChannel::new();
+    let reached: Arc<dyn Storage> = Arc::new(storage.clone());
     let history = SequenceHistory::open(
-        database,
-        Arc::new(storage.clone()),
-        directory,
+        database.clone(),
+        reached.clone(),
+        directory.clone(),
         device,
-        custody.store_keys,
-        custody.member_keys,
-        custody.person,
-        state,
-        clock,
-        ids.clone(),
-        waits,
-        files,
+        keys.clone(),
+        member.clone(),
+        person.clone(),
+        state.clone(),
+        clock.clone(),
+        waits.clone(),
+        progress.clone(),
     )
     .await
     .unwrap();
-    Opened { history, storage, work }
+    let dependencies = Dependencies {
+        history,
+        database,
+        storage: reached,
+        keys,
+        member,
+        person,
+        directory,
+        device,
+        state,
+        clock,
+        ids,
+        waits,
+        files,
+        progress,
+    };
+    Opened { dependencies, storage, work }
 }
 
 /// The keys an installation holds, as its custody opens them.
@@ -293,6 +362,7 @@ impl std::ops::DerefMut for SequenceGroup {
 
 /// One installation of a [`SequenceGroup`].
 pub struct SequenceDevice {
+    pub dependencies: Dependencies,
     pub _temp: tempfile::TempDir,
     pub sequence: Sequence,
     pub storage: MemoryStorage,
@@ -303,19 +373,19 @@ pub struct SequenceDevice {
 impl SequenceDevice {
     /// This installation's database.
     pub fn database(&self) -> &StoreDatabase {
-        &self.sequence.history.database
+        &self.database
     }
 
     /// This installation's files.
     pub fn files(&self) -> &Files {
-        &self.sequence.history.files
+        &self.files
     }
 
     /// Read to the end of the sequence, as a pass does first.
     pub async fn read_forward(&self) -> Result<(), SyncError> {
-        let history = &self.sequence.history;
+        let history = &self.history;
         let mut session = history.lock().await;
-        let member = history.member.read()?.ok_or(StorageFailure::MemberKeysMissing)?;
+        let member = self.member.read()?.ok_or(StorageFailure::MemberKeysMissing)?;
         let mut ring = self.sequence.ring(&mut session, &member).await?;
         self.sequence.read_forward(&mut session, &mut ring, &member).await
     }
@@ -324,16 +394,16 @@ impl SequenceDevice {
     /// settle it. Answers `StoreExists` once another device's bytes hold
     /// slot 1, and nothing when the creation is already published.
     pub async fn publish_creation(&self) -> Result<(), SyncError> {
-        let history = &self.sequence.history;
+        let history = &self.history;
         let mut session = history.lock().await;
-        let member = history.member.read()?.ok_or(StorageFailure::MemberKeysMissing)?;
+        let member = self.member.read()?.ok_or(StorageFailure::MemberKeysMissing)?;
         let mut ring = self.sequence.ring(&mut session, &member).await?;
         self.sequence.read_forward(&mut session, &mut ring, &member).await?;
-        if history.database.current_claim().await?.is_none() {
+        if self.database.current_claim().await?.is_none() {
             return Ok(());
         }
         match self.sequence.publish_current(&mut session, &mut ring, &member).await? {
-            ClaimSettlement::Landed => Ok(history.database.finish_claim(None).await?),
+            ClaimSettlement::Landed => Ok(self.database.finish_claim(None).await?),
             ClaimSettlement::NotLanded => Err(StorageFailure::StoreExists.into()),
             unsettled => panic!("slot 1 neither landed nor lost to another device: {unsettled:?}"),
         }
@@ -342,19 +412,18 @@ impl SequenceDevice {
     /// Land `change` as the slot after the last one this installation has
     /// read, claimed and sent as a write is, and apply it.
     pub async fn land_change(&self, change: StoreChange) -> Result<(), SyncError> {
-        let history = &self.sequence.history;
+        let history = &self.history;
         let mut session = history.lock().await;
-        let member = history.member.read()?.ok_or(StorageFailure::MemberKeysMissing)?;
+        let member = self.member.read()?.ok_or(StorageFailure::MemberKeysMissing)?;
         let mut ring = self.sequence.ring(&mut session, &member).await?;
         self.sequence.read_forward(&mut session, &mut ring, &member).await?;
         let after = session.through();
         let path = history.path(coven_merge::slot(after + 1));
         let key = ring.store_key_ids().next().ok_or(StorageFailure::MemberKeysMissing)?;
         let frame = SlotFrame::Admin(change);
-        let device = history.device;
+        let device = self.device;
         let (sealing, author, claimed) = (ring.clone(), member.clone(), path.clone());
-        history
-            .database
+        self.database
             .begin_claim(ClaimWork::Writes(0), move |claim| {
                 let header = SlotHeader { device, claim, author: author.member(), after };
                 let prefix = SlotObjectPrefix {
@@ -378,23 +447,23 @@ impl SequenceDevice {
     }
 }
 
-/// The admission of the member `identity` makes on the installation `history`
+/// The admission of the member `identity` makes on the installation `opened`
 /// opens, with `role` and `access`, registering the device as `name`, and the
 /// member's own circle key copy (§13.2).
 pub fn admission(
-    history: &SequenceHistory,
+    opened: &Dependencies,
     identity: &MemberIdentity,
     role: coven_format::admin::MemberRole,
     access: coven_format::MemberAccess,
     name: &str,
 ) -> (coven_format::admin::StoreChange, coven_format::sealed_key::CopyBox) {
     coven_sync_base::admitting(
-        history.store(),
+        opened.history.store(),
         identity.member(),
         identity.keys().public_keys(),
         role,
         access,
-        history.device,
+        opened.device,
         name,
         &coven_foundation::id_source::UuidIds,
     )
@@ -602,9 +671,10 @@ impl SequenceGroup {
             member_keys: Arc::new(member_keys),
             person: Arc::new(PersonEntries::new(keychain.clone(), self.store)),
         };
-        let Opened { history, storage, work } =
+        let Opened { dependencies, storage, work } =
             open_history(&self.ids, clock, directory, database, storage, custody).await;
-        SequenceDevice { _temp: temp, sequence: Sequence::new(history), storage, identity, work }
+        let sequence = dependencies.sequence();
+        SequenceDevice { _temp: temp, dependencies, sequence, storage, identity, work }
     }
 
     /// Ana makes the store: she decides slot 1, claims the storage's
@@ -616,7 +686,9 @@ impl SequenceGroup {
     /// `create`, with the failure it meets.
     pub async fn create_result(&self, ana: &SequenceDevice) -> Result<(), SyncError> {
         if ana.database().applied_slot().await? == 0 {
-            ana.sequence.decide_creation("sequence tests", "Ana", vec![], &self.ring).await?;
+            ana.sequence
+                .decide_creation(&ana.ids, "sequence tests", "Ana", vec![], &self.ring)
+                .await?;
         }
         self.storage.claim_location(self.store).await?;
         ana.publish_creation().await
