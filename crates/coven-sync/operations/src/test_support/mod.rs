@@ -8,7 +8,7 @@ use coven_crypto::{MemberIdentity, StoreKeyring};
 use coven_database::OperationId;
 use coven_format::admin::{MemberRole, StoreChange};
 use coven_foundation::files::StoreDirectories;
-use coven_foundation::id_source::{CircleId, IdSource, KeyId};
+use coven_foundation::id_source::{CircleId, KeyId};
 use coven_storage::test_utils::MemoryStorage;
 use coven_sync_base::operation_outcome::SettledByPass;
 use coven_sync_base::{SequenceStatus, SyncError};
