@@ -259,7 +259,6 @@ impl Group {
             dependencies.device,
             dependencies.keys.clone(),
             dependencies.member.clone(),
-            dependencies.person.clone(),
             dependencies.state.clone(),
             dependencies.clock.clone(),
             dependencies.ids.clone(),
