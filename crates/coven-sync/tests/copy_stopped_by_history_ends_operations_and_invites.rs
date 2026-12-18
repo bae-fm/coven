@@ -47,7 +47,7 @@ async fn a_copy_stopped_by_history_ends_its_operations_and_invites() {
     let (ana, copy) = group.copy(ana).await;
     let rename =
         copy.sync.operations().journal(StoreChange::RenameStore { name: "Copied".into() }).await;
-    insert(&ana.database(), "a", "from the original").await;
+    insert(ana.database(), "a", "from the original").await;
     ana.sync.pass().await.unwrap();
     assert!(matches!(copy.sync.pass().await, Err(SyncError::DeviceIdInUse(_))));
     assert_eq!(copy.sync.operations().outcome(rename).await, stopped(DeviceStop::Copied));

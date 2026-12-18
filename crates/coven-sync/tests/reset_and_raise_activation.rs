@@ -14,14 +14,14 @@ async fn reset_loads_the_announced_body_and_retains_later_eligible_writes() {
     let ben = group.device(2).await;
     group.create(&ana).await;
     group.admit(&ana, &ben).await;
-    insert(&ana.database(), "a", "before reset").await;
+    insert(ana.database(), "a", "before reset").await;
     ana.sync.pass().await.unwrap();
     ana.sync.operations().reset(coven_merge::Audience::Store).await.unwrap();
-    insert(&ana.database(), "b", "after reset").await;
+    insert(ana.database(), "b", "after reset").await;
     ana.sync.pass().await.unwrap();
     ben.sync.pass().await.unwrap();
-    assert_eq!(rows(&ana.database()).await, rows(&ben.database()).await);
-    assert_eq!(rows(&ben.database()).await.len(), 2);
+    assert_eq!(rows(ana.database()).await, rows(ben.database()).await);
+    assert_eq!(rows(ben.database()).await.len(), 2);
     ana.database().close().await.unwrap();
     ben.database().close().await.unwrap();
 }
@@ -31,11 +31,11 @@ async fn resetting_a_circle_preserves_other_audiences_without_requiring_their_sn
     let group = Group::new();
     let ana = group.device(1).await;
     group.create(&ana).await;
-    insert(&ana.database(), "store-row", "kept").await;
+    insert(ana.database(), "store-row", "kept").await;
     ana.sync.pass().await.unwrap();
     let circle = ana.sync.invites().create_circle("Gifts".into()).await.unwrap();
     ana.sync.operations().reset(coven_merge::Audience::Circle(circle)).await.unwrap();
-    assert_eq!(rows(&ana.database()).await, [("store-row".into(), "kept".into())]);
+    assert_eq!(rows(ana.database()).await, [("store-row".into(), "kept".into())]);
     assert!(ana.database().reloading_audiences().await.unwrap().is_empty());
     ana.database().close().await.unwrap();
 }
@@ -50,7 +50,7 @@ async fn the_resetting_devices_own_writes_after_its_capture_are_ignored() {
     let ben = group.device(2).await;
     group.create(&ana).await;
     group.admit(&ana, &ben).await;
-    insert(&ana.database(), "a", "in the snapshot").await;
+    insert(ana.database(), "a", "in the snapshot").await;
     ana.sync.pass().await.unwrap();
     ben.sync.pass().await.unwrap();
     let (started, observed) = tokio::sync::oneshot::channel();
@@ -61,7 +61,7 @@ async fn the_resetting_devices_own_writes_after_its_capture_are_ignored() {
         .await;
     let late = async {
         observed.await.unwrap();
-        insert(&ana.database(), "late", "after the capture").await;
+        insert(ana.database(), "late", "after the capture").await;
         resume.send(()).unwrap();
     };
     let (reset, ()) = tokio::join!(ana.sync.operations().reset(Audience::Store), late);
@@ -71,7 +71,7 @@ async fn the_resetting_devices_own_writes_after_its_capture_are_ignored() {
         ben.sync.pass().await.unwrap();
     }
     for device in [&ana, &ben] {
-        assert_eq!(rows(&device.database()).await, [("a".into(), "in the snapshot".into())]);
+        assert_eq!(rows(device.database()).await, [("a".into(), "in the snapshot".into())]);
         assert!(device.database().lost_values().await.unwrap().is_empty());
     }
     for device in [&ana, &ben] {
@@ -89,7 +89,7 @@ async fn later_resets_and_raises_apply_in_slot_order_and_keep_the_earlier_entry(
     let ben = group.device(2).await;
     group.create(&ana).await;
     group.admit(&ana, &ben).await;
-    insert(&ana.database(), "a", "first").await;
+    insert(ana.database(), "a", "first").await;
     ana.sync.pass().await.unwrap();
     ana.sync.operations().reset(Audience::Store).await.unwrap();
     ben.sync.pass().await.unwrap();
@@ -98,7 +98,7 @@ async fn later_resets_and_raises_apply_in_slot_order_and_keep_the_earlier_entry(
     for _ in 0..2 {
         ana.sync.pass().await.unwrap();
     }
-    insert(&ana.database(), "b", "second").await;
+    insert(ana.database(), "b", "second").await;
     ana.sync.pass().await.unwrap();
     ana.sync.operations().reset(Audience::Store).await.unwrap();
     for _ in 0..2 {
@@ -122,11 +122,11 @@ async fn later_resets_and_raises_apply_in_slot_order_and_keep_the_earlier_entry(
         let entries: Vec<_> = store.iter().map(|coverage| coverage.boundary.entry()).collect();
         assert!(entries.windows(2).all(|pair| pair[0] < pair[1]));
         assert_eq!(
-            rows(&device.database()).await,
+            rows(device.database()).await,
             [("a".into(), "first".into()), ("b".into(), "second".into())]
         );
     }
-    assert_eq!(rows(&ana.database()).await, rows(&ben.database()).await);
+    assert_eq!(rows(ana.database()).await, rows(ben.database()).await);
     for device in [&ana, &ben] {
         device.database().close().await.unwrap();
     }
@@ -142,10 +142,10 @@ async fn of_two_resets_the_first_claim_applies_and_the_other_recaptures() {
     let ben = group.device(2).await;
     group.create(&ana).await;
     group.admit(&ana, &ben).await;
-    insert(&ana.database(), "a", "ana's").await;
+    insert(ana.database(), "a", "ana's").await;
     ana.sync.pass().await.unwrap();
     ben.sync.pass().await.unwrap();
-    insert(&ben.database(), "b", "ben's").await;
+    insert(ben.database(), "b", "ben's").await;
     let hold = || async {
         let (started, observed) = tokio::sync::oneshot::channel();
         let (resume, held) = tokio::sync::oneshot::channel();
@@ -185,9 +185,9 @@ async fn of_two_resets_the_first_claim_applies_and_the_other_recaptures() {
         .collect();
     assert_eq!(resets, [ana.device_id(), ben.device_id()], "Ana's reset applies first");
     drop(history);
-    assert_eq!(rows(&ana.database()).await, rows(&ben.database()).await);
+    assert_eq!(rows(ana.database()).await, rows(ben.database()).await);
     // Ben's write never read Ana's reset, so every device ignores it.
-    assert_eq!(rows(&ana.database()).await, [("a".into(), "ana's".into())]);
+    assert_eq!(rows(ana.database()).await, [("a".into(), "ana's".into())]);
     for device in [&ana, &ben] {
         device.database().close().await.unwrap();
     }
@@ -205,7 +205,7 @@ async fn activation_whose_suffix_is_below_the_floor(raise: bool) {
     let ben = group.device(2).await;
     group.create(&ana).await;
     group.admit(&ana, &ben).await;
-    insert(&ana.database(), "a", "before the preparation").await;
+    insert(ana.database(), "a", "before the preparation").await;
     ana.sync.pass().await.unwrap();
     let (ana, ben) = if raise {
         group.version.store(2, std::sync::atomic::Ordering::SeqCst);
@@ -235,7 +235,7 @@ async fn activation_whose_suffix_is_below_the_floor(raise: bool) {
     group.storage.set_faults(Faults::none()).await;
     if !raise {
         // Writes after the reset's coverage, which the reset discards.
-        insert(&ben.database(), "b", "after the preparation").await;
+        insert(ben.database(), "b", "after the preparation").await;
         ben.sync.pass().await.unwrap();
     }
     let circle = ben.sync.invites().create_circle("Ben's".into()).await.unwrap();
@@ -276,8 +276,8 @@ async fn activation_whose_suffix_is_below_the_floor(raise: bool) {
         ana.database().applied_slot().await.unwrap(),
         ben.database().applied_slot().await.unwrap()
     );
-    assert_eq!(rows(&ana.database()).await, [("a".into(), "before the preparation".into())]);
-    assert_eq!(rows(&ana.database()).await, rows(&ben.database()).await);
+    assert_eq!(rows(ana.database()).await, [("a".into(), "before the preparation".into())]);
+    assert_eq!(rows(ana.database()).await, rows(ben.database()).await);
     assert!(ben.database().reloading_audiences().await.unwrap().is_empty());
     for device in [&ana, &ben] {
         device.database().close().await.unwrap();

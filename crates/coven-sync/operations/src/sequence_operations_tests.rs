@@ -462,16 +462,16 @@ async fn writes_after_a_breaking_migration_wait_in_the_queue_until_the_raise_lan
     let ben = group.device(2).await;
     group.create(&ana).await;
     group.admit(&ana, &ben).await;
-    insert(&ana.database(), "before", "old version").await;
+    insert(ana.database(), "before", "old version").await;
     ana.operations.pass().await.unwrap();
     ben.operations.pass().await.unwrap();
     group.version.store(2, std::sync::atomic::Ordering::SeqCst);
     let (ana, ben) = (group.reopen(ana).await, group.reopen(ben).await);
-    insert(&ana.database(), "after", "new version").await;
+    insert(ana.database(), "after", "new version").await;
 
     ana.operations.pass().await.unwrap();
     ben.operations.pass().await.unwrap();
-    assert_eq!(rows(&ben.database()).await, [("before".into(), "old version".into())]);
+    assert_eq!(rows(ben.database()).await, [("before".into(), "old version".into())]);
     let waiting = ana.database().waiting_snapshot_headers().await.unwrap();
     assert_eq!(waiting.len(), 1, "the new-version write stays queued");
 
@@ -482,7 +482,7 @@ async fn writes_after_a_breaking_migration_wait_in_the_queue_until_the_raise_lan
     ana.operations.pass().await.unwrap();
     ben.operations.pass().await.unwrap();
     assert_eq!(
-        rows(&ben.database()).await,
+        rows(ben.database()).await,
         [("after".into(), "new version".into()), ("before".into(), "old version".into())]
     );
     assert!(ana.database().waiting_snapshot_headers().await.unwrap().is_empty());
@@ -501,7 +501,7 @@ async fn a_raise_whose_version_is_already_established_is_satisfied() {
     let ben = group.device(2).await;
     group.create(&ana).await;
     group.admit(&ana, &ben).await;
-    insert(&ana.database(), "a", "before the raise").await;
+    insert(ana.database(), "a", "before the raise").await;
     ana.operations.pass().await.unwrap();
     ben.operations.pass().await.unwrap();
     group.version.store(2, std::sync::atomic::Ordering::SeqCst);
@@ -526,7 +526,7 @@ async fn a_raise_whose_version_is_already_established_is_satisfied() {
         let state = device.database().store_state().await.unwrap();
         assert_eq!(state.schema[&Audience::Store].number, 2);
     }
-    assert_eq!(rows(&ana.database()).await, rows(&ben.database()).await);
+    assert_eq!(rows(ana.database()).await, rows(ben.database()).await);
     for device in [&ana, &ben] {
         device.database().close().await.unwrap();
     }
@@ -544,7 +544,7 @@ async fn a_losing_raise_deletes_its_announced_body_and_publishes_no_entry() {
     let ben = group.device(2).await;
     group.create(&ana).await;
     group.admit(&ana, &ben).await;
-    insert(&ana.database(), "a", "before the raise").await;
+    insert(ana.database(), "a", "before the raise").await;
     ana.operations.pass().await.unwrap();
     ben.operations.pass().await.unwrap();
     group.version.store(2, std::sync::atomic::Ordering::SeqCst);

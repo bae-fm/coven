@@ -11,7 +11,7 @@ async fn an_admin_outside_the_targets_circle_can_replace_its_pair() {
     let ben = group.device(2).await;
     group.create(&ana).await;
     group.admit(&ana, &ben).await;
-    let circle = ben.create_circle("Ben's".into()).await.unwrap();
+    let circle = ben.create_circle("Ben's").await.unwrap();
     ana.pass().await.unwrap();
     assert_eq!(ana.keys.history.keys.read().unwrap().unwrap().circle_key_ids(circle).count(), 0);
     let keys = coven_format::test_utils::keys_from_seed(12).public_keys();

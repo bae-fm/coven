@@ -95,7 +95,7 @@ async fn sequence_rotation_matches_lean() {
     group.create(&ana).await;
     group.admit(&ana, &ben).await;
     group.admit(&ana, &carol).await;
-    let circle = ana.create_circle("Circle".into()).await.unwrap();
+    let circle = ana.create_circle("Circle").await.unwrap();
     for recipient in [&ben, &carol] {
         ana.keys
             .operations
@@ -152,7 +152,7 @@ async fn rotation_does_not_need_preceding_circle_material() {
     let group = KeysGroup::new();
     let ana = group.device(1).await;
     group.create(&ana).await;
-    let circle = ana.create_circle("Circle".into()).await.unwrap();
+    let circle = ana.create_circle("Circle").await.unwrap();
     let mut session = ana.keys.history.lock().await;
     let held = ana.keys.history.keys.read().unwrap().unwrap();
     let outer = session.history().metadata_key(&held).unwrap();
@@ -183,7 +183,7 @@ async fn audience_keys_never_enter_database_files() {
     group.custody = Custody::Passphrase;
     let ana = group.device(1).await;
     group.create(&ana).await;
-    let circle = ana.create_circle("Gifts".into()).await.unwrap();
+    let circle = ana.create_circle("Gifts").await.unwrap();
     for audience in [Audience::Circle(circle), Audience::Store] {
         ana.keys.rotate_key(audience).await.unwrap();
     }
@@ -517,7 +517,7 @@ async fn a_member_added_after_a_rotation_reads_the_circles_history_under_its_ear
     let ben = group.device(2).await;
     group.create(&ana).await;
     group.admit(&ana, &ben).await;
-    let circle = ana.create_circle("Gifts".into()).await.unwrap();
+    let circle = ana.create_circle("Gifts").await.unwrap();
     pin(ana.database(), PIN_1, circle, "under the first key").await;
     ana.pass().await.unwrap();
     ana.keys.rotate_key(Audience::Circle(circle)).await.unwrap();
@@ -556,7 +556,7 @@ async fn a_member_added_back_gets_keys_made_while_out_and_never_sends_with_an_ex
     let ben = group.device(2).await;
     group.create(&ana).await;
     group.admit(&ana, &ben).await;
-    let circle = ana.create_circle("Gifts".into()).await.unwrap();
+    let circle = ana.create_circle("Gifts").await.unwrap();
     ana.keys
         .operations
         .administer(StoreChange::AddCircleMember { circle, member: ben.identity.member() })
@@ -613,7 +613,7 @@ async fn a_removed_circle_member_cannot_open_the_write_made_right_after_the_remo
     let ben = group.device(2).await;
     group.create(&ana).await;
     group.admit(&ana, &ben).await;
-    let circle = ana.create_circle("Gifts".into()).await.unwrap();
+    let circle = ana.create_circle("Gifts").await.unwrap();
     ana.keys
         .operations
         .administer(StoreChange::AddCircleMember { circle, member: ben.identity.member() })
@@ -681,7 +681,7 @@ async fn a_circle_member_cannot_remove_themselves_while_others_stay() {
     let ben = group.device(2).await;
     group.create(&ana).await;
     group.admit(&ana, &ben).await;
-    let circle = ana.create_circle("Gifts".into()).await.unwrap();
+    let circle = ana.create_circle("Gifts").await.unwrap();
     ana.keys
         .operations
         .administer(StoreChange::AddCircleMember { circle, member: ben.identity.member() })
@@ -708,7 +708,7 @@ async fn a_member_removed_from_a_circle_keeps_its_rows_and_keys() {
     let ben = group.device(2).await;
     group.create(&ana).await;
     group.admit(&ana, &ben).await;
-    let circle = ana.create_circle("Gifts".into()).await.unwrap();
+    let circle = ana.create_circle("Gifts").await.unwrap();
     ana.keys
         .operations
         .administer(StoreChange::AddCircleMember { circle, member: ben.identity.member() })
@@ -746,7 +746,7 @@ async fn rotating_a_deleted_circles_key_finds_its_target_gone() {
     let group = KeysGroup::new();
     let ana = group.device(1).await;
     group.create(&ana).await;
-    let circle = ana.create_circle("Gifts".into()).await.unwrap();
+    let circle = ana.create_circle("Gifts").await.unwrap();
     ana.keys.operations.administer(StoreChange::DeleteCircle { circle }).await.unwrap();
     let applied = ana.database().applied_slot().await.unwrap();
     let result = ana.keys.rotate_key(Audience::Circle(circle)).await;

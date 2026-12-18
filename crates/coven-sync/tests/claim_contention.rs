@@ -58,7 +58,7 @@ async fn a_stale_create_below_the_floor_is_removed_and_reclaimed_above_it() {
     let ben = group.device(2).await;
     group.create(&ana).await;
     group.admit(&ana, &ben).await;
-    insert(&ana.database(), "ana", "waiting").await;
+    insert(ana.database(), "ana", "waiting").await;
     let stale = ana.database().applied_slot().await.unwrap() + 1;
     let path = ObjectPath::slot(group.store, stale.try_into().unwrap());
     let (started, observed) = tokio::sync::oneshot::channel();
@@ -69,7 +69,7 @@ async fn a_stale_create_below_the_floor_is_removed_and_reclaimed_above_it() {
         .await;
     let retention = async {
         observed.await.unwrap();
-        insert(&ben.database(), "ben", "first claimant").await;
+        insert(ben.database(), "ben", "first claimant").await;
         ben.sync.pass().await.unwrap();
         ben.sync.operations().snapshot(coven_merge::Audience::Store).await.unwrap();
         group.clock.set(
@@ -86,8 +86,8 @@ async fn a_stale_create_below_the_floor_is_removed_and_reclaimed_above_it() {
         "a settled stale attempt must not leave recreated bytes below the floor"
     );
     ben.sync.pass().await.unwrap();
-    assert_eq!(rows(&ana.database()).await, rows(&ben.database()).await);
-    assert_eq!(rows(&ana.database()).await.len(), 2);
+    assert_eq!(rows(ana.database()).await, rows(ben.database()).await);
+    assert_eq!(rows(ana.database()).await.len(), 2);
     ana.database().close().await.unwrap();
     ben.database().close().await.unwrap();
 }
@@ -108,7 +108,7 @@ async fn a_lost_claim_accepts_a_floor_past_the_slots_it_has_read() {
     ben.sync.pass().await.unwrap();
     let contested = ana.database().applied_slot().await.unwrap() + 1;
     assert_eq!(ben.database().applied_slot().await.unwrap() + 1, contested);
-    insert(&ana.database(), "ana", "waiting").await;
+    insert(ana.database(), "ana", "waiting").await;
     let (started, observed) = tokio::sync::oneshot::channel();
     let (resume, held) = tokio::sync::oneshot::channel();
     group
@@ -149,8 +149,8 @@ async fn a_lost_claim_accepts_a_floor_past_the_slots_it_has_read() {
     assert_eq!(ana.database().applied_slot().await.unwrap(), at + 1);
     assert!(ana.database().current_claim().await.unwrap().is_none());
     ben.sync.pass().await.unwrap();
-    assert_eq!(rows(&ana.database()).await, rows(&ben.database()).await);
-    assert_eq!(rows(&ben.database()).await, [("ana".into(), "waiting".into())]);
+    assert_eq!(rows(ana.database()).await, rows(ben.database()).await);
+    assert_eq!(rows(ben.database()).await, [("ana".into(), "waiting".into())]);
     for device in [&ana, &ben] {
         device.database().close().await.unwrap();
     }

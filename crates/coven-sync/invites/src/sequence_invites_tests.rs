@@ -153,7 +153,7 @@ async fn opening_writes_the_expiry_of_an_invite_that_ended_while_closed() {
     let ana = group.device(1).await;
     group.create(&ana).await;
     let invite = invite(&ana).await;
-    let opened = |at| InviteExpiry::opened(&ana.database(), at);
+    let opened = |at| InviteExpiry::opened(ana.database(), at);
     opened(invite.expires_at - Duration::from_secs(1)).await.unwrap();
     assert_eq!(listed(&ana).await, std::slice::from_ref(&invite));
     opened(invite.expires_at).await.unwrap();
@@ -377,7 +377,7 @@ async fn a_live_query_follows_each_open_invite_in_order() {
     let group = InvitesGroup::shared();
     let ana = group.device(1).await;
     group.create(&ana).await;
-    let mut invites = Invite::follow(&ana.database());
+    let mut invites = Invite::follow(ana.database());
     assert!(invites.next().await.is_empty());
     let invite = invite(&ana).await;
     let shown = invites.next().await;

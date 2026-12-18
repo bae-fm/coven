@@ -27,7 +27,7 @@ async fn loading_a_snapshot_checks_its_announced_digest_before_its_signature() {
     let size = group.storage.status(&path).await.unwrap().unwrap().size;
     group.storage.corrupt_byte(&path, size as usize - 1).await.unwrap();
     let snapshot = coven_sync_objects::snapshot_object::SnapshotObject::read_prefix(
-        &ben.database(),
+        ben.database(),
         &ben.storage,
         &path,
     )
@@ -55,20 +55,20 @@ async fn an_app_reload_rebuilds_from_the_newest_snapshot_and_keeps_waiting_write
     let ben = group.device(2).await;
     group.create(&ana).await;
     group.admit(&ana, &ben).await;
-    insert(&ana.database(), "a", "in the snapshot").await;
+    insert(ana.database(), "a", "in the snapshot").await;
     ana.sync.pass().await.unwrap();
     ana.sync.operations().snapshot(coven_merge::Audience::Store).await.unwrap();
-    insert(&ana.database(), "b", "after the snapshot").await;
+    insert(ana.database(), "b", "after the snapshot").await;
     ana.sync.pass().await.unwrap();
     ben.sync.pass().await.unwrap();
-    insert(&ben.database(), "c", "waiting on Ben").await;
+    insert(ben.database(), "c", "waiting on Ben").await;
     let through = ben.database().applied_slot().await.unwrap();
     ben.sync.sequence().reload_from_snapshot().await.unwrap();
     assert_eq!(ben.database().applied_slot().await.unwrap(), through);
-    assert_eq!(rows(&ben.database()).await.len(), 3);
+    assert_eq!(rows(ben.database()).await.len(), 3);
     ben.sync.pass().await.unwrap();
     ana.sync.pass().await.unwrap();
-    assert_eq!(rows(&ana.database()).await, rows(&ben.database()).await);
+    assert_eq!(rows(ana.database()).await, rows(ben.database()).await);
     for device in [&ana, &ben] {
         device.database().close().await.unwrap();
     }
@@ -82,10 +82,10 @@ async fn a_reload_settles_a_claim_in_flight_first() {
     let group = Group::new();
     let ana = group.device(1).await;
     group.create(&ana).await;
-    insert(&ana.database(), "a", "in the snapshot").await;
+    insert(ana.database(), "a", "in the snapshot").await;
     ana.sync.pass().await.unwrap();
     ana.sync.operations().snapshot(coven_merge::Audience::Store).await.unwrap();
-    insert(&ana.database(), "b", "claimed").await;
+    insert(ana.database(), "b", "claimed").await;
     ana.storage.set_faults(Faults { lose_completion_reply: true, ..Faults::none() }).await;
     assert!(matches!(ana.sync.pass().await, Err(SyncError::Storage(_))));
     assert!(ana.database().current_claim().await.unwrap().is_some());
@@ -102,7 +102,7 @@ async fn a_reload_settles_a_claim_in_flight_first() {
         .await
         .unwrap()
         .is_none());
-    assert_eq!(rows(&ana.database()).await.len(), 2);
+    assert_eq!(rows(ana.database()).await.len(), 2);
     ana.database().close().await.unwrap();
 }
 
@@ -115,7 +115,7 @@ async fn a_reload_reopens_with_its_selected_snapshot_and_target() {
         let ben = group.device(2).await;
         group.create(&ana).await;
         group.admit(&ana, &ben).await;
-        insert(&ana.database(), "a", "original snapshot").await;
+        insert(ana.database(), "a", "original snapshot").await;
         ana.sync.pass().await.unwrap();
         let first = ana.sync.operations().snapshot(Audience::Store).await.unwrap();
         ben.sync.pass().await.unwrap();
@@ -144,9 +144,9 @@ async fn a_reload_reopens_with_its_selected_snapshot_and_target() {
             .await
             .unwrap()
             .is_some());
-        insert(&ben.database(), "local", "waiting throughout reload").await;
+        insert(ben.database(), "local", "waiting throughout reload").await;
         ben.storage.set_faults(Faults::none()).await;
-        insert(&ana.database(), "later", "outside the fixed target").await;
+        insert(ana.database(), "later", "outside the fixed target").await;
         ana.sync.pass().await.unwrap();
         let newest = ana.sync.operations().snapshot(Audience::Store).await.unwrap();
         let newest = ana.history().await.announcements[&newest].snapshot.clone();

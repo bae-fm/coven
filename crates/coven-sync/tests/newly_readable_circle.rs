@@ -23,8 +23,8 @@ async fn a_newly_readable_circle_starts_from_the_floor_snapshot_announced_after_
     group.create(&ana).await;
     group.admit(&ana, &ben).await;
     let gifts = ana.sync.invites().create_circle("Gifts".into()).await.unwrap();
-    pin(&ana.database(), PIN_1, gifts, "before Ben").await;
-    insert(&ana.database(), "a", "store").await;
+    pin(ana.database(), PIN_1, gifts, "before Ben").await;
+    insert(ana.database(), "a", "store").await;
     ana.sync.pass().await.unwrap();
     ana.sync.operations().snapshot(Audience::Store).await.unwrap();
     ben.sync.pass().await.unwrap();
@@ -35,7 +35,7 @@ async fn a_newly_readable_circle_starts_from_the_floor_snapshot_announced_after_
         .await
         .unwrap();
     let added = ana.database().applied_slot().await.unwrap();
-    pin(&ana.database(), PIN_2, gifts, "after Ben").await;
+    pin(ana.database(), PIN_2, gifts, "after Ben").await;
     ana.sync.pass().await.unwrap();
     ana.sync.operations().snapshot(Audience::Circle(gifts)).await.unwrap();
     group
@@ -53,10 +53,10 @@ async fn a_newly_readable_circle_starts_from_the_floor_snapshot_announced_after_
     ben.sync.pass().await.unwrap();
     assert!(ben.database().applied_slot().await.unwrap() > added);
     assert_eq!(
-        pins(&ben.database()).await,
+        pins(ben.database()).await,
         [(PIN_1.into(), "before Ben".into()), (PIN_2.into(), "after Ben".into())]
     );
-    assert_eq!(rows(&ben.database()).await.len(), 1);
+    assert_eq!(rows(ben.database()).await.len(), 1);
     assert!(ben.database().reloading_audiences().await.unwrap().is_empty());
     for device in [&ana, &ben] {
         device.database().close().await.unwrap();
@@ -77,7 +77,7 @@ async fn a_newly_readable_circle_accepts_a_floor_written_past_the_addition() {
     group.create(&ana).await;
     group.admit(&ana, &ben).await;
     let gifts = ana.sync.invites().create_circle("Gifts".into()).await.unwrap();
-    pin(&ana.database(), PIN_1, gifts, "before Ben").await;
+    pin(ana.database(), PIN_1, gifts, "before Ben").await;
     ana.sync.pass().await.unwrap();
     ana.sync.operations().snapshot(Audience::Circle(gifts)).await.unwrap();
     ana.sync.operations().snapshot(Audience::Store).await.unwrap();
@@ -92,7 +92,7 @@ async fn a_newly_readable_circle_accepts_a_floor_written_past_the_addition() {
     ana.sync.pass().await.unwrap();
     assert!(ana.stored_floor().await.header.at > added);
     ben.sync.pass().await.unwrap();
-    assert_eq!(pins(&ben.database()).await, [(PIN_1.into(), "before Ben".into())]);
+    assert_eq!(pins(ben.database()).await, [(PIN_1.into(), "before Ben".into())]);
     assert!(ben.database().reloading_audiences().await.unwrap().is_empty());
     for device in [&ana, &ben] {
         device.database().close().await.unwrap();
@@ -109,17 +109,17 @@ async fn a_newly_readable_circle_without_snapshot_or_floor_loads_every_slot() {
     group.create(&ana).await;
     group.admit(&ana, &ben).await;
     let gifts = ana.sync.invites().create_circle("Gifts".into()).await.unwrap();
-    pin(&ana.database(), PIN_1, gifts, "before Ben").await;
+    pin(ana.database(), PIN_1, gifts, "before Ben").await;
     ana.sync.pass().await.unwrap();
     ben.sync.pass().await.unwrap();
-    assert!(pins(&ben.database()).await.is_empty());
+    assert!(pins(ben.database()).await.is_empty());
     ana.sync
         .operations()
         .administer(StoreChange::AddCircleMember { circle: gifts, member: ben.identity.member() })
         .await
         .unwrap();
     ben.sync.pass().await.unwrap();
-    assert_eq!(pins(&ben.database()).await, [(PIN_1.into(), "before Ben".into())]);
+    assert_eq!(pins(ben.database()).await, [(PIN_1.into(), "before Ben".into())]);
     assert!(ben.database().reloading_audiences().await.unwrap().is_empty());
     for device in [&ana, &ben] {
         device.database().close().await.unwrap();
@@ -141,7 +141,7 @@ async fn a_newly_readable_circle_whose_snapshot_is_missing_reports_it() {
     group.create(&ana).await;
     group.admit(&ana, &ben).await;
     let gifts = ana.sync.invites().create_circle("Gifts".into()).await.unwrap();
-    pin(&ana.database(), PIN_1, gifts, "before Ben").await;
+    pin(ana.database(), PIN_1, gifts, "before Ben").await;
     ana.sync.pass().await.unwrap();
     let announced = ana.sync.operations().snapshot(Audience::Circle(gifts)).await.unwrap();
     ben.sync.pass().await.unwrap();
@@ -191,11 +191,11 @@ async fn a_newly_readable_circle_whose_snapshot_is_missing_reports_it() {
         matches!(gifts_write, Err(coven_database::DbError::AudienceReloading(Audience::Circle(c))) if c == gifts),
         "{gifts_write:?}"
     );
-    insert(&ben.database(), "store", "still writable").await;
+    insert(ben.database(), "store", "still writable").await;
     // Once storage serves the snapshot again, the next pass loads Gifts.
     group.storage.set_faults(Faults::none()).await;
     ben.sync.pass().await.unwrap();
-    assert_eq!(pins(&ben.database()).await, [(PIN_1.into(), "before Ben".into())]);
+    assert_eq!(pins(ben.database()).await, [(PIN_1.into(), "before Ben".into())]);
     assert!(ben.database().pending::<PendingRecord>().await.unwrap().is_empty());
     for device in [&ana, &ben] {
         device.database().close().await.unwrap();

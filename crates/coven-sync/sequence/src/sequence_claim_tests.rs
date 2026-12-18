@@ -10,7 +10,7 @@ async fn a_lost_create_reply_settles_exact_bytes_without_a_second_slot() {
     let group = SequenceGroup::new();
     let ana = group.device(1).await;
     group.create(&ana).await;
-    insert(&ana.database(), "a", "one").await;
+    insert(ana.database(), "a", "one").await;
     ana.storage.set_faults(Faults { lose_completion_reply: true, ..Faults::none() }).await;
     assert!(matches!(ana.sequence.pass().await, Err(SyncError::Storage(_))));
     assert!(ana.database().current_claim().await.unwrap().is_some());
@@ -36,8 +36,8 @@ async fn queued_writes_leave_the_queue_only_once_their_claim_settles() {
     let ben = group.reader(&ana).await;
     group.create(&ana).await;
     ana.sequence.pass().await.unwrap();
-    insert(&ana.database(), "a", "one").await;
-    insert(&ana.database(), "b", "two").await;
+    insert(ana.database(), "a", "one").await;
+    insert(ana.database(), "b", "two").await;
     let queued = ana.database().test_queued_writes().await.unwrap().len();
     assert!(queued >= 2);
     ana.storage.set_faults(Faults { lose_completion_reply: true, ..Faults::none() }).await;
@@ -48,8 +48,8 @@ async fn queued_writes_leave_the_queue_only_once_their_claim_settles() {
     assert!(ana.database().test_queued_writes().await.unwrap().is_empty());
     ben.sequence.pass().await.unwrap();
     let expected = [("a".into(), "one".into()), ("b".into(), "two".into())];
-    assert_eq!(rows(&ana.database()).await, expected);
-    assert_eq!(rows(&ben.database()).await, expected);
+    assert_eq!(rows(ana.database()).await, expected);
+    assert_eq!(rows(ben.database()).await, expected);
     assert!(ana.database().lost_values().await.unwrap().is_empty());
     ana.database().close().await.unwrap();
     ben.database().close().await.unwrap();
@@ -65,8 +65,8 @@ async fn contending_writes_slots_apply_the_winner_and_claim_the_next_slot() {
     ben.sequence.pass().await.unwrap();
     let contested = ana.database().applied_slot().await.unwrap() + 1;
     let counter = ana.database().claim_counter().await.unwrap();
-    insert(&ana.database(), "ana", "second").await;
-    insert(&ben.database(), "ben", "first").await;
+    insert(ana.database(), "ana", "second").await;
+    insert(ben.database(), "ben", "first").await;
     let (started, observed) = tokio::sync::oneshot::channel();
     let (resume, held) = tokio::sync::oneshot::channel();
     group
@@ -88,8 +88,8 @@ async fn contending_writes_slots_apply_the_winner_and_claim_the_next_slot() {
     );
     assert!(ana.database().current_claim().await.unwrap().is_none());
     ben.sequence.pass().await.unwrap();
-    let rows_ben = rows(&ben.database()).await;
-    assert_eq!(rows(&ana.database()).await, rows_ben);
+    let rows_ben = rows(ben.database()).await;
+    assert_eq!(rows(ana.database()).await, rows_ben);
     assert_eq!(rows_ben, [("ana".into(), "second".into()), ("ben".into(), "first".into())]);
     for device in [&ana, &ben] {
         device.database().close().await.unwrap();
@@ -102,8 +102,8 @@ async fn equal_claim_numbers_from_two_copies_at_one_slot_are_not_contention() {
     let ana = group.device(1).await;
     group.create(&ana).await;
     let (ana, copy) = group.copy(ana).await;
-    insert(&ana.database(), "a", "original").await;
-    insert(&copy.database(), "b", "copy").await;
+    insert(ana.database(), "a", "original").await;
+    insert(copy.database(), "b", "copy").await;
     let (started, observed) = tokio::sync::oneshot::channel();
     let (resume, held) = tokio::sync::oneshot::channel();
     group
@@ -147,7 +147,7 @@ async fn rows_rebuilt_beside_an_unsent_write(notes: usize) -> usize {
         .unwrap();
     ana.sequence.pass().await.unwrap();
     ben.sequence.pass().await.unwrap();
-    insert(&ana.database(), "unsent", "Ana's").await;
+    insert(ana.database(), "unsent", "Ana's").await;
     ben.sequence
         .history
         .database
@@ -161,7 +161,7 @@ async fn rows_rebuilt_beside_an_unsent_write(notes: usize) -> usize {
     ana.work.take();
     ana.sequence.pass().await.unwrap();
     let rebuilt = ana.work.take().published_rows;
-    let titles = rows(&ana.database()).await;
+    let titles = rows(ana.database()).await;
     assert!(titles.contains(&("note 001".into(), "edited".into())));
     assert!(titles.contains(&("unsent".into(), "Ana's".into())));
     assert_eq!(titles.len(), notes + 1);
@@ -202,7 +202,7 @@ async fn rows_rebuilt_as_the_next_write_lands(notes: usize) -> usize {
         .await
         .unwrap();
     ana.sequence.pass().await.unwrap();
-    insert(&ana.database(), "sent", "first").await;
+    insert(ana.database(), "sent", "first").await;
     let (started, observed) = tokio::sync::oneshot::channel();
     let (resume, held) = tokio::sync::oneshot::channel();
     group
@@ -212,13 +212,13 @@ async fn rows_rebuilt_as_the_next_write_lands(notes: usize) -> usize {
     ana.work.take();
     let next = async {
         observed.await.unwrap();
-        insert(&ana.database(), "next", "second").await;
+        insert(ana.database(), "next", "second").await;
         resume.send(()).unwrap();
     };
     let (sent, ()) = tokio::join!(ana.sequence.pass(), next);
     sent.unwrap();
     let rebuilt = ana.work.take().published_rows;
-    let titles = rows(&ana.database()).await;
+    let titles = rows(ana.database()).await;
     assert!(titles.contains(&("sent".into(), "first".into())));
     assert!(titles.contains(&("next".into(), "second".into())));
     assert_eq!(titles.len(), notes + 2);
@@ -313,11 +313,11 @@ async fn a_slot_changes_a_row_an_unsent_removal_reached() {
     ben.land_change(StoreChange::AddDevice { name: "Ana's laptop".into(), replaces: None })
         .await
         .unwrap();
-    write(&ana.database(), "INSERT INTO folders VALUES('drafts')").await;
+    write(ana.database(), "INSERT INTO folders VALUES('drafts')").await;
     ana.sequence.pass().await.unwrap();
     ben.sequence.pass().await.unwrap();
-    write(&ana.database(), "DELETE FROM folders WHERE id='drafts'").await;
-    write(&ben.database(), "INSERT INTO notes VALUES('plan','first','drafts')").await;
+    write(ana.database(), "DELETE FROM folders WHERE id='drafts'").await;
+    write(ben.database(), "INSERT INTO notes VALUES('plan','first','drafts')").await;
     ben.sequence.pass().await.unwrap();
     // Ana applies each of Ben's slots while her delete waits: sending it
     // fails.
@@ -333,7 +333,7 @@ async fn a_slot_changes_a_row_an_unsent_removal_reached() {
     refuse_next_slot().await;
     assert!(ana.sequence.pass().await.is_err());
     ana.storage.set_faults(coven_storage::test_utils::Faults::none()).await;
-    write(&ben.database(), "UPDATE notes SET title='second' WHERE id='plan'").await;
+    write(ben.database(), "UPDATE notes SET title='second' WHERE id='plan'").await;
     ben.sequence.pass().await.unwrap();
     refuse_next_slot().await;
     assert!(ana.sequence.pass().await.is_err());
@@ -342,11 +342,11 @@ async fn a_slot_changes_a_row_an_unsent_removal_reached() {
         ben.database().applied_slot().await.unwrap()
     );
     ana.storage.set_faults(coven_storage::test_utils::Faults::none()).await;
-    assert!(folders_state(&ana.database()).await.0.is_empty());
+    assert!(folders_state(ana.database()).await.0.is_empty());
     ana.sequence.pass().await.unwrap();
     ben.sequence.pass().await.unwrap();
     ana.sequence.pass().await.unwrap();
-    assert_eq!(folders_state(&ana.database()).await, folders_state(&ben.database()).await);
+    assert_eq!(folders_state(ana.database()).await, folders_state(ben.database()).await);
     for device in [&ana, &ben] {
         device.database().close().await.unwrap();
     }

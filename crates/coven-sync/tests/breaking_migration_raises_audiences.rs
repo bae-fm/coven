@@ -15,7 +15,7 @@ async fn a_breaking_migration_raises_its_captured_audiences_through_passes() {
     let ben = group.device(2).await;
     group.create(&ana).await;
     group.admit(&ana, &ben).await;
-    insert(&ana.database(), "a", "before the raise").await;
+    insert(ana.database(), "a", "before the raise").await;
     ana.sync.pass().await.unwrap();
     ben.sync.pass().await.unwrap();
     group.version.store(2, std::sync::atomic::Ordering::SeqCst);
@@ -43,7 +43,7 @@ async fn a_breaking_migration_raises_its_captured_audiences_through_passes() {
             .iter()
             .all(|record| record.kind != "schema-raise"));
     }
-    assert_eq!(rows(&ana.database()).await, rows(&ben.database()).await);
+    assert_eq!(rows(ana.database()).await, rows(ben.database()).await);
     for device in [&ana, &ben] {
         device.database().close().await.unwrap();
     }
@@ -62,7 +62,7 @@ async fn a_raise_covers_every_readable_audience_and_a_member_raises_a_circle_oth
     group.create(&ana).await;
     group.admit(&ana, &ben).await;
     let gifts = ana.sync.invites().create_circle("Gifts".into()).await.unwrap();
-    insert(&ana.database(), "a", "before the raise").await;
+    insert(ana.database(), "a", "before the raise").await;
     pin(ana.database(), "00000000-0000-4000-8000-000000000001", gifts, "gift").await;
     ana.sync.pass().await.unwrap();
     ben.sync.pass().await.unwrap();
