@@ -315,11 +315,15 @@ impl Operations {
 
     /// Journal the making of a circle as the app's write step does, without a
     /// pass: the circle and the operation that makes it.
-    pub async fn journal_circle(&self, name: &str) -> Result<(CircleId, OperationId), SyncError> {
+    pub async fn journal_circle(
+        &self,
+        ids: &coven_foundation::id_source::IdSourceRef,
+        name: &str,
+    ) -> Result<(CircleId, OperationId), SyncError> {
         let (device, state) = (self.device, self.state.clone());
         let held = self.member.read()?.ok_or(coven_storage::StorageFailure::MemberKeysMissing)?;
-        let circle = CircleId(coven_foundation::id_source::UuidIds.new_id());
-        let key = KeyId(coven_foundation::id_source::UuidIds.new_id());
+        let circle = CircleId(ids.new_id());
+        let key = KeyId(ids.new_id());
         let name = name.to_owned();
         let operation = self
             .database
@@ -348,8 +352,12 @@ impl Operations {
 
     /// Make a circle as the app's write step does, and run the pass that lands
     /// it, returning its rejection as the error.
-    pub async fn create_circle(&self, name: &str) -> Result<CircleId, SyncError> {
-        let (circle, operation) = self.journal_circle(name).await?;
+    pub async fn create_circle(
+        &self,
+        ids: &coven_foundation::id_source::IdSourceRef,
+        name: &str,
+    ) -> Result<CircleId, SyncError> {
+        let (circle, operation) = self.journal_circle(ids, name).await?;
         self.pass().await?;
         self.settled_change(operation).await?;
         Ok(circle)

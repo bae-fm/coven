@@ -17,9 +17,9 @@ async fn a_floor_names_deleted_circles_and_ones_its_writer_cannot_open() {
     group.create(&ana).await;
     group.admit(&ana, &ben).await;
     // Gifts and Old are Ben's: Ana is in neither, so she cannot open them.
-    let gifts = ben.operations.create_circle("Gifts").await.unwrap();
-    let old = ben.operations.create_circle("Old").await.unwrap();
-    let idle = ben.operations.create_circle("Idle").await.unwrap();
+    let gifts = ben.operations.create_circle(&ben.ids, "Gifts").await.unwrap();
+    let old = ben.operations.create_circle(&ben.ids, "Old").await.unwrap();
+    let idle = ben.operations.create_circle(&ben.ids, "Idle").await.unwrap();
     pin(ben.database(), "00000000-0000-4000-8000-000000000001", gifts, "for Ben alone").await;
     ben.retention.pass().await.unwrap();
     ben.operations.snapshot(Audience::Circle(old)).await.unwrap();
@@ -129,7 +129,7 @@ async fn history_a_circle_already_covers_is_deleted_while_its_members_are_away()
     let ben = group.device(2).await;
     group.create(&ana).await;
     group.admit(&ana, &ben).await;
-    let gifts = ben.operations.create_circle("Gifts").await.unwrap();
+    let gifts = ben.operations.create_circle(&ben.ids, "Gifts").await.unwrap();
     pin(ben.database(), "00000000-0000-4000-8000-000000000001", gifts, "for Ben alone").await;
     ben.retention.pass().await.unwrap();
     let covered = ben.operations.snapshot(Audience::Circle(gifts)).await.unwrap();
@@ -161,7 +161,7 @@ async fn a_circle_that_gains_a_part_holds_the_floor_until_it_has_a_snapshot() {
     let ben = group.device(2).await;
     group.create(&ana).await;
     group.admit(&ana, &ben).await;
-    let gifts = ben.operations.create_circle("Gifts").await.unwrap();
+    let gifts = ben.operations.create_circle(&ben.ids, "Gifts").await.unwrap();
     insert(ana.database(), "a", "store data").await;
     ana.retention.pass().await.unwrap();
     ana.operations.snapshot(Audience::Store).await.unwrap();
@@ -216,7 +216,7 @@ async fn a_returning_member_loads_a_floor_that_does_not_name_their_bare_circle()
     let ben = group.device(2).await;
     group.create(&ana).await;
     group.admit(&ana, &ben).await;
-    let mine = ben.operations.create_circle("Mine").await.unwrap();
+    let mine = ben.operations.create_circle(&ben.ids, "Mine").await.unwrap();
     ben.retention.pass().await.unwrap();
     insert(ana.database(), "a", "store data").await;
     insert(ana.database(), "b", "more store data").await;
@@ -252,7 +252,7 @@ async fn a_circle_the_floor_leaves_out_loads_for_a_member_added_after_it() {
     group.create(&ana).await;
     group.admit(&ana, &ben).await;
     group.admit(&ana, &carol).await;
-    let mine = ben.operations.create_circle("Mine").await.unwrap();
+    let mine = ben.operations.create_circle(&ben.ids, "Mine").await.unwrap();
     ben.retention.pass().await.unwrap();
     insert(ana.database(), "a", "store data").await;
     insert(ana.database(), "b", "more store data").await;
@@ -294,7 +294,7 @@ async fn a_write_queued_before_a_reload_from_a_floor_without_the_circle_is_still
     let ben = group.device(2).await;
     group.create(&ana).await;
     group.admit(&ana, &ben).await;
-    let mine = ben.operations.create_circle("Mine").await.unwrap();
+    let mine = ben.operations.create_circle(&ben.ids, "Mine").await.unwrap();
     pin(ben.database(), "00000000-0000-4000-8000-000000000003", mine, "queued first").await;
     insert(ana.database(), "a", "store data").await;
     insert(ana.database(), "b", "more store data").await;

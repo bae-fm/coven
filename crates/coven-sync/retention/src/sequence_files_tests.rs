@@ -645,7 +645,7 @@ async fn unreadable_evidence_keeps_a_file_and_an_unchanged_pass_reads_it_no_more
     ben.retention.pass().await.unwrap();
     insert(ben.database(), "note", "written after the deletion").await;
     ben.retention.pass().await.unwrap();
-    let gifts = ben.operations.create_circle("Gifts").await.unwrap();
+    let gifts = ben.operations.create_circle(&ben.ids, "Gifts").await.unwrap();
     let announced = ben.operations.snapshot(coven_merge::Audience::Circle(gifts)).await.unwrap();
     ana.retention.pass().await.unwrap();
     ana.operations.snapshot(coven_merge::Audience::Store).await.unwrap();

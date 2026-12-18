@@ -142,7 +142,7 @@ impl KeysDevice {
     /// Make a circle as the app's write step does, and run the pass that
     /// lands it, returning its rejection as the error.
     pub async fn create_circle(&self, name: &str) -> Result<CircleId, SyncError> {
-        let (circle, operation) = self.keys.operations.journal_circle(name).await?;
+        let (circle, operation) = self.keys.operations.journal_circle(&self.ids, name).await?;
         self.pass().await?;
         self.keys.operations.settled_change(operation).await?;
         Ok(circle)

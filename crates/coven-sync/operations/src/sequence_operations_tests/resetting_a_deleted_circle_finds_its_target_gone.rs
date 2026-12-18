@@ -8,7 +8,7 @@ async fn resetting_a_deleted_circle_finds_its_target_gone() {
     let group = OperationsGroup::new();
     let ana = group.device(1).await;
     group.create(&ana).await;
-    let circle = ana.operations.create_circle("Gifts").await.unwrap();
+    let circle = ana.operations.create_circle(&ana.ids, "Gifts").await.unwrap();
     ana.operations.administer(StoreChange::DeleteCircle { circle }).await.unwrap();
     let applied = ana.database().applied_slot().await.unwrap();
     let result = ana.operations.reset(Audience::Circle(circle)).await;

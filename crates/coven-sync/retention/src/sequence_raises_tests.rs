@@ -104,7 +104,7 @@ async fn a_circle_joined_after_migrating_is_raised_by_a_member_who_held_it() {
     let ben = group.device(2).await;
     group.create(&ana).await;
     group.admit(&ana, &ben).await;
-    let garden = ana.operations.create_circle("Garden").await.unwrap();
+    let garden = ana.operations.create_circle(&ana.ids, "Garden").await.unwrap();
     ben.retention.pass().await.unwrap();
     group.version.store(2, std::sync::atomic::Ordering::SeqCst);
     let ben = group.reopen(ben).await;
@@ -163,7 +163,7 @@ async fn a_raise_started_before_its_circle_is_deleted_claims_nothing() {
     let ben = group.device(2).await;
     group.create(&ana).await;
     group.admit(&ana, &ben).await;
-    let garden = ana.operations.create_circle("Garden").await.unwrap();
+    let garden = ana.operations.create_circle(&ana.ids, "Garden").await.unwrap();
     ben.retention.pass().await.unwrap();
     group.version.store(2, std::sync::atomic::Ordering::SeqCst);
     let ben = group.reopen(ben).await;
@@ -355,7 +355,7 @@ async fn a_circle_readable_below_the_devices_version_waits_for_its_rebuild_while
     let ben = group.device(2).await;
     group.create(&ana).await;
     group.admit(&ana, &ben).await;
-    let garden = ana.operations.create_circle("Garden").await.unwrap();
+    let garden = ana.operations.create_circle(&ana.ids, "Garden").await.unwrap();
     ben.retention.pass().await.unwrap();
     group.version.store(2, std::sync::atomic::Ordering::SeqCst);
     let ben = group.reopen(ben).await;
@@ -443,7 +443,7 @@ async fn a_circle_joined_after_migrating_is_rebuilt_and_raised_by_the_member_who
     let ben = group.device(2).await;
     group.create(&ana).await;
     group.admit(&ana, &ben).await;
-    let garden = ana.operations.create_circle("Garden").await.unwrap();
+    let garden = ana.operations.create_circle(&ana.ids, "Garden").await.unwrap();
     ben.retention.pass().await.unwrap();
     group.version.store(2, std::sync::atomic::Ordering::SeqCst);
     let ben = group.reopen(ben).await;
@@ -511,7 +511,7 @@ async fn a_rebuilt_circle_carries_the_evidence_of_another_members_owned_rows() {
     let ben = group.device(2).await;
     group.create(&ana).await;
     group.admit(&ana, &ben).await;
-    let garden = ana.operations.create_circle("Garden").await.unwrap();
+    let garden = ana.operations.create_circle(&ana.ids, "Garden").await.unwrap();
     ben.retention.pass().await.unwrap();
     group.version.store(2, std::sync::atomic::Ordering::SeqCst);
     let ben = group.reopen(ben).await;
@@ -555,7 +555,7 @@ async fn a_write_into_a_circle_awaiting_its_rebuild_is_refused_until_a_raise_of_
     let ben = group.device(2).await;
     group.create(&ana).await;
     group.admit(&ana, &ben).await;
-    let garden = ana.operations.create_circle("Garden").await.unwrap();
+    let garden = ana.operations.create_circle(&ana.ids, "Garden").await.unwrap();
     ben.retention.pass().await.unwrap();
     group.version.store(2, std::sync::atomic::Ordering::SeqCst);
     let ben = group.reopen(ben).await;
@@ -614,7 +614,7 @@ async fn a_circle_deleted_while_it_awaits_its_rebuild_waits_no_more() {
     let ben = group.device(2).await;
     group.create(&ana).await;
     group.admit(&ana, &ben).await;
-    let garden = ana.operations.create_circle("Garden").await.unwrap();
+    let garden = ana.operations.create_circle(&ana.ids, "Garden").await.unwrap();
     ben.retention.pass().await.unwrap();
     group.version.store(2, std::sync::atomic::Ordering::SeqCst);
     let ben = group.reopen(ben).await;
@@ -682,7 +682,7 @@ async fn a_second_breaking_migration_points_a_waiting_rebuild_at_its_marker() {
     let ben = group.device(2).await;
     group.create(&ana).await;
     group.admit(&ana, &ben).await;
-    let garden = ana.operations.create_circle("Garden").await.unwrap();
+    let garden = ana.operations.create_circle(&ana.ids, "Garden").await.unwrap();
     ben.retention.pass().await.unwrap();
     group.version.store(2, std::sync::atomic::Ordering::SeqCst);
     let ben = group.reopen(ben).await;
@@ -725,7 +725,7 @@ async fn a_second_breaking_migration_does_not_capture_a_circle_awaiting_its_rebu
     let ben = group.device(2).await;
     group.create(&ana).await;
     group.admit(&ana, &ben).await;
-    let garden = ana.operations.create_circle("Garden").await.unwrap();
+    let garden = ana.operations.create_circle(&ana.ids, "Garden").await.unwrap();
     ben.retention.pass().await.unwrap();
     group.version.store(2, std::sync::atomic::Ordering::SeqCst);
     let ben = group.reopen(ben).await;

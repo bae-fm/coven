@@ -667,7 +667,7 @@ async fn a_circle_made_after_its_makers_migration_counts_snapshots_at_its_base()
     ana.retention.pass().await.unwrap();
     let state = ana.database.store_state().await.unwrap();
     assert_eq!(state.schema[&coven_merge::Audience::Store].number, 2);
-    let garden = ana.operations.create_circle("Garden").await.unwrap();
+    let garden = ana.operations.create_circle(&ana.ids, "Garden").await.unwrap();
     let announced = ana.operations.snapshot(coven_merge::Audience::Circle(garden)).await.unwrap();
     let history = ana.history.lock().await.history().clone();
     assert_eq!(history.announcements[&announced].breaking_version, 2);
@@ -691,7 +691,7 @@ async fn only_a_raise_is_taken_of_an_audience_not_raised_to_the_devices_migratio
     let ben = group.device(2).await;
     group.create(&ana).await;
     group.admit(&ana, &ben).await;
-    let garden = ana.operations.create_circle("Garden").await.unwrap();
+    let garden = ana.operations.create_circle(&ana.ids, "Garden").await.unwrap();
     ben.retention.pass().await.unwrap();
     group.version.store(2, std::sync::atomic::Ordering::SeqCst);
     let ben = group.reopen(ben).await;

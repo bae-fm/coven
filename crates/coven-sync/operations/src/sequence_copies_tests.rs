@@ -18,7 +18,7 @@ async fn a_stuck_reader_finds_a_late_circle_copy_and_reads_on() {
     group.create(&ana).await;
     group.admit(&ana, &ben).await;
     group.admit(&ana, &carol).await;
-    let gifts = carol.operations.create_circle("Gifts").await.unwrap();
+    let gifts = carol.operations.create_circle(&carol.ids, "Gifts").await.unwrap();
     carol
         .operations
         .administer(StoreChange::AddCircleMember { circle: gifts, member: ben.identity.member() })
@@ -98,7 +98,7 @@ async fn a_device_without_the_key_owes_nothing() {
     let ben = group.device(2).await;
     group.create(&ana).await;
     group.admit(&ana, &ben).await;
-    ben.operations.create_circle("Ben's").await.unwrap();
+    ben.operations.create_circle(&ben.ids, "Ben's").await.unwrap();
     ana.operations.pass().await.unwrap();
     let keys = coven_format::test_utils::keys_from_seed(12).public_keys();
     ana.operations.replace_member_keys_for(ben.identity.member(), keys).await.unwrap();

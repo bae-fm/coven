@@ -586,7 +586,7 @@ async fn circle_coverage(compare: bool) -> Vec<coven_sync_base::test_support::Le
     let group = RetentionGroup::new();
     let ana = group.device(1).await;
     group.create(&ana).await;
-    let circle = ana.operations.create_circle("Gifts").await.unwrap();
+    let circle = ana.operations.create_circle(&ana.ids, "Gifts").await.unwrap();
     ana.operations.snapshot(Audience::Store).await.unwrap();
     let mut circle_covers = None;
     let mut cases = Vec::new();

@@ -45,8 +45,6 @@ pub struct SequenceSync {
     store_keys: Arc<coven_crypto::custody::KeySession<coven_crypto::StoreKeyring>>,
     /// Custody of the member's identity.
     member: Arc<coven_crypto::custody::KeySession<coven_crypto::MemberIdentity>>,
-    /// The person's restore code and S3 key.
-    person: Arc<coven_crypto::custody::PersonEntries>,
     /// What this installation shows of its sequence.
     state: Arc<coven_sync_base::SequenceState>,
     /// The clock the sequence's waits and records read.
@@ -91,7 +89,7 @@ impl SequenceSync {
             device,
             store_keys.clone(),
             member.clone(),
-            person.clone(),
+            person,
             state.clone(),
             clock.clone(),
             waits.clone(),
@@ -99,8 +97,8 @@ impl SequenceSync {
         )
         .await?;
         Ok(Self::over(
-            history, database, storage, directory, device, store_keys, member, person, state,
-            clock, ids, waits, files, progress,
+            history, database, storage, directory, device, store_keys, member, state, clock, ids,
+            waits, files, progress,
         ))
     }
 
@@ -116,7 +114,6 @@ impl SequenceSync {
             self.device,
             self.store_keys.clone(),
             self.member.clone(),
-            self.person.clone(),
             self.state.clone(),
             self.clock.clone(),
             self.ids.clone(),
@@ -136,7 +133,6 @@ impl SequenceSync {
         device: coven_foundation::id_source::DeviceId,
         store_keys: Arc<coven_crypto::custody::KeySession<coven_crypto::StoreKeyring>>,
         member: Arc<coven_crypto::custody::KeySession<coven_crypto::MemberIdentity>>,
-        person: Arc<coven_crypto::custody::PersonEntries>,
         state: Arc<coven_sync_base::SequenceState>,
         clock: coven_foundation::clock::ClockRef,
         ids: coven_foundation::id_source::IdSourceRef,
@@ -216,7 +212,6 @@ impl SequenceSync {
             device,
             store_keys,
             member,
-            person,
             state,
             clock,
             ids,

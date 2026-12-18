@@ -96,7 +96,7 @@ async fn a_circle_below_the_store_keeps_the_stores_snapshot_at_its_version() {
     group.create(&ana).await;
     group.admit(&ana, &ben).await;
     // Ben, who stays on the old app, makes Garden; Ana is not in it.
-    let garden = ben.operations.create_circle("Garden").await.unwrap();
+    let garden = ben.operations.create_circle(&ben.ids, "Garden").await.unwrap();
     ana.retention.pass().await.unwrap();
     let old = ana.operations.snapshot(Audience::Store).await.unwrap();
     let covers = ana.history.lock().await.history().announcements[&old].covers;
@@ -176,7 +176,7 @@ async fn the_bodies_a_rebuild_reads_survive_the_deletion_walk() {
     group.admit(&ana, &ben).await;
     group.admit(&ana, &cy).await;
     cy.retention.pass().await.unwrap();
-    let garden = ben.operations.create_circle("Garden").await.unwrap();
+    let garden = ben.operations.create_circle(&ben.ids, "Garden").await.unwrap();
     pin(ben.database(), EARLY, garden, "early").await;
     ana.retention.pass().await.unwrap();
     let old = ana.operations.snapshot(Audience::Store).await.unwrap();
