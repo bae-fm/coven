@@ -55,7 +55,7 @@ lean_differential_test(
 lean_differential_test(
     name = "coven-sync-history_ioRunner",
     cases = [
-        "sequence_retry::tests::io_differential_waiting_evidence",
+        "sequence_history::sequence_retry::tests::io_differential_waiting_evidence",
     ],
     package = "crates/coven-sync/history",
     runner = ":ioRunner",
@@ -67,7 +67,7 @@ lean_differential_test(
 lean_differential_test(
     name = "coven-sync-retention_ioRunner",
     cases = [
-        "sequence_files::tests::io_differential_file_scan",
+        "retention_facet::sequence_files::tests::io_differential_file_scan",
     ],
     package = "crates/coven-sync/retention",
     runner = ":ioRunner",
