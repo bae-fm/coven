@@ -1,9 +1,7 @@
 # Every output, cache and install lives on the build volume, never in the
-# checkout or the home folder. One output root serves every checkout: Bazel
-# names each checkout's output base by its path.
-startup --output_user_root=/Volumes/Builds/bazel/root
-startup --max_idle_secs=900
-
+# checkout or the home folder. `builds bazel` names the place on each command:
+# bazel-rs's cache folder, or Bazel's output root, which serves every checkout
+# (`builds help`, BAZEL). The downloads are in one folder that both share.
 common --repository_cache=/Volumes/Builds/bazel/repo-cache
 # No bazel-* links in the checkout.
 common --experimental_convenience_symlinks=ignore
