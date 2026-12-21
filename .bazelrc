@@ -1,8 +1,5 @@
-# Every output, cache and install lives on the build volume, never in the
-# checkout or the home folder. `builds bazel` names the place on each command:
-# bazel-rs's cache folder, or Bazel's output root, which serves every checkout
-# (`builds help`, BAZEL). The downloads are in one folder that both share.
-common --repository_cache=/Volumes/Builds/bazel/repo-cache
+# `builds bazel` passes bazel-rs the cache folder on the build volume with
+# --cache-dir. bazel-rs stores repository downloads in that folder.
 # No bazel-* links in the checkout.
 common --experimental_convenience_symlinks=ignore
 
