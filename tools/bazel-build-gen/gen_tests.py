@@ -61,6 +61,12 @@ class BuildToolDependenciesTest(unittest.TestCase):
             write_crate(dependency, "plain", "")
             (dependency / "build.rs").write_text("fn main() {}\n")
             write_crate(workspace / "member", "member", '\n[dependencies]\nplain = "0.1.0"\n')
+            (workspace / "member/extra.txt").write_text("extra")
+            (workspace / "member/literal.txt").write_text("literal")
+            (workspace / "member/src/lib.rs").write_text(
+                'pub const LITERAL: &str = include_str!("../literal.txt");\n'
+                'pub const EXTRA: &str = include_str!(concat!("../", "extra.txt"));\n'
+            )
             manifest = (
                 '[workspace]\nmembers = ["member"]\nresolver = "2"\n'
                 f'\n[patch.crates-io]\nplain = {{ path = {json.dumps(str(dependency))} }}\n'
@@ -70,6 +76,7 @@ class BuildToolDependenciesTest(unittest.TestCase):
             (workspace / "bazel/build_gen_config.py").write_text(
                 'CONFIGS = [Config("dev", [HOST], ["--workspace"], what="workspace tests", universe_folder=".")]\n'
                 'CRATE_UNIVERSE_DEV_DEPENDENCY = False\n'
+                'MEMBER_COMPILE_DATA = {"member": ["extra.txt"]}\n'
                 'PACKAGE_LIST = False\n'
             )
             env = dict(os.environ, CARGO=CARGO, RUSTC=RUSTC, CARGO_HOME=str(directory / "cargo"))
@@ -87,6 +94,8 @@ class BuildToolDependenciesTest(unittest.TestCase):
             self.assertEqual((workspace / "Cargo.lock").read_text(), lock)
             self.assertFalse((workspace / "BUILD.bazel").exists())
             self.assertFalse((workspace / "lib.rs").exists())
+            build = (workspace / "member/BUILD.bazel").read_text()
+            self.assertIn('    compile_data = [\n        "extra.txt",\n        "literal.txt",\n    ],\n', build)
 
     def test_build_scripts_disable_cc_toolchain_when_no_c_tools_are_reachable(self):
         with tempfile.TemporaryDirectory() as temporary:

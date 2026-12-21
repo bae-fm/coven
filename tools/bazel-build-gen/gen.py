@@ -153,6 +153,9 @@ class Settings:
     # Build dependency name -> labels of what the code it generates includes,
     # added to the compile data of every crate whose build script uses it.
     BUILD_DEPENDENCY_COMPILE_DATA: dict = field(default_factory=dict)
+    # Crate name -> compile data labels for its library and binaries, such as
+    # inputs with paths that Rust expands through macros.
+    MEMBER_COMPILE_DATA: dict = field(default_factory=dict)
     # Crate name -> Starlark text appended to its BUILD file.
     EXTRA: dict = field(default_factory=dict)
     # Crate name -> labels its tests read besides its own and its member
@@ -1175,6 +1178,7 @@ class Package:
         ]
         if any(dependency["name"] == "uniffi" for dependency in self.package["dependencies"]):
             added = ["Cargo.toml"] + added
+        added.extend(S.MEMBER_COMPILE_DATA.get(name, []))
         self.lib_inputs = list(dict.fromkeys(added + self.included.lib))
 
     def build_dependencies(self):
