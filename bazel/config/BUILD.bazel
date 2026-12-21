@@ -2,6 +2,7 @@
 
 load("@bazel_skylib//rules:common_settings.bzl", "string_flag")
 load("//bazel:check_srcs.bzl", "check_srcs")
+load("//bazel/config:rust_exec.bzl", "rust_exec_settings")
 
 package(default_visibility = ["//visibility:public"])
 
@@ -27,5 +28,7 @@ config_setting(
     name = "linux_x86_64",
     flag_values = {":bridge": "linux_x86_64"},
 )
+
+rust_exec_settings()
 
 check_srcs()

@@ -44,6 +44,9 @@ EXEC_TRIPLES = ["x86_64-unknown-linux-gnu"]
 # Mac's configuration builds (bazel/mac.bzl).
 FIRST_CONFIG_TEST_LOAD = "//bazel:mac.bzl"
 
+# The compiler platform is independent of the generated Cargo resolutions.
+CONFIG_SETTINGS_MACRO = ("//bazel/config:rust_exec.bzl", "rust_exec_settings")
+
 # scripts/check.sh's doc step: -Dwarnings also denies a public doc's link to a
 # private item (rustdoc::private_intra_doc_links).
 RUSTDOC_CHECK_FLAGS = ["-Drustdoc::broken_intra_doc_links", "-Dwarnings"]

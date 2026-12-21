@@ -136,6 +136,8 @@ class Settings:
     # The package of the configurations' config_settings, when there are
     # several.
     CONFIG_PACKAGE: str = "//bazel/config"
+    # Optional (.bzl file, macro) for workspace settings alongside bridge.
+    CONFIG_SETTINGS_MACRO: object = None
     # Crate name -> "all" (every test) or "doc" (the doctests): the tests that
     # run again without the crate's features. A function of the generator's
     # globals may compute it.
@@ -1703,6 +1705,11 @@ def config_build():
         HEADER,
         'load("@bazel_skylib//rules:common_settings.bzl", "string_flag")',
         check_srcs_load(),
+    ]
+    if S.CONFIG_SETTINGS_MACRO:
+        path, macro = S.CONFIG_SETTINGS_MACRO
+        out.append(f'load({json.dumps(path)}, {json.dumps(macro)})')
+    out += [
         "",
         'package(default_visibility = ["//visibility:public"])',
         "",
@@ -1724,6 +1731,8 @@ def config_build():
             ")",
             "",
         ]
+    if S.CONFIG_SETTINGS_MACRO:
+        out += [f"{macro}()", ""]
     out.append(check_srcs_call())
     return "\n".join(out)
 

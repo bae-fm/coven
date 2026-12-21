@@ -76,9 +76,12 @@ common:remote --spawn_strategy=remote
 # (cfg(target_os = "macos")) is not in such a build: the Macs' builds of it and
 # the macOS jobs of CI check it. The tests that only a Mac builds or runs (the
 # production build checks, the runs without features and the Lean differentials)
-# build for the Mac (bazel/mac.bzl).
+# target the Mac (bazel/mac.bzl). Linux workers compile their Rust, and Macs
+# link the binaries and run build scripts that need the Mac's C toolchain.
+# The Mac doctests also compile on a Mac so rustdoc can load their proc macros.
 build:box --platforms=//bazel/platforms:linux_x86_64
 build:box --//bazel/config:bridge=linux_x86_64
+build:box --//bazel/config:rust_exec=linux
 build:box --extra_execution_platforms=//bazel/platforms:linux_x86_64
 
 # The commit hook's and landing's checks (the check convention): clippy with

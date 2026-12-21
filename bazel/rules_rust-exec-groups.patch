@@ -1,0 +1,785 @@
+Gives each crate two platforms, one for rustc and one for the C side of its
+target, and changes no action where the two are the same platform:
+
+- Every Rust rule declares the exec group cpp_link, whose C toolchain is
+  mandatory, and takes the C toolchain of its CcInfo and link from it.
+- Where the platform that compiles a crate has no C toolchain for its target,
+  or with rust/settings:record_links, rustc's linker records the link command
+  (rust/private/record_link.sh) and a RustLink action in cpp_link runs it
+  (rust/private/replay_link.sh).
+- cargo_build_script runs in the exec group run, whose C toolchain is
+  mandatory, with the rustc and cargo of cargo/settings:run_rust_toolchain
+  where set.
+
+diff --git a/cargo/private/cargo_build_script.bzl b/cargo/private/cargo_build_script.bzl
+index 724a7c1..e879945 100644
+--- a/cargo/private/cargo_build_script.bzl
++++ b/cargo/private/cargo_build_script.bzl
+@@ -409,6 +409,13 @@ def _cargo_build_script_impl(ctx):
+     """
+     script = ctx.executable.script
+     toolchain = find_toolchain(ctx)
++
++    # `toolchain` resolves where the crate compiles and describes its target.
++    # What the script runs (rustc, cargo) must run where the script does.
++    run_toolchain = None
++    if platform_common.ToolchainInfo in ctx.attr._run_rust_toolchain:
++        run_toolchain = ctx.attr._run_rust_toolchain[platform_common.ToolchainInfo]
++    host_toolchain = run_toolchain or toolchain
+     out_dir = ctx.actions.declare_directory(ctx.label.name + ".out_dir")
+     env_out = ctx.actions.declare_file(ctx.label.name + ".env")
+     dep_env_out = ctx.actions.declare_file(ctx.label.name + ".depenv")
+@@ -446,11 +453,16 @@ def _cargo_build_script_impl(ctx):
+     if pkg_name == "":
+         pkg_name = name_to_pkg_name(ctx.label.name)
+ 
+-    cargo = find_cargo(ctx, toolchain)
++    if run_toolchain:
++        cargo = struct(cargo = run_toolchain.cargo, files = depset([run_toolchain.cargo] if run_toolchain.cargo else []), toolchain = None)
++    else:
++        cargo = find_cargo(ctx, toolchain)
+     mismatch = cargo_version_mismatch(cargo.toolchain, toolchain)
+     if mismatch:
+         fail("{}: {}".format(ctx.label, mismatch))
+     toolchain_tools = [toolchain.all_files, cargo.files]
++    if run_toolchain:
++        toolchain_tools.append(run_toolchain.all_files)
+ 
+     env = {}
+ 
+@@ -471,11 +483,11 @@ def _cargo_build_script_impl(ctx):
+         "CARGO_CRATE_NAME": name_to_crate_name(pkg_name),
+         "CARGO_MANIFEST_DIR": manifest_dir,
+         "CARGO_PKG_NAME": pkg_name,
+-        "HOST": toolchain.exec_triple.str,
++        "HOST": host_toolchain.exec_triple.str,
+         "NUM_JOBS": "1",
+         "OPT_LEVEL": compilation_mode_opt_level,
+-        "RUSTC": toolchain.rustc.path,
+-        "RUSTDOC": toolchain.rust_doc.path,
++        "RUSTC": host_toolchain.rustc.path,
++        "RUSTDOC": host_toolchain.rust_doc.path,
+         "TARGET": toolchain.target_flag_value,
+         # OUT_DIR is set by the runner itself, rather than on the action.
+     })
+@@ -503,10 +515,10 @@ def _cargo_build_script_impl(ctx):
+     # Pull in env vars which may be required for the cc_toolchain to work (e.g. on OSX, the SDK version).
+     # We hope that the linker env is sufficient for the whole cc_toolchain.
+     if use_cc_toolchain:
+-        cc_toolchain, feature_configuration = find_cc_toolchain(ctx)
++        cc_toolchain, feature_configuration = find_cc_toolchain(ctx, exec_group = "run")
+     else:
+         cc_toolchain, feature_configuration = None, None
+-    linker, _, link_args, linker_env = get_linker_and_args(ctx, "bin", toolchain, cc_toolchain, feature_configuration, None)
++    linker, _, link_args, linker_env = get_linker_and_args(ctx, "bin", host_toolchain, cc_toolchain, feature_configuration, None)
+     env.update(**linker_env)
+     env["LD"] = linker
+     env["LDFLAGS"] = " ".join(_pwd_flags(link_args))
+@@ -732,7 +744,7 @@ def _cargo_build_script_impl(ctx):
+         mnemonic = "CargoBuildScriptRun",
+         progress_message = "Running Cargo build script {}".format(pkg_name),
+         env = env,
+-        toolchain = None,
++        exec_group = "run",
+         use_default_shell_env = use_default_shell_env,
+     )
+ 
+@@ -802,7 +814,7 @@ cargo_build_script = rule(
+         "deps": attr.label_list(
+             doc = "The Rust build-dependencies of the crate",
+             providers = [[DepInfo], [CrateGroupInfo]],
+-            cfg = "exec",
++            cfg = config.exec("run"),
+         ),
+         "emit_warnings": attr.bool(
+             doc = dedent("""\
+@@ -854,13 +866,13 @@ cargo_build_script = rule(
+             doc = "The binary script to run, generally a `rust_binary` target.",
+             executable = True,
+             mandatory = True,
+-            cfg = "exec",
++            cfg = config.exec("run"),
+             providers = [rust_common.crate_info],
+         ),
+         "tools": attr.label_list(
+             doc = "Tools required by the build script.",
+             allow_files = True,
+-            cfg = "exec",
++            cfg = config.exec("run"),
+         ),
+         "use_cc_toolchain": attr.int(
+             doc = dedent("""\
+@@ -903,7 +915,7 @@ cargo_build_script = rule(
+             executable = True,
+             allow_files = True,
+             default = Label("//cargo/private/cargo_build_script_runner:runner"),
+-            cfg = "exec",
++            cfg = config.exec("run"),
+         ),
+         "_cargo_manifest_dir_filename_suffixes_to_retain": attr.label(
+             default = Label("//cargo/settings:cargo_manifest_dir_filename_suffixes_to_retain"),
+@@ -911,6 +923,10 @@ cargo_build_script = rule(
+         "_debug_std_streams_output_group": attr.label(
+             default = Label("//cargo/settings:debug_std_streams_output_group"),
+         ),
++        "_run_rust_toolchain": attr.label(
++            default = Label("//cargo/settings:run_rust_toolchain"),
++            cfg = config.exec("run"),
++        ),
+         "_default_use_cc_toolchain": attr.label(
+             default = Label("//cargo/settings:use_cc_toolchain"),
+         ),
+@@ -924,19 +940,19 @@ cargo_build_script = rule(
+             default = Label("//cargo/settings:experimental_symlink_execroot"),
+         ),
+         "_fallback_ar": attr.label(
+-            cfg = "exec",
++            cfg = config.exec("run"),
+             executable = True,
+             allow_files = True,
+             default = Label("//cargo/private:no_ar"),
+         ),
+         "_fallback_cc": attr.label(
+-            cfg = "exec",
++            cfg = config.exec("run"),
+             executable = True,
+             allow_files = True,
+             default = Label("//cargo/private:no_cc"),
+         ),
+         "_fallback_cxx": attr.label(
+-            cfg = "exec",
++            cfg = config.exec("run"),
+             executable = True,
+             allow_files = True,
+             default = Label("//cargo/private:no_cxx"),
+@@ -949,7 +965,12 @@ cargo_build_script = rule(
+     toolchains = [
+         config_common.toolchain_type(rust_common.toolchain_type, mandatory = True),
+         config_common.toolchain_type(rust_common.cargo_toolchain_type, mandatory = False),
+-    ] + use_cc_toolchain(mandatory = False),
++    ],
++    # The script runs, and compiles its C, on the first platform that has a C
++    # toolchain for the target, whichever platform compiles the crate.
++    exec_groups = {
++        "run": exec_group(toolchains = use_cc_toolchain(mandatory = True)),
++    },
+ )
+ 
+ def _merge_env_dict(prefix_dict, suffix_dict):
+diff --git a/cargo/settings/BUILD.bazel b/cargo/settings/BUILD.bazel
+index d8d5ac1..6b29a8e 100644
+--- a/cargo/settings/BUILD.bazel
++++ b/cargo/settings/BUILD.bazel
+@@ -6,6 +6,7 @@ load(
+     "emit_build_script_warnings",
+     "experimental_symlink_execroot",
+     "out_dir_volatile_file_basenames",
++    "run_rust_toolchain",
+     "use_cc_toolchain",
+     "use_default_shell_env",
+ )
+@@ -36,3 +37,5 @@ out_dir_volatile_file_basenames()
+ emit_build_script_warnings()
+ 
+ use_cc_toolchain()
++
++run_rust_toolchain()
+diff --git a/cargo/settings/settings.bzl b/cargo/settings/settings.bzl
+--- a/cargo/settings/settings.bzl
++++ b/cargo/settings/settings.bzl
+@@ -66,6 +66,17 @@ def use_cc_toolchain():
+         build_setting_default = True,
+     )
+ 
++def run_rust_toolchain():
++    """The Rust toolchain whose rustc and cargo a `cargo_build_script` runs.
++
++    The execution configuration drops command-line label flags, so the
++    default selects coven's toolchain for the platform that runs the script.
++    """
++    native.label_flag(
++        name = "run_rust_toolchain",
++        build_setting_default = "@@//bazel/config:run_rust_toolchain",
++    )
++
+ def emit_build_script_warnings():
+     """A flag which controls whether `cargo_build_script` warnings \
+     (`cargo::warning=`) are printed to stderr.
+diff --git a/rust/private/BUILD.bazel b/rust/private/BUILD.bazel
+index ce935ba..c31d19f 100644
+--- a/rust/private/BUILD.bazel
++++ b/rust/private/BUILD.bazel
+@@ -35,3 +35,12 @@ rust_analyzer_detect_sysroot(
+     name = "rust_analyzer_detect_sysroot",
+     visibility = ["//visibility:public"],
+ )
++
++# The linker of a recorded link, and what runs the link it recorded.
++exports_files(
++    [
++        "record_link.sh",
++        "replay_link.sh",
++    ],
++    visibility = ["//visibility:public"],
++)
+diff --git a/rust/private/record_link.sh b/rust/private/record_link.sh
+new file mode 100755
+index 0000000..6a0fb71
+--- /dev/null
++++ b/rust/private/record_link.sh
+@@ -0,0 +1,98 @@
++#!/bin/sh
++# rustc's linker for a recorded link (rust/settings:record_links, or a platform
++# with no C toolchain for the target): writes the command rustc would have run,
++# one argument per line, into RULES_RUST_LINK_RECORD_DIR, and links nothing.
++# replay_link.sh runs it, in another action on another machine, so every file
++# the command needs is either an input of both actions or copied beside it.
++set -eu
++
++dir=${RULES_RUST_LINK_RECORD_DIR:?}
++mkdir -p "$dir"
++root=$(pwd)
++real_root=$(pwd -P)
++placeholder=__RULES_RUST_EXEC_ROOT__
++copies=0
++list=$(mktemp)
++trap 'rm -f "$list"' EXIT
++
++# rustc writes a long command into a response file, one argument per line, with
++# a backslash before each backslash and space.
++for argument; do
++    case $argument in
++    @*)
++        if [ -f "${argument#@}" ]; then
++            sed 's/\\\(.\)/\1/g' "${argument#@}" >>"$list"
++            printf '\n' >>"$list"
++            continue
++        fi
++        ;;
++    esac
++    printf '%s\n' "$argument" >>"$list"
++done
++
++# Copies into the directory a file the replay would not find: one outside this
++# action's folder, or one rustc made while it ran (its objects, and the files
++# of its temporary directory), which no action declares. Sets `result` to the
++# path the replay names.
++keep() {
++    result=$1
++    [ -f "$1" ] || return 0
++    case $1 in
++    *.rcgu.o | rustc??????/* | */rustc??????/*) ;;
++    "$root"/* | "$real_root"/*) return 0 ;;
++    /*) ;;
++    *) return 0 ;;
++    esac
++    copies=$((copies + 1))
++    cp "$1" "$dir/$copies-${1##*/}"
++    result=$dir/$copies-${1##*/}
++}
++
++# Keeps the file a part of an argument names, as itself or after `=`.
++keep_part() {
++    case $1 in
++    -*=*)
++        keep "${1#*=}"
++        result=${1%%=*}=$result
++        ;;
++    *) keep "$1" ;;
++    esac
++}
++
++# Writes the placeholder where `value` names the folder $1.
++hide() {
++    while :; do
++        case $value in
++        *"$1"*) value=${value%%"$1"*}$placeholder${value#*"$1"} ;;
++        *) return 0 ;;
++        esac
++    done
++}
++
++: >"$dir/args"
++while IFS= read -r line; do
++    [ -n "$line" ] || continue
++    case $line in
++    -Wl,*)
++        value=
++        set -f
++        old_ifs=$IFS
++        IFS=,
++        for part in $line; do
++            IFS=$old_ifs
++            keep_part "$part"
++            value=${value:+$value,}$result
++        done
++        IFS=$old_ifs
++        set +f
++        ;;
++    *)
++        keep_part "$line"
++        value=$result
++        ;;
++    esac
++    # The physical path first: it may hold the other as a part of itself.
++    hide "$real_root"
++    hide "$root"
++    printf '%s\n' "$value" >>"$dir/args"
++done <"$list"
+diff --git a/rust/private/replay_link.sh b/rust/private/replay_link.sh
+new file mode 100755
+index 0000000..2e005e0
+--- /dev/null
++++ b/rust/private/replay_link.sh
+@@ -0,0 +1,21 @@
++#!/bin/sh
++# Runs a link that record_link.sh recorded: replay_link.sh DIRECTORY LINKER
++# [ARGUMENT...]. The arguments follow the recorded ones.
++set -eu
++
++dir=$1
++linker=$2
++shift 2
++params=$(mktemp)
++trap 'rm -f "$params"' EXIT
++root=$(pwd | sed 's/[\&|]/\\&/g')
++
++# A response file, so a long command fits, escaped as the linker reads one.
++{
++    sed "s|__RULES_RUST_EXEC_ROOT__|$root|g" "$dir/args"
++    for argument; do
++        printf '%s\n' "$argument"
++    done
++} | sed "s/[\\\\ \"']/\\\\&/g" >"$params"
++
++"$linker" "@$params"
+diff --git a/rust/private/rust.bzl b/rust/private/rust.bzl
+index ed3c5d2..7f26ef1 100644
+--- a/rust/private/rust.bzl
++++ b/rust/private/rust.bzl
+@@ -729,7 +729,23 @@ RUSTC_ATTRS = {
+     ),
+ }
+ 
++# Every Rust rule declares the group in which its target's C toolchain is
++# resolved: it links there, and builds its CcInfo and link arguments with that
++# toolchain. The toolchain is mandatory, so the group runs on a platform that has
++# one for the target, whichever platform compiles the crate.
++_LINK_EXEC_GROUPS = {
++    "cpp_link": exec_group(toolchains = use_cc_toolchain(mandatory = True)),
++}
++
+ _COMMON_ATTRS = {
++    "_link_recorder": attr.label(
++        default = Label("//rust/private:record_link.sh"),
++        allow_single_file = True,
++    ),
++    "_link_replayer": attr.label(
++        default = Label("//rust/private:replay_link.sh"),
++        allow_single_file = True,
++    ),
+     "aliases": attr.label_keyed_string_dict(
+         doc = dedent("""\
+             Remap crates to a new name or moniker for linkage to this target
+@@ -1044,6 +1060,7 @@ rust_library = rule(
+             """),
+         ),
+     },
++    exec_groups = _LINK_EXEC_GROUPS,
+     fragments = ["cpp"],
+     toolchains = [
+         str(Label("//rust:toolchain_type")),
+@@ -1137,6 +1154,7 @@ rust_dylib_library = rule(
+             """),
+         ),
+     },
++    exec_groups = _LINK_EXEC_GROUPS,
+     fragments = ["cpp"],
+     toolchains = [
+         str(Label("//rust:toolchain_type")),
+@@ -1198,6 +1216,7 @@ _rust_static_library_transition = transition(
+ rust_static_library = rule(
+     implementation = _rust_static_library_impl,
+     attrs = _COMMON_ATTRS | _PLATFORM_ATTRS,
++    exec_groups = _LINK_EXEC_GROUPS,
+     fragments = ["cpp"],
+     cfg = _rust_static_library_transition,
+     toolchains = [
+@@ -1238,6 +1257,7 @@ _rust_shared_library_transition = transition(
+ rust_cdylib_library = rule(
+     implementation = _rust_cdylib_library_impl,
+     attrs = _COMMON_ATTRS | _PLATFORM_ATTRS | _EXPERIMENTAL_USE_CC_COMMON_LINK_ATTRS,
++    exec_groups = _LINK_EXEC_GROUPS,
+     fragments = ["cpp"],
+     cfg = _rust_shared_library_transition,
+     toolchains = [
+@@ -1264,6 +1284,7 @@ rust_proc_macro = rule(
+     implementation = _rust_proc_macro_impl,
+     provides = COMMON_PROVIDERS,
+     attrs = {name: value for name, value in _COMMON_ATTRS.items() if name != "link_deps"},
++    exec_groups = _LINK_EXEC_GROUPS,
+     fragments = ["cpp"],
+     toolchains = [
+         str(Label("//rust:toolchain_type")),
+@@ -1342,6 +1363,7 @@ rust_binary = rule(
+     provides = COMMON_PROVIDERS,
+     attrs = _COMMON_ATTRS | _RUST_BINARY_ATTRS | _PLATFORM_ATTRS,
+     executable = True,
++    exec_groups = _LINK_EXEC_GROUPS,
+     fragments = ["cpp"],
+     cfg = _rust_binary_transition,
+     toolchains = [
+@@ -1485,6 +1507,7 @@ rust_binary_without_process_wrapper = rule(
+     provides = COMMON_PROVIDERS + [_RustBuiltWithoutProcessWrapperInfo],
+     attrs = _common_attrs_for_binary_without_process_wrapper(_COMMON_ATTRS | _RUST_BINARY_ATTRS),
+     executable = True,
++    exec_groups = _LINK_EXEC_GROUPS,
+     fragments = ["cpp"],
+     toolchains = [
+         str(Label("//rust:toolchain_type")),
+@@ -1500,6 +1523,7 @@ rust_library_without_process_wrapper = rule(
+     doc = "A variant of `rust_library` that uses a minimal process wrapper for `Rustc` actions.",
+     provides = COMMON_PROVIDERS + [_RustBuiltWithoutProcessWrapperInfo],
+     attrs = dict(_common_attrs_for_binary_without_process_wrapper(_COMMON_ATTRS).items()),
++    exec_groups = _LINK_EXEC_GROUPS,
+     fragments = ["cpp"],
+     toolchains = [
+         str(Label("//rust:toolchain_type")),
+@@ -1514,6 +1538,7 @@ rust_static_library_without_process_wrapper = rule(
+     implementation = _rust_static_library_without_process_wrapper_impl,
+     doc = "A variant of `rust_static_library` that uses a minimal process wrapper for `Rustc` actions.",
+     attrs = dict(_common_attrs_for_binary_without_process_wrapper(_COMMON_ATTRS).items()),
++    exec_groups = _LINK_EXEC_GROUPS,
+     fragments = ["cpp"],
+     toolchains = [
+         str(Label("//rust:toolchain_type")),
+@@ -1557,6 +1582,7 @@ rust_test_without_process_wrapper_test = rule(
+     provides = COMMON_PROVIDERS,
+     attrs = _test_attrs_for_binary_without_process_wrapper(_COMMON_ATTRS | _RUST_TEST_ATTRS),
+     executable = True,
++    exec_groups = _LINK_EXEC_GROUPS,
+     fragments = ["cpp"],
+     test = True,
+     toolchains = [
+@@ -1584,6 +1610,7 @@ rust_test = rule(
+     provides = COMMON_PROVIDERS,
+     attrs = _COMMON_ATTRS | _RUST_TEST_ATTRS | _PLATFORM_ATTRS,
+     executable = True,
++    exec_groups = _LINK_EXEC_GROUPS,
+     fragments = ["cpp"],
+     cfg = _rust_test_transition,
+     test = True,
+diff --git a/rust/private/rustc.bzl b/rust/private/rustc.bzl
+index 72d776f..24a083d 100644
+--- a/rust/private/rustc.bzl
++++ b/rust/private/rustc.bzl
+@@ -1052,7 +1052,8 @@ def construct_arguments(
+         error_format = None,
+         allowed_unstable_rust_features = None,
+         link_std_dylib = False,
+-        bin_link_flags = None):
++        bin_link_flags = None,
++        link_recorder = None):
+     """Builds an Args object containing common rustc flags
+ 
+     Args:
+@@ -1392,6 +1393,11 @@ def construct_arguments(
+     # If linker_type is not explicitly set, infer from which linker is actually being used
+     ld_is_direct_driver = False
+ 
++    # The C toolchain's linker and what it needs to run, for a recorded link.
++    ld = None
++    link_args = []
++    link_env = {}
++
+     # gcc runs dlltool internally when acting as the linker, but rustc drives the linker directly so
+     # it needs dlltool's path: apply outside the link-emit gate below since rlib compiles need it too.
+     if toolchain.target_os == "windows" and toolchain.target_abi != "msvc":
+@@ -1444,7 +1450,7 @@ def construct_arguments(
+                 if key not in ctx.configuration.default_shell_env:
+                     env[key] = value
+ 
+-            rustc_flags.add(ld, format = "--codegen=linker=%s")
++            rustc_flags.add(link_recorder or ld, format = "--codegen=linker=%s")
+ 
+             # Split link args into individual "--codegen=link-arg=" flags to handle nested spaces.
+             # Additional context: https://github.com/rust-lang/rust/pull/36574
+@@ -1638,6 +1644,12 @@ def construct_arguments(
+         map_each = map_flag,
+     )
+ 
++    # Added last, so they win. The recorder links nothing, so rustc must leave
++    # the debug info in the objects (no dsymutil) and strip nothing.
++    if link_recorder:
++        rustc_flags.add("--codegen=split-debuginfo=unpacked")
++        rustc_flags.add("--codegen=strip=none")
++
+     # Needed for bzlmod-aware runfiles resolution.
+     env["REPOSITORY_NAME"] = ctx.label.workspace_name
+ 
+@@ -1671,6 +1683,9 @@ def construct_arguments(
+         extra_rustc_flags = rust_flags_args,
+         supports_path_mapping = not target_has_location_expansion,
+         all = all_args,
++        linker = ld,
++        link_args = link_args,
++        link_env = link_env,
+     )
+ 
+     return args, env
+@@ -1753,6 +1768,50 @@ def setup_zself_profile(ctx, crate_info):
+ 
+     return profiling_dir, profiling_flags
+ 
++def _replay_link(ctx, toolchain, crate_info, args, link_dir, inputs, feature_configuration):
++    """Runs the link a Rustc action recorded, in the `cpp_link` group.
++
++    The action takes the environment and execution requirements that the C
++    toolchain gives a link, as rustc's own would have had.
++    """
++    env = dict(ctx.configuration.default_shell_env)
++    env.update(args.link_env)
++    for key, value in apple_deployment_target_env(args.link_args).items():
++        if key not in ctx.configuration.default_shell_env:
++            env[key] = value
++
++    extra_args = []
++    if toolchain.target_os in ("macos", "darwin", "ios", "tvos", "watchos", "visionos"):
++        # What rustc sets for Apple's linker, which otherwise writes each
++        # object's time into the binary.
++        env["ZERO_AR_DATE"] = "1"
++
++    # rustc strips an Apple binary once it has linked, which here it has not.
++    strip_level = get_compilation_mode_opts(ctx, toolchain).strip_level
++    if strip_level == "debuginfo":
++        extra_args.append("-Wl,-S")
++    elif strip_level != "none":
++        fail("{}: a recorded link strips debug info only, not `{}`".format(ctx.label, strip_level))
++
++    action_name = CPP_LINK_EXECUTABLE_ACTION_NAME if crate_info.type == "bin" else CPP_LINK_DYNAMIC_LIBRARY_ACTION_NAME
++    ctx.actions.run(
++        executable = ctx.file._link_replayer,
++        arguments = [link_dir.path, args.linker] + extra_args,
++        inputs = depset([link_dir], transitive = [inputs]),
++        outputs = [crate_info.output],
++        env = env,
++        execution_requirements = {
++            requirement: ""
++            for requirement in cc_common.get_execution_requirements(
++                feature_configuration = feature_configuration,
++                action_name = action_name,
++            )
++        },
++        mnemonic = "RustLink",
++        progress_message = "Linking Rust %s %s" % (crate_info.type, ctx.label.name),
++        exec_group = "cpp_link",
++    )
++
+ def rustc_compile_action(
+         *,
+         ctx,
+@@ -1831,7 +1890,25 @@ def rustc_compile_action(
+     if crate_info.type in ["bin", "cdylib"] and dep_info.transitive_noncrates.to_list():
+         # One or more of the transitive deps is a cc_library / cc_import
+         extra_disabled_features = []
+-    cc_toolchain, feature_configuration = find_cc_toolchain(ctx, extra_disabled_features)
++    # The C toolchain of the crate's target is the one of the `cpp_link` group:
++    # it links, and it names the crate to C targets. A caller without the group
++    # has only its own.
++    cc_exec_group = "cpp_link" if "cpp_link" in ctx.exec_groups else None
++    cc_toolchain, feature_configuration = find_cc_toolchain(ctx, extra_disabled_features, exec_group = cc_exec_group)
++
++    # rustc alone knows the native libraries of a crate graph, so it decides
++    # every link. Where the platform that compiles has no C toolchain for the
++    # target, rustc's linker records its command, and `RustLink` runs it in the
++    # group. Otherwise rustc links in place.
++    record_link = (
++        cc_exec_group != None and
++        not experimental_use_cc_common_link and
++        crate_info.type in ("bin", "cdylib", "dylib", "proc-macro") and
++        (toolchain._record_links or find_cc_toolchain(ctx)[0] == None)
++    )
++    link_dir = None
++    if record_link:
++        link_dir = ctx.actions.declare_directory(crate_info.output.basename + ".link", sibling = crate_info.output)
+     if not cc_toolchain or not _are_linkstamps_supported(feature_configuration = feature_configuration):
+         linkstamps = depset([])
+ 
+@@ -1882,8 +1959,9 @@ def rustc_compile_action(
+ 
+     # Declares the outputs of the rustc compile action.
+     # By default this is the binary output; if cc_common.link is used, this is
+-    # the main `.o` file (`output_o` below).
+-    outputs = [crate_info.output]
++    # the main `.o` file (`output_o` below), and for a recorded link it is the
++    # directory the recorder writes.
++    outputs = [link_dir if record_link else crate_info.output]
+ 
+     # The `.o` output file, only used for linking via cc_common.link.
+     # When output_hash is set (e.g. for rust_test targets), include it in the
+@@ -1965,6 +2043,7 @@ def rustc_compile_action(
+         require_explicit_unstable_features = require_explicit_unstable_features,
+         allowed_unstable_rust_features = allowed_unstable_rust_features,
+         link_std_dylib = link_std_dylib,
++        link_recorder = ctx.file._link_recorder if record_link else None,
+     )
+ 
+     args_metadata = None
+@@ -2029,7 +2108,7 @@ def rustc_compile_action(
+     # types that benefit from having debug information in a separate file.
+     pdb_file = None
+     dsym_folder = None
+-    if crate_info.type in ("cdylib", "bin") and not experimental_use_cc_common_link:
++    if crate_info.type in ("cdylib", "bin") and not experimental_use_cc_common_link and not record_link:
+         if toolchain.target_abi == "msvc" and compilation_mode.strip_level == "none":
+             pdb_file = ctx.actions.declare_file(crate_info.output.basename[:-len(crate_info.output.extension)] + "pdb", sibling = crate_info.output)
+             action_outputs.append(pdb_file)
+@@ -2040,6 +2119,10 @@ def rustc_compile_action(
+     if use_split_debuginfo:
+         action_outputs.append(dwo_outputs)  # buildifier: disable=uninitialized
+ 
++    if record_link:
++        env["RULES_RUST_LINK_RECORD_DIR"] = link_dir.path
++        compile_inputs = depset([ctx.file._link_recorder], transitive = [compile_inputs])
++
+     if ctx.executable._process_wrapper:
+         # Run as normal
+         ctx.actions.run(
+@@ -2058,7 +2141,7 @@ def rustc_compile_action(
+             ),
+             toolchain = "@rules_rust//rust:toolchain_type",
+             resource_set = get_rustc_resource_set(toolchain),
+-            execution_requirements = {"supports-path-mapping": ""} if args.supports_path_mapping else None,
++            execution_requirements = {"supports-path-mapping": ""} if args.supports_path_mapping and not record_link else None,
+         )
+         if args_metadata:
+             ctx.actions.run(
+@@ -2098,7 +2181,7 @@ def rustc_compile_action(
+             ),
+             toolchain = "@rules_rust//rust:toolchain_type",
+             resource_set = get_rustc_resource_set(toolchain),
+-            execution_requirements = {"supports-path-mapping": ""} if args.supports_path_mapping else None,
++            execution_requirements = {"supports-path-mapping": ""} if args.supports_path_mapping and not record_link else None,
+         )
+     else:
+         fail("No process wrapper was defined for {}".format(ctx.label))
+@@ -2190,6 +2273,18 @@ def rustc_compile_action(
+ 
+         outputs = [crate_info.output]
+ 
++    if record_link:
++        _replay_link(
++            ctx = ctx,
++            toolchain = toolchain,
++            crate_info = crate_info,
++            args = args,
++            link_dir = link_dir,
++            inputs = compile_inputs,
++            feature_configuration = feature_configuration,
++        )
++        outputs = [crate_info.output]
++
+     coverage_runfiles = []
+     if toolchain.coverage_supported and ctx.configuration.coverage_enabled and crate_info.is_test:
+         coverage_runfiles = [toolchain.llvm_cov, toolchain.llvm_profdata] + toolchain.llvm_lib
+diff --git a/rust/private/toolchain.bzl b/rust/private/toolchain.bzl
+index dd126c2..6b14165 100644
+--- a/rust/private/toolchain.bzl
++++ b/rust/private/toolchain.bzl
+@@ -657,6 +657,7 @@ def _rust_toolchain_impl(ctx):
+         _link_std_dylib = _resolve_link_std_dylib(ctx),
+         _experimental_use_cc_common_link = _experimental_use_cc_common_link(ctx),
+         _experimental_use_global_allocator = experimental_use_global_allocator,
++        _record_links = ctx.attr._record_links[BuildSettingInfo].value,
+         _experimental_compile_rustdoc_tests = ctx.attr._experimental_compile_rustdoc_tests[BuildSettingInfo].value,
+         _skip_fission_for_rust = ctx.attr._skip_fission_for_rust[BuildSettingInfo].value,
+         _experimental_use_coverage_metadata_files = ctx.attr._experimental_use_coverage_metadata_files[BuildSettingInfo].value,
+@@ -962,6 +963,9 @@ rust_toolchain = rule(
+         "_pipelined_compilation": attr.label(
+             default = Label("//rust/settings:pipelined_compilation"),
+         ),
++        "_record_links": attr.label(
++            default = Label("//rust/settings:record_links"),
++        ),
+         "_rename_first_party_crates": attr.label(
+             default = Label("//rust/settings:rename_first_party_crates"),
+         ),
+diff --git a/rust/private/utils.bzl b/rust/private/utils.bzl
+index 476651a..eeed9bb 100644
+--- a/rust/private/utils.bzl
++++ b/rust/private/utils.bzl
+@@ -72,12 +72,14 @@ def find_toolchain(ctx):
+ # A global kill switch to test without a cc toolchain present.
+ _FORCE_DISABLE_CC_TOOLCHAIN = False
+ 
+-def find_cc_toolchain(ctx, extra_unsupported_features = tuple()):
++def find_cc_toolchain(ctx, extra_unsupported_features = tuple(), exec_group = None):
+     """Extracts a CcToolchain from the current target's context
+ 
+     Args:
+         ctx (ctx): The current target's rule context object
+         extra_unsupported_features (sequence of str): Extra features to disable
++        exec_group (str, optional): The exec group whose C toolchain to take,
++            which must declare it as mandatory. Defaults to the rule's own.
+ 
+     Returns:
+         tuple: A tuple of (CcToolchain, FeatureConfiguration)
+@@ -85,7 +87,12 @@ def find_cc_toolchain(ctx, extra_unsupported_features = tuple()):
+     if _FORCE_DISABLE_CC_TOOLCHAIN:
+         return None, None
+ 
+-    cc_toolchain = find_rules_cc_toolchain(ctx, mandatory = False)
++    if exec_group:
++        cc_toolchain = ctx.exec_groups[exec_group].toolchains["@bazel_tools//tools/cpp:toolchain_type"]
++        if hasattr(cc_toolchain, "cc_provider_in_toolchain"):
++            cc_toolchain = cc_toolchain.cc
++    else:
++        cc_toolchain = find_rules_cc_toolchain(ctx, mandatory = False)
+     if not cc_toolchain:
+         return None, None
+ 
+diff --git a/rust/settings/BUILD.bazel b/rust/settings/BUILD.bazel
+index d497a55..6508efc 100644
+--- a/rust/settings/BUILD.bazel
++++ b/rust/settings/BUILD.bazel
+@@ -32,6 +32,7 @@ load(
+     "no_std",
+     "per_crate_rustc_flag",
+     "pipelined_compilation",
++    "record_links",
+     "rename_first_party_crates",
+     "require_explicit_unstable_features",
+     "rustc_output_diagnostics",
+@@ -66,6 +67,8 @@ always_enable_metadata_output_groups()
+ 
+ capture_clippy_output()
+ 
++record_links()
++
+ clippy_flag()
+ 
+ clippy_flags()
+diff --git a/rust/settings/settings.bzl b/rust/settings/settings.bzl
+index 4365d29..e78deee 100644
+--- a/rust/settings/settings.bzl
++++ b/rust/settings/settings.bzl
+@@ -148,6 +148,19 @@ def default_allocator_library():
+     )
+ 
+ # buildifier: disable=unnamed-macro
++def record_links():
++    """Records every link rustc makes and replays it in the `RustLink` action.
++
++    A crate that links records on its own where the platform that compiles it
++    has no C toolchain for its target. This setting records the links that could
++    run in place too, to check the replay on one machine.
++    """
++    bool_flag(
++        name = "record_links",
++        scope = "universal",
++        build_setting_default = False,
++    )
++
+ def experimental_use_global_allocator():
+     """A flag to indicate that a global allocator is in use when using `--@rules_rust//rust/settings:experimental_use_cc_common_link`
+ 
