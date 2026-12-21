@@ -156,6 +156,9 @@ class Settings:
     # Crate name -> compile data labels for its library and binaries, such as
     # inputs with paths that Rust expands through macros.
     MEMBER_COMPILE_DATA: dict = field(default_factory=dict)
+    # Crate name -> labels of generated sources its library compiles besides
+    # its own.
+    MEMBER_LIB_GENERATED_SRCS: dict = field(default_factory=dict)
     # Crate name -> Starlark text appended to its BUILD file.
     EXTRA: dict = field(default_factory=dict)
     # Crate name -> labels its tests read besides its own and its member
@@ -1327,12 +1330,16 @@ class Package:
         deps = attrs["deps"]
         if extra_deps:
             deps = f"{deps} + {starlark_list(extra_deps, 4)}"
+        srcs = self.srcs
+        generated = S.MEMBER_LIB_GENERATED_SRCS.get(self.name)
+        if generated:
+            srcs += " + " + json.dumps(generated)
         return rule(
             kind,
             [
                 ("name", json.dumps(target)),
                 ("crate_name", json.dumps(self.lib["name"].replace("-", "_"))),
-                ("srcs", self.srcs),
+                ("srcs", srcs),
                 ("crate_root", json.dumps(rel(self.package, self.lib["src_path"]))),
             ]
             + self.common(cfg_flags(self.builds, self.name))

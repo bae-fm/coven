@@ -220,6 +220,10 @@ class MemberCompileTest(unittest.TestCase):
         build = self.generate('MEMBER_RUSTC_FLAGS = {"member": ("//bazel:crate_rustc.bzl", "CRATE_FLAGS")}\n')
         self.assertIn("    rustc_flags = CRATE_FLAGS,\n", build)
 
+    def test_library_compiles_generated_sources(self):
+        build = self.generate('MEMBER_LIB_GENERATED_SRCS = {"member": [":generated"]}\n')
+        self.assertIn('    srcs = glob(["src/**/*.rs"]) + [":generated"],\n', build)
+
 
 if __name__ == "__main__":
     CARGO, RUSTC = (str(Path(path).absolute()) for path in sys.argv[1:3])
