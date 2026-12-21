@@ -8,6 +8,7 @@ exports_files([
     "crates.MODULE.bazel",
     "deny.sh",
     "ownership.sh",
+    "rules_python-interpreter-without-what-steps-never-import.patch",
     "run_ignored_tests.sh",
 ])
 

@@ -1,0 +1,38 @@
+Leaves out of the Python interpreter tree the files that no step imports: the
+headers (the C header target has its own glob), pip, Tcl/Tk with tkinter, idle,
+turtledemo, ensurepip, pydoc_data, the build configuration and share. A step
+that runs Python stages the files of this tree, and the tree has 606 files
+without them, 1,650 with them.
+
+diff --git a/python/private/python_repository.bzl b/python/private/python_repository.bzl
+--- a/python/private/python_repository.bzl
++++ b/python/private/python_repository.bzl
+@@ -268,6 +268,28 @@
+         # of the directories misses one and a regular directory is created.
+         "**/__pycache__/**",
+     ]
++
++    if "windows" not in platform:
++        # Parts of the interpreter tree that no step imports: the headers,
++        # pip, Tcl/Tk with tkinter and the tools that sit beside them. A step
++        # links every file of the tree that is left.
++        glob_exclude += [
++            "include/**",
++            "share/**",
++            "lib/tcl*/**",
++            "lib/tk*/**",
++            "lib/itcl*/**",
++            "lib/thread*/**",
++            "lib/pkgconfig/**",
++            "lib/python3.*/site-packages/**",
++            "lib/python3.*/idlelib/**",
++            "lib/python3.*/turtledemo/**",
++            "lib/python3.*/tkinter/**",
++            "lib/python3.*/ensurepip/**",
++            "lib/python3.*/pydoc_data/**",
++            "lib/python3.*/config-*/**",
++            "lib/python3.*/lib-dynload/_tkinter*",
++        ]
+ 
+     if "windows" in platform:
+         glob_include += [

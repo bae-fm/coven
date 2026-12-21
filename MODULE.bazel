@@ -16,6 +16,14 @@ bazel_dep(name = "rules_shell", version = "0.6.1")
 # coven-format's fixture generator seals with libsodium (bazel/BUILD.bazel).
 bazel_dep(name = "libsodium", version = "1.0.22")
 
+# Python steps stage the runtime's files. Omit headers, pip, Tcl/Tk and
+# auxiliary tooling from that file set.
+single_version_override(
+    module_name = "rules_python",
+    patch_strip = 1,
+    patches = ["//bazel:rules_python-interpreter-without-what-steps-never-import.patch"],
+)
+
 # A hermetic Python for the checkers and the BUILD generator (tomllib needs
 # 3.11).
 python = use_extension("@rules_python//python/extensions:python.bzl", "python")
