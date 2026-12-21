@@ -97,8 +97,8 @@ class Config:
     what: str = ""
     # The crate_universe repository of its third-party crates.
     universe: str = "crates"
-    # The folder of the universe's generated manifest; the first configuration
-    # of each universe names it.
+    # The first configuration of each universe names its manifest folder.
+    # "." uses the workspace manifest and lock.
     universe_folder: str = ""
     # Whether the configuration builds the workspace's tests too, as the first
     # one does: each test target then selects its attributes on the
@@ -126,6 +126,8 @@ class Settings:
     # The configurations; the first is the workspace's tests on this Mac.
     CONFIGS: list
     VARIANTS: list = field(default_factory=list)
+    # A module such as shots exposes its crate universe to dependent modules.
+    CRATE_UNIVERSE_DEV_DEPENDENCY: bool = True
     # Whether each library gets a target of its doctests, and each binary a
     # target of its own tests, as cargo test runs both.
     DOC_TESTS: bool = True
@@ -1652,22 +1654,21 @@ def crates_module(per_config, tables):
     """bazel/crates.MODULE.bazel: one crate_universe repository per universe,
     with annotations for scripts that need no C toolchain and build tools
     shared with the first universe."""
-    # A dev dependency: a module that takes this one, as bae takes coven's for
-    # its typed lints, gets none of these universes, which would collide with
-    # its own of the same names.
-    out = [HEADER, 'crate = use_extension("@rules_rust//crate_universe:extensions.bzl", "crate", dev_dependency = True)', ""]
+    dev_dependency = ", dev_dependency = True" if S.CRATE_UNIVERSE_DEV_DEPENDENCY else ""
+    out = [HEADER, f'crate = use_extension("@rules_rust//crate_universe:extensions.bzl", "crate"{dev_dependency})', ""]
     for config in universes():
         triples = sorted(set(t for c in CONFIGS if c.universe == config.universe for t in c.triples) | {HOST, *S.EXEC_TRIPLES})
         read_by = [c.what for c in CONFIGS if c.universe == config.universe]
         if config.universe == DEV.universe:
             read_by.append("every configuration's build tools")
         out.append("# The third-party crates of " + ";\n# and of ".join(read_by) + ".")
-        folder = "//" + config.universe_folder
+        folder = Path(config.universe_folder)
+        package = "//" if folder == Path(".") else f"//{folder}"
         out.append("crate.from_cargo(")
         out.append(f'    name = "{config.universe}",')
-        out.append(f'    cargo_lockfile = "{folder}:Cargo.lock",')
-        out.append(f'    lockfile = "{folder}:cargo-bazel-lock.json",')
-        out.append("    manifests = " + starlark_list([json.dumps(f"{folder}:Cargo.toml")], 4) + ",")
+        out.append(f'    cargo_lockfile = "{package}:Cargo.lock",')
+        out.append(f'    lockfile = "{package}:cargo-bazel-lock.json",')
+        out.append("    manifests = " + starlark_list([json.dumps(f"{package}:Cargo.toml")], 4) + ",")
         out.append("    supported_platform_triples = " + starlark_list([json.dumps(t) for t in triples], 4) + ",")
         out.append(")")
         out.append(f'use_repo(crate, "{config.universe}")')
@@ -1813,6 +1814,8 @@ def main():
     for config in [] if partial else universes():
         universe, folder = config.universe, Path(config.universe_folder)
         tables[universe] = universe_tables(per_config, universe, exec_dependencies)
+        if folder == Path("."):
+            continue
         manifest = universe_manifest(tables[universe], universe)
         files[folder / "Cargo.toml"] = manifest
         files[folder / "Cargo.lock"] = universe_lock(manifest)

@@ -53,6 +53,41 @@ class LinkCpuCountTest(unittest.TestCase):
 
 
 class BuildToolDependenciesTest(unittest.TestCase):
+    def test_importable_universe_uses_workspace_manifest(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            directory = Path(temporary)
+            workspace = directory / "workspace"
+            dependency = directory / "plain"
+            write_crate(dependency, "plain", "")
+            (dependency / "build.rs").write_text("fn main() {}\n")
+            write_crate(workspace / "member", "member", '\n[dependencies]\nplain = "0.1.0"\n')
+            manifest = (
+                '[workspace]\nmembers = ["member"]\nresolver = "2"\n'
+                f'\n[patch.crates-io]\nplain = {{ path = {json.dumps(str(dependency))} }}\n'
+            )
+            (workspace / "Cargo.toml").write_text(manifest)
+            (workspace / "bazel").mkdir()
+            (workspace / "bazel/build_gen_config.py").write_text(
+                'CONFIGS = [Config("dev", [HOST], ["--workspace"], what="workspace tests", universe_folder=".")]\n'
+                'CRATE_UNIVERSE_DEV_DEPENDENCY = False\n'
+                'PACKAGE_LIST = False\n'
+            )
+            env = dict(os.environ, CARGO=CARGO, RUSTC=RUSTC, CARGO_HOME=str(directory / "cargo"))
+            subprocess.run([CARGO, "generate-lockfile", "--offline"], cwd=workspace, env=env, check=True)
+            lock = (workspace / "Cargo.lock").read_text()
+            subprocess.run([sys.executable, str(GENERATOR), "--root", str(workspace)], env=env, check=True)
+
+            module = (workspace / "bazel/crates.MODULE.bazel").read_text()
+            self.assertIn('use_extension("@rules_rust//crate_universe:extensions.bzl", "crate")', module)
+            self.assertIn('    cargo_lockfile = "//:Cargo.lock",\n', module)
+            self.assertIn('    lockfile = "//:cargo-bazel-lock.json",\n', module)
+            self.assertIn('    manifests = [\n        "//:Cargo.toml",\n    ],\n', module)
+            self.assertIn('    crate = "plain",\n    build_script_use_cc_toolchain = "off",\n', module)
+            self.assertEqual((workspace / "Cargo.toml").read_text(), manifest)
+            self.assertEqual((workspace / "Cargo.lock").read_text(), lock)
+            self.assertFalse((workspace / "BUILD.bazel").exists())
+            self.assertFalse((workspace / "lib.rs").exists())
+
     def test_build_scripts_disable_cc_toolchain_when_no_c_tools_are_reachable(self):
         with tempfile.TemporaryDirectory() as temporary:
             directory = Path(temporary)
