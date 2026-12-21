@@ -41,6 +41,7 @@ cargo_build_script(
     link_deps = [],
     data = glob(["**/*.rs"]),
     build_script_env = {},
+    use_cc_toolchain = False,
     rustc_flags = [],
 )
 
@@ -139,6 +140,7 @@ cargo_build_script(
     link_deps = [],
     data = glob(["**/*.rs"]),
     build_script_env = {},
+    use_cc_toolchain = False,
     rustc_flags = [],
     tags = ["manual", "noclippy"],
     target_compatible_with = select({

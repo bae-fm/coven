@@ -53,6 +53,56 @@ class LinkCpuCountTest(unittest.TestCase):
 
 
 class BuildToolDependenciesTest(unittest.TestCase):
+    def test_build_scripts_disable_cc_toolchain_when_no_c_tools_are_reachable(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            directory = Path(temporary)
+            workspace = directory / "workspace"
+            crates = directory / "third-party"
+            cases = {"direct": "cc", "transitive": "helper", "plain": "direct"}
+            write_crate(crates / "cc", "cc", "")
+            write_crate(crates / "helper", "helper", '\n[dependencies]\ncc = "0.1.0"\n')
+            for name, dependency in cases.items():
+                build_deps = f'\n[build-dependencies]\n{dependency} = "0.1.0"\n'
+                write_crate(crates / name, name, build_deps)
+                (crates / name / "build.rs").write_text("fn main() {}\n")
+                member = workspace / f"member-{name}"
+                write_crate(member, member.name, f'\n[dependencies]\n{name} = "0.1.0"\n' + build_deps)
+                (member / "build.rs").write_text("fn main() {}\n")
+
+            members = [f"member-{name}" for name in cases]
+            patches = "".join(
+                f'{name} = {{ path = {json.dumps(str(crates / name))} }}\n'
+                for name in ("cc", "helper", *cases)
+            )
+            (workspace / "Cargo.toml").write_text(
+                f'[workspace]\nmembers = {json.dumps(members)}\nresolver = "2"\n'
+                f'\n[patch.crates-io]\n{patches}'
+            )
+            (workspace / "bazel").mkdir()
+            (workspace / "bazel/build_gen_config.py").write_text(
+                'CONFIGS = [Config("dev", [HOST], ["--workspace"], universe_folder="bazel/dev-crates")]\n'
+                'PACKAGE_LIST = False\n'
+            )
+            env = dict(os.environ, CARGO=CARGO, RUSTC=RUSTC, CARGO_HOME=str(directory / "cargo"))
+            subprocess.run([CARGO, "generate-lockfile", "--offline"], cwd=workspace, env=env, check=True)
+            subprocess.run([sys.executable, str(GENERATOR), "--root", str(workspace)], env=env, check=True)
+
+            for name in ("direct", "transitive"):
+                build = (workspace / f"member-{name}/BUILD.bazel").read_text()
+                self.assertIn("cargo_build_script(\n", build)
+                self.assertNotIn("use_cc_toolchain", build)
+            build = (workspace / "member-plain/BUILD.bazel").read_text()
+            self.assertIn("    use_cc_toolchain = False,\n", build)
+
+            module = (workspace / "bazel/crates.MODULE.bazel").read_text()
+            self.assertEqual(
+                module.split("\ncrate.annotation(\n")[1:],
+                ['    crate = "plain",\n'
+                 '    build_script_use_cc_toolchain = "off",\n'
+                 '    repositories = ["crates"],\n'
+                 '    version = "0.1.0",\n)\n'],
+            )
+
     def test_shared_universe_resolves_workspace_tools_for_linux(self):
         with tempfile.TemporaryDirectory() as temporary:
             directory = Path(temporary)

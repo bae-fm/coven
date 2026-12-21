@@ -567,6 +567,33 @@ def has_build_script(package_id):
     return any("custom-build" in t["kind"] for t in PACKAGES[package_id]["targets"])
 
 
+def dependency_ids(package_id, kind):
+    return (
+        dep["pkg"] for dep in NODES[package_id]["deps"]
+        if any(edge["kind"] == kind for edge in dep["dep_kinds"])
+    )
+
+
+def build_script_uses_c_tools(package_id):
+    """Check the script's build dependencies in Cargo's workspace resolution.
+
+    Follow normal dependencies from there: a dependency's own build script
+    runs separately with its own toolchain.
+    """
+    c_tools = {"cc", "cmake", "bindgen", "pkg-config"}
+    pending = list(dependency_ids(package_id, "build"))
+    visited = set()
+    while pending:
+        dep = pending.pop()
+        if dep in visited:
+            continue
+        if PACKAGES[dep]["name"] in c_tools:
+            return True
+        visited.add(dep)
+        pending.extend(dependency_ids(dep, None))
+    return False
+
+
 def universe_readers(universe):
     """The configurations and variants whose third-party crates a universe
     holds: a variant reads the first configuration's."""
@@ -1219,6 +1246,7 @@ class Package:
                 ("data", data),
                 ("links", json.dumps(self.package["links"]) if self.package.get("links") else None),
                 ("build_script_env", env),
+                ("use_cc_toolchain", None if build_script_uses_c_tools(self.package["id"]) else "False"),
                 ("rustc_flags", cfg_flags(self.builds, self.name)),
                 ("tags", tags),
                 ("target_compatible_with", compatible),
@@ -1620,8 +1648,8 @@ def universes():
 
 def crates_module(per_config, tables):
     """bazel/crates.MODULE.bazel: one crate_universe repository per universe,
-    and the annotations that alias each other universe's build tools to the
-    first's."""
+    with annotations for scripts that need no C toolchain and build tools
+    shared with the first universe."""
     # A dev dependency: a module that takes this one, as bae takes coven's for
     # its typed lints, gets none of these universes, which would collide with
     # its own of the same names.
@@ -1643,20 +1671,28 @@ def crates_module(per_config, tables):
         out.append(f'use_repo(crate, "{config.universe}")')
         out.append("")
     for config in universes():
-        if config.universe == DEV.universe:
-            continue
-        overrides = tool_overrides(per_config, config.universe, tables[config.universe])
-        if overrides:
-            out.append(f"# The build tools of {config.universe}, from {DEV.universe}.")
-        for package_id, attribute in overrides:
+        universe = config.universe
+        table = tables[universe]
+        overrides = dict(tool_overrides(per_config, universe, table)) if universe != DEV.universe else {}
+        plain_scripts = {
+            package_id for packages in table.values() for package_id in packages
+            if has_build_script(package_id) and not build_script_uses_c_tools(package_id)
+        }
+        annotated = plain_scripts | overrides.keys()
+        if annotated:
+            out.append(f"# Build script toolchains and shared build tools for {universe}.")
+        for package_id in sorted(annotated, key=lambda p: (PACKAGES[p]["name"], PACKAGES[p]["version"])):
             package = PACKAGES[package_id]
-            out.append("crate.annotation(")
-            out.append(f'    crate = "{package["name"]}",')
-            out.append(f"    {attribute} = {third_party_label(DEV.universe, package_id)},")
-            out.append(f'    repositories = ["{config.universe}"],')
-            out.append(f'    version = "{package["version"]}",')
-            out.append(")")
-            out.append("")
+            attrs = [("crate", json.dumps(package["name"]))]
+            if package_id in plain_scripts:
+                attrs.append(("build_script_use_cc_toolchain", '"off"'))
+            if package_id in overrides:
+                attrs.append((overrides[package_id], third_party_label(DEV.universe, package_id)))
+            attrs += [
+                ("repositories", json.dumps([universe])),
+                ("version", json.dumps(package["version"])),
+            ]
+            out.append(rule("crate.annotation", attrs))
     return "\n".join(out)
 
 
