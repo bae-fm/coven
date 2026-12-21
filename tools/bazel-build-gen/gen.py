@@ -181,6 +181,9 @@ class Settings:
     # a member crate's library, binaries and tests adds to its own; None when
     # the workspace adds none.
     MEMBER_RUSTC: object = None
+    # Crate name -> (.bzl file, symbol) for the extra rustc flags that crate's
+    # library, binaries and tests add, a list that may be a select.
+    MEMBER_RUSTC_FLAGS: dict = field(default_factory=dict)
     # Starlark text of filegroups every crate package declares, with {name}
     # for the crate's name.
     CRATE_FILEGROUPS: str = ""
@@ -1195,12 +1198,17 @@ class Package:
 
     def member_rustc_flags(self, own):
         """`own`, a member compile's rustc flags or None, with the workspace's
-        (MEMBER_RUSTC)."""
-        if S.MEMBER_RUSTC is None:
-            return own
-        path, flags, _ = S.MEMBER_RUSTC
-        self.load(path, flags)
-        return flags if own is None else f"{own} + {flags}"
+        (MEMBER_RUSTC) and the crate's (MEMBER_RUSTC_FLAGS)."""
+        flags = [] if own is None else [own]
+        if S.MEMBER_RUSTC is not None:
+            path, symbol, _ = S.MEMBER_RUSTC
+            self.load(path, symbol)
+            flags.append(symbol)
+        if self.name in S.MEMBER_RUSTC_FLAGS:
+            path, symbol = S.MEMBER_RUSTC_FLAGS[self.name]
+            self.load(path, symbol)
+            flags.append(symbol)
+        return " + ".join(flags) if flags else None
 
     def member_rustc_env(self):
         """A member compile's rustc environment, with the workspace's

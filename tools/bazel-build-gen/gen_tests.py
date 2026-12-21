@@ -190,6 +190,37 @@ class BuildToolDependenciesTest(unittest.TestCase):
             self.assertEqual(dependencies["fingerprint-0_1_0"]["features"], ["identifiers"])
 
 
+class MemberCompileTest(unittest.TestCase):
+    def generate(self, config):
+        """The BUILD file that the generator writes for a workspace of one crate,
+        `member`, under `config`, the text of its build_gen_config.py."""
+        with tempfile.TemporaryDirectory() as temporary:
+            workspace = Path(temporary) / "workspace"
+            write_crate(workspace / "member", "member", "")
+            (workspace / "Cargo.toml").write_text('[workspace]\nmembers = ["member"]\nresolver = "2"\n')
+            (workspace / "bazel").mkdir()
+            (workspace / "bazel/build_gen_config.py").write_text(
+                'CONFIGS = [Config("dev", [HOST], ["--workspace"], universe_folder="bazel/dev-crates")]\n'
+                "PACKAGE_LIST = False\n" + config
+            )
+            env = dict(os.environ, CARGO=CARGO, RUSTC=RUSTC, CARGO_HOME=str(Path(temporary) / "cargo"))
+            subprocess.run([CARGO, "generate-lockfile", "--offline"], cwd=workspace, env=env, check=True)
+            subprocess.run([sys.executable, str(GENERATOR), "--root", str(workspace)], env=env, check=True)
+            return (workspace / "member/BUILD.bazel").read_text()
+
+    def test_crate_rustc_flags_follow_the_workspace_flags(self):
+        build = self.generate(
+            'MEMBER_RUSTC = ("//bazel:rustc.bzl", "WORKSPACE_FLAGS", "WORKSPACE_ENV")\n'
+            'MEMBER_RUSTC_FLAGS = {"member": ("//bazel:crate_rustc.bzl", "CRATE_FLAGS")}\n'
+        )
+        self.assertIn("    rustc_flags = WORKSPACE_FLAGS + CRATE_FLAGS,\n", build)
+        self.assertIn('load("//bazel:crate_rustc.bzl", "CRATE_FLAGS")\n', build)
+
+    def test_crate_rustc_flags_without_workspace_flags(self):
+        build = self.generate('MEMBER_RUSTC_FLAGS = {"member": ("//bazel:crate_rustc.bzl", "CRATE_FLAGS")}\n')
+        self.assertIn("    rustc_flags = CRATE_FLAGS,\n", build)
+
+
 if __name__ == "__main__":
     CARGO, RUSTC = (str(Path(path).absolute()) for path in sys.argv[1:3])
     unittest.main(argv=sys.argv[:1] + sys.argv[3:])
