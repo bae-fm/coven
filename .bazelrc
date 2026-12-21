@@ -1,5 +1,10 @@
 # `builds bazel` passes bazel-rs the cache folder on the build volume with
 # --cache-dir. bazel-rs stores repository downloads in that folder.
+# rules_python hashes the workspace's path into the folder where the Python
+# interpreter keeps its compiled modules, which gives each worktree its own copy
+# of the interpreter repository. /dev/null makes it name no such folder, so
+# every worktree shares one copy.
+common --repo_env=RULES_PYTHON_PYCACHE_DIR=/dev/null
 # No bazel-* links in the checkout.
 common --experimental_convenience_symlinks=ignore
 
