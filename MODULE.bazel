@@ -155,8 +155,12 @@ rust.toolchain(
     versions = ["1.100.1"],
 )
 
-# Each compiler set takes its execution constraints and settings from the
-# first call. Later calls add target triples to that set.
+# Each compiler set takes its execution constraints and settings from its
+# first call, and later calls add target triples to that set, so a target that
+# needs other settings needs another set.
+
+# The compilers for the Mac: //bazel/config:rust_exec chooses whether Rust for
+# the Mac compiles on the Mac or on Linux.
 [
     rust.repository_set(
         name = name,
@@ -184,7 +188,7 @@ rust.toolchain(
             "@@//bazel/config:rust_exec_macos",
         ),
         (
-            "rust_linux_aarch64",
+            "rust_linux_aarch64_to_macos",
             "aarch64-unknown-linux-gnu",
             [
                 "@platforms//os:linux",
@@ -193,7 +197,7 @@ rust.toolchain(
             "@@//bazel/config:rust_exec_linux",
         ),
         (
-            "rust_linux_x86_64",
+            "rust_linux_x86_64_to_macos",
             "x86_64-unknown-linux-gnu",
             [
                 "@platforms//os:linux",
@@ -204,30 +208,51 @@ rust.toolchain(
     ]
 ]
 
+# The compilers for Linux, which only Linux runs, so rust_exec leaves them
+# out of its choice. A test that compiles its Rust on the Mac
+# (bazel/mac.bzl) still builds its tools for the box, such as the reader of
+# the Cargo.toml of a crate's lints, with these compilers.
+[
+    rust.repository_set(
+        name = name,
+        edition = "2021",
+        exec_compatible_with = [
+            "@platforms//os:linux",
+            "@platforms//cpu:" + cpu,
+        ],
+        exec_triple = triple,
+        rustfmt_version = "1.100.1",
+        sha256s = RUST_SHA256S,
+        target_compatible_with = [
+            "@platforms//os:linux",
+            "@platforms//cpu:" + cpu,
+        ],
+        target_triple = triple,
+        versions = ["1.100.1"],
+    )
+    for name, triple, cpu in [
+        (
+            "rust_linux_aarch64",
+            "aarch64-unknown-linux-gnu",
+            "aarch64",
+        ),
+        (
+            "rust_linux_x86_64",
+            "x86_64-unknown-linux-gnu",
+            "x86_64",
+        ),
+    ]
+]
+
+# The aarch64 Linux compiler also targets the x86-64 workers.
 rust.repository_set(
     name = "rust_linux_aarch64",
     target_compatible_with = [
         "@platforms//os:linux",
-        "@platforms//cpu:aarch64",
+        "@platforms//cpu:x86_64",
     ],
-    target_triple = "aarch64-unknown-linux-gnu",
+    target_triple = "x86_64-unknown-linux-gnu",
 )
-
-# The Linux compilers also target the x86-64 workers.
-[
-    rust.repository_set(
-        name = name,
-        target_compatible_with = [
-            "@platforms//os:linux",
-            "@platforms//cpu:x86_64",
-        ],
-        target_triple = "x86_64-unknown-linux-gnu",
-    )
-    for name in [
-        "rust_linux_aarch64",
-        "rust_linux_x86_64",
-    ]
-]
 
 use_repo(
     rust,
