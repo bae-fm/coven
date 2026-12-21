@@ -224,6 +224,23 @@ class MemberCompileTest(unittest.TestCase):
         build = self.generate('MEMBER_LIB_GENERATED_SRCS = {"member": [":generated"]}\n')
         self.assertIn('    srcs = glob(["src/**/*.rs"]) + [":generated"],\n', build)
 
+    def test_extra_files_read_each_configurations_member_builds(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            workspace = Path(temporary) / "workspace"
+            write_crate(workspace / "member", "member", "")
+            (workspace / "Cargo.toml").write_text('[workspace]\nmembers = ["member"]\nresolver = "2"\n')
+            (workspace / "bazel").mkdir()
+            (workspace / "bazel/build_gen_config.py").write_text(
+                'CONFIGS = [Config("dev", [HOST], ["--workspace"], universe_folder="bazel/dev-crates")]\n'
+                "PACKAGE_LIST = False\n"
+                "def EXTRA_FILES(gen):\n"
+                '    return {"builds.txt": ",".join(sorted(gen["MEMBER_BUILDS"]["dev"]))}\n'
+            )
+            env = dict(os.environ, CARGO=CARGO, RUSTC=RUSTC, CARGO_HOME=str(Path(temporary) / "cargo"))
+            subprocess.run([CARGO, "generate-lockfile", "--offline"], cwd=workspace, env=env, check=True)
+            subprocess.run([sys.executable, str(GENERATOR), "--root", str(workspace)], env=env, check=True)
+            self.assertEqual((workspace / "builds.txt").read_text(), "member")
+
 
 if __name__ == "__main__":
     CARGO, RUSTC = (str(Path(path).absolute()) for path in sys.argv[1:3])

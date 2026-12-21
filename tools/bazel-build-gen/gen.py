@@ -206,7 +206,9 @@ class Settings:
     # the host, such as a Linux worker's: a build script's and a proc macro's
     # crates build for each, since they run where the compile does.
     EXEC_TRIPLES: list = field(default_factory=list)
-    # A function (gen globals) -> {path: text} of more generated files.
+    # A function (gen globals, with MEMBER_BUILDS: configuration name -> member
+    # crate name -> its build in that configuration) -> {path: text} of more
+    # generated files.
     EXTRA_FILES: object = None
 
 
@@ -1845,7 +1847,7 @@ def main():
             f"{check_srcs_call()}"
         )
     if not partial:
-        workspace_files(files, per_config, tables)
+        workspace_files(files, builds, per_config, tables)
     stale = []
     for path, text in files.items():
         target = ROOT / path
@@ -1863,15 +1865,16 @@ def main():
         )
 
 
-def workspace_files(files, per_config, tables):
+def workspace_files(files, builds, per_config, tables):
     """Adds the files that come from every crate: the crate_universe calls,
     the configuration package, the settings' extra files and the package
-    list."""
+    list. EXTRA_FILES reads `builds`, each configuration's builds of the
+    member crates, as the global MEMBER_BUILDS."""
     files[Path("bazel/crates.MODULE.bazel")] = crates_module(per_config, tables)
     if len(CONFIGS) > 1:
         files[Path(S.CONFIG_PACKAGE.lstrip("/")) / "BUILD.bazel"] = config_build()
     if S.EXTRA_FILES:
-        files.update({Path(p): t for p, t in S.EXTRA_FILES(globals()).items()})
+        files.update({Path(p): t for p, t in S.EXTRA_FILES(globals() | {"MEMBER_BUILDS": builds}).items()})
     if S.PACKAGE_LIST:
         packages = bazel_packages([p.as_posix() for p in files if p.name == "BUILD.bazel"])
         files[Path("bazel/packages.bzl")] = (
