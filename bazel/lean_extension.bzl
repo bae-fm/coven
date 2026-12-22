@@ -22,8 +22,8 @@ package(default_visibility = ["//visibility:public"])
 
 # The libraries lean and leanc load to start.
 _RUNTIME = glob([
-    "lib/lean/libInit_shared.dylib",
-    "lib/lean/libleanshared*.dylib",
+    "lib/lean/libInit_shared.so",
+    "lib/lean/libleanshared*.so",
 ])
 
 # A module's compile takes `compile` and, of the modules_ filegroups, those of
@@ -57,7 +57,7 @@ filegroup(
         ["lib/lean/**"],
         exclude = ["lib/lean/%s.*" % layer for layer in _LAYERS] +
                   ["lib/lean/%s/**" % layer for layer in _LAYERS] +
-                  ["lib/lean/**/*.ilean", "lib/lean/*.a", "lib/lean/*.dylib"],
+                  ["lib/lean/**/*.ilean", "lib/lean/*.a", "lib/lean/*.so"],
     ),
 )
 
@@ -65,9 +65,7 @@ filegroup(
 _CLANG = [
     "bin/clang",
     "bin/leanc",
-    "lib/libLLVM.dylib",
-    "lib/libclang-cpp.dylib",
-] + _RUNTIME
+] + glob(["lib/*.so*"]) + _RUNTIME
 
 # The compile of a module's C: clang, and Lean's and clang's headers.
 filegroup(
@@ -75,15 +73,16 @@ filegroup(
     srcs = _CLANG + glob(["include/**"]),
 )
 
-# An executable's link: clang, the linker and the libraries an executable links
-# with.
+# An executable's link: clang, the linker, the C start files and the libraries
+# an executable links with.
 filegroup(
     name = "link",
-    srcs = _CLANG + ["bin/ld64.lld"] + glob([
+    srcs = _CLANG + ["bin/ld.lld"] + glob([
         "lib/*.a",
+        "lib/*.o",
         "lib/clang/**",
+        "lib/glibc/**",
         "lib/lean/*.a",
-        "lib/libc/**",
     ]),
 )
 
@@ -92,9 +91,9 @@ exports_files(["bin/lean", "bin/leanc"])
 
 def _lean_release_impl(rctx):
     rctx.download_and_extract(
-        url = "https://github.com/leanprover/lean4/releases/download/v{v}/lean-{v}-darwin_aarch64.tar.zst".format(v = rctx.attr.version),
+        url = "https://github.com/leanprover/lean4/releases/download/v{v}/lean-{v}-linux.tar.zst".format(v = rctx.attr.version),
         sha256 = rctx.attr.sha256,
-        stripPrefix = "lean-{}-darwin_aarch64".format(rctx.attr.version),
+        stripPrefix = "lean-{}-linux".format(rctx.attr.version),
     )
     rctx.file("BUILD.bazel", _TOOLCHAIN_BUILD.format(layers = repr(_LAYERS)))
 
@@ -240,7 +239,7 @@ lean = module_extension(
         "toolchain": tag_class(attrs = {
             # Every package's lean-toolchain file.
             "lean_toolchain_files": attr.label_list(allow_files = True),
-            # The release's darwin_aarch64 tarball's checksum, by version.
+            # The release's linux (x86-64) tarball's checksum, by version.
             "sha256s": attr.string_dict(),
         }),
     },

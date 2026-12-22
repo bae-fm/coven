@@ -11,11 +11,11 @@ executables (lean_differential_test).
 """
 
 load("@lean_graph//:graph.bzl", "GRAPH", "LAYERS")
-load("//bazel:mac.bzl", "mac_sh_test")
+load("@rules_shell//shell:sh_test.bzl", "sh_test")
 
-# The Lean release is for macOS, so its steps run on a Mac whichever platform
-# the build is for (a `--config=box` build prefers Linux).
-_MAC = ["@platforms//os:macos"]
+# The Lean release is for Linux on x86-64 (bazel/lean_extension.bzl), so its
+# steps run on such a worker whichever platform the build is for.
+_LINUX = ["@platforms//os:linux", "@platforms//cpu:x86_64"]
 
 # --- a module --------------------------------------------------------------------------
 
@@ -93,7 +93,7 @@ def _lean_module_impl(ctx):
 
 _lean_module = rule(
     implementation = _lean_module_impl,
-    exec_compatible_with = _MAC,
+    exec_compatible_with = _LINUX,
     doc = "One Lean module's compile; the target's name is the module's.",
     attrs = {
         "deps": attr.label_list(providers = [LeanModuleInfo], doc = "The modules it imports."),
@@ -136,7 +136,7 @@ def _lean_exe_impl(ctx):
 
 _lean_exe = rule(
     implementation = _lean_exe_impl,
-    exec_compatible_with = _MAC,
+    exec_compatible_with = _LINUX,
     executable = True,
     attrs = {
         "root": attr.label(providers = [LeanModuleInfo], mandatory = True, doc = "The module with its main."),
@@ -217,7 +217,7 @@ def _lean_checks_impl(ctx):
 
 _lean_checks = rule(
     implementation = _lean_checks_impl,
-    exec_compatible_with = _MAC,
+    exec_compatible_with = _LINUX,
     doc = "scripts/check.sh's checks of a package's proofs (lean_proof).",
     attrs = {
         "axioms": attr.label(providers = [LeanModuleInfo], mandatory = True, doc = "The library's Axioms module."),
@@ -268,8 +268,7 @@ def lean_differential_test(name, tests, runner, variable, cases, package, size =
     Each case is a shard of its own, up to Bazel's 50 shards, so the cases run
     side by side across the workers. The exhaustive differentials run for
     minutes, so the default size is large."""
-    # The runner is a macOS program, so the test builds and runs on the Mac.
-    mac_sh_test(
+    sh_test(
         name = name,
         srcs = ["//bazel:run_ignored_tests.sh"],
         args = ["$(rootpath %s)" % tests] + cases,
@@ -280,5 +279,7 @@ def lean_differential_test(name, tests, runner, variable, cases, package, size =
         },
         shard_count = min(len(cases), 50),
         size = size,
+        # The runner is a Linux program, so the Rust tests are Linux ones too.
+        target_compatible_with = _LINUX,
         **kwargs
     )

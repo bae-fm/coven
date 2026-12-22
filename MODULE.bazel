@@ -362,7 +362,7 @@ crate.annotation_select(
 ]
 
 # The Lean release every proof package's lean-toolchain file names, by
-# checksum of its darwin_aarch64 tarball, and the packages' import graph
+# checksum of its linux (x86-64) tarball, and the packages' import graph
 # (bazel/lean_extension.bzl).
 lean = use_extension("//bazel:lean_extension.bzl", "lean")
 lean.toolchain(
@@ -375,7 +375,7 @@ lean.toolchain(
         "//spec/proofs/storage:lean-toolchain",
     ],
     sha256s = {
-        "4.34.1": "65f22a4f047738ec742667b3247e836a86ebf06eabc12655c3dee00637e37866",
+        "4.34.1": "47bf4bbd78f70c2e9670598ab7124d92b6efb7330ff33e5fbb4030f6fd72e4e4",
     },
 )
 use_repo(lean, "lean_graph", "lean_toolchain")
