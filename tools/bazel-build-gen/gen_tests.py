@@ -354,6 +354,48 @@ class FeatureOffTest(unittest.TestCase):
             self.assertNotIn("optional", library)
 
 
+class UntestedTargetTest(unittest.TestCase):
+    def generate(self, library):
+        """Runs the generator on a workspace of one crate, `member`, whose
+        library says `test = false` and holds the source `library`, and whose
+        binary `tool` says so too. Returns the run and the BUILD file."""
+        with tempfile.TemporaryDirectory() as temporary:
+            workspace = Path(temporary) / "workspace"
+            write_crate(
+                workspace / "member",
+                "member",
+                '\n[lib]\ntest = false\n\n[[bin]]\nname = "tool"\npath = "src/main.rs"\ntest = false\n',
+            )
+            (workspace / "member/src/lib.rs").write_text(library)
+            (workspace / "member/src/main.rs").write_text("fn main() {}\n")
+            (workspace / "Cargo.toml").write_text('[workspace]\nmembers = ["member"]\nresolver = "2"\n')
+            (workspace / "bazel").mkdir()
+            (workspace / "bazel/build_gen_config.py").write_text(
+                'CONFIGS = [Config("dev", [HOST], ["--workspace"], universe_folder="bazel/dev-crates")]\n'
+                "PACKAGE_LIST = False\n"
+            )
+            env = dict(os.environ, CARGO=CARGO, RUSTC=RUSTC, CARGO_HOME=str(Path(temporary) / "cargo"))
+            subprocess.run([CARGO, "generate-lockfile", "--offline"], cwd=workspace, env=env, check=True)
+            run = subprocess.run(
+                [sys.executable, str(GENERATOR), "--root", str(workspace)], env=env, capture_output=True, text=True
+            )
+            build = workspace / "member/BUILD.bazel"
+            return run, build.read_text() if build.exists() else ""
+
+    def test_a_target_that_says_test_false_gets_no_test_target(self):
+        run, build = self.generate("// #[test] in a comment is no test.\n#[cfg(test)]\nmod support {}\n")
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertIn("\nrust_library(\n", build)
+        self.assertNotIn("rust_test", build)
+
+    def test_a_test_in_such_a_target_fails_the_generator(self):
+        for attribute in ("#[test]", "#[tokio::test(start_paused = true)]", "#[cfg_attr(unix, test)]"):
+            with self.subTest(attribute):
+                run, _ = self.generate(f"{attribute}\nfn adds() {{}}\n")
+                self.assertNotEqual(run.returncode, 0)
+                self.assertIn("`test = false` for the target `member`", run.stderr)
+
+
 if __name__ == "__main__":
     CARGO, RUSTC = (str(Path(path).absolute()) for path in sys.argv[1:3])
     unittest.main(argv=sys.argv[:1] + sys.argv[3:])

@@ -49,6 +49,10 @@ build script's data is only what the settings name.
 A library built as a staticlib or a cdylib too gets those as targets that
 link its rlib, so the crate compiles once.
 
+A library or a binary whose Cargo.toml says `test = false` gets no unit test
+target, as `cargo test` builds none. The generator fails when the sources of
+such a target hold a test, which nothing would run.
+
 A crate listed in FEATURE_OFF_TESTS gets its tests again without its own
 features (`cargo test -p <crate> --no-default-features`), built for one
 configuration (FEATURE_OFF_CONFIG): with the dependencies cargo gives the crate
@@ -1168,6 +1172,28 @@ def module_files(root, folder):
     return found
 
 
+# An attribute or a macro that makes a test: #[test], a framework's own
+# (#[tokio::test], #[gpui::test], #[test_case]), #[cfg_attr(…, test)] and
+# proptest! or quickcheck!.
+TEST_MAKER = re.compile(
+    r"#!?\[\s*(?:\w+\s*::\s*)*(?:test|test_case|rstest|property_test)\b"
+    r"|#!?\[\s*cfg_attr\([^\]]*?,\s*(?:\w+\s*::\s*)*test\s*[(,)\]]"
+    r"|\b(?:proptest|quickcheck)!"
+)
+LINE_COMMENT = re.compile(r"^\s*//.*$", re.MULTILINE)
+
+
+def refuse_tests(name, target, sources):
+    """Fails when one of `sources`, the files of the target `target` of the
+    crate `name`, which says `test = false`, holds a test."""
+    for source in sorted(sources):
+        if TEST_MAKER.search(LINE_COMMENT.sub("", source.read_text(encoding="utf-8"))):
+            sys.exit(
+                f"{source} contains a test, and {name}'s Cargo.toml says `test = false` for the target "
+                f"`{target['name']}`, so no build runs the test: remove `test = false`, or remove the test"
+            )
+
+
 def link_alias(lib):
     """The name a crate's link-only libraries know its rlib by: they ship under
     the rlib's own crate name."""
@@ -1216,6 +1242,21 @@ class Package:
             added = ["Cargo.toml"] + added
         added.extend(S.MEMBER_COMPILE_DATA.get(name, []))
         self.lib_inputs = list(dict.fromkeys(added + self.included.lib))
+        self.refuse_untested_tests(outside)
+
+    def refuse_untested_tests(self, outside):
+        """refuse_tests for the library and each binary that says
+        `test = false`. The library's files are the crate's sources but the
+        binaries' roots."""
+        crate = ROOT / package_dir(self.name)
+        roots = {Path(target["src_path"]) for target in self.bins}
+        if self.lib and not self.lib["test"]:
+            sources = set((crate / "src").rglob("*.rs")) | {crate / path for path in outside}
+            refuse_tests(self.name, self.lib, (sources | {Path(self.lib["src_path"])}) - roots)
+        for target in self.bins:
+            if not target["test"]:
+                root = Path(target["src_path"])
+                refuse_tests(self.name, target, [root] + module_files(root, root.parent))
 
     def build_dependencies(self):
         """The names of the crate's build dependencies in any configuration."""
@@ -1571,12 +1612,13 @@ class Package:
         name, dev = self.name, self.dev
         script = ['":build_script"'] if self.build_script else []
         self_label = f'":{name}"' if self.lib else None
-        if self.lib:
+        if self.lib and self.lib["test"]:
             self.body.append(self.unit_tests("unit_tests", name, None))
+        if self.lib:
             if S.DOC_TESTS and "proc-macro" not in self.lib["kind"]:
                 self.body.append(self.doc_tests("doc_tests", name, None))
         # A binary's own tests, which cargo test runs as it runs a library's.
-        for target in self.bins if S.BINARY_TESTS else []:
+        for target in [t for t in self.bins if t["test"]] if S.BINARY_TESTS else []:
             test = "unit_tests" if not self.lib and len(self.bins) == 1 else f"{target['name']}_unit_tests"
             self.body.append(self.unit_tests(test, target["name"], None))
         for test in self.tests:
@@ -1621,7 +1663,8 @@ class Package:
         }
         self.body.append(self.lib_rule(lib, attrs, script, compatible, tags=MANUAL_UNLINTED))
         if self.feature_off == "all":
-            self.body.append(self.unit_tests("unit_tests_no_features", lib, [], CI_ONLY_UNLINTED, off))
+            if self.lib["test"]:
+                self.body.append(self.unit_tests("unit_tests_no_features", lib, [], CI_ONLY_UNLINTED, off))
             for test in self.tests:
                 if not test.get("required-features"):
                     self.body.append(
