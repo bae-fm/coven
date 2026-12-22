@@ -113,7 +113,7 @@ class BuildToolDependenciesTest(unittest.TestCase):
             directory = Path(temporary)
             workspace = directory / "workspace"
             crates = directory / "third-party"
-            cases = {"direct": "cc", "transitive": "helper", "plain": "direct"}
+            cases = {"direct": "cc", "transitive": "helper", "plain": "direct", "named": "direct"}
             write_crate(crates / "cc", "cc", "")
             write_crate(crates / "helper", "helper", '\n[dependencies]\ncc = "0.1.0"\n')
             for name, dependency in cases.items():
@@ -137,12 +137,13 @@ class BuildToolDependenciesTest(unittest.TestCase):
             (workspace / "bazel/build_gen_config.py").write_text(
                 'CONFIGS = [Config("dev", [HOST], ["--workspace"], universe_folder="bazel/dev-crates")]\n'
                 'PACKAGE_LIST = False\n'
+                'BUILD_SCRIPTS_WITH_C_TOOLS = ["named", "member-named"]\n'
             )
             env = dict(os.environ, CARGO=CARGO, RUSTC=RUSTC, CARGO_HOME=str(directory / "cargo"))
             subprocess.run([CARGO, "generate-lockfile", "--offline"], cwd=workspace, env=env, check=True)
             subprocess.run([sys.executable, str(GENERATOR), "--root", str(workspace)], env=env, check=True)
 
-            for name in ("direct", "transitive"):
+            for name in ("direct", "transitive", "named"):
                 build = (workspace / f"member-{name}/BUILD.bazel").read_text()
                 self.assertIn("cargo_build_script(\n", build)
                 self.assertNotIn("use_cc_toolchain", build)

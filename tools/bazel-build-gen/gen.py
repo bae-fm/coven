@@ -154,6 +154,10 @@ class Settings:
     # Its data: files the script reads or its link directives name, which the
     # crate's compiles and the links that use it get too.
     BUILD_SCRIPT_DATA: dict = field(default_factory=dict)
+    # Names of the crates, members or third-party, whose build scripts run C
+    # tools or Apple's with none of the build dependencies that show it
+    # (build_script_uses_c_tools), and so keep their C toolchain.
+    BUILD_SCRIPTS_WITH_C_TOOLS: list = field(default_factory=list)
     # Build dependency name -> Starlark expressions of what it reads, added to
     # the script_only_data of every build script that uses it, which no compile
     # or link gets. BUILD_DEPENDENCY_COMPILE_DATA names what its generated code
@@ -602,11 +606,15 @@ def dependency_ids(package_id, kind):
 
 
 def build_script_uses_c_tools(package_id):
-    """Check the script's build dependencies in Cargo's workspace resolution.
+    """Whether the workspace names the crate (BUILD_SCRIPTS_WITH_C_TOOLS) or
+    its script's build dependencies, in Cargo's workspace resolution, have C
+    tools.
 
     Follow normal dependencies from there: a dependency's own build script
     runs separately with its own toolchain.
     """
+    if PACKAGES[package_id]["name"] in S.BUILD_SCRIPTS_WITH_C_TOOLS:
+        return True
     c_tools = {"cc", "cmake", "bindgen", "pkg-config"}
     pending = list(dependency_ids(package_id, "build"))
     visited = set()
