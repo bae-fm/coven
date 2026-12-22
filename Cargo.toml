@@ -145,10 +145,7 @@ map_err_ignore = "deny"
 
 [profile.dev]
 incremental = true
-# Line tables keep backtraces' file:line and keep every rlib small in each
-# checkout's own target dir. Local-variable inspection under lldb is what this
-# gives up.
-debug = "line-tables-only"
+debug = false
 
 [profile.test]
 # Tests build once per change; incremental state for every test build of every
@@ -156,7 +153,7 @@ debug = "line-tables-only"
 # builds only.
 incremental = false
 opt-level = 1
-debug = "line-tables-only"
+debug = false
 
 # Dependencies build at the test profile's opt-level 1, except the crypto
 # crates below at opt-level 3: the Argon2id key derivation (64 MiB) in the
