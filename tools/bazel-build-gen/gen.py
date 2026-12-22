@@ -168,9 +168,10 @@ class Settings:
     TEST_DATA_ALL: list = field(default_factory=list)
     # Crate name -> {variable: Starlark value} of its tests' environment.
     TEST_ENV: dict = field(default_factory=dict)
-    # Crate name -> {"lib", "link", or "unit_tests": cores}. "link" covers
-    # the static and shared library wrappers. A core count can be an integer
-    # or a dict from Bazel config_setting labels to integers. An unmatched
+    # Crate name -> {"lib", "link", "bin" or "unit_tests": cores}. "link"
+    # covers the static and shared library wrappers, and "bin" a binary's
+    # compile, whose link keeps one core. A core count can be an integer or a
+    # dict from Bazel config_setting labels to integers. An unmatched
     # configuration uses the worker's default.
     CPU_COUNT: dict = field(default_factory=dict)
     # Bazel's size of a crate's unit and integration test targets, which
@@ -1078,15 +1079,22 @@ def compile_data(labels):
 
 
 def exec_properties(name, kind):
+    def properties(count):
+        values = {"cpu_count": str(count)}
+        # A binary's target properties also reach the group that runs its link
+        # (cpp_link), which runs on one core.
+        if kind == "bin":
+            values["cpp_link.cpu_count"] = "1"
+        return json.dumps(values)
+
     cores = S.CPU_COUNT.get(name, {}).get(kind)
     if isinstance(cores, dict):
         lines = ["select({"]
         for label, count in sorted(cores.items()):
-            properties = json.dumps({"cpu_count": str(count)})
-            lines.append(f"        {json.dumps(label)}: {properties},")
+            lines.append(f"        {json.dumps(label)}: {properties(count)},")
         lines += ['        "//conditions:default": {},', "    })"]
         return "\n".join(lines)
-    return json.dumps({"cpu_count": str(cores)}) if cores else None
+    return properties(cores) if cores else None
 
 
 # clippy lints the build with every feature (cargo clippy --all-features): the
@@ -1377,6 +1385,7 @@ class Package:
                 ("proc_macro_deps", attrs["proc_macro_deps"]),
                 ("aliases", attrs["aliases"]),
                 ("lint_config", '":lints"'),
+                ("exec_properties", exec_properties(self.name, "bin")),
                 ("tags", tags),
                 ("target_compatible_with", compatible),
             ],

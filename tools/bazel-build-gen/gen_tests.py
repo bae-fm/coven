@@ -25,11 +25,13 @@ class LinkCpuCountTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             workspace = Path(temporary)
             write_crate(workspace / "bridge", "bridge", '\n[lib]\ncrate-type = ["rlib", "staticlib", "cdylib"]\n')
+            (workspace / "bridge/src/main.rs").write_text("fn main() {}\n")
             (workspace / "Cargo.toml").write_text('[workspace]\nmembers = ["bridge"]\nresolver = "2"\n')
             (workspace / "bazel").mkdir()
             (workspace / "bazel/build_gen_config.py").write_text(
                 'CONFIGS = [Config("dev", [HOST], ["--workspace"], universe_folder="bazel/dev-crates")]\n'
-                'CPU_COUNT = {"bridge": {"link": {"//release:optimized_thin_lto": 4}}}\n'
+                'CPU_COUNT = {"bridge": {"link": {"//release:optimized_thin_lto": 4},'
+                ' "bin": {"//release:optimized": 8}}}\n'
             )
             env = dict(os.environ, CARGO=CARGO, RUSTC=RUSTC, CARGO_HOME=str(workspace / "cargo"))
             subprocess.run([CARGO, "generate-lockfile", "--offline"], cwd=workspace, env=env, check=True)
@@ -49,7 +51,16 @@ class LinkCpuCountTest(unittest.TestCase):
             for kind in ("rust_static_library", "rust_shared_library"):
                 target = build.split(f"\n{kind}(\n", 1)[1].split("\n)\n", 1)[0]
                 self.assertIn(properties, target)
-            self.assertEqual(build.count("exec_properties"), 2)
+            # A binary's cores are for its compile: its link keeps one.
+            binary = build.split("\nrust_binary(\n", 1)[1].split("\n)\n", 1)[0]
+            self.assertIn(
+                'exec_properties = select({\n'
+                '        "//release:optimized": {"cpu_count": "8", "cpp_link.cpu_count": "1"},\n'
+                '        "//conditions:default": {},\n'
+                '    }),',
+                binary,
+            )
+            self.assertEqual(build.count("exec_properties"), 3)
 
 
 class BuildToolDependenciesTest(unittest.TestCase):
