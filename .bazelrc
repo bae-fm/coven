@@ -5,6 +5,10 @@
 # of the interpreter repository. /dev/null makes it name no such folder, so
 # every worktree shares one copy.
 common --repo_env=RULES_PYTHON_PYCACHE_DIR=/dev/null
+# The cargo that a crate repin runs fetches git dependencies with the git
+# program. A Mac's git settings may turn GitHub's https addresses into ssh ones,
+# and cargo's own git library then logs in only through an ssh agent.
+common --repo_env=CARGO_NET_GIT_FETCH_WITH_CLI=true
 # No bazel-* links in the checkout.
 common --experimental_convenience_symlinks=ignore
 
