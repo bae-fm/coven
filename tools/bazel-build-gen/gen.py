@@ -50,8 +50,10 @@ A library built as a staticlib or a cdylib too gets those as targets that
 link its rlib, so the crate compiles once.
 
 A crate listed in FEATURE_OFF_TESTS gets its tests again without its own
-features (`cargo test -p <crate> --no-default-features`), with its member
-dependencies as the first configuration builds them.
+features (`cargo test -p <crate> --no-default-features`), built for one
+configuration (FEATURE_OFF_CONFIG): with the dependencies cargo gives the crate
+on that configuration's triple, and its member dependencies as the
+configuration builds them.
 
 Every package's BUILD.bazel calls check_srcs() (CHECK_SRCS_LOAD), and
 bazel/packages.bzl lists every package, so the top package can gather each
@@ -144,6 +146,9 @@ class Settings:
     # run again without the crate's features. A function of the generator's
     # globals may compute it.
     FEATURE_OFF_TESTS: object = field(default_factory=dict)
+    # The name of the configuration that builds those tests, one that builds
+    # tests; the first configuration when empty.
+    FEATURE_OFF_CONFIG: str = ""
     # Crate name -> Starlark expressions for its build script.
     BUILD_SCRIPT_ENV: dict = field(default_factory=dict)
     BUILD_SCRIPT_DATA: dict = field(default_factory=dict)
@@ -196,11 +201,10 @@ class Settings:
     RUSTDOC_CHECK_FLAGS: object = None
     # The .bzl file whose rust_test every test target calls.
     RUST_TEST_LOAD: str = "@rules_rust//rust:defs.bzl"
-    # The .bzl file whose mac_rust_test, mac_rust_doc_test and mac_build_test
-    # the tests call that only the first configuration builds (the runs without
-    # a crate's features and the variants' build checks), so that they build
-    # for it whatever platform a command names; None for the usual rules.
-    FIRST_CONFIG_TEST_LOAD: object = None
+    # The .bzl file whose mac_build_test the variants' build checks call, so
+    # that they build for the first configuration whatever platform a command
+    # names; None for build_test.
+    BUILD_CHECK_LOAD: object = None
     # The .bzl file and macro that declare each package's check sources.
     CHECK_SRCS_LOAD: tuple = ("//bazel:check_srcs.bzl", "check_srcs")
     # The triples of the platforms that compile a universe's crates besides
@@ -228,6 +232,9 @@ S = Settings(**{k: v for k, v in _settings.items() if k in Settings.__dataclass_
 CONFIGS = S.CONFIGS
 DEV = CONFIGS[0]
 TEST_CONFIGS = [c for c in CONFIGS if c is DEV or c.tests]
+FEATURE_OFF = next((c for c in TEST_CONFIGS if c.name == (S.FEATURE_OFF_CONFIG or DEV.name)), None)
+if FEATURE_OFF is None:
+    sys.exit(f"{CONFIG_FILE}: FEATURE_OFF_CONFIG {S.FEATURE_OFF_CONFIG} names no configuration that builds tests")
 
 
 def run(args, env=None):
@@ -1391,37 +1398,35 @@ class Package:
             ],
         )
 
-    def test_kind(self, kind, load, first_config):
-        """The rule of a test of `kind`, loaded from `load` unless only the
-        first configuration builds it (FIRST_CONFIG_TEST_LOAD)."""
-        if first_config and S.FIRST_CONFIG_TEST_LOAD is not None:
-            kind, load = "mac_" + kind, S.FIRST_CONFIG_TEST_LOAD
-        self.load(load, kind)
-        return kind
-
-    def test_rule(self, target, attrs, tags=None, first_config=False):
+    def test_rule(self, target, attrs, tags=None, off=None):
+        """A rust_test of `attrs`. `off` is (configuration, the crate's build
+        there without its features) of a test of that build."""
+        self.load(S.RUST_TEST_LOAD, "rust_test")
+        tested = [off[1]] if off else list(self.tested.values())
         return rule(
-            self.test_kind("rust_test", S.RUST_TEST_LOAD, first_config),
+            "rust_test",
             attrs
             + [
-                ("data", test_data(self.name, list(self.tested.values()))),
+                ("data", test_data(self.name, tested)),
                 ("env", test_env(self.name)),
                 ("rustc_flags", self.member_rustc_flags(test_rustc_flags(target))),
                 ("lint_config", '":lints"'),
                 ("size", json.dumps(S.TEST_SIZES.get(self.name, S.TEST_SIZE))),
                 ("tags", tags),
-                ("target_compatible_with", self.tests_compatible),
+                ("target_compatible_with", compatibility({off[0].name}) if off else self.tests_compatible),
             ],
         )
 
-    def test_attrs(self, kinds, features, extra_deps=()):
+    def test_attrs(self, kinds, features, extra_deps=(), off=None):
         """The crate_features, deps, proc_macro_deps and aliases of a test
         target whose dependencies are the member's of `kinds`, selected on the
         configurations that test when there are several. `features` is None
-        for the features each configuration's build turns on."""
+        for the features each configuration's build turns on. A target of
+        `off` takes them from that one build, with no select."""
+        builds = {off[0].name: off[1]} if off else self.tested
         values = {"crate_features": {}, "deps": {}, "proc_macro_deps": {}, "aliases": {}}
         for config in TEST_CONFIGS:
-            build = self.tested.get(config.name)
+            build = builds.get(config.name)
             if build is None:
                 continue
             entries = [e for kind in kinds for e in build.deps[kind] if e[0] != self.package["id"]]
@@ -1430,11 +1435,13 @@ class Package:
             values["deps"][config.name] = starlark_list(sorted(set(d + list(extra_deps))), 8)
             values["proc_macro_deps"][config.name] = starlark_list(m, 8)
             values["aliases"][config.name] = render_aliases(a)
+        if off:
+            return {key: values[key][off[0].name].replace("\n    ", "\n") for key in values}
         defaults = {"crate_features": "[]", "deps": "[]", "proc_macro_deps": "[]", "aliases": "{}"}
         return {key: by_test_config(values[key], defaults[key]) for key in values}
 
-    def unit_tests(self, target, crate, features, tags=None, first_config=False):
-        attrs = self.test_attrs(["dev"], features)
+    def unit_tests(self, target, crate, features, tags=None, off=None):
+        attrs = self.test_attrs(["dev"], features, off=off)
         return self.test_rule(
             target,
             [
@@ -1451,11 +1458,11 @@ class Package:
                 ("aliases", attrs["aliases"]),
             ],
             tags,
-            first_config,
+            off,
         )
 
-    def integration_test(self, target, test, features, lib_label, extra_deps, tags=None, first_config=False):
-        attrs = self.test_attrs(["normal", "dev"], features, ([lib_label] if lib_label else []) + list(extra_deps))
+    def integration_test(self, target, test, features, lib_label, extra_deps, tags=None, off=None):
+        attrs = self.test_attrs(["normal", "dev"], features, ([lib_label] if lib_label else []) + list(extra_deps), off)
         return self.test_rule(
             target,
             [
@@ -1473,13 +1480,14 @@ class Package:
                 ("aliases", attrs["aliases"]),
             ],
             tags,
-            first_config,
+            off,
         )
 
-    def doc_tests(self, target, crate, features, tags=None, first_config=False):
-        attrs = self.test_attrs(["dev"], features)
+    def doc_tests(self, target, crate, features, tags=None, off=None):
+        attrs = self.test_attrs(["dev"], features, off=off)
+        self.load("@rules_rust//rust:defs.bzl", "rust_doc_test")
         return rule(
-            self.test_kind("rust_doc_test", "@rules_rust//rust:defs.bzl", first_config),
+            "rust_doc_test",
             [
                 ("name", json.dumps(target)),
                 ("crate", json.dumps(":" + crate)),
@@ -1490,7 +1498,7 @@ class Package:
                 ("proc_macro_deps", attrs["proc_macro_deps"]),
                 ("size", '"medium"'),
                 ("tags", tags),
-                ("target_compatible_with", self.tests_compatible),
+                ("target_compatible_with", compatibility({off[0].name}) if off else self.tests_compatible),
             ],
         )
 
@@ -1554,38 +1562,55 @@ class Package:
         for test in self.tests:
             if set(test.get("required-features", [])) <= set(dev.features):
                 self.body.append(self.integration_test("test_" + test["name"], test, None, self_label, script))
-        if self.feature_off is None or not self.lib:
-            return
-        # The crate again without its features, its member dependencies as the
-        # tests above build them.
-        off = f"{name}_no_features"
-        attrs = dict(config_attrs(name, self.builds, ["normal"]))
-        off_build = member_build(self.package, [], self.active_without_features(), HOST, [], False)
-        d, m, a = split_deps(off_build.deps["normal"], lambda p: dep_label(DEV, p))
-        attrs.update(
-            crate_features="[]",
-            deps=starlark_list(d, 4),
-            proc_macro_deps=starlark_list(m, 4),
-            aliases=render_aliases(a),
-        )
-        off_script = []
+        if self.feature_off is not None and self.lib:
+            self.render_feature_off()
+
+    def render_feature_off(self):
+        """The crate again without its features, with its build script and
+        tests, as FEATURE_OFF builds them."""
+        name, config = self.name, FEATURE_OFF
+        if config.name not in self.tested:
+            sys.exit(f"{CONFIG_FILE}: {name} runs tests without its features, and configuration {config.name} does not build it")
+        build = member_build(self.package, [], self.active_without_features(), config.triples[0], config.cfgs, False)
+        off = (config, build)
+        compatible = compatibility({config.name})
+
+        def label(package_id):
+            return dep_label(config, package_id)
+
+        script = []
         if self.build_script:
-            b = dict(config_attrs(name, self.builds, ["build"]))
-            b["crate_features"] = "[]"
-            self.body.append(self.build_script_rule("build_script_no_features", b, self.dev_only, tags=MANUAL_UNLINTED))
-            off_script = ['":build_script_no_features"']
-        self.body.append(self.lib_rule(off, attrs, off_script, self.dev_only, tags=MANUAL_UNLINTED))
+            d, m, a = split_deps(build.deps["build"], build_dep_label)
+            linked = sorted({label(p) for p, _ in build.deps["normal"] if PACKAGES[p].get("links")})
+            attrs = {
+                "crate_features": "[]",
+                "deps": starlark_list(d, 4),
+                "proc_macro_deps": starlark_list(m, 4),
+                "aliases": render_aliases(a),
+                "link_deps": starlark_list(linked, 4),
+            }
+            self.body.append(self.build_script_rule("build_script_no_features", attrs, compatible, tags=MANUAL_UNLINTED))
+            script = ['":build_script_no_features"']
+        lib = f"{name}_no_features"
+        d, m, a = split_deps(build.deps["normal"], label)
+        attrs = {
+            "crate_features": "[]",
+            "deps": starlark_list(d, 4),
+            "proc_macro_deps": starlark_list(m, 4),
+            "aliases": render_aliases(a),
+        }
+        self.body.append(self.lib_rule(lib, attrs, script, compatible, tags=MANUAL_UNLINTED))
         if self.feature_off == "all":
-            self.body.append(self.unit_tests("unit_tests_no_features", off, [], CI_ONLY_UNLINTED, first_config=True))
+            self.body.append(self.unit_tests("unit_tests_no_features", lib, [], CI_ONLY_UNLINTED, off))
             for test in self.tests:
                 if not test.get("required-features"):
                     self.body.append(
                         self.integration_test(
-                            f"test_{test['name']}_no_features", test, [], f'":{off}"', off_script, CI_ONLY_UNLINTED, first_config=True
+                            f"test_{test['name']}_no_features", test, [], f'":{lib}"', script, CI_ONLY_UNLINTED, off
                         )
                     )
         if S.DOC_TESTS:
-            self.body.append(self.doc_tests("doc_tests_no_features", off, [], CI_ONLY_UNLINTED, first_config=True))
+            self.body.append(self.doc_tests("doc_tests_no_features", lib, [], CI_ONLY_UNLINTED, off))
 
     def active_without_features(self):
         """The member's dependencies cargo activates for it with no features of
@@ -1826,8 +1851,8 @@ def main():
         text = Package(name, builds, variants, feature_off).render()
         if name in checks:
             kind, load = "build_test", "@bazel_skylib//rules:build_test.bzl"
-            if S.FIRST_CONFIG_TEST_LOAD is not None:
-                kind, load = "mac_build_test", S.FIRST_CONFIG_TEST_LOAD
+            if S.BUILD_CHECK_LOAD is not None:
+                kind, load = "mac_build_test", S.BUILD_CHECK_LOAD
             text += "\n" + rule(
                 kind,
                 [

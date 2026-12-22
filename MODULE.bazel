@@ -8,7 +8,7 @@ bazel_dep(name = "platforms", version = "1.1.0")
 bazel_dep(name = "toolchains_llvm", version = "1.14.0", dev_dependency = True)
 bazel_dep(name = "rules_cc", version = "0.2.29")
 bazel_dep(name = "bazel_skylib", version = "1.9.2")
-# The rules of the tests that only a Mac runs (bazel/mac.bzl).
+# The rule of the build checks that build for the Mac (bazel/mac.bzl).
 bazel_dep(name = "with_cfg.bzl", version = "1.1.0")
 bazel_dep(name = "rules_python", version = "2.5.2")
 bazel_dep(name = "rules_shell", version = "0.6.1")
@@ -209,9 +209,7 @@ rust.toolchain(
 ]
 
 # The compilers for Linux, which only Linux runs, so rust_exec leaves them
-# out of its choice. A test that compiles its Rust on the Mac
-# (bazel/mac.bzl) still builds its tools for the box, such as the reader of
-# the Cargo.toml of a crate's lints, with these compilers.
+# out of its choice.
 [
     rust.repository_set(
         name = name,

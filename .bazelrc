@@ -26,7 +26,7 @@ build --compilation_mode=dbg
 # Build tools compile in one exec configuration. Without this, Bazel keeps each
 # build setting, such as //bazel/config:bridge, in the exec configuration, and
 # builds the tools and their crates once under `box` and once under the Mac
-# tests (bazel/mac.bzl). rules_rust's settings are universal, so the exec
+# build checks (bazel/mac.bzl). rules_rust's settings are universal, so the exec
 # configuration keeps those.
 build --incompatible_exclude_starlark_flags_from_exec_config
 
@@ -78,11 +78,9 @@ common:remote --spawn_strategy=remote
 # can run on Linux does, and the target platform is Linux, so the tests are
 # Linux binaries that run there. Code that only builds on macOS
 # (cfg(target_os = "macos")) is not in such a build: the Macs' builds of it and
-# the macOS jobs of CI check it. The tests that only a Mac builds or runs (the
-# production build checks and the runs without features) target the Mac
-# (bazel/mac.bzl). Linux workers compile their Rust, and Macs
-# link the binaries and run build scripts that need the Mac's C toolchain.
-# The Mac doctests also compile on a Mac so rustdoc can load their proc macros.
+# the macOS jobs of CI check it. The production build checks target the Mac
+# (bazel/mac.bzl): Linux workers compile their Rust, and Macs link the
+# binaries and run the build scripts that need the Mac's C toolchain.
 build:box --platforms=//bazel/platforms:linux_x86_64
 build:box --//bazel/config:bridge=linux_x86_64
 build:box --//bazel/config:rust_exec=linux

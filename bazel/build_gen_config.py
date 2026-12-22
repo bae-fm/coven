@@ -40,9 +40,12 @@ VARIANTS = [
 # The boxes' triple, whose platform compiles the build tools of a box build.
 EXEC_TRIPLES = ["x86_64-unknown-linux-gnu"]
 
-# The runs without features and the production build checks, which only the
-# Mac's configuration builds (bazel/mac.bzl).
-FIRST_CONFIG_TEST_LOAD = "//bazel:mac.bzl"
+# The runs without features build and run where the tests with them do, on the
+# boxes.
+FEATURE_OFF_CONFIG = "linux_x86_64"
+
+# The production build checks, which build for the Mac (bazel/mac.bzl).
+BUILD_CHECK_LOAD = "//bazel:mac.bzl"
 
 # The compiler platform is independent of the generated Cargo resolutions.
 CONFIG_SETTINGS_MACRO = ("//bazel/config:rust_exec.bzl", "rust_exec_settings")

@@ -1,10 +1,10 @@
 # Written by coven's tools/bazel-build-gen/gen.py from the Cargo manifests; do not edit.
 
 load("//bazel:check_srcs.bzl", "check_srcs")
-load("//bazel:mac.bzl", "mac_build_test", "mac_rust_doc_test", "mac_rust_test")
 load("@bazel_skylib//rules:build_test.bzl", "build_test")
 load("@rules_rust//cargo:defs.bzl", "extract_cargo_lints")
 load("@rules_rust//rust:defs.bzl", "rust_doc", "rust_doc_test", "rust_library", "rust_test")
+load("//bazel:mac.bzl", "mac_build_test")
 
 package(default_visibility = ["//visibility:public"])
 
@@ -231,65 +231,43 @@ rust_library(
         "//crates/coven-sync/operations:coven-sync-operations",
         "//crates/coven-sync/retention:coven-sync-retention",
         "//crates/coven-sync/sequence:coven-sync-sequence",
-        "@crates//:futures-util-0.3.34",
-        "@crates//:tokio-1.54.1",
-        "@crates//:tracing-0.1.44",
+        "@crates_linux_x86_64//:futures-util-0.3.34",
+        "@crates_linux_x86_64//:tokio-1.54.1",
+        "@crates_linux_x86_64//:tracing-0.1.44",
     ],
     proc_macro_deps = [],
     aliases = {},
     lint_config = ":lints",
     tags = ["manual", "noclippy"],
     target_compatible_with = select({
-        "//bazel/config:dev": [],
+        "//bazel/config:linux_x86_64": [],
         "//conditions:default": ["@platforms//:incompatible"],
     }),
 )
 
-mac_rust_test(
+rust_test(
     name = "unit_tests_no_features",
     crate = ":coven-sync-loop_no_features",
     crate_features = [],
-    deps = select({
-        "//bazel/config:dev": [
-            "//crates/coven-crypto:coven-crypto",
-            "//crates/coven-database:coven-database",
-            "//crates/coven-format:coven-format",
-            "//crates/coven-foundation:coven-foundation",
-            "//crates/coven-merge:coven-merge",
-            "//crates/coven-storage:coven-storage",
-            "//crates/coven-sync/base:coven-sync-base",
-            "//crates/coven-sync/files:coven-sync-files",
-            "//crates/coven-sync/history:coven-sync-history",
-            "//crates/coven-sync/invites:coven-sync-invites",
-            "//crates/coven-sync/keys:coven-sync-keys",
-            "//crates/coven-sync/objects:coven-sync-objects",
-            "//crates/coven-sync/operations:coven-sync-operations",
-            "//crates/coven-sync/retention:coven-sync-retention",
-            "//crates/coven-sync/sequence:coven-sync-sequence",
-            "@crates//:serde_json-1.0.157",
-            "@crates//:tempfile-3.27.0",
-        ],
-        "//bazel/config:linux_x86_64": [
-            "//crates/coven-crypto:coven-crypto",
-            "//crates/coven-database:coven-database",
-            "//crates/coven-format:coven-format",
-            "//crates/coven-foundation:coven-foundation",
-            "//crates/coven-merge:coven-merge",
-            "//crates/coven-storage:coven-storage",
-            "//crates/coven-sync/base:coven-sync-base",
-            "//crates/coven-sync/files:coven-sync-files",
-            "//crates/coven-sync/history:coven-sync-history",
-            "//crates/coven-sync/invites:coven-sync-invites",
-            "//crates/coven-sync/keys:coven-sync-keys",
-            "//crates/coven-sync/objects:coven-sync-objects",
-            "//crates/coven-sync/operations:coven-sync-operations",
-            "//crates/coven-sync/retention:coven-sync-retention",
-            "//crates/coven-sync/sequence:coven-sync-sequence",
-            "@crates_linux_x86_64//:serde_json-1.0.157",
-            "@crates_linux_x86_64//:tempfile-3.27.0",
-        ],
-        "//conditions:default": [],
-    }),
+    deps = [
+        "//crates/coven-crypto:coven-crypto",
+        "//crates/coven-database:coven-database",
+        "//crates/coven-format:coven-format",
+        "//crates/coven-foundation:coven-foundation",
+        "//crates/coven-merge:coven-merge",
+        "//crates/coven-storage:coven-storage",
+        "//crates/coven-sync/base:coven-sync-base",
+        "//crates/coven-sync/files:coven-sync-files",
+        "//crates/coven-sync/history:coven-sync-history",
+        "//crates/coven-sync/invites:coven-sync-invites",
+        "//crates/coven-sync/keys:coven-sync-keys",
+        "//crates/coven-sync/objects:coven-sync-objects",
+        "//crates/coven-sync/operations:coven-sync-operations",
+        "//crates/coven-sync/retention:coven-sync-retention",
+        "//crates/coven-sync/sequence:coven-sync-sequence",
+        "@crates_linux_x86_64//:serde_json-1.0.157",
+        "@crates_linux_x86_64//:tempfile-3.27.0",
+    ],
     proc_macro_deps = [],
     aliases = {},
     data = [
@@ -313,56 +291,42 @@ mac_rust_test(
     lint_config = ":lints",
     size = "large",
     tags = ["ci", "manual", "noclippy"],
+    target_compatible_with = select({
+        "//bazel/config:linux_x86_64": [],
+        "//conditions:default": ["@platforms//:incompatible"],
+    }),
 )
 
-mac_rust_doc_test(
+rust_doc_test(
     name = "doc_tests_no_features",
     crate = ":coven-sync-loop_no_features",
     crate_features = [],
-    deps = select({
-        "//bazel/config:dev": [
-            "//crates/coven-crypto:coven-crypto",
-            "//crates/coven-database:coven-database",
-            "//crates/coven-format:coven-format",
-            "//crates/coven-foundation:coven-foundation",
-            "//crates/coven-merge:coven-merge",
-            "//crates/coven-storage:coven-storage",
-            "//crates/coven-sync/base:coven-sync-base",
-            "//crates/coven-sync/files:coven-sync-files",
-            "//crates/coven-sync/history:coven-sync-history",
-            "//crates/coven-sync/invites:coven-sync-invites",
-            "//crates/coven-sync/keys:coven-sync-keys",
-            "//crates/coven-sync/objects:coven-sync-objects",
-            "//crates/coven-sync/operations:coven-sync-operations",
-            "//crates/coven-sync/retention:coven-sync-retention",
-            "//crates/coven-sync/sequence:coven-sync-sequence",
-            "@crates//:serde_json-1.0.157",
-            "@crates//:tempfile-3.27.0",
-        ],
-        "//bazel/config:linux_x86_64": [
-            "//crates/coven-crypto:coven-crypto",
-            "//crates/coven-database:coven-database",
-            "//crates/coven-format:coven-format",
-            "//crates/coven-foundation:coven-foundation",
-            "//crates/coven-merge:coven-merge",
-            "//crates/coven-storage:coven-storage",
-            "//crates/coven-sync/base:coven-sync-base",
-            "//crates/coven-sync/files:coven-sync-files",
-            "//crates/coven-sync/history:coven-sync-history",
-            "//crates/coven-sync/invites:coven-sync-invites",
-            "//crates/coven-sync/keys:coven-sync-keys",
-            "//crates/coven-sync/objects:coven-sync-objects",
-            "//crates/coven-sync/operations:coven-sync-operations",
-            "//crates/coven-sync/retention:coven-sync-retention",
-            "//crates/coven-sync/sequence:coven-sync-sequence",
-            "@crates_linux_x86_64//:serde_json-1.0.157",
-            "@crates_linux_x86_64//:tempfile-3.27.0",
-        ],
-        "//conditions:default": [],
-    }),
+    deps = [
+        "//crates/coven-crypto:coven-crypto",
+        "//crates/coven-database:coven-database",
+        "//crates/coven-format:coven-format",
+        "//crates/coven-foundation:coven-foundation",
+        "//crates/coven-merge:coven-merge",
+        "//crates/coven-storage:coven-storage",
+        "//crates/coven-sync/base:coven-sync-base",
+        "//crates/coven-sync/files:coven-sync-files",
+        "//crates/coven-sync/history:coven-sync-history",
+        "//crates/coven-sync/invites:coven-sync-invites",
+        "//crates/coven-sync/keys:coven-sync-keys",
+        "//crates/coven-sync/objects:coven-sync-objects",
+        "//crates/coven-sync/operations:coven-sync-operations",
+        "//crates/coven-sync/retention:coven-sync-retention",
+        "//crates/coven-sync/sequence:coven-sync-sequence",
+        "@crates_linux_x86_64//:serde_json-1.0.157",
+        "@crates_linux_x86_64//:tempfile-3.27.0",
+    ],
     proc_macro_deps = [],
     size = "medium",
     tags = ["ci", "manual", "noclippy"],
+    target_compatible_with = select({
+        "//bazel/config:linux_x86_64": [],
+        "//conditions:default": ["@platforms//:incompatible"],
+    }),
 )
 
 rust_library(

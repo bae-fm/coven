@@ -1,10 +1,10 @@
 # Written by coven's tools/bazel-build-gen/gen.py from the Cargo manifests; do not edit.
 
 load("//bazel:check_srcs.bzl", "check_srcs")
-load("//bazel:mac.bzl", "mac_build_test", "mac_rust_doc_test", "mac_rust_test")
 load("@bazel_skylib//rules:build_test.bzl", "build_test")
 load("@rules_rust//cargo:defs.bzl", "extract_cargo_lints")
 load("@rules_rust//rust:defs.bzl", "rust_doc", "rust_doc_test", "rust_library", "rust_test")
+load("//bazel:mac.bzl", "mac_build_test")
 
 package(default_visibility = ["//visibility:public"])
 
@@ -142,48 +142,41 @@ rust_library(
     deps = [
         "//crates/panic-as-error:panic-as-error",
         "//crates/windows-reserved-names:windows-reserved-names",
-        "@crates//:block2-0.6.2",
-        "@crates//:futures-lite-2.6.1",
-        "@crates//:icu_casemap-2.4.0",
-        "@crates//:icu_normalizer-2.4.0",
-        "@crates//:icu_segmenter-2.4.0",
-        "@crates//:libc-0.2.190",
-        "@crates//:rusqlite-0.42.0",
-        "@crates//:rustix-1.1.6",
-        "@crates//:serde-1.0.230",
-        "@crates//:serde_json-1.0.157",
-        "@crates//:tempfile-3.27.0",
-        "@crates//:thiserror-2.0.21",
-        "@crates//:tokio-1.54.1",
-        "@crates//:tracing-0.1.44",
-        "@crates//:uuid-1.27.0",
+        "@crates_linux_x86_64//:futures-lite-2.6.1",
+        "@crates_linux_x86_64//:icu_casemap-2.4.0",
+        "@crates_linux_x86_64//:icu_normalizer-2.4.0",
+        "@crates_linux_x86_64//:icu_segmenter-2.4.0",
+        "@crates_linux_x86_64//:rusqlite-0.42.0",
+        "@crates_linux_x86_64//:rustix-1.1.6",
+        "@crates_linux_x86_64//:serde-1.0.230",
+        "@crates_linux_x86_64//:serde_json-1.0.157",
+        "@crates_linux_x86_64//:tempfile-3.27.0",
+        "@crates_linux_x86_64//:thiserror-2.0.21",
+        "@crates_linux_x86_64//:tokio-1.54.1",
+        "@crates_linux_x86_64//:tracing-0.1.44",
+        "@crates_linux_x86_64//:uuid-1.27.0",
+        "@crates_linux_x86_64//:zbus-5.19.0",
     ],
     proc_macro_deps = [],
     aliases = {},
     lint_config = ":lints",
     tags = ["manual", "noclippy"],
     target_compatible_with = select({
-        "//bazel/config:dev": [],
+        "//bazel/config:linux_x86_64": [],
         "//conditions:default": ["@platforms//:incompatible"],
     }),
 )
 
-mac_rust_test(
+rust_test(
     name = "unit_tests_no_features",
     crate = ":coven-foundation_no_features",
     compile_data = [
         "//:.config/nextest.toml",
     ],
     crate_features = [],
-    deps = select({
-        "//bazel/config:dev": [
-            "@crates//:tokio-1.54.1",
-        ],
-        "//bazel/config:linux_x86_64": [
-            "@crates_linux_x86_64//:tokio-1.54.1",
-        ],
-        "//conditions:default": [],
-    }),
+    deps = [
+        "@crates_linux_x86_64//:tokio-1.54.1",
+    ],
     proc_macro_deps = [],
     aliases = {},
     data = [
@@ -194,24 +187,26 @@ mac_rust_test(
     lint_config = ":lints",
     size = "medium",
     tags = ["ci", "manual", "noclippy"],
+    target_compatible_with = select({
+        "//bazel/config:linux_x86_64": [],
+        "//conditions:default": ["@platforms//:incompatible"],
+    }),
 )
 
-mac_rust_doc_test(
+rust_doc_test(
     name = "doc_tests_no_features",
     crate = ":coven-foundation_no_features",
     crate_features = [],
-    deps = select({
-        "//bazel/config:dev": [
-            "@crates//:tokio-1.54.1",
-        ],
-        "//bazel/config:linux_x86_64": [
-            "@crates_linux_x86_64//:tokio-1.54.1",
-        ],
-        "//conditions:default": [],
-    }),
+    deps = [
+        "@crates_linux_x86_64//:tokio-1.54.1",
+    ],
     proc_macro_deps = [],
     size = "medium",
     tags = ["ci", "manual", "noclippy"],
+    target_compatible_with = select({
+        "//bazel/config:linux_x86_64": [],
+        "//conditions:default": ["@platforms//:incompatible"],
+    }),
 )
 
 rust_library(

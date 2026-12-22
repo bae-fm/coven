@@ -253,6 +253,66 @@ class MemberCompileTest(unittest.TestCase):
             self.assertEqual((workspace / "builds.txt").read_text(), "member")
 
 
+class FeatureOffTest(unittest.TestCase):
+    def test_runs_without_features_build_for_the_named_configuration(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            workspace = Path(temporary) / "workspace"
+            members = ["everywhere", "member", "on-linux", "on-mac", "optional"]
+            for name in members:
+                if name != "member":
+                    write_crate(workspace / name, name, "")
+            write_crate(
+                workspace / "member",
+                "member",
+                '\n[features]\nextra = ["dep:optional"]\n'
+                '\n[dependencies]\neverywhere = { path = "../everywhere" }\n'
+                'optional = { path = "../optional", optional = true }\n'
+                '\n[target.\'cfg(target_os = "linux")\'.dependencies]\non-linux = { path = "../on-linux" }\n'
+                '\n[target.\'cfg(target_os = "macos")\'.dependencies]\non-mac = { path = "../on-mac" }\n',
+            )
+            (workspace / "Cargo.toml").write_text(f'[workspace]\nmembers = {json.dumps(members)}\nresolver = "2"\n')
+            (workspace / "bazel").mkdir()
+            (workspace / "bazel/build_gen_config.py").write_text(
+                'CONFIGS = [\n'
+                '    Config("dev", [HOST], ["--workspace", "--all-features"], universe_folder="bazel/dev-crates"),\n'
+                f'    Config("linux", ["{LINUX}"], ["--workspace", "--all-features"], tests=True,\n'
+                '           universe="crates_linux", universe_folder="bazel/linux-crates"),\n'
+                ']\n'
+                'FEATURE_OFF_TESTS = {"member": "all"}\n'
+                'FEATURE_OFF_CONFIG = "linux"\n'
+                'PACKAGE_LIST = False\n'
+            )
+            env = dict(os.environ, CARGO=CARGO, RUSTC=RUSTC, CARGO_HOME=str(Path(temporary) / "cargo"))
+            subprocess.run([CARGO, "generate-lockfile", "--offline"], cwd=workspace, env=env, check=True)
+            subprocess.run(
+                [sys.executable, str(GENERATOR), "--root", str(workspace), "--crates-of", "member"],
+                env=env,
+                check=True,
+            )
+
+            build = (workspace / "member/BUILD.bazel").read_text()
+            def target(kind, name):
+                """The text of the `kind` rule named `name`."""
+                for part in build.split(f"\n{kind}(\n")[1:]:
+                    text = part.split("\n)\n", 1)[0]
+                    if text.startswith(f'    name = "{name}",\n'):
+                        return text
+                self.fail(f"no {kind} named {name}")
+
+            for kind, name in (
+                ("rust_library", "member_no_features"),
+                ("rust_test", "unit_tests_no_features"),
+                ("rust_doc_test", "doc_tests_no_features"),
+            ):
+                self.assertIn('"//bazel/config:linux": [],', target(kind, name))
+                self.assertNotIn('"//bazel/config:dev"', target(kind, name))
+            library = target("rust_library", "member_no_features")
+            self.assertIn('"//everywhere:everywhere"', library)
+            self.assertIn('"//on-linux:on-linux"', library)
+            self.assertNotIn("on-mac", library)
+            self.assertNotIn("optional", library)
+
+
 if __name__ == "__main__":
     CARGO, RUSTC = (str(Path(path).absolute()) for path in sys.argv[1:3])
     unittest.main(argv=sys.argv[:1] + sys.argv[3:])
