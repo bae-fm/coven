@@ -30,22 +30,25 @@ build --compilation_mode=dbg
 # configuration keeps those.
 build --incompatible_exclude_starlark_flags_from_exec_config
 
-# As bae's .bazelrc: every third-party crate at opt-level 3 with debug
-# assertions on. The prefix covers each crate universe, whose repository names
-# all start with `crates`.
+# As bae's settings (bazel/shared.bazelrc): no debugging information in any
+# crate, and every third-party crate at opt-level 3 with debug assertions on.
+# The prefix covers each crate universe, whose repository names all start with
+# `crates`. Without the debugging information, a panic message still gives its
+# file and line, and a backtrace still names its functions, with no file and
+# line for its frames. To debug with line tables, pass
+# --@rules_rust//rust/settings:extra_rustc_flag=-Cdebuginfo=line-tables-only:
+# a later flag wins.
+build --@rules_rust//rust/settings:extra_rustc_flag=-Cdebuginfo=0
 build --@rules_rust//rust/settings:per_crate_rustc_flag=external/rules_rust++crate+crates@-Copt-level=3
 build --@rules_rust//rust/settings:per_crate_rustc_flag=external/rules_rust++crate+crates@-Cdebug-assertions=on
-# Cargo.toml's profile.test for the workspace's own crates: opt-level 1, debug
-# assertions on, line tables only.
+# Cargo.toml's profile.test for the workspace's own crates: opt-level 1 and
+# debug assertions on.
 build --@rules_rust//rust/settings:per_crate_rustc_flag=crates/@-Copt-level=1
 build --@rules_rust//rust/settings:per_crate_rustc_flag=crates/@-Cdebug-assertions=on
-build --@rules_rust//rust/settings:per_crate_rustc_flag=crates/@-Cdebuginfo=line-tables-only
 build --@rules_rust//rust/settings:per_crate_rustc_flag=tools/@-Copt-level=1
 build --@rules_rust//rust/settings:per_crate_rustc_flag=tools/@-Cdebug-assertions=on
-build --@rules_rust//rust/settings:per_crate_rustc_flag=tools/@-Cdebuginfo=line-tables-only
 build --@rules_rust//rust/settings:per_crate_rustc_flag=examples/@-Copt-level=1
 build --@rules_rust//rust/settings:per_crate_rustc_flag=examples/@-Cdebug-assertions=on
-build --@rules_rust//rust/settings:per_crate_rustc_flag=examples/@-Cdebuginfo=line-tables-only
 
 test --test_output=errors
 
