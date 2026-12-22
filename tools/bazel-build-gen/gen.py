@@ -193,10 +193,11 @@ class Settings:
     TEST_SIZE: str = "medium"
     # rustc flags of every test, with {test} for the test target's name.
     TEST_RUSTC_FLAGS: list = field(default_factory=list)
-    # (.bzl file, rustc flags, rustc environment): a list and a dict that the
-    # file defines, either of which may be a select, and that every compile of
-    # a member crate's library, binaries and tests adds to its own; None when
-    # the workspace adds none.
+    # (.bzl file, rustc flags, rustc environment): a list, which may be a
+    # select, and a dict that the file defines, which every compile of a member
+    # crate's library, binaries, tests and build script adds to its own; None
+    # when the workspace adds none. The dict is no select: cargo_build_script
+    # copies a script's environment with dict().
     MEMBER_RUSTC: object = None
     # Crate name -> (.bzl file, symbol) for the extra rustc flags that crate's
     # library, binaries and tests add, a list that may be a select.
@@ -1228,14 +1229,21 @@ class Package:
     def load(self, path, symbol):
         self.loads.add((path, symbol))
 
-    def member_rustc_flags(self, own):
+    def workspace_rustc_flags(self, own):
         """`own`, a member compile's rustc flags or None, with the workspace's
-        (MEMBER_RUSTC) and the crate's (MEMBER_RUSTC_FLAGS)."""
+        (MEMBER_RUSTC)."""
         flags = [] if own is None else [own]
         if S.MEMBER_RUSTC is not None:
             path, symbol, _ = S.MEMBER_RUSTC
             self.load(path, symbol)
             flags.append(symbol)
+        return " + ".join(flags) if flags else None
+
+    def member_rustc_flags(self, own):
+        """The same, with the crate's (MEMBER_RUSTC_FLAGS), for its library,
+        binaries and tests."""
+        flags = self.workspace_rustc_flags(own)
+        flags = [] if flags is None else [flags]
         if self.name in S.MEMBER_RUSTC_FLAGS:
             path, symbol = S.MEMBER_RUSTC_FLAGS[self.name]
             self.load(path, symbol)
@@ -1294,7 +1302,8 @@ class Package:
                 ("links", json.dumps(self.package["links"]) if self.package.get("links") else None),
                 ("build_script_env", env),
                 ("use_cc_toolchain", None if build_script_uses_c_tools(self.package["id"]) else "False"),
-                ("rustc_flags", cfg_flags(self.builds, self.name)),
+                ("rustc_env", self.member_rustc_env() if S.MEMBER_RUSTC is not None else None),
+                ("rustc_flags", self.workspace_rustc_flags(cfg_flags(self.builds, self.name))),
                 ("tags", tags),
                 ("target_compatible_with", compatible),
             ],

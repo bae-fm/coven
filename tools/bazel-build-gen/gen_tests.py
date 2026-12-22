@@ -203,12 +203,15 @@ class BuildToolDependenciesTest(unittest.TestCase):
 
 
 class MemberCompileTest(unittest.TestCase):
-    def generate(self, config):
+    def generate(self, config, build_script=False):
         """The BUILD file that the generator writes for a workspace of one crate,
-        `member`, under `config`, the text of its build_gen_config.py."""
+        `member`, with a build script where `build_script` says so, under
+        `config`, the text of its build_gen_config.py."""
         with tempfile.TemporaryDirectory() as temporary:
             workspace = Path(temporary) / "workspace"
             write_crate(workspace / "member", "member", "")
+            if build_script:
+                (workspace / "member/build.rs").write_text("fn main() {}\n")
             (workspace / "Cargo.toml").write_text('[workspace]\nmembers = ["member"]\nresolver = "2"\n')
             (workspace / "bazel").mkdir()
             (workspace / "bazel/build_gen_config.py").write_text(
@@ -227,6 +230,17 @@ class MemberCompileTest(unittest.TestCase):
         )
         self.assertIn("    rustc_flags = WORKSPACE_FLAGS + CRATE_FLAGS,\n", build)
         self.assertIn('load("//bazel:crate_rustc.bzl", "CRATE_FLAGS")\n', build)
+
+    def test_build_script_compiles_as_a_member(self):
+        build = self.generate(
+            'MEMBER_RUSTC = ("//bazel:rustc.bzl", "WORKSPACE_FLAGS", "WORKSPACE_ENV")\n'
+            'MEMBER_RUSTC_FLAGS = {"member": ("//bazel:crate_rustc.bzl", "CRATE_FLAGS")}\n',
+            build_script=True,
+        )
+        script = build.split("\ncargo_build_script(\n", 1)[1].split("\n)\n", 1)[0]
+        self.assertIn('    rustc_env = {"CARGO_PKG_NAME": "member"} | WORKSPACE_ENV,\n', script)
+        # A crate's own flags are for its library, binaries and tests.
+        self.assertIn("    rustc_flags = [] + WORKSPACE_FLAGS,", script)
 
     def test_crate_rustc_flags_without_workspace_flags(self):
         build = self.generate('MEMBER_RUSTC_FLAGS = {"member": ("//bazel:crate_rustc.bzl", "CRATE_FLAGS")}\n')
