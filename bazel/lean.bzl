@@ -10,7 +10,7 @@ Lean differential runs a crate's ignored Rust tests against one of the
 executables (lean_differential_test).
 """
 
-load("@lean_graph//:graph.bzl", "GRAPH")
+load("@lean_graph//:graph.bzl", "GRAPH", "LAYERS")
 load("//bazel:mac.bzl", "mac_sh_test")
 
 # The Lean release is for macOS, so its steps run on a Mac whichever platform
@@ -24,6 +24,7 @@ LeanModuleInfo = provider(
     fields = {
         "oleans": "depset of .olean files",
         "roots": "depset of the folders LEAN_PATH names to find them",
+        "toolchain": "depset of the toolchain's files this module's compile reads",
         "objects": "depset of object files",
         "log": "what lean printed while compiling this module alone",
         "src": "this module's source file",
@@ -39,7 +40,9 @@ def _lean_module_impl(ctx):
     root = olean.path[:-len("/" + path + ".olean")]
     oleans = depset(transitive = [dep[LeanModuleInfo].oleans for dep in ctx.attr.deps])
     roots = depset([root], transitive = [dep[LeanModuleInfo].roots for dep in ctx.attr.deps])
-    toolchain = ctx.attr._toolchain[DefaultInfo].files
+    toolchain = depset(transitive = [ctx.attr._compile[DefaultInfo].files] +
+                                    [layer[DefaultInfo].files for layer in ctx.attr._layers[:ctx.attr.layer + 1]] +
+                                    [dep[LeanModuleInfo].toolchain for dep in ctx.attr.deps])
 
     # One thread: the action asks for one core.
     args = ctx.actions.args()
@@ -71,7 +74,7 @@ def _lean_module_impl(ctx):
     ctx.actions.run(
         executable = ctx.file._leanc,
         arguments = [compile],
-        inputs = depset([c], transitive = [toolchain]),
+        inputs = depset([c], transitive = [ctx.attr._compile_c[DefaultInfo].files]),
         outputs = [object],
         mnemonic = "LeanCCompile",
         progress_message = "leanc %s" % ctx.file.src.short_path,
@@ -81,6 +84,7 @@ def _lean_module_impl(ctx):
         LeanModuleInfo(
             oleans = depset([olean], transitive = [oleans]),
             roots = roots,
+            toolchain = toolchain,
             objects = depset([object], transitive = [dep[LeanModuleInfo].objects for dep in ctx.attr.deps]),
             log = log,
             src = ctx.file.src,
@@ -93,11 +97,19 @@ _lean_module = rule(
     doc = "One Lean module's compile; the target's name is the module's.",
     attrs = {
         "deps": attr.label_list(providers = [LeanModuleInfo], doc = "The modules it imports."),
+        "layer": attr.int(doc = "The highest layer of the core library it imports, as @lean_graph counts them."),
         "lean_options": attr.string_list(),
         "src": attr.label(allow_single_file = True, mandatory = True),
         "_lean": attr.label(default = "@lean_toolchain//:bin/lean", allow_single_file = True),
         "_leanc": attr.label(default = "@lean_toolchain//:bin/leanc", allow_single_file = True),
-        "_toolchain": attr.label(default = "@lean_toolchain//:toolchain"),
+        "_compile": attr.label(default = "@lean_toolchain//:compile"),
+        "_compile_c": attr.label(default = "@lean_toolchain//:compile_c"),
+        "_layers": attr.label_list(default = [
+            "@lean_toolchain//:modules_Init",
+            "@lean_toolchain//:modules_Std",
+            "@lean_toolchain//:modules_Lean",
+            "@lean_toolchain//:modules_rest",
+        ]),
     },
 )
 
@@ -115,7 +127,7 @@ def _lean_exe_impl(ctx):
     ctx.actions.run(
         executable = ctx.file._leanc,
         arguments = [output, args],
-        inputs = depset(transitive = [objects, ctx.attr._toolchain[DefaultInfo].files]),
+        inputs = depset(transitive = [objects, ctx.attr._link[DefaultInfo].files]),
         outputs = [exe],
         mnemonic = "LeanLink",
         progress_message = "leanc -o %s" % exe.short_path,
@@ -129,7 +141,7 @@ _lean_exe = rule(
     attrs = {
         "root": attr.label(providers = [LeanModuleInfo], mandatory = True, doc = "The module with its main."),
         "_leanc": attr.label(default = "@lean_toolchain//:bin/leanc", allow_single_file = True),
-        "_toolchain": attr.label(default = "@lean_toolchain//:toolchain"),
+        "_link": attr.label(default = "@lean_toolchain//:link"),
     },
 )
 
@@ -229,6 +241,7 @@ def lake_package(name, lib, exes = {}, lean_options = [], visibility = None):
             src = module.replace(".", "/") + ".lean",
             deps = [":" + other if of == package else "//%s:%s" % (of, other) for of, other in imports],
             lean_options = lean_options,
+            layer = LAYERS[package][module],
             visibility = ["//visibility:public"],
         )
     for exe, root in exes.items():

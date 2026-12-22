@@ -2,21 +2,89 @@
 
 @lean_toolchain is the Lean release that every package's lean-toolchain file
 names, pinned by checksum. @lean_graph//:graph.bzl states which modules of the
-packages each module imports, read from the .lean files, so bazel/lean.bzl
-gives each module an action of its own.
+packages each module imports, and how far up the core library's layers its other
+imports reach, read from the .lean files, so bazel/lean.bzl gives each module an
+action of its own.
 """
 
 # --- the toolchain -----------------------------------------------------------------
 
+# The core library's layers, from the lowest: a module of each imports modules of
+# its own layer and of those below. The release's other modules, Lake's and the
+# tools' programs, make one layer more, above these.
+_LAYERS = ["Init", "Std", "Lean"]
+
+# NativeLink hard links each input of a step into the step's folder, so each
+# kind of step has filegroups of the files it reads. src/, the core library's
+# Lean source, is in none.
 _TOOLCHAIN_BUILD = """
 package(default_visibility = ["//visibility:public"])
 
-# Everything lean and leanc read: the binaries, the core library's .olean
-# files and the static libraries and linker an executable links with. src/ is
-# the core library's Lean source, which no build reads.
+# The libraries lean and leanc load to start.
+_RUNTIME = glob([
+    "lib/lean/libInit_shared.dylib",
+    "lib/lean/libleanshared*.dylib",
+])
+
+# A module's compile takes `compile` and, of the modules_ filegroups, those of
+# the layers up to the highest one the module imports. lean opens an imported
+# module's .olean, .olean.server, .olean.private, .ir.sig and .ir. An .ilean
+# serves an editor.
 filegroup(
-    name = "toolchain",
-    srcs = glob(["**"], exclude = ["src/**", "BUILD.bazel", "WORKSPACE"]),
+    name = "compile",
+    srcs = ["bin/lean"] + _RUNTIME,
+)
+
+_LAYERS = {layers}
+
+[
+    filegroup(
+        name = "modules_" + layer,
+        srcs = glob(
+            [
+                "lib/lean/%s.*" % layer,
+                "lib/lean/%s/**" % layer,
+            ],
+            exclude = ["lib/lean/**/*.ilean"],
+        ),
+    )
+    for layer in _LAYERS
+]
+
+filegroup(
+    name = "modules_rest",
+    srcs = glob(
+        ["lib/lean/**"],
+        exclude = ["lib/lean/%s.*" % layer for layer in _LAYERS] +
+                  ["lib/lean/%s/**" % layer for layer in _LAYERS] +
+                  ["lib/lean/**/*.ilean", "lib/lean/*.a", "lib/lean/*.dylib"],
+    ),
+)
+
+# leanc, the clang it starts and that clang's libraries.
+_CLANG = [
+    "bin/clang",
+    "bin/leanc",
+    "lib/libLLVM.dylib",
+    "lib/libclang-cpp.dylib",
+] + _RUNTIME
+
+# The compile of a module's C: clang, and Lean's and clang's headers.
+filegroup(
+    name = "compile_c",
+    srcs = _CLANG + glob(["include/**"]),
+)
+
+# An executable's link: clang, the linker and the libraries an executable links
+# with.
+filegroup(
+    name = "link",
+    srcs = _CLANG + ["bin/ld64.lld"] + glob([
+        "lib/*.a",
+        "lib/clang/**",
+        "lib/lean/*.a",
+        "lib/libc/**",
+    ]),
 )
 
 exports_files(["bin/lean", "bin/leanc"])
@@ -28,7 +96,7 @@ def _lean_release_impl(rctx):
         sha256 = rctx.attr.sha256,
         stripPrefix = "lean-{}-darwin_aarch64".format(rctx.attr.version),
     )
-    rctx.file("BUILD.bazel", _TOOLCHAIN_BUILD)
+    rctx.file("BUILD.bazel", _TOOLCHAIN_BUILD.format(layers = repr(_LAYERS)))
 
     # The release is a download pinned by its checksum, so Bazel's shared
     # contents cache keeps one copy for every checkout's output base.
@@ -100,6 +168,11 @@ def _modules(rctx, folder):
                 modules[prefix + entry.basename[:-len(".lean")]] = _imports(rctx.read(entry))
     fail("%s has too many folders" % folder)
 
+def _layer(name):
+    """The layer of a core module, an index into _LAYERS or, past it, the rest."""
+    first = name.split(".")[0]
+    return _LAYERS.index(first) if first in _LAYERS else len(_LAYERS)
+
 def _lean_graph_impl(rctx):
     packages = {}
     package_of = {}
@@ -111,7 +184,15 @@ def _lean_graph_impl(rctx):
             package_of[module] = file.package
         packages[file.package] = modules
 
-    # An import of no package's module is one of the toolchain's.
+    # An import of no package's module is one of the toolchain's. Every module
+    # imports the lowest layer, without saying so.
+    layers = {
+        package: {
+            module: max([0] + [_layer(name) for name in imports if name not in package_of])
+            for module, imports in modules.items()
+        }
+        for package, modules in packages.items()
+    }
     graph = {
         package: {
             module: [(package_of[name], name) for name in imports if name in package_of]
@@ -120,7 +201,7 @@ def _lean_graph_impl(rctx):
         for package, modules in packages.items()
     }
     rctx.file("BUILD.bazel", "")
-    rctx.file("graph.bzl", "GRAPH = %r\n" % graph)
+    rctx.file("graph.bzl", "GRAPH = %r\nLAYERS = %r\n" % (graph, layers))
 
 _lean_graph = repository_rule(
     implementation = _lean_graph_impl,
