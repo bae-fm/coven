@@ -253,6 +253,32 @@ class MemberCompileTest(unittest.TestCase):
             self.assertEqual((workspace / "builds.txt").read_text(), "member")
 
 
+class BuildScriptDataTest(unittest.TestCase):
+    def test_what_a_build_dependency_reads_reaches_the_script_alone(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            workspace = Path(temporary) / "workspace"
+            write_crate(workspace / "step", "step", "")
+            write_crate(workspace / "member", "member", '\n[build-dependencies]\nstep = { path = "../step" }\n')
+            (workspace / "member/build.rs").write_text("fn main() {}\n")
+            (workspace / "Cargo.toml").write_text(
+                '[workspace]\nmembers = ["member", "step"]\nresolver = "2"\n'
+            )
+            (workspace / "bazel").mkdir()
+            (workspace / "bazel/build_gen_config.py").write_text(
+                'CONFIGS = [Config("dev", [HOST], ["--workspace"], universe_folder="bazel/dev-crates")]\n'
+                'BUILD_DEPENDENCY_DATA = {"step": [\'["//:read"]\']}\n'
+                'BUILD_SCRIPT_DATA = {"member": \'["//:linked"]\'}\n'
+                "PACKAGE_LIST = False\n"
+            )
+            env = dict(os.environ, CARGO=CARGO, RUSTC=RUSTC, CARGO_HOME=str(Path(temporary) / "cargo"))
+            subprocess.run([CARGO, "generate-lockfile", "--offline"], cwd=workspace, env=env, check=True)
+            subprocess.run([sys.executable, str(GENERATOR), "--root", str(workspace)], env=env, check=True)
+
+            build = (workspace / "member/BUILD.bazel").read_text()
+            self.assertIn('    data = ["//:linked"],\n', build)
+            self.assertIn('    script_only_data = ["//:read"],\n', build)
+
+
 class FeatureOffTest(unittest.TestCase):
     def test_runs_without_features_build_for_the_named_configuration(self):
         with tempfile.TemporaryDirectory() as temporary:

@@ -114,12 +114,16 @@ register_toolchains(
     dev_dependency = True,
 )
 
-# The root build compiles Rust and links C in separate execution groups.
+# The root build compiles Rust and links C in separate execution groups, and
+# gives a build script data that no compile gets (script_only_data).
 # A workspace that imports coven selects its own rules_rust override.
 single_version_override(
     module_name = "rules_rust",
     patch_strip = 1,
-    patches = ["//bazel:rules_rust-exec-groups.patch"],
+    patches = [
+        "//bazel:rules_rust-exec-groups.patch",
+        "//bazel:rules_rust-build-script-only-data.patch",
+    ],
 )
 
 # rust-toolchain.toml's channel, pinned by checksum. bae pins the same release.

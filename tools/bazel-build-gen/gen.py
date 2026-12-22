@@ -151,9 +151,13 @@ class Settings:
     FEATURE_OFF_CONFIG: str = ""
     # Crate name -> Starlark expressions for its build script.
     BUILD_SCRIPT_ENV: dict = field(default_factory=dict)
+    # Its data: files the script reads or its link directives name, which the
+    # crate's compiles and the links that use it get too.
     BUILD_SCRIPT_DATA: dict = field(default_factory=dict)
     # Build dependency name -> Starlark expressions of what it reads, added to
-    # the data of every build script that uses it.
+    # the script_only_data of every build script that uses it, which no compile
+    # or link gets. BUILD_DEPENDENCY_COMPILE_DATA names what its generated code
+    # includes.
     BUILD_DEPENDENCY_DATA: dict = field(default_factory=dict)
     # Build dependency name -> labels of what the code it generates includes,
     # added to the compile data of every crate whose build script uses it.
@@ -1255,9 +1259,7 @@ class Package:
             for dependency in sorted(self.build_dependencies() & set(S.BUILD_DEPENDENCY_DATA))
             for expression in S.BUILD_DEPENDENCY_DATA[dependency]
         ]
-        if self.name in S.BUILD_SCRIPT_DATA:
-            reads.append(S.BUILD_SCRIPT_DATA[self.name])
-        data = " + ".join(dict.fromkeys(reads)) or None
+        script_only_data = " + ".join(dict.fromkeys(reads)) or None
         env = cfg_env(self.builds, self.name)
         if self.name in S.BUILD_SCRIPT_ENV:
             env = S.BUILD_SCRIPT_ENV[self.name] + " | " + env
@@ -1279,7 +1281,8 @@ class Package:
                 ("proc_macro_deps", attrs["proc_macro_deps"]),
                 ("aliases", attrs["aliases"]),
                 ("link_deps", attrs["link_deps"]),
-                ("data", data),
+                ("data", S.BUILD_SCRIPT_DATA.get(self.name)),
+                ("script_only_data", script_only_data),
                 ("links", json.dumps(self.package["links"]) if self.package.get("links") else None),
                 ("build_script_env", env),
                 ("use_cc_toolchain", None if build_script_uses_c_tools(self.package["id"]) else "False"),
