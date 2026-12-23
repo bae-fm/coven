@@ -325,8 +325,8 @@ whose run has not returned its result yet. A query counts from the mark until
 a run that began after it returns, even a run whose result equals the last
 and so delivers nothing. A write that commits while that run reads marks the query again, so
 it stays counted. A query counts no more once the program drops it or it ends.
-A write that changes nothing a query read never counts it, and neither does a
-new request. A release build counts nothing.
+A write that changes nothing a query read never counts it, unless any commit
+runs that query again (below), and neither does a new request. A release build counts nothing.
 
 That count includes a marked query that nobody asks for, such as one whose
 program still shows the last result. A query's `waits` gives a `ReaderWaits`,
@@ -385,6 +385,14 @@ both arrived before the run (`LiveQueryCause`). `set` fails with
   lookups answered for the query's earlier scope. So the query judges the write
   again against its new scope, counting every join's value as matched: the
   write's transaction has ended, and no lookup can read it.
+- **A run that fails before it reads.** A run whose reader doesn't open, or
+  whose read transaction doesn't begin, records no read, so no change to a row
+  would show that its failure passed. The query runs again after the next
+  commit, whatever that commit changed, and a commit that landed while the run
+  failed counts as that next one. The same holds for each run that fails with
+  no read recorded, such as the run of a request that its host can't make
+  statements from. A run that succeeds with no read recorded, as of a request
+  with nothing to read, waits on nothing.
 
 ### The live query types
 

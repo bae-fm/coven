@@ -62,25 +62,12 @@ impl StoreDatabase {
                         let _constants = coven_database_base::transaction_constants::keep_constants(
                             reader, call,
                         );
-                        let mut ran = false;
-                        let result = read(request, &mut |statements, each| {
-                            ran = true;
+                        read(request, &mut |statements, each| {
                             let judge = &mut |reads, lookups: &mut sqlive::Lookups<'_>| {
                                 completion.finish_judging(reads, lookups)
                             };
                             Ok(reader.live_read(judge, statements, each)?)
-                        });
-                        // Reads that failed before they ran read nothing,
-                        // which the query's judging still hears.
-                        if !ran {
-                            let judge = &mut |reads, lookups: &mut sqlive::Lookups<'_>| {
-                                completion.finish_judging(reads, lookups)
-                            };
-                            reader
-                                .live_read(judge, &[], |_, _| Ok(()))
-                                .map_err(|error| E::from(DbError::from(error)))?;
-                        }
-                        result
+                        })
                     })
                 })
             }),

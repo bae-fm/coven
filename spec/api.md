@@ -4054,7 +4054,11 @@ let moved = handle
   `StatisticsFailed`, `MemoryJudgingFailed`, `WallTimer`, or `StoreFailed`
   for state a bug may have left wrong), and one that carries a bug, as a run that panicked does
   (`DbError::Bug`, E15): after that one, `next_blocking()` returns `None`, and
-  never repeats it. The examples below call `next_blocking()` on a blocking
+  never repeats it. A run that fails before it records a read, as when a
+  reader doesn't open, runs again after the next commit, whatever that commit
+  changes, so a screen doesn't keep its error until the store reopens
+  ([sqlive section 3](../crates/sqlive/SPEC.md#3-live-queries)). The examples
+  below call `next_blocking()` on a blocking
   thread for brevity; a program with no runtime calls it alone.
 - A read fails with its closure's own error type, as a write does (E3), and
   a live query with the error type its caller names: Ana's music app's

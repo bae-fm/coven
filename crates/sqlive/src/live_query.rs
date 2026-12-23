@@ -346,6 +346,8 @@ where
         let bug = result.as_ref().err().and_then(CarriesBug::bug).is_some();
         if bug {
             self.commits.stop();
+        } else {
+            self.commits.settle(result.is_err());
         }
         self.ended = bug || (result.is_err() && self.commits.state().stopped());
         // The run's result returns now, or equals the last and has nothing

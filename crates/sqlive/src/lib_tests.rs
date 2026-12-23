@@ -15,6 +15,62 @@ use std::sync::{Arc, Mutex, RwLock};
 /// The error a test's call fails with.
 pub(crate) type TestError = PolicyError<NoPolicy>;
 
+/// A run that fails before it records a read names nothing whose change
+/// would undo its failure, so the next commit runs it again.
+#[tokio::test]
+async fn a_live_query_whose_reader_did_not_open_runs_after_the_next_commit() {
+    let db = TestDatabase::open("CREATE TABLE items (id INTEGER PRIMARY KEY)");
+    let mut query = db.subscribe_rows("SELECT id FROM items", no_values(), |r| r.get::<_, i64>(0));
+    // No reader is open yet, and none opens while the file is elsewhere.
+    let aside = db.path().with_extension("aside");
+    std::fs::rename(db.path(), &aside).unwrap();
+    assert!(next_result(&mut query).await.is_err());
+    std::fs::rename(&aside, db.path()).unwrap();
+    db.commit("INSERT INTO items VALUES (1)");
+    assert!(query.is_marked_for_rerun());
+    assert_eq!(next(&mut query).await, [1]);
+    db.close();
+}
+
+#[tokio::test]
+async fn a_live_query_whose_read_did_not_begin_runs_after_the_next_commit() {
+    let db = TestDatabase::open("CREATE TABLE items (id INTEGER PRIMARY KEY)");
+    let mut query = db.subscribe_rows("SELECT id FROM items", no_values(), |r| r.get::<_, i64>(0));
+    let on_readers = |sql| {
+        db.with_database(|database| database.each_reader(|reader| reader.batch(sql).unwrap()))
+    };
+    // A reader already in a transaction refuses the run's own.
+    on_readers("BEGIN");
+    assert!(next_result(&mut query).await.is_err());
+    on_readers("ROLLBACK");
+    db.commit("INSERT INTO items VALUES (1)");
+    assert!(query.is_marked_for_rerun());
+    assert_eq!(next(&mut query).await, [1]);
+    db.close();
+}
+
+/// A commit that lands while such a run fails runs the query again, with no
+/// later commit.
+#[test]
+fn a_commit_during_a_run_that_fails_before_reading_runs_the_query_again() {
+    let bugs = Arc::<HeardBugs>::default();
+    let handle = Handle::<HandleFailure>::new(bugs.clone(), Vec::new());
+    let writes = handle.clone();
+    let mut query = LiveQuery::new(ReconfigurableLiveQuery::new(
+        (),
+        Arc::new(move |(), _| {
+            let judged = writes.judge(Vec::new(), None, &mut |_| unreachable!()).unwrap();
+            writes.commit(judged, None);
+            Err::<(), _>(QueryError(crate::Error::Closed))
+        }),
+        QueryError,
+        &handle,
+        bugs,
+    ));
+    assert!(query.run_changed().unwrap().is_err());
+    assert!(query.is_marked_for_rerun());
+}
+
 #[test]
 fn a_comparison_panic_ends_a_blocking_live_query() {
     #[derive(Clone)]
@@ -569,7 +625,7 @@ impl TestDatabase {
             Arc::new(move |request, completion| {
                 let slot = read_unpoisoned(&database);
                 let database = slot.as_ref().ok_or(QueryError(crate::Error::Closed))?;
-                let reader = database.reader().unwrap();
+                let reader = database.reader()?;
                 let statements = statements(request);
                 let live: Vec<_> = statements.iter().map(TestStatement::live).collect();
                 let mut rows = Vec::new();

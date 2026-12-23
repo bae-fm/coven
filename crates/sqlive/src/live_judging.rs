@@ -16,15 +16,15 @@ impl<P: Policy> HostSql<P> {
     /// the statements read goes to `judge` before the snapshot ends, which
     /// judges the writes that committed during the run by lookups in that
     /// snapshot (SPEC.md section 3). A schema with a table that has no
-    /// primary key refuses the run.
+    /// primary key refuses the run. A run whose snapshot doesn't begin read
+    /// nothing, and gives `judge` nothing.
     pub fn live_read(
         &self,
         judge: &mut dyn FnMut(ReadSet, &mut Lookups<'_>) -> rusqlite::Result<()>,
         statements: &[crate::LiveStatement<'_>],
         mut each: impl FnMut(usize, &rusqlite::Row<'_>) -> rusqlite::Result<()>,
     ) -> Result<(), PolicyError<P>> {
-        let mut finished = false;
-        let result = self.read_transaction(|| {
+        self.read_transaction(|| {
             let _reading = self.authorization.live_reading();
             // A table with no primary key refuses the read before it starts.
             // The shapes are metadata, so the run doesn't record reading them.
@@ -35,18 +35,11 @@ impl<P: Policy> HostSql<P> {
                 })
             });
             let reads = self.authorization.reads();
-            finished = true;
             let judged = judge(reads, &mut |judging| self.ask_judged(judging));
             result?;
             judged.map_err(crate::Error::from)?;
             Ok(())
-        });
-        // A run that never began read nothing.
-        if !finished {
-            judge(ReadSet::new(), &mut |_| unreachable!("a run that read nothing reads no join"))
-                .expect("judging without lookups can't fail");
-        }
-        result
+        })
     }
 
     /// Judge a write's changes for every waiting live query, in the

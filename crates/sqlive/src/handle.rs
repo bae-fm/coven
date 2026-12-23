@@ -109,15 +109,19 @@ enum Tracking {
         previous: Arc<ReadSet>,
     },
     Waiting(Arc<ReadSet>),
+    /// A run failed before it recorded a read, so no change to a row would
+    /// show that its failure passed: any commit reruns it (SPEC.md section 3).
+    AnyCommit,
 }
 
 impl Tracking {
     /// The reads whose values a write keeps: those waited on, or, while a
     /// run reads, its previous run's, which a run with the same statements
     /// reads and tests again.
-    fn kept(&self) -> &Arc<ReadSet> {
+    fn kept(&self) -> Arc<ReadSet> {
         match self {
-            Self::Reading { previous: reads, .. } | Self::Waiting(reads) => reads,
+            Self::Reading { previous: reads, .. } | Self::Waiting(reads) => Arc::clone(reads),
+            Self::AnyCommit => Arc::default(),
         }
     }
 }
@@ -169,10 +173,11 @@ impl Entry {
 
     /// Tell this subscription of a commit of `changes`: a reading one keeps
     /// them; a waiting one not marked already is marked to run again when
-    /// they affect its reads. A waiting one still at the epoch the handle filed it at,
-    /// `filed`, takes the write's verdict at that epoch from `verdicts`, or
-    /// judges the changes at the positions the index found it for; any
-    /// other judges every change. Either judges counting every join's value
+    /// they affect its reads, and one any commit reruns whatever they are.
+    /// A waiting one still at the epoch the handle filed it at, `filed`,
+    /// takes the write's verdict at that epoch from `verdicts`, or judges
+    /// the changes at the positions the index found it for; any other
+    /// judges every change. Either judges counting every join's value
     /// as matched: the write's transaction has ended, so no lookup can read
     /// it.
     fn tell(
@@ -185,29 +190,37 @@ impl Entry {
     ) {
         let mut tracked = lock_unpoisoned(&self.tracked);
         let epoch = tracked.epoch;
-        let reads = match &mut tracked.tracking {
+        let found = match &mut tracked.tracking {
             Tracking::Reading { commits, .. } => {
                 commits.push(Arc::clone(changes));
                 return;
             }
-            Tracking::Waiting(_) if self.marked() => return,
-            Tracking::Waiting(reads) => reads,
-        };
-        let mut matched = |_: Judging<'_>| Ok(true);
-        let found = match filed {
-            Some((at, positions)) if at == epoch => match verdicts.get(&id) {
-                Some(&(judged, found)) if judged == epoch => found,
-                _ => affected_by(
-                    reads,
-                    positions.iter().map(|&position| &changes[position]),
-                    crowded,
-                    &mut Answers::default(),
-                    &mut matched,
-                )
-                .expect("judging without lookups can't fail"),
-            },
-            _ => affected_by(reads, changes.iter(), crowded, &mut Answers::default(), &mut matched)
-                .expect("judging without lookups can't fail"),
+            Tracking::Waiting(_) | Tracking::AnyCommit if self.marked() => return,
+            Tracking::AnyCommit => true,
+            Tracking::Waiting(reads) => {
+                let mut matched = |_: Judging<'_>| Ok(true);
+                match filed {
+                    Some((at, positions)) if at == epoch => match verdicts.get(&id) {
+                        Some(&(judged, found)) if judged == epoch => found,
+                        _ => affected_by(
+                            reads,
+                            positions.iter().map(|&position| &changes[position]),
+                            crowded,
+                            &mut Answers::default(),
+                            &mut matched,
+                        )
+                        .expect("judging without lookups can't fail"),
+                    },
+                    _ => affected_by(
+                        reads,
+                        changes.iter(),
+                        crowded,
+                        &mut Answers::default(),
+                        &mut matched,
+                    )
+                    .expect("judging without lookups can't fail"),
+                }
+            }
         };
         if found {
             tracked.owing.mark();
@@ -321,10 +334,33 @@ impl CommitSubscription {
     /// until now test.
     pub fn begin(&self) {
         self.track(|tracked| {
-            let previous = Arc::clone(tracked.tracking.kept());
+            let previous = tracked.tracking.kept();
             tracked.set(Tracking::Reading { commits: Vec::new(), previous });
         });
         self.shared.entry.state.send_modify(|state| state.changed = false);
+    }
+
+    /// Settle a run of the live query that returned. One that recorded no
+    /// read is still reading, and keeps the commits it met: its result says
+    /// what it waits on. A success, as of a request with nothing to read,
+    /// waits on nothing. After a failure any commit reruns the query, one
+    /// the run met included.
+    pub(crate) fn settle(&self, failed: bool) {
+        self.track(|tracked| {
+            let Tracking::Reading { commits, .. } = &tracked.tracking else {
+                return;
+            };
+            let met = !commits.is_empty();
+            if failed && !met {
+                tracked.set(Tracking::AnyCommit);
+                return;
+            }
+            tracked.set(Tracking::Waiting(Arc::default()));
+            if failed {
+                tracked.owing.mark();
+                self.shared.entry.state.send_modify(|state| state.changed = true);
+            }
+        });
     }
 
     /// A run of the live query returned its result, or the query ended:
@@ -360,7 +396,7 @@ impl CommitSubscription {
 
     /// Wait on `reads`, which join no table: no commit needs a lookup.
     pub fn finish(&self, reads: ReadSet) {
-        self.finish_judging(reads, &mut |_| unreachable!("only a live query's run reads a join"))
+        self.wait_on(reads, &mut |_| unreachable!("only a live query's run reads a join"))
             .expect("judging without lookups can't fail");
     }
 
@@ -368,12 +404,21 @@ impl CommitSubscription {
     /// against them, with `lookups` reading the run's own snapshot: a value
     /// matches a join there exactly when the run's partners held it. A
     /// lookup that fails marks the query to run again, and its error is
-    /// the run's.
+    /// the run's. A run that recorded no read goes on reading until
+    /// `run_changed` settles it by its result.
     pub fn finish_judging(
         &self,
         reads: ReadSet,
         lookups: &mut Lookups<'_>,
     ) -> rusqlite::Result<()> {
+        if reads.is_empty() {
+            return Ok(());
+        }
+        self.wait_on(reads, lookups)
+    }
+
+    /// Judge the commits kept since `begin` against `reads`, and wait on them.
+    fn wait_on(&self, reads: ReadSet, lookups: &mut Lookups<'_>) -> rusqlite::Result<()> {
         if let Some(read) = reads.iter().find(|read| !self.shared.unrecorded.recorded(&read.table))
         {
             panic!("a live query read {}, whose changes no write records", read.table);
@@ -469,31 +514,31 @@ fn half_changed(what: &'static str) -> Bug {
     Bug::new(what, "a panic while it was locked may have left it half-changed")
 }
 
-/// How a handle filed a subscription: waiting on reads at an epoch, or
-/// reading, with the reads of its run before.
+/// How a handle filed a subscription: waiting on reads at an epoch, or told
+/// of every commit, as one is while its run reads and one any commit reruns.
 enum Filing {
     Waiting { epoch: u64, reads: Arc<ReadSet> },
-    Reading { previous: Arc<ReadSet> },
+    EveryCommit { kept: Arc<ReadSet> },
 }
 
 impl Filing {
     /// The reads whose values a write keeps (`Tracking::kept`).
     fn kept(&self) -> &ReadSet {
         match self {
-            Self::Waiting { reads, .. } | Self::Reading { previous: reads } => reads,
+            Self::Waiting { reads, .. } | Self::EveryCommit { kept: reads } => reads,
         }
     }
 }
 
 /// A handle's subscriptions by how each tracked commits when the handle last
-/// filed it: those waiting on known reads by their reads, and those whose
-/// runs were reading; and the columns of each table they read that a write
+/// filed it: those waiting on known reads by their reads, and those told of
+/// every commit; and the columns of each table they read that a write
 /// keeps.
 #[derive(Default)]
 struct Filed {
     filings: HashMap<SubscriptionId, Filing>,
     waiting: ReadIndex,
-    reading: BTreeSet<SubscriptionId>,
+    every_commit: BTreeSet<SubscriptionId>,
     kept: KeptCounts,
 }
 
@@ -506,9 +551,9 @@ impl Filed {
                 self.waiting.insert(id, reads);
                 Filing::Waiting { epoch: tracked.epoch, reads: Arc::clone(reads) }
             }
-            Tracking::Reading { previous, .. } => {
-                self.reading.insert(id);
-                Filing::Reading { previous: Arc::clone(previous) }
+            Tracking::Reading { .. } | Tracking::AnyCommit => {
+                self.every_commit.insert(id);
+                Filing::EveryCommit { kept: tracked.tracking.kept() }
             }
         };
         self.kept.add(filing.kept());
@@ -523,8 +568,8 @@ impl Filed {
         self.kept.remove(filing.kept());
         match filing {
             Filing::Waiting { reads, .. } => self.waiting.remove(id, &reads),
-            Filing::Reading { .. } => {
-                self.reading.remove(&id);
+            Filing::EveryCommit { .. } => {
+                self.every_commit.remove(&id);
             }
         }
     }
@@ -609,11 +654,11 @@ impl ObserverState {
 
     /// Tell each subscription a commit of `changes` made within `scope`
     /// could reach of it (`Handle::commit`), with the write's `verdicts`:
-    /// those filed as reading, and those filed as waiting that the index
-    /// finds for the changes. One filed as waiting that the index finds
-    /// for none of them is affected by none of them; one whose tracking
-    /// changed since the filing began a run after the commit, or finished
-    /// one it was filed as reading for.
+    /// those filed to be told of every commit, and those filed as waiting
+    /// that the index finds for the changes. One filed as waiting that the
+    /// index finds for none of them is affected by none of them; one whose
+    /// tracking changed since the filing began a run after the commit, or
+    /// finished one it was told of every commit for.
     fn commit(
         &self,
         changes: &Arc<Vec<RowChange>>,
@@ -621,7 +666,7 @@ impl ObserverState {
         scope: Option<CommitScope>,
     ) {
         let crowded = past_row_limit(changes);
-        for id in &self.filed.reading {
+        for id in &self.filed.every_commit {
             let entry = &self.entries[id];
             if !entry.outside_of(scope) {
                 entry.tell(*id, changes, &crowded, None, verdicts);
