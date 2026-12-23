@@ -121,6 +121,11 @@ register_toolchains(
 # script's own package, which is the whole source of a crate_universe crate,
 # reach only a compile of a crate that depends on the script directly, except
 # the libraries among them, which a link reads.
+# The steps that read a crate's Cargo.toml, for the variables cargo would set and
+# for its lints, are the same for each platform, so they run in one configuration
+# (bazel/platform_independent.bzl). A build script gets a program that fails in
+# place of each C tool that it has no toolchain for: one program under three
+# names, which are links to it and need no copying step.
 # A workspace that imports coven selects its own rules_rust override.
 single_version_override(
     module_name = "rules_rust",
@@ -129,6 +134,7 @@ single_version_override(
         "//bazel:rules_rust-exec-groups.patch",
         "//bazel:rules_rust-build-script-only-data.patch",
         "//bazel:rules_rust-compiles-stage-what-they-read.patch",
+        "//bazel:rules_rust-platform-independent-steps.patch",
     ],
 )
 

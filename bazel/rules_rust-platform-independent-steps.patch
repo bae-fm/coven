@@ -1,0 +1,66 @@
+diff --git a/cargo/private/cargo_lints.bzl b/cargo/private/cargo_lints.bzl
+--- a/cargo/private/cargo_lints.bzl
++++ b/cargo/private/cargo_lints.bzl
+@@ -4,6 +4,8 @@
+ [lints section](https://doc.rust-lang.org/cargo/reference/manifest.html#the-lints-section)
+ """
+ 
++load("@@//bazel:platform_independent.bzl", "platform_independent")
++
+ # buildifier: disable=bzl-visibility
+ load("//rust/private:providers.bzl", "LintsInfo")
+ 
+@@ -52,6 +54,7 @@
+ 
+ extract_cargo_lints = rule(
+     implementation = _extract_cargo_lints,
++    cfg = platform_independent,
+     attrs = {
+         "manifest": attr.label(
+             allow_single_file = True,
+diff --git a/cargo/private/cargo_toml_env_vars.bzl b/cargo/private/cargo_toml_env_vars.bzl
+--- a/cargo/private/cargo_toml_env_vars.bzl
++++ b/cargo/private/cargo_toml_env_vars.bzl
+@@ -1,5 +1,7 @@
+ """The `cargo_toml_env_vars` rule is used to retrieve the env vars that Cargo would set, based on the contents of a Cargo.toml file."""
+ 
++load("@@//bazel:platform_independent.bzl", "platform_independent")
++
+ def _cargo_toml_env_vars_impl(ctx):
+     out = ctx.actions.declare_file(ctx.label.name + ".env")
+ 
+@@ -26,6 +28,7 @@
+ 
+ cargo_toml_env_vars = rule(
+     implementation = _cargo_toml_env_vars_impl,
++    cfg = platform_independent,
+     attrs = {
+         "src": attr.label(
+             allow_single_file = True,
+diff --git a/cargo/private/BUILD.bazel b/cargo/private/BUILD.bazel
+--- a/cargo/private/BUILD.bazel
++++ b/cargo/private/BUILD.bazel
+@@ -20,6 +20,7 @@
+     name = "no_ar",
+     src = ":no_binary",
+     out = "no_ar.exe",
++    allow_symlink = True,
+     is_executable = True,
+ )
+ 
+@@ -27,6 +28,7 @@
+     name = "no_cc",
+     src = ":no_binary",
+     out = "no_cc.exe",
++    allow_symlink = True,
+     is_executable = True,
+ )
+ 
+@@ -34,6 +36,7 @@
+     name = "no_cxx",
+     src = ":no_binary",
+     out = "no_cxx.exe",
++    allow_symlink = True,
+     is_executable = True,
+ )
+ 
