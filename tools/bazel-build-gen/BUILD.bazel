@@ -53,6 +53,10 @@ py_binary(
     name = "gen",
     srcs = ["gen.py"],
     main = "gen.py",
+    # Python compiles the script that it runs from the source and reads no
+    # compiled copy of it. A build would compile that unread copy for Linux and
+    # again for the Mac that :bazel_files runs on.
+    precompile = "disabled",
 )
 
 # The check that the generated Bazel files are the ones gen.py writes from the
