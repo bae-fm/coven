@@ -115,17 +115,18 @@ pub fn table_rowids(
     // reading the others.
     // A separate primary-key index distinguishes an ordinary rowid from
     // an INTEGER PRIMARY KEY alias, including INTEGER PRIMARY KEY DESC.
-    let tables_sql = "SELECT lower(schema),lower(name),
-                    EXISTS(SELECT 1 FROM pragma_table_xinfo(t.name,t.schema) WHERE lower(name)='rowid'),
-                    EXISTS(SELECT 1 FROM pragma_table_xinfo(t.name,t.schema) WHERE lower(name)='_rowid_'),
-                    EXISTS(SELECT 1 FROM pragma_table_xinfo(t.name,t.schema) WHERE lower(name)='oid')
-             FROM pragma_table_list(?2) AS t
-             WHERE lower(schema)=coalesce(?1,'main')
-             AND (?2 IS NULL OR lower(name)=?2)
-             AND schema IN ('main','temp') AND type IN ('table','shadow') AND wr=0
-             AND name NOT GLOB 'sqlite_*'
-             AND (NOT EXISTS (SELECT 1 FROM pragma_table_xinfo(t.name,t.schema) WHERE pk>0)
-                  OR EXISTS (SELECT 1 FROM pragma_index_list(t.name,t.schema) WHERE origin='pk'))";
+    // SQLite prepares a PRAGMA each time a query calls a pragma function, so
+    // one call reads all of a table's columns.
+    let tables_sql = "SELECT lower(t.schema),lower(t.name),
+                    max(lower(c.name)='rowid'),max(lower(c.name)='_rowid_'),max(lower(c.name)='oid')
+             FROM pragma_table_list(?2) AS t, pragma_table_xinfo(t.name,t.schema) AS c
+             WHERE lower(t.schema)=coalesce(?1,'main')
+             AND (?2 IS NULL OR lower(t.name)=?2)
+             AND t.schema IN ('main','temp') AND t.type IN ('table','shadow') AND t.wr=0
+             AND t.name NOT GLOB 'sqlite_*'
+             GROUP BY t.schema,t.name
+             HAVING max(c.pk)=0
+                 OR EXISTS (SELECT 1 FROM pragma_index_list(t.name,t.schema) WHERE origin='pk')";
     let read = |r: &sqlive::rusqlite::Row<'_>| {
         Ok(TableRowids {
             schema: r.get::<_, String>(0)?,
