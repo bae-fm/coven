@@ -1796,7 +1796,13 @@ def crates_module(per_config, tables):
         out.append(f'    name = "{config.universe}",')
         out.append(f'    cargo_lockfile = "{package}:Cargo.lock",')
         out.append(f'    lockfile = "{package}:cargo-bazel-lock.json",')
-        out.append("    manifests = " + starlark_list([json.dumps(f"{package}:Cargo.toml")], 4) + ",")
+        manifests = [f"{package}:Cargo.toml"]
+        if folder == Path("."):
+            # crate_universe fails a build when a manifest listed here changed
+            # and the crates were not repinned, and the workspace's own names
+            # no member's dependencies. A member at the top is listed already.
+            manifests += sorted(f"//{package_dir(m)}:Cargo.toml" for m in MEMBERS if package_dir(m) != ".")
+        out.append("    manifests = " + starlark_list([json.dumps(m) for m in manifests], 4) + ",")
         out.append("    supported_platform_triples = " + starlark_list([json.dumps(t) for t in triples], 4) + ",")
         out.append(")")
         out.append(f'use_repo(crate, "{config.universe}")')

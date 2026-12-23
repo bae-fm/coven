@@ -118,7 +118,9 @@ class BuildToolDependenciesTest(unittest.TestCase):
             self.assertIn('use_extension("@rules_rust//crate_universe:extensions.bzl", "crate")', module)
             self.assertIn('    cargo_lockfile = "//:Cargo.lock",\n', module)
             self.assertIn('    lockfile = "//:cargo-bazel-lock.json",\n', module)
-            self.assertIn('    manifests = [\n        "//:Cargo.toml",\n    ],\n', module)
+            # A member's manifest too, so that a change to its dependencies
+            # changes the crate lock's checksum.
+            self.assertIn('    manifests = [\n        "//:Cargo.toml",\n        "//member:Cargo.toml",\n    ],\n', module)
             self.assertIn('    crate = "plain",\n    build_script_use_cc_toolchain = "off",\n', module)
             self.assertEqual((workspace / "Cargo.toml").read_text(), manifest)
             self.assertEqual((workspace / "Cargo.lock").read_text(), lock)
