@@ -126,6 +126,10 @@ register_toolchains(
 # (bazel/platform_independent.bzl). A build script gets a program that fails in
 # place of each C tool that it has no toolchain for: one program under three
 # names, which are links to it and need no copying step.
+# The build script runner links the runfiles and the exec root's entries into the
+# action's output folders. NativeLink uploads a failed action's outputs too,
+# refuses the absolute links, and reports that instead of the script's error, so
+# the failed-build-script-links patch removes the links after a failed script too.
 # A workspace that imports coven selects its own rules_rust override.
 single_version_override(
     module_name = "rules_rust",
@@ -135,6 +139,7 @@ single_version_override(
         "//bazel:rules_rust-build-script-only-data.patch",
         "//bazel:rules_rust-compiles-stage-what-they-read.patch",
         "//bazel:rules_rust-platform-independent-steps.patch",
+        "//bazel:rules_rust-failed-build-script-links.patch",
     ],
 )
 
