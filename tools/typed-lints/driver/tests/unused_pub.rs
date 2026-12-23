@@ -258,3 +258,15 @@ fn reads_a_build_s_records_of_its_own_workspace_alone() {
     let recorded = report(&messages(&by_workspace(compiled())));
     assert_eq!(stdout, String::from_utf8(recorded.stdout).expect("the report writes UTF-8"));
 }
+
+#[test]
+fn stops_when_a_message_names_a_manifest_in_no_folder() {
+    let message = serde_json::json!({ "reason": "compiler-artifact", "manifest_path": "/" });
+    let output = report(&format!("{message}\n"));
+    let stderr = String::from_utf8(output.stderr).expect("the report writes UTF-8");
+    assert_eq!(output.status.code(), Some(2), "{stderr}");
+    assert!(
+        stderr.contains("names a manifest in no folder"),
+        "the report stopped for another reason:\n{stderr}"
+    );
+}

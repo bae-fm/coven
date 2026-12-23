@@ -143,8 +143,9 @@ fn own_record(
     let manifest = PathBuf::from(field(&message["manifest_path"], "manifest")?);
     // The manifest itself may be a link to a file elsewhere, as in Bazel's
     // sandbox: its folder says which workspace it is in.
-    let folder = manifest.parent().unwrap_or(&manifest);
-    let folder = folder
+    let folder = manifest
+        .parent()
+        .ok_or_else(|| format!("names a manifest in no folder: {message}"))?
         .canonicalize()
         .map_err(|error| format!("names the manifest {}: {error}", manifest.display()))?;
     if !folder.starts_with(root) {
