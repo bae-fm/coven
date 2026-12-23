@@ -4,12 +4,13 @@ gen.py's Settings lists). gen.py defines Config, Variant, HOST and ROOT."""
 import os
 import re
 
-# scripts/check.sh's code checks: every crate's tests with every feature, on
-# this Mac, and on x86-64 Linux, where `--config=box` (.bazelrc) builds and runs
-# them. cargo resolves a crate's target-specific dependencies differently for
-# each triple, so each has a configuration. Both take their third-party crates
-# from one universe, which lists each triple's crates and features apart, so a
-# crate's build script compiles once for both.
+# Every crate's tests with every feature, on this Mac, on x86-64 Linux, where
+# `--config=box` (.bazelrc) builds and runs them, and on Windows, where GitHub's
+# check does (.github/workflows/ci.yml); and for Android, where that check lints
+# them and nothing runs them. cargo resolves a crate's target-specific
+# dependencies differently for each triple, so each has a configuration. They
+# take their third-party crates from one universe, which lists each triple's
+# crates and features apart, so a crate's build script compiles once for them.
 CONFIGS = [
     Config(  # noqa: F821
         "dev",
@@ -27,17 +28,42 @@ CONFIGS = [
         what="cargo test --workspace --all-features on Linux for x86_64",
         tests=True,
     ),
+    Config(  # noqa: F821
+        "windows_x86_64",
+        ["x86_64-pc-windows-msvc"],
+        ["--workspace", "--all-features"],
+        edges="normal,build,dev",
+        what="cargo test --workspace --all-features on Windows for x86_64",
+        tests=True,
+    ),
+    Config(  # noqa: F821
+        "android_arm64",
+        ["aarch64-linux-android"],
+        ["--workspace", "--all-features"],
+        edges="normal,build,dev",
+        what="cargo clippy --workspace --all-targets --all-features for Android on arm64",
+        tests=True,
+    ),
+    # An app with nothing of Google's builds coven without its features: the
+    # keychain without Block Store.
+    Config(  # noqa: F821
+        "android_arm64_no_features",
+        ["aarch64-linux-android"],
+        ["--workspace"],
+        what="cargo clippy --workspace for Android on arm64",
+    ),
 ]
 
-# scripts/check.sh's build without test code: every library and binary with
+# The build without test code: every library and binary with
 # the features the workspace's own crates turn on, so an item only test code
 # or a test-only feature uses is dead.
 VARIANTS = [
     Variant("production", ["--workspace"], what="cargo check --workspace"),  # noqa: F821
 ]
 
-# The boxes' triple, whose platform compiles the build tools of a box build.
-EXEC_TRIPLES = ["x86_64-unknown-linux-gnu"]
+# The triples of the platforms besides the Mac that compile build tools: the
+# boxes', and the Windows runner's.
+EXEC_TRIPLES = ["x86_64-unknown-linux-gnu", "x86_64-pc-windows-msvc"]
 
 # The runs without features build and run where the tests with them do, on the
 # boxes.
@@ -49,7 +75,7 @@ BUILD_CHECK_LOAD = "//bazel:mac.bzl"
 # The compiler platform is independent of the generated Cargo resolutions.
 CONFIG_SETTINGS_MACRO = ("//bazel/config:rust_exec.bzl", "rust_exec_settings")
 
-# scripts/check.sh's doc step: -Dwarnings also denies a public doc's link to a
+# The docs' check: -Dwarnings also denies a public doc's link to a
 # private item (rustdoc::private_intra_doc_links).
 RUSTDOC_CHECK_FLAGS = ["-Drustdoc::broken_intra_doc_links", "-Dwarnings"]
 
@@ -58,7 +84,7 @@ def FEATURE_OFF_TESTS(gen):
     """The crates whose build without their features compiles something the
     build with them all does not, each with the tests that build changes:
     `all`, or `doc` when the only such code is a `cfg_attr(not(feature …),
-    doc = …)` example (scripts/check.sh's feature_off_tests). That code is a
+    doc = …)` example. That code is a
     `not(…)` cfg naming a feature, a `cfg!` naming one, or a feature that
     turns on a feature of a dependency outside the workspace."""
     members = gen["MEMBERS"]

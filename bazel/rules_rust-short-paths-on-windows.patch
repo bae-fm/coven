@@ -1,0 +1,121 @@
+On Windows, MSVC opens no file whose path is longer than 259 characters.
+
+A build script of an external crate reads its crate's files from folders with
+short names: a header of aws-lc-sys was past the limit in
+<output base>/execroot/_main/bazel-out/<configuration>/bin/external/<repository>/<name>.cargo_runfiles/<repository>/.
+A doc test links Rust's own library from the folder named after the test's
+program, which gets a short name too.
+
+Paths on other systems stay as they are.
+
+diff --git a/cargo/private/cargo_build_script.bzl b/cargo/private/cargo_build_script.bzl
+--- a/cargo/private/cargo_build_script.bzl
++++ b/cargo/private/cargo_build_script.bzl
+@@ -350,7 +350,7 @@
+ 
+     return "{}/{}".format(workspace_name, file.short_path)
+ 
+-def _create_runfiles_dir(ctx, script, data_runfiles, retain_list):
++def _create_runfiles_dir(ctx, script, data_runfiles, retain_list, short_paths):
+     """Create a runfiles directory to represent `CARGO_MANIFEST_DIR`.
+ 
+     Merges runfiles from both the script binary and the data runfiles target,
+@@ -366,24 +366,35 @@
+         script (Target): The build script binary target.
+         data_runfiles (Target): The `cargo_build_script_runfiles` target providing data files.
+         retain_list (list): A list of strings to keep in generated runfiles directories.
++        short_paths (bool): Whether to give the folders of an external crate short names.
+ 
+     Returns:
+-        Tuple[File, Depset[File], Args]:
++        Tuple[File, str, Depset[File], Args]:
+             - The output directory to be created.
++            - The folder in it of the build script's own repository.
+             - Runfile inputs needed by the action.
+             - The args required to create the directory.
+     """
+-    runfiles_dir = ctx.actions.declare_directory("{}.cargo_runfiles".format(ctx.label.name))
++    # MSVC opens no file whose path is longer than 259 characters, and the
++    # crate's repository name would be in each path twice.
++    suffix = ".r" if short_paths else ".cargo_runfiles"
++    runfiles_dir = ctx.actions.declare_directory(ctx.label.name + suffix)
++    own_folder = "_c" if short_paths else (ctx.label.workspace_name or ctx.workspace_name)
+ 
+     # External repos always fall into the `../` branch of `_rlocationpath`.
+     workspace_name = ctx.workspace_name
++
++    own_prefix = ctx.label.workspace_name + "/"
+ 
+     fake_exe = ctx.executable.data_runfiles
+ 
+     def _runfiles_map(file):
+         if file == fake_exe:
+             return None
+-        return "{}={}".format(file.path, _rlocationpath(file, workspace_name))
++        destination = _rlocationpath(file, workspace_name)
++        if short_paths and destination.startswith(own_prefix):
++            destination = own_folder + "/" + destination[len(own_prefix):]
++        return "{}={}".format(file.path, destination)
+ 
+     script_rf = script[DefaultInfo].default_runfiles
+     data_rf = data_runfiles[DefaultInfo].default_runfiles
+@@ -396,7 +407,7 @@
+     args.add(",".join(retain_list))
+     args.add_all(all_runfiles_files, map_each = _runfiles_map, allow_closure = True)
+ 
+-    return runfiles_dir, all_runfiles_files, args
++    return runfiles_dir, own_folder, all_runfiles_files, args
+ 
+ def _cargo_build_script_impl(ctx):
+     """The implementation for the `cargo_build_script` rule.
+@@ -431,23 +442,20 @@
+         script_data.append(target[DefaultInfo].files)
+         script_data.append(target[DefaultInfo].default_runfiles.files)
+ 
+-    workspace_name = ctx.label.workspace_name
+-    if not workspace_name:
+-        workspace_name = ctx.workspace_name
+-
+     extra_output = []
+ 
+     # Relying on runfiles directories is unreliable when passing data to
+     # dependent actions. Instead, an explicit directory should be created
+     # until more reliable functionality is implemented in Bazel:
+     # https://github.com/bazelbuild/bazel/issues/15486
+-    runfiles_dir, runfiles_inputs, runfiles_args = _create_runfiles_dir(
++    runfiles_dir, own_folder, runfiles_inputs, runfiles_args = _create_runfiles_dir(
+         ctx = ctx,
+         script = ctx.attr.script,
+         data_runfiles = ctx.attr.data_runfiles,
++        short_paths = bool(ctx.label.workspace_name) and host_toolchain.exec_triple.str.endswith("-windows-msvc"),
+         retain_list = ctx.attr._cargo_manifest_dir_filename_suffixes_to_retain[BuildSettingInfo].value,
+     )
+-    manifest_dir = "{}/{}/{}".format(runfiles_dir.path, workspace_name, ctx.label.package)
++    manifest_dir = "{}/{}/{}".format(runfiles_dir.path, own_folder, ctx.label.package)
+ 
+     pkg_name = ctx.attr.pkg_name
+     if pkg_name == "":
+diff --git a/rust/private/rustdoc_test.bzl b/rust/private/rustdoc_test.bzl
+--- a/rust/private/rustdoc_test.bzl
++++ b/rust/private/rustdoc_test.bzl
+@@ -220,7 +220,7 @@
+         list: A list containing a DefaultInfo provider
+     """
+     if toolchain.target_os == "windows":
+-        test_runner = ctx.actions.declare_file(ctx.label.name + ".rustdoc_test.bat")
++        test_runner = ctx.actions.declare_file(ctx.label.name + ".bat")
+     else:
+         test_runner = ctx.actions.declare_file(ctx.label.name + ".rustdoc_test.sh")
+ 
+diff --git a/rust/private/rustdoc/rustdoc_test_writer.rs b/rust/private/rustdoc/rustdoc_test_writer.rs
+--- a/rust/private/rustdoc/rustdoc_test_writer.rs
++++ b/rust/private/rustdoc/rustdoc_test_writer.rs
+@@ -105,7 +105,7 @@
+ /// Expand the Bazel Arg file and write it into our manually defined params file
+ fn expand_params_file(mut options: Options) -> Options {
+     let params_extension = if cfg!(target_family = "windows") {
+-        ".rustdoc_test.bat-0.params"
++        ".bat-0.params"
+     } else {
+         ".rustdoc_test.sh-0.params"
+     };

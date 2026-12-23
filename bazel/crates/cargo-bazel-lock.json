@@ -1,32 +1,47 @@
 {
-  "checksum": "1afa1b1f9d0f23a18aba2ed75bfe1a92de6f6e95d5895e529908e9394508c14e",
+  "checksum": "545a32ca04ed0e381ff8cd21929b96f3e522c81b94189c529005abbb0b6e0c48",
   "conditions": {
     "aarch64-apple-darwin": [
       "aarch64-apple-darwin"
     ],
-    "aarch64-linux-android": [],
+    "aarch64-linux-android": [
+      "aarch64-linux-android"
+    ],
     "aarch64-pc-windows-gnullvm": [],
+    "aarch64-pc-windows-msvc": [],
+    "aarch64-uwp-windows-msvc": [],
     "cfg(all(all(target_arch = \"aarch64\", target_endian = \"little\"), target_os = \"windows\"))": [],
     "cfg(all(all(target_arch = \"aarch64\", target_endian = \"little\"), target_vendor = \"apple\", any(target_os = \"ios\", target_os = \"macos\", target_os = \"tvos\", target_os = \"visionos\", target_os = \"watchos\")))": [
       "aarch64-apple-darwin"
     ],
-    "cfg(all(any(all(target_arch = \"aarch64\", target_endian = \"little\"), all(target_arch = \"arm\", target_endian = \"little\")), any(target_os = \"android\", target_os = \"linux\")))": [],
-    "cfg(all(any(target_arch = \"x86_64\", target_arch = \"arm64ec\"), target_env = \"msvc\", not(windows_raw_dylib)))": [],
-    "cfg(all(any(target_os = \"linux\", target_os = \"android\"), any(rustix_use_libc, miri, not(all(target_os = \"linux\", any(target_endian = \"little\", any(target_arch = \"s390x\", target_arch = \"powerpc\")), any(target_arch = \"arm\", all(target_arch = \"aarch64\", target_pointer_width = \"64\"), target_arch = \"riscv64\", all(rustix_use_experimental_asm, target_arch = \"powerpc\"), all(rustix_use_experimental_asm, target_arch = \"powerpc64\"), all(rustix_use_experimental_asm, target_arch = \"s390x\"), all(rustix_use_experimental_asm, target_arch = \"mips\"), all(rustix_use_experimental_asm, target_arch = \"mips32r6\"), all(rustix_use_experimental_asm, target_arch = \"mips64\"), all(rustix_use_experimental_asm, target_arch = \"mips64r6\"), target_arch = \"x86\", all(target_arch = \"x86_64\", target_pointer_width = \"64\")))))))": [],
+    "cfg(all(any(all(target_arch = \"aarch64\", target_endian = \"little\"), all(target_arch = \"arm\", target_endian = \"little\")), any(target_os = \"android\", target_os = \"linux\")))": [
+      "aarch64-linux-android"
+    ],
+    "cfg(all(any(target_arch = \"x86_64\", target_arch = \"arm64ec\"), target_env = \"msvc\", not(windows_raw_dylib)))": [
+      "x86_64-pc-windows-msvc"
+    ],
+    "cfg(all(any(target_os = \"linux\", target_os = \"android\"), any(rustix_use_libc, miri, not(all(target_os = \"linux\", any(target_endian = \"little\", any(target_arch = \"s390x\", target_arch = \"powerpc\")), any(target_arch = \"arm\", all(target_arch = \"aarch64\", target_pointer_width = \"64\"), target_arch = \"riscv64\", all(rustix_use_experimental_asm, target_arch = \"powerpc\"), all(rustix_use_experimental_asm, target_arch = \"powerpc64\"), all(rustix_use_experimental_asm, target_arch = \"s390x\"), all(rustix_use_experimental_asm, target_arch = \"mips\"), all(rustix_use_experimental_asm, target_arch = \"mips32r6\"), all(rustix_use_experimental_asm, target_arch = \"mips64\"), all(rustix_use_experimental_asm, target_arch = \"mips64r6\"), target_arch = \"x86\", all(target_arch = \"x86_64\", target_pointer_width = \"64\")))))))": [
+      "aarch64-linux-android"
+    ],
     "cfg(all(any(target_os = \"linux\", target_os = \"android\"), not(any(all(target_os = \"linux\", target_env = \"\"), getrandom_backend = \"custom\", getrandom_backend = \"linux_raw\", getrandom_backend = \"rdrand\", getrandom_backend = \"rndr\"))))": [
+      "aarch64-linux-android",
       "x86_64-unknown-linux-gnu"
     ],
     "cfg(all(not(curve25519_dalek_backend = \"fiat\"), not(curve25519_dalek_backend = \"serial\"), target_arch = \"x86_64\"))": [
+      "x86_64-pc-windows-msvc",
       "x86_64-unknown-linux-gnu"
     ],
     "cfg(all(not(rustix_use_libc), not(miri), target_os = \"linux\", any(target_endian = \"little\", any(target_arch = \"s390x\", target_arch = \"powerpc\")), any(target_arch = \"arm\", all(target_arch = \"aarch64\", target_pointer_width = \"64\"), target_arch = \"riscv64\", all(rustix_use_experimental_asm, target_arch = \"powerpc\"), all(rustix_use_experimental_asm, target_arch = \"powerpc64\"), all(rustix_use_experimental_asm, target_arch = \"s390x\"), all(rustix_use_experimental_asm, target_arch = \"mips\"), all(rustix_use_experimental_asm, target_arch = \"mips32r6\"), all(rustix_use_experimental_asm, target_arch = \"mips64\"), all(rustix_use_experimental_asm, target_arch = \"mips64r6\"), target_arch = \"x86\", all(target_arch = \"x86_64\", target_pointer_width = \"64\"))))": [
       "x86_64-unknown-linux-gnu"
     ],
     "cfg(all(not(windows), any(rustix_use_libc, miri, not(all(target_os = \"linux\", any(target_endian = \"little\", any(target_arch = \"s390x\", target_arch = \"powerpc\")), any(target_arch = \"arm\", all(target_arch = \"aarch64\", target_pointer_width = \"64\"), target_arch = \"riscv64\", all(rustix_use_experimental_asm, target_arch = \"powerpc\"), all(rustix_use_experimental_asm, target_arch = \"powerpc64\"), all(rustix_use_experimental_asm, target_arch = \"s390x\"), all(rustix_use_experimental_asm, target_arch = \"mips\"), all(rustix_use_experimental_asm, target_arch = \"mips32r6\"), all(rustix_use_experimental_asm, target_arch = \"mips64\"), all(rustix_use_experimental_asm, target_arch = \"mips64r6\"), target_arch = \"x86\", all(target_arch = \"x86_64\", target_pointer_width = \"64\")))))))": [
-      "aarch64-apple-darwin"
+      "aarch64-apple-darwin",
+      "aarch64-linux-android"
     ],
     "cfg(all(target_arch = \"aarch64\", target_env = \"msvc\", not(windows_raw_dylib)))": [],
-    "cfg(all(target_arch = \"aarch64\", target_os = \"android\"))": [],
+    "cfg(all(target_arch = \"aarch64\", target_os = \"android\"))": [
+      "aarch64-linux-android"
+    ],
     "cfg(all(target_arch = \"aarch64\", target_os = \"linux\"))": [],
     "cfg(all(target_arch = \"aarch64\", target_vendor = \"apple\"))": [
       "aarch64-apple-darwin"
@@ -46,27 +61,35 @@
       "x86_64-unknown-linux-gnu"
     ],
     "cfg(all(unix, not(target_os = \"macos\")))": [
+      "aarch64-linux-android",
       "x86_64-unknown-linux-gnu"
     ],
     "cfg(any())": [],
     "cfg(any(target_arch = \"aarch64\", target_arch = \"x86\", target_arch = \"x86_64\"))": [
       "aarch64-apple-darwin",
+      "aarch64-linux-android",
+      "x86_64-pc-windows-msvc",
       "x86_64-unknown-linux-gnu"
     ],
     "cfg(any(target_arch = \"aarch64\", target_arch = \"x86_64\", target_arch = \"x86\"))": [
       "aarch64-apple-darwin",
+      "aarch64-linux-android",
+      "x86_64-pc-windows-msvc",
       "x86_64-unknown-linux-gnu"
     ],
     "cfg(any(target_arch = \"x86\", target_arch = \"x86_64\"))": [
+      "x86_64-pc-windows-msvc",
       "x86_64-unknown-linux-gnu"
     ],
     "cfg(any(target_arch = \"x86_64\", target_arch = \"x86\"))": [
+      "x86_64-pc-windows-msvc",
       "x86_64-unknown-linux-gnu"
     ],
     "cfg(any(target_os = \"dragonfly\", target_os = \"freebsd\", target_os = \"hurd\", target_os = \"illumos\", target_os = \"cygwin\", all(target_os = \"horizon\", target_arch = \"arm\")))": [],
     "cfg(any(target_os = \"haiku\", target_os = \"redox\", target_os = \"nto\", target_os = \"aix\"))": [],
     "cfg(any(target_os = \"ios\", target_os = \"visionos\", target_os = \"watchos\", target_os = \"tvos\"))": [],
     "cfg(any(target_os = \"linux\", target_os = \"android\", target_os = \"freebsd\", target_os = \"dragonfly\", target_os = \"netbsd\", target_os = \"openbsd\", target_os = \"illumos\", target_os = \"solaris\", target_os = \"aix\", target_os = \"hurd\"))": [
+      "aarch64-linux-android",
       "x86_64-unknown-linux-gnu"
     ],
     "cfg(any(target_os = \"macos\", target_os = \"openbsd\", target_os = \"vita\", target_os = \"emscripten\"))": [
@@ -77,37 +100,55 @@
     ],
     "cfg(any(unix, target_os = \"fuchsia\", target_os = \"vxworks\"))": [
       "aarch64-apple-darwin",
+      "aarch64-linux-android",
       "x86_64-unknown-linux-gnu"
     ],
     "cfg(any(unix, target_os = \"hermit\", target_os = \"wasi\"))": [
       "aarch64-apple-darwin",
+      "aarch64-linux-android",
       "x86_64-unknown-linux-gnu"
     ],
     "cfg(any(unix, target_os = \"wasi\"))": [
       "aarch64-apple-darwin",
+      "aarch64-linux-android",
       "x86_64-unknown-linux-gnu"
     ],
     "cfg(any(windows, target_os = \"linux\"))": [
+      "x86_64-pc-windows-msvc",
       "x86_64-unknown-linux-gnu"
     ],
     "cfg(curve25519_dalek_backend = \"fiat\")": [],
     "cfg(not(all(target_arch = \"wasm32\", any(target_os = \"unknown\", target_os = \"none\"))))": [
       "aarch64-apple-darwin",
+      "aarch64-linux-android",
+      "x86_64-pc-windows-msvc",
       "x86_64-unknown-linux-gnu"
     ],
     "cfg(not(all(target_family = \"wasm\", target_os = \"unknown\")))": [
       "aarch64-apple-darwin",
+      "aarch64-linux-android",
+      "x86_64-pc-windows-msvc",
+      "x86_64-unknown-linux-gnu"
+    ],
+    "cfg(not(windows_raw_dylib))": [
+      "aarch64-apple-darwin",
+      "aarch64-linux-android",
+      "x86_64-pc-windows-msvc",
       "x86_64-unknown-linux-gnu"
     ],
     "cfg(target_arch = \"aarch64\")": [
-      "aarch64-apple-darwin"
+      "aarch64-apple-darwin",
+      "aarch64-linux-android"
     ],
     "cfg(target_arch = \"wasm32\")": [],
     "cfg(target_arch = \"x86\")": [],
     "cfg(target_arch = \"x86_64\")": [
+      "x86_64-pc-windows-msvc",
       "x86_64-unknown-linux-gnu"
     ],
-    "cfg(target_os = \"android\")": [],
+    "cfg(target_os = \"android\")": [
+      "aarch64-linux-android"
+    ],
     "cfg(target_os = \"haiku\")": [],
     "cfg(target_os = \"hermit\")": [],
     "cfg(target_os = \"macos\")": [
@@ -117,20 +158,35 @@
     "cfg(target_os = \"solaris\")": [],
     "cfg(target_os = \"vxworks\")": [],
     "cfg(target_os = \"wasi\")": [],
-    "cfg(target_os = \"windows\")": [],
+    "cfg(target_os = \"windows\")": [
+      "x86_64-pc-windows-msvc"
+    ],
     "cfg(target_vendor = \"apple\")": [
       "aarch64-apple-darwin"
     ],
     "cfg(unix)": [
       "aarch64-apple-darwin",
+      "aarch64-linux-android",
       "x86_64-unknown-linux-gnu"
     ],
-    "cfg(windows)": [],
+    "cfg(windows)": [
+      "x86_64-pc-windows-msvc"
+    ],
+    "i686-pc-windows-gnu": [],
     "i686-pc-windows-gnullvm": [],
+    "i686-pc-windows-msvc": [],
+    "i686-uwp-windows-gnu": [],
+    "i686-uwp-windows-msvc": [],
+    "x86_64-pc-windows-gnu": [],
     "x86_64-pc-windows-gnullvm": [],
+    "x86_64-pc-windows-msvc": [
+      "x86_64-pc-windows-msvc"
+    ],
     "x86_64-unknown-linux-gnu": [
       "x86_64-unknown-linux-gnu"
-    ]
+    ],
+    "x86_64-uwp-windows-gnu": [],
+    "x86_64-uwp-windows-msvc": []
   },
   "crates": {
     "aead 0.6.1": {
@@ -227,6 +283,16 @@
     },
     "aho-corasick 1.1.5": {
       "common_attrs": {
+        "crate_features": [
+          "perf-literal",
+          "std"
+        ],
+        "deps": [
+          {
+            "id": "memchr 2.8.3",
+            "target": "memchr"
+          }
+        ],
         "edition": "2021"
       },
       "library_target_name": "aho_corasick",
@@ -253,6 +319,77 @@
         }
       ],
       "version": "1.1.5"
+    },
+    "android-native-keyring-store 1.0.0": {
+      "common_attrs": {
+        "deps": [
+          {
+            "id": "base64 0.22.1",
+            "target": "base64"
+          },
+          {
+            "id": "jni 0.21.1",
+            "target": "jni"
+          },
+          {
+            "id": "keyring-core 1.0.0",
+            "target": "keyring_core"
+          },
+          {
+            "id": "log 0.4.34",
+            "target": "log"
+          },
+          {
+            "id": "ndk-context 0.1.1",
+            "target": "ndk_context"
+          },
+          {
+            "id": "regex 1.13.1",
+            "target": "regex"
+          },
+          {
+            "id": "serde 1.0.230",
+            "target": "serde"
+          },
+          {
+            "id": "serde_json 1.0.157",
+            "target": "serde_json"
+          },
+          {
+            "id": "thiserror 2.0.21",
+            "target": "thiserror"
+          },
+          {
+            "id": "tracing 0.1.44",
+            "target": "tracing"
+          }
+        ],
+        "edition": "2024"
+      },
+      "library_target_name": "android_native_keyring_store",
+      "license": "MIT OR Apache-2.0",
+      "license_file": "LICENSE-APACHE",
+      "license_ids": [
+        "Apache-2.0",
+        "MIT"
+      ],
+      "name": "android-native-keyring-store",
+      "package_url": "https://github.com/open-source-cooperative/android-native-keyring-store.git",
+      "repository": {
+        "Http": {
+          "sha256": "48c6349ddff23194f8fdce2ea8849380f5a4868c1648965b70e801e104cba9b3",
+          "url": "https://static.crates.io/crates/android-native-keyring-store/1.0.0/download"
+        }
+      },
+      "targets": [
+        {
+          "Library": {
+            "crate_name": "android_native_keyring_store",
+            "crate_root": "src/lib.rs"
+          }
+        }
+      ],
+      "version": "1.0.0"
     },
     "android_system_properties 0.1.6": {
       "common_attrs": {
@@ -1863,6 +2000,39 @@
       ],
       "version": "3.20.3"
     },
+    "byteorder 1.5.0": {
+      "common_attrs": {
+        "crate_features": [
+          "default",
+          "std"
+        ],
+        "edition": "2021"
+      },
+      "library_target_name": "byteorder",
+      "license": "Unlicense OR MIT",
+      "license_file": "LICENSE-MIT",
+      "license_ids": [
+        "MIT",
+        "Unlicense"
+      ],
+      "name": "byteorder",
+      "package_url": "https://github.com/BurntSushi/byteorder",
+      "repository": {
+        "Http": {
+          "sha256": "1fd0f2584146f6f2ef48085050886acf353beff7305ebd1ae69500e27c67f64b",
+          "url": "https://static.crates.io/crates/byteorder/1.5.0/download"
+        }
+      },
+      "targets": [
+        {
+          "Library": {
+            "crate_name": "byteorder",
+            "crate_root": "src/lib.rs"
+          }
+        }
+      ],
+      "version": "1.5.0"
+    },
     "bytes 1.12.1": {
       "common_attrs": {
         "crate_features": [
@@ -1940,24 +2110,36 @@
         "crate_features": [
           "parallel"
         ],
-        "deps": [
-          {
-            "id": "find-msvc-tools 0.1.14",
-            "target": "find_msvc_tools"
-          },
-          {
-            "id": "jobserver 0.1.35",
-            "target": "jobserver"
-          },
-          {
-            "id": "libc 0.2.190",
-            "target": "libc"
-          },
-          {
-            "id": "shlex 2.0.1",
-            "target": "shlex"
+        "deps": {
+          "common": [
+            {
+              "id": "find-msvc-tools 0.1.14",
+              "target": "find_msvc_tools"
+            },
+            {
+              "id": "jobserver 0.1.35",
+              "target": "jobserver"
+            },
+            {
+              "id": "shlex 2.0.1",
+              "target": "shlex"
+            }
+          ],
+          "selects": {
+            "aarch64-apple-darwin": [
+              {
+                "id": "libc 0.2.190",
+                "target": "libc"
+              }
+            ],
+            "x86_64-unknown-linux-gnu": [
+              {
+                "id": "libc 0.2.190",
+                "target": "libc"
+              }
+            ]
           }
-        ],
+        },
         "edition": "2021"
       },
       "library_target_name": "cc",
@@ -1984,6 +2166,34 @@
         }
       ],
       "version": "1.6.0"
+    },
+    "cesu8 1.1.0": {
+      "common_attrs": {
+        "edition": "2015"
+      },
+      "library_target_name": "cesu8",
+      "license": "Apache-2.0/MIT",
+      "license_ids": [
+        "Apache-2.0",
+        "MIT"
+      ],
+      "name": "cesu8",
+      "package_url": "https://github.com/emk/cesu8-rs",
+      "repository": {
+        "Http": {
+          "sha256": "6d43a04d8753f35258c91f8ec639f792891f748a1edbd759cf1dcea3382ad83c",
+          "url": "https://static.crates.io/crates/cesu8/1.1.0/download"
+        }
+      },
+      "targets": [
+        {
+          "Library": {
+            "crate_name": "cesu8",
+            "crate_root": "src/lib.rs"
+          }
+        }
+      ],
+      "version": "1.1.0"
     },
     "cexpr 0.6.0": {
       "common_attrs": {
@@ -2205,20 +2415,44 @@
           "winapi",
           "windows-link"
         ],
-        "deps": [
-          {
-            "id": "iana-time-zone 0.1.65",
-            "target": "iana_time_zone"
-          },
-          {
-            "id": "num-traits 0.2.19",
-            "target": "num_traits"
-          },
-          {
-            "id": "serde 1.0.230",
-            "target": "serde"
+        "deps": {
+          "common": [
+            {
+              "id": "num-traits 0.2.19",
+              "target": "num_traits"
+            },
+            {
+              "id": "serde 1.0.230",
+              "target": "serde"
+            }
+          ],
+          "selects": {
+            "aarch64-apple-darwin": [
+              {
+                "id": "iana-time-zone 0.1.65",
+                "target": "iana_time_zone"
+              }
+            ],
+            "aarch64-linux-android": [
+              {
+                "id": "iana-time-zone 0.1.65",
+                "target": "iana_time_zone"
+              }
+            ],
+            "x86_64-pc-windows-msvc": [
+              {
+                "id": "windows-link 0.2.1",
+                "target": "windows_link"
+              }
+            ],
+            "x86_64-unknown-linux-gnu": [
+              {
+                "id": "iana-time-zone 0.1.65",
+                "target": "iana_time_zone"
+              }
+            ]
           }
-        ],
+        },
         "edition": "2021"
       },
       "library_target_name": "chrono",
@@ -2446,7 +2680,17 @@
     },
     "combine 4.6.8": {
       "common_attrs": {
+        "crate_features": [
+          "alloc",
+          "bytes",
+          "default",
+          "std"
+        ],
         "deps": [
+          {
+            "id": "bytes 1.12.1",
+            "target": "bytes"
+          },
           {
             "id": "memchr 2.8.3",
             "target": "memchr"
@@ -3284,6 +3528,16 @@
                 "target": "itoa"
               },
               {
+                "alias": "jni_0_22_4",
+                "id": "jni 0.22.4",
+                "target": "jni"
+              },
+              {
+                "alias": "jni_sys_0_3_1",
+                "id": "jni-sys 0.3.1",
+                "target": "jni_sys"
+              },
+              {
                 "alias": "jobserver_0_1_35",
                 "id": "jobserver 0.1.35",
                 "target": "jobserver"
@@ -3549,6 +3803,11 @@
                 "target": "ryu"
               },
               {
+                "alias": "same_file_1_0_6",
+                "id": "same-file 1.0.6",
+                "target": "same_file"
+              },
+              {
                 "alias": "security_framework_3_7_0",
                 "id": "security-framework 3.7.0",
                 "target": "security_framework"
@@ -3622,6 +3881,16 @@
                 "alias": "signature_3_0_0",
                 "id": "signature 3.0.0",
                 "target": "signature"
+              },
+              {
+                "alias": "simd_cesu8_1_2_0",
+                "id": "simd_cesu8 1.2.0",
+                "target": "simd_cesu8"
+              },
+              {
+                "alias": "simdutf8_0_1_5",
+                "id": "simdutf8 0.1.5",
+                "target": "simdutf8"
               },
               {
                 "alias": "slab_0_4_12",
@@ -3834,9 +4103,2208 @@
                 "target": "version_check"
               },
               {
+                "alias": "walkdir_2_5_0",
+                "id": "walkdir 2.5.0",
+                "target": "walkdir"
+              },
+              {
                 "alias": "want_0_3_1",
                 "id": "want 0.3.1",
                 "target": "want"
+              },
+              {
+                "alias": "winnow_1_0_4",
+                "id": "winnow 1.0.4",
+                "target": "winnow"
+              },
+              {
+                "alias": "writeable_0_6_4",
+                "id": "writeable 0.6.4",
+                "target": "writeable"
+              },
+              {
+                "alias": "x25519_dalek_3_0_0",
+                "id": "x25519-dalek 3.0.0",
+                "target": "x25519_dalek"
+              },
+              {
+                "alias": "yoke_0_8_4",
+                "id": "yoke 0.8.4",
+                "target": "yoke"
+              },
+              {
+                "alias": "zbus_names_4_3_4",
+                "id": "zbus_names 4.3.4",
+                "target": "zbus_names"
+              },
+              {
+                "alias": "zcheapstr_1_1_0",
+                "id": "zcheapstr 1.1.0",
+                "target": "zcheapstr"
+              },
+              {
+                "alias": "zerocopy_0_8_59",
+                "id": "zerocopy 0.8.59",
+                "target": "zerocopy"
+              },
+              {
+                "alias": "zerofrom_0_1_8",
+                "id": "zerofrom 0.1.8",
+                "target": "zerofrom"
+              },
+              {
+                "alias": "zeroize_1_9_0",
+                "id": "zeroize 1.9.0",
+                "target": "zeroize"
+              },
+              {
+                "alias": "zerotrie_0_2_5",
+                "id": "zerotrie 0.2.5",
+                "target": "zerotrie"
+              },
+              {
+                "alias": "zerovec_0_11_9",
+                "id": "zerovec 0.11.9",
+                "target": "zerovec"
+              },
+              {
+                "alias": "zmij_1_0_23",
+                "id": "zmij 1.0.23",
+                "target": "zmij"
+              },
+              {
+                "alias": "zstd_0_14_5",
+                "id": "zstd 0.14.5",
+                "target": "zstd"
+              },
+              {
+                "alias": "zstd_safe_8_4_0",
+                "id": "zstd-safe 8.4.0",
+                "target": "zstd_safe"
+              },
+              {
+                "alias": "zstd_sys_2_2_0_zstd_1_6_0",
+                "id": "zstd-sys 2.2.0+zstd.1.6.0",
+                "target": "zstd_sys"
+              },
+              {
+                "alias": "zvariant_5_15_0",
+                "id": "zvariant 5.15.0",
+                "target": "zvariant"
+              },
+              {
+                "alias": "zvariant_utils_4_2_0",
+                "id": "zvariant_utils 4.2.0",
+                "target": "zvariant_utils"
+              }
+            ],
+            "aarch64-linux-android": [
+              {
+                "alias": "aead_0_6_1",
+                "id": "aead 0.6.1",
+                "target": "aead"
+              },
+              {
+                "alias": "aho_corasick_1_1_5",
+                "id": "aho-corasick 1.1.5",
+                "target": "aho_corasick"
+              },
+              {
+                "alias": "android_native_keyring_store_1_0_0",
+                "id": "android-native-keyring-store 1.0.0",
+                "target": "android_native_keyring_store"
+              },
+              {
+                "alias": "android_system_properties_0_1_6",
+                "id": "android_system_properties 0.1.6",
+                "target": "android_system_properties"
+              },
+              {
+                "alias": "argon2_0_6_0",
+                "id": "argon2 0.6.0",
+                "target": "argon2"
+              },
+              {
+                "alias": "atomic_waker_1_1_2",
+                "id": "atomic-waker 1.1.2",
+                "target": "atomic_waker"
+              },
+              {
+                "alias": "aws_lc_rs_1_18_1",
+                "id": "aws-lc-rs 1.18.1",
+                "target": "aws_lc_rs"
+              },
+              {
+                "alias": "aws_lc_sys_0_45_0",
+                "id": "aws-lc-sys 0.45.0",
+                "target": "aws_lc_sys"
+              },
+              {
+                "alias": "axum_0_8_9",
+                "id": "axum 0.8.9",
+                "target": "axum"
+              },
+              {
+                "alias": "axum_core_0_5_6",
+                "id": "axum-core 0.5.6",
+                "target": "axum_core"
+              },
+              {
+                "alias": "base64_0_22_1",
+                "id": "base64 0.22.1",
+                "target": "base64"
+              },
+              {
+                "alias": "base64_0_23_1",
+                "id": "base64 0.23.1",
+                "target": "base64"
+              },
+              {
+                "alias": "base64ct_1_8_3",
+                "id": "base64ct 1.8.3",
+                "target": "base64ct"
+              },
+              {
+                "alias": "bitflags_2_13_2",
+                "id": "bitflags 2.13.2",
+                "target": "bitflags"
+              },
+              {
+                "alias": "blake2_0_11_0",
+                "id": "blake2 0.11.0",
+                "target": "blake2"
+              },
+              {
+                "alias": "block_buffer_0_10_4",
+                "id": "block-buffer 0.10.4",
+                "target": "block_buffer"
+              },
+              {
+                "alias": "block_buffer_0_12_1",
+                "id": "block-buffer 0.12.1",
+                "target": "block_buffer"
+              },
+              {
+                "alias": "bumpalo_3_20_3",
+                "id": "bumpalo 3.20.3",
+                "target": "bumpalo"
+              },
+              {
+                "alias": "bytes_1_12_1",
+                "id": "bytes 1.12.1",
+                "target": "bytes"
+              },
+              {
+                "alias": "cesu8_1_1_0",
+                "id": "cesu8 1.1.0",
+                "target": "cesu8"
+              },
+              {
+                "alias": "cfg_if_1_0_5",
+                "id": "cfg-if 1.0.5",
+                "target": "cfg_if"
+              },
+              {
+                "alias": "chacha20_0_10_2",
+                "id": "chacha20 0.10.2",
+                "target": "chacha20"
+              },
+              {
+                "alias": "chacha20poly1305_0_11_0",
+                "id": "chacha20poly1305 0.11.0",
+                "target": "chacha20poly1305"
+              },
+              {
+                "alias": "chrono_0_4_45",
+                "id": "chrono 0.4.45",
+                "target": "chrono"
+              },
+              {
+                "alias": "cipher_0_5_2",
+                "id": "cipher 0.5.2",
+                "target": "cipher"
+              },
+              {
+                "alias": "cmov_0_5_4",
+                "id": "cmov 0.5.4",
+                "target": "cmov"
+              },
+              {
+                "alias": "combine_4_6_8",
+                "id": "combine 4.6.8",
+                "target": "combine"
+              },
+              {
+                "alias": "cpufeatures_0_2_17",
+                "id": "cpufeatures 0.2.17",
+                "target": "cpufeatures"
+              },
+              {
+                "alias": "cpufeatures_0_3_1",
+                "id": "cpufeatures 0.3.1",
+                "target": "cpufeatures"
+              },
+              {
+                "alias": "crc_fast_1_10_0",
+                "id": "crc-fast 1.10.0",
+                "target": "crc_fast"
+              },
+              {
+                "alias": "crypto_common_0_1_7",
+                "id": "crypto-common 0.1.7",
+                "target": "crypto_common"
+              },
+              {
+                "alias": "crypto_common_0_2_2",
+                "id": "crypto-common 0.2.2",
+                "target": "crypto_common"
+              },
+              {
+                "alias": "ctutils_0_4_8",
+                "id": "ctutils 0.4.8",
+                "target": "ctutils"
+              },
+              {
+                "alias": "curve25519_dalek_5_1_0",
+                "id": "curve25519-dalek 5.1.0",
+                "target": "curve25519_dalek"
+              },
+              {
+                "alias": "deranged_0_5_8",
+                "id": "deranged 0.5.8",
+                "target": "deranged"
+              },
+              {
+                "alias": "digest_0_10_7",
+                "id": "digest 0.10.7",
+                "target": "digest"
+              },
+              {
+                "alias": "digest_0_11_3",
+                "id": "digest 0.11.3",
+                "target": "digest"
+              },
+              {
+                "alias": "ed25519_3_0_0",
+                "id": "ed25519 3.0.0",
+                "target": "ed25519"
+              },
+              {
+                "alias": "ed25519_dalek_3_0_0",
+                "id": "ed25519-dalek 3.0.0",
+                "target": "ed25519_dalek"
+              },
+              {
+                "alias": "equivalent_1_0_2",
+                "id": "equivalent 1.0.2",
+                "target": "equivalent"
+              },
+              {
+                "alias": "errno_0_3_14",
+                "id": "errno 0.3.14",
+                "target": "errno"
+              },
+              {
+                "alias": "fallible_iterator_0_3_0",
+                "id": "fallible-iterator 0.3.0",
+                "target": "fallible_iterator"
+              },
+              {
+                "alias": "fallible_streaming_iterator_0_1_9",
+                "id": "fallible-streaming-iterator 0.1.9",
+                "target": "fallible_streaming_iterator"
+              },
+              {
+                "alias": "fastrand_2_5_0",
+                "id": "fastrand 2.5.0",
+                "target": "fastrand"
+              },
+              {
+                "alias": "foldhash_0_2_0",
+                "id": "foldhash 0.2.0",
+                "target": "foldhash"
+              },
+              {
+                "alias": "form_urlencoded_1_2_3",
+                "id": "form_urlencoded 1.2.3",
+                "target": "form_urlencoded"
+              },
+              {
+                "alias": "futures_channel_0_3_34",
+                "id": "futures-channel 0.3.34",
+                "target": "futures_channel"
+              },
+              {
+                "alias": "futures_core_0_3_34",
+                "id": "futures-core 0.3.34",
+                "target": "futures_core"
+              },
+              {
+                "alias": "futures_io_0_3_34",
+                "id": "futures-io 0.3.34",
+                "target": "futures_io"
+              },
+              {
+                "alias": "futures_lite_2_6_1",
+                "id": "futures-lite 2.6.1",
+                "target": "futures_lite"
+              },
+              {
+                "alias": "futures_task_0_3_34",
+                "id": "futures-task 0.3.34",
+                "target": "futures_task"
+              },
+              {
+                "alias": "futures_util_0_3_34",
+                "id": "futures-util 0.3.34",
+                "target": "futures_util"
+              },
+              {
+                "alias": "generic_array_0_14_7",
+                "id": "generic-array 0.14.7",
+                "target": "generic_array"
+              },
+              {
+                "alias": "getrandom_0_2_17",
+                "id": "getrandom 0.2.17",
+                "target": "getrandom"
+              },
+              {
+                "alias": "getrandom_0_4_3",
+                "id": "getrandom 0.4.3",
+                "target": "getrandom"
+              },
+              {
+                "alias": "hashbrown_0_17_1",
+                "id": "hashbrown 0.17.1",
+                "target": "hashbrown"
+              },
+              {
+                "alias": "hashlink_0_12_2",
+                "id": "hashlink 0.12.2",
+                "target": "hashlink"
+              },
+              {
+                "alias": "hex_0_4_3",
+                "id": "hex 0.4.3",
+                "target": "hex"
+              },
+              {
+                "alias": "hkdf_0_13_0",
+                "id": "hkdf 0.13.0",
+                "target": "hkdf"
+              },
+              {
+                "alias": "hmac_0_13_0",
+                "id": "hmac 0.13.0",
+                "target": "hmac"
+              },
+              {
+                "alias": "http_1_5_0",
+                "id": "http 1.5.0",
+                "target": "http"
+              },
+              {
+                "alias": "http_body_1_1_0",
+                "id": "http-body 1.1.0",
+                "target": "http_body"
+              },
+              {
+                "alias": "http_body_util_0_1_5",
+                "id": "http-body-util 0.1.5",
+                "target": "http_body_util"
+              },
+              {
+                "alias": "httparse_1_10_1",
+                "id": "httparse 1.10.1",
+                "target": "httparse"
+              },
+              {
+                "alias": "httpdate_1_0_4",
+                "id": "httpdate 1.0.4",
+                "target": "httpdate"
+              },
+              {
+                "alias": "hybrid_array_0_4_15",
+                "id": "hybrid-array 0.4.15",
+                "target": "hybrid_array"
+              },
+              {
+                "alias": "hyper_1_11_1",
+                "id": "hyper 1.11.1",
+                "target": "hyper"
+              },
+              {
+                "alias": "hyper_rustls_0_27_10",
+                "id": "hyper-rustls 0.27.10",
+                "target": "hyper_rustls"
+              },
+              {
+                "alias": "hyper_util_0_1_21",
+                "id": "hyper-util 0.1.21",
+                "target": "hyper_util"
+              },
+              {
+                "alias": "iana_time_zone_0_1_65",
+                "id": "iana-time-zone 0.1.65",
+                "target": "iana_time_zone"
+              },
+              {
+                "alias": "icu_casemap_2_4_0",
+                "id": "icu_casemap 2.4.0",
+                "target": "icu_casemap"
+              },
+              {
+                "alias": "icu_casemap_data_2_4_0",
+                "id": "icu_casemap_data 2.4.0",
+                "target": "icu_casemap_data"
+              },
+              {
+                "alias": "icu_collections_2_4_0",
+                "id": "icu_collections 2.4.0",
+                "target": "icu_collections"
+              },
+              {
+                "alias": "icu_locale_core_2_4_0",
+                "id": "icu_locale_core 2.4.0",
+                "target": "icu_locale_core"
+              },
+              {
+                "alias": "icu_locale_fallback_2_4_0",
+                "id": "icu_locale_fallback 2.4.0",
+                "target": "icu_locale_fallback"
+              },
+              {
+                "alias": "icu_locale_fallback_data_2_4_0",
+                "id": "icu_locale_fallback_data 2.4.0",
+                "target": "icu_locale_fallback_data"
+              },
+              {
+                "alias": "icu_normalizer_2_4_0",
+                "id": "icu_normalizer 2.4.0",
+                "target": "icu_normalizer"
+              },
+              {
+                "alias": "icu_normalizer_data_2_4_0",
+                "id": "icu_normalizer_data 2.4.0",
+                "target": "icu_normalizer_data"
+              },
+              {
+                "alias": "icu_properties_2_4_0",
+                "id": "icu_properties 2.4.0",
+                "target": "icu_properties"
+              },
+              {
+                "alias": "icu_properties_data_2_4_0",
+                "id": "icu_properties_data 2.4.0",
+                "target": "icu_properties_data"
+              },
+              {
+                "alias": "icu_provider_2_4_0",
+                "id": "icu_provider 2.4.0",
+                "target": "icu_provider"
+              },
+              {
+                "alias": "icu_segmenter_2_4_0",
+                "id": "icu_segmenter 2.4.0",
+                "target": "icu_segmenter"
+              },
+              {
+                "alias": "icu_segmenter_data_2_4_0",
+                "id": "icu_segmenter_data 2.4.0",
+                "target": "icu_segmenter_data"
+              },
+              {
+                "alias": "idna_1_1_0",
+                "id": "idna 1.1.0",
+                "target": "idna"
+              },
+              {
+                "alias": "idna_adapter_1_2_2",
+                "id": "idna_adapter 1.2.2",
+                "target": "idna_adapter"
+              },
+              {
+                "alias": "indexmap_2_14_2",
+                "id": "indexmap 2.14.2",
+                "target": "indexmap"
+              },
+              {
+                "alias": "inout_0_2_2",
+                "id": "inout 0.2.2",
+                "target": "inout"
+              },
+              {
+                "alias": "ipnet_2_12_2",
+                "id": "ipnet 2.12.2",
+                "target": "ipnet"
+              },
+              {
+                "alias": "itoa_1_0_18",
+                "id": "itoa 1.0.18",
+                "target": "itoa"
+              },
+              {
+                "alias": "jni_0_21_1",
+                "id": "jni 0.21.1",
+                "target": "jni"
+              },
+              {
+                "alias": "jni_0_22_4",
+                "id": "jni 0.22.4",
+                "target": "jni"
+              },
+              {
+                "alias": "jni_sys_0_3_1",
+                "id": "jni-sys 0.3.1",
+                "target": "jni_sys"
+              },
+              {
+                "alias": "jni_sys_0_4_1",
+                "id": "jni-sys 0.4.1",
+                "target": "jni_sys"
+              },
+              {
+                "alias": "keyring_core_1_0_0",
+                "id": "keyring-core 1.0.0",
+                "target": "keyring_core"
+              },
+              {
+                "alias": "lazy_static_1_5_1",
+                "id": "lazy_static 1.5.1",
+                "target": "lazy_static"
+              },
+              {
+                "alias": "libc_0_2_190",
+                "id": "libc 0.2.190",
+                "target": "libc"
+              },
+              {
+                "alias": "libsqlite3_sys_0_40_0",
+                "id": "libsqlite3-sys 0.40.0",
+                "target": "libsqlite3_sys"
+              },
+              {
+                "alias": "linux_raw_sys_0_12_1",
+                "id": "linux-raw-sys 0.12.1",
+                "target": "linux_raw_sys"
+              },
+              {
+                "alias": "litemap_0_8_3",
+                "id": "litemap 0.8.3",
+                "target": "litemap"
+              },
+              {
+                "alias": "log_0_4_34",
+                "id": "log 0.4.34",
+                "target": "log"
+              },
+              {
+                "alias": "matchers_0_2_0",
+                "id": "matchers 0.2.0",
+                "target": "matchers"
+              },
+              {
+                "alias": "matchit_0_8_4",
+                "id": "matchit 0.8.4",
+                "target": "matchit"
+              },
+              {
+                "alias": "memchr_2_8_3",
+                "id": "memchr 2.8.3",
+                "target": "memchr"
+              },
+              {
+                "alias": "mime_0_3_17",
+                "id": "mime 0.3.17",
+                "target": "mime"
+              },
+              {
+                "alias": "mio_1_2_4",
+                "id": "mio 1.2.4",
+                "target": "mio"
+              },
+              {
+                "alias": "ndk_context_0_1_1",
+                "id": "ndk-context 0.1.1",
+                "target": "ndk_context"
+              },
+              {
+                "alias": "num_conv_0_2_2",
+                "id": "num-conv 0.2.2",
+                "target": "num_conv"
+              },
+              {
+                "alias": "num_traits_0_2_19",
+                "id": "num-traits 0.2.19",
+                "target": "num_traits"
+              },
+              {
+                "alias": "oauth2_5_0_0",
+                "id": "oauth2 5.0.0",
+                "target": "oauth2"
+              },
+              {
+                "alias": "once_cell_1_21_4",
+                "id": "once_cell 1.21.4",
+                "target": "once_cell"
+              },
+              {
+                "alias": "parking_2_2_1",
+                "id": "parking 2.2.1",
+                "target": "parking"
+              },
+              {
+                "alias": "percent_encoding_2_3_2",
+                "id": "percent-encoding 2.3.2",
+                "target": "percent_encoding"
+              },
+              {
+                "alias": "pin_project_lite_0_2_19",
+                "id": "pin-project-lite 0.2.19",
+                "target": "pin_project_lite"
+              },
+              {
+                "alias": "poly1305_0_9_1",
+                "id": "poly1305 0.9.1",
+                "target": "poly1305"
+              },
+              {
+                "alias": "potential_utf_0_1_6",
+                "id": "potential_utf 0.1.6",
+                "target": "potential_utf"
+              },
+              {
+                "alias": "powerfmt_0_2_1",
+                "id": "powerfmt 0.2.1",
+                "target": "powerfmt"
+              },
+              {
+                "alias": "ppv_lite86_0_2_21",
+                "id": "ppv-lite86 0.2.21",
+                "target": "ppv_lite86"
+              },
+              {
+                "alias": "proc_macro2_1_0_107",
+                "id": "proc-macro2 1.0.107",
+                "target": "proc_macro2"
+              },
+              {
+                "alias": "quote_1_0_47",
+                "id": "quote 1.0.47",
+                "target": "quote"
+              },
+              {
+                "alias": "rand_0_8_8",
+                "id": "rand 0.8.8",
+                "target": "rand"
+              },
+              {
+                "alias": "rand_chacha_0_3_1",
+                "id": "rand_chacha 0.3.1",
+                "target": "rand_chacha"
+              },
+              {
+                "alias": "rand_core_0_6_4",
+                "id": "rand_core 0.6.4",
+                "target": "rand_core"
+              },
+              {
+                "alias": "rand_core_0_10_1",
+                "id": "rand_core 0.10.1",
+                "target": "rand_core"
+              },
+              {
+                "alias": "regex_1_13_1",
+                "id": "regex 1.13.1",
+                "target": "regex"
+              },
+              {
+                "alias": "regex_automata_0_4_18",
+                "id": "regex-automata 0.4.18",
+                "target": "regex_automata"
+              },
+              {
+                "alias": "regex_syntax_0_8_11",
+                "id": "regex-syntax 0.8.11",
+                "target": "regex_syntax"
+              },
+              {
+                "alias": "reqwest_0_13_5",
+                "id": "reqwest 0.13.5",
+                "target": "reqwest"
+              },
+              {
+                "alias": "roxmltree_0_21_3",
+                "id": "roxmltree 0.21.3",
+                "target": "roxmltree"
+              },
+              {
+                "alias": "rusqlite_0_42_0",
+                "id": "rusqlite 0.42.0",
+                "target": "rusqlite"
+              },
+              {
+                "alias": "rustix_1_1_6",
+                "id": "rustix 1.1.6",
+                "target": "rustix"
+              },
+              {
+                "alias": "rustls_0_23_46",
+                "id": "rustls 0.23.46",
+                "target": "rustls"
+              },
+              {
+                "alias": "rustls_pki_types_1_15_1",
+                "id": "rustls-pki-types 1.15.1",
+                "target": "rustls_pki_types"
+              },
+              {
+                "alias": "rustls_platform_verifier_0_7_1",
+                "id": "rustls-platform-verifier 0.7.1",
+                "target": "rustls_platform_verifier"
+              },
+              {
+                "alias": "rustls_platform_verifier_android_0_2_0",
+                "id": "rustls-platform-verifier-android 0.2.0",
+                "target": "rustls_platform_verifier_android"
+              },
+              {
+                "alias": "rustls_webpki_0_103_16",
+                "id": "rustls-webpki 0.103.16",
+                "target": "webpki"
+              },
+              {
+                "alias": "ryu_1_0_23",
+                "id": "ryu 1.0.23",
+                "target": "ryu"
+              },
+              {
+                "alias": "serde_1_0_230",
+                "id": "serde 1.0.230",
+                "target": "serde"
+              },
+              {
+                "alias": "serde_core_1_0_230",
+                "id": "serde_core 1.0.230",
+                "target": "serde_core"
+              },
+              {
+                "alias": "serde_json_1_0_157",
+                "id": "serde_json 1.0.157",
+                "target": "serde_json"
+              },
+              {
+                "alias": "serde_path_to_error_0_1_20",
+                "id": "serde_path_to_error 0.1.20",
+                "target": "serde_path_to_error"
+              },
+              {
+                "alias": "serde_spanned_1_1_1",
+                "id": "serde_spanned 1.1.1",
+                "target": "serde_spanned"
+              },
+              {
+                "alias": "serde_urlencoded_0_7_1",
+                "id": "serde_urlencoded 0.7.1",
+                "target": "serde_urlencoded"
+              },
+              {
+                "alias": "sha1_0_11_0",
+                "id": "sha1 0.11.0",
+                "target": "sha1"
+              },
+              {
+                "alias": "sha2_0_10_9",
+                "id": "sha2 0.10.9",
+                "target": "sha2"
+              },
+              {
+                "alias": "sha2_0_11_0",
+                "id": "sha2 0.11.0",
+                "target": "sha2"
+              },
+              {
+                "alias": "sharded_slab_0_1_7",
+                "id": "sharded-slab 0.1.7",
+                "target": "sharded_slab"
+              },
+              {
+                "alias": "signature_3_0_0",
+                "id": "signature 3.0.0",
+                "target": "signature"
+              },
+              {
+                "alias": "simd_cesu8_1_2_0",
+                "id": "simd_cesu8 1.2.0",
+                "target": "simd_cesu8"
+              },
+              {
+                "alias": "simdutf8_0_1_5",
+                "id": "simdutf8 0.1.5",
+                "target": "simdutf8"
+              },
+              {
+                "alias": "slab_0_4_12",
+                "id": "slab 0.4.12",
+                "target": "slab"
+              },
+              {
+                "alias": "smallvec_1_16_2",
+                "id": "smallvec 1.16.2",
+                "target": "smallvec"
+              },
+              {
+                "alias": "socket2_0_6_5",
+                "id": "socket2 0.6.5",
+                "target": "socket2"
+              },
+              {
+                "alias": "spin_0_10_1",
+                "id": "spin 0.10.1",
+                "target": "spin"
+              },
+              {
+                "alias": "sqlite3_parser_0_17_0",
+                "id": "sqlite3-parser 0.17.0",
+                "target": "sqlite3_parser"
+              },
+              {
+                "alias": "stable_deref_trait_1_2_1",
+                "id": "stable_deref_trait 1.2.1",
+                "target": "stable_deref_trait"
+              },
+              {
+                "alias": "subtle_2_6_1",
+                "id": "subtle 2.6.1",
+                "target": "subtle"
+              },
+              {
+                "alias": "syn_3_0_6",
+                "id": "syn 3.0.6",
+                "target": "syn"
+              },
+              {
+                "alias": "sync_wrapper_1_0_2",
+                "id": "sync_wrapper 1.0.2",
+                "target": "sync_wrapper"
+              },
+              {
+                "alias": "tempfile_3_27_0",
+                "id": "tempfile 3.27.0",
+                "target": "tempfile"
+              },
+              {
+                "alias": "thiserror_1_0_69",
+                "id": "thiserror 1.0.69",
+                "target": "thiserror"
+              },
+              {
+                "alias": "thiserror_2_0_21",
+                "id": "thiserror 2.0.21",
+                "target": "thiserror"
+              },
+              {
+                "alias": "thread_local_1_1_10",
+                "id": "thread_local 1.1.10",
+                "target": "thread_local"
+              },
+              {
+                "alias": "time_0_3_55",
+                "id": "time 0.3.55",
+                "target": "time"
+              },
+              {
+                "alias": "time_core_0_1_9",
+                "id": "time-core 0.1.9",
+                "target": "time_core"
+              },
+              {
+                "alias": "tinystr_0_8_5",
+                "id": "tinystr 0.8.5",
+                "target": "tinystr"
+              },
+              {
+                "alias": "tokio_1_54_1",
+                "id": "tokio 1.54.1",
+                "target": "tokio"
+              },
+              {
+                "alias": "tokio_rustls_0_26_6",
+                "id": "tokio-rustls 0.26.6",
+                "target": "tokio_rustls"
+              },
+              {
+                "alias": "toml_1_1_6_spec_1_1_0",
+                "id": "toml 1.1.6+spec-1.1.0",
+                "target": "toml"
+              },
+              {
+                "alias": "toml_datetime_1_1_1_spec_1_1_0",
+                "id": "toml_datetime 1.1.1+spec-1.1.0",
+                "target": "toml_datetime"
+              },
+              {
+                "alias": "toml_parser_1_1_3_spec_1_1_0",
+                "id": "toml_parser 1.1.3+spec-1.1.0",
+                "target": "toml_parser"
+              },
+              {
+                "alias": "toml_writer_1_1_2_spec_1_1_0",
+                "id": "toml_writer 1.1.2+spec-1.1.0",
+                "target": "toml_writer"
+              },
+              {
+                "alias": "tower_0_5_3",
+                "id": "tower 0.5.3",
+                "target": "tower"
+              },
+              {
+                "alias": "tower_http_0_6_11",
+                "id": "tower-http 0.6.11",
+                "target": "tower_http"
+              },
+              {
+                "alias": "tower_layer_0_3_3",
+                "id": "tower-layer 0.3.3",
+                "target": "tower_layer"
+              },
+              {
+                "alias": "tower_service_0_3_3",
+                "id": "tower-service 0.3.3",
+                "target": "tower_service"
+              },
+              {
+                "alias": "tracing_0_1_44",
+                "id": "tracing 0.1.44",
+                "target": "tracing"
+              },
+              {
+                "alias": "tracing_core_0_1_36",
+                "id": "tracing-core 0.1.36",
+                "target": "tracing_core"
+              },
+              {
+                "alias": "tracing_subscriber_0_3_23",
+                "id": "tracing-subscriber 0.3.23",
+                "target": "tracing_subscriber"
+              },
+              {
+                "alias": "try_lock_0_2_5",
+                "id": "try-lock 0.2.5",
+                "target": "try_lock"
+              },
+              {
+                "alias": "typenum_1_20_1",
+                "id": "typenum 1.20.1",
+                "target": "typenum"
+              },
+              {
+                "alias": "unicode_ident_1_0_26",
+                "id": "unicode-ident 1.0.26",
+                "target": "unicode_ident"
+              },
+              {
+                "alias": "universal_hash_0_6_1",
+                "id": "universal-hash 0.6.1",
+                "target": "universal_hash"
+              },
+              {
+                "alias": "untrusted_0_9_0",
+                "id": "untrusted 0.9.0",
+                "target": "untrusted"
+              },
+              {
+                "alias": "url_2_5_9",
+                "id": "url 2.5.9",
+                "target": "url"
+              },
+              {
+                "alias": "utf8_iter_1_0_4",
+                "id": "utf8_iter 1.0.4",
+                "target": "utf8_iter"
+              },
+              {
+                "alias": "uuid_1_27_0",
+                "id": "uuid 1.27.0",
+                "target": "uuid"
+              },
+              {
+                "alias": "want_0_3_1",
+                "id": "want 0.3.1",
+                "target": "want"
+              },
+              {
+                "alias": "winnow_1_0_4",
+                "id": "winnow 1.0.4",
+                "target": "winnow"
+              },
+              {
+                "alias": "writeable_0_6_4",
+                "id": "writeable 0.6.4",
+                "target": "writeable"
+              },
+              {
+                "alias": "x25519_dalek_3_0_0",
+                "id": "x25519-dalek 3.0.0",
+                "target": "x25519_dalek"
+              },
+              {
+                "alias": "yoke_0_8_4",
+                "id": "yoke 0.8.4",
+                "target": "yoke"
+              },
+              {
+                "alias": "zerocopy_0_8_59",
+                "id": "zerocopy 0.8.59",
+                "target": "zerocopy"
+              },
+              {
+                "alias": "zerofrom_0_1_8",
+                "id": "zerofrom 0.1.8",
+                "target": "zerofrom"
+              },
+              {
+                "alias": "zeroize_1_9_0",
+                "id": "zeroize 1.9.0",
+                "target": "zeroize"
+              },
+              {
+                "alias": "zerotrie_0_2_5",
+                "id": "zerotrie 0.2.5",
+                "target": "zerotrie"
+              },
+              {
+                "alias": "zerovec_0_11_9",
+                "id": "zerovec 0.11.9",
+                "target": "zerovec"
+              },
+              {
+                "alias": "zmij_1_0_23",
+                "id": "zmij 1.0.23",
+                "target": "zmij"
+              },
+              {
+                "alias": "zstd_0_14_5",
+                "id": "zstd 0.14.5",
+                "target": "zstd"
+              },
+              {
+                "alias": "zstd_safe_8_4_0",
+                "id": "zstd-safe 8.4.0",
+                "target": "zstd_safe"
+              },
+              {
+                "alias": "zstd_sys_2_2_0_zstd_1_6_0",
+                "id": "zstd-sys 2.2.0+zstd.1.6.0",
+                "target": "zstd_sys"
+              }
+            ],
+            "x86_64-pc-windows-msvc": [
+              {
+                "alias": "aead_0_6_1",
+                "id": "aead 0.6.1",
+                "target": "aead"
+              },
+              {
+                "alias": "aho_corasick_1_1_5",
+                "id": "aho-corasick 1.1.5",
+                "target": "aho_corasick"
+              },
+              {
+                "alias": "argon2_0_6_0",
+                "id": "argon2 0.6.0",
+                "target": "argon2"
+              },
+              {
+                "alias": "async_io_2_6_0",
+                "id": "async-io 2.6.0",
+                "target": "async_io"
+              },
+              {
+                "alias": "atomic_waker_1_1_2",
+                "id": "atomic-waker 1.1.2",
+                "target": "atomic_waker"
+              },
+              {
+                "alias": "autocfg_1_5_1",
+                "id": "autocfg 1.5.1",
+                "target": "autocfg"
+              },
+              {
+                "alias": "aws_lc_rs_1_18_1",
+                "id": "aws-lc-rs 1.18.1",
+                "target": "aws_lc_rs"
+              },
+              {
+                "alias": "aws_lc_sys_0_45_0",
+                "id": "aws-lc-sys 0.45.0",
+                "target": "aws_lc_sys"
+              },
+              {
+                "alias": "axum_0_8_9",
+                "id": "axum 0.8.9",
+                "target": "axum"
+              },
+              {
+                "alias": "axum_core_0_5_6",
+                "id": "axum-core 0.5.6",
+                "target": "axum_core"
+              },
+              {
+                "alias": "base64_0_22_1",
+                "id": "base64 0.22.1",
+                "target": "base64"
+              },
+              {
+                "alias": "base64_0_23_1",
+                "id": "base64 0.23.1",
+                "target": "base64"
+              },
+              {
+                "alias": "base64ct_1_8_3",
+                "id": "base64ct 1.8.3",
+                "target": "base64ct"
+              },
+              {
+                "alias": "bindgen_0_73_2",
+                "id": "bindgen 0.73.2",
+                "target": "bindgen"
+              },
+              {
+                "alias": "bitflags_2_13_2",
+                "id": "bitflags 2.13.2",
+                "target": "bitflags"
+              },
+              {
+                "alias": "blake2_0_11_0",
+                "id": "blake2 0.11.0",
+                "target": "blake2"
+              },
+              {
+                "alias": "block_buffer_0_10_4",
+                "id": "block-buffer 0.10.4",
+                "target": "block_buffer"
+              },
+              {
+                "alias": "block_buffer_0_12_1",
+                "id": "block-buffer 0.12.1",
+                "target": "block_buffer"
+              },
+              {
+                "alias": "bumpalo_3_20_3",
+                "id": "bumpalo 3.20.3",
+                "target": "bumpalo"
+              },
+              {
+                "alias": "byteorder_1_5_0",
+                "id": "byteorder 1.5.0",
+                "target": "byteorder"
+              },
+              {
+                "alias": "bytes_1_12_1",
+                "id": "bytes 1.12.1",
+                "target": "bytes"
+              },
+              {
+                "alias": "cc_1_6_0",
+                "id": "cc 1.6.0",
+                "target": "cc"
+              },
+              {
+                "alias": "cexpr_0_6_0",
+                "id": "cexpr 0.6.0",
+                "target": "cexpr"
+              },
+              {
+                "alias": "cfg_if_1_0_5",
+                "id": "cfg-if 1.0.5",
+                "target": "cfg_if"
+              },
+              {
+                "alias": "chacha20_0_10_2",
+                "id": "chacha20 0.10.2",
+                "target": "chacha20"
+              },
+              {
+                "alias": "chacha20poly1305_0_11_0",
+                "id": "chacha20poly1305 0.11.0",
+                "target": "chacha20poly1305"
+              },
+              {
+                "alias": "chrono_0_4_45",
+                "id": "chrono 0.4.45",
+                "target": "chrono"
+              },
+              {
+                "alias": "cipher_0_5_2",
+                "id": "cipher 0.5.2",
+                "target": "cipher"
+              },
+              {
+                "alias": "clang_sys_1_9_1",
+                "id": "clang-sys 1.9.1",
+                "target": "clang_sys"
+              },
+              {
+                "alias": "cmake_0_1_58",
+                "id": "cmake 0.1.58",
+                "target": "cmake"
+              },
+              {
+                "alias": "cmov_0_5_4",
+                "id": "cmov 0.5.4",
+                "target": "cmov"
+              },
+              {
+                "alias": "cpufeatures_0_2_17",
+                "id": "cpufeatures 0.2.17",
+                "target": "cpufeatures"
+              },
+              {
+                "alias": "cpufeatures_0_3_1",
+                "id": "cpufeatures 0.3.1",
+                "target": "cpufeatures"
+              },
+              {
+                "alias": "crc_fast_1_10_0",
+                "id": "crc-fast 1.10.0",
+                "target": "crc_fast"
+              },
+              {
+                "alias": "crossbeam_utils_0_8_23",
+                "id": "crossbeam-utils 0.8.23",
+                "target": "crossbeam_utils"
+              },
+              {
+                "alias": "crypto_common_0_1_7",
+                "id": "crypto-common 0.1.7",
+                "target": "crypto_common"
+              },
+              {
+                "alias": "crypto_common_0_2_2",
+                "id": "crypto-common 0.2.2",
+                "target": "crypto_common"
+              },
+              {
+                "alias": "ctutils_0_4_8",
+                "id": "ctutils 0.4.8",
+                "target": "ctutils"
+              },
+              {
+                "alias": "curve25519_dalek_5_1_0",
+                "id": "curve25519-dalek 5.1.0",
+                "target": "curve25519_dalek"
+              },
+              {
+                "alias": "deranged_0_5_8",
+                "id": "deranged 0.5.8",
+                "target": "deranged"
+              },
+              {
+                "alias": "digest_0_10_7",
+                "id": "digest 0.10.7",
+                "target": "digest"
+              },
+              {
+                "alias": "digest_0_11_3",
+                "id": "digest 0.11.3",
+                "target": "digest"
+              },
+              {
+                "alias": "dunce_1_0_5",
+                "id": "dunce 1.0.5",
+                "target": "dunce"
+              },
+              {
+                "alias": "ed25519_3_0_0",
+                "id": "ed25519 3.0.0",
+                "target": "ed25519"
+              },
+              {
+                "alias": "ed25519_dalek_3_0_0",
+                "id": "ed25519-dalek 3.0.0",
+                "target": "ed25519_dalek"
+              },
+              {
+                "alias": "endi_1_1_1",
+                "id": "endi 1.1.1",
+                "target": "endi"
+              },
+              {
+                "alias": "enumflags2_0_7_12",
+                "id": "enumflags2 0.7.12",
+                "target": "enumflags2"
+              },
+              {
+                "alias": "equivalent_1_0_2",
+                "id": "equivalent 1.0.2",
+                "target": "equivalent"
+              },
+              {
+                "alias": "fallible_iterator_0_3_0",
+                "id": "fallible-iterator 0.3.0",
+                "target": "fallible_iterator"
+              },
+              {
+                "alias": "fallible_streaming_iterator_0_1_9",
+                "id": "fallible-streaming-iterator 0.1.9",
+                "target": "fallible_streaming_iterator"
+              },
+              {
+                "alias": "fastrand_2_5_0",
+                "id": "fastrand 2.5.0",
+                "target": "fastrand"
+              },
+              {
+                "alias": "find_msvc_tools_0_1_14",
+                "id": "find-msvc-tools 0.1.14",
+                "target": "find_msvc_tools"
+              },
+              {
+                "alias": "foldhash_0_2_0",
+                "id": "foldhash 0.2.0",
+                "target": "foldhash"
+              },
+              {
+                "alias": "form_urlencoded_1_2_3",
+                "id": "form_urlencoded 1.2.3",
+                "target": "form_urlencoded"
+              },
+              {
+                "alias": "fs_extra_1_3_0",
+                "id": "fs_extra 1.3.0",
+                "target": "fs_extra"
+              },
+              {
+                "alias": "futures_channel_0_3_34",
+                "id": "futures-channel 0.3.34",
+                "target": "futures_channel"
+              },
+              {
+                "alias": "futures_core_0_3_34",
+                "id": "futures-core 0.3.34",
+                "target": "futures_core"
+              },
+              {
+                "alias": "futures_io_0_3_34",
+                "id": "futures-io 0.3.34",
+                "target": "futures_io"
+              },
+              {
+                "alias": "futures_lite_2_6_1",
+                "id": "futures-lite 2.6.1",
+                "target": "futures_lite"
+              },
+              {
+                "alias": "futures_task_0_3_34",
+                "id": "futures-task 0.3.34",
+                "target": "futures_task"
+              },
+              {
+                "alias": "futures_util_0_3_34",
+                "id": "futures-util 0.3.34",
+                "target": "futures_util"
+              },
+              {
+                "alias": "generic_array_0_14_7",
+                "id": "generic-array 0.14.7",
+                "target": "generic_array"
+              },
+              {
+                "alias": "getrandom_0_2_17",
+                "id": "getrandom 0.2.17",
+                "target": "getrandom"
+              },
+              {
+                "alias": "getrandom_0_4_3",
+                "id": "getrandom 0.4.3",
+                "target": "getrandom"
+              },
+              {
+                "alias": "glob_0_3_4",
+                "id": "glob 0.3.4",
+                "target": "glob"
+              },
+              {
+                "alias": "hashbrown_0_17_1",
+                "id": "hashbrown 0.17.1",
+                "target": "hashbrown"
+              },
+              {
+                "alias": "hashlink_0_12_2",
+                "id": "hashlink 0.12.2",
+                "target": "hashlink"
+              },
+              {
+                "alias": "hex_0_4_3",
+                "id": "hex 0.4.3",
+                "target": "hex"
+              },
+              {
+                "alias": "hkdf_0_13_0",
+                "id": "hkdf 0.13.0",
+                "target": "hkdf"
+              },
+              {
+                "alias": "hmac_0_13_0",
+                "id": "hmac 0.13.0",
+                "target": "hmac"
+              },
+              {
+                "alias": "http_1_5_0",
+                "id": "http 1.5.0",
+                "target": "http"
+              },
+              {
+                "alias": "http_body_1_1_0",
+                "id": "http-body 1.1.0",
+                "target": "http_body"
+              },
+              {
+                "alias": "http_body_util_0_1_5",
+                "id": "http-body-util 0.1.5",
+                "target": "http_body_util"
+              },
+              {
+                "alias": "httparse_1_10_1",
+                "id": "httparse 1.10.1",
+                "target": "httparse"
+              },
+              {
+                "alias": "httpdate_1_0_4",
+                "id": "httpdate 1.0.4",
+                "target": "httpdate"
+              },
+              {
+                "alias": "hybrid_array_0_4_15",
+                "id": "hybrid-array 0.4.15",
+                "target": "hybrid_array"
+              },
+              {
+                "alias": "hyper_1_11_1",
+                "id": "hyper 1.11.1",
+                "target": "hyper"
+              },
+              {
+                "alias": "hyper_rustls_0_27_10",
+                "id": "hyper-rustls 0.27.10",
+                "target": "hyper_rustls"
+              },
+              {
+                "alias": "hyper_util_0_1_21",
+                "id": "hyper-util 0.1.21",
+                "target": "hyper_util"
+              },
+              {
+                "alias": "icu_casemap_2_4_0",
+                "id": "icu_casemap 2.4.0",
+                "target": "icu_casemap"
+              },
+              {
+                "alias": "icu_casemap_data_2_4_0",
+                "id": "icu_casemap_data 2.4.0",
+                "target": "icu_casemap_data"
+              },
+              {
+                "alias": "icu_collections_2_4_0",
+                "id": "icu_collections 2.4.0",
+                "target": "icu_collections"
+              },
+              {
+                "alias": "icu_locale_core_2_4_0",
+                "id": "icu_locale_core 2.4.0",
+                "target": "icu_locale_core"
+              },
+              {
+                "alias": "icu_locale_fallback_2_4_0",
+                "id": "icu_locale_fallback 2.4.0",
+                "target": "icu_locale_fallback"
+              },
+              {
+                "alias": "icu_locale_fallback_data_2_4_0",
+                "id": "icu_locale_fallback_data 2.4.0",
+                "target": "icu_locale_fallback_data"
+              },
+              {
+                "alias": "icu_normalizer_2_4_0",
+                "id": "icu_normalizer 2.4.0",
+                "target": "icu_normalizer"
+              },
+              {
+                "alias": "icu_normalizer_data_2_4_0",
+                "id": "icu_normalizer_data 2.4.0",
+                "target": "icu_normalizer_data"
+              },
+              {
+                "alias": "icu_properties_2_4_0",
+                "id": "icu_properties 2.4.0",
+                "target": "icu_properties"
+              },
+              {
+                "alias": "icu_properties_data_2_4_0",
+                "id": "icu_properties_data 2.4.0",
+                "target": "icu_properties_data"
+              },
+              {
+                "alias": "icu_provider_2_4_0",
+                "id": "icu_provider 2.4.0",
+                "target": "icu_provider"
+              },
+              {
+                "alias": "icu_segmenter_2_4_0",
+                "id": "icu_segmenter 2.4.0",
+                "target": "icu_segmenter"
+              },
+              {
+                "alias": "icu_segmenter_data_2_4_0",
+                "id": "icu_segmenter_data 2.4.0",
+                "target": "icu_segmenter_data"
+              },
+              {
+                "alias": "idna_1_1_0",
+                "id": "idna 1.1.0",
+                "target": "idna"
+              },
+              {
+                "alias": "idna_adapter_1_2_2",
+                "id": "idna_adapter 1.2.2",
+                "target": "idna_adapter"
+              },
+              {
+                "alias": "indexmap_2_14_2",
+                "id": "indexmap 2.14.2",
+                "target": "indexmap"
+              },
+              {
+                "alias": "inout_0_2_2",
+                "id": "inout 0.2.2",
+                "target": "inout"
+              },
+              {
+                "alias": "ipnet_2_12_2",
+                "id": "ipnet 2.12.2",
+                "target": "ipnet"
+              },
+              {
+                "alias": "itoa_1_0_18",
+                "id": "itoa 1.0.18",
+                "target": "itoa"
+              },
+              {
+                "alias": "jni_0_22_4",
+                "id": "jni 0.22.4",
+                "target": "jni"
+              },
+              {
+                "alias": "jni_sys_0_3_1",
+                "id": "jni-sys 0.3.1",
+                "target": "jni_sys"
+              },
+              {
+                "alias": "jobserver_0_1_35",
+                "id": "jobserver 0.1.35",
+                "target": "jobserver"
+              },
+              {
+                "alias": "keyring_core_1_0_0",
+                "id": "keyring-core 1.0.0",
+                "target": "keyring_core"
+              },
+              {
+                "alias": "lazy_static_1_5_1",
+                "id": "lazy_static 1.5.1",
+                "target": "lazy_static"
+              },
+              {
+                "alias": "libc_0_2_190",
+                "id": "libc 0.2.190",
+                "target": "libc"
+              },
+              {
+                "alias": "libloading_0_8_9",
+                "id": "libloading 0.8.9",
+                "target": "libloading"
+              },
+              {
+                "alias": "libsqlite3_sys_0_40_0",
+                "id": "libsqlite3-sys 0.40.0",
+                "target": "libsqlite3_sys"
+              },
+              {
+                "alias": "litemap_0_8_3",
+                "id": "litemap 0.8.3",
+                "target": "litemap"
+              },
+              {
+                "alias": "log_0_4_34",
+                "id": "log 0.4.34",
+                "target": "log"
+              },
+              {
+                "alias": "matchers_0_2_0",
+                "id": "matchers 0.2.0",
+                "target": "matchers"
+              },
+              {
+                "alias": "matchit_0_8_4",
+                "id": "matchit 0.8.4",
+                "target": "matchit"
+              },
+              {
+                "alias": "memchr_2_8_3",
+                "id": "memchr 2.8.3",
+                "target": "memchr"
+              },
+              {
+                "alias": "mime_0_3_17",
+                "id": "mime 0.3.17",
+                "target": "mime"
+              },
+              {
+                "alias": "minimal_lexical_0_2_1",
+                "id": "minimal-lexical 0.2.1",
+                "target": "minimal_lexical"
+              },
+              {
+                "alias": "mio_1_2_4",
+                "id": "mio 1.2.4",
+                "target": "mio"
+              },
+              {
+                "alias": "nom_7_1_3",
+                "id": "nom 7.1.3",
+                "target": "nom"
+              },
+              {
+                "alias": "num_conv_0_2_2",
+                "id": "num-conv 0.2.2",
+                "target": "num_conv"
+              },
+              {
+                "alias": "num_traits_0_2_19",
+                "id": "num-traits 0.2.19",
+                "target": "num_traits"
+              },
+              {
+                "alias": "oauth2_5_0_0",
+                "id": "oauth2 5.0.0",
+                "target": "oauth2"
+              },
+              {
+                "alias": "objc2_0_6_5",
+                "id": "objc2 0.6.5",
+                "target": "objc2"
+              },
+              {
+                "alias": "once_cell_1_21_4",
+                "id": "once_cell 1.21.4",
+                "target": "once_cell"
+              },
+              {
+                "alias": "open_5_4_4",
+                "id": "open 5.4.4",
+                "target": "open"
+              },
+              {
+                "alias": "parking_2_2_1",
+                "id": "parking 2.2.1",
+                "target": "parking"
+              },
+              {
+                "alias": "percent_encoding_2_3_2",
+                "id": "percent-encoding 2.3.2",
+                "target": "percent_encoding"
+              },
+              {
+                "alias": "pin_project_lite_0_2_19",
+                "id": "pin-project-lite 0.2.19",
+                "target": "pin_project_lite"
+              },
+              {
+                "alias": "pkg_config_0_3_34",
+                "id": "pkg-config 0.3.34",
+                "target": "pkg_config"
+              },
+              {
+                "alias": "poly1305_0_9_1",
+                "id": "poly1305 0.9.1",
+                "target": "poly1305"
+              },
+              {
+                "alias": "potential_utf_0_1_6",
+                "id": "potential_utf 0.1.6",
+                "target": "potential_utf"
+              },
+              {
+                "alias": "powerfmt_0_2_1",
+                "id": "powerfmt 0.2.1",
+                "target": "powerfmt"
+              },
+              {
+                "alias": "ppv_lite86_0_2_21",
+                "id": "ppv-lite86 0.2.21",
+                "target": "ppv_lite86"
+              },
+              {
+                "alias": "proc_macro_crate_3_5_0",
+                "id": "proc-macro-crate 3.5.0",
+                "target": "proc_macro_crate"
+              },
+              {
+                "alias": "proc_macro2_1_0_107",
+                "id": "proc-macro2 1.0.107",
+                "target": "proc_macro2"
+              },
+              {
+                "alias": "quote_1_0_47",
+                "id": "quote 1.0.47",
+                "target": "quote"
+              },
+              {
+                "alias": "rand_0_8_8",
+                "id": "rand 0.8.8",
+                "target": "rand"
+              },
+              {
+                "alias": "rand_chacha_0_3_1",
+                "id": "rand_chacha 0.3.1",
+                "target": "rand_chacha"
+              },
+              {
+                "alias": "rand_core_0_6_4",
+                "id": "rand_core 0.6.4",
+                "target": "rand_core"
+              },
+              {
+                "alias": "rand_core_0_10_1",
+                "id": "rand_core 0.10.1",
+                "target": "rand_core"
+              },
+              {
+                "alias": "regex_1_13_1",
+                "id": "regex 1.13.1",
+                "target": "regex"
+              },
+              {
+                "alias": "regex_automata_0_4_18",
+                "id": "regex-automata 0.4.18",
+                "target": "regex_automata"
+              },
+              {
+                "alias": "regex_syntax_0_8_11",
+                "id": "regex-syntax 0.8.11",
+                "target": "regex_syntax"
+              },
+              {
+                "alias": "reqwest_0_13_5",
+                "id": "reqwest 0.13.5",
+                "target": "reqwest"
+              },
+              {
+                "alias": "roxmltree_0_21_3",
+                "id": "roxmltree 0.21.3",
+                "target": "roxmltree"
+              },
+              {
+                "alias": "rusqlite_0_42_0",
+                "id": "rusqlite 0.42.0",
+                "target": "rusqlite"
+              },
+              {
+                "alias": "rustc_hash_2_1_3",
+                "id": "rustc-hash 2.1.3",
+                "target": "rustc_hash"
+              },
+              {
+                "alias": "rustc_version_0_4_1",
+                "id": "rustc_version 0.4.1",
+                "target": "rustc_version"
+              },
+              {
+                "alias": "rustix_1_1_6",
+                "id": "rustix 1.1.6",
+                "target": "rustix"
+              },
+              {
+                "alias": "rustls_0_23_46",
+                "id": "rustls 0.23.46",
+                "target": "rustls"
+              },
+              {
+                "alias": "rustls_pki_types_1_15_1",
+                "id": "rustls-pki-types 1.15.1",
+                "target": "rustls_pki_types"
+              },
+              {
+                "alias": "rustls_platform_verifier_0_7_1",
+                "id": "rustls-platform-verifier 0.7.1",
+                "target": "rustls_platform_verifier"
+              },
+              {
+                "alias": "rustls_webpki_0_103_16",
+                "id": "rustls-webpki 0.103.16",
+                "target": "webpki"
+              },
+              {
+                "alias": "ryu_1_0_23",
+                "id": "ryu 1.0.23",
+                "target": "ryu"
+              },
+              {
+                "alias": "same_file_1_0_6",
+                "id": "same-file 1.0.6",
+                "target": "same_file"
+              },
+              {
+                "alias": "semver_1_0_28",
+                "id": "semver 1.0.28",
+                "target": "semver"
+              },
+              {
+                "alias": "serde_1_0_230",
+                "id": "serde 1.0.230",
+                "target": "serde"
+              },
+              {
+                "alias": "serde_core_1_0_230",
+                "id": "serde_core 1.0.230",
+                "target": "serde_core"
+              },
+              {
+                "alias": "serde_json_1_0_157",
+                "id": "serde_json 1.0.157",
+                "target": "serde_json"
+              },
+              {
+                "alias": "serde_path_to_error_0_1_20",
+                "id": "serde_path_to_error 0.1.20",
+                "target": "serde_path_to_error"
+              },
+              {
+                "alias": "serde_spanned_1_1_1",
+                "id": "serde_spanned 1.1.1",
+                "target": "serde_spanned"
+              },
+              {
+                "alias": "serde_urlencoded_0_7_1",
+                "id": "serde_urlencoded 0.7.1",
+                "target": "serde_urlencoded"
+              },
+              {
+                "alias": "sha1_0_11_0",
+                "id": "sha1 0.11.0",
+                "target": "sha1"
+              },
+              {
+                "alias": "sha2_0_10_9",
+                "id": "sha2 0.10.9",
+                "target": "sha2"
+              },
+              {
+                "alias": "sha2_0_11_0",
+                "id": "sha2 0.11.0",
+                "target": "sha2"
+              },
+              {
+                "alias": "sharded_slab_0_1_7",
+                "id": "sharded-slab 0.1.7",
+                "target": "sharded_slab"
+              },
+              {
+                "alias": "shlex_2_0_1",
+                "id": "shlex 2.0.1",
+                "target": "shlex"
+              },
+              {
+                "alias": "signature_3_0_0",
+                "id": "signature 3.0.0",
+                "target": "signature"
+              },
+              {
+                "alias": "simd_cesu8_1_2_0",
+                "id": "simd_cesu8 1.2.0",
+                "target": "simd_cesu8"
+              },
+              {
+                "alias": "simdutf8_0_1_5",
+                "id": "simdutf8 0.1.5",
+                "target": "simdutf8"
+              },
+              {
+                "alias": "slab_0_4_12",
+                "id": "slab 0.4.12",
+                "target": "slab"
+              },
+              {
+                "alias": "smallvec_1_16_2",
+                "id": "smallvec 1.16.2",
+                "target": "smallvec"
+              },
+              {
+                "alias": "socket2_0_6_5",
+                "id": "socket2 0.6.5",
+                "target": "socket2"
+              },
+              {
+                "alias": "spin_0_10_1",
+                "id": "spin 0.10.1",
+                "target": "spin"
+              },
+              {
+                "alias": "sqlite3_parser_0_17_0",
+                "id": "sqlite3-parser 0.17.0",
+                "target": "sqlite3_parser"
+              },
+              {
+                "alias": "stable_deref_trait_1_2_1",
+                "id": "stable_deref_trait 1.2.1",
+                "target": "stable_deref_trait"
+              },
+              {
+                "alias": "subtle_2_6_1",
+                "id": "subtle 2.6.1",
+                "target": "subtle"
+              },
+              {
+                "alias": "syn_2_0_119",
+                "id": "syn 2.0.119",
+                "target": "syn"
+              },
+              {
+                "alias": "syn_3_0_6",
+                "id": "syn 3.0.6",
+                "target": "syn"
+              },
+              {
+                "alias": "sync_wrapper_1_0_2",
+                "id": "sync_wrapper 1.0.2",
+                "target": "sync_wrapper"
+              },
+              {
+                "alias": "synstructure_0_14_0",
+                "id": "synstructure 0.14.0",
+                "target": "synstructure"
+              },
+              {
+                "alias": "tempfile_3_27_0",
+                "id": "tempfile 3.27.0",
+                "target": "tempfile"
+              },
+              {
+                "alias": "thiserror_1_0_69",
+                "id": "thiserror 1.0.69",
+                "target": "thiserror"
+              },
+              {
+                "alias": "thiserror_2_0_21",
+                "id": "thiserror 2.0.21",
+                "target": "thiserror"
+              },
+              {
+                "alias": "thread_local_1_1_10",
+                "id": "thread_local 1.1.10",
+                "target": "thread_local"
+              },
+              {
+                "alias": "time_0_3_55",
+                "id": "time 0.3.55",
+                "target": "time"
+              },
+              {
+                "alias": "time_core_0_1_9",
+                "id": "time-core 0.1.9",
+                "target": "time_core"
+              },
+              {
+                "alias": "tinystr_0_8_5",
+                "id": "tinystr 0.8.5",
+                "target": "tinystr"
+              },
+              {
+                "alias": "tokio_1_54_1",
+                "id": "tokio 1.54.1",
+                "target": "tokio"
+              },
+              {
+                "alias": "tokio_rustls_0_26_6",
+                "id": "tokio-rustls 0.26.6",
+                "target": "tokio_rustls"
+              },
+              {
+                "alias": "toml_1_1_6_spec_1_1_0",
+                "id": "toml 1.1.6+spec-1.1.0",
+                "target": "toml"
+              },
+              {
+                "alias": "toml_datetime_1_1_1_spec_1_1_0",
+                "id": "toml_datetime 1.1.1+spec-1.1.0",
+                "target": "toml_datetime"
+              },
+              {
+                "alias": "toml_edit_0_25_15_spec_1_1_0",
+                "id": "toml_edit 0.25.15+spec-1.1.0",
+                "target": "toml_edit"
+              },
+              {
+                "alias": "toml_parser_1_1_3_spec_1_1_0",
+                "id": "toml_parser 1.1.3+spec-1.1.0",
+                "target": "toml_parser"
+              },
+              {
+                "alias": "toml_writer_1_1_2_spec_1_1_0",
+                "id": "toml_writer 1.1.2+spec-1.1.0",
+                "target": "toml_writer"
+              },
+              {
+                "alias": "tower_0_5_3",
+                "id": "tower 0.5.3",
+                "target": "tower"
+              },
+              {
+                "alias": "tower_http_0_6_11",
+                "id": "tower-http 0.6.11",
+                "target": "tower_http"
+              },
+              {
+                "alias": "tower_layer_0_3_3",
+                "id": "tower-layer 0.3.3",
+                "target": "tower_layer"
+              },
+              {
+                "alias": "tower_service_0_3_3",
+                "id": "tower-service 0.3.3",
+                "target": "tower_service"
+              },
+              {
+                "alias": "tracing_0_1_44",
+                "id": "tracing 0.1.44",
+                "target": "tracing"
+              },
+              {
+                "alias": "tracing_core_0_1_36",
+                "id": "tracing-core 0.1.36",
+                "target": "tracing_core"
+              },
+              {
+                "alias": "tracing_subscriber_0_3_23",
+                "id": "tracing-subscriber 0.3.23",
+                "target": "tracing_subscriber"
+              },
+              {
+                "alias": "try_lock_0_2_5",
+                "id": "try-lock 0.2.5",
+                "target": "try_lock"
+              },
+              {
+                "alias": "typenum_1_20_1",
+                "id": "typenum 1.20.1",
+                "target": "typenum"
+              },
+              {
+                "alias": "unicode_ident_1_0_26",
+                "id": "unicode-ident 1.0.26",
+                "target": "unicode_ident"
+              },
+              {
+                "alias": "universal_hash_0_6_1",
+                "id": "universal-hash 0.6.1",
+                "target": "universal_hash"
+              },
+              {
+                "alias": "untrusted_0_9_0",
+                "id": "untrusted 0.9.0",
+                "target": "untrusted"
+              },
+              {
+                "alias": "url_2_5_9",
+                "id": "url 2.5.9",
+                "target": "url"
+              },
+              {
+                "alias": "utf8_iter_1_0_4",
+                "id": "utf8_iter 1.0.4",
+                "target": "utf8_iter"
+              },
+              {
+                "alias": "uuid_1_27_0",
+                "id": "uuid 1.27.0",
+                "target": "uuid"
+              },
+              {
+                "alias": "vcpkg_0_2_15",
+                "id": "vcpkg 0.2.15",
+                "target": "vcpkg"
+              },
+              {
+                "alias": "version_check_0_9_5",
+                "id": "version_check 0.9.5",
+                "target": "version_check"
+              },
+              {
+                "alias": "walkdir_2_5_0",
+                "id": "walkdir 2.5.0",
+                "target": "walkdir"
+              },
+              {
+                "alias": "want_0_3_1",
+                "id": "want 0.3.1",
+                "target": "want"
+              },
+              {
+                "alias": "windows_0_62_2",
+                "id": "windows 0.62.2",
+                "target": "windows"
+              },
+              {
+                "alias": "windows_collections_0_3_2",
+                "id": "windows-collections 0.3.2",
+                "target": "windows_collections"
+              },
+              {
+                "alias": "windows_core_0_62_2",
+                "id": "windows-core 0.62.2",
+                "target": "windows_core"
+              },
+              {
+                "alias": "windows_future_0_3_2",
+                "id": "windows-future 0.3.2",
+                "target": "windows_future"
+              },
+              {
+                "alias": "windows_link_0_2_1",
+                "id": "windows-link 0.2.1",
+                "target": "windows_link"
+              },
+              {
+                "alias": "windows_native_keyring_store_1_1_0",
+                "id": "windows-native-keyring-store 1.1.0",
+                "target": "windows_native_keyring_store"
+              },
+              {
+                "alias": "windows_numerics_0_3_1",
+                "id": "windows-numerics 0.3.1",
+                "target": "windows_numerics"
+              },
+              {
+                "alias": "windows_result_0_4_1",
+                "id": "windows-result 0.4.1",
+                "target": "windows_result"
+              },
+              {
+                "alias": "windows_strings_0_5_1",
+                "id": "windows-strings 0.5.1",
+                "target": "windows_strings"
+              },
+              {
+                "alias": "windows_sys_0_61_2",
+                "id": "windows-sys 0.61.2",
+                "target": "windows_sys"
+              },
+              {
+                "alias": "windows_threading_0_2_1",
+                "id": "windows-threading 0.2.1",
+                "target": "windows_threading"
               },
               {
                 "alias": "winnow_1_0_4",
@@ -4506,6 +6974,16 @@
                 "target": "itoa"
               },
               {
+                "alias": "jni_0_22_4",
+                "id": "jni 0.22.4",
+                "target": "jni"
+              },
+              {
+                "alias": "jni_sys_0_3_1",
+                "id": "jni-sys 0.3.1",
+                "target": "jni_sys"
+              },
+              {
                 "alias": "jobserver_0_1_35",
                 "id": "jobserver 0.1.35",
                 "target": "jobserver"
@@ -4816,6 +7294,11 @@
                 "target": "ryu"
               },
               {
+                "alias": "same_file_1_0_6",
+                "id": "same-file 1.0.6",
+                "target": "same_file"
+              },
+              {
                 "alias": "secret_service_5_2_0",
                 "id": "secret-service 5.2.0",
                 "target": "secret_service"
@@ -4889,6 +7372,16 @@
                 "alias": "signature_3_0_0",
                 "id": "signature 3.0.0",
                 "target": "signature"
+              },
+              {
+                "alias": "simd_cesu8_1_2_0",
+                "id": "simd_cesu8 1.2.0",
+                "target": "simd_cesu8"
+              },
+              {
+                "alias": "simdutf8_0_1_5",
+                "id": "simdutf8 0.1.5",
+                "target": "simdutf8"
               },
               {
                 "alias": "slab_0_4_12",
@@ -5101,6 +7594,11 @@
                 "target": "version_check"
               },
               {
+                "alias": "walkdir_2_5_0",
+                "id": "walkdir 2.5.0",
+                "target": "walkdir"
+              },
+              {
                 "alias": "want_0_3_1",
                 "id": "want 0.3.1",
                 "target": "want"
@@ -5239,6 +7737,16 @@
                 "target": "futures_macro"
               },
               {
+                "alias": "jni_macros_0_22_4",
+                "id": "jni-macros 0.22.4",
+                "target": "jni_macros"
+              },
+              {
+                "alias": "jni_sys_macros_0_4_1",
+                "id": "jni-sys-macros 0.4.1",
+                "target": "jni_sys_macros"
+              },
+              {
                 "alias": "serde_derive_1_0_230",
                 "id": "serde_derive 1.0.230",
                 "target": "serde_derive"
@@ -5267,6 +7775,123 @@
                 "alias": "tracing_attributes_0_1_31",
                 "id": "tracing-attributes 0.1.31",
                 "target": "tracing_attributes"
+              },
+              {
+                "alias": "windows_implement_0_60_2",
+                "id": "windows-implement 0.60.2",
+                "target": "windows_implement"
+              },
+              {
+                "alias": "windows_interface_0_59_3",
+                "id": "windows-interface 0.59.3",
+                "target": "windows_interface"
+              },
+              {
+                "alias": "yoke_derive_0_8_4",
+                "id": "yoke-derive 0.8.4",
+                "target": "yoke_derive"
+              },
+              {
+                "alias": "zbus_macros_5_19_0",
+                "id": "zbus_macros 5.19.0",
+                "target": "zbus_macros"
+              },
+              {
+                "alias": "zerofrom_derive_0_1_8",
+                "id": "zerofrom-derive 0.1.8",
+                "target": "zerofrom_derive"
+              },
+              {
+                "alias": "zerovec_derive_0_11_7",
+                "id": "zerovec-derive 0.11.7",
+                "target": "zerovec_derive"
+              },
+              {
+                "alias": "zvariant_derive_5_15_0",
+                "id": "zvariant_derive 5.15.0",
+                "target": "zvariant_derive"
+              }
+            ],
+            "x86_64-pc-windows-msvc": [
+              {
+                "alias": "async_recursion_1_2_0",
+                "id": "async-recursion 1.2.0",
+                "target": "async_recursion"
+              },
+              {
+                "alias": "async_trait_0_1_92",
+                "id": "async-trait 0.1.92",
+                "target": "async_trait"
+              },
+              {
+                "alias": "curve25519_dalek_derive_0_1_1",
+                "id": "curve25519-dalek-derive 0.1.1",
+                "target": "curve25519_dalek_derive"
+              },
+              {
+                "alias": "displaydoc_0_2_7",
+                "id": "displaydoc 0.2.7",
+                "target": "displaydoc"
+              },
+              {
+                "alias": "enumflags2_derive_0_7_12",
+                "id": "enumflags2_derive 0.7.12",
+                "target": "enumflags2_derive"
+              },
+              {
+                "alias": "futures_macro_0_3_34",
+                "id": "futures-macro 0.3.34",
+                "target": "futures_macro"
+              },
+              {
+                "alias": "jni_macros_0_22_4",
+                "id": "jni-macros 0.22.4",
+                "target": "jni_macros"
+              },
+              {
+                "alias": "jni_sys_macros_0_4_1",
+                "id": "jni-sys-macros 0.4.1",
+                "target": "jni_sys_macros"
+              },
+              {
+                "alias": "serde_derive_1_0_230",
+                "id": "serde_derive 1.0.230",
+                "target": "serde_derive"
+              },
+              {
+                "alias": "serde_repr_0_1_21",
+                "id": "serde_repr 0.1.21",
+                "target": "serde_repr"
+              },
+              {
+                "alias": "thiserror_impl_1_0_69",
+                "id": "thiserror-impl 1.0.69",
+                "target": "thiserror_impl"
+              },
+              {
+                "alias": "thiserror_impl_2_0_21",
+                "id": "thiserror-impl 2.0.21",
+                "target": "thiserror_impl"
+              },
+              {
+                "alias": "tokio_macros_2_7_2",
+                "id": "tokio-macros 2.7.2",
+                "target": "tokio_macros"
+              },
+              {
+                "alias": "tracing_attributes_0_1_31",
+                "id": "tracing-attributes 0.1.31",
+                "target": "tracing_attributes"
+              },
+              {
+                "alias": "windows_implement_0_60_2",
+                "id": "windows-implement 0.60.2",
+                "target": "windows_implement"
+              },
+              {
+                "alias": "windows_interface_0_59_3",
+                "id": "windows-interface 0.59.3",
+                "target": "windows_interface"
               },
               {
                 "alias": "yoke_derive_0_8_4",
@@ -5326,6 +7951,16 @@
                 "target": "futures_macro"
               },
               {
+                "alias": "jni_macros_0_22_4",
+                "id": "jni-macros 0.22.4",
+                "target": "jni_macros"
+              },
+              {
+                "alias": "jni_sys_macros_0_4_1",
+                "id": "jni-sys-macros 0.4.1",
+                "target": "jni_sys_macros"
+              },
+              {
                 "alias": "serde_derive_1_0_230",
                 "id": "serde_derive 1.0.230",
                 "target": "serde_derive"
@@ -5354,6 +7989,16 @@
                 "alias": "tracing_attributes_0_1_31",
                 "id": "tracing-attributes 0.1.31",
                 "target": "tracing_attributes"
+              },
+              {
+                "alias": "windows_implement_0_60_2",
+                "id": "windows-implement 0.60.2",
+                "target": "windows_implement"
+              },
+              {
+                "alias": "windows_interface_0_59_3",
+                "id": "windows-interface 0.59.3",
+                "target": "windows_interface"
               },
               {
                 "alias": "yoke_derive_0_8_4",
@@ -7042,6 +9687,14 @@
         "use_cc_toolchain": 0
       },
       "common_attrs": {
+        "crate_features": {
+          "common": [],
+          "selects": {
+            "x86_64-pc-windows-msvc": [
+              "std"
+            ]
+          }
+        },
         "deps": {
           "common": [
             {
@@ -9011,6 +11664,74 @@
       ],
       "version": "1.0.18"
     },
+    "jni 0.21.1": {
+      "common_attrs": {
+        "crate_features": [
+          "default"
+        ],
+        "deps": {
+          "common": [
+            {
+              "id": "cesu8 1.1.0",
+              "target": "cesu8"
+            },
+            {
+              "id": "cfg-if 1.0.5",
+              "target": "cfg_if"
+            },
+            {
+              "id": "combine 4.6.8",
+              "target": "combine"
+            },
+            {
+              "id": "jni-sys 0.3.1",
+              "target": "jni_sys"
+            },
+            {
+              "id": "log 0.4.34",
+              "target": "log"
+            },
+            {
+              "id": "thiserror 1.0.69",
+              "target": "thiserror"
+            }
+          ],
+          "selects": {
+            "cfg(windows)": [
+              {
+                "id": "windows-sys 0.45.0",
+                "target": "windows_sys"
+              }
+            ]
+          }
+        },
+        "edition": "2018"
+      },
+      "library_target_name": "jni",
+      "license": "MIT/Apache-2.0",
+      "license_file": "LICENSE-APACHE",
+      "license_ids": [
+        "Apache-2.0",
+        "MIT"
+      ],
+      "name": "jni",
+      "package_url": "https://github.com/jni-rs/jni-rs",
+      "repository": {
+        "Http": {
+          "sha256": "1a87aa2bb7d2af34197c04845522473242e1aa17c12f4935d5856491a7fb8c97",
+          "url": "https://static.crates.io/crates/jni/0.21.1/download"
+        }
+      },
+      "targets": [
+        {
+          "Library": {
+            "crate_name": "jni",
+            "crate_root": "src/lib.rs"
+          }
+        }
+      ],
+      "version": "0.21.1"
+    },
     "jni 0.22.4": {
       "build_script_attrs": {
         "deps": [
@@ -9018,7 +11739,8 @@
             "id": "walkdir 2.5.0",
             "target": "walkdir"
           }
-        ]
+        ],
+        "use_cc_toolchain": 0
       },
       "common_attrs": {
         "deps": {
@@ -9105,7 +11827,8 @@
             "id": "rustc_version 0.4.1",
             "target": "rustc_version"
           }
-        ]
+        ],
+        "use_cc_toolchain": 0
       },
       "common_attrs": {
         "deps": [
@@ -9160,6 +11883,57 @@
         }
       ],
       "version": "0.22.4"
+    },
+    "jni-sys 0.3.1": {
+      "build_script_attrs": {
+        "use_cc_toolchain": 0
+      },
+      "common_attrs": {
+        "crate_features": [
+          "default"
+        ],
+        "deps": [
+          {
+            "alias": "jni_sys_04",
+            "id": "jni-sys 0.4.1",
+            "target": "jni_sys"
+          }
+        ],
+        "edition": "2021",
+        "extra_deps": [
+          ":build_script_build"
+        ]
+      },
+      "library_target_name": "jni_sys",
+      "license": "MIT OR Apache-2.0",
+      "license_file": "LICENSE-APACHE",
+      "license_ids": [
+        "Apache-2.0",
+        "MIT"
+      ],
+      "name": "jni-sys",
+      "package_url": "https://github.com/jni-rs/jni-sys",
+      "repository": {
+        "Http": {
+          "sha256": "41a652e1f9b6e0275df1f15b32661cf0d4b78d4d87ddec5e0c3c20f097433258",
+          "url": "https://static.crates.io/crates/jni-sys/0.3.1/download"
+        }
+      },
+      "targets": [
+        {
+          "Library": {
+            "crate_name": "jni_sys",
+            "crate_root": "src/lib.rs"
+          }
+        },
+        {
+          "BuildScript": {
+            "crate_name": "build_script_build",
+            "crate_root": "build.rs"
+          }
+        }
+      ],
+      "version": "0.3.1"
     },
     "jni-sys 0.4.1": {
       "common_attrs": {
@@ -9484,6 +12258,9 @@
               "BINDGEN_EXTRA_CLANG_ARGS": "-isysroot /Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk",
               "LIBCLANG_PATH": "/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/lib"
             },
+            "aarch64-linux-android": {
+              "LIBCLANG_PATH": "$${pwd}/external/toolchains_llvm++llvm+llvm_linux_x86_64_llvm/lib"
+            },
             "x86_64-unknown-linux-gnu": {
               "BINDGEN_EXTRA_CLANG_ARGS": "--target=x86_64-unknown-linux-gnu --sysroot=$${pwd}/external/+http_archive+linux_x86_64_sysroot -resource-dir $${pwd}/external/toolchains_llvm++llvm+llvm_linux_x86_64_llvm/lib/clang/22",
               "LIBCLANG_PATH": "$${pwd}/external/toolchains_llvm++llvm+llvm_linux_x86_64_llvm/lib"
@@ -9493,6 +12270,11 @@
         "data": {
           "common": [],
           "selects": {
+            "aarch64-linux-android": [
+              "@@toolchains_llvm++llvm+llvm_linux_x86_64_llvm//:include",
+              "@@toolchains_llvm++llvm+llvm_linux_x86_64_llvm//:libclang",
+              "@@toolchains_llvm++llvm+llvm_linux_x86_64_llvm//:runtime_shared_libraries"
+            ],
             "x86_64-unknown-linux-gnu": [
               "@@+http_archive+linux_x86_64_sysroot//:sysroot",
               "@@toolchains_llvm++llvm+llvm_linux_x86_64_llvm//:include",
@@ -9576,19 +12358,25 @@
     },
     "linux-raw-sys 0.12.1": {
       "common_attrs": {
-        "crate_features": [
-          "auxvec",
-          "elf",
-          "errno",
-          "general",
-          "if_ether",
-          "ioctl",
-          "net",
-          "netlink",
-          "no_std",
-          "prctl",
-          "xdp"
-        ],
+        "crate_features": {
+          "common": [
+            "general",
+            "ioctl",
+            "no_std",
+            "prctl"
+          ],
+          "selects": {
+            "x86_64-unknown-linux-gnu": [
+              "auxvec",
+              "elf",
+              "errno",
+              "if_ether",
+              "net",
+              "netlink",
+              "xdp"
+            ]
+          }
+        },
         "edition": "2021"
       },
       "library_target_name": "linux_raw_sys",
@@ -9967,6 +12755,34 @@
         }
       ],
       "version": "1.2.4"
+    },
+    "ndk-context 0.1.1": {
+      "common_attrs": {
+        "edition": "2021"
+      },
+      "library_target_name": "ndk_context",
+      "license": "MIT OR Apache-2.0",
+      "license_ids": [
+        "Apache-2.0",
+        "MIT"
+      ],
+      "name": "ndk-context",
+      "package_url": "https://github.com/rust-windowing/android-ndk-rs",
+      "repository": {
+        "Http": {
+          "sha256": "27b02d87554356db9e9a873add8782d4ea6e3e58ea071a9adb9a2e8ddb884a8b",
+          "url": "https://static.crates.io/crates/ndk-context/0.1.1/download"
+        }
+      },
+      "targets": [
+        {
+          "Library": {
+            "crate_name": "ndk_context",
+            "crate_root": "src/lib.rs"
+          }
+        }
+      ],
+      "version": "0.1.1"
     },
     "nom 7.1.3": {
       "common_attrs": {
@@ -11673,20 +14489,38 @@
           "std",
           "std_rng"
         ],
-        "deps": [
-          {
-            "id": "libc 0.2.190",
-            "target": "libc"
-          },
-          {
-            "id": "rand_chacha 0.3.1",
-            "target": "rand_chacha"
-          },
-          {
-            "id": "rand_core 0.6.4",
-            "target": "rand_core"
+        "deps": {
+          "common": [
+            {
+              "id": "rand_chacha 0.3.1",
+              "target": "rand_chacha"
+            },
+            {
+              "id": "rand_core 0.6.4",
+              "target": "rand_core"
+            }
+          ],
+          "selects": {
+            "aarch64-apple-darwin": [
+              {
+                "id": "libc 0.2.190",
+                "target": "libc"
+              }
+            ],
+            "aarch64-linux-android": [
+              {
+                "id": "libc 0.2.190",
+                "target": "libc"
+              }
+            ],
+            "x86_64-unknown-linux-gnu": [
+              {
+                "id": "libc 0.2.190",
+                "target": "libc"
+              }
+            ]
           }
-        ],
+        },
         "edition": "2018"
       },
       "library_target_name": "rand",
@@ -11862,20 +14696,82 @@
     },
     "regex 1.13.1": {
       "common_attrs": {
-        "crate_features": [
-          "std",
-          "unicode-perl"
-        ],
-        "deps": [
-          {
-            "id": "regex-automata 0.4.18",
-            "target": "regex_automata"
-          },
-          {
-            "id": "regex-syntax 0.8.11",
-            "target": "regex_syntax"
+        "crate_features": {
+          "common": [
+            "std",
+            "unicode-perl"
+          ],
+          "selects": {
+            "aarch64-linux-android": [
+              "default",
+              "perf",
+              "perf-backtrack",
+              "perf-cache",
+              "perf-dfa",
+              "perf-inline",
+              "perf-literal",
+              "perf-onepass",
+              "unicode",
+              "unicode-age",
+              "unicode-bool",
+              "unicode-case",
+              "unicode-gencat",
+              "unicode-script",
+              "unicode-segment"
+            ],
+            "x86_64-pc-windows-msvc": [
+              "default",
+              "perf",
+              "perf-backtrack",
+              "perf-cache",
+              "perf-dfa",
+              "perf-inline",
+              "perf-literal",
+              "perf-onepass",
+              "unicode",
+              "unicode-age",
+              "unicode-bool",
+              "unicode-case",
+              "unicode-gencat",
+              "unicode-script",
+              "unicode-segment"
+            ]
           }
-        ],
+        },
+        "deps": {
+          "common": [
+            {
+              "id": "regex-automata 0.4.18",
+              "target": "regex_automata"
+            },
+            {
+              "id": "regex-syntax 0.8.11",
+              "target": "regex_syntax"
+            }
+          ],
+          "selects": {
+            "aarch64-linux-android": [
+              {
+                "id": "aho-corasick 1.1.5",
+                "target": "aho_corasick"
+              },
+              {
+                "id": "memchr 2.8.3",
+                "target": "memchr"
+              }
+            ],
+            "x86_64-pc-windows-msvc": [
+              {
+                "id": "aho-corasick 1.1.5",
+                "target": "aho_corasick"
+              },
+              {
+                "id": "memchr 2.8.3",
+                "target": "memchr"
+              }
+            ]
+          }
+        },
         "edition": "2021"
       },
       "library_target_name": "regex",
@@ -11905,24 +14801,84 @@
     },
     "regex-automata 0.4.18": {
       "common_attrs": {
-        "crate_features": [
-          "alloc",
-          "dfa-build",
-          "dfa-search",
-          "meta",
-          "nfa-pikevm",
-          "nfa-thompson",
-          "std",
-          "syntax",
-          "unicode-perl",
-          "unicode-word-boundary"
-        ],
-        "deps": [
-          {
-            "id": "regex-syntax 0.8.11",
-            "target": "regex_syntax"
+        "crate_features": {
+          "common": [
+            "alloc",
+            "dfa-build",
+            "dfa-search",
+            "meta",
+            "nfa-pikevm",
+            "nfa-thompson",
+            "std",
+            "syntax",
+            "unicode-perl",
+            "unicode-word-boundary"
+          ],
+          "selects": {
+            "aarch64-linux-android": [
+              "dfa-onepass",
+              "hybrid",
+              "nfa-backtrack",
+              "perf-inline",
+              "perf-literal",
+              "perf-literal-multisubstring",
+              "perf-literal-substring",
+              "unicode",
+              "unicode-age",
+              "unicode-bool",
+              "unicode-case",
+              "unicode-gencat",
+              "unicode-script",
+              "unicode-segment"
+            ],
+            "x86_64-pc-windows-msvc": [
+              "dfa-onepass",
+              "hybrid",
+              "nfa-backtrack",
+              "perf-inline",
+              "perf-literal",
+              "perf-literal-multisubstring",
+              "perf-literal-substring",
+              "unicode",
+              "unicode-age",
+              "unicode-bool",
+              "unicode-case",
+              "unicode-gencat",
+              "unicode-script",
+              "unicode-segment"
+            ]
           }
-        ],
+        },
+        "deps": {
+          "common": [
+            {
+              "id": "regex-syntax 0.8.11",
+              "target": "regex_syntax"
+            }
+          ],
+          "selects": {
+            "aarch64-linux-android": [
+              {
+                "id": "aho-corasick 1.1.5",
+                "target": "aho_corasick"
+              },
+              {
+                "id": "memchr 2.8.3",
+                "target": "memchr"
+              }
+            ],
+            "x86_64-pc-windows-msvc": [
+              {
+                "id": "aho-corasick 1.1.5",
+                "target": "aho_corasick"
+              },
+              {
+                "id": "memchr 2.8.3",
+                "target": "memchr"
+              }
+            ]
+          }
+        },
         "edition": "2021"
       },
       "library_target_name": "regex_automata",
@@ -11952,10 +14908,34 @@
     },
     "regex-syntax 0.8.11": {
       "common_attrs": {
-        "crate_features": [
-          "std",
-          "unicode-perl"
-        ],
+        "crate_features": {
+          "common": [
+            "std",
+            "unicode-perl"
+          ],
+          "selects": {
+            "aarch64-linux-android": [
+              "default",
+              "unicode",
+              "unicode-age",
+              "unicode-bool",
+              "unicode-case",
+              "unicode-gencat",
+              "unicode-script",
+              "unicode-segment"
+            ],
+            "x86_64-pc-windows-msvc": [
+              "default",
+              "unicode",
+              "unicode-age",
+              "unicode-bool",
+              "unicode-case",
+              "unicode-gencat",
+              "unicode-script",
+              "unicode-segment"
+            ]
+          }
+        },
         "edition": "2021"
       },
       "library_target_name": "regex_syntax",
@@ -12448,17 +15428,33 @@
         "use_cc_toolchain": 0
       },
       "common_attrs": {
-        "crate_features": [
-          "alloc",
-          "default",
-          "event",
-          "fs",
-          "net",
-          "pipe",
-          "process",
-          "std",
-          "time"
-        ],
+        "crate_features": {
+          "common": [
+            "alloc",
+            "default",
+            "fs",
+            "process",
+            "std",
+            "time"
+          ],
+          "selects": {
+            "aarch64-apple-darwin": [
+              "event",
+              "net",
+              "pipe"
+            ],
+            "x86_64-pc-windows-msvc": [
+              "event",
+              "net",
+              "pipe"
+            ],
+            "x86_64-unknown-linux-gnu": [
+              "event",
+              "net",
+              "pipe"
+            ]
+          }
+        },
         "deps": {
           "common": [
             {
@@ -12468,6 +15464,17 @@
           ],
           "selects": {
             "aarch64-apple-darwin": [
+              {
+                "alias": "libc_errno",
+                "id": "errno 0.3.14",
+                "target": "errno"
+              },
+              {
+                "id": "libc 0.2.190",
+                "target": "libc"
+              }
+            ],
+            "aarch64-linux-android": [
               {
                 "alias": "libc_errno",
                 "id": "errno 0.3.14",
@@ -12510,6 +15517,13 @@
               {
                 "id": "windows-sys 0.61.2",
                 "target": "windows_sys"
+              }
+            ],
+            "x86_64-pc-windows-msvc": [
+              {
+                "alias": "libc_errno",
+                "id": "errno 0.3.14",
+                "target": "errno"
               }
             ]
           }
@@ -14055,10 +17069,22 @@
     },
     "slab 0.4.12": {
       "common_attrs": {
-        "crate_features": [
-          "default",
-          "std"
-        ],
+        "crate_features": {
+          "common": [
+            "std"
+          ],
+          "selects": {
+            "aarch64-apple-darwin": [
+              "default"
+            ],
+            "x86_64-pc-windows-msvc": [
+              "default"
+            ],
+            "x86_64-unknown-linux-gnu": [
+              "default"
+            ]
+          }
+        },
         "edition": "2018"
       },
       "library_target_name": "slab",
@@ -14261,6 +17287,10 @@
             "aarch64-apple-darwin": {
               "HOST_CC": "/usr/bin/clang",
               "HOST_CFLAGS": "-isysroot /Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk"
+            },
+            "aarch64-linux-android": {
+              "HOST_CC": "/usr/bin/clang",
+              "HOST_CFLAGS": "--target=x86_64-linux-gnu"
             }
           }
         },
@@ -15077,45 +18107,76 @@
     },
     "tokio 1.54.1": {
       "common_attrs": {
-        "crate_features": [
-          "bytes",
-          "default",
-          "fs",
-          "io-util",
-          "libc",
-          "macros",
-          "mio",
-          "net",
-          "rt",
-          "rt-multi-thread",
-          "socket2",
-          "sync",
-          "test-util",
-          "time",
-          "tokio-macros"
-        ],
-        "deps": [
-          {
-            "id": "bytes 1.12.1",
-            "target": "bytes"
-          },
-          {
-            "id": "libc 0.2.190",
-            "target": "libc"
-          },
-          {
-            "id": "mio 1.2.4",
-            "target": "mio"
-          },
-          {
-            "id": "pin-project-lite 0.2.19",
-            "target": "pin_project_lite"
-          },
-          {
-            "id": "socket2 0.6.5",
-            "target": "socket2"
+        "crate_features": {
+          "common": [
+            "bytes",
+            "default",
+            "fs",
+            "io-util",
+            "libc",
+            "macros",
+            "mio",
+            "net",
+            "rt",
+            "rt-multi-thread",
+            "socket2",
+            "sync",
+            "test-util",
+            "time",
+            "tokio-macros"
+          ],
+          "selects": {
+            "x86_64-pc-windows-msvc": [
+              "windows-sys"
+            ]
           }
-        ],
+        },
+        "deps": {
+          "common": [
+            {
+              "id": "bytes 1.12.1",
+              "target": "bytes"
+            },
+            {
+              "id": "mio 1.2.4",
+              "target": "mio"
+            },
+            {
+              "id": "pin-project-lite 0.2.19",
+              "target": "pin_project_lite"
+            },
+            {
+              "id": "socket2 0.6.5",
+              "target": "socket2"
+            }
+          ],
+          "selects": {
+            "aarch64-apple-darwin": [
+              {
+                "id": "libc 0.2.190",
+                "target": "libc"
+              }
+            ],
+            "aarch64-linux-android": [
+              {
+                "id": "libc 0.2.190",
+                "target": "libc"
+              }
+            ],
+            "x86_64-pc-windows-msvc": [
+              {
+                "id": "windows-sys 0.61.2",
+                "target": "windows_sys"
+              }
+            ],
+            "x86_64-unknown-linux-gnu": [
+              {
+                "id": "libc 0.2.190",
+                "target": "libc"
+              }
+            ]
+          }
+        },
         "edition": "2021",
         "proc_macro_deps": [
           {
@@ -15298,12 +18359,24 @@
     },
     "toml_datetime 1.1.1+spec-1.1.0": {
       "common_attrs": {
-        "crate_features": [
-          "alloc",
-          "default",
-          "serde",
-          "std"
-        ],
+        "crate_features": {
+          "common": [
+            "alloc",
+            "serde",
+            "std"
+          ],
+          "selects": {
+            "aarch64-apple-darwin": [
+              "default"
+            ],
+            "x86_64-pc-windows-msvc": [
+              "default"
+            ],
+            "x86_64-unknown-linux-gnu": [
+              "default"
+            ]
+          }
+        },
         "deps": [
           {
             "id": "serde_core 1.0.230",
@@ -15389,11 +18462,23 @@
     },
     "toml_parser 1.1.3+spec-1.1.0": {
       "common_attrs": {
-        "crate_features": [
-          "alloc",
-          "default",
-          "std"
-        ],
+        "crate_features": {
+          "common": [
+            "alloc",
+            "std"
+          ],
+          "selects": {
+            "aarch64-apple-darwin": [
+              "default"
+            ],
+            "x86_64-pc-windows-msvc": [
+              "default"
+            ],
+            "x86_64-unknown-linux-gnu": [
+              "default"
+            ]
+          }
+        },
         "deps": [
           {
             "id": "winnow 1.0.4",
@@ -16794,8 +19879,102 @@
       ],
       "version": "0.1.11"
     },
+    "windows 0.62.2": {
+      "common_attrs": {
+        "crate_features": [
+          "Foundation",
+          "Networking",
+          "Networking_Connectivity",
+          "std"
+        ],
+        "deps": [
+          {
+            "id": "windows-collections 0.3.2",
+            "target": "windows_collections"
+          },
+          {
+            "id": "windows-core 0.62.2",
+            "target": "windows_core"
+          },
+          {
+            "id": "windows-future 0.3.2",
+            "target": "windows_future"
+          },
+          {
+            "id": "windows-numerics 0.3.1",
+            "target": "windows_numerics"
+          }
+        ],
+        "edition": "2021"
+      },
+      "library_target_name": "windows",
+      "license": "MIT OR Apache-2.0",
+      "license_file": "license-apache-2.0",
+      "license_ids": [
+        "Apache-2.0",
+        "MIT"
+      ],
+      "name": "windows",
+      "package_url": "https://github.com/microsoft/windows-rs",
+      "repository": {
+        "Http": {
+          "sha256": "527fadee13e0c05939a6a05d5bd6eec6cd2e3dbd648b9f8e447c6518133d8580",
+          "url": "https://static.crates.io/crates/windows/0.62.2/download"
+        }
+      },
+      "targets": [
+        {
+          "Library": {
+            "crate_name": "windows",
+            "crate_root": "src/lib.rs"
+          }
+        }
+      ],
+      "version": "0.62.2"
+    },
+    "windows-collections 0.3.2": {
+      "common_attrs": {
+        "crate_features": [
+          "std"
+        ],
+        "deps": [
+          {
+            "id": "windows-core 0.62.2",
+            "target": "windows_core"
+          }
+        ],
+        "edition": "2021"
+      },
+      "library_target_name": "windows_collections",
+      "license": "MIT OR Apache-2.0",
+      "license_file": "license-apache-2.0",
+      "license_ids": [
+        "Apache-2.0",
+        "MIT"
+      ],
+      "name": "windows-collections",
+      "package_url": "https://github.com/microsoft/windows-rs",
+      "repository": {
+        "Http": {
+          "sha256": "23b2d95af1a8a14a3c7367e1ed4fc9c20e0a26e79551b1454d72583c97cc6610",
+          "url": "https://static.crates.io/crates/windows-collections/0.3.2/download"
+        }
+      },
+      "targets": [
+        {
+          "Library": {
+            "crate_name": "windows_collections",
+            "crate_root": "src/lib.rs"
+          }
+        }
+      ],
+      "version": "0.3.2"
+    },
     "windows-core 0.62.2": {
       "common_attrs": {
+        "crate_features": [
+          "std"
+        ],
         "deps": [
           {
             "id": "windows-link 0.2.1",
@@ -16846,6 +20025,52 @@
         }
       ],
       "version": "0.62.2"
+    },
+    "windows-future 0.3.2": {
+      "common_attrs": {
+        "crate_features": [
+          "std"
+        ],
+        "deps": [
+          {
+            "id": "windows-core 0.62.2",
+            "target": "windows_core"
+          },
+          {
+            "id": "windows-link 0.2.1",
+            "target": "windows_link"
+          },
+          {
+            "id": "windows-threading 0.2.1",
+            "target": "windows_threading"
+          }
+        ],
+        "edition": "2021"
+      },
+      "library_target_name": "windows_future",
+      "license": "MIT OR Apache-2.0",
+      "license_file": "license-apache-2.0",
+      "license_ids": [
+        "Apache-2.0",
+        "MIT"
+      ],
+      "name": "windows-future",
+      "package_url": "https://github.com/microsoft/windows-rs",
+      "repository": {
+        "Http": {
+          "sha256": "e1d6f90251fe18a279739e78025bd6ddc52a7e22f921070ccdc67dde84c605cb",
+          "url": "https://static.crates.io/crates/windows-future/0.3.2/download"
+        }
+      },
+      "targets": [
+        {
+          "Library": {
+            "crate_name": "windows_future",
+            "crate_root": "src/lib.rs"
+          }
+        }
+      ],
+      "version": "0.3.2"
     },
     "windows-implement 0.60.2": {
       "common_attrs": {
@@ -16962,8 +20187,108 @@
       ],
       "version": "0.2.1"
     },
+    "windows-native-keyring-store 1.1.0": {
+      "common_attrs": {
+        "crate_features": [
+          "default",
+          "search"
+        ],
+        "deps": [
+          {
+            "id": "byteorder 1.5.0",
+            "target": "byteorder"
+          },
+          {
+            "id": "keyring-core 1.0.0",
+            "target": "keyring_core"
+          },
+          {
+            "id": "regex 1.13.1",
+            "target": "regex"
+          },
+          {
+            "id": "windows-sys 0.61.2",
+            "target": "windows_sys"
+          },
+          {
+            "id": "zeroize 1.9.0",
+            "target": "zeroize"
+          }
+        ],
+        "edition": "2024"
+      },
+      "library_target_name": "windows_native_keyring_store",
+      "license": "MIT OR Apache-2.0",
+      "license_file": "LICENSE-APACHE",
+      "license_ids": [
+        "Apache-2.0",
+        "MIT"
+      ],
+      "name": "windows-native-keyring-store",
+      "package_url": "https://github.com/open-source-cooperative/windows-native-keyring-store.git",
+      "repository": {
+        "Http": {
+          "sha256": "063426e76fdec7438d56bb777f67e318a84a25c707b07e575cb8b78e10c028f8",
+          "url": "https://static.crates.io/crates/windows-native-keyring-store/1.1.0/download"
+        }
+      },
+      "targets": [
+        {
+          "Library": {
+            "crate_name": "windows_native_keyring_store",
+            "crate_root": "src/lib.rs"
+          }
+        }
+      ],
+      "version": "1.1.0"
+    },
+    "windows-numerics 0.3.1": {
+      "common_attrs": {
+        "crate_features": [
+          "std"
+        ],
+        "deps": [
+          {
+            "id": "windows-core 0.62.2",
+            "target": "windows_core"
+          },
+          {
+            "id": "windows-link 0.2.1",
+            "target": "windows_link"
+          }
+        ],
+        "edition": "2021"
+      },
+      "library_target_name": "windows_numerics",
+      "license": "MIT OR Apache-2.0",
+      "license_file": "license-apache-2.0",
+      "license_ids": [
+        "Apache-2.0",
+        "MIT"
+      ],
+      "name": "windows-numerics",
+      "package_url": "https://github.com/microsoft/windows-rs",
+      "repository": {
+        "Http": {
+          "sha256": "6e2e40844ac143cdb44aead537bbf727de9b044e107a0f1220392177d15b0f26",
+          "url": "https://static.crates.io/crates/windows-numerics/0.3.1/download"
+        }
+      },
+      "targets": [
+        {
+          "Library": {
+            "crate_name": "windows_numerics",
+            "crate_root": "src/lib.rs"
+          }
+        }
+      ],
+      "version": "0.3.1"
+    },
     "windows-result 0.4.1": {
       "common_attrs": {
+        "crate_features": [
+          "std"
+        ],
         "deps": [
           {
             "id": "windows-link 0.2.1",
@@ -16999,6 +20324,9 @@
     },
     "windows-strings 0.5.1": {
       "common_attrs": {
+        "crate_features": [
+          "std"
+        ],
         "deps": [
           {
             "id": "windows-link 0.2.1",
@@ -17031,6 +20359,46 @@
         }
       ],
       "version": "0.5.1"
+    },
+    "windows-sys 0.45.0": {
+      "common_attrs": {
+        "deps": {
+          "common": [],
+          "selects": {
+            "cfg(not(windows_raw_dylib))": [
+              {
+                "id": "windows-targets 0.42.2",
+                "target": "windows_targets"
+              }
+            ]
+          }
+        },
+        "edition": "2018"
+      },
+      "library_target_name": "windows_sys",
+      "license": "MIT OR Apache-2.0",
+      "license_file": "license-apache-2.0",
+      "license_ids": [
+        "Apache-2.0",
+        "MIT"
+      ],
+      "name": "windows-sys",
+      "package_url": "https://github.com/microsoft/windows-rs",
+      "repository": {
+        "Http": {
+          "sha256": "75283be5efb2831d37ea142365f009c02ec203cd29a3ebecbc093d52315b66d0",
+          "url": "https://static.crates.io/crates/windows-sys/0.45.0/download"
+        }
+      },
+      "targets": [
+        {
+          "Library": {
+            "crate_name": "windows_sys",
+            "crate_root": "src/lib.rs"
+          }
+        }
+      ],
+      "version": "0.45.0"
     },
     "windows-sys 0.52.0": {
       "common_attrs": {
@@ -17069,6 +20437,36 @@
     },
     "windows-sys 0.61.2": {
       "common_attrs": {
+        "crate_features": [
+          "Wdk",
+          "Wdk_Foundation",
+          "Wdk_Storage",
+          "Wdk_Storage_FileSystem",
+          "Wdk_System",
+          "Wdk_System_IO",
+          "Wdk_System_Threading",
+          "Win32",
+          "Win32_Foundation",
+          "Win32_Networking",
+          "Win32_Networking_WinSock",
+          "Win32_Security",
+          "Win32_Security_Credentials",
+          "Win32_Security_Cryptography",
+          "Win32_Storage",
+          "Win32_Storage_FileSystem",
+          "Win32_System",
+          "Win32_System_Console",
+          "Win32_System_Diagnostics",
+          "Win32_System_Diagnostics_Debug",
+          "Win32_System_IO",
+          "Win32_System_LibraryLoader",
+          "Win32_System_Pipes",
+          "Win32_System_SystemInformation",
+          "Win32_System_SystemServices",
+          "Win32_System_Threading",
+          "Win32_System_WindowsProgramming",
+          "default"
+        ],
         "deps": [
           {
             "id": "windows-link 0.2.1",
@@ -17101,6 +20499,112 @@
         }
       ],
       "version": "0.61.2"
+    },
+    "windows-targets 0.42.2": {
+      "common_attrs": {
+        "deps": {
+          "common": [],
+          "selects": {
+            "aarch64-pc-windows-gnullvm": [
+              {
+                "id": "windows_aarch64_gnullvm 0.42.2",
+                "target": "windows_aarch64_gnullvm"
+              }
+            ],
+            "aarch64-pc-windows-msvc": [
+              {
+                "id": "windows_aarch64_msvc 0.42.2",
+                "target": "windows_aarch64_msvc"
+              }
+            ],
+            "aarch64-uwp-windows-msvc": [
+              {
+                "id": "windows_aarch64_msvc 0.42.2",
+                "target": "windows_aarch64_msvc"
+              }
+            ],
+            "i686-pc-windows-gnu": [
+              {
+                "id": "windows_i686_gnu 0.42.2",
+                "target": "windows_i686_gnu"
+              }
+            ],
+            "i686-pc-windows-msvc": [
+              {
+                "id": "windows_i686_msvc 0.42.2",
+                "target": "windows_i686_msvc"
+              }
+            ],
+            "i686-uwp-windows-gnu": [
+              {
+                "id": "windows_i686_gnu 0.42.2",
+                "target": "windows_i686_gnu"
+              }
+            ],
+            "i686-uwp-windows-msvc": [
+              {
+                "id": "windows_i686_msvc 0.42.2",
+                "target": "windows_i686_msvc"
+              }
+            ],
+            "x86_64-pc-windows-gnu": [
+              {
+                "id": "windows_x86_64_gnu 0.42.2",
+                "target": "windows_x86_64_gnu"
+              }
+            ],
+            "x86_64-pc-windows-gnullvm": [
+              {
+                "id": "windows_x86_64_gnullvm 0.42.2",
+                "target": "windows_x86_64_gnullvm"
+              }
+            ],
+            "x86_64-pc-windows-msvc": [
+              {
+                "id": "windows_x86_64_msvc 0.42.2",
+                "target": "windows_x86_64_msvc"
+              }
+            ],
+            "x86_64-uwp-windows-gnu": [
+              {
+                "id": "windows_x86_64_gnu 0.42.2",
+                "target": "windows_x86_64_gnu"
+              }
+            ],
+            "x86_64-uwp-windows-msvc": [
+              {
+                "id": "windows_x86_64_msvc 0.42.2",
+                "target": "windows_x86_64_msvc"
+              }
+            ]
+          }
+        },
+        "edition": "2018"
+      },
+      "library_target_name": "windows_targets",
+      "license": "MIT OR Apache-2.0",
+      "license_file": "license-apache-2.0",
+      "license_ids": [
+        "Apache-2.0",
+        "MIT"
+      ],
+      "name": "windows-targets",
+      "package_url": "https://github.com/microsoft/windows-rs",
+      "repository": {
+        "Http": {
+          "sha256": "8e5180c00cd44c9b1c88adb3693291f1cd93605ded80c250a75d472756b4d071",
+          "url": "https://static.crates.io/crates/windows-targets/0.42.2/download"
+        }
+      },
+      "targets": [
+        {
+          "Library": {
+            "crate_name": "windows_targets",
+            "crate_root": "src/lib.rs"
+          }
+        }
+      ],
+      "version": "0.42.2"
     },
     "windows-targets 0.52.6": {
       "common_attrs": {
@@ -17184,6 +20688,80 @@
       ],
       "version": "0.52.6"
     },
+    "windows-threading 0.2.1": {
+      "common_attrs": {
+        "deps": [
+          {
+            "id": "windows-link 0.2.1",
+            "target": "windows_link"
+          }
+        ],
+        "edition": "2021"
+      },
+      "library_target_name": "windows_threading",
+      "license": "MIT OR Apache-2.0",
+      "license_file": "license-apache-2.0",
+      "license_ids": [
+        "Apache-2.0",
+        "MIT"
+      ],
+      "name": "windows-threading",
+      "package_url": "https://github.com/microsoft/windows-rs",
+      "repository": {
+        "Http": {
+          "sha256": "3949bd5b99cafdf1c7ca86b43ca564028dfe27d66958f2470940f73d86d75b37",
+          "url": "https://static.crates.io/crates/windows-threading/0.2.1/download"
+        }
+      },
+      "targets": [
+        {
+          "Library": {
+            "crate_name": "windows_threading",
+            "crate_root": "src/lib.rs"
+          }
+        }
+      ],
+      "version": "0.2.1"
+    },
+    "windows_aarch64_gnullvm 0.42.2": {
+      "build_script_attrs": {},
+      "common_attrs": {
+        "edition": "2018",
+        "extra_deps": [
+          ":build_script_build"
+        ]
+      },
+      "library_target_name": "windows_aarch64_gnullvm",
+      "license": "MIT OR Apache-2.0",
+      "license_file": "license-apache-2.0",
+      "license_ids": [
+        "Apache-2.0",
+        "MIT"
+      ],
+      "name": "windows_aarch64_gnullvm",
+      "package_url": "https://github.com/microsoft/windows-rs",
+      "repository": {
+        "Http": {
+          "sha256": "597a5118570b68bc08d8d59125332c54f1ba9d9adeedeef5b99b02ba2b0698f8",
+          "url": "https://static.crates.io/crates/windows_aarch64_gnullvm/0.42.2/download"
+        }
+      },
+      "targets": [
+        {
+          "Library": {
+            "crate_name": "windows_aarch64_gnullvm",
+            "crate_root": "src/lib.rs"
+          }
+        },
+        {
+          "BuildScript": {
+            "crate_name": "build_script_build",
+            "crate_root": "build.rs"
+          }
+        }
+      ],
+      "version": "0.42.2"
+    },
     "windows_aarch64_gnullvm 0.52.6": {
       "build_script_attrs": {},
       "common_attrs": {
@@ -17223,6 +20801,45 @@
       ],
       "version": "0.52.6"
     },
+    "windows_aarch64_msvc 0.42.2": {
+      "build_script_attrs": {},
+      "common_attrs": {
+        "edition": "2018",
+        "extra_deps": [
+          ":build_script_build"
+        ]
+      },
+      "library_target_name": "windows_aarch64_msvc",
+      "license": "MIT OR Apache-2.0",
+      "license_file": "license-apache-2.0",
+      "license_ids": [
+        "Apache-2.0",
+        "MIT"
+      ],
+      "name": "windows_aarch64_msvc",
+      "package_url": "https://github.com/microsoft/windows-rs",
+      "repository": {
+        "Http": {
+          "sha256": "e08e8864a60f06ef0d0ff4ba04124db8b0fb3be5776a5cd47641e942e58c4d43",
+          "url": "https://static.crates.io/crates/windows_aarch64_msvc/0.42.2/download"
+        }
+      },
+      "targets": [
+        {
+          "Library": {
+            "crate_name": "windows_aarch64_msvc",
+            "crate_root": "src/lib.rs"
+          }
+        },
+        {
+          "BuildScript": {
+            "crate_name": "build_script_build",
+            "crate_root": "build.rs"
+          }
+        }
+      ],
+      "version": "0.42.2"
+    },
     "windows_aarch64_msvc 0.52.6": {
       "build_script_attrs": {},
       "common_attrs": {
@@ -17261,6 +20878,45 @@
         }
       ],
       "version": "0.52.6"
+    },
+    "windows_i686_gnu 0.42.2": {
+      "build_script_attrs": {},
+      "common_attrs": {
+        "edition": "2018",
+        "extra_deps": [
+          ":build_script_build"
+        ]
+      },
+      "library_target_name": "windows_i686_gnu",
+      "license": "MIT OR Apache-2.0",
+      "license_file": "license-apache-2.0",
+      "license_ids": [
+        "Apache-2.0",
+        "MIT"
+      ],
+      "name": "windows_i686_gnu",
+      "package_url": "https://github.com/microsoft/windows-rs",
+      "repository": {
+        "Http": {
+          "sha256": "c61d927d8da41da96a81f029489353e68739737d3beca43145c8afec9a31a84f",
+          "url": "https://static.crates.io/crates/windows_i686_gnu/0.42.2/download"
+        }
+      },
+      "targets": [
+        {
+          "Library": {
+            "crate_name": "windows_i686_gnu",
+            "crate_root": "src/lib.rs"
+          }
+        },
+        {
+          "BuildScript": {
+            "crate_name": "build_script_build",
+            "crate_root": "build.rs"
+          }
+        }
+      ],
+      "version": "0.42.2"
     },
     "windows_i686_gnu 0.52.6": {
       "build_script_attrs": {},
@@ -17340,6 +20996,45 @@
       ],
       "version": "0.52.6"
     },
+    "windows_i686_msvc 0.42.2": {
+      "build_script_attrs": {},
+      "common_attrs": {
+        "edition": "2018",
+        "extra_deps": [
+          ":build_script_build"
+        ]
+      },
+      "library_target_name": "windows_i686_msvc",
+      "license": "MIT OR Apache-2.0",
+      "license_file": "license-apache-2.0",
+      "license_ids": [
+        "Apache-2.0",
+        "MIT"
+      ],
+      "name": "windows_i686_msvc",
+      "package_url": "https://github.com/microsoft/windows-rs",
+      "repository": {
+        "Http": {
+          "sha256": "44d840b6ec649f480a41c8d80f9c65108b92d89345dd94027bfe06ac444d1060",
+          "url": "https://static.crates.io/crates/windows_i686_msvc/0.42.2/download"
+        }
+      },
+      "targets": [
+        {
+          "Library": {
+            "crate_name": "windows_i686_msvc",
+            "crate_root": "src/lib.rs"
+          }
+        },
+        {
+          "BuildScript": {
+            "crate_name": "build_script_build",
+            "crate_root": "build.rs"
+          }
+        }
+      ],
+      "version": "0.42.2"
+    },
     "windows_i686_msvc 0.52.6": {
       "build_script_attrs": {},
       "common_attrs": {
@@ -17378,6 +21073,45 @@
         }
       ],
       "version": "0.52.6"
+    },
+    "windows_x86_64_gnu 0.42.2": {
+      "build_script_attrs": {},
+      "common_attrs": {
+        "edition": "2018",
+        "extra_deps": [
+          ":build_script_build"
+        ]
+      },
+      "library_target_name": "windows_x86_64_gnu",
+      "license": "MIT OR Apache-2.0",
+      "license_file": "license-apache-2.0",
+      "license_ids": [
+        "Apache-2.0",
+        "MIT"
+      ],
+      "name": "windows_x86_64_gnu",
+      "package_url": "https://github.com/microsoft/windows-rs",
+      "repository": {
+        "Http": {
+          "sha256": "8de912b8b8feb55c064867cf047dda097f92d51efad5b491dfb98f6bbb70cb36",
+          "url": "https://static.crates.io/crates/windows_x86_64_gnu/0.42.2/download"
+        }
+      },
+      "targets": [
+        {
+          "Library": {
+            "crate_name": "windows_x86_64_gnu",
+            "crate_root": "src/lib.rs"
+          }
+        },
+        {
+          "BuildScript": {
+            "crate_name": "build_script_build",
+            "crate_root": "build.rs"
+          }
+        }
+      ],
+      "version": "0.42.2"
     },
     "windows_x86_64_gnu 0.52.6": {
       "build_script_attrs": {},
@@ -17418,6 +21152,45 @@
       ],
       "version": "0.52.6"
     },
+    "windows_x86_64_gnullvm 0.42.2": {
+      "build_script_attrs": {},
+      "common_attrs": {
+        "edition": "2018",
+        "extra_deps": [
+          ":build_script_build"
+        ]
+      },
+      "library_target_name": "windows_x86_64_gnullvm",
+      "license": "MIT OR Apache-2.0",
+      "license_file": "license-apache-2.0",
+      "license_ids": [
+        "Apache-2.0",
+        "MIT"
+      ],
+      "name": "windows_x86_64_gnullvm",
+      "package_url": "https://github.com/microsoft/windows-rs",
+      "repository": {
+        "Http": {
+          "sha256": "26d41b46a36d453748aedef1486d5c7a85db22e56aff34643984ea85514e94a3",
+          "url": "https://static.crates.io/crates/windows_x86_64_gnullvm/0.42.2/download"
+        }
+      },
+      "targets": [
+        {
+          "Library": {
+            "crate_name": "windows_x86_64_gnullvm",
+            "crate_root": "src/lib.rs"
+          }
+        },
+        {
+          "BuildScript": {
+            "crate_name": "build_script_build",
+            "crate_root": "build.rs"
+          }
+        }
+      ],
+      "version": "0.42.2"
+    },
     "windows_x86_64_gnullvm 0.52.6": {
       "build_script_attrs": {},
       "common_attrs": {
@@ -17456,6 +21229,45 @@
         }
       ],
       "version": "0.52.6"
+    },
+    "windows_x86_64_msvc 0.42.2": {
+      "build_script_attrs": {},
+      "common_attrs": {
+        "edition": "2018",
+        "extra_deps": [
+          ":build_script_build"
+        ]
+      },
+      "library_target_name": "windows_x86_64_msvc",
+      "license": "MIT OR Apache-2.0",
+      "license_file": "license-apache-2.0",
+      "license_ids": [
+        "Apache-2.0",
+        "MIT"
+      ],
+      "name": "windows_x86_64_msvc",
+      "package_url": "https://github.com/microsoft/windows-rs",
+      "repository": {
+        "Http": {
+          "sha256": "9aec5da331524158c6d1a4ac0ab1541149c0b9505fde06423b02f5ef0106b9f0",
+          "url": "https://static.crates.io/crates/windows_x86_64_msvc/0.42.2/download"
+        }
+      },
+      "targets": [
+        {
+          "Library": {
+            "crate_name": "windows_x86_64_msvc",
+            "crate_root": "src/lib.rs"
+          }
+        },
+        {
+          "BuildScript": {
+            "crate_name": "build_script_build",
+            "crate_root": "build.rs"
+          }
+        }
+      ],
+      "version": "0.42.2"
     },
     "windows_x86_64_msvc 0.52.6": {
       "build_script_attrs": {},
@@ -17498,14 +21310,35 @@
     },
     "winnow 1.0.4": {
       "common_attrs": {
-        "crate_features": [
-          "alloc",
-          "ascii",
-          "binary",
-          "default",
-          "parser",
-          "std"
-        ],
+        "crate_features": {
+          "common": [],
+          "selects": {
+            "aarch64-apple-darwin": [
+              "alloc",
+              "ascii",
+              "binary",
+              "default",
+              "parser",
+              "std"
+            ],
+            "x86_64-pc-windows-msvc": [
+              "alloc",
+              "ascii",
+              "binary",
+              "default",
+              "parser",
+              "std"
+            ],
+            "x86_64-unknown-linux-gnu": [
+              "alloc",
+              "ascii",
+              "binary",
+              "default",
+              "parser",
+              "std"
+            ]
+          }
+        },
         "edition": "2021"
       },
       "library_target_name": "winnow",
@@ -18785,6 +22618,9 @@
   "direct_deps": [
     "aead 0.6.1",
     "aes 0.9.3",
+    "aho-corasick 1.1.5",
+    "android-native-keyring-store 1.0.0",
+    "android_system_properties 0.1.6",
     "apple-native-keyring-store 1.0.2",
     "argon2 0.6.0",
     "async-broadcast 0.7.2",
@@ -18815,9 +22651,11 @@
     "block2 0.6.2",
     "blocking 1.7.0",
     "bumpalo 3.20.3",
+    "byteorder 1.5.0",
     "bytes 1.12.1",
     "cbc 0.2.1",
     "cc 1.6.0",
+    "cesu8 1.1.0",
     "cexpr 0.6.0",
     "cfg-if 1.0.5",
     "chacha20 0.10.2",
@@ -18827,6 +22665,7 @@
     "clang-sys 1.9.1",
     "cmake 0.1.58",
     "cmov 0.5.4",
+    "combine 4.6.8",
     "concurrent-queue 2.5.0",
     "const-oid 0.10.2",
     "core-foundation 0.10.1",
@@ -18909,6 +22748,12 @@
     "is-docker 0.2.0",
     "is-wsl 0.4.0",
     "itoa 1.0.18",
+    "jni 0.21.1",
+    "jni 0.22.4",
+    "jni-macros 0.22.4",
+    "jni-sys 0.3.1",
+    "jni-sys 0.4.1",
+    "jni-sys-macros 0.4.1",
     "jobserver 0.1.35",
     "keyring-core 1.0.0",
     "lazy_static 1.5.1",
@@ -18924,6 +22769,7 @@
     "mime 0.3.17",
     "minimal-lexical 0.2.1",
     "mio 1.2.4",
+    "ndk-context 0.1.1",
     "nom 7.1.3",
     "num 0.4.3",
     "num-bigint 0.4.8",
@@ -18972,8 +22818,10 @@
     "rustls-native-certs 0.8.4",
     "rustls-pki-types 1.15.1",
     "rustls-platform-verifier 0.7.1",
+    "rustls-platform-verifier-android 0.2.0",
     "rustls-webpki 0.103.16",
     "ryu 1.0.23",
+    "same-file 1.0.6",
     "secret-service 5.2.0",
     "security-framework 3.7.0",
     "security-framework-sys 2.17.0",
@@ -18993,6 +22841,8 @@
     "shlex 2.0.1",
     "signal-hook-registry 1.4.8",
     "signature 3.0.0",
+    "simd_cesu8 1.2.0",
+    "simdutf8 0.1.5",
     "slab 0.4.12",
     "smallvec 1.16.2",
     "socket2 0.6.5",
@@ -19039,7 +22889,21 @@
     "uuid 1.27.0",
     "vcpkg 0.2.15",
     "version_check 0.9.5",
+    "walkdir 2.5.0",
     "want 0.3.1",
+    "windows 0.62.2",
+    "windows-collections 0.3.2",
+    "windows-core 0.62.2",
+    "windows-future 0.3.2",
+    "windows-implement 0.60.2",
+    "windows-interface 0.59.3",
+    "windows-link 0.2.1",
+    "windows-native-keyring-store 1.1.0",
+    "windows-numerics 0.3.1",
+    "windows-result 0.4.1",
+    "windows-strings 0.5.1",
+    "windows-sys 0.61.2",
+    "windows-threading 0.2.1",
     "winnow 1.0.4",
     "writeable 0.6.4",
     "x25519-dalek 3.0.0",

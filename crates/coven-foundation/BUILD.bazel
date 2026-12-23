@@ -30,10 +30,26 @@ rust_library(
     version = "0.1.0",
     rustc_env = {"CARGO_PKG_NAME": "coven-foundation"},
     rustc_flags = [],
-    crate_features = [
-        "in-memory-keychain",
-        "test-utils",
-    ],
+    crate_features = select({
+        "//bazel/config:dev": [
+            "in-memory-keychain",
+            "test-utils",
+        ],
+        "//bazel/config:linux_x86_64": [
+            "in-memory-keychain",
+            "test-utils",
+        ],
+        "//bazel/config:windows_x86_64": [
+            "in-memory-keychain",
+            "test-utils",
+        ],
+        "//bazel/config:android_arm64": [
+            "in-memory-keychain",
+            "test-utils",
+        ],
+        "//bazel/config:android_arm64_no_features": [],
+        "//conditions:default": [],
+    }),
     deps = select({
         "//bazel/config:dev": [
             "//crates/panic-as-error:panic-as-error",
@@ -72,6 +88,62 @@ rust_library(
             "@crates//:uuid-1.27.0",
             "@crates//:zbus-5.19.0",
         ],
+        "//bazel/config:windows_x86_64": [
+            "//crates/panic-as-error:panic-as-error",
+            "//crates/windows-reserved-names:windows-reserved-names",
+            "@crates//:futures-lite-2.6.1",
+            "@crates//:icu_casemap-2.4.0",
+            "@crates//:icu_normalizer-2.4.0",
+            "@crates//:icu_segmenter-2.4.0",
+            "@crates//:rusqlite-0.42.0",
+            "@crates//:serde-1.0.230",
+            "@crates//:serde_json-1.0.157",
+            "@crates//:tempfile-3.27.0",
+            "@crates//:thiserror-2.0.21",
+            "@crates//:tokio-1.54.1",
+            "@crates//:tracing-0.1.44",
+            "@crates//:uuid-1.27.0",
+            "@crates//:windows-0.62.2",
+            "@crates//:windows-sys-0.61.2",
+        ],
+        "//bazel/config:android_arm64": [
+            "//crates/panic-as-error:panic-as-error",
+            "//crates/windows-reserved-names:windows-reserved-names",
+            "@crates//:futures-lite-2.6.1",
+            "@crates//:icu_casemap-2.4.0",
+            "@crates//:icu_normalizer-2.4.0",
+            "@crates//:icu_segmenter-2.4.0",
+            "@crates//:jni-0.22.4",
+            "@crates//:ndk-context-0.1.1",
+            "@crates//:rusqlite-0.42.0",
+            "@crates//:rustix-1.1.6",
+            "@crates//:serde-1.0.230",
+            "@crates//:serde_json-1.0.157",
+            "@crates//:tempfile-3.27.0",
+            "@crates//:thiserror-2.0.21",
+            "@crates//:tokio-1.54.1",
+            "@crates//:tracing-0.1.44",
+            "@crates//:uuid-1.27.0",
+        ],
+        "//bazel/config:android_arm64_no_features": [
+            "//crates/panic-as-error:panic-as-error",
+            "//crates/windows-reserved-names:windows-reserved-names",
+            "@crates//:futures-lite-2.6.1",
+            "@crates//:icu_casemap-2.4.0",
+            "@crates//:icu_normalizer-2.4.0",
+            "@crates//:icu_segmenter-2.4.0",
+            "@crates//:jni-0.22.4",
+            "@crates//:ndk-context-0.1.1",
+            "@crates//:rusqlite-0.42.0",
+            "@crates//:rustix-1.1.6",
+            "@crates//:serde-1.0.230",
+            "@crates//:serde_json-1.0.157",
+            "@crates//:tempfile-3.27.0",
+            "@crates//:thiserror-2.0.21",
+            "@crates//:tokio-1.54.1",
+            "@crates//:tracing-0.1.44",
+            "@crates//:uuid-1.27.0",
+        ],
         "//conditions:default": [],
     }),
     proc_macro_deps = [],
@@ -85,15 +157,54 @@ rust_test(
     compile_data = [
         "//:.config/nextest.toml",
     ],
-    crate_features = [
-        "in-memory-keychain",
-        "test-utils",
-    ],
-    deps = [
-        "@crates//:tokio-1.54.1",
-    ],
-    proc_macro_deps = [],
-    aliases = {},
+    crate_features = select({
+        "//bazel/config:dev": [
+            "in-memory-keychain",
+            "test-utils",
+        ],
+        "//bazel/config:linux_x86_64": [
+            "in-memory-keychain",
+            "test-utils",
+        ],
+        "//bazel/config:windows_x86_64": [
+            "in-memory-keychain",
+            "test-utils",
+        ],
+        "//bazel/config:android_arm64": [
+            "in-memory-keychain",
+            "test-utils",
+        ],
+        "//conditions:default": [],
+    }),
+    deps = select({
+        "//bazel/config:dev": [
+            "@crates//:tokio-1.54.1",
+        ],
+        "//bazel/config:linux_x86_64": [
+            "@crates//:tokio-1.54.1",
+        ],
+        "//bazel/config:windows_x86_64": [
+            "@crates//:tokio-1.54.1",
+        ],
+        "//bazel/config:android_arm64": [
+            "@crates//:tokio-1.54.1",
+        ],
+        "//conditions:default": [],
+    }),
+    proc_macro_deps = select({
+        "//bazel/config:dev": [],
+        "//bazel/config:linux_x86_64": [],
+        "//bazel/config:windows_x86_64": [],
+        "//bazel/config:android_arm64": [],
+        "//conditions:default": [],
+    }),
+    aliases = select({
+        "//bazel/config:dev": {},
+        "//bazel/config:linux_x86_64": {},
+        "//bazel/config:windows_x86_64": {},
+        "//bazel/config:android_arm64": {},
+        "//conditions:default": {},
+    }),
     data = [
         "//crates/panic-as-error:files",
         "//crates/windows-reserved-names:files",
@@ -101,20 +212,67 @@ rust_test(
     ],
     lint_config = ":lints",
     size = "medium",
+    target_compatible_with = select({
+        "//bazel/config:dev": [],
+        "//bazel/config:linux_x86_64": [],
+        "//bazel/config:windows_x86_64": [],
+        "//bazel/config:android_arm64": [],
+        "//conditions:default": ["@platforms//:incompatible"],
+    }),
 )
 
 rust_doc_test(
     name = "doc_tests",
     crate = ":coven-foundation",
-    crate_features = [
-        "in-memory-keychain",
-        "test-utils",
-    ],
-    deps = [
-        "@crates//:tokio-1.54.1",
-    ],
-    proc_macro_deps = [],
+    crate_features = select({
+        "//bazel/config:dev": [
+            "in-memory-keychain",
+            "test-utils",
+        ],
+        "//bazel/config:linux_x86_64": [
+            "in-memory-keychain",
+            "test-utils",
+        ],
+        "//bazel/config:windows_x86_64": [
+            "in-memory-keychain",
+            "test-utils",
+        ],
+        "//bazel/config:android_arm64": [
+            "in-memory-keychain",
+            "test-utils",
+        ],
+        "//conditions:default": [],
+    }),
+    deps = select({
+        "//bazel/config:dev": [
+            "@crates//:tokio-1.54.1",
+        ],
+        "//bazel/config:linux_x86_64": [
+            "@crates//:tokio-1.54.1",
+        ],
+        "//bazel/config:windows_x86_64": [
+            "@crates//:tokio-1.54.1",
+        ],
+        "//bazel/config:android_arm64": [
+            "@crates//:tokio-1.54.1",
+        ],
+        "//conditions:default": [],
+    }),
+    proc_macro_deps = select({
+        "//bazel/config:dev": [],
+        "//bazel/config:linux_x86_64": [],
+        "//bazel/config:windows_x86_64": [],
+        "//bazel/config:android_arm64": [],
+        "//conditions:default": [],
+    }),
     size = "medium",
+    target_compatible_with = select({
+        "//bazel/config:dev": [],
+        "//bazel/config:linux_x86_64": [],
+        "//bazel/config:windows_x86_64": [],
+        "//bazel/config:android_arm64": [],
+        "//conditions:default": ["@platforms//:incompatible"],
+    }),
 )
 
 rust_library(

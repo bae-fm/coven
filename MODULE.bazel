@@ -130,6 +130,8 @@ register_toolchains(
 # action's output folders. NativeLink uploads a failed action's outputs too,
 # refuses the absolute links, and reports that instead of the script's error, so
 # the failed-build-script-links patch removes the links after a failed script too.
+# On Windows, a build script and a doc test read their files from folders with
+# short names.
 # A workspace that imports coven selects its own rules_rust override.
 single_version_override(
     module_name = "rules_rust",
@@ -140,6 +142,7 @@ single_version_override(
         "//bazel:rules_rust-compiles-stage-what-they-read.patch",
         "//bazel:rules_rust-platform-independent-steps.patch",
         "//bazel:rules_rust-failed-build-script-links.patch",
+        "//bazel:rules_rust-short-paths-on-windows.patch",
     ],
 )
 
@@ -163,6 +166,13 @@ RUST_SHA256S = {
     "rust-std-1.100.1-aarch64-apple-darwin.tar.xz": "8095a1b29a4ea8cc9233515a47aacc7708c2ff79a5b9b914242ce4dff1627b84",
     "rustc-1.100.1-aarch64-apple-darwin.tar.xz": "48a4996564c1abca4cc127fb6c4a074fa3f30a5a4e28541352410507dd994201",
     "rustfmt-1.100.1-aarch64-apple-darwin.tar.xz": "714c9d5f41eaaaf4b436b0880eec137a19daf98966514eeba435fdb040ea18e1",
+    "cargo-1.100.1-x86_64-pc-windows-msvc.tar.xz": "2b11b1e1838b7a4725d3a1c9a8ada9224725a288a7aefaa2f63a172f2428fc1c",
+    "clippy-1.100.1-x86_64-pc-windows-msvc.tar.xz": "78502889fbea917ea9facd92a7a6dda57126740da06b3ebab67fb1ad6e4bfb57",
+    "llvm-tools-1.100.1-x86_64-pc-windows-msvc.tar.xz": "04288c9e0a7193a46adde2bdecaa8130fd51d60beb7c5aadb5b21b476ca7ce67",
+    "rust-std-1.100.1-x86_64-pc-windows-msvc.tar.xz": "d0c5ef973943cc926f5d57716ffbaec82f94f30557da4607a668ba9b09b922a6",
+    "rustc-1.100.1-x86_64-pc-windows-msvc.tar.xz": "89d7f3846c892f5c025dfbb8b9a0291895cf51c80441b9e9e4a1139b7218ea6c",
+    "rustfmt-1.100.1-x86_64-pc-windows-msvc.tar.xz": "da68c5a10f0dab0bdedde5f7772b146b3baf5fdfa2418a61624157a3995eba5f",
+    "rust-std-1.100.1-aarch64-linux-android.tar.xz": "d9daf1a486f35c2fa586ec6404c523bdbb45fc5de4bb491a7e5f8c0f6b798e64",
 }
 
 rust = use_extension("@rules_rust//rust:extensions.bzl", "rust", dev_dependency = True)
@@ -273,6 +283,45 @@ rust.repository_set(
     target_triple = "x86_64-unknown-linux-gnu",
 )
 
+# GitHub's Windows runner compiles for itself.
+rust.repository_set(
+    name = "rust_windows_x86_64",
+    edition = "2021",
+    exec_compatible_with = [
+        "@platforms//os:windows",
+        "@platforms//cpu:x86_64",
+    ],
+    exec_triple = "x86_64-pc-windows-msvc",
+    rustfmt_version = "1.100.1",
+    sha256s = RUST_SHA256S,
+    target_compatible_with = [
+        "@platforms//os:windows",
+        "@platforms//cpu:x86_64",
+    ],
+    target_triple = "x86_64-pc-windows-msvc",
+    versions = ["1.100.1"],
+)
+
+# The x86-64 Linux compiler also targets Android, whose code GitHub's check
+# lints (`--config=android` in bazel/standalone.bazelrc).
+rust.repository_set(
+    name = "rust_linux_x86_64",
+    target_compatible_with = [
+        "@platforms//os:android",
+        "@platforms//cpu:aarch64",
+    ],
+    target_triple = "aarch64-linux-android",
+)
+
+# The Android NDK installed on the machine, which ANDROID_NDK_HOME names. A
+# build for Android alone names its C toolchain, so no other build looks for
+# the NDK.
+bazel_dep(name = "rules_android_ndk", version = "0.1.5", dev_dependency = True)
+
+android_ndk = use_extension("@rules_android_ndk//:extension.bzl", "android_ndk_repository_extension", dev_dependency = True)
+android_ndk.configure(api_level = 26)
+use_repo(android_ndk, "androidndk")
+
 use_repo(
     rust,
     "rust_linux_aarch64__aarch64-unknown-linux-gnu__stable_tools",
@@ -305,11 +354,25 @@ LIBCLANG_PATH = "/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefa
 
 MACOS_SDK = "/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk"
 
+LLVM = "toolchains_llvm++llvm+llvm_linux_x86_64_llvm"
+
+LIBCLANG = [
+    "@@%s//:%s" % (LLVM, files)
+    for files in [
+        "include",
+        "libclang",
+        "runtime_shared_libraries",
+    ]
+]
+
 # What libsqlite3-sys's build script reads for bindgen on each triple that
-# compiles it. A build for Linux compiles with the Linux toolchain of the
-# module above: libclang, its headers and the sysroot come from it as inputs of
-# the build script, which no apparent name reaches from a crate's repository,
-# at the folders the repositories have in the execution root.
+# compiles it. A build for Linux or Android runs on Linux with libclang and its
+# headers from the LLVM of the module above, and a build for Linux with its
+# sysroot: inputs of the build script, which no apparent name reaches from a
+# crate's repository, at the folders the repositories have in the execution
+# root. The machine that builds for Android names its NDK's sysroot itself
+# (.github/actions/setup-bazel): bazel-rs would look for an NDK that these
+# lines named on each Mac.
 BINDGEN_TRIPLES = {
     "aarch64-apple-darwin": dict(
         data = [],
@@ -319,22 +382,22 @@ BINDGEN_TRIPLES = {
         },
     ),
     "x86_64-unknown-linux-gnu": dict(
-        data = [
-            "@@+http_archive+linux_x86_64_sysroot//:sysroot",
-            "@@toolchains_llvm++llvm+llvm_linux_x86_64_llvm//:include",
-            "@@toolchains_llvm++llvm+llvm_linux_x86_64_llvm//:libclang",
-            "@@toolchains_llvm++llvm+llvm_linux_x86_64_llvm//:runtime_shared_libraries",
-        ],
+        data = ["@@+http_archive+linux_x86_64_sysroot//:sysroot"] + LIBCLANG,
         env = {
-            "BINDGEN_EXTRA_CLANG_ARGS": "--target=x86_64-unknown-linux-gnu --sysroot=$${pwd}/external/+http_archive+linux_x86_64_sysroot -resource-dir $${pwd}/external/toolchains_llvm++llvm+llvm_linux_x86_64_llvm/lib/clang/22",
-            "LIBCLANG_PATH": "$${pwd}/external/toolchains_llvm++llvm+llvm_linux_x86_64_llvm/lib",
+            "BINDGEN_EXTRA_CLANG_ARGS": "--target=x86_64-unknown-linux-gnu --sysroot=$${pwd}/external/+http_archive+linux_x86_64_sysroot -resource-dir $${pwd}/external/%s/lib/clang/22" % LLVM,
+            "LIBCLANG_PATH": "$${pwd}/external/%s/lib" % LLVM,
         },
+    ),
+    "aarch64-linux-android": dict(
+        data = LIBCLANG,
+        env = {"LIBCLANG_PATH": "$${pwd}/external/%s/lib" % LLVM},
     ),
 }
 
 # sqlite3-parser's build script compiles the lemon parser generator for the
-# host and runs it. Bazel hands a build script the target's C flags, so on a
-# Mac the host compile gets the host's compiler and SDK of its own.
+# host and runs it. Bazel hands a build script the target's C compiler and
+# flags, so on a Mac, and in a build for Android, the host compile gets the
+# host's own compiler, and flags that come after the target's.
 crate.annotation_select(
     build_script_env = {
         "HOST_CC": "/usr/bin/clang",
@@ -343,6 +406,16 @@ crate.annotation_select(
     crate = "sqlite3-parser",
     repositories = ["crates"],
     triples = ["aarch64-apple-darwin"],
+)
+
+crate.annotation_select(
+    build_script_env = {
+        "HOST_CC": "/usr/bin/clang",
+        "HOST_CFLAGS": "--target=x86_64-linux-gnu",
+    },
+    crate = "sqlite3-parser",
+    repositories = ["crates"],
+    triples = ["aarch64-linux-android"],
 )
 
 # .cargo/config.toml's [env]: SQLite as coven builds it.
@@ -389,8 +462,7 @@ lean.toolchain(
 )
 use_repo(lean, "lean_graph", "lean_toolchain")
 
-# cargo-deny, at the version CI installs (.github/workflows/ci.yml), for the
-# Macs and for Linux (`--config=box` in .bazelrc).
+# cargo-deny, for the Macs and for Linux.
 http_archive(
     name = "cargo_deny_linux_x86_64",
     build_file_content = 'exports_files(["cargo-deny"])',

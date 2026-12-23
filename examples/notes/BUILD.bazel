@@ -71,35 +71,121 @@ rust_library(
 rust_test(
     name = "unit_tests",
     crate = ":example-notes",
-    crate_features = [],
-    deps = [
-        "//crates/coven:coven",
-        "@crates//:tempfile-3.27.0",
-        "@crates//:tokio-1.54.1",
-        "@crates//:uuid-1.27.0",
-    ],
-    proc_macro_deps = [],
-    aliases = {},
+    crate_features = select({
+        "//bazel/config:dev": [],
+        "//bazel/config:linux_x86_64": [],
+        "//bazel/config:windows_x86_64": [],
+        "//bazel/config:android_arm64": [],
+        "//conditions:default": [],
+    }),
+    deps = select({
+        "//bazel/config:dev": [
+            "//crates/coven:coven",
+            "@crates//:tempfile-3.27.0",
+            "@crates//:tokio-1.54.1",
+            "@crates//:uuid-1.27.0",
+        ],
+        "//bazel/config:linux_x86_64": [
+            "//crates/coven:coven",
+            "@crates//:tempfile-3.27.0",
+            "@crates//:tokio-1.54.1",
+            "@crates//:uuid-1.27.0",
+        ],
+        "//bazel/config:windows_x86_64": [
+            "//crates/coven:coven",
+            "@crates//:tempfile-3.27.0",
+            "@crates//:tokio-1.54.1",
+            "@crates//:uuid-1.27.0",
+        ],
+        "//bazel/config:android_arm64": [
+            "//crates/coven:coven",
+            "@crates//:tempfile-3.27.0",
+            "@crates//:tokio-1.54.1",
+            "@crates//:uuid-1.27.0",
+        ],
+        "//conditions:default": [],
+    }),
+    proc_macro_deps = select({
+        "//bazel/config:dev": [],
+        "//bazel/config:linux_x86_64": [],
+        "//bazel/config:windows_x86_64": [],
+        "//bazel/config:android_arm64": [],
+        "//conditions:default": [],
+    }),
+    aliases = select({
+        "//bazel/config:dev": {},
+        "//bazel/config:linux_x86_64": {},
+        "//bazel/config:windows_x86_64": {},
+        "//bazel/config:android_arm64": {},
+        "//conditions:default": {},
+    }),
     data = [
         "//crates/coven:files",
         ":files",
     ],
     lint_config = ":lints",
     size = "medium",
+    target_compatible_with = select({
+        "//bazel/config:dev": [],
+        "//bazel/config:linux_x86_64": [],
+        "//bazel/config:windows_x86_64": [],
+        "//bazel/config:android_arm64": [],
+        "//conditions:default": ["@platforms//:incompatible"],
+    }),
 )
 
 rust_doc_test(
     name = "doc_tests",
     crate = ":example-notes",
-    crate_features = [],
-    deps = [
-        "//crates/coven:coven",
-        "@crates//:tempfile-3.27.0",
-        "@crates//:tokio-1.54.1",
-        "@crates//:uuid-1.27.0",
-    ],
-    proc_macro_deps = [],
+    crate_features = select({
+        "//bazel/config:dev": [],
+        "//bazel/config:linux_x86_64": [],
+        "//bazel/config:windows_x86_64": [],
+        "//bazel/config:android_arm64": [],
+        "//conditions:default": [],
+    }),
+    deps = select({
+        "//bazel/config:dev": [
+            "//crates/coven:coven",
+            "@crates//:tempfile-3.27.0",
+            "@crates//:tokio-1.54.1",
+            "@crates//:uuid-1.27.0",
+        ],
+        "//bazel/config:linux_x86_64": [
+            "//crates/coven:coven",
+            "@crates//:tempfile-3.27.0",
+            "@crates//:tokio-1.54.1",
+            "@crates//:uuid-1.27.0",
+        ],
+        "//bazel/config:windows_x86_64": [
+            "//crates/coven:coven",
+            "@crates//:tempfile-3.27.0",
+            "@crates//:tokio-1.54.1",
+            "@crates//:uuid-1.27.0",
+        ],
+        "//bazel/config:android_arm64": [
+            "//crates/coven:coven",
+            "@crates//:tempfile-3.27.0",
+            "@crates//:tokio-1.54.1",
+            "@crates//:uuid-1.27.0",
+        ],
+        "//conditions:default": [],
+    }),
+    proc_macro_deps = select({
+        "//bazel/config:dev": [],
+        "//bazel/config:linux_x86_64": [],
+        "//bazel/config:windows_x86_64": [],
+        "//bazel/config:android_arm64": [],
+        "//conditions:default": [],
+    }),
     size = "medium",
+    target_compatible_with = select({
+        "//bazel/config:dev": [],
+        "//bazel/config:linux_x86_64": [],
+        "//bazel/config:windows_x86_64": [],
+        "//bazel/config:android_arm64": [],
+        "//conditions:default": ["@platforms//:incompatible"],
+    }),
 )
 
 cargo_build_script(

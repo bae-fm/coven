@@ -40,24 +40,80 @@ rust_library(
 rust_test(
     name = "unit_tests",
     crate = ":windows-reserved-names",
-    crate_features = [],
-    deps = [],
-    proc_macro_deps = [],
-    aliases = {},
+    crate_features = select({
+        "//bazel/config:dev": [],
+        "//bazel/config:linux_x86_64": [],
+        "//bazel/config:windows_x86_64": [],
+        "//bazel/config:android_arm64": [],
+        "//conditions:default": [],
+    }),
+    deps = select({
+        "//bazel/config:dev": [],
+        "//bazel/config:linux_x86_64": [],
+        "//bazel/config:windows_x86_64": [],
+        "//bazel/config:android_arm64": [],
+        "//conditions:default": [],
+    }),
+    proc_macro_deps = select({
+        "//bazel/config:dev": [],
+        "//bazel/config:linux_x86_64": [],
+        "//bazel/config:windows_x86_64": [],
+        "//bazel/config:android_arm64": [],
+        "//conditions:default": [],
+    }),
+    aliases = select({
+        "//bazel/config:dev": {},
+        "//bazel/config:linux_x86_64": {},
+        "//bazel/config:windows_x86_64": {},
+        "//bazel/config:android_arm64": {},
+        "//conditions:default": {},
+    }),
     data = [
         ":files",
     ],
     lint_config = ":lints",
     size = "medium",
+    target_compatible_with = select({
+        "//bazel/config:dev": [],
+        "//bazel/config:linux_x86_64": [],
+        "//bazel/config:windows_x86_64": [],
+        "//bazel/config:android_arm64": [],
+        "//conditions:default": ["@platforms//:incompatible"],
+    }),
 )
 
 rust_doc_test(
     name = "doc_tests",
     crate = ":windows-reserved-names",
-    crate_features = [],
-    deps = [],
-    proc_macro_deps = [],
+    crate_features = select({
+        "//bazel/config:dev": [],
+        "//bazel/config:linux_x86_64": [],
+        "//bazel/config:windows_x86_64": [],
+        "//bazel/config:android_arm64": [],
+        "//conditions:default": [],
+    }),
+    deps = select({
+        "//bazel/config:dev": [],
+        "//bazel/config:linux_x86_64": [],
+        "//bazel/config:windows_x86_64": [],
+        "//bazel/config:android_arm64": [],
+        "//conditions:default": [],
+    }),
+    proc_macro_deps = select({
+        "//bazel/config:dev": [],
+        "//bazel/config:linux_x86_64": [],
+        "//bazel/config:windows_x86_64": [],
+        "//bazel/config:android_arm64": [],
+        "//conditions:default": [],
+    }),
     size = "medium",
+    target_compatible_with = select({
+        "//bazel/config:dev": [],
+        "//bazel/config:linux_x86_64": [],
+        "//bazel/config:windows_x86_64": [],
+        "//bazel/config:android_arm64": [],
+        "//conditions:default": ["@platforms//:incompatible"],
+    }),
 )
 
 rust_doc(

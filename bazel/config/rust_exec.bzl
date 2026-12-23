@@ -19,6 +19,10 @@ def rust_exec_settings():
             flag_values = {":rust_exec": platform},
         )
 
+    # A Windows build script runs where its crate compiles, so it takes the
+    # compile's own toolchain: rules_rust does when this setting names none.
+    native.filegroup(name = "no_run_rust_toolchain")
+
     # The build script reads this alias in the execution configuration of
     # the run group, where the target platform is the platform running it.
     native.alias(
@@ -26,6 +30,7 @@ def rust_exec_settings():
         actual = select({
             "//bazel/platforms:is_linux_x86_64": "@rust_linux_x86_64__x86_64-unknown-linux-gnu__stable_tools//:rust_toolchain",
             "@platforms//os:linux": "@rust_linux_aarch64__aarch64-unknown-linux-gnu__stable_tools//:rust_toolchain",
+            "@platforms//os:windows": ":no_run_rust_toolchain",
             "@platforms//os:macos": "@rust_macos_aarch64__aarch64-apple-darwin__stable_tools//:rust_toolchain",
         }),
     )

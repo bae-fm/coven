@@ -4,6 +4,9 @@ crate = use_extension("@rules_rust//crate_universe:extensions.bzl", "crate", dev
 
 # The third-party crates of cargo test --workspace --all-features on this Mac;
 # and of cargo test --workspace --all-features on Linux for x86_64;
+# and of cargo test --workspace --all-features on Windows for x86_64;
+# and of cargo clippy --workspace --all-targets --all-features for Android on arm64;
+# and of cargo clippy --workspace for Android on arm64;
 # and of every configuration's build tools.
 crate.from_cargo(
     name = "crates",
@@ -14,6 +17,8 @@ crate.from_cargo(
     ],
     supported_platform_triples = [
         "aarch64-apple-darwin",
+        "aarch64-linux-android",
+        "x86_64-pc-windows-msvc",
         "x86_64-unknown-linux-gnu",
     ],
 )
@@ -116,6 +121,27 @@ crate.annotation(
     build_script_use_cc_toolchain = "off",
     repositories = ["crates"],
     version = "2.4.0",
+)
+
+crate.annotation(
+    crate = "jni",
+    build_script_use_cc_toolchain = "off",
+    repositories = ["crates"],
+    version = "0.22.4",
+)
+
+crate.annotation(
+    crate = "jni-macros",
+    build_script_use_cc_toolchain = "off",
+    repositories = ["crates"],
+    version = "0.22.4",
+)
+
+crate.annotation(
+    crate = "jni-sys",
+    build_script_use_cc_toolchain = "off",
+    repositories = ["crates"],
+    version = "0.3.1",
 )
 
 crate.annotation(

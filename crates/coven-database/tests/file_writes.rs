@@ -8,8 +8,9 @@ use coven_database::test_support::files::{
 };
 use coven_database::test_support::{lease, records, TestStore};
 use coven_database::*;
+use coven_foundation::clock::FixedClock;
 #[cfg(unix)]
-use coven_foundation::clock::{FixedClock, HANG_GUARD};
+use coven_foundation::clock::HANG_GUARD;
 use coven_foundation::id_source::{CircleId, SequentialIds};
 use std::sync::Arc;
 use std::time::{Duration, UNIX_EPOCH};

@@ -7,6 +7,7 @@ load("@rules_rust//rust:defs.bzl", "rust_binary", "rust_library")
 # platform the crate is built to run on.
 _RUSTC_DEV = Label("@rustc_dev//:BUILD.bazel").workspace_root
 _RUSTC_DEV_LINUX = Label("@rustc_dev_linux_x86_64//:BUILD.bazel").workspace_root
+_RUSTC_DEV_WINDOWS = Label("@rustc_dev_windows_x86_64//:BUILD.bazel").workspace_root
 
 def rustc_private(**kwargs):
     """The attributes of a crate that links the compiler's crates: the unstable
@@ -22,11 +23,13 @@ def rustc_private(**kwargs):
         kwargs,
         compile_data = select({
             Label("//bazel/platforms:is_linux_x86_64"): ["@rustc_dev_linux_x86_64//:libs"],
+            "@platforms//os:windows": ["@rustc_dev_windows_x86_64//:libs"],
             "//conditions:default": ["@rustc_dev//:libs"],
         }),
         rustc_env = {"CARGO_PKG_NAME": kwargs["name"], "RUSTC_BOOTSTRAP": "1"},
         rustc_flags = select({
             Label("//bazel/platforms:is_linux_x86_64"): ["-L" + _RUSTC_DEV_LINUX],
+            "@platforms//os:windows": ["-L" + _RUSTC_DEV_WINDOWS],
             "//conditions:default": ["-L" + _RUSTC_DEV],
         }),
     )

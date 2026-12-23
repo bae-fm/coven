@@ -1,11 +1,16 @@
 {
-  "checksum": "b447a7a0bc686bfd94bba85aabb5ecd09d76c904c6ab92a5b2610ac3c1ce7ee8",
+  "checksum": "72753dc2ab19067707e41d8e294af6a360b5564837df6bff36184e3ec80a8222",
   "conditions": {
     "aarch64-apple-darwin": [
       "aarch64-apple-darwin"
     ],
     "cfg(any())": [],
-    "cfg(windows)": [],
+    "cfg(windows)": [
+      "x86_64-pc-windows-msvc"
+    ],
+    "x86_64-pc-windows-msvc": [
+      "x86_64-pc-windows-msvc"
+    ],
     "x86_64-unknown-linux-gnu": [
       "x86_64-unknown-linux-gnu"
     ]
@@ -18,32 +23,42 @@
           "default",
           "wincon"
         ],
-        "deps": [
-          {
-            "id": "anstyle 1.0.14",
-            "target": "anstyle"
-          },
-          {
-            "id": "anstyle-parse 0.2.7",
-            "target": "anstyle_parse"
-          },
-          {
-            "id": "anstyle-query 1.1.5",
-            "target": "anstyle_query"
-          },
-          {
-            "id": "colorchoice 1.0.5",
-            "target": "colorchoice"
-          },
-          {
-            "id": "is_terminal_polyfill 1.70.2",
-            "target": "is_terminal_polyfill"
-          },
-          {
-            "id": "utf8parse 0.2.2",
-            "target": "utf8parse"
+        "deps": {
+          "common": [
+            {
+              "id": "anstyle 1.0.14",
+              "target": "anstyle"
+            },
+            {
+              "id": "anstyle-parse 0.2.7",
+              "target": "anstyle_parse"
+            },
+            {
+              "id": "anstyle-query 1.1.5",
+              "target": "anstyle_query"
+            },
+            {
+              "id": "colorchoice 1.0.5",
+              "target": "colorchoice"
+            },
+            {
+              "id": "is_terminal_polyfill 1.70.2",
+              "target": "is_terminal_polyfill"
+            },
+            {
+              "id": "utf8parse 0.2.2",
+              "target": "utf8parse"
+            }
+          ],
+          "selects": {
+            "x86_64-pc-windows-msvc": [
+              {
+                "id": "anstyle-wincon 3.0.11",
+                "target": "anstyle_wincon"
+              }
+            ]
           }
-        ],
+        },
         "edition": "2021"
       },
       "library_target_name": "anstream",
@@ -1565,6 +1580,9 @@
     },
     "once_cell_polyfill 1.70.2": {
       "common_attrs": {
+        "crate_features": [
+          "default"
+        ],
         "edition": "2021"
       },
       "library_target_name": "once_cell_polyfill",
@@ -3026,6 +3044,13 @@
     },
     "windows-sys 0.61.2": {
       "common_attrs": {
+        "crate_features": [
+          "Win32",
+          "Win32_Foundation",
+          "Win32_System",
+          "Win32_System_Console",
+          "default"
+        ],
         "deps": [
           {
             "id": "windows-link 0.2.1",

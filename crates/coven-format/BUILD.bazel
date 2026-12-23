@@ -35,9 +35,22 @@ rust_library(
     ],
     rustc_env = {"CARGO_PKG_NAME": "coven-format"},
     rustc_flags = [],
-    crate_features = [
-        "test-utils",
-    ],
+    crate_features = select({
+        "//bazel/config:dev": [
+            "test-utils",
+        ],
+        "//bazel/config:linux_x86_64": [
+            "test-utils",
+        ],
+        "//bazel/config:windows_x86_64": [
+            "test-utils",
+        ],
+        "//bazel/config:android_arm64": [
+            "test-utils",
+        ],
+        "//bazel/config:android_arm64_no_features": [],
+        "//conditions:default": [],
+    }),
     deps = [
         "//crates/coven-crypto:coven-crypto",
         "//crates/coven-foundation:coven-foundation",
@@ -87,17 +100,62 @@ rust_test(
         "fixtures/snapshot-settlement-claims.hex",
         "fixtures/v1.hex",
     ],
-    crate_features = [
-        "test-utils",
-    ],
-    deps = [
-        "//crates/coven-crypto:coven-crypto",
-        "//crates/coven-foundation:coven-foundation",
-        "//crates/coven-merge:coven-merge",
-        "@crates//:tempfile-3.27.0",
-    ],
-    proc_macro_deps = [],
-    aliases = {},
+    crate_features = select({
+        "//bazel/config:dev": [
+            "test-utils",
+        ],
+        "//bazel/config:linux_x86_64": [
+            "test-utils",
+        ],
+        "//bazel/config:windows_x86_64": [
+            "test-utils",
+        ],
+        "//bazel/config:android_arm64": [
+            "test-utils",
+        ],
+        "//conditions:default": [],
+    }),
+    deps = select({
+        "//bazel/config:dev": [
+            "//crates/coven-crypto:coven-crypto",
+            "//crates/coven-foundation:coven-foundation",
+            "//crates/coven-merge:coven-merge",
+            "@crates//:tempfile-3.27.0",
+        ],
+        "//bazel/config:linux_x86_64": [
+            "//crates/coven-crypto:coven-crypto",
+            "//crates/coven-foundation:coven-foundation",
+            "//crates/coven-merge:coven-merge",
+            "@crates//:tempfile-3.27.0",
+        ],
+        "//bazel/config:windows_x86_64": [
+            "//crates/coven-crypto:coven-crypto",
+            "//crates/coven-foundation:coven-foundation",
+            "//crates/coven-merge:coven-merge",
+            "@crates//:tempfile-3.27.0",
+        ],
+        "//bazel/config:android_arm64": [
+            "//crates/coven-crypto:coven-crypto",
+            "//crates/coven-foundation:coven-foundation",
+            "//crates/coven-merge:coven-merge",
+            "@crates//:tempfile-3.27.0",
+        ],
+        "//conditions:default": [],
+    }),
+    proc_macro_deps = select({
+        "//bazel/config:dev": [],
+        "//bazel/config:linux_x86_64": [],
+        "//bazel/config:windows_x86_64": [],
+        "//bazel/config:android_arm64": [],
+        "//conditions:default": [],
+    }),
+    aliases = select({
+        "//bazel/config:dev": {},
+        "//bazel/config:linux_x86_64": {},
+        "//bazel/config:windows_x86_64": {},
+        "//bazel/config:android_arm64": {},
+        "//conditions:default": {},
+    }),
     data = [
         "//bazel:libsodium",
         "//crates/coven-crypto:files",
@@ -108,22 +166,75 @@ rust_test(
     env = {"COVEN_LIBSODIUM": "$(rootpath //bazel:libsodium)"},
     lint_config = ":lints",
     size = "large",
+    target_compatible_with = select({
+        "//bazel/config:dev": [],
+        "//bazel/config:linux_x86_64": [],
+        "//bazel/config:windows_x86_64": [],
+        "//bazel/config:android_arm64": [],
+        "//conditions:default": ["@platforms//:incompatible"],
+    }),
 )
 
 rust_doc_test(
     name = "doc_tests",
     crate = ":coven-format",
-    crate_features = [
-        "test-utils",
-    ],
-    deps = [
-        "//crates/coven-crypto:coven-crypto",
-        "//crates/coven-foundation:coven-foundation",
-        "//crates/coven-merge:coven-merge",
-        "@crates//:tempfile-3.27.0",
-    ],
-    proc_macro_deps = [],
+    crate_features = select({
+        "//bazel/config:dev": [
+            "test-utils",
+        ],
+        "//bazel/config:linux_x86_64": [
+            "test-utils",
+        ],
+        "//bazel/config:windows_x86_64": [
+            "test-utils",
+        ],
+        "//bazel/config:android_arm64": [
+            "test-utils",
+        ],
+        "//conditions:default": [],
+    }),
+    deps = select({
+        "//bazel/config:dev": [
+            "//crates/coven-crypto:coven-crypto",
+            "//crates/coven-foundation:coven-foundation",
+            "//crates/coven-merge:coven-merge",
+            "@crates//:tempfile-3.27.0",
+        ],
+        "//bazel/config:linux_x86_64": [
+            "//crates/coven-crypto:coven-crypto",
+            "//crates/coven-foundation:coven-foundation",
+            "//crates/coven-merge:coven-merge",
+            "@crates//:tempfile-3.27.0",
+        ],
+        "//bazel/config:windows_x86_64": [
+            "//crates/coven-crypto:coven-crypto",
+            "//crates/coven-foundation:coven-foundation",
+            "//crates/coven-merge:coven-merge",
+            "@crates//:tempfile-3.27.0",
+        ],
+        "//bazel/config:android_arm64": [
+            "//crates/coven-crypto:coven-crypto",
+            "//crates/coven-foundation:coven-foundation",
+            "//crates/coven-merge:coven-merge",
+            "@crates//:tempfile-3.27.0",
+        ],
+        "//conditions:default": [],
+    }),
+    proc_macro_deps = select({
+        "//bazel/config:dev": [],
+        "//bazel/config:linux_x86_64": [],
+        "//bazel/config:windows_x86_64": [],
+        "//bazel/config:android_arm64": [],
+        "//conditions:default": [],
+    }),
     size = "medium",
+    target_compatible_with = select({
+        "//bazel/config:dev": [],
+        "//bazel/config:linux_x86_64": [],
+        "//bazel/config:windows_x86_64": [],
+        "//bazel/config:android_arm64": [],
+        "//conditions:default": ["@platforms//:incompatible"],
+    }),
 )
 
 rust_library(
