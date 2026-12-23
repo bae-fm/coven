@@ -272,6 +272,20 @@ impl SyncError {
         Self::Cleanup { operation: Box::new(operation), cleanup: Box::new(cleanup) }
     }
 
+    /// How `operation` and `cleanup`, a later step that runs whether or not
+    /// `operation` failed, ended: `operation`'s value when both succeeded,
+    /// and otherwise what failed.
+    pub fn after_cleanup<T>(
+        operation: Result<T, SyncError>,
+        cleanup: Result<(), SyncError>,
+    ) -> Result<T, SyncError> {
+        match (operation, cleanup) {
+            (operation, Ok(())) => operation,
+            (Ok(_), Err(cleanup)) => Err(cleanup),
+            (Err(operation), Err(cleanup)) => Err(Self::cleanup(operation, cleanup)),
+        }
+    }
+
     /// The durable reason for a failed request, without losing its typed cause here.
     /// Every variant is matched by name, so a new one is classified here.
     #[deny(clippy::wildcard_enum_match_arm)]

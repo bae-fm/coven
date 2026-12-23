@@ -328,10 +328,7 @@ impl RestoreCodesInner {
             None => coven_storage::remove_recorded_config(&self.directory),
         }
         .map_err(SyncError::from);
-        match (credentials, location) {
-            (Ok(()), result) | (result, Ok(())) => result,
-            (Err(operation), Err(cleanup)) => Err(SyncError::cleanup(operation, cleanup)),
-        }
+        SyncError::after_cleanup(credentials, location)
     }
 
     fn connection(&self) -> Result<Option<ConnectionCredentials>, SyncError> {

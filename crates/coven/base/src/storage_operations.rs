@@ -168,11 +168,8 @@ impl StorageConnections {
             } else if fresh {
                 // The connection signs with a key custody doesn't hold.
                 let released = owner.release(&mut live).await;
-                return match (used, released) {
-                    (Err(error), Err(cleanup)) => Err(SyncError::cleanup(error, cleanup).into()),
-                    (Err(error), Ok(())) | (Ok(_), Err(error)) => Err(error.into()),
-                    (Ok(replaced), Ok(())) => Ok(AccessKeyUsed { replaced }),
-                };
+                let replaced = SyncError::after_cleanup(used, released)?;
+                return Ok(AccessKeyUsed { replaced });
             }
             Ok(AccessKeyUsed { replaced: used? })
         })

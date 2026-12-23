@@ -34,15 +34,6 @@ pub(super) fn with_cleanup(operation: StorageSetupError, cleanup: SyncError) -> 
     StorageSetupError::Internal(Box::new(SetupCleanup { operation, cleanup }))
 }
 
-/// How closing one connection and starting the next ended, keeping both
-/// failures.
-fn both(closed: Result<(), SyncError>, started: Result<(), SyncError>) -> Result<(), SyncError> {
-    match (closed, started) {
-        (Ok(()), result) | (result, Ok(())) => result,
-        (Err(operation), Err(cleanup)) => Err(SyncError::cleanup(operation, cleanup)),
-    }
-}
-
 impl StorageConnections {
     /// Cancel this session's setup (E5): before its point of no return it
     /// undoes what it wrote; past it, it finishes.
@@ -90,7 +81,7 @@ impl StorageConnections {
         }
         if self.runs.setup_finishing() {
             let closed = self.disconnect(&mut *self.live.lock().await).await;
-            if let Err(cleanup) = both(closed, self.start_locked().await) {
+            if let Err(cleanup) = SyncError::after_cleanup(closed, self.start_locked().await) {
                 return Err(with_cleanup(error, cleanup));
             }
         }
@@ -333,7 +324,7 @@ impl StorageConnections {
         if let Err(written) = self.location.record(recorded, Some(self.clock.now())).await {
             tracing::warn!("storage set up after setup can't be recorded: {written}");
         }
-        if let Err(error) = both(released, started) {
+        if let Err(error) = SyncError::after_cleanup(released, started) {
             let failure = LastPass::failed(error);
             if let Err(written) = self.show(failure.clone()).await {
                 tracing::warn!(

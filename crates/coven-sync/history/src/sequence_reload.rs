@@ -31,12 +31,7 @@ pub async fn release<T>(
     let mut result = result;
     for start in starts {
         if let ReloadStart::Stored(selected) = start {
-            if let Err(cleanup) = selected.discard().await {
-                result = Err(match result {
-                    Ok(_) => cleanup,
-                    Err(error) => SyncError::cleanup(error, cleanup),
-                });
-            }
+            result = SyncError::after_cleanup(result, selected.discard().await);
         }
     }
     result

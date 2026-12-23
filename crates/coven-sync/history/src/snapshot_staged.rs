@@ -143,17 +143,8 @@ impl SequenceHistory {
             Ok(()) | Err(SyncError::Damaged(_)) => staging.digest().await.map_err(SyncError::from),
             Err(error) => Err(error),
         };
-        let digest = match staging.discard().await {
-            Ok(()) => digest,
-            Err(cleanup) => Err(match digest {
-                Ok(_) => cleanup.into(),
-                Err(error) => SyncError::cleanup(error, cleanup.into()),
-            }),
-        };
-        match (digest, object.release().await) {
-            (digest, Ok(())) => digest,
-            (Ok(_), Err(cleanup)) => Err(cleanup),
-            (Err(error), Err(cleanup)) => Err(SyncError::cleanup(error, cleanup)),
-        }
+        let discarded = staging.discard().await.map_err(SyncError::from);
+        let digest = SyncError::after_cleanup(digest, discarded);
+        SyncError::after_cleanup(digest, object.release().await)
     }
 }
