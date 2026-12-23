@@ -34,9 +34,9 @@ pub(super) async fn prepare(
 ) -> Result<Write, StorageError> {
     let mut session = s.begin_upload(target, bytes.len() as u64).await?;
     s.upload_part(&mut session, bytes).await?;
-    if let Some(condition) = s.provider().settings.copy_publication.multipart() {
+    if let Some(condition) = s.provider().client.settings().copy_publication.multipart() {
         // The profile's publication request is the copy, not temporary assembly.
-        s.provider().completion(&session)?.send().await.map_err(s3_error)?;
+        s.provider().complete(&session, false, None).await?;
         Ok(Write::Copy { temporary: s.provider().session_key(&session)?, condition })
     } else {
         Ok(Write::Complete(session))
@@ -51,21 +51,20 @@ pub(super) async fn single(
     target: &ObjectPath,
     bytes: &[u8],
 ) -> Result<Write, StorageError> {
-    let Some(condition) = s.settings.copy_publication.single_request() else {
-        let (header, value) = s.settings.single_put.header();
+    let Some(condition) = s.client.settings().copy_publication.single_request() else {
+        let (header, value) = s.client.settings().single_put.header();
         return Ok(Write::Put { header, value: value.to_owned() });
     };
     let token = SecretText::new(s.ids.new_id().to_string());
     let temporary = s.create_temporary_key(target, bytes, crate::test_utils::DEVICE)?;
-    s.client
-        .put_object()
-        .bucket(&s.bucket)
-        .key(&temporary)
-        .body(ByteStream::from(bytes.to_vec()))
-        .metadata("coven-upload", token.as_str())
-        .send()
-        .await
-        .map_err(s3_error)?;
+    let put = PutObject {
+        key: &temporary,
+        bytes,
+        markers: Markers { upload: Some(token.as_str()), revision: None },
+        condition: None,
+        sent: &ByteProgress::unread(),
+    };
+    s.client.send(&put, None).await?;
     Ok(Write::Copy { temporary, condition })
 }
 
@@ -77,46 +76,25 @@ pub(super) async fn fire(
 ) -> Result<(), StorageError> {
     match write {
         Write::Put { header, value } => {
-            let mut request = s
-                .client
-                .put_object()
-                .bucket(&s.bucket)
-                .key(target.as_str())
-                .body(ByteStream::from(bytes));
             // Keep the adapter's replacement metadata so the verifying read
             // checks the current object through the real metadata parser too.
-            if target.is_replaceable() && s.settings.revision == S3Revision::ETag {
-                request = request.metadata("coven-revision", s.ids.new_id().to_string());
-            }
-            request
-                .customize()
-                .mutate_request(move |request| {
-                    request.headers_mut().insert(header, value.clone());
-                })
-                .send()
-                .await
-                .map_err(s3_error)?;
+            let revision = (target.is_replaceable()
+                && s.client.settings().revision == S3Revision::ETag)
+                .then(|| s.ids.new_id().to_string());
+            let put = PutObject {
+                key: target.as_str(),
+                bytes: &bytes,
+                markers: Markers { upload: None, revision: revision.as_deref() },
+                condition: Some((header, &value)),
+                sent: &ByteProgress::unread(),
+            };
+            s.client.send(&put, None).await
         }
-        Write::Complete(session) => {
-            s.completion(&session)?.if_none_match("*").send().await.map_err(s3_error)?;
-        }
+        Write::Complete(session) => s.complete(&session, true, None).await,
         Write::Copy { temporary, condition } => {
-            let (header, value) = condition.header();
-            s.client
-                .copy_object()
-                .bucket(&s.bucket)
-                .key(target.as_str())
-                .copy_source(format!("/{}/{temporary}", s.bucket))
-                .customize()
-                .mutate_request(move |request| {
-                    request.headers_mut().insert(header, value);
-                })
-                .send()
-                .await
-                .map_err(s3_error)?;
+            s.copy(None, &temporary, Destination::Object(target), condition, None).await
         }
     }
-    Ok(())
 }
 
 #[cfg(test)]

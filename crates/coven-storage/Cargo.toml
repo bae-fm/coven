@@ -24,10 +24,10 @@ http.workspace = true
 http-body.workspace = true
 bytes.workspace = true
 oauth2.workspace = true
-aws-sdk-s3 = { workspace = true, features = ["rt-tokio"] }
-aws-credential-types.workspace = true
-aws-smithy-async.workspace = true
-aws-smithy-runtime-api = { workspace = true, features = ["client", "http-1x"] }
+# S3's XML replies.
+roxmltree.workspace = true
+httpdate.workspace = true
+time = { workspace = true, features = ["parsing"] }
 hex.workspace = true
 base64.workspace = true
 # The provider API fake other crates' tests serve.

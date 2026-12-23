@@ -217,9 +217,6 @@ task_types = [
     # what the task holds while it runs.
     "coven_sync_base::parks::Parks",
     "coven_sync_base::parks::LoopRunning",
-    # What one S3 detection read from its responses' headers, shared with
-    # the interceptor each of its requests carries (§20.7).
-    "coven_storage::providers::s3::detect::headers::HeaderCapture",
     # Whether one planned upload's start went out, shared with the HTTP
     # client each of its attempts goes through, and that start as the
     # in-memory provider lets it out (Appendix E.10).
@@ -1632,8 +1629,8 @@ tables = [
 ]
 # The one function that builds a reqwest client (F.1).
 "crates/coven-storage/src/providers/http_client.rs" = ["HttpClient::new"]
-# The S3 SDK's HTTP client, sending through one connection's HttpClient.
-"crates/coven-storage/src/providers/s3_http.rs" = ["S3HttpClient::new"]
+# One location's S3 client, which signs what it sends through the HttpClient.
+"crates/coven-storage/src/providers/s3_client.rs" = ["S3Client::new"]
 # One connection's request totals, built with the connection.
 "crates/coven-storage/src/request_tally.rs" = ["RequestTally::new"]
 # An OAuth connection composes the tokens it sends, which it alone replaces.
@@ -1641,8 +1638,8 @@ tables = [
 "crates/coven-storage/src/token_custody.rs" = ["HeldTokens::new"]
 "crates/coven-storage/src/providers/onedrive.rs" = ["OneDriveStorage::new"]
 "crates/coven-storage/src/providers/s3.rs" = ["S3Storage::new", "S3Storage::with_settings"]
-# The S3 client's signing clock and its refusal handling (§20.7).
-"crates/coven-storage/src/providers/s3_clock.rs" = ["SigningClock::new", "ClockSkew::new"]
+# The S3 client's signing clock, which the service's date corrects (§20.7).
+"crates/coven-storage/src/providers/s3_clock.rs" = ["SigningClock::new"]
 # Detection connects one candidate per signer, then its probe runner.
 "crates/coven-storage/src/providers/s3_detect.rs" = ["detect"]
 # A new store's own-bucket check connects one candidate per signer.
@@ -2008,19 +2005,6 @@ crates = ["reqwest"]
 [[capabilities.gates]]
 kind = "HTTP server (axum)"
 crates = ["axum"]
-
-[[capabilities.gates]]
-kind = "AWS SDK"
-crates = [
-    "aws_config",
-    "aws_sdk_s3",
-    "aws_sdk_sts",
-    "aws_credential_types",
-    "aws_smithy_http_client",
-    "aws_smithy_runtime_api",
-    "aws_smithy_types",
-    "smithy_transport_reqwest",
-]
 
 [[capabilities.gates]]
 kind = "browser opener (open)"

@@ -1,7 +1,6 @@
 //! Production detection feeds a candidate; adapter checks certify it.
 //! Only fixed labels, behavior enums, timestamps and durations enter output.
 use super::*;
-use aws_sdk_s3::operation::head_object::HeadObjectOutput;
 use coven_foundation::id_source::{DeviceId, IdSource, StoreId, UuidIds};
 use profile::*;
 use std::{
@@ -109,8 +108,8 @@ fn require(ok: bool, reason: &'static str) -> Result<(), StorageError> {
         Err(StorageFailure::Protocol.with_source(reason))
     }
 }
-async fn head(s: &S3Storage, key: &str) -> Result<HeadObjectOutput, StorageError> {
-    s.client.head_object().bucket(&s.bucket).key(key).send().await.map_err(s3_error)
+async fn head(s: &S3Storage, key: &str) -> Result<ObjectHeaders, StorageError> {
+    s.client.send(&HeadObject { key, checksums: false }, None).await
 }
 /// Print every observation, the derived settings, the setup safety verdict
 /// for an uncatalogued location, and the catalogued entries they reproduce.
@@ -368,7 +367,7 @@ async fn listing_lag(
         );
         s.create(&target, b"listing visibility").await?;
         let replied = Instant::now();
-        let stored_at = detect::time(&head(s.provider(), target.as_str()).await?)?;
+        let stored_at = head(s.provider(), target.as_str()).await?.last_modified;
         let all = ObjectPrefix::files(store);
         let object = observe("S3_object", trial, replied, stored_at, || async {
             Ok(s.list(&all).await?.iter().any(|object| object.path == target))
@@ -444,7 +443,7 @@ async fn run_race_round(
     for (writer, bytes) in payloads.iter().enumerate() {
         prepared.push(match &previous {
             Some(previous) => Write::Put {
-                header: s.provider().settings.revision.match_header(),
+                header: s.provider().client.settings().revision.match_header(),
                 value: previous.metadata.replace_token.clone(),
             },
             None if matches!(race, Race::Multipart)
@@ -608,9 +607,8 @@ async fn s3_certification() {
             passed = false;
         }
     }
-    let date = aws_sdk_s3::primitives::DateTime::from(SystemTime::now())
-        .fmt(aws_sdk_s3::primitives::DateTimeFormat::DateTime)
-        .unwrap();
+    let now = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).unwrap();
+    let date = crate::providers::s3::tests::test_server::xml_date(now.as_secs());
     print_profile(
         profile,
         &settings.config,
@@ -704,7 +702,7 @@ pub(super) async fn multipart(connected: Arc<StorageConnection<S3Storage>>, stor
     );
     assert_eq!(connected.read(&path).await.unwrap_err().failure(), StorageFailure::NotFound);
     let mut resumed = UploadSession::decode(recording.as_bytes()).unwrap();
-    let copy = connected.provider().settings.copy_publication.multipart().is_some();
+    let copy = connected.provider().client.settings().copy_publication.multipart().is_some();
     // A recording without its native id starts fresh: a private staging name
     // identifies the initiation this journal owns, and a shared slot is read
     // instead of asking about uploads.
@@ -716,48 +714,10 @@ pub(super) async fn multipart(connected: Arc<StorageConnection<S3Storage>>, stor
     }
     if copy {
         // Assemble without publishing, as when the completion reply is lost.
-        let SessionState::S3 { id, parts, .. } = &resumed.state else {
-            panic!("S3 session");
-        };
-        let temporary = connected.provider().session_key(&resumed).unwrap();
-        connected
-            .provider()
-            .client
-            .complete_multipart_upload()
-            .bucket(&connected.provider().bucket)
-            .key(&temporary)
-            .upload_id(id.as_str())
-            .multipart_upload(
-                CompletedMultipartUpload::builder()
-                    .set_parts(Some(
-                        parts
-                            .iter()
-                            .map(|part| {
-                                CompletedPart::builder()
-                                    .part_number(part.number)
-                                    .e_tag(&part.etag)
-                                    .build()
-                            })
-                            .collect(),
-                    ))
-                    .build(),
-            )
-            .send()
-            .await
-            .map_err(s3_error)
-            .unwrap();
-        let before = connected
-            .provider()
-            .client
-            .head_object()
-            .bucket(&connected.provider().bucket)
-            .key(&temporary)
-            .send()
-            .await
-            .map_err(s3_error)
-            .unwrap();
-        let assembled_at =
-            crate::providers::http::storage_time(*before.last_modified().unwrap()).unwrap();
+        let provider = connected.provider();
+        let temporary = provider.session_key(&resumed).unwrap();
+        provider.complete(&resumed, false, None).await.unwrap();
+        let assembled_at = head(provider, &temporary).await.unwrap().last_modified;
         assert!(
             connected.list(&ObjectPrefix::all(store)).await.unwrap().is_empty(),
             "assembled temporary must remain outside published listings"
@@ -770,17 +730,7 @@ pub(super) async fn multipart(connected: Arc<StorageConnection<S3Storage>>, stor
         assert!(published[0].stored_at > assembled_at);
         assert_eq!(connected.read(&path).await.unwrap(), bytes);
         assert_eq!(
-            connected
-                .provider()
-                .client
-                .head_object()
-                .bucket(&connected.provider().bucket)
-                .key(&temporary)
-                .send()
-                .await
-                .map_err(s3_error)
-                .unwrap_err()
-                .failure(),
+            head(provider, &temporary).await.err().unwrap().failure(),
             StorageFailure::NotFound
         );
         let mut stale = UploadSession::decode(recording.as_bytes()).unwrap();

@@ -108,8 +108,7 @@ pub(super) fn gcs_provider(url: &str) -> StorageConnection<S3Storage> {
         crate::providers::tests::http_client(),
     )
     .unwrap();
-    storage.client =
-        Client::from_conf(storage.client.config().to_builder().endpoint_url(url).build());
+    storage.client.send_to(url);
     StorageConnection::from_provider(Arc::new(storage))
 }
 
@@ -685,7 +684,7 @@ async fn a_shared_temporary_marker_cannot_accept_two_floor_replacements() {
     assert_eq!(temporaries(&state), 0);
 }
 
-/// A put's and each part's bytes are heard through the SDK as the
+/// A put's and each part's bytes are heard through the client as the
 /// connection takes them, a part's from where it starts in the object,
 /// whether the profile publishes by PUT or by copying a temporary.
 #[tokio::test]

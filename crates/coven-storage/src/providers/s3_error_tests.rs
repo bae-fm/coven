@@ -1,13 +1,15 @@
 use super::*;
-use aws_sdk_s3::{
-    error::{ConnectorError, SdkError},
-    operation::{get_object::GetObjectError, list_objects_v2::ListObjectsV2Error},
-};
+use crate::providers::http::ProviderResponse;
 use std::error::Error;
 
-pub(super) fn sdk_error<E: Error + Send + Sync + 'static>(error: &StorageError) -> &SdkError<E> {
+/// The reply S3 refused a request with, as the error keeps it.
+pub(super) fn native_reply(error: &StorageError) -> &ProviderResponse {
     assert!(matches!(error, StorageError::Provider { provider: CloudProvider::S3, .. }));
     error.source().unwrap().source().unwrap().downcast_ref().unwrap()
+}
+
+fn message(text: &str) -> String {
+    format!("<Message>{text}</Message>")
 }
 
 #[tokio::test]
@@ -36,12 +38,10 @@ async fn timeout_and_storage_full_responses_preserve_their_classification_and_ca
     for (code, status, _, _) in cases {
         state.lock().unwrap().forced_error = Some((code, status));
         let error = storage.list(&ObjectPrefix::all(STORE_ID)).await.unwrap_err();
-        let SdkError::ServiceError(native) = sdk_error::<ListObjectsV2Error>(&error) else {
-            panic!("expected the native service error");
-        };
-        assert_eq!(native.err().code(), Some(code));
-        assert_eq!(native.err().message(), Some("credential-echo"));
-        assert_eq!(native.raw().status().as_u16(), status);
+        assert_eq!(native_code(&error), Some(code));
+        let native = native_reply(&error);
+        assert_eq!(native.status(), status);
+        assert!(String::from_utf8_lossy(native.body()).contains(&message("credential-echo")));
         assert!(!format!("{error:?} {error}").contains("credential-echo"));
         assert!(error.to_string().contains(&format!("HTTP {status} ({code})")));
         actual.push((code, status, error.failure(), error.retryable()));
@@ -65,10 +65,7 @@ async fn status_only_responses_distinguish_quota_from_transient_failures() {
         assert_eq!(error.failure(), failure, "status {status}");
         assert_eq!(error.retryable(), retryable);
         assert!(error.answered(), "status {status} is the provider's answer");
-        assert_eq!(
-            sdk_error::<ListObjectsV2Error>(&error).raw_response().unwrap().status().as_u16(),
-            status
-        );
+        assert_eq!(native_reply(&error).status(), status);
     }
 }
 
@@ -81,20 +78,15 @@ async fn archived_object_is_a_refusal_with_its_native_archive_state() {
     let error = provider(&server.url).read(&path).await.unwrap_err();
     assert_eq!(error.failure(), StorageFailure::Refused);
     assert!(!error.retryable());
-    let SdkError::ServiceError(native) = sdk_error::<GetObjectError>(&error) else {
-        panic!("expected the native service error");
-    };
-    let GetObjectError::InvalidObjectState(archive) = native.err() else {
-        panic!("expected the native archive state");
-    };
-    assert_eq!(archive.storage_class().map(|value| value.as_str()), Some("DEEP_ARCHIVE"));
-    assert_eq!(archive.access_tier().map(|value| value.as_str()), Some("ARCHIVE_ACCESS"));
-    assert_eq!(archive.message(), Some("credential-echo"));
+    assert_eq!(native_code(&error), Some("InvalidObjectState"));
+    let native = String::from_utf8_lossy(native_reply(&error).body()).into_owned();
+    assert!(native.contains("<StorageClass>DEEP_ARCHIVE</StorageClass>"));
+    assert!(native.contains(&message("credential-echo")));
     assert!(!format!("{error:?} {error}").contains("credential-echo"));
 }
 
 #[tokio::test]
-async fn malformed_sdk_responses_are_protocol_failures_with_the_original_bytes() {
+async fn malformed_replies_are_protocol_failures_with_the_original_bytes() {
     for status in [200, 403] {
         let body = "<invalid credential-echo";
         let server =
@@ -103,11 +95,10 @@ async fn malformed_sdk_responses_are_protocol_failures_with_the_original_bytes()
         let error = provider(&server.url).list(&ObjectPrefix::all(STORE_ID)).await.unwrap_err();
         assert_eq!(error.failure(), StorageFailure::Protocol, "status {status}");
         assert!(!error.retryable());
-        let native = sdk_error::<ListObjectsV2Error>(&error);
-        assert!(native.source().is_some());
-        let raw = native.raw_response().unwrap();
-        assert_eq!(raw.status().as_u16(), status);
-        assert_eq!(raw.body().bytes().unwrap(), body.as_bytes());
+        assert!(error.to_string().contains("the reply is not XML"), "{error}");
+        let native = native_reply(&error);
+        assert_eq!(native.status(), status);
+        assert_eq!(native.body(), body.as_bytes());
         assert!(!format!("{error:?} {error}").contains("credential-echo"));
     }
 }
@@ -141,107 +132,88 @@ async fn statuses_that_answer_by_themselves_classify_whatever_their_body() {
             assert_eq!(error.failure(), failure, "status {status}, body {body}");
             assert_eq!(error.retryable(), failure != QuotaExceeded);
             assert!(error.answered(), "status {status} is the provider's answer");
-            let raw = sdk_error::<ListObjectsV2Error>(&error).raw_response().unwrap();
-            assert_eq!(raw.status().as_u16(), status);
-            assert_eq!(raw.body().bytes().unwrap(), body.as_bytes());
+            let native = native_reply(&error);
+            assert_eq!(native.status(), status);
+            assert_eq!(native.body(), body.as_bytes());
             assert!(error.to_string().contains(&format!("HTTP {status}")));
             assert!(!format!("{error:?} {error}").contains("credential-echo"));
         }
     }
 }
 
-/// A response the SDK could not read is a protocol failure, unless its status
-/// says by itself what happened.
+/// The codes the SDK retries as throttling or as transient, whatever status
+/// they come with, and its transient statuses.
 #[tokio::test]
-async fn sdk_response_error_is_protocol_failure_unless_its_status_answers() {
-    for (status, failure) in [(400, StorageFailure::Protocol), (503, StorageFailure::Network)] {
-        let server = TestServer::new(Router::new().fallback(move || async move {
-            response(status, "<Error><Code>InternalError</Code></Error>")
-        }))
-        .await;
-        let storage = provider(&server.url);
-        let SdkError::ServiceError(native) =
-            storage.provider().client.list_objects_v2().bucket("bucket").send().await.unwrap_err()
-        else {
-            panic!("expected the native service error");
-        };
-        let error = s3_error(SdkError::<ListObjectsV2Error>::response_error(
-            "credential-echo",
-            native.into_raw(),
-        ));
-        assert_eq!(error.failure(), failure, "status {status}");
-        assert_eq!(error.retryable(), failure == StorageFailure::Network);
-        let native = sdk_error::<ListObjectsV2Error>(&error);
-        assert!(matches!(native, SdkError::ResponseError(_)));
-        assert_eq!(native.source().unwrap().to_string(), "credential-echo");
-        assert_eq!(native.raw_response().unwrap().status().as_u16(), status);
-        assert!(!format!("{error:?} {error}").contains("credential-echo"));
-    }
-}
-
-#[tokio::test]
-async fn sdk_request_construction_is_invalid_configuration() {
-    use std::sync::atomic::{AtomicUsize, Ordering};
-    let requests = Arc::new(AtomicUsize::new(0));
-    let received = requests.clone();
-    let server = TestServer::new(Router::new().fallback(move || {
-        received.fetch_add(1, Ordering::SeqCst);
-        async {
-            response(200, "<ListBucketResult><IsTruncated>false</IsTruncated></ListBucketResult>")
-        }
-    }))
-    .await;
+async fn what_the_sdk_retries_is_retryable() {
+    use StorageFailure::{Network, RateLimited};
+    let throttled = [
+        "Throttling",
+        "ThrottlingException",
+        "ThrottledException",
+        "RequestThrottledException",
+        "TooManyRequestsException",
+        "ProvisionedThroughputExceededException",
+        "TransactionInProgressException",
+        "RequestLimitExceeded",
+        "BandwidthLimitExceeded",
+        "LimitExceededException",
+        "RequestThrottled",
+        "SlowDown",
+        "PriorRequestNotComplete",
+        "EC2ThrottledException",
+    ];
+    let transient = ["RequestTimeout", "RequestTimeoutException", "InternalError"];
+    let state = Arc::new(Mutex::new(Remote::default()));
+    let server = TestServer::new(Router::new().fallback(endpoint).with_state(state.clone())).await;
     let storage = provider(&server.url);
-    let native = storage.provider().client.list_objects_v2().send().await.unwrap_err();
-    assert!(matches!(native, SdkError::ConstructionFailure(_)));
-    assert_eq!(requests.load(Ordering::SeqCst), 0);
-    let error = s3_error(native);
-    assert_eq!(error.failure(), StorageFailure::InvalidConfiguration);
-    assert!(!error.retryable());
-    assert!(!error.answered());
-    assert!(matches!(sdk_error::<ListObjectsV2Error>(&error), SdkError::ConstructionFailure(_)));
-    assert!(sdk_error::<ListObjectsV2Error>(&error).source().is_some());
-}
-
-/// A transport failure names its cause, with any URL cut to its scheme and
-/// host: a signed URL's query, a path and credentials in it never print.
-#[test]
-fn sdk_transport_failures_remain_retryable_and_name_their_redacted_causes() {
-    let cause = "error sending request for url \
-        (https://ana:hunter2@bucket.example:9000/store/key?X-Amz-Signature=deadbeef)";
-    for native in [
-        SdkError::<ListObjectsV2Error>::timeout_error(cause),
-        SdkError::dispatch_failure(ConnectorError::io(cause.into())),
-        SdkError::dispatch_failure(ConnectorError::timeout(cause.into())),
-    ] {
-        let error = s3_error(native);
-        assert_eq!(error.failure(), StorageFailure::Network);
+    let codes = throttled.map(|code| (code, 400, RateLimited)).into_iter();
+    let codes = codes.chain(transient.map(|code| (code, 400, Network)));
+    for (code, status, failure) in
+        codes.chain([500, 502, 503, 504].map(|status| ("Unknown", status, Network)))
+    {
+        state.lock().unwrap().forced_error = Some((code, status));
+        let error = storage.list(&ObjectPrefix::all(STORE_ID)).await.unwrap_err();
+        assert_eq!(error.failure(), failure, "{code} {status}");
         assert!(error.retryable());
-        assert!(!error.answered());
-        assert!(sdk_error::<ListObjectsV2Error>(&error).source().is_some());
-        for text in [error.to_string(), format!("{error:?}")] {
-            assert!(
-                text.contains("error sending request for url (https://bucket.example:9000/…)"),
-                "{text}"
-            );
-            for hidden in ["deadbeef", "Signature", "hunter2", "ana", "/store/key"] {
-                assert!(!text.contains(hidden), "{hidden} in {text}");
-            }
-        }
     }
 }
 
-/// A request whose local work panicked, as its connector says when a
-/// progress reader panics, is `StorageError::Bug`, not a network failure
-/// (E15).
-#[test]
-fn a_bug_behind_a_dispatch_failure_is_the_requests_bug() {
-    let bug = coven_foundation::task::Bug::new("send a request body", "the progress bar is gone");
-    let native = SdkError::<ListObjectsV2Error>::dispatch_failure(ConnectorError::other(
-        Box::new(bug.clone()),
-        None,
-    ));
-    assert!(matches!(s3_error(native), StorageError::Bug(found) if found == bug));
+/// A reply cut off as it arrives is a network failure when S3 accepted the
+/// request, and says what its status says when S3 refused it.
+#[tokio::test]
+async fn a_reply_that_breaks_off_is_retried_unless_its_status_answers() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    for (status, failure) in [
+        ("200 OK", StorageFailure::Network),
+        ("400 Bad Request", StorageFailure::Network),
+        ("429 Too Many Requests", StorageFailure::RateLimited),
+    ] {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let storage = provider(&format!("http://{}", listener.local_addr().unwrap()));
+        let server = async {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            assert!(socket.read(&mut [0; 4096]).await.unwrap() > 0);
+            let reply = format!("HTTP/1.1 {status}\r\nContent-Length: 100\r\n\r\n<Error>");
+            socket.write_all(reply.as_bytes()).await.unwrap();
+        };
+        let prefix = ObjectPrefix::all(STORE_ID);
+        let (listed, ()) = tokio::join!(storage.list(&prefix), server);
+        let error = listed.unwrap_err();
+        assert_eq!(error.failure(), failure, "{status}");
+        assert!(error.retryable());
+    }
+}
+
+#[tokio::test]
+async fn a_request_that_cannot_be_sent_is_invalid_configuration() {
+    // Nothing listens there: a request sent would be a network failure.
+    let storage = provider("http://127.0.0.1:1");
+    for key in ["", "a/../b"] {
+        let error = storage.provider().delete_key(key).await.unwrap_err();
+        assert_eq!(error.failure(), StorageFailure::InvalidConfiguration, "{key:?}");
+        assert!(!error.retryable());
+        assert!(!error.answered());
+    }
 }
 
 /// A certificate the device does not trust fails the request with a message
@@ -299,6 +271,24 @@ sDHHoTdd31SoiUSKvZdBlUqXrOChRANCAAQOU6xbjv6kZkCyuXi4CIHMLLJxxibA
 V4v28lxXMbvcumLUsAVR7KitlWWJjYnPGyjRNczgJ9xX079d84mq3eyw
 -----END PRIVATE KEY-----
 ";
+
+/// The SDK reads Amazon's own header, in milliseconds, before the standard one.
+#[tokio::test]
+async fn amazons_wait_in_milliseconds_comes_first() {
+    use crate::RetryAfter;
+    use std::time::Duration;
+    for (milliseconds, expected) in [("1500", 1500), ("soon", 37_000)] {
+        let server = TestServer::new(Router::new().fallback(move || async move {
+            let mut reply = response(503, "<Error><Code>SlowDown</Code></Error>");
+            reply.headers_mut().insert("x-amz-retry-after", milliseconds.parse().unwrap());
+            reply.headers_mut().insert("retry-after", "37".parse().unwrap());
+            reply
+        }))
+        .await;
+        let error = provider(&server.url).list(&ObjectPrefix::all(STORE_ID)).await.unwrap_err();
+        assert_eq!(error.retry_after(), Some(RetryAfter::Wait(Duration::from_millis(expected))));
+    }
+}
 
 #[tokio::test]
 async fn throttled_responses_retain_retry_after_seconds_dates_and_missing_basis() {

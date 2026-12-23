@@ -1,5 +1,5 @@
 {
-  "checksum": "d5a66811c1381383a2d3addaf72a56a4d62f017488424a6b265192e7cd3114e3",
+  "checksum": "1afa1b1f9d0f23a18aba2ed75bfe1a92de6f6e95d5895e529908e9394508c14e",
   "conditions": {
     "aarch64-apple-darwin": [
       "aarch64-apple-darwin"
@@ -90,7 +90,6 @@
     "cfg(any(windows, target_os = \"linux\"))": [
       "x86_64-unknown-linux-gnu"
     ],
-    "cfg(aws_sdk_unstable)": [],
     "cfg(curve25519_dalek_backend = \"fiat\")": [],
     "cfg(not(all(target_arch = \"wasm32\", any(target_os = \"unknown\", target_os = \"none\"))))": [
       "aarch64-apple-darwin",
@@ -336,41 +335,6 @@
         }
       ],
       "version": "1.0.2"
-    },
-    "arc-swap 1.9.2": {
-      "common_attrs": {
-        "edition": "2018",
-        "proc_macro_deps": [
-          {
-            "id": "rustversion 1.0.23",
-            "target": "rustversion"
-          }
-        ]
-      },
-      "library_target_name": "arc_swap",
-      "license": "MIT OR Apache-2.0",
-      "license_file": "LICENSE-APACHE",
-      "license_ids": [
-        "Apache-2.0",
-        "MIT"
-      ],
-      "name": "arc-swap",
-      "package_url": "https://github.com/vorner/arc-swap",
-      "repository": {
-        "Http": {
-          "sha256": "c049c0be4daef0b145cb3555416b3b8ef5b7888a38aea1a3a155801fe7b0810b",
-          "url": "https://static.crates.io/crates/arc-swap/1.9.2/download"
-        }
-      },
-      "targets": [
-        {
-          "Library": {
-            "crate_name": "arc_swap",
-            "crate_root": "src/lib.rs"
-          }
-        }
-      ],
-      "version": "1.9.2"
     },
     "argon2 0.6.0": {
       "common_attrs": {
@@ -1056,52 +1020,6 @@
       ],
       "version": "1.5.1"
     },
-    "aws-credential-types 1.3.0": {
-      "common_attrs": {
-        "deps": [
-          {
-            "id": "aws-smithy-async 1.3.0",
-            "target": "aws_smithy_async"
-          },
-          {
-            "id": "aws-smithy-runtime-api 1.19.0",
-            "target": "aws_smithy_runtime_api"
-          },
-          {
-            "id": "aws-smithy-types 1.8.1",
-            "target": "aws_smithy_types"
-          },
-          {
-            "id": "zeroize 1.9.0",
-            "target": "zeroize"
-          }
-        ],
-        "edition": "2021"
-      },
-      "library_target_name": "aws_credential_types",
-      "license": "Apache-2.0",
-      "license_file": "LICENSE",
-      "license_ids": [
-        "Apache-2.0"
-      ],
-      "name": "aws-credential-types",
-      "package_url": "https://github.com/smithy-lang/smithy-rs",
-      "repository": {
-        "Http": {
-          "sha256": "e93964ffdaf57857f544be3666a5f57570bb699e934700f11b49708f61bb556e",
-          "url": "https://static.crates.io/crates/aws-credential-types/1.3.0/download"
-        }
-      },
-      "targets": [
-        {
-          "Library": {
-            "crate_name": "aws_credential_types",
-            "crate_root": "src/lib.rs"
-          }
-        }
-      ],
-      "version": "1.3.0"
-    },
     "aws-lc-rs 1.18.1": {
       "build_script_attrs": {
         "link_deps": [
@@ -1238,1171 +1156,6 @@
         }
       ],
       "version": "0.45.0"
-    },
-    "aws-runtime 1.10.0": {
-      "common_attrs": {
-        "crate_features": [
-          "event-stream",
-          "http-1x"
-        ],
-        "deps": [
-          {
-            "id": "aws-credential-types 1.3.0",
-            "target": "aws_credential_types"
-          },
-          {
-            "id": "aws-sigv4 1.6.0",
-            "target": "aws_sigv4"
-          },
-          {
-            "id": "aws-smithy-async 1.3.0",
-            "target": "aws_smithy_async"
-          },
-          {
-            "id": "aws-smithy-eventstream 0.61.4",
-            "target": "aws_smithy_eventstream"
-          },
-          {
-            "id": "aws-smithy-http 0.64.1",
-            "target": "aws_smithy_http"
-          },
-          {
-            "id": "aws-smithy-runtime 1.16.0",
-            "target": "aws_smithy_runtime"
-          },
-          {
-            "id": "aws-smithy-runtime-api 1.19.0",
-            "target": "aws_smithy_runtime_api"
-          },
-          {
-            "id": "aws-smithy-types 1.8.1",
-            "target": "aws_smithy_types"
-          },
-          {
-            "id": "aws-types 1.6.0",
-            "target": "aws_types"
-          },
-          {
-            "id": "bytes 1.12.1",
-            "target": "bytes"
-          },
-          {
-            "id": "bytes-utils 0.1.4",
-            "target": "bytes_utils"
-          },
-          {
-            "id": "fastrand 2.5.0",
-            "target": "fastrand"
-          },
-          {
-            "alias": "http_1x",
-            "id": "http 1.5.0",
-            "target": "http"
-          },
-          {
-            "alias": "http_body_1x",
-            "id": "http-body 1.1.0",
-            "target": "http_body"
-          },
-          {
-            "id": "percent-encoding 2.3.2",
-            "target": "percent_encoding"
-          },
-          {
-            "id": "pin-project-lite 0.2.19",
-            "target": "pin_project_lite"
-          },
-          {
-            "id": "tracing 0.1.44",
-            "target": "tracing"
-          },
-          {
-            "id": "uuid 1.27.0",
-            "target": "uuid"
-          }
-        ],
-        "edition": "2021"
-      },
-      "library_target_name": "aws_runtime",
-      "license": "Apache-2.0",
-      "license_file": "LICENSE",
-      "license_ids": [
-        "Apache-2.0"
-      ],
-      "name": "aws-runtime",
-      "package_url": "https://github.com/smithy-lang/smithy-rs",
-      "repository": {
-        "Http": {
-          "sha256": "2b8a9911551b4ea6ca13805ef52ed96f7d2bbb43cc3b4a14cb0776a71f33cfaa",
-          "url": "https://static.crates.io/crates/aws-runtime/1.10.0/download"
-        }
-      },
-      "targets": [
-        {
-          "Library": {
-            "crate_name": "aws_runtime",
-            "crate_root": "src/lib.rs"
-          }
-        }
-      ],
-      "version": "1.10.0"
-    },
-    "aws-sdk-s3 1.152.0": {
-      "common_attrs": {
-        "crate_features": [
-          "rt-tokio"
-        ],
-        "deps": [
-          {
-            "id": "arc-swap 1.9.2",
-            "target": "arc_swap"
-          },
-          {
-            "id": "aws-credential-types 1.3.0",
-            "target": "aws_credential_types"
-          },
-          {
-            "id": "aws-runtime 1.10.0",
-            "target": "aws_runtime"
-          },
-          {
-            "id": "aws-sigv4 1.6.0",
-            "target": "aws_sigv4"
-          },
-          {
-            "id": "aws-smithy-async 1.3.0",
-            "target": "aws_smithy_async"
-          },
-          {
-            "id": "aws-smithy-checksums 0.65.0",
-            "target": "aws_smithy_checksums"
-          },
-          {
-            "id": "aws-smithy-eventstream 0.61.4",
-            "target": "aws_smithy_eventstream"
-          },
-          {
-            "id": "aws-smithy-http 0.64.1",
-            "target": "aws_smithy_http"
-          },
-          {
-            "id": "aws-smithy-json 0.63.1",
-            "target": "aws_smithy_json"
-          },
-          {
-            "id": "aws-smithy-observability 0.3.0",
-            "target": "aws_smithy_observability"
-          },
-          {
-            "id": "aws-smithy-runtime 1.16.0",
-            "target": "aws_smithy_runtime"
-          },
-          {
-            "id": "aws-smithy-runtime-api 1.19.0",
-            "target": "aws_smithy_runtime_api"
-          },
-          {
-            "id": "aws-smithy-schema 0.2.1",
-            "target": "aws_smithy_schema"
-          },
-          {
-            "id": "aws-smithy-types 1.8.1",
-            "target": "aws_smithy_types"
-          },
-          {
-            "id": "aws-smithy-xml 0.62.1",
-            "target": "aws_smithy_xml"
-          },
-          {
-            "id": "aws-types 1.6.0",
-            "target": "aws_types"
-          },
-          {
-            "id": "bytes 1.12.1",
-            "target": "bytes"
-          },
-          {
-            "id": "fastrand 2.5.0",
-            "target": "fastrand"
-          },
-          {
-            "id": "hex 0.4.3",
-            "target": "hex"
-          },
-          {
-            "id": "hmac 0.13.0",
-            "target": "hmac"
-          },
-          {
-            "alias": "http_1x",
-            "id": "http 1.5.0",
-            "target": "http"
-          },
-          {
-            "alias": "http_body_1x",
-            "id": "http-body 1.1.0",
-            "target": "http_body"
-          },
-          {
-            "id": "lru 0.18.5",
-            "target": "lru"
-          },
-          {
-            "id": "percent-encoding 2.3.2",
-            "target": "percent_encoding"
-          },
-          {
-            "id": "regex-lite 0.1.9",
-            "target": "regex_lite"
-          },
-          {
-            "id": "sha2 0.11.0",
-            "target": "sha2"
-          },
-          {
-            "id": "tracing 0.1.44",
-            "target": "tracing"
-          },
-          {
-            "id": "url 2.5.9",
-            "target": "url"
-          }
-        ],
-        "edition": "2021"
-      },
-      "library_target_name": "aws_sdk_s3",
-      "license": "Apache-2.0",
-      "license_file": "LICENSE",
-      "license_ids": [
-        "Apache-2.0"
-      ],
-      "name": "aws-sdk-s3",
-      "package_url": "https://github.com/awslabs/aws-sdk-rust",
-      "repository": {
-        "Http": {
-          "sha256": "004d5acbd6850ab58789a43822e0a2ef23927a46b012c17f8fa51253103db9f8",
-          "url": "https://static.crates.io/crates/aws-sdk-s3/1.152.0/download"
-        }
-      },
-      "targets": [
-        {
-          "Library": {
-            "crate_name": "aws_sdk_s3",
-            "crate_root": "src/lib.rs"
-          }
-        }
-      ],
-      "version": "1.152.0"
-    },
-    "aws-sigv4 1.6.0": {
-      "common_attrs": {
-        "crate_features": [
-          "default",
-          "http1",
-          "sign-eventstream",
-          "sign-http"
-        ],
-        "deps": [
-          {
-            "id": "aws-credential-types 1.3.0",
-            "target": "aws_credential_types"
-          },
-          {
-            "id": "aws-smithy-eventstream 0.61.4",
-            "target": "aws_smithy_eventstream"
-          },
-          {
-            "id": "aws-smithy-http 0.64.1",
-            "target": "aws_smithy_http"
-          },
-          {
-            "id": "aws-smithy-runtime-api 1.19.0",
-            "target": "aws_smithy_runtime_api"
-          },
-          {
-            "id": "aws-smithy-types 1.8.1",
-            "target": "aws_smithy_types"
-          },
-          {
-            "id": "bytes 1.12.1",
-            "target": "bytes"
-          },
-          {
-            "id": "form_urlencoded 1.2.3",
-            "target": "form_urlencoded"
-          },
-          {
-            "id": "hex 0.4.3",
-            "target": "hex"
-          },
-          {
-            "id": "hmac 0.13.0",
-            "target": "hmac"
-          },
-          {
-            "id": "http 1.5.0",
-            "target": "http"
-          },
-          {
-            "id": "percent-encoding 2.3.2",
-            "target": "percent_encoding"
-          },
-          {
-            "id": "sha2 0.11.0",
-            "target": "sha2"
-          },
-          {
-            "id": "time 0.3.55",
-            "target": "time"
-          },
-          {
-            "id": "tracing 0.1.44",
-            "target": "tracing"
-          }
-        ],
-        "edition": "2021"
-      },
-      "library_target_name": "aws_sigv4",
-      "license": "Apache-2.0",
-      "license_file": "LICENSE",
-      "license_ids": [
-        "Apache-2.0"
-      ],
-      "name": "aws-sigv4",
-      "package_url": "https://github.com/smithy-lang/smithy-rs",
-      "repository": {
-        "Http": {
-          "sha256": "2312577f088c9fbf4206dfdb884cf1de9407b43e1a923cbed5237775116fc24b",
-          "url": "https://static.crates.io/crates/aws-sigv4/1.6.0/download"
-        }
-      },
-      "targets": [
-        {
-          "Library": {
-            "crate_name": "aws_sigv4",
-            "crate_root": "src/lib.rs"
-          }
-        }
-      ],
-      "version": "1.6.0"
-    },
-    "aws-smithy-async 1.3.0": {
-      "common_attrs": {
-        "crate_features": [
-          "rt-tokio"
-        ],
-        "deps": [
-          {
-            "id": "futures-util 0.3.34",
-            "target": "futures_util"
-          },
-          {
-            "id": "pin-project-lite 0.2.19",
-            "target": "pin_project_lite"
-          },
-          {
-            "id": "tokio 1.54.1",
-            "target": "tokio"
-          }
-        ],
-        "edition": "2021"
-      },
-      "library_target_name": "aws_smithy_async",
-      "license": "Apache-2.0",
-      "license_file": "LICENSE",
-      "license_ids": [
-        "Apache-2.0"
-      ],
-      "name": "aws-smithy-async",
-      "package_url": "https://github.com/smithy-lang/smithy-rs",
-      "repository": {
-        "Http": {
-          "sha256": "f02e407fb3b54891734224b9ffac8a71fdd35f542500fa1af95754a6b2beb316",
-          "url": "https://static.crates.io/crates/aws-smithy-async/1.3.0/download"
-        }
-      },
-      "targets": [
-        {
-          "Library": {
-            "crate_name": "aws_smithy_async",
-            "crate_root": "src/lib.rs"
-          }
-        }
-      ],
-      "version": "1.3.0"
-    },
-    "aws-smithy-checksums 0.65.0": {
-      "common_attrs": {
-        "deps": [
-          {
-            "id": "aws-smithy-http 0.64.1",
-            "target": "aws_smithy_http"
-          },
-          {
-            "id": "aws-smithy-types 1.8.1",
-            "target": "aws_smithy_types"
-          },
-          {
-            "id": "bytes 1.12.1",
-            "target": "bytes"
-          },
-          {
-            "id": "crc-fast 1.10.0",
-            "target": "crc_fast"
-          },
-          {
-            "id": "hex 0.4.3",
-            "target": "hex"
-          },
-          {
-            "alias": "http_1x",
-            "id": "http 1.5.0",
-            "target": "http"
-          },
-          {
-            "alias": "http_body_1x",
-            "id": "http-body 1.1.0",
-            "target": "http_body"
-          },
-          {
-            "id": "http-body-util 0.1.5",
-            "target": "http_body_util"
-          },
-          {
-            "id": "md-5 0.11.0",
-            "target": "md5"
-          },
-          {
-            "id": "pin-project-lite 0.2.19",
-            "target": "pin_project_lite"
-          },
-          {
-            "id": "sha1 0.11.0",
-            "target": "sha1"
-          },
-          {
-            "id": "sha2 0.11.0",
-            "target": "sha2"
-          },
-          {
-            "id": "tracing 0.1.44",
-            "target": "tracing"
-          }
-        ],
-        "edition": "2021"
-      },
-      "library_target_name": "aws_smithy_checksums",
-      "license": "Apache-2.0",
-      "license_file": "LICENSE",
-      "license_ids": [
-        "Apache-2.0"
-      ],
-      "name": "aws-smithy-checksums",
-      "package_url": "https://github.com/smithy-lang/smithy-rs",
-      "repository": {
-        "Http": {
-          "sha256": "b67ecd999972b58e67cab052f5129906c08c25883bd0788ceefc55ef97d61307",
-          "url": "https://static.crates.io/crates/aws-smithy-checksums/0.65.0/download"
-        }
-      },
-      "targets": [
-        {
-          "Library": {
-            "crate_name": "aws_smithy_checksums",
-            "crate_root": "src/lib.rs"
-          }
-        }
-      ],
-      "version": "0.65.0"
-    },
-    "aws-smithy-eventstream 0.61.4": {
-      "common_attrs": {
-        "deps": [
-          {
-            "id": "aws-smithy-types 1.8.1",
-            "target": "aws_smithy_types"
-          },
-          {
-            "id": "bytes 1.12.1",
-            "target": "bytes"
-          },
-          {
-            "id": "crc32fast 1.5.2",
-            "target": "crc32fast"
-          }
-        ],
-        "edition": "2021"
-      },
-      "library_target_name": "aws_smithy_eventstream",
-      "license": "Apache-2.0",
-      "license_file": "LICENSE",
-      "license_ids": [
-        "Apache-2.0"
-      ],
-      "name": "aws-smithy-eventstream",
-      "package_url": "https://github.com/smithy-lang/smithy-rs",
-      "repository": {
-        "Http": {
-          "sha256": "80c2051c2f1016fb8e6548dd07b8bc2ac9c3fe583721444b92f515e856d31609",
-          "url": "https://static.crates.io/crates/aws-smithy-eventstream/0.61.4/download"
-        }
-      },
-      "targets": [
-        {
-          "Library": {
-            "crate_name": "aws_smithy_eventstream",
-            "crate_root": "src/lib.rs"
-          }
-        }
-      ],
-      "version": "0.61.4"
-    },
-    "aws-smithy-http 0.64.1": {
-      "common_attrs": {
-        "crate_features": [
-          "aws-smithy-eventstream",
-          "event-stream"
-        ],
-        "deps": [
-          {
-            "id": "aws-smithy-eventstream 0.61.4",
-            "target": "aws_smithy_eventstream"
-          },
-          {
-            "id": "aws-smithy-runtime-api 1.19.0",
-            "target": "aws_smithy_runtime_api"
-          },
-          {
-            "id": "aws-smithy-types 1.8.1",
-            "target": "aws_smithy_types"
-          },
-          {
-            "id": "bytes 1.12.1",
-            "target": "bytes"
-          },
-          {
-            "id": "bytes-utils 0.1.4",
-            "target": "bytes_utils"
-          },
-          {
-            "id": "futures-core 0.3.34",
-            "target": "futures_core"
-          },
-          {
-            "id": "futures-util 0.3.34",
-            "target": "futures_util"
-          },
-          {
-            "alias": "http_1x",
-            "id": "http 1.5.0",
-            "target": "http"
-          },
-          {
-            "alias": "http_body_1x",
-            "id": "http-body 1.1.0",
-            "target": "http_body"
-          },
-          {
-            "id": "http-body-util 0.1.5",
-            "target": "http_body_util"
-          },
-          {
-            "id": "percent-encoding 2.3.2",
-            "target": "percent_encoding"
-          },
-          {
-            "id": "pin-project-lite 0.2.19",
-            "target": "pin_project_lite"
-          },
-          {
-            "id": "pin-utils 0.1.1",
-            "target": "pin_utils"
-          },
-          {
-            "id": "tracing 0.1.44",
-            "target": "tracing"
-          }
-        ],
-        "edition": "2021"
-      },
-      "library_target_name": "aws_smithy_http",
-      "license": "Apache-2.0",
-      "license_file": "LICENSE",
-      "license_ids": [
-        "Apache-2.0"
-      ],
-      "name": "aws-smithy-http",
-      "package_url": "https://github.com/smithy-lang/smithy-rs",
-      "repository": {
-        "Http": {
-          "sha256": "639b4d8f8555f24a9be649811c3eb0b4d4616f4d61daf0c32e28873bc1ea9af1",
-          "url": "https://static.crates.io/crates/aws-smithy-http/0.64.1/download"
-        }
-      },
-      "targets": [
-        {
-          "Library": {
-            "crate_name": "aws_smithy_http",
-            "crate_root": "src/lib.rs"
-          }
-        }
-      ],
-      "version": "0.64.1"
-    },
-    "aws-smithy-json 0.63.1": {
-      "common_attrs": {
-        "deps": [
-          {
-            "id": "aws-smithy-runtime-api 1.19.0",
-            "target": "aws_smithy_runtime_api"
-          },
-          {
-            "id": "aws-smithy-schema 0.2.1",
-            "target": "aws_smithy_schema"
-          },
-          {
-            "id": "aws-smithy-types 1.8.1",
-            "target": "aws_smithy_types"
-          }
-        ],
-        "edition": "2021"
-      },
-      "library_target_name": "aws_smithy_json",
-      "license": "Apache-2.0",
-      "license_file": "LICENSE",
-      "license_ids": [
-        "Apache-2.0"
-      ],
-      "name": "aws-smithy-json",
-      "package_url": "https://github.com/smithy-lang/smithy-rs",
-      "repository": {
-        "Http": {
-          "sha256": "3385d469edbe8b60cc72002784652b5efca39178192aa9cc4b44c9875c6bdc18",
-          "url": "https://static.crates.io/crates/aws-smithy-json/0.63.1/download"
-        }
-      },
-      "targets": [
-        {
-          "Library": {
-            "crate_name": "aws_smithy_json",
-            "crate_root": "src/lib.rs"
-          }
-        }
-      ],
-      "version": "0.63.1"
-    },
-    "aws-smithy-observability 0.3.0": {
-      "common_attrs": {
-        "deps": [
-          {
-            "id": "aws-smithy-runtime-api 1.19.0",
-            "target": "aws_smithy_runtime_api"
-          }
-        ],
-        "edition": "2021"
-      },
-      "library_target_name": "aws_smithy_observability",
-      "license": "Apache-2.0",
-      "license_file": "LICENSE",
-      "license_ids": [
-        "Apache-2.0"
-      ],
-      "name": "aws-smithy-observability",
-      "package_url": "https://github.com/awslabs/smithy-rs",
-      "repository": {
-        "Http": {
-          "sha256": "8e86338c869539a581bf161247762a6e87f92c5c075060057b5ed6d06632ed0c",
-          "url": "https://static.crates.io/crates/aws-smithy-observability/0.3.0/download"
-        }
-      },
-      "targets": [
-        {
-          "Library": {
-            "crate_name": "aws_smithy_observability",
-            "crate_root": "src/lib.rs"
-          }
-        }
-      ],
-      "version": "0.3.0"
-    },
-    "aws-smithy-runtime 1.16.0": {
-      "common_attrs": {
-        "crate_features": [
-          "client"
-        ],
-        "deps": [
-          {
-            "id": "aws-smithy-async 1.3.0",
-            "target": "aws_smithy_async"
-          },
-          {
-            "id": "aws-smithy-http 0.64.1",
-            "target": "aws_smithy_http"
-          },
-          {
-            "id": "aws-smithy-observability 0.3.0",
-            "target": "aws_smithy_observability"
-          },
-          {
-            "id": "aws-smithy-runtime-api 1.19.0",
-            "target": "aws_smithy_runtime_api"
-          },
-          {
-            "id": "aws-smithy-schema 0.2.1",
-            "target": "aws_smithy_schema"
-          },
-          {
-            "id": "aws-smithy-types 1.8.1",
-            "target": "aws_smithy_types"
-          },
-          {
-            "id": "bytes 1.12.1",
-            "target": "bytes"
-          },
-          {
-            "id": "fastrand 2.5.0",
-            "target": "fastrand"
-          },
-          {
-            "alias": "http_1x",
-            "id": "http 1.5.0",
-            "target": "http"
-          },
-          {
-            "alias": "http_body_1x",
-            "id": "http-body 1.1.0",
-            "target": "http_body"
-          },
-          {
-            "id": "http-body-util 0.1.5",
-            "target": "http_body_util"
-          },
-          {
-            "id": "pin-project-lite 0.2.19",
-            "target": "pin_project_lite"
-          },
-          {
-            "id": "pin-utils 0.1.1",
-            "target": "pin_utils"
-          },
-          {
-            "id": "tokio 1.54.1",
-            "target": "tokio"
-          },
-          {
-            "id": "tracing 0.1.44",
-            "target": "tracing"
-          }
-        ],
-        "edition": "2021"
-      },
-      "library_target_name": "aws_smithy_runtime",
-      "license": "Apache-2.0",
-      "license_file": "LICENSE",
-      "license_ids": [
-        "Apache-2.0"
-      ],
-      "name": "aws-smithy-runtime",
-      "package_url": "https://github.com/smithy-lang/smithy-rs",
-      "repository": {
-        "Http": {
-          "sha256": "d6e302ac1d88b99652489df31abdec6ac42a2ab2ac3982ad0ac49f64dfaf28ba",
-          "url": "https://static.crates.io/crates/aws-smithy-runtime/1.16.0/download"
-        }
-      },
-      "targets": [
-        {
-          "Library": {
-            "crate_name": "aws_smithy_runtime",
-            "crate_root": "src/lib.rs"
-          }
-        }
-      ],
-      "version": "1.16.0"
-    },
-    "aws-smithy-runtime-api 1.19.0": {
-      "common_attrs": {
-        "crate_features": [
-          "client",
-          "default",
-          "http-1x",
-          "http-auth"
-        ],
-        "deps": [
-          {
-            "id": "aws-smithy-async 1.3.0",
-            "target": "aws_smithy_async"
-          },
-          {
-            "id": "aws-smithy-types 1.8.1",
-            "target": "aws_smithy_types"
-          },
-          {
-            "id": "bytes 1.12.1",
-            "target": "bytes"
-          },
-          {
-            "alias": "http_1x",
-            "id": "http 1.5.0",
-            "target": "http"
-          },
-          {
-            "id": "pin-project-lite 0.2.19",
-            "target": "pin_project_lite"
-          },
-          {
-            "id": "tokio 1.54.1",
-            "target": "tokio"
-          },
-          {
-            "id": "tracing 0.1.44",
-            "target": "tracing"
-          },
-          {
-            "id": "zeroize 1.9.0",
-            "target": "zeroize"
-          }
-        ],
-        "edition": "2021",
-        "proc_macro_deps": [
-          {
-            "id": "aws-smithy-runtime-api-macros 1.1.0",
-            "target": "aws_smithy_runtime_api_macros"
-          }
-        ]
-      },
-      "library_target_name": "aws_smithy_runtime_api",
-      "license": "Apache-2.0",
-      "license_file": "LICENSE",
-      "license_ids": [
-        "Apache-2.0"
-      ],
-      "name": "aws-smithy-runtime-api",
-      "package_url": "https://github.com/smithy-lang/smithy-rs",
-      "repository": {
-        "Http": {
-          "sha256": "c0730c16f91124c6a2abb4932c77e299288b3dd9f967ea2e9ec48cc6731e87a4",
-          "url": "https://static.crates.io/crates/aws-smithy-runtime-api/1.19.0/download"
-        }
-      },
-      "targets": [
-        {
-          "Library": {
-            "crate_name": "aws_smithy_runtime_api",
-            "crate_root": "src/lib.rs"
-          }
-        }
-      ],
-      "version": "1.19.0"
-    },
-    "aws-smithy-runtime-api-macros 1.1.0": {
-      "common_attrs": {
-        "deps": [
-          {
-            "id": "proc-macro2 1.0.107",
-            "target": "proc_macro2"
-          },
-          {
-            "id": "quote 1.0.47",
-            "target": "quote"
-          },
-          {
-            "id": "syn 2.0.119",
-            "target": "syn"
-          }
-        ],
-        "edition": "2021"
-      },
-      "library_target_name": "aws_smithy_runtime_api_macros",
-      "license": "Apache-2.0",
-      "license_file": "LICENSE",
-      "license_ids": [
-        "Apache-2.0"
-      ],
-      "name": "aws-smithy-runtime-api-macros",
-      "package_url": "https://github.com/smithy-lang/smithy-rs",
-      "repository": {
-        "Http": {
-          "sha256": "221eaa237ddf1ca79b60d1372aad77e47f9c0ea5b3ce5099da8c61d027dc77b3",
-          "url": "https://static.crates.io/crates/aws-smithy-runtime-api-macros/1.1.0/download"
-        }
-      },
-      "targets": [
-        {
-          "ProcMacro": {
-            "crate_name": "aws_smithy_runtime_api_macros",
-            "crate_root": "src/lib.rs"
-          }
-        }
-      ],
-      "version": "1.1.0"
-    },
-    "aws-smithy-schema 0.2.1": {
-      "common_attrs": {
-        "deps": [
-          {
-            "id": "aws-smithy-runtime-api 1.19.0",
-            "target": "aws_smithy_runtime_api"
-          },
-          {
-            "id": "aws-smithy-types 1.8.1",
-            "target": "aws_smithy_types"
-          },
-          {
-            "id": "http 1.5.0",
-            "target": "http"
-          }
-        ],
-        "edition": "2021"
-      },
-      "library_target_name": "aws_smithy_schema",
-      "license": "Apache-2.0",
-      "license_file": "LICENSE",
-      "license_ids": [
-        "Apache-2.0"
-      ],
-      "name": "aws-smithy-schema",
-      "package_url": "https://github.com/smithy-lang/smithy-rs",
-      "repository": {
-        "Http": {
-          "sha256": "e8f395d93304280b64b7632fea798d177e74897fe7f063416ce627cd6fa24829",
-          "url": "https://static.crates.io/crates/aws-smithy-schema/0.2.1/download"
-        }
-      },
-      "targets": [
-        {
-          "Library": {
-            "crate_name": "aws_smithy_schema",
-            "crate_root": "src/lib.rs"
-          }
-        }
-      ],
-      "version": "0.2.1"
-    },
-    "aws-smithy-types 1.8.1": {
-      "common_attrs": {
-        "crate_features": [
-          "byte-stream-poll-next",
-          "http-body-1-x",
-          "rt-tokio"
-        ],
-        "deps": {
-          "common": [
-            {
-              "id": "base64-simd 0.8.0",
-              "target": "base64_simd"
-            },
-            {
-              "id": "bytes 1.12.1",
-              "target": "bytes"
-            },
-            {
-              "id": "bytes-utils 0.1.4",
-              "target": "bytes_utils"
-            },
-            {
-              "id": "futures-core 0.3.34",
-              "target": "futures_core"
-            },
-            {
-              "alias": "http_1x",
-              "id": "http 1.5.0",
-              "target": "http"
-            },
-            {
-              "alias": "http_body_1_0",
-              "id": "http-body 1.1.0",
-              "target": "http_body"
-            },
-            {
-              "id": "http-body-util 0.1.5",
-              "target": "http_body_util"
-            },
-            {
-              "id": "itoa 1.0.18",
-              "target": "itoa"
-            },
-            {
-              "id": "num-integer 0.1.47",
-              "target": "num_integer"
-            },
-            {
-              "id": "pin-project-lite 0.2.19",
-              "target": "pin_project_lite"
-            },
-            {
-              "id": "pin-utils 0.1.1",
-              "target": "pin_utils"
-            },
-            {
-              "id": "ryu 1.0.23",
-              "target": "ryu"
-            },
-            {
-              "id": "time 0.3.55",
-              "target": "time"
-            },
-            {
-              "id": "tokio 1.54.1",
-              "target": "tokio"
-            },
-            {
-              "id": "tokio-util 0.7.19",
-              "target": "tokio_util"
-            }
-          ],
-          "selects": {
-            "cfg(aws_sdk_unstable)": [
-              {
-                "id": "serde 1.0.230",
-                "target": "serde"
-              }
-            ]
-          }
-        },
-        "edition": "2021"
-      },
-      "library_target_name": "aws_smithy_types",
-      "license": "Apache-2.0",
-      "license_file": "LICENSE",
-      "license_ids": [
-        "Apache-2.0"
-      ],
-      "name": "aws-smithy-types",
-      "package_url": "https://github.com/smithy-lang/smithy-rs",
-      "repository": {
-        "Http": {
-          "sha256": "69bb407740a197147da48238ecc94498493c9e85445732360cec180296ca45f1",
-          "url": "https://static.crates.io/crates/aws-smithy-types/1.8.1/download"
-        }
-      },
-      "targets": [
-        {
-          "Library": {
-            "crate_name": "aws_smithy_types",
-            "crate_root": "src/lib.rs"
-          }
-        }
-      ],
-      "version": "1.8.1"
-    },
-    "aws-smithy-xml 0.62.1": {
-      "common_attrs": {
-        "deps": [
-          {
-            "id": "aws-smithy-runtime-api 1.19.0",
-            "target": "aws_smithy_runtime_api"
-          },
-          {
-            "id": "aws-smithy-schema 0.2.1",
-            "target": "aws_smithy_schema"
-          },
-          {
-            "id": "aws-smithy-types 1.8.1",
-            "target": "aws_smithy_types"
-          },
-          {
-            "id": "xmlparser 0.13.6",
-            "target": "xmlparser"
-          }
-        ],
-        "edition": "2021"
-      },
-      "library_target_name": "aws_smithy_xml",
-      "license": "Apache-2.0",
-      "license_file": "LICENSE",
-      "license_ids": [
-        "Apache-2.0"
-      ],
-      "name": "aws-smithy-xml",
-      "package_url": "https://github.com/smithy-lang/smithy-rs",
-      "repository": {
-        "Http": {
-          "sha256": "0b932c8d6dc127fc980eecd78f8694ae9b9551b69a93a7def2a199c1c0033daf",
-          "url": "https://static.crates.io/crates/aws-smithy-xml/0.62.1/download"
-        }
-      },
-      "targets": [
-        {
-          "Library": {
-            "crate_name": "aws_smithy_xml",
-            "crate_root": "src/lib.rs"
-          }
-        }
-      ],
-      "version": "0.62.1"
-    },
-    "aws-types 1.6.0": {
-      "build_script_attrs": {
-        "deps": [
-          {
-            "id": "rustc_version 0.4.1",
-            "target": "rustc_version"
-          }
-        ],
-        "use_cc_toolchain": 0
-      },
-      "common_attrs": {
-        "deps": [
-          {
-            "id": "aws-credential-types 1.3.0",
-            "target": "aws_credential_types"
-          },
-          {
-            "id": "aws-smithy-async 1.3.0",
-            "target": "aws_smithy_async"
-          },
-          {
-            "id": "aws-smithy-runtime-api 1.19.0",
-            "target": "aws_smithy_runtime_api"
-          },
-          {
-            "id": "aws-smithy-schema 0.2.1",
-            "target": "aws_smithy_schema"
-          },
-          {
-            "id": "aws-smithy-types 1.8.1",
-            "target": "aws_smithy_types"
-          },
-          {
-            "id": "tracing 0.1.44",
-            "target": "tracing"
-          }
-        ],
-        "edition": "2021",
-        "extra_deps": [
-          ":build_script_build"
-        ]
-      },
-      "library_target_name": "aws_types",
-      "license": "Apache-2.0",
-      "license_file": "LICENSE",
-      "license_ids": [
-        "Apache-2.0"
-      ],
-      "name": "aws-types",
-      "package_url": "https://github.com/smithy-lang/smithy-rs",
-      "repository": {
-        "Http": {
-          "sha256": "209f3a6d82a6e9e5f94abbed94c7a26e1c052341002bf57a5fb5481f625896fc",
-          "url": "https://static.crates.io/crates/aws-types/1.6.0/download"
-        }
-      },
-      "targets": [
-        {
-          "Library": {
-            "crate_name": "aws_types",
-            "crate_root": "src/lib.rs"
-          }
-        },
-        {
-          "BuildScript": {
-            "crate_name": "build_script_build",
-            "crate_root": "build.rs"
-          }
-        }
-      ],
-      "version": "1.6.0"
     },
     "axum 0.8.9": {
       "common_attrs": {
@@ -2692,49 +1445,6 @@
       ],
       "version": "0.23.1"
     },
-    "base64-simd 0.8.0": {
-      "common_attrs": {
-        "crate_features": [
-          "alloc",
-          "default",
-          "detect",
-          "std"
-        ],
-        "deps": [
-          {
-            "id": "outref 0.5.2",
-            "target": "outref"
-          },
-          {
-            "id": "vsimd 0.8.0",
-            "target": "vsimd"
-          }
-        ],
-        "edition": "2021"
-      },
-      "library_target_name": "base64_simd",
-      "license": "MIT",
-      "license_ids": [
-        "MIT"
-      ],
-      "name": "base64-simd",
-      "package_url": "https://github.com/Nugine/simd",
-      "repository": {
-        "Http": {
-          "sha256": "339abbe78e73178762e23bea9dfd08e697eb3f3301cd4be981c0f78ba5859195",
-          "url": "https://static.crates.io/crates/base64-simd/0.8.0/download"
-        }
-      },
-      "targets": [
-        {
-          "Library": {
-            "crate_name": "base64_simd",
-            "crate_root": "src/lib.rs"
-          }
-        }
-      ],
-      "version": "0.8.0"
-    },
     "base64ct 1.8.3": {
       "common_attrs": {
         "edition": "2024"
@@ -2812,7 +1522,7 @@
             "target": "shlex"
           },
           {
-            "id": "syn 2.0.119",
+            "id": "syn 3.0.6",
             "target": "syn"
           }
         ],
@@ -3184,49 +1894,6 @@
         }
       ],
       "version": "1.12.1"
-    },
-    "bytes-utils 0.1.4": {
-      "common_attrs": {
-        "crate_features": [
-          "default",
-          "std"
-        ],
-        "deps": [
-          {
-            "id": "bytes 1.12.1",
-            "target": "bytes"
-          },
-          {
-            "id": "either 1.18.0",
-            "target": "either"
-          }
-        ],
-        "edition": "2021"
-      },
-      "library_target_name": "bytes_utils",
-      "license": "Apache-2.0/MIT",
-      "license_file": "LICENSE-APACHE",
-      "license_ids": [
-        "Apache-2.0",
-        "MIT"
-      ],
-      "name": "bytes-utils",
-      "package_url": "https://github.com/vorner/bytes-utils",
-      "repository": {
-        "Http": {
-          "sha256": "7dafe3a8757b027e2be6e4e5601ed563c55989fcf1546e933c66c8eb3a058d35",
-          "url": "https://static.crates.io/crates/bytes-utils/0.1.4/download"
-        }
-      },
-      "targets": [
-        {
-          "Library": {
-            "crate_name": "bytes_utils",
-            "crate_root": "src/lib.rs"
-          }
-        }
-      ],
-      "version": "0.1.4"
     },
     "cbc 0.2.1": {
       "common_attrs": {
@@ -4117,11 +2784,6 @@
                 "target": "apple_native_keyring_store"
               },
               {
-                "alias": "arc_swap_1_9_2",
-                "id": "arc-swap 1.9.2",
-                "target": "arc_swap"
-              },
-              {
                 "alias": "argon2_0_6_0",
                 "id": "argon2 0.6.0",
                 "target": "argon2"
@@ -4142,11 +2804,6 @@
                 "target": "autocfg"
               },
               {
-                "alias": "aws_credential_types_1_3_0",
-                "id": "aws-credential-types 1.3.0",
-                "target": "aws_credential_types"
-              },
-              {
                 "alias": "aws_lc_rs_1_18_1",
                 "id": "aws-lc-rs 1.18.1",
                 "target": "aws_lc_rs"
@@ -4155,81 +2812,6 @@
                 "alias": "aws_lc_sys_0_45_0",
                 "id": "aws-lc-sys 0.45.0",
                 "target": "aws_lc_sys"
-              },
-              {
-                "alias": "aws_runtime_1_10_0",
-                "id": "aws-runtime 1.10.0",
-                "target": "aws_runtime"
-              },
-              {
-                "alias": "aws_sdk_s3_1_152_0",
-                "id": "aws-sdk-s3 1.152.0",
-                "target": "aws_sdk_s3"
-              },
-              {
-                "alias": "aws_sigv4_1_6_0",
-                "id": "aws-sigv4 1.6.0",
-                "target": "aws_sigv4"
-              },
-              {
-                "alias": "aws_smithy_async_1_3_0",
-                "id": "aws-smithy-async 1.3.0",
-                "target": "aws_smithy_async"
-              },
-              {
-                "alias": "aws_smithy_checksums_0_65_0",
-                "id": "aws-smithy-checksums 0.65.0",
-                "target": "aws_smithy_checksums"
-              },
-              {
-                "alias": "aws_smithy_eventstream_0_61_4",
-                "id": "aws-smithy-eventstream 0.61.4",
-                "target": "aws_smithy_eventstream"
-              },
-              {
-                "alias": "aws_smithy_http_0_64_1",
-                "id": "aws-smithy-http 0.64.1",
-                "target": "aws_smithy_http"
-              },
-              {
-                "alias": "aws_smithy_json_0_63_1",
-                "id": "aws-smithy-json 0.63.1",
-                "target": "aws_smithy_json"
-              },
-              {
-                "alias": "aws_smithy_observability_0_3_0",
-                "id": "aws-smithy-observability 0.3.0",
-                "target": "aws_smithy_observability"
-              },
-              {
-                "alias": "aws_smithy_runtime_1_16_0",
-                "id": "aws-smithy-runtime 1.16.0",
-                "target": "aws_smithy_runtime"
-              },
-              {
-                "alias": "aws_smithy_runtime_api_1_19_0",
-                "id": "aws-smithy-runtime-api 1.19.0",
-                "target": "aws_smithy_runtime_api"
-              },
-              {
-                "alias": "aws_smithy_schema_0_2_1",
-                "id": "aws-smithy-schema 0.2.1",
-                "target": "aws_smithy_schema"
-              },
-              {
-                "alias": "aws_smithy_types_1_8_1",
-                "id": "aws-smithy-types 1.8.1",
-                "target": "aws_smithy_types"
-              },
-              {
-                "alias": "aws_smithy_xml_0_62_1",
-                "id": "aws-smithy-xml 0.62.1",
-                "target": "aws_smithy_xml"
-              },
-              {
-                "alias": "aws_types_1_6_0",
-                "id": "aws-types 1.6.0",
-                "target": "aws_types"
               },
               {
                 "alias": "axum_0_8_9",
@@ -4250,11 +2832,6 @@
                 "alias": "base64_0_23_1",
                 "id": "base64 0.23.1",
                 "target": "base64"
-              },
-              {
-                "alias": "base64_simd_0_8_0",
-                "id": "base64-simd 0.8.0",
-                "target": "base64_simd"
               },
               {
                 "alias": "base64ct_1_8_3",
@@ -4300,11 +2877,6 @@
                 "alias": "bytes_1_12_1",
                 "id": "bytes 1.12.1",
                 "target": "bytes"
-              },
-              {
-                "alias": "bytes_utils_0_1_4",
-                "id": "bytes-utils 0.1.4",
-                "target": "bytes_utils"
               },
               {
                 "alias": "cc_1_6_0",
@@ -4357,11 +2929,6 @@
                 "target": "cmov"
               },
               {
-                "alias": "const_oid_0_10_2",
-                "id": "const-oid 0.10.2",
-                "target": "const_oid"
-              },
-              {
                 "alias": "core_foundation_0_10_1",
                 "id": "core-foundation 0.10.1",
                 "target": "core_foundation"
@@ -4385,11 +2952,6 @@
                 "alias": "crc_fast_1_10_0",
                 "id": "crc-fast 1.10.0",
                 "target": "crc_fast"
-              },
-              {
-                "alias": "crc32fast_1_5_2",
-                "id": "crc32fast 1.5.2",
-                "target": "crc32fast"
               },
               {
                 "alias": "crossbeam_utils_0_8_23",
@@ -4445,11 +3007,6 @@
                 "alias": "ed25519_dalek_3_0_0",
                 "id": "ed25519-dalek 3.0.0",
                 "target": "ed25519_dalek"
-              },
-              {
-                "alias": "either_1_18_0",
-                "id": "either 1.18.0",
-                "target": "either"
               },
               {
                 "alias": "endi_1_1_1",
@@ -4527,11 +3084,6 @@
                 "target": "futures_lite"
               },
               {
-                "alias": "futures_sink_0_3_34",
-                "id": "futures-sink 0.3.34",
-                "target": "futures_sink"
-              },
-              {
                 "alias": "futures_task_0_3_34",
                 "id": "futures-task 0.3.34",
                 "target": "futures_task"
@@ -4607,8 +3159,8 @@
                 "target": "httparse"
               },
               {
-                "alias": "httpdate_1_0_3",
-                "id": "httpdate 1.0.3",
+                "alias": "httpdate_1_0_4",
+                "id": "httpdate 1.0.4",
                 "target": "httpdate"
               },
               {
@@ -4772,11 +3324,6 @@
                 "target": "log"
               },
               {
-                "alias": "lru_0_18_5",
-                "id": "lru 0.18.5",
-                "target": "lru"
-              },
-              {
                 "alias": "matchers_0_2_0",
                 "id": "matchers 0.2.0",
                 "target": "matchers"
@@ -4785,11 +3332,6 @@
                 "alias": "matchit_0_8_4",
                 "id": "matchit 0.8.4",
                 "target": "matchit"
-              },
-              {
-                "alias": "md_5_0_11_0",
-                "id": "md-5 0.11.0",
-                "target": "md5"
               },
               {
                 "alias": "memchr_2_8_3",
@@ -4820,11 +3362,6 @@
                 "alias": "num_conv_0_2_2",
                 "id": "num-conv 0.2.2",
                 "target": "num_conv"
-              },
-              {
-                "alias": "num_integer_0_1_47",
-                "id": "num-integer 0.1.47",
-                "target": "num_integer"
               },
               {
                 "alias": "num_traits_0_2_19",
@@ -4867,11 +3404,6 @@
                 "target": "open"
               },
               {
-                "alias": "outref_0_5_2",
-                "id": "outref 0.5.2",
-                "target": "outref"
-              },
-              {
                 "alias": "parking_2_2_1",
                 "id": "parking 2.2.1",
                 "target": "parking"
@@ -4885,11 +3417,6 @@
                 "alias": "pin_project_lite_0_2_19",
                 "id": "pin-project-lite 0.2.19",
                 "target": "pin_project_lite"
-              },
-              {
-                "alias": "pin_utils_0_1_1",
-                "id": "pin-utils 0.1.1",
-                "target": "pin_utils"
               },
               {
                 "alias": "pkg_config_0_3_34",
@@ -4962,11 +3489,6 @@
                 "target": "regex_automata"
               },
               {
-                "alias": "regex_lite_0_1_9",
-                "id": "regex-lite 0.1.9",
-                "target": "regex_lite"
-              },
-              {
                 "alias": "regex_syntax_0_8_11",
                 "id": "regex-syntax 0.8.11",
                 "target": "regex_syntax"
@@ -4975,6 +3497,11 @@
                 "alias": "reqwest_0_13_5",
                 "id": "reqwest 0.13.5",
                 "target": "reqwest"
+              },
+              {
+                "alias": "roxmltree_0_21_3",
+                "id": "roxmltree 0.21.3",
+                "target": "roxmltree"
               },
               {
                 "alias": "rusqlite_0_42_0",
@@ -5197,11 +3724,6 @@
                 "target": "tokio_rustls"
               },
               {
-                "alias": "tokio_util_0_7_19",
-                "id": "tokio-util 0.7.19",
-                "target": "tokio_util"
-              },
-              {
                 "alias": "toml_1_1_6_spec_1_1_0",
                 "id": "toml 1.1.6+spec-1.1.0",
                 "target": "toml"
@@ -5312,11 +3834,6 @@
                 "target": "version_check"
               },
               {
-                "alias": "vsimd_0_8_0",
-                "id": "vsimd 0.8.0",
-                "target": "vsimd"
-              },
-              {
                 "alias": "want_0_3_1",
                 "id": "want 0.3.1",
                 "target": "want"
@@ -5335,11 +3852,6 @@
                 "alias": "x25519_dalek_3_0_0",
                 "id": "x25519-dalek 3.0.0",
                 "target": "x25519_dalek"
-              },
-              {
-                "alias": "xmlparser_0_13_6",
-                "id": "xmlparser 0.13.6",
-                "target": "xmlparser"
               },
               {
                 "alias": "yoke_0_8_4",
@@ -5424,11 +3936,6 @@
                 "target": "aes"
               },
               {
-                "alias": "arc_swap_1_9_2",
-                "id": "arc-swap 1.9.2",
-                "target": "arc_swap"
-              },
-              {
                 "alias": "argon2_0_6_0",
                 "id": "argon2 0.6.0",
                 "target": "argon2"
@@ -5484,11 +3991,6 @@
                 "target": "autocfg"
               },
               {
-                "alias": "aws_credential_types_1_3_0",
-                "id": "aws-credential-types 1.3.0",
-                "target": "aws_credential_types"
-              },
-              {
                 "alias": "aws_lc_rs_1_18_1",
                 "id": "aws-lc-rs 1.18.1",
                 "target": "aws_lc_rs"
@@ -5497,81 +3999,6 @@
                 "alias": "aws_lc_sys_0_45_0",
                 "id": "aws-lc-sys 0.45.0",
                 "target": "aws_lc_sys"
-              },
-              {
-                "alias": "aws_runtime_1_10_0",
-                "id": "aws-runtime 1.10.0",
-                "target": "aws_runtime"
-              },
-              {
-                "alias": "aws_sdk_s3_1_152_0",
-                "id": "aws-sdk-s3 1.152.0",
-                "target": "aws_sdk_s3"
-              },
-              {
-                "alias": "aws_sigv4_1_6_0",
-                "id": "aws-sigv4 1.6.0",
-                "target": "aws_sigv4"
-              },
-              {
-                "alias": "aws_smithy_async_1_3_0",
-                "id": "aws-smithy-async 1.3.0",
-                "target": "aws_smithy_async"
-              },
-              {
-                "alias": "aws_smithy_checksums_0_65_0",
-                "id": "aws-smithy-checksums 0.65.0",
-                "target": "aws_smithy_checksums"
-              },
-              {
-                "alias": "aws_smithy_eventstream_0_61_4",
-                "id": "aws-smithy-eventstream 0.61.4",
-                "target": "aws_smithy_eventstream"
-              },
-              {
-                "alias": "aws_smithy_http_0_64_1",
-                "id": "aws-smithy-http 0.64.1",
-                "target": "aws_smithy_http"
-              },
-              {
-                "alias": "aws_smithy_json_0_63_1",
-                "id": "aws-smithy-json 0.63.1",
-                "target": "aws_smithy_json"
-              },
-              {
-                "alias": "aws_smithy_observability_0_3_0",
-                "id": "aws-smithy-observability 0.3.0",
-                "target": "aws_smithy_observability"
-              },
-              {
-                "alias": "aws_smithy_runtime_1_16_0",
-                "id": "aws-smithy-runtime 1.16.0",
-                "target": "aws_smithy_runtime"
-              },
-              {
-                "alias": "aws_smithy_runtime_api_1_19_0",
-                "id": "aws-smithy-runtime-api 1.19.0",
-                "target": "aws_smithy_runtime_api"
-              },
-              {
-                "alias": "aws_smithy_schema_0_2_1",
-                "id": "aws-smithy-schema 0.2.1",
-                "target": "aws_smithy_schema"
-              },
-              {
-                "alias": "aws_smithy_types_1_8_1",
-                "id": "aws-smithy-types 1.8.1",
-                "target": "aws_smithy_types"
-              },
-              {
-                "alias": "aws_smithy_xml_0_62_1",
-                "id": "aws-smithy-xml 0.62.1",
-                "target": "aws_smithy_xml"
-              },
-              {
-                "alias": "aws_types_1_6_0",
-                "id": "aws-types 1.6.0",
-                "target": "aws_types"
               },
               {
                 "alias": "axum_0_8_9",
@@ -5592,11 +4019,6 @@
                 "alias": "base64_0_23_1",
                 "id": "base64 0.23.1",
                 "target": "base64"
-              },
-              {
-                "alias": "base64_simd_0_8_0",
-                "id": "base64-simd 0.8.0",
-                "target": "base64_simd"
               },
               {
                 "alias": "base64ct_1_8_3",
@@ -5647,11 +4069,6 @@
                 "alias": "bytes_1_12_1",
                 "id": "bytes 1.12.1",
                 "target": "bytes"
-              },
-              {
-                "alias": "bytes_utils_0_1_4",
-                "id": "bytes-utils 0.1.4",
-                "target": "bytes_utils"
               },
               {
                 "alias": "cbc_0_2_1",
@@ -5739,11 +4156,6 @@
                 "target": "crc_fast"
               },
               {
-                "alias": "crc32fast_1_5_2",
-                "id": "crc32fast 1.5.2",
-                "target": "crc32fast"
-              },
-              {
                 "alias": "crossbeam_utils_0_8_23",
                 "id": "crossbeam-utils 0.8.23",
                 "target": "crossbeam_utils"
@@ -5797,11 +4209,6 @@
                 "alias": "ed25519_dalek_3_0_0",
                 "id": "ed25519-dalek 3.0.0",
                 "target": "ed25519_dalek"
-              },
-              {
-                "alias": "either_1_18_0",
-                "id": "either 1.18.0",
-                "target": "either"
               },
               {
                 "alias": "endi_1_1_1",
@@ -5889,11 +4296,6 @@
                 "target": "futures_lite"
               },
               {
-                "alias": "futures_sink_0_3_34",
-                "id": "futures-sink 0.3.34",
-                "target": "futures_sink"
-              },
-              {
                 "alias": "futures_task_0_3_34",
                 "id": "futures-task 0.3.34",
                 "target": "futures_task"
@@ -5969,8 +4371,8 @@
                 "target": "httparse"
               },
               {
-                "alias": "httpdate_1_0_3",
-                "id": "httpdate 1.0.3",
+                "alias": "httpdate_1_0_4",
+                "id": "httpdate 1.0.4",
                 "target": "httpdate"
               },
               {
@@ -6149,11 +4551,6 @@
                 "target": "log"
               },
               {
-                "alias": "lru_0_18_5",
-                "id": "lru 0.18.5",
-                "target": "lru"
-              },
-              {
                 "alias": "matchers_0_2_0",
                 "id": "matchers 0.2.0",
                 "target": "matchers"
@@ -6162,11 +4559,6 @@
                 "alias": "matchit_0_8_4",
                 "id": "matchit 0.8.4",
                 "target": "matchit"
-              },
-              {
-                "alias": "md_5_0_11_0",
-                "id": "md-5 0.11.0",
-                "target": "md5"
               },
               {
                 "alias": "memchr_2_8_3",
@@ -6264,11 +4656,6 @@
                 "target": "ordered_stream"
               },
               {
-                "alias": "outref_0_5_2",
-                "id": "outref 0.5.2",
-                "target": "outref"
-              },
-              {
                 "alias": "parking_2_2_1",
                 "id": "parking 2.2.1",
                 "target": "parking"
@@ -6282,11 +4669,6 @@
                 "alias": "pin_project_lite_0_2_19",
                 "id": "pin-project-lite 0.2.19",
                 "target": "pin_project_lite"
-              },
-              {
-                "alias": "pin_utils_0_1_1",
-                "id": "pin-utils 0.1.1",
-                "target": "pin_utils"
               },
               {
                 "alias": "piper_0_2_5",
@@ -6369,11 +4751,6 @@
                 "target": "regex_automata"
               },
               {
-                "alias": "regex_lite_0_1_9",
-                "id": "regex-lite 0.1.9",
-                "target": "regex_lite"
-              },
-              {
                 "alias": "regex_syntax_0_8_11",
                 "id": "regex-syntax 0.8.11",
                 "target": "regex_syntax"
@@ -6382,6 +4759,11 @@
                 "alias": "reqwest_0_13_5",
                 "id": "reqwest 0.13.5",
                 "target": "reqwest"
+              },
+              {
+                "alias": "roxmltree_0_21_3",
+                "id": "roxmltree 0.21.3",
+                "target": "roxmltree"
               },
               {
                 "alias": "rusqlite_0_42_0",
@@ -6609,11 +4991,6 @@
                 "target": "tokio_rustls"
               },
               {
-                "alias": "tokio_util_0_7_19",
-                "id": "tokio-util 0.7.19",
-                "target": "tokio_util"
-              },
-              {
                 "alias": "toml_1_1_6_spec_1_1_0",
                 "id": "toml 1.1.6+spec-1.1.0",
                 "target": "toml"
@@ -6724,11 +5101,6 @@
                 "target": "version_check"
               },
               {
-                "alias": "vsimd_0_8_0",
-                "id": "vsimd 0.8.0",
-                "target": "vsimd"
-              },
-              {
                 "alias": "want_0_3_1",
                 "id": "want 0.3.1",
                 "target": "want"
@@ -6747,11 +5119,6 @@
                 "alias": "x25519_dalek_3_0_0",
                 "id": "x25519-dalek 3.0.0",
                 "target": "x25519_dalek"
-              },
-              {
-                "alias": "xmlparser_0_13_6",
-                "id": "xmlparser 0.13.6",
-                "target": "xmlparser"
               },
               {
                 "alias": "yoke_0_8_4",
@@ -6852,11 +5219,6 @@
                 "target": "async_trait"
               },
               {
-                "alias": "aws_smithy_runtime_api_macros_1_1_0",
-                "id": "aws-smithy-runtime-api-macros 1.1.0",
-                "target": "aws_smithy_runtime_api_macros"
-              },
-              {
                 "alias": "curve25519_dalek_derive_0_1_1",
                 "id": "curve25519-dalek-derive 0.1.1",
                 "target": "curve25519_dalek_derive"
@@ -6875,11 +5237,6 @@
                 "alias": "futures_macro_0_3_34",
                 "id": "futures-macro 0.3.34",
                 "target": "futures_macro"
-              },
-              {
-                "alias": "rustversion_1_0_23",
-                "id": "rustversion 1.0.23",
-                "target": "rustversion"
               },
               {
                 "alias": "serde_derive_1_0_230",
@@ -6949,11 +5306,6 @@
                 "target": "async_trait"
               },
               {
-                "alias": "aws_smithy_runtime_api_macros_1_1_0",
-                "id": "aws-smithy-runtime-api-macros 1.1.0",
-                "target": "aws_smithy_runtime_api_macros"
-              },
-              {
                 "alias": "curve25519_dalek_derive_0_1_1",
                 "id": "curve25519-dalek-derive 0.1.1",
                 "target": "curve25519_dalek_derive"
@@ -6972,11 +5324,6 @@
                 "alias": "futures_macro_0_3_34",
                 "id": "futures-macro 0.3.34",
                 "target": "futures_macro"
-              },
-              {
-                "alias": "rustversion_1_0_23",
-                "id": "rustversion 1.0.23",
-                "target": "rustversion"
               },
               {
                 "alias": "serde_derive_1_0_230",
@@ -7054,10 +5401,7 @@
       "common_attrs": {
         "crate_features": [
           "alloc",
-          "default",
           "digest",
-          "ffi",
-          "panic-handler",
           "std"
         ],
         "deps": {
@@ -7114,57 +5458,6 @@
         }
       ],
       "version": "1.10.0"
-    },
-    "crc32fast 1.5.2": {
-      "build_script_attrs": {
-        "use_cc_toolchain": 0
-      },
-      "common_attrs": {
-        "crate_features": [
-          "default",
-          "std"
-        ],
-        "deps": [
-          {
-            "id": "cfg-if 1.0.5",
-            "target": "cfg_if"
-          }
-        ],
-        "edition": "2021",
-        "extra_deps": [
-          ":build_script_build"
-        ]
-      },
-      "library_target_name": "crc32fast",
-      "license": "MIT OR Apache-2.0",
-      "license_file": "LICENSE-APACHE",
-      "license_ids": [
-        "Apache-2.0",
-        "MIT"
-      ],
-      "name": "crc32fast",
-      "package_url": "https://github.com/srijs/rust-crc32fast",
-      "repository": {
-        "Http": {
-          "sha256": "01a7799fd6b852db0e61728dde9a204c423b44d689dbd432522543614b490e78",
-          "url": "https://static.crates.io/crates/crc32fast/1.5.2/download"
-        }
-      },
-      "targets": [
-        {
-          "Library": {
-            "crate_name": "crc32fast",
-            "crate_root": "src/lib.rs"
-          }
-        },
-        {
-          "BuildScript": {
-            "crate_name": "build_script_build",
-            "crate_root": "build.rs"
-          }
-        }
-      ],
-      "version": "1.5.2"
     },
     "crossbeam-utils 0.8.23": {
       "build_script_attrs": {
@@ -7538,37 +5831,49 @@
     },
     "digest 0.11.3": {
       "common_attrs": {
-        "crate_features": [
-          "alloc",
-          "block-api",
-          "default",
-          "mac",
-          "oid",
-          "zeroize"
-        ],
-        "deps": [
-          {
-            "id": "block-buffer 0.12.1",
-            "target": "block_buffer"
-          },
-          {
-            "id": "const-oid 0.10.2",
-            "target": "const_oid"
-          },
-          {
-            "alias": "common",
-            "id": "crypto-common 0.2.2",
-            "target": "crypto_common"
-          },
-          {
-            "id": "ctutils 0.4.8",
-            "target": "ctutils"
-          },
-          {
-            "id": "zeroize 1.9.0",
-            "target": "zeroize"
+        "crate_features": {
+          "common": [
+            "block-api",
+            "default",
+            "mac",
+            "zeroize"
+          ],
+          "selects": {
+            "x86_64-unknown-linux-gnu": [
+              "alloc",
+              "oid"
+            ]
           }
-        ],
+        },
+        "deps": {
+          "common": [
+            {
+              "id": "block-buffer 0.12.1",
+              "target": "block_buffer"
+            },
+            {
+              "alias": "common",
+              "id": "crypto-common 0.2.2",
+              "target": "crypto_common"
+            },
+            {
+              "id": "ctutils 0.4.8",
+              "target": "ctutils"
+            },
+            {
+              "id": "zeroize 1.9.0",
+              "target": "zeroize"
+            }
+          ],
+          "selects": {
+            "x86_64-unknown-linux-gnu": [
+              {
+                "id": "const-oid 0.10.2",
+                "target": "const_oid"
+              }
+            ]
+          }
+        },
         "edition": "2024"
       },
       "library_target_name": "digest",
@@ -7757,35 +6062,6 @@
         }
       ],
       "version": "3.0.0"
-    },
-    "either 1.18.0": {
-      "common_attrs": {
-        "edition": "2021"
-      },
-      "library_target_name": "either",
-      "license": "MIT OR Apache-2.0",
-      "license_file": "LICENSE-APACHE",
-      "license_ids": [
-        "Apache-2.0",
-        "MIT"
-      ],
-      "name": "either",
-      "package_url": "https://github.com/rayon-rs/either",
-      "repository": {
-        "Http": {
-          "sha256": "252afb9ae5eaa683babdc6a068b3f5726eb19e05070c731f9b2a23a7c3e8ed34",
-          "url": "https://static.crates.io/crates/either/1.18.0/download"
-        }
-      },
-      "targets": [
-        {
-          "Library": {
-            "crate_name": "either",
-            "crate_root": "src/lib.rs"
-          }
-        }
-      ],
-      "version": "1.18.0"
     },
     "endi 1.1.1": {
       "common_attrs": {
@@ -8557,40 +6833,6 @@
       ],
       "version": "0.3.34"
     },
-    "futures-sink 0.3.34": {
-      "common_attrs": {
-        "crate_features": [
-          "alloc",
-          "default",
-          "std"
-        ],
-        "edition": "2018"
-      },
-      "library_target_name": "futures_sink",
-      "license": "MIT OR Apache-2.0",
-      "license_file": "LICENSE-APACHE",
-      "license_ids": [
-        "Apache-2.0",
-        "MIT"
-      ],
-      "name": "futures-sink",
-      "package_url": "https://github.com/rust-lang/futures-rs",
-      "repository": {
-        "Http": {
-          "sha256": "1944426bf7d03f1d14f708785e4b33efd750b36d48a157b836b3efc15ede8e1d",
-          "url": "https://static.crates.io/crates/futures-sink/0.3.34/download"
-        }
-      },
-      "targets": [
-        {
-          "Library": {
-            "crate_name": "futures_sink",
-            "crate_root": "src/lib.rs"
-          }
-        }
-      ],
-      "version": "0.3.34"
-    },
     "futures-task 0.3.34": {
       "common_attrs": {
         "crate_features": [
@@ -8932,8 +7174,7 @@
     "hashbrown 0.17.1": {
       "common_attrs": {
         "crate_features": [
-          "default-hasher",
-          "inline-more"
+          "default-hasher"
         ],
         "deps": [
           {
@@ -9318,7 +7559,7 @@
       ],
       "version": "1.10.1"
     },
-    "httpdate 1.0.3": {
+    "httpdate 1.0.4": {
       "common_attrs": {
         "edition": "2021"
       },
@@ -9333,8 +7574,8 @@
       "package_url": "https://github.com/pyfisch/httpdate",
       "repository": {
         "Http": {
-          "sha256": "df3b46402a9d5adb4c86a0cf463f42e19994e3ee891101b1841f30a545cb49a9",
-          "url": "https://static.crates.io/crates/httpdate/1.0.3/download"
+          "sha256": "62d75c6c4b2ce8385bdbe2bd2355b3df6a50f75d42b18d460d05c6e094c025b3",
+          "url": "https://static.crates.io/crates/httpdate/1.0.4/download"
         }
       },
       "targets": [
@@ -9345,7 +7586,7 @@
           }
         }
       ],
-      "version": "1.0.3"
+      "version": "1.0.4"
     },
     "hybrid-array 0.4.15": {
       "common_attrs": {
@@ -9420,7 +7661,7 @@
             "target": "httparse"
           },
           {
-            "id": "httpdate 1.0.3",
+            "id": "httpdate 1.0.4",
             "target": "httpdate"
           },
           {
@@ -11435,44 +9676,6 @@
       ],
       "version": "0.4.34"
     },
-    "lru 0.18.5": {
-      "common_attrs": {
-        "crate_features": [
-          "default",
-          "hashbrown"
-        ],
-        "deps": [
-          {
-            "id": "hashbrown 0.17.1",
-            "target": "hashbrown"
-          }
-        ],
-        "edition": "2015"
-      },
-      "library_target_name": "lru",
-      "license": "MIT",
-      "license_file": "LICENSE",
-      "license_ids": [
-        "MIT"
-      ],
-      "name": "lru",
-      "package_url": "https://github.com/jeromefroe/lru-rs.git",
-      "repository": {
-        "Http": {
-          "sha256": "ef9ac18847474e638e3702b76c65d4eb93428471a74778ef0f1be711717f89b5",
-          "url": "https://static.crates.io/crates/lru/0.18.5/download"
-        }
-      },
-      "targets": [
-        {
-          "Library": {
-            "crate_name": "lru",
-            "crate_root": "src/lib.rs"
-          }
-        }
-      ],
-      "version": "0.18.5"
-    },
     "lru-slab 0.1.3": {
       "common_attrs": {
         "edition": "2021"
@@ -11568,50 +9771,6 @@
         }
       ],
       "version": "0.8.4"
-    },
-    "md-5 0.11.0": {
-      "common_attrs": {
-        "crate_features": [
-          "alloc",
-          "default",
-          "oid"
-        ],
-        "deps": [
-          {
-            "id": "cfg-if 1.0.5",
-            "target": "cfg_if"
-          },
-          {
-            "id": "digest 0.11.3",
-            "target": "digest"
-          }
-        ],
-        "edition": "2024"
-      },
-      "library_target_name": "md5",
-      "license": "MIT OR Apache-2.0",
-      "license_file": "LICENSE-APACHE",
-      "license_ids": [
-        "Apache-2.0",
-        "MIT"
-      ],
-      "name": "md-5",
-      "package_url": "https://github.com/RustCrypto/hashes",
-      "repository": {
-        "Http": {
-          "sha256": "69b6441f590336821bb897fb28fc622898ccceb1d6cea3fde5ea86b090c4de98",
-          "url": "https://static.crates.io/crates/md-5/0.11.0/download"
-        }
-      },
-      "targets": [
-        {
-          "Library": {
-            "crate_name": "md5",
-            "crate_root": "src/lib.rs"
-          }
-        }
-      ],
-      "version": "0.11.0"
     },
     "memchr 2.8.3": {
       "common_attrs": {
@@ -12022,17 +10181,10 @@
     },
     "num-integer 0.1.47": {
       "common_attrs": {
-        "crate_features": {
-          "common": [
-            "default",
-            "std"
-          ],
-          "selects": {
-            "x86_64-unknown-linux-gnu": [
-              "i128"
-            ]
-          }
-        },
+        "crate_features": [
+          "i128",
+          "std"
+        ],
         "deps": [
           {
             "id": "num-traits 0.2.19",
@@ -12168,10 +10320,15 @@
         "use_cc_toolchain": 0
       },
       "common_attrs": {
-        "crate_features": [
-          "i128",
-          "std"
-        ],
+        "crate_features": {
+          "common": [],
+          "selects": {
+            "x86_64-unknown-linux-gnu": [
+              "i128",
+              "std"
+            ]
+          }
+        },
         "edition": "2021",
         "extra_deps": [
           ":build_script_build"
@@ -12654,34 +10811,6 @@
       ],
       "version": "0.2.0"
     },
-    "outref 0.5.2": {
-      "common_attrs": {
-        "edition": "2021"
-      },
-      "library_target_name": "outref",
-      "license": "MIT",
-      "license_file": "LICENSE",
-      "license_ids": [
-        "MIT"
-      ],
-      "name": "outref",
-      "package_url": "https://github.com/Nugine/outref",
-      "repository": {
-        "Http": {
-          "sha256": "1a80800c0488c3a21695ea981a54918fbb37abf04f4d0720c453632255e2ff0e",
-          "url": "https://static.crates.io/crates/outref/0.5.2/download"
-        }
-      },
-      "targets": [
-        {
-          "Library": {
-            "crate_name": "outref",
-            "crate_root": "src/lib.rs"
-          }
-        }
-      ],
-      "version": "0.5.2"
-    },
     "parking 2.2.1": {
       "common_attrs": {
         "edition": "2018"
@@ -12773,35 +10902,6 @@
         }
       ],
       "version": "0.2.19"
-    },
-    "pin-utils 0.1.1": {
-      "common_attrs": {
-        "edition": "2018"
-      },
-      "library_target_name": "pin_utils",
-      "license": "MIT OR Apache-2.0",
-      "license_file": "LICENSE-APACHE",
-      "license_ids": [
-        "Apache-2.0",
-        "MIT"
-      ],
-      "name": "pin-utils",
-      "package_url": "https://github.com/rust-lang/pin-utils",
-      "repository": {
-        "Http": {
-          "sha256": "13bee6c73da26345c729282832b60b0363cf3dd9f4bfd81d8551b7a1c889a113",
-          "url": "https://static.crates.io/crates/pin-utils/0.1.1/download"
-        }
-      },
-      "targets": [
-        {
-          "Library": {
-            "crate_name": "pin_utils",
-            "crate_root": "src/lib.rs"
-          }
-        }
-      ],
-      "version": "0.1.1"
     },
     "piper 0.2.5": {
       "common_attrs": {
@@ -13850,40 +11950,6 @@
       ],
       "version": "0.4.18"
     },
-    "regex-lite 0.1.9": {
-      "common_attrs": {
-        "crate_features": [
-          "default",
-          "std",
-          "string"
-        ],
-        "edition": "2021"
-      },
-      "library_target_name": "regex_lite",
-      "license": "MIT OR Apache-2.0",
-      "license_file": "LICENSE-APACHE",
-      "license_ids": [
-        "Apache-2.0",
-        "MIT"
-      ],
-      "name": "regex-lite",
-      "package_url": "https://github.com/rust-lang/regex",
-      "repository": {
-        "Http": {
-          "sha256": "cab834c73d247e67f4fae452806d17d3c7501756d98c8808d7c9c7aa7d18f973",
-          "url": "https://static.crates.io/crates/regex-lite/0.1.9/download"
-        }
-      },
-      "targets": [
-        {
-          "Library": {
-            "crate_name": "regex_lite",
-            "crate_root": "src/lib.rs"
-          }
-        }
-      ],
-      "version": "0.1.9"
-    },
     "regex-syntax 0.8.11": {
       "common_attrs": {
         "crate_features": [
@@ -14162,6 +12228,46 @@
         }
       ],
       "version": "0.17.14"
+    },
+    "roxmltree 0.21.3": {
+      "common_attrs": {
+        "crate_features": [
+          "default",
+          "positions",
+          "std"
+        ],
+        "deps": [
+          {
+            "id": "memchr 2.8.3",
+            "target": "memchr"
+          }
+        ],
+        "edition": "2021"
+      },
+      "library_target_name": "roxmltree",
+      "license": "MIT OR Apache-2.0",
+      "license_file": "LICENSE-APACHE",
+      "license_ids": [
+        "Apache-2.0",
+        "MIT"
+      ],
+      "name": "roxmltree",
+      "package_url": "https://github.com/RazrFalcon/roxmltree",
+      "repository": {
+        "Http": {
+          "sha256": "4a9cd7b33b8883867a277a43930e18c9ba8a6e0c4950fddc95e4bab50609787a",
+          "url": "https://static.crates.io/crates/roxmltree/0.21.3/download"
+        }
+      },
+      "targets": [
+        {
+          "Library": {
+            "crate_name": "roxmltree",
+            "crate_root": "src/lib.rs"
+          }
+        }
+      ],
+      "version": "0.21.3"
     },
     "rsqlite-vfs 0.2.0": {
       "common_attrs": {
@@ -14806,9 +12912,7 @@
       "version": "0.103.16"
     },
     "rustversion 1.0.23": {
-      "build_script_attrs": {
-        "use_cc_toolchain": 0
-      },
+      "build_script_attrs": {},
       "common_attrs": {
         "edition": "2018",
         "extra_deps": [
@@ -15582,11 +13686,6 @@
     },
     "sha1 0.11.0": {
       "common_attrs": {
-        "crate_features": [
-          "alloc",
-          "default",
-          "oid"
-        ],
         "deps": {
           "common": [
             {
@@ -15689,12 +13788,18 @@
     },
     "sha2 0.11.0": {
       "common_attrs": {
-        "crate_features": [
-          "alloc",
-          "default",
-          "oid",
-          "zeroize"
-        ],
+        "crate_features": {
+          "common": [
+            "zeroize"
+          ],
+          "selects": {
+            "x86_64-unknown-linux-gnu": [
+              "alloc",
+              "default",
+              "oid"
+            ]
+          }
+        },
         "deps": {
           "common": [
             {
@@ -16781,10 +14886,7 @@
     "time 0.3.55": {
       "common_attrs": {
         "crate_features": [
-          "alloc",
-          "default",
-          "parsing",
-          "std"
+          "parsing"
         ],
         "deps": [
           {
@@ -17131,60 +15233,6 @@
         }
       ],
       "version": "0.26.6"
-    },
-    "tokio-util 0.7.19": {
-      "common_attrs": {
-        "crate_features": [
-          "default",
-          "io"
-        ],
-        "deps": [
-          {
-            "id": "bytes 1.12.1",
-            "target": "bytes"
-          },
-          {
-            "id": "futures-core 0.3.34",
-            "target": "futures_core"
-          },
-          {
-            "id": "futures-sink 0.3.34",
-            "target": "futures_sink"
-          },
-          {
-            "id": "pin-project-lite 0.2.19",
-            "target": "pin_project_lite"
-          },
-          {
-            "id": "tokio 1.54.1",
-            "target": "tokio"
-          }
-        ],
-        "edition": "2021"
-      },
-      "library_target_name": "tokio_util",
-      "license": "MIT",
-      "license_file": "LICENSE",
-      "license_ids": [
-        "MIT"
-      ],
-      "name": "tokio-util",
-      "package_url": "https://github.com/tokio-rs/tokio",
-      "repository": {
-        "Http": {
-          "sha256": "494815d09bf52b5548659851081238f0ca39ff638363907596da739561c62c52",
-          "url": "https://static.crates.io/crates/tokio-util/0.7.19/download"
-        }
-      },
-      "targets": [
-        {
-          "Library": {
-            "crate_name": "tokio_util",
-            "crate_root": "src/lib.rs"
-          }
-        }
-      ],
-      "version": "0.7.19"
     },
     "toml 1.1.6+spec-1.1.0": {
       "common_attrs": {
@@ -18220,38 +16268,6 @@
         }
       ],
       "version": "0.9.5"
-    },
-    "vsimd 0.8.0": {
-      "common_attrs": {
-        "crate_features": [
-          "alloc",
-          "detect",
-          "std"
-        ],
-        "edition": "2021"
-      },
-      "library_target_name": "vsimd",
-      "license": "MIT",
-      "license_ids": [
-        "MIT"
-      ],
-      "name": "vsimd",
-      "package_url": "https://github.com/Nugine/simd",
-      "repository": {
-        "Http": {
-          "sha256": "5c3082ca00d5a5ef149bb8b555a72ae84c9c59f7250f013ac822ac2e49b19c64",
-          "url": "https://static.crates.io/crates/vsimd/0.8.0/download"
-        }
-      },
-      "targets": [
-        {
-          "Library": {
-            "crate_name": "vsimd",
-            "crate_root": "src/lib.rs"
-          }
-        }
-      ],
-      "version": "0.8.0"
     },
     "walkdir 2.5.0": {
       "common_attrs": {
@@ -19593,39 +17609,6 @@
       ],
       "version": "3.0.0"
     },
-    "xmlparser 0.13.6": {
-      "common_attrs": {
-        "crate_features": [
-          "default",
-          "std"
-        ],
-        "edition": "2018"
-      },
-      "library_target_name": "xmlparser",
-      "license": "MIT/Apache-2.0",
-      "license_file": "LICENSE-APACHE",
-      "license_ids": [
-        "Apache-2.0",
-        "MIT"
-      ],
-      "name": "xmlparser",
-      "package_url": "https://github.com/RazrFalcon/xmlparser",
-      "repository": {
-        "Http": {
-          "sha256": "66fee0b777b0f5ac1c69bb06d361268faafa61cd4682ae064a171c16c433e9e4",
-          "url": "https://static.crates.io/crates/xmlparser/0.13.6/download"
-        }
-      },
-      "targets": [
-        {
-          "Library": {
-            "crate_name": "xmlparser",
-            "crate_root": "src/lib.rs"
-          }
-        }
-      ],
-      "version": "0.13.6"
-    },
     "yoke 0.8.4": {
       "common_attrs": {
         "crate_features": [
@@ -20803,7 +18786,6 @@
     "aead 0.6.1",
     "aes 0.9.3",
     "apple-native-keyring-store 1.0.2",
-    "arc-swap 1.9.2",
     "argon2 0.6.0",
     "async-broadcast 0.7.2",
     "async-channel 2.5.0",
@@ -20817,30 +18799,12 @@
     "async-trait 0.1.92",
     "atomic-waker 1.1.2",
     "autocfg 1.5.1",
-    "aws-credential-types 1.3.0",
     "aws-lc-rs 1.18.1",
     "aws-lc-sys 0.45.0",
-    "aws-runtime 1.10.0",
-    "aws-sdk-s3 1.152.0",
-    "aws-sigv4 1.6.0",
-    "aws-smithy-async 1.3.0",
-    "aws-smithy-checksums 0.65.0",
-    "aws-smithy-eventstream 0.61.4",
-    "aws-smithy-http 0.64.1",
-    "aws-smithy-json 0.63.1",
-    "aws-smithy-observability 0.3.0",
-    "aws-smithy-runtime 1.16.0",
-    "aws-smithy-runtime-api 1.19.0",
-    "aws-smithy-runtime-api-macros 1.1.0",
-    "aws-smithy-schema 0.2.1",
-    "aws-smithy-types 1.8.1",
-    "aws-smithy-xml 0.62.1",
-    "aws-types 1.6.0",
     "axum 0.8.9",
     "axum-core 0.5.6",
     "base64 0.22.1",
     "base64 0.23.1",
-    "base64-simd 0.8.0",
     "base64ct 1.8.3",
     "bindgen 0.73.2",
     "bitflags 2.13.2",
@@ -20852,7 +18816,6 @@
     "blocking 1.7.0",
     "bumpalo 3.20.3",
     "bytes 1.12.1",
-    "bytes-utils 0.1.4",
     "cbc 0.2.1",
     "cc 1.6.0",
     "cexpr 0.6.0",
@@ -20872,7 +18835,6 @@
     "cpufeatures 0.2.17",
     "cpufeatures 0.3.1",
     "crc-fast 1.10.0",
-    "crc32fast 1.5.2",
     "crossbeam-utils 0.8.23",
     "crypto-common 0.1.7",
     "crypto-common 0.2.2",
@@ -20886,7 +18848,6 @@
     "dunce 1.0.5",
     "ed25519 3.0.0",
     "ed25519-dalek 3.0.0",
-    "either 1.18.0",
     "endi 1.1.1",
     "enumflags2 0.7.12",
     "enumflags2_derive 0.7.12",
@@ -20906,7 +18867,6 @@
     "futures-io 0.3.34",
     "futures-lite 2.6.1",
     "futures-macro 0.3.34",
-    "futures-sink 0.3.34",
     "futures-task 0.3.34",
     "futures-util 0.3.34",
     "generic-array 0.14.7",
@@ -20922,7 +18882,7 @@
     "http-body 1.1.0",
     "http-body-util 0.1.5",
     "httparse 1.10.1",
-    "httpdate 1.0.3",
+    "httpdate 1.0.4",
     "hybrid-array 0.4.15",
     "hyper 1.11.1",
     "hyper-rustls 0.27.10",
@@ -20958,10 +18918,8 @@
     "linux-raw-sys 0.12.1",
     "litemap 0.8.3",
     "log 0.4.34",
-    "lru 0.18.5",
     "matchers 0.2.0",
     "matchit 0.8.4",
-    "md-5 0.11.0",
     "memchr 2.8.3",
     "mime 0.3.17",
     "minimal-lexical 0.2.1",
@@ -20984,11 +18942,9 @@
     "open 5.4.4",
     "openssl-probe 0.2.1",
     "ordered-stream 0.2.0",
-    "outref 0.5.2",
     "parking 2.2.1",
     "percent-encoding 2.3.2",
     "pin-project-lite 0.2.19",
-    "pin-utils 0.1.1",
     "piper 0.2.5",
     "pkg-config 0.3.34",
     "polling 3.11.0",
@@ -21005,9 +18961,9 @@
     "rand_core 0.10.1",
     "regex 1.13.1",
     "regex-automata 0.4.18",
-    "regex-lite 0.1.9",
     "regex-syntax 0.8.11",
     "reqwest 0.13.5",
+    "roxmltree 0.21.3",
     "rusqlite 0.42.0",
     "rustc-hash 2.1.3",
     "rustc_version 0.4.1",
@@ -21017,7 +18973,6 @@
     "rustls-pki-types 1.15.1",
     "rustls-platform-verifier 0.7.1",
     "rustls-webpki 0.103.16",
-    "rustversion 1.0.23",
     "ryu 1.0.23",
     "secret-service 5.2.0",
     "security-framework 3.7.0",
@@ -21061,7 +19016,6 @@
     "tokio 1.54.1",
     "tokio-macros 2.7.2",
     "tokio-rustls 0.26.6",
-    "tokio-util 0.7.19",
     "toml 1.1.6+spec-1.1.0",
     "toml_datetime 1.1.1+spec-1.1.0",
     "toml_edit 0.25.15+spec-1.1.0",
@@ -21085,12 +19039,10 @@
     "uuid 1.27.0",
     "vcpkg 0.2.15",
     "version_check 0.9.5",
-    "vsimd 0.8.0",
     "want 0.3.1",
     "winnow 1.0.4",
     "writeable 0.6.4",
     "x25519-dalek 3.0.0",
-    "xmlparser 0.13.6",
     "yoke 0.8.4",
     "yoke-derive 0.8.4",
     "zbus 5.19.0",

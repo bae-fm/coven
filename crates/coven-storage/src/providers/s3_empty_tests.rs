@@ -90,7 +90,7 @@ async fn an_object_arriving_while_emptying_is_a_conflict() {
             ),
             _ => response(
                 200,
-                "<ListBucketResult><IsTruncated>false</IsTruncated><Contents><Key>dev/new</Key></Contents></ListBucketResult>",
+                "<ListBucketResult><IsTruncated>false</IsTruncated><Contents><Key>dev/new</Key><Size>1</Size><LastModified>2026-10-06T00:00:00Z</LastModified><ETag>e</ETag></Contents></ListBucketResult>",
             ),
         }
     }))
@@ -121,7 +121,7 @@ async fn a_key_listed_outside_the_prefix_is_refused_before_anything_is_deleted()
                 ),
                 _ => response(
                     200,
-                    "<ListBucketResult><IsTruncated>false</IsTruncated><Contents><Key>dev/a</Key></Contents><Contents><Key>elsewhere/b</Key></Contents></ListBucketResult>",
+                    "<ListBucketResult><IsTruncated>false</IsTruncated><Contents><Key>dev/a</Key><Size>1</Size><LastModified>2026-10-06T00:00:00Z</LastModified><ETag>e</ETag></Contents><Contents><Key>elsewhere/b</Key><Size>1</Size><LastModified>2026-10-06T00:00:00Z</LastModified><ETag>e</ETag></Contents></ListBucketResult>",
                 ),
             }
         }

@@ -2,12 +2,12 @@
 //! store's reserved `<store>/.coven-check/<run>/` prefix, deleted afterwards
 //! with what earlier recorded runs left there. Only fixed labels, status
 //! codes and server times enter results.
+use super::client::Operation;
 use super::*;
 use crate::providers::s3::listing::Page;
 use crate::s3_detection::{COPY_CONDITIONS, SIGNERS, SINGLE_PUTS};
 use crate::SetupWaits;
 use crate::{S3Detection, S3Probe, S3ProbeResult};
-use aws_sdk_s3::operation::head_object::HeadObjectOutput;
 use coven_format::value::StorageTime;
 use coven_foundation::id_source::StoreId;
 use std::{collections::BTreeSet, future::Future, time::Duration};
@@ -221,11 +221,11 @@ impl Probes<'_> {
     async fn page(
         &self,
         protocol: S3Listing,
-        marker: Option<String>,
-        max_keys: Option<i32>,
+        marker: Option<&str>,
+        max_keys: Option<u32>,
     ) -> Result<Page, StorageError> {
         let (s, prefix) = (self.s, self.prefix.as_str());
-        self.resend(move || s.list_page(protocol, prefix, None, marker.clone(), max_keys)).await
+        self.resend(move || s.list_page(protocol, prefix, None, marker, max_keys)).await
     }
 
     async fn run(&mut self) -> Result<(), StorageError> {
@@ -234,7 +234,7 @@ impl Probes<'_> {
         // multipart pause is dated a later second than its source.
         let source = self.key("copy-source");
         self.put(&source, b"original", None).await?;
-        let source_time = time(&self.head(&source).await?)?;
+        let source_time = self.head(&source, false).await?.last_modified;
         self.single_puts().await?;
         let listing = if v2_accepted { S3Listing::V2 } else { S3Listing::V1 };
         self.multipart(listing).await?;
@@ -270,10 +270,10 @@ impl Probes<'_> {
                 self.observe(S3Probe::SinglePut(condition), false, detail);
                 continue;
             }
-            let before = time(&self.head(&key).await?)?;
+            let before = self.head(&key, false).await?.last_modified;
             let taken = self.put(&key, b"replaced", Some(condition.header())).await;
-            let preserved =
-                self.bytes(&key).await? == b"original" && time(&self.head(&key).await?)? == before;
+            let preserved = self.bytes(&key).await? == b"original"
+                && self.head(&key, false).await?.last_modified == before;
             let detail = format!("empty=accepted taken={} preserved={preserved}", outcome(&taken));
             let held = refused(taken)? && preserved;
             self.observe(S3Probe::SinglePut(condition), held, detail);
@@ -286,20 +286,16 @@ impl Probes<'_> {
         let before_key = self.key("marker-before");
         let after_key = self.key("marker-after");
         self.put(&before_key, b"before initiation", None).await?;
-        let start_before = time(&self.head(&before_key).await?)?;
+        let start_before = self.head(&before_key, false).await?.last_modified;
         let mut upload = self.start(&key).await?;
         self.put(&after_key, b"after initiation", None).await?;
-        let start_after = time(&self.head(&after_key).await?)?;
+        let start_after = self.head(&after_key, false).await?.last_modified;
         let expected = b"multipart probe".to_vec();
         self.part(&mut upload, &expected).await?;
-        let unfinished_head = self.head(&key).await;
+        let unfinished_head = self.head(&key, false).await;
         let unfinished_get = self.bytes(&key).await;
-        let listed = self
-            .page(listing, None, None)
-            .await?
-            .contents
-            .iter()
-            .any(|object| object.key() == Some(key.as_str()));
+        let listed =
+            self.page(listing, None, None).await?.contents.iter().any(|object| object.key == key);
         let detail = format!(
             "HEAD={} GET={} listed={listed}",
             outcome(&unfinished_head),
@@ -319,9 +315,9 @@ impl Probes<'_> {
         }
         self.written.insert(key.clone());
         self.put(&after_key, b"after completion", None).await?;
-        let completion_after = time(&self.head(&after_key).await?)?;
-        let published = self.head(&key).await?;
-        let published_at = time(&published)?;
+        let completion_after = self.head(&after_key, false).await?.last_modified;
+        let published = self.head(&key, false).await?;
+        let published_at = published.last_modified;
         let completion = if (completion_before..=completion_after).contains(&published_at) {
             true
         } else if (start_before..=start_after).contains(&published_at)
@@ -345,9 +341,9 @@ impl Probes<'_> {
         let mut taken = self.start(&key).await?;
         self.part(&mut taken, b"replacement").await?;
         let result = self.complete(&taken, true).await;
-        let after = self.head(&key).await?;
-        let preserved = after.e_tag() == published.e_tag()
-            && time(&after)? == published_at
+        let after = self.head(&key, false).await?;
+        let preserved = after.etag == published.etag
+            && after.last_modified == published_at
             && self.bytes(&key).await? == expected;
         let detail = format!("empty={empty} taken={} preserved={preserved}", outcome(&result));
         let held = accepted_empty && refused(result)? && preserved;
@@ -367,7 +363,7 @@ impl Probes<'_> {
                 self.clock.wait_out(RETRY_PAUSE).await;
             }
             self.put(key, b"later marker", None).await?;
-            let marked = time(&self.head(key).await?)?;
+            let marked = self.head(key, false).await?.last_modified;
             if marked > after {
                 return Ok(marked);
             }
@@ -388,12 +384,12 @@ impl Probes<'_> {
                 self.observe(S3Probe::CopyPublication(condition), false, detail);
                 continue;
             }
-            let before = time(&self.head(&key).await?)?;
+            let before = self.head(&key, false).await?.last_modified;
             dated.get_or_insert((before, condition));
             self.put(source, b"replacement", None).await?;
             let taken = self.copy(source, &key, condition).await;
-            let preserved =
-                self.bytes(&key).await? == b"original" && time(&self.head(&key).await?)? == before;
+            let preserved = self.bytes(&key).await? == b"original"
+                && self.head(&key, false).await?.last_modified == before;
             let detail = format!("empty=accepted taken={} preserved={preserved}", outcome(&taken));
             let held = refused(taken)? && preserved;
             self.observe(S3Probe::CopyPublication(condition), held, detail);
@@ -463,11 +459,8 @@ impl Probes<'_> {
             }
             if !shown {
                 let page = self.page(protocol, None, None).await?;
-                let keys = page
-                    .contents
-                    .iter()
-                    .map(|object| metadata::required(object.key(), "S3 list entry omitted key"))
-                    .collect::<Result<BTreeSet<_>, _>>()?;
+                let keys: BTreeSet<_> =
+                    page.contents.iter().map(|object| object.key.as_str()).collect();
                 // A truncated page cannot show them all; the walk decides.
                 shown = page.next.is_some()
                     || self.written.iter().all(|key| keys.contains(key.as_str()));
@@ -488,10 +481,8 @@ impl Probes<'_> {
         let mut marker = None;
         let mut pages = Pagination::new();
         loop {
-            let page = self.page(protocol, marker, Some(1)).await?;
-            for object in page.contents {
-                keys.insert(metadata::required(object.key(), "S3 list entry omitted key")?.into());
-            }
+            let page = self.page(protocol, marker.as_deref(), Some(1)).await?;
+            keys.extend(page.contents.into_iter().map(|object| object.key));
             let Some(next) = page.next else {
                 return Ok(keys);
             };
@@ -540,12 +531,15 @@ impl Probes<'_> {
         result
     }
 
-    async fn head(&self, key: &str) -> Result<HeadObjectOutput, StorageError> {
+    /// Send `operation`, and again while setup waits out its rate-limited
+    /// refusals.
+    async fn send<O: Operation>(&self, operation: &O) -> Result<O::Reply, StorageError> {
         let s = self.s;
-        self.resend(move || async move {
-            s.client.head_object().bucket(&s.bucket).key(key).send().await.map_err(s3_error)
-        })
-        .await
+        self.resend(move || s.client.send(operation, None)).await
+    }
+
+    async fn head(&self, key: &str, checksums: bool) -> Result<ObjectHeaders, StorageError> {
+        self.send(&HeadObject { key, checksums }).await
     }
 
     async fn put(
@@ -555,22 +549,12 @@ impl Probes<'_> {
         condition: Option<(&'static str, &'static str)>,
     ) -> Result<(), StorageError> {
         self.intended.insert(key.into());
-        let s = self.s;
-        self.resend(move || async move {
-            s.client
-                .put_object()
-                .bucket(&s.bucket)
-                .key(key)
-                .body(ByteStream::from(bytes.to_vec()))
-                .customize()
-                .mutate_request(move |request| {
-                    if let Some((name, value)) = condition {
-                        request.headers_mut().insert(name, value);
-                    }
-                })
-                .send()
-                .await
-                .map_err(s3_error)
+        self.send(&PutObject {
+            key,
+            bytes,
+            markers: Markers::default(),
+            condition,
+            sent: &ByteProgress::unread(),
         })
         .await?;
         self.written.insert(key.into());
@@ -583,64 +567,34 @@ impl Probes<'_> {
         key: &str,
         condition: S3CopyCondition,
     ) -> Result<(), StorageError> {
-        let (name, value) = condition.header();
         self.intended.insert(key.into());
-        let s = self.s;
-        self.resend(move || async move {
-            s.client
-                .copy_object()
-                .bucket(&s.bucket)
-                .key(key)
-                .copy_source(format!("/{}/{source}", s.bucket))
-                .customize()
-                .mutate_request(move |request| {
-                    request.headers_mut().insert(name, value);
-                })
-                .send()
-                .await
-                .map_err(s3_error)
-        })
-        .await?;
+        let bucket = &self.s.bucket;
+        self.send(&CopyObject { bucket, source, key, condition: condition.header() }).await?;
         self.written.insert(key.into());
         Ok(())
     }
 
-    async fn bytes(&self, key: &str) -> Result<Vec<u8>, StorageError> {
+    /// The object at `key`: what its reply states, and its bytes.
+    async fn object(
+        &self,
+        key: &str,
+        checksums: bool,
+    ) -> Result<(ObjectHeaders, Vec<u8>), StorageError> {
+        let get = &GetObject { key, range: None, checksums };
         let s = self.s;
-        let reply = self
-            .resend(move || async move {
-                s.client.get_object().bucket(&s.bucket).key(key).send().await.map_err(s3_error)
-            })
-            .await?;
-        Ok(reply
-            .body
-            .collect()
-            .await
-            .map_err(|source| StorageError::Provider {
-                provider: CloudProvider::S3,
-                failure: StorageFailure::Network,
-                source: Box::new(source),
-            })?
-            .into_bytes()
-            .to_vec())
+        let (object, body) = self.resend(move || s.client.get(get)).await?;
+        Ok((object, body.read_to_end().await?))
+    }
+
+    async fn bytes(&self, key: &str) -> Result<Vec<u8>, StorageError> {
+        Ok(self.object(key, false).await?.1)
     }
 
     async fn start(&mut self, key: &str) -> Result<NativeUpload, StorageError> {
         self.intended.insert(key.into());
         self.uploads.push((key.into(), None));
-        let s = self.s;
-        let reply = self
-            .resend(move || async move {
-                s.client
-                    .create_multipart_upload()
-                    .bucket(&s.bucket)
-                    .key(key)
-                    .send()
-                    .await
-                    .map_err(s3_error)
-            })
-            .await?;
-        let id: String = metadata::required(reply.upload_id(), "S3 omitted upload id")?.into();
+        let create = CreateMultipartUpload { key, markers: Markers::default() };
+        let id = self.send(&create).await?;
         self.uploads.last_mut().expect("recorded initiation").1 = Some(id.clone());
         Ok(NativeUpload { key: key.into(), id, parts: Vec::new() })
     }
@@ -648,48 +602,25 @@ impl Probes<'_> {
     async fn part(&self, upload: &mut NativeUpload, bytes: &[u8]) -> Result<(), StorageError> {
         let number = i32::try_from(upload.parts.len() + 1)
             .map_err(|error| StorageFailure::InvalidPart.with_source(error))?;
-        let (s, key, id) = (self.s, upload.key.as_str(), upload.id.as_str());
-        let reply = self
-            .resend(move || async move {
-                s.client
-                    .upload_part()
-                    .bucket(&s.bucket)
-                    .key(key)
-                    .upload_id(id)
-                    .part_number(number)
-                    .body(ByteStream::from(bytes.to_vec()))
-                    .send()
-                    .await
-                    .map_err(s3_error)
+        let etag = self
+            .send(&UploadPart {
+                key: &upload.key,
+                upload: &upload.id,
+                number,
+                bytes,
+                sent: &ByteProgress::unread(),
             })
             .await?;
-        upload.parts.push(
-            CompletedPart::builder()
-                .part_number(number)
-                .e_tag(metadata::required(reply.e_tag(), "S3 omitted part ETag")?)
-                .build(),
-        );
+        upload.parts.push(S3Part { number, size: bytes.len() as u64, etag });
         Ok(())
     }
 
-    async fn complete(&self, upload: &NativeUpload, conditional: bool) -> Result<(), StorageError> {
-        let s = self.s;
-        self.resend(move || async move {
-            s.client
-                .complete_multipart_upload()
-                .bucket(&s.bucket)
-                .key(&upload.key)
-                .upload_id(&upload.id)
-                .multipart_upload(
-                    CompletedMultipartUpload::builder()
-                        .set_parts(Some(upload.parts.clone()))
-                        .build(),
-                )
-                .set_if_none_match(conditional.then(|| "*".into()))
-                .send()
-                .await
-                .map_err(s3_error)
-                .map(drop)
+    async fn complete(&self, upload: &NativeUpload, create_once: bool) -> Result<(), StorageError> {
+        self.send(&CompleteMultipartUpload {
+            key: &upload.key,
+            upload: &upload.id,
+            parts: &upload.parts,
+            create_once,
         })
         .await
     }
@@ -698,11 +629,7 @@ impl Probes<'_> {
 struct NativeUpload {
     key: String,
     id: String,
-    parts: Vec<CompletedPart>,
-}
-
-pub(super) fn time(head: &HeadObjectOutput) -> Result<StorageTime, StorageError> {
-    super::metadata::stored_at(head.last_modified())
+    parts: Vec<S3Part>,
 }
 
 #[cfg(test)]

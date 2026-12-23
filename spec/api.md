@@ -6220,7 +6220,7 @@ pub enum StorageError {
     Failure(StorageFailure),
     /// A failure with its diagnostic or original local cause.
     Caused { failure: StorageFailure, source: Box<dyn std::error::Error + Send + Sync> },
-    /// A provider failure with its original transport, SDK or framework cause.
+    /// A provider failure with its original transport or framework cause.
     /// Its text names that cause safely. An answered request shows its HTTP
     /// status and the error codes the reply states from the provider's fixed
     /// vocabulary, such as S3's `AccessDenied`, Dropbox's `path/not_found`,

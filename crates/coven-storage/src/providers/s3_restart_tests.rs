@@ -1,8 +1,4 @@
 use super::*;
-use aws_sdk_s3::operation::{
-    abort_multipart_upload::AbortMultipartUploadError,
-    complete_multipart_upload::CompleteMultipartUploadError, copy_object::CopyObjectError,
-};
 use std::collections::BTreeSet;
 use std::error::Error;
 
@@ -83,14 +79,10 @@ fn conflict_code(gcs: bool) -> &'static str {
 const CONFLICT_CODES: [&str; 3] =
     ["ConditionalRequestConflict", "OperationAborted", "ConcurrentModification"];
 
-fn assert_conflict_cause(error: &StorageError, gcs: bool, code: &str) {
+fn assert_conflict_cause(error: &StorageError, code: &str) {
     let native = error.source().unwrap().downcast_ref::<StorageError>().unwrap();
     assert_eq!(native.failure(), StorageFailure::Conflict);
-    if gcs {
-        assert_eq!(errors::sdk_error::<CopyObjectError>(native).code(), Some(code));
-    } else {
-        assert_eq!(errors::sdk_error::<CompleteMultipartUploadError>(native).code(), Some(code));
-    }
+    assert_eq!(native_code(native), Some(code));
 }
 
 #[tokio::test]
@@ -108,7 +100,7 @@ async fn conditional_publication_conflict_restarts_with_identical_bytes() {
         let first = storage.provider().upload_id(&session).unwrap().to_owned();
         let error = storage.finish_upload(&mut session).await.unwrap_err();
         assert_eq!(error.failure(), StorageFailure::SessionExpired);
-        assert_conflict_cause(&error, gcs, code);
+        assert_conflict_cause(&error, code);
         assert!(remote.lock().unwrap().uploads.is_empty());
         assert!(remote.lock().unwrap().objects.is_empty());
         let mut recorded = UploadSession::decode(session.encode().unwrap().as_bytes()).unwrap();
@@ -164,11 +156,8 @@ async fn conditional_conflict_abort_failure_preserves_both_causes_and_blocks_reu
         };
         assert_eq!(operation.failure(), StorageFailure::SessionExpired);
         assert_eq!(cleanup.failure(), StorageFailure::PermissionDenied);
-        assert_conflict_cause(&operation, gcs, conflict_code(gcs));
-        assert_eq!(
-            errors::sdk_error::<AbortMultipartUploadError>(&cleanup).code(),
-            Some("AccessDenied")
-        );
+        assert_conflict_cause(&operation, conflict_code(gcs));
+        assert_eq!(native_code(&cleanup), Some("AccessDenied"));
         let mut session = UploadSession::decode(session.encode().unwrap().as_bytes()).unwrap();
         assert!(storage.resume_upload(&mut session).await.is_err());
         assert!(storage.finish_upload(&mut session).await.is_err());
@@ -226,12 +215,8 @@ async fn gcs_conflict_cannot_restart_until_temporary_deletion_succeeds() {
     let StorageError::Cleanup { operation, cleanup } = error else {
         panic!("both causes required")
     };
-    assert_conflict_cause(&operation, true, conflict_code(true));
-    assert_eq!(
-        errors::sdk_error::<aws_sdk_s3::operation::delete_object::DeleteObjectError>(&cleanup)
-            .code(),
-        Some("AccessDenied")
-    );
+    assert_conflict_cause(&operation, conflict_code(true));
+    assert_eq!(native_code(&cleanup), Some("AccessDenied"));
     let session = UploadSession::decode(session.encode().unwrap().as_bytes()).unwrap();
     assert!(storage.restart_upload(&session).await.is_err());
     assert_eq!(remote.lock().unwrap().next_upload, 1);
@@ -262,21 +247,8 @@ async fn lost_publication_reply_and_failed_abort_keep_both_native_causes() {
             panic!("both causes required")
         };
         assert_eq!(operation.failure(), StorageFailure::Network);
-        if gcs {
-            assert_eq!(
-                errors::sdk_error::<CopyObjectError>(&operation).code(),
-                Some("ServiceUnavailable")
-            );
-        } else {
-            assert_eq!(
-                errors::sdk_error::<CompleteMultipartUploadError>(&operation).code(),
-                Some("ServiceUnavailable")
-            );
-        }
-        assert_eq!(
-            errors::sdk_error::<AbortMultipartUploadError>(&cleanup).code(),
-            Some("AccessDenied")
-        );
+        assert_eq!(native_code(&operation), Some("ServiceUnavailable"));
+        assert_eq!(native_code(&cleanup), Some("AccessDenied"));
         assert_eq!(storage.read(&path()).await.unwrap(), b"data");
     }
 }
@@ -294,7 +266,7 @@ async fn gcs_copy_conflict_during_recovery_invalidates_the_recorded_session() {
     let mut session = UploadSession::decode(session.encode().unwrap().as_bytes()).unwrap();
     let error = storage.resume_upload(&mut session).await.unwrap_err();
     assert_eq!(error.failure(), StorageFailure::SessionExpired);
-    assert_conflict_cause(&error, true, conflict_code(true));
+    assert_conflict_cause(&error, conflict_code(true));
     let session = UploadSession::decode(session.encode().unwrap().as_bytes()).unwrap();
     assert!(remote.lock().unwrap().objects.is_empty());
     let mut next = storage.restart_upload(&session).await.unwrap();

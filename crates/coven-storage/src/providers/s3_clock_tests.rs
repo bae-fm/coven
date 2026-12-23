@@ -3,8 +3,6 @@ use crate::providers::tests::{response, TestServer};
 use crate::test_utils::STORE_ID;
 use crate::*;
 use async_trait::async_trait;
-use aws_sdk_s3::error::ProvideErrorMetadata;
-use aws_sdk_s3::primitives::{DateTime, DateTimeFormat};
 use axum::{
     body::{Body, Bytes},
     extract::State,
@@ -48,7 +46,7 @@ fn signed_at(headers: &HeaderMap) -> u64 {
         &stamp[11..13],
         &stamp[13..15]
     );
-    DateTime::from_str(&rfc3339, DateTimeFormat::DateTime).unwrap().secs() as u64
+    crate::providers::http::rfc3339(&rfc3339).unwrap().seconds()
 }
 
 async fn endpoint(
@@ -93,7 +91,7 @@ async fn endpoint(
             _ => panic!("unexpected request {method} {uri}"),
         }
     };
-    let date = DateTime::from_secs(SERVER as i64).fmt(DateTimeFormat::HttpDate).unwrap();
+    let date = httpdate::fmt_http_date(SystemTime::UNIX_EPOCH + Duration::from_secs(SERVER));
     reply.headers_mut().insert("date", date.parse().unwrap());
     if reply.status().is_success() {
         reply
@@ -193,16 +191,10 @@ async fn a_second_refusal_is_clock_skew_with_the_provider_cause_and_the_same_key
     let error = f.storage.create(&path(), b"entry").await.unwrap_err();
     assert_eq!(error.failure(), StorageFailure::ClockSkew);
     assert_eq!(error::native_status(&error), Some(403));
-    let StorageError::Provider { source, .. } = &error else {
-        panic!("provider cause discarded: {error:?}")
-    };
-    let sdk = std::error::Error::source(source.as_ref()).unwrap();
-    assert!(sdk
-        .downcast_ref::<aws_sdk_s3::error::SdkError<
-            aws_sdk_s3::operation::put_object::PutObjectError,
-            aws_smithy_runtime_api::client::orchestrator::HttpResponse,
-        >>()
-        .is_some_and(|sdk| sdk.code() == Some("RequestTimeTooSkewed")));
+    assert_eq!(error::native_code(&error), Some("RequestTimeTooSkewed"));
+    let cause = std::error::Error::source(&error).unwrap().source().unwrap();
+    let reply = cause.downcast_ref::<crate::providers::http::ProviderResponse>().unwrap();
+    assert_eq!(reply.body(), SKEWED.as_bytes());
     let seen = f.remote.lock().unwrap().seen.clone();
     assert_eq!(seen.len(), 2, "one retry");
     // The device clock was at fault, not the key: both attempts used the same one.

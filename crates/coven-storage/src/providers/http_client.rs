@@ -19,7 +19,7 @@ use std::time::Duration;
 
 /// How long an exchange may move no bytes before it is abandoned (§6.7).
 /// Phones pause for tens of seconds while they change networks or lose
-/// coverage, and their links recover; the AWS SDK's 5-second default cut such
+/// coverage, and their links recover; a limit of a few seconds cuts such
 /// downloads off. A minute with nothing sent or received means the connection
 /// is gone.
 pub(crate) const STALL_WINDOW: Duration = Duration::from_secs(60);

@@ -69,7 +69,10 @@ pub(crate) async fn empty_bucket(
     if !stores_only {
         return Err(EmptyS3BucketError::OtherFiles);
     }
-    storage.empty_under("", storage.settings.listing).await.map_err(EmptyS3BucketError::Storage)
+    storage
+        .empty_under("", storage.client.settings().listing)
+        .await
+        .map_err(EmptyS3BucketError::Storage)
 }
 
 impl S3Storage {

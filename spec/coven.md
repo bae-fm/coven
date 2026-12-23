@@ -1935,6 +1935,25 @@ finds the request failed. That reply is the failure its code names: an
 `InternalError` or `ServiceUnavailable` is a network failure there too, and
 nothing was copied or completed.
 
+**Which S3 failures coven retries.** S3 and the services compatible with it have
+many codes for a failure that a retry can get past, and Amazon's SDK lists them.
+Coven uses the SDK's list, so it retries the failures that Amazon's client does.
+
+- **Throttling is a rate limit.** These are `SlowDown`, `Throttling`,
+  `ThrottlingException`, `ThrottledException`, `RequestThrottled`,
+  `RequestThrottledException`, `TooManyRequestsException`, `RequestLimitExceeded`,
+  `BandwidthLimitExceeded`, `LimitExceededException`, `PriorRequestNotComplete`,
+  `ProvisionedThroughputExceededException`, `TransactionInProgressException` and
+  `EC2ThrottledException`.
+- **A failure on S3's side is a network failure.** These are `InternalError`,
+  `ServiceUnavailable`, `RequestTimeout` and `RequestTimeoutException`. So is a
+  reply that breaks off before its end, unless its status already says more.
+- **The wait S3 asks for** is in `x-amz-retry-after`, in milliseconds, or else in
+  `Retry-After`.
+
+The schedule below decides when each is sent again. Coven's S3 client sends a
+request once, except for the one retry that corrects a skewed clock (§20.7).
+
 **How far a body has gone.** Coven hands a request body to the connection 64 KiB
 at a time; each step is what the stall window sees move. The caller sending an
 object can hear each step, as how far through the object the bytes handed over
@@ -1967,8 +1986,8 @@ Unrelated commits and finished passes don't reset the delay.
 - **Retry-After.** A provider's or account's cooldown (`Retry-After`) can lengthen
   the wait, and can exceed five minutes. It is saved separately, at the scope it
   applies to, before any affected worker retries. It applies to every request it
-  affects, including retries inside the provider's SDK and explicit retries from
-  the app. Restarting, `sync_now`, a network report and the app's retry never
+  affects, including S3's one retry with a corrected clock (§20.7) and explicit
+  retries from the app. Restarting, `sync_now`, a network report and the app's retry never
   discard it. An app call that needs storage, such as `use_access_key`
   retrying its journaled entry, sends nothing while it lasts and fails with
   `RateLimited`; what it had journaled keeps its record and wait, and a pass
@@ -13455,7 +13474,7 @@ feature. Ceph RGW 20.2.4 fails the versioned races. The builds and dates are in
   and kept bytes and times. Unfinished uploads were absent from HEAD, GET and
   listing, and multipart `Last-Modified` fell between the completion markers. R2
   returned a checksum without its scope, so the adapter discards it before
-  parsing metadata and before the SDK validates the body. A stated scope stays
+  parsing metadata and before it checks the body. A stated scope stays
   usable; none is inferred from the algorithm or ETag. Cloudflare's [S3
   compatibility table](https://developers.cloudflare.com/r2/api/s3/api/)
   documents its operation and checksum differences, and its [copy
@@ -14040,14 +14059,19 @@ document:
   `coven-foundation`; each concept has one type.
 - Each external dependency's version is set once, in the workspace, and crates
   name only the features they need.
-- Every HTTPS request, S3's SDK included, goes through a reqwest client that
+- Every HTTPS request, S3's included, goes through a reqwest client that
   one function builds, and it checks certificates with the platform's own
   verifier. So coven trusts what the device trusts, on every platform. A crate
   that reads a root list itself is refused in `deny.toml`. On Android such
   crates find their roots through `openssl-probe`, which looks only at Termux's
   path, not at the system's `/system/etc/security/cacerts` or the user's
-  `/data/misc/keychain/certs-added`; the AWS SDK's own client panicked there,
-  finding none.
+  `/data/misc/keychain/certs-added`, so they find none.
+- Coven sends its S3 requests with its own client, which has the operations
+  coven uses and no others. Its signing, requests and replies are adapted from
+  Amazon's SDK for Rust, so coven speaks to S3 as Amazon's client does; each
+  adapted file names the SDK's version and source file. A request names its
+  client as `coven`, because a firewall in front of a service can refuse one that
+  names none.
 
 ### F.2 Capabilities
 

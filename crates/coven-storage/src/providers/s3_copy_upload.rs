@@ -1,35 +1,26 @@
 use super::*;
 use crate::transfer::with_cleanup;
-use aws_sdk_s3::error::ProvideErrorMetadata;
 use coven_foundation::id_source::DeviceId;
 
 impl S3Storage {
-    /// The request that assembles a session's uploaded parts, without a
-    /// condition on its destination.
-    pub(super) fn completion(
+    /// Assemble a session's uploaded parts; `create_once` refuses a
+    /// destination that already has an object.
+    pub(super) async fn complete(
         &self,
         session: &UploadSession,
-    ) -> Result<
-        aws_sdk_s3::operation::complete_multipart_upload::builders::CompleteMultipartUploadFluentBuilder,
-        StorageError,
-    >{
-        let id = self.upload_id(session)?;
-        let SessionState::S3 { parts, .. } = &session.state else {
+        create_once: bool,
+        publication: Option<&PublicationRequest>,
+    ) -> Result<(), StorageError> {
+        let SessionState::S3 { id, parts, .. } = &session.state else {
             return Err(StorageFailure::SessionMismatch.into());
         };
-        let completed = parts
-            .iter()
-            .map(|part| CompletedPart::builder().part_number(part.number).e_tag(&part.etag).build())
-            .collect();
-        Ok(self
-            .client
-            .complete_multipart_upload()
-            .bucket(&self.bucket)
-            .key(self.session_key(session)?)
-            .upload_id(id)
-            .multipart_upload(
-                CompletedMultipartUpload::builder().set_parts(Some(completed)).build(),
-            ))
+        let complete = CompleteMultipartUpload {
+            key: &self.session_key(session)?,
+            upload: id.as_str(),
+            parts,
+            create_once,
+        };
+        self.client.send(&complete, publication).await
     }
 
     /// The reserved temporary named by `token` in `device`'s folder of
@@ -64,7 +55,7 @@ impl S3Storage {
             | SessionState::S3Planned { token, .. } => token,
             _ => return Err(StorageFailure::SessionMismatch.into()),
         };
-        match self.settings.copy_publication.multipart() {
+        match self.client.settings().copy_publication.multipart() {
             None => Ok(session.path().as_str().to_owned()),
             Some(_) => self.temporary_key(session.path().store(), session.device, token),
         }
@@ -119,25 +110,9 @@ impl S3Storage {
         token: &SecretText,
         start: &StartSent,
     ) -> Result<SecretText, StorageError> {
-        let response = self
-            .client
-            .create_multipart_upload()
-            .bucket(&self.bucket)
-            .key(key)
-            .metadata("coven-upload", token.as_str())
-            .metadata("coven-revision", token.as_str())
-            .customize()
-            .interceptor(publication.clone())
-            // The HTTP client says when an attempt goes out (`s3_http`).
-            .mutate_request({
-                let start = start.clone();
-                move |request| request.add_extension(start.clone())
-            })
-            .send()
-            .await
-            .map_err(s3_error)?;
-        let id = super::metadata::required(response.upload_id(), "S3 omitted upload id")?;
-        Ok(SecretText::new(id.into()))
+        let markers = Markers { upload: Some(token.as_str()), revision: Some(token.as_str()) };
+        let create = CreateMultipartUpload { key, markers };
+        self.client.start(&create, publication, start).await.map(SecretText::new)
     }
 
     /// Abort the multipart upload `id` of `key`, counted under `publication`
@@ -149,23 +124,13 @@ impl S3Storage {
         id: &str,
         publication: Option<&PublicationRequest>,
     ) -> Result<(), StorageError> {
-        let mut request = self
-            .client
-            .abort_multipart_upload()
-            .bucket(&self.bucket)
-            .key(key)
-            .upload_id(id)
-            .customize();
-        if let Some(publication) = publication {
-            request = request.interceptor(publication.clone());
-        }
-        match request.send().await {
-            Ok(_) => Ok(()),
-            Err(error) if error.code() == Some("NoSuchUpload") => {
+        let abort = AbortMultipartUpload { key, upload: id };
+        match self.client.send(&abort, publication).await {
+            Err(error) if native_code(&error) == Some("NoSuchUpload") => {
                 tracing::debug!("S3 upload already absent");
                 Ok(())
             }
-            Err(error) => Err(s3_error(error)),
+            result => result,
         }
     }
 
@@ -192,7 +157,7 @@ impl S3Storage {
         publication: &PublicationRequest,
         session: &mut UploadSession,
     ) -> Result<(), StorageError> {
-        if self.settings.copy_publication.multipart().is_none() {
+        if self.client.settings().copy_publication.multipart().is_none() {
             return match (self.completed(session).await, &session.state) {
                 // A planned session that never published starts over.
                 (Err(error), SessionState::S3Planned { .. })
@@ -205,31 +170,16 @@ impl S3Storage {
         }
         // NoSuchUpload leaves exactly one unknown: did assembly create the
         // temporary? If not, only this session's already-published object counts.
-        match self
-            .client
-            .head_object()
-            .bucket(&self.bucket)
-            .key(self.session_key(session)?)
-            .customize()
-            .interceptor(publication.clone())
-            .send()
-            .await
-            .map_err(s3_error)
-        {
-            Ok(response) => {
+        let head = HeadObject { key: &self.session_key(session)?, checksums: false };
+        match self.client.send(&head, Some(publication)).await {
+            Ok(object) => {
                 let (SessionState::S3 { token, .. } | SessionState::S3Planned { token, .. }) =
                     &session.state
                 else {
                     return Err(StorageFailure::SessionMismatch.into());
                 };
-                let total = i64::try_from(session.total)
-                    .map_err(|source| StorageFailure::InvalidPart.with_source(source))?;
-                if response.content_length() != Some(total)
-                    || response
-                        .metadata()
-                        .and_then(|metadata| metadata.get("coven-upload"))
-                        .map(String::as_str)
-                        != Some(token.as_str())
+                if object.length != session.total
+                    || object.upload_marker.as_deref() != Some(token.as_str())
                 {
                     return Err(StorageFailure::Protocol
                         .with_source("S3 upload temporary disagrees with session"));
@@ -256,7 +206,7 @@ impl S3Storage {
         publication: &PublicationRequest,
         session: &mut UploadSession,
     ) -> Result<(), StorageError> {
-        let Some(condition) = self.settings.copy_publication.multipart() else {
+        let Some(condition) = self.client.settings().copy_publication.multipart() else {
             return Err(
                 StorageFailure::Protocol.with_source("copy publication requires a copy profile")
             );
@@ -270,7 +220,7 @@ impl S3Storage {
                 None,
             )
             .await;
-        let result = match result.map_err(s3_error) {
+        let result = match result {
             // A concurrent mutation, under any service's code (Appendix E.10).
             Err(error) if error.failure() == StorageFailure::Conflict => {
                 return self
@@ -316,31 +266,17 @@ impl S3Storage {
         path: Destination<'_>,
         condition: S3CopyCondition,
         expected: Option<&str>,
-    ) -> Result<
-        aws_sdk_s3::operation::copy_object::CopyObjectOutput,
-        aws_sdk_s3::error::SdkError<aws_sdk_s3::operation::copy_object::CopyObjectError>,
-    > {
-        let (header, value) = match expected {
-            None => {
-                let (header, value) = condition.header();
-                (header, value.to_owned())
-            }
-            Some(revision) => (condition.match_header(), revision.to_owned()),
+    ) -> Result<(), StorageError> {
+        let copy = CopyObject {
+            bucket: &self.bucket,
+            source: temporary,
+            key: path.as_str(),
+            condition: match expected {
+                None => condition.header(),
+                Some(revision) => (condition.match_header(), revision),
+            },
         };
-        let mut request = self
-            .client
-            .copy_object()
-            .bucket(&self.bucket)
-            .key(path.as_str())
-            .copy_source(format!("/{}/{temporary}", self.bucket))
-            .customize()
-            .mutate_request(move |request| {
-                request.headers_mut().insert(header, value.clone());
-            });
-        if let Some(publication) = publication {
-            request = request.interceptor(publication.clone());
-        }
-        request.send().await
+        self.client.send(&copy, publication).await
     }
 
     /// A single-request create on a profile publishing every object by copy
@@ -384,30 +320,19 @@ impl S3Storage {
             Some(_) => self.publication_temporary_key(path, bytes, expected, device)?,
         };
         let published = async {
-            let mut put = self
-                .client
-                .put_object()
-                .bucket(&self.bucket)
-                .key(&temporary)
-                .body(ByteStream::from(bytes.to_vec()))
-                .metadata("coven-upload", token.as_str());
-            if path.is_replaceable() {
-                put = put.metadata("coven-revision", token.as_str());
-            }
             // The temporary carries the object's bytes; the copy sends none.
-            let mut put = put.customize().mutate_request({
-                let sent = sent.clone();
-                move |request| request.add_extension(sent.clone())
-            });
-            if let Some(publication) = publication {
-                put = put.interceptor(publication.clone());
-            }
-            put.send().await.map_err(s3_error)?;
-            match self
-                .copy(publication, &temporary, path, condition, expected)
-                .await
-                .map_err(s3_error)
-            {
+            let put = PutObject {
+                key: &temporary,
+                bytes,
+                markers: Markers {
+                    upload: Some(token.as_str()),
+                    revision: path.is_replaceable().then(|| token.as_str()),
+                },
+                condition: None,
+                sent,
+            };
+            self.client.send(&put, publication).await?;
+            match self.copy(publication, &temporary, path, condition, expected).await {
                 Ok(_) => Ok(()),
                 // Floor recovery authenticates the current floor after an
                 // uncertain result. A shared temporary's marker cannot turn a

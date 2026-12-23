@@ -21,24 +21,8 @@ impl S3Storage {
         let id = self.upload_id(session)?;
         let number = i32::try_from(offset / session.part_size as u64 + 1)
             .map_err(|error| StorageFailure::InvalidPart.with_source(error))?;
-        let response = self
-            .client
-            .upload_part()
-            .bucket(&self.bucket)
-            .key(self.session_key(session)?)
-            .upload_id(id)
-            .part_number(number)
-            .body(ByteStream::from(bytes.to_vec()))
-            .customize()
-            .interceptor(publication.clone())
-            .mutate_request({
-                let sent = sent.clone();
-                move |request| request.add_extension(sent.clone())
-            })
-            .send()
-            .await
-            .map_err(s3_error)?;
-        let etag = metadata::required(response.e_tag(), "S3 omitted uploaded ETag")?.to_owned();
+        let part = UploadPart { key: &self.session_key(session)?, upload: id, number, bytes, sent };
+        let etag = self.client.send(&part, Some(publication)).await?;
         Ok(crate::ConfirmedPart(Confirmation::S3(S3Part {
             number,
             size: bytes.len() as u64,

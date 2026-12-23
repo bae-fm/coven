@@ -174,8 +174,16 @@ pub(crate) fn seconds(remote: &Remote) -> u64 {
     remote.clock.now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs()
 }
 
-pub(crate) fn date(secs: u64, format: aws_sdk_s3::primitives::DateTimeFormat) -> String {
-    aws_sdk_s3::primitives::DateTime::from_secs(secs as i64).fmt(format).unwrap()
+/// `secs` as an HTTP header states it.
+pub(crate) fn http_date(secs: u64) -> String {
+    httpdate::fmt_http_date(std::time::UNIX_EPOCH + std::time::Duration::from_secs(secs))
+}
+/// `secs` as an XML reply states it.
+pub(crate) fn xml_date(secs: u64) -> String {
+    let date = time::OffsetDateTime::from_unix_timestamp(secs as i64).unwrap();
+    let (hour, minute, second) = date.to_hms();
+    let month = u8::from(date.month());
+    format!("{}-{month:02}-{:02}T{hour:02}:{minute:02}:{second:02}Z", date.year(), date.day())
 }
 pub(crate) fn error(status: u16, code: &str) -> Response<Body> {
     response(status, format!("<Error><Code>{code}</Code></Error>"))
@@ -386,12 +394,12 @@ pub(crate) fn object(state: &Remote, key: &str, head: bool, headers: &HeaderMap)
     };
     let mut reply = Response::builder()
         .header("content-length", bytes.len())
-        .header("last-modified", date(modified, aws_sdk_s3::primitives::DateTimeFormat::HttpDate))
+        .header("last-modified", http_date(modified))
         .header("etag", format!("\"{etag}\""));
     if state.service.generation {
         reply = reply.header("x-goog-generation", etag);
     }
-    // Checksums only on HEAD: no body for the SDK to validate.
+    // Checksums only on HEAD: no body to check against them.
     let requested = header(headers, "checksum-mode") == Some("ENABLED");
     if head {
         reply = match state.service.checksum {
@@ -455,7 +463,7 @@ pub(crate) fn list(state: &mut Remote, q: &BTreeMap<String, String>) -> Response
             format!(
                 "<Contents><Key>{key}</Key><Size>{}</Size><LastModified>{}</LastModified><ETag>\"{}\"</ETag></Contents>",
                 object.bytes.len(),
-                date(object.modified, aws_sdk_s3::primitives::DateTimeFormat::DateTime),
+                xml_date(object.modified),
                 object.etag
             )
         })

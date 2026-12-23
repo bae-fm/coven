@@ -1,88 +1,101 @@
-use crate::{CloudProvider, StorageError, StorageFailure};
-use aws_sdk_s3::error::{ProvideErrorMetadata, SdkError};
-use std::fmt;
+//! What an S3 failure means for coven, by the code and status S3 answered
+//! with. The shared schedule retries `Network` and `RateLimited` (§6.7).
+//!
+//! Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+//! SPDX-License-Identifier: Apache-2.0
+//!
+//! The codes and statuses that invite a retry are those of aws-runtime 1.10.0
+//! (`src/retries/classifiers.rs`), aws-smithy-runtime 1.16.0
+//! (`src/client/retries/classifiers.rs`) and the errors aws-sdk-s3 1.152.0
+//! marks. Changed for coven: they classify a failure, and coven's own schedule
+//! decides the wait.
 
-pub(super) fn s3_error<E>(error: SdkError<E>) -> StorageError
-where
-    E: ProvideErrorMetadata + std::error::Error + Send + Sync + 'static,
-{
-    // A local send refusal, such as the publication gate's or the provider
-    // cooldown's from an interceptor, is not a provider network or
-    // configuration failure. The SDK's own text is only "dispatch failure":
-    // the refusal is a cause further down, so the whole chain prints.
-    let mut cause: &(dyn std::error::Error + 'static) = &error;
-    loop {
-        // Coven's own work for the request panicked, as handing over its
-        // body does when a progress reader panics (E15).
-        if let Some(bug) = cause.downcast_ref::<coven_foundation::task::Bug>() {
-            return StorageError::Bug(bug.clone());
+use super::reply::{error_code, ReplyError};
+use crate::providers::http::{fixed_word, ProviderResponse};
+use crate::{CloudProvider, RetryAfter, StorageError, StorageFailure};
+use std::{fmt, time::Duration};
+
+/// S3's refusal of a request, as `reply` states it.
+pub(super) fn refused(reply: ProviderResponse) -> StorageError {
+    match error_code(&reply) {
+        Ok(code) => {
+            let failure = service_failure(code.as_deref(), reply.status());
+            answered(failure, S3ResponseError { reply, code, unread: None })
         }
-        if let Some(refusal) = cause.downcast_ref::<StorageError>() {
-            return refusal.failure().with_source(crate::providers::error_text::WithCauses(error));
+        // A body that isn't S3's XML, such as a load balancer's or proxy's
+        // page, still says what happened when its status does by itself.
+        Err(unread) => {
+            let failure = status_answer(reply.status()).unwrap_or(StorageFailure::Protocol);
+            failed(reply, failure, unread)
         }
-        match cause.source() {
-            Some(source) => cause = source,
-            None => break,
-        }
-    }
-    let status = error.raw_response().map(|response| response.status().as_u16());
-    let failure = match &error {
-        // The device clock was refused after the retry its offset allowed (§20.7).
-        _ if super::clock::clock_refused(error.raw_response()) => StorageFailure::ClockSkew,
-        SdkError::ConstructionFailure(_) => StorageFailure::InvalidConfiguration,
-        SdkError::ResponseError(_) => {
-            status.and_then(status_answer).unwrap_or(StorageFailure::Protocol)
-        }
-        SdkError::TimeoutError(_) | SdkError::DispatchFailure(_) => StorageFailure::Network,
-        SdkError::ServiceError(service) => {
-            s3_service_failure(service.err(), service.raw().status().as_u16())
-        }
-        _ => StorageFailure::Protocol,
-    };
-    StorageError::Provider {
-        provider: CloudProvider::S3,
-        failure,
-        source: Box::new(S3ResponseError {
-            status,
-            code: error.code().map(str::to_owned),
-            retry_after: error.raw_response().and_then(|response| {
-                response.headers().get("retry-after").map(|value| {
-                    crate::providers::http::retry_after_header(
-                        value,
-                        response.headers().get("date"),
-                    )
-                })
-            }),
-            error: Box::new(error),
-        }),
     }
 }
 
-/// The native HTTP status behind an S3 adapter error, when a response arrived.
-pub(super) fn native_status(error: &StorageError) -> Option<u16> {
+/// S3's refusal of this device's clock, which a corrected signing time did
+/// not settle (§20.7). HEAD's has no body, so no code names it.
+pub(super) fn clock_refused(reply: ProviderResponse) -> StorageError {
+    let code = error_code(&reply).ok().flatten();
+    answered(StorageFailure::ClockSkew, S3ResponseError { reply, code, unread: None })
+}
+
+/// `failure`: `unread` says what of `reply` can't be read.
+pub(super) fn failed(
+    reply: ProviderResponse,
+    failure: StorageFailure,
+    unread: ReplyError,
+) -> StorageError {
+    answered(failure, S3ResponseError { reply, code: None, unread: Some(unread) })
+}
+
+fn answered(failure: StorageFailure, source: S3ResponseError) -> StorageError {
+    StorageError::Provider { provider: CloudProvider::S3, failure, source: Box::new(source) }
+}
+
+/// The reply behind an S3 adapter error, when one arrived.
+fn response<'a>(source: &'a (dyn std::error::Error + 'static)) -> Option<&'a S3ResponseError> {
+    source.downcast_ref()
+}
+
+fn native(error: &StorageError) -> Option<&S3ResponseError> {
     match error {
-        StorageError::Provider { source, .. } => response_status(source.as_ref()),
+        StorageError::Provider { source, .. } => response(source.as_ref()),
         _ => None,
     }
 }
 
-/// The status of the response behind an S3 failure's native cause, if one arrived.
-pub(crate) fn response_status(source: &(dyn std::error::Error + 'static)) -> Option<u16> {
-    source.downcast_ref::<S3ResponseError>().and_then(|response| response.status)
+/// The native HTTP status behind an S3 adapter error, when a reply arrived.
+pub(super) fn native_status(error: &StorageError) -> Option<u16> {
+    native(error).map(|error| error.reply.status())
 }
 
-/// The retry delay retained from the SDK's original response.
+/// The code S3 refused the request with, when it stated one.
+pub(super) fn native_code(error: &StorageError) -> Option<&str> {
+    native(error)?.code.as_deref()
+}
+
+/// The status of the reply behind an S3 failure's native cause, if one arrived.
+pub(crate) fn response_status(source: &(dyn std::error::Error + 'static)) -> Option<u16> {
+    response(source).map(|error| error.reply.status())
+}
+
+/// The wait an S3 reply asked for: Amazon's own header in milliseconds, which
+/// the SDK reads, or the standard one.
 pub(crate) fn response_retry_after(
     source: &(dyn std::error::Error + 'static),
-) -> Option<crate::RetryAfter> {
-    source.downcast_ref::<S3ResponseError>()?.retry_after
+) -> Option<RetryAfter> {
+    let reply = &response(source)?.reply;
+    let milliseconds = reply
+        .headers()
+        .get("x-amz-retry-after")
+        .and_then(|value| value.to_str().ok()?.trim().parse().ok());
+    match milliseconds {
+        Some(milliseconds) => Some(RetryAfter::Wait(Duration::from_millis(milliseconds))),
+        None => reply.retry_after(CloudProvider::S3),
+    }
 }
 
-fn s3_service_failure(
-    error: &(impl ProvideErrorMetadata + std::error::Error),
-    status: u16,
-) -> StorageFailure {
-    match error.code() {
+fn service_failure(code: Option<&str>, status: u16) -> StorageFailure {
+    match code {
         Some(
             "InvalidAccessKeyId"
             | "SignatureDoesNotMatch"
@@ -101,7 +114,23 @@ fn s3_service_failure(
         Some("ConditionalRequestConflict" | "OperationAborted" | "ConcurrentModification") => {
             StorageFailure::Conflict
         }
-        Some("SlowDown" | "Throttling") => StorageFailure::RateLimited,
+        // The SDK's throttling codes.
+        Some(
+            "Throttling"
+            | "ThrottlingException"
+            | "ThrottledException"
+            | "RequestThrottledException"
+            | "TooManyRequestsException"
+            | "ProvisionedThroughputExceededException"
+            | "TransactionInProgressException"
+            | "RequestLimitExceeded"
+            | "BandwidthLimitExceeded"
+            | "LimitExceededException"
+            | "RequestThrottled"
+            | "SlowDown"
+            | "PriorRequestNotComplete"
+            | "EC2ThrottledException",
+        ) => StorageFailure::RateLimited,
         Some(
             "PermanentRedirect"
             | "AuthorizationHeaderMalformed"
@@ -111,23 +140,15 @@ fn s3_service_failure(
         Some("OverQuota" | "QuotaExceeded" | "InsufficientStorage") => {
             StorageFailure::QuotaExceeded
         }
-        // S3 can answer a copy or a multipart completion with status 200 and
-        // one of these, once it has begun replying: the code says what the
-        // status would have (§20.6).
-        Some("RequestTimeout" | "InternalError" | "ServiceUnavailable") => StorageFailure::Network,
+        // The SDK's transient codes, and the 503 S3 names. S3 can answer a
+        // copy or a multipart completion with status 200 and one of these,
+        // once it has begun replying: the code says what the status would
+        // have (§20.6).
+        Some(
+            "RequestTimeout" | "RequestTimeoutException" | "InternalError" | "ServiceUnavailable",
+        ) => StorageFailure::Network,
         Some("InvalidObjectState") => StorageFailure::Refused,
         Some("InvalidRange") => StorageFailure::InvalidRange,
-        // The SDK also wraps XML decoding failures in ServiceError. A parsed
-        // response without an error code (including HEAD) has ErrorMetadata as
-        // its source; a decoding failure retains the parser's native error.
-        // A body that isn't S3's XML, such as a load balancer's or proxy's
-        // page, still says what happened when its status does by itself.
-        None if error
-            .source()
-            .is_some_and(|source| !source.is::<aws_sdk_s3::error::ErrorMetadata>()) =>
-        {
-            status_answer(status).unwrap_or(StorageFailure::Protocol)
-        }
         _ => status_answer(status).unwrap_or(match status {
             401 => StorageFailure::Authentication,
             403 => StorageFailure::PermissionDenied,
@@ -143,7 +164,7 @@ fn s3_service_failure(
 /// failed or timed out, asks for a later retry, or has no space left. Any
 /// other status, such as a 501 naming an API the service lacks (E.9), means
 /// something only in a body S3 wrote.
-fn status_answer(status: u16) -> Option<StorageFailure> {
+pub(super) fn status_answer(status: u16) -> Option<StorageFailure> {
     match status {
         429 => Some(StorageFailure::RateLimited),
         507 => Some(StorageFailure::QuotaExceeded),
@@ -152,40 +173,37 @@ fn status_answer(status: u16) -> Option<StorageFailure> {
     }
 }
 
-// An S3 service's reply can echo credentials in its message or body, so a
-// failure that got a reply prints only its HTTP status and error code. One that
-// got none prints its cause chain, its transport, TLS or DNS failure, as every
-// provider's does (`error_text`). The original typed cause stays available
-// through Error::source.
-struct S3ResponseError {
-    status: Option<u16>,
+/// An S3 failure that got a reply. The reply can echo credentials in its
+/// message or body, so this prints its HTTP status, a code of S3's fixed
+/// vocabulary and what of it can't be read; `reply` keeps the bytes.
+pub(super) struct S3ResponseError {
+    reply: ProviderResponse,
     code: Option<String>,
-    retry_after: Option<crate::RetryAfter>,
-    error: Box<dyn std::error::Error + Send + Sync>,
+    unread: Option<ReplyError>,
 }
+
 impl fmt::Debug for S3ResponseError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_tuple("S3ResponseError").field(&format_args!("{self}")).finish()
     }
 }
+
 impl fmt::Display for S3ResponseError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        if let Some(status) = self.status {
-            write!(f, "S3 answered HTTP {status}")?;
-            if let Some(code) = &self.code {
-                write!(f, " ({code})")?;
-            }
-            return Ok(());
+        write!(f, "S3 answered HTTP {}", self.reply.status())?;
+        if let Some(code) = self.code.as_deref().and_then(fixed_word) {
+            write!(f, " ({code})")?;
         }
-        write!(
-            f,
-            "S3 request failed: {}",
-            crate::providers::error_text::CauseChain(self.error.as_ref())
-        )
+        if let Some(unread) = &self.unread {
+            write!(f, ", but {unread}")?;
+        }
+        Ok(())
     }
 }
+
 impl std::error::Error for S3ResponseError {
+    /// The provider's original reply, as another provider's failure has it.
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        Some(self.error.as_ref())
+        Some(&self.reply)
     }
 }

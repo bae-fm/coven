@@ -1,8 +1,14 @@
 #![cfg(test)]
 
 //! Cleanup of the certification namespace, including retained versions.
+use super::client::Operation;
+use super::reply::{each, required, root, value, xml, ReplyError};
+use super::request::{Request, RequestError};
+use super::uploads::UploadMarker;
 use super::*;
+use crate::providers::http::ProviderResponse;
 use coven_foundation::id_source::StoreId;
+use http::Method;
 
 /// Use native listings so completed temporaries and incomplete uploads are both
 /// removed, including after an assertion or a provider operation fails.
@@ -24,53 +30,35 @@ pub(super) async fn cleanup_versions(
     storage: &S3Storage,
     prefix: &str,
 ) -> Result<(), StorageError> {
-    let mut marker = None;
-    let mut version_marker = None;
+    let google = storage.client.settings().response_headers == S3ResponseHeaders::Google;
+    let mut after = None;
     let mut pages = Pagination::new();
     let mut versions = Vec::new();
     loop {
-        let page = version_page(storage, prefix, marker, version_marker, None).await?;
-        for (key, version) in page
-            .versions()
-            .iter()
-            .map(|v| (v.key(), v.version_id()))
-            .chain(page.delete_markers().iter().map(|v| (v.key(), v.version_id())))
-        {
-            let key = metadata::required(key, "version listing omitted key")?;
-            crate::object_listing::listed_within(key, prefix)?;
-            versions.push((
-                key.to_owned(),
-                metadata::required(version, "version listing omitted version")?.to_owned(),
-            ));
+        let page = storage
+            .client
+            .send(
+                &ListObjectVersions { prefix, after: after.as_ref(), max_keys: None, google },
+                None,
+            )
+            .await?;
+        for version in page.versions {
+            crate::object_listing::listed_within(&version.key, prefix)?;
+            versions.push(version);
         }
-        if !page.is_truncated().ok_or(StorageFailure::Protocol)? {
+        let Some(next) = page.next else {
             break;
-        }
-        let key =
-            metadata::required(page.next_key_marker(), "missing version key marker")?.to_owned();
-        let version =
-            metadata::required(page.next_version_id_marker(), "missing version marker")?.to_owned();
-        pages.check(&format!("{key}/{version}"))?;
-        marker = Some(key);
-        version_marker = Some(version);
+        };
+        pages.check(&format!("{}/{}", next.key, next.id))?;
+        after = Some(next);
     }
     let mut result = Ok(());
-    for (key, version) in versions {
-        let deleted = storage
-            .client
-            .delete_object()
-            .bucket(&storage.bucket)
-            .key(key)
-            .version_id(version)
-            .send()
-            .await
-            .map(|_| ())
-            .map_err(s3_error);
-        result = crate::transfer::with_cleanup(result, deleted);
+    for version in &versions {
+        result = crate::transfer::with_cleanup(result, storage.client.send(version, None).await);
     }
     result?;
-    let remaining = version_page(storage, prefix, None, None, Some(1)).await?;
-    if !remaining.versions().is_empty() || !remaining.delete_markers().is_empty() {
+    let first = ListObjectVersions { prefix, after: None, max_keys: Some("1"), google };
+    if !storage.client.send(&first, None).await?.versions.is_empty() {
         return Err(
             StorageFailure::Protocol.with_source("certification left object versions behind")
         );
@@ -78,31 +66,71 @@ pub(super) async fn cleanup_versions(
     Ok(())
 }
 
-async fn version_page(
-    storage: &S3Storage,
-    prefix: &str,
-    marker: Option<String>,
-    version_marker: Option<String>,
-    limit: Option<i32>,
-) -> Result<aws_sdk_s3::operation::list_object_versions::ListObjectVersionsOutput, StorageError> {
-    let google = storage.settings.response_headers == S3ResponseHeaders::Google;
-    storage
-        .client
-        .list_object_versions()
-        .bucket(&storage.bucket)
-        .prefix(prefix)
-        .set_key_marker(marker)
-        .set_version_id_marker(version_marker)
-        .set_max_keys(limit)
-        .customize()
-        .mutate_request(move |request| {
-            if google {
-                request.headers_mut().insert("x-goog-interop-list-objects-format", "enabled");
-            }
-        })
-        .send()
-        .await
-        .map_err(s3_error)
+/// One page of the object versions and deletion markers under `prefix`.
+struct ListObjectVersions<'a> {
+    prefix: &'a str,
+    after: Option<&'a UploadMarker>,
+    max_keys: Option<&'static str>,
+    /// Ask GCS for its answer in S3's form.
+    google: bool,
+}
+
+struct VersionsPage {
+    versions: Vec<Version>,
+    next: Option<UploadMarker>,
+}
+
+/// A version of an object, or the marker of its deletion. Sending it deletes it.
+struct Version {
+    key: String,
+    id: String,
+}
+
+impl Operation for ListObjectVersions<'_> {
+    type Reply = VersionsPage;
+
+    fn request(&self) -> Result<Request, RequestError> {
+        Request::bucket(Method::GET)
+            .flag("versions")
+            .maybe_query("key-marker", self.after.map(|after| after.key.as_str()))
+            .maybe_query("max-keys", self.max_keys)
+            .query("prefix", self.prefix)
+            .maybe_query("version-id-marker", self.after.map(|after| after.id.as_str()))
+            .headers(self.google.then_some(("x-goog-interop-list-objects-format", "enabled")))
+    }
+
+    fn read(&self, reply: &ProviderResponse, _: &S3Settings) -> Result<VersionsPage, ReplyError> {
+        let document = xml(reply)?;
+        let result = root(&document, "ListVersionsResult")?;
+        let versions = each(result, "Version")
+            .chain(each(result, "DeleteMarker"))
+            .map(|version| {
+                Ok(Version { key: required(version, "Key")?, id: required(version, "VersionId")? })
+            })
+            .collect::<Result<_, _>>()?;
+        let next = match value(result, "IsTruncated")? {
+            true => Some(UploadMarker {
+                key: required(result, "NextKeyMarker")?,
+                id: required(result, "NextVersionIdMarker")?,
+            }),
+            false => None,
+        };
+        Ok(VersionsPage { versions, next })
+    }
+}
+
+impl Operation for Version {
+    type Reply = ();
+
+    fn request(&self) -> Result<Request, RequestError> {
+        Ok(Request::object(Method::DELETE, &self.key)?
+            .query("x-id", "DeleteObject")
+            .query("versionId", &self.id))
+    }
+
+    fn read(&self, _: &ProviderResponse, _: &S3Settings) -> Result<(), ReplyError> {
+        Ok(())
+    }
 }
 
 #[cfg(test)]

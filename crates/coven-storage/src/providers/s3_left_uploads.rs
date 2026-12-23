@@ -34,7 +34,7 @@ impl S3Storage {
                 }
             }
         }
-        for key in self.keys_under(&folder, self.settings.listing).await? {
+        for key in self.keys_under(&folder, self.client.settings().listing).await? {
             left.push(LeftUpload(Left::Staged(key)));
         }
         Ok(left)
@@ -48,7 +48,7 @@ impl S3Storage {
         store: StoreId,
         through: u64,
     ) -> Result<Vec<LeftUpload>, StorageError> {
-        if self.settings.copy_publication.multipart().is_some() {
+        if self.client.settings().copy_publication.multipart().is_some() {
             return Ok(Vec::new());
         }
         let mut left = Vec::new();
@@ -88,40 +88,21 @@ impl S3Storage {
         prefix: &str,
         publication: Option<&PublicationRequest>,
     ) -> Result<Vec<(String, String)>, StorageError> {
-        let mut key_marker = None;
-        let mut upload_marker = None;
+        let mut after = None;
         let mut uploads = Vec::new();
         let mut pages = Pagination::new();
         loop {
-            let mut request = self
-                .client
-                .list_multipart_uploads()
-                .bucket(&self.bucket)
-                .prefix(prefix)
-                .set_key_marker(key_marker)
-                .set_upload_id_marker(upload_marker)
-                .customize();
-            if let Some(publication) = publication {
-                request = request.interceptor(publication.clone());
-            }
-            let page = request.send().await.map_err(s3_error)?;
-            for upload in page.uploads() {
-                let key = metadata::required(upload.key(), "S3 upload listing omitted key")?;
+            let list = ListMultipartUploads { prefix, after: after.as_ref() };
+            let page = self.client.send(&list, publication).await?;
+            for (key, _) in &page.uploads {
                 crate::object_listing::listed_within(key, prefix)?;
-                let id = metadata::required(upload.upload_id(), "S3 upload listing omitted id")?;
-                uploads.push((key.to_owned(), id.to_owned()));
             }
-            if !page
-                .is_truncated()
-                .ok_or(StorageFailure::Protocol.with_source("S3 omitted page completion"))?
-            {
+            uploads.extend(page.uploads);
+            let Some(next) = page.next else {
                 return Ok(uploads);
-            }
-            let key = metadata::required(page.next_key_marker(), "S3 omitted upload key marker")?;
-            let id = metadata::required(page.next_upload_id_marker(), "S3 omitted upload marker")?;
-            pages.check(&format!("{key}/{id}"))?;
-            key_marker = Some(key.to_owned());
-            upload_marker = Some(id.to_owned());
+            };
+            pages.check(&format!("{}/{}", next.key, next.id))?;
+            after = Some(next);
         }
     }
 
@@ -135,11 +116,10 @@ impl S3Storage {
         let mut keys = Vec::new();
         let mut pages = Pagination::new();
         loop {
-            let page = self.list_page(listing, prefix, None, marker, None).await?;
+            let page = self.list_page(listing, prefix, None, marker.as_deref(), None).await?;
             for object in page.contents {
-                let key = metadata::required(object.key(), "S3 list entry omitted key")?;
-                crate::object_listing::listed_within(key, prefix)?;
-                keys.push(key.to_owned());
+                crate::object_listing::listed_within(&object.key, prefix)?;
+                keys.push(object.key);
             }
             let Some(next) = page.next else {
                 return Ok(keys);

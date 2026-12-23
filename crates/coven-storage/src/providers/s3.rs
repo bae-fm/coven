@@ -3,48 +3,54 @@ use crate::providers::http_client::HttpClient;
 use crate::session::{PlanStart, S3Part, SessionState, StartSent};
 use crate::*;
 use async_trait::async_trait;
-use aws_sdk_s3::{
-    config::{
-        timeout::TimeoutConfig, Region, RequestChecksumCalculation, ResponseChecksumValidation,
-        StalledStreamProtectionConfig,
-    },
-    error::ProvideErrorMetadata,
-    primitives::ByteStream,
-    types::{CompletedMultipartUpload, CompletedPart},
-    Client,
-};
 use coven_crypto::SecretText;
-use coven_foundation::locks::{read_unpoisoned, write_unpoisoned};
 use coven_foundation::{clock::ClockRef, id_source::IdSourceRef};
-use std::fmt;
 
+#[path = "s3_body.rs"]
+mod body;
+#[path = "s3_client.rs"]
+mod client;
 #[path = "s3_clock.rs"]
 mod clock;
 #[path = "s3_destination.rs"]
 mod destination;
+#[path = "s3_endpoint.rs"]
+mod endpoint;
 #[path = "s3_error.rs"]
 mod error;
 #[path = "s3_location_marker.rs"]
 mod location_marker;
-#[path = "s3_publication.rs"]
-mod publication;
+#[path = "s3_object_headers.rs"]
+mod object_headers;
+#[path = "s3_objects.rs"]
+mod objects;
+#[path = "s3_reply.rs"]
+mod reply;
+#[path = "s3_request.rs"]
+mod request;
+#[path = "s3_uploads.rs"]
+mod uploads;
+use client::S3Client;
 use destination::Destination;
-use error::s3_error;
+use endpoint::Endpoint;
+use error::native_code;
 pub(crate) use error::{response_retry_after, response_status};
+use object_headers::ObjectHeaders;
+use objects::{CopyObject, DeleteObject, GetObject, HeadObject, Markers, PutObject};
+use uploads::{
+    AbortMultipartUpload, CompleteMultipartUpload, CreateMultipartUpload, ListMultipartUploads,
+    ListParts, UploadPart,
+};
 #[path = "s3_profile.rs"]
 mod profile;
 #[path = "s3_versioning.rs"]
 mod versioning;
 pub(crate) use profile::settings as s3_settings;
 pub(crate) use versioning::check as check_s3_versioning;
-#[path = "s3_checksum_headers.rs"]
-mod checksum_headers;
 #[path = "s3_copy_upload.rs"]
 mod copy_upload;
 #[path = "s3_detect.rs"]
 mod detect;
-#[path = "s3_gcs_signing.rs"]
-mod gcs_signing;
 #[path = "s3_left_uploads.rs"]
 mod left_uploads;
 #[path = "s3_listing.rs"]
@@ -59,8 +65,6 @@ mod planned_upload;
 mod read;
 #[path = "s3_restart.rs"]
 mod restart;
-#[path = "s3_http.rs"]
-mod transport;
 pub(crate) use detect::detect;
 #[path = "s3_member_policy.rs"]
 mod member_policy;
@@ -89,39 +93,17 @@ pub(crate) fn check_s3_profile(
 
 /// S3 and compatible endpoints, using owner-provisioned buckets and manually supplied keys.
 pub(crate) struct S3Storage {
-    client: Client,
-    credentials: SigningCredentials,
+    client: S3Client,
     config: StorageConfig,
     bucket: String,
     ids: IdSourceRef,
-    settings: S3Settings,
     #[cfg(test)]
     single_request_limit: u64,
-}
-#[derive(Clone)]
-struct SigningCredentials(std::sync::Arc<std::sync::RwLock<aws_credential_types::Credentials>>);
-impl fmt::Debug for SigningCredentials {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str("SigningCredentials([REDACTED])")
-    }
-}
-impl aws_credential_types::provider::ProvideCredentials for SigningCredentials {
-    fn provide_credentials<'a>(
-        &'a self,
-    ) -> aws_credential_types::provider::future::ProvideCredentials<'a>
-    where
-        Self: 'a,
-    {
-        aws_credential_types::provider::future::ProvideCredentials::ready(Ok(read_unpoisoned(
-            &self.0,
-        )
-        .clone()))
-    }
 }
 
 impl S3Storage {
     /// Construct at a composition root. No credential discovery, IAM calls, key
-    /// creation or revocation occurs. The SDK computes protocol checksums itself.
+    /// creation or revocation occurs.
     /// Every request, a clock retry included, waits for `cooldown` (§6.7, §20.7).
     pub(crate) fn new(
         config: StorageConfig,
@@ -158,50 +140,20 @@ impl S3Storage {
             );
         };
         credentials.validate()?;
-        let credentials = SigningCredentials(std::sync::Arc::new(std::sync::RwLock::new(
-            aws_credentials(credentials),
-        )));
-        let transport = transport::S3HttpClient::new(http);
-        let signing = clock::SigningClock::new(clock);
-        let mut builder = aws_sdk_s3::config::Builder::new()
-            .behavior_version_latest()
-            .http_client(transport)
-            // The HTTP client's stall window is the only limit, as for every
-            // provider (§6.7); the SDK adds none of its own.
-            .timeout_config(TimeoutConfig::disabled())
-            .stalled_stream_protection(StalledStreamProtectionConfig::disabled())
-            .region(Region::new(region.clone()))
-            .credentials_provider(credentials.clone())
-            .identity_cache(aws_sdk_s3::config::IdentityCache::no_cache())
-            .time_source(signing.clone())
-            // Coven corrects the signing clock itself, for both signers (§20.7).
-            .disable_clock_skew_correction(true)
-            .interceptor(clock::ClockSkew::new(signing, cooldown))
-            .retry_classifier(clock::ClockRetry)
-            .retry_config(clock::retry_config())
-            .force_path_style(true)
-            .request_checksum_calculation(RequestChecksumCalculation::WhenRequired)
-            .response_checksum_validation(ResponseChecksumValidation::WhenRequired);
-        if settings.signing == S3Signing::GoogleHmac {
-            builder = builder.push_auth_scheme(gcs_signing::GcsSigning { region: region.clone() });
-        }
-        if settings.response_headers == S3ResponseHeaders::Google {
-            builder = builder.interceptor(gcs_signing::GcsResponseHeaders);
-        }
-        if settings.checksums == S3Checksums::UnstatedIgnored {
-            builder = builder.interceptor(checksum_headers::UnstatedChecksumHeaders);
-        }
-        if let Some(endpoint) = endpoint {
-            builder = builder.endpoint_url(endpoint.as_str());
-        }
-        let client = Client::from_conf(builder.build());
+        let client = S3Client::new(
+            http,
+            Endpoint::new(endpoint.as_ref(), region, bucket)?,
+            region.clone(),
+            settings,
+            credentials,
+            clock,
+            cooldown,
+        );
         Ok(Self {
             client,
-            credentials,
             bucket: bucket.clone(),
             config,
             ids,
-            settings,
             #[cfg(test)]
             single_request_limit: crate::session::S3_REQUEST_LIMIT,
         })
@@ -214,33 +166,20 @@ impl S3Storage {
         expected: Option<&str>,
         sent: &ByteProgress,
     ) -> Result<(), StorageError> {
-        let mut request = self
-            .client
-            .put_object()
-            .bucket(&self.bucket)
-            .key(path.as_str())
-            .body(ByteStream::from(bytes.to_vec()));
-        if path.is_replaceable() && self.settings.revision == S3Revision::ETag {
-            request = request.metadata("coven-revision", self.ids.new_id().to_string());
-        }
-        let condition = match expected {
-            None => {
-                let (name, value) = self.settings.single_put.header();
-                (name, value.to_owned())
-            }
-            Some(token) => (self.settings.revision.match_header(), token.to_owned()),
+        let revision = (path.is_replaceable()
+            && self.client.settings().revision == S3Revision::ETag)
+            .then(|| self.ids.new_id().to_string());
+        let put = PutObject {
+            key: path.as_str(),
+            bytes,
+            markers: Markers { upload: None, revision: revision.as_deref() },
+            condition: Some(match expected {
+                None => self.client.settings().single_put.header(),
+                Some(token) => (self.client.settings().revision.match_header(), token),
+            }),
+            sent,
         };
-        let sent = sent.clone();
-        let mut request = request.customize().mutate_request(move |request| {
-            request.headers_mut().insert(condition.0, condition.1.clone());
-            // The connector tells it the body's bytes as they go (`s3_http`).
-            request.add_extension(sent.clone());
-        });
-        if let Some(publication) = publication {
-            request = request.interceptor(publication.clone());
-        }
-        request.send().await.map_err(s3_error)?;
-        Ok(())
+        self.client.send(&put, publication).await
     }
     async fn create_at(
         &self,
@@ -250,7 +189,7 @@ impl S3Storage {
         sent: &ByteProgress,
         device: coven_foundation::id_source::DeviceId,
     ) -> Result<(), StorageError> {
-        match self.settings.copy_publication.single_request() {
+        match self.client.settings().copy_publication.single_request() {
             Some(condition) => {
                 self.create_by_copy(publication, path, bytes, condition, sent, device).await
             }
@@ -286,40 +225,27 @@ impl S3Storage {
         total: u64,
         token: &SecretText,
     ) -> Result<(), StorageError> {
-        let response = self
-            .client
-            .head_object()
-            .bucket(&self.bucket)
-            .key(path.as_str())
-            .send()
-            .await
-            .map_err(s3_error);
-        let response = match response {
-            Ok(response) => response,
+        let head = HeadObject { key: path.as_str(), checksums: false };
+        let object = match self.client.send(&head, None).await {
+            Ok(object) => object,
             Err(error) if error.failure() == StorageFailure::NotFound => {
                 return Err(StorageFailure::SessionExpired.with_source(error))
             }
             Err(error) => return Err(error),
         };
-        if response.content_length().and_then(|size| u64::try_from(size).ok()) != Some(total)
-            || response
-                .metadata()
-                .and_then(|metadata| metadata.get("coven-upload"))
-                .map(String::as_str)
-                != Some(token.as_str())
-        {
+        if object.length != total || object.upload_marker.as_deref() != Some(token.as_str()) {
             return Err(StorageFailure::AlreadyExists.into());
         }
         Ok(())
     }
     async fn delete_key(&self, key: &str) -> Result<(), StorageError> {
-        match self.client.delete_object().bucket(&self.bucket).key(key).send().await {
-            Ok(_) => Ok(()),
-            Err(error) if matches!(error.code(), Some("NoSuchKey" | "NotFound")) => {
+        match self.client.send(&DeleteObject { key }, None).await {
+            Ok(()) => Ok(()),
+            Err(error) if matches!(native_code(&error), Some("NoSuchKey" | "NotFound")) => {
                 tracing::debug!("S3 object already absent");
                 Ok(())
             }
-            Err(error) => Err(s3_error(error)),
+            Err(error) => Err(error),
         }
     }
 }
@@ -344,11 +270,11 @@ impl ProviderOps for S3Storage {
         self.location_marker_bytes().await
     }
     async fn s3_access_key_id(&self) -> Option<String> {
-        Some(read_unpoisoned(&self.credentials.0).access_key_id().to_owned())
+        Some(self.client.access_key_id())
     }
     async fn set_s3_credentials(&self, credentials: S3Credentials) -> Result<(), StorageError> {
         credentials.validate()?;
-        *write_unpoisoned(&self.credentials.0) = aws_credentials(credentials);
+        self.client.set_credentials(credentials);
         Ok(())
     }
     fn config(&self) -> StorageConfig {
@@ -388,7 +314,7 @@ impl ProviderOps for S3Storage {
         device: coven_foundation::id_source::DeviceId,
     ) -> Result<(), StorageError> {
         let path = &previous.path;
-        if let Some(condition) = self.settings.copy_publication.single_request() {
+        if let Some(condition) = self.client.settings().copy_publication.single_request() {
             return self
                 .publish_by_copy(
                     Some(publication),
@@ -413,18 +339,19 @@ impl ProviderOps for S3Storage {
         .map_err(StorageError::replacement)
     }
     async fn status(&self, path: &ObjectPath) -> Result<Option<StoredObject>, StorageError> {
-        let mut request = self.client.head_object().bucket(&self.bucket).key(path.as_str());
-        if self.settings.request_checksums {
-            request = request.checksum_mode(aws_sdk_s3::types::ChecksumMode::Enabled);
-        }
-        match request.send().await.map_err(s3_error) {
-            Ok(response) => Ok(Some(metadata::head(self, path, &response)?)),
+        let head =
+            HeadObject { key: path.as_str(), checksums: self.client.settings().request_checksums };
+        match self.client.send(&head, None).await {
+            Ok(object) => {
+                let size = object.length;
+                Ok(Some(metadata::observation(&self.client.settings(), path, object, size)?))
+            }
             Err(error) if error.failure() == StorageFailure::NotFound => {
                 // HEAD's 404 has no body: distinguish the object from its bucket.
                 // The zero-entry listing checks the bucket, as detection's
                 // `BucketList` probe showed the service answers it. Object
                 // absence comes from the exact HEAD, never from the listing.
-                self.list_page(self.settings.listing, path.as_str(), None, None, Some(0))
+                self.list_page(self.client.settings().listing, path.as_str(), None, None, Some(0))
                     .await
                     .map_err(super::http::container_error)?;
                 Ok(None)
@@ -447,35 +374,28 @@ impl ProviderOps for S3Storage {
         let mut marker = None;
         let mut seen = Pagination::new();
         loop {
-            let response =
-                self.list_page(self.settings.listing, prefix.as_str(), None, marker, None).await?;
+            let response = self
+                .list_page(
+                    self.client.settings().listing,
+                    prefix.as_str(),
+                    None,
+                    marker.as_deref(),
+                    None,
+                )
+                .await?;
             if !response.folders.is_empty() {
                 return Err(
                     StorageFailure::Protocol.with_source("S3 returned folders without a delimiter")
                 );
             }
-            for object in &response.contents {
-                let key = object
-                    .key()
-                    .ok_or(StorageFailure::Protocol.with_source("S3 list entry omitted key"))?;
+            for object in response.contents {
                 // Upload temporaries and detection probes are outside D10 too.
-                let Some(path) = listing.object_path(key)? else {
+                let Some(path) = listing.object_path(&object.key)? else {
                     continue;
                 };
-                let size = object
-                    .size()
-                    .and_then(|size| u64::try_from(size).ok())
-                    .ok_or(StorageFailure::Protocol.with_source("S3 omitted object size"))?;
-                let stored_at = object
-                    .last_modified()
-                    .ok_or(StorageFailure::Protocol.with_source("S3 omitted storage time"))?;
-                // HEAD and GET use whole-second HTTP dates. GCS's XML listings
-                // include fractions; use the same precision for every observation
-                // so listing an immutable object cannot change its publication time.
-                let stored_at = crate::providers::http::storage_time(
-                    aws_sdk_s3::primitives::DateTime::from_secs(stored_at.secs()),
-                )?;
-                if path.is_replaceable() || self.settings.revision == S3Revision::Generation {
+                if path.is_replaceable()
+                    || self.client.settings().revision == S3Revision::Generation
+                {
                     // ListObjectsV2 has neither native versions nor user metadata.
                     // Exact status supplies the replacement revision; an intervening
                     // deletion is absence, while a failed lookup fails the listing.
@@ -489,13 +409,12 @@ impl ProviderOps for S3Storage {
                     }
                 } else {
                     listing.insert(StoredObject {
-                        object_id: key.into(),
-                        revision: metadata::required(object.e_tag(), "S3 omitted ETag")?.into(),
-                        replace_token: metadata::required(object.e_tag(), "S3 omitted ETag")?
-                            .into(),
+                        object_id: object.key,
+                        revision: object.etag.clone(),
+                        replace_token: object.etag,
                         path,
-                        size,
-                        stored_at,
+                        size: object.size,
+                        stored_at: object.stored_at,
                         time_resolution: std::time::Duration::from_secs(1),
                         checksum: None,
                     })?;
@@ -527,7 +446,7 @@ impl ProviderOps for S3Storage {
         device: coven_foundation::id_source::DeviceId,
     ) -> Result<UploadSession, StorageError> {
         // A copy above the single-copy limit cannot publish atomically (§20.6).
-        if let Some(condition) = self.settings.copy_publication.multipart() {
+        if let Some(condition) = self.client.settings().copy_publication.multipart() {
             if let Some(limit) = condition.single_copy_limit().filter(|limit| total > *limit) {
                 return Err(StorageFailure::CopyTooLarge { size: total, limit }.into());
             }
@@ -575,58 +494,34 @@ impl ProviderOps for S3Storage {
             return self.restart_shared_plan(session).await;
         }
         let id = SecretText::new(self.upload_id(session)?.to_owned());
+        let key = self.session_key(session)?;
         let mut marker = None;
         let mut seen = Pagination::new();
         let mut parts = Vec::new();
         let mut confirmed = 0u64;
         loop {
-            let response = match self
-                .client
-                .list_parts()
-                .bucket(&self.bucket)
-                .key(self.session_key(session)?)
-                .upload_id(id.as_str())
-                .set_part_number_marker(marker)
-                .customize()
-                .interceptor(publication.clone())
-                .send()
-                .await
-            {
-                Ok(response) => response,
-                Err(error) if error.code() == Some("NoSuchUpload") => {
+            let list = ListParts { key: &key, upload: id.as_str(), marker: marker.as_deref() };
+            let page = match self.client.send(&list, Some(publication)).await {
+                Ok(page) => page,
+                Err(error) if native_code(&error) == Some("NoSuchUpload") => {
                     return self.recover_completed_upload(publication, session).await
                 }
-                Err(error) => return Err(s3_error(error)),
+                Err(error) => return Err(error),
             };
             // The parts the upload holds, whichever arrived first, which S3
             // lists by number, each once.
-            for part in response.parts() {
-                let number = part
-                    .part_number()
-                    .ok_or(StorageFailure::Protocol.with_source("S3 omitted part number"))?;
-                let size = part
-                    .size()
-                    .and_then(|n| u64::try_from(n).ok())
-                    .ok_or(StorageFailure::Protocol.with_source("S3 omitted part size"))?;
-                let etag = metadata::required(part.e_tag(), "S3 omitted part ETag")?.to_owned();
-                let part = S3Part { number, size, etag };
+            for part in page.parts {
                 if !part.fits(session.total, session.part_size)
-                    || parts.last().is_some_and(|last: &S3Part| last.number >= number)
+                    || parts.last().is_some_and(|last: &S3Part| last.number >= part.number)
                 {
                     return Err(StorageFailure::Protocol.with_source("S3 upload has invalid parts"));
                 }
                 confirmed += part.size;
                 parts.push(part);
             }
-            if !response
-                .is_truncated()
-                .ok_or(StorageFailure::Protocol.with_source("S3 omitted page completion"))?
-            {
+            let Some(next) = page.next else {
                 break;
-            }
-            let next =
-                metadata::required(response.next_part_number_marker(), "S3 omitted part marker")?
-                    .to_owned();
+            };
             seen.check(&next)?;
             marker = Some(next);
         }
@@ -701,34 +596,30 @@ impl ProviderOps for S3Storage {
         if session.confirmed != session.total {
             return Err(StorageFailure::InvalidPart.into());
         }
-        let mut request = self.completion(session)?;
-        if self.settings.copy_publication == S3CopyPublication::Never {
-            request = request.if_none_match("*");
-        }
-        let result = request.customize().interceptor(publication.clone()).send().await;
-        match result {
-            Ok(_) => {
-                if self.settings.copy_publication.multipart().is_some() {
+        let create_once = self.client.settings().copy_publication == S3CopyPublication::Never;
+        match self.complete(session, create_once, Some(publication)).await {
+            Ok(()) => {
+                if self.client.settings().copy_publication.multipart().is_some() {
                     return self.publish_copy(publication, session).await;
                 }
                 session.state = SessionState::Complete;
                 Ok(())
             }
-            Err(error) if matches!(error.code(), Some("NoSuchUpload" | "PreconditionFailed")) => {
+            Err(error)
+                if matches!(native_code(&error), Some("NoSuchUpload" | "PreconditionFailed")) =>
+            {
                 self.recover_completed_upload(publication, session).await
             }
-            Err(error) => match s3_error(error) {
-                // A concurrent mutation, under any service's code (Appendix E.10).
-                error if error.failure() == StorageFailure::Conflict => {
-                    self.require_restart(
-                        publication,
-                        session,
-                        StorageFailure::SessionExpired.with_source(error),
-                    )
-                    .await
-                }
-                error => Err(error),
-            },
+            // A concurrent mutation, under any service's code (Appendix E.10).
+            Err(error) if error.failure() == StorageFailure::Conflict => {
+                self.require_restart(
+                    publication,
+                    session,
+                    StorageFailure::SessionExpired.with_source(error),
+                )
+                .await
+            }
+            Err(error) => Err(error),
         }
     }
     async fn device_uploads(
@@ -772,7 +663,7 @@ impl ProviderOps for S3Storage {
             }
             let aborted = self.abort_initiated(publication, session).await;
             // Without a copy the upload's name is the destination itself.
-            if self.settings.copy_publication.multipart().is_none() {
+            if self.client.settings().copy_publication.multipart().is_none() {
                 return aborted;
             }
             return crate::transfer::with_cleanup(aborted, self.delete_temporary(session).await);
@@ -784,22 +675,12 @@ impl ProviderOps for S3Storage {
                 Some(publication),
             )
             .await;
-        if self.settings.copy_publication.multipart().is_some() {
+        if self.client.settings().copy_publication.multipart().is_some() {
             crate::transfer::with_cleanup(result, self.delete_temporary(session).await)
         } else {
             result
         }
     }
-}
-
-fn aws_credentials(credentials: S3Credentials) -> aws_credential_types::Credentials {
-    aws_credential_types::Credentials::new(
-        credentials.access_key_id,
-        credentials.secret_access_key.as_str(),
-        None,
-        None,
-        "coven",
-    )
 }
 
 #[cfg(test)]

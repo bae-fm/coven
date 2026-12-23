@@ -6,10 +6,17 @@ use crate::{
 };
 use std::io::{Cursor, Read};
 
-struct HttpBody {
+/// A response's body, read as it arrives.
+pub(super) struct HttpBody {
     provider: CloudProvider,
     response: reqwest::Response,
     chunk: Cursor<Vec<u8>>,
+}
+
+impl HttpBody {
+    pub(super) fn new(provider: CloudProvider, response: reqwest::Response) -> Self {
+        Self { provider, response, chunk: Cursor::new(Vec::new()) }
+    }
 }
 
 #[async_trait::async_trait]
@@ -51,11 +58,7 @@ pub(super) async fn stream(
             );
         }
     }
-    ObjectStream::new(
-        metadata,
-        range,
-        HttpBody { provider, response, chunk: Cursor::new(Vec::new()) },
-    )
+    ObjectStream::new(metadata, range, HttpBody::new(provider, response))
 }
 
 /// At most the first `limit` bytes of a successful response's body, without

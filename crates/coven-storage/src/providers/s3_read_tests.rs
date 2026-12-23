@@ -1,6 +1,6 @@
 use super::*;
 use coven_foundation::clock::HANG_GUARD;
-use tokio::io::AsyncWriteExt;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 #[tokio::test]
 async fn s3_delivers_bytes_before_eof_and_keeps_body_failures() {

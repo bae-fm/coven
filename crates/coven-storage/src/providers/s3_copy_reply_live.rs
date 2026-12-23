@@ -6,7 +6,11 @@
 //! one `CopyObject` with the profile's destination condition. Only fixed
 //! labels, timestamps and comparison outcomes enter output.
 use super::*;
-use aws_sdk_s3::operation::copy_object::CopyObjectOutput;
+use crate::providers::http::ProviderResponse;
+use crate::providers::s3::client::Operation;
+use crate::providers::s3::reply::{date, header, required, root, text, xml, ReplyError};
+use coven_crypto::ChecksumAlgorithm;
+use coven_format::value::StorageTime;
 use coven_foundation::clock::Clock;
 
 /// Single-request trials, spread across a second by `SPACING`.
@@ -69,7 +73,7 @@ async fn observe(
     store: StoreId,
 ) -> Result<Verdict, StorageError> {
     let mut verdict = Verdict { time: true, metadata: true, fractional: 0, upper_half: 0 };
-    let settings = s.provider().settings;
+    let settings = s.provider().client.settings();
     let clock = coven_foundation::clock::SystemClock;
     if let Some(condition) = settings.copy_publication.single_request() {
         for trial in 1..=SINGLE_TRIALS {
@@ -106,10 +110,45 @@ impl Verdict {
 /// A copy's reply and the HEAD sent after it, with the marker the copied
 /// temporary carried, and whether it carried that marker as its revision too.
 struct Observed {
-    reply: CopyObjectOutput,
-    head: HeadObjectOutput,
+    reply: CopyReply,
+    head: ObjectHeaders,
     token: SecretText,
     revision_marker: bool,
+}
+
+/// What a copy's reply says of the object: publication reads none of it.
+struct CopyReply {
+    /// With its fraction of a second, when it has one.
+    last_modified: Option<StorageTime>,
+    etag: Option<String>,
+    version: Option<String>,
+    checksums: Checksums,
+}
+
+impl CopyReply {
+    fn read(reply: &ProviderResponse) -> Result<Self, ReplyError> {
+        let document = xml(reply)?;
+        let result = root(&document, "CopyObjectResult")?;
+        let version = match header(reply.headers(), "x-goog-generation")? {
+            Some(generation) => Some(generation),
+            None => header(reply.headers(), "x-amz-version-id")?,
+        };
+        let stated = [
+            ("ChecksumCRC64NVME", ChecksumAlgorithm::Crc64Nvme),
+            ("ChecksumCRC32C", ChecksumAlgorithm::Crc32c),
+            ("ChecksumCRC32", ChecksumAlgorithm::Crc32),
+            ("ChecksumSHA1", ChecksumAlgorithm::Sha1),
+            ("ChecksumSHA256", ChecksumAlgorithm::Sha256),
+        ]
+        .into_iter()
+        .filter_map(|(name, algorithm)| Some((algorithm, text(result, name)?.to_owned())));
+        Ok(Self {
+            last_modified: date(result, "LastModified").ok(),
+            etag: required(result, "ETag").ok(),
+            version: version.map(str::to_owned),
+            checksums: (text(result, "ChecksumType").map(str::to_owned), stated.collect()),
+        })
+    }
 }
 
 /// Stage `bytes` at the create's temporary, as `publish_by_copy` does, and copy it.
@@ -121,17 +160,17 @@ async fn single(
 ) -> Result<Observed, StorageError> {
     let token = SecretText::new(s.ids.new_id().to_string());
     let temporary = s.create_temporary_key(target, bytes, crate::test_utils::DEVICE)?;
-    let mut put = s
-        .client
-        .put_object()
-        .bucket(&s.bucket)
-        .key(&temporary)
-        .body(ByteStream::from(bytes.to_vec()))
-        .metadata("coven-upload", token.as_str());
-    if target.is_replaceable() {
-        put = put.metadata("coven-revision", token.as_str());
-    }
-    put.send().await.map_err(s3_error)?;
+    let put = PutObject {
+        key: &temporary,
+        bytes,
+        markers: Markers {
+            upload: Some(token.as_str()),
+            revision: target.is_replaceable().then(|| token.as_str()),
+        },
+        condition: None,
+        sent: &ByteProgress::unread(),
+    };
+    s.client.send(&put, None).await?;
     let revision_marker = target.is_replaceable();
     publish(s, &temporary, target, condition, token, revision_marker).await
 }
@@ -156,7 +195,7 @@ async fn multipart(
         return Err(StorageFailure::SessionMismatch.into());
     };
     let temporary = s.provider().session_key(&session)?;
-    s.provider().completion(&session)?.send().await.map_err(s3_error)?;
+    s.provider().complete(&session, false, None).await?;
     // Initiation stores the session token as both markers.
     publish(s.provider(), &temporary, target, condition, token.clone(), true).await
 }
@@ -170,45 +209,24 @@ async fn publish(
     token: SecretText,
     revision_marker: bool,
 ) -> Result<Observed, StorageError> {
-    let reply = s
-        .copy(None, temporary, Destination::Object(target), condition, None)
-        .await
-        .map_err(s3_error)?;
+    let copy = CopyObject {
+        bucket: &s.bucket,
+        source: temporary,
+        key: target.as_str(),
+        condition: condition.header(),
+    };
+    let reply = s.client.reply(&copy.request()?, None, None).await?;
+    let reply =
+        CopyReply::read(&reply).map_err(|error| StorageFailure::Protocol.with_source(error))?;
     // The request status sends: checksum mode where the profile asks for it.
-    let mut request = s.client.head_object().bucket(&s.bucket).key(target.as_str());
-    if s.settings.request_checksums {
-        request = request.checksum_mode(aws_sdk_s3::types::ChecksumMode::Enabled);
-    }
-    let head = request.send().await.map_err(s3_error)?;
+    let checksums = s.client.settings().request_checksums;
+    let head = s.client.send(&HeadObject { key: target.as_str(), checksums }, None).await?;
     s.delete_key(temporary).await?;
     Ok(Observed { reply, head, token, revision_marker })
 }
 
-/// Every checksum field and its stated scope, as status reads them.
-type Checksums<'a> = [Option<&'a str>; 6];
-
-fn checksums_of_reply(reply: &CopyObjectOutput) -> Checksums<'_> {
-    let result = reply.copy_object_result();
-    [
-        result.and_then(|r| r.checksum_type()).map(|kind| kind.as_str()),
-        result.and_then(|r| r.checksum_crc32()),
-        result.and_then(|r| r.checksum_crc32_c()),
-        result.and_then(|r| r.checksum_crc64_nvme()),
-        result.and_then(|r| r.checksum_sha1()),
-        result.and_then(|r| r.checksum_sha256()),
-    ]
-}
-
-fn checksums_of_head(head: &HeadObjectOutput) -> Checksums<'_> {
-    [
-        head.checksum_type().map(|kind| kind.as_str()),
-        head.checksum_crc32(),
-        head.checksum_crc32_c(),
-        head.checksum_crc64_nvme(),
-        head.checksum_sha1(),
-        head.checksum_sha256(),
-    ]
-}
+/// The stated scope, and each checksum in one order, as status reads them.
+type Checksums = (Option<String>, Vec<(ChecksumAlgorithm, String)>);
 
 /// A native version, where "null" means none, as revisions read it.
 fn version(id: Option<&str>) -> Option<&str> {
@@ -218,53 +236,38 @@ fn version(id: Option<&str>) -> Option<&str> {
 /// One trial's comparison, printed, with its two verdicts.
 fn compare(publication: &str, trial: u64, observed: &Observed) -> Verdict {
     let Observed { reply, head, token, revision_marker } = observed;
-    let reply_time = reply.copy_object_result().and_then(|result| result.last_modified());
     // HEAD's HTTP date has whole seconds; status keeps them as they are.
-    let head_time = detect::time(head).ok();
+    let head_time = head.last_modified;
     // The copy's XML time may carry a fraction. A listing's time is read at
     // whole seconds so it equals HEAD's (§20.5); the copy's is read the same way.
-    let reply_seconds = reply_time.and_then(|time| {
-        crate::providers::http::storage_time(aws_sdk_s3::primitives::DateTime::from_secs(
-            time.secs(),
-        ))
-        .ok()
-    });
-    let time = reply_seconds.is_some() && reply_seconds == head_time;
-    let etag = reply.copy_object_result().and_then(|result| result.e_tag());
-    let etag_equal = etag.is_some() && etag == head.e_tag();
-    let version_equal = version(reply.version_id()) == version(head.version_id());
-    let checksum_equal = checksums_of_reply(reply) == checksums_of_head(head);
+    let time = reply.last_modified.is_some_and(|time| time.seconds() == head_time.seconds());
+    let etag_equal = reply.etag.as_deref() == Some(head.etag.as_str());
+    let reply_version = version(reply.version.as_deref());
+    let version_equal = reply_version == version(head.version.as_deref());
+    let head_checksums = (head.checksum_scope.clone(), head.checksums.clone());
+    let checksum_equal = reply.checksums == head_checksums;
     // The copy carries the temporary's markers: the session marker that
     // settles a lost reply, and the revision a floor without a native version
     // takes from it.
-    let marker =
-        |name: &str| head.metadata().and_then(|metadata| metadata.get(name)).map(String::as_str);
-    let marker_equal = marker("coven-upload") == Some(token.as_str())
-        && (!revision_marker || marker("coven-revision") == Some(token.as_str()));
+    let marker_equal = head.upload_marker.as_deref() == Some(token.as_str())
+        && (!revision_marker || head.revision_marker.as_deref() == Some(token.as_str()));
+    let shown = |time: StorageTime| format!("{}.{:09}", time.seconds(), time.nanos());
     println!(
         "copy_reply publication={publication} trial={trial} reply_time={} head_time={} time_equal={time} etag_equal={etag_equal} version={} checksum={} marker_equal={marker_equal}",
-        reply_time.map_or("absent".into(), |time| format!(
-            "{}.{:09}",
-            time.secs(),
-            time.subsec_nanos()
-        )),
-        head_time.map_or("absent".into(), |time| format!(
-            "{}.{:09}",
-            time.seconds(),
-            time.nanos()
-        )),
-        match (version(reply.version_id()), version_equal) {
+        reply.last_modified.map_or("absent".into(), shown),
+        shown(head_time),
+        match (reply_version, version_equal) {
             (_, false) => "differs",
             (Some(_), true) => "equal",
             (None, true) => "none",
         },
-        match (checksums_of_head(head) == [None; 6], checksum_equal) {
+        match (head_checksums == (None, Vec::new()), checksum_equal) {
             (_, false) => "differs",
             (true, true) => "none",
             (false, true) => "equal",
         },
     );
-    let fraction = reply_time.map_or(0, |time| time.subsec_nanos());
+    let fraction = reply.last_modified.map_or(0, |time| time.nanos());
     Verdict {
         time,
         metadata: time && etag_equal && version_equal && checksum_equal && marker_equal,

@@ -35,13 +35,6 @@ crate.annotation(
 )
 
 crate.annotation(
-    crate = "aws-types",
-    build_script_use_cc_toolchain = "off",
-    repositories = ["crates"],
-    version = "1.6.0",
-)
-
-crate.annotation(
     crate = "bindgen",
     build_script_use_cc_toolchain = "off",
     repositories = ["crates"],
@@ -53,13 +46,6 @@ crate.annotation(
     build_script_use_cc_toolchain = "off",
     repositories = ["crates"],
     version = "1.9.1",
-)
-
-crate.annotation(
-    crate = "crc32fast",
-    build_script_use_cc_toolchain = "off",
-    repositories = ["crates"],
-    version = "1.5.2",
 )
 
 crate.annotation(
@@ -179,13 +165,6 @@ crate.annotation(
     build_script_use_cc_toolchain = "off",
     repositories = ["crates"],
     version = "0.23.46",
-)
-
-crate.annotation(
-    crate = "rustversion",
-    build_script_use_cc_toolchain = "off",
-    repositories = ["crates"],
-    version = "1.0.23",
 )
 
 crate.annotation(

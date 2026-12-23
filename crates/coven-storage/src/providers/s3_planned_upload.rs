@@ -9,7 +9,7 @@ impl S3Storage {
     /// device's own file or snapshot folders, which no other upload targets.
     /// A shared slot or floor path proves nothing (Appendix E.10).
     pub(super) fn owns_session_key(&self, session: &UploadSession) -> bool {
-        self.settings.copy_publication.multipart().is_some()
+        self.client.settings().copy_publication.multipart().is_some()
             || session.path().device() == Some(session.device())
     }
 

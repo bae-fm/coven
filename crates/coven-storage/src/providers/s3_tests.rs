@@ -475,7 +475,7 @@ async fn errors_and_manual_key_instructions() {
         let before = state.lock().unwrap().requests.len();
         let error = storage.list(&ObjectPrefix::all(STORE_ID)).await.unwrap_err();
         assert_eq!(error.failure(), failure);
-        // The SDK retries nothing: a throttled or failed call is one request,
+        // The client retries nothing: a throttled or failed call is one request,
         // and coven's shared backoff decides the next attempt (§6.7).
         assert_eq!(state.lock().unwrap().requests.len(), before + 1, "{code}");
         assert!(!format!("{error:?} {error}").contains("credential-echo"));
@@ -674,7 +674,7 @@ async fn multipart_publication_and_abort_are_bound_to_the_native_session() {
 }
 
 #[tokio::test]
-async fn interrupted_ranged_body_retains_the_sdk_cause() {
+async fn an_interrupted_ranged_body_is_a_network_failure() {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
@@ -894,36 +894,6 @@ mod location_marker_tests;
 
 #[path = "s3_left_uploads_tests.rs"]
 mod left_uploads_tests;
-
-/// A body that breaks off while read keeps every cause behind it, such as
-/// the SDK's checksum mismatch, whichever read met it.
-#[test]
-fn a_broken_body_keeps_its_causes() {
-    #[derive(Debug)]
-    struct Mismatch;
-    impl std::fmt::Display for Mismatch {
-        fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-            f.write_str("checksum mismatch")
-        }
-    }
-    impl std::error::Error for Mismatch {}
-    #[derive(Debug)]
-    struct Stream(Mismatch);
-    impl std::fmt::Display for Stream {
-        fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-            f.write_str("body stream failed")
-        }
-    }
-    impl std::error::Error for Stream {
-        fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-            Some(&self.0)
-        }
-    }
-    let error = super::read::body_read_error(std::io::Error::other(Stream(Mismatch)));
-    assert_eq!(error.failure(), StorageFailure::Network);
-    let StorageError::Provider { source, .. } = &error else { panic!("a provider failure") };
-    assert!(source.to_string().contains("checksum mismatch"), "{source}");
-}
 
 /// A download carries its object's metadata in its own response, so it needs
 /// no separate status request (§20.5).

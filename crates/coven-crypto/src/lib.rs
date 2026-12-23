@@ -18,6 +18,7 @@ mod randomness;
 pub use randomness::refuse_randomness;
 mod s3_signing;
 mod secret;
+mod transfer_checksum;
 mod wire;
 
 pub mod custody;
@@ -39,8 +40,12 @@ pub use member::{
     KEY_BOX_TAG_LEN, SIGNATURE_LEN,
 };
 pub use object_digest::{ObjectDigest, ObjectHasher};
-pub use s3_signing::{gcs_request_signature, s3_request_hash};
+pub use s3_signing::{
+    s3_path_encoded, s3_query_encoded, sign_s3_request, S3Signature, S3SignedRequest, S3SigningKey,
+    UnsignableTime,
+};
 pub use secret::{SecretBytes, SecretText};
+pub use transfer_checksum::{ChecksumAlgorithm, ChecksumHasher};
 
 #[cfg(test)]
 #[path = "lib_tests.rs"]

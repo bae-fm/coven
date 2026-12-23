@@ -21,12 +21,10 @@ fn malformed_provider_timestamps_are_protocol_failures_with_the_parse_cause() {
     for value in ["not-a-timestamp", "2026-99-06T00:00:00Z"] {
         let error = timestamp(&serde_json::json!({"stored_at": value}), "stored_at").unwrap_err();
         assert_eq!(error.failure(), StorageFailure::Protocol);
-        let cause = aws_sdk_s3::primitives::DateTime::from_str(
-            value,
-            aws_sdk_s3::primitives::DateTimeFormat::DateTimeWithOffset,
-        )
-        .unwrap_err();
-        check_cause(&error, cause);
+        let cause =
+            time::OffsetDateTime::parse(value, &time::format_description::well_known::Rfc3339)
+                .unwrap_err();
+        check_cause(&error, DateError::from(cause));
     }
 }
 

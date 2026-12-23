@@ -135,7 +135,7 @@ pub enum StorageError {
         provider: CloudProvider,
         /// Actionable classification.
         failure: StorageFailure,
-        /// Original transport, SDK or framework error.
+        /// Original transport or framework error.
         #[source]
         source: Box<dyn std::error::Error + Send + Sync>,
     },

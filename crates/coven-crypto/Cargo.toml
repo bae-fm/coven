@@ -16,6 +16,11 @@ hex.workspace = true
 hkdf.workspace = true
 hmac = { workspace = true, features = ["zeroize"] }
 subtle.workspace = true
+# The V4 signature an S3 request carries, and the checksums S3 states (§20.7).
+percent-encoding.workspace = true
+time.workspace = true
+crc-fast.workspace = true
+sha1.workspace = true
 sha2 = { workspace = true, features = ["zeroize"] }
 zeroize = { workspace = true, features = ["serde"] }
 serde = { workspace = true, features = ["derive"] }

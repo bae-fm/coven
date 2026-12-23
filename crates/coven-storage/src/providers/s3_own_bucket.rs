@@ -80,8 +80,7 @@ impl S3Storage {
     }
 
     /// Whether `admit` accepts every entry at the bucket's root, stopping at
-    /// the first it refuses; an entry the service sends without its name is
-    /// refused. The delimiter folds each folder's objects into one entry, so
+    /// the first it refuses. The delimiter folds each folder's objects into one entry, so
     /// a page never enumerates a store's contents. Objects stored within the
     /// listing margin M may be absent (§20.7).
     pub(super) async fn root_admits(
@@ -91,10 +90,12 @@ impl S3Storage {
         let mut marker = None;
         let mut seen = Pagination::new();
         loop {
-            let page = self.list_page(self.settings.listing, "", Some("/"), marker, None).await?;
-            let objects = page.contents.iter().map(|object| object.key().map(RootEntry::Object));
-            let folders = page.folders.iter().map(|folder| folder.prefix().map(RootEntry::Folder));
-            if !objects.chain(folders).all(|entry| entry.is_some_and(&admit)) {
+            let page = self
+                .list_page(self.client.settings().listing, "", Some("/"), marker.as_deref(), None)
+                .await?;
+            let objects = page.contents.iter().map(|object| RootEntry::Object(&object.key));
+            let folders = page.folders.iter().map(|folder| RootEntry::Folder(folder));
+            if !objects.chain(folders).all(&admit) {
                 return Ok(false);
             }
             let Some(next) = page.next else {

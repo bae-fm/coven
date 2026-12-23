@@ -3,6 +3,7 @@ use crate::{
     TokenCustody,
 };
 use coven_crypto::SecretBytes;
+use coven_format::value::StorageTime;
 use coven_foundation::clock::ClockRef;
 use reqwest::{Method, Response};
 use serde_json::Value;
@@ -350,23 +351,22 @@ pub(crate) fn graph_errors(error: &Value) -> impl Iterator<Item = &Value> {
             .filter(|inner| inner.is_object())
     })
 }
-/// An HTTP-date header's time (RFC 9110 §5.6.7), as `Date` and
-/// `Retry-After` give it.
-pub(crate) fn http_date(value: &str) -> Option<aws_sdk_s3::primitives::DateTime> {
-    use aws_sdk_s3::primitives::{DateTime, DateTimeFormat};
-    DateTime::from_str(value.trim(), DateTimeFormat::HttpDate).ok()
+/// An HTTP-date header's time (RFC 9110 §5.6.7), as `Date`, `Last-Modified`
+/// and `Retry-After` give it.
+pub(crate) fn http_date(value: &str) -> Result<StorageTime, httpdate::Error> {
+    let time = httpdate::parse_http_date(value.trim())?;
+    Ok(StorageTime::from_system_time(time).expect("an HTTP-date is read as 1970 or later"))
 }
-/// Interpret HTTP retry timing using the response's clock, for both HTTP clients.
+/// Interpret HTTP retry timing using the response's clock.
 pub(crate) fn retry_after_header(value: &str, date: Option<&str>) -> crate::RetryAfter {
     use crate::RetryAfter;
     use std::time::Duration;
     if let Ok(seconds) = value.trim().parse::<u64>() {
         return RetryAfter::Wait(Duration::from_secs(seconds));
     }
-    let parse = |value: &str| http_date(value).map(|time| time.secs());
-    match (parse(value), date.and_then(parse)) {
-        (Some(retry), Some(basis)) => {
-            RetryAfter::Wait(Duration::from_secs(retry.saturating_sub(basis).max(0) as u64))
+    match (http_date(value), date.map(http_date)) {
+        (Ok(retry), Some(Ok(basis))) => {
+            RetryAfter::Wait(retry.duration_since(basis).unwrap_or_default())
         }
         _ => RetryAfter::NoTimeBasis,
     }
@@ -693,28 +693,25 @@ pub(crate) fn optional_string<'a>(
         Some(_) => Err(StorageFailure::Protocol.with_source("non-string optional field")),
     }
 }
-pub(crate) fn timestamp(
-    value: &Value,
-    field: &str,
-) -> Result<coven_format::value::StorageTime, StorageError> {
-    use aws_sdk_s3::primitives::{DateTime, DateTimeFormat};
-    let timestamp = DateTime::from_str(string(value, field)?, DateTimeFormat::DateTimeWithOffset)
-        .map_err(|error| StorageFailure::Protocol.with_source(error))?;
-    storage_time(timestamp)
+pub(crate) fn timestamp(value: &Value, field: &str) -> Result<StorageTime, StorageError> {
+    rfc3339(string(value, field)?).map_err(|error| StorageFailure::Protocol.with_source(error))
 }
-/// A provider's date with every returned digit; a time before the Unix epoch
-/// is a protocol error.
-#[expect(
-    clippy::map_err_ignore,
-    reason = "a time before the epoch is the protocol failure this names"
-)]
-pub(crate) fn storage_time(
-    time: aws_sdk_s3::primitives::DateTime,
-) -> Result<coven_format::value::StorageTime, StorageError> {
-    let seconds = u64::try_from(time.secs())
-        .map_err(|_| StorageFailure::Protocol.with_source("provider time precedes the epoch"))?;
-    coven_format::value::StorageTime::new(seconds, time.subsec_nanos())
-        .map_err(|error| StorageFailure::Protocol.with_source(error))
+/// Why a provider's RFC 3339 date gives no storage time.
+#[derive(Debug, thiserror::Error)]
+pub(crate) enum DateError {
+    #[error("a date that is not RFC 3339: {0}")]
+    Malformed(#[from] time::error::Parse),
+    #[error("a date before 1970")]
+    BeforeEpoch,
+}
+/// A provider's RFC 3339 date, with any offset, to the nanosecond.
+pub(crate) fn rfc3339(value: &str) -> Result<StorageTime, DateError> {
+    use time::{format_description::well_known::Rfc3339, OffsetDateTime};
+    let time = OffsetDateTime::parse(value, &Rfc3339)?;
+    let Ok(seconds) = u64::try_from(time.unix_timestamp()) else {
+        return Err(DateError::BeforeEpoch);
+    };
+    Ok(StorageTime::new(seconds, time.nanosecond()).expect("a time's fraction is below a second"))
 }
 pub(crate) fn array<'a>(value: &'a Value, field: &str) -> Result<&'a Vec<Value>, StorageError> {
     value[field].as_array().ok_or(StorageFailure::Protocol.with_source("missing array field"))

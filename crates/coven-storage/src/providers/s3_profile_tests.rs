@@ -75,8 +75,7 @@ async fn listing_profile_selects_v1_and_follows_key_markers() {
             response(200, format!("<ListBucketResult><IsTruncated>{}</IsTruncated><Contents><Key>{key}</Key><Size>4</Size><ETag>etag</ETag><LastModified>2026-10-06T00:00:00Z</LastModified></Contents></ListBucketResult>", index == 0))
         }
     })).await;
-    let mut storage = provider(&server.url);
-    Arc::get_mut(storage.provider_mut()).unwrap().settings.listing = S3Listing::V1;
+    let storage = profile_provider(&server.url, S3Settings { listing: S3Listing::V1, ..PLAIN });
     assert_eq!(storage.list(&ObjectPrefix::all(STORE_ID)).await.unwrap().len(), 2);
 }
 
@@ -171,8 +170,7 @@ async fn r2_endpoint_ignores_unscoped_checksums_on_status_and_reads() {
         crate::providers::tests::http_client(),
     )
     .unwrap();
-    storage.client =
-        Client::from_conf(storage.client.config().to_builder().endpoint_url(&server.url).build());
+    storage.client.send_to(&server.url);
     let storage = StorageConnection::from_provider(Arc::new(storage));
     let path = ObjectPath::floor(STORE_ID);
     storage.create(&path, b"bytes").await.unwrap();
@@ -268,7 +266,10 @@ async fn explicit_gcs_name_drives_the_adapter_at_an_uncatalogued_endpoint() {
         )
         .unwrap(),
     ));
-    assert_eq!(storage.provider().settings, CataloguedProfile::named(S3ProfileName::Gcs).settings);
+    assert_eq!(
+        storage.provider().client.settings(),
+        CataloguedProfile::named(S3ProfileName::Gcs).settings
+    );
     let path = ObjectPath::slot(STORE_ID, std::num::NonZeroU64::MIN);
     storage.create(&path, b"original").await.unwrap();
     assert_eq!(
