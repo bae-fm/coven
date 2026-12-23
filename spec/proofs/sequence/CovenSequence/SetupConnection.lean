@@ -12,6 +12,12 @@ then closes the earlier connection and begins an attempt. Keeping the earlier
 loop would leave no attempt, and starting sync starts the loop there is, so
 the setup would stay unfinished until sync stopped or the store closed.
 
+An attempt whose claim is refused undoes the setup and goes on: it records no
+failure of its own and connects with the credentials the device had committed.
+The refusal is the setup's outcome. A failure the device kept of it would hold
+later attempts, once the app had closed the store and opened it again too, and
+the setup it was about would be gone.
+
 When an attempt tries again after a failure is `CovenIO.RetryAnswer`'s.
 -/
 
@@ -30,6 +36,9 @@ inductive Runs where
 structure World where
   /-- A setup is past its point of no return and hasn't finished. -/
   finishing : Bool
+  /-- The device has recorded a failure that no attempt gets past, which
+  stopping sync and closing the store keep. -/
+  held : Bool
   runs : Runs
   deriving DecidableEq
 
@@ -38,6 +47,8 @@ inductive Fault where
   | none
   /-- A setup that fails past the point keeps the loop that runs. -/
   | keepLoop
+  /-- An attempt records the refusal of a claim as its own failure. -/
+  | recordRefusal
   deriving DecidableEq
 
 /-- Starting sync: what runs goes on, and otherwise an attempt begins. -/
@@ -45,9 +56,13 @@ def start (w : World) : World :=
   if w.runs = .nothing then { w with runs := .attempt } else w
 
 /-- What a setup call that fails past the point of no return leaves. -/
-def failPast : Fault → World → World
-  | .none, w => start { w with finishing := true, runs := .nothing }
-  | .keepLoop, w => start { w with finishing := true }
+def failPast (fault : Fault) (w : World) : World :=
+  if fault = .keepLoop then start { w with finishing := true }
+  else start { w with finishing := true, runs := .nothing }
+
+/-- What an attempt whose claim is refused leaves: the setup undone. -/
+def refused (fault : Fault) (w : World) : World :=
+  { w with finishing := false, held := w.held || fault = .recordRefusal }
 
 inductive Step (fault : Fault) : World → World → Prop
   /-- A setup call finishes, and its connection's loop runs. A setup that is
@@ -59,13 +74,13 @@ inductive Step (fault : Fault) : World → World → Prop
   | start (w : World) : Step fault w (start w)
   /-- Sync stops, or the store closes and opens again. -/
   | stop (w : World) : Step fault w { w with runs := .nothing }
-  /-- An attempt connects, finishing the setup there is. -/
-  | connect (w : World) (hr : w.runs = .attempt) :
-      Step fault w { finishing := false, runs := .loop }
+  /-- An attempt that nothing holds connects, finishing the setup there is. -/
+  | connect (w : World) (hr : w.runs = .attempt) (hh : w.held = false) :
+      Step fault w { finishing := false, held := false, runs := .loop }
   /-- An attempt's claim is refused, which undoes the setup; the attempt goes
   on. -/
-  | refuse (w : World) (hr : w.runs = .attempt) :
-      Step fault w { w with finishing := false }
+  | refuse (w : World) (hr : w.runs = .attempt) (hf : w.finishing = true) :
+      Step fault w (refused fault w)
 
 inductive Steps (fault : Fault) : World → World → Prop
   | refl (w : World) : Steps fault w w
@@ -73,7 +88,7 @@ inductive Steps (fault : Fault) : World → World → Prop
 
 /-- A store that has just opened, with a setup a crash left finishing or with
 none. -/
-def opened (finishing : Bool) : World := { finishing, runs := .nothing }
+def opened (finishing : Bool) : World := { finishing, held := false, runs := .nothing }
 
 /-- No loop runs beside a finishing setup. -/
 def Inv (w : World) : Prop := w.finishing = true → w.runs ≠ .loop
@@ -88,8 +103,8 @@ theorem step_inv {w w' : World} (s : Step .none w w') (h : Inv w) : Inv w' := by
     · simp [Inv]
     · exact h
   | stop => simp [Inv]
-  | connect hr => simp [Inv]
-  | refuse hr => simp [Inv]
+  | connect hr hh => simp [Inv]
+  | refuse hr hf => simp [Inv, refused]
 
 /-- **No other connection syncs while a setup is finishing.** -/
 theorem finishing_has_no_loop {b : Bool} {w : World} (run : Steps .none (opened b) w) :
@@ -101,18 +116,54 @@ theorem finishing_has_no_loop {b : Bool} {w : World} (run : Steps .none (opened 
     | step s _ ih => exact fun h => ih (step_inv s h)
   exact keeps run (by simp [Inv, opened])
 
+/-- No attempt is held: no step records a failure that holds for good. -/
+theorem step_unheld {w w' : World} (s : Step .none w w') (h : w.held = false) :
+    w'.held = false := by
+  cases s with
+  | finish hf => exact h
+  | failPast hf =>
+    unfold SetupConnection.failPast SetupConnection.start
+    split <;> split <;> exact h
+  | start =>
+    unfold SetupConnection.start
+    split <;> exact h
+  | stop => exact h
+  | connect hr hh => rfl
+  | refuse hr hf => simp [refused, h]
+
+theorem never_held {b : Bool} {w : World} (run : Steps .none (opened b) w) :
+    w.held = false := by
+  have keeps : ∀ {v v' : World}, Steps .none v v' → v.held = false → v'.held = false := by
+    intro v v' r
+    induction r with
+    | refl => exact id
+    | step s _ ih => exact fun h => ih (step_unheld s h)
+  exact keeps run rfl
+
+/-- **A refused setup holds nothing.** Once an attempt's claim is refused, the
+attempt goes on and connects, with no setup left to finish. -/
+theorem refused_attempt_connects {b : Bool} {w : World} (run : Steps .none (opened b) w)
+    (hr : w.runs = .attempt) (hf : w.finishing = true) :
+    Step .none w (refused .none w) ∧
+      Step .none (refused .none w) { finishing := false, held := false, runs := .loop } :=
+  ⟨Step.refuse _ hr hf, Step.connect _ hr (by simp [refused, never_held run])⟩
+
 /-- **Starting sync finishes a setup.** Whatever a run did, once sync is
 started an attempt runs beside a finishing setup, and its connection finishes
 the setup. -/
 theorem start_finishes {b : Bool} {w : World} (run : Steps .none (opened b) w)
     (hf : w.finishing = true) :
     (start w).runs = .attempt ∧
-      Step .none (start w) { finishing := false, runs := .loop } := by
+      Step .none (start w) { finishing := false, held := false, runs := .loop } := by
   have hr : (start w).runs = .attempt := by
     have h := finishing_has_no_loop run hf
     unfold start
     cases hw : w.runs <;> simp_all
-  exact ⟨hr, Step.connect _ hr⟩
+  have hh : (start w).held = false := by
+    have h := never_held run
+    unfold start
+    split <;> exact h
+  exact ⟨hr, Step.connect _ hr hh⟩
 
 /-- **Counterexample: a kept loop strands the setup.** The device syncs, and a
 setup fails past its point of no return. With the loop kept, starting sync
@@ -123,5 +174,32 @@ theorem kept_loop_strands :
       w.runs ≠ .attempt :=
   ⟨_, Steps.step (Step.finish _ rfl) (Steps.step (Step.failPast _ rfl) (Steps.refl _)),
     rfl, rfl, by decide⟩
+
+/-- **Counterexample: a recorded refusal outlives its setup.** An attempt's
+claim is refused and recorded as the attempt's failure. The setup is undone,
+and whatever happens later the failure is still held. -/
+theorem recorded_refusal_holds :
+    ∃ w : World, Steps .recordRefusal (opened true) w ∧ w.finishing = false ∧
+      ∀ w', Steps .recordRefusal w w' → w'.held = true := by
+  have keeps : ∀ {v v' : World}, Steps .recordRefusal v v' → v.held = true →
+      v'.held = true := by
+    intro v v' r
+    induction r with
+    | refl => exact id
+    | step s _ ih =>
+      refine fun h => ih ?_
+      cases s with
+      | finish hf => exact h
+      | failPast hf =>
+        unfold SetupConnection.failPast SetupConnection.start
+        split <;> split <;> exact h
+      | start =>
+        unfold SetupConnection.start
+        split <;> exact h
+      | stop => exact h
+      | connect hr hh => simp [h] at hh
+      | refuse hr hf => simp [refused, h]
+  exact ⟨_, Steps.step (Step.start _) (Steps.step (Step.refuse _ rfl rfl) (Steps.refl _)),
+    rfl, fun _ r => keeps r rfl⟩
 
 end CovenSequence.SetupConnection

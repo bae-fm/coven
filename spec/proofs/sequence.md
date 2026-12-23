@@ -1213,7 +1213,9 @@ connection finishes such a setup (§20.8). A device's sync runs one thing at a
 time: an attempt to connect, or the loop of the connection it made. An attempt
 that connects finishes the setup. A setup call that fails past its point of no
 return closes the connection that syncs, if there is one, and begins an
-attempt. What a failed attempt waits for is `RetryAnswer`'s (IO).
+attempt. An attempt whose claim is refused undoes the setup, records no failure
+of its own and goes on. What a failed attempt waits for is `RetryAnswer`'s
+(IO).
 
 - `step_inv`, `finishing_has_no_loop`: no loop runs beside a finishing setup.
 - `start_finishes`: from every reachable state with a finishing setup, starting
@@ -1221,6 +1223,14 @@ attempt. What a failed attempt waits for is `RetryAnswer`'s (IO).
 - `kept_loop_strands` is a checked counterexample. A failed setup keeps the
   loop that ran; starting sync then changes nothing, and the setup stays
   unfinished.
+- `step_unheld`, `never_held`: no step leaves the device a failure that no
+  attempt gets past.
+- `refused_attempt_connects`: from every reachable state where an attempt's
+  claim can be refused, the attempt goes on and connects, with no setup left to
+  finish.
+- `recorded_refusal_holds` is a checked counterexample. The attempt records the
+  refusal as its own failure: the setup is undone, and the failure is held
+  whatever happens later.
 
 [`MemberKeyReplacement`](sequence/CovenSequence/MemberKeyReplacement.lean)
 models the custody decision after a refused self-replacement's child claim is

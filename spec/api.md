@@ -5243,7 +5243,10 @@ loop {
     connection finishes it. A store that syncs already closes its earlier
     connection first, and syncs again once setup finishes. A claim refused
     after it, slot 1 or the location marker another store holds, or a refused
-    `Set access`, undoes setup: `Undone(Failed)` or `Rejected`.
+    `Set access`, undoes setup: `Undone(Failed)` or `Rejected`. Where the
+    connection that would finish setup meets the refusal, the outcome alone
+    carries it: the connection attempt goes on with the credentials the device
+    had committed, or finds no storage set up.
   - Opening a store undoes a setup a crash cut before its point of no return,
     outcome `Undone(Interrupted)`, and leaves one past it running: the first
     connection attempt after `start_sync` connects with setup's own

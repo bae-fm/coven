@@ -334,16 +334,21 @@ impl SetupRuns {
 
     /// Undo a setup whose claim was refused before anything it claimed
     /// landed: its credentials go, and its row ends with the refusal
-    /// (§11.2, §11.6).
-    pub(super) async fn refuse_setup(&self, journal: &SetupJournal, error: SyncError) -> SyncError {
+    /// (§11.2, §11.6). Returns the refusal once setup is undone; the error
+    /// is the refusal with the failure that kept setup from being undone.
+    pub(super) async fn refuse_setup(
+        &self,
+        journal: &SetupJournal,
+        error: SyncError,
+    ) -> Result<SyncError, SyncError> {
         let outcome = match &error {
             SyncError::Rejected(reason) => StorageSetupOutcome::Rejected(reason.clone()),
             SyncError::StoreOwner => StorageSetupOutcome::Rejected(OperationRejection::StoreOwner),
             error => StorageSetupOutcome::Undone(UndoCause::Failed { error: error.to_string() }),
         };
         match self.drop_setup(journal, outcome).await {
-            Ok(()) => error,
-            Err(cleanup) => SyncError::cleanup(error, cleanup),
+            Ok(()) => Ok(error),
+            Err(cleanup) => Err(SyncError::cleanup(error, cleanup)),
         }
     }
 

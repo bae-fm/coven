@@ -3,6 +3,7 @@
 //! §20.8).
 
 use super::*;
+use coven_sync::{PassFailure, SyncFailure};
 
 /// Ana's phone syncs, and the keychain fails once as a reconnect commits its
 /// credentials, past its point of no return: the next connection finishes the
@@ -212,6 +213,36 @@ async fn a_setup_whose_claim_is_refused_undoes_what_it_made() {
     assert!(!f.candidate_kept());
     assert!(matches!(f.ended_setup().await, StorageSetupOutcome::Undone(UndoCause::Failed { .. })));
     assert!(f.stored_slots().await.is_empty());
+    f.close().await;
+}
+
+/// Ana's first R2 setup loses the network past its point of no return, and
+/// another store has the bucket by the time the next connection resumes it:
+/// the claim is refused and setup undone, the phone has no storage set up, and
+/// once the bucket is free she sets it up again.
+#[tokio::test]
+async fn a_setup_refused_as_it_resumes_can_be_set_up_again() {
+    let storage = Arc::new(MemoryStorage::builder().location(r2()).build().unwrap());
+    let f = StoreFixture::on(storage.clone()).await;
+    let read_failures = [(ObjectPath::floor(f.id()), StorageFailure::Network)].into();
+    storage.set_faults(Faults { read_failures, ..Faults::none() }).await;
+    assert!(f.setup().await.is_err());
+    f.parked().await;
+    storage.plant_location_marker(Some(b"another store's id".to_vec())).await;
+    storage.set_faults(Faults::none()).await;
+
+    let answer = f.waits.retry_requested().await.unwrap().await;
+
+    let RetryOutcome::Failed(PassFailure::Failed { error: SyncFailure::Other(error) }) = &answer
+    else {
+        panic!("the retry heard no failure: {answer:?}");
+    };
+    assert!(matches!(error.downcast_ref(), Some(SyncError::NoStorage)), "{error:?}");
+    assert!(matches!(f.ended_setup().await, StorageSetupOutcome::Undone(UndoCause::Failed { .. })));
+    assert!(!f.candidate_kept());
+    assert!(f.connections.storage_config().await.unwrap().is_none());
+    storage.plant_location_marker(None).await;
+    f.setup().await.unwrap();
     f.close().await;
 }
 

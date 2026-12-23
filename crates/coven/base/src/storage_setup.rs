@@ -172,6 +172,7 @@ impl StorageConnections {
                 progress,
             )
             .await
+            .and_then(|claimed| claimed)
             .map_err(setup_error)?;
         Ok(StorageSetup {
             connection: ConnectedStorage { storage: config, key_state: StoreKeyState::Available },
@@ -179,15 +180,16 @@ impl StorageConnections {
         })
     }
 
-    /// Finish a setup a crash cut past its point of no return, connecting
-    /// with the credentials it kept, as the first connection after opening
-    /// does (§11.6). An OAuth sign-in refreshes in this session's custody
-    /// until finishing commits it.
+    /// Finish a setup that a failure or a crash left past its point of no
+    /// return, connecting with the credentials it kept, as the next
+    /// connection does (§11.6). An OAuth sign-in refreshes in this session's
+    /// custody until finishing commits it. The inner error is the refusal of
+    /// a claim that undid setup.
     pub(super) async fn resume_setup(
         &self,
         live: &mut ConnectionState,
         journal: SetupJournal,
-    ) -> Result<(), SyncError> {
+    ) -> Result<Result<(), SyncError>, SyncError> {
         let location = journal
             .location()
             .ok_or(DbError::Invariant { what: "a finishing setup is past its point of no return" })?
@@ -230,7 +232,7 @@ impl StorageConnections {
             &mut progress,
         )
         .await
-        .map(drop)
+        .map(|claimed| claimed.map(drop))
     }
 
     /// Past the point of no return: claim what creating the store or a
@@ -239,7 +241,8 @@ impl StorageConnections {
     /// journal row with its outcome and install `sync`, starting its loop
     /// when `start` (§11.6). A reconnect resumed after a crash catches up
     /// first, when `catch_up`. A claim refused before it landed undoes
-    /// setup.
+    /// setup: the inner error is that refusal, and the outer one any other
+    /// failure, which may leave setup finishing.
     #[expect(
         clippy::too_many_arguments,
         reason = "the call and a crash's resumption differ in each"
@@ -256,7 +259,7 @@ impl StorageConnections {
         catch_up: bool,
         start: bool,
         progress: &mut ProgressReport<StorageSetupStep>,
-    ) -> Result<SecretText, SyncError> {
+    ) -> Result<Result<SecretText, SyncError>, SyncError> {
         let location = journal
             .location()
             .ok_or(DbError::Invariant { what: "a finishing setup is past its point of no return" })?
@@ -282,7 +285,7 @@ impl StorageConnections {
             let slot = match claimed {
                 Ok(slot) => slot,
                 Err(error) if refused(&error) => {
-                    return Err(self.runs.refuse_setup(journal, error).await)
+                    return self.runs.refuse_setup(journal, error).await.map(Err)
                 }
                 Err(error) => return Err(error),
             };
@@ -295,10 +298,13 @@ impl StorageConnections {
             // inside the transfer exclusion needed to replace their provider.
             self.files.set_storage(Some(storage), async { commit().map(drop) }).await?;
             self.runs.reached(SetupStop::Committed).await?;
-            Ok::<_, SyncError>((slot, restore_code))
+            Ok::<_, SyncError>(Ok((slot, restore_code)))
         })
         .await;
-        let (slot, restore_code) = prepared?;
+        let (slot, restore_code) = match prepared? {
+            Ok(claimed) => claimed,
+            Err(refusal) => return Ok(Err(refusal)),
+        };
         let outcome = match slot {
             Some(slot) => StorageSetupOutcome::Landed(slot),
             None => StorageSetupOutcome::Satisfied,
@@ -335,7 +341,7 @@ impl StorageConnections {
         }
         deleted.map_err(SyncError::from)?;
         folders_ended?;
-        Ok(restore_code)
+        Ok(Ok(restore_code))
     }
 
     /// Create the store, once its location is claimed where it holds one

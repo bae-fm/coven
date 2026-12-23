@@ -134,7 +134,7 @@ async fn a_refusal_ends_the_entry_rejected() {
     let mut journal = f.journaled().await;
     f.runs.pass_point(&mut journal, location()).await.unwrap();
     let error = f.runs.refuse_setup(&journal, SyncError::StoreOwner).await;
-    assert!(matches!(error, SyncError::StoreOwner), "{error:?}");
+    assert!(matches!(error, Ok(SyncError::StoreOwner)), "{error:?}");
     assert!(!f.keeps_credentials());
     assert_eq!(f.ended().await, StorageSetupOutcome::Rejected(OperationRejection::StoreOwner));
     assert!(f.idle());

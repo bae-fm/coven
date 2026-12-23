@@ -416,13 +416,17 @@ impl StorageConnections {
         self.connect(&mut live).await
     }
 
-    /// Reach the recorded location with custody's credentials, removing
-    /// what recorded detection runs left there (§20.7), or finish the setup
-    /// a crash cut past its point of no return (§11.6).
+    /// Finish a setup past its point of no return (§11.6), or else reach the
+    /// recorded location with custody's credentials, removing what recorded
+    /// detection runs left there (§20.7). A setup whose claim is refused is
+    /// undone, and the connection is then made on the committed credentials,
+    /// with the refusal left as the setup's outcome (§20.8).
     async fn connect(&self, live: &mut ConnectionState) -> Result<(), SyncError> {
         if self.runs.setup_finishing() {
             if let Some(journal) = coven_sync::SetupJournal::running(&self.database).await? {
-                return self.resume_setup(live, journal).await;
+                if self.resume_setup(live, journal).await?.is_ok() {
+                    return Ok(());
+                }
             }
         }
         if let ConnectionState::Loaded(storage) = live {

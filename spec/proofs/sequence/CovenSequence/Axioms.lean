@@ -110,6 +110,10 @@ import SequenceApply
 #print axioms CovenSequence.SetupConnection.finishing_has_no_loop
 #print axioms CovenSequence.SetupConnection.start_finishes
 #print axioms CovenSequence.SetupConnection.kept_loop_strands
+#print axioms CovenSequence.SetupConnection.step_unheld
+#print axioms CovenSequence.SetupConnection.never_held
+#print axioms CovenSequence.SetupConnection.refused_attempt_connects
+#print axioms CovenSequence.SetupConnection.recorded_refusal_holds
 
 
 #print axioms CovenSequence.MemberKeyReplacement.unheld_keeps_pause

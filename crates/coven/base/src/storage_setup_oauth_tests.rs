@@ -3,17 +3,19 @@
 //! and which locations hold one store (§10.1, §20.2, §20.3).
 
 use super::*;
+use crate::storage::{SetupHook, SetupStop};
 use crate::test_support::{fixture_clock, labelled, recorded, ClosedStore, StoreFixture};
 use coven_database::test_utils::LiveSql;
-use coven_database::DbError;
+use coven_database::{DbError, OperationRejection, StorageSetupOutcome};
 use coven_foundation::clock::FixedClock;
 use coven_foundation::id_source::SequentialIds;
 use coven_storage::providers::StorageFolder;
 use coven_storage::providers::{
     DropboxName, DropboxShare, DropboxShareJob, DropboxSharedFolder, ProviderConnector,
 };
-use coven_storage::test_utils::{MemoryStorage, ProviderApiFake as Fake, Reply, SignIn};
+use coven_storage::test_utils::{Faults, MemoryStorage, ProviderApiFake as Fake, Reply, SignIn};
 use coven_storage::{DropboxAccess, DropboxLocation};
+use coven_sync::RetryOutcome;
 use serde_json::{json, Value};
 
 /// A connector whose account and folder calls reach a fake provider API, and
@@ -21,6 +23,9 @@ use serde_json::{json, Value};
 struct FolderConnector {
     native: ProviderConnector,
     storage: Arc<MemoryStorage>,
+    /// Another account's storage, which the sign-in with this access token
+    /// reaches.
+    other: std::sync::OnceLock<(&'static str, Arc<MemoryStorage>)>,
 }
 
 #[async_trait::async_trait]
@@ -112,7 +117,15 @@ impl StorageConnector for FolderConnector {
         cooldown: Arc<dyn coven_storage::Cooldown>,
         transfers: Arc<coven_storage::TransferBudget>,
     ) -> Result<Arc<StorageConnection>, StorageError> {
-        self.storage.connect(config, auth, device, publications, cooldown, transfers).await
+        let storage = match (&auth, self.other.get()) {
+            (ProviderAuth::OAuth { tokens, .. }, Some((token, other)))
+                if tokens.access_token.as_str() == *token =>
+            {
+                other
+            }
+            _ => &self.storage,
+        };
+        storage.connect(config, auth, device, publications, cooldown, transfers).await
     }
     async fn check_new_store(
         &self,
@@ -132,6 +145,7 @@ struct OAuthStore {
     sign_in: SignIn,
     fake: Fake,
     storage: Arc<MemoryStorage>,
+    connector: Arc<FolderConnector>,
 }
 
 impl OAuthStore {
@@ -144,10 +158,11 @@ impl OAuthStore {
         );
         let native = ProviderConnector::new(clock.clone(), Arc::new(SequentialIds::new()))
             .with_folder_api(fake.url.clone());
-        let connector = Arc::new(FolderConnector { native, storage: storage.clone() });
+        let other = std::sync::OnceLock::new();
+        let connector = Arc::new(FolderConnector { native, storage: storage.clone(), other });
         let closed = ClosedStore::new(storage.clone(), clock).await;
-        let f = closed.connector(connector).sign_in(&sign_in).open().await;
-        Self { f, sign_in, fake, storage }
+        let f = closed.connector(connector.clone()).sign_in(&sign_in).open().await;
+        Self { f, sign_in, fake, storage, connector }
     }
 
     /// What setup reads: the account from the fake provider, then, once
@@ -617,6 +632,65 @@ async fn setup_with_an_account_other_than_the_one_holding_the_store_is_refused()
     f.close().await;
 }
 
+/// Ana's laptop syncs Household on Dropbox, and she signs in with her work
+/// account, which Household is shared with. The network fails as setup records
+/// the new access, past its point of no return. The next connection resumes
+/// setup and is refused, since the account that holds the store stays on it:
+/// setup is undone, and the laptop syncs with her earlier sign-in.
+#[tokio::test]
+async fn a_reconnect_refused_as_it_resumes_leaves_the_earlier_sign_in_syncing() {
+    let location = dropbox("123");
+    let store = OAuthStore::new(location.clone()).await;
+    let f = &store.f;
+    let access = location.oauth_access().unwrap();
+    f.connections.authenticate(access).await.unwrap();
+    store.expect_labels(&location, "ana@example.com", "Household", 0).await;
+    store.setup(location.clone()).await.unwrap();
+    f.synced().await;
+    let coven_storage::AccessGrant::Granted { invitation } =
+        store.storage.grant_access("ana@work.example").await.unwrap()
+    else {
+        panic!("an account grant")
+    };
+    let work = Arc::new(MemoryStorage::for_recipient(&store.storage, "ana@work.example").unwrap());
+    work.join(f.id(), &invitation).await.unwrap();
+    assert!(store.connector.other.set(("access-1", work)).is_ok());
+
+    f.connections.authenticate(access).await.unwrap();
+    store.expect_labels(&location, "ana@work.example", "Household", 1).await;
+    let next = f.stored_slots().await.into_iter().max().unwrap() + 1;
+    let (entered, reached) = tokio::sync::oneshot::channel();
+    let (resume, resumed) = tokio::sync::oneshot::channel();
+    f.connections.test_setup_hook(SetupHook::Pause {
+        at: SetupStop::Claiming,
+        entered,
+        resume: resumed,
+    });
+    let (failed, ()) = tokio::join!(store.setup(location.clone()), async {
+        reached.await.unwrap();
+        let read_failures = [(f.slot_path(next), StorageFailure::Network)].into();
+        store.storage.set_faults(Faults { read_failures, ..Faults::none() }).await;
+        resume.send(()).unwrap();
+    });
+    assert!(failed.is_err(), "{failed:?}");
+    f.parked().await;
+    assert!(f.candidate_kept(), "setup is still finishing");
+    store.storage.set_faults(Faults::none()).await;
+
+    let answer = f.waits.retry_requested().await.unwrap().await;
+
+    assert!(matches!(answer, RetryOutcome::Synced { .. }), "{answer:?}");
+    let setups = f.setups().await;
+    assert_eq!(
+        setups.last().unwrap().1,
+        Some(StorageSetupOutcome::Rejected(OperationRejection::StoreOwner))
+    );
+    assert!(!f.candidate_kept());
+    assert_eq!(kept_token(f), "access-0");
+    store.fake.consumed();
+    store.f.close().await;
+}
+
 fn own_location_required(error: &StorageSetupError) -> bool {
     matches!(
         error,
@@ -690,7 +764,8 @@ async fn each_connection_reads_the_folders_name_again() {
         store.expect_labels(&location, "ana@example.com", "Household", 0).await;
         store.setup(location.clone()).await.unwrap();
         store.fake.consumed();
-        let OAuthStore { f, storage, fake: _fake, sign_in: _sign_in } = store;
+        let OAuthStore { f, storage, fake: _fake, sign_in: _sign_in, connector: _connector } =
+            store;
         let closed = f.close().await;
         storage.rename_folder("Family").await;
         let f = closed.open().await;
