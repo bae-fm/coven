@@ -7,12 +7,13 @@ target, and changes no action where the two are the same platform:
   or with rust/settings:record_links, rustc's linker records the link command
   (rust/private/record_link.sh) and a RustLink action in cpp_link runs it
   (rust/private/replay_link.sh).
-- cargo_build_script runs in the exec group run, whose C toolchain is
-  mandatory, with the rustc and cargo of cargo/settings:run_rust_toolchain
-  where set.
+- cargo_build_script selects a run exec group without a C toolchain when
+  the caller disables it explicitly. Otherwise the group requires a C
+  toolchain for the target. Both groups use the rustc and cargo of
+  cargo/settings:run_rust_toolchain where set.
 
 diff --git a/cargo/private/cargo_build_script.bzl b/cargo/private/cargo_build_script.bzl
-index 724a7c1..e879945 100644
+index 724a7c1..ae63c88 100644
 --- a/cargo/private/cargo_build_script.bzl
 +++ b/cargo/private/cargo_build_script.bzl
 @@ -409,6 +409,13 @@ def _cargo_build_script_impl(ctx):
@@ -84,6 +85,15 @@ index 724a7c1..e879945 100644
          use_default_shell_env = use_default_shell_env,
      )
  
+@@ -757,7 +769,7 @@ def _cargo_build_script_impl(ctx):
+         ),
+     ]
+ 
+-cargo_build_script = rule(
++_CARGO_BUILD_SCRIPT_RULE_ARGS = dict(
+     doc = (
+         "A rule for running a crate's `build.rs` files to generate build information " +
+         "which is then used to determine how to compile said crate."
 @@ -802,7 +814,7 @@ cargo_build_script = rule(
          "deps": attr.label_list(
              doc = "The Rust build-dependencies of the crate",
@@ -152,20 +162,54 @@ index 724a7c1..e879945 100644
              executable = True,
              allow_files = True,
              default = Label("//cargo/private:no_cxx"),
-@@ -949,7 +965,12 @@ cargo_build_script = rule(
+@@ -949,9 +965,21 @@ cargo_build_script = rule(
      toolchains = [
          config_common.toolchain_type(rust_common.toolchain_type, mandatory = True),
          config_common.toolchain_type(rust_common.cargo_toolchain_type, mandatory = False),
 -    ] + use_cc_toolchain(mandatory = False),
 +    ],
-+    # The script runs, and compiles its C, on the first platform that has a C
-+    # toolchain for the target, whichever platform compiles the crate.
-+    exec_groups = {
-+        "run": exec_group(toolchains = use_cc_toolchain(mandatory = True)),
-+    },
  )
  
++def _cargo_build_script_rule(cc_toolchains):
++    return rule(
++        exec_groups = {"run": exec_group(toolchains = cc_toolchains)},
++        **_CARGO_BUILD_SCRIPT_RULE_ARGS
++    )
++
++# A script runs on the first platform its exec group `run` resolves to,
++# whichever platform compiles the crate. One that compiles C needs a C
++# toolchain for its target there.
++cargo_build_script = _cargo_build_script_rule(use_cc_toolchain(mandatory = True))
++cargo_build_script_without_cc = _cargo_build_script_rule([])
++
  def _merge_env_dict(prefix_dict, suffix_dict):
+     """Merges suffix_dict into prefix_dict, appending rather than replacing certain env vars."""
+     for key in ["CFLAGS", "CXXFLAGS", "LDFLAGS"]:
+diff --git a/cargo/private/cargo_build_script_wrapper.bzl b/cargo/private/cargo_build_script_wrapper.bzl
+index 23de064..d26742e 100644
+--- a/cargo/private/cargo_build_script_wrapper.bzl
++++ b/cargo/private/cargo_build_script_wrapper.bzl
+@@ -6,6 +6,7 @@ load(
+     "name_to_crate_name",
+     "name_to_pkg_name",
+     _build_script_run = "cargo_build_script",
++    _build_script_run_without_cc = "cargo_build_script_without_cc",
+ )
+ load("//rust:defs.bzl", "rust_binary")
+ 
+@@ -242,8 +243,10 @@ def cargo_build_script(
+     sanitized_use_default_shell_env = _sanitize_tristate(use_default_shell_env)
+     sanitized_use_cc_toolchain = _sanitize_tristate(use_cc_toolchain)
+ 
+-    # This target executes the build script.
+-    _build_script_run(
++    # Exec groups resolve before analysis, so only an explicit opt-out can
++    # select the rule that does not require a C toolchain.
++    run = _build_script_run_without_cc if sanitized_use_cc_toolchain == 0 else _build_script_run
++    run(
+         name = name,
+         exec_compatible_with = exec_compatible_with,
+         script = ":{}_".format(name),
 diff --git a/cargo/settings/BUILD.bazel b/cargo/settings/BUILD.bazel
 index d8d5ac1..6b29a8e 100644
 --- a/cargo/settings/BUILD.bazel
@@ -185,6 +229,7 @@ index d8d5ac1..6b29a8e 100644
 +
 +run_rust_toolchain()
 diff --git a/cargo/settings/settings.bzl b/cargo/settings/settings.bzl
+index 951adda..dbf63bf 100644
 --- a/cargo/settings/settings.bzl
 +++ b/cargo/settings/settings.bzl
 @@ -66,6 +66,17 @@ def use_cc_toolchain():
@@ -470,7 +515,7 @@ index ed3c5d2..7f26ef1 100644
      cfg = _rust_test_transition,
      test = True,
 diff --git a/rust/private/rustc.bzl b/rust/private/rustc.bzl
-index 72d776f..24a083d 100644
+index 72d776f..f61b1bf 100644
 --- a/rust/private/rustc.bzl
 +++ b/rust/private/rustc.bzl
 @@ -1052,7 +1052,8 @@ def construct_arguments(
