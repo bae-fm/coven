@@ -653,6 +653,9 @@ async fn the_first_attempt_publishes_a_cooldowns_end_within_its_backoff() {
         resume.send(()).unwrap();
         let cooling = RetryEffect::CoolingDown { until: f.clock.now() + second };
         effect.wait_for(|effect| *effect == cooling).await;
+        // The cooldown shows before the attempt has failed: advancing the
+        // clock then would move the wait the failure records with it.
+        f.attempts.parked().await;
     }
     f.attempts.end().await.unwrap();
     let backoff = f.wait().await.unwrap();
