@@ -10,7 +10,9 @@ use coven_database::UndoCause;
 use coven_foundation::clock::{Clock, HANG_GUARD};
 use coven_storage::test_utils::{Faults, MemoryRequest, MemoryStorage};
 use coven_storage::{ObjectPath, ObjectPrefix, StorageCheck, StorageCheckError};
-use coven_sync::{OperationKind, PendingRecord, PendingSubject, RetryEffect, SyncState};
+use coven_sync::{
+    OperationKind, PendingRecord, PendingSubject, RetryEffect, RetryOutcome, SyncState,
+};
 use std::time::Duration;
 
 fn overwrites() -> Faults {
@@ -564,25 +566,28 @@ async fn a_store_is_created_only_in_a_bucket_of_its_own() {
     }
 }
 
-/// Ana's first R2 setup claims its bucket, then fails reading the floor:
-/// it is past its point of no return, so it keeps its location claim and
-/// commits nothing yet. Once storage answers, the loop setup started
-/// finishes it, and a later setup reconnects.
+/// Ana's first R2 setup claims its bucket, then loses the network as it reads
+/// the floor: it is past its point of no return, so it keeps its location
+/// claim and commits nothing yet. Once storage answers, the person's retry has the loop
+/// setup started finish it, and a later setup reconnects.
 #[tokio::test]
 async fn a_setup_failing_past_its_location_claim_finishes_through_the_loop() {
     let storage = Arc::new(MemoryStorage::builder().location(r2()).build().unwrap());
     let f = StoreFixture::on(storage.clone()).await;
     storage
         .set_faults(Faults {
-            read_failures: [(ObjectPath::floor(f.id()), StorageFailure::PermissionDenied)].into(),
+            read_failures: [(ObjectPath::floor(f.id()), StorageFailure::Network)].into(),
             ..Faults::none()
         })
         .await;
     assert!(f.setup().await.is_err());
+    // The loop's own first attempt has failed on the floor too, and backs off.
+    f.parked().await;
     assert_eq!(coven_storage::recorded_config(&f.directory).unwrap(), None);
     storage.check_location_claim(f.id()).await.unwrap();
     storage.set_faults(Faults::none()).await;
-    f.waits.retry_requested().await.unwrap().await;
+    let answer = f.waits.retry_requested().await.unwrap().await;
+    assert!(matches!(answer, RetryOutcome::Synced { .. }), "{answer:?}");
     assert_eq!(f.ended_setup().await, StorageSetupOutcome::Landed(coven_merge::slot(1)));
     assert_eq!(coven_storage::recorded_config(&f.directory).unwrap(), Some(r2()));
     f.setup().await.unwrap();
