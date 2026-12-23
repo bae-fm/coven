@@ -357,10 +357,19 @@ impl StorageConnections {
         let done = crate::task::caught("work with the passes held", work)
             .await
             .unwrap_or_else(|bug| Err(SyncError::Bug(bug)));
-        done.map_err(|error| match previous.sync_loop.resume() {
-            Ok(()) => error,
-            Err(cleanup) => SyncError::cleanup(error, cleanup),
-        })
+        done.map_err(|error| Self::resume_passes(live, error))
+    }
+
+    /// Let the passes `with_passes_held` held run again after `failure`,
+    /// keeping a failure to resume them as cleanup.
+    fn resume_passes(live: &ConnectionState, failure: SyncError) -> SyncError {
+        let ConnectionState::Active(previous) = live else {
+            return failure;
+        };
+        match previous.sync_loop.resume() {
+            Ok(()) => failure,
+            Err(cleanup) => SyncError::cleanup(failure, cleanup),
+        }
     }
 
     /// Leave the connection released. An active one closes after its pass

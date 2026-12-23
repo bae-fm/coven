@@ -114,6 +114,9 @@ import SequenceApply
 #print axioms CovenSequence.SetupConnection.never_held
 #print axioms CovenSequence.SetupConnection.refused_attempt_connects
 #print axioms CovenSequence.SetupConnection.recorded_refusal_holds
+#print axioms CovenSequence.SetupConnection.step_unpaused
+#print axioms CovenSequence.SetupConnection.never_paused
+#print axioms CovenSequence.SetupConnection.paused_loop_stays
 
 
 #print axioms CovenSequence.MemberKeyReplacement.unheld_keeps_pause

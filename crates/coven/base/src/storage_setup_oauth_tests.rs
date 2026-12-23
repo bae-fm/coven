@@ -7,7 +7,7 @@ use crate::storage::{SetupHook, SetupStop};
 use crate::test_support::{fixture_clock, labelled, recorded, ClosedStore, StoreFixture};
 use coven_database::test_utils::LiveSql;
 use coven_database::{DbError, OperationRejection, StorageSetupOutcome};
-use coven_foundation::clock::FixedClock;
+use coven_foundation::clock::{within, FixedClock};
 use coven_foundation::id_source::SequentialIds;
 use coven_storage::providers::StorageFolder;
 use coven_storage::providers::{
@@ -632,19 +632,15 @@ async fn setup_with_an_account_other_than_the_one_holding_the_store_is_refused()
     f.close().await;
 }
 
-/// Ana's laptop syncs Household on Dropbox, and she signs in with her work
-/// account, which Household is shared with. The network fails as setup records
-/// the new access, past its point of no return. The next connection resumes
-/// setup and is refused, since the account that holds the store stays on it:
-/// setup is undone, and the laptop syncs with her earlier sign-in.
-#[tokio::test]
-async fn a_reconnect_refused_as_it_resumes_leaves_the_earlier_sign_in_syncing() {
-    let location = dropbox("123");
+/// Ana's laptop syncs Household on Dropbox, and she has signed in with her
+/// work account, which Household is shared with: the next setup at `location`
+/// is refused, since the account that holds the store stays on it.
+async fn syncing_with_a_work_sign_in(location: &StorageConfig) -> OAuthStore {
     let store = OAuthStore::new(location.clone()).await;
     let f = &store.f;
     let access = location.oauth_access().unwrap();
     f.connections.authenticate(access).await.unwrap();
-    store.expect_labels(&location, "ana@example.com", "Household", 0).await;
+    store.expect_labels(location, "ana@example.com", "Household", 0).await;
     store.setup(location.clone()).await.unwrap();
     f.synced().await;
     let coven_storage::AccessGrant::Granted { invitation } =
@@ -655,9 +651,37 @@ async fn a_reconnect_refused_as_it_resumes_leaves_the_earlier_sign_in_syncing() 
     let work = Arc::new(MemoryStorage::for_recipient(&store.storage, "ana@work.example").unwrap());
     work.join(f.id(), &invitation).await.unwrap();
     assert!(store.connector.other.set(("access-1", work)).is_ok());
-
     f.connections.authenticate(access).await.unwrap();
-    store.expect_labels(&location, "ana@work.example", "Household", 1).await;
+    store.expect_labels(location, "ana@work.example", "Household", 1).await;
+    store
+}
+
+/// The refusal reaches the setup call, and the laptop goes on syncing with
+/// Ana's earlier sign-in.
+#[tokio::test]
+async fn a_refused_reconnect_leaves_the_earlier_sign_in_syncing() {
+    let location = dropbox("123");
+    let store = syncing_with_a_work_sign_in(&location).await;
+    let f = &store.f;
+
+    let refused = store.setup(location.clone()).await;
+
+    assert!(matches!(refused, Err(StorageSetupError::StoreOwner)), "{refused:?}");
+    let answer = within(f.waits.retry_requested().await.unwrap()).await;
+    assert!(matches!(answer, Some(RetryOutcome::Synced { .. })), "{answer:?}");
+    assert_eq!(kept_token(f), "access-0");
+    store.fake.consumed();
+    store.f.close().await;
+}
+
+/// The network fails as setup records the new access, past its point of no
+/// return. The next connection resumes setup and is refused: setup is undone,
+/// and the laptop syncs with Ana's earlier sign-in.
+#[tokio::test]
+async fn a_reconnect_refused_as_it_resumes_leaves_the_earlier_sign_in_syncing() {
+    let location = dropbox("123");
+    let store = syncing_with_a_work_sign_in(&location).await;
+    let f = &store.f;
     let next = f.stored_slots().await.into_iter().max().unwrap() + 1;
     let (entered, reached) = tokio::sync::oneshot::channel();
     let (resume, resumed) = tokio::sync::oneshot::channel();

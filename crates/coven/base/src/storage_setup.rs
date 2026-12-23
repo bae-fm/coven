@@ -303,7 +303,8 @@ impl StorageConnections {
         .await;
         let (slot, restore_code) = match prepared? {
             Ok(claimed) => claimed,
-            Err(refusal) => return Ok(Err(refusal)),
+            // The claim is refused: the earlier connection's passes go on.
+            Err(refusal) => return Ok(Err(Self::resume_passes(live, refusal))),
         };
         let outcome = match slot {
             Some(slot) => StorageSetupOutcome::Landed(slot),

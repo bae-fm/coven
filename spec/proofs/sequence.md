@@ -1210,12 +1210,14 @@ are not modelled.
 
 [`SetupConnection`](sequence/CovenSequence/SetupConnection.lean) models which
 connection finishes such a setup (§20.8). A device's sync runs one thing at a
-time: an attempt to connect, or the loop of the connection it made. An attempt
+time: an attempt to connect, or the loop of the connection it made, whose
+passes a setup call holds while it claims. An attempt
 that connects finishes the setup. A setup call that fails past its point of no
 return closes the connection that syncs, if there is one, and begins an
-attempt. An attempt whose claim is refused undoes the setup, records no failure
-of its own and goes on. What a failed attempt waits for is `RetryAnswer`'s
-(IO).
+attempt. A setup call whose claim is refused undoes the setup and lets the
+earlier loop's passes run. An attempt whose claim is refused undoes the setup,
+records no failure of its own and goes on. What a failed attempt waits for is
+`RetryAnswer`'s (IO).
 
 - `step_inv`, `finishing_has_no_loop`: no loop runs beside a finishing setup.
 - `start_finishes`: from every reachable state with a finishing setup, starting
@@ -1231,6 +1233,9 @@ of its own and goes on. What a failed attempt waits for is `RetryAnswer`'s
 - `recorded_refusal_holds` is a checked counterexample. The attempt records the
   refusal as its own failure: the setup is undone, and the failure is held
   whatever happens later.
+- `step_unpaused`, `never_paused`: no step leaves a loop's passes held.
+- `paused_loop_stays` is a checked counterexample. A refused setup call leaves
+  the passes held, and starting sync then changes nothing.
 
 [`MemberKeyReplacement`](sequence/CovenSequence/MemberKeyReplacement.lean)
 models the custody decision after a refused self-replacement's child claim is
