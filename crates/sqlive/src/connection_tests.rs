@@ -322,20 +322,18 @@ fn a_profile_inside_another_leaves_the_outer_tracing() {
             setup: Arc::new(|_, _| Ok(())),
             capture: None,
             checkpoint_pages: None,
-            statistics: true,
+            statistics: false,
         },
         |writer| {
-            writer.with_profile(|writer| {
-                writer
-                    .batch("CREATE TABLE notes(id TEXT NOT NULL PRIMARY KEY, title TEXT NOT NULL)")
-            })
+            writer.with_profile(|writer| writer.batch("SELECT 'inner'"))?;
+            writer.batch("SELECT 'after the inner'")
         },
     )
     .unwrap();
     let statements: Vec<String> =
         database.host(|writer| writer.profiled_statements()).into_iter().map(|s| s.sql).collect();
-    assert!(statements.iter().any(|sql| sql.starts_with("CREATE TABLE notes")), "{statements:#?}");
-    assert!(statements.iter().any(|sql| sql == "ANALYZE sqlite_schema"), "{statements:#?}");
+    let steps: Vec<&String> = statements.iter().filter(|sql| sql.starts_with("SELECT '")).collect();
+    assert_eq!(steps, ["SELECT 'inner'", "SELECT 'after the inner'"], "{statements:#?}");
     assert!(database.close().is_empty());
 }
 
