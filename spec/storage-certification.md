@@ -26,12 +26,12 @@ the run exercised. The linked sections hold the output.
 
 | Provider | Build | Bucket states | Newest passing run | Not covered |
 | --- | --- | --- | --- | --- |
-| GCS (S3 interoperability) | hosted | versioning off | suite 6, 2026-10-28; sequence races, 2026-10-17 ([S7b](#s7b-sequence-live-tests-2026-10-17)) | Versioned buckets, never run. A conditional XML copy over 5 GiB, never tested |
-| R2 | hosted | no versioning feature | suite 5, 2026-10-14; sequence races, 2026-10-17 ([S7b](#s7b-sequence-live-tests-2026-10-17)) | Suite 6: its test key was refused |
-| RustFS | 1.0.2 (1.0.1 passed suites 4 and 5) | off and on | suite 6, 2026-10-28; sequence races, 2026-10-17 ([S7c](#s7c-sequence-live-tests-2026-10-17)) | |
-| SeaweedFS | 4.48, publishing every object by copy | off and on | suite 6, 2026-10-28 | The sequence races, not run |
-| Ceph RGW | 20.2.4 | off only | suite 6, 2026-10-28; sequence races and member keys, 2026-10-17 ([S7c](#s7c-sequence-live-tests-2026-10-17)) | Versioned buckets fail the races and are refused |
-| Versity Gateway | 1.9.0, POSIX backend | off and on | suite 6, 2026-10-28; sequence races, 2026-10-17 ([S7](#s7-sequence-live-tests-2026-10-17)) | |
+| GCS (S3 interoperability) | hosted | versioning off | suite 6, 2026-10-28; sequence races, 2026-10-17 ([S7b](#s7b-sequence-live-tests-2026-10-17)) | coven's own S3 client, not run. Versioned buckets, never run. A conditional XML copy over 5 GiB, never tested |
+| R2 | hosted | no versioning feature | suite 5, 2026-10-14; sequence races, 2026-10-17 ([S7b](#s7b-sequence-live-tests-2026-10-17)) | coven's own S3 client, not run. Suite 6: its test key was refused |
+| RustFS | 1.0.2 (1.0.1 passed suites 4 and 5) | off and on | suite 8 and sequence races, 2026-12-23 ([own client](#suite-8-with-covens-own-s3-client-2026-12-23)) | |
+| SeaweedFS | 4.48, publishing every object by copy | off and on | suite 8 and sequence races, 2026-12-23 ([own client](#suite-8-with-covens-own-s3-client-2026-12-23)) | |
+| Ceph RGW | 20.2.4 | off only | suite 6, 2026-10-28; sequence races and member keys, 2026-10-17 ([S7c](#s7c-sequence-live-tests-2026-10-17)) | coven's own S3 client, not run. Versioned buckets fail the races and are refused |
+| Versity Gateway | 1.9.0, POSIX backend | off and on | suite 8 and sequence races, 2026-12-23 ([own client](#suite-8-with-covens-own-s3-client-2026-12-23)) | |
 | AWS S3 | | | none | No account to run against: uncertified |
 | Dropbox | Full Dropbox app and App folder | not applicable | live tests, 2026-10-14; two-account sequence races, 2026-10-17 ([S7](#s7-sequence-live-tests-2026-10-17)) | Listing lag: the suite has no measurement, a probe measured 1.1 to 1.4 s. Unmounting and mounting again (`dropbox_live_account_sharing`), never run. Whether `get_folder_metadata`'s `name` follows a member's own rename (`dropbox_live_member_folder_name`), never run |
 | OneDrive (personal) | Microsoft Graph | not applicable | live tests, 2026-10-14; two-account sequence races, 2026-10-17 ([floor replacement](#onedrive-floor-replacement-through-an-upload-session-2026-10-17)) | Personal accounts only were run. What a join's acceptance leaves and whether the recipient can give it back (`onedrive_live_join_acceptance`), never run |
@@ -167,7 +167,9 @@ states where versioned), Ceph RGW unversioned and the `VersityGw` entry in both 
 profile's reply describes the object as its HEAD does, so the HEAD after each copy stays; R2's key
 was refused and it was not run ([suite 6](#suite-6-2026-10-28)). Suite version 7
 added the upload initiation time, which suite version 8 removes, since no floor session
-sits at a shared name. The selected entries are in
+sits at a shared name. On 2026-12-23 coven's own S3 client passed suite 8 on Versity Gateway,
+SeaweedFS and RustFS 1.0.2, in both bucket states each
+([suite 8](#suite-8-with-covens-own-s3-client-2026-12-23)). The selected entries are in
 [`s3_profile.rs`](../crates/coven-storage/src/providers/s3_profile.rs); the
 contract and certification procedure are in [§20](coven.md#20-what-coven-needs-from-a-provider)
 and [Appendix E.6](coven.md#e6-running-the-certification-suite).
@@ -186,6 +188,237 @@ missing bucket by a zero-entry listing at the missing object's key (§20.5). Its
 observations are kept as recorded. The suite printed each requirement line with
 `§4`, the number the provider contract had before the spec was renumbered; it is
 now §20, and new runs print `§20`. The recorded lines are kept as printed.
+
+### Suite 8 with coven's own S3 client, 2026-12-23
+
+The first run of coven's own S3 client, which replaced Amazon's SDK. Suite 8, the
+sequence races, the first slot race and the bucket versioning check ran on
+2026-12-23 between 08:04 and 09:37 UTC, from the commit "Refuse what an S3 reply or
+header leaves unreadable". Each service ran from its macOS arm64 build on a Mac
+with an Apple M4 Pro, all three at once, each with a new unversioned bucket and a
+new versioned one, and each profile named in the process environment.
+
+| Provider | Build | Bucket | Suite 8 races (2×200, 8×50, mixed 200, replace 200) | Sequential contracts | Listing lag median / max | Copy reply time / metadata | Sequence, first slot and versioning tests | Verdict |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Versity Gateway | 1.9.0 | Disabled | one winner in every trial | all PASS | 0.002 s / 0.003 s | no copy publication | PASS | suite 8 PASS |
+| Versity Gateway | 1.9.0 | Enabled | one winner in every trial | all PASS | 0.007 s / 0.009 s | no copy publication | PASS | suite 8 PASS (versioned) |
+| SeaweedFS | 4.48 | Disabled | one winner in every trial | all PASS | 0.003 s / 0.003 s | PASS / FAIL (ETag) | PASS | suite 8 PASS |
+| SeaweedFS | 4.48 | Enabled | one winner in every trial | all PASS | 0.003 s / 0.003 s | PASS / FAIL (ETag) | PASS | suite 8 PASS (versioned) |
+| RustFS | 1.0.2 | Disabled | one winner in every trial | all PASS | 0.003 s / 0.003 s | no copy publication | PASS | suite 8 PASS |
+| RustFS | 1.0.2 | Enabled | one winner in every trial | all PASS | 0.004 s / 0.009 s | no copy publication | PASS | suite 8 PASS (versioned) |
+
+Builds: Versity Gateway 1.9.0, commit `ca4c8d30f579` (binary
+`sha256:aeed708913f7`), with its POSIX backend and one account; SeaweedFS 4.48,
+commit `530be3e37337` (binary `sha256:1e836167ed18`), as `weed server` with its S3
+gateway; RustFS 1.0.2, commit `2b243d865949` (binary `sha256:dbda8b7acb0b`).
+
+**The sequence races.** Each service passed them in both bucket states: the six
+native races with the trial counts above, 200 floor races of two writers and 50 of
+eight, and the lost reply and stale retry checks. No round was throttled and none
+refused every writer. SeaweedFS had not run them before.
+
+**SeaweedFS's refusals.** In SeaweedFS's create races most losing writers got their
+HTTP 412 about one second after they sent the request, while the winner took
+milliseconds. coven's client sends each of these requests once and waits for
+nothing, and the losers on the other two services were refused in milliseconds, so
+the second passes inside SeaweedFS. Its replacement races had no such wait.
+
+**The copy reply.** SeaweedFS's reply again carried HEAD's time and markers and an
+ETag that differs from HEAD's, as in [suite 6](#suite-6-2026-10-28).
+
+Versity Gateway, versioning disabled:
+
+```text
+bucket versioning=Disabled
+detected S3Settings { signing: AwsSigV4, single_put: IfNoneMatch, copy_publication: Never, multipart_timestamp: Completion, checksums: ScopeStated, listing: V2, revision: ETag, response_headers: S3, request_checksums: true }
+setup_safety_check PASS
+catalogued entries reproduced: [VersityGw]
+candidate S3Settings { signing: AwsSigV4, single_put: IfNoneMatch, copy_publication: Never, multipart_timestamp: Completion, checksums: ScopeStated, listing: V2, revision: ETag, response_headers: S3, request_checksums: true }
+§20 native_behavior_detection PASS
+race SUMMARY Put writers=2 trials=200 overlapping=200 successes=200 throttled=0 violations=0
+§20 concurrent_put_2 PASS cleanup=PASS
+race SUMMARY Put writers=8 trials=50 overlapping=50 successes=50 throttled=0 violations=0
+§20 concurrent_put_8 PASS cleanup=PASS
+race SUMMARY Multipart writers=2 trials=200 overlapping=200 successes=200 throttled=0 violations=0
+§20 concurrent_multipart_publication_2 PASS cleanup=PASS
+race SUMMARY Multipart writers=8 trials=50 overlapping=50 successes=50 throttled=0 violations=0
+§20 concurrent_multipart_publication_8 PASS cleanup=PASS
+race SUMMARY Mixed writers=2 trials=200 overlapping=200 successes=200 throttled=0 violations=0
+§20 concurrent_put_and_multipart_publication PASS cleanup=PASS
+race SUMMARY Replace writers=2 trials=200 overlapping=200 successes=200 throttled=0 violations=0
+§20 concurrent_replace_current_revision PASS cleanup=PASS
+§20 create_once_single_put PASS cleanup=PASS
+§20 whole_object_reads PASS cleanup=PASS
+§20 ranged_reads PASS cleanup=PASS
+§20 prefix_listing PASS cleanup=PASS
+§20 exact_status PASS cleanup=PASS
+§20 deletion PASS cleanup=PASS
+§20 setup_provider_check PASS cleanup=PASS
+§20 create_once_multipart PASS cleanup=PASS
+§20 partial_uploads_hidden PASS cleanup=PASS
+§20 multipart_resume PASS cleanup=PASS
+publication multipart=false before=StorageTime { seconds: 1798014035, nanos: 0 } published=StorageTime { seconds: 1798014035, nanos: 0 } after=StorageTime { seconds: 1798014035, nanos: 0 }
+publication multipart=true before=StorageTime { seconds: 1798014037, nanos: 0 } published=StorageTime { seconds: 1798014037, nanos: 0 } after=StorageTime { seconds: 1798014037, nanos: 0 }
+§20 single_put_timestamp_equals_completion PASS cleanup=PASS
+§20 multipart_timestamp_equals_completion PASS cleanup=PASS
+replacement changed=true same_size=true same_tick=true
+replacement changed=true same_size=true same_tick=true
+§20 revision_changes_on_replace PASS cleanup=PASS
+listing_lag SUMMARY provider_case=S3_object trials=20 min_s=0.002297834 median_s=0.002365749 max_s=0.002704667 omitted_trials=0 timeouts=0
+§20 listing_lag PASS cleanup=PASS
+copy_reply publication=none
+bucket versioning_after=Disabled stable=true
+certification suite=8 PASS
+```
+
+Versity Gateway, versioning enabled, printed the same lines apart from timings and
+the versioning lines.
+
+RustFS, versioning disabled:
+
+```text
+bucket versioning=Disabled
+detected S3Settings { signing: AwsSigV4, single_put: IfNoneMatch, copy_publication: Never, multipart_timestamp: Completion, checksums: Absent, listing: V2, revision: ETag, response_headers: S3, request_checksums: false }
+setup_safety_check PASS
+catalogued entries reproduced: [RustFs, CephRgw]
+candidate S3Settings { signing: AwsSigV4, single_put: IfNoneMatch, copy_publication: Never, multipart_timestamp: Completion, checksums: Absent, listing: V2, revision: ETag, response_headers: S3, request_checksums: false }
+§20 native_behavior_detection PASS
+race SUMMARY Put writers=2 trials=200 overlapping=200 successes=200 throttled=0 violations=0
+§20 concurrent_put_2 PASS cleanup=PASS
+race SUMMARY Put writers=8 trials=50 overlapping=50 successes=50 throttled=0 violations=0
+§20 concurrent_put_8 PASS cleanup=PASS
+race SUMMARY Multipart writers=2 trials=200 overlapping=200 successes=200 throttled=0 violations=0
+§20 concurrent_multipart_publication_2 PASS cleanup=PASS
+race SUMMARY Multipart writers=8 trials=50 overlapping=50 successes=50 throttled=0 violations=0
+§20 concurrent_multipart_publication_8 PASS cleanup=PASS
+race SUMMARY Mixed writers=2 trials=200 overlapping=200 successes=200 throttled=0 violations=0
+§20 concurrent_put_and_multipart_publication PASS cleanup=PASS
+race SUMMARY Replace writers=2 trials=200 overlapping=200 successes=200 throttled=0 violations=0
+§20 concurrent_replace_current_revision PASS cleanup=PASS
+§20 create_once_single_put PASS cleanup=PASS
+§20 whole_object_reads PASS cleanup=PASS
+§20 ranged_reads PASS cleanup=PASS
+§20 prefix_listing PASS cleanup=PASS
+§20 exact_status PASS cleanup=PASS
+§20 deletion PASS cleanup=PASS
+§20 setup_provider_check PASS cleanup=PASS
+§20 create_once_multipart PASS cleanup=PASS
+§20 partial_uploads_hidden PASS cleanup=PASS
+§20 multipart_resume PASS cleanup=PASS
+publication multipart=false before=StorageTime { seconds: 1798014268, nanos: 0 } published=StorageTime { seconds: 1798014268, nanos: 0 } after=StorageTime { seconds: 1798014268, nanos: 0 }
+publication multipart=true before=StorageTime { seconds: 1798014270, nanos: 0 } published=StorageTime { seconds: 1798014270, nanos: 0 } after=StorageTime { seconds: 1798014270, nanos: 0 }
+§20 single_put_timestamp_equals_completion PASS cleanup=PASS
+§20 multipart_timestamp_equals_completion PASS cleanup=PASS
+replacement changed=true same_size=true same_tick=true
+replacement changed=true same_size=true same_tick=true
+§20 revision_changes_on_replace PASS cleanup=PASS
+listing_lag SUMMARY provider_case=S3_object trials=20 min_s=0.002372875 median_s=0.002709208 max_s=0.003109209 omitted_trials=0 timeouts=0
+§20 listing_lag PASS cleanup=PASS
+copy_reply publication=none
+bucket versioning_after=Disabled stable=true
+certification suite=8 PASS
+```
+
+RustFS, versioning enabled, printed the same lines apart from timings and the
+versioning lines.
+
+SeaweedFS, versioning disabled:
+
+```text
+bucket versioning=Disabled
+detected S3Settings { signing: AwsSigV4, single_put: IfNoneMatch, copy_publication: Never, multipart_timestamp: Completion, checksums: Absent, listing: V2, revision: ETag, response_headers: S3, request_checksums: false }
+setup_safety_check PASS
+catalogued entries reproduced: [RustFs, CephRgw]
+candidate S3Settings { signing: AwsSigV4, single_put: IfNoneMatch, copy_publication: Every(IfNoneMatch), multipart_timestamp: Completion, checksums: Absent, listing: V2, revision: ETag, response_headers: S3, request_checksums: false }
+§20 native_behavior_detection PASS
+race SUMMARY Put writers=2 trials=200 overlapping=200 successes=200 throttled=0 violations=0
+§20 concurrent_put_2 PASS cleanup=PASS
+race SUMMARY Put writers=8 trials=50 overlapping=50 successes=50 throttled=0 violations=0
+§20 concurrent_put_8 PASS cleanup=PASS
+race SUMMARY Multipart writers=2 trials=200 overlapping=200 successes=200 throttled=0 violations=0
+§20 concurrent_multipart_publication_2 PASS cleanup=PASS
+race SUMMARY Multipart writers=8 trials=50 overlapping=50 successes=50 throttled=0 violations=0
+§20 concurrent_multipart_publication_8 PASS cleanup=PASS
+race SUMMARY Mixed writers=2 trials=200 overlapping=200 successes=200 throttled=0 violations=0
+§20 concurrent_put_and_multipart_publication PASS cleanup=PASS
+race SUMMARY Replace writers=2 trials=200 overlapping=200 successes=200 throttled=0 violations=0
+§20 concurrent_replace_current_revision PASS cleanup=PASS
+§20 create_once_single_put PASS cleanup=PASS
+§20 whole_object_reads PASS cleanup=PASS
+§20 ranged_reads PASS cleanup=PASS
+§20 prefix_listing PASS cleanup=PASS
+§20 exact_status PASS cleanup=PASS
+§20 deletion PASS cleanup=PASS
+§20 setup_provider_check PASS cleanup=PASS
+§20 create_once_multipart PASS cleanup=PASS
+§20 partial_uploads_hidden PASS cleanup=PASS
+§20 multipart_resume PASS cleanup=PASS
+publication multipart=false before=StorageTime { seconds: 1798015252, nanos: 0 } published=StorageTime { seconds: 1798015252, nanos: 0 } after=StorageTime { seconds: 1798015252, nanos: 0 }
+publication multipart=true before=StorageTime { seconds: 1798015254, nanos: 0 } published=StorageTime { seconds: 1798015254, nanos: 0 } after=StorageTime { seconds: 1798015254, nanos: 0 }
+§20 single_put_timestamp_equals_completion PASS cleanup=PASS
+§20 multipart_timestamp_equals_completion PASS cleanup=PASS
+replacement changed=true same_size=true same_tick=true
+replacement changed=true same_size=true same_tick=true
+§20 revision_changes_on_replace PASS cleanup=PASS
+listing_lag SUMMARY provider_case=S3_object trials=20 min_s=0.002128541 median_s=0.002524666 max_s=0.003104958 omitted_trials=0 timeouts=0
+§20 listing_lag PASS cleanup=PASS
+copy_reply publication=single trial=1 reply_time=1798015254.744000000 head_time=1798015254.000000000 time_equal=true etag_equal=false version=none checksum=none marker_equal=true
+copy_reply publication=single trial=2 reply_time=1798015254.803000000 head_time=1798015254.000000000 time_equal=true etag_equal=false version=none checksum=none marker_equal=true
+copy_reply publication=single trial=3 reply_time=1798015254.862000000 head_time=1798015254.000000000 time_equal=true etag_equal=false version=none checksum=none marker_equal=true
+copy_reply publication=single trial=4 reply_time=1798015254.917000000 head_time=1798015254.000000000 time_equal=true etag_equal=false version=none checksum=none marker_equal=true
+copy_reply publication=single trial=5 reply_time=1798015254.971000000 head_time=1798015254.000000000 time_equal=true etag_equal=false version=none checksum=none marker_equal=true
+copy_reply publication=single trial=6 reply_time=1798015255.026000000 head_time=1798015255.000000000 time_equal=true etag_equal=false version=none checksum=none marker_equal=true
+copy_reply publication=single trial=7 reply_time=1798015255.083000000 head_time=1798015255.000000000 time_equal=true etag_equal=false version=none checksum=none marker_equal=true
+copy_reply publication=single trial=8 reply_time=1798015255.147000000 head_time=1798015255.000000000 time_equal=true etag_equal=false version=none checksum=none marker_equal=true
+copy_reply publication=single trial=9 reply_time=1798015255.207000000 head_time=1798015255.000000000 time_equal=true etag_equal=false version=none checksum=none marker_equal=true
+copy_reply publication=single trial=10 reply_time=1798015255.266000000 head_time=1798015255.000000000 time_equal=true etag_equal=false version=none checksum=none marker_equal=true
+copy_reply publication=single trial=11 reply_time=1798015255.328000000 head_time=1798015255.000000000 time_equal=true etag_equal=false version=none checksum=none marker_equal=true
+copy_reply publication=single trial=12 reply_time=1798015255.386000000 head_time=1798015255.000000000 time_equal=true etag_equal=false version=none checksum=none marker_equal=true
+copy_reply publication=single trial=13 reply_time=1798015255.442000000 head_time=1798015255.000000000 time_equal=true etag_equal=false version=none checksum=none marker_equal=true
+copy_reply publication=single trial=14 reply_time=1798015255.502000000 head_time=1798015255.000000000 time_equal=true etag_equal=false version=none checksum=none marker_equal=true
+copy_reply publication=single trial=15 reply_time=1798015255.555000000 head_time=1798015255.000000000 time_equal=true etag_equal=false version=none checksum=none marker_equal=true
+copy_reply publication=single trial=16 reply_time=1798015255.610000000 head_time=1798015255.000000000 time_equal=true etag_equal=false version=none checksum=none marker_equal=true
+copy_reply publication=single trial=17 reply_time=1798015255.665000000 head_time=1798015255.000000000 time_equal=true etag_equal=false version=none checksum=none marker_equal=true
+copy_reply publication=single trial=18 reply_time=1798015255.721000000 head_time=1798015255.000000000 time_equal=true etag_equal=false version=none checksum=none marker_equal=true
+copy_reply publication=single trial=19 reply_time=1798015255.775000000 head_time=1798015255.000000000 time_equal=true etag_equal=false version=none checksum=none marker_equal=true
+copy_reply publication=single trial=20 reply_time=1798015255.830000000 head_time=1798015255.000000000 time_equal=true etag_equal=false version=none checksum=none marker_equal=true
+copy_reply publication=floor trial=1 reply_time=1798015255.886000000 head_time=1798015255.000000000 time_equal=true etag_equal=false version=none checksum=none marker_equal=true
+copy_reply publication=multipart trial=1 reply_time=1798015255.924000000 head_time=1798015255.000000000 time_equal=true etag_equal=false version=none checksum=none marker_equal=true
+copy_reply publication=multipart trial=2 reply_time=1798015256.018000000 head_time=1798015256.000000000 time_equal=true etag_equal=false version=none checksum=none marker_equal=true
+copy_reply publication=multipart trial=3 reply_time=1798015256.112000000 head_time=1798015256.000000000 time_equal=true etag_equal=false version=none checksum=none marker_equal=true
+copy_reply publication=multipart trial=4 reply_time=1798015256.206000000 head_time=1798015256.000000000 time_equal=true etag_equal=false version=none checksum=none marker_equal=true
+copy_reply publication=multipart trial=5 reply_time=1798015256.301000000 head_time=1798015256.000000000 time_equal=true etag_equal=false version=none checksum=none marker_equal=true
+copy_reply SUMMARY fractional=26 upper_half=14
+copy_reply_time_equals_status PASS cleanup=PASS
+copy_reply_metadata_equals_status FAIL cleanup=PASS
+bucket versioning_after=Disabled stable=true
+certification suite=8 PASS
+```
+
+SeaweedFS, versioning enabled, printed the same lines apart from timings, the
+versioning lines, the count of upper halves and `version=equal` in every copy reply
+line:
+
+```text
+bucket versioning=Enabled
+listing_lag SUMMARY provider_case=S3_object trials=20 min_s=0.002055083 median_s=0.002767687 max_s=0.003422417 omitted_trials=0 timeouts=0
+copy_reply publication=single trial=1 reply_time=1798015487.840000000 head_time=1798015487.000000000 time_equal=true etag_equal=false version=equal checksum=none marker_equal=true
+copy_reply publication=floor trial=1 reply_time=1798015489.023000000 head_time=1798015489.000000000 time_equal=true etag_equal=false version=equal checksum=none marker_equal=true
+copy_reply publication=multipart trial=1 reply_time=1798015489.069000000 head_time=1798015489.000000000 time_equal=true etag_equal=false version=equal checksum=none marker_equal=true
+copy_reply SUMMARY fractional=26 upper_half=11
+copy_reply_time_equals_status PASS cleanup=PASS
+copy_reply_metadata_equals_status FAIL cleanup=PASS
+bucket versioning_after=Enabled stable=true
+certification suite=8 PASS
+```
+
+#### Not run with this client
+
+- AWS S3: no account.
+- GCS and R2: no live settings were available to this run. Each keeps its earlier
+  certificate, which it earned with Amazon's SDK.
+- Ceph RGW: no macOS build. It keeps its suite 6 certificate, which it earned with
+  Amazon's SDK.
 
 ### RustFS 1.0.4 with copy publication, 2026-11-06
 

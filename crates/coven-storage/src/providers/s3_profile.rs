@@ -165,13 +165,13 @@ const R2: CataloguedProfile = CataloguedProfile {
 // asked; §5.1's complete-byte comparison applies instead. RustFS 1.0.1 passed
 // suite 5 with versioning disabled and enabled: one conditional writer won
 // every race in both buckets. RustFS 1.0.2 passed suite 6 in both states on
-// 2026-10-28.
+// 2026-10-28, and suite 8 on 2026-12-23.
 const RUSTFS: CataloguedProfile = CataloguedProfile {
     name: S3ProfileName::RustFs,
     endpoint: None,
     settings: S3Settings { checksums: S3Checksums::Absent, request_checksums: false, ..PLAIN },
-    versioned_buckets: Certification::Passed { date: "2026-10-28", suite: 6 },
-    certification: Certification::Passed { date: "2026-10-28", suite: 6 },
+    versioned_buckets: Certification::Passed { date: "2026-12-23", suite: 8 },
+    certification: Certification::Passed { date: "2026-12-23", suite: 8 },
 };
 // SeaweedFS 4.48 failed suite 4 with versioning disabled and enabled:
 // concurrent conditional multipart completions both succeeded. Suite 5
@@ -183,8 +183,8 @@ const RUSTFS: CataloguedProfile = CataloguedProfile {
 // that publication with versioning disabled and enabled on 2026-10-15. A
 // rerun that failed later that day had raced detected settings, which
 // publish by conditional completion; with the entry's own publication suite
-// 5 passed three more times in each bucket state, and suite 6 passed it in
-// both states on 2026-10-28. See spec/storage-certification.md.
+// 5 passed three more times in each bucket state. Suite 6 passed it in both
+// states on 2026-10-28, and suite 8 on 2026-12-23. See spec/storage-certification.md.
 const SEAWEEDFS: CataloguedProfile = CataloguedProfile {
     name: S3ProfileName::SeaweedFs,
     endpoint: None,
@@ -194,8 +194,8 @@ const SEAWEEDFS: CataloguedProfile = CataloguedProfile {
         request_checksums: false,
         ..PLAIN
     },
-    versioned_buckets: Certification::Passed { date: "2026-10-28", suite: 6 },
-    certification: Certification::Passed { date: "2026-10-28", suite: 6 },
+    versioned_buckets: Certification::Passed { date: "2026-12-23", suite: 8 },
+    certification: Certification::Passed { date: "2026-12-23", suite: 8 },
 };
 
 // Ceph RGW 20.2.4 has the same detected settings as RustFS. It passed suite 5
@@ -213,14 +213,14 @@ const CEPH_RGW: CataloguedProfile = CataloguedProfile {
 
 // Versity Gateway 1.9.0 (POSIX backend) detected the plain S3 settings and
 // passed suite 5 with them, versioning disabled and enabled, on 2026-10-14;
-// on 2026-10-15 this named entry passed suite 5 in both states, and suite 6
-// on 2026-10-28. See spec/storage-certification.md.
+// on 2026-10-15 this named entry passed suite 5 in both states, suite 6 on
+// 2026-10-28 and suite 8 on 2026-12-23. See spec/storage-certification.md.
 const VERSITY_GW: CataloguedProfile = CataloguedProfile {
     name: S3ProfileName::VersityGw,
     endpoint: None,
     settings: PLAIN,
-    versioned_buckets: Certification::Passed { date: "2026-10-28", suite: 6 },
-    certification: Certification::Passed { date: "2026-10-28", suite: 6 },
+    versioned_buckets: Certification::Passed { date: "2026-12-23", suite: 8 },
+    certification: Certification::Passed { date: "2026-12-23", suite: 8 },
 };
 
 impl CataloguedProfile {
