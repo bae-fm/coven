@@ -13,8 +13,7 @@ generator reads, rewrites only its own crate's BUILD file (--crates-of). A
 file no step takes is left alone.
 
 Without --check, it changes the files in place and prints each file it
-changed, generated ones included, one path per line, for the commit hook to
-stage again. With --check, it changes nothing, prints each file it would
+changed, generated ones included, one path per line. With --check, it changes nothing, prints each file it would
 change and exits 1 when there is one.
 
 RUSTFMT, CARGO and RUSTC name the toolchain's programs (bazel/format.bzl).

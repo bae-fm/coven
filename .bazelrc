@@ -94,7 +94,7 @@ build:box --//bazel/config:bridge=linux_x86_64
 build:box --//bazel/config:rust_exec=linux
 build:box --extra_execution_platforms=//bazel/platforms:linux_x86_64
 
-# The commit hook's and landing's checks (the check convention): clippy with
+# The checks (the check convention): clippy with
 # the typed lints over every Rust target, with clippy.toml and warnings denied,
 # rustfmt over every Rust target's sources, and the tests tagged `check`. The lints read the bodies of the workspace's
 # earlier crates from their metadata, so each of those compiles writes every

@@ -14587,10 +14587,10 @@ once, on Linux, since a proof checks the same on any platform.
     against the toolchain's compiler crates and the source of the toolchain's
     clippy, and live in `tools/typed-lints`, a workspace of their own that no
     crate of coven's builds against.
-    The lints run in two builds. Bazel's check configuration (`--config=check`,
-    which the commit hook and landing run) fetches the compiler crates and
-    clippy's source, builds the driver, and runs it on each crate as an action
-    of its own (`tools/typed-lints/aspect.bzl`). CI's run of every check
+    The lints run in two builds. Bazel's check configuration (`--config=check`)
+    fetches the compiler crates and clippy's source, builds the driver, and
+    runs it on each crate as an action of its own
+    (`tools/typed-lints/aspect.bzl`). CI's run of every check
     (`scripts/check.sh`) builds with cargo: `tools/typed-lints/prepare-build.sh`
     installs the compiler crates and fetches clippy's source once per
     toolchain, and `tools/typed-lints/clippy.sh` builds the driver and runs it
@@ -14822,9 +14822,9 @@ once, on Linux, since a proof checks the same on any platform.
     item's file relative to the root of its own workspace. The list holds only what
     one platform's compile sees: an
     item that only another platform's code uses is in it. CI's run of every
-    check prints the list and fails on none of it. The commit hook runs no
-    such list: it needs a compile of every crate above the one a commit
-    changes, which takes over a minute and a half on a warm build when the
+    check prints the list and fails on none of it. Bazel's check configuration
+    builds no such list: the list needs a compile of every crate above the one
+    a commit changes, which takes over a minute and a half on a warm build when the
     commit changes `coven-foundation`.
 12. The Bazel files that `tools/bazel-build-gen` writes from the Cargo
     manifests, among them each crate's `BUILD.bazel` and the third-party crates'
@@ -14842,16 +14842,16 @@ Tests control clocks, transfer limits and request completion. Upload boundary
 tests use byte-sized payloads; races wait for observed events; interrupted
 operations are reopened until they report completion.
 
-The pre-commit hook formats the staged files with `bazel run //:format`, which
-runs rustfmt and, when a staged file is one the Bazel build files come from,
-the generator that writes them (`tools/bazel-build-gen`). It then runs `bazel
-test --config=check` over the targets the staged files reach: clippy with
-warnings denied and rustfmt's check over each of them, the docs with broken links denied (check 6),
-each crate's build without test code (check 7), the rules of F.1 to F.5
-(`//:ownership`), the advisories, licenses and bans of `deny.toml`
-(`//:deny`), and the spec's own checks. It runs no other tests: CI runs the
-tests of the check scripts, which Bazel also has as targets tagged
-`checker-test`.
+`bazel run //:format -- <file>...` runs rustfmt over the named files and, when
+one of them is a file the Bazel build files come from, the generator that writes
+them (`tools/bazel-build-gen`). `bazel test --config=check` over targets runs
+their checks: clippy with warnings denied and rustfmt's check over each Rust
+target, and the tests tagged `check`, among them the docs with broken links
+denied (check 6), each crate's build without test code (check 7), the rules of
+F.1 to F.5 (`//:ownership`), the advisories, licenses and bans of `deny.toml`
+(`//:deny`), the spec's own checks and check 12. A developer runs the checks
+that their changes reach before committing. The commit hook and a landing build
+and test nothing: CI builds and tests after a commit reaches main.
 
 A workspace that takes coven's Bazel module, as bae does, writes its own Bazel
 build files with the same generator, at the coven revision it takes. Its
