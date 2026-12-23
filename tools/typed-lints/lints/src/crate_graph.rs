@@ -82,7 +82,7 @@ impl CrateGraph {
 /// is, for their `[target.<platform>]` tables.
 struct Manifests<'a> {
     tcx: TyCtxt<'a>,
-    root: &'a Path,
+    workspace: &'a WorkspacePolicy,
     workspace_dependencies: toml::Table,
     target: String,
     cfg: Vec<Cfg>,
@@ -91,8 +91,7 @@ struct Manifests<'a> {
 
 impl<'a> Manifests<'a> {
     fn new(tcx: TyCtxt<'a>, workspace: &'a WorkspacePolicy) -> Self {
-        let root = workspace.root();
-        let workspace_dependencies = read_manifest(tcx, root)
+        let workspace_dependencies = read_manifest(tcx, workspace.root())
             .get("workspace")
             .and_then(|table| table.get("dependencies"))
             .and_then(toml::Value::as_table)
@@ -110,7 +109,7 @@ impl<'a> Manifests<'a> {
             .collect();
         Self {
             tcx,
-            root,
+            workspace,
             workspace_dependencies,
             target: tcx.sess.opts.target_triple.tuple().to_string(),
             cfg,
@@ -154,12 +153,15 @@ impl<'a> Manifests<'a> {
                     .get(name)
                     .and_then(|row| row.get("path"))
                     .and_then(toml::Value::as_str)
-                    .map(|path| self.root.join(path))
+                    .map(|path| self.workspace.root().join(path))
             } else {
                 entry.get("path").and_then(toml::Value::as_str).map(|path| package.join(path))
             };
             if let Some(path) = path {
-                found.push(canonical(self.tcx, &path));
+                let place = self.workspace.place(&path).unwrap_or_else(|error| {
+                    self.tcx.dcx().fatal(format!("typed lints: {}: {error}", path.display()))
+                });
+                found.push(place);
             }
         }
         self.dependencies.insert(package.to_path_buf(), found.clone());
@@ -177,12 +179,4 @@ fn read_manifest(tcx: TyCtxt<'_>, folder: &Path) -> toml::Table {
         .unwrap_or_else(|error| {
             tcx.dcx().fatal(format!("typed lints: {}: {error}", file.display()))
         })
-}
-
-/// `folder` with every link followed, as `WorkspacePolicy::package_folder`
-/// names a package's.
-fn canonical(tcx: TyCtxt<'_>, folder: &Path) -> PathBuf {
-    folder.canonicalize().unwrap_or_else(|error| {
-        tcx.dcx().fatal(format!("typed lints: {}: {error}", folder.display()))
-    })
 }

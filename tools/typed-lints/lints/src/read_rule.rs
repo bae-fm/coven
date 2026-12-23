@@ -186,11 +186,9 @@ shape_lints! {
 
 /// The lint's pass: the policy's read rule, when the workspace has one.
 pub(crate) enum ReadRule {
-    /// The crate is of no workspace with a policy.
-    Outside,
-    /// The workspace's policy states no read rule: the crate's compile writes
-    /// an empty record.
-    NoReadRule,
+    /// The crate's workspace has no policy, or one that states no read rule:
+    /// the crate's compile writes an empty record.
+    Unstated,
     /// The crate is checked against the workspace's read rule.
     Checked(Box<Setup>),
 }
@@ -225,11 +223,10 @@ pub(crate) struct Setup {
 
 impl ReadRule {
     pub(crate) fn new(tcx: TyCtxt<'_>, workspace: Option<&'static WorkspacePolicy>) -> Self {
-        let Some(workspace) = workspace else {
-            return Self::Outside;
-        };
-        let Some(rows) = workspace.policy.read_shapes.as_ref() else {
-            return Self::NoReadRule;
+        let Some((workspace, rows)) = workspace
+            .and_then(|workspace| Some((workspace, workspace.policy.read_shapes.as_ref()?)))
+        else {
+            return Self::Unstated;
         };
         let resolve = |row: &str, paths: &std::collections::BTreeSet<String>| {
             paths
@@ -299,8 +296,7 @@ impl<'tcx> LateLintPass<'tcx> for ReadRule {
     fn check_crate(&mut self, cx: &LateContext<'tcx>) {
         let tcx = cx.tcx;
         let setup = match self {
-            Self::Outside => return,
-            Self::NoReadRule => return records::write(tcx, &[]),
+            Self::Unstated => return records::write(tcx, &[]),
             Self::Checked(setup) => setup,
         };
         let mappers = Mappers {

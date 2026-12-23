@@ -141,10 +141,13 @@ fn own_record(
         value.as_str().map(str::to_string).ok_or_else(|| format!("names no {what}: {message}"))
     };
     let manifest = PathBuf::from(field(&message["manifest_path"], "manifest")?);
-    let manifest = manifest
+    // The manifest itself may be a link to a file elsewhere, as in Bazel's
+    // sandbox: its folder says which workspace it is in.
+    let folder = manifest.parent().unwrap_or(&manifest);
+    let folder = folder
         .canonicalize()
         .map_err(|error| format!("names the manifest {}: {error}", manifest.display()))?;
-    if !manifest.starts_with(root) {
+    if !folder.starts_with(root) {
         return Ok(None);
     }
     let crate_name = field(&message["target"]["name"], "target")?.replace('-', "_");

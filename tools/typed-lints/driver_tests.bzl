@@ -18,7 +18,6 @@ def driver_tests():
         srcs = ["driver/src/rustc.rs"],
         crate_root = "driver/src/rustc.rs",
         edition = "2024",
-        tags = ["noclippy"],
         version = "0.1.0",
     )
 
@@ -27,7 +26,6 @@ def driver_tests():
         srcs = ["driver/src/unused_pub.rs"],
         crate_root = "driver/src/unused_pub.rs",
         edition = "2024",
-        tags = ["noclippy"],
         version = "0.1.0",
         deps = [
             ":unused-pub",
@@ -93,7 +91,6 @@ def driver_tests():
                 "SYSROOT": "$(RUST_SYSROOT_SHORT)",
             },
             size = "small",
-            tags = ["noclippy"],
             target_compatible_with = ["@platforms//os:linux"],
             toolchains = [_TOOLCHAIN],
             deps = [

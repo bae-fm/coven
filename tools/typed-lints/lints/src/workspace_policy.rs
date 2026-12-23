@@ -15,7 +15,7 @@
 //! once it has expanded the crate's macros, before any other lint pass runs.
 
 use std::cell::RefCell;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::sync::Mutex;
 
 use clippy_utils::is_in_test_function;
@@ -77,7 +77,10 @@ pub(crate) struct WorkspacePolicy {
     file: PathBuf,
     /// The workspace's root, with every link in it followed.
     root: PathBuf,
-    /// The folder of the crate's package, the same way.
+    /// The root as the compile may name it: as `CARGO_MANIFEST_DIR` gives it,
+    /// and with every link followed.
+    root_names: [PathBuf; 2],
+    /// The folder of the crate's package, below `root`.
     package: PathBuf,
     /// The folder the compile runs in, which a relative source file's name
     /// starts from.
@@ -108,15 +111,15 @@ pub(crate) fn read() -> PolicyRead {
         return Ok(None);
     }
     let policy = Policy::read(root).map_err(|error| error.to_string())?;
-    let canonical = |folder: &Path| {
-        folder.canonicalize().map_err(|error| format!("{}: {error}", folder.display()))
-    };
     let working_folder =
         std::env::current_dir().map_err(|error| format!("the current folder: {error}"))?;
+    let canonical = root.canonicalize().map_err(|error| format!("{}: {error}", root.display()))?;
+    let in_package = package.strip_prefix(root).expect("the root is above the package");
     Ok(Some(WorkspacePolicy {
         policy,
-        root: canonical(root)?,
-        package: canonical(&package)?,
+        package: canonical.join(in_package),
+        root_names: [without_dots(&working_folder.join(root)), canonical.clone()],
+        root: canonical,
         working_folder,
         file,
         package_name: std::env::var("CARGO_PKG_NAME").ok(),
@@ -167,6 +170,21 @@ fn inside(root: &Path, file: &Path) -> bool {
     file.starts_with(root) && !file.starts_with(root.join("external"))
 }
 
+/// `path` with each `.` left out and each `..` taken with the part before it.
+fn without_dots(path: &Path) -> PathBuf {
+    let mut plain = PathBuf::new();
+    for part in path.components() {
+        match part {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                plain.pop();
+            }
+            _ => plain.push(part),
+        }
+    }
+    plain
+}
+
 /// Whether the `Cargo.toml` in `folder` has the table `table`.
 fn declares(folder: &Path, table: &str) -> bool {
     std::fs::read_to_string(folder.join("Cargo.toml"))
@@ -184,8 +202,8 @@ impl WorkspacePolicy {
         self.relative(&file)
     }
 
-    /// `file`, a path with every link followed, relative to the workspace's
-    /// root as the policy names files.
+    /// `file`, a path as `place` gives it, relative to the workspace's root as
+    /// the policy names files.
     fn relative(&self, file: &Path) -> Option<String> {
         let relative = file.strip_prefix(&self.root).ok()?;
         Some(
@@ -220,7 +238,7 @@ impl WorkspacePolicy {
         self.root.join(path).is_file()
     }
 
-    /// The source file `span` is written in, with every link followed: none
+    /// The source file `span` is written in, as `place` gives it: none
     /// for code no file holds, such as what a procedural macro writes from
     /// nothing it was given. A source file the compile read that can't be
     /// found again stops the compile.
@@ -247,11 +265,30 @@ impl WorkspacePolicy {
                 .or_insert_with_key(|(_, name)| self.remapped_on_disk(tcx, file, name))
                 .clone();
         };
-        let absolute = if local.is_absolute() { local } else { self.working_folder.join(local) };
-        let canonical = absolute.canonicalize().unwrap_or_else(|error| {
-            tcx.dcx().fatal(format!("typed lints: {}: {error}", absolute.display()))
+        let place = self.place(&local).unwrap_or_else(|error| {
+            tcx.dcx().fatal(format!("typed lints: {}: {error}", local.display()))
         });
-        Some(canonical)
+        Some(place)
+    }
+
+    /// Where the file or folder at `path` is, to compare with the workspace's
+    /// root and with other places. A path that the compile gives below the
+    /// root is below the root: Bazel gives a compile a folder of links to the
+    /// files it reads, and what a link leads to is outside that folder. In
+    /// another path, the links of the folders above the file are followed.
+    /// None there is an error.
+    pub(crate) fn place(&self, path: &Path) -> std::io::Result<PathBuf> {
+        let absolute = without_dots(&self.working_folder.join(path));
+        absolute.metadata()?;
+        for name in &self.root_names {
+            if let Ok(below) = absolute.strip_prefix(name) {
+                return Ok(self.root.join(below));
+            }
+        }
+        match (absolute.parent(), absolute.file_name()) {
+            (Some(folder), Some(name)) => Ok(folder.canonicalize()?.join(name)),
+            _ => absolute.canonicalize(),
+        }
     }
 
     /// The file at `name`, the path another crate's compile remapped
@@ -268,13 +305,13 @@ impl WorkspacePolicy {
         let fatal = |error: std::io::Error| -> ! {
             tcx.dcx().fatal(format!("typed lints: {}: {error}", candidate.display()))
         };
-        let canonical = match candidate.canonicalize() {
-            Ok(canonical) => canonical,
+        let place = match self.place(&candidate) {
+            Ok(place) => place,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => return None,
             Err(error) => fatal(error),
         };
-        let text = std::fs::read_to_string(&canonical).unwrap_or_else(|error| fatal(error));
-        file.src_hash.matches(&text).then_some(canonical)
+        let text = std::fs::read_to_string(&place).unwrap_or_else(|error| fatal(error));
+        file.src_hash.matches(&text).then_some(place)
     }
 
     /// Whether the source file `span` is written in is inside the workspace:
@@ -291,7 +328,7 @@ impl WorkspacePolicy {
     }
 
     /// The folder of the package that holds the source file `span` is
-    /// written in, with every link followed: the nearest folder above the
+    /// written in, as `place` gives it: the nearest folder above the
     /// file, inside the workspace, whose `Cargo.toml` has a `[package]`
     /// table.
     pub(crate) fn package_folder(&self, tcx: TyCtxt<'_>, span: Span) -> Option<PathBuf> {
