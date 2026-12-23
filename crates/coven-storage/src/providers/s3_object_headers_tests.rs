@@ -32,7 +32,12 @@ fn googles_generation_markers_and_hash_are_read_under_its_settings_alone() {
     assert_eq!(google.version.as_deref(), Some("12"));
     assert_eq!(google.upload_marker.as_deref(), Some("u"));
     assert_eq!(google.revision_marker.as_deref(), Some("r"));
-    assert_eq!(google.checksums, [(ChecksumAlgorithm::Crc32c, "AAAAAA==".to_owned())]);
+    let crc32c = StatedChecksum {
+        header: "x-goog-hash",
+        algorithm: ChecksumAlgorithm::Crc32c,
+        value: "AAAAAA==".into(),
+    };
+    assert_eq!(google.checksums, [crc32c]);
     assert_eq!(google.checksum_scope.as_deref(), Some("FULL_OBJECT"));
 
     let plain = read(&profile::PLAIN, &stated);
@@ -51,6 +56,19 @@ fn a_checksum_without_its_scope_is_left_out_where_the_service_states_none() {
     assert!(r2.native.checksum && r2.native.unstated_scope);
     let scoped = [stated[0], ("x-amz-checksum-type", "FULL_OBJECT")];
     let r2 = read(&settings(S3ProfileName::R2), &scoped);
-    assert_eq!(r2.checksums, [(ChecksumAlgorithm::Sha256, "digest".to_owned())]);
+    let sha256 = StatedChecksum {
+        header: "x-amz-checksum-sha256",
+        algorithm: ChecksumAlgorithm::Sha256,
+        value: "digest".into(),
+    };
+    assert_eq!(r2.checksums, [sha256]);
     assert!(!r2.native.unstated_scope);
+}
+
+/// The location's settings say which header states a version, so another one
+/// never stands in for it.
+#[test]
+fn a_version_id_is_never_read_as_a_generation() {
+    let google = read(&settings(S3ProfileName::Gcs), &[("x-amz-version-id", "other")]);
+    assert_eq!(google.version, None);
 }

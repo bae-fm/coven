@@ -76,13 +76,24 @@ const COPY: CopyObject<'_> = CopyObject {
 };
 
 /// GCS refuses a POST or PUT without `Content-Length` with HTTP 411, and an
-/// empty body gives the HTTP library nothing to state. A DELETE states none.
+/// empty body gives the HTTP library nothing to state.
+fn assert_zero_length(head: &str) {
+    assert!(head.contains("\r\ncontent-length: 0\r\n"), "{head}");
+}
+
 #[tokio::test]
-async fn an_empty_post_or_put_states_its_zero_length() {
+async fn an_empty_post_states_its_zero_length() {
     let create = CreateMultipartUpload { key: "a", markers: Markers::default() };
-    for head in [head_sent(profile::PLAIN, &create).await, head_sent(profile::PLAIN, &COPY).await] {
-        assert!(head.contains("\r\ncontent-length: 0\r\n"), "{head}");
-    }
+    assert_zero_length(&head_sent(profile::PLAIN, &create).await);
+}
+
+#[tokio::test]
+async fn an_empty_put_states_its_zero_length() {
+    assert_zero_length(&head_sent(profile::PLAIN, &COPY).await);
+}
+
+#[tokio::test]
+async fn a_delete_states_no_length() {
     let head = head_sent(profile::PLAIN, &DeleteObject { key: "a" }).await;
     assert!(!head.contains("content-length"), "{head}");
 }
@@ -265,16 +276,41 @@ async fn a_failed_request_is_sent_once() {
 
 /// S3 can begin a copy's reply with status 200 and find only then that the
 /// copy failed.
+async fn an_error_document_with_status_200_is(body: &'static str, failure: StorageFailure) {
+    let (server, _) = counted(200, body).await;
+    let storage = profile_provider(&server.url, profile::PLAIN);
+    let error = storage.provider().client.send(&COPY, None).await.unwrap_err();
+    assert_eq!(error.failure(), failure);
+    assert!(error.retryable());
+}
+
+coven_foundation::test_cases! {
+    tokio::test;
+    an_error_document_with_status_200_is;
+    slow_down_with_status_200_is_a_rate_limit("<Error><Code>SlowDown</Code></Error>", StorageFailure::RateLimited);
+    an_internal_error_with_status_200_is_a_network_failure("<Error><Code>InternalError</Code></Error>", StorageFailure::Network);
+}
+
+/// The ETag a service states comes back as a replacement's condition.
 #[tokio::test]
-async fn an_error_document_with_status_200_is_a_refusal() {
-    for (body, failure) in [
-        ("<Error><Code>SlowDown</Code></Error>", StorageFailure::RateLimited),
-        ("<Error><Code>InternalError</Code></Error>", StorageFailure::Network),
-    ] {
-        let (server, _) = counted(200, body).await;
-        let storage = profile_provider(&server.url, profile::PLAIN);
-        let error = storage.provider().client.send(&COPY, None).await.unwrap_err();
-        assert_eq!(error.failure(), failure);
-        assert!(error.retryable());
-    }
+async fn a_header_outside_ascii_is_refused_before_it_is_signed() {
+    let client = client(([127, 0, 0, 1], 1).into(), profile::PLAIN, epoch());
+    let sent = ByteProgress::unread();
+    let put = PutObject { condition: Some(("if-match", "\u{e9}")), ..put(b"data", &sent) };
+    let error = client.send(&put, None).await.unwrap_err();
+    assert_eq!(error.failure(), StorageFailure::InvalidConfiguration);
+    assert!(error.to_string().contains("if-match"), "{error}");
+}
+
+/// coven refuses the reply by its headers, so its body is unread, not empty.
+#[tokio::test]
+async fn a_get_refused_by_its_headers_keeps_a_reply_without_its_body() {
+    let (server, _) = counted(200, "object").await;
+    let storage = profile_provider(&server.url, profile::PLAIN);
+    let get = GetObject { key: "object", range: None, checksums: false };
+    let error = storage.provider().client.get(&get).await.err().unwrap();
+    assert_eq!(error.failure(), StorageFailure::Protocol);
+    let refused = std::error::Error::source(&error).unwrap();
+    let reply: &ProviderResponse = refused.source().unwrap().downcast_ref().unwrap();
+    assert_eq!((reply.status(), reply.body()), (200, None));
 }

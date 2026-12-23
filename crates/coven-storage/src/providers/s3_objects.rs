@@ -10,7 +10,7 @@
 
 use super::client::Operation;
 use super::object_headers::ObjectHeaders;
-use super::reply::{root, xml, ReplyError};
+use super::reply::{root, whole, xml, ReplyError};
 use super::request::{Request, RequestError};
 use crate::providers::http::ProviderResponse;
 use crate::{ByteProgress, ByteRange, S3Settings};
@@ -136,7 +136,7 @@ impl Operation for CopyObject<'_> {
     /// A success can come without a body, as in the SDK. A body that isn't a
     /// copy's result, such as a proxy's page, is an error.
     fn read(&self, reply: &ProviderResponse, _: &S3Settings) -> Result<(), ReplyError> {
-        if reply.body().is_empty() {
+        if whole(reply)?.is_empty() {
             return Ok(());
         }
         root(&xml(reply)?, "CopyObjectResult").map(drop)

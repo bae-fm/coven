@@ -194,7 +194,7 @@ async fn a_second_refusal_is_clock_skew_with_the_provider_cause_and_the_same_key
     assert_eq!(error::native_code(&error), Some("RequestTimeTooSkewed"));
     let cause = std::error::Error::source(&error).unwrap().source().unwrap();
     let reply = cause.downcast_ref::<crate::providers::http::ProviderResponse>().unwrap();
-    assert_eq!(reply.body(), SKEWED.as_bytes());
+    assert_eq!(reply.body().unwrap(), SKEWED.as_bytes());
     let seen = f.remote.lock().unwrap().seen.clone();
     assert_eq!(seen.len(), 2, "one retry");
     // The device clock was at fault, not the key: both attempts used the same one.

@@ -32,9 +32,14 @@ pub(super) enum ReplyError {
     BrokeOff(#[source] crate::providers::error_text::WithCauses<reqwest::Error>),
 }
 
+/// The reply's body, which must have arrived whole.
+pub(super) fn whole(reply: &ProviderResponse) -> Result<&[u8], ReplyError> {
+    reply.body().ok_or(ReplyError::Omitted("body"))
+}
+
 /// The reply's body as XML.
 pub(super) fn xml(reply: &ProviderResponse) -> Result<Document<'_>, ReplyError> {
-    let Ok(text) = std::str::from_utf8(reply.body()) else {
+    let Ok(text) = std::str::from_utf8(whole(reply)?) else {
         return Err(ReplyError::NotText);
     };
     Document::parse(text).map_err(|error| ReplyError::NotXml(error.pos()))
@@ -123,7 +128,7 @@ pub(super) fn header_date(
 /// The error a reply states. S3 answers HEAD without a body, so a bodyless
 /// 404 has the code its status means.
 pub(super) fn error_code(reply: &ProviderResponse) -> Result<Option<String>, ReplyError> {
-    if reply.body().is_empty() {
+    if whole(reply)?.is_empty() {
         return Ok((reply.status() == 404).then(|| "NotFound".to_owned()));
     }
     let document = xml(reply)?;
@@ -133,7 +138,7 @@ pub(super) fn error_code(reply: &ProviderResponse) -> Result<Option<String>, Rep
 /// Whether a reply of status 200 is an error document. S3 can begin replying
 /// before a copy or a completion ends, and find only then that it failed.
 pub(super) fn is_error(reply: &ProviderResponse) -> bool {
-    !reply.body().is_empty()
+    reply.body().is_some_and(|body| !body.is_empty())
         && xml(reply).is_ok_and(|document| document.root_element().has_tag_name("Error"))
 }
 

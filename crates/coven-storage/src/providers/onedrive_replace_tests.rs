@@ -230,7 +230,10 @@ async fn replacement_refusals_keep_native_causes_and_cancel_without_retrying() {
         let StorageError::Provider { source, .. } = error else { panic!("native cause discarded") };
         let native = source.downcast_ref::<http::ProviderResponse>().unwrap();
         assert_eq!(native.status(), status);
-        assert_eq!(serde_json::from_slice::<Value>(native.body()).unwrap()["error"]["code"], code);
+        assert_eq!(
+            serde_json::from_slice::<Value>(native.body().unwrap()).unwrap()["error"]["code"],
+            code
+        );
         assert_eq!(*requests.lock().unwrap(), [Method::PUT, Method::DELETE]);
         assert_eq!(storage.read(&path).await.unwrap(), b"original");
         assert!(state.lock().unwrap().replacements.is_empty());
@@ -421,7 +424,7 @@ async fn replies_that_do_not_acknowledge_the_sent_bytes_are_protocol_errors() {
         };
         let native = source.downcast_ref::<http::ProviderResponse>().unwrap();
         assert_eq!(native.status(), status);
-        assert_eq!(serde_json::from_slice::<Value>(native.body()).unwrap(), reply);
+        assert_eq!(serde_json::from_slice::<Value>(native.body().unwrap()).unwrap(), reply);
         assert_eq!(storage.read(&floor).await.unwrap(), b"original");
         let state = state.lock().unwrap();
         assert_eq!(
@@ -471,7 +474,7 @@ async fn a_write_after_session_creation_refuses_completion_and_keeps_its_bytes()
         let native = source.downcast_ref::<http::ProviderResponse>().unwrap();
         assert_eq!(native.status(), 404);
         assert_eq!(
-            serde_json::from_slice::<Value>(native.body()).unwrap()["error"]["code"],
+            serde_json::from_slice::<Value>(native.body().unwrap()).unwrap()["error"]["code"],
             "itemNotFound"
         );
         assert_eq!(storage.read(&path).await.unwrap(), b"newer");

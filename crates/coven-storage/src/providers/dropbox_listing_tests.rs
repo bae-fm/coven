@@ -270,7 +270,7 @@ async fn failed_continuation_is_not_an_empty_folder_or_partial_success() {
         let StorageError::Provider { source, .. } = error else { panic!("native cause missing") };
         let original = source.downcast_ref::<http::ProviderResponse>().unwrap();
         assert_eq!(original.status(), status);
-        assert_eq!(serde_json::from_slice::<Value>(original.body()).unwrap(), body);
+        assert_eq!(serde_json::from_slice::<Value>(original.body().unwrap()).unwrap(), body);
         let listed = storage.list(&prefix).await.unwrap();
         assert_eq!(listed.len(), 1);
         assert_eq!(listed[0].path, path);

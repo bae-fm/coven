@@ -827,7 +827,11 @@ async fn missing_namespace_and_revoked_membership_keep_the_native_cause() {
                 panic!("native error lost")
             };
             assert_eq!(
-                native.downcast_ref::<crate::providers::ProviderResponse>().unwrap().body(),
+                native
+                    .downcast_ref::<crate::providers::ProviderResponse>()
+                    .unwrap()
+                    .body()
+                    .unwrap(),
                 source.as_bytes()
             );
         }

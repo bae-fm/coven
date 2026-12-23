@@ -295,7 +295,7 @@ async fn token_errors_retain_the_original_response_during_sign_in_and_refresh() 
                 assert_eq!(original.status(), status);
                 assert_eq!(original.headers()["retry-after"], "37");
                 assert_eq!(original.headers()["x-request-id"], "secret-request-id");
-                assert_eq!(original.body(), body.as_bytes());
+                assert_eq!(original.body().unwrap(), body.as_bytes());
             }
             let requests = std::mem::take(&mut state.lock().unwrap().requests);
             assert_eq!(requests.len(), 2);
@@ -536,7 +536,10 @@ async fn token_parsing_preserves_each_provider_refresh_policy() {
     };
     assert_eq!(provider, CloudProvider::Dropbox);
     assert_eq!(failure, StorageFailure::Authentication);
-    assert_eq!(source.downcast_ref::<http::ProviderResponse>().unwrap().body(), body.as_bytes());
+    assert_eq!(
+        source.downcast_ref::<http::ProviderResponse>().unwrap().body().unwrap(),
+        body.as_bytes()
+    );
     assert!(state
         .lock()
         .unwrap()

@@ -256,7 +256,8 @@ pub(crate) fn transport(provider: CloudProvider, error: reqwest::Error) -> Stora
 pub struct ProviderResponse {
     status: u16,
     headers: reqwest::header::HeaderMap,
-    body: SecretBytes,
+    /// None when the whole body never arrived.
+    body: Option<SecretBytes>,
 }
 impl ProviderResponse {
     /// The HTTP status returned by the provider.
@@ -270,7 +271,20 @@ impl ProviderResponse {
     }
     /// A response carrying `headers`, as a native adapter or fixture saw it.
     pub(crate) fn new(status: u16, headers: reqwest::header::HeaderMap, body: Vec<u8>) -> Self {
-        Self { status, headers, body: SecretBytes::new(body) }
+        Self { status, headers, body: Some(SecretBytes::new(body)) }
+    }
+    /// A response whose body coven did not read, or did not get whole.
+    pub(crate) fn unread(status: u16, headers: reqwest::header::HeaderMap) -> Self {
+        Self { status, headers, body: None }
+    }
+    /// This response, kept as one that breaks the provider's protocol.
+    pub(crate) fn invalid(&self, provider: CloudProvider) -> StorageError {
+        let body = self.body().map(|body| SecretBytes::new(body.to_vec()));
+        StorageError::Provider {
+            provider,
+            failure: StorageFailure::Protocol,
+            source: Box::new(Self { status: self.status, headers: self.headers.clone(), body }),
+        }
     }
     /// A `status` response, asking for `retry_after` seconds of
     /// `Retry-After` when given, classified as `failure`, as the in-memory
@@ -314,17 +328,19 @@ impl ProviderResponse {
     pub(crate) fn into_error(self, provider: CloudProvider) -> StorageError {
         StorageError::Provider {
             provider,
-            failure: classify(provider, self.status, self.body()),
+            // A body that never arrived names no failure, as an empty one does.
+            failure: classify(provider, self.status, self.body().unwrap_or_default()),
             source: Box::new(self),
         }
     }
     /// Inspect the original provider response explicitly at the app boundary.
-    pub fn body(&self) -> &[u8] {
-        self.body.as_bytes()
+    /// None when its whole body never arrived, or coven did not read it.
+    pub fn body(&self) -> Option<&[u8]> {
+        self.body.as_ref().map(SecretBytes::as_bytes)
     }
     /// The body as JSON, when it is JSON.
     pub(crate) fn json(&self) -> Option<Value> {
-        serde_json::from_slice(self.body()).ok()
+        serde_json::from_slice(self.body()?).ok()
     }
 }
 

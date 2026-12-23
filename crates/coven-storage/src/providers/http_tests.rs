@@ -162,7 +162,7 @@ async fn network_errors_are_distinct_and_response_bodies_do_not_print() {
     let source = ProviderResponse {
         status: 403,
         headers: reqwest::header::HeaderMap::new(),
-        body: SecretBytes::new(b"secret echoed by provider".to_vec()),
+        body: Some(SecretBytes::new(b"secret echoed by provider".to_vec())),
     };
     assert!(!format!("{source:?} {source}").contains("secret"));
 }
@@ -434,7 +434,7 @@ async fn dropbox_native_classification_preserves_provider_wait_and_cause() {
         assert_eq!(response.status(), status);
         assert_eq!(response.headers()["retry-after"], "86400");
         assert_eq!(response.headers()["x-dropbox-request-id"], "secret-request-id");
-        assert_eq!(response.body(), body.as_bytes());
+        assert_eq!(response.body().unwrap(), body.as_bytes());
     }
 }
 
@@ -462,7 +462,7 @@ async fn malformed_success_keeps_the_original_response() {
     let StorageError::Provider { source, .. } = error else { panic!("native response discarded") };
     let response = source.downcast_ref::<ProviderResponse>().unwrap();
     assert_eq!(response.status(), 200);
-    assert_eq!(response.body(), b"not-json credential-echo");
+    assert_eq!(response.body().unwrap(), b"not-json credential-echo");
 }
 
 #[tokio::test]
@@ -488,7 +488,7 @@ async fn throttling_retains_headers_without_printing_them() {
         let response = source.downcast_ref::<ProviderResponse>().unwrap();
         assert_eq!(response.headers()["retry-after"], "37");
         assert_eq!(response.headers()["x-request-id"], "secret-request-id");
-        assert_eq!(response.body(), b"secret-native-cause");
+        assert_eq!(response.body().unwrap(), b"secret-native-cause");
     }
 }
 

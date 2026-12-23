@@ -244,7 +244,8 @@ fn compare(publication: &str, trial: u64, observed: &Observed) -> Verdict {
     let etag_equal = reply.etag.as_deref() == Some(head.etag.as_str());
     let reply_version = version(reply.version.as_deref());
     let version_equal = reply_version == version(head.version.as_deref());
-    let head_checksums = (head.checksum_scope.clone(), head.checksums.clone());
+    let stated = head.checksums.iter().map(|stated| (stated.algorithm, stated.value.clone()));
+    let head_checksums = (head.checksum_scope.clone(), stated.collect());
     let checksum_equal = reply.checksums == head_checksums;
     // The copy carries the temporary's markers: the session marker that
     // settles a lost reply, and the revision a floor without a native version

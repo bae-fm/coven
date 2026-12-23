@@ -84,13 +84,18 @@ pub(crate) fn response_retry_after(
     source: &(dyn std::error::Error + 'static),
 ) -> Option<RetryAfter> {
     let reply = &response(source)?.reply;
-    let milliseconds = reply
-        .headers()
-        .get("x-amz-retry-after")
-        .and_then(|value| value.to_str().ok()?.trim().parse().ok());
-    match milliseconds {
-        Some(milliseconds) => Some(RetryAfter::Wait(Duration::from_millis(milliseconds))),
-        None => reply.retry_after(CloudProvider::S3),
+    let standard = reply.retry_after(CloudProvider::S3);
+    let Some(value) = reply.headers().get("x-amz-retry-after") else {
+        return standard;
+    };
+    match value.to_str().map(|value| value.trim().parse()) {
+        Ok(Ok(milliseconds)) => Some(RetryAfter::Wait(Duration::from_millis(milliseconds))),
+        _ => {
+            // Without the value: a reply can echo credentials.
+            tracing::warn!("S3 asked for a wait in x-amz-retry-after that can't be read");
+            // The service still asked for a wait.
+            standard.or(Some(RetryAfter::NoTimeBasis))
+        }
     }
 }
 

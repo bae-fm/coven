@@ -248,12 +248,7 @@ fn upload_lookup(
                 Some(offset) if offset > confirmed && offset <= total => {
                     Ok(UploadLookup::Offset { confirmed: offset, cause: error })
                 }
-                _ => Err(http::invalid_response(
-                    PROVIDER,
-                    response.status(),
-                    response.headers().clone(),
-                    response.body().to_vec(),
-                )),
+                _ => Err(response.invalid(PROVIDER)),
             }
         }
         _ => Err(error),

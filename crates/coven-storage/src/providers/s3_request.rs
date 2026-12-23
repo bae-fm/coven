@@ -104,10 +104,12 @@ impl Request {
         Ok(self.query("uploadId", id))
     }
 
-    /// Set a header, by its lowercase name.
+    /// Set a header, by its lowercase name. The signature covers a header as
+    /// text, so a value outside ASCII is refused too.
     pub(super) fn header(mut self, name: &'static str, value: &str) -> Result<Self, RequestError> {
-        let Ok(value) = HeaderValue::from_str(value) else {
-            return Err(RequestError::Header(name));
+        let value = match HeaderValue::from_str(value) {
+            Ok(value) if value.to_str().is_ok() => value,
+            _ => return Err(RequestError::Header(name)),
         };
         self.headers.insert(HeaderName::from_static(name), value);
         Ok(self)

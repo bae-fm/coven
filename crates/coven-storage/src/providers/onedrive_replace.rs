@@ -135,14 +135,7 @@ async fn acknowledged(
 ) -> Result<(), StorageError> {
     let (value, receipt) =
         http::json_response(PROVIDER, response).await.map_err(replacement_error)?;
-    let invalid = || {
-        http::invalid_response(
-            PROVIDER,
-            receipt.status(),
-            receipt.headers().clone(),
-            receipt.body().to_vec(),
-        )
-    };
+    let invalid = || receipt.invalid(PROVIDER);
     let accepted = if end < total {
         receipt.status() == 202
             && upload::next_offset(&value["nextExpectedRanges"], end, total, invalid)? == end

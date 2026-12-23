@@ -1,4 +1,5 @@
 //! S3's ETag, replacement revision and checksum are separate facts.
+use super::object_headers::StatedChecksum;
 use super::ObjectHeaders;
 use crate::*;
 use coven_crypto::ChecksumAlgorithm;
@@ -66,8 +67,8 @@ fn checksum(
         ChecksumAlgorithm::Sha1,
     ]
     .into_iter()
-    .find_map(|wanted| object.checksums.iter().find(|(algorithm, _)| *algorithm == wanted));
-    let Some((algorithm, value)) = value else {
+    .find_map(|wanted| object.checksums.iter().find(|stated| stated.algorithm == wanted));
+    let Some(StatedChecksum { algorithm, value, .. }) = value else {
         return Ok(None);
     };
     let value = value.clone();

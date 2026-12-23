@@ -6280,8 +6280,10 @@ impl ProviderResponse {
     pub fn status(&self) -> u16;
     /// Inspect native headers explicitly, including Retry-After.
     pub fn headers(&self) -> &reqwest::header::HeaderMap;
-    /// Inspect the unmodified response body explicitly.
-    pub fn body(&self) -> &[u8];
+    /// Inspect the unmodified response body explicitly. `None` when the whole
+    /// body never arrived, or coven refused the response by its headers and
+    /// did not read it.
+    pub fn body(&self) -> Option<&[u8]>;
 }
 
 /// A provider or S3 settings check refused the location (E5).

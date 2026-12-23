@@ -40,7 +40,7 @@ impl SigningClock {
         if reply.status() != 403 {
             return false;
         }
-        if !reply.body().is_empty() {
+        if reply.body().is_some_and(|body| !body.is_empty()) {
             return error_code(reply)
                 .is_ok_and(|code| code.as_deref() == Some("RequestTimeTooSkewed"));
         }

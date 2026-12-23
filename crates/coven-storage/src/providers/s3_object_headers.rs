@@ -10,7 +10,7 @@
 //! without its scope are read as the location's settings say.
 
 use super::reply::{header, header_date, required_header, stated, ReplyError};
-use crate::{S3Checksums, S3ResponseHeaders, S3Settings};
+use crate::{S3Checksums, S3ResponseHeaders, S3Revision, S3Settings};
 use coven_crypto::ChecksumAlgorithm;
 use coven_format::value::StorageTime;
 use http::HeaderMap;
@@ -38,11 +38,19 @@ pub(super) struct ObjectHeaders {
     pub(super) upload_marker: Option<String>,
     /// The `coven-revision` marker the object was written with.
     pub(super) revision_marker: Option<String>,
-    /// Each checksum, encoded as the service states it, in `CHECKSUMS` order.
-    pub(super) checksums: Vec<(ChecksumAlgorithm, String)>,
+    /// In `CHECKSUMS` order.
+    pub(super) checksums: Vec<StatedChecksum>,
     /// What the checksums cover: `FULL_OBJECT` or `COMPOSITE`.
     pub(super) checksum_scope: Option<String>,
     pub(super) native: NativeHeaders,
+}
+
+/// A checksum as the service encoded it, and the header that states it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct StatedChecksum {
+    pub(super) header: &'static str,
+    pub(super) algorithm: ChecksumAlgorithm,
+    pub(super) value: String,
 }
 
 /// Which headers the service itself sent, however coven's settings read them:
@@ -68,13 +76,15 @@ impl ObjectHeaders {
         if checksum_scope.is_some() || settings.checksums != S3Checksums::UnstatedIgnored {
             for (name, algorithm) in CHECKSUMS {
                 if let Some(value) = header(headers, name)? {
-                    checksums.push((algorithm, stated(Some(value), name)?.to_owned()));
+                    let value = stated(Some(value), name)?.to_owned();
+                    checksums.push(StatedChecksum { header: name, algorithm, value });
                 }
             }
         }
         if google {
-            if let Some(crc32c) = google_crc32c(headers)? {
-                checksums = vec![(ChecksumAlgorithm::Crc32c, crc32c)];
+            if let Some(value) = google_crc32c(headers)? {
+                let algorithm = ChecksumAlgorithm::Crc32c;
+                checksums = vec![StatedChecksum { header: "x-goog-hash", algorithm, value }];
                 checksum_scope = Some("FULL_OBJECT".to_owned());
             }
         }
@@ -94,7 +104,11 @@ impl ObjectHeaders {
             length,
             last_modified: header_date(headers, "last-modified")?,
             etag: required_header(headers, "etag")?.to_owned(),
-            version: either("x-goog-generation", "x-amz-version-id")?,
+            version: match settings.revision {
+                S3Revision::Generation => header(headers, "x-goog-generation")?,
+                S3Revision::ETag => header(headers, "x-amz-version-id")?,
+            }
+            .map(str::to_owned),
             content_range: header(headers, "content-range")?.map(str::to_owned),
             upload_marker: either("x-goog-meta-coven-upload", "x-amz-meta-coven-upload")?,
             revision_marker: either("x-goog-meta-coven-revision", "x-amz-meta-coven-revision")?,

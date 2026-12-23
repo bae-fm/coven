@@ -13,7 +13,7 @@
 //! one attempt's steps is kept, and the configurable runtime around them is
 //! left out.
 
-use super::body::S3Body;
+use super::body::{Check, S3Body};
 use super::clock::SigningClock;
 use super::endpoint::Endpoint;
 use super::error;
@@ -160,16 +160,16 @@ impl S3Client {
         get: &GetObject<'_>,
     ) -> Result<(ObjectHeaders, S3Body), StorageError> {
         let response = self.exchange(&get.request()?, None, None).await?;
-        match ObjectHeaders::read(response.headers(), &self.settings) {
-            Ok(headers) => {
-                let body = S3Body::new(response, &headers, get.checksums);
-                Ok((headers, body))
-            }
+        let read = ObjectHeaders::read(response.headers(), &self.settings).and_then(|headers| {
+            let check = if get.checksums { Check::of(&headers)? } else { None };
+            Ok((headers, check))
+        });
+        match read {
+            Ok((headers, check)) => Ok((headers, S3Body::new(response, check))),
             Err(unread) => {
-                let reply = ProviderResponse::new(
+                let reply = ProviderResponse::unread(
                     response.status().as_u16(),
                     response.headers().clone(),
-                    Vec::new(),
                 );
                 Err(error::failed(reply, StorageFailure::Protocol, unread))
             }
@@ -210,7 +210,7 @@ impl S3Client {
             let reply = match response.bytes().await {
                 Ok(body) => ProviderResponse::new(status, headers, body.into()),
                 Err(broken) => {
-                    let reply = ProviderResponse::new(status, headers, Vec::new());
+                    let reply = ProviderResponse::unread(status, headers);
                     let broken = ReplyError::BrokeOff(WithCauses(origin_only(broken)));
                     let failure = error::status_answer(status).unwrap_or(StorageFailure::Network);
                     return Err(error::failed(reply, failure, broken));
@@ -249,7 +249,8 @@ impl S3Client {
             let headers = headers
                 .iter()
                 .map(|(name, value)| {
-                    (name.as_str(), value.to_str().expect("a request's header is made from text"))
+                    let value = value.to_str().expect("Request::header takes ASCII text alone");
+                    (name.as_str(), value)
                 })
                 .collect();
             sign_s3_request(

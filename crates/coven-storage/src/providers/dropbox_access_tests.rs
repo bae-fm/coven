@@ -372,7 +372,7 @@ async fn asynchronous_removal_keeps_the_native_failure_and_previous_access() {
         };
         let response = source.downcast_ref::<http::ProviderResponse>().unwrap();
         assert_eq!(response.status(), 200);
-        assert_eq!(serde_json::from_slice::<Value>(response.body()).unwrap(), body);
+        assert_eq!(serde_json::from_slice::<Value>(response.body().unwrap()).unwrap(), body);
         assert!(state.lock().unwrap().members.contains_key("member"));
     }
 }

@@ -9,7 +9,8 @@
 //! aws-sdk-s3 1.152.0 (`src/http_response_checksum.rs`). Changed for coven:
 //! the check runs as the bytes are read.
 
-use super::object_headers::ObjectHeaders;
+use super::object_headers::{ObjectHeaders, StatedChecksum};
+use super::reply::ReplyError;
 use crate::providers::http_body::HttpBody;
 use crate::{CloudProvider, ObjectBody, StorageError, StorageFailure};
 use base64::Engine as _;
@@ -21,7 +22,8 @@ pub(super) struct S3Body {
     check: Option<Check>,
 }
 
-struct Check {
+/// The check of a body against the checksum its reply stated.
+pub(super) struct Check {
     algorithm: ChecksumAlgorithm,
     hasher: ChecksumHasher,
     stated: Vec<u8>,
@@ -35,29 +37,35 @@ pub(super) struct ChecksumMismatch {
 }
 
 impl Check {
-    /// The check of a body whose reply stated `headers`. A multipart object's
-    /// checksum of its parts' checksums, such as `Bz9m8A==-3`, isn't base64,
-    /// and no body can be checked against it.
-    fn of(headers: &ObjectHeaders) -> Option<Self> {
-        let (algorithm, stated) = headers.checksums.first()?;
-        let algorithm = *algorithm;
-        let Ok(stated) = base64::engine::general_purpose::STANDARD.decode(stated) else {
-            tracing::debug!(?algorithm, "S3 stated a checksum that covers no whole body");
-            return None;
+    /// The check of a body whose reply stated `headers`, when they state a
+    /// checksum that a body has.
+    pub(super) fn of(headers: &ObjectHeaders) -> Result<Option<Self>, ReplyError> {
+        let Some(StatedChecksum { header, algorithm, value }) = headers.checksums.first() else {
+            return Ok(None);
         };
-        Some(Self { algorithm, hasher: ChecksumHasher::new(algorithm), stated })
+        let algorithm = *algorithm;
+        if is_of_parts(value) {
+            tracing::debug!(?algorithm, value, "S3 stated a checksum that covers no whole body");
+            return Ok(None);
+        }
+        let Ok(stated) = base64::engine::general_purpose::STANDARD.decode(value) else {
+            return Err(ReplyError::Malformed(header));
+        };
+        Ok(Some(Self { algorithm, hasher: ChecksumHasher::new(algorithm), stated }))
     }
 }
 
+/// Whether `checksum` is a multipart object's: the checksum of its parts'
+/// checksums and their count, such as `Bz9m8A==-3`. No body has it.
+fn is_of_parts(checksum: &str) -> bool {
+    checksum.rsplit_once('-').is_some_and(|(_, count)| {
+        !count.is_empty() && count.bytes().all(|digit| digit.is_ascii_digit())
+    })
+}
+
 impl S3Body {
-    /// The body of `response`, whose headers read as `headers`; checked when
-    /// the request asked for checksums.
-    pub(super) fn new(
-        response: reqwest::Response,
-        headers: &ObjectHeaders,
-        checksums: bool,
-    ) -> Self {
-        let check = if checksums { Check::of(headers) } else { None };
+    /// The body of `response`, checked by `check` once it has ended.
+    pub(super) fn new(response: reqwest::Response, check: Option<Check>) -> Self {
         Self { body: HttpBody::new(CloudProvider::S3, response), check }
     }
 

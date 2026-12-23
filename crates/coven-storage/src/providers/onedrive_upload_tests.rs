@@ -365,7 +365,7 @@ async fn copy_monitor_refusal_retains_its_response_and_deletes_the_temporary() {
     let StorageError::Provider { source, .. } = error else { panic!("native failure discarded") };
     let response = source.downcast_ref::<http::ProviderResponse>().unwrap();
     assert_eq!(response.status(), 200);
-    assert_eq!(serde_json::from_slice::<Value>(response.body()).unwrap(), failure);
+    assert_eq!(serde_json::from_slice::<Value>(response.body().unwrap()).unwrap(), failure);
     assert!(!state.lock().unwrap().files.contains_key(&temporary_path(&upload)));
 }
 

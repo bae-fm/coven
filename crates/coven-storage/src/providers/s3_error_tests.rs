@@ -41,7 +41,9 @@ async fn timeout_and_storage_full_responses_preserve_their_classification_and_ca
         assert_eq!(native_code(&error), Some(code));
         let native = native_reply(&error);
         assert_eq!(native.status(), status);
-        assert!(String::from_utf8_lossy(native.body()).contains(&message("credential-echo")));
+        assert!(
+            String::from_utf8_lossy(native.body().unwrap()).contains(&message("credential-echo"))
+        );
         assert!(!format!("{error:?} {error}").contains("credential-echo"));
         assert!(error.to_string().contains(&format!("HTTP {status} ({code})")));
         actual.push((code, status, error.failure(), error.retryable()));
@@ -79,7 +81,7 @@ async fn archived_object_is_a_refusal_with_its_native_archive_state() {
     assert_eq!(error.failure(), StorageFailure::Refused);
     assert!(!error.retryable());
     assert_eq!(native_code(&error), Some("InvalidObjectState"));
-    let native = String::from_utf8_lossy(native_reply(&error).body()).into_owned();
+    let native = String::from_utf8_lossy(native_reply(&error).body().unwrap()).into_owned();
     assert!(native.contains("<StorageClass>DEEP_ARCHIVE</StorageClass>"));
     assert!(native.contains(&message("credential-echo")));
     assert!(!format!("{error:?} {error}").contains("credential-echo"));
@@ -98,7 +100,7 @@ async fn malformed_replies_are_protocol_failures_with_the_original_bytes() {
         assert!(error.to_string().contains("the reply is not XML"), "{error}");
         let native = native_reply(&error);
         assert_eq!(native.status(), status);
-        assert_eq!(native.body(), body.as_bytes());
+        assert_eq!(native.body().unwrap(), body.as_bytes());
         assert!(!format!("{error:?} {error}").contains("credential-echo"));
     }
 }
@@ -134,7 +136,7 @@ async fn statuses_that_answer_by_themselves_classify_whatever_their_body() {
             assert!(error.answered(), "status {status} is the provider's answer");
             let native = native_reply(&error);
             assert_eq!(native.status(), status);
-            assert_eq!(native.body(), body.as_bytes());
+            assert_eq!(native.body().unwrap(), body.as_bytes());
             assert!(error.to_string().contains(&format!("HTTP {status}")));
             assert!(!format!("{error:?} {error}").contains("credential-echo"));
         }
@@ -143,77 +145,90 @@ async fn statuses_that_answer_by_themselves_classify_whatever_their_body() {
 
 /// The codes the SDK retries as throttling or as transient, whatever status
 /// they come with, and its transient statuses.
-#[tokio::test]
-async fn what_the_sdk_retries_is_retryable() {
-    use StorageFailure::{Network, RateLimited};
-    let throttled = [
-        "Throttling",
-        "ThrottlingException",
-        "ThrottledException",
-        "RequestThrottledException",
-        "TooManyRequestsException",
-        "ProvisionedThroughputExceededException",
-        "TransactionInProgressException",
-        "RequestLimitExceeded",
-        "BandwidthLimitExceeded",
-        "LimitExceededException",
-        "RequestThrottled",
-        "SlowDown",
-        "PriorRequestNotComplete",
-        "EC2ThrottledException",
-    ];
-    let transient = ["RequestTimeout", "RequestTimeoutException", "InternalError"];
-    let state = Arc::new(Mutex::new(Remote::default()));
-    let server = TestServer::new(Router::new().fallback(endpoint).with_state(state.clone())).await;
-    let storage = provider(&server.url);
-    let codes = throttled.map(|code| (code, 400, RateLimited)).into_iter();
-    let codes = codes.chain(transient.map(|code| (code, 400, Network)));
-    for (code, status, failure) in
-        codes.chain([500, 502, 503, 504].map(|status| ("Unknown", status, Network)))
-    {
-        state.lock().unwrap().forced_error = Some((code, status));
-        let error = storage.list(&ObjectPrefix::all(STORE_ID)).await.unwrap_err();
-        assert_eq!(error.failure(), failure, "{code} {status}");
-        assert!(error.retryable());
-    }
+async fn what_the_sdk_retries_is_retryable(
+    code: &'static str,
+    status: u16,
+    failure: StorageFailure,
+) {
+    let body = format!("<Error><Code>{code}</Code></Error>");
+    let server = TestServer::new(Router::new().fallback(move || {
+        let body = body.clone();
+        async move { response(status, body) }
+    }))
+    .await;
+    let error = provider(&server.url).list(&ObjectPrefix::all(STORE_ID)).await.unwrap_err();
+    assert_eq!(native_code(&error), Some(code));
+    assert_eq!(error.failure(), failure);
+    assert!(error.retryable());
+}
+
+coven_foundation::test_cases! {
+    tokio::test;
+    what_the_sdk_retries_is_retryable;
+    throttling_is_retried_as_a_rate_limit("Throttling", 400, StorageFailure::RateLimited);
+    throttling_exception_is_retried_as_a_rate_limit("ThrottlingException", 400, StorageFailure::RateLimited);
+    throttled_exception_is_retried_as_a_rate_limit("ThrottledException", 400, StorageFailure::RateLimited);
+    request_throttled_exception_is_retried_as_a_rate_limit("RequestThrottledException", 400, StorageFailure::RateLimited);
+    too_many_requests_exception_is_retried_as_a_rate_limit("TooManyRequestsException", 400, StorageFailure::RateLimited);
+    provisioned_throughput_exceeded_exception_is_retried_as_a_rate_limit("ProvisionedThroughputExceededException", 400, StorageFailure::RateLimited);
+    transaction_in_progress_exception_is_retried_as_a_rate_limit("TransactionInProgressException", 400, StorageFailure::RateLimited);
+    request_limit_exceeded_is_retried_as_a_rate_limit("RequestLimitExceeded", 400, StorageFailure::RateLimited);
+    bandwidth_limit_exceeded_is_retried_as_a_rate_limit("BandwidthLimitExceeded", 400, StorageFailure::RateLimited);
+    limit_exceeded_exception_is_retried_as_a_rate_limit("LimitExceededException", 400, StorageFailure::RateLimited);
+    request_throttled_is_retried_as_a_rate_limit("RequestThrottled", 400, StorageFailure::RateLimited);
+    slow_down_is_retried_as_a_rate_limit("SlowDown", 400, StorageFailure::RateLimited);
+    prior_request_not_complete_is_retried_as_a_rate_limit("PriorRequestNotComplete", 400, StorageFailure::RateLimited);
+    ec2_throttled_exception_is_retried_as_a_rate_limit("EC2ThrottledException", 400, StorageFailure::RateLimited);
+    request_timeout_is_retried_as_a_network_failure("RequestTimeout", 400, StorageFailure::Network);
+    request_timeout_exception_is_retried_as_a_network_failure("RequestTimeoutException", 400, StorageFailure::Network);
+    internal_error_is_retried_as_a_network_failure("InternalError", 400, StorageFailure::Network);
+    status_500_is_retried_as_a_network_failure("Unknown", 500, StorageFailure::Network);
+    status_502_is_retried_as_a_network_failure("Unknown", 502, StorageFailure::Network);
+    status_503_is_retried_as_a_network_failure("Unknown", 503, StorageFailure::Network);
+    status_504_is_retried_as_a_network_failure("Unknown", 504, StorageFailure::Network);
 }
 
 /// A reply cut off as it arrives is a network failure when S3 accepted the
 /// request, and says what its status says when S3 refused it.
-#[tokio::test]
-async fn a_reply_that_breaks_off_is_retried_unless_its_status_answers() {
+async fn a_reply_that_breaks_off_is(status: &str, failure: StorageFailure) {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
-    for (status, failure) in [
-        ("200 OK", StorageFailure::Network),
-        ("400 Bad Request", StorageFailure::Network),
-        ("429 Too Many Requests", StorageFailure::RateLimited),
-    ] {
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let storage = provider(&format!("http://{}", listener.local_addr().unwrap()));
-        let server = async {
-            let (mut socket, _) = listener.accept().await.unwrap();
-            assert!(socket.read(&mut [0; 4096]).await.unwrap() > 0);
-            let reply = format!("HTTP/1.1 {status}\r\nContent-Length: 100\r\n\r\n<Error>");
-            socket.write_all(reply.as_bytes()).await.unwrap();
-        };
-        let prefix = ObjectPrefix::all(STORE_ID);
-        let (listed, ()) = tokio::join!(storage.list(&prefix), server);
-        let error = listed.unwrap_err();
-        assert_eq!(error.failure(), failure, "{status}");
-        assert!(error.retryable());
-    }
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let storage = provider(&format!("http://{}", listener.local_addr().unwrap()));
+    let server = async {
+        let (mut socket, _) = listener.accept().await.unwrap();
+        assert!(socket.read(&mut [0; 4096]).await.unwrap() > 0);
+        let reply = format!("HTTP/1.1 {status}\r\nContent-Length: 100\r\n\r\n<Error>");
+        socket.write_all(reply.as_bytes()).await.unwrap();
+    };
+    let prefix = ObjectPrefix::all(STORE_ID);
+    let (listed, ()) = tokio::join!(storage.list(&prefix), server);
+    let error = listed.unwrap_err();
+    assert_eq!(error.failure(), failure);
+    assert!(error.retryable());
 }
 
-#[tokio::test]
-async fn a_request_that_cannot_be_sent_is_invalid_configuration() {
+coven_foundation::test_cases! {
+    tokio::test;
+    a_reply_that_breaks_off_is;
+    an_accepted_reply_that_breaks_off_is_a_network_failure("200 OK", StorageFailure::Network);
+    a_refusal_that_breaks_off_is_a_network_failure("400 Bad Request", StorageFailure::Network);
+    a_rate_limit_that_breaks_off_is_a_rate_limit("429 Too Many Requests", StorageFailure::RateLimited);
+}
+
+async fn a_key_that_cannot_be_sent_is_invalid_configuration(key: &str) {
     // Nothing listens there: a request sent would be a network failure.
     let storage = provider("http://127.0.0.1:1");
-    for key in ["", "a/../b"] {
-        let error = storage.provider().delete_key(key).await.unwrap_err();
-        assert_eq!(error.failure(), StorageFailure::InvalidConfiguration, "{key:?}");
-        assert!(!error.retryable());
-        assert!(!error.answered());
-    }
+    let error = storage.provider().delete_key(key).await.unwrap_err();
+    assert_eq!(error.failure(), StorageFailure::InvalidConfiguration);
+    assert!(!error.retryable());
+    assert!(!error.answered());
+}
+
+coven_foundation::test_cases! {
+    tokio::test;
+    a_key_that_cannot_be_sent_is_invalid_configuration;
+    an_empty_key_is_invalid_configuration("");
+    a_key_with_a_dot_segment_is_invalid_configuration("a/../b");
 }
 
 /// A certificate the device does not trust fails the request with a message
@@ -272,22 +287,32 @@ V4v28lxXMbvcumLUsAVR7KitlWWJjYnPGyjRNczgJ9xX079d84mq3eyw
 -----END PRIVATE KEY-----
 ";
 
-/// The SDK reads Amazon's own header, in milliseconds, before the standard one.
-#[tokio::test]
-async fn amazons_wait_in_milliseconds_comes_first() {
-    use crate::RetryAfter;
-    use std::time::Duration;
-    for (milliseconds, expected) in [("1500", 1500), ("soon", 37_000)] {
-        let server = TestServer::new(Router::new().fallback(move || async move {
-            let mut reply = response(503, "<Error><Code>SlowDown</Code></Error>");
-            reply.headers_mut().insert("x-amz-retry-after", milliseconds.parse().unwrap());
-            reply.headers_mut().insert("retry-after", "37".parse().unwrap());
-            reply
-        }))
-        .await;
-        let error = provider(&server.url).list(&ObjectPrefix::all(STORE_ID)).await.unwrap_err();
-        assert_eq!(error.retry_after(), Some(RetryAfter::Wait(Duration::from_millis(expected))));
-    }
+/// The wait coven reads from a reply with these two headers.
+async fn a_requested_wait_is_read(
+    milliseconds: &'static str,
+    standard: Option<&'static str>,
+    expected: crate::RetryAfter,
+) {
+    let server = TestServer::new(Router::new().fallback(move || async move {
+        let mut reply = response(503, "<Error><Code>SlowDown</Code></Error>");
+        reply.headers_mut().insert("x-amz-retry-after", milliseconds.parse().unwrap());
+        if let Some(standard) = standard {
+            reply.headers_mut().insert("retry-after", standard.parse().unwrap());
+        }
+        reply
+    }))
+    .await;
+    let error = provider(&server.url).list(&ObjectPrefix::all(STORE_ID)).await.unwrap_err();
+    assert_eq!(error.retry_after(), Some(expected));
+}
+
+// The SDK reads Amazon's own header, in milliseconds.
+coven_foundation::test_cases! {
+    tokio::test;
+    a_requested_wait_is_read;
+    amazons_wait_in_milliseconds_comes_first("1500", Some("37"), crate::RetryAfter::Wait(std::time::Duration::from_millis(1500)));
+    an_unreadable_wait_leaves_the_standard_one("soon", Some("37"), crate::RetryAfter::Wait(std::time::Duration::from_secs(37)));
+    an_unreadable_wait_alone_is_a_wait_of_unknown_length("soon", None, crate::RetryAfter::NoTimeBasis);
 }
 
 #[tokio::test]

@@ -601,7 +601,8 @@ async fn malformed_missing_ranges_keep_the_response_and_recorded_progress() {
         let response = source.downcast_ref::<http::ProviderResponse>().unwrap();
         assert_eq!(response.status(), 200);
         assert_eq!(
-            serde_json::from_slice::<Value>(response.body()).unwrap()["nextExpectedRanges"],
+            serde_json::from_slice::<Value>(response.body().unwrap()).unwrap()
+                ["nextExpectedRanges"],
             ranges
         );
         assert_eq!(upload.confirmed_bytes(), 5);
@@ -831,7 +832,7 @@ async fn permission_failures_reach_every_object_and_upload_caller() {
             StorageError::Provider { source, .. } => {
                 let response = source.downcast_ref::<http::ProviderResponse>().unwrap();
                 assert_eq!(response.status(), 403);
-                assert_eq!(response.body(), b"native-refusal");
+                assert_eq!(response.body().unwrap(), b"native-refusal");
             }
             StorageError::Cleanup { operation, cleanup } => {
                 native_refusal(operation);

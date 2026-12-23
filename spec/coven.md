@@ -1949,7 +1949,8 @@ Coven uses the SDK's list, so it retries the failures that Amazon's client does.
   `ServiceUnavailable`, `RequestTimeout` and `RequestTimeoutException`. So is a
   reply that breaks off before its end, unless its status already says more.
 - **The wait S3 asks for** is in `x-amz-retry-after`, in milliseconds, or else in
-  `Retry-After`.
+  `Retry-After`. When a service sends the first with a value coven can't read, and
+  no `Retry-After`, coven waits the longest ordinary delay, five minutes.
 
 The schedule below decides when each is sent again. Coven's S3 client sends a
 request once, except for the one retry that corrects a skewed clock (§20.7).

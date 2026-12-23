@@ -24,7 +24,8 @@ pub enum RetryAfter {
     /// Delay-seconds, or an HTTP-date measured against the response's own
     /// `Date`, so a skewed device clock cannot shorten it.
     Wait(Duration),
-    /// An HTTP-date the response gives no usable `Date` to measure against.
+    /// A wait that can't be read, or an HTTP-date the response gives no usable
+    /// `Date` to measure against.
     NoTimeBasis,
 }
 
