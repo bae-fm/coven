@@ -1368,13 +1368,18 @@ class Package:
         if not links:
             return []
         alias = link_alias(self.lib)
+        # write_file starts no command, so a build has no step to repeat for
+        # each platform that links the crate. `newline` gives each platform
+        # the same file: the default ends a line for Windows with CR LF.
+        self.load("@bazel_skylib//rules:write_file.bzl", "write_file")
         rules = [
             rule(
-                "genrule",
+                "write_file",
                 [
                     ("name", '"link_root"'),
-                    ("outs", '["link.rs"]'),
-                    ("cmd", json.dumps(f"echo 'pub use {alias}::*;' > $@")),
+                    ("out", '"link.rs"'),
+                    ("content", json.dumps([f"pub use {alias}::*;", ""])),
+                    ("newline", '"unix"'),
                 ],
             )
         ]

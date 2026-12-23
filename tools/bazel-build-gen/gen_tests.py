@@ -20,8 +20,9 @@ def write_crate(directory, name, manifest):
     )
 
 
-class LinkCpuCountTest(unittest.TestCase):
-    def test_link_targets_select_cpu_count(self):
+class LinkTargetsTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
         with tempfile.TemporaryDirectory() as temporary:
             workspace = Path(temporary)
             write_crate(workspace / "bridge", "bridge", '\n[lib]\ncrate-type = ["rlib", "staticlib", "cdylib"]\n')
@@ -40,27 +41,45 @@ class LinkCpuCountTest(unittest.TestCase):
                 env=env,
                 check=True,
             )
+            cls.build = (workspace / "bridge/BUILD.bazel").read_text()
 
-            build = (workspace / "bridge/BUILD.bazel").read_text()
-            properties = (
-                'exec_properties = select({\n'
-                '        "//release:optimized_thin_lto": {"cpu_count": "4"},\n'
-                '        "//conditions:default": {},\n'
-                '    }),'
-            )
-            for kind in ("rust_static_library", "rust_shared_library"):
-                target = build.split(f"\n{kind}(\n", 1)[1].split("\n)\n", 1)[0]
-                self.assertIn(properties, target)
-            # A binary's cores are for its compile: its link keeps one.
-            binary = build.split("\nrust_binary(\n", 1)[1].split("\n)\n", 1)[0]
-            self.assertIn(
-                'exec_properties = select({\n'
-                '        "//release:optimized": {"cpu_count": "8", "cpp_link.cpu_count": "1"},\n'
-                '        "//conditions:default": {},\n'
-                '    }),',
-                binary,
-            )
-            self.assertEqual(build.count("exec_properties"), 3)
+    def test_link_targets_select_cpu_count(self):
+        properties = (
+            'exec_properties = select({\n'
+            '        "//release:optimized_thin_lto": {"cpu_count": "4"},\n'
+            '        "//conditions:default": {},\n'
+            '    }),'
+        )
+        for kind in ("rust_static_library", "rust_shared_library"):
+            target = self.build.split(f"\n{kind}(\n", 1)[1].split("\n)\n", 1)[0]
+            self.assertIn(properties, target)
+        # A binary's cores are for its compile: its link keeps one.
+        binary = self.build.split("\nrust_binary(\n", 1)[1].split("\n)\n", 1)[0]
+        self.assertIn(
+            'exec_properties = select({\n'
+            '        "//release:optimized": {"cpu_count": "8", "cpp_link.cpu_count": "1"},\n'
+            '        "//conditions:default": {},\n'
+            '    }),',
+            binary,
+        )
+        self.assertEqual(self.build.count("exec_properties"), 3)
+
+    def test_link_source_is_written_with_no_command(self):
+        # A command would run once for each platform that links the crate,
+        # the same each time.
+        self.assertNotIn("genrule(", self.build)
+        self.assertIn('load("@bazel_skylib//rules:write_file.bzl", "write_file")', self.build)
+        self.assertIn(
+            '''
+write_file(
+    name = "link_root",
+    out = "link.rs",
+    content = ["pub use bridge_rlib::*;", ""],
+    newline = "unix",
+)
+''',
+            self.build,
+        )
 
 
 class BuildToolDependenciesTest(unittest.TestCase):
