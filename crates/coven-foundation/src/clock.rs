@@ -187,22 +187,34 @@ fn boot_time() -> Duration {
 #[cfg(any(test, feature = "test-utils"))]
 pub const HANG_GUARD: Duration = Duration::from_secs(300);
 
-/// How long a test process runs before its hang report prints. Bazel ends a
-/// test target at the time limit of its `size`, a minute for the smallest, so
-/// the report of what the process was waiting on prints before Bazel ends it.
+/// How long nothing a test process records may move before its hang report
+/// prints. Bazel ends a test target at the time limit of its `size`, a minute
+/// for the smallest, and the report prints within twice this of the last
+/// move.
 #[cfg(any(test, feature = "test-utils"))]
-pub const HANG_REPORT: Duration = Duration::from_secs(45);
+pub const HANG_REPORT: Duration = Duration::from_secs(20);
 
 /// `future`'s output, or `None` once `HANG_GUARD` of real time passes
 /// first: a test waiting on the system fails instead of hanging, whatever
-/// clock the store under it reads.
+/// clock the store under it reads. The process's hang report names the wait
+/// by the caller's line, and prints in the test's own output as the guard
+/// ends it.
 #[cfg(any(test, feature = "test-utils"))]
-pub async fn within<F: Future>(future: F) -> Option<F::Output> {
-    tokio::time::timeout(HANG_GUARD, future).await.ok()
+#[track_caller]
+pub fn within<F: Future>(future: F) -> impl Future<Output = Option<F::Output>> {
+    let at = std::panic::Location::caller();
+    async move {
+        let _wait = crate::task::TestWait::begin(at);
+        let output = tokio::time::timeout(HANG_GUARD, future).await.ok();
+        if output.is_none() {
+            eprintln!("{}", crate::task::hang_report());
+        }
+        output
+    }
 }
 
-/// Block this thread for `HANG_REPORT` of real time: what a test process's
-/// hang report waits out before it prints.
+/// Block this thread for `HANG_REPORT` of real time: how long a test
+/// process's hang report watches for a move.
 #[cfg(any(test, feature = "test-utils"))]
 pub fn wait_out_hang_report() {
     std::thread::sleep(HANG_REPORT);

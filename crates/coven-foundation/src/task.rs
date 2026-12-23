@@ -32,6 +32,35 @@ pub fn operation_step(name: &'static str) {
     let _ = name;
 }
 
+/// Run `work` in its caller's task, named `operation` in a test's hang report
+/// until it ends. Nothing more outside tests.
+pub async fn named<F: Future>(operation: &'static str, work: F) -> F::Output {
+    #[cfg(any(test, feature = "test-utils"))]
+    let _flight = in_flight::Flight::begin(operation, in_flight::State::Named);
+    #[cfg(not(any(test, feature = "test-utils")))]
+    let _ = operation;
+    work.await
+}
+
+/// A test's wait at `at`, in its hang report until this drops.
+#[cfg(any(test, feature = "test-utils"))]
+pub(crate) struct TestWait {
+    _flight: in_flight::Flight,
+}
+
+#[cfg(any(test, feature = "test-utils"))]
+impl TestWait {
+    pub(crate) fn begin(at: &'static std::panic::Location<'static>) -> Self {
+        Self { _flight: in_flight::Flight::begin("a test's wait", in_flight::State::Waiting(at)) }
+    }
+}
+
+/// What the process's operations and tests' waits are doing now.
+#[cfg(any(test, feature = "test-utils"))]
+pub(crate) fn hang_report() -> String {
+    in_flight::report()
+}
+
 /// Why work apart from its caller gave no result.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum TaskFailed {
@@ -353,10 +382,12 @@ fn spawn_completing_boxed<T: Send + 'static, E: CarriesBug + Send + 'static>(
     let heard = bugs.clone();
     #[cfg(any(test, feature = "test-utils"))]
     let flight = in_flight::Flight::begin(operation, in_flight::State::Task);
+    #[cfg(any(test, feature = "test-utils"))]
+    let working = flight.clone();
     tokio::spawn(async move {
         let answer = caught(operation, work).await;
         #[cfg(any(test, feature = "test-utils"))]
-        drop(flight);
+        working.answered();
         if let Err(unheard) = done.send(answer) {
             report_unheard(heard.as_ref(), &unheard);
         }
@@ -368,6 +399,8 @@ fn spawn_completing_boxed<T: Send + 'static, E: CarriesBug + Send + 'static>(
         bugs,
         unread: report_unheard::<T, E>,
         completion,
+        #[cfg(any(test, feature = "test-utils"))]
+        _flight: flight,
     }
 }
 
@@ -398,12 +431,14 @@ fn blocking_completing_boxed<T: Send + 'static, E: CarriesBug + Send + 'static>(
     // answers unless the pool dropped it unstarted.
     #[cfg(any(test, feature = "test-utils"))]
     let flight = in_flight::Flight::begin(operation, in_flight::State::Queued);
+    #[cfg(any(test, feature = "test-utils"))]
+    let working = flight.clone();
     tokio::task::spawn_blocking(move || {
         #[cfg(any(test, feature = "test-utils"))]
-        flight.started();
+        working.started();
         let answer = caught_sync(operation, work);
         #[cfg(any(test, feature = "test-utils"))]
-        drop(flight);
+        working.answered();
         if let Err(unheard) = done.send(answer) {
             report_unheard(heard.as_ref(), &unheard);
         }
@@ -414,6 +449,8 @@ fn blocking_completing_boxed<T: Send + 'static, E: CarriesBug + Send + 'static>(
         bugs,
         unread: report_unheard::<T, E>,
         completion,
+        #[cfg(any(test, feature = "test-utils"))]
+        _flight: flight,
     }
 }
 
@@ -442,6 +479,10 @@ pub struct CompletingTask<T> {
     /// Hands `bugs` the bug of an answer no one read.
     unread: fn(&dyn BugSink, &Result<T, Bug>),
     completion: tokio::sync::oneshot::Receiver<Result<T, Bug>>,
+    /// Keeps the work in a test's hang report until its caller has the
+    /// answer.
+    #[cfg(any(test, feature = "test-utils"))]
+    _flight: in_flight::Flight,
 }
 
 impl<T> std::fmt::Debug for CompletingTask<T> {

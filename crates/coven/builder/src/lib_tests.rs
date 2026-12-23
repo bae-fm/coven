@@ -1,5 +1,4 @@
 use crate::*;
-use coven_foundation::clock::HANG_GUARD;
 use coven_foundation::files::StoreDirAccess;
 use coven_foundation::id_source::SequentialIds;
 use coven_storage::ObjectPath;
@@ -152,8 +151,8 @@ async fn a_network_converges_from_seed(seed: u64) {
         network.assert_moved_only_by_the_test();
         network.close().await;
     });
-    match tokio::time::timeout(HANG_GUARD, task).await {
-        Ok(Ok(())) => {}
+    match coven_foundation::clock::within(task).await {
+        Some(Ok(())) => {}
         result => panic!("convergence seed {seed}: {result:?}"),
     }
 }

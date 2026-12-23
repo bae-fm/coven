@@ -312,7 +312,8 @@ async fn the_hang_report_names_running_operations_and_the_latest_to_finish() {
     let during = in_flight::report();
     assert!(
         during.contains(
-            "hold the report test's thread: running on the blocking pool, at: waiting for the test's release"
+            "hold the report test's thread: running on the blocking pool, at: waiting for the \
+             test's release (begun on "
         ),
         "{during}"
     );
@@ -326,4 +327,38 @@ async fn the_hang_report_names_running_operations_and_the_latest_to_finish() {
     assert!(!after.contains("hold the report test's thread: running"), "{after}");
     assert!(after.contains("hold the report test's thread\n"), "{after}");
     assert!(after.contains("finish the report test's task"), "{after}");
+}
+
+/// Work that finished while nothing polls its caller stays in the report
+/// until the caller takes its answer.
+#[tokio::test]
+async fn the_hang_report_shows_an_answer_its_caller_has_not_taken() {
+    let bugs: BugSinkRef = std::sync::Arc::new(LoggedBugs);
+    let work = spawn_completing("answer the untaken test", bugs, async { Ok::<_, Bug>(()) });
+    // The runtime has one thread, so the work runs to its end before this
+    // test goes on.
+    tokio::task::yield_now().await;
+    let untaken = "answer the untaken test: finished, its answer not yet taken by its caller";
+    let before = in_flight::report();
+    assert!(before.contains(untaken), "{before}");
+    work.await.unwrap().unwrap();
+    let after = in_flight::report();
+    assert!(!after.contains(untaken), "{after}");
+}
+
+/// A test's wait shows by its line, and work named inside its caller's task
+/// by its name, each until it ends.
+#[tokio::test]
+async fn the_hang_report_names_a_test_s_wait_by_its_line_and_the_work_it_waits_on() {
+    let work = named("the named work of the report test", std::future::pending::<()>());
+    let (line, wait) = (line!(), crate::clock::within(work));
+    let mut wait = Box::pin(wait);
+    assert!(futures_lite::future::poll_once(&mut wait).await.is_none());
+    let waiting = format!("a test's wait: waiting at {}:{line}:", file!());
+    let named = "the named work of the report test: running in its caller's task";
+    let during = in_flight::report();
+    assert!(during.contains(&waiting) && during.contains(named), "{during}");
+    drop(wait);
+    let after = in_flight::report();
+    assert!(!after.contains(&waiting) && !after.contains(named), "{after}");
 }

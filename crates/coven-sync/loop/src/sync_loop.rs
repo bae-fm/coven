@@ -306,7 +306,7 @@ async fn moving_pass(
     codes: &coven_sync_keys::RestoreCodes,
 ) -> (Result<Option<coven_sync_base::PendingRecord>, SyncError>, Result<(), DbError>) {
     let mut moves = sync.state.pass_begins();
-    let passing = pass(sync, codes);
+    let passing = coven_foundation::task::named("a sync pass", pass(sync, codes));
     tokio::pin!(passing);
     let mut written = Ok(());
     loop {

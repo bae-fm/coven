@@ -308,8 +308,9 @@ impl Network {
     pub async fn pass(&self, index: usize) {
         let handle = &self.devices[index].handle;
         self.move_clock(Duration::from_secs(1));
-        match handle.retry_now().await.unwrap().await {
-            RetryOutcome::Synced { .. } => {}
+        let answer = handle.retry_now().await.unwrap();
+        match coven_foundation::clock::within(answer).await {
+            Some(RetryOutcome::Synced { .. }) => {}
             outcome => panic!("device {index}: {outcome:?}"),
         }
     }

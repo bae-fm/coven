@@ -3,16 +3,22 @@
 //! A test that stops making progress prints nothing but Bazel's timeout.
 //! Every blocking or task-run operation coven starts goes through
 //! `blocking_completing` or `spawn_completing`, so these record each one by
-//! name while it runs, and the last few that finished. A thread started at
-//! the first operation prints both once, `HANG_REPORT` after it, which is
-//! before Bazel ends the test: an operation still running then is the
-//! stuck one (its state says whether the pool ever started it), and none
-//! running means the test waits on an event in its own async code.
+//! name until its caller has its answer, with the test it began in and the
+//! last few that finished. `named` records work that runs inside its
+//! caller's task, and `clock::within` each wait of a test, by its line.
+//!
+//! The report prints once nothing recorded has moved for `HANG_REPORT`, and
+//! as a wait of `clock::within` reaches its guard. An operation still
+//! running then is the stuck one (its state says whether the pool ever
+//! started it), one answered whose caller hasn't taken the answer names a
+//! caller nothing polls, and waits alone mean the event they wait for is
+//! never sent.
 
 use crate::locks::lock_unpoisoned;
 use std::cell::Cell;
 use std::collections::BTreeMap;
-use std::sync::{Mutex, Once};
+use std::panic::Location;
+use std::sync::{Arc, Mutex, Once};
 
 /// How many finished operations the report keeps.
 const RECENT: usize = 8;
@@ -25,12 +31,29 @@ pub(crate) enum State {
     Running,
     /// A task on the runtime, polled until it finishes.
     Task,
+    /// Work inside its caller's task, polled as that task is.
+    Named,
+    /// Finished, its answer not yet taken by the caller.
+    Answered,
+    /// A test's wait, at this line of it.
+    Waiting(&'static Location<'static>),
+}
+
+/// An operation or wait not yet over.
+struct Entry {
+    operation: &'static str,
+    state: State,
+    /// The step a blocking operation last named.
+    step: Option<&'static str>,
+    /// The thread it began on, which the test harness names for its test.
+    began_on: Option<String>,
 }
 
 struct Flights {
     next: u64,
-    /// Each running operation's name, state and the step it last named.
-    running: BTreeMap<u64, (&'static str, State, Option<&'static str>)>,
+    /// How many times an entry began, changed or ended.
+    moves: u64,
+    unfinished: BTreeMap<u64, Entry>,
     /// The latest finished operations, oldest first, by their number.
     recent: Vec<(u64, &'static str)>,
 }
@@ -44,71 +67,103 @@ thread_local! {
 /// so a hang report says where inside it the operation waits.
 pub(crate) fn step(name: &'static str) {
     let Some(id) = RUNNING_HERE.with(Cell::get) else { return };
-    with_flights(|flights| {
-        if let Some(entry) = flights.running.get_mut(&id) {
-            entry.2 = Some(name);
-        }
-    });
+    change(id, |entry| entry.step = Some(name));
 }
 
 static FLIGHTS: Mutex<Option<Flights>> = Mutex::new(None);
-static WATCHDOG: Once = Once::new();
 
 fn with_flights<R>(use_it: impl FnOnce(&mut Flights) -> R) -> R {
     let mut slot = lock_unpoisoned(&FLIGHTS);
     use_it(slot.get_or_insert_with(|| Flights {
         next: 0,
-        running: BTreeMap::new(),
+        moves: 0,
+        unfinished: BTreeMap::new(),
         recent: Vec::new(),
     }))
 }
 
-/// One operation in the record while it lives; dropping it, as the
-/// operation ends or its runtime drops it, moves it to the recent ones.
-pub(crate) struct Flight(u64);
+fn change(id: u64, change: impl FnOnce(&mut Entry)) {
+    with_flights(|flights| {
+        flights.moves += 1;
+        if let Some(entry) = flights.unfinished.get_mut(&id) {
+            change(entry);
+        }
+    });
+}
+
+/// Print the report each time nothing recorded moves for a whole
+/// `HANG_REPORT`, once until something moves again. The process's own
+/// standard error gets it: the harness captures what `eprintln!` writes on a
+/// thread a test started, and shows it only if that test fails.
+fn watch() {
+    use std::io::Write;
+    let mut reported = None;
+    loop {
+        let before = with_flights(|flights| flights.moves);
+        crate::clock::wait_out_hang_report();
+        if with_flights(|flights| flights.moves) == before && reported != Some(before) {
+            reported = Some(before);
+            #[expect(
+                clippy::let_underscore_must_use,
+                reason = "a process with no standard error has nowhere to report"
+            )]
+            let _ = writeln!(std::io::stderr(), "{}", report());
+        }
+    }
+}
+
+/// One operation or wait in the record. Its clones share it: it moves to the
+/// recent ones once the last of them drops, as the work has ended, or its
+/// runtime dropped it, and its caller has the answer or stopped waiting.
+#[derive(Clone)]
+pub(crate) struct Flight(Arc<Recorded>);
+
+struct Recorded(u64);
 
 impl Flight {
     pub(crate) fn begin(operation: &'static str, state: State) -> Self {
+        static WATCHDOG: Once = Once::new();
         WATCHDOG.call_once(|| {
             // A process that cannot start the thread simply reports nothing.
             #[expect(
                 clippy::let_underscore_must_use,
                 reason = "the report is a courtesy of a test process"
             )]
-            let _ = std::thread::Builder::new().name("coven hang report".into()).spawn(|| {
-                crate::clock::wait_out_hang_report();
-                eprintln!("{}", report());
-            });
+            let _ = std::thread::Builder::new().name("coven hang report".into()).spawn(watch);
         });
+        let began_on = std::thread::current().name().map(str::to_owned);
         with_flights(|flights| {
             flights.next += 1;
+            flights.moves += 1;
             let id = flights.next;
-            flights.running.insert(id, (operation, state, None));
-            Self(id)
+            flights.unfinished.insert(id, Entry { operation, state, step: None, began_on });
+            Self(Arc::new(Recorded(id)))
         })
     }
 
     /// A pool thread has started the closure.
     pub(crate) fn started(&self) {
-        with_flights(|flights| {
-            if let Some(entry) = flights.running.get_mut(&self.0) {
-                entry.1 = State::Running;
-            }
-        });
-        RUNNING_HERE.with(|here| here.set(Some(self.0)));
+        change(self.0 .0, |entry| entry.state = State::Running);
+        RUNNING_HERE.with(|here| here.set(Some(self.0 .0)));
     }
-}
 
-impl Drop for Flight {
-    fn drop(&mut self) {
+    /// The work has ended, and its answer goes to the caller next.
+    pub(crate) fn answered(&self) {
         RUNNING_HERE.with(|here| {
-            if here.get() == Some(self.0) {
+            if here.get() == Some(self.0 .0) {
                 here.set(None);
             }
         });
+        change(self.0 .0, |entry| entry.state = State::Answered);
+    }
+}
+
+impl Drop for Recorded {
+    fn drop(&mut self) {
         with_flights(|flights| {
-            if let Some((operation, _, _)) = flights.running.remove(&self.0) {
-                flights.recent.push((self.0, operation));
+            flights.moves += 1;
+            if let Some(entry) = flights.unfinished.remove(&self.0) {
+                flights.recent.push((self.0, entry.operation));
                 if flights.recent.len() > RECENT {
                     flights.recent.remove(0);
                 }
@@ -117,24 +172,32 @@ impl Drop for Flight {
     }
 }
 
-/// The operations running and the latest to finish, each by the order the
-/// process started it in.
+/// The operations and waits not over yet and the latest to finish, each by
+/// the order the process started it in.
 pub(crate) fn report() -> String {
     with_flights(|flights| {
         let mut text = format!(
-            "coven operations, {} started, {} running:",
+            "coven operations, {} started, {} unfinished:",
             flights.next,
-            flights.running.len()
+            flights.unfinished.len()
         );
-        for (number, (operation, state, step)) in &flights.running {
-            let state = match state {
-                State::Queued => "queued on the blocking pool, never started",
-                State::Running => "running on the blocking pool",
-                State::Task => "a task on the runtime",
-            };
-            text.push_str(&format!("\n  #{number} {operation}: {state}"));
+        for (number, Entry { operation, state, step, began_on }) in &flights.unfinished {
+            text.push_str(&format!("\n  #{number} {operation}: "));
+            match state {
+                State::Queued => text.push_str("queued on the blocking pool, never started"),
+                State::Running => text.push_str("running on the blocking pool"),
+                State::Task => text.push_str("a task on the runtime"),
+                State::Named => text.push_str("running in its caller's task"),
+                State::Answered => {
+                    text.push_str("finished, its answer not yet taken by its caller");
+                }
+                State::Waiting(at) => text.push_str(&format!("waiting at {at}")),
+            }
             if let Some(step) = step {
                 text.push_str(&format!(", at: {step}"));
+            }
+            if let Some(thread) = began_on {
+                text.push_str(&format!(" (begun on {thread})"));
             }
         }
         text.push_str("\nthe latest to finish:");

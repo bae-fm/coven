@@ -444,9 +444,16 @@ impl Files {
         ready: impl std::future::Future<Output = Result<(), SyncError>>,
     ) -> Result<(), SyncError> {
         let _changing = ConnectionChange::start(&self.inner.changing, &self.inner.upload_wake);
-        let _drain = self.inner.drain.lock().await;
-        let _pins = self.inner.pins.lock().await;
-        let _cache = self.inner.cache.write().await;
+        let transfers = async {
+            (
+                self.inner.drain.lock().await,
+                self.inner.pins.lock().await,
+                self.inner.cache.write().await,
+            )
+        };
+        let _transfers =
+            coven_foundation::task::named("a connection change waiting for transfers", transfers)
+                .await;
         self.inner.check_open()?;
         ready.await?;
         self.inner.storage.send_modify(|slot| slot.connect(storage));
