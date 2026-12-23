@@ -27,8 +27,9 @@ const RECENT: usize = 8;
 pub(crate) enum State {
     /// Handed to the blocking pool, not yet started by a thread of it.
     Queued,
-    /// A blocking closure a pool thread is running.
-    Running,
+    /// A blocking closure a pool thread is running, at the step it last
+    /// named.
+    Running(Option<&'static str>),
     /// A task on the runtime, polled until it finishes.
     Task,
     /// Work inside its caller's task, polled as that task is.
@@ -43,8 +44,6 @@ pub(crate) enum State {
 struct Entry {
     operation: &'static str,
     state: State,
-    /// The step a blocking operation last named.
-    step: Option<&'static str>,
     /// The thread it began on, which the test harness names for its test.
     began_on: Option<String>,
 }
@@ -67,7 +66,7 @@ thread_local! {
 /// so a hang report says where inside it the operation waits.
 pub(crate) fn step(name: &'static str) {
     let Some(id) = RUNNING_HERE.with(Cell::get) else { return };
-    change(id, |entry| entry.step = Some(name));
+    change(id, |entry| entry.state = State::Running(Some(name)));
 }
 
 static FLIGHTS: Mutex<Option<Flights>> = Mutex::new(None);
@@ -136,14 +135,14 @@ impl Flight {
             flights.next += 1;
             flights.moves += 1;
             let id = flights.next;
-            flights.unfinished.insert(id, Entry { operation, state, step: None, began_on });
+            flights.unfinished.insert(id, Entry { operation, state, began_on });
             Self(Arc::new(Recorded(id)))
         })
     }
 
     /// A pool thread has started the closure.
     pub(crate) fn started(&self) {
-        change(self.0 .0, |entry| entry.state = State::Running);
+        change(self.0 .0, |entry| entry.state = State::Running(None));
         RUNNING_HERE.with(|here| here.set(Some(self.0 .0)));
     }
 
@@ -181,20 +180,22 @@ pub(crate) fn report() -> String {
             flights.next,
             flights.unfinished.len()
         );
-        for (number, Entry { operation, state, step, began_on }) in &flights.unfinished {
+        for (number, Entry { operation, state, began_on }) in &flights.unfinished {
             text.push_str(&format!("\n  #{number} {operation}: "));
             match state {
                 State::Queued => text.push_str("queued on the blocking pool, never started"),
-                State::Running => text.push_str("running on the blocking pool"),
+                State::Running(step) => {
+                    text.push_str("running on the blocking pool");
+                    if let Some(step) = step {
+                        text.push_str(&format!(", at: {step}"));
+                    }
+                }
                 State::Task => text.push_str("a task on the runtime"),
                 State::Named => text.push_str("running in its caller's task"),
                 State::Answered => {
                     text.push_str("finished, its answer not yet taken by its caller");
                 }
                 State::Waiting(at) => text.push_str(&format!("waiting at {at}")),
-            }
-            if let Some(step) = step {
-                text.push_str(&format!(", at: {step}"));
             }
             if let Some(thread) = began_on {
                 text.push_str(&format!(" (begun on {thread})"));
