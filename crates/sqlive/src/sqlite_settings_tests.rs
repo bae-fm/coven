@@ -399,12 +399,12 @@ fn kept_statistics() -> TestOptions {
     TestOptions { statistics: true, ..TestOptions::default() }
 }
 
+/// The schema of `indexed_notes`.
+const INDEXED_NOTES: &str = "CREATE TABLE notes(id TEXT NOT NULL PRIMARY KEY, title TEXT NOT NULL); CREATE INDEX notes_title ON notes(title)";
+
 /// Notes with an index the planner keeps statistics for.
 fn indexed_notes() -> TestDatabase {
-    TestDatabase::open_with(
-        "CREATE TABLE notes(id TEXT NOT NULL PRIMARY KEY, title TEXT NOT NULL); CREATE INDEX notes_title ON notes(title)",
-        kept_statistics(),
-    )
+    TestDatabase::open_with(INDEXED_NOTES, kept_statistics())
 }
 
 /// A connection of the test's own to `db`'s file, which reads its
@@ -446,6 +446,24 @@ fn opening_gathers_statistics_a_table_lacks() {
     // `PRAGMA optimize` gathers no samples, so the planner never evaluates a
     // constant expression against them while it plans.
     assert_eq!(db.value::<i64>("SELECT count(*) FROM sqlite_stat4"), 0);
+    db.close();
+}
+
+/// Opening analyzes no table when it would keep the statistics of none: a new
+/// database's tables are empty, and a table of 99 notes is a small one. An
+/// analysis would have made SQLite's statistics table (SPEC.md section 10).
+#[test]
+fn opening_analyzes_nothing_while_every_table_is_small() {
+    let analyzed = |db: &TestDatabase| {
+        db.value::<bool>("SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE name='sqlite_stat1')")
+    };
+    let new = indexed_notes();
+    assert!(!analyzed(&new));
+    new.close();
+    let db = TestDatabase::open(INDEXED_NOTES);
+    insert_titles(&db, 1..=99);
+    let db = db.reopen(kept_statistics());
+    assert!(!analyzed(&db));
     db.close();
 }
 

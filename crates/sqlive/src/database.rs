@@ -53,9 +53,10 @@ pub struct Options<P: Policy> {
     /// Checkpoint the WAL on a thread of its own once it holds this many
     /// frames not yet in the database file (SPEC.md section 10).
     pub checkpoint_pages: Option<NonZeroU32>,
-    /// Gather the planner's statistics as the database opens, keep them on
-    /// a thread of their own while it stays open, and gather them again as
-    /// it closes (SPEC.md section 10).
+    /// Gather the planner's statistics as the database opens, when a table
+    /// lacks them or outgrew them, keep them on a thread of their own while
+    /// it stays open, and gather them again as it closes (SPEC.md section
+    /// 10).
     pub statistics: bool,
 }
 
@@ -155,7 +156,10 @@ impl<P: Policy> Database<P> {
             let prepared = writer.with_profile(|writer| -> Result<T, E> {
                 writer.enable_wal()?;
                 let prepared = prepare(writer)?;
-                if statistics {
+                // A new database, or one whose tables kept their sizes, has
+                // nothing to gather, which the writer learns without the
+                // second connection.
+                if statistics && writer.statistics_wanted()? {
                     // On a connection of its own: one that analyzes a small
                     // table loads its count, and forgetting the statistics
                     // afterwards doesn't unload it. The writer then reads

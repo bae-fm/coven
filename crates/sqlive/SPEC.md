@@ -1948,14 +1948,18 @@ itself. SQLite plans a query by how many rows each table and index holds, which
 `ANALYZE` records in `sqlite_stat1`; without them it guesses. So sqlive runs
 `PRAGMA optimize` as a writable database opens, after `prepare` and before the
 readers open, so they plan with what it finds, and again as the database closes.
-A run analyzes each table that has no statistics, or whose size changed tenfold
-since it was last analyzed. It reads at most 2,000 rows of each index, or the
-host's lower `analysis_limit`, and fewer in a schema of over 100 tables and
-indexes. On a coven store of four 20,000-row tables with two indexes each,
-beside coven's own tables, the first run took about 2 ms and a run with nothing
-to do about 0.2 ms, where analyzing every row took 13 ms. A run gathers no
-`sqlite_stat4` samples, so the planner doesn't evaluate the host's functions
-against them while it plans.
+The open first asks SQLite which tables a run would analyze, and reads at most
+100 rows of each. When none of them holds 100 rows, a run would keep no new
+statistics (below), so the open runs none: a new library, and one whose tables
+kept their sizes since it closed, open without it. A run analyzes each table
+that has no statistics, or whose size changed tenfold since it was last
+analyzed. It reads at most 2,000 rows of each index, or the host's lower
+`analysis_limit`, and fewer in a schema of over 100 tables and indexes. On a
+coven store of four 20,000-row tables with two indexes each, beside coven's own
+tables, the first run took about 2 ms and a run with nothing to do about 0.2 ms,
+where analyzing every row took 13 ms. A run gathers no `sqlite_stat4` samples,
+so the planner doesn't evaluate the host's functions against them while it
+plans.
 
 sqlive keeps no statistics for a table of fewer than 100 rows. A music app
 restores its library on a new phone. Its database is created empty, except that
@@ -1971,11 +1975,10 @@ plans each table as a large one, which a small table answers as quickly. So
 after each run sqlive forgets the statistics of every table under 100 rows, and
 a later run gathers them once the table holds more.
 
-The run that forgets them happens on a connection of its own as the database
-opens. A connection that analyzes a table loads the count it found, and
-forgetting the statistics afterwards doesn't unload it, so the writer would keep
-planning with the small count. The writer and the readers then read what that
-run kept.
+A run as the database opens happens on a connection of its own. A connection
+that analyzes a table loads the count it found, and forgetting the statistics
+afterwards doesn't unload it, so the writer would keep planning with the small
+count. The writer and the readers then read what that run kept.
 
 A table can also fill while the database stays open. A music app's first scan
 of its folder fills the scan's candidates from empty, and every candidate holds
@@ -2110,7 +2113,7 @@ Every SQLite setting, and who chooses it. Settings marked *host* are fields of
 | `count_changes`, `default_cache_size`, `empty_result_callbacks`, `full_column_names`, `short_column_names` | nobody | deprecated, though the bundled SQLite still runs them: `count_changes` makes a write return a row count, the column-name pragmas rename result columns, `empty_result_callbacks` changes `sqlite3_exec`'s callbacks, and `default_cache_size` writes a cache size into the file's header |
 | `parser_trace`, `sql_trace`, `vdbe_*`, `activate_extensions` | nobody | they exist only in SQLite's debugging or encryption builds |
 | `wal_checkpoint`, `incremental_vacuum`, `shrink_memory` | host, as calls | `wal_checkpoint`, `incremental_vacuum` and `release_memory` on a connection |
-| `optimize` | sqlive, as calls | sqlive gathers the planner's statistics at a writable open, after `prepare` and before the readers open, at close, and while the database stays open once a table reaches 100 rows or ten times its counted size, checked each 1,000 rows the writer changes; it keeps none for a table under 100 rows; app writes can't run `ANALYZE` |
+| `optimize` | sqlive, as calls | sqlive gathers the planner's statistics at a writable open when a table of 100 rows or more lacks them or outgrew them, after `prepare` and before the readers open, at close, and while the database stays open once a table reaches 100 rows or ten times its counted size, checked each 1,000 rows the writer changes; it keeps none for a table under 100 rows; app writes can't run `ANALYZE` |
 | `foreign_key_check` | nobody | a call sqlive doesn't offer |
 | `integrity_check`, `quick_check` | nobody | they read every row and index; a statement that meets damage fails with `DamagedDatabase` instead |
 | `collation_list`, `compile_options`, `database_list`, `data_version`, `foreign_key_list`, `freelist_count`, `function_list`, `index_info`, `index_list`, `index_xinfo`, `lock_status`, `module_list`, `page_count`, `pragma_list`, `stats`, `table_info`, `table_list`, `table_xinfo` | nobody | reports, not settings |
@@ -2228,7 +2231,12 @@ impl<P: Policy> HostSql<P> {
 
 - **A small table.** SQLite keeps no statistics for a table with no rows, and
   sqlive none for one under 100 rows, so every run analyzes each again, which
-  reads fewer than 100 rows of each.
+  reads fewer than 100 rows of each. Small tables alone start no run as the
+  database opens or while it stays open.
+- **A table that shrank.** A table counted at 5,000 rows that now holds 40
+  starts no run as the database opens. SQLite keeps planning it as a large
+  table, which a small one answers as quickly, and the run as the database
+  closes forgets the count.
 - **A failed handle.** Closing a handle that fails every call skips the
   statistics run, since its writer may still hold a transaction.
 

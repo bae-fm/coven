@@ -629,12 +629,14 @@ impl<P: Policy> HostSql<P> {
         Ok(())
     }
 
-    /// Whether a run of [`Self::optimize`] would change statistics a table
-    /// keeps: `PRAGMA optimize`, told to name its work without doing it,
+    /// Whether a run of [`Self::optimize`] would keep new statistics for a
+    /// table: `PRAGMA optimize`, told to name its work without doing it,
     /// names each table whose size changed tenfold since its statistics,
     /// and each one with rows and an index that has none: one never
     /// analyzed, and every one under [`SMALL_TABLE`] rows. Reading at most
     /// that many rows of each tells which a run would keep statistics for.
+    /// A run would also forget the old count of a table that shrank under
+    /// that many rows, which SQLite meanwhile plans as a large one.
     pub(crate) fn statistics_wanted(&self) -> Result<bool, PolicyError<P>> {
         let named = self.query("PRAGMA optimize=0x10013", [], |r| r.get::<_, String>(0))?;
         for analyze in named {
