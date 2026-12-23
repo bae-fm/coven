@@ -235,23 +235,47 @@ async fn a_write_that_rolls_back_leaves_the_host_rows() {
     db.close();
 }
 
-/// A read reads the host rows as they were when its snapshot was fixed,
-/// though they change before its statement runs.
+/// A read takes the host rows as its snapshot is fixed. A commit and a change
+/// of the rows after that, before the read's statement runs, reach neither
+/// the tables it reads nor the rows; the next read sees both.
 #[test]
 fn a_read_takes_the_host_rows_as_its_snapshot_is_fixed() {
     let (db, tables) = open();
-    send(&tables, "a1", 0);
-    let count = || {
+    let read = |during: &dyn Fn()| {
         db.read_app(|read| {
-            send(&tables, "b1", 0);
-            Ok::<_, QueryError>(
-                read.query_row("SELECT count(*) FROM sending", [], |row| row.get::<_, i64>(0))?,
-            )
+            during();
+            Ok::<_, QueryError>(read.query_row(
+                "SELECT (SELECT count(*) FROM notes),(SELECT count(*) FROM sending)",
+                [],
+                |row| Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?)),
+            )?)
         })
         .unwrap()
     };
-    assert_eq!(count(), 1);
-    assert_eq!(count(), 2);
+    let seen = read(&|| {
+        db.commit("INSERT INTO notes VALUES ('a1','loud')");
+        send(&tables, "a1", 0);
+    });
+    assert_eq!(seen, (0, 0));
+    assert_eq!(read(&|| {}), (1, 1));
+    db.close();
+}
+
+/// A write takes the host rows as it begins and its statements read them so,
+/// though they change meanwhile; a statement outside any transaction reads
+/// them as they are.
+#[test]
+fn a_write_takes_the_host_rows_as_it_begins() {
+    const COUNT: &str = "SELECT count(*) FROM sending";
+    let (db, tables) = open();
+    let seen: Result<i64, TestError> = db.host(|writer| {
+        writer.transaction(|writer| {
+            send(&tables, "a1", 0);
+            writer.query_row(COUNT, [], |row| row.get(0))
+        })
+    });
+    assert_eq!(seen.unwrap(), 0);
+    assert_eq!(db.value::<i64>(COUNT), 1);
     db.close();
 }
 

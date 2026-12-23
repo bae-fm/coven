@@ -15,7 +15,7 @@ use panic_as_error::locks::lock_unpoisoned;
 use sqlive_reads::{MainSchema, RowImage};
 
 use crate::net_changes::{ColumnChange, NetRows, RowOperation};
-use crate::snapshot_values::SnapshotValue;
+use crate::snapshot_rows::SnapshotRows;
 use crate::{compare, RowChange, SqlValue};
 
 /// One row of a host table, its values in the declared columns' order.
@@ -204,22 +204,21 @@ impl HostTables {
         drop(lock_unpoisoned(&self.0.judge).take());
     }
 
-    /// The rows as they are now, for a connection's transactions to take.
-    pub(crate) fn now(&self) -> impl Fn() -> Rows + Send + Sync + 'static {
-        let rows = Arc::clone(&self.0.rows);
-        move || lock_unpoisoned(&rows).clone()
+    /// The rows, for one connection's transactions to take.
+    pub(crate) fn snapshot_rows(&self) -> SnapshotRows {
+        SnapshotRows::new(Arc::clone(&self.0.rows))
     }
 }
 
 /// Register each of `tables` on `connection` as a virtual table of its name,
-/// which reads the rows `taken` gives.
+/// which reads `rows` as the connection's open transaction took them.
 pub(crate) fn register(
     tables: &HostTables,
     connection: &rusqlite::Connection,
-    taken: &SnapshotValue<Rows>,
+    rows: &SnapshotRows,
 ) -> rusqlite::Result<()> {
     for (place, table) in tables.0.tables.iter().enumerate() {
-        module::register(connection, &table.name, &table.declared, place, taken.clone())?;
+        module::register(connection, &table.name, &table.declared, place, rows.clone())?;
     }
     Ok(())
 }

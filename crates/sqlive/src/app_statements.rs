@@ -540,7 +540,7 @@ impl<P: Policy> HostSql<P> {
     /// `CompiledSchemaDiffers`, naming each entry that differs, when the
     /// schema differs.
     pub fn check_compiled_schema(&self, built: &SchemaFingerprint) -> Result<(), PolicyError<P>> {
-        let host = self.host_tables.as_ref().map(crate::HostTables::schema);
+        let host = self.host_tables.as_ref().map(|(tables, _)| tables.schema());
         let database =
             self.authorization.unrecorded(|| SchemaFingerprint::read(&self.connection, host))?;
         if let Some(differs) = built.differences(&database, |name| self.policy.host_object(name)) {
@@ -573,7 +573,7 @@ impl<P: Policy> HostSql<P> {
     /// tables among its tables.
     fn read_schema(&self) -> rusqlite::Result<MainSchema> {
         let mut schema = MainSchema::read(&self.connection)?;
-        if let Some(tables) = &self.host_tables {
+        if let Some((tables, _)) = &self.host_tables {
             schema.add_host_tables(tables.schema());
         }
         Ok(schema)

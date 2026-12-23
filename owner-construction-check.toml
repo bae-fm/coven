@@ -599,9 +599,9 @@ closed_session_types = [
 # The files in flight one way, which the worker moving them marks as each
 # attempt starts and ends (§17.8, §17.9).
 "coven_database_base::transfers_in_flight::InFlight" = "coven_database_base::transfers_in_flight::TransfersInFlight"
-# A value the host keeps in memory, as one connection's transactions take
-# it at their snapshots, for the functions its setup registers (§4).
-"sqlive::snapshot_values::SnapshotValue" = "sqlive::snapshot_values::SnapshotValues"
+# The host tables' rows as one connection's transactions take them at their
+# snapshots, for the virtual tables that read them (§4).
+"sqlive::snapshot_rows::SnapshotRows" = "sqlive::host_tables::HostTables"
 # Marks a store closing when its owner's scope ends, without holding its
 # lock, so a reopen in this process waits for its release (F.4).
 "coven_foundation::files::lock_registry::StoreClosingGuard" = "coven_foundation::files::lock_registry::LockRegistration"
@@ -1442,14 +1442,10 @@ tables = [
 # Each connection's virtual tables over the host tables' rows, which SQLite
 # connects and opens cursors on.
 "crates/sqlive/src/host_table_module.rs" = ["register", "HostTable::connect", "HostTable::open"]
-# One order per database, which its connections share, and the values each
-# connection's setup registers, which its transactions take (§4) and
-# `HostSql::open_sharing` makes room for as it opens the connection.
-"crates/sqlive/src/snapshot_values.rs" = [
-    "CommitOrder::new",
-    "SnapshotValues::new",
-    "SnapshotValues::value",
-]
+# One order per database, which its connections share, and what one
+# connection's transactions take of the host tables' rows, which the
+# connection's setup makes as it registers the tables (§4).
+"crates/sqlive/src/snapshot_rows.rs" = ["CommitOrder::new", "SnapshotRows::new"]
 # One map of each statement's judgments and footprint per database, which its
 # connections share, and the statements of one connection, which
 # `HostSql::open_sharing` makes as it opens the connection (§1, §4). A

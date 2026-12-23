@@ -72,8 +72,8 @@ pub(crate) struct Connections<P: Policy> {
     /// sections 1 and 4).
     kept: Arc<crate::connection::KeptStatements>,
     /// Every connection orders its commits and snapshots with the others
-    /// (`snapshot_values.rs`).
-    order: Arc<crate::snapshot_values::CommitOrder>,
+    /// (`snapshot_rows.rs`).
+    order: Arc<crate::snapshot_rows::CommitOrder>,
 }
 
 impl<P: Policy> Connections<P> {
@@ -129,7 +129,7 @@ impl<P: Policy> Database<P> {
             policy: options.policy,
             setup: options.setup,
             kept: Arc::new(crate::connection::KeptStatements::new()),
-            order: Arc::new(crate::snapshot_values::CommitOrder::new()),
+            order: Arc::new(crate::snapshot_rows::CommitOrder::new()),
         });
         let open = |read_only| connections.open(read_only);
         // The watch starts at the main file's size as the writer opens. The

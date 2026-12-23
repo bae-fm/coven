@@ -34,15 +34,15 @@ impl<P: Policy> HostSql<P> {
         // table also brings this connection's copy of the schema, and the
         // planner's statistics SQLite loads with it, up to the snapshot's,
         // before the read prepares a statement. No commit runs between the
-        // pin and taking the host's values, so the read sees both as of one
-        // moment (`snapshot_values.rs`).
+        // pin and taking the host tables' rows, so the read sees both as of
+        // one moment (`snapshot_rows.rs`).
         let result = (|| {
             {
                 let _ordered = self.commit_order.reading();
                 self.query_row("SELECT count(*) FROM main.sqlite_schema", [], |r| {
                     r.get::<_, i64>(0)
                 })?;
-                self.snapshot_values.take();
+                self.take_host_rows();
             }
             read()
         })();
@@ -109,7 +109,7 @@ impl<P: Policy> HostSql<P> {
     /// would keep reading its old snapshot, so the handle refuses every later
     /// call until the host opens the database again (SPEC.md section 2).
     pub(super) fn roll_back(&self) -> rusqlite::Result<()> {
-        self.snapshot_values.forget();
+        self.forget_host_rows();
         if self.connection.is_autocommit() {
             return Ok(());
         }

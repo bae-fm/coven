@@ -45,7 +45,7 @@ mod planner_statistics;
 #[cfg(any(test, feature = "test-utils"))]
 pub mod random_scopes;
 mod read_index;
-mod snapshot_values;
+mod snapshot_rows;
 mod sqlite_path;
 mod sqlite_settings;
 mod sqlite_temporary;

@@ -11,8 +11,8 @@ use rusqlite::vtab::{
     Context, Filters, IndexInfo, Module, VTab, VTabConfig, VTabConnection, VTabCursor,
 };
 
-use super::{Row, Rows};
-use crate::snapshot_values::SnapshotValue;
+use super::Row;
+use crate::snapshot_rows::SnapshotRows;
 
 /// What one table's module reads.
 pub(super) struct Source {
@@ -21,7 +21,7 @@ pub(super) struct Source {
     /// The table's place among the host tables.
     place: usize,
     /// Every host table's rows, as the connection's transaction took them.
-    taken: SnapshotValue<Rows>,
+    taken: SnapshotRows,
 }
 
 /// Register the module of the table `name`, whose columns are `columns`, each
@@ -31,7 +31,7 @@ pub(super) fn register(
     name: &str,
     columns: &[(String, String)],
     place: usize,
-    taken: SnapshotValue<Rows>,
+    taken: SnapshotRows,
 ) -> rusqlite::Result<()> {
     const MODULE: Module<HostTable> = Module::eponymous_only_module();
     let columns: Vec<String> = columns
@@ -48,7 +48,7 @@ struct HostTable {
     /// SQLite's own part, which must come first.
     base: rusqlite::vtab::sqlite3_vtab,
     place: usize,
-    taken: SnapshotValue<Rows>,
+    taken: SnapshotRows,
 }
 
 // SAFETY: `HostTable` is `repr(C)` and its first field is `sqlite3_vtab`, as

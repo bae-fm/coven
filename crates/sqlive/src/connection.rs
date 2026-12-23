@@ -110,15 +110,12 @@ pub struct HostSql<P: Policy> {
     /// commits change rows (SPEC.md section 10).
     statistics: Option<crate::planner_statistics::ChangeWake>,
     streaming: std::cell::Cell<bool>,
-    /// The host's values that this connection's functions read as each
-    /// transaction's snapshot saw them (`snapshot_values.rs`).
-    snapshot_values: crate::snapshot_values::SnapshotValues,
-    /// The tables whose rows the host keeps in memory, which each of this
-    /// connection's transactions takes among its values (`host_tables.rs`).
-    host_tables: Option<crate::HostTables>,
+    /// The tables whose rows the host keeps in memory, with the rows as each
+    /// of this connection's transactions takes them (`host_tables.rs`).
+    host_tables: Option<(crate::HostTables, crate::snapshot_rows::SnapshotRows)>,
     /// Orders this connection's commits against the snapshots of the reads
     /// beside it: the database's connections share it.
-    commit_order: Arc<crate::snapshot_values::CommitOrder>,
+    commit_order: Arc<crate::snapshot_rows::CommitOrder>,
     #[cfg(any(test, feature = "test-utils"))]
     commit_points: std::cell::RefCell<Option<crate::test_records::CommitPointObserver>>,
     #[cfg(any(test, feature = "profiles"))]
@@ -220,11 +217,7 @@ impl<P: Policy> HostSql<P> {
         // commit's lookups.
         connection.set_db_config(rusqlite::config::DbConfig::SQLITE_DBCONFIG_ENABLE_QPSG, true)?;
         let host_tables = std::cell::RefCell::new(None);
-        let snapshot_values =
-            std::cell::RefCell::new(crate::snapshot_values::SnapshotValues::new());
-        let registered = Setup::new(&connection, &authorization, &snapshot_values, &host_tables);
-        setup(&registered, &policy)?;
-        let snapshot_values = snapshot_values.into_inner();
+        setup(&Setup::new(&connection, &authorization, &host_tables), &policy)?;
         let host_tables = host_tables.into_inner();
         connection.authorizer(Some(authorization.callback()))?;
         let lookups = live_judging::LookupLimit::install(&mut connection)?;
@@ -245,9 +238,8 @@ impl<P: Policy> HostSql<P> {
             checkpointed_sizes: None,
             statistics: None,
             streaming: std::cell::Cell::new(false),
-            snapshot_values,
             host_tables,
-            commit_order: Arc::new(crate::snapshot_values::CommitOrder::new()),
+            commit_order: Arc::new(crate::snapshot_rows::CommitOrder::new()),
             #[cfg(any(test, feature = "test-utils"))]
             commit_points: std::cell::RefCell::new(None),
             #[cfg(any(test, feature = "profiles"))]
@@ -761,7 +753,7 @@ impl<P: Policy> HostSql<P> {
 
     /// Order this connection's commits and snapshots with `order`, which the
     /// other connections to its database share.
-    pub(crate) fn share_commit_order(&mut self, order: Arc<crate::snapshot_values::CommitOrder>) {
+    pub(crate) fn share_commit_order(&mut self, order: Arc<crate::snapshot_rows::CommitOrder>) {
         self.commit_order = order;
     }
 
@@ -770,10 +762,26 @@ impl<P: Policy> HostSql<P> {
         self.host_tables.is_some()
     }
 
+    /// The open transaction reads the host tables' rows as they are now,
+    /// until it ends.
+    fn take_host_rows(&self) {
+        if let Some((_, rows)) = &self.host_tables {
+            rows.take();
+        }
+    }
+
+    /// The transaction ended: the next statement reads the host tables' rows
+    /// afresh.
+    fn forget_host_rows(&self) {
+        if let Some((_, rows)) = &self.host_tables {
+            rows.forget();
+        }
+    }
+
     /// Judge the changes to the host tables the connection's setup
     /// registered on this connection, which serves its database's handle.
     pub(crate) fn judge_host_changes(self) -> Result<HostAttachment<P>, PolicyError<P>> {
-        let tables = self.host_tables.clone().expect("the connection reads host tables");
+        let (tables, _) = self.host_tables.clone().expect("the connection reads host tables");
         HostAttachment::attach(tables, self)
     }
 

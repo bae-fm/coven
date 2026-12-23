@@ -51,9 +51,9 @@ impl<'a, P: Policy> WriteTransaction<'a, P> {
             hook_failure: Arc::new(Mutex::new(None)),
         };
         // The write holds the database's write lock from here, so no commit
-        // comes between its snapshot and the host's values it takes
-        // (`snapshot_values.rs`).
-        transaction.database.snapshot_values.take();
+        // comes between its snapshot and the host tables' rows it takes
+        // (`snapshot_rows.rs`).
+        transaction.database.take_host_rows();
         Ok(transaction)
     }
 
@@ -142,15 +142,15 @@ impl<'a, P: Policy> WriteTransaction<'a, P> {
             // write's statements read the rows as it began; its lookups read
             // them as they are now, since the write commits after every
             // change made so far, with the write's own edit made to them.
-            let tables = database.host_tables.as_ref();
-            let held = tables.map(crate::HostTables::hold);
-            database.snapshot_values.take();
+            let host = database.host_tables.as_ref();
+            let held = host.map(|(tables, _)| tables.hold());
+            database.take_host_rows();
             let mut changes = changes.finish();
             let edited = edit.map(|edit| {
-                let (tables, held) =
-                    tables.zip(held.as_ref()).expect("the connection reads host tables");
+                let ((tables, taken), held) =
+                    host.zip(held.as_ref()).expect("the connection reads host tables");
                 let ((), edited) = tables.edited(held, edit);
-                database.snapshot_values.leave_host_rows(edited.rows.clone());
+                taken.leave(edited.rows.clone());
                 changes.extend(edited.changes);
                 (tables, held, edited.rows)
             });
@@ -199,12 +199,12 @@ impl<'a, P: Policy> WriteTransaction<'a, P> {
         database.commit_point(crate::test_records::CommitPoint::Judged);
         {
             // No read fixes its snapshot while the commit runs
-            // (`snapshot_values.rs`).
+            // (`snapshot_rows.rs`).
             let _ordered = database.commit_order.committing();
             database.batch("COMMIT")?;
             publish();
         }
-        database.snapshot_values.forget();
+        database.forget_host_rows();
         // The write took effect. A panic can leave a live query untold of
         // the commit, so the served handle fails when there is one.
         let told = caught_sync("tell the live queries of a commit", || {
