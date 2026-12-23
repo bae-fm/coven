@@ -9,15 +9,15 @@ use rusqlite::functions::{Context, FunctionFlags};
 use rusqlite::types::ToSql;
 
 use crate::authorization::{FunctionCall, HostFunctions, Policy, SqlAuthorization};
-use crate::snapshot_values::{SnapshotValue, SnapshotValues};
+use crate::snapshot_values::SnapshotValues;
 
 /// What a connection's setup may register.
 pub struct Setup<'a, P: Policy> {
     connection: &'a rusqlite::Connection,
     functions: HostFunctions<P>,
-    /// The values the host's functions read as each transaction's snapshot
-    /// saw them.
-    values: RefCell<SnapshotValues>,
+    /// Where the setup keeps the values the host's functions read as each
+    /// transaction's snapshot saw them, for its connection to take.
+    values: &'a RefCell<SnapshotValues>,
     /// Where the setup keeps the tables whose rows the host keeps in memory,
     /// once registered, for its connection to read.
     host_tables: &'a RefCell<Option<crate::HostTables>>,
@@ -27,26 +27,17 @@ impl<'a, P: Policy> Setup<'a, P> {
     pub(crate) fn new(
         connection: &'a rusqlite::Connection,
         authorization: &SqlAuthorization<P>,
+        values: &'a RefCell<SnapshotValues>,
         host_tables: &'a RefCell<Option<crate::HostTables>>,
     ) -> Self {
-        Self {
-            connection,
-            functions: authorization.functions(),
-            values: RefCell::new(SnapshotValues::new()),
-            host_tables,
-        }
-    }
-
-    /// The values registered, which the connection's transactions take.
-    pub(crate) fn into_snapshot_values(self) -> SnapshotValues {
-        self.values.into_inner()
+        Self { connection, functions: authorization.functions(), values, host_tables }
     }
 
     /// Read `tables`, whose rows the host keeps in memory, on this
     /// connection, each as a virtual table of its name (`host_tables.rs`).
     /// Every connection to one database registers the same tables, once.
     pub fn host_tables(&self, tables: &crate::HostTables) -> rusqlite::Result<()> {
-        let taken = self.snapshot_value(tables.now());
+        let taken = self.values.borrow_mut().host_rows(tables.now());
         crate::host_tables::register(tables, self.connection, &taken)?;
         let previous = self.host_tables.replace(Some(tables.clone()));
         assert!(previous.is_none(), "a connection registers its host tables once");
@@ -65,7 +56,8 @@ impl<'a, P: Policy> Setup<'a, P> {
             std::sync::Arc::new(policy),
             crate::connection::KeptStatements::new().checked(),
         );
-        register(&Setup::new(connection, &authorization, &RefCell::new(None)))
+        let values = RefCell::new(SnapshotValues::new());
+        register(&Setup::new(connection, &authorization, &values, &RefCell::new(None)))
     }
 
     /// Register `function` as `name`. rusqlite turns a function's panic into
@@ -104,10 +96,11 @@ impl<'a, P: Policy> Setup<'a, P> {
     /// A value the host keeps in memory, which `now` reads, for this
     /// connection's functions to read as each transaction's snapshot saw it
     /// (`snapshot_values.rs`).
+    #[cfg(test)]
     pub(crate) fn snapshot_value<T: Clone + Send + 'static>(
         &self,
         now: impl Fn() -> T + Send + Sync + 'static,
-    ) -> SnapshotValue<T> {
+    ) -> crate::snapshot_values::SnapshotValue<T> {
         self.values.borrow_mut().value(now)
     }
 

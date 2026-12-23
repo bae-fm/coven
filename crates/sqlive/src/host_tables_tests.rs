@@ -1,5 +1,5 @@
-use crate::tests::{compiled_read, no_values, QueryError, TestDatabase, TestOptions};
-use crate::{HostTables, LiveQuery, SqlValue};
+use crate::tests::{compiled_read, no_values, QueryError, TestDatabase, TestError, TestOptions};
+use crate::{CommitPoint, HostTables, LiveQuery, SqlValue};
 
 /// Tracks, the uploads the host has under way, by track, and its network.
 const DECLARED: [&str; 2] = [
@@ -142,6 +142,96 @@ async fn a_write_judges_against_the_host_rows_as_it_commits() {
     .unwrap();
     assert!(query.is_marked_for_rerun());
     assert_eq!(next(&mut query).await, ["a1 loud"]);
+    db.close();
+}
+
+/// Write `body` as the first note of `a1` and start its upload in the same
+/// commit.
+fn note_and_send(db: &TestDatabase, body: &str) -> Result<i64, TestError> {
+    db.host(|writer| {
+        writer.with_profile(|writer| {
+            writer.transaction_with_host_rows(
+                |writer| {
+                    writer.batch(&format!("INSERT INTO notes VALUES ('a1','{body}')"))?;
+                    writer.query_row("SELECT count(*) FROM sending", [], |row| row.get(0))
+                },
+                |rows| {
+                    rows.put("sending", vec![text("a1"), SqlValue::Integer(0)]);
+                },
+            )
+        })
+    })
+}
+
+/// A write adds a track's first note and starts its upload in one commit.
+/// The note joins the album's uploads only through the upload's row, so the
+/// write's lookups read the rows it leaves, and the read runs again once,
+/// with both. The write's own statements read the rows as it began.
+#[tokio::test]
+async fn a_write_and_its_host_rows_rerun_a_read_once() {
+    let (db, tables) = open();
+    let mut query = live(
+        &db,
+        "SELECT s.track || ' ' || coalesce(n.body, 'none') FROM tracks AS t
+         JOIN sending AS s ON s.track = t.id LEFT JOIN notes AS n ON n.track = s.track
+         WHERE t.album = 'a'",
+    );
+    assert!(next(&mut query).await.is_empty());
+    assert_eq!(note_and_send(&db, "loud").unwrap(), 0);
+    assert_eq!(next(&mut query).await, ["a1 loud"]);
+    assert!(!query.is_marked_for_rerun());
+    end(&tables, "a1");
+    assert!(next(&mut query).await.is_empty());
+    db.close();
+}
+
+/// A read made before a write commits sees neither the write nor the host
+/// rows it changes, and one made once SQLite has committed sees both.
+#[test]
+fn a_write_and_its_host_rows_reach_reads_in_one_commit() {
+    let (db, _tables) = open();
+    let (passed, points) = std::sync::mpsc::channel();
+    let (go_on, held) = std::sync::mpsc::channel::<()>();
+    db.host(|writer| {
+        writer.on_commit_point(move |point| {
+            passed.send(point).unwrap();
+            held.recv().unwrap();
+        });
+    });
+    std::thread::scope(|scope| {
+        let write = scope.spawn(|| note_and_send(&db, "loud"));
+        for (point, rows) in
+            [(CommitPoint::Judged, 0), (CommitPoint::Committed, 1), (CommitPoint::Observed, 1)]
+        {
+            assert_eq!(points.recv().unwrap(), point);
+            let read = db
+                .read_app(|read| {
+                    Ok::<_, QueryError>(read.query_row(
+                        "SELECT (SELECT count(*) FROM notes),(SELECT count(*) FROM sending)",
+                        [],
+                        |row| Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?)),
+                    )?)
+                })
+                .unwrap();
+            assert_eq!(read, (rows, rows), "{point:?}");
+            go_on.send(()).unwrap();
+        }
+        write.join().unwrap().unwrap();
+    });
+    db.close();
+}
+
+/// A write that rolls back changes no host row and reruns no read of one.
+#[tokio::test]
+async fn a_write_that_rolls_back_leaves_the_host_rows() {
+    let (db, _tables) = open();
+    let mut query = live(&db, "SELECT track FROM sending");
+    assert!(next(&mut query).await.is_empty());
+    db.commit("INSERT INTO notes VALUES ('a1','first')");
+    note_and_send(&db, "second").unwrap_err();
+    assert!(!query.is_marked_for_rerun());
+    let mut again = live(&db, "SELECT track FROM sending");
+    assert!(next(&mut again).await.is_empty());
     db.close();
 }
 

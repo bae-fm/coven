@@ -14,6 +14,9 @@ use rusqlite::hooks::{Action, PreUpdateCase};
 use std::cell::Cell;
 use std::sync::{Arc, Mutex};
 
+/// What a write changes of the host tables' rows as it commits.
+pub(super) type HostEdit<'a> = Box<dyn FnOnce(&mut crate::HostRows<'_>) + 'a>;
+
 pub(super) struct WriteTransaction<'a, P: Policy> {
     database: &'a mut HostSql<P>,
     /// Whether it has yet to commit or roll back.
@@ -115,6 +118,18 @@ impl<'a, P: Policy> WriteTransaction<'a, P> {
         &self,
         outcome: Result<(T, Captured), E>,
     ) -> Result<T, E> {
+        self.commit_with_host_rows(outcome, None)
+    }
+
+    /// Commit as [`Self::commit`] does, and change the host tables' rows with
+    /// `edit` in the same step: the write's judging counts both, and no read
+    /// sees one without the other. A write that rolls back leaves the rows
+    /// as they were.
+    pub(super) fn commit_with_host_rows<T, E: crate::RollbackJoin<P::Failure, P::Refusal>>(
+        &self,
+        outcome: Result<(T, Captured), E>,
+        edit: Option<HostEdit<'_>>,
+    ) -> Result<T, E> {
         let database = &*self.database;
         let failed = lock_unpoisoned(&self.hook_failure).take();
         let outcome = match failed {
@@ -122,22 +137,39 @@ impl<'a, P: Policy> WriteTransaction<'a, P> {
             None => outcome,
         };
         let result = outcome.and_then(|(result, changes)| {
-            // No change to the host tables comes between this write's
+            // No other change to the host tables comes between this write's
             // judging, its commit and its report (`host_tables.rs`). The
             // write's statements read the rows as it began; its lookups read
             // them as they are now, since the write commits after every
-            // change made so far.
-            let _held = database.host_tables.as_ref().map(crate::HostTables::hold);
+            // change made so far, with the write's own edit made to them.
+            let tables = database.host_tables.as_ref();
+            let held = tables.map(crate::HostTables::hold);
             database.snapshot_values.take();
+            let mut changes = changes.finish();
+            let edited = edit.map(|edit| {
+                let (tables, held) =
+                    tables.zip(held.as_ref()).expect("the connection reads host tables");
+                let ((), edited) = tables.edited(held, edit);
+                database.snapshot_values.leave_host_rows(edited.rows.clone());
+                changes.extend(edited.changes);
+                (tables, held, edited.rows)
+            });
+            let publish = || {
+                if let Some((tables, held, rows)) = edited {
+                    tables.replace(held, rows);
+                }
+            };
             match &database.serving {
                 Some(serving) => {
-                    let judged = database.judge(&serving.handle, changes.finish())?;
+                    let judged = database.judge(&serving.handle, changes)?;
                     self.finish_commit(
+                        publish,
                         || serving.handle.commit(judged, crate::committing()),
                         |bug| serving.handle.fail_with_bug(bug),
                     )?;
                 }
                 None => self.finish_commit(
+                    publish,
                     || {},
                     |bug| tracing::error!(%bug, "notifying of a commit without an open handle failed"),
                 )?,
@@ -154,8 +186,11 @@ impl<'a, P: Policy> WriteTransaction<'a, P> {
         }
     }
 
+    /// Commit, `publish` the write's host rows before a read can fix its
+    /// snapshot, and `notify` the live queries.
     fn finish_commit(
         &self,
+        publish: impl FnOnce(),
         notify: impl FnOnce(),
         notification_failed: impl FnOnce(Bug),
     ) -> Result<(), PolicyError<P>> {
@@ -167,6 +202,7 @@ impl<'a, P: Policy> WriteTransaction<'a, P> {
             // (`snapshot_values.rs`).
             let _ordered = database.commit_order.committing();
             database.batch("COMMIT")?;
+            publish();
         }
         database.snapshot_values.forget();
         // The write took effect. A panic can leave a live query untold of

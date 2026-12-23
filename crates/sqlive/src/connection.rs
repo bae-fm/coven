@@ -220,9 +220,11 @@ impl<P: Policy> HostSql<P> {
         // commit's lookups.
         connection.set_db_config(rusqlite::config::DbConfig::SQLITE_DBCONFIG_ENABLE_QPSG, true)?;
         let host_tables = std::cell::RefCell::new(None);
-        let registered = Setup::new(&connection, &authorization, &host_tables);
+        let snapshot_values =
+            std::cell::RefCell::new(crate::snapshot_values::SnapshotValues::new());
+        let registered = Setup::new(&connection, &authorization, &snapshot_values, &host_tables);
         setup(&registered, &policy)?;
-        let snapshot_values = registered.into_snapshot_values();
+        let snapshot_values = snapshot_values.into_inner();
         let host_tables = host_tables.into_inner();
         connection.authorizer(Some(authorization.callback()))?;
         let lookups = live_judging::LookupLimit::install(&mut connection)?;

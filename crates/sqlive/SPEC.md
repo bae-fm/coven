@@ -552,6 +552,19 @@ in place of any row with its key, and `delete` removes the row with a key. One
 call's changes reach readers all at once. Changing rows writes nothing to the
 database, and a process starts with every host table empty.
 
+Some steps change both kinds of fact: an upload that ends writes to the database
+that its track is stored, and takes the track's row out of `sending`. Changed
+one after the other, they would show a screen a track both stored and sending.
+So the host makes such a step with `HostSql::transaction_with_host_rows`, which
+takes the transaction's SQL and an edit of the host's rows and changes both in
+one commit. sqlive runs the edit once the SQL has run, and judges the write's
+changes and the edit's together, with lookups that read the rows as the edit
+leaves them, so a live query that both could change runs again once. The new
+rows take the old ones' place while the commit still keeps reads from fixing
+their snapshots, so a read sees both or neither. A transaction that rolls back
+leaves the host's rows as they were. The transaction's own statements read the
+rows as it began.
+
 A read sees the rows as they stood at its snapshot, as it sees the database's
 tables. A statement reads those tables from its transaction's snapshot, which
 fixes the commits it sees. A statement that read the host's rows as they were

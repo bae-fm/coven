@@ -1442,9 +1442,14 @@ tables = [
 # Each connection's virtual tables over the host tables' rows, which SQLite
 # connects and opens cursors on.
 "crates/sqlive/src/host_table_module.rs" = ["register", "HostTable::connect", "HostTable::open"]
-# One order per database, which its connections share, and each value a
-# connection's setup registers, which its transactions take (§4).
-"crates/sqlive/src/snapshot_values.rs" = ["CommitOrder::new", "SnapshotValues::value"]
+# One order per database, which its connections share, and the values each
+# connection's setup registers, which its transactions take (§4) and
+# `HostSql::open_sharing` makes room for as it opens the connection.
+"crates/sqlive/src/snapshot_values.rs" = [
+    "CommitOrder::new",
+    "SnapshotValues::new",
+    "SnapshotValues::value",
+]
 # One map of each statement's judgments and footprint per database, which its
 # connections share, and the statements of one connection, which
 # `HostSql::open_sharing` makes as it opens the connection (§1, §4). A

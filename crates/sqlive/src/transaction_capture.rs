@@ -1,6 +1,7 @@
 //! What observes the changes of a transaction on the writer.
 
-use super::{stream_capture, write_transaction::WriteTransaction, HostSql};
+use super::write_transaction::{HostEdit, WriteTransaction};
+use super::{stream_capture, HostSql};
 use crate::authorization::HostError;
 use crate::authorization::Policy;
 use crate::authorization::PolicyError;
@@ -27,7 +28,22 @@ impl<P: Policy> HostSql<P> {
         &mut self,
         run: impl FnOnce(&Self) -> Result<T, E>,
     ) -> Result<T, E> {
-        self.transaction_captured(false, run)
+        self.transaction_captured(false, None, run)
+    }
+
+    /// Run `run` in a write transaction, as [`Self::transaction`] does, and
+    /// change rows of the host tables with `edit` in its commit: every read
+    /// sees both or neither, and each live query that either could change
+    /// runs again once. `edit` runs after `run`, whose statements read the
+    /// rows as the transaction began. When the transaction rolls back, the
+    /// rows stay as they were. Panics on a connection whose setup registered
+    /// no host tables.
+    pub fn transaction_with_host_rows<T, E: crate::RollbackJoin<P::Failure, P::Refusal>>(
+        &mut self,
+        run: impl FnOnce(&Self) -> Result<T, E>,
+        edit: impl FnOnce(&mut crate::HostRows<'_>),
+    ) -> Result<T, E> {
+        self.transaction_captured(false, Some(Box::new(edit)), run)
     }
 
     /// Run a streamed write and bound what its capture keeps for live queries.
@@ -35,12 +51,13 @@ impl<P: Policy> HostSql<P> {
         &mut self,
         run: impl FnOnce(&Self) -> Result<T, E>,
     ) -> Result<T, E> {
-        self.transaction_captured(true, run)
+        self.transaction_captured(true, None, run)
     }
 
     fn transaction_captured<T, E: crate::RollbackJoin<P::Failure, P::Refusal>>(
         &mut self,
         streaming: bool,
+        edit: Option<HostEdit<'_>>,
         run: impl FnOnce(&Self) -> Result<T, E>,
     ) -> Result<T, E> {
         let mut transaction = WriteTransaction::begin(self, streaming)?;
@@ -60,7 +77,7 @@ impl<P: Policy> HostSql<P> {
                 }),
             })
         });
-        transaction.commit(outcome)
+        transaction.commit_with_host_rows(outcome, edit)
     }
 }
 

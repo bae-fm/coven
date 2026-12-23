@@ -12,6 +12,7 @@
 //! the next. A write takes them as it begins: it holds the database's write
 //! lock, so no other commit can come between its snapshot and its values.
 
+use crate::host_tables::Rows;
 use panic_as_error::locks::{lock_unpoisoned, read_unpoisoned, write_unpoisoned};
 use std::sync::{Arc, Mutex, RwLock, RwLockReadGuard, RwLockWriteGuard};
 
@@ -22,12 +23,15 @@ pub(crate) struct SnapshotValue<T> {
     slot: Arc<SnapshotSlot<T>>,
 }
 
+/// What the open transaction took of a value, if a transaction took it.
+type Taken<T> = Arc<Mutex<Option<T>>>;
+
 struct SnapshotSlot<T> {
     /// The value as it is now.
     now: Box<dyn Fn() -> T + Send + Sync>,
     /// The value as the open transaction's snapshot saw it, if a
     /// transaction took it.
-    taken: Mutex<Option<T>>,
+    taken: Taken<T>,
 }
 
 impl<T: Clone> SnapshotValue<T> {
@@ -60,12 +64,17 @@ impl<T: Send> TakeAtSnapshot for SnapshotSlot<T> {
 
 /// The values one connection's setup registered, which each of its
 /// transactions takes as its snapshot is fixed and forgets as it ends.
-pub(crate) struct SnapshotValues(Vec<Arc<dyn TakeAtSnapshot>>);
+pub(crate) struct SnapshotValues {
+    values: Vec<Arc<dyn TakeAtSnapshot>>,
+    /// What the open transaction took of the one of `values` that is the
+    /// host tables' rows, once registered.
+    host_rows: Option<Taken<Rows>>,
+}
 
 impl SnapshotValues {
     /// None registered yet.
     pub(crate) fn new() -> Self {
-        Self(Vec::new())
+        Self { values: Vec::new(), host_rows: None }
     }
 
     /// A value, which `now` reads as it is at the moment, that each
@@ -74,21 +83,39 @@ impl SnapshotValues {
         &mut self,
         now: impl Fn() -> T + Send + Sync + 'static,
     ) -> SnapshotValue<T> {
-        let slot = Arc::new(SnapshotSlot { now: Box::new(now), taken: Mutex::new(None) });
-        self.0.push(Arc::clone(&slot) as Arc<dyn TakeAtSnapshot>);
+        let slot = Arc::new(SnapshotSlot { now: Box::new(now), taken: Arc::default() });
+        self.values.push(Arc::clone(&slot) as Arc<dyn TakeAtSnapshot>);
         SnapshotValue { slot }
+    }
+
+    /// The host tables' rows, which `now` reads as they are at the moment,
+    /// as a value that each transaction takes and forgets.
+    pub(crate) fn host_rows(
+        &mut self,
+        now: impl Fn() -> Rows + Send + Sync + 'static,
+    ) -> SnapshotValue<Rows> {
+        let value = self.value(now);
+        self.host_rows = Some(Arc::clone(&value.slot.taken));
+        value
+    }
+
+    /// The open transaction reads the host tables' rows as `rows`, which it
+    /// leaves as it commits, until it ends.
+    pub(crate) fn leave_host_rows(&self, rows: Rows) {
+        let taken = self.host_rows.as_ref().expect("the connection reads host tables");
+        *lock_unpoisoned(taken) = Some(rows);
     }
 
     /// The transaction's snapshot is fixed: keep each value as it is now.
     pub(crate) fn take(&self) {
-        for value in &self.0 {
+        for value in &self.values {
             value.take();
         }
     }
 
     /// The transaction ended.
     pub(crate) fn forget(&self) {
-        for value in &self.0 {
+        for value in &self.values {
             value.forget();
         }
     }

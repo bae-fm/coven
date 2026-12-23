@@ -2,7 +2,8 @@
 //! last only as long as the process, which SQL reads as it reads a table.
 //! Each is declared by a CREATE TABLE with a primary key. The host changes
 //! rows by their keys, and sqlive judges each change for the waiting live
-//! queries as it judges a write's change to a row.
+//! queries as it judges a write's change to a row. A write can change rows in
+//! its own commit (`HostSql::transaction_with_host_rows`).
 
 #[path = "host_table_module.rs"]
 mod module;
@@ -23,7 +24,7 @@ type Row = Arc<[SqlValue]>;
 /// Every host table's rows, by the table's place in the declarations, each in
 /// its key's order. A change makes new lists for the tables it changes, so a
 /// transaction keeps the rows it took.
-type Rows = Vec<Arc<Vec<Row>>>;
+pub(crate) type Rows = Vec<Arc<Vec<Row>>>;
 
 /// One declared table.
 struct Declared {
@@ -147,17 +148,9 @@ impl HostTables {
     /// call it from a thread that is judging, such as from a SQL function a
     /// lookup calls.
     pub fn change<R>(&self, edit: impl FnOnce(&mut HostRows<'_>) -> R) -> R {
-        let _ordered = lock_unpoisoned(&self.0.order);
-        let (result, changes) = {
-            let mut rows = lock_unpoisoned(&self.0.rows);
-            let mut edited =
-                HostRows { tables: &self.0.tables, rows: rows.clone(), net: NetRows::default() };
-            let result = edit(&mut edited);
-            *rows = edited.rows;
-            let mut changes = Vec::new();
-            edited.net.finish(&mut changes);
-            (result, changes)
-        };
+        let held = self.hold();
+        let (result, EditedRows { rows, changes }) = self.edited(&held, edit);
+        self.replace(&held, rows);
         if let (false, Some(judge)) = (changes.is_empty(), lock_unpoisoned(&self.0.judge).as_ref())
         {
             let (judged, answer) = mpsc::sync_channel(1);
@@ -169,10 +162,32 @@ impl HostTables {
         result
     }
 
-    /// Keep the rows from changing while the returned guard lives, for a
-    /// write to judge its changes against them, commit and report them.
+    /// Keep every other change to the rows waiting while the returned guard
+    /// lives, for a write to judge its changes against them, commit and
+    /// report them.
     pub(crate) fn hold(&self) -> HeldHostRows<'_> {
         HeldHostRows { _order: lock_unpoisoned(&self.0.order) }
+    }
+
+    /// What `edit` makes of the rows as they are now, for the holder of
+    /// `_held` to judge before it replaces the tables' own.
+    pub(crate) fn edited<R>(
+        &self,
+        _held: &HeldHostRows<'_>,
+        edit: impl FnOnce(&mut HostRows<'_>) -> R,
+    ) -> (R, EditedRows) {
+        let rows = lock_unpoisoned(&self.0.rows).clone();
+        let mut edited = HostRows { tables: &self.0.tables, rows, net: NetRows::default() };
+        let result = edit(&mut edited);
+        let mut changes = Vec::new();
+        edited.net.finish(&mut changes);
+        (result, EditedRows { rows: edited.rows, changes })
+    }
+
+    /// The tables' rows are `rows` from now on, which the holder of `_held`
+    /// made with [`Self::edited`].
+    pub(crate) fn replace(&self, _held: &HeldHostRows<'_>, rows: Rows) {
+        *lock_unpoisoned(&self.0.rows) = rows;
     }
 
     /// Send changes to `judge` from now on.
@@ -209,9 +224,17 @@ pub(crate) fn register(
     Ok(())
 }
 
-/// The rows stay as they are while this lives (`HostTables::hold`).
+/// The rows change only by its holder while this lives (`HostTables::hold`).
 pub(crate) struct HeldHostRows<'a> {
     _order: MutexGuard<'a, ()>,
+}
+
+/// The rows as an edit leaves them, which no reader sees until they replace
+/// the tables' own (`HostTables::replace`).
+pub(crate) struct EditedRows {
+    pub(crate) rows: Rows,
+    /// Each row that ends other than it began.
+    pub(crate) changes: Vec<RowChange>,
 }
 
 /// The rows of the host tables, as one change edits them.
