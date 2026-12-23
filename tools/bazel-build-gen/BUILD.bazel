@@ -3,8 +3,23 @@ load("//bazel:check_srcs.bzl", "check_srcs")
 
 check_srcs()
 
-# bae runs this file at the coven revision it pins.
-exports_files(["gen.py"])
+# bae runs these files at the coven revision it pins.
+exports_files([
+    "crate_lock.py",
+    "gen.py",
+])
+
+py_test(
+    name = "crate_lock_test",
+    srcs = [
+        "crate_lock.py",
+        "crate_lock_test.py",
+    ],
+    imports = ["."],
+    main = "crate_lock_test.py",
+    size = "small",
+    tags = ["checker-test"],
+)
 
 py_test(
     name = "gen_test",

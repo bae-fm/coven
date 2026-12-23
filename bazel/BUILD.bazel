@@ -1,5 +1,6 @@
 load("@rules_cc//cc:cc_shared_library.bzl", "cc_shared_library")
 load("@rules_python//python:py_binary.bzl", "py_binary")
+load("@rules_python//python:py_test.bzl", "py_test")
 load(":check_srcs.bzl", "check_srcs")
 
 check_srcs()
@@ -12,6 +13,32 @@ exports_files([
     "rules_rust-exec-groups.patch",
     "run_ignored_tests.sh",
 ])
+
+# Each crate lock is the one that its Cargo.lock gives: the generated
+# universe's, whose versions are the workspace's, and the typed lints'.
+py_test(
+    name = "crate_lock",
+    srcs = ["//tools/bazel-build-gen:crate_lock.py"],
+    args = [
+        "--repin='builds bazel run //:format -- Cargo.lock'",
+        "--repin='builds bazel build --nobuild --repo_env=CARGO_BAZEL_REPIN=true //crates/coven-crypto:unit_tests'",
+        "--lock",
+        "$(rootpath //:Cargo.lock)",
+        "$(rootpath //bazel/crates:cargo-bazel-lock.json)",
+        "--lock",
+        "$(rootpath //tools/typed-lints:crates.Cargo.lock)",
+        "$(rootpath //tools/typed-lints:crates.cargo-bazel-lock.json)",
+    ],
+    data = [
+        "//:Cargo.lock",
+        "//bazel/crates:cargo-bazel-lock.json",
+        "//tools/typed-lints:crates.Cargo.lock",
+        "//tools/typed-lints:crates.cargo-bazel-lock.json",
+    ],
+    main = "//tools/bazel-build-gen:crate_lock.py",
+    size = "small",
+    tags = ["check"],
+)
 
 py_binary(
     name = "format_tool",
