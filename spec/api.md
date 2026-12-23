@@ -5240,9 +5240,10 @@ loop {
     `Set access` slot or `Satisfied` for a reconnect. A failure before the point
     of no return undoes setup, outcome `Undone(Failed)`; one after it is
     returned while setup stays running, and setup starts the sync loop, whose
-    connection finishes it. A claim refused after it, slot 1 or the location
-    marker another store holds, or a refused `Set access`, undoes setup:
-    `Undone(Failed)` or `Rejected`.
+    connection finishes it. A store that syncs already closes its earlier
+    connection first, and syncs again once setup finishes. A claim refused
+    after it, slot 1 or the location marker another store holds, or a refused
+    `Set access`, undoes setup: `Undone(Failed)` or `Rejected`.
   - Opening a store undoes a setup a crash cut before its point of no return,
     outcome `Undone(Interrupted)`, and leaves one past it running: the first
     connection attempt after `start_sync` connects with setup's own

@@ -11,6 +11,7 @@ import CovenSequence.Announcements
 import CovenSequence.Device
 import CovenSequence.Operation
 import CovenSequence.Setup
+import CovenSequence.SetupConnection
 import CovenSequence.Settle
 import CovenSequence.Deadline
 import CovenSequence.Causality

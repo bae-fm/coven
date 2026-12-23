@@ -34,6 +34,15 @@ pub(super) fn with_cleanup(operation: StorageSetupError, cleanup: SyncError) -> 
     StorageSetupError::Internal(Box::new(SetupCleanup { operation, cleanup }))
 }
 
+/// How closing one connection and starting the next ended, keeping both
+/// failures.
+fn both(closed: Result<(), SyncError>, started: Result<(), SyncError>) -> Result<(), SyncError> {
+    match (closed, started) {
+        (Ok(()), result) | (result, Ok(())) => result,
+        (Err(operation), Err(cleanup)) => Err(SyncError::cleanup(operation, cleanup)),
+    }
+}
+
 impl StorageConnections {
     /// Cancel this session's setup (E5): before its point of no return it
     /// undoes what it wrote; past it, it finishes.
@@ -60,8 +69,9 @@ impl StorageConnections {
 
     /// Run setup's `steps` under `journal`. A failure before the point of no
     /// return undoes setup. One after it leaves setup finishing, unless a
-    /// refusal undid it, and starts the loop, whose connection finishes it
-    /// (§11.6).
+    /// refusal undid it: the connection the store had closes, and an attempt
+    /// starts that finishes setup as it connects (§11.6; `SetupConnection`
+    /// in the sequence proofs).
     pub(super) async fn run_setup<T>(
         self: &Arc<Self>,
         mut journal: SetupJournal,
@@ -79,7 +89,8 @@ impl StorageConnections {
             return Err(self.runs.undo_setup(&journal, error).await);
         }
         if self.runs.setup_finishing() {
-            if let Err(cleanup) = self.start_locked().await {
+            let closed = self.disconnect(&mut *self.live.lock().await).await;
+            if let Err(cleanup) = both(closed, self.start_locked().await) {
                 return Err(with_cleanup(error, cleanup));
             }
         }
@@ -265,7 +276,8 @@ impl StorageConnections {
         let FinishingConnections { storage, setup } = candidate;
         let access = member_access(&credentials, &setup).await?;
         // The old provider remains installed until every fallible step
-        // succeeds. Its stopped or started state survives a refused claim.
+        // succeeds. Its stopped or started state survives a refused claim;
+        // after any other failure, `run_setup` closes it.
         let prepared = Self::with_passes_held(live, async {
             let claimed = if journal.creating() {
                 progress.begin(StorageSetupStep::CreatingStore, 1);
@@ -321,11 +333,7 @@ impl StorageConnections {
         if let Err(written) = self.location.record(recorded, Some(self.clock.now())).await {
             tracing::warn!("storage set up after setup can't be recorded: {written}");
         }
-        let result = match (released, started) {
-            (Ok(()), result) | (result, Ok(())) => result,
-            (Err(operation), Err(cleanup)) => Err(SyncError::cleanup(operation, cleanup)),
-        };
-        if let Err(error) = result {
+        if let Err(error) = both(released, started) {
             let failure = LastPass::failed(error);
             if let Err(written) = self.show(failure.clone()).await {
                 tracing::warn!(

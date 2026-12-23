@@ -466,6 +466,11 @@ impl StoreFixture {
         let provider = self.connector().providers.lock().unwrap()[0].clone();
         let key = provider.s3_credentials().await.unwrap();
         assert_eq!(key.access_key_id, "member-key");
+        self.assert_uploads().await;
+    }
+
+    /// The connection there is uploads a write.
+    pub async fn assert_uploads(&self) {
         self.advance(Duration::from_secs(1));
         self.database
             .write(|sql| {

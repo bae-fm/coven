@@ -274,10 +274,12 @@ async fn a_setup_whose_claim_panics_lets_the_held_passes_run_again() {
     f.close().await;
 }
 
+/// Ana's phone syncs, and the keychain fails once as a reconnect commits its
+/// credentials, past its point of no return: the next connection finishes the
+/// reconnect, and the phone syncs on it.
 #[tokio::test]
-async fn failed_setup_custody_commit_keeps_the_running_connection() {
+async fn a_reconnect_whose_custody_commit_fails_finishes_on_the_next_connection() {
     let f = StoreFixture::synced_on_s3().await;
-    let before = f.codes.restore_code().await.unwrap();
     let (entered, entering) = tokio::sync::oneshot::channel();
     let (resume, resumed) = tokio::sync::oneshot::channel();
     f.storage().hold_next_read(ObjectPath::floor(f.id()), entered, resumed).await;
@@ -293,8 +295,9 @@ async fn failed_setup_custody_commit_keeps_the_running_connection() {
         resume.send(()).unwrap();
         assert!(matches!(setup.await, Err(StorageSetupError::SecureStorage(_))));
     }
-    assert_eq!(f.codes.restore_code().await.unwrap(), before);
-    f.assert_original_connection_uploads().await;
+    f.parked().await;
+    assert!(!f.candidate_kept(), "the reconnect finished");
+    f.assert_uploads().await;
     f.close().await;
 }
 
@@ -618,6 +621,35 @@ async fn starting_sync_finishes_a_setup_a_refused_permission_held() {
     let config = f.connections.storage_config().await.unwrap();
     assert_eq!(config, Some(f.storage().config()));
     assert_eq!(f.ended_setup().await, StorageSetupOutcome::Landed(coven_merge::slot(1)));
+    f.close().await;
+}
+
+/// Ana's phone syncs, and she enters another key. Storage refuses the entry
+/// recording it, past the reconnect's point of no return. She fixes the
+/// permission at the provider and starts sync, which finishes the reconnect:
+/// the store syncs with the new key.
+#[tokio::test]
+async fn starting_sync_finishes_a_refused_reconnect_of_a_syncing_store() {
+    let f = StoreFixture::synced_on_s3().await;
+    f.parked().await;
+    let next = f.stored_slots().await.into_iter().max().unwrap() + 1;
+    f.storage()
+        .set_faults(Faults {
+            create_failures: [(f.slot_path(next), (StorageFailure::PermissionDenied, 403))].into(),
+            ..Faults::none()
+        })
+        .await;
+    let (failed, _) = reconnect_with(&f, "new-key").await;
+    assert!(failed.is_err(), "{failed:?}");
+    f.parked().await;
+    f.storage().set_faults(Faults::none()).await;
+
+    f.connections.start().await.unwrap();
+
+    f.parked().await;
+    assert!(!f.candidate_kept(), "the reconnect finished");
+    assert_eq!(custody_key(&f), "new-key");
+    assert_eq!(f.shown().await, Some(LastPass::Synced));
     f.close().await;
 }
 

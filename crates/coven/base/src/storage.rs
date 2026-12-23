@@ -365,8 +365,10 @@ impl StorageConnections {
 
     /// Leave the connection released. An active one closes after its pass
     /// and transfers, and after the credential change running on it, even
-    /// one whose caller stopped waiting.
+    /// one whose caller stopped waiting. Retries waiting for a pass wait on,
+    /// for the connection that replaces it.
     async fn close_live(&self, live: &mut ConnectionState) -> Result<(), SyncError> {
+        lock_unpoisoned(&self.control).take();
         match std::mem::replace(live, ConnectionState::Released) {
             ConnectionState::Active(previous) => {
                 let result = previous.sync_loop.close().await;
@@ -386,16 +388,22 @@ impl StorageConnections {
         live: &mut ConnectionState,
     ) -> (Result<(), DbError>, Result<(), SyncError>) {
         let stopped = self.waits.sync_stopped().await;
-        lock_unpoisoned(&self.control).take();
         (stopped, self.close_live(live).await)
     }
 
     /// Release the current connection after its active pass and transfers,
     /// with the files' provider client.
     async fn release(&self, live: &mut ConnectionState) -> Result<(), SyncError> {
-        let (stopped, closed) = self.end_loop(live).await;
+        let stopped = self.waits.sync_stopped().await;
+        self.disconnect(live).await.and(stopped.map_err(SyncError::from))
+    }
+
+    /// Leave the connection released, as `close_live` does, with the files'
+    /// provider client.
+    async fn disconnect(&self, live: &mut ConnectionState) -> Result<(), SyncError> {
+        let closed = self.close_live(live).await;
         let released = self.files.set_storage(None, std::future::ready(Ok(()))).await;
-        closed.and(released).and(stopped.map_err(SyncError::from))
+        closed.and(released)
     }
 
     /// Connect with custody's credentials unless this session already has a

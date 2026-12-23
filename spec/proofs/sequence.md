@@ -1208,6 +1208,20 @@ are not modelled.
   once the claim is sent ends setup undone; the claim then lands, leaving a
   store this device doesn't know it made.
 
+[`SetupConnection`](sequence/CovenSequence/SetupConnection.lean) models which
+connection finishes such a setup (§20.8). A device's sync runs one thing at a
+time: an attempt to connect, or the loop of the connection it made. An attempt
+that connects finishes the setup. A setup call that fails past its point of no
+return closes the connection that syncs, if there is one, and begins an
+attempt. What a failed attempt waits for is `RetryAnswer`'s (IO).
+
+- `step_inv`, `finishing_has_no_loop`: no loop runs beside a finishing setup.
+- `start_finishes`: from every reachable state with a finishing setup, starting
+  sync leaves an attempt running, and its connection finishes the setup.
+- `kept_loop_strands` is a checked counterexample. A failed setup keeps the
+  loop that ran; starting sync then changes nothing, and the setup stays
+  unfinished.
+
 [`MemberKeyReplacement`](sequence/CovenSequence/MemberKeyReplacement.lean)
 models the custody decision after a refused self-replacement's child claim is
 undone. `unheld_keeps_pause` retains the pause under an unheld binding;

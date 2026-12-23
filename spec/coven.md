@@ -12050,6 +12050,11 @@ connection at that bucket removes (§20.7).
   failure is one a person clears, such as storage refusing permission, the
   connection waits: Ana fixes the permission at the provider, her app starts
   sync, and the connection finishes the setup (§6.7).
+- **A reconnect that fails past the point.** Ana's laptop syncs already when
+  she enters another key, and the network fails after the point. Setup closes
+  the connection with the old key and starts the one that finishes setup; the
+  laptop syncs again once it has. A device makes no new connection while
+  another syncs, so with the old one kept, setup would stay unfinished.
 - **Refused past the point.** A claim refused before it landed, a marker or
   slot 1 another store holds, or `Set access` the caught-up history refuses,
   undoes setup: its outcome is `Undone` or `Rejected`.
@@ -15009,6 +15014,8 @@ Write-ups explain each model and state its assumptions:
 | *Body.* An undo that doesn't wait for in-flight creates leaves something behind | `eager_undo_leaks` | `proofs/sequence/CovenSequence/Operation.lean` | §11.3 |
 | Storage setup's claim occupies at most one slot; its connection is committed only once its claim landed; an undone setup has no committed connection and no bytes in the sequence, now or later | `step_inv`, `steps_inv`, `setup_outcome` | `proofs/sequence/CovenSequence/Setup.lean` | §11.6 |
 | A crash before setup's point of no return undoes it with nothing claimed or committed; a crash after it settles the claim, then finishes or reads on | `crash_before_point_undoes`, `crash_after_point_finishes` | `proofs/sequence/CovenSequence/Setup.lean` | §11.6 |
+| No connection syncs beside a setup that is finishing, so once sync is started an attempt runs, and its connection finishes setup | `finishing_has_no_loop`, `start_finishes` | `proofs/sequence/CovenSequence/SetupConnection.lean` | §11.6, §20.8 |
+| Keeping the connection that syncs when setup fails past its point of no return leaves setup unfinished however often sync is started | `kept_loop_strands` | `proofs/sequence/CovenSequence/SetupConnection.lean` | §20.8 |
 | A cancel honoured after setup's claim is sent leaves a claim that lands after the undo | `late_cancel_strands_claim` | `proofs/sequence/CovenSequence/Setup.lean` | §11.6 |
 | In the ideal encryption model, a store-key holder reads all store metadata, including circle administration; changing separately sealed content under an unknown key reveals no additional value | `exposed_header_view`, `metadata_reveals_no_protected_content` | `proofs/sequence/CovenSequence/Keys.lean` | §12 |
 | A copy opened before its key's introduction is held as tentative and not accepted; once the introduction applies, the device ends as if it had applied the introduction first: the key accepted when its material matches the commitment, a stop when it doesn't | `copy_order_agrees` | `proofs/sequence/CovenSequence/Keys.lean` | §12.1 |

@@ -1,0 +1,127 @@
+/-!
+# Which connection finishes a setup
+
+A setup past its point of no return finishes as the device connects with the
+credentials setup was given (`Setup`, spec §11.6, §20.8). At most one thing
+runs a device's sync at a time: the loop of a connection it made, or the
+attempt that makes one. Only an attempt connects, so only an attempt finishes
+a setup.
+
+A setup call can fail past that point on a device that syncs already. The call
+then closes the earlier connection and begins an attempt. Keeping the earlier
+loop would leave no attempt, and starting sync starts the loop there is, so
+the setup would stay unfinished until sync stopped or the store closed.
+
+When an attempt tries again after a failure is `CovenIO.RetryAnswer`'s.
+-/
+
+namespace CovenSequence.SetupConnection
+
+/-- What runs the device's sync. -/
+inductive Runs where
+  /-- Nothing: sync is stopped, or the store has just opened. -/
+  | nothing
+  /-- An attempt to connect. -/
+  | attempt
+  /-- The loop of the connection the device made last. -/
+  | loop
+  deriving DecidableEq
+
+structure World where
+  /-- A setup is past its point of no return and hasn't finished. -/
+  finishing : Bool
+  runs : Runs
+  deriving DecidableEq
+
+/-- Faulty variants checked as counterexamples. -/
+inductive Fault where
+  | none
+  /-- A setup that fails past the point keeps the loop that runs. -/
+  | keepLoop
+  deriving DecidableEq
+
+/-- Starting sync: what runs goes on, and otherwise an attempt begins. -/
+def start (w : World) : World :=
+  if w.runs = .nothing then { w with runs := .attempt } else w
+
+/-- What a setup call that fails past the point of no return leaves. -/
+def failPast : Fault → World → World
+  | .none, w => start { w with finishing := true, runs := .nothing }
+  | .keepLoop, w => start { w with finishing := true }
+
+inductive Step (fault : Fault) : World → World → Prop
+  /-- A setup call finishes, and its connection's loop runs. A setup that is
+  finishing refuses another call. -/
+  | finish (w : World) (hf : w.finishing = false) :
+      Step fault w { w with runs := .loop }
+  /-- A setup call fails past its point of no return. -/
+  | failPast (w : World) (hf : w.finishing = false) : Step fault w (failPast fault w)
+  | start (w : World) : Step fault w (start w)
+  /-- Sync stops, or the store closes and opens again. -/
+  | stop (w : World) : Step fault w { w with runs := .nothing }
+  /-- An attempt connects, finishing the setup there is. -/
+  | connect (w : World) (hr : w.runs = .attempt) :
+      Step fault w { finishing := false, runs := .loop }
+  /-- An attempt's claim is refused, which undoes the setup; the attempt goes
+  on. -/
+  | refuse (w : World) (hr : w.runs = .attempt) :
+      Step fault w { w with finishing := false }
+
+inductive Steps (fault : Fault) : World → World → Prop
+  | refl (w : World) : Steps fault w w
+  | step {w w' w'' : World} : Step fault w w' → Steps fault w' w'' → Steps fault w w''
+
+/-- A store that has just opened, with a setup a crash left finishing or with
+none. -/
+def opened (finishing : Bool) : World := { finishing, runs := .nothing }
+
+/-- No loop runs beside a finishing setup. -/
+def Inv (w : World) : Prop := w.finishing = true → w.runs ≠ .loop
+
+theorem step_inv {w w' : World} (s : Step .none w w') (h : Inv w) : Inv w' := by
+  cases s with
+  | finish hf => intro hf'; simp_all
+  | failPast hf => simp [Inv, SetupConnection.failPast, SetupConnection.start]
+  | start =>
+    unfold SetupConnection.start
+    split
+    · simp [Inv]
+    · exact h
+  | stop => simp [Inv]
+  | connect hr => simp [Inv]
+  | refuse hr => simp [Inv]
+
+/-- **No other connection syncs while a setup is finishing.** -/
+theorem finishing_has_no_loop {b : Bool} {w : World} (run : Steps .none (opened b) w) :
+    Inv w := by
+  have keeps : ∀ {v v' : World}, Steps .none v v' → Inv v → Inv v' := by
+    intro v v' r
+    induction r with
+    | refl => exact id
+    | step s _ ih => exact fun h => ih (step_inv s h)
+  exact keeps run (by simp [Inv, opened])
+
+/-- **Starting sync finishes a setup.** Whatever a run did, once sync is
+started an attempt runs beside a finishing setup, and its connection finishes
+the setup. -/
+theorem start_finishes {b : Bool} {w : World} (run : Steps .none (opened b) w)
+    (hf : w.finishing = true) :
+    (start w).runs = .attempt ∧
+      Step .none (start w) { finishing := false, runs := .loop } := by
+  have hr : (start w).runs = .attempt := by
+    have h := finishing_has_no_loop run hf
+    unfold start
+    cases hw : w.runs <;> simp_all
+  exact ⟨hr, Step.connect _ hr⟩
+
+/-- **Counterexample: a kept loop strands the setup.** The device syncs, and a
+setup fails past its point of no return. With the loop kept, starting sync
+changes nothing, however often, and no attempt runs that would finish the
+setup. -/
+theorem kept_loop_strands :
+    ∃ w : World, Steps .keepLoop (opened false) w ∧ w.finishing = true ∧ start w = w ∧
+      w.runs ≠ .attempt :=
+  ⟨_, Steps.step (Step.finish _ rfl) (Steps.step (Step.failPast _ rfl) (Steps.refl _)),
+    rfl, rfl, by decide⟩
+
+end CovenSequence.SetupConnection

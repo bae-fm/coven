@@ -106,6 +106,11 @@ import SequenceApply
 #print axioms CovenSequence.Setup.crash_after_point_finishes
 #print axioms CovenSequence.Setup.late_cancel_strands_claim
 
+#print axioms CovenSequence.SetupConnection.step_inv
+#print axioms CovenSequence.SetupConnection.finishing_has_no_loop
+#print axioms CovenSequence.SetupConnection.start_finishes
+#print axioms CovenSequence.SetupConnection.kept_loop_strands
+
 
 #print axioms CovenSequence.MemberKeyReplacement.unheld_keeps_pause
 #print axioms CovenSequence.MemberKeyReplacement.candidate_installs
