@@ -10,21 +10,23 @@ fn read<O: Operation>(operation: &O, body: &str) -> Result<O::Reply, ReplyError>
     operation.read(&ProviderResponse::new(200, HeaderMap::new(), body.into()), &profile::PLAIN)
 }
 
-/// The SDK's cases: it escapes what a reader would otherwise change.
-#[test]
-fn text_is_escaped_for_an_element() {
-    for (text, expected) in [
-        ("<helo>&\"'", "&lt;helo&gt;&amp;&quot;&apos;"),
-        ("\n \n", "&#xA; &#xA;"),
-        ("a\r\n b\n c\r", "a&#xD;&#xA; b&#xA; c&#xD;"),
-        ("a\r\u{85} b\u{85}", "a&#xD;&#x85; b&#x85;"),
-        ("a\r\u{2028} b\u{85} c\u{2028}", "a&#xD;&#x2028; b&#x85; c&#x2028;"),
-    ] {
-        assert_eq!(escaped(text), expected);
-        let document = format!("<T>{expected}</T>");
-        let document = roxmltree::Document::parse(&document).unwrap();
-        assert_eq!(document.root_element().text(), Some(text));
-    }
+/// The SDK escapes what a reader would otherwise change.
+fn text_is_escaped_for_an_element(text: &str, expected: &str) {
+    assert_eq!(escaped(text), expected);
+    let document = format!("<T>{expected}</T>");
+    let document = roxmltree::Document::parse(&document).unwrap();
+    assert_eq!(document.root_element().text(), Some(text));
+}
+
+// The SDK's cases.
+coven_foundation::test_cases! {
+    test;
+    text_is_escaped_for_an_element;
+    markup_and_quotes_are_escaped("<helo>&\"'", "&lt;helo&gt;&amp;&quot;&apos;");
+    line_feeds_are_escaped("\n \n", "&#xA; &#xA;");
+    carriage_returns_are_escaped("a\r\n b\n c\r", "a&#xD;&#xA; b&#xA; c&#xD;");
+    next_line_characters_are_escaped("a\r\u{85} b\u{85}", "a&#xD;&#x85; b&#x85;");
+    line_separators_are_escaped("a\r\u{2028} b\u{85} c\u{2028}", "a&#xD;&#x2028; b&#x85; c&#x2028;");
 }
 
 #[test]
@@ -49,28 +51,32 @@ fn an_uploads_requests_name_it_and_its_parts() {
     );
 }
 
-#[test]
-fn a_completion_names_each_part_in_order_and_refuses_an_occupied_path_when_asked() {
+fn a_completion_names_each_part_in_order(create_once: bool, condition: Option<&str>) {
     let parts = [(1, "\"one\""), (2, "two")].map(|(number, etag)| S3Part {
         number,
         size: 1,
         etag: etag.into(),
     });
-    for create_once in [false, true] {
-        let complete =
-            CompleteMultipartUpload { key: "a", upload: "id", parts: &parts, create_once };
-        let request = complete.request().unwrap();
-        assert_eq!(line(&request), "POST a?uploadId=id");
-        assert_eq!(request.headers["content-type"], "application/xml");
-        assert_eq!(request.headers.get("if-none-match").is_some(), create_once);
-        assert_eq!(
-            std::str::from_utf8(&request.body).unwrap(),
-            "<CompleteMultipartUpload xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\">\
-             <Part><ETag>&quot;one&quot;</ETag><PartNumber>1</PartNumber></Part>\
-             <Part><ETag>two</ETag><PartNumber>2</PartNumber></Part>\
-             </CompleteMultipartUpload>"
-        );
-    }
+    let complete = CompleteMultipartUpload { key: "a", upload: "id", parts: &parts, create_once };
+    let request = complete.request().unwrap();
+    assert_eq!(line(&request), "POST a?uploadId=id");
+    assert_eq!(request.headers["content-type"], "application/xml");
+    let stated = request.headers.get("if-none-match").map(|value| value.to_str().unwrap());
+    assert_eq!(stated, condition);
+    assert_eq!(
+        std::str::from_utf8(&request.body).unwrap(),
+        "<CompleteMultipartUpload xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\">\
+         <Part><ETag>&quot;one&quot;</ETag><PartNumber>1</PartNumber></Part>\
+         <Part><ETag>two</ETag><PartNumber>2</PartNumber></Part>\
+         </CompleteMultipartUpload>"
+    );
+}
+
+coven_foundation::test_cases! {
+    test;
+    a_completion_names_each_part_in_order;
+    a_completion_can_replace_an_object(false, None);
+    a_completion_that_creates_once_refuses_an_occupied_path(true, Some("*"));
 }
 
 #[test]

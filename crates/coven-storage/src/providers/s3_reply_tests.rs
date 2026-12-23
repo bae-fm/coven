@@ -4,21 +4,23 @@ fn reply(status: u16, body: &str) -> ProviderResponse {
     ProviderResponse::new(status, HeaderMap::new(), body.into())
 }
 
-#[test]
-fn values_are_read_from_elements_in_any_namespace_with_their_entities() {
-    for body in [
-        "<R><A>&quot;x&amp;y&quot;</A><N>7</N><T/></R>",
-        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n\n<R xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\">\n\t<A>&quot;x&amp;y&quot;</A>\n\t<N>7</N>\n\t<T></T>\n</R>\n",
-        "<s:R xmlns:s=\"urn:s\"><s:A>&#34;x&#38;y&#34;</s:A><s:N>7</s:N><s:T/></s:R>",
-    ] {
-        let reply = reply(200, body);
-        let document = xml(&reply).unwrap();
-        let result = root(&document, "R").unwrap();
-        assert_eq!(required(result, "A").unwrap(), "\"x&y\"");
-        assert_eq!(value::<u64>(result, "N").unwrap(), 7);
-        assert_eq!(text(result, "T"), Some(""));
-        assert_eq!(text(result, "Absent"), None);
-    }
+/// Values are read from elements in any namespace, with their entities.
+fn its_values_are_read(body: &str) {
+    let reply = reply(200, body);
+    let document = xml(&reply).unwrap();
+    let result = root(&document, "R").unwrap();
+    assert_eq!(required(result, "A").unwrap(), "\"x&y\"");
+    assert_eq!(value::<u64>(result, "N").unwrap(), 7);
+    assert_eq!(text(result, "T"), Some(""));
+    assert_eq!(text(result, "Absent"), None);
+}
+
+coven_foundation::test_cases! {
+    test;
+    its_values_are_read;
+    a_reply_without_a_namespace_is_read("<R><A>&quot;x&amp;y&quot;</A><N>7</N><T/></R>");
+    a_reply_in_a_default_namespace_is_read("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n\n<R xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\">\n\t<A>&quot;x&amp;y&quot;</A>\n\t<N>7</N>\n\t<T></T>\n</R>\n");
+    a_reply_with_a_namespace_prefix_is_read("<s:R xmlns:s=\"urn:s\"><s:A>&#34;x&#38;y&#34;</s:A><s:N>7</s:N><s:T/></s:R>");
 }
 
 /// Each failure names the field, and none has the reply's own text.

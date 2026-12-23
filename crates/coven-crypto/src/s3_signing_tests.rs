@@ -11,46 +11,68 @@ const SIGNED_AT: Duration = Duration::from_secs(1_440_938_160);
 
 /// What each side of Amazon's own suite must agree on: the canonical request
 /// and the signature.
-#[test]
-fn amazons_signing_suite_passes() {
+fn it_signs_as_amazons_suite_does(case: &suite::Case) {
     let secret = SecretText::new("wJalrXUtnFEMI/K7MDENG+bPxRfiCYEXAMPLEKEY".into());
     let key = S3SigningKey { access_key_id: "AKIDEXAMPLE", secret: &secret, region: "us-east-1" };
     let date = date_time(UNIX_EPOCH + SIGNED_AT).unwrap();
-    for case in suite::CASES {
-        let query = case
-            .query
-            .iter()
-            .map(|(name, value)| format!("{}={}", s3_query_encoded(name), s3_query_encoded(value)))
-            .collect::<Vec<_>>()
-            .join("&");
-        let names: Vec<_> = case.headers.iter().map(|(name, _)| name.to_lowercase()).collect();
-        let mut headers: Vec<_> = names
-            .iter()
-            .zip(case.headers)
-            .map(|(name, (_, value))| (name.as_str(), *value))
-            .collect();
-        headers.push(("x-amz-date", &date));
-        let request = S3SignedRequest {
-            method: case.method,
-            host: "example.amazonaws.com",
-            path: &s3_path_encoded(case.path),
-            query: &query,
-            headers: Vec::new(),
-            body: case.body.as_bytes(),
-        };
-        let payload = hex::encode(Sha256::digest(request.body));
-        if case.payload_header {
-            headers.push(("x-amz-content-sha256", &payload));
-        }
-        let canonical = CanonicalRequest::new(&SUITE, &request, &headers, &payload);
-        assert_eq!(canonical.text, case.canonical_request, "{}", case.name);
-        let authorization = SUITE.authorization(&key, &date, &canonical);
-        assert!(
-            authorization.ends_with(&format!(", Signature={}", case.signature)),
-            "{}: {authorization}",
-            case.name
-        );
+    let query = case
+        .query
+        .iter()
+        .map(|(name, value)| format!("{}={}", s3_query_encoded(name), s3_query_encoded(value)))
+        .collect::<Vec<_>>()
+        .join("&");
+    let names: Vec<_> = case.headers.iter().map(|(name, _)| name.to_lowercase()).collect();
+    let mut headers: Vec<_> =
+        names.iter().zip(case.headers).map(|(name, (_, value))| (name.as_str(), *value)).collect();
+    headers.push(("x-amz-date", &date));
+    let request = S3SignedRequest {
+        method: case.method,
+        host: "example.amazonaws.com",
+        path: &s3_path_encoded(case.path),
+        query: &query,
+        headers: Vec::new(),
+        body: case.body.as_bytes(),
+    };
+    let payload = hex::encode(Sha256::digest(request.body));
+    if case.payload_header {
+        headers.push(("x-amz-content-sha256", &payload));
     }
+    let canonical = CanonicalRequest::new(&SUITE, &request, &headers, &payload);
+    assert_eq!(canonical.text, case.canonical_request);
+    let authorization = SUITE.authorization(&key, &date, &canonical);
+    assert!(authorization.ends_with(&format!(", Signature={}", case.signature)), "{authorization}");
+}
+
+coven_foundation::test_cases! {
+    test;
+    it_signs_as_amazons_suite_does;
+    get_header_key_duplicate(&suite::GET_HEADER_KEY_DUPLICATE);
+    get_header_value_order(&suite::GET_HEADER_VALUE_ORDER);
+    get_header_value_trim(&suite::GET_HEADER_VALUE_TRIM);
+    get_relative_relative_unnormalized(&suite::GET_RELATIVE_RELATIVE_UNNORMALIZED);
+    get_relative_unnormalized(&suite::GET_RELATIVE_UNNORMALIZED);
+    get_slash_dot_slash_unnormalized(&suite::GET_SLASH_DOT_SLASH_UNNORMALIZED);
+    get_slash_pointless_dot_unnormalized(&suite::GET_SLASH_POINTLESS_DOT_UNNORMALIZED);
+    get_slash_unnormalized(&suite::GET_SLASH_UNNORMALIZED);
+    get_slashes_unnormalized(&suite::GET_SLASHES_UNNORMALIZED);
+    get_space_unnormalized(&suite::GET_SPACE_UNNORMALIZED);
+    get_unreserved(&suite::GET_UNRESERVED);
+    get_utf8(&suite::GET_UTF8);
+    get_vanilla(&suite::GET_VANILLA);
+    get_vanilla_empty_query_key(&suite::GET_VANILLA_EMPTY_QUERY_KEY);
+    get_vanilla_query(&suite::GET_VANILLA_QUERY);
+    get_vanilla_query_order_encoded(&suite::GET_VANILLA_QUERY_ORDER_ENCODED);
+    get_vanilla_query_order_key_case(&suite::GET_VANILLA_QUERY_ORDER_KEY_CASE);
+    get_vanilla_query_unreserved(&suite::GET_VANILLA_QUERY_UNRESERVED);
+    get_vanilla_utf8_query(&suite::GET_VANILLA_UTF8_QUERY);
+    post_header_key_case(&suite::POST_HEADER_KEY_CASE);
+    post_header_key_sort(&suite::POST_HEADER_KEY_SORT);
+    post_header_value_case(&suite::POST_HEADER_VALUE_CASE);
+    post_vanilla(&suite::POST_VANILLA);
+    post_vanilla_empty_query_value(&suite::POST_VANILLA_EMPTY_QUERY_VALUE);
+    post_vanilla_query(&suite::POST_VANILLA_QUERY);
+    post_x_www_form_urlencoded(&suite::POST_X_WWW_FORM_URLENCODED);
+    post_x_www_form_urlencoded_parameters(&suite::POST_X_WWW_FORM_URLENCODED_PARAMETERS);
 }
 
 /// Amazon's published example of a GET signed for S3 (the "GET Object"
@@ -135,17 +157,18 @@ fn google_signs_the_host_the_content_and_its_own_headers() {
 }
 
 /// V4 trims and folds spaces, and leaves other white space as it is.
-#[test]
-fn header_values_lose_extra_spaces_only() {
-    for (value, expected) in [
-        ("  Some  example   text  ", "Some example text"),
-        ("a", "a"),
-        (" ", ""),
-        ("\ta \t b\t", "\ta \t b\t"),
-        ("\u{a0}Some\u{a0}", "\u{a0}Some\u{a0}"),
-    ] {
-        assert_eq!(trimmed(value), expected);
-    }
+fn a_header_value_is_signed_as(value: &str, expected: &str) {
+    assert_eq!(trimmed(value), expected);
+}
+
+coven_foundation::test_cases! {
+    test;
+    a_header_value_is_signed_as;
+    spaces_around_and_between_words_are_folded("  Some  example   text  ", "Some example text");
+    a_value_without_spaces_is_kept("a", "a");
+    a_value_of_one_space_is_empty(" ", "");
+    tabs_are_kept("\ta \t b\t", "\ta \t b\t");
+    no_break_spaces_are_kept("\u{a0}Some\u{a0}", "\u{a0}Some\u{a0}");
 }
 
 #[test]

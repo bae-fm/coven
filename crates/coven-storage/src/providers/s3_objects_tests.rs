@@ -88,30 +88,49 @@ fn a_copys_reply_is_its_result_or_empty() {
     assert!(matches!(read("copied"), Err(ReplyError::NotXml(_))));
 }
 
+const HEAD_REPLY: [(&str, &str); 3] = [
+    ("content-length", "5"),
+    ("last-modified", "Tue, 06 Oct 2026 00:00:00 GMT"),
+    ("etag", "\"e\""),
+];
+
+fn read_head(
+    stated: impl IntoIterator<Item = (&'static str, &'static str)>,
+) -> Result<ObjectHeaders, ReplyError> {
+    let headers = stated
+        .into_iter()
+        .map(|(name, value)| (http::HeaderName::from_static(name), value.parse().unwrap()))
+        .collect();
+    HeadObject { key: "a", checksums: false }
+        .read(&ProviderResponse::new(200, headers, Vec::new()), &profile::PLAIN)
+}
+
 #[test]
-fn a_head_reply_without_a_field_coven_needs_names_it() {
-    let stated = [
-        ("content-length", "5"),
-        ("last-modified", "Tue, 06 Oct 2026 00:00:00 GMT"),
-        ("etag", "\"e\""),
-    ];
-    let read = |stated: &[(&'static str, &'static str)]| {
-        let headers = stated
-            .iter()
-            .map(|(name, value)| (http::HeaderName::from_static(name), value.parse().unwrap()))
-            .collect();
-        HeadObject { key: "a", checksums: false }
-            .read(&ProviderResponse::new(200, headers, Vec::new()), &profile::PLAIN)
-    };
-    let object = read(&stated).unwrap();
+fn a_head_reply_states_the_length_the_date_and_the_etag() {
+    let object = read_head(HEAD_REPLY).unwrap();
     assert_eq!((object.length, object.etag.as_str()), (5, "\"e\""));
     assert_eq!(object.last_modified.seconds(), 1_791_244_800);
-    for (index, (name, _)) in stated.iter().enumerate() {
-        let mut missing = stated.to_vec();
-        missing.remove(index);
-        assert_eq!(read(&missing).err().unwrap().to_string(), format!("the reply omitted {name}"));
-        let mut malformed = stated.to_vec();
-        malformed[index].1 = "";
-        assert!(read(&malformed).is_err(), "{name}");
-    }
+}
+
+/// A HEAD reply whose header `name` is missing, or states `value` instead.
+fn a_head_reply_is_refused(name: &str, value: Option<&'static str>, expected: &str) {
+    let stated = HEAD_REPLY.into_iter().filter_map(|(stated, usual)| {
+        if stated == name {
+            value.map(|value| (stated, value))
+        } else {
+            Some((stated, usual))
+        }
+    });
+    assert_eq!(read_head(stated).err().unwrap().to_string(), expected);
+}
+
+coven_foundation::test_cases! {
+    test;
+    a_head_reply_is_refused;
+    a_missing_length_is_named("content-length", None, "the reply omitted content-length");
+    a_missing_date_is_named("last-modified", None, "the reply omitted last-modified");
+    a_missing_etag_is_named("etag", None, "the reply omitted etag");
+    a_malformed_length_is_named("content-length", Some("five"), "the reply's content-length is malformed");
+    a_malformed_date_is_named("last-modified", Some("today"), "the reply's last-modified is malformed");
+    an_empty_etag_is_named("etag", Some(""), "the reply omitted etag");
 }

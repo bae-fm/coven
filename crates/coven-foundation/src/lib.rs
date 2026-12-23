@@ -23,7 +23,8 @@ pub mod test_work;
 
 /// A test for each entry, which awaits `helper` with the entry's arguments,
 /// under the test `attribute`: the cases of a check run as tests of their
-/// own, in parallel, each timed and named when it fails.
+/// own, in parallel, each timed and named when it fails. Under the attribute
+/// `test`, `helper` is not async, and each test calls it.
 ///
 /// ```ignore
 /// coven_foundation::test_cases! {
@@ -36,6 +37,12 @@ pub mod test_work;
 #[cfg(feature = "test-utils")]
 #[macro_export]
 macro_rules! test_cases {
+    (test; $helper:path; $($name:ident($($arg:expr),*);)*) => {$(
+        #[test]
+        fn $name() {
+            $helper($($arg),*);
+        }
+    )*};
     ($attribute:meta; $helper:path; $($name:ident($($arg:expr),*);)*) => {$(
         #[$attribute]
         async fn $name() {
