@@ -235,36 +235,44 @@ const PIN_TALLY: &str = with_notes!(
      CREATE TRIGGER tally AFTER INSERT ON coven_pins BEGIN UPDATE tallies SET pins=pins+1; END;"
 );
 
-/// Something else changed the store's file after an open checked its schema
-/// and its triggers. The value that passed still refuses the file: a new
-/// trigger that would copy coven's cache records into an app table (§9.4), and
-/// the app's own trigger with another body.
+/// Open a store with a schema until its triggers pass, run `sql` on the
+/// store's file outside coven, and return what the same value then refuses
+/// the file for, read-only or not.
+fn refused_after(sql: &str) -> Vec<String> {
+    let store = MigrationStore::new();
+    let schema = compiled(&[fingerprint(&[PIN_TALLY])]);
+    let open = || builder(&store, &[PIN_TALLY]).compiled_schema(&schema);
+    open().open().unwrap().close();
+    let file = sqlive::rusqlite::Connection::open(store.database_path()).unwrap();
+    file.execute_batch(sql).unwrap();
+    drop(file);
+    let writable = differ(database_error(open().open().err().unwrap()));
+    let read_only = differ(database_error(open().open_read_only().err().unwrap()));
+    assert_eq!(writable, read_only);
+    writable
+}
+
+/// A schema whose triggers passed still refuses a file that something else
+/// gave a new trigger, which would copy coven's cache records into an app
+/// table (§9.4).
 #[test]
-fn a_store_altered_on_disk_is_refused_by_a_schema_that_passed() {
-    let altered = |sql: &str| {
-        let store = MigrationStore::new();
-        let schema = compiled(&[fingerprint(&[PIN_TALLY])]);
-        let open = || builder(&store, &[PIN_TALLY]).compiled_schema(&schema);
-        open().open().unwrap().close();
-        open().open().unwrap().close();
-        let file = sqlive::rusqlite::Connection::open(store.database_path()).unwrap();
-        file.execute_batch(sql).unwrap();
-        drop(file);
-        let writable = differ(database_error(open().open().err().unwrap()));
-        let read_only = differ(database_error(open().open_read_only().err().unwrap()));
-        assert_eq!(writable, read_only);
-        writable
-    };
+fn a_trigger_added_on_disk_is_refused_by_a_schema_that_passed() {
     assert_eq!(
-        altered(
+        refused_after(
             "CREATE TRIGGER peek AFTER INSERT ON coven_pins BEGIN
                  INSERT INTO local_rows SELECT namespace FROM _coven_cache;
              END"
         ),
         ["trigger peek only in the database"]
     );
+}
+
+/// A schema whose triggers passed still refuses a file in which something
+/// else gave the app's own trigger another body.
+#[test]
+fn a_trigger_changed_on_disk_is_refused_by_a_schema_that_passed() {
     assert_eq!(
-        altered(
+        refused_after(
             "DROP TRIGGER tally;
              CREATE TRIGGER tally AFTER INSERT ON coven_pins BEGIN DELETE FROM notes; END"
         ),
