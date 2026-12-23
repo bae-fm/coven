@@ -3,6 +3,8 @@ name = "coven-builder"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+repository.workspace = true
+description = "Creates, opens, restores and joins coven stores, and lists an app's stores on a device."
 
 [features]
 block-store = ["coven-crypto/block-store", "coven-base/block-store", "coven-handle/block-store"]

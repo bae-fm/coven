@@ -3,6 +3,8 @@ name = "coven-base"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+repository.workspace = true
+description = "What coven's handle and builder share: storage setup, errors, the read-only handle and the app's writes."
 
 [features]
 # On Android, keep the person's saved restore codes in Google's Block Store

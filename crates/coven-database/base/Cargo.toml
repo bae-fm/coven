@@ -3,6 +3,8 @@ name = "coven-database-base"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+repository.workspace = true
+description = "The errors, names and schema readers that the parts of coven-database share."
 
 [features]
 test-utils = ["coven-format/test-utils", "coven-foundation/test-utils", "sqlive/test-utils"]

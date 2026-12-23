@@ -3,6 +3,8 @@ name = "coven-database-owners"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+repository.workspace = true
+description = "The owners of a coven store's SQLite connections: its writer, readers and write queue."
 
 [features]
 test-utils = ["coven-format/test-utils", "coven-foundation/test-utils", "sqlive/test-utils", "coven-database-base/test-utils", "coven-database-domains/test-utils", "coven-schema/compiler", "dep:tempfile", "tokio/time", "coven-database-transactions/test-utils"]

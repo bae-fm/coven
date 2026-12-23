@@ -3,6 +3,8 @@ name = "coven-foundation"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+repository.workspace = true
+description = "coven's clock, id source, atomic file writes, store directories and locks."
 
 [features]
 in-memory-keychain = []

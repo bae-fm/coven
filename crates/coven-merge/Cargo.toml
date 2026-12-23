@@ -3,6 +3,8 @@ name = "coven-merge"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+repository.workspace = true
+description = "coven's merge of concurrent changes, as functions with no I/O."
 
 [features]
 test-utils = []

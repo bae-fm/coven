@@ -39,3 +39,15 @@ py_test(
     size = "small",
     tags = ["checker-test"],
 )
+
+py_test(
+    name = "publish_crates_test",
+    srcs = [
+        "publish_crates.py",
+        "publish_crates_tests.py",
+    ],
+    imports = ["."],
+    main = "publish_crates_tests.py",
+    size = "small",
+    tags = ["checker-test"],
+)

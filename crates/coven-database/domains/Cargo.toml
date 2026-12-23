@@ -3,6 +3,8 @@ name = "coven-database-domains"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+repository.workspace = true
+description = "The table domains of a coven store's database, each with the code that writes its tables."
 
 [features]
 test-utils = ["coven-format/test-utils", "coven-foundation/test-utils", "sqlive/test-utils", "coven-database-base/test-utils", "dep:tempfile", "dep:uuid"]

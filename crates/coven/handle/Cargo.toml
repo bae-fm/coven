@@ -3,6 +3,8 @@ name = "coven-handle"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+repository.workspace = true
+description = "The open coven store's handle: the calls an app makes on a store."
 
 [features]
 block-store = ["coven-crypto/block-store", "coven-base/block-store"]

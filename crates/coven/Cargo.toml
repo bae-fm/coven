@@ -3,6 +3,8 @@ name = "coven"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+repository.workspace = true
+description = "Syncs an app's SQLite data between devices, end-to-end encrypted, through storage the user already has."
 
 [features]
 # On Android, keep the person's saved restore codes in Google's Block Store

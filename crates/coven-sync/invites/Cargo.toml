@@ -3,6 +3,8 @@ name = "coven-sync-invites"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+repository.workspace = true
+description = "coven's invites, join requests, approvals and pairings."
 
 [features]
 test-utils = ["coven-crypto/test-utils", "coven-database/test-utils", "coven-format/test-utils", "coven-foundation/test-utils", "coven-merge/test-utils", "coven-storage/test-utils", "coven-sync-base/test-utils", "coven-sync-history/test-utils", "coven-sync-keys/test-utils", "coven-sync-operations/test-utils", "coven-sync-sequence/test-utils", "dep:tempfile"]

@@ -14580,7 +14580,8 @@ the checks that only read files once, on Linux.
     proof write-up cites has its own `#print axioms` line in its package's
     `Axioms.lean`, so check 9 audits it by name. spec/WRITING.md is the standard
     they help keep. It includes the tests of the check scripts themselves
-    (`scripts/check_spec_tests.py`, `scripts/perf_tests.py`).
+    (`scripts/check_spec_tests.py`, `scripts/perf_tests.py`,
+    `scripts/publish_crates_tests.py`).
 11. The typed lints' own clippy and tests. A typed lint asks the compiler for
     each expression's type, so it matches what a check means, such as a value
     whose type is `reqwest::Error`, where a check of the syntax tree can only

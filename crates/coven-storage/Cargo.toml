@@ -3,6 +3,8 @@ name = "coven-storage"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+repository.workspace = true
+description = "coven's storage providers, the encrypted objects it keeps there, and its upload sessions."
 
 [dependencies]
 coven-foundation.workspace = true

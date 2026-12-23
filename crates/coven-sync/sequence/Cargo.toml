@@ -3,6 +3,8 @@ name = "coven-sync-sequence"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+repository.workspace = true
+description = "Reads a coven store's sequence forward, claims its slots and sends queued writes."
 
 [features]
 test-utils = ["coven-crypto/test-utils", "coven-database/test-utils", "coven-format/test-utils", "coven-foundation/test-utils", "coven-merge/test-utils", "coven-storage/test-utils", "coven-sync-base/test-utils", "coven-sync-files/test-utils", "coven-sync-history/test-utils", "coven-sync-objects/test-utils", "dep:tempfile"]

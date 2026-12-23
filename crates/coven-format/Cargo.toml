@@ -3,6 +3,8 @@ name = "coven-format"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+repository.workspace = true
+description = "The byte formats of the objects coven writes to storage, with no I/O."
 
 [features]
 test-utils = ["coven-foundation/test-utils", "coven-crypto/test-utils", "coven-merge/test-utils"]

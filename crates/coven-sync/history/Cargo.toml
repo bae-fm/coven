@@ -3,6 +3,8 @@ name = "coven-sync-history"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+repository.workspace = true
+description = "Applies the slots of a coven store's sequence and reloads its floors and snapshots."
 
 [features]
 test-utils = ["coven-crypto/test-utils", "coven-database/test-utils", "coven-format/test-utils", "coven-foundation/test-utils", "coven-merge/test-utils", "coven-storage/test-utils", "coven-sync-base/test-utils", "dep:coven-sync-files", "coven-sync-files/test-utils", "coven-sync-objects/test-utils", "dep:tempfile"]

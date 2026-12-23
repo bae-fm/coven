@@ -11,40 +11,42 @@ repository = "https://github.com/bae-fm/coven"
 
 # One version per external dependency for the whole workspace (Appendix F.1). Members
 # name these with `workspace = true` and the features they need; they never
-# restate a version. The checker refuses a member dependency that does.
+# restate a version. The checker refuses a member dependency that does. A crate
+# of the workspace that is published states the workspace's version, which a
+# published dependent names it by.
 [workspace.dependencies]
 windows-reserved-names = { path = "crates/windows-reserved-names", version = "0.1.0" }
 panic-as-error = { path = "crates/panic-as-error", version = "0.1.0" }
-sqlive-reads = { path = "crates/sqlive-reads" }
-sqlive = { path = "crates/sqlive" }
-sqlive-compose-macros = { path = "crates/sqlive-compose-macros" }
-sqlive-compose = { path = "crates/sqlive-compose" }
-coven-foundation = { path = "crates/coven-foundation" }
-coven-crypto = { path = "crates/coven-crypto" }
-coven-merge = { path = "crates/coven-merge" }
-coven-format = { path = "crates/coven-format" }
-coven-schema = { path = "crates/coven-schema" }
-coven-database = { path = "crates/coven-database" }
-coven-database-base = { path = "crates/coven-database/base" }
-coven-database-domains = { path = "crates/coven-database/domains" }
-coven-database-transactions = { path = "crates/coven-database/transactions" }
-coven-database-owners = { path = "crates/coven-database/owners" }
-coven-storage = { path = "crates/coven-storage" }
-coven-sync-base = { path = "crates/coven-sync/base" }
-coven-sync-files = { path = "crates/coven-sync/files" }
-coven-sync-objects = { path = "crates/coven-sync/objects" }
-coven-sync-history = { path = "crates/coven-sync/history" }
-coven-sync-sequence = { path = "crates/coven-sync/sequence" }
-coven-sync-operations = { path = "crates/coven-sync/operations" }
-coven-sync-keys = { path = "crates/coven-sync/keys" }
-coven-sync-invites = { path = "crates/coven-sync/invites" }
-coven-sync-retention = { path = "crates/coven-sync/retention" }
-coven-sync-loop = { path = "crates/coven-sync/loop" }
-coven-sync = { path = "crates/coven-sync" }
-coven-base = { path = "crates/coven/base" }
-coven-handle = { path = "crates/coven/handle" }
-coven-builder = { path = "crates/coven/builder" }
-coven = { path = "crates/coven" }
+sqlive-reads = { path = "crates/sqlive-reads", version = "0.1.0" }
+sqlive = { path = "crates/sqlive", version = "0.1.0" }
+sqlive-compose-macros = { path = "crates/sqlive-compose-macros", version = "0.1.0" }
+sqlive-compose = { path = "crates/sqlive-compose", version = "0.1.0" }
+coven-foundation = { path = "crates/coven-foundation", version = "0.1.0" }
+coven-crypto = { path = "crates/coven-crypto", version = "0.1.0" }
+coven-merge = { path = "crates/coven-merge", version = "0.1.0" }
+coven-format = { path = "crates/coven-format", version = "0.1.0" }
+coven-schema = { path = "crates/coven-schema", version = "0.1.0" }
+coven-database = { path = "crates/coven-database", version = "0.1.0" }
+coven-database-base = { path = "crates/coven-database/base", version = "0.1.0" }
+coven-database-domains = { path = "crates/coven-database/domains", version = "0.1.0" }
+coven-database-transactions = { path = "crates/coven-database/transactions", version = "0.1.0" }
+coven-database-owners = { path = "crates/coven-database/owners", version = "0.1.0" }
+coven-storage = { path = "crates/coven-storage", version = "0.1.0" }
+coven-sync-base = { path = "crates/coven-sync/base", version = "0.1.0" }
+coven-sync-files = { path = "crates/coven-sync/files", version = "0.1.0" }
+coven-sync-objects = { path = "crates/coven-sync/objects", version = "0.1.0" }
+coven-sync-history = { path = "crates/coven-sync/history", version = "0.1.0" }
+coven-sync-sequence = { path = "crates/coven-sync/sequence", version = "0.1.0" }
+coven-sync-operations = { path = "crates/coven-sync/operations", version = "0.1.0" }
+coven-sync-keys = { path = "crates/coven-sync/keys", version = "0.1.0" }
+coven-sync-invites = { path = "crates/coven-sync/invites", version = "0.1.0" }
+coven-sync-retention = { path = "crates/coven-sync/retention", version = "0.1.0" }
+coven-sync-loop = { path = "crates/coven-sync/loop", version = "0.1.0" }
+coven-sync = { path = "crates/coven-sync", version = "0.1.0" }
+coven-base = { path = "crates/coven/base", version = "0.1.0" }
+coven-handle = { path = "crates/coven/handle", version = "0.1.0" }
+coven-builder = { path = "crates/coven/builder", version = "0.1.0" }
+coven = { path = "crates/coven", version = "0.1.0" }
 owner-construction-policy = { path = "tools/owner-construction-policy" }
 rusqlite = { version = "0.42", features = ["bundled"] }
 sqlite3-parser = "0.17.0"

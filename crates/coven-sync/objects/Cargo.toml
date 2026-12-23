@@ -3,6 +3,8 @@ name = "coven-sync-objects"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+repository.workspace = true
+description = "The slots, snapshots and floors that a coven store's history is made of."
 
 [features]
 test-utils = ["coven-database/test-utils", "coven-foundation/test-utils", "coven-sync-base/test-utils"]

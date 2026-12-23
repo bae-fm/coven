@@ -3,6 +3,8 @@ name = "coven-database"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+repository.workspace = true
+description = "A coven store's SQLite database: its protected internal tables and the app's migrations."
 
 [features]
 test-utils = ["coven-database-base/test-utils", "coven-database-domains/test-utils", "coven-database-transactions/test-utils", "coven-database-owners/test-utils"]

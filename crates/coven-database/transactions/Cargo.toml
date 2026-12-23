@@ -3,6 +3,8 @@ name = "coven-database-transactions"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+repository.workspace = true
+description = "The transactions of a coven store's database, over several of its table domains."
 
 [features]
 test-utils = ["coven-format/test-utils", "coven-foundation/test-utils", "sqlive/test-utils", "coven-database-base/test-utils", "coven-database-domains/test-utils", "coven-schema/compiler", "dep:tempfile"]
