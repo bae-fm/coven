@@ -1,7 +1,7 @@
 //! An open checks the store's whole schema against the fingerprint of the
 //! schema the app's build compiled its statements against (§4.2).
 
-use coven_database::test_support::{fingerprint, sync_functions, TestStore, NOTES};
+use coven_database::test_support::{compiled, fingerprint, sync_functions, TestStore, NOTES};
 use coven_database::DatabaseBuilder;
 use coven_database_base::DbError;
 use coven_database_transactions::Migration;
@@ -20,7 +20,8 @@ fn builder(store: &TestStore) -> DatabaseBuilder {
 #[tokio::test]
 async fn the_main_schema_stays_as_the_open_checked_it() {
     let store = TestStore::new();
-    let db = builder(&store).compiled_schema(&[fingerprint(&[NOTES])]).open().await.unwrap();
+    let db =
+        builder(&store).compiled_schema(&compiled(&[fingerprint(&[NOTES])])).open().await.unwrap();
     let created = db.inspect_writer(|sql, _| sql.batch("CREATE TABLE late(id TEXT)"));
     match created.map_err(DbError::from) {
         Err(DbError::StatementForbidden { operation }) => {

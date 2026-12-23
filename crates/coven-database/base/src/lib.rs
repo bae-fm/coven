@@ -3,6 +3,7 @@
 pub mod app_host_tables;
 pub mod app_policy;
 pub mod commit_task;
+mod compiled_schema;
 pub mod declaration;
 pub mod device_reset;
 pub mod download;
@@ -71,6 +72,7 @@ pub mod write_rows;
 pub mod write_schema;
 pub use app_host_tables::HostTableRows;
 pub use commit_task::in_commit_scope;
+pub use compiled_schema::{check_compiled_schema, CompiledSchema};
 pub use coven_merge::{Slot, WriteId};
 pub use declaration::{
     Binding, FileColumn, Namespace, Provenance, RowIdentity, SyncedTable, WritePermission,

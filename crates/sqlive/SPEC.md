@@ -742,21 +742,22 @@ two fingerprints give one entry different values, they have no merge, and
 entry. A text this sqlive can't decode as a fingerprint fails the same way.
 
 The host checks a database with `HostSql::check_compiled_schema`, which takes
-the program's fingerprint texts, merges them, and compares the merge with the
-database's own fingerprint, the host's tables in memory among it. An object
-or a function only the database holds, whose name the host's policy says is
-the host's own (`Policy::host_object`), counts only when a text lists it: the
-host made it, and the program's build never ran the SQL that makes it. Any
+the program's fingerprint and compares it with the database's own, the host's
+tables in memory among it. The host merges the program's texts once, and checks
+each database it opens against that one fingerprint. An object or a function
+only the database holds, whose name the host's policy says is the host's own
+(`Policy::host_object`), counts only when the program's fingerprint lists it:
+the host made it, and the program's build never ran the SQL that makes it. Any
 other entry that the database shows otherwise fails the check with
 `CompiledSchemaDiffers`, which names each such entry: `table tracks differs`,
 `index tracks_release only in the build` or `function fold only in the
 database`. The program's build then compiled its statements against another
 schema, so the host refuses the database rather than run them. Once the check
-passes, the database records it for every connection and keeps the main
-schema as it is (section 1). A compiled statement on a database whose schema no
-check passed fails with `CompiledSchemaUnchecked`. The database decodes each
-footprint text once and keeps the footprint for every connection, and a text
-this sqlive can't decode fails the statement with `UndecodableFootprint`.
+passes, the database records it for every connection and keeps the main schema
+as it is (section 1). A compiled statement on a database whose schema no check
+passed fails with `CompiledSchemaUnchecked`. The database decodes each footprint
+text once and keeps the footprint for every connection, and a text this sqlive
+can't decode fails the statement with `UndecodableFootprint`.
 
 A statement that sqlive can't analyze has no compiled footprint: one whose
 shape keeps every table whole, or one that reads a view the parser can't read,
@@ -2527,7 +2528,6 @@ policy refuses with.
 | `Invariant` | sqlive broke a rule it relies on: a bug, not damage | |
 | `CompiledSchemaDiffers` | the program's build compiled against a schema that shows these entries otherwise than the database does | 4 |
 | `CompiledSchemaUnchecked` | a compiled statement ran on a database whose schema no check passed | 4 |
-| `UnusableFingerprint` | the program's fingerprint texts disagree on an entry, or one is no text this sqlive's `SchemaFingerprint::encode` writes | 4 |
 | `UndecodableFootprint` | a compiled statement's footprint isn't one this sqlive's `CompiledFootprint::encode` writes | 4 |
 | `WalUnavailable` | SQLite kept another journal mode instead of WAL | 1 |
 | `SqliteSettingOutOfRange` | a SQLite setting is larger than SQLite can hold | 10 |

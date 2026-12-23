@@ -526,11 +526,10 @@ impl<P: Policy> HostSql<P> {
     }
 
     /// Check that the database's schema is the one the app's build compiled
-    /// its statements against: the merge of the fingerprints `texts` encode
-    /// (`SchemaFingerprint::merged`), which the schema this connection reads
+    /// its statements against: `built`, which the schema this connection reads
     /// now, its host tables among its tables, and the functions and
     /// collations registered on it must match. An object or function the
-    /// policy calls the host's own (`Policy::host_object`) and the texts don't
+    /// policy calls the host's own (`Policy::host_object`) and `built` doesn't
     /// list is left out. Once the check passes, the database runs compiled
     /// reads, and every connection's authorizer refuses a statement that
     /// changes the main schema, the host's own included: the schema stays the
@@ -538,11 +537,9 @@ impl<P: Policy> HostSql<P> {
     ///
     /// # Errors
     ///
-    /// `UnusableFingerprint` when a text is no fingerprint, or two give one
-    /// entry otherwise; `CompiledSchemaDiffers`, naming each entry that
-    /// differs, when the schema differs.
-    pub fn check_compiled_schema(&self, texts: &[&str]) -> Result<(), PolicyError<P>> {
-        let built = SchemaFingerprint::merged(texts).map_err(crate::Error::UnusableFingerprint)?;
+    /// `CompiledSchemaDiffers`, naming each entry that differs, when the
+    /// schema differs.
+    pub fn check_compiled_schema(&self, built: &SchemaFingerprint) -> Result<(), PolicyError<P>> {
         let host = self.host_tables.as_ref().map(crate::HostTables::schema);
         let database =
             self.authorization.unrecorded(|| SchemaFingerprint::read(&self.connection, host))?;

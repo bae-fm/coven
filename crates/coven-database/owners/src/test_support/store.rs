@@ -133,7 +133,7 @@ impl TestStore {
     ) -> DatabaseBuilder {
         self.builder(tables, migrations)
             .sync_functions(crate::test_support::sync_functions())
-            .compiled_schema(&[fingerprint(sql)])
+            .compiled_schema(&compiled(&[fingerprint(sql)]))
     }
 
     /// `schema`, opened by `checked_builder` with `sql` as the whole of the
@@ -149,7 +149,9 @@ impl TestStore {
     }
 }
 
-pub use coven_database_transactions::test_support::{database_error, fingerprint, text_key};
+pub use coven_database_transactions::test_support::{
+    compiled, database_error, fingerprint, text_key,
+};
 
 /// The store audience's row of `table` whose single text key is `id`.
 pub fn store_row(table: &str, id: &str) -> coven_merge::RowId {

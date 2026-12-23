@@ -64,7 +64,9 @@ pub use coven_database::{
     UnsentWork, UserFile, WaitedCount, Waiting, WriteBatch, WriteFailure, WriteId, WritePermission,
     WriteWait, Writer, BOUND_FILE_LIMIT,
 };
-pub use coven_database::{SchemaDiffers, UndecodableFootprint, UnusableFingerprint};
+pub use coven_database::{
+    CompiledSchema, SchemaDiffers, UndecodableFootprint, UnusableFingerprint,
+};
 #[cfg(any(test, feature = "test-utils"))]
 pub use coven_format::admin::StoreChange;
 pub use coven_handle::{Circles, CovenHandle, IfUnsent};

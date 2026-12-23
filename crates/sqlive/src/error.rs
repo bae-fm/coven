@@ -77,9 +77,6 @@ pub enum Error<F, R> {
     /// A compiled statement ran on a database whose open passed no check of
     /// its schema, so its footprint may not hold there.
     CompiledSchemaUnchecked,
-    /// The schema fingerprint texts given to the open's check make no one
-    /// fingerprint: one isn't a fingerprint, or two give one entry otherwise.
-    UnusableFingerprint(sqlive_reads::UnusableFingerprint),
     /// A compiled statement's footprint is no footprint this sqlive's compiler
     /// writes.
     UndecodableFootprint(sqlive_reads::UndecodableFootprint),
@@ -144,7 +141,6 @@ impl<F: std::fmt::Display, R: std::fmt::Display> std::fmt::Display for Error<F, 
             Self::CompiledSchemaUnchecked => f.write_str(
                 "a compiled statement ran on a database whose open checked no schema fingerprint",
             ),
-            Self::UnusableFingerprint(error) => error.fmt(f),
             Self::UndecodableFootprint(error) => error.fmt(f),
             Self::WalUnavailable { mode } => {
                 write!(f, "SQLite kept journal mode {mode} instead of WAL")
@@ -172,7 +168,6 @@ impl<F: std::error::Error + 'static, R: std::error::Error + 'static> std::error:
             Self::Host(failure) => failure.source(),
             Self::Thread(error) => Some(error),
             Self::CompiledSchemaDiffers(differs) => Some(differs),
-            Self::UnusableFingerprint(error) => Some(error),
             Self::UndecodableFootprint(error) => Some(error),
             Self::Path { source, .. } => Some(source),
             Self::Rollback { rollback, .. } => Some(rollback),

@@ -9,7 +9,7 @@ use std::num::NonZeroUsize;
 /// The read-only connections of a store's database beside its writer.
 const READERS: NonZeroUsize = NonZeroUsize::new(4).expect("four is not zero");
 
-use coven_database_base::{AutoVacuum, OpenError, OpenStep};
+use coven_database_base::{AutoVacuum, CompiledSchema, OpenError, OpenStep};
 use coven_database_domains::NewOperation;
 use coven_database_transactions::migrations::migration::MigrationOperation;
 use coven_foundation::progress::{ProgressChannel, ProgressReport, ProgressWatch};
@@ -45,7 +45,7 @@ pub struct DatabaseBuilder {
     sqlite: coven_database_base::SqliteSettings,
     functions: coven_database_domains::SqlFunctions,
     sync_functions: Option<coven_database_domains::SyncFunctions>,
-    compiled_schema: Option<Vec<&'static str>>,
+    compiled_schema: Option<CompiledSchema>,
     /// The app's host table declarations (E1).
     host_tables: Vec<&'static str>,
     progress: ProgressChannel<OpenStep>,
@@ -232,17 +232,13 @@ impl DatabaseBuilder {
         self
     }
 
-    /// The fingerprint texts of the schema the app's build compiled its
-    /// statements against, as sqlive-compose's compiler gives them: the whole
-    /// setup's, or the pieces of the parts this store creates (§4.2). The
-    /// open merges them and checks the store's schema against the merge once
-    /// its migrations are done, in a read-only open too, and fails with
-    /// `DbError::CompiledSchemaDiffers` when it differs, or
-    /// `DbError::UnusableFingerprint` when the texts make no one fingerprint.
-    /// Without them, the open checks nothing, and each compiled read fails
-    /// with `DbError::CompiledSchemaUnchecked`.
-    pub fn compiled_schema(mut self, texts: &[&'static str]) -> Self {
-        self.compiled_schema = Some(texts.to_vec());
+    /// The schema the app's build compiled its statements against (§4.2). The
+    /// open checks the store's schema against it once its migrations are done,
+    /// in a read-only open too, and fails with `DbError::CompiledSchemaDiffers`
+    /// when it differs. Without it, the open compares nothing, and each
+    /// compiled read fails with `DbError::CompiledSchemaUnchecked`.
+    pub fn compiled_schema(mut self, schema: &CompiledSchema) -> Self {
+        self.compiled_schema = Some(schema.clone());
         self
     }
 
@@ -399,7 +395,7 @@ impl DatabaseBuilder {
                         &tables,
                         &migrations,
                         &self.functions.versions(),
-                        self.compiled_schema.as_deref(),
+                        self.compiled_schema.as_ref(),
                         coven_database_transactions::migrations::schema_preparation::Preparation::Writable {
                             author: coven_database_transactions::migrations::migration_run::MigrationOrigin(
                                 settings.device_id,
@@ -632,7 +628,7 @@ impl DatabaseBuilder {
                         &tables,
                         &migrations,
                         &self.functions.versions(),
-                        self.compiled_schema.as_deref(),
+                        self.compiled_schema.as_ref(),
                         coven_database_transactions::migrations::schema_preparation::Preparation::ReadOnly {
                             before_commit: &self.before_commit,
                         },

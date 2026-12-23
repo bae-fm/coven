@@ -236,24 +236,24 @@ pub(crate) struct TestOptions {
     pub(crate) collations: Vec<Collation>,
     /// The app's functions, each registered on every connection as it opens.
     pub(crate) functions: Vec<Function>,
-    /// The schema fingerprint texts the open checks once the writer has run
-    /// the schema (`HostSql::check_compiled_schema`).
-    pub(crate) compiled_schema: Option<Vec<String>>,
+    /// The schema fingerprint the open checks once the writer has run the
+    /// schema (`HostSql::check_compiled_schema`).
+    pub(crate) compiled_schema: Option<crate::SchemaFingerprint>,
 }
 
 impl TestOptions {
     /// These options, with an open that checks the database's schema against
     /// the fingerprint of a build of `schema` (`fingerprint`).
     pub(crate) fn checking(self, schema: &str) -> Self {
-        let compiled_schema = Some(vec![self.fingerprint(schema)]);
+        let compiled_schema = Some(self.fingerprint(schema));
         Self { compiled_schema, ..self }
     }
 
-    /// The fingerprint text of a build of `schema`, as a compiler gives an app
+    /// The fingerprint of a build of `schema`, as a compiler gives an app
     /// the fingerprint of the schema it compiled the app's statements
     /// against: with a stand-in for every function a test database registers,
     /// and the collations these options register.
-    pub(crate) fn fingerprint(&self, schema: &str) -> String {
+    pub(crate) fn fingerprint(&self, schema: &str) -> crate::SchemaFingerprint {
         let pause = crate::StandInFunction {
             name: "test_pause".into(),
             arguments: 0,
@@ -266,7 +266,7 @@ impl TestOptions {
             self.collations.iter().map(|(name, _)| (*name).to_owned()).collect();
         let probe = crate::SchemaProbe::open(&[schema.to_owned()], &functions, &collations)
             .expect("the schema runs");
-        probe.fingerprint().encode()
+        probe.fingerprint().clone()
     }
 }
 
@@ -379,10 +379,7 @@ impl TestDatabase {
             |writer| {
                 writer.batch(schema)?;
                 match &options.compiled_schema {
-                    Some(texts) => {
-                        let texts: Vec<&str> = texts.iter().map(String::as_str).collect();
-                        writer.check_compiled_schema(&texts)
-                    }
+                    Some(schema) => writer.check_compiled_schema(schema),
                     None => Ok(()),
                 }
             },

@@ -256,15 +256,10 @@ pub enum DbError {
     /// `trigger notes_touched only in the database` (§4.2).
     #[error(transparent)]
     CompiledSchemaDiffers(sqlive::SchemaDiffers),
-    /// A compiled read ran on a store opened without the app's fingerprint
-    /// texts, so nothing showed that its footprint holds there (§4.2).
+    /// A compiled read ran on a store opened without the schema the app's
+    /// build compiled against, so nothing showed that its footprint holds there (§4.2).
     #[error("a compiled read ran on a store whose open checked no schema fingerprint")]
     CompiledSchemaUnchecked,
-    /// The fingerprint texts the app opened the store with make no one
-    /// fingerprint: one is no fingerprint this coven's sqlive writes, or two
-    /// give one entry otherwise (§4.2).
-    #[error(transparent)]
-    UnusableFingerprint(sqlive::UnusableFingerprint),
     /// A compiled read's footprint is no footprint this coven's sqlive writes:
     /// the app's build compiled the read with another version of it (§4).
     #[error(transparent)]

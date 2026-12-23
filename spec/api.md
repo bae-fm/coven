@@ -1292,6 +1292,19 @@ pub struct CovenHandle { /* private fields */ }
 /// A handle that only reads an already open store (§4, E1).
 pub struct CovenReadHandle { /* private fields */ }
 
+/// The schema the app's build compiled its statements against (§4.2), made
+/// once from its build's fingerprint texts. Clones are the same value.
+#[derive(Clone)]
+pub struct CompiledSchema { /* private fields */ }
+
+impl CompiledSchema {
+    /// The schema that `texts` give together: the whole setup's fingerprint,
+    /// or the pieces of the parts the store creates. A text that is no
+    /// fingerprint this coven's sqlive writes, or two that give one entry
+    /// otherwise, fail with `UnusableFingerprint`.
+    pub fn new(texts: &[&str]) -> Result<Self, UnusableFingerprint>;
+}
+
 /// A table's name, key, audience, file and shared-trigger declarations (E2).
 pub struct SyncedTable { /* private fields */ }
 
@@ -1769,13 +1782,9 @@ pub enum DbError {
     /// or in both and different, each named by its kind and name, such as
     /// `trigger notes_touched only in the database` (§4.2).
     CompiledSchemaDiffers(sqlive::SchemaDiffers),
-    /// A compiled read ran on a store opened without the app's fingerprint
-    /// texts, so nothing showed that its footprint holds there (§4.2).
+    /// A compiled read ran on a store opened without the schema the app's
+    /// build compiled against, so nothing showed that its footprint holds there (§4.2).
     CompiledSchemaUnchecked,
-    /// The fingerprint texts the app opened the store with make no one
-    /// fingerprint: one is no fingerprint this coven's sqlive writes, or two
-    /// give one entry otherwise (§4.2).
-    UnusableFingerprint(sqlive::UnusableFingerprint),
     /// A compiled read's footprint isn't one this coven's sqlive writes:
     /// the app's build compiled the read with another version of it (§4).
     UndecodableFootprint(sqlive::UndecodableFootprint),
@@ -2803,20 +2812,20 @@ impl CovenBuilder {
     /// `DbError::CompiledSchemaDiffers` (Appendix C.1).
     pub fn host_tables(self, declarations: &[&'static str]) -> Self;
 
-    /// The fingerprint texts of the schema the app's build compiled its
-    /// statements against (`read!`, `write!`), as its build script wrote them
-    /// from sqlive-compose's compiler: the whole setup's fingerprint, or the
-    /// pieces of the parts the store creates (§4.2). Every open of the store
-    /// merges them and checks the store's whole schema against the merge once
-    /// its migrations are done, a read-only open's too: a table, index, view,
-    /// trigger, function or collation only in the store, only in the build, or
-    /// different fails the open with `DbError::CompiledSchemaDiffers`, naming
-    /// each, and a migrating open rolls its migrations back. Coven's own
-    /// objects and functions count only when a text lists them (Appendix
-    /// C.1). Texts that make no one fingerprint fail it with
-    /// `DbError::UnusableFingerprint`. Without them, the open checks nothing,
-    /// and each compiled read fails with `DbError::CompiledSchemaUnchecked`.
-    pub fn compiled_schema(self, texts: &[&'static str]) -> Self;
+    /// The schema the app's build compiled its statements against (`read!`,
+    /// `write!`), which `CompiledSchema::new` makes from the texts its build
+    /// script wrote (§4.2). Every open of the store checks the store's whole
+    /// schema against it once its migrations are done, a read-only open's too:
+    /// a table, index, view, trigger, function or collation only in the store,
+    /// only in the build, or different fails the open with
+    /// `DbError::CompiledSchemaDiffers`, naming each, and a migrating open
+    /// rolls its migrations back. Coven's own objects and functions count only
+    /// when a text lists them (Appendix C.1). An app gives one value to every
+    /// open its process makes: the value remembers that its triggers on
+    /// coven's tables passed (§9.4), so later opens don't check them again.
+    /// Without it, each open checks the triggers and compares nothing, and
+    /// each compiled read fails with `DbError::CompiledSchemaUnchecked`.
+    pub fn compiled_schema(self, schema: &CompiledSchema) -> Self;
 
     /// The app's write for a member's device as its registration applies
     /// (§13.2). It runs in the transaction that first applies the

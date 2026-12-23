@@ -27,7 +27,6 @@ impl From<sqlive::Error<StoreFailure, DbError>> for DbError {
             sqlive::Error::Invariant { what } => Self::Invariant { what },
             sqlive::Error::CompiledSchemaDiffers(differs) => Self::CompiledSchemaDiffers(differs),
             sqlive::Error::CompiledSchemaUnchecked => Self::CompiledSchemaUnchecked,
-            sqlive::Error::UnusableFingerprint(error) => Self::UnusableFingerprint(error),
             sqlive::Error::UndecodableFootprint(error) => Self::UndecodableFootprint(error),
             sqlive::Error::WalUnavailable { mode } => Self::WalUnavailable { mode },
             sqlive::Error::SqliteSettingOutOfRange { setting, maximum } => {

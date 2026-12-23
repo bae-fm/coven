@@ -1,5 +1,5 @@
 use super::*;
-use coven::{Coven, DbError, RowIdentity, StoreCreationError, SyncedTable};
+use coven::{CompiledSchema, Coven, DbError, RowIdentity, StoreCreationError, SyncedTable};
 
 /// A new store that `migration` makes, in a folder of its own, opened with
 /// the fingerprint of the schema the build compiled against.
@@ -11,7 +11,7 @@ async fn store_of(
         .builder()
         .synced_tables(vec![SyncedTable::new("notes", RowIdentity::IndependentUuid)])
         .migrations(vec![migration])
-        .compiled_schema(&[SCHEMA_FINGERPRINT])
+        .compiled_schema(&CompiledSchema::new(&[SCHEMA_FINGERPRINT]).unwrap())
         .create_store("Household", "Ana's phone", "Ana", |_| "Private".into(), &[], |_, _| Ok(()))
         .await
 }

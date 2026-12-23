@@ -135,7 +135,6 @@ pub fn run<'a>(
         .with_files(&coven_database_base::file_table::declared(tables));
     before.validate(tables)?;
     coven_database_base::schema::validate_local_keys(database, &before, tables)?;
-    coven_database_base::sqlite::check_followed_triggers(database)?;
     let final_schema = before;
     let mut synced: BTreeSet<_> = tables.iter().map(|t| t.name.to_ascii_lowercase()).collect();
     let mut outcomes = Vec::new();

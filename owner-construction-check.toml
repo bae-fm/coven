@@ -1466,6 +1466,9 @@ tables = [
 # The connections of one database share what they read of its tables' hidden
 # rowids, kept by one `SharedRowids` that the database's first policy makes.
 "crates/coven-database/base/src/rowid_policy.rs" = ["SharedRowids::new"]
+# The schema an app's build compiled against, which the app makes once and
+# gives to every open of its stores: its clones share what passed (§4.2).
+"crates/coven-database/base/src/compiled_schema.rs" = ["CompiledSchema::new"]
 # The policy that judges nothing reads nothing again when the connection
 # hands itself to its refresh.
 "crates/sqlive/src/no_policy.rs" = ["NoPolicy::refresh"]

@@ -9,7 +9,9 @@ use coven_database_base::app_host_tables::AppHostTables;
 use coven_database_base::app_policy::CovenPolicy;
 use coven_database_base::store_call::{outside_store, StoreCall};
 use coven_database_base::store_failure::StoreHandle;
-use coven_database_base::{DbError, OpenError, OpenStep, SqliteSettings, SyncedTable};
+use coven_database_base::{
+    CompiledSchema, DbError, OpenError, OpenStep, SqliteSettings, SyncedTable,
+};
 use coven_database_domains::sql::before_commit::BeforeCommits;
 use coven_database_domains::test_support::{store_id, AppStore, AppStoreSetup};
 use coven_database_domains::{SqlFunctions, SyncFunctions};
@@ -99,7 +101,7 @@ pub struct Migrate<'a> {
     before_commit: BeforeCommits,
     functions: SqlFunctions,
     sync_functions: Option<SyncFunctions>,
-    compiled_schema: Option<Vec<&'static str>>,
+    compiled_schema: Option<CompiledSchema>,
     host_tables: Vec<&'static str>,
     clock: ClockRef,
     installation: Installation,
@@ -144,9 +146,9 @@ impl Migrate<'_> {
         self
     }
 
-    /// Check the schema against the fingerprint texts of the app's build.
-    pub fn compiled_schema(mut self, texts: &[&'static str]) -> Self {
-        self.compiled_schema = Some(texts.to_vec());
+    /// Check the schema against the one the app's build compiled against.
+    pub fn compiled_schema(mut self, schema: &CompiledSchema) -> Self {
+        self.compiled_schema = Some(schema.clone());
         self
     }
 
@@ -188,7 +190,7 @@ impl Migrate<'_> {
                     tables,
                     &self.migrations,
                     &self.functions.versions(),
-                    self.compiled_schema.as_deref(),
+                    self.compiled_schema.as_ref(),
                     Preparation::Writable {
                         author: MigrationOrigin(device, self.clock.now(), self.installation),
                         operation: self.operation.as_deref(),
@@ -262,7 +264,7 @@ impl Migrate<'_> {
                         &self.tables,
                         &self.migrations,
                         &self.functions.versions(),
-                        self.compiled_schema.as_deref(),
+                        self.compiled_schema.as_ref(),
                         Preparation::ReadOnly { before_commit: &self.before_commit },
                         &mut ProgressReport::of(&progress, self.clock.clone()),
                     )
@@ -407,4 +409,9 @@ pub fn fingerprint(sql: &[&str]) -> &'static str {
     setup.sql.extend(sql.iter().map(|text| (*text).to_owned()));
     let probe = sqlive::SchemaProbe::open(&setup.sql, &setup.functions, &setup.collations).unwrap();
     Box::leak(probe.fingerprint().encode().into_boxed_str())
+}
+
+/// The schema that the fingerprint `texts` of an app's build give together.
+pub fn compiled(texts: &[&str]) -> CompiledSchema {
+    CompiledSchema::new(texts).unwrap()
 }

@@ -1315,7 +1315,8 @@ fingerprint.merge(&output.view_part.piece)?;
 fs::write(out.join("schema_fingerprint.json"), fingerprint.encode())?;
 ```
 
-The app includes the text and passes it to `CovenBuilder::compiled_schema`
+The app includes the text, makes a `CompiledSchema` from it once, and passes
+that value to `CovenBuilder::compiled_schema` for each store it opens
 ([api.md E1](api.md#e1-opening)). Each open of the store then checks the store's
 whole schema against it once, before any compiled read runs: a writable open, a
 read-only open and an open that migrates. A store that shows any entry otherwise
@@ -1343,13 +1344,13 @@ planner's statistics runs, which leave the main schema as they found it
 1](../crates/sqlive/SPEC.md#1-a-database-and-its-connections)). A compiled read
 on a store opened without a fingerprint fails with `CompiledSchemaUnchecked`.
 
-`compiled_schema` takes several texts and merges them. The compiler also
+`CompiledSchema::new` takes several texts and merges them. The compiler also
 gives the fingerprint in pieces, one for coven's part and one for each of the
 setup's texts, functions and collations, and the piece of a text the setup
 doesn't hold (`pieces_after`). An app whose store runs some other set of
 texts passes the pieces of those texts. Texts that give one entry different
-values, or a text that is no fingerprint, fail the open with
-`UnusableFingerprint`.
+values, or a text that is no fingerprint, make no `CompiledSchema`:
+`CompiledSchema::new` fails with `UnusableFingerprint`.
 
 ### 5. The sequence
 
@@ -3181,6 +3182,15 @@ doesn't, when the database opens and after migrating.
   each change to the six tables, which compiles every
   trigger it would fire. One that writes a synced table fails with
   `TriggerTarget`, and one that writes coven's tables with `InternalTable`.
+- **Triggers that passed aren't checked again.** What a trigger does depends
+  on the schema and on which tables sync, never on a store's rows. An app that
+  gives its opens a `CompiledSchema` (§4.2) checks its triggers on the six
+  tables at the first open that value sees, and again only at an open that
+  declares other synced tables. Each open still compares the store's whole
+  schema with that value first. So when something else adds a trigger to Ana's
+  store file, her next open fails with `CompiledSchemaDiffers`, which names
+  that trigger. An open without a `CompiledSchema` has nothing to compare with,
+  and checks the triggers each time.
 - **A trigger on `coven_files`, `coven_pins`, `coven_pin_requests`,
   `coven_moves`, `coven_upload_queue` or `coven_pending` reads only what app
   SQL reads.** It runs inside

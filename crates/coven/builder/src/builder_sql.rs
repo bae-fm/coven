@@ -71,20 +71,20 @@ impl CovenBuilder {
         self
     }
 
-    /// The fingerprint texts of the schema the app's build compiled its
-    /// statements against (`read!`, `write!`), as its build script wrote them
-    /// from sqlive-compose's compiler: the whole setup's fingerprint, or the
-    /// pieces of the parts the store creates (§4.2). Every open of the store
-    /// merges them and checks the store's whole schema against the merge once
-    /// its migrations are done, a read-only open's too: a table, index, view,
-    /// trigger, function or collation only in the store, only in the build, or
-    /// different fails the open with `DbError::CompiledSchemaDiffers`, naming
-    /// each, and a migrating open rolls its migrations back. Texts that make
-    /// no one fingerprint fail it with `DbError::UnusableFingerprint`. Without
-    /// them, the open checks nothing, and each compiled read fails with
+    /// The schema the app's build compiled its statements against (`read!`,
+    /// `write!`), which `CompiledSchema::new` makes from the texts its build
+    /// script wrote (§4.2). Every open of the store checks the store's whole
+    /// schema against it once its migrations are done, a read-only open's too:
+    /// a table, index, view, trigger, function or collation only in the store,
+    /// only in the build, or different fails the open with
+    /// `DbError::CompiledSchemaDiffers`, naming each, and a migrating open
+    /// rolls its migrations back. Give one value to every open the process
+    /// makes: it remembers that its triggers on coven's tables passed (§9.4),
+    /// so later opens don't check them again. Without it, each open checks the
+    /// triggers and compares nothing, and each compiled read fails with
     /// `DbError::CompiledSchemaUnchecked`.
-    pub fn compiled_schema(mut self, texts: &[&'static str]) -> Self {
-        self.compiled_schema = Some(texts.to_vec());
+    pub fn compiled_schema(mut self, schema: &coven_database::CompiledSchema) -> Self {
+        self.compiled_schema = Some(schema.clone());
         self
     }
 }

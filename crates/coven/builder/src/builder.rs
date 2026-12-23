@@ -50,9 +50,9 @@ pub struct CovenBuilder {
     identity: SessionSource<MemberIdentity>,
     sqlite: SqliteSettings,
     sql_functions: coven_database::SqlFunctions,
-    /// The fingerprint texts of the schema the app's build compiled its
-    /// statements against, which each open checks the store's schema against.
-    compiled_schema: Option<Vec<&'static str>>,
+    /// The schema the app's build compiled its statements against, which each
+    /// open checks the store's schema against.
+    compiled_schema: Option<coven_database::CompiledSchema>,
     /// The app's host table declarations, whose rows each handle keeps in
     /// memory.
     host_tables: Vec<&'static str>,
@@ -518,7 +518,7 @@ impl CovenBuilder {
             .sql_functions(self.sql_functions.clone())
             .host_tables(&self.host_tables);
         let database = match &self.compiled_schema {
-            Some(texts) => database.compiled_schema(texts),
+            Some(schema) => database.compiled_schema(schema),
             None => database,
         };
         let database = match &self.joining_write {

@@ -757,28 +757,20 @@ fn notes_connection(directory: &tempfile::TempDir) -> crate::HostSql<crate::NoPo
 }
 
 /// The check refuses a database whose schema differs from the fingerprint's,
-/// naming what differs, and fingerprint texts that make no one fingerprint.
+/// naming what differs.
 #[test]
-fn the_check_refuses_another_schema_and_unusable_texts() {
+fn the_check_refuses_another_schema() {
     let directory = tempfile::tempdir().unwrap();
     let connection = notes_connection(&directory);
     let options = TestOptions::default();
     let other = options.fingerprint(&NOTES.replace("NOT NULL)", "NOT NULL, body TEXT)"));
-    match connection.check_compiled_schema(&[&other]) {
+    match connection.check_compiled_schema(&other) {
         Err(crate::Error::CompiledSchemaDiffers(crate::SchemaDiffers { differ })) => {
             assert_eq!(differ, ["table notes differs"]);
         }
         other => panic!("expected the schema to differ, got {other:?}"),
     }
-    let fits = options.fingerprint(NOTES);
-    match connection.check_compiled_schema(&[&fits, "{}"]) {
-        Err(crate::Error::UnusableFingerprint(crate::UnusableFingerprint::Undecodable {
-            position: 2,
-            ..
-        })) => {}
-        other => panic!("expected an unusable fingerprint, got {other:?}"),
-    }
-    connection.check_compiled_schema(&[&fits]).unwrap();
+    connection.check_compiled_schema(&options.fingerprint(NOTES)).unwrap();
 }
 
 /// Once the check passes, a statement that changes the main schema is

@@ -6,7 +6,7 @@ use crate::{Migration, MigrationOutcome};
 use coven_database_base::schema::Schema;
 use coven_database_base::sqlite::StoreSql;
 use coven_database_base::store_call::StoreCall;
-use coven_database_base::{DbError, MigrationError, OpenError, SyncedTable};
+use coven_database_base::{CompiledSchema, DbError, MigrationError, OpenError, SyncedTable};
 use coven_database_domains::sql::sql_versions::prepare_internal_schema;
 
 /// The app's schema, read and checked against `tables`, the declarations it
@@ -15,7 +15,6 @@ pub fn checked_schema(sql: &StoreSql, tables: &[SyncedTable]) -> Result<Schema, 
     let schema = Schema::read(sql, &coven_database_base::file_table::declared(tables))?;
     schema.validate(tables)?;
     coven_database_base::schema::validate_local_keys(sql, &schema, tables)?;
-    coven_database_base::sqlite::check_followed_triggers(sql)?;
     if let Some(table) = coven_database_base::row_queries::permission_changed(sql, &schema, tables)?
     {
         return Err(DbError::Schema(coven_database_base::SchemaError::WritePermissionChanged {
@@ -60,16 +59,20 @@ pub enum Preparation<'a> {
 }
 
 /// Check that the store's schema is the one the app's build compiled its
-/// statements against, the merge of `compiled_schema`'s fingerprint texts,
-/// when the app gave them (§4.2). Coven's own objects and functions, whose
-/// names are reserved, count only when a text lists them (Appendix C.1).
-pub fn check_compiled_schema(
+/// statements against, when the app gave it (§4.2), and that the app's
+/// triggers on coven's tables do only what app SQL may (§9.4). Coven's own
+/// objects and functions, whose names are reserved, count only when the
+/// compiled schema lists them (Appendix C.1). Without a compiled schema to
+/// compare with, nothing says that the store's triggers passed before, so
+/// each open checks them.
+pub fn check_app_schema(
     sql: &StoreSql,
-    compiled_schema: Option<&[&'static str]>,
+    tables: &[SyncedTable],
+    compiled_schema: Option<&CompiledSchema>,
 ) -> Result<(), DbError> {
     match compiled_schema {
-        Some(texts) => Ok(sql.check_compiled_schema(texts)?),
-        None => Ok(()),
+        Some(compiled) => coven_database_base::check_compiled_schema(compiled, sql, tables),
+        None => coven_database_base::sqlite::check_followed_triggers(sql),
     }
 }
 
@@ -85,7 +88,7 @@ pub fn prepare_schema(
     tables: &[SyncedTable],
     migrations: &[Migration],
     versions: &[coven_database_domains::sql::sql_versions::SqlVersion],
-    compiled_schema: Option<&[&'static str]>,
+    compiled_schema: Option<&CompiledSchema>,
     preparation: Preparation<'_>,
     progress: &mut coven_foundation::progress::ProgressReport<coven_database_base::OpenStep>,
 ) -> Result<(Vec<MigrationOutcome>, Schema), OpenError> {
@@ -121,14 +124,14 @@ pub fn prepare_schema(
         Preparation::ReadOnly { before_commit } => {
             let schema = checked_schema(sql, tables)?;
             coven_database_domains::sql::before_commit::validate(sql, before_commit)?;
-            check_compiled_schema(sql, compiled_schema)?;
+            check_app_schema(sql, tables, compiled_schema)?;
             sql.refresh_policy(sqlive::Refresh::Changed)?;
             return Ok((Vec::new(), schema));
         }
         Preparation::Writable { before_commit, .. } if current == supported => {
             let schema = checked_schema(sql, tables)?;
             coven_database_domains::sql::before_commit::validate(sql, before_commit)?;
-            check_compiled_schema(sql, compiled_schema)?;
+            check_app_schema(sql, tables, compiled_schema)?;
             sql.transaction(|db| {
                 coven_database_base::row_queries::register_schema(db, &schema, tables)
             })?;
@@ -171,7 +174,7 @@ pub fn prepare_schema(
             // the before-commit functions' compiled reads, and every later
             // step, rely on.
             coven_database_domains::sql::before_commit::validate(db, before_commit)?;
-            check_compiled_schema(db, compiled_schema)?;
+            check_app_schema(db, tables, compiled_schema)?;
             if let Some(staged) = staged.as_mut() {
                 crate::migrations::audience_database::verify(staged, db, call, &pending, tables)?;
             }
@@ -223,7 +226,7 @@ pub fn prepare_schema(
     result.map_err(|source| match source {
         // The check refuses the store's schema, not a migration: the
         // migrations rolled back, and the store stays at its version.
-        DbError::CompiledSchemaDiffers(_) | DbError::UnusableFingerprint(_) => source.into(),
+        DbError::CompiledSchemaDiffers(_) => source.into(),
         source => {
             MigrationError::Failed { version: at.version, name: at.name, source: Box::new(source) }
                 .into()

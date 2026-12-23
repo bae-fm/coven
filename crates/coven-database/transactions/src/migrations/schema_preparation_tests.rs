@@ -3,10 +3,10 @@
 //! the build's pieces for the parts it creates (§4.2).
 
 use crate::test_support::{
-    database_error, fingerprint, notes, sync_functions, Migrate, MigrationStore, NOTES,
+    compiled, database_error, fingerprint, notes, sync_functions, Migrate, MigrationStore, NOTES,
 };
 use crate::Migration;
-use coven_database_base::DbError;
+use coven_database_base::{DbError, RowIdentity, SyncedTable};
 use coven_database_domains::{Determinism, SqlFunctions};
 use std::sync::{Arc, Mutex};
 
@@ -47,7 +47,8 @@ fn differ(error: DbError) -> Vec<String> {
 fn refused_on_reopen(store_sql: &'static str, build_sql: &'static str) -> Vec<String> {
     let store = MigrationStore::new();
     builder(&store, &[store_sql]).open().unwrap().close();
-    let refused = builder(&store, &[store_sql]).compiled_schema(&[fingerprint(&[build_sql])]);
+    let refused =
+        builder(&store, &[store_sql]).compiled_schema(&compiled(&[fingerprint(&[build_sql])]));
     differ(database_error(refused.open().err().unwrap()))
 }
 
@@ -117,11 +118,11 @@ fn an_open_names_a_function_the_build_defined_otherwise() {
     let built: &'static str = Box::leak(probe.fingerprint().encode().into_boxed_str());
     let open = builder(&store, &[NOTES])
         .sql_functions(fold(Determinism::Deterministic { version: 1 }))
-        .compiled_schema(&[built]);
+        .compiled_schema(&compiled(&[built]));
     open.open().unwrap().close();
     let refused = builder(&store, &[NOTES])
         .sql_functions(fold(Determinism::Nondeterministic))
-        .compiled_schema(&[built]);
+        .compiled_schema(&compiled(&[built]));
     assert_eq!(differ(database_error(refused.open().err().unwrap())), ["function fold differs"]);
 }
 
@@ -130,10 +131,10 @@ fn an_open_names_a_function_the_build_defined_otherwise() {
 #[test]
 fn a_migrating_open_is_refused_and_leaves_the_store_at_its_version() {
     let store = MigrationStore::new();
-    let checked = || builder(&store, &[NOTES]).compiled_schema(&[fingerprint(&[NOTES])]);
+    let checked = || builder(&store, &[NOTES]).compiled_schema(&compiled(&[fingerprint(&[NOTES])]));
     checked().open().unwrap().close();
     let refused = builder(&store, &[NOTES, "CREATE TABLE extra(id TEXT NOT NULL PRIMARY KEY)"])
-        .compiled_schema(&[fingerprint(&[NOTES])]);
+        .compiled_schema(&compiled(&[fingerprint(&[NOTES])]));
     let error = database_error(refused.open().err().unwrap());
     assert_eq!(differ(error), ["table extra only in the database"]);
     // At version 2, the store would refuse an app whose newest migration is 1.
@@ -145,7 +146,7 @@ fn a_read_only_open_is_refused() {
     let store = MigrationStore::new();
     let writer = builder(&store, &[NOTES]).open().unwrap();
     let build = Box::leak(NOTES.replace("body TEXT", "summary TEXT").into_boxed_str());
-    let refused = builder(&store, &[NOTES]).compiled_schema(&[fingerprint(&[build])]);
+    let refused = builder(&store, &[NOTES]).compiled_schema(&compiled(&[fingerprint(&[build])]));
     let error = database_error(refused.open_read_only().err().unwrap());
     assert_eq!(differ(error), ["table notes differs"]);
     writer.close();
@@ -162,7 +163,7 @@ fn comments_and_whitespace_leave_a_schema_the_same() {
             body TEXT NOT NULL DEFAULT '' /* empty until written */
         );
         CREATE TABLE local_rows ( id TEXT NOT NULL PRIMARY KEY );";
-    let open = builder(&store, &[NOTES]).compiled_schema(&[fingerprint(&[build])]);
+    let open = builder(&store, &[NOTES]).compiled_schema(&compiled(&[fingerprint(&[build])]));
     open.open().unwrap().close();
 }
 
@@ -174,7 +175,7 @@ fn a_fresh_store_matches_coven_setup_alone() {
     let open = store
         .migrate(Vec::new(), Vec::new())
         .sync_functions(sync_functions())
-        .compiled_schema(&[fingerprint(&[])]);
+        .compiled_schema(&compiled(&[fingerprint(&[])]));
     open.open().unwrap().close();
 }
 
@@ -203,12 +204,12 @@ fn a_store_opens_with_the_pieces_of_the_texts_that_made_it() {
     let store = MigrationStore::new();
     let made = || builder(&store, &[SCRATCH, ALTERS]);
     let both = [base.clone(), texts(&pieces.sql[1..3])].concat();
-    made().compiled_schema(&both).open().unwrap().close();
+    made().compiled_schema(&compiled(&both)).open().unwrap().close();
     let first = [base.clone(), texts(&pieces.sql[1..2])].concat();
-    let error = database_error(made().compiled_schema(&first).open().err().unwrap());
+    let error = database_error(made().compiled_schema(&compiled(&first)).open().err().unwrap());
     assert_eq!(differ(error), ["table local_rows only in the database"]);
     let whole = texts([probe.fingerprint()]);
-    let error = database_error(made().compiled_schema(&whole).open().err().unwrap());
+    let error = database_error(made().compiled_schema(&compiled(&whole)).open().err().unwrap());
     assert_eq!(
         differ(error),
         ["table extra only in the build", "index extra_title only in the build"]
@@ -225,27 +226,71 @@ fn an_extra_texts_piece_lets_its_store_open() {
     let extra = sqlive_compose::compiler::pieces_after(&setup, &[EXTRA.to_owned()]).unwrap();
     let all = [texts([probe.fingerprint()]), texts(&extra)].concat();
     let store = MigrationStore::new();
-    builder(&store, &[NOTES, EXTRA]).compiled_schema(&all).open().unwrap().close();
+    builder(&store, &[NOTES, EXTRA]).compiled_schema(&compiled(&all)).open().unwrap().close();
 }
 
-/// Texts that disagree on an entry leave the open nothing to check against.
+/// `NOTES`, with a trigger that counts pins in a table of its own.
+const PIN_TALLY: &str = with_notes!(
+    "CREATE TABLE tallies(id TEXT NOT NULL PRIMARY KEY, pins INTEGER NOT NULL DEFAULT 0);
+     CREATE TRIGGER tally AFTER INSERT ON coven_pins BEGIN UPDATE tallies SET pins=pins+1; END;"
+);
+
+/// Something else changed the store's file after an open checked its schema
+/// and its triggers. The value that passed still refuses the file: a new
+/// trigger that would copy coven's cache records into an app table (§9.4), and
+/// the app's own trigger with another body.
 #[test]
-fn disagreeing_texts_fail_the_open() {
-    let store = MigrationStore::new();
-    let other = Box::leak(NOTES.replace("body TEXT", "summary TEXT").into_boxed_str());
-    let texts = [fingerprint(&[NOTES]), fingerprint(&[other])];
-    let error =
-        database_error(builder(&store, &[NOTES]).compiled_schema(&texts).open().err().unwrap());
-    assert!(matches!(error, DbError::UnusableFingerprint(_)), "{error:?}");
+fn a_store_altered_on_disk_is_refused_by_a_schema_that_passed() {
+    let altered = |sql: &str| {
+        let store = MigrationStore::new();
+        let schema = compiled(&[fingerprint(&[PIN_TALLY])]);
+        let open = || builder(&store, &[PIN_TALLY]).compiled_schema(&schema);
+        open().open().unwrap().close();
+        open().open().unwrap().close();
+        let file = sqlive::rusqlite::Connection::open(store.database_path()).unwrap();
+        file.execute_batch(sql).unwrap();
+        drop(file);
+        let writable = differ(database_error(open().open().err().unwrap()));
+        let read_only = differ(database_error(open().open_read_only().err().unwrap()));
+        assert_eq!(writable, read_only);
+        writable
+    };
+    assert_eq!(
+        altered(
+            "CREATE TRIGGER peek AFTER INSERT ON coven_pins BEGIN
+                 INSERT INTO local_rows SELECT namespace FROM _coven_cache;
+             END"
+        ),
+        ["trigger peek only in the database"]
+    );
+    assert_eq!(
+        altered(
+            "DROP TRIGGER tally;
+             CREATE TRIGGER tally AFTER INSERT ON coven_pins BEGIN DELETE FROM notes; END"
+        ),
+        ["trigger tally differs"]
+    );
 }
 
-/// A text that is no fingerprint leaves the open nothing to check against.
+/// A schema's triggers pass under the synced tables an open declared. An app
+/// that declares the table its pin trigger writes as synced is refused, with
+/// the value that passed while the table was local (§9.4).
 #[test]
-fn a_text_that_is_no_fingerprint_fails_the_open() {
+fn triggers_that_passed_are_checked_again_under_other_synced_tables() {
     let store = MigrationStore::new();
-    let open = builder(&store, &[NOTES]).compiled_schema(&["not a fingerprint"]);
-    let error = database_error(open.open().err().unwrap());
-    assert!(matches!(error, DbError::UnusableFingerprint(_)), "{error:?}");
+    let schema = compiled(&[fingerprint(&[PIN_TALLY])]);
+    builder(&store, &[PIN_TALLY]).compiled_schema(&schema).open().unwrap().close();
+    let migrations = vec![Migration::addition(1, NAMES[0], PIN_TALLY)];
+    let mut tables = notes();
+    tables.push(SyncedTable::new("tallies", RowIdentity::SharedKey));
+    let refused =
+        store.migrate(tables, migrations).sync_functions(sync_functions()).compiled_schema(&schema);
+    match database_error(refused.open().err().unwrap()) {
+        DbError::TriggerTarget { trigger, table } => {
+            assert_eq!((trigger.as_str(), table.as_str()), ("tally", "tallies"));
+        }
+        other => panic!("expected the trigger to be refused, got {other:?}"),
+    }
 }
 
 /// The open checks the schema the migrations leave before the migration's
@@ -261,7 +306,7 @@ fn a_before_commit_function_runs_a_compiled_read_in_the_migration() {
     let seen = Arc::clone(&counts);
     let store = MigrationStore::new();
     let open = builder(&store, &[NOTES, "INSERT INTO local_rows VALUES('seed')"])
-        .compiled_schema(&[fingerprint(&[NOTES])])
+        .compiled_schema(&compiled(&[fingerprint(&[NOTES])]))
         .before_commit(&["local_rows"], move |sql| {
             let count: Vec<i64> =
                 sql.query_compiled(statement, sqlive::rusqlite::params![], |r| r.get(0))?;
@@ -291,7 +336,7 @@ fn an_open_checks_the_apps_host_tables_against_the_build() {
     let store = MigrationStore::new();
     let built = fingerprint_with(&[PLAYING]);
     let declared = |declarations: &[&'static str]| {
-        builder(&store, &[NOTES]).host_tables(declarations).compiled_schema(&[built])
+        builder(&store, &[NOTES]).host_tables(declarations).compiled_schema(&compiled(&[built]))
     };
     declared(&[PLAYING]).open().unwrap().close();
     let error = database_error(declared(&[]).open().err().unwrap());
