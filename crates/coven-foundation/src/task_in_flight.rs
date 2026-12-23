@@ -146,8 +146,10 @@ impl Flight {
         RUNNING_HERE.with(|here| here.set(Some(self.0 .0)));
     }
 
-    /// The work has ended, and its answer goes to the caller next.
-    pub(crate) fn answered(&self) {
+    /// The work has ended, and its answer goes to the caller next. This ends
+    /// the work's own hold on the record before the caller can have the
+    /// answer.
+    pub(crate) fn answered(self) {
         RUNNING_HERE.with(|here| {
             if here.get() == Some(self.0 .0) {
                 here.set(None);
