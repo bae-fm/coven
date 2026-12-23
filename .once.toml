@@ -1,0 +1,7 @@
+# The build steps that CI may run more than once, by the settings that differ
+# between their configurations, each with the reason. CI's `once` step reports
+# the other repeats (`builds help`, CI ON MAIN).
+
+[[deliberate]]
+settings = ["is exec configuration"]
+why = "Bazel compiles the tools that a build runs, such as proc macros and build scripts, optimized and in a configuration of their own, so that they run fast. The tests compile with the repo's own settings, which optimize the repo's code less, so that an edit compiles fast."
