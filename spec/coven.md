@@ -14488,10 +14488,7 @@ above.
 ### F.6 Checks
 
 Each check is a Bazel target or a lint of Bazel's check configuration
-(`--config=check`). CI runs them after a push to main: clippy and the tests on
-Linux, macOS and Windows, clippy for Android on Linux, and the build without
-test code (check 7) on macOS. It runs the docs (check 6), the Lean proofs and
-the checks that only read files once, on Linux.
+(`--config=check`). CI runs them after a push to main.
 
 1. Formatting, and clippy with the typed lints of check 11 and warnings denied:
    on the host, and for Android, which compiles code no host does and hosts no
