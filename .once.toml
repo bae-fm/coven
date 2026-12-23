@@ -5,3 +5,7 @@
 [[deliberate]]
 settings = ["is exec configuration"]
 why = "Bazel compiles the tools that a build runs, such as proc macros and build scripts, optimized and in a configuration of their own, so that they run fast. The tests compile with the repo's own settings, which optimize the repo's code less, so that an edit compiles fast."
+
+[[deliberate]]
+settings = ["crate repository"]
+why = "The typed lints and rules_rust each pin the third-party crates of their own programs. A repo that takes coven's lints builds them with the lints' crates and gets none of the workspace's, so the lints cannot share those."

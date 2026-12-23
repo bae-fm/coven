@@ -4,8 +4,8 @@ it without test code.
 
 A build may name Linux as its target platform and put it first among the
 execution platforms (.bazelrc, `box`). mac_build_test builds its targets as a
-build without that config does, for the Mac with the Mac's crates
-(`//bazel/config:bridge`). Rust compiles on the box and links on the Mac.
+build without that config does, for the Mac with the features cargo turns on
+there (`//bazel/config:bridge`). Rust compiles on the box and links on the Mac.
 """
 
 load("@bazel_skylib//rules:build_test.bzl", "build_test")

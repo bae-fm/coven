@@ -3,13 +3,14 @@
 crate = use_extension("@rules_rust//crate_universe:extensions.bzl", "crate", dev_dependency = True)
 
 # The third-party crates of cargo test --workspace --all-features on this Mac;
+# and of cargo test --workspace --all-features on Linux for x86_64;
 # and of every configuration's build tools.
 crate.from_cargo(
     name = "crates",
-    cargo_lockfile = "//bazel/mac-crates:Cargo.lock",
-    lockfile = "//bazel/mac-crates:cargo-bazel-lock.json",
+    cargo_lockfile = "//bazel/crates:Cargo.lock",
+    lockfile = "//bazel/crates:cargo-bazel-lock.json",
     manifests = [
-        "//bazel/mac-crates:Cargo.toml",
+        "//bazel/crates:Cargo.toml",
     ],
     supported_platform_triples = [
         "aarch64-apple-darwin",
@@ -18,22 +19,14 @@ crate.from_cargo(
 )
 use_repo(crate, "crates")
 
-# The third-party crates of cargo test --workspace --all-features on Linux for x86_64.
-crate.from_cargo(
-    name = "crates_linux_x86_64",
-    cargo_lockfile = "//bazel/linux-x86_64-crates:Cargo.lock",
-    lockfile = "//bazel/linux-x86_64-crates:cargo-bazel-lock.json",
-    manifests = [
-        "//bazel/linux-x86_64-crates:Cargo.toml",
-    ],
-    supported_platform_triples = [
-        "aarch64-apple-darwin",
-        "x86_64-unknown-linux-gnu",
-    ],
-)
-use_repo(crate, "crates_linux_x86_64")
-
 # Build script toolchains and shared build tools for crates.
+crate.annotation(
+    crate = "async-io",
+    build_script_use_cc_toolchain = "off",
+    repositories = ["crates"],
+    version = "2.6.0",
+)
+
 crate.annotation(
     crate = "aws-lc-rs",
     build_script_use_cc_toolchain = "off",
@@ -67,6 +60,13 @@ crate.annotation(
     build_script_use_cc_toolchain = "off",
     repositories = ["crates"],
     version = "1.5.2",
+)
+
+crate.annotation(
+    crate = "crossbeam-utils",
+    build_script_use_cc_toolchain = "off",
+    repositories = ["crates"],
+    version = "0.8.23",
 )
 
 crate.annotation(
@@ -242,420 +242,4 @@ crate.annotation(
     build_script_use_cc_toolchain = "off",
     repositories = ["crates"],
     version = "8.4.0",
-)
-
-# Build script toolchains and shared build tools for crates_linux_x86_64.
-crate.annotation(
-    crate = "async-io",
-    build_script_use_cc_toolchain = "off",
-    repositories = ["crates_linux_x86_64"],
-    version = "2.6.0",
-)
-
-crate.annotation(
-    crate = "async-recursion",
-    override_target_proc_macro = "@crates//:async-recursion-1.2.0",
-    repositories = ["crates_linux_x86_64"],
-    version = "1.2.0",
-)
-
-crate.annotation(
-    crate = "async-trait",
-    override_target_proc_macro = "@crates//:async-trait-0.1.92",
-    repositories = ["crates_linux_x86_64"],
-    version = "0.1.92",
-)
-
-crate.annotation(
-    crate = "autocfg",
-    override_target_lib = "@crates//:autocfg-1.5.1",
-    repositories = ["crates_linux_x86_64"],
-    version = "1.5.1",
-)
-
-crate.annotation(
-    crate = "aws-lc-rs",
-    build_script_use_cc_toolchain = "off",
-    repositories = ["crates_linux_x86_64"],
-    version = "1.18.1",
-)
-
-crate.annotation(
-    crate = "aws-smithy-runtime-api-macros",
-    override_target_proc_macro = "@crates//:aws-smithy-runtime-api-macros-1.1.0",
-    repositories = ["crates_linux_x86_64"],
-    version = "1.1.0",
-)
-
-crate.annotation(
-    crate = "aws-types",
-    build_script_use_cc_toolchain = "off",
-    repositories = ["crates_linux_x86_64"],
-    version = "1.6.0",
-)
-
-crate.annotation(
-    crate = "bindgen",
-    build_script_use_cc_toolchain = "off",
-    override_target_lib = "@crates//:bindgen-0.73.2",
-    repositories = ["crates_linux_x86_64"],
-    version = "0.73.2",
-)
-
-crate.annotation(
-    crate = "cc",
-    override_target_lib = "@crates//:cc-1.6.0",
-    repositories = ["crates_linux_x86_64"],
-    version = "1.6.0",
-)
-
-crate.annotation(
-    crate = "clang-sys",
-    build_script_use_cc_toolchain = "off",
-    repositories = ["crates_linux_x86_64"],
-    version = "1.9.1",
-)
-
-crate.annotation(
-    crate = "cmake",
-    override_target_lib = "@crates//:cmake-0.1.58",
-    repositories = ["crates_linux_x86_64"],
-    version = "0.1.58",
-)
-
-crate.annotation(
-    crate = "crc32fast",
-    build_script_use_cc_toolchain = "off",
-    repositories = ["crates_linux_x86_64"],
-    version = "1.5.2",
-)
-
-crate.annotation(
-    crate = "crossbeam-utils",
-    build_script_use_cc_toolchain = "off",
-    repositories = ["crates_linux_x86_64"],
-    version = "0.8.23",
-)
-
-crate.annotation(
-    crate = "curve25519-dalek",
-    build_script_use_cc_toolchain = "off",
-    repositories = ["crates_linux_x86_64"],
-    version = "5.1.0",
-)
-
-crate.annotation(
-    crate = "curve25519-dalek-derive",
-    override_target_proc_macro = "@crates//:curve25519-dalek-derive-0.1.1",
-    repositories = ["crates_linux_x86_64"],
-    version = "0.1.1",
-)
-
-crate.annotation(
-    crate = "displaydoc",
-    override_target_proc_macro = "@crates//:displaydoc-0.2.7",
-    repositories = ["crates_linux_x86_64"],
-    version = "0.2.7",
-)
-
-crate.annotation(
-    crate = "dunce",
-    override_target_lib = "@crates//:dunce-1.0.5",
-    repositories = ["crates_linux_x86_64"],
-    version = "1.0.5",
-)
-
-crate.annotation(
-    crate = "enumflags2_derive",
-    override_target_proc_macro = "@crates//:enumflags2_derive-0.7.12",
-    repositories = ["crates_linux_x86_64"],
-    version = "0.7.12",
-)
-
-crate.annotation(
-    crate = "fs_extra",
-    override_target_lib = "@crates//:fs_extra-1.3.0",
-    repositories = ["crates_linux_x86_64"],
-    version = "1.3.0",
-)
-
-crate.annotation(
-    crate = "futures-macro",
-    override_target_proc_macro = "@crates//:futures-macro-0.3.34",
-    repositories = ["crates_linux_x86_64"],
-    version = "0.3.34",
-)
-
-crate.annotation(
-    crate = "generic-array",
-    build_script_use_cc_toolchain = "off",
-    repositories = ["crates_linux_x86_64"],
-    version = "0.14.7",
-)
-
-crate.annotation(
-    crate = "getrandom",
-    build_script_use_cc_toolchain = "off",
-    repositories = ["crates_linux_x86_64"],
-    version = "0.4.3",
-)
-
-crate.annotation(
-    crate = "glob",
-    override_target_lib = "@crates//:glob-0.3.4",
-    repositories = ["crates_linux_x86_64"],
-    version = "0.3.4",
-)
-
-crate.annotation(
-    crate = "httparse",
-    build_script_use_cc_toolchain = "off",
-    repositories = ["crates_linux_x86_64"],
-    version = "1.10.1",
-)
-
-crate.annotation(
-    crate = "icu_casemap_data",
-    build_script_use_cc_toolchain = "off",
-    repositories = ["crates_linux_x86_64"],
-    version = "2.4.0",
-)
-
-crate.annotation(
-    crate = "icu_locale_fallback_data",
-    build_script_use_cc_toolchain = "off",
-    repositories = ["crates_linux_x86_64"],
-    version = "2.4.0",
-)
-
-crate.annotation(
-    crate = "icu_normalizer_data",
-    build_script_use_cc_toolchain = "off",
-    repositories = ["crates_linux_x86_64"],
-    version = "2.4.0",
-)
-
-crate.annotation(
-    crate = "icu_properties_data",
-    build_script_use_cc_toolchain = "off",
-    repositories = ["crates_linux_x86_64"],
-    version = "2.4.0",
-)
-
-crate.annotation(
-    crate = "icu_segmenter_data",
-    build_script_use_cc_toolchain = "off",
-    repositories = ["crates_linux_x86_64"],
-    version = "2.4.0",
-)
-
-crate.annotation(
-    crate = "libc",
-    build_script_use_cc_toolchain = "off",
-    repositories = ["crates_linux_x86_64"],
-    version = "0.2.190",
-)
-
-crate.annotation(
-    crate = "num-traits",
-    build_script_use_cc_toolchain = "off",
-    repositories = ["crates_linux_x86_64"],
-    version = "0.2.19",
-)
-
-crate.annotation(
-    crate = "pkg-config",
-    override_target_lib = "@crates//:pkg-config-0.3.34",
-    repositories = ["crates_linux_x86_64"],
-    version = "0.3.34",
-)
-
-crate.annotation(
-    crate = "proc-macro2",
-    build_script_use_cc_toolchain = "off",
-    repositories = ["crates_linux_x86_64"],
-    version = "1.0.107",
-)
-
-crate.annotation(
-    crate = "quote",
-    build_script_use_cc_toolchain = "off",
-    repositories = ["crates_linux_x86_64"],
-    version = "1.0.47",
-)
-
-crate.annotation(
-    crate = "rustc_version",
-    override_target_lib = "@crates//:rustc_version-0.4.1",
-    repositories = ["crates_linux_x86_64"],
-    version = "0.4.1",
-)
-
-crate.annotation(
-    crate = "rustix",
-    build_script_use_cc_toolchain = "off",
-    repositories = ["crates_linux_x86_64"],
-    version = "1.1.6",
-)
-
-crate.annotation(
-    crate = "rustls",
-    build_script_use_cc_toolchain = "off",
-    repositories = ["crates_linux_x86_64"],
-    version = "0.23.46",
-)
-
-crate.annotation(
-    crate = "rustversion",
-    build_script_use_cc_toolchain = "off",
-    override_target_proc_macro = "@crates//:rustversion-1.0.23",
-    repositories = ["crates_linux_x86_64"],
-    version = "1.0.23",
-)
-
-crate.annotation(
-    crate = "serde",
-    build_script_use_cc_toolchain = "off",
-    repositories = ["crates_linux_x86_64"],
-    version = "1.0.230",
-)
-
-crate.annotation(
-    crate = "serde_core",
-    build_script_use_cc_toolchain = "off",
-    repositories = ["crates_linux_x86_64"],
-    version = "1.0.230",
-)
-
-crate.annotation(
-    crate = "serde_derive",
-    override_target_proc_macro = "@crates//:serde_derive-1.0.230",
-    repositories = ["crates_linux_x86_64"],
-    version = "1.0.230",
-)
-
-crate.annotation(
-    crate = "serde_json",
-    build_script_use_cc_toolchain = "off",
-    repositories = ["crates_linux_x86_64"],
-    version = "1.0.157",
-)
-
-crate.annotation(
-    crate = "serde_repr",
-    override_target_proc_macro = "@crates//:serde_repr-0.1.21",
-    repositories = ["crates_linux_x86_64"],
-    version = "0.1.21",
-)
-
-crate.annotation(
-    crate = "thiserror",
-    build_script_use_cc_toolchain = "off",
-    repositories = ["crates_linux_x86_64"],
-    version = "1.0.69",
-)
-
-crate.annotation(
-    crate = "thiserror",
-    build_script_use_cc_toolchain = "off",
-    repositories = ["crates_linux_x86_64"],
-    version = "2.0.21",
-)
-
-crate.annotation(
-    crate = "thiserror-impl",
-    override_target_proc_macro = "@crates//:thiserror-impl-1.0.69",
-    repositories = ["crates_linux_x86_64"],
-    version = "1.0.69",
-)
-
-crate.annotation(
-    crate = "thiserror-impl",
-    override_target_proc_macro = "@crates//:thiserror-impl-2.0.21",
-    repositories = ["crates_linux_x86_64"],
-    version = "2.0.21",
-)
-
-crate.annotation(
-    crate = "tokio-macros",
-    override_target_proc_macro = "@crates//:tokio-macros-2.7.2",
-    repositories = ["crates_linux_x86_64"],
-    version = "2.7.2",
-)
-
-crate.annotation(
-    crate = "tracing-attributes",
-    override_target_proc_macro = "@crates//:tracing-attributes-0.1.31",
-    repositories = ["crates_linux_x86_64"],
-    version = "0.1.31",
-)
-
-crate.annotation(
-    crate = "vcpkg",
-    override_target_lib = "@crates//:vcpkg-0.2.15",
-    repositories = ["crates_linux_x86_64"],
-    version = "0.2.15",
-)
-
-crate.annotation(
-    crate = "version_check",
-    override_target_lib = "@crates//:version_check-0.9.5",
-    repositories = ["crates_linux_x86_64"],
-    version = "0.9.5",
-)
-
-crate.annotation(
-    crate = "yoke-derive",
-    override_target_proc_macro = "@crates//:yoke-derive-0.8.4",
-    repositories = ["crates_linux_x86_64"],
-    version = "0.8.4",
-)
-
-crate.annotation(
-    crate = "zbus_macros",
-    override_target_proc_macro = "@crates//:zbus_macros-5.19.0",
-    repositories = ["crates_linux_x86_64"],
-    version = "5.19.0",
-)
-
-crate.annotation(
-    crate = "zerocopy",
-    build_script_use_cc_toolchain = "off",
-    repositories = ["crates_linux_x86_64"],
-    version = "0.8.59",
-)
-
-crate.annotation(
-    crate = "zerofrom-derive",
-    override_target_proc_macro = "@crates//:zerofrom-derive-0.1.8",
-    repositories = ["crates_linux_x86_64"],
-    version = "0.1.8",
-)
-
-crate.annotation(
-    crate = "zerovec-derive",
-    override_target_proc_macro = "@crates//:zerovec-derive-0.11.7",
-    repositories = ["crates_linux_x86_64"],
-    version = "0.11.7",
-)
-
-crate.annotation(
-    crate = "zmij",
-    build_script_use_cc_toolchain = "off",
-    repositories = ["crates_linux_x86_64"],
-    version = "1.0.23",
-)
-
-crate.annotation(
-    crate = "zstd-safe",
-    build_script_use_cc_toolchain = "off",
-    repositories = ["crates_linux_x86_64"],
-    version = "8.4.0",
-)
-
-crate.annotation(
-    crate = "zvariant_derive",
-    override_target_proc_macro = "@crates//:zvariant_derive-5.15.0",
-    repositories = ["crates_linux_x86_64"],
-    version = "5.15.0",
 )

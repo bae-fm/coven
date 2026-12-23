@@ -7,8 +7,9 @@ import re
 # scripts/check.sh's code checks: every crate's tests with every feature, on
 # this Mac, and on x86-64 Linux, where `--config=box` (.bazelrc) builds and runs
 # them. cargo resolves a crate's target-specific dependencies differently for
-# each triple, so each has a configuration, and a universe for its third-party
-# crates. The first universe holds both configurations' build tools.
+# each triple, so each has a configuration. Both take their third-party crates
+# from one universe, which lists each triple's crates and features apart, so a
+# crate's build script compiles once for both.
 CONFIGS = [
     Config(  # noqa: F821
         "dev",
@@ -16,7 +17,7 @@ CONFIGS = [
         ["--workspace", "--all-features"],
         edges="normal,build,dev",
         what="cargo test --workspace --all-features on this Mac",
-        universe_folder="bazel/mac-crates",
+        universe_folder="bazel/crates",
     ),
     Config(  # noqa: F821
         "linux_x86_64",
@@ -25,8 +26,6 @@ CONFIGS = [
         edges="normal,build,dev",
         what="cargo test --workspace --all-features on Linux for x86_64",
         tests=True,
-        universe="crates_linux_x86_64",
-        universe_folder="bazel/linux-x86_64-crates",
     ),
 ]
 

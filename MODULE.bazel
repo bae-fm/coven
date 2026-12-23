@@ -280,7 +280,7 @@ register_toolchains(
 include("//bazel:crates.MODULE.bazel")
 
 # The annotations of the third-party crates of bazel/crates.MODULE.bazel's
-# universes, which UNIVERSES names: the typed lints' universe takes none.
+# universe: the typed lints' universe takes none.
 crate = use_extension("@rules_rust//crate_universe:extensions.bzl", "crate", dev_dependency = True)
 
 # The typed lints' driver: the compiler's crates, clippy's source and the
@@ -293,11 +293,6 @@ include("//tools/typed-lints:typed_lints.MODULE.bazel")
 LIBCLANG_PATH = "/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/lib"
 
 MACOS_SDK = "/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk"
-
-UNIVERSES = [
-    "crates",
-    "crates_linux_x86_64",
-]
 
 # What libsqlite3-sys's build script reads for bindgen on each triple that
 # compiles it. A build for Linux compiles with the Linux toolchain of the
@@ -335,35 +330,30 @@ crate.annotation_select(
         "HOST_CFLAGS": "-isysroot " + MACOS_SDK,
     },
     crate = "sqlite3-parser",
-    repositories = UNIVERSES,
+    repositories = ["crates"],
     triples = ["aarch64-apple-darwin"],
 )
 
-# .cargo/config.toml's [env]: SQLite as coven builds it. One annotation for each
-# universe: rules_rust gives the universes of one annotation one dictionary,
-# which an annotation_select then fails to add to twice.
-[
-    crate.annotation(
-        build_script_env = {
-            "LIBSQLITE3_FLAGS": "SQLITE_DEFAULT_MEMSTATUS=0 -USQLITE_TEMP_STORE -DSQLITE_TEMP_STORE=1 -DSQLITE_STMTJRNL_SPILL=126976 -DSQLITE_ENABLE_MEMORY_MANAGEMENT -DSQLITE_MAX_EXPR_DEPTH=4000",
-        },
-        # The build script finds its bundled sqlite3.h through
-        # env!("CARGO_MANIFEST_DIR"), read when the script compiles: the
-        # compile's sandbox, gone when the script runs. "." is the folder the
-        # script runs in.
-        build_script_rustc_env = {"CARGO_MANIFEST_DIR": "."},
-        crate = "libsqlite3-sys",
-        repositories = [universe],
-    )
-    for universe in UNIVERSES
-]
+# .cargo/config.toml's [env]: SQLite as coven builds it.
+crate.annotation(
+    build_script_env = {
+        "LIBSQLITE3_FLAGS": "SQLITE_DEFAULT_MEMSTATUS=0 -USQLITE_TEMP_STORE -DSQLITE_TEMP_STORE=1 -DSQLITE_STMTJRNL_SPILL=126976 -DSQLITE_ENABLE_MEMORY_MANAGEMENT -DSQLITE_MAX_EXPR_DEPTH=4000",
+    },
+    # The build script finds its bundled sqlite3.h through
+    # env!("CARGO_MANIFEST_DIR"), read when the script compiles: the
+    # compile's sandbox, gone when the script runs. "." is the folder the
+    # script runs in.
+    build_script_rustc_env = {"CARGO_MANIFEST_DIR": "."},
+    crate = "libsqlite3-sys",
+    repositories = ["crates"],
+)
 
 [
     crate.annotation_select(
         build_script_data = BINDGEN_TRIPLES[triple]["data"],
         build_script_env = BINDGEN_TRIPLES[triple]["env"],
         crate = "libsqlite3-sys",
-        repositories = UNIVERSES,
+        repositories = ["crates"],
         triples = [triple],
     )
     for triple in BINDGEN_TRIPLES

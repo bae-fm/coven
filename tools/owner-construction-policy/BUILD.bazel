@@ -33,19 +33,11 @@ rust_library(
     crate_features = [
         "test-utils",
     ],
-    deps = select({
-        "//bazel/config:dev": [
-            "@crates//:serde-1.0.230",
-            "@crates//:thiserror-2.0.21",
-            "@crates//:toml-1.1.6+spec-1.1.0",
-        ],
-        "//bazel/config:linux_x86_64": [
-            "@crates_linux_x86_64//:serde-1.0.230",
-            "@crates_linux_x86_64//:thiserror-2.0.21",
-            "@crates_linux_x86_64//:toml-1.1.6+spec-1.1.0",
-        ],
-        "//conditions:default": [],
-    }),
+    deps = [
+        "@crates//:serde-1.0.230",
+        "@crates//:thiserror-2.0.21",
+        "@crates//:toml-1.1.6+spec-1.1.0",
+    ],
     proc_macro_deps = [],
     aliases = {},
     lint_config = ":lints",

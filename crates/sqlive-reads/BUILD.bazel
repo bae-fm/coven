@@ -33,29 +33,16 @@ rust_library(
     crate_features = [
         "test-utils",
     ],
-    deps = select({
-        "//bazel/config:dev": [
-            "@crates//:hex-0.4.3",
-            "@crates//:rusqlite-0.42.0",
-            "@crates//:serde-1.0.230",
-            "@crates//:serde_json-1.0.157",
-            "@crates//:sha2-0.11.0",
-            "@crates//:sqlite3-parser-0.17.0",
-            "@crates//:tracing-0.1.44",
-            "@crates//:zstd-0.14.5",
-        ],
-        "//bazel/config:linux_x86_64": [
-            "@crates_linux_x86_64//:hex-0.4.3",
-            "@crates_linux_x86_64//:rusqlite-0.42.0",
-            "@crates_linux_x86_64//:serde-1.0.230",
-            "@crates_linux_x86_64//:serde_json-1.0.157",
-            "@crates_linux_x86_64//:sha2-0.11.0",
-            "@crates_linux_x86_64//:sqlite3-parser-0.17.0",
-            "@crates_linux_x86_64//:tracing-0.1.44",
-            "@crates_linux_x86_64//:zstd-0.14.5",
-        ],
-        "//conditions:default": [],
-    }),
+    deps = [
+        "@crates//:hex-0.4.3",
+        "@crates//:rusqlite-0.42.0",
+        "@crates//:serde-1.0.230",
+        "@crates//:serde_json-1.0.157",
+        "@crates//:sha2-0.11.0",
+        "@crates//:sqlite3-parser-0.17.0",
+        "@crates//:tracing-0.1.44",
+        "@crates//:zstd-0.14.5",
+    ],
     proc_macro_deps = [],
     aliases = {},
     lint_config = ":lints",
@@ -68,15 +55,9 @@ rust_test(
     crate_features = [
         "test-utils",
     ],
-    deps = select({
-        "//bazel/config:dev": [
-            "@crates//:rusqlite-0.42.0",
-        ],
-        "//bazel/config:linux_x86_64": [
-            "@crates_linux_x86_64//:rusqlite-0.42.0",
-        ],
-        "//conditions:default": [],
-    }),
+    deps = [
+        "@crates//:rusqlite-0.42.0",
+    ],
     proc_macro_deps = [],
     aliases = {},
     data = [
@@ -92,15 +73,9 @@ rust_doc_test(
     crate_features = [
         "test-utils",
     ],
-    deps = select({
-        "//bazel/config:dev": [
-            "@crates//:rusqlite-0.42.0",
-        ],
-        "//bazel/config:linux_x86_64": [
-            "@crates_linux_x86_64//:rusqlite-0.42.0",
-        ],
-        "//conditions:default": [],
-    }),
+    deps = [
+        "@crates//:rusqlite-0.42.0",
+    ],
     proc_macro_deps = [],
     size = "medium",
 )

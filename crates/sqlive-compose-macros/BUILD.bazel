@@ -30,19 +30,11 @@ rust_proc_macro(
     rustc_env = {"CARGO_PKG_NAME": "sqlive-compose-macros"},
     rustc_flags = [],
     crate_features = [],
-    deps = select({
-        "//bazel/config:dev": [
-            "@crates//:proc-macro2-1.0.107",
-            "@crates//:quote-1.0.47",
-            "@crates//:syn-3.0.6",
-        ],
-        "//bazel/config:linux_x86_64": [
-            "@crates_linux_x86_64//:proc-macro2-1.0.107",
-            "@crates_linux_x86_64//:quote-1.0.47",
-            "@crates_linux_x86_64//:syn-3.0.6",
-        ],
-        "//conditions:default": [],
-    }),
+    deps = [
+        "@crates//:proc-macro2-1.0.107",
+        "@crates//:quote-1.0.47",
+        "@crates//:syn-3.0.6",
+    ],
     proc_macro_deps = [],
     aliases = {},
     lint_config = ":lints",
