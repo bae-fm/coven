@@ -433,8 +433,13 @@ impl StorageConnections {
     async fn connect(&self, live: &mut ConnectionState) -> Result<(), SyncError> {
         if self.runs.setup_finishing() {
             if let Some(journal) = coven_sync::SetupJournal::running(&self.database).await? {
-                if self.resume_setup(live, journal).await?.is_ok() {
-                    return Ok(());
+                let setup = journal.id();
+                match self.resume_setup(live, journal).await? {
+                    Ok(()) => return Ok(()),
+                    Err(refusal) => tracing::warn!(
+                        ?setup,
+                        "a resumed setup is refused and undone, connecting as before it: {refusal}"
+                    ),
                 }
             }
         }
