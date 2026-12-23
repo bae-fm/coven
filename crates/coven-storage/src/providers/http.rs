@@ -646,10 +646,6 @@ pub(crate) async fn json(
 ) -> Result<Value, StorageError> {
     Ok(json_response(provider, response).await?.0)
 }
-#[expect(
-    clippy::map_err_ignore,
-    reason = "the response is kept as the cause; the parse error adds nothing to it"
-)]
 pub(crate) async fn json_response(
     provider: CloudProvider,
     response: Response,
@@ -658,8 +654,8 @@ pub(crate) async fn json_response(
     let status = response.status().as_u16();
     let headers = response.headers().clone();
     let body = response.bytes().await.map_err(|error| transport(provider, error))?;
-    let reply = ProviderResponse::new(status, headers, body.to_vec());
-    let value = serde_json::from_slice(&body).map_err(|_| reply.invalid(provider))?;
+    let reply = ProviderResponse::new(status, headers, body.into());
+    let value = reply.json().ok_or_else(|| reply.invalid(provider))?;
     Ok((value, reply))
 }
 pub(crate) fn string<'a>(value: &'a Value, field: &str) -> Result<&'a str, StorageError> {
