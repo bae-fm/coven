@@ -1,5 +1,5 @@
 use super::*;
-use crate::clock::{HANG_GUARD, HANG_REPORT};
+use crate::clock::HANG_GUARD;
 
 #[test]
 fn system_clock_is_a_shared_clock() {
@@ -148,24 +148,6 @@ async fn a_closure_clock_refuses_a_wall_wait() {
     use std::time::UNIX_EPOCH;
     let clock = ClosureClock(|| UNIX_EPOCH);
     assert!(clock.sleep_until(UNIX_EPOCH + Duration::from_secs(1)).await.is_err());
-}
-
-#[test]
-fn nextest_ends_a_test_a_period_after_the_hang_report() {
-    let config = include_str!("../../../.config/nextest.toml");
-    let line = config.lines().find(|line| line.starts_with("slow-timeout")).expect("slow-timeout");
-    let number = |key: &str| -> u64 {
-        let rest = &line[line.find(key).expect(key) + key.len()..];
-        let rest = rest.trim_start_matches([' ', '=', '"']);
-        let end = rest.find(|c: char| !c.is_ascii_digit()).unwrap();
-        rest[..end].parse().expect(key)
-    };
-    let period = Duration::from_secs(number("period"));
-    let terminate = period * u32::try_from(number("terminate-after")).unwrap();
-    assert!(
-        terminate >= HANG_REPORT + period,
-        "nextest ends a test at {terminate:?}, which leaves the {HANG_REPORT:?} hang report too little time to report"
-    );
 }
 
 /// Windows' `SystemTime` keeps 100 ns steps, so a wall time `now + left` with

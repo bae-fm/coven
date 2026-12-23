@@ -15,8 +15,8 @@ The Lean package in [`sequence/`](sequence/) backs the normative sequence rules:
 below.
 It uses Lean 4.34.1 and its standard library,
 without additional axioms or unfinished proofs. All named results are audited by
-`CovenSequence/Axioms.lean`, and `scripts/check.sh` builds the package and runs
-the audit with the other proofs.
+`CovenSequence/Axioms.lean`, and `//spec/proofs/sequence:build` builds the package
+and runs the audit.
 
 Slot `<store>/seq/<n>` is claimed create-once. It holds an admin entry, one
 device's batch of writes for a sync pass (one part per audience it writes to),
@@ -2464,8 +2464,8 @@ steps a write accepts now.
 ## Rust comparisons
 
 The ignored differential tests use `COVEN_SEQUENCE_LEAN` to run the same JSON
-cases through `sequenceRunner`. `scripts/check.sh` selects each comparison when
-its Rust crate or the sequence package changes and checks the exact test names.
+cases through `sequenceRunner`. Each comparison is a test in the package's
+`BUILD.bazel`, which names its cases, and a name that the Rust tests lack fails it.
 Comparisons enumerate bounded cases or exercise publication histories; merge
 and settlement comparisons also include deterministic seeded cases.
 

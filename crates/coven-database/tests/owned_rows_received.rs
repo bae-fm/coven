@@ -426,8 +426,8 @@ impl Receipt for LoadedAlike {
 /// judging it against the same history kept from applying it does, in every
 /// receipt case the model comparison checks: the kept records the snapshot
 /// carries serve every source check, foreign-key action and delete's old
-/// values the full records did. Each case is its own test, so nextest runs
-/// them in parallel.
+/// values the full records did. Each case is its own test, so they run
+/// in parallel.
 async fn loaded_history_judges_as_applied_history_in(case: usize) {
     let mut alike = LoadedAlike { compared: 0 };
     received_case(case, &mut alike).await;

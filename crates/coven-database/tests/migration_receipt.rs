@@ -191,8 +191,8 @@ async fn compare_case(runner: Option<&std::ffi::OsStr>, case: usize, streamed: b
     source.close().await.unwrap();
 }
 
-// Each case, delivered whole and streamed, is its own test, so nextest runs
-// them in parallel.
+// Each case, delivered whole and streamed, is its own test, so they run
+// in parallel.
 coven_foundation::test_cases! {
     tokio::test;
     compare_case;
@@ -277,7 +277,7 @@ async fn an_attempted_write_arriving_after_the_raise_converts_like_an_untried_on
 }
 
 #[tokio::test]
-#[ignore = "requires COVEN_CONVERSION_LEAN; scripts/check.sh builds conversionRunner"]
+#[ignore = "requires COVEN_CONVERSION_LEAN; lean_differential_test builds conversionRunner"]
 async fn conversion_chain_matches_lean() {
     let runner = std::env::var_os("COVEN_CONVERSION_LEAN").expect("built conversionRunner");
     compare(Some(&runner)).await;

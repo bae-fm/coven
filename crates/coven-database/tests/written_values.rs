@@ -486,7 +486,7 @@ async fn a_snapshot_of_a_generated_column_loads_the_same(case: usize) {
 }
 
 // One test for each case and arrival order, and one for each case's
-// snapshot, so nextest runs them in parallel.
+// snapshot, so they run in parallel.
 coven_foundation::test_cases! {
     tokio::test;
     generated_columns_are_never_lost_or_kept_as_written_in;

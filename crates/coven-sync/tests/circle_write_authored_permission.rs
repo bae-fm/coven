@@ -76,7 +76,7 @@ async fn circle_write_uses_authored_permission_after_removal() {
 }
 
 #[tokio::test]
-#[ignore = "requires COVEN_SEQUENCE_LEAN; scripts/check.sh builds sequenceRunner"]
+#[ignore = "requires COVEN_SEQUENCE_LEAN; lean_differential_test builds sequenceRunner"]
 async fn sequence_authored_circle_permission_matches_lean() {
     offline_circle_write(true).await;
 }

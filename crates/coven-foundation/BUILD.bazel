@@ -154,9 +154,6 @@ rust_library(
 rust_test(
     name = "unit_tests",
     crate = ":coven-foundation",
-    compile_data = [
-        "//:.config/nextest.toml",
-    ],
     crate_features = select({
         "//bazel/config:dev": [
             "in-memory-keychain",
@@ -316,9 +313,6 @@ rust_library(
 rust_test(
     name = "unit_tests_no_features",
     crate = ":coven-foundation_no_features",
-    compile_data = [
-        "//:.config/nextest.toml",
-    ],
     crate_features = [],
     deps = [
         "@crates//:tokio-1.54.1",

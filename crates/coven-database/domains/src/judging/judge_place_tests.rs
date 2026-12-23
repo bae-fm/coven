@@ -144,7 +144,7 @@ mod model {
     }
 
     #[test]
-    #[ignore = "requires COVEN_MERGE_LEAN; scripts/check.sh supplies the merge runner"]
+    #[ignore = "requires COVEN_MERGE_LEAN; lean_differential_test supplies the merge runner"]
     fn places_match_the_model() {
         let runner = std::env::var_os("COVEN_MERGE_LEAN").expect("built mergeRunner");
         let cases = cases();

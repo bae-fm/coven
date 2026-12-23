@@ -637,7 +637,7 @@ fn input(history: &[WriteRecord]) -> serde_json::Value {
 }
 
 #[tokio::test]
-#[ignore = "requires COVEN_AUTHORED_LEAN; scripts/check.sh builds authoredRunner"]
+#[ignore = "requires COVEN_AUTHORED_LEAN; lean_differential_test builds authoredRunner"]
 async fn authored_sources_differential() {
     let runner = std::env::var_os("COVEN_AUTHORED_LEAN").expect("built authoredRunner");
     let ids = coven_foundation::id_source::SequentialIds::new();

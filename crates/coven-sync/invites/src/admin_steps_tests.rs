@@ -314,7 +314,7 @@ coven_sync_base::lean_test_cases! {
 }
 
 #[tokio::test]
-#[ignore = "requires COVEN_SEQUENCE_LEAN; scripts/check.sh builds sequenceRunner"]
+#[ignore = "requires COVEN_SEQUENCE_LEAN; lean_differential_test builds sequenceRunner"]
 async fn sequence_admin_directed_matches_lean() {
     use Action::*;
     let histories = [

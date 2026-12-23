@@ -485,9 +485,9 @@ column identities and original causes; they are not fed back into live removal
 rules. References, CHECK results, claim ranks and schema consequences are inputs.
 The foreign-key proofs below state the corresponding SQL extraction boundary.
 
-`CovenMerge/Axioms.lean` audits the retained results. `scripts/check.sh` builds
-all modules, rejects unfinished proofs and custom axioms, and runs the current
-Rust differentials described in B16 and B18. Only `propext`, `Classical.choice`
+`CovenMerge/Axioms.lean` audits the retained results. `//spec/proofs/merge:build`
+builds all modules and rejects unfinished proofs and custom axioms, and the package's
+other tests are the Rust differentials described in B16 and B18. Only `propext`, `Classical.choice`
 and `Quot.sound` are allowed. A green model build establishes these Lean
 statements; Rust agreement is a separate check.
 
@@ -638,7 +638,7 @@ cut-off and claim settlement.
 
 Build the runners with `lake build` in `spec/proofs/merge`. Rust tests read
 `COVEN_MERGE_LEAN` for `mergeRunner` and `COVEN_RECEIVE_LEAN` for
-`receiveRunner`; `scripts/check.sh` supplies their absolute paths.
+`receiveRunner`; Bazel's tests supply their paths.
 
 ### B17 Receive order, progress, and dropping by data
 

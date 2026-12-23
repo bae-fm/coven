@@ -364,7 +364,7 @@ async fn check_a_snapshot_holds_a_rows_current_value_and_no_edit_every_device_wr
 }
 
 // One test for each of the value sizes, edit counts and device counts the
-// snapshot's size is bounded for, so nextest runs them in parallel and names
+// snapshot's size is bounded for, so they run in parallel and names
 // the one that fails. A large value shows that no replaced value stays after
 // a few edits; a small one shows that no record, and no announcement, stays
 // for each of twenty edits: at 200 bytes an edit and 265 bytes a snapshot,

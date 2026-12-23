@@ -1,8 +1,8 @@
 #!/bin/sh
 # Runs cargo with these arguments, for its updates and reads (update, tree,
 # metadata). Bazel builds, tests and checks coven (`builds bazel`), so this
-# refuses cargo's build commands, except in CI (CI set), which still builds
-# with cargo (scripts/check.sh).
+# refuses cargo's build commands, except where CI is set: a run by hand of the
+# unused-pub report (tools/typed-lints/clippy.sh) sets it.
 
 case "${1-}" in
     build | test | check | clippy | doc | run | bench | nextest)

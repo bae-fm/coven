@@ -563,7 +563,7 @@ async fn an_excluded_snapshot_keeps_only_undismissed_cells_and_rows(
 }
 
 // One test for each operation of the excluded write and for whether the
-// dismissal is of the old schema, so nextest runs them in parallel.
+// dismissal is of the old schema, so they run in parallel.
 coven_foundation::test_cases! {
     tokio::test;
     an_excluded_snapshot_keeps_only_undismissed_cells_and_rows;

@@ -552,7 +552,7 @@ async fn run_seed(seed: u64) {
 }
 
 // Live queries follow the store's own writes and another device's alike,
-// for each of 40 seeds, each its own test so nextest runs them in parallel.
+// for each of 40 seeds, each its own test so they run in parallel.
 coven_foundation::test_cases! {
     tokio::test;
     run_seed;

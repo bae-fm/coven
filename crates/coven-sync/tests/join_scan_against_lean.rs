@@ -173,7 +173,7 @@ async fn a_fast_deleting_clock_does_not_decline_an_approved_joiner() {
 }
 
 #[tokio::test]
-#[ignore = "requires COVEN_SEQUENCE_LEAN; scripts/check.sh builds sequenceRunner"]
+#[ignore = "requires COVEN_SEQUENCE_LEAN; lean_differential_test builds sequenceRunner"]
 async fn join_scan_retention_matches_lean() {
     let now = UNIX_EPOCH + Duration::from_secs(1_790_000_000);
     let mut cases = Vec::new();
@@ -262,7 +262,7 @@ async fn a_check_that_cannot_read_the_request_marker_or_slots_declines() {
 }
 
 #[tokio::test]
-#[ignore = "requires COVEN_SEQUENCE_LEAN; scripts/check.sh builds sequenceRunner"]
+#[ignore = "requires COVEN_SEQUENCE_LEAN; lean_differential_test builds sequenceRunner"]
 async fn join_scan_lost_access_matches_lean() {
     let case = losing_access(
         &clocks(UNIX_EPOCH, UNIX_EPOCH + Duration::from_secs(1_790_000_000)),

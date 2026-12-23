@@ -4,7 +4,7 @@ use crate::test_support::{notes, NOTES};
 use serde_json::{json, Value};
 use std::collections::VecDeque;
 
-/// Evaluate cases with the Lean IO runner that scripts/check.sh supplies.
+/// Evaluate cases with the Lean IO runner that lean_differential_test supplies.
 pub(crate) fn io_runner(cases: &[Value]) -> Vec<Value> {
     use std::{
         io::Write,

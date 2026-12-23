@@ -1,10 +1,9 @@
 #!/bin/bash
 # Runs clippy, with the typed lints beside clippy's own, over coven's
 # workspace: `tools/typed-lints/clippy.sh <cargo args> [-- <clippy args>]`,
-# as `cargo clippy` takes them. CI runs it (scripts/check.sh); elsewhere Bazel
-# runs the typed lints (`--config=check`, aspect.bzl), and a run by hand, such
-# as the unused-pub check's, takes `CI=1`, without which scripts/cargo.sh
-# refuses to build. It does what cargo-clippy does with
+# as `cargo clippy` takes them. Bazel runs the typed lints in coven's checks
+# (`--config=check`, aspect.bzl); this runs by hand, for the unused-pub report,
+# and takes `CI=1`, without which scripts/cargo.sh refuses to build. It does what cargo-clippy does with
 # clippy-driver: runs `cargo check` with the typed lints' driver as the
 # workspace's rustc wrapper and the clippy arguments in CLIPPY_ARGS, which the
 # driver reads. The wrapper is typed-lints-rustc, which runs the driver with

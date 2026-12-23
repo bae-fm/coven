@@ -96,7 +96,7 @@ async fn unnamed_checks_on_one_generated_column_keep_each_loss_identity_of(
     b.close().await.unwrap();
 }
 
-/// One test for each second check and changed value, so nextest runs them in
+/// One test for each second check and changed value, so they run in
 /// parallel.
 #[tokio::test]
 async fn the_check_that_n_is_above_zero_failing_alone_keeps_its_loss_identity() {

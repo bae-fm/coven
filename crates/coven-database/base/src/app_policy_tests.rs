@@ -90,7 +90,7 @@ async fn a_reserved_name_is_refused(prefix: &str, statement: &str) {
 }
 
 // One test for each prefix and each statement that makes or renames an
-// object, so nextest runs them in parallel.
+// object, so they run in parallel.
 coven_foundation::test_cases! {
     tokio::test;
     a_reserved_name_is_refused;
@@ -244,7 +244,7 @@ async fn a_hidden_rowid_assignment_is_refused(key: &str, column: &str) {
 }
 
 // One test for each key and each spelling of the hidden rowid's name, so
-// nextest runs them in parallel.
+// they run in parallel.
 coven_foundation::test_cases! {
     tokio::test;
     a_hidden_rowid_assignment_is_refused;

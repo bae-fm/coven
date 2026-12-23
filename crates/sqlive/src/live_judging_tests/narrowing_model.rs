@@ -746,187 +746,187 @@ async fn differential_with(
 }
 
 #[tokio::test]
-#[ignore = "requires SQLIVE_NARROWING_LEAN; scripts/check.sh builds narrowingRunner"]
+#[ignore = "requires SQLIVE_NARROWING_LEAN; lean_differential_test builds narrowingRunner"]
 async fn term_matches_lean() {
     differential("term", term::statement).await;
 }
 
 #[tokio::test]
-#[ignore = "requires SQLIVE_NARROWING_LEAN; scripts/check.sh builds narrowingRunner"]
+#[ignore = "requires SQLIVE_NARROWING_LEAN; lean_differential_test builds narrowingRunner"]
 async fn edge_matches_lean() {
     differential("edge", edge::statement).await;
 }
 
 #[tokio::test]
-#[ignore = "requires SQLIVE_NARROWING_LEAN; scripts/check.sh builds narrowingRunner"]
+#[ignore = "requires SQLIVE_NARROWING_LEAN; lean_differential_test builds narrowingRunner"]
 async fn row_edge_matches_lean() {
     differential("row edge", row_edge::statement).await;
 }
 
 #[tokio::test]
-#[ignore = "requires SQLIVE_NARROWING_LEAN; scripts/check.sh builds narrowingRunner"]
+#[ignore = "requires SQLIVE_NARROWING_LEAN; lean_differential_test builds narrowingRunner"]
 async fn row_member_matches_lean() {
     differential("row member", row_member::statement).await;
 }
 
 #[tokio::test]
-#[ignore = "requires SQLIVE_NARROWING_LEAN; scripts/check.sh builds narrowingRunner"]
+#[ignore = "requires SQLIVE_NARROWING_LEAN; lean_differential_test builds narrowingRunner"]
 async fn nonstrict_edge_matches_lean() {
     differential("nonstrict edge", nonstrict_edge::statement).await;
 }
 
 #[tokio::test]
-#[ignore = "requires SQLIVE_NARROWING_LEAN; scripts/check.sh builds narrowingRunner"]
+#[ignore = "requires SQLIVE_NARROWING_LEAN; lean_differential_test builds narrowingRunner"]
 async fn is_edge_matches_lean() {
     differential("is edge", is_edge::statement).await;
 }
 
 #[tokio::test]
-#[ignore = "requires SQLIVE_NARROWING_LEAN; scripts/check.sh builds narrowingRunner"]
+#[ignore = "requires SQLIVE_NARROWING_LEAN; lean_differential_test builds narrowingRunner"]
 async fn or_matches_lean() {
     differential("or", or::statement).await;
 }
 
 #[tokio::test]
-#[ignore = "requires SQLIVE_NARROWING_LEAN; scripts/check.sh builds narrowingRunner"]
+#[ignore = "requires SQLIVE_NARROWING_LEAN; lean_differential_test builds narrowingRunner"]
 async fn or_derived_matches_lean() {
     differential("or through subqueries", or_derived::statement).await;
 }
 
 #[tokio::test]
-#[ignore = "requires SQLIVE_NARROWING_LEAN; scripts/check.sh builds narrowingRunner"]
+#[ignore = "requires SQLIVE_NARROWING_LEAN; lean_differential_test builds narrowingRunner"]
 async fn one_of_matches_lean() {
     differential("one of", one_of::statement).await;
 }
 
 #[tokio::test]
-#[ignore = "requires SQLIVE_NARROWING_LEAN; scripts/check.sh builds narrowingRunner"]
+#[ignore = "requires SQLIVE_NARROWING_LEAN; lean_differential_test builds narrowingRunner"]
 async fn subquery_edge_matches_lean() {
     differential("subquery edge", subquery_edge::statement).await;
 }
 
 #[tokio::test]
-#[ignore = "requires SQLIVE_NARROWING_LEAN; scripts/check.sh builds narrowingRunner"]
+#[ignore = "requires SQLIVE_NARROWING_LEAN; lean_differential_test builds narrowingRunner"]
 async fn subquery_window_matches_lean() {
     differential("subquery window", subquery_window::statement).await;
 }
 
 #[tokio::test]
-#[ignore = "requires SQLIVE_NARROWING_LEAN; scripts/check.sh builds narrowingRunner"]
+#[ignore = "requires SQLIVE_NARROWING_LEAN; lean_differential_test builds narrowingRunner"]
 async fn row_subquery_edge_matches_lean() {
     differential("row subquery edge", row_subquery_edge::statement).await;
 }
 
 #[tokio::test]
-#[ignore = "requires SQLIVE_NARROWING_LEAN; scripts/check.sh builds narrowingRunner"]
+#[ignore = "requires SQLIVE_NARROWING_LEAN; lean_differential_test builds narrowingRunner"]
 async fn push_down_matches_lean() {
     differential("push down", push_down::statement).await;
 }
 
 #[tokio::test]
-#[ignore = "requires SQLIVE_NARROWING_LEAN; scripts/check.sh builds narrowingRunner"]
+#[ignore = "requires SQLIVE_NARROWING_LEAN; lean_differential_test builds narrowingRunner"]
 async fn group_key_matches_lean() {
     differential("group key", group_key::statement).await;
 }
 
 #[tokio::test]
-#[ignore = "requires SQLIVE_NARROWING_LEAN; scripts/check.sh builds narrowingRunner"]
+#[ignore = "requires SQLIVE_NARROWING_LEAN; lean_differential_test builds narrowingRunner"]
 async fn unread_column_matches_lean() {
     differential("unread column", unread_column::statement).await;
 }
 
 #[tokio::test]
-#[ignore = "requires SQLIVE_NARROWING_LEAN; scripts/check.sh builds narrowingRunner"]
+#[ignore = "requires SQLIVE_NARROWING_LEAN; lean_differential_test builds narrowingRunner"]
 async fn view_matches_lean() {
     differential("view", view::statement).await;
 }
 
 #[tokio::test]
-#[ignore = "requires SQLIVE_NARROWING_LEAN; scripts/check.sh builds narrowingRunner"]
+#[ignore = "requires SQLIVE_NARROWING_LEAN; lean_differential_test builds narrowingRunner"]
 async fn nested_derived_matches_lean() {
     differential("nested derived", nested_derived::statement).await;
 }
 
 #[tokio::test]
-#[ignore = "requires SQLIVE_NARROWING_LEAN; scripts/check.sh builds narrowingRunner"]
+#[ignore = "requires SQLIVE_NARROWING_LEAN; lean_differential_test builds narrowingRunner"]
 async fn cte_names_match_lean() {
     differential("cte names", cte_names::statement).await;
 }
 
 #[tokio::test]
-#[ignore = "requires SQLIVE_NARROWING_LEAN; scripts/check.sh builds narrowingRunner"]
+#[ignore = "requires SQLIVE_NARROWING_LEAN; lean_differential_test builds narrowingRunner"]
 async fn parenthesized_matches_lean() {
     differential("parenthesized", parenthesized::statement).await;
 }
 
 #[tokio::test]
-#[ignore = "requires SQLIVE_NARROWING_LEAN; scripts/check.sh builds narrowingRunner"]
+#[ignore = "requires SQLIVE_NARROWING_LEAN; lean_differential_test builds narrowingRunner"]
 async fn limit_matches_lean() {
     differential("limit", limit::statement).await;
 }
 
 #[tokio::test]
-#[ignore = "requires SQLIVE_NARROWING_LEAN; scripts/check.sh builds narrowingRunner"]
+#[ignore = "requires SQLIVE_NARROWING_LEAN; lean_differential_test builds narrowingRunner"]
 async fn using_matches_lean() {
     differential("using", using::statement).await;
 }
 
 #[tokio::test]
-#[ignore = "requires SQLIVE_NARROWING_LEAN; scripts/check.sh builds narrowingRunner"]
+#[ignore = "requires SQLIVE_NARROWING_LEAN; lean_differential_test builds narrowingRunner"]
 async fn whole_matches_lean() {
     differential("whole", whole::statement).await;
 }
 
 #[tokio::test]
-#[ignore = "requires SQLIVE_NARROWING_LEAN; scripts/check.sh builds narrowingRunner"]
+#[ignore = "requires SQLIVE_NARROWING_LEAN; lean_differential_test builds narrowingRunner"]
 async fn aggregate_matches_lean() {
     differential("aggregate", aggregate::statement).await;
 }
 
 #[tokio::test]
-#[ignore = "requires SQLIVE_NARROWING_LEAN; scripts/check.sh builds narrowingRunner"]
+#[ignore = "requires SQLIVE_NARROWING_LEAN; lean_differential_test builds narrowingRunner"]
 async fn distinct_matches_lean() {
     differential("distinct", distinct::statement).await;
 }
 
 #[tokio::test]
-#[ignore = "requires SQLIVE_NARROWING_LEAN; scripts/check.sh builds narrowingRunner"]
+#[ignore = "requires SQLIVE_NARROWING_LEAN; lean_differential_test builds narrowingRunner"]
 async fn window_matches_lean() {
     differential("window", window::statement).await;
 }
 
 #[tokio::test]
-#[ignore = "requires SQLIVE_NARROWING_LEAN; scripts/check.sh builds narrowingRunner"]
+#[ignore = "requires SQLIVE_NARROWING_LEAN; lean_differential_test builds narrowingRunner"]
 async fn carry_matches_lean() {
     differential("carry", carry::statement).await;
 }
 
 #[tokio::test]
-#[ignore = "requires SQLIVE_NARROWING_LEAN; scripts/check.sh builds narrowingRunner"]
+#[ignore = "requires SQLIVE_NARROWING_LEAN; lean_differential_test builds narrowingRunner"]
 async fn references_match_lean() {
     differential("one table in several places", references::statement).await;
 }
 
 #[tokio::test]
-#[ignore = "requires SQLIVE_NARROWING_LEAN; scripts/check.sh builds narrowingRunner"]
+#[ignore = "requires SQLIVE_NARROWING_LEAN; lean_differential_test builds narrowingRunner"]
 async fn carry_derived_matches_lean() {
     differential("carry through subqueries", carry_derived::statement).await;
 }
 
 #[tokio::test]
-#[ignore = "requires SQLIVE_NARROWING_LEAN; scripts/check.sh builds narrowingRunner"]
+#[ignore = "requires SQLIVE_NARROWING_LEAN; lean_differential_test builds narrowingRunner"]
 async fn mixed_shapes_match_lean() {
     differential("mixed", mixed::statement).await;
 }
 
 #[tokio::test]
-#[ignore = "requires SQLIVE_NARROWING_LEAN; scripts/check.sh builds narrowingRunner"]
+#[ignore = "requires SQLIVE_NARROWING_LEAN; lean_differential_test builds narrowingRunner"]
 async fn net_change_matches_lean() {
     differential_with("net change", net::statement, net::write).await;
 }
 
 #[tokio::test]
-#[ignore = "requires SQLIVE_NARROWING_LEAN; scripts/check.sh builds narrowingRunner"]
+#[ignore = "requires SQLIVE_NARROWING_LEAN; lean_differential_test builds narrowingRunner"]
 async fn unique_order_matches_lean() {
     differential_with("unique order", unique_order::statement, keyed_write).await;
 }

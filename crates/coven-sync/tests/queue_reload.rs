@@ -79,7 +79,7 @@ async fn reset_queue_preservation_does_not_make_an_unread_reset_writable() {
 }
 
 #[tokio::test]
-#[ignore = "requires COVEN_SEQUENCE_LEAN; scripts/check.sh builds sequenceRunner"]
+#[ignore = "requires COVEN_SEQUENCE_LEAN; lean_differential_test builds sequenceRunner"]
 async fn sequence_queue_reset_matches_lean() {
     let mut cases = Vec::new();
     for count in [1, 3] {
@@ -197,7 +197,7 @@ async fn a_breaking_raise_changes_the_commit_key_check_even_at_the_new_schema() 
 }
 
 #[tokio::test]
-#[ignore = "requires COVEN_SEQUENCE_LEAN; scripts/check.sh builds sequenceRunner"]
+#[ignore = "requires COVEN_SEQUENCE_LEAN; lean_differential_test builds sequenceRunner"]
 async fn sequence_queue_breaking_raise_matches_lean() {
     let (input, actual) = breaking_raise().await;
     assert_eq!(
@@ -313,7 +313,7 @@ async fn a_new_circle_changes_membership_and_key_checks_when_history_installs() 
 }
 
 #[tokio::test]
-#[ignore = "requires COVEN_SEQUENCE_LEAN; scripts/check.sh builds sequenceRunner"]
+#[ignore = "requires COVEN_SEQUENCE_LEAN; lean_differential_test builds sequenceRunner"]
 async fn sequence_queue_newly_readable_matches_lean() {
     let (input, actual) = newly_readable().await;
     assert_eq!(
@@ -393,7 +393,7 @@ async fn a_replaced_binding_cannot_send_an_original_authored_before_it() {
 }
 
 #[tokio::test]
-#[ignore = "requires COVEN_SEQUENCE_LEAN; scripts/check.sh builds sequenceRunner"]
+#[ignore = "requires COVEN_SEQUENCE_LEAN; lean_differential_test builds sequenceRunner"]
 async fn sequence_queue_self_replacement_matches_lean() {
     let (input, actual) = self_replacement().await;
     assert_eq!(

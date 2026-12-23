@@ -218,7 +218,7 @@ def _lean_checks_impl(ctx):
 _lean_checks = rule(
     implementation = _lean_checks_impl,
     exec_compatible_with = _LINUX,
-    doc = "scripts/check.sh's checks of a package's proofs (lean_proof).",
+    doc = "The checks of a package's proofs: no `sorry`, no axiom beyond Lean's own, and no module its root leaves out.",
     attrs = {
         "axioms": attr.label(providers = [LeanModuleInfo], mandatory = True, doc = "The library's Axioms module."),
         "missing": attr.string_list(doc = "The library's modules that its root does not import."),

@@ -38,7 +38,7 @@ fn action_tables() -> Vec<SyncedTable> {
 }
 
 #[tokio::test]
-#[ignore = "requires COVEN_MERGE_LEAN; scripts/check.sh supplies the merge runner"]
+#[ignore = "requires COVEN_MERGE_LEAN; lean_differential_test supplies the merge runner"]
 async fn captured_actions_are_the_models_consequences() {
     let runner = std::env::var_os("COVEN_MERGE_LEAN").expect("built mergeRunner");
     let store = TestStore::new();

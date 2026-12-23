@@ -152,7 +152,7 @@ async fn only_the_owner_dismisses_a_removed_row() {
 /// exact foreign-key action changed it (`statement_authorized`,
 /// `derived_roots_authorized`, and the accepted cascade).
 #[tokio::test]
-#[ignore = "requires COVEN_MERGE_LEAN; scripts/check.sh supplies the merge runner"]
+#[ignore = "requires COVEN_MERGE_LEAN; lean_differential_test supplies the merge runner"]
 async fn local_admission_matches_the_model() {
     use coven_database::test_support::judging::classified;
     use coven_database::test_support::lean_effects::effects;

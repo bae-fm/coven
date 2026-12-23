@@ -808,7 +808,7 @@ mod differential {
     }
 
     #[test]
-    #[ignore = "requires the Lean executable; scripts/check.sh supplies COVEN_MERGE_LEAN"]
+    #[ignore = "requires the Lean executable; lean_differential_test supplies COVEN_MERGE_LEAN"]
     fn entry_differential_agreement() {
         let runner = std::env::var_os("COVEN_MERGE_LEAN")
             .expect("COVEN_MERGE_LEAN must name the built Lean runner");
@@ -830,7 +830,7 @@ mod differential {
     }
 
     #[test]
-    #[ignore = "requires the Lean executable; scripts/check.sh supplies COVEN_MERGE_LEAN"]
+    #[ignore = "requires the Lean executable; lean_differential_test supplies COVEN_MERGE_LEAN"]
     fn entry_differential_histories() {
         let runner = std::env::var_os("COVEN_MERGE_LEAN")
             .expect("COVEN_MERGE_LEAN must name the built Lean runner");
@@ -880,7 +880,7 @@ mod differential {
     }
 
     #[test]
-    #[ignore = "requires the Lean executable; scripts/check.sh supplies COVEN_MERGE_LEAN"]
+    #[ignore = "requires the Lean executable; lean_differential_test supplies COVEN_MERGE_LEAN"]
     fn lean_differential() {
         let runner = std::env::var_os("COVEN_MERGE_LEAN")
             .expect("COVEN_MERGE_LEAN must name the built Lean runner");

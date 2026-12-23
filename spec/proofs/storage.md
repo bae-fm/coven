@@ -537,5 +537,6 @@ these functions through `COVEN_AUTHORSHIP_LEAN`. The database tests are
 
 Run `lake build` in `spec/proofs/storage`. The root imports every retained
 module. [Axioms.lean](storage/CovenStorage/Axioms.lean) audits their results;
-`scripts/check.sh` rejects unfinished steps and any axioms beyond `propext`,
-`Classical.choice` and `Quot.sound`, then runs the exact Rust comparisons above.
+Bazel's `//spec/proofs/storage:build` rejects unfinished steps and any axioms
+beyond `propext`, `Classical.choice` and `Quot.sound`, and the package's other
+tests are the Rust comparisons above.

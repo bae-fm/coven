@@ -91,7 +91,7 @@ async fn set_default_is_refused(
     }
 }
 
-// One test for each combination, so nextest runs them in parallel.
+// One test for each combination, so they run in parallel.
 coven_foundation::test_cases! {
     tokio::test;
     set_default_is_refused;
@@ -625,7 +625,7 @@ async fn a_foreign_key_on_a_generated_column_is_refused(
     }
 }
 
-// One test for each way the child is declared, so nextest runs them in
+// One test for each way the child is declared, so they run in
 // parallel.
 coven_foundation::test_cases! {
     tokio::test;

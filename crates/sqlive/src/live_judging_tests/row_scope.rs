@@ -265,7 +265,7 @@ async fn run_seed(seed: u64, precision: &mut BTreeMap<Kind, Precision>) -> (usiz
 
 /// The seeds of one group run together, since the bounds below are over
 /// what many seeds find, not each. A group's 10 seeds are its own test, so
-/// nextest runs the four groups of the 40 seeds in parallel.
+/// the four groups of the 40 seeds run in parallel.
 async fn live_queries_rerun_whenever_their_results_change(seeds: std::ops::Range<u64>) {
     let (mut spared, mut compiled) = (0, 0);
     let mut precision = BTreeMap::new();

@@ -456,7 +456,7 @@ async fn compare(
 }
 
 #[tokio::test]
-#[ignore = "requires COVEN_MERGE_LEAN; scripts/check.sh runs the frozen-loss histories"]
+#[ignore = "requires COVEN_MERGE_LEAN; lean_differential_test runs the frozen-loss histories"]
 async fn freeze_differential_histories() {
     let runner = std::env::var_os("COVEN_MERGE_LEAN").expect("built mergeRunner");
     // Frozen cell losses, frozen whole rows, and unaffected active cell losses.
@@ -500,7 +500,7 @@ async fn freeze_differential_histories() {
 /// Whole-row losses from the preceding migration remain frozen, including old
 /// column names, while an unaffected cell loss stays active.
 #[tokio::test]
-#[ignore = "requires COVEN_MERGE_LEAN; scripts/check.sh runs the frozen-loss agreement"]
+#[ignore = "requires COVEN_MERGE_LEAN; lean_differential_test runs the frozen-loss agreement"]
 async fn freeze_differential_agreement() {
     let runner = std::env::var_os("COVEN_MERGE_LEAN").expect("built mergeRunner");
     let history = FreezeHistory {

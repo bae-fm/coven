@@ -361,7 +361,7 @@ fn rust_proof(proof: &Multiproof) -> serde_json::Value {
 /// cells it still shows from that write (`cell_complete`,
 /// `creation_complete`, `overwritten_not_opened`).
 #[tokio::test]
-#[ignore = "requires COVEN_AUTHORSHIP_LEAN; scripts/check.sh supplies the storage runner"]
+#[ignore = "requires COVEN_AUTHORSHIP_LEAN; lean_differential_test supplies the storage runner"]
 async fn retained_openings_match_the_cell_proof_model() {
     let runner = std::env::var_os("COVEN_AUTHORSHIP_LEAN").expect("built authorshipRunner");
     let store = TestStore::new();

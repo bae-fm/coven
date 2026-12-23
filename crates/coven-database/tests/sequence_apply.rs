@@ -353,7 +353,7 @@ async fn seeded(part: usize) {
 macro_rules! parts {
     ($($name:ident($run:ident, $part:expr);)*) => {$(
         #[tokio::test]
-        #[ignore = "requires COVEN_SEQUENCE_LEAN; scripts/check.sh builds sequenceRunner"]
+        #[ignore = "requires COVEN_SEQUENCE_LEAN; lean_differential_test builds sequenceRunner"]
         async fn $name() {
             $run($part).await;
         }
@@ -371,7 +371,7 @@ parts! {
 }
 
 #[tokio::test]
-#[ignore = "requires COVEN_SEQUENCE_LEAN; scripts/check.sh builds sequenceRunner"]
+#[ignore = "requires COVEN_SEQUENCE_LEAN; lean_differential_test builds sequenceRunner"]
 async fn sequence_rows_directed_match_lean() {
     let mut histories = Vec::new();
     for device in 1..=2 {

@@ -9,9 +9,8 @@
 # (toolchain.sh's clippy_home), and points clippy/ at it. It does nothing
 # when both are in place.
 #
-# It installs and downloads, so clippy.sh runs it before it builds the driver,
-# and CI before the lints' own clippy and tests; a cargo build without what it
-# puts in place fails and names it (cargo.sh). Bazel fetches both on its own
+# It installs and downloads, so clippy.sh runs it before it builds the driver; a
+# cargo build without what it puts in place fails and names it (cargo.sh). Bazel fetches both on its own
 # (typed_lints.MODULE.bazel).
 set -eu
 cd "$(dirname "$0")"

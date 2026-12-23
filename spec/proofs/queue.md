@@ -120,7 +120,7 @@ prove SQLite's implementation.
 
 Run `lake build` in `spec/proofs/queue`. Every retained module is imported by
 the root and [Axioms.lean](queue/CovenQueue/Axioms.lean) audits the results.
-`scripts/check.sh` rejects unfinished steps and custom axioms.
+`//spec/proofs/queue:build` rejects unfinished steps and custom axioms.
 
 `authoredRunner` calls [Checked.lean](queue/CovenQueue/Checked.lean) and the
 merge package's authored-source validation.

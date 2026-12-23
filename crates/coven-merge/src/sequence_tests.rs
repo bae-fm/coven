@@ -197,7 +197,7 @@ mod differential {
     macro_rules! parts {
         ($($name:ident($run:ident, $part:expr);)*) => {$(
             #[test]
-            #[ignore = "requires COVEN_SEQUENCE_LEAN; scripts/check.sh builds sequenceRunner"]
+            #[ignore = "requires COVEN_SEQUENCE_LEAN; lean_differential_test builds sequenceRunner"]
             fn $name() {
                 $run($part);
             }

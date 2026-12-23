@@ -782,7 +782,7 @@ mod differential {
     }
 
     #[tokio::test]
-    #[ignore = "requires COVEN_FILES_LEAN; scripts/check.sh builds filesRunner"]
+    #[ignore = "requires COVEN_FILES_LEAN; lean_differential_test builds filesRunner"]
     async fn st_differential_files() {
         let cases = [
             vec![attach(1, 1), finish(1, "stored")],

@@ -582,7 +582,7 @@ the slot refused, another build applies it.
 ## Checking
 
 Run `lake build` in `spec/proofs/io`. The root imports every retained module;
-[Axioms.lean](io/CovenIO/Axioms.lean) audits the results. `scripts/check.sh`
-rejects unfinished proofs and custom axioms and runs the exact Rust tests
-above with `COVEN_IO_LEAN` pointing to the built runner. These models do not
+[Axioms.lean](io/CovenIO/Axioms.lean) audits the results. `//spec/proofs/io:build`
+rejects unfinished proofs and custom axioms, and the package's other tests run
+the Rust tests above with `COVEN_IO_LEAN` pointing to the built runner. These models do not
 specify serialized object bytes.

@@ -386,7 +386,7 @@ async fn blocked_device_reloads_no_audience() {
 }
 
 #[tokio::test]
-#[ignore = "requires COVEN_SEQUENCE_LEAN; scripts/check.sh builds sequenceRunner"]
+#[ignore = "requires COVEN_SEQUENCE_LEAN; lean_differential_test builds sequenceRunner"]
 async fn sequence_blocked_floor_matches_lean() {
     blocked_floor(true).await;
 }

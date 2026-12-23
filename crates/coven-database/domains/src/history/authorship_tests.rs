@@ -43,7 +43,7 @@ fn rust_proof(proof: &Multiproof) -> serde_json::Value {
 /// Every tree size and many keep sets: the multiproof opens exactly the kept
 /// positions with the model's minimal hash count (`multiproof_minimal`).
 #[test]
-#[ignore = "requires COVEN_AUTHORSHIP_LEAN; scripts/check.sh supplies the storage runner"]
+#[ignore = "requires COVEN_AUTHORSHIP_LEAN; lean_differential_test supplies the storage runner"]
 fn multiproofs_match_the_storage_model() {
     let runner = std::env::var_os("COVEN_AUTHORSHIP_LEAN").expect("built authorshipRunner");
     let hasher = store_key().derive().authorship_hasher();

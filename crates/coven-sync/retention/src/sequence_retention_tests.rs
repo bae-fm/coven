@@ -645,7 +645,7 @@ async fn a_circle_needs_floor_coverage_once_it_has_a_part() {
 }
 
 #[tokio::test]
-#[ignore = "requires COVEN_SEQUENCE_LEAN; scripts/check.sh builds sequenceRunner"]
+#[ignore = "requires COVEN_SEQUENCE_LEAN; lean_differential_test builds sequenceRunner"]
 async fn sequence_audience_coverage_matches_lean() {
     coven_sync_base::test_support::assert_lean_agrees(circle_coverage(true).await);
 }
@@ -744,7 +744,7 @@ async fn daily_snapshots_are_named_at_once_and_advance_first_after_grace() {
 }
 
 #[tokio::test]
-#[ignore = "requires COVEN_SEQUENCE_LEAN; scripts/check.sh builds sequenceRunner"]
+#[ignore = "requires COVEN_SEQUENCE_LEAN; lean_differential_test builds sequenceRunner"]
 async fn sequence_daily_retention_matches_lean() {
     coven_sync_base::test_support::assert_lean_agrees(daily_snapshots(true).await);
 }

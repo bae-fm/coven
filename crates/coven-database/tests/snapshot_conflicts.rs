@@ -358,7 +358,7 @@ async fn a_table_referencing_itself_installs_parents_first() {
 /// row with a reason of its own, both rows of every rival claim, and each row
 /// referencing them (proofs/merge.md B20's `Region`). Every install shows
 /// what its author shows, and running the rules over every row changes
-/// nothing it left. Each of 16 seeds is its own test, so nextest runs them in
+/// nothing it left. Each of 16 seeds is its own test, so they run in
 /// parallel. A seed's history must leave rows the rules take out, or the
 /// comparison of the two installs shows nothing of them. The seeds come from
 /// the first 20 places of a fixed sequence (a start of 0x853c_49e6_748f_ea9b,

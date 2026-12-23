@@ -256,7 +256,7 @@ async fn a_failed_floor_read_while_the_next_slot_is_missing_skips_nothing() {
 /// The real end search over slots `1..=20` with one missing, from each
 /// start through 12, against `endSearch` (§6.1, `ReadPass.locateEnd`).
 #[tokio::test]
-#[ignore = "requires COVEN_SEQUENCE_LEAN; scripts/check.sh builds sequenceRunner"]
+#[ignore = "requires COVEN_SEQUENCE_LEAN; lean_differential_test builds sequenceRunner"]
 async fn sequence_end_search_matches_lean() {
     let group = SequenceGroup::new();
     let ana = group.device(1).await;

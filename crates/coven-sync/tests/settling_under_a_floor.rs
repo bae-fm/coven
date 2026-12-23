@@ -176,7 +176,7 @@ async fn a_floor_proposal_reports_a_missing_kept_announcement_slot_damaged() {
 /// Ana has applied, whose first kept slot has passed her claim or not, with
 /// one slot after her claim gone or none (§5.2, §5.3, `FloorCheck.check`).
 #[tokio::test]
-#[ignore = "requires COVEN_SEQUENCE_LEAN; scripts/check.sh builds sequenceRunner"]
+#[ignore = "requires COVEN_SEQUENCE_LEAN; lean_differential_test builds sequenceRunner"]
 async fn sequence_settle_floor_matches_lean() {
     let mut cases = Vec::new();
     for later in 0..=2 {

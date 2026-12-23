@@ -313,7 +313,7 @@ fn latest(db: &StoreDatabase) -> Timestamp {
 }
 
 #[tokio::test]
-#[ignore = "requires the Lean executable; scripts/check.sh supplies COVEN_CLOCK_LEAN"]
+#[ignore = "requires the Lean executable; lean_differential_test supplies COVEN_CLOCK_LEAN"]
 async fn lean_differential_clocks() {
     let runner = std::env::var_os("COVEN_CLOCK_LEAN")
         .expect("COVEN_CLOCK_LEAN must name the built Lean runner");

@@ -183,15 +183,13 @@ fn boot_time() -> Duration {
 /// How long a test waits on an event before failing instead of hanging.
 /// Every wait it bounds ends on the code's own event, so only code that never
 /// sends it reaches this. It is not a measure of speed: a guard can bound a
-/// whole flow, so it sits far above the time of any test the guard bounds, as
-/// the overrides in `.config/nextest.toml` measure them.
+/// whole flow, so it is far above the time of any test the guard bounds.
 #[cfg(any(test, feature = "test-utils"))]
 pub const HANG_GUARD: Duration = Duration::from_secs(300);
 
-/// How long a test process runs before its hang report prints. nextest ends a
-/// test at the default's `terminate-after` periods in `.config/nextest.toml`,
-/// which stays a period above this so the report of what the process was
-/// waiting on prints before nextest ends it; `clock_tests` checks it.
+/// How long a test process runs before its hang report prints. Bazel ends a
+/// test target at the time limit of its `size`, a minute for the smallest, so
+/// the report of what the process was waiting on prints before Bazel ends it.
 #[cfg(any(test, feature = "test-utils"))]
 pub const HANG_REPORT: Duration = Duration::from_secs(45);
 

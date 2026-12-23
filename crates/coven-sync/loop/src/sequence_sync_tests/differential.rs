@@ -119,7 +119,7 @@ async fn compare(
 }
 
 #[tokio::test]
-#[ignore = "requires COVEN_SEQUENCE_LEAN; scripts/check.sh builds sequenceRunner"]
+#[ignore = "requires COVEN_SEQUENCE_LEAN; lean_differential_test builds sequenceRunner"]
 async fn sequence_floor_exhaustive_matches_lean() {
     let mut cases = Vec::new();
     for count in 0..=4 {
@@ -133,7 +133,7 @@ async fn sequence_floor_exhaustive_matches_lean() {
 }
 
 #[tokio::test]
-#[ignore = "requires COVEN_SEQUENCE_LEAN; scripts/check.sh builds sequenceRunner"]
+#[ignore = "requires COVEN_SEQUENCE_LEAN; lean_differential_test builds sequenceRunner"]
 async fn sequence_floor_seeded_matches_lean() {
     let mut cases = Vec::new();
     let mut rng = 0x51eade_u64;

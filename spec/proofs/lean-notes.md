@@ -5,7 +5,7 @@ The current proof packages are [sequence](sequence.md), [merge](merge.md),
 The sqlive package lives in the crate it models, under `crates/sqlive/proofs`;
 the others live here. Each package's root imports its retained modules; its
 `Axioms.lean` names results for the audit.
-`scripts/check.sh` builds them and permits only Lean's `propext`,
+Each package's Bazel target `build` builds them and permits only Lean's `propext`,
 `Classical.choice` and `Quot.sound`. It rejects `sorry`, `admit` and custom
 axioms in the proof libraries. Each theorem a write-up or Appendix G cites
 needs its own `#print axioms` line in its package's `Axioms.lean`: a cited

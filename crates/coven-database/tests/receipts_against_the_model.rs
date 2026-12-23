@@ -515,7 +515,7 @@ fn compare(runner: &std::ffi::OsStr, db: &StoreDatabase, record: &WriteRecord) -
 
 /// Each received write of the judge's receipt cases is compared.
 #[tokio::test]
-#[ignore = "requires COVEN_MERGE_LEAN; scripts/check.sh supplies the merge runner"]
+#[ignore = "requires COVEN_MERGE_LEAN; lean_differential_test supplies the merge runner"]
 async fn receipt_matches_the_model() {
     let runner = std::env::var_os("COVEN_MERGE_LEAN").expect("built mergeRunner");
     let mut compared = 0;
@@ -688,7 +688,7 @@ fn classify(runner: &std::ffi::OsStr, db: &StoreDatabase, record: &WriteRecord) 
 /// The receiver's classification of every receipt case's steps is the
 /// model's (`Classification.cause`).
 #[tokio::test]
-#[ignore = "requires COVEN_MERGE_LEAN; scripts/check.sh supplies the merge runner"]
+#[ignore = "requires COVEN_MERGE_LEAN; lean_differential_test supplies the merge runner"]
 async fn classification_matches_the_model() {
     let runner = std::env::var_os("COVEN_MERGE_LEAN").expect("built mergeRunner");
     let (mut compared, mut actions) = (0, 0);
@@ -720,7 +720,7 @@ async fn a_cascade_delete_shows_what_its_setters_wrote() {
 }
 
 #[tokio::test]
-#[ignore = "requires COVEN_MERGE_LEAN; scripts/check.sh supplies the merge runner"]
+#[ignore = "requires COVEN_MERGE_LEAN; lean_differential_test supplies the merge runner"]
 async fn cascade_delete_old_matches_the_model() {
     let runner = std::env::var_os("COVEN_MERGE_LEAN").expect("built mergeRunner");
     cascade_delete(|db, record| {

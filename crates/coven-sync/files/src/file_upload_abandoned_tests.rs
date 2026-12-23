@@ -709,7 +709,7 @@ mod sessions {
     }
 
     #[tokio::test]
-    #[ignore = "requires COVEN_UPLOAD_SESSION_LEAN; scripts/check.sh builds uploadSessionRunner"]
+    #[ignore = "requires COVEN_UPLOAD_SESSION_LEAN; lean_differential_test builds uploadSessionRunner"]
     async fn upload_sessions_match_the_storage_model() {
         let cases = cases();
         for owned in [true, false] {

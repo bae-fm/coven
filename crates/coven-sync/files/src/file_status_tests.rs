@@ -327,7 +327,7 @@ async fn observe(
 /// real status call and read, `Files.status` and `Files.fetch` for absent,
 /// failing, complete, longer and truncated objects at a named path.
 #[tokio::test]
-#[ignore = "requires COVEN_FILES_LEAN; scripts/check.sh builds filesRunner"]
+#[ignore = "requires COVEN_FILES_LEAN; lean_differential_test builds filesRunner"]
 async fn st_differential_file_status() {
     let mut cases = Vec::new();
     let mut actual = Vec::new();

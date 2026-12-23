@@ -96,7 +96,7 @@ async fn compare(prior: usize, current: usize, offset: u64) -> LeanCase {
 }
 
 #[tokio::test]
-#[ignore = "requires COVEN_SEQUENCE_LEAN; scripts/check.sh builds sequenceRunner"]
+#[ignore = "requires COVEN_SEQUENCE_LEAN; lean_differential_test builds sequenceRunner"]
 async fn sequence_kept_settlement_exhaustive_matches_lean() {
     let mut cases = Vec::new();
     for prior in 0..3 {
@@ -108,7 +108,7 @@ async fn sequence_kept_settlement_exhaustive_matches_lean() {
 }
 
 #[tokio::test]
-#[ignore = "requires COVEN_SEQUENCE_LEAN; scripts/check.sh builds sequenceRunner"]
+#[ignore = "requires COVEN_SEQUENCE_LEAN; lean_differential_test builds sequenceRunner"]
 async fn sequence_kept_settlement_seeded_matches_lean() {
     let mut cases = Vec::new();
     let mut rng = 0xc01d_u64;
