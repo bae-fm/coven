@@ -129,12 +129,12 @@ impl ProcessFacts {
 /// Change the sync `facts`' process runs with `change`, in the commit of the
 /// transaction on `writer` that `save` writes, as `sync_run_facts::change_with`
 /// does.
-pub fn change_sync_run_with<R>(
+pub fn change_sync_run_with(
     writer: &mut StoreSql,
     facts: &ProcessFacts,
     save: impl FnOnce(&StoreSql) -> Result<(), DbError>,
-    change: impl FnOnce(&mut SyncRun) -> Result<R, DbError>,
-) -> Result<R, DbError> {
+    change: impl FnOnce(&mut SyncRun) -> Result<(), DbError>,
+) -> Result<(), DbError> {
     sync_run_facts::change_with(writer, &facts.sync_run, save, change)
 }
 

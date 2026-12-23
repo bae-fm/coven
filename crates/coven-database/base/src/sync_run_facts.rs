@@ -189,21 +189,21 @@ impl SyncRunFacts {
 /// Change the row of `facts` with `change` in the commit of the transaction
 /// on `writer` that `save` writes, so every read sees both or neither. When
 /// `change` or the transaction fails, both stay as they were.
-pub fn change_with<R>(
+pub fn change_with(
     writer: &mut StoreSql,
     facts: &SyncRunFacts,
     save: impl FnOnce(&StoreSql) -> Result<(), DbError>,
-    change: impl FnOnce(&mut SyncRun) -> Result<R, DbError>,
-) -> Result<R, DbError> {
+    change: impl FnOnce(&mut SyncRun) -> Result<(), DbError>,
+) -> Result<(), DbError> {
     let mut run = lock_unpoisoned(&facts.shared.run);
     let mut changed = run.clone();
-    let result = change(&mut changed)?;
+    change(&mut changed)?;
     let row = changed.row();
     crate::pending::state_transaction_with_host_rows(writer, save, |rows| {
         rows.put(TABLE, row);
     })?;
     *run = changed;
-    Ok(result)
+    Ok(())
 }
 
 #[cfg(test)]
