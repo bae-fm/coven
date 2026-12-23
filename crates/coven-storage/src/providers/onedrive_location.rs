@@ -2,6 +2,7 @@
 //! the folder holds nothing but the store (§20.3, Appendix E.2).
 use super::*;
 use crate::location_claim::{check_marker_size, occupied, LOCATION_MARKER, LOCATION_MARKER_SIZE};
+use crate::providers::http_body::{bounded, HttpBody};
 use crate::providers::onedrive_item::{item_kind, Kind};
 use coven_foundation::id_source::StoreId;
 
@@ -52,7 +53,8 @@ impl OneDriveStorage {
         let url = http::string(&item, "@microsoft.graph.downloadUrl")?;
         validate_download_url(&self.api, url)?;
         let response = self.session.send(Method::GET, url, &[], Body::Empty, false).await?;
-        crate::providers::http_body::bounded(PROVIDER, response, LOCATION_MARKER_SIZE + 1).await
+        let response = http::checked(PROVIDER, response).await?;
+        bounded(&mut HttpBody::new(PROVIDER, response), LOCATION_MARKER_SIZE + 1).await
     }
 
     /// Whether the folder holds only `store`'s folder and the marker, by

@@ -2,6 +2,7 @@
 //! that the folder holds nothing but the store (§20.3, Appendix E.2).
 use super::{http, DropboxStorage, PROVIDER};
 use crate::location_claim::{check_marker_size, occupied, LOCATION_MARKER, LOCATION_MARKER_SIZE};
+use crate::providers::http_body::{bounded, HttpBody};
 use crate::{ByteProgress, StorageError, StorageFailure};
 use coven_foundation::id_source::StoreId;
 use serde_json::json;
@@ -55,7 +56,7 @@ impl DropboxStorage {
             .as_u64()
             .ok_or(StorageFailure::Protocol.with_source("Dropbox omitted the marker's size"))?;
         check_marker_size(size)?;
-        crate::providers::http_body::bounded(PROVIDER, response, LOCATION_MARKER_SIZE + 1).await
+        bounded(&mut HttpBody::new(PROVIDER, response), LOCATION_MARKER_SIZE + 1).await
     }
 
     /// Whether the shared folder's root holds only `store`'s folder and the

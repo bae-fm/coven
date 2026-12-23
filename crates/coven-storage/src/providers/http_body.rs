@@ -61,22 +61,21 @@ pub(super) async fn stream(
     ObjectStream::new(metadata, range, HttpBody::new(provider, response))
 }
 
-/// At most the first `limit` bytes of a successful response's body, without
-/// reading the rest: enough to tell an object of `limit - 1` bytes from a
-/// longer one.
+/// At most the first `limit` bytes of `body`, without reading the rest: enough
+/// to tell an object of `limit - 1` bytes from a longer one.
 pub(super) async fn bounded(
-    provider: CloudProvider,
-    response: reqwest::Response,
+    body: &mut impl ObjectBody,
     limit: usize,
 ) -> Result<Vec<u8>, StorageError> {
-    let mut response = checked(provider, response).await?;
-    let mut bytes = Vec::new();
-    while bytes.len() < limit {
-        match response.chunk().await.map_err(|error| transport(provider, error))? {
-            Some(chunk) => bytes.extend_from_slice(&chunk[..chunk.len().min(limit - bytes.len())]),
-            None => break,
+    let mut bytes = vec![0; limit];
+    let mut length = 0;
+    while length < limit {
+        match body.read(&mut bytes[length..]).await? {
+            0 => break,
+            read => length += read,
         }
     }
+    bytes.truncate(length);
     Ok(bytes)
 }
 

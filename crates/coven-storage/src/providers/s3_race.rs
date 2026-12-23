@@ -13,9 +13,9 @@ pub(super) enum Race {
 }
 
 pub(super) enum Write {
+    /// A PUT that creates, or that replaces the revision `expected` names.
     Put {
-        header: &'static str,
-        value: String,
+        expected: Option<String>,
     },
     Complete(UploadSession),
     /// A staged or assembled temporary, published by the profile's copy.
@@ -52,8 +52,7 @@ pub(super) async fn single(
     bytes: &[u8],
 ) -> Result<Write, StorageError> {
     let Some(condition) = s.client.settings().copy_publication.single_request() else {
-        let (header, value) = s.client.settings().single_put.header();
-        return Ok(Write::Put { header, value: value.to_owned() });
+        return Ok(Write::Put { expected: None });
     };
     let token = SecretText::new(s.ids.new_id().to_string());
     let temporary = s.create_temporary_key(target, bytes, crate::test_utils::DEVICE)?;
@@ -75,20 +74,9 @@ pub(super) async fn fire(
     write: Write,
 ) -> Result<(), StorageError> {
     match write {
-        Write::Put { header, value } => {
-            // Keep the adapter's replacement metadata so the verifying read
-            // checks the current object through the real metadata parser too.
-            let revision = (target.is_replaceable()
-                && s.client.settings().revision == S3Revision::ETag)
-                .then(|| s.ids.new_id().to_string());
-            let put = PutObject {
-                key: target.as_str(),
-                bytes: &bytes,
-                markers: Markers { upload: None, revision: revision.as_deref() },
-                condition: Some((header, &value)),
-                sent: &ByteProgress::unread(),
-            };
-            s.client.send(&put, None).await
+        Write::Put { expected } => {
+            let target = Destination::Object(target);
+            s.put(None, target, &bytes, expected.as_deref(), &ByteProgress::unread()).await
         }
         Write::Complete(session) => s.complete(&session, true, None).await,
         Write::Copy { temporary, condition } => {

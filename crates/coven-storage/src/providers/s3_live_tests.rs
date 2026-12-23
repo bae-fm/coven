@@ -442,10 +442,9 @@ async fn run_race_round(
     // this case's namespace records every temporary and upload for cleanup.
     for (writer, bytes) in payloads.iter().enumerate() {
         prepared.push(match &previous {
-            Some(previous) => Write::Put {
-                header: s.provider().client.settings().revision.match_header(),
-                value: previous.metadata.replace_token.clone(),
-            },
+            Some(previous) => {
+                Write::Put { expected: Some(previous.metadata.replace_token.clone()) }
+            }
             None if matches!(race, Race::Multipart)
                 || matches!(race, Race::Mixed) && writer == 1 =>
             {

@@ -50,7 +50,7 @@ async fn every_object_race_stages_single_requests_and_races_only_copies() {
     let plain = profile_provider(&server.url, profile::PLAIN);
     assert!(matches!(
         single(plain.provider(), &path(STORE_ID, 2), b"put").await.unwrap(),
-        Write::Put { header: "if-none-match", .. }
+        Write::Put { expected: None }
     ));
 }
 

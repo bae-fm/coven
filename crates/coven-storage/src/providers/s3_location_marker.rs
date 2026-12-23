@@ -13,15 +13,6 @@ impl S3Storage {
         };
         let (object, mut body) = self.client.get(&get).await?;
         check_marker_size(object.length)?;
-        let mut bytes = vec![0; LOCATION_MARKER_SIZE + 1];
-        let mut length = 0;
-        while length < bytes.len() {
-            match body.read(&mut bytes[length..]).await? {
-                0 => break,
-                read => length += read,
-            }
-        }
-        bytes.truncate(length);
-        Ok(bytes)
+        crate::providers::http_body::bounded(&mut body, LOCATION_MARKER_SIZE + 1).await
     }
 }
