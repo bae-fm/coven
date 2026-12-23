@@ -70,7 +70,7 @@ pub fn s3_path_encoded(text: &str) -> String {
 /// Whose V4 signature a service checks.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum S3Signature {
-    /// Amazon's `AWS4-HMAC-SHA256`, which signs every header it is given.
+    /// Amazon's `AWS4-HMAC-SHA256`, which signs each header but the user agent.
     Amazon,
     /// Google's `GOOG4-HMAC-SHA256` for interoperability keys, which signs the
     /// host, the content headers and Google's extension headers.
@@ -154,10 +154,8 @@ const AMAZON: Scheme = Scheme {
     terminator: "aws4_request",
     date_header: "x-amz-date",
     payload_header: "x-amz-content-sha256",
-    // Headers a proxy may change, or that carry the signature itself.
-    signs: |name| {
-        !matches!(name, "authorization" | "user-agent" | "x-amzn-trace-id" | "transfer-encoding")
-    },
+    // A proxy may change it.
+    signs: |name| name != "user-agent",
 };
 
 const GOOGLE: Scheme = Scheme {
