@@ -20,7 +20,10 @@ use std::{
     collections::{btree_map::Entry, BTreeMap},
     future::Future,
     pin::Pin,
-    sync::{Arc, Mutex},
+    sync::{
+        atomic::{AtomicU64, Ordering},
+        Arc, Mutex,
+    },
     time::{Duration, SystemTime},
 };
 
@@ -47,8 +50,11 @@ pub struct RetryWaits {
     state: Arc<Mutex<WaitSchedule>>,
     /// What each waiting operation's wait names, and whether it changed.
     evidence: Mutex<operation_evidence::OperationEvidence>,
-    /// Bumped whenever a failed attempt arms a new wait, so an owner waiting
-    /// on the earlier schedule plans again.
+    /// How many times the app has acted, read as each attempt begins
+    /// (`connection_retry.rs`).
+    app_actions: AtomicU64,
+    /// Bumped whenever a failed attempt arms a new wait or the app acts, so
+    /// an owner waiting on the earlier schedule plans again.
     rearmed: tokio::sync::watch::Sender<u64>,
     /// The network reports, and how far each owner acted on them.
     network: network_report::Reports,
@@ -126,6 +132,7 @@ impl RetryWaits {
             database: Some(database),
             state: Arc::default(),
             evidence: Mutex::new(operation_evidence::OperationEvidence::new()),
+            app_actions: AtomicU64::new(0),
             rearmed: tokio::sync::watch::channel(0).0,
             network: network_report::Reports::new(),
             requests: Mutex::new(retry_answer::RetryRequests::new()),
@@ -147,6 +154,7 @@ impl RetryWaits {
             database: None,
             state: Arc::default(),
             evidence: Mutex::new(operation_evidence::OperationEvidence::new()),
+            app_actions: AtomicU64::new(0),
             rearmed: tokio::sync::watch::channel(0).0,
             network: network_report::Reports::new(),
             requests: Mutex::new(retry_answer::RetryRequests::new()),
@@ -265,9 +273,22 @@ impl RetryWaits {
         }
     }
 
-    /// Changes whenever a failed attempt arms a new wait.
+    /// Changes whenever a failed attempt arms a new wait or the app acts.
     pub fn rearmed(&self) -> RearmWatch {
         RearmWatch(self.rearmed.subscribe())
+    }
+
+    /// How many times the app has acted: given new credentials, changed the
+    /// connection or started sync. A connection failure that a person clears
+    /// waits for the next (IO `Loop.acts`).
+    pub fn app_actions(&self) -> u64 {
+        self.app_actions.load(Ordering::SeqCst)
+    }
+
+    /// The app acted: wake the connection's owner, which plans again.
+    pub(crate) fn count_app_action(&self) {
+        self.app_actions.fetch_add(1, Ordering::SeqCst);
+        self.rearmed.send_modify(|count| *count = count.wrapping_add(1));
     }
 
     /// A wait that could not be persisted holds until the app retries; it is

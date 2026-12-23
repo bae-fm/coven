@@ -269,14 +269,16 @@ private def effectName : Effect → String
   | .failed => "failed"
   | .notSyncing => "notSyncing"
 
-/-- An event: its name, or `{"held": null | "cooldown" | "failure"}` or
-`{"finish": "synced" | "failed" | "stopped"}`. -/
+/-- An event: its name, or `{"held": null | "cooldown" | "final" | n}`, where
+`n` is how many of the app's actions came before the attempt that failed on
+what a person clears, or `{"finish": "synced" | "failed" | "stopped"}`. -/
 private def event (j : Json) : Except String Event := do
   if let .ok name := j.getStr? then
     return ← match name with
       | "ask" => pure .ask
       | "report" => pure .report
       | "start" => pure .start
+      | "credentials" => pure .credentials
       | "stop" => pure .stop
       | "plan" => pure .plan
       | "wait" => pure .wait
@@ -285,9 +287,10 @@ private def event (j : Json) : Except String Event := do
       | other => throw s!"unknown retry event {other}"
   if let .ok held := j.getObjVal? "held" then
     if held.isNull then return .held none
+    if let .ok acts := held.getNat? then return .held (some (.person acts))
     return ← match ← held.getStr? with
       | "cooldown" => pure (.held (some .cooldown))
-      | "failure" => pure (.held (some .failure))
+      | "final" => pure (.held (some .final))
       | other => throw s!"unknown hold {other}"
   if let .ok finish := j.getObjValAs? String "finish" then
     return ← match finish with

@@ -43,8 +43,8 @@ pub struct Shared {
 pub struct SyncRun {
     location: RecordedLocation<StoredLocation>,
     planning: Planning,
-    /// A failure only new credentials, an update or a reset can clear holds
-    /// every pass.
+    /// A failure only new credentials, another start, an update or a reset
+    /// can clear holds every pass.
     held: bool,
     pass: Pass,
 }

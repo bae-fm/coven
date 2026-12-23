@@ -1,11 +1,11 @@
 //! The answer to the person's retry (§6.7; IO `RetryAnswer`).
 //!
 //! What decides it is `coven_retry_effect`'s row: whether a started
-//! connection will plan, whether a failure only new credentials, an update
-//! or a reset can clear holds every pass, and the provider cooldown holding
-//! them. Each step below changes that row and acts on the requests in one
-//! step on the store's writer (`StoreDatabase::change_retry_state`), so the
-//! answer a request gets is the effect the row shows when it is made (IO
+//! connection will plan, whether a failure only new credentials, another
+//! start, an update or a reset can clear holds every pass, and the provider
+//! cooldown holding them. Each step below changes that row and acts on the
+//! requests in one step on the store's writer
+//! (`StoreDatabase::change_retry_state`), so the answer a request gets is the effect the row shows when it is made (IO
 //! `ask_answers_by_effect`), and a request, stopping and a pass taking its
 //! requests each happen at once (IO `never_stranded`). Each step writes the
 //! cooldown as it stands then, and the row keeps no cooldown while sync is
@@ -33,7 +33,7 @@
 //! its bug goes to the step's caller, or to the sink when the connection's
 //! owner wrote on its own, and that owner stops (E15).
 
-use crate::{NetworkOwner, PassFailure, RetryWaits, SyncFailure};
+use crate::{ConnectionRetry, NetworkOwner, PassFailure, RetryWaits, SyncFailure};
 use coven_database::{DbError, RetryState, RetrySync};
 use coven_foundation::clock::ClockRef;
 use coven_foundation::locks::lock_unpoisoned;
@@ -54,8 +54,9 @@ pub enum RetryOutcome {
         /// The store's clock when the pass finished.
         finished_at: SystemTime,
     },
-    /// The pass failed, or a failure only new credentials, an update or a
-    /// reset can clear holds every pass; the failure says which.
+    /// The pass failed, or a failure only new credentials, another start,
+    /// an update or a reset can clear holds every pass; the failure says
+    /// which.
     Failed(PassFailure),
     /// A provider cooldown holds every pass until then. The pass runs once
     /// it ends, with no further request.
@@ -88,9 +89,9 @@ pub enum RetryEffect {
         /// When the cooldown ends, by the store's clock.
         until: SystemTime,
     },
-    /// A failure only new credentials, an update or a reset can clear holds
-    /// every pass: the retry is answered `Failed` with it at once. The
-    /// status shows the failure.
+    /// A failure only new credentials, another start, an update or a reset
+    /// can clear holds every pass: the retry is answered `Failed` with it at
+    /// once. The status shows the failure.
     Failed,
     /// Sync is stopped or the handle closed: the retry is answered
     /// `NotSyncing` at once.
@@ -223,19 +224,20 @@ impl Drop for PassRequests {
     }
 }
 
-/// Waiting requests by report number, and the failure the row says holds
+/// Waiting requests by report number, and what the connection's owner last
+/// found permits a pass, from which each step writes whether a failure holds
 /// every pass: the error objects a `Failed` answer carries, which the row
 /// can't hold. Both change only in a step on the writer, once the row they
 /// go with commits.
 pub(crate) struct RetryRequests {
-    held: Option<PassFailure>,
+    retry: ConnectionRetry,
     waiting: Waiting,
 }
 
 impl RetryRequests {
     /// No request waiting, and no failure held.
     pub(crate) fn new() -> Self {
-        Self { held: None, waiting: Vec::new() }
+        Self { retry: ConnectionRetry::Automatic, waiting: Vec::new() }
     }
 
     /// The answer a request gets at once in `state`, none when a pass
@@ -245,7 +247,10 @@ impl RetryRequests {
             RetryEffect::Pass => None,
             RetryEffect::CoolingDown { until } => Some(RetryOutcome::CoolingDown { until }),
             RetryEffect::Failed => Some(RetryOutcome::Failed(
-                self.held.clone().expect("the row holds a failure only with its failure"),
+                self.retry
+                    .failure()
+                    .cloned()
+                    .expect("the row holds a failure only with its failure"),
             )),
             RetryEffect::NotSyncing => Some(RetryOutcome::NotSyncing),
         }
@@ -394,17 +399,42 @@ impl RetryWaits {
         crate::LastPass::failed(error).record(database).await
     }
 
-    /// A started connection will plan: requests wait for its passes, and
-    /// the failure its owner last found still holds them. Once a worker's
+    /// The app acted, starting sync or giving new credentials, so a failure
+    /// that a person clears holds passes no more. It is counted in the step
+    /// that writes the row, so a retry made once this returns is answered by
+    /// the pass it lets run (IO `start_retries`).
+    fn act(self: &Arc<Self>) -> impl FnOnce(RetryState) -> RetryState + Send + 'static {
+        let waits = self.clone();
+        move |state| {
+            waits.count_app_action();
+            let held = lock_unpoisoned(&waits.requests).retry.held(&waits).is_some();
+            RetryState { held, ..state }
+        }
+    }
+
+    /// The app started sync while the connection's owner runs: the owner
+    /// tries again what a person may have cleared, and otherwise goes on as
+    /// it was (IO `start_again_keeps`).
+    pub async fn started_again(self: &Arc<Self>) -> Result<(), DbError> {
+        self.step(self.act(), |_, _, _| ()).await
+    }
+
+    /// A started connection will plan: requests wait for its passes, and a
+    /// failure its owner last found that only an update or a reset can clear
+    /// still holds them; one a person clears is tried again. Once a worker's
     /// panic has halted sync (`sync_halted`), it fails with that bug as
     /// `SyncError::WorkerFailed` until the store reopens (E15).
     pub async fn sync_started(self: &Arc<Self>) -> Result<(), crate::SyncError> {
         if let Some(bug) = self.halted() {
             return Err(crate::SyncError::WorkerFailed(bug));
         }
+        let act = self.act();
         Ok(self
             .step(
-                |state| RetryState { sync: RetrySync::Started { cooling_until: None }, ..state },
+                |state| RetryState {
+                    sync: RetrySync::Started { cooling_until: None },
+                    ..act(state)
+                },
                 |_, _, _| (),
             )
             .await?)
@@ -477,44 +507,49 @@ impl RetryWaits {
         .await
     }
 
-    /// The connection's owner found what holds every pass: a failure only
-    /// new credentials, an update or a reset can clear, or none. It says so
+    /// The connection's owner found what permits a pass, `retry`: nothing
+    /// but time, or a failure that holds every pass until new credentials,
+    /// another start, an update or a reset clears it. It says so
     /// as it opens and after each pass, before writing the status a failed
     /// pass leaves, so the effect never trails that status; each time it
     /// plans, `answer_held` says so too.
-    pub async fn holds(self: &Arc<Self>, failure: Option<&PassFailure>) -> Result<(), DbError> {
-        let failure = failure.cloned();
-        let held = failure.is_some();
-        self.step(
-            move |state| RetryState { held, ..state },
-            move |_, requests, _| requests.held = failure,
-        )
+    pub async fn holds(self: &Arc<Self>, retry: &ConnectionRetry) -> Result<(), DbError> {
+        self.step(self.found(retry), {
+            let retry = retry.clone();
+            move |_, requests, _| requests.retry = retry
+        })
         .await
+    }
+
+    /// The row with whether `retry` holds every pass, decided as the step
+    /// that writes it runs, so an action of the app's that came first ends
+    /// the hold.
+    fn found(
+        self: &Arc<Self>,
+        retry: &ConnectionRetry,
+    ) -> impl FnOnce(RetryState) -> RetryState + Send + 'static {
+        let (waits, retry) = (self.clone(), retry.clone());
+        move |state| RetryState { held: retry.held(&waits).is_some(), ..state }
     }
 
     /// The owner plans: it records what holds every pass, as `holds` does,
     /// and answers the requests it has acted on now if no pass will run for
-    /// them (IO `held_answers`). A failure only new credentials, an update
-    /// or a reset can clear answers `Failed`; otherwise a live provider
-    /// cooldown answers `CoolingDown`, and anything else that holds the
-    /// pass leaves them for it. The answer is the effect's.
-    pub async fn answer_held(
-        self: &Arc<Self>,
-        failure: Option<&PassFailure>,
-    ) -> Result<(), DbError> {
-        let failure = failure.cloned();
-        let held = failure.is_some();
+    /// them (IO `held_answers`). A failure only new credentials, another
+    /// start, an update or a reset can clear answers `Failed`; otherwise a
+    /// live provider cooldown answers `CoolingDown`, and anything else that
+    /// holds the pass leaves them for it. The answer is the effect's.
+    pub async fn answer_held(self: &Arc<Self>, retry: &ConnectionRetry) -> Result<(), DbError> {
         let answered = self
-            .step(
-                move |state| RetryState { held, ..state },
+            .step(self.found(retry), {
+                let retry = retry.clone();
                 move |waits, requests, state| {
-                    requests.held = failure;
+                    requests.retry = retry;
                     // With no answer at once, a pass runs and answers them.
                     let outcome = requests.at_once(state)?;
                     let handled = waits.handled(NetworkOwner::Connection);
                     Some((requests.acted_on(waits, handled), outcome, RetryEffect::from(state)))
-                },
-            )
+                }
+            })
             .await?;
         let Some((acted_on, outcome, effect)) = answered else {
             return Ok(());

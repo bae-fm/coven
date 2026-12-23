@@ -201,6 +201,23 @@ async fn a_connected_pass_waits_for_new_credentials_after_authentication_failure
     f.close().await;
 }
 
+/// Storage refuses a connected device permission, which holds its passes. Ana
+/// fixes the permission at the provider and starts sync, though the loop runs
+/// already: the next pass syncs.
+#[tokio::test]
+async fn starting_again_tries_a_refused_permission_on_a_running_connection() {
+    let f = StoreFixture::synced_on_s3().await;
+    refuse_floor(&f, StorageFailure::PermissionDenied).await;
+    f.connections.sync_now();
+    f.last_pass(failed).await;
+    f.parked().await;
+    f.storage().set_faults(Faults::none()).await;
+    f.connections.start().await.unwrap();
+    f.parked().await;
+    assert_eq!(f.shown().await, Some(LastPass::Synced));
+    f.close().await;
+}
+
 #[tokio::test]
 async fn a_key_call_during_a_failed_pass_waits_for_it_and_then_takes_the_key() {
     let f = StoreFixture::synced_on_s3().await;
@@ -252,8 +269,8 @@ async fn an_operation_on_a_device_without_storage_fails_before_journaling() {
     f.close().await;
 }
 
-/// A connected pass fails authentication, which only new credentials can
-/// clear: before the status shows it, the effect says a retry would fail,
+/// A connected pass fails authentication, which a person
+/// clears: before the status shows it, the effect says a retry would fail,
 /// and Ben's retry is answered with that failure at once, reaching no
 /// storage. New credentials publish a pass again, and his retry runs one.
 #[tokio::test]

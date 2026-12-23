@@ -121,10 +121,10 @@ impl Fixture {
         Self::open(store.reopen().await, clock).await
     }
 
-    /// Start connecting, unless an attempt is under way, as starting sync does.
+    /// Start connecting, or tell the attempt under way, as starting sync does.
     async fn start(&self) -> Result<(), SyncError> {
         if self.attempts.under_way().await {
-            return Ok(());
+            return Ok(self.attempts.started_again().await?);
         }
         self.attempts.begin(self.target.clone()).await
     }
@@ -321,8 +321,8 @@ async fn an_unanswered_failure_is_offline() {
     f.attempts.end().await.unwrap();
 }
 
-/// `failure`, which only new credentials clear, is not tried again by time or
-/// by another start.
+/// `failure`, which a person clears, is not tried again by time, but by new
+/// credentials.
 async fn waits_for_new_credentials(failure: StorageFailure) {
     let f = Fixture::new().await;
     f.fail_next(storage(failure));
@@ -330,9 +330,8 @@ async fn waits_for_new_credentials(failure: StorageFailure) {
     f.last_pass(failed).await;
     assert!(f.wait().await.is_none());
     f.advance(Duration::from_secs(600));
-    f.start().await.unwrap();
     f.attempts.parked().await;
-    assert_eq!(f.connections(), 1, "{failure:?} must not retry by time or repeated start");
+    assert_eq!(f.connections(), 1, "{failure:?} must not retry by time");
     // New credentials are a new connection to try.
     f.waits.connection_changed();
     f.connected().await;
@@ -347,6 +346,44 @@ async fn an_authentication_failure_waits_for_new_credentials_without_a_timer() {
 #[tokio::test]
 async fn a_protocol_failure_waits_for_new_credentials_without_a_timer() {
     waits_for_new_credentials(StorageFailure::Protocol).await;
+}
+
+/// Storage refuses Dan permission. Each start tries once more, since he may
+/// have fixed the permission at the provider: the first is refused again, and
+/// the second connects.
+#[tokio::test]
+async fn each_start_tries_a_refused_permission_once_more() {
+    let f = Fixture::new().await;
+    f.fail_next(storage(StorageFailure::PermissionDenied));
+    f.start().await.unwrap();
+    f.last_pass(failed).await;
+    f.attempts.parked().await;
+    f.fail_next(storage(StorageFailure::PermissionDenied));
+    f.start().await.unwrap();
+    f.attempts.parked().await;
+    assert_eq!(f.connections(), 2);
+    assert_eq!(f.effect().await, RetryEffect::Failed);
+    f.start().await.unwrap();
+    f.connected().await;
+    assert_eq!(f.connections(), 3);
+    f.attempts.end().await.unwrap();
+}
+
+/// Dan fixes the permission and starts sync while an attempt's refused
+/// request is still in flight: that attempt fails, and another connects with
+/// no further start (IO `start_during_pass_retries`).
+#[tokio::test]
+async fn a_start_during_a_refused_attempt_is_tried_after_it() {
+    let f = Fixture::new().await;
+    let (entering, resume) = f.hold_next();
+    f.fail_next(storage(StorageFailure::PermissionDenied));
+    f.start().await.unwrap();
+    entering.await.unwrap();
+    f.start().await.unwrap();
+    resume.send(()).unwrap();
+    f.connected().await;
+    assert_eq!(f.connections(), 2);
+    f.attempts.end().await.unwrap();
 }
 
 #[tokio::test]
@@ -392,8 +429,8 @@ async fn retries_during_an_attempt_share_the_next_pass() {
     f.attempts.end().await.unwrap();
 }
 
-/// A failed attempt answers with its cause; a failure only new credentials can
-/// clear answers with itself at once, making no attempt.
+/// A failed attempt answers with its cause; a failure a person clears
+/// answers with itself at once, making no attempt.
 #[tokio::test]
 async fn failed_and_held_attempts_answer_failed_with_their_cause() {
     let f = Fixture::new().await;
@@ -559,8 +596,8 @@ async fn an_attempt_publishes_what_its_retries_get() {
     assert!(matches!(outcome, RetryOutcome::NotSyncing), "{outcome:?}");
 }
 
-/// Dan's key is refused, so his start fails on a failure only new credentials
-/// clear. He stops sync and starts it again, which tries the key again: it is
+/// Dan's key is refused, so his start fails on a failure a person
+/// clears. He stops sync and starts it again, which tries the key again: it is
 /// refused the same way and ends as the first did, with the same last pass.
 /// His app's live query of the retry effect still hears the stop and the
 /// start, since each changes whether sync runs (E5).

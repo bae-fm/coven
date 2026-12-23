@@ -4384,7 +4384,7 @@ let moved = handle
 | | `last_synced` | when a pass last reached the end of the sequence, or setup, joining or restoring finished, in milliseconds since the Unix epoch by the store's clock; never earlier than before; NULL until then |
 | `coven_retry_effect`: what the person's retry would do if made now, in one row, from the sync this handle runs, which it stores in memory from its open on (E5) | `effect` | `pass`, `cooling_down`, `failed` or `not_syncing`, computed from the columns below, read as `RetryEffect` with `RetryEffect::read` once or `RetryEffect::live()` in a live query, or, in an app's own query that joins the view, with `RetryEffect::from_columns(effect, cooling_until)` |
 | | `syncing` | 1 while a started connection will plan; 0 from the handle's open until sync starts, and always on a read-only handle |
-| | `held` | 1 while a failure only new credentials, an update or a reset can clear holds every pass |
+| | `held` | 1 while a failure only new credentials, another start, an update or a reset can clear holds every pass |
 | | `cooling_until` | while syncing, when the provider cooldown holding every pass ends, in milliseconds since the Unix epoch by the store's clock, rounded up; NULL with no cooldown, and while stopped |
 | `coven_sync_state`: the sync state a status screen shows, in one row (E5, [§19.1](coven.md#191-what-the-app-sees)); computed in the read by coven's own code, never stored | `state` | the state's kind, in snake case: `not_synced`, `syncing`, `waiting_to_sync`, `synced`, `offline`, `offline_with_unsent_changes`, `signed_out`, `no_access`, `storage_full`, `folder_missing`, `clock_wrong`, `update_needed`, `removed`, `needs_reset` or `failed` |
 | | `last_synced` | when sync last finished, as `coven_sync_status.last_synced` shows it |
@@ -5247,7 +5247,9 @@ loop {
     outcome `Undone(Interrupted)`, and leaves one past it running: the first
     connection attempt after `start_sync` connects with setup's own
     credentials, settles its claim and finishes it. Another setup meanwhile
-    fails with `SetupRunning`.
+    fails with `SetupRunning`. When a failure that a person clears holds that
+    attempt, such as storage refusing permission, the app calls `start_sync`
+    once the person has cleared it, and the attempt tries again.
 - The app calls `authenticate(access)` on the handle before OAuth setup.
   Coven owns the request, checked redirect and code exchange. The builder's
   presenter opens the page and returns the redirect or cancellation; it receives
@@ -5411,16 +5413,17 @@ loop {
     uploads' and downloads'. It requests a pass, travels and coalesces
     as a network report does, and keeps each wait's failure count, so a retry
     that fails again waits the next longer delay. Provider cooldowns,
-    failures that never retry, and waits for new credentials or a new
-    connection hold ([§6.7](coven.md#67-waiting-and-retrying)).
+    failures that never retry, and failures a person clears hold
+    ([§6.7](coven.md#67-waiting-and-retrying)): new credentials, a new
+    connection or `start_sync` ends the last.
   - `retry_now` returns, once the request is in place, a `RetryAnswer`: a
     future that resolves when the first pass after the request ends, so a
     pull-to-refresh spinner can stay until then: `Synced`, or `Failed` with
     the pass's failure. A request made while a pass runs waits for the next
     pass, which it runs; requests made together share one. While a provider
     cooldown holds every pass it resolves at once, `CoolingDown` with when the
-    cooldown ends; while a failure only new credentials, an update or a reset
-    can clear holds them, `Failed` with that failure; while sync is stopped,
+    cooldown ends; while a failure only new credentials, another start, an
+    update or a reset can clear holds them, `Failed` with that failure; while sync is stopped,
     or on a closed handle, `NotSyncing`. A request already waiting when a
     cooldown or such a failure begins hears so when the connection's owner
     next plans, and stopping answers every waiting request `NotSyncing`.
@@ -5575,7 +5578,9 @@ loop {
   ([§2.1](coven.md#21-local-writes)); its writes wait in `_coven_uploads`.
 - `start_sync` starts the loop; its first pass builds the provider client from
   custody credentials, failing and backing off like any pass. Tokens refresh
-  on provider rejection (§20.2).
+  on provider rejection (§20.2). Called while sync runs, `start_sync` tries
+  again a failure that a person clears, such as storage refusing permission,
+  and changes nothing else ([§6.7](coven.md#67-waiting-and-retrying)).
 - `stop_sync` first records sync not running, which `coven_retry_effect`
   shows, and answers
   the waiting retries; then the active pass and transfers finish, the
@@ -6336,7 +6341,7 @@ pub enum StorageSetupError {
     Cancelled,
     /// Another setup call is running on this store, or a setup past its
     /// point of no return is still finishing; starting sync finishes that
-    /// one (§11.6).
+    /// one (§11.6), also after a failure that a person cleared.
     SetupRunning,
     /// Local setup failed, with its cause.
     Internal(Box<dyn std::error::Error + Send + Sync>),
@@ -6722,7 +6727,8 @@ impl PendingRecord {
     /// formats/schema, retried once coven or the app supports them (§19.1).
     /// Never: WritesRefused or this device's removal/replacement.
     /// AppAction: failures a person clears, such as required credentials;
-    /// retried on new credentials or connection.
+    /// retried on new credentials or connection, and the connection's own
+    /// also when the app starts sync (§6.7).
     /// Other permanent file or coven-owned operation failures are Never.
     /// A move's missing original, and coven's copy failing its check, retry
     /// automatically. A changed original fails its move, which is AppAction:
@@ -6854,7 +6860,9 @@ impl CovenHandle {
     pub fn store_key_state(&self) -> Result<StoreKeyState, KeyError>;
 
     /// Starts syncing with the keys unlocked for this session; the first pass
-    /// connects. Does nothing if already running or no storage is set up.
+    /// connects. While sync runs, it only tries again a failure that a
+    /// person clears, such as a refused permission the person has fixed at
+    /// the provider (§6.7). Does nothing if no storage is set up.
     /// Once the sync loop has ended on its own, it fails with why:
     /// `SyncError::WorkerFailed` for a panic or a bug in the loop's own
     /// work, and otherwise the failure that ended it (E15).
@@ -7206,8 +7214,8 @@ pub enum PassFailure {
 pub enum RetryOutcome {
     /// The pass reached its read end.
     Synced { finished_at: SystemTime },
-    /// The pass failed, or a failure only new credentials, an update or a
-    /// reset can clear holds every pass.
+    /// The pass failed, or a failure only new credentials, another start,
+    /// an update or a reset can clear holds every pass.
     Failed(PassFailure),
     /// A provider cooldown holds every pass until then, by the store's clock.
     /// The pass runs once it ends, with no further request.
@@ -7233,9 +7241,9 @@ pub enum RetryEffect {
     /// clock: the retry is answered `CoolingDown` at once, and the pass runs
     /// once the cooldown ends.
     CoolingDown { until: SystemTime },
-    /// A failure only new credentials, an update or a reset can clear holds
-    /// every pass: the retry is answered `Failed` with it at once. The
-    /// sync state shows the failure.
+    /// A failure only new credentials, another start, an update or a reset
+    /// can clear holds every pass: the retry is answered `Failed` with it at
+    /// once. The sync state shows the failure.
     Failed,
     /// Sync is stopped or the handle closed: the retry is answered
     /// `NotSyncing` at once.

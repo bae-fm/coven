@@ -32,6 +32,16 @@ fn failure() -> PassFailure {
     PassFailure::Failed { error: crate::SyncFailure::Removed(coven_database::Removal::Device) }
 }
 
+/// A failure only a reset clears.
+fn never() -> ConnectionRetry {
+    ConnectionRetry::Never(failure())
+}
+
+/// A failure a person clears, of an attempt that begins now.
+fn refused(waits: &RetryWaits) -> ConnectionRetry {
+    ConnectionRetry::AppAction { actions: waits.app_actions(), failure: failure() }
+}
+
 fn removed(answer: Option<RetryOutcome>) -> bool {
     matches!(
         answer,
@@ -104,7 +114,7 @@ async fn a_cooldown_answers_retries_with_its_end() {
     assert!(matches!(ben, Some(RetryOutcome::CoolingDown { until: at }) if at == end), "{ben:?}");
     assert!(waits.begin_pass().await.unwrap().is_none(), "a pass began during the cooldown");
     plan(&waits).await;
-    waits.answer_held(None).await.unwrap();
+    waits.answer_held(&ConnectionRetry::Automatic).await.unwrap();
     assert!(matches!(
         ana.now_or_never(),
         Some(RetryOutcome::CoolingDown { until: at }) if at == end
@@ -159,8 +169,8 @@ async fn the_exported_statement_returns_the_row_read_decodes() {
     database.close().await.unwrap();
 }
 
-/// A failure only new credentials, an update or a reset can clear holds the
-/// pass: a retry made then is answered with it at once, even during a
+/// A failure only new credentials, another start, an update or a reset can
+/// clear holds the pass: a retry made then is answered with it at once, even during a
 /// cooldown, and one already waiting is answered by the owner's plan.
 #[tokio::test]
 async fn a_held_failure_answers_failed_at_once() {
@@ -170,7 +180,7 @@ async fn a_held_failure_answers_failed_at_once() {
     let waiting = ask(&waits).await;
     waits.record(Duration::from_secs(600)).await.unwrap();
     plan(&waits).await;
-    waits.answer_held(Some(&failure())).await.unwrap();
+    waits.answer_held(&never()).await.unwrap();
     assert!(removed(waiting.now_or_never()));
     assert!(removed(ask(&waits).await.now_or_never()));
     database.close().await.unwrap();
@@ -258,19 +268,58 @@ async fn the_rows_effect_is_how_a_retry_is_answered() {
     assert!(matches!(ben, Some(RetryOutcome::CoolingDown { until: at }) if at == end));
     // A failure the person must clear holds over the cooldown, and Carol is
     // answered with it.
-    waits.holds(Some(&failure())).await.unwrap();
+    waits.holds(&never()).await.unwrap();
     assert_eq!(effect.next().await, RetryEffect::Failed);
     assert!(removed(ask(&waits).await.now_or_never()));
     // The failure clears and the cooldown ends: the owner's next plan
     // writes a pass, and Dan's retry waits for it.
     fixture.advance(600);
     plan(&waits).await;
-    waits.answer_held(None).await.unwrap();
+    waits.answer_held(&ConnectionRetry::Automatic).await.unwrap();
     assert_eq!(effect.next().await, RetryEffect::Pass);
     let dan = ask(&waits).await;
     waits.sync_stopped().await.unwrap();
     assert_eq!(effect.next().await, RetryEffect::NotSyncing);
     assert!(matches!(dan.now_or_never(), Some(RetryOutcome::NotSyncing)));
+    database.close().await.unwrap();
+}
+
+/// Storage refused Ana permission, so her retry hears that failure. She
+/// fixes the permission at the provider and starts sync: once the start
+/// returns, a pass answers her next retry (IO `start_retries`).
+#[tokio::test]
+async fn starting_again_ends_the_hold_of_a_failure_a_person_clears() {
+    let fixture = Fixture::new();
+    let (database, waits) = open(&fixture).await;
+    waits.sync_started().await.unwrap();
+    waits.holds(&refused(&waits)).await.unwrap();
+    assert!(removed(ask(&waits).await.now_or_never()));
+
+    waits.started_again().await.unwrap();
+
+    assert_eq!(database.read(RetryEffect::read).await.unwrap(), RetryEffect::Pass);
+    let mut ana = ask(&waits).await;
+    assert!((&mut ana).now_or_never().is_none(), "a pass answers Ana");
+    plan(&waits).await;
+    let finished_at = fixture.clock.now();
+    begin(&waits).await.answer(&RetryOutcome::Synced { finished_at });
+    assert!(matches!(ana.now_or_never(), Some(RetryOutcome::Synced { .. })));
+    database.close().await.unwrap();
+}
+
+/// A failure only a reset clears holds passes through another start, which
+/// begins no attempt that would fail again (IO `start_keeps_final`).
+#[tokio::test]
+async fn starting_again_keeps_the_hold_of_a_failure_only_a_reset_clears() {
+    let fixture = Fixture::new();
+    let (database, waits) = open(&fixture).await;
+    waits.sync_started().await.unwrap();
+    waits.holds(&never()).await.unwrap();
+
+    waits.started_again().await.unwrap();
+
+    assert_eq!(database.read(RetryEffect::read).await.unwrap(), RetryEffect::Failed);
+    assert!(waits.begin_pass().await.unwrap().is_none(), "a pass began");
     database.close().await.unwrap();
 }
 
@@ -288,9 +337,9 @@ async fn one_cooldown_writes_one_end() {
     let mut effect = RetryEffect::follow(&database);
     assert_eq!(effect.next().await, RetryEffect::CoolingDown { until: end });
     fixture.advance(100);
-    waits.holds(None).await.unwrap();
+    waits.holds(&ConnectionRetry::Automatic).await.unwrap();
     fixture.clock.set(fixture.clock.now() - Duration::from_secs(50));
-    waits.holds(None).await.unwrap();
+    waits.holds(&ConnectionRetry::Automatic).await.unwrap();
     let answer = ask(&waits).await.now_or_never();
     assert!(matches!(answer, Some(RetryOutcome::CoolingDown { until: at }) if at == end));
     // The next change the query sees is the stop: nothing came between.
@@ -373,7 +422,7 @@ fn effect_name(effect: RetryEffect) -> &'static str {
 }
 
 /// IO `RetryAnswer` through the Rust owner: requests, network reports,
-/// starting and stopping, holds beginning and ending, the owner planning and
+/// starting and stopping, new credentials, holds beginning and ending, the owner planning and
 /// answering a held pass, passes beginning and ending, and the connection's
 /// first attempt handing its requests back. After each event, whether it was
 /// taken (a pass begins only when the row lets it), where each report
@@ -398,13 +447,21 @@ async fn io_differential_retry_answer() {
         let mut events: Vec<Value> = Vec::new();
         let mut observed = Vec::new();
         let mut hold: Option<Hold> = None;
+        let mut retry = ConnectionRetry::Automatic;
+        // The app's actions as the last pass began.
+        let mut began = waits.app_actions();
         let mut taken: Option<PassRequests> = None;
         let mut asked: Vec<(u64, RetryAnswer, Option<&'static str>)> = Vec::new();
         for _ in 0..60 {
             let running = taken.is_some();
+            // An action of the app's ended the hold of a failure a person
+            // clears.
+            if hold == Some(Hold::Failure) && retry.held(&waits).is_none() {
+                hold = None;
+            }
             let started = waits.started();
             let mut applied = true;
-            let event = match pick(16) {
+            let event = match pick(17) {
                 0..=2 => {
                     let answer = ask(&waits).await;
                     asked.push((waits.network_reported(), answer, None));
@@ -428,16 +485,24 @@ async fn io_differential_retry_answer() {
                         hold = Some(Hold::Cooldown);
                         json!({"held": "cooldown"})
                     }
-                    None => {
-                        waits.holds(Some(&failure())).await.unwrap();
+                    None if pick(2) == 0 => {
+                        retry = never();
+                        waits.holds(&retry).await.unwrap();
                         hold = Some(Hold::Failure);
-                        json!({"held": "failure"})
+                        json!({"held": "final"})
+                    }
+                    None => {
+                        retry = ConnectionRetry::AppAction { actions: began, failure: failure() };
+                        waits.holds(&retry).await.unwrap();
+                        hold = Some(Hold::Failure);
+                        json!({"held": began})
                     }
                     Some(ended) => {
                         if ended == Hold::Cooldown {
                             fixture.advance(600);
                         }
-                        waits.holds(None).await.unwrap();
+                        retry = ConnectionRetry::Automatic;
+                        waits.holds(&retry).await.unwrap();
                         hold = None;
                         json!({"held": null})
                     }
@@ -447,11 +512,11 @@ async fn io_differential_retry_answer() {
                     json!("plan")
                 }
                 10 if started && !running && hold.is_some() => {
-                    let failure = (hold == Some(Hold::Failure)).then(failure);
-                    waits.answer_held(failure.as_ref()).await.unwrap();
+                    waits.answer_held(&retry).await.unwrap();
                     json!("wait")
                 }
                 11 | 12 if !running => {
+                    began = waits.app_actions();
                     taken = waits.begin_pass().await.unwrap();
                     applied = taken.is_some();
                     json!("begin")
@@ -468,6 +533,12 @@ async fn io_differential_retry_answer() {
                     };
                     taken.take().unwrap().answer(&outcome);
                     json!({"finish": end})
+                }
+                16 => {
+                    waits.connection_changed();
+                    // The owner's next step writes what the change ends.
+                    waits.holds(&retry).await.unwrap();
+                    json!("credentials")
                 }
                 _ => continue,
             };

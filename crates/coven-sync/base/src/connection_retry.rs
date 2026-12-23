@@ -8,13 +8,17 @@ use coven_database::{RetrySubject, StoreDatabase};
 /// What permits this connection to attempt another pass. Time is held by
 /// `RetryWaits`. A failure that waits for something other than time holds
 /// every pass, and keeps what the status showed for it.
+#[derive(Clone)]
 pub enum ConnectionRetry {
     /// The persisted backoff and provider cooldown decide when to try.
     Automatic,
-    /// Only new credentials or a new connection can clear this failure.
+    /// A person clears this failure, here or at the provider: it holds until
+    /// the app acts, with new credentials, a new connection or a start (IO
+    /// `Held.person`).
     AppAction {
-        /// The connection the failure happened on.
-        version: u64,
+        /// How many times the app had acted as the failed attempt began
+        /// (`RetryWaits::app_actions`), so an action during it counts.
+        actions: u64,
         /// What the status showed for it.
         failure: PassFailure,
     },
@@ -61,25 +65,37 @@ impl ConnectionRetry {
     pub fn held(&self, waits: &RetryWaits) -> Option<&PassFailure> {
         match self {
             Self::Automatic => None,
-            Self::AppAction { version, failure } => {
-                (*version == waits.connection_version()).then_some(failure)
+            Self::AppAction { actions, failure } => {
+                (*actions == waits.app_actions()).then_some(failure)
             }
             Self::AfterUpdate(failure) | Self::Never(failure) => Some(failure),
         }
     }
 
+    /// The failure the last attempt ended in that time doesn't clear,
+    /// whether or not it still holds.
+    pub(crate) fn failure(&self) -> Option<&PassFailure> {
+        match self {
+            Self::Automatic => None,
+            Self::AppAction { failure, .. } | Self::AfterUpdate(failure) | Self::Never(failure) => {
+                Some(failure)
+            }
+        }
+    }
+
     /// Save the failure and next deadline in one transaction before waiting,
     /// and return what the status shows for it: `shown` turns the error into
-    /// that failure. If saving fails, the returned error is that failure
-    /// together with the save's, and only new credentials or a new connection
-    /// retry it. The connection's owner saves on its own, so a bug the save
-    /// fails on goes to the store's bug sink (E15).
+    /// that failure. `actions` is `RetryWaits::app_actions` as the attempt
+    /// began. If saving fails, the returned error is that failure together
+    /// with the save's, and only the app's next action retries it. The
+    /// connection's owner saves on its own, so a bug the save fails on goes
+    /// to the store's bug sink (E15).
     pub async fn failed(
         &mut self,
         database: &StoreDatabase,
         waits: &RetryWaits,
         reason: crate::PendingReason,
-        connection_version: u64,
+        actions: u64,
         error: SyncError,
         shown: impl FnOnce(SyncError) -> PassFailure,
     ) -> Result<PassFailure, PassFailure> {
@@ -135,8 +151,7 @@ impl ConnectionRetry {
                     PassFailure::Failed { error: SyncError::cleanup(error, cleanup).into() };
                 if held {
                     waits.hold(RetrySubject::Sync);
-                    *self =
-                        Self::AppAction { version: connection_version, failure: failure.clone() };
+                    *self = Self::AppAction { actions, failure: failure.clone() };
                 }
                 return Err(failure);
             }
@@ -148,9 +163,7 @@ impl ConnectionRetry {
         let failure = shown(error);
         *self = match retry {
             Retry::Automatic => Self::Automatic,
-            Retry::AppAction => {
-                Self::AppAction { version: connection_version, failure: failure.clone() }
-            }
+            Retry::AppAction => Self::AppAction { actions, failure: failure.clone() },
             Retry::AfterUpdate => Self::AfterUpdate(failure.clone()),
             Retry::Never => Self::Never(failure.clone()),
         };

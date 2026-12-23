@@ -122,6 +122,13 @@ impl ConnectionAttempts {
         Ok(())
     }
 
+    /// Sync was started while the latest attempt runs. The attempt goes on
+    /// in its backoff, but a failure that a person clears holds it no more:
+    /// the start says the person may have cleared it at the provider.
+    pub(super) async fn started_again(&self) -> Result<(), DbError> {
+        self.waits.started_again().await
+    }
+
     /// Supersede the running attempt without waiting for it.
     pub(super) fn supersede(&self) {
         self.epoch.fetch_add(1, Ordering::SeqCst);
@@ -189,11 +196,10 @@ impl ConnectionAttempts {
                 return self.give_up(coven_sync::connection_failure(self.reported(error))).await
             }
         };
-        let held = retry.held(&self.waits);
-        if let Err(error) = self.waits.holds(held).await {
+        if let Err(error) = self.waits.holds(&retry).await {
             return self.give_up(coven_sync::connection_failure(self.reported(error))).await;
         }
-        if let Some(failure) = held {
+        if let Some(failure) = retry.held(&self.waits) {
             if self.shown(failure.clone().into()).await.is_err() {
                 return self.stopped().await;
             }
@@ -225,7 +231,7 @@ impl ConnectionAttempts {
             let cooldown = self.waits.cooldown_wake();
             // A held pass answers the retries acted on at once, and a
             // cooldown that ended is written.
-            if let Err(error) = self.waits.answer_held(retry.held(&self.waits)).await {
+            if let Err(error) = self.waits.answer_held(&retry).await {
                 return self.give_up(coven_sync::connection_failure(self.reported(error))).await;
             }
             let previous = match self.database.retry_wait(coven_database::RetrySubject::Sync).await
@@ -268,7 +274,7 @@ impl ConnectionAttempts {
             };
             // Location identifies the provider even if decoding or reading its
             // credentials fails. A location read itself is a local disk failure.
-            let connection_version = self.waits.connection_version();
+            let actions = self.waits.app_actions();
             // A call that needed the connection made it while the attempt
             // waited for the lock: the attempt starts its loop.
             let result = match target.location().await {
@@ -320,7 +326,7 @@ impl ConnectionAttempts {
                             &self.database,
                             &self.waits,
                             reason,
-                            connection_version,
+                            actions,
                             error,
                             coven_sync::connection_failure,
                         )
@@ -331,7 +337,7 @@ impl ConnectionAttempts {
                             // What a retry would do changes with the failure
                             // before the person hears it or the row records
                             // it.
-                            if let Err(error) = self.waits.holds(retry.held(&self.waits)).await {
+                            if let Err(error) = self.waits.holds(&retry).await {
                                 let error = self.reported(error);
                                 return requests.answer(
                                     &coven_sync::PassFailure::Failed { error: error.into() }.into(),

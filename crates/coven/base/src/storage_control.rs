@@ -62,7 +62,8 @@ impl attempt::HeldConnection for HeldLive<'_> {
 impl StorageConnections {
     /// Start the loop with the store keys this session holds. Without a
     /// connection, the first pass builds the provider client from custody's
-    /// credentials, failing and backing off like any pass (E5).
+    /// credentials, failing and backing off like any pass (E5). Started
+    /// already, sync goes on, trying again a failure that a person clears.
     pub async fn start(self: &Arc<Self>) -> Result<(), SyncError> {
         let _call = self.lock_open().await?;
         self.start_locked().await
@@ -77,7 +78,7 @@ impl StorageConnections {
             return Err(SyncError::KeyUnavailable { audience: coven_merge::Audience::Store, key });
         }
         if self.attempts.under_way().await {
-            return Ok(());
+            return Ok(self.attempts.started_again().await?);
         }
         let live = self.live.lock().await;
         if let ConnectionState::Active(connected) = &*live {

@@ -2078,8 +2078,17 @@ uploads'. A pass runs at once, and the photo uploads.
   any of them was a retry.
 - **The provider's cooldown holds.** The provider asked every consumer to wait;
   the person tapping again doesn't change that.
-- **Failures that never retry stay,** and so does a wait for new credentials or
-  a new connection: retrying doesn't change what they wait for.
+- **Failures that never retry stay,** and so does a failure a person clears,
+  such as a refused key or permission: a pull to refresh doesn't say that the
+  person cleared it. New credentials, a new connection or starting sync does.
+- **Starting sync tries a person's fix.** Dropbox refuses Ana's laptop
+  permission, and she fixes the permission on Dropbox's website. Nothing
+  tells coven, and no new credentials come. So her app calls `start_sync`,
+  though sync runs already, and the connection tries once more: it syncs, or
+  the next refusal holds it until she acts again. If a request sent before her
+  fix is still on its way when she starts, its refusal doesn't use up the
+  start: the connection tries again after it. A start leaves every backoff,
+  cooldown and failure only an update or a reset can clear as it was.
 - **The backoff step stays.** An ended wait keeps its failure count. If the
   retry fails again, the next wait is the next longer delay, not one second. So
   each retry adds exactly one attempt to each wait; restarting the count would
@@ -2093,10 +2102,10 @@ uploads'. A pass runs at once, and the photo uploads.
   and it runs because he asked. Retries made together share that pass.
 - **A held pass answers at once.** If the provider's cooldown holds the pass,
   the answer says when the cooldown ends; the pass runs then without another
-  pull. If a failure only new credentials, an update or a reset can clear holds
-  it, the answer is that failure. Waiting would keep the spinner for something
-  a pull can't change. A retry already waiting when the cooldown or failure
-  begins hears so when the connection next plans.
+  pull. If a failure holds it that only new credentials, another start, an
+  update or a reset can clear, the answer is that failure. Waiting would keep
+  the spinner for something a pull can't change. A retry already waiting when
+  the cooldown or failure begins hears so when the connection next plans.
 - **Stopping answers too.** If sync is stopped, or stops before the pass, the
   answer is that sync isn't running. A pass already running when sync stops
   still finishes and gives its own answer.
@@ -2105,8 +2114,8 @@ uploads'. A pass runs at once, and the photo uploads.
   minutes: pressing it would only say the cooldown holds. So what a retry made
   now would do is the one row of `coven_retry_effect`: run a pass, or be
   answered at once that the cooldown lasts until a given time, that a failure
-  only new credentials, an update or a reset can clear holds the pass, or that
-  sync isn't running ([api.md E5](api.md#e5-storage-and-sync)). Ben's app
+  only new credentials, another start, an update or a reset can clear holds the
+  pass, or that sync isn't running ([api.md E5](api.md#e5-storage-and-sync)). Ben's app
   follows it with a live query. The row shows what decides it, which the
   handle stores in memory (§4), and each change puts it in the step that makes
   it, on the store's writer, where the
@@ -12037,7 +12046,10 @@ connection at that bucket removes (§20.7).
   running, and the first connection attempt after opening, which starting sync
   makes, connects with setup's own credentials, settles the claim and finishes
   it. A failure past the point does the same: the call returns it, and the
-  loop setup starts finishes setup under the connection's backoff.
+  loop setup starts finishes setup under the connection's backoff. When that
+  failure is one a person clears, such as storage refusing permission, the
+  connection waits: Ana fixes the permission at the provider, her app starts
+  sync, and the connection finishes the setup (§6.7).
 - **Refused past the point.** A claim refused before it landed, a marker or
   slot 1 another store holds, or `Set access` the caught-up history refuses,
   undoes setup: its outcome is `Undone` or `Rejected`.
@@ -14410,7 +14422,8 @@ above.
   (§6.7, §4); closing stops it. Setup then reconnects at the recorded
   location. `start_sync` starts the loop, whose
   first pass builds the storage client from custody credentials (api.md E5).
-  Starting again keeps the running loop.
+  Starting again keeps the running loop, or the connection attempt under way,
+  which tries a failure a person clears once more (§6.7).
 - **`stop_sync`** answers the waiting retries that sync isn't running, then
   releases the providers after the active pass and transfers, and returns.
   It holds the call lock throughout, so a start can't overtake its release.
@@ -14926,7 +14939,8 @@ Write-ups explain each model and state its assumptions:
 | A network report ends a wait for the network, at once or after the attempt it arrives during, and keeps its backoff; a wait after a provider's answer and a provider cooldown hold, and repeated reports coalesce. Each report adds at most one start to each wait, so n waits gain at most n per report. The ended wait, saved with no full wait left, reopens due under any wall clock; keeping its full wait would bring it back after the wall clock moved backward | `signal_ends_network_wait`, `signal_during_attempt_wakes`, `signal_keeps_backoff`, `signal_keeps_answered_wait`, `signal_keeps_cooldown`, `signals_coalesce`, `signal_rate`, `signal_waits_rate`, `report_survives_reopen`, `ended_reopens_due`, `kept_wait_returns` | `proofs/io/CovenIO/WaitingNetwork.lean` | §6.7, §21.2 |
 | The person's retry ends every ordinary wait, whatever it names, at once or after the attempt it arrives during, and keeps its backoff, saving the end so a reopen finds the wait due; a provider cooldown holds | `retry_ends_wait`, `retry_during_attempt_wakes`, `retry_keeps_backoff`, `report_survives_reopen`, `retry_keeps_cooldown` | `proofs/io/CovenIO/WaitingNetwork.lean` | §6.7 |
 | The person's retry is answered once, by the first pass that begins after the connection's owner acted on it, never by a pass already running, and requests made together share that pass. A pass held by a provider cooldown, or by a failure only the person can clear, answers at once, and the owner answers a request already waiting when the hold begins, running nothing. Stopping answers every waiting request "not syncing" and leaves a running pass to answer its own. From every reachable state, the owner's own steps answer every request | `answer_final`, `pass_answers_acted_on`, `running_pass_skips`, `next_pass_answers`, `concurrent_requests_share`, `held_answers`, `held_runs_no_pass`, `stopped_answers_at_once`, `stop_lets_pass_answer`, `waits_only_while_syncing`, `never_stranded` | `proofs/io/CovenIO/RetryAnswer.lean` | §6.7 |
-| What `coven_retry_effect` says the person's retry would do is how a retry made then is answered, decided in the step that takes it: at once with the answer it names, or by the next pass when it names a pass. Only starting, stopping and a change of what holds the pass change it | `ask_answers_by_effect`, `effect_answers_at_once`, `effect_pass_runs`, `effect_steady` | `proofs/io/CovenIO/RetryAnswer.lean` | §6.7 |
+| What `coven_retry_effect` says the person's retry would do is how a retry made then is answered, decided in the step that takes it: at once with the answer it names, or by the next pass when it names a pass. Only starting, stopping, new credentials and a change of what holds the pass change it | `ask_answers_by_effect`, `effect_answers_at_once`, `effect_pass_runs`, `effect_steady` | `proofs/io/CovenIO/RetryAnswer.lean` | §6.7 |
+| Starting sync, started already or not, tries again a failure a person clears: the next pass runs and answers a retry made then. A start made while an attempt runs is not lost when that attempt then fails on such a failure. With no such failure, another start changes nothing, and a failure only an update or a reset can clear lets no pass begin | `start_retries`, `start_during_pass_retries`, `start_again_keeps`, `start_keeps_final` | `proofs/io/CovenIO/RetryAnswer.lean` | §6.7 |
 | The authored `read_through` and every queued original are preserved; a device's own earlier writes count as read | `authored_readThrough`, `catchup_preserves_originals`, `own_predecessor_is_read` | `proofs/sequence/CovenSequence/Causality.lean` | §7.1 |
 | Given publication after the authored read, a device's own writes in number order, and authored reads that never decrease, slot order consumes every cause first; authored pasts are transitive | `ordered_application_causal`, `past_transitive` | `proofs/sequence/CovenSequence/Causality.lean` | §7.1 |
 | Receivers that agree on a cause's slot agree whether it is in a write's past; later publication adds no intervening remote write | `receivers_agree`, `intervening_write_not_read` | `proofs/sequence/CovenSequence/Causality.lean` | §7.1 |

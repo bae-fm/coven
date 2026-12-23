@@ -12,12 +12,19 @@ the pass ends, its requests are answered with its result: synced or failed.
 
 What a retry made now would do (`Loop.effect`) is read from the same state:
 whether a started connection will plan, and what holds the next pass, a
-provider cooldown or a failure only new credentials, an update or a reset can
-clear. A request made while that state holds the pass, or while sync is
+provider cooldown or a failure only new credentials, another start, an update
+or a reset can clear. A request made while that state holds the pass, or while sync is
 stopped, is answered at once with what the effect names: cooling down, failed,
 or not syncing (`ask`). A held pass would leave the person waiting for
 something a pull cannot change. A request already waiting when a hold begins
 is answered by the owner, between passes, with the hold (`wait`).
+
+A failure a person clears, such as storage refusing permission, holds passes
+only until the app acts: new credentials, a new connection, or starting sync,
+which is how the app says the person fixed it at the provider. The app's
+actions are counted (`acts`), and such a failure keeps the count its attempt
+began with, so an action during the attempt ends its hold too. A failure only
+an update or a reset can clear holds through every action.
 
 Stopping sync answers every waiting request "not syncing". A pass
 already running when sync stops still ends, and answers its own requests with
@@ -52,7 +59,10 @@ answer every request (`never_stranded`). What a retry made now would do is
 how a request made then is answered (`ask_answers_by_effect`): at once with
 the answer it names (`effect_answers_at_once`), or by the next pass
 (`effect_pass_runs`). Only starting, stopping and a change of hold change it
-(`effect_steady`), and Rust writes each to the row. -/
+(`effect_steady`), and Rust writes each to the row. Starting again tries once
+more what a person may have cleared (`start_retries`), a start made during the
+attempt that fails included (`start_during_pass_retries`), and leaves every
+other state as it was (`start_again_keeps`, `start_keeps_final`). -/
 
 namespace CovenIO.RetryAnswer
 
@@ -68,13 +78,32 @@ inductive Outcome
 inductive Held
   /-- A provider cooldown: the person's retry never ends it. -/
   | cooldown
-  /-- A failure only new credentials, an update or a reset can clear. -/
-  | failure
+  /-- A failure a person clears, of an attempt that began after `acts` of the
+  app's actions. -/
+  | person (acts : Nat)
+  /-- A failure only an update or a reset can clear. -/
+  | final
   deriving DecidableEq, Repr
 
 def Held.outcome : Held → Outcome
   | .cooldown => .coolingDown
-  | .failure => .failed
+  | .person _ | .final => .failed
+
+/-- What still holds after `acts` of the app's actions, of what the owner
+found: a failure a person clears holds until the next action. -/
+def stillHeld (acts : Nat) : Option Held → Option Held
+  | some (.person began) => if began = acts then some (.person began) else none
+  | found => found
+
+theorem stillHeld_person {acts began : Nat} {found : Option Held}
+    (held : stillHeld acts found = some (.person began)) : found = some (.person acts) := by
+  unfold stillHeld at held
+  split at held
+  · split at held
+    · rename_i same; rw [same]
+    · simp at held
+  · rename_i other
+    exact absurd held (other began)
 
 /-- How a pass ended: it reached its read end, it failed, or the connection's
 first attempt found sync stopped before any pass could run. -/
@@ -105,10 +134,17 @@ structure Loop where
   handled : Nat
   /-- A started connection will plan. -/
   syncing : Bool
-  hold : Option Held
+  /-- The app's actions so far: each start, new credentials and new
+  connection. -/
+  acts : Nat
+  /-- What the owner last found holding every pass. -/
+  found : Option Held
   /-- A pass, or the connection's first attempt, is running. -/
   running : Bool
   request : Nat → Phase
+
+/-- What holds the next pass now. -/
+abbrev Loop.hold (s : Loop) : Option Held := stillHeld s.acts s.found
 
 inductive Event
   /-- `retry_now`: answered at once as the effect says, or waiting. -/
@@ -117,6 +153,8 @@ inductive Event
   | report
   /-- `start_sync`, or setup starting a new connection's loop. -/
   | start
+  /-- New credentials or a new connection. -/
+  | credentials
   /-- `stop_sync`, closing the handle, or a failure that stops the loop. -/
   | stop
   /-- A cooldown or a held failure begins or ends: a write of the row. A
@@ -158,7 +196,7 @@ def Loop.effect (s : Loop) : Effect :=
   if s.syncing then
     match s.hold with
     | some .cooldown => .coolingDown
-    | some .failure => .failed
+    | some (.person _) | some .final => .failed
     | none => .pass
   else .notSyncing
 
@@ -200,11 +238,12 @@ def step (s : Loop) : Event → Option Loop
         reported := s.reported + 1
         request := fun m => if m = s.reported + 1 then s.effect.asked else s.request m }
   | .report => some { s with reported := s.reported + 1 }
-  | .start => some { s with syncing := true }
+  | .start => some { s with syncing := true, acts := s.acts + 1 }
+  | .credentials => some { s with acts := s.acts + 1 }
   | .stop =>
       some { s with syncing := false,
                     request := s.move .waiting (.answered .notSyncing) (fun _ => true) }
-  | .held h => some { s with hold := h }
+  | .held h => some { s with found := h }
   | .plan =>
       if s.syncing = true ∧ s.running = false then some { s with handled := s.reported }
       else none
@@ -238,7 +277,7 @@ def run (s : Loop) : List Event → Option Loop
   | e :: es => (step s e).bind fun next => run next es
 
 /-- An open handle before sync starts. -/
-def initial : Loop := ⟨0, 0, false, none, false, fun _ => .unasked⟩
+def initial : Loop := ⟨0, 0, false, 0, none, false, fun _ => .unasked⟩
 
 /-- What every reachable state keeps. -/
 structure Inv (s : Loop) : Prop where
@@ -287,6 +326,9 @@ theorem inv_step {s t : Loop} {e : Event} (inv : Inv s) (h : step s e = some t) 
   | start =>
       simp only [step, Option.some.injEq] at h; subst h
       exact ⟨inv.fresh, fun hs => by simp at hs, inv.taken, inv.acted, inv.within⟩
+  | credentials =>
+      simp only [step, Option.some.injEq] at h; subst h
+      exact ⟨inv.fresh, inv.owned, inv.taken, inv.acted, inv.within⟩
   | stop =>
       simp only [step, Option.some.injEq] at h; subst h
       refine ⟨?_, ?_, ?_, ?_, inv.within⟩
@@ -443,7 +485,7 @@ theorem answer_final {s t : Loop} {e : Event} {m : Nat} {o : Outcome} (inv : Inv
         have := inv.fresh m (by omega)
         rw [this] at answered; exact Phase.noConfusion answered
       simp [ne, answered]
-  | report | start | held _ =>
+  | report | start | credentials | held _ =>
       simp only [step, Option.some.injEq] at h; subst h; exact answered
   | stop =>
       simp only [step, Option.some.injEq] at h; subst h
@@ -665,10 +707,10 @@ theorem never_stranded {es : List Event} {s : Loop} (h : run initial es = some s
         · exact owned e m
       · simp only [run, finished, Option.bind_some]; exact ran
 
-/-- Events that leave the effect: all but starting, stopping and a change of
-hold, each of which Rust publishes. -/
+/-- Events that leave the effect: all but starting, stopping, new credentials
+and a change of hold, each of which Rust publishes. -/
 def Event.keepsEffect : Event → Bool
-  | .start | .stop | .held _ => false
+  | .start | .credentials | .stop | .held _ => false
   | _ => true
 
 /-- A request, a report, the owner's own steps and a connected attempt leave
@@ -678,7 +720,7 @@ theorem effect_steady {s t : Loop} {e : Event} (keeps : e.keepsEffect = true)
   cases e with
   | ask | report =>
       simp only [step, Option.some.injEq] at h; subst h; rfl
-  | start | stop | held _ => simp [Event.keepsEffect] at keeps
+  | start | credentials | stop | held _ => simp [Event.keepsEffect] at keeps
   | plan | begin | connected | finish _ =>
       simp only [step] at h
       split at h
@@ -721,7 +763,9 @@ theorem effect_pass_runs {s : Loop} (e : PassEnd) (idle : s.running = false)
   have free : s.hold = none := by
     cases h : s.hold with
     | none => rfl
-    | some hold => cases hold <;> simp_all [Loop.effect]
+    | some hold =>
+        have effect : s.effect = .pass := pass
+        cases hold <;> simp only [Loop.effect, syncing, h] at effect <;> simp at effect
   refine ⟨by simp [run, step, syncing, free, idle], ?_⟩
   cases ran : run s [.ask, .plan, .begin, .finish e] with
   | none => simp [run, step, syncing, free, idle] at ran
@@ -731,13 +775,67 @@ theorem effect_pass_runs {s : Loop} (e : PassEnd) (idle : s.running = false)
       subst ran
       simp [move_apply]
 
+/-! ## Starting again -/
+
+/-- Starting sync tries again what a person may have cleared, whether a
+connection was starting or started already: a failure a person clears holds no
+pass after a start, and the next pass answers a retry made then. -/
+theorem start_retries {s : Loop} {began : Nat} (e : PassEnd) (idle : s.running = false)
+    (held : s.hold = some (.person began)) :
+    ∃ t, run s [.start, .ask, .plan, .begin, .finish e] = some t ∧
+      t.request (s.reported + 1) = .answered e.outcome := by
+  have found : s.found = some (.person s.acts) := stillHeld_person held
+  cases ran : run s [.start, .ask, .plan, .begin, .finish e] with
+  | none => simp [run, step, idle, found, Loop.hold, stillHeld] at ran
+  | some t =>
+      refine ⟨t, rfl, ?_⟩
+      simp [run, step, idle, found, Loop.hold, stillHeld, Loop.effect, Effect.asked] at ran
+      subst ran
+      simp [move_apply]
+
+/-- A start made while an attempt runs is not lost: the person may have fixed
+what refused it after its request went out. When the attempt then fails on a
+failure a person clears, that failure holds no pass. -/
+theorem start_during_pass_retries {s t : Loop}
+    (h : run s [.start, .held (some (.person s.acts)), .finish .failed] = some t) :
+    t.effect = .pass := by
+  cases running : s.running with
+  | false => simp [run, step, running] at h
+  | true =>
+      simp [run, step, running] at h
+      subst h
+      simp [Loop.effect, Loop.hold, stillHeld]
+
+/-- Starting again while nothing a person clears holds a pass changes neither
+the effect nor what holds the pass: a backoff, a cooldown and a failure only
+an update or a reset clears stay as they were. -/
+theorem start_again_keeps {s t : Loop} (syncing : s.syncing = true)
+    (kept : ∀ began, s.found ≠ some (.person began)) (h : step s .start = some t) :
+    t.hold = s.hold ∧ t.effect = s.effect := by
+  simp only [step, Option.some.injEq] at h
+  subst h
+  have hold : stillHeld (s.acts + 1) s.found = stillHeld s.acts s.found := by
+    cases found : s.found with
+    | none => rfl
+    | some held =>
+        cases held with
+        | person began => exact absurd found (kept began)
+        | cooldown | final => rfl
+  exact ⟨hold, by simp only [Loop.effect, Loop.hold, hold, syncing]⟩
+
+/-- A start begins no attempt that only an update or a reset would let
+succeed. -/
+theorem start_keeps_final {s : Loop} (held : s.found = some .final) :
+    run s [.start, .begin] = none := by
+  simp [run, step, held, Loop.hold, stillHeld]
+
 namespace Examples
 
 /-- Ben's phone syncs. He pulls to refresh while a pass is already running;
 that pass ends synced, but his answer comes from the next pass, which fails
 because his network dropped. -/
 theorem ben_waits_for_the_next_pass :
-    (run ⟨0, 0, true, none, false, fun _ => .unasked⟩
+    (run ⟨0, 0, true, 0, none, false, fun _ => .unasked⟩
       [.plan, .begin, .ask, .finish .synced, .plan, .begin, .finish .failed]).map
         (·.request 1) = some (.answered .failed) := by
   decide
@@ -745,14 +843,14 @@ theorem ben_waits_for_the_next_pass :
 /-- Ana pulls to refresh during a provider cooldown: she is told so at once,
 and no pass runs for her. -/
 theorem ana_hears_of_the_cooldown :
-    (run ⟨0, 0, true, some .cooldown, false, fun _ => .unasked⟩ [.ask]).map
+    (run ⟨0, 0, true, 0, some .cooldown, false, fun _ => .unasked⟩ [.ask]).map
       (·.request 1) = some (.answered .coolingDown) := by
   decide
 
 /-- Dan pulls to refresh; the provider's cooldown begins before the owner
 plans, and the owner's next plan tells him when it ends. -/
 theorem dan_hears_when_the_cooldown_begins :
-    (run ⟨0, 0, true, none, false, fun _ => .unasked⟩
+    (run ⟨0, 0, true, 0, none, false, fun _ => .unasked⟩
       [.ask, .held (some .cooldown), .plan, .wait]).map
         (·.request 1) = some (.answered .coolingDown) := by
   decide
@@ -760,8 +858,18 @@ theorem dan_hears_when_the_cooldown_begins :
 /-- Carol pulls to refresh, then stops sync before the owner plans: she is
 told sync is not running. -/
 theorem carol_stops_first :
-    (run ⟨0, 0, true, none, false, fun _ => .unasked⟩ [.ask, .stop]).map
+    (run ⟨0, 0, true, 0, none, false, fun _ => .unasked⟩ [.ask, .stop]).map
       (·.request 1) = some (.answered .notSyncing) := by
+  decide
+
+/-- Storage refuses Ana permission, so her retry hears that failure. She fixes
+the permission at the provider and starts sync, and the pass that follows
+answers her next retry. -/
+theorem ana_starts_after_fixing_the_permission :
+    (run ⟨0, 0, true, 1, some (.person 1), false, fun _ => .unasked⟩
+      [.ask, .start, .ask, .plan, .begin, .finish .synced]).map
+        (fun s => (s.request 1, s.request 2)) =
+      some (.answered .failed, .answered .synced) := by
   decide
 
 end Examples

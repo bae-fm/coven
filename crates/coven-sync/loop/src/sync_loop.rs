@@ -166,7 +166,8 @@ impl SyncLoop {
         }
     }
     /// Start and request an immediate pass. From now on the person's retry
-    /// requests wait for this loop's passes.
+    /// requests wait for this loop's passes. A loop started already goes on,
+    /// trying again a failure that a person clears.
     pub async fn start(&self) -> Result<(), SyncError> {
         self.waits.sync_started().await?;
         self.owes.requested();
@@ -458,11 +459,10 @@ async fn serve(
     };
     let mut closed = Ok(());
     let end = 'run: {
-        let held = retry.held(&sync.waits);
-        if let Err(error) = sync.waits.holds(held).await {
+        if let Err(error) = sync.waits.holds(&retry).await {
             break 'run give_up(&sync, error).await;
         }
-        if let Some(failure) = held {
+        if let Some(failure) = retry.held(&sync.waits) {
             if let Err(error) = show(&sync, failure.clone().into()).await {
                 break 'run LoopEnd::on(error.into()).0;
             }
@@ -497,7 +497,7 @@ async fn serve(
             // and what a retry would do is written again, with a cooldown that
             // ended, paused too.
             if started {
-                if let Err(error) = sync.waits.answer_held(retry.held(&sync.waits)).await {
+                if let Err(error) = sync.waits.answer_held(&retry).await {
                     break give_up(&sync, error).await;
                 }
             }
@@ -648,7 +648,7 @@ async fn serve(
                         }
                         Err(error) => break give_up(&sync, error).await,
                     };
-                    let connection_version = sync.waits.connection_version();
+                    let actions = sync.waits.app_actions();
                     let (passed, moving) = moving_pass(&sync, &codes).await;
                     if let Err(error) = moving {
                         let (end, shown) = fail_pass(&sync, error).await;
@@ -686,7 +686,7 @@ async fn serve(
                         Err(error) => {
                             let error = reported(&sync, error);
                             let reason = sync.history.error_reason(&error);
-                            match retry.failed(&sync.database, &sync.waits, reason, connection_version, error, |error| failed(&sync, error)).await {
+                            match retry.failed(&sync.database, &sync.waits, reason, actions, error, |error| failed(&sync, error)).await {
                                 Ok(failure) => {
                                     pending = true;
                                     failure.into()
@@ -701,7 +701,7 @@ async fn serve(
                     // What a retry would do changes with the pass's failure, or
                     // with sync stopping, before the row records it or the
                     // person hears it.
-                    if let Err(error) = sync.waits.holds(retry.held(&sync.waits)).await {
+                    if let Err(error) = sync.waits.holds(&retry).await {
                         let (end, shown) = fail_pass(&sync, error).await;
                         requests.answer(&PassFailure::Failed { error: shown }.into());
                         break end;

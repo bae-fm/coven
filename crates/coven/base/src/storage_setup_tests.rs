@@ -594,6 +594,33 @@ async fn a_setup_failing_past_its_location_claim_finishes_through_the_loop() {
     f.close().await;
 }
 
+/// Ana's first setup, past its point of no return, is refused permission to
+/// read the floor, and so is the connection that would finish it: a failure
+/// only a person clears holds it, and her retry hears that failure. She fixes
+/// the permission at the provider and starts sync, which finishes the setup.
+#[tokio::test]
+async fn starting_sync_finishes_a_setup_a_refused_permission_held() {
+    let f = StoreFixture::new().await;
+    f.storage()
+        .set_faults(Faults {
+            read_failures: [(ObjectPath::floor(f.id()), StorageFailure::PermissionDenied)].into(),
+            ..Faults::none()
+        })
+        .await;
+    assert!(f.setup().await.is_err());
+    f.parked().await;
+    assert_eq!(f.database.read(RetryEffect::read).await.unwrap(), RetryEffect::Failed);
+    f.storage().set_faults(Faults::none()).await;
+
+    f.connections.start().await.unwrap();
+
+    f.parked().await;
+    let config = f.connections.storage_config().await.unwrap();
+    assert_eq!(config, Some(f.storage().config()));
+    assert_eq!(f.ended_setup().await, StorageSetupOutcome::Landed(coven_merge::slot(1)));
+    f.close().await;
+}
+
 #[tokio::test]
 async fn reconnect_refuses_a_bucket_marker_naming_another_store() {
     let storage = Arc::new(MemoryStorage::builder().location(r2()).build().unwrap());

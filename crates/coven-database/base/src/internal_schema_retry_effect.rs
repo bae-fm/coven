@@ -3,14 +3,14 @@
 //!
 //! What decides it is part of the sync this process runs, in the row of
 //! `_coven_sync_run` (`sync_run_facts.rs`): whether a started connection
-//! will plan (`syncing`), whether a failure only new credentials, an update
-//! or a reset can clear holds every pass (`held`), and when the provider
-//! cooldown holding every pass ends (`cooling_until`, milliseconds since the
+//! will plan (`syncing`), whether a failure only new credentials, another
+//! start, an update or a reset can clear holds every pass (`held`), and when
+//! the provider cooldown holding every pass ends (`cooling_until`, milliseconds since the
 //! Unix epoch by the store's clock). The view computes `effect` from them,
 //! so it never disagrees with them. While sync is stopped no owner would
 //! write a cooldown's end, so the row keeps none. A held failure stays
-//! across stopping and starting, as the connection's retry state does. A
-//! store opens with sync stopped and nothing held, and each change puts the
+//! across stopping, as the connection's retry state does, and starting ends
+//! the hold of one a person clears. A store opens with sync stopped and nothing held, and each change puts the
 //! row in the step that makes it, on the writer, where the retry's own
 //! answer is decided from the same row (`StoreDatabase::change_retry_state`).
 
@@ -24,8 +24,8 @@ pub struct RetryState {
     /// Whether a started connection will plan, and the cooldown holding
     /// its passes.
     pub sync: RetrySync,
-    /// A failure only new credentials, an update or a reset can clear
-    /// holds every pass.
+    /// A failure only new credentials, another start, an update or a reset
+    /// can clear holds every pass.
     pub held: bool,
 }
 

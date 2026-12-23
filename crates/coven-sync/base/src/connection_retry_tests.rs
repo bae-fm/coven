@@ -22,14 +22,7 @@ async fn fail(
     };
     let error = SyncError::Storage(StorageError::Failure(StorageFailure::Network));
     retry
-        .failed(
-            database,
-            waits,
-            reason,
-            waits.connection_version(),
-            error,
-            crate::connection_failure,
-        )
+        .failed(database, waits, reason, waits.app_actions(), error, crate::connection_failure)
         .await
         .unwrap();
 }

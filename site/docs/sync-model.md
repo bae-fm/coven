@@ -223,7 +223,8 @@ When the person pulls to refresh, `handle.retry_now().await?` ends every
 ordinary wait and returns a future that resolves when the pass it runs ends.
 What a retry would do right now is the one row of the `coven_retry_effect`
 view: `pass`, `cooling_down` until `cooling_until`, `failed` for a failure
-only new credentials, an update or a reset can clear, or `not_syncing`. The
+only new credentials, another start, an update or a reset can clear, or
+`not_syncing`. The
 same row decides the retry's answer, so an app that follows it with a live
 query, `handle.subscribe(RetryEffect::live())`, and offers Retry Now only while
 it says `pass` offers it only when pressing it runs a pass.
