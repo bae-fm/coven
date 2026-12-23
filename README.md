@@ -1,5 +1,7 @@
 # coven
 
+[![Checks of main](https://github.com/bae-fm/coven/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/bae-fm/coven/actions/workflows/ci.yml?query=branch%3Amain)
+
 Sync normally means a backend: a server you run and pay for, and a database
 that holds every user's data in the clear.
 

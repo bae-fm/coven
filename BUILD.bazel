@@ -22,6 +22,7 @@ source_aggregates()
 format_binary(
     name = "format",
     generator = "//tools/bazel-build-gen:gen.py",
+    tags = ["mac-build"],
     tool = "//bazel:format_tool",
 )
 

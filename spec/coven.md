@@ -12430,8 +12430,8 @@ What they don't cover:
   apply or reload step (§5.4). The restriction on sending, its bootstrap
   join-request exception, and recovery once the cause clears are outside the model.
 
-CI builds every proof from scratch, with no unfinished proof and no axiom beyond
-Lean's own (Appendix F.6).
+CI builds every proof, and fails on an unfinished one or an axiom beyond Lean's
+own (Appendix F.6).
 
 ---
 
@@ -14487,9 +14487,11 @@ above.
 
 ### F.6 Checks
 
-One script runs every check but check 12, which only Bazel runs. CI runs the
-code checks on every platform, clippy for Android on Linux, and the Lean proofs
-once, on Linux, since a proof checks the same on any platform.
+Each check is a Bazel target or a lint of Bazel's check configuration
+(`--config=check`). CI runs them after a push to main: clippy and the tests on
+Linux, macOS and Windows, clippy for Android on Linux, and the build without
+test code (check 7) on macOS. It runs the docs (check 6), the Lean proofs and
+the checks that only read files once, on Linux.
 
 1. Formatting, and clippy with the typed lints of check 11 and warnings denied:
    on the host, and for Android, which compiles code no host does and hosts no
@@ -14568,8 +14570,8 @@ once, on Linux, since a proof checks the same on any platform.
    - failures injected at each remote-write step roll back app rows, merge
      records, lost values, the applied slot and query notifications; these tests
      use fixed inputs, an injected clock and explicit barriers.
-9. The Lean proofs, built from scratch, with no `sorry` and no axiom beyond
-   Lean's own, and their differential tests against the Rust.
+9. The Lean proofs, with no `sorry` and no axiom beyond Lean's own, and their
+   differential tests against the Rust.
 10. The spec's own checks (`scripts/check-spec.py`): in coven.md and format.md,
     every section reference and link resolves, every proof link in the body is a
     *Body.* row of Appendix G, prose lines stay within 100 characters, and no
@@ -14587,16 +14589,16 @@ once, on Linux, since a proof checks the same on any platform.
     against the toolchain's compiler crates and the source of the toolchain's
     clippy, and live in `tools/typed-lints`, a workspace of their own that no
     crate of coven's builds against.
-    The lints run in two builds. Bazel's check configuration (`--config=check`)
-    fetches the compiler crates and clippy's source, builds the driver, and
-    runs it on each crate as an action of its own
-    (`tools/typed-lints/aspect.bzl`). CI's run of every check
-    (`scripts/check.sh`) builds with cargo: `tools/typed-lints/prepare-build.sh`
-    installs the compiler crates and fetches clippy's source once per
-    toolchain, and `tools/typed-lints/clippy.sh` builds the driver and runs it
-    with cargo. An app that runs these lints in its own check configuration,
-    as bae does, takes them from coven's Bazel module at the coven revision it
-    pins. The first lint,
+    Bazel's check configuration fetches the compiler crates and clippy's source,
+    builds the driver, and runs it on each crate as an action of its own
+    (`tools/typed-lints/aspect.bzl`), the lints' own crates among them.
+    `tools/typed-lints/clippy.sh` runs the driver with cargo instead, by hand,
+    for the unused-`pub` report below, which needs cargo's build:
+    `tools/typed-lints/prepare-build.sh` installs the compiler crates and
+    fetches clippy's source once per toolchain, and `clippy.sh` builds the
+    driver from them. An app that runs these lints in its own check
+    configuration, as bae does, takes them from coven's Bazel module at the
+    coven revision it pins. The first lint,
     `clippy::reqwest_error_display`, finds code that prints a `reqwest::Error`
     with `Display` or `Debug`: the error's text leaves out the cause below it,
     and its URL can hold a path or a query.
@@ -14821,18 +14823,17 @@ once, on Linux, since a proof checks the same on any platform.
     build records them. The list names each
     item's file relative to the root of its own workspace. The list holds only what
     one platform's compile sees: an
-    item that only another platform's code uses is in it. CI's run of every
-    check prints the list and fails on none of it. Bazel's check configuration
-    builds no such list: the list needs a compile of every crate above the one
-    a commit changes, which takes over a minute and a half on a warm build when the
-    commit changes `coven-foundation`.
+    item that only another platform's code uses is in it. A person or an agent
+    runs it by hand, and it fails no check. Bazel's check configuration builds
+    no such list: it needs a cargo compile of every crate above the one a
+    commit changes, which takes over a minute and a half on a warm build when
+    the commit changes `coven-foundation`.
 12. The Bazel files that `tools/bazel-build-gen` writes from the Cargo
     manifests, among them each crate's `BUILD.bazel` and the third-party crates'
     manifest and lock, are the ones it would write now
     (`//tools/bazel-build-gen:bazel_files`). A package that
     `bazel/packages.bzl` does not list fails to load, since no check would read
-    its files. Only Bazel builds from these files, so `scripts/check.sh` does
-    not run this check.
+    its files.
 
 The checker is the first thing built, before any crate, so every rule holds from
 the first line of code.

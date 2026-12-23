@@ -1,0 +1,94 @@
+name: Setup Bazel
+description: Put coven-bazel on PATH, which builds on the GitHub runner, and restore its cache
+
+inputs:
+  cache:
+    description: The name of the job's cache, one for each job
+    required: true
+
+runs:
+  using: composite
+  steps:
+    # The Xcode that coven's own builds use (.bazelrc, xcode_build). The paths of
+    # MODULE.bazel name the Xcode at the default location, a link on the runner.
+    - name: Select Xcode 27.3
+      if: runner.os == 'macOS'
+      shell: bash
+      run: |
+        sudo ln -sfn /Applications/Xcode_27.3.app /Applications/Xcode.app
+        sudo xcode-select -s /Applications/Xcode.app
+
+    - name: Install Bazelisk
+      if: runner.os == 'macOS'
+      shell: bash
+      run: command -v bazelisk >/dev/null || brew install bazelisk
+
+    # What the C toolchain and bindgen of a Windows build read of the runner's
+    # own tools.
+    - name: Name the C tools
+      if: runner.os == 'Windows'
+      shell: pwsh
+      run: |
+        $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+        $vs = & $vswhere -latest -products * -property installationPath
+        if (!$vs) { throw 'The Windows runner lacks Visual Studio.' }
+        "BAZEL_VC=$vs\VC" >> $env:GITHUB_ENV
+        # System32's bash launches WSL. Bazel's shell actions need Git's.
+        "BAZEL_SH=$(Split-Path (Split-Path (Get-Command git.exe).Source))\bin\bash.exe" >> $env:GITHUB_ENV
+        # Tests make their stores in the temporary folder. The system's is on
+        # C:, where making a file and flushing it to disk are several times
+        # slower than on the runner's work drive.
+        "TMP=$env:RUNNER_TEMP" >> $env:GITHUB_ENV
+        "TEMP=$env:RUNNER_TEMP" >> $env:GITHUB_ENV
+
+    # bazel/standalone.bazelrc replaces .bazelrc: every action runs on this
+    # runner, with no connection to our machines. The command carries the
+    # startup flags, so no workflow names them. On Windows it keeps Bazel's
+    # folders at short paths on the runner's work drive, and Git's bash leaves
+    # the labels in its arguments as they are.
+    - name: Put coven-bazel on PATH
+      shell: bash
+      run: |
+        temp="${RUNNER_TEMP//\\//}"
+        workspace="${GITHUB_WORKSPACE//\\//}"
+        bin="$temp/coven-bazel"
+        mkdir -p "$bin"
+        startup=
+        if [ "$RUNNER_OS" = Windows ]; then
+          startup="--output_user_root=${temp%%/*}/b --output_base=${temp%%/*}/o --windows_enable_symlinks"
+        fi
+        {
+          echo "common --disk_cache=$temp/bazel-disk"
+          echo "common --color=yes --curses=no --show_progress_rate_limit=30"
+          if [ "$RUNNER_OS" = Windows ]; then
+            echo "build --action_env=LIBCLANG_PATH=C:/PROGRA~1/LLVM/bin"
+            # fastbuild links the C runtime that Rust does, where the shared
+            # settings' dbg would link its debug version. The settings of one
+            # system (build:windows) come before the shared ones, which win.
+            echo "build --compilation_mode=fastbuild"
+          fi
+          # MODULE.bazel has the rest of what bindgen reads.
+          if [ "$RUNNER_OS" = Linux ]; then
+            sysroot="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/sysroot"
+            echo "build:android --action_env=BINDGEN_EXTRA_CLANG_ARGS_aarch64_linux_android=--sysroot=$sysroot"
+          fi
+        } > "$bin/ci.bazelrc"
+        {
+          echo '#!/bin/sh'
+          echo "export MSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL='*'"
+          echo "exec bazelisk $startup --noworkspace_rc '--bazelrc=$workspace/bazel/standalone.bazelrc' '--bazelrc=$bin/ci.bazelrc' \"\$@\""
+        } > "$bin/coven-bazel"
+        chmod +x "$bin/coven-bazel"
+        cat "$bin/ci.bazelrc" "$bin/coven-bazel"
+        echo "$bin" >> "$GITHUB_PATH"
+
+    # The newest cache of this job. A run whose commit changed little finds most
+    # of its outputs there. What Bazel downloads is in no cache: the LLVM archive
+    # alone is 1.9 GB of the 10 GB that GitHub keeps for a repository, and a
+    # restore of it takes as long as its download.
+    - name: Restore Bazel's outputs
+      uses: actions/cache/restore@v5
+      with:
+        path: ${{ runner.temp }}/bazel-disk
+        key: bazel-${{ inputs.cache }}-${{ github.run_id }}-${{ github.run_attempt }}
+        restore-keys: bazel-${{ inputs.cache }}-

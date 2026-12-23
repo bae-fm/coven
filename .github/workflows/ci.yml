@@ -1,195 +1,159 @@
 name: ci
 
-# One script runs every check of Appendix F.6: its code checks on every platform,
-# clippy for Android on Linux, and the Lean proofs once, on Linux, since a proof
-# checks the same anywhere.
-# Spec edits alone don't run it, so they never cancel a run checking code.
+# The checks of Appendix F.6 of spec/coven.md, with stock Bazel on GitHub's own
+# runners. A run checks the newest commit of main: one push starts it, one that
+# comes while it works waits, and a newer one takes the waiting one's place. A
+# person can start a run by hand, on main or on another branch.
+# Each job keeps its own cache of Bazel's outputs. bazel/standalone.bazelrc
+# has the settings of each platform. The Linux jobs name Ubuntu 24.04, whose
+# libxml2.so.2 Bazel's linker loads: 26.04 has a later version alone.
+#
+# No job makes these:
+# - the live tests of the storage providers, which need accounts with them;
+# - a run of the tests on Android, which needs a device or an emulator;
+# - the unused-pub report, which fails nothing.
 on:
   push:
     branches: [main]
-    paths: &code_paths
-      - "crates/**"
-      - "tools/**"
-      - "scripts/**"
-      - ".cargo/**"
-      - "Cargo.toml"
-      - "Cargo.lock"
-      - "clippy.toml"
-      - "deny.toml"
-      - "rust-toolchain.toml"
-      - "spec/**"
-      - ".github/workflows/ci.yml"
-  pull_request:
-    paths: *code_paths
+  workflow_dispatch:
 
 concurrency:
   group: ci-${{ github.ref }}
-  # A main run always finishes; GitHub still replaces a waiting run with the newest.
-  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+  cancel-in-progress: false
+
+# A job deletes its last cache with `actions: write`.
+permissions:
+  contents: read
+  actions: write
+
+# GitHub keeps 10 GB of caches for a repository, which the jobs' outputs come
+# close to: zstd, which packs each cache, reads its level here.
+env:
+  ZSTD_CLEVEL: 12
 
 jobs:
   check:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 180
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
-    runs-on: ${{ matrix.os }}
-    # With main's build restored, a passing check took 40 minutes on Linux.
-    # On macOS the all-features tests took 36 minutes and the pass without
-    # features 18 minutes for coven-database alone, so the check runs past
-    # 75; on Windows the all-features tests took 78 minutes and
-    # coven-database's pass without features 19 more, past 110.
-    # A hung check held main's queue for hours under GitHub's 6-hour default;
-    # nextest ends a hung test after 90 seconds, and a test with an override
-    # at the limit set in .config/nextest.toml.
-    timeout-minutes: ${{ matrix.os == 'windows-latest' && 180 || matrix.os == 'macos-latest' && 120 || 75 }}
-    defaults:
-      run:
+        include:
+          # Clippy with the typed lints and rustfmt over each crate, the docs,
+          # and the checks that only read files: the dependency, owner and file
+          # rules, advisories and licenses, and the spec.
+          - name: Linux checks
+            cache: linux-checks
+            runner: ubuntu-24.04
+            run: |
+              coven-bazel build --config=check --output_groups=clippy_checks,rustfmt_checks \
+                --build_tag_filters=-mac-build --keep_going //...
+              coven-bazel test --config=check --test_tag_filters=check,-mac-build \
+                --build_tests_only --keep_going //...
+          # The tests with every feature, and those of the check scripts and of
+          # the typed lints, whose driver's tests run on Linux alone. Then the
+          # tests of each crate whose build without its features compiles other
+          # code, which Bazel tags `ci` and leaves out of `//...`.
+          - name: Linux tests
+            cache: linux-tests
+            runner: ubuntu-24.04
+            run: |
+              coven-bazel test --test_tag_filters=-check --build_tests_only --keep_going \
+                -- //... -//spec/proofs/... -//crates/sqlive/proofs/...
+              coven-bazel query --output=label 'tests(attr(tags, "[\[ ]ci[,\]]", //...))' > "$RUNNER_TEMP/targets"
+              coven-bazel test --build_tests_only --keep_going --target_pattern_file="$RUNNER_TEMP/targets"
+          # The Lean proofs and the tests that compare the Rust with them. The
+          # Lean release that Bazel takes is for Linux.
+          - name: Proofs
+            cache: proofs
+            runner: ubuntu-24.04
+            run: |
+              coven-bazel test --test_tag_filters=-check --keep_going //spec/proofs/... //crates/sqlive/proofs/...
+          # Clippy, the tests, each crate's build without test code, which
+          # Bazel builds for the Mac alone (bazel/mac.bzl), and the check of the
+          # generated Bazel files, whose cargo reads the crates' sources from the
+          # Mac's cargo home: `cargo fetch` puts them there, and builds nothing.
+          - name: macOS
+            cache: macos
+            runner: xcode-27
+            run: |
+              coven-bazel build --config=check --output_groups=clippy_checks,rustfmt_checks --keep_going \
+                -- //... -//spec/proofs/... -//crates/sqlive/proofs/...
+              coven-bazel test --test_tag_filters=-check --build_tests_only --keep_going \
+                -- //... -//spec/proofs/... -//crates/sqlive/proofs/...
+              cargo fetch --locked || failed=1
+              coven-bazel test --config=check --test_tag_filters=mac-build --build_tests_only --keep_going \
+                -- //... -//spec/proofs/... -//crates/sqlive/proofs/...
+          # Clippy for Android on arm64, with every feature, and then with
+          # none, as an app with nothing of Google's builds coven. Bazel cannot
+          # build a doc test for another platform than its own.
+          - name: Android lints
+            cache: android
+            runner: ubuntu-24.04
+            run: |
+              printf '%s\n' //crates/... //examples/... -//crates/sqlive/proofs/... > "$RUNNER_TEMP/targets"
+              coven-bazel query 'kind(rust_doc_test, //crates/... + //examples/...)' \
+                | sed 's/^/-/' >> "$RUNNER_TEMP/targets"
+              coven-bazel build --config=check --config=android --output_groups=clippy_checks \
+                --keep_going --target_pattern_file="$RUNNER_TEMP/targets"
+              coven-bazel build --config=check --config=android --//bazel/config:bridge=android_arm64_no_features \
+                --output_groups=clippy_checks --keep_going --target_pattern_file="$RUNNER_TEMP/targets"
+          # The tests with every feature, and clippy.
+          - name: Windows
+            cache: windows
+            runner: windows-latest
+            run: |
+              coven-bazel test --test_tag_filters=-check --build_tests_only --keep_going \
+                -- //crates/... //examples/... //tools/... -//crates/sqlive/proofs/...
+              coven-bazel build --config=check --output_groups=clippy_checks \
+                --build_tag_filters=-mac-build --keep_going \
+                -- //crates/... //examples/... //tools/... -//crates/sqlive/proofs/...
+    steps:
+      # Windows keeps the line endings of the repository, which the checks and
+      # fixtures compare byte for byte.
+      - if: runner.os == 'Windows'
         shell: bash
-    steps:
-      - uses: actions/checkout@v6
-      # coven-format's pinned-bytes test reruns its Python fixture generator,
-      # which seals with libsodium (D14). That test is left out on Windows.
-      - name: Install libsodium
-        if: runner.os != 'Windows'
+        run: git config --global core.autocrlf false
+      # The build runs with no token of the repository's in the checkout.
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-bazel
+        with:
+          cache: ${{ matrix.cache }}
+      - name: Build and test
+        # Each command runs, whatever the one before came to.
+        shell: bash --noprofile --norc -u {0}
         run: |
-          if [ "$RUNNER_OS" = Linux ]; then
-            sudo apt-get update && sudo apt-get install -y libsodium23
-          else
-            brew install libsodium
-          fi
-      # The pinned toolchain and components come from rust-toolchain.toml on
-      # the first cargo invocation.
-      #
-      # The workspace's own crates are most of the build, and every commit
-      # changes them. The tests build with profile.test, which keeps
-      # incremental compilation off (Cargo.toml), so no incremental state
-      # exists to save: after a full check, target/debug/incremental held 4 KB
-      # on Linux and nothing on macOS. A checkout's fresh timestamps also make
-      # cargo rerun rustc on every workspace crate, so each run compiles the
-      # workspace again. What the cache saves is the dependencies' compiled
-      # outputs, 3.3 GB uncompressed on Linux, and the registry. It is
-      # restored from the latest run with the same manifests and toolchain.
-      - name: Restore the build
-        id: build
-        uses: actions/cache/restore@v5
-        with:
-          path: &build_paths |
-            ~/.cargo/registry/index/
-            ~/.cargo/registry/cache/
-            ~/.cargo/git/db/
-            target/
-          key: build-${{ runner.os }}-${{ hashFiles('Cargo.lock', 'Cargo.toml', '**/Cargo.toml', 'rust-toolchain.toml') }}-${{ github.sha }}
-          restore-keys: build-${{ runner.os }}-${{ hashFiles('Cargo.lock', 'Cargo.toml', '**/Cargo.toml', 'rust-toolchain.toml') }}-
-      - uses: taiki-e/install-action@v2
-        with:
-          tool: cargo-nextest@0.9.143,cargo-deny@0.19.9
-      # Tests make their stores under the system temporary directory. On
-      # Windows that is on C:, the runner's OS disk, where file creation and
-      # fsync are several times slower than on D:, which holds the runner's
-      # own temporary directory. The stores keep production's settings,
-      # synchronous writes included, so crash and durability tests check the
-      # same thing on a faster disk. Elsewhere TMP and TEMP go unread.
-      - name: scripts/check.sh code
+          failed=0
+          coven-bazel() { command coven-bazel "$@" || failed=1; }
+          ${{ matrix.run }}
+          exit $failed
+      # Bazel sets the time of each output it reads or writes there. A failed
+      # run may have stopped before it read the outputs that the next one needs.
+      - name: Drop the outputs this run did not use
+        if: ${{ success() && github.ref == 'refs/heads/main' }}
+        shell: bash
+        run: |
+          find "$RUNNER_TEMP/bazel-disk" -type f ! -newer "$RUNNER_TEMP/coven-bazel/coven-bazel" -delete
+          du -sh "$RUNNER_TEMP/bazel-disk"
+      # GitHub drops the caches read longest ago once a repository's pass 10 GB:
+      # the new one takes the old one's place, so it drops no other job's. A run
+      # of another branch reads main's caches and saves none.
+      - name: Delete the job's last cache
+        if: ${{ !cancelled() && github.ref == 'refs/heads/main' }}
+        continue-on-error: true
+        shell: bash
         env:
-          TMP: ${{ runner.temp }}
-          TEMP: ${{ runner.temp }}
-        run: scripts/check.sh code
-      # The next run rebuilds the workspace's own libraries and test binaries
-      # whatever it restores, so only the dependencies' outputs save it work.
-      # A failed run's build is as sound as a passing one's. Only main saves:
-      # one platform's build is about 1 GB compressed on Linux and macOS, so a set from every
-      # branch would evict main's from the repository's 10 GB, and a pull
-      # request restores main's latest.
-      - name: Drop the workspace's own outputs and report what the build holds
-        if: ${{ !cancelled() }}
+          GH_TOKEN: ${{ github.token }}
+          CACHES: repos/${{ github.repository }}/actions/caches
         run: |
-          # Cargo keeps each unit's outputs in build/<package>/<unit hash>/out.
-          cargo metadata --format-version 1 --no-deps |
-              "$(command -v python3 || command -v python)" -c '
-          import json, sys
-          for package in json.load(sys.stdin)["packages"]:
-              for target in package["targets"]:
-                  print(package["name"], target["name"].replace("-", "_"))
-          ' | tr -d '\r' | sort -u | while read -r package name; do
-              rm -f target/debug/build/"$package"/*/out/"$name"-* target/debug/build/"$package"/*/out/lib"$name"-*
-          done
-          rm -rf target/doc
-          # du counts a file once, under the first argument holding it. An
-          # empty folder's pattern names nothing, rather than a path du fails on.
-          shopt -s nullglob
-          du -sh target/debug/* ~/.cargo/registry 2>/dev/null | sort -h | tail -30
-      - name: Save the build
+          old=$(gh api "$CACHES?key=bazel-${{ matrix.cache }}-&ref=${{ github.ref }}" --jq '.actions_caches[].id')
+          for id in $old; do gh api -X DELETE "$CACHES/$id"; done
+      - name: Save Bazel's outputs
         if: ${{ !cancelled() && github.ref == 'refs/heads/main' }}
         uses: actions/cache/save@v5
         with:
-          path: *build_paths
-          key: ${{ steps.build.outputs.cache-primary-key }}
-
-  # Android compiles code no host does; no runner hosts it, so its check is
-  # clippy alone, with the NDK the Ubuntu image carries (ANDROID_NDK_HOME).
-  android:
-    runs-on: ubuntu-latest
-    timeout-minutes: 45
-    steps:
-      - uses: actions/checkout@v6
-      - name: Restore the build
-        id: build
-        uses: actions/cache/restore@v5
-        with:
-          path: &android_paths |
-            ~/.cargo/registry/index/
-            ~/.cargo/registry/cache/
-            ~/.cargo/git/db/
-            target/
-          key: android-${{ hashFiles('Cargo.lock', 'Cargo.toml', '**/Cargo.toml', 'rust-toolchain.toml') }}-${{ github.sha }}
-          restore-keys: android-${{ hashFiles('Cargo.lock', 'Cargo.toml', '**/Cargo.toml', 'rust-toolchain.toml') }}-
-      - name: scripts/check.sh android
-        run: scripts/check.sh android
-      - name: Save the build
-        if: ${{ !cancelled() && github.ref == 'refs/heads/main' }}
-        uses: actions/cache/save@v5
-        with:
-          path: *android_paths
-          key: ${{ steps.build.outputs.cache-primary-key }}
-
-  proofs:
-    runs-on: ubuntu-latest
-    # With the build cache missed after a manifest change, the job took 45
-    # minutes: 8 for the Lean proofs, 23 for the test build and 14 for the
-    # differential tests. Warm runs took 35 to 44. The limit has the margin
-    # of the Linux check's.
-    timeout-minutes: 75
-    steps:
-      - uses: actions/checkout@v6
-      # The differential tests run from the workspace's test binaries, the
-      # ones the Linux check builds, so main's latest saved Linux build serves
-      # this job too; it saves nothing of its own.
-      - name: Restore the build
-        uses: actions/cache/restore@v5
-        with:
-          path: *build_paths
-          key: build-${{ runner.os }}-${{ hashFiles('Cargo.lock', 'Cargo.toml', '**/Cargo.toml', 'rust-toolchain.toml') }}-${{ github.sha }}
-          restore-keys: build-${{ runner.os }}-${{ hashFiles('Cargo.lock', 'Cargo.toml', '**/Cargo.toml', 'rust-toolchain.toml') }}-
-      - uses: taiki-e/install-action@v2
-        with:
-          tool: cargo-nextest@0.9.143
-      # elan reads each proof's lean-toolchain the first time lake runs there;
-      # the cache keeps those toolchains. The proofs themselves are built from
-      # scratch every run (scripts/check.sh).
-      - name: Restore elan and the Lean toolchains
-        id: elan-cache
-        uses: actions/cache@v5
-        with:
-          path: ~/.elan
-          key: elan-${{ runner.os }}-${{ hashFiles('spec/proofs/*/lean-toolchain', 'crates/*/proofs/lean-toolchain') }}
-      - name: Install elan
-        if: steps.elan-cache.outputs.cache-hit != 'true'
-        run: |
-          curl -sSfL https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh -o elan-init.sh
-          sh elan-init.sh -y --no-modify-path --default-toolchain none
-          rm elan-init.sh
-      - name: Put elan on the path
-        run: echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
-      - name: scripts/check.sh proofs
-        run: scripts/check.sh proofs
+          path: ${{ runner.temp }}/bazel-disk
+          key: bazel-${{ matrix.cache }}-${{ github.run_id }}-${{ github.run_attempt }}

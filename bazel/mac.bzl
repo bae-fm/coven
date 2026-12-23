@@ -17,7 +17,7 @@ load("@with_cfg.bzl", "with_cfg")
 # A build_test's own step only exits 0, whatever it built, so it runs on any
 # platform. with_cfg wraps it, as a macro, in a test of the caller's
 # configuration, where a macOS constraint would contradict a Linux target.
-mac_build_test, _mac_build_test_internal = with_cfg(build_test).set(
+_mac_build_test, _mac_build_test_internal = with_cfg(build_test).set(
     "platforms",
     [Label("@bazel_tools//tools:host_platform")],
 ).set(Label("//bazel/config:bridge"), "dev").build()
@@ -31,5 +31,31 @@ _mac_sh_test, _mac_sh_test_internal = with_cfg(sh_test).set(
 # its other steps run.
 _ON_A_MAC = {"test": [Label("@platforms//os:macos")]}
 
-def mac_sh_test(name, **kwargs):
-    _mac_sh_test(name = name, exec_group_compatible_with = _ON_A_MAC, **kwargs)
+# The tag of the targets that need a Mac, by which a build on another machine
+# leaves them out.
+_MAC_BUILD = "mac-build"
+
+def mac_build_test(name, tags = [], **kwargs):
+    """build_test over targets built for the Mac, tagged `mac-build`.
+
+    Args:
+        name: the test's name.
+        tags: the test's other tags.
+        **kwargs: build_test's other attributes.
+    """
+    _mac_build_test(name = name, tags = tags + [_MAC_BUILD], **kwargs)
+
+def mac_sh_test(name, tags = [], **kwargs):
+    """sh_test built for the Mac and run on a Mac, tagged `mac-build`.
+
+    Args:
+        name: the test's name.
+        tags: the test's other tags.
+        **kwargs: sh_test's other attributes.
+    """
+    _mac_sh_test(
+        name = name,
+        tags = tags + [_MAC_BUILD],
+        exec_group_compatible_with = _ON_A_MAC,
+        **kwargs
+    )

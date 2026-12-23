@@ -1,0 +1,82 @@
+# The settings of every build of coven: those of the Macs that share NativeLink
+# (.bazelrc) and of a machine without it (standalone.bazelrc) both import them.
+
+# No bazel-* links in the checkout.
+common --experimental_convenience_symlinks=ignore
+
+# Actions see a fixed PATH and no other variable of the caller's shell, so
+# their keys are the same in every folder and on every machine.
+build --incompatible_strict_action_env
+build --macos_cpus=arm64
+# bae's deployment target, which bae's bazel/shared.bazelrc sets, so the C that coven's
+# dependencies compile (aws-lc-sys, libsqlite3-sys, ring, zstd-sys) is the
+# same action in both repos.
+build --macos_minimum_os=15.0
+build --host_macos_minimum_os=15.0
+build --compilation_mode=dbg
+
+# Build tools compile in one exec configuration. Without this, Bazel keeps each
+# build setting, such as //bazel/config:bridge, in the exec configuration, and
+# builds the tools and their crates once under `box` and once under the Mac
+# build checks (bazel/mac.bzl). rules_rust's settings are universal, so the exec
+# configuration keeps those.
+build --incompatible_exclude_starlark_flags_from_exec_config
+
+# As bae's settings (bazel/shared.bazelrc): no debugging information in any
+# crate, and every third-party crate at opt-level 3 with debug assertions on.
+# The prefix covers each crate universe, whose repository names all start with
+# `crates`. Without the debugging information, a panic message still gives its
+# file and line, and a backtrace still names its functions, with no file and
+# line for its frames. To debug with line tables, pass
+# --@rules_rust//rust/settings:extra_rustc_flag=-Cdebuginfo=line-tables-only:
+# a later flag wins.
+build --@rules_rust//rust/settings:extra_rustc_flag=-Cdebuginfo=0
+build --@rules_rust//rust/settings:per_crate_rustc_flag=external/rules_rust++crate+crates@-Copt-level=3
+build --@rules_rust//rust/settings:per_crate_rustc_flag=external/rules_rust++crate+crates@-Cdebug-assertions=on
+# Cargo.toml's profile.test for the workspace's own crates: opt-level 1 and
+# debug assertions on.
+build --@rules_rust//rust/settings:per_crate_rustc_flag=crates/@-Copt-level=1
+build --@rules_rust//rust/settings:per_crate_rustc_flag=crates/@-Cdebug-assertions=on
+build --@rules_rust//rust/settings:per_crate_rustc_flag=tools/@-Copt-level=1
+build --@rules_rust//rust/settings:per_crate_rustc_flag=tools/@-Cdebug-assertions=on
+build --@rules_rust//rust/settings:per_crate_rustc_flag=examples/@-Copt-level=1
+build --@rules_rust//rust/settings:per_crate_rustc_flag=examples/@-Cdebug-assertions=on
+
+test --test_output=errors
+
+# The checks (the check convention): clippy with
+# the typed lints over every Rust target, with clippy.toml and warnings denied,
+# rustfmt over every Rust target's sources, and the tests tagged `check`. The
+# lints read the bodies of the workspace's earlier crates from their metadata,
+# so each of those compiles writes every function's MIR there, as unoptimized
+# as the lints' own compiles leave it;
+# RUSTC_BOOTSTRAP opens that unstable option to the stable toolchain. Every
+# command takes these settings and the lints' own, not only the checks: a check
+# then shares its compiles with the tests, and a setting that differs from the
+# last command's would make Bazel analyze the whole build again.
+build:check --aspects=//tools/typed-lints:aspect.bzl%typed_lints_aspect
+build:check --output_groups=+clippy_checks
+build:check --aspects=@rules_rust//rust:defs.bzl%rustfmt_aspect
+build:check --output_groups=+rustfmt_checks
+build --@rules_rust//rust/settings:rustfmt.toml=//:rustfmt.toml
+build --@rules_rust//rust/settings:extra_rustc_env=RUSTC_BOOTSTRAP=1
+build --@rules_rust//rust/settings:per_crate_rustc_flag=crates/@-Zalways-encode-mir
+build --@rules_rust//rust/settings:per_crate_rustc_flag=crates/@-Zmir-opt-level=0
+build --@rules_rust//rust/settings:per_crate_rustc_flag=crates/@-Zmir-enable-passes=-CheckNull,-CheckAlignment
+build --@rules_rust//rust/settings:per_crate_rustc_flag=tools/@-Zalways-encode-mir
+build --@rules_rust//rust/settings:per_crate_rustc_flag=tools/@-Zmir-opt-level=0
+build --@rules_rust//rust/settings:per_crate_rustc_flag=tools/@-Zmir-enable-passes=-CheckNull,-CheckAlignment
+build --@rules_rust//rust/settings:per_crate_rustc_flag=examples/@-Zalways-encode-mir
+build --@rules_rust//rust/settings:per_crate_rustc_flag=examples/@-Zmir-opt-level=0
+build --@rules_rust//rust/settings:per_crate_rustc_flag=examples/@-Zmir-enable-passes=-CheckNull,-CheckAlignment
+build --@rules_rust//rust/settings:clippy.toml=//:clippy.toml
+build --@rules_rust//rust/settings:clippy_flag=-Dwarnings
+test:check --test_tag_filters=check
+
+# The timed scenarios (scripts/perf.sh) build as cargo's release profile does:
+# every crate at opt-level 3 with debug assertions off. A crate's later flag
+# wins, so these override the lines above.
+build:perf --compilation_mode=opt
+build:perf --@rules_rust//rust/settings:per_crate_rustc_flag=external/rules_rust++crate+crates@-Cdebug-assertions=off
+build:perf --@rules_rust//rust/settings:per_crate_rustc_flag=crates/@-Copt-level=3
+build:perf --@rules_rust//rust/settings:per_crate_rustc_flag=crates/@-Cdebug-assertions=off

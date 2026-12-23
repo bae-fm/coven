@@ -1,0 +1,36 @@
+# A build with no NativeLink and no build volume: Bazel runs every action on
+# the machine it runs on and keeps its files where it does by default. This
+# file replaces the workspace's .bazelrc:
+#
+#   bazel --noworkspace_rc --bazelrc=bazel/standalone.bazelrc test //crates/sqlive:unit_tests
+#
+# GitHub's checks build with it (.github/actions/setup-bazel).
+import %workspace%/bazel/shared.bazelrc
+
+# The tests' programs hold no debugging information, which would come from C
+# code and Rust's own library: each run keeps the programs in GitHub's cache.
+build --@rules_rust//rust/settings:extra_rustc_flag=-Cstrip=debuginfo
+
+# Lean reads each source through the links a sandbox makes, and refuses a file
+# whose own path is outside the package's folder in the sandbox.
+build --strategy=LeanCompile=local
+
+# On a Linux machine, the Linux crates and the compilers that run on Linux,
+# which the defaults take from a Mac.
+common --enable_platform_specific_config
+build:linux --//bazel/config:bridge=linux_x86_64
+build:linux --//bazel/config:rust_exec=linux
+
+# Clippy for Android, from a Linux machine whose ANDROID_NDK_HOME names an NDK.
+build:android --platforms=//bazel/platforms:android_arm64
+build:android --//bazel/config:bridge=android_arm64
+build:android --extra_toolchains=@androidndk//:all
+
+# A Windows machine. The tests read their files from folders, which Bazel makes
+# there only when told to. The errors of a C compile come after the path of each
+# header it read, which the default limit cuts off.
+build:windows --enable_runfiles
+build:windows --experimental_ui_max_stdouterr_bytes=16777216
+build:windows --platforms=//bazel/platforms:windows_x86_64
+build:windows --host_platform=//bazel/platforms:windows_x86_64
+build:windows --//bazel/config:bridge=windows_x86_64
