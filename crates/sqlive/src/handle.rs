@@ -128,12 +128,14 @@ impl Tracking {
 
 /// A subscription's tracking, and how many times it began or finished a
 /// run: a write judged against one count's reads can't stand for another's.
-/// Beside them, whether a write's mark counts it as owing a result, which
-/// changes under the same lock as the mark.
+/// Beside them, what changes under the same lock as a write's mark: whether
+/// that mark counts it as owing a result, and whether its live query has ended
+/// or dropped.
 struct Tracked {
     tracking: Tracking,
     epoch: u64,
     owing: Owing,
+    ended: bool,
 }
 
 impl Tracked {
@@ -250,8 +252,6 @@ struct SubscriptionState {
 
 impl Drop for SubscriptionState {
     fn drop(&mut self) {
-        // A dropped live query delivers nothing more.
-        lock_unpoisoned(&self.entry.tracked).owing.end();
         lock_unpoisoned(&self.refiling).dropped.insert(self.id);
     }
 }
@@ -284,6 +284,7 @@ impl CommitSubscription {
                     tracking: Tracking::Waiting(Arc::new(Vec::new())),
                     epoch: 0,
                     owing,
+                    ended: false,
                 }),
                 state: sender,
                 outside,
@@ -313,6 +314,11 @@ impl CommitSubscription {
         ReaderWaits::new(&self.shared.entry)
     }
 
+    /// The mark of this subscription's live query.
+    pub(crate) fn mark(&self) -> QueryMark {
+        QueryMark { entry: Arc::clone(&self.shared.entry) }
+    }
+
     /// The state now, without marking it seen.
     pub fn state(&self) -> CommitState {
         self.receiver.borrow().clone()
@@ -336,8 +342,8 @@ impl CommitSubscription {
         self.track(|tracked| {
             let previous = tracked.tracking.kept();
             tracked.set(Tracking::Reading { commits: Vec::new(), previous });
+            self.shared.entry.state.send_modify(|state| state.changed = false);
         });
-        self.shared.entry.state.send_modify(|state| state.changed = false);
     }
 
     /// Settle a run of the live query that returned. One that recorded no
@@ -367,12 +373,21 @@ impl CommitSubscription {
     /// unless a write marked the query again since the run began, it owes
     /// no result.
     pub(crate) fn delivered(&self, ended: bool) {
-        let mut tracked = lock_unpoisoned(&self.shared.entry.tracked);
         if ended {
-            tracked.owing.end();
-        } else if !self.shared.entry.marked() {
+            return self.end();
+        }
+        let mut tracked = lock_unpoisoned(&self.shared.entry.tracked);
+        if !self.shared.entry.marked() {
             tracked.owing.settle();
         }
+    }
+
+    /// The live query ended or dropped: it delivers nothing more, so it owes
+    /// no result and its mark reads unset.
+    pub(crate) fn end(&self) {
+        let mut tracked = lock_unpoisoned(&self.shared.entry.tracked);
+        tracked.ended = true;
+        tracked.owing.end();
     }
 
     /// Count the notices naming `table` that this subscription kept since
@@ -461,6 +476,25 @@ impl CommitSubscription {
             }
         }
         failure.map_or(Ok(()), Err)
+    }
+}
+
+/// Whether a commit has marked one live query to run again. The query's `mark`
+/// gives it: it needs no borrow of the query, and it doesn't keep the query's
+/// subscription open.
+#[derive(Clone)]
+pub struct QueryMark {
+    entry: Arc<Entry>,
+}
+
+impl QueryMark {
+    /// Whether a commit has changed what the query's last run read and no run
+    /// has begun since. False while a run reads, and once the query has ended
+    /// or dropped.
+    pub fn is_set(&self) -> bool {
+        // The lock a commit marks the query under.
+        let tracked = lock_unpoisoned(&self.entry.tracked);
+        !tracked.ended && self.entry.marked()
     }
 }
 

@@ -114,7 +114,7 @@ pub use sqlive::{
     set_temporary_directory, AnalysisLimit, AttemptCommits, AutoVacuum, CacheSize, CacheSpill,
     CheckpointMode, CommitScope, CompiledStatement, DatabaseChanges, IncrementalVacuum,
     JournalSizeLimit, LiveQuery, LiveQueryCause, LiveQueryClosed, LiveQueryRequests,
-    LiveQueryRevision, PageSize, ReaderWaits, ReconfigurableLiveQuery,
+    LiveQueryRevision, PageSize, QueryMark, ReaderWaits, ReconfigurableLiveQuery,
     ReconfigurableLiveQueryEvent, SchemaDiffers, SecureDelete, SqliteSettings,
     SqliteSettingsInEffect, TempStore, TemporaryDirectoryError, UndecodableFootprint,
     UnseenChanges, UnusableFingerprint, Values, WaitedCount, Waiting, WalAutocheckpoint,

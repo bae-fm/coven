@@ -4060,6 +4060,12 @@ let moved = handle
   ([sqlive section 3](../crates/sqlive/SPEC.md#3-live-queries)). The examples
   below call `next_blocking()` on a blocking
   thread for brevity; a program with no runtime calls it alone.
+- A write's call returns with its live queries marked, in release builds too,
+  and before their new results. A query the write changes is marked as the
+  write commits, or, when a run of it is reading then, as that read ends. A
+  program that answers only after the screens have the new rows, as a save in
+  Ana's app might, reads each query's `mark()` and waits for the runs
+  ([sqlive section 3](../crates/sqlive/SPEC.md#3-live-queries)).
 - A read fails with its closure's own error type, as a write does (E3), and
   a live query with the error type its caller names: Ana's music app's
   closures return its `LibraryError`, and its live query of albums, a
@@ -4524,9 +4530,9 @@ where
 
 /// `LiveQuery`, `ReconfigurableLiveQuery`, `LiveQueryRequests`,
 /// `LiveQueryRevision`, `LiveQueryClosed`, `ReconfigurableLiveQueryEvent`,
-/// `LiveQueryCause`, `ReaderWaits`, `Waiting`, `WaitedCount` and, with
-/// test-utils, `LiveQueryRuns` are sqlive's, which coven re-exports
-/// (sqlive's spec, section 3). A `LiveQuery<T, E>` that
+/// `LiveQueryCause`, `QueryMark`, `ReaderWaits`, `Waiting`, `WaitedCount`
+/// and, with test-utils, `LiveQueryRuns` are sqlive's, which coven
+/// re-exports (sqlive's spec, section 3). A `LiveQuery<T, E>` that
 /// coven returns fails with `E`, which its caller names.
 
 /// What a live query reads on each request (sealed): a compiled read
@@ -4648,7 +4654,8 @@ impl CovenHandle {
     /// marked to run again whose run has not yet returned its result
     /// (sqlive's spec, section 3). A write's call returns before its
     /// changes reach the live queries, so an app's test that waits until
-    /// every write has reached its screens waits until this is zero.
+    /// every write has reached its screens waits until this is zero. A
+    /// program that waits in a release build reads each query's `mark()`.
     ///
     /// This count includes a marked query that nobody asks for. An app that
     /// has to know which queries are about to run, and which wait for their

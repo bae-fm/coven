@@ -316,17 +316,32 @@ An async program awaits `changed` and runs `run_changed` on a blocking thread,
 which leaves no thread waiting when a write leaves the result equal. A program
 with no runtime calls `next_blocking` alone.
 
-A write marks the queries it changes as it commits, and each one runs again
-later, on the thread that asks for its result. So a write's call returns before
-its change reaches the program. A test that acts as a person does and then
-checks what the screen shows has to wait for those results. In debug builds,
+A write marks the queries it changes as it commits, in release builds too. It
+marks them before its call returns, except a query whose run is reading, which
+that run marks as its read ends (below). Each marked query runs again later, on
+the thread that asks for its result, so a write's call returns before its change
+reaches the program. A program that has to answer after the results, such as one
+whose save returns once its screens have the saved rows, reads each query's
+`mark()` and waits for the runs.
+
+A query's `mark` gives a `QueryMark`, which another thread can keep and clone,
+and which doesn't keep the query open. Its `is_set` answers whether a commit has
+changed what the query's last run read and no run has begun since. While a run
+reads, it answers false: the run judges a commit made meanwhile as its read
+ends, so when that commit changed what the run read, `is_set` answers true by
+the time `run_changed` returns. A new request sets no mark. Once the query has
+ended or the program drops it, `is_set` answers false.
+
+A test that acts as a person does and then checks what the screen shows has to
+wait for those results. In debug builds,
 `Handle::undelivered_live_queries` counts the live queries a write has marked
 whose run has not returned its result yet. A query counts from the mark until
 a run that began after it returns, even a run whose result equals the last
 and so delivers nothing. A write that commits while that run reads marks the query again, so
 it stays counted. A query counts no more once the program drops it or it ends.
 A write that changes nothing a query read never counts it, unless any commit
-runs that query again (below), and neither does a new request. A release build counts nothing.
+runs that query again (below), and neither does a new request. A release build
+counts nothing; its `QueryMark`s answer all the same.
 
 That count includes a marked query that nobody asks for, such as one whose
 program still shows the last result. A query's `waits` gives a `ReaderWaits`,
@@ -408,6 +423,10 @@ pub struct ReconfigurableLiveQuery<Q, T, E> { /* private fields */ }
 /// Shared access to replacing a live query's request.
 pub struct LiveQueryRequests<Q> { /* private fields */ }
 
+/// Whether a commit has marked one live query to run again.
+#[derive(Clone)]
+pub struct QueryMark { /* private fields */ }
+
 /// Where a program says that one live query's reader waits for it.
 pub struct ReaderWaits { /* private fields */ }
 
@@ -464,6 +483,8 @@ impl<T: Send + 'static, E: CarriesBug + Send + 'static> LiveQuery<T, E> {
     pub fn has_ended(&self) -> bool;
     /// Where the program says that the query's reader waits for it.
     pub fn waits(&self) -> ReaderWaits;
+    /// The query's mark, which answers without a borrow of the query.
+    pub fn mark(&self) -> QueryMark;
     /// Each value made into a `U`, which the query compares in its place, so
     /// a value that has no equality, such as a compiled read's rows, can
     /// become one that has.
@@ -474,9 +495,7 @@ impl<T: Send + 'static, E: CarriesBug + Send + 'static> LiveQuery<T, E> {
     /// How often this query has run so far, its processed form's runs too.
     #[cfg(feature = "test-utils")]
     pub fn runs(&self) -> LiveQueryRuns;
-    /// Whether a commit since this idle query's last result changes what it
-    /// reads, so asking for its next result runs it again. A commit marks the
-    /// queries it changes as it commits, so this answers with no waiting.
+    /// `mark().is_set()` of an idle query that has returned a result.
     #[cfg(feature = "test-utils")]
     pub fn is_marked_for_rerun(&self) -> bool;
 }
@@ -519,6 +538,8 @@ where
     pub fn requests(&self) -> LiveQueryRequests<Q>;
     /// As `LiveQuery::waits`.
     pub fn waits(&self) -> ReaderWaits;
+    /// As `LiveQuery::mark`.
+    pub fn mark(&self) -> QueryMark;
     #[cfg(feature = "test-utils")]
     pub fn runs(&self) -> LiveQueryRuns;
     #[cfg(feature = "test-utils")]
@@ -529,6 +550,13 @@ impl<Q: Clone + PartialEq> LiveQueryRequests<Q> {
     /// Replace the request, returning the revision whose result will answer
     /// it. Fails once the query is dropped.
     pub fn set(&self, request: Q) -> Result<LiveQueryRevision, LiveQueryClosed>;
+}
+
+impl QueryMark {
+    /// Whether a commit has changed what the query's last run read and no run
+    /// has begun since. False while a run reads, and once the query has ended
+    /// or dropped.
+    pub fn is_set(&self) -> bool;
 }
 
 impl ReaderWaits {

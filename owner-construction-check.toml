@@ -546,6 +546,9 @@ closed_session_types = [
 # that lasts while it waits (api.md E4).
 "sqlive::undelivered::ReaderWaits" = "sqlive::handle::CommitSubscription"
 "sqlive::undelivered::Waiting" = "sqlive::undelivered::ReaderWaits"
+# Whether a commit has marked a live query to run again, which an app asks from
+# a thread that doesn't hold the query (api.md E4).
+"sqlive::handle::QueryMark" = "sqlive::handle::CommitSubscription"
 # An app's request for idle passes at most its interval apart, held until it
 # drops (api.md E5, §13.2), and an owner's view of the shortest one held:
 # the sync loop's, and a waiting join's.

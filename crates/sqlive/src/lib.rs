@@ -71,7 +71,7 @@ pub use database::{Database, Options, Reader, SetupFn};
 pub use database_changes::{DatabaseChanges, UnseenChanges};
 pub use error::{EngineFailure, Error, RollbackJoin};
 pub use handle::{
-    AttemptCommits, CommitState, CommitSubscription, Handle, Judged, UnrecordedTables,
+    AttemptCommits, CommitState, CommitSubscription, Handle, Judged, QueryMark, UnrecordedTables,
 };
 pub use host_tables::{HostRows, HostTables};
 pub use live_query::{

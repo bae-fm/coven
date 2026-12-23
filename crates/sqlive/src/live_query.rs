@@ -1,6 +1,6 @@
 //! Request revisions and cancellation-safe, demand-driven live results.
 
-use crate::handle::{CommitSubscription, Failed, Handle, Stop};
+use crate::handle::{CommitSubscription, Failed, Handle, QueryMark, Stop};
 #[cfg(any(test, feature = "test-utils"))]
 use crate::live_query_runs::LiveQueryRuns;
 use crate::undelivered::ReaderWaits;
@@ -100,13 +100,16 @@ impl<Q: Clone + PartialEq> LiveQueryRequests<Q> {
 }
 
 // The subscription owns this guard; request handles do not prolong its life.
-struct QueryLifetime<Q>(Arc<RequestState<Q>>);
+// Its drop also ends the query's part in its commits: a `changed` future keeps
+// a clone of the commit subscription past the query.
+struct QueryLifetime<Q>(Arc<RequestState<Q>>, CommitSubscription);
 
 impl<Q> Drop for QueryLifetime<Q> {
     fn drop(&mut self) {
         let mut state = lock_unpoisoned(&self.0.requests);
         state.open = false;
         state.pending = None;
+        self.1.end();
     }
 }
 
@@ -147,15 +150,18 @@ where
         let commits = handle.subscribe_live_query();
         let failed = Handle::failed(failed);
         Self {
-            lifetime: QueryLifetime(Arc::new(RequestState {
-                requests: Mutex::new(Requests {
-                    open: true,
-                    latest: request.clone(),
-                    revision: LiveQueryRevision(0),
-                    pending: Some((request, LiveQueryRevision(0))),
+            lifetime: QueryLifetime(
+                Arc::new(RequestState {
+                    requests: Mutex::new(Requests {
+                        open: true,
+                        latest: request.clone(),
+                        revision: LiveQueryRevision(0),
+                        pending: Some((request, LiveQueryRevision(0))),
+                    }),
+                    changed: Notify::new(),
                 }),
-                changed: Notify::new(),
-            })),
+                commits.clone(),
+            ),
             run,
             failed,
             commits,
@@ -180,7 +186,7 @@ where
     #[cfg(any(test, feature = "test-utils"))]
     pub fn is_marked_for_rerun(&self) -> bool {
         assert!(self.current.is_some(), "probe requires a completed query");
-        self.commits.state().changed
+        self.mark().is_set()
     }
 
     /// Where a bug in a result nobody waits for any more goes (E15).
@@ -204,6 +210,12 @@ where
     /// (section 3).
     pub fn waits(&self) -> ReaderWaits {
         self.commits.waits()
+    }
+
+    /// A mark that another thread keeps, to ask whether a commit has marked
+    /// this query to run again, also while the query is borrowed (section 3).
+    pub fn mark(&self) -> QueryMark {
+        self.commits.mark()
     }
 
     /// Process each value, with the request its run answered, after the run
@@ -467,6 +479,12 @@ impl<T: Send + 'static, E: CarriesBug + Send + 'static> LiveQuery<T, E> {
     /// (section 3).
     pub fn waits(&self) -> ReaderWaits {
         self.inner.waits()
+    }
+
+    /// A mark that another thread keeps, to ask whether a commit has marked
+    /// this query to run again, also while the query is borrowed (section 3).
+    pub fn mark(&self) -> QueryMark {
+        self.inner.mark()
     }
 
     /// Where a bug in a result nobody waits for any more goes (E15).
