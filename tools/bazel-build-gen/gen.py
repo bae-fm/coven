@@ -655,12 +655,16 @@ def universe_tables(per_config, universe, exec_dependencies):
 
     crate_universe gives a build script the features and build dependencies of
     its crate on the triple that compiles the script, which is the platform the
-    compile runs on. A crate with a build script is listed under each exec
-    triple that is none of the universe's targets too, with the features it has
-    on the targets: there the script would otherwise have none."""
+    compile runs on. A crate with a build script is listed too, with the
+    features it has on the targets, under the host's and each exec triple that
+    no target of the universe builds it for: there the script would otherwise
+    have none."""
     readers = universe_readers(universe)
     targets = {t for c in readers for t in c.triples}
-    exec_only = [t for t in [HOST, *S.EXEC_TRIPLES] if t not in targets]
+    built_for = {}
+    for config in readers:
+        for triple, _, resolution in per_config[config.name]:
+            built_for.setdefault(triple, set()).update(p for p, host in resolution.units if not host)
     host_triples = [HOST, *(t for t in S.EXEC_TRIPLES if universe == DEV.universe or t not in targets)]
     tables = {}
     for config in [*CONFIGS, *S.VARIANTS]:
@@ -674,7 +678,8 @@ def universe_tables(per_config, universe, exec_dependencies):
                 if host:
                     table_triples = host_triples
                 elif has_build_script(package_id):
-                    table_triples = [triple, *exec_only]
+                    compiles = [t for t in [HOST, *S.EXEC_TRIPLES] if package_id not in built_for.get(t, ())]
+                    table_triples = [triple, *compiles]
                 else:
                     table_triples = [triple]
                 for table_triple in table_triples:

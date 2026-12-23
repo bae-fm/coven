@@ -220,6 +220,49 @@ class BuildToolDependenciesTest(unittest.TestCase):
             self.assertIn("fingerprint-0_1_0", dependencies)
             self.assertEqual(dependencies["fingerprint-0_1_0"]["features"], ["identifiers"])
 
+    def test_shared_universe_lists_a_build_script_under_each_triple_that_compiles_it(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            directory = Path(temporary)
+            workspace = directory / "workspace"
+            systems = {"macos": "aarch64-apple-darwin", "linux": LINUX}
+            for system in systems:
+                write_crate(directory / f"on-{system}", f"on-{system}", "\n[features]\nwindows = []\n")
+                (directory / f"on-{system}/build.rs").write_text("fn main() {}\n")
+            write_crate(
+                workspace / "member",
+                "member",
+                "".join(
+                    f"\n[target.'cfg(target_os = \"{system}\")'.dependencies]\n"
+                    f'on-{system} = {{ version = "0.1.0", features = ["windows"] }}\n'
+                    for system in systems
+                ),
+            )
+            (workspace / "Cargo.toml").write_text(
+                '[workspace]\nmembers = ["member"]\nresolver = "2"\n\n[patch.crates-io]\n'
+                + "".join(
+                    f'on-{system} = {{ path = {json.dumps(str(directory / f"on-{system}"))} }}\n'
+                    for system in systems
+                )
+            )
+            (workspace / "bazel").mkdir()
+            (workspace / "bazel/build_gen_config.py").write_text(
+                'CONFIGS = [\n'
+                '    Config("dev", [HOST], ["--workspace"], universe_folder="bazel/crates"),\n'
+                f'    Config("linux", ["{LINUX}"], ["--workspace"], tests=True),\n'
+                ']\n'
+                f'EXEC_TRIPLES = ["{LINUX}"]\n'
+                'PACKAGE_LIST = False\n'
+            )
+            env = dict(os.environ, CARGO=CARGO, RUSTC=RUSTC, CARGO_HOME=str(directory / "cargo"))
+            subprocess.run([CARGO, "generate-lockfile", "--offline"], cwd=workspace, env=env, check=True)
+            subprocess.run([sys.executable, str(GENERATOR), "--root", str(workspace)], env=env, check=True)
+
+            manifest = tomllib.loads((workspace / "bazel/crates/Cargo.toml").read_text())
+            for triple in systems.values():
+                dependencies = manifest["target"][triple]["dependencies"]
+                for system in systems:
+                    self.assertEqual(dependencies[f"on-{system}-0_1_0"]["features"], ["windows"])
+
 
 class MemberCompileTest(unittest.TestCase):
     def generate(self, config, build_script=False):
