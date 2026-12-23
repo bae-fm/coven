@@ -1,0 +1,168 @@
+diff --git a/cargo/private/cargo_build_script.bzl b/cargo/private/cargo_build_script.bzl
+--- a/cargo/private/cargo_build_script.bzl
++++ b/cargo/private/cargo_build_script.bzl
+@@ -748,6 +748,22 @@
+         use_default_shell_env = use_default_shell_env,
+     )
+ 
++    # The script reads the source files of its own package, and so may a
++    # compile of the package's crates. A dependent's compile or link gets only
++    # the other data, such as another repository's libraries, and the
++    # libraries that the package ships, such as Windows import libraries,
++    # which a link reads.
++    package_data = []
++    other_data = []
++    for file in depset(transitive = script_data).to_list():
++        if (file.is_source and
++            file.extension not in ["a", "dll", "dylib", "lib", "so", "tbd"] and
++            file.owner.package == ctx.label.package and
++            file.owner.workspace_name == ctx.label.workspace_name):
++            package_data.append(file)
++        else:
++            other_data.append(file)
++
+     return [
+         # Although this isn't used anywhere, without this, `bazel build`'ing
+         # the cargo_build_script label won't actually run the build script
+@@ -762,7 +778,8 @@
+             link_search_paths = link_search_paths,
+             cdylib_link_flags = cdylib_link_flags,
+             bin_link_flags = bin_link_flags,
+-            compile_data = depset([runfiles_dir] + extra_output, transitive = script_data),
++            compile_data = depset([runfiles_dir] + extra_output + other_data),
++            package_data = depset(package_data),
+         ),
+         OutputGroupInfo(
+             **output_groups
+diff --git a/rust/private/clippy.bzl b/rust/private/clippy.bzl
+--- a/rust/private/clippy.bzl
++++ b/rust/private/clippy.bzl
+@@ -162,6 +162,8 @@
+         dep_info,
+         build_info,
+         lint_files,
++        # Clippy does not link.
++        links = False,
+     )
+ 
+     if clippy_diagnostics_file:
+diff --git a/rust/private/providers.bzl b/rust/private/providers.bzl
+--- a/rust/private/providers.bzl
++++ b/rust/private/providers.bzl
+@@ -83,12 +83,13 @@
+     fields = {
+         "bin_link_flags": "Optional[File]: file of binary-scoped `BIN=-Clink-arg=FLAG` records in emission order. Empty BIN applies to all binaries; otherwise matched exactly against `cargo_bin_name`.",
+         "cdylib_link_flags": "Optional[File]: file of `-Clink-arg`s to pass to rustc only when the crate is built as a cdylib (`cargo::rustc-cdylib-link-arg`); propagated transitively to cdylibs.",
+-        "compile_data": "Depset[File]: Compile data provided by the build script that was not copied into `out_dir`.",
++        "compile_data": "Depset[File]: Compile data provided by the build script that was not copied into `out_dir`. A dependent's compile or link may read it.",
+         "dep_env": "Optional[File]: extra build script environment variables to be set to direct dependencies.",
+         "flags": "Optional[File]: file containing additional flags to pass to rustc",
+         "link_search_paths": "Optional[File]: file containing search paths to pass to rustc and linker",
+         "linker_flags": "Optional[File]: file containing flags to pass to the linker invoked by rustc or cc_common.link",
+         "out_dir": "Optional[File]: directory containing the result of a build script",
++        "package_data": "Optional[Depset[File]]: The build script's data that is source files of its own package, libraries excepted. Only a compile of a crate that depends on the script directly reads it.",
+         "rustc_env": "Optional[File]: file containing additional environment variables to set for rustc.",
+     },
+ )
+diff --git a/rust/private/rustc.bzl b/rust/private/rustc.bzl
+--- a/rust/private/rustc.bzl
++++ b/rust/private/rustc.bzl
+@@ -748,7 +748,8 @@
+         force_depend_on_objects = False,
+         experimental_use_cc_common_link = False,
+         include_linker_inputs = False,
+-        include_link_flags = True):
++        include_link_flags = True,
++        links = None):
+     """Gather's the inputs and required input information for a rustc action
+ 
+     Args:
+@@ -772,6 +773,7 @@
+             rust binaries.
+         include_linker_inputs (bool, optional): Whether to include linker inputs in transitive dependencies.
+         include_link_flags (bool, optional): Whether to include flags like `-l` that instruct the linker to search for a library.
++        links (bool, optional): Whether the action links. An action that does not link gets neither the C toolchain's linker files and runtime libraries nor the transitive build scripts' out dirs and compile data, which only a link reads. Defaults to true unless the crate type is lib or rlib and `include_linker_inputs` is false.
+ 
+     Returns:
+         tuple: A tuple: A tuple of the following items:
+@@ -784,6 +786,8 @@
+             - (dict[String, File]): Ambiguous libs, see `_disambiguate_libs`.
+     """
+     linker_script = getattr(file, "linker_script", None)
++    if links == None:
++        links = crate_info.type not in ("lib", "rlib") or include_linker_inputs
+ 
+     # TODO: As of writing this comment Bazel used Java CcToolchainInfo.
+     # However there is ongoing work to rewrite provider in Starlark.
+@@ -864,8 +868,8 @@
+             transitive_crate_outputs,
+             crate_info.compile_data,
+             dep_info.transitive_proc_macro_data,
+-            toolchain.all_files,
+-        ] + ([] if experimental_use_cc_common_link else [
++            toolchain.all_files if links else getattr(toolchain, "rust_files", toolchain.all_files),
++        ] + ([] if experimental_use_cc_common_link or not links else [
+             runtime_libs,
+             linker_depset,
+         ]),
+@@ -917,6 +921,7 @@
+         is_test = crate_info.is_test,
+         include_link_flags = include_link_flags,
+         include_transitive_data = not toolchain._incompatible_do_not_include_transitive_data_in_compile_inputs,
++        links = links,
+     )
+ 
+     # TODO(parkmycar): Cleanup the handling of lint_files here.
+@@ -2719,7 +2724,8 @@
+         crate_type,
+         is_test = False,
+         include_link_flags = True,
+-        include_transitive_data = False):
++        include_transitive_data = False,
++        links = True):
+     """Gathers the outputs from a target's `cargo_build_script` action.
+ 
+     Args:
+@@ -2729,6 +2735,7 @@
+         is_test (bool): Whether the consumer is a test harness.
+         include_link_flags (bool, optional): Whether to include flags like `-l` that instruct the linker to search for a library.
+         include_transitive_data (bool, optional): Whether to include transitive data dependencies in compile inputs.
++        links (bool, optional): Whether the action links. Only a link reads the transitive dependencies' build script out dirs and compile data.
+ 
+     Returns:
+         tuple: A tuple: A tuple of the following items:
+@@ -2770,10 +2777,13 @@
+             direct_inputs.append(build_info.bin_link_flags)
+ 
+         transitive_inputs.append(build_info.compile_data)
++        package_data = getattr(build_info, "package_data", None)
++        if package_data:
++            transitive_inputs.append(package_data)
+ 
+     # We include transitive dep build_infos because cargo build scripts may generate files which get linked into the final binary.
+-    # This should probably only actually be exposed to actions which link.
+-    for dep_build_info in dep_info.transitive_build_infos.to_list():
++    # Only actions which link read them.
++    for dep_build_info in (dep_info.transitive_build_infos.to_list() if links else []):
+         if dep_build_info.out_dir:
+             direct_inputs.append(dep_build_info.out_dir)
+         transitive_inputs.append(dep_build_info.compile_data)
+diff --git a/rust/private/toolchain.bzl b/rust/private/toolchain.bzl
+--- a/rust/private/toolchain.bzl
++++ b/rust/private/toolchain.bzl
+@@ -594,8 +594,15 @@
+     # values (e.g. unset, or channel labels like "nightly" without a version).
+     version_semver = semver(ctx.attr.version) if _is_semver_string(ctx.attr.version) else None
+ 
++    # The files of a compile that does not link: the C toolchain's files are
++    # for the tools that a link runs.
++    rust_files_depsets = [sysroot.all_files]
++    if ctx.file.dlltool:
++        rust_files_depsets.append(depset([ctx.file.dlltool]))
++
+     toolchain = platform_common.ToolchainInfo(
+         all_files = depset(transitive = all_files_depsets),
++        rust_files = depset(transitive = rust_files_depsets),
+         binary_ext = ctx.attr.binary_ext,
+         cargo = sysroot.cargo,
+         channel = ctx.attr.channel,

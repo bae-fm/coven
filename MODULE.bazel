@@ -115,7 +115,12 @@ register_toolchains(
 )
 
 # The root build compiles Rust and links C in separate execution groups, and
-# gives a build script data that no compile gets (script_only_data).
+# gives a build script data that no compile gets (script_only_data). A compile
+# that does not link gets neither the C toolchain's linker files nor the
+# transitive build scripts' out dirs and data. The source files of a build
+# script's own package, which is the whole source of a crate_universe crate,
+# reach only a compile of a crate that depends on the script directly, except
+# the libraries among them, which a link reads.
 # A workspace that imports coven selects its own rules_rust override.
 single_version_override(
     module_name = "rules_rust",
@@ -123,6 +128,7 @@ single_version_override(
     patches = [
         "//bazel:rules_rust-exec-groups.patch",
         "//bazel:rules_rust-build-script-only-data.patch",
+        "//bazel:rules_rust-compiles-stage-what-they-read.patch",
     ],
 )
 
