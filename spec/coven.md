@@ -10718,14 +10718,18 @@ process: whether storage is set up there, with the location and its labels
 sync. Opening puts the location before the handle exists, so the state is ready
 the moment the store opens and no app shows a placeholder. The loop records the
 rest in the step that changes it: that the pass moved a slot, as it first does,
-and how the pass ended, as it ends, the database's fact first, so a screen never
-shows the pass's move gone before it shows how the pass ended. A failure keeps
-its error as text, which names every cause, so the state still says why after
-the process that recorded it has ended. If the database's row can't be written,
-the store's handle fails, as it does when a pending record can't be saved
-(below). Every handle reads the row, and each shows the sync it runs: a
-read-only handle runs none, so it shows sync not running and nothing moving,
-with the location its own open read and the last pass that the writer recorded.
+and how the pass ended, as it ends. A step that changes both kinds of fact
+changes them in one commit. Say Ben's pass sends his note and ends synced at
+10:05. If the last synced time were committed first and the move cleared after
+it, his screen could show syncing, sending, beside 10:05, for a pass that had
+ended. In one commit, the screen shows synced with the new time, or neither. A
+failure keeps its error as text, which names every cause, so the state still
+says why after the process that recorded it has ended. If the database's row
+can't be written, the store's handle fails, as it does when a pending record
+can't be saved (below). Every handle reads the row, and each shows the sync it
+runs: a read-only handle runs none, so it shows sync not running and nothing
+moving, with the location its own open read and the last pass that the writer
+recorded.
 The same holds for `coven_retry_effect`, what the person's retry would do
 (§6.7). A store that isn't open is read under its writer lock instead, which
 shows that no handle runs its sync. Ana's laptop lists the Household store

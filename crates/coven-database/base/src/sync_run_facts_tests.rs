@@ -16,8 +16,8 @@ fn the_committed_state_is_the_stored_one() {
     // A microsecond past the millisecond: Windows keeps SystemTime in 100ns
     // steps, so a nanosecond past it would be dropped before coven saw it.
     let until = SystemTime::UNIX_EPOCH + Duration::from_micros(1_700_000_000_000_001);
-    let committed = facts.change_retry(|_| syncing(until)).unwrap();
+    let committed = facts.change(|run| run.change_retry(|_| syncing(until))).unwrap();
     let stored = SystemTime::UNIX_EPOCH + Duration::from_millis(1_700_000_000_001);
     assert_eq!(committed, syncing(stored));
-    assert_eq!(facts.change_retry(|state| state).unwrap(), committed);
+    assert_eq!(facts.change(|run| run.change_retry(|state| state)).unwrap(), committed);
 }

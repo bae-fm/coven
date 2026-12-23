@@ -437,6 +437,17 @@ pub fn state_transaction<T>(
     result.map_err(|error| pending_failure(sql, error))
 }
 
+/// Run `run` in a transaction as `state_transaction` does, and change rows of
+/// the store's tables in memory with `edit` in its commit.
+pub fn state_transaction_with_host_rows<T>(
+    sql: &mut StoreSql,
+    run: impl FnOnce(&StoreSql) -> Result<T, DbError>,
+    edit: impl FnOnce(&mut sqlive::HostRows<'_>),
+) -> Result<T, DbError> {
+    let result = sql.transaction_with_host_rows(run, edit);
+    result.map_err(|error| pending_failure(sql, error))
+}
+
 /// Fail the handle `sql` serves when saving pending state failed, so every
 /// later call reports it.
 pub fn pending_failure(sql: &StoreSql, error: DbError) -> DbError {

@@ -21,9 +21,10 @@
 //! it and the new one, so a clock set back moves nothing. Once a halt holds,
 //! no pass writes the row: the halt's failure stands.
 //!
-//! Each fact is written in the step that changes it, the database's first
-//! and then the process's, so a live query that runs between them sees the
-//! pass's end before it sees that nothing moves.
+//! Each fact is written in the step that changes it. A step that changes both
+//! kinds, as a pass's end does, changes them in one commit
+//! (`sync_run_facts::change_with`), so no read sees how the pass ended while
+//! the pass still moves.
 
 use crate::sqlite::StoreSql;
 use crate::DbError;

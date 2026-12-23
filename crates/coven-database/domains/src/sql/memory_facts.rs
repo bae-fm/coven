@@ -17,9 +17,11 @@ use crate::files::folder_copies::{
 };
 use coven_database_base::app_host_tables::{AppHostTables, HostTableRows};
 use coven_database_base::network_facts::NetworkFacts;
+use coven_database_base::sqlite::StoreSql;
 use coven_database_base::store_failure::StoreHandle;
-use coven_database_base::sync_run_facts::SyncRunFacts;
+use coven_database_base::sync_run_facts::{self, SyncRun, SyncRunFacts};
 use coven_database_base::transfers_in_flight::TransfersInFlight;
+use coven_database_base::DbError;
 use sqlive::{HostTables, Setup};
 use std::collections::BTreeMap;
 
@@ -103,37 +105,10 @@ impl ProcessFacts {
         self.network.set(network);
     }
 
-    /// Whether a location is recorded and its credentials held, with the
-    /// location and its labels, is now `location`.
-    pub fn record_location(
-        &self,
-        location: coven_database_base::RecordedLocation<coven_database_base::StoredLocation>,
-    ) {
-        self.sync_run.record_location(location);
-    }
-
-    /// The running pass moved `moved` last, unless a halt holds.
-    pub fn record_moved(&self, moved: coven_database_base::PassMove) {
-        self.sync_run.record_moved(moved);
-    }
-
-    /// No pass moves.
-    pub fn pass_ended(&self) {
-        self.sync_run.pass_ended();
-    }
-
-    /// A store-wide worker's panic halted sync until the store reopens.
-    pub fn halt(&self) {
-        self.sync_run.halt();
-    }
-
-    /// Change what decides the person's retry, as
-    /// `SyncRunFacts::change_retry` does.
-    pub fn change_retry(
-        &self,
-        change: impl FnOnce(coven_database_base::RetryState) -> coven_database_base::RetryState,
-    ) -> Result<coven_database_base::RetryState, coven_database_base::DbError> {
-        self.sync_run.change_retry(change)
+    /// Change the facts of the sync this process runs with `change`, which
+    /// returns what to give the caller.
+    pub fn change_sync_run<R>(&self, change: impl FnOnce(&mut SyncRun) -> R) -> R {
+        self.sync_run.change(change)
     }
 
     /// Change the rows of the app's host tables with `edit`, all at once, as
@@ -149,6 +124,18 @@ impl ProcessFacts {
     ) -> sqlive::rusqlite::Result<()> {
         setup.host_tables(&self.tables)
     }
+}
+
+/// Change the sync `facts`' process runs with `change`, in the commit of the
+/// transaction on `writer` that `save` writes, as `sync_run_facts::change_with`
+/// does.
+pub fn change_sync_run_with<R>(
+    writer: &mut StoreSql,
+    facts: &ProcessFacts,
+    save: impl FnOnce(&StoreSql) -> Result<(), DbError>,
+    change: impl FnOnce(&mut SyncRun) -> Result<R, DbError>,
+) -> Result<R, DbError> {
+    sync_run_facts::change_with(writer, &facts.sync_run, save, change)
 }
 
 #[cfg(test)]

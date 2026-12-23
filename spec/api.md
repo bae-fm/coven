@@ -5508,12 +5508,12 @@ loop {
   the answer. The loop, or the attempt to connect, that ends on a failure of
   its own or a panic, in a pass or outside one, records the failure as the
   last pass and that nothing moves, so the state shows it, never syncing.
-  Each step records the database's fact first and then the handle's, so a
-  screen never shows the pass's move gone before it shows how the pass
-  ended. A database fact that can't be written fails the handle, as a
-  pending record does (below), and the loop ends. Each error is kept as its
-  text, with its typed category beside it (`StatusFailure`), so a state read
-  after its process ended still says why.
+  A step that changes both kinds of fact, as a pass's end does, changes them
+  in one commit, so a screen never shows a new last synced time beside the
+  move of the pass that ended. A database fact that can't be written fails
+  the handle, as a pending record does (below), and the loop ends. Each
+  error is kept as its text, with its typed category beside it
+  (`StatusFailure`), so a state read after its process ended still says why.
 - Every handle reads the row, and `coven_retry_effect`'s, directly, through
   the app's own view or through `coven_sync_state`, and each shows the sync
   its own process runs. A read-only handle runs none, so it shows sync not

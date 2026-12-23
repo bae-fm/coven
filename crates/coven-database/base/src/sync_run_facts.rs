@@ -16,6 +16,7 @@
 
 use crate::internal_schema::retry_effect::StoredCooldown;
 use crate::internal_schema::sync_status::columns;
+use crate::sqlite::StoreSql;
 use crate::{DbError, PassMove, RecordedLocation, RetryState, RetrySync, StoredLocation};
 use coven_foundation::locks::lock_unpoisoned;
 use sqlive::{HostTables, SqlValue};
@@ -111,6 +112,54 @@ impl SyncRun {
         };
         RetryState { sync, held: self.held }
     }
+
+    /// Whether a location is recorded and its credentials held, with the
+    /// location and its labels, is now `location`.
+    pub fn record_location(&mut self, location: RecordedLocation<StoredLocation>) {
+        self.location = location;
+    }
+
+    /// The running pass moved `moved` last. Once a halt holds, it changes
+    /// nothing: the halt's failure stands.
+    pub fn record_moved(&mut self, moved: PassMove) {
+        if !matches!(self.pass, Pass::Halted) {
+            self.pass = Pass::Moved(moved);
+        }
+    }
+
+    /// No pass moves: the running one ended, or sync failed outside one.
+    /// After a halt, the halt stands.
+    pub fn pass_ended(&mut self) {
+        if !matches!(self.pass, Pass::Halted) {
+            self.pass = Pass::Idle;
+        }
+    }
+
+    /// A store-wide worker's panic halted sync until the store reopens, and
+    /// nothing moves.
+    pub fn halt(&mut self) {
+        self.pass = Pass::Halted;
+    }
+
+    /// Change what decides the person's retry with `change`, which gets the
+    /// state as the row holds it, and return the state as the row then holds
+    /// it, its cooldown's end rounded up to the millisecond, so a decision
+    /// made from the returned state is the one the row shows. A cooldown's end
+    /// the row can't hold fails as an invariant and leaves the row as it was.
+    pub fn change_retry(
+        &mut self,
+        change: impl FnOnce(RetryState) -> RetryState,
+    ) -> Result<RetryState, DbError> {
+        let state = change(self.retry());
+        self.planning = match state.sync {
+            RetrySync::Stopped => Planning::Stopped,
+            RetrySync::Started { cooling_until } => Planning::Started {
+                cooling_until: cooling_until.map(StoredCooldown::of).transpose()?,
+            },
+        };
+        self.held = state.held;
+        Ok(self.retry())
+    }
 }
 
 impl SyncRunFacts {
@@ -135,60 +184,26 @@ impl SyncRunFacts {
         self.shared.tables.change(|rows| rows.put(TABLE, run.row()));
         result
     }
+}
 
-    /// Whether a location is recorded and its credentials held, with the
-    /// location and its labels, is now `location`.
-    pub fn record_location(&self, location: RecordedLocation<StoredLocation>) {
-        self.change(|run| run.location = location);
-    }
-
-    /// The running pass moved `moved` last. Once a halt holds, it changes
-    /// nothing: the halt's failure stands.
-    pub fn record_moved(&self, moved: PassMove) {
-        self.change(|run| {
-            if !matches!(run.pass, Pass::Halted) {
-                run.pass = Pass::Moved(moved);
-            }
-        });
-    }
-
-    /// No pass moves: the running one ended, or sync failed outside one.
-    /// After a halt, the halt stands.
-    pub fn pass_ended(&self) {
-        self.change(|run| {
-            if !matches!(run.pass, Pass::Halted) {
-                run.pass = Pass::Idle;
-            }
-        });
-    }
-
-    /// A store-wide worker's panic halted sync until the store reopens, and
-    /// nothing moves.
-    pub fn halt(&self) {
-        self.change(|run| run.pass = Pass::Halted);
-    }
-
-    /// Change what decides the person's retry with `change`, which gets the
-    /// state as the row holds it, and return the state as the row then holds
-    /// it, its cooldown's end rounded up to the millisecond, so a decision
-    /// made from the returned state is the one the row shows. A cooldown's end
-    /// the row can't hold fails as an invariant and leaves the row as it was.
-    pub fn change_retry(
-        &self,
-        change: impl FnOnce(RetryState) -> RetryState,
-    ) -> Result<RetryState, DbError> {
-        self.change(|run| {
-            let state = change(run.retry());
-            run.planning = match state.sync {
-                RetrySync::Stopped => Planning::Stopped,
-                RetrySync::Started { cooling_until } => Planning::Started {
-                    cooling_until: cooling_until.map(StoredCooldown::of).transpose()?,
-                },
-            };
-            run.held = state.held;
-            Ok(run.retry())
-        })
-    }
+/// Change the row of `facts` with `change` in the commit of the transaction
+/// on `writer` that `save` writes, so every read sees both or neither. When
+/// `change` or the transaction fails, both stay as they were.
+pub fn change_with<R>(
+    writer: &mut StoreSql,
+    facts: &SyncRunFacts,
+    save: impl FnOnce(&StoreSql) -> Result<(), DbError>,
+    change: impl FnOnce(&mut SyncRun) -> Result<R, DbError>,
+) -> Result<R, DbError> {
+    let mut run = lock_unpoisoned(&facts.shared.run);
+    let mut changed = run.clone();
+    let result = change(&mut changed)?;
+    let row = changed.row();
+    crate::pending::state_transaction_with_host_rows(writer, save, |rows| {
+        rows.put(TABLE, row);
+    })?;
+    *run = changed;
+    Ok(result)
 }
 
 #[cfg(test)]

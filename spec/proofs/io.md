@@ -387,10 +387,11 @@ pause, which hold trailing uploads only; `metered_holds` and
 `every_phase` that each phase and each wait is reached by a run of the
 model's events.
 
-The model takes the facts as given: that the loop records how each pass
-ended and what it moved, that a loop or attempt ending outside a
-pass's end records its failure and that nothing moves, that opening records whether storage is
-set up, and that the live query reads them together in one transaction.
+The model takes the facts as given: that the loop records what each pass
+moved, and in one commit how it ended and that it moves no more, that a loop
+or attempt ending outside a pass's end records its failure and that nothing
+moves, that opening records whether storage is set up, and that the live query
+reads them together in one transaction.
 The `sync_state` case of `ioRunner` takes a set of facts as JSON and
 answers the state's name, for waiting to sync its wait, and for syncing its
 activity; the

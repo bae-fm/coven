@@ -389,15 +389,23 @@ impl StoreDatabase {
     ) -> Result<(), DbError> {
         self.call(move |inner| {
             inner.access.with_writer(|writer, _| {
-                if let Some(finished) = finished {
-                    coven_database_base::pending::state_transaction(writer, |db| {
+                let Some(finished) = finished else {
+                    inner.facts.change_sync_run(|run| run.record_location(location));
+                    return Ok(());
+                };
+                coven_database_domains::sql::memory_facts::change_sync_run_with(
+                    writer,
+                    &inner.facts,
+                    |db| {
                         coven_database_base::internal_schema::sync_status::save_finished(
                             db, finished,
                         )
-                    })?;
-                }
-                inner.facts.record_location(location);
-                Ok(())
+                    },
+                    |run| {
+                        run.record_location(location);
+                        Ok(())
+                    },
+                )
             })
         })
         .await
@@ -409,7 +417,7 @@ impl StoreDatabase {
     pub async fn record_moved(&self, moved: coven_database_base::PassMove) -> Result<(), DbError> {
         self.call(move |inner| {
             inner.access.with_writer(|_, _| {
-                inner.facts.record_moved(moved);
+                inner.facts.change_sync_run(|run| run.record_moved(moved));
                 Ok(())
             })
         })
@@ -425,7 +433,7 @@ impl StoreDatabase {
             move |db| {
                 coven_database_base::internal_schema::sync_status::save_last_pass(db, &last_pass)
             },
-            coven_database_domains::sql::memory_facts::ProcessFacts::pass_ended,
+            coven_database_base::sync_run_facts::SyncRun::pass_ended,
         )
         .await
     }
@@ -437,7 +445,7 @@ impl StoreDatabase {
     pub async fn record_halt(&self, last_pass: Vec<u8>) -> Result<(), DbError> {
         self.save_sync_status(
             move |db| coven_database_base::internal_schema::sync_status::save_halt(db, &last_pass),
-            coven_database_domains::sql::memory_facts::ProcessFacts::halt,
+            coven_database_base::sync_run_facts::SyncRun::halt,
         )
         .await
     }
@@ -457,24 +465,30 @@ impl StoreDatabase {
                     db, &last_pass, finished,
                 )
             },
-            coven_database_domains::sql::memory_facts::ProcessFacts::pass_ended,
+            coven_database_base::sync_run_facts::SyncRun::pass_ended,
         )
         .await
     }
 
     /// Write the sync status's facts that outlast the process with `save`,
-    /// then those of the sync this process runs with `run`, in one step on
-    /// the writer: no other status write comes between them.
+    /// and change those of the sync this process runs with `run`, in one
+    /// commit: no read sees one without the other.
     async fn save_sync_status(
         &self,
         save: impl FnOnce(&StoreSql) -> Result<(), DbError> + Send + 'static,
-        run: impl FnOnce(&coven_database_domains::sql::memory_facts::ProcessFacts) + Send + 'static,
+        run: impl FnOnce(&mut coven_database_base::sync_run_facts::SyncRun) + Send + 'static,
     ) -> Result<(), DbError> {
         self.call(move |inner| {
             inner.access.with_writer(|writer, _| {
-                coven_database_base::pending::state_transaction(writer, save)?;
-                run(&inner.facts);
-                Ok(())
+                coven_database_domains::sql::memory_facts::change_sync_run_with(
+                    writer,
+                    &inner.facts,
+                    save,
+                    |facts| {
+                        run(facts);
+                        Ok(())
+                    },
+                )
             })
         })
         .await
@@ -493,16 +507,16 @@ impl StoreDatabase {
     ) -> Result<T, DbError> {
         self.call(move |inner| {
             inner.access.with_writer(|_, _| {
-                let state = inner.facts.change_retry(change)?;
+                let state = inner.facts.change_sync_run(|run| run.change_retry(change))?;
                 Ok(then(state))
             })
         })
         .await
     }
 
-    /// Record the provider cooldown's wait, then change the retry state as
-    /// `change_retry_state` does, in one step on the writer: the wait commits
-    /// first, so the effect never shows a cooldown that a failed write lost.
+    /// Record the provider cooldown's wait and change the retry state as
+    /// `change_retry_state` does, in one commit, so the effect never shows a
+    /// cooldown that a failed write lost.
     pub async fn record_cooldown(
         &self,
         wait: coven_database_base::RetryWait,
@@ -510,15 +524,18 @@ impl StoreDatabase {
     ) -> Result<(), DbError> {
         self.call(move |inner| {
             inner.access.with_writer(|writer, _| {
-                coven_database_base::pending::state_transaction(writer, |db| {
-                    coven_database_base::retry::save(
-                        db,
-                        coven_database_base::RetrySubject::Provider,
-                        &wait,
-                    )
-                })?;
-                inner.facts.change_retry(change)?;
-                Ok(())
+                coven_database_domains::sql::memory_facts::change_sync_run_with(
+                    writer,
+                    &inner.facts,
+                    |db| {
+                        coven_database_base::retry::save(
+                            db,
+                            coven_database_base::RetrySubject::Provider,
+                            &wait,
+                        )
+                    },
+                    |run| run.change_retry(change).map(drop),
+                )
             })
         })
         .await

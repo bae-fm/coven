@@ -111,6 +111,38 @@ async fn the_last_synced_time_never_goes_backward() {
     db.close().await.unwrap();
 }
 
+/// How the running pass ended and that it moves no more become readable in
+/// one commit: a read made as soon as SQLite has committed the end, before
+/// the write returns, shows both (§19.1).
+#[tokio::test]
+async fn a_pass_end_and_its_last_move_change_in_one_commit() {
+    let store = TestStore::new();
+    let db =
+        store.builder(notes_tables(), crate::test_utils::notes_migrations()).open().await.unwrap();
+    db.record_moved(PassMove::Claimed).await.unwrap();
+    let (committed, mut commits) = tokio::sync::mpsc::unbounded_channel();
+    let (go_on, held) = std::sync::mpsc::channel::<()>();
+    db.test_on_write_checkpoint(move |point| {
+        if point == coven_database_base::store_call::WriteCheckpoint::Committed {
+            committed.send(()).unwrap();
+            held.recv().unwrap();
+        }
+    })
+    .await
+    .unwrap();
+    let ending = tokio::spawn({
+        let db = db.clone();
+        async move { db.record_pass_end(b"\"Synced\"".to_vec(), Some(at(9_000))).await }
+    });
+    commits.recv().await.unwrap();
+    let read = db.read_committed(row).await.unwrap();
+    go_on.send(()).unwrap();
+    ending.await.unwrap().unwrap();
+    assert_eq!((read.last_synced, read.moved), (Some(at(9_000)), None));
+    drop(go_on);
+    db.close().await.unwrap();
+}
+
 /// The facts of the sync a process runs end with it, and the others stay:
 /// a store that its writer closed mid-pass, with a location recorded, opens
 /// with nothing moving and no location until its open records one, and

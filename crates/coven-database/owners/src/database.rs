@@ -908,7 +908,7 @@ impl StoreDatabase<ReadOnly> {
         &self,
         location: coven_database_base::RecordedLocation<coven_database_base::StoredLocation>,
     ) {
-        self.facts.record_location(location);
+        self.facts.change_sync_run(|run| run.record_location(location));
     }
 
     /// Begin closing every clone of this handle, at once and before its
