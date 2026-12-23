@@ -692,9 +692,12 @@ pub(super) async fn multipart(connected: Arc<StorageConnection<S3Storage>>, stor
         .unwrap();
 
     let mut session = connected.begin_upload(&path, bytes.len() as u64).await.unwrap();
-    let recording = session.encode().unwrap();
     let part_size = session.part_size();
-    connected.upload_part(&mut session, &bytes[..part_size]).await.unwrap();
+    // The caller records the session once its first part is admitted, before
+    // the part goes out (Appendix E.10).
+    let permit = connected.admit_part(&mut session, &bytes[..part_size]).unwrap();
+    let recording = session.encode().unwrap();
+    connected.send_part(permit, &mut session, &ByteProgress::unread()).await.unwrap();
     assert_eq!(
         connected.status(&path).await.unwrap(),
         None,
