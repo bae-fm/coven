@@ -467,19 +467,6 @@ impl fmt::Display for ProviderResponse {
 }
 impl std::error::Error for ProviderResponse {}
 
-pub(crate) fn invalid_response(
-    provider: CloudProvider,
-    status: u16,
-    headers: reqwest::header::HeaderMap,
-    body: Vec<u8>,
-) -> StorageError {
-    StorageError::Provider {
-        provider,
-        failure: StorageFailure::Protocol,
-        source: Box::new(ProviderResponse::new(status, headers, body)),
-    }
-}
-
 pub(crate) async fn checked(
     provider: CloudProvider,
     response: Response,
@@ -671,9 +658,9 @@ pub(crate) async fn json_response(
     let status = response.status().as_u16();
     let headers = response.headers().clone();
     let body = response.bytes().await.map_err(|error| transport(provider, error))?;
-    let value = serde_json::from_slice(&body)
-        .map_err(|_| invalid_response(provider, status, headers.clone(), body.to_vec()))?;
-    Ok((value, ProviderResponse::new(status, headers, body.to_vec())))
+    let reply = ProviderResponse::new(status, headers, body.to_vec());
+    let value = serde_json::from_slice(&body).map_err(|_| reply.invalid(provider))?;
+    Ok((value, reply))
 }
 pub(crate) fn string<'a>(value: &'a Value, field: &str) -> Result<&'a str, StorageError> {
     value[field]

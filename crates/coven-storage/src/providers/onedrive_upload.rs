@@ -541,10 +541,6 @@ impl OneDriveStorage {
         };
         with_cleanup(cancellation, self.delete_temporary(publication, session).await)
     }
-    #[expect(
-        clippy::map_err_ignore,
-        reason = "the response is kept as the cause; the parse error adds nothing to it"
-    )]
     async fn progress(
         &self,
         session: &mut UploadSession,
@@ -559,12 +555,8 @@ impl OneDriveStorage {
             }
             return Err(error);
         }
-        let response = http::checked(PROVIDER, response).await?;
-        let status = response.status().as_u16();
-        let headers = response.headers().clone();
-        let body = response.bytes().await.map_err(|e| http::transport(PROVIDER, e))?;
-        let invalid = || http::invalid_response(PROVIDER, status, headers.clone(), body.to_vec());
-        let value: Value = serde_json::from_slice(&body).map_err(|_| invalid())?;
+        let (value, receipt) = http::json_response(PROVIDER, response).await?;
+        let invalid = || receipt.invalid(PROVIDER);
         if let Some(ranges) = value.get("nextExpectedRanges") {
             session.confirmed = next_offset(ranges, session.confirmed, session.total, invalid)?;
         } else {
