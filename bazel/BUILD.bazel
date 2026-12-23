@@ -6,9 +6,12 @@ load(":check_srcs.bzl", "check_srcs")
 check_srcs()
 
 exports_files([
+    "build_gen_config.py",
     "crates.MODULE.bazel",
     "deny.sh",
     "ownership.sh",
+    "packages.bzl",
+    "run.sh",
     "rules_python-interpreter-without-what-steps-never-import.patch",
     "rules_rust-exec-groups.patch",
     "run_ignored_tests.sh",

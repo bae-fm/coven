@@ -1,5 +1,15 @@
+load("@rules_python//python:py_binary.bzl", "py_binary")
 load("@rules_python//python:py_test.bzl", "py_test")
 load("//bazel:check_srcs.bzl", "check_srcs")
+load("//bazel:mac.bzl", "mac_sh_test")
+
+# The Mac's Rust tools by name (MODULE.bazel), for the check that runs them: the
+# toolchain that resolves for a build is the one of the machine that compiles.
+MAC_RUST = "@rust_macos_aarch64__aarch64-apple-darwin__stable_tools//"
+
+CARGO = MAC_RUST + ":cargo"
+
+RUSTC = MAC_RUST + ":rustc"
 
 check_srcs()
 
@@ -37,4 +47,50 @@ py_test(
     main = "gen_tests.py",
     size = "small",
     tags = ["checker-test"],
+)
+
+py_binary(
+    name = "gen",
+    srcs = ["gen.py"],
+    main = "gen.py",
+)
+
+# The check that the generated Bazel files are the ones gen.py writes from the
+# Cargo manifests. cargo reads the crates' sources from the registry of the
+# machine's cargo home (--offline), which Bazel cannot hash, so the test runs on
+# this machine.
+mac_sh_test(
+    name = "bazel_files",
+    srcs = ["//bazel:run.sh"],
+    args = [
+        "$(rootpath :gen)",
+        "--check",
+        # The runfiles are no git checkout.
+        "--no-git",
+    ],
+    data = [
+        ":gen",
+        "//:.bazelignore",
+        "//:Cargo.lock",
+        "//:srcs_bazel",
+        "//:srcs_rs",
+        "//:srcs_toml",
+        "//bazel:build_gen_config.py",
+        "//bazel:crates.MODULE.bazel",
+        "//bazel:packages.bzl",
+        "//bazel/crates:Cargo.lock",
+        CARGO,
+        RUSTC,
+        MAC_RUST + ":rustc_lib",
+    ],
+    env = {
+        "CARGO": "$(rootpath %s)" % CARGO,
+        "RUSTC": "$(rootpath %s)" % RUSTC,
+    },
+    env_inherit = ["HOME"],
+    size = "small",
+    tags = [
+        "check",
+        "local",
+    ],
 )

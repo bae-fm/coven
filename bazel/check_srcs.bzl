@@ -15,13 +15,21 @@ KINDS = {
     "md": ["**/*.md"],
     "py": ["**/*.py"],
     "lean": ["**/*.lean"],
+    "bazel": ["BUILD.bazel"],
     # The files cargo finds a package's targets by, which `cargo metadata`
     # reads besides the manifests.
     "cargo_roots": ["src/lib.rs", "src/main.rs", "src/bin/*.rs", "build.rs", "tests/*.rs", "examples/*.rs", "benches/*.rs"],
 }
 
 def check_srcs():
-    """Declares check_srcs_<kind>: the package's files of each kind."""
+    """Declares check_srcs_<kind>: the package's files of each kind.
+
+    Fails in a package that PACKAGES lacks: no aggregate would hold its files,
+    so no check would read them.
+    """
+    if native.package_name() not in PACKAGES:
+        fail("bazel/packages.bzl lacks the package \"%s\"; run bazel run //:format -- %s/BUILD.bazel" %
+             (native.package_name(), native.package_name()))
     for kind, patterns in KINDS.items():
         native.filegroup(
             name = "check_srcs_" + kind,

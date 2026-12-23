@@ -14487,9 +14487,9 @@ above.
 
 ### F.6 Checks
 
-One script runs every check. CI runs the code checks on every platform, clippy
-for Android on Linux, and the Lean proofs once, on Linux, since a proof checks
-the same on any platform.
+One script runs every check but check 12, which only Bazel runs. CI runs the
+code checks on every platform, clippy for Android on Linux, and the Lean proofs
+once, on Linux, since a proof checks the same on any platform.
 
 1. Formatting, and clippy with the typed lints of check 11 and warnings denied:
    on the host, and for Android, which compiles code no host does and hosts no
@@ -14826,6 +14826,14 @@ the same on any platform.
     such list: it needs a compile of every crate above the one a commit
     changes, which takes over a minute and a half on a warm build when the
     commit changes `coven-foundation`.
+12. The Bazel files that `tools/bazel-build-gen` writes from the Cargo
+    manifests, among them each crate's `BUILD.bazel` and the third-party crates'
+    manifest and lock, are the ones it would write now
+    (`//tools/bazel-build-gen:bazel_files`). The check runs on a Mac, since
+    cargo reads the crates' sources from the Mac's cargo home. A package that
+    `bazel/packages.bzl` does not list fails to load, since no check would read
+    its files. Only Bazel builds from these files, so `scripts/check.sh` does
+    not run this check.
 
 The checker is the first thing built, before any crate, so every rule holds from
 the first line of code.

@@ -3,6 +3,7 @@ load("//bazel:check_srcs.bzl", "check_srcs", "source_aggregates")
 load("//bazel:format.bzl", "format_binary")
 
 exports_files([
+    ".bazelignore",
     ".config/nextest.toml",
     "Cargo.toml",
     "Cargo.lock",

@@ -1,6 +1,6 @@
 """Writes the Bazel files of a Rust workspace from its Cargo manifests.
 
-Usage: python3 gen.py [--check] [--root DIR] [--crates-of FILE...]
+Usage: python3 gen.py [--check] [--no-git] [--root DIR] [--crates-of FILE...]
 
 coven's and bae's workspaces both build with it: bae runs this file at the
 coven revision it pins. DIR is the workspace's top (default: the folder that
@@ -70,6 +70,10 @@ cargo to resolve the whole workspace.
 
 With --check, writes nothing and fails when a file differs from what it would
 write.
+
+bazel/packages.bzl lists the BUILD.bazel files that git tracks or would add.
+With --no-git, for a DIR that is no checkout, such as the runfiles of a test,
+it lists each BUILD.bazel file below DIR.
 """
 
 import json
@@ -1879,7 +1883,10 @@ def bazel_packages(written):
     ignore_file = ROOT / ".bazelignore"
     if ignore_file.exists():
         ignored = [line.strip().rstrip("/") for line in ignore_file.read_text().splitlines() if line.strip() and not line.startswith("#")]
-    listed = run(["git", "ls-files", "--cached", "--others", "--exclude-standard", "*BUILD.bazel"]).split()
+    if "--no-git" in sys.argv[1:]:
+        listed = [path.relative_to(ROOT).as_posix() for path in ROOT.rglob("BUILD.bazel")]
+    else:
+        listed = run(["git", "ls-files", "--cached", "--others", "--exclude-standard", "*BUILD.bazel"]).split()
     packages = set()
     for path in listed + written:
         package = Path(path).parent.as_posix()

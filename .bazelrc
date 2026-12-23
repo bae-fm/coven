@@ -51,6 +51,11 @@ build --@rules_rust//rust/settings:per_crate_rustc_flag=examples/@-Copt-level=1
 build --@rules_rust//rust/settings:per_crate_rustc_flag=examples/@-Cdebug-assertions=on
 
 test --test_output=errors
+# A test tagged `local`, such as //tools/bazel-build-gen:bazel_files, runs on
+# the Mac that runs Bazel: a spawn takes the first strategy that can run it, and
+# this is no fallback for a spawn that NativeLink fails. Each other test runs on
+# NativeLink.
+test --strategy=TestRunner=remote,local
 
 # Every action runs on the NativeLink service, which is also the one cache
 # that every checkout on either Mac shares (`builds help NATIVELINK`; builds'
