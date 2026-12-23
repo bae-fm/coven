@@ -27,6 +27,11 @@ fn reply(body: String) -> axum::response::Response {
 
 const STORE: &str = "0f8e0f8e-0f8e-4f8e-8f8e-0f8e0f8e0f8e";
 
+/// One object of a listing, with the fields S3 states for it.
+fn listed(key: &str) -> String {
+    format!("<Contents><Key>{key}</Key><Size>1</Size><ETag>\"etag\"</ETag><LastModified>2026-10-06T00:00:00.000Z</LastModified></Contents>")
+}
+
 /// A bucket holding `root` at its root, as the listing with delimiter `/`
 /// shows it, and `keys` whole; it records each deletion, after which the
 /// key is gone.
@@ -51,14 +56,14 @@ async fn serve(root: Vec<String>, keys: Vec<String>) -> (String, Arc<Mutex<Vec<S
                 root.iter()
                     .map(|entry| match entry.strip_suffix('/') {
                         Some(_) => format!("<CommonPrefixes><Prefix>{entry}</Prefix></CommonPrefixes>"),
-                        None => format!("<Contents><Key>{entry}</Key></Contents>"),
+                        None => listed(entry),
                     })
                     .collect()
             } else {
                 let deleted = seen.lock().unwrap();
                 keys.iter()
                     .filter(|key| !deleted.contains(key))
-                    .map(|key| format!("<Contents><Key>{key}</Key></Contents>"))
+                    .map(|key| listed(key))
                     .collect()
             };
             reply(format!("<ListBucketResult><IsTruncated>false</IsTruncated>{entries}</ListBucketResult>"))
