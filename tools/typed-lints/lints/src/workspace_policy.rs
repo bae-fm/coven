@@ -15,12 +15,12 @@
 //! once it has expanded the crate's macros, before any other lint pass runs.
 
 use std::cell::RefCell;
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 use clippy_utils::is_in_test_function;
 use clippy_utils::paths::{PathNS, lookup_path_str};
-use owner_construction_policy::{FILE_NAME, Policy, RAW_SQLITE_HANDLES};
+use owner_construction_policy::{FILE_NAME, Policy, RAW_SQLITE_HANDLES, without_dots};
 use rustc_ast as ast;
 use rustc_attr_ir::CfgEntry;
 use rustc_data_structures::fx::FxHashMap;
@@ -168,21 +168,6 @@ impl EarlyLintPass for PolicyInput {
 /// the workspace's top folder, puts the third-party crates' sources.
 fn inside(root: &Path, file: &Path) -> bool {
     file.starts_with(root) && !file.starts_with(root.join("external"))
-}
-
-/// `path` with each `.` left out and each `..` taken with the part before it.
-fn without_dots(path: &Path) -> PathBuf {
-    let mut plain = PathBuf::new();
-    for part in path.components() {
-        match part {
-            Component::CurDir => {}
-            Component::ParentDir => {
-                plain.pop();
-            }
-            _ => plain.push(part),
-        }
-    }
-    plain
 }
 
 /// Whether the `Cargo.toml` in `folder` has the table `table`.

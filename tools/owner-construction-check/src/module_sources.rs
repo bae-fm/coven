@@ -3,6 +3,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
+use owner_construction_policy::without_dots;
+
 use crate::syntax::{is_test_only, RustFile};
 
 /// Each file's module paths. A file two crate roots declare, such as the
@@ -331,17 +333,11 @@ fn reach_items(
 /// Source keys use `/` on every platform (sources.rs converts Windows separators),
 /// so a joined path is rebuilt from its components rather than printed natively.
 fn normalize(path: &Path) -> String {
-    let mut parts: Vec<&str> = Vec::new();
-    for component in path.components() {
-        match component {
-            std::path::Component::ParentDir => {
-                parts.pop();
-            }
-            std::path::Component::CurDir => {}
-            part => parts.push(part.as_os_str().to_str().expect("Rust source path is UTF-8")),
-        }
-    }
-    parts.join("/")
+    without_dots(path)
+        .components()
+        .map(|part| part.as_os_str().to_str().expect("Rust source path is UTF-8"))
+        .collect::<Vec<_>>()
+        .join("/")
 }
 
 #[cfg(test)]

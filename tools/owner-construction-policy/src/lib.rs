@@ -22,7 +22,7 @@
 //! type by its name alone.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 use serde::de::Error as _;
 use serde::{Deserialize, Deserializer};
@@ -42,6 +42,21 @@ pub const RAW_SQLITE_HANDLES: [(&str, &str); 4] = [
     ("rusqlite::Savepoint", "savepoint"),
     ("rusqlite::session::Session", "session"),
 ];
+
+/// `path` with each `.` left out and each `..` taken with the part before it.
+pub fn without_dots(path: &Path) -> PathBuf {
+    let mut plain = PathBuf::new();
+    for part in path.components() {
+        match part {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                plain.pop();
+            }
+            _ => plain.push(part),
+        }
+    }
+    plain
+}
 
 /// The groups of rules a policy selects. A workspace runs exactly the ones it
 /// lists, so it can adopt them one at a time.
