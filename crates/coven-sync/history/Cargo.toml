@@ -5,7 +5,7 @@ edition.workspace = true
 license.workspace = true
 
 [features]
-test-utils = ["coven-crypto/test-utils", "coven-database/test-utils", "coven-format/test-utils", "coven-foundation/test-utils", "coven-merge/test-utils", "coven-storage/test-utils", "coven-sync-base/test-utils", "coven-sync-files/test-utils", "coven-sync-objects/test-utils", "dep:tempfile"]
+test-utils = ["coven-crypto/test-utils", "coven-database/test-utils", "coven-format/test-utils", "coven-foundation/test-utils", "coven-merge/test-utils", "coven-storage/test-utils", "coven-sync-base/test-utils", "dep:coven-sync-files", "coven-sync-files/test-utils", "coven-sync-objects/test-utils", "dep:tempfile"]
 
 [dependencies]
 futures-util.workspace = true
@@ -20,8 +20,8 @@ coven-format.workspace = true
 coven-database.workspace = true
 coven-storage.workspace = true
 coven-sync-base.workspace = true
-coven-sync-files.workspace = true
 coven-sync-objects.workspace = true
+coven-sync-files = { workspace = true, optional = true }
 tempfile = { workspace = true, optional = true }
 
 [dev-dependencies]
