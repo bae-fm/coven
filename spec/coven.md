@@ -14829,8 +14829,7 @@ once, on Linux, since a proof checks the same on any platform.
 12. The Bazel files that `tools/bazel-build-gen` writes from the Cargo
     manifests, among them each crate's `BUILD.bazel` and the third-party crates'
     manifest and lock, are the ones it would write now
-    (`//tools/bazel-build-gen:bazel_files`). The check runs on a Mac, since
-    cargo reads the crates' sources from the Mac's cargo home. A package that
+    (`//tools/bazel-build-gen:bazel_files`). A package that
     `bazel/packages.bzl` does not list fails to load, since no check would read
     its files. Only Bazel builds from these files, so `scripts/check.sh` does
     not run this check.
