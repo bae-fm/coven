@@ -71,13 +71,19 @@ async fn a_failed_write_of_the_stop_fails_the_pass_and_the_next_pass_records_it(
     let handle = reopen(&f).open(f.directory.id(), |_| ()).await.unwrap();
     handle.test_fail_device_id_in_use(true).await.unwrap();
     handle.start_sync().await.unwrap();
-    // The failed write fails the handle: every call reports its cause.
-    let error = loop {
-        match handle.read(|_| Ok::<_, CovenError>(())).await {
-            Err(error) => break error,
-            Ok(()) => tokio::task::yield_now().await,
+    // The failed write fails the handle, which fails its live queries too:
+    // calls then report the write's cause.
+    let mut status = handle.subscribe::<_, CovenError>(coven_sync::SyncStatus::live());
+    coven_foundation::clock::within(async {
+        while let coven_database::LiveResult::Next(next, Ok(_)) =
+            coven_database::next_result(status).await
+        {
+            status = next;
         }
-    };
+    })
+    .await
+    .expect("the failed write fails the handle");
+    let error = handle.read(|_| Ok::<_, CovenError>(())).await.unwrap_err();
     assert!(format!("{error:?}").contains("injected device id record failure"), "{error:?}");
     // Closing reports no failure but that cause.
     let closed = handle.close().await;
