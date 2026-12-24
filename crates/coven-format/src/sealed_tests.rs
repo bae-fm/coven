@@ -932,10 +932,12 @@ mod fixture_mutations {
         for (index, text) in include_str!("../fixtures/codes.txt").lines().enumerate() {
             mutations(text.as_bytes(), |changed| {
                 if let Ok(text) = std::str::from_utf8(changed) {
-                    let encoded = if index == 0 {
-                        crate::codes::RestoreCode::from_text(text).and_then(|code| code.to_text())
-                    } else {
-                        crate::codes::InviteCode::from_text(text).and_then(|code| code.to_text())
+                    use crate::codes::{InviteCode, PairingCode, RestoreCode};
+                    let encoded = match index {
+                        0 => RestoreCode::from_text(text).and_then(|code| code.to_text()),
+                        1 => InviteCode::from_text(text).and_then(|code| code.to_text()),
+                        2 => PairingCode::from_text(text).and_then(|code| code.to_text()),
+                        _ => panic!("codes.txt holds a restore, an invite and a pairing code"),
                     };
                     if let Ok(encoded) = encoded {
                         assert_eq!(encoded.as_bytes(), changed);
