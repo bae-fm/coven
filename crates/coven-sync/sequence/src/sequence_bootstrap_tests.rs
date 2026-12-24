@@ -64,31 +64,6 @@ fn slot_reads(storage: &coven_storage::test_utils::MemoryStorage) -> Vec<u64> {
     slots
 }
 
-#[tokio::test]
-async fn a_restore_reads_each_slot_once() {
-    let group = SequenceGroup::new();
-    let ana = group.device(1).await;
-    group.create(&ana).await;
-    for id in ["a", "b", "c"] {
-        insert(&ana.database, id, "before restore").await;
-        ana.sequence.pass().await.unwrap();
-    }
-    let through = ana.database.applied_slot().await.unwrap();
-    let storage = group.storage.for_device();
-    let laptop = group.newcomer(ana.identity.clone(), storage.clone()).await;
-    // Without a floor, the key scan reads every slot; reading forward then
-    // uses the bytes the scan retained, with no second request.
-    laptop.sequence.unlock().await.unwrap();
-    assert_eq!(rows(&laptop.database).await.len(), 3);
-    let reads = slot_reads(&storage);
-    for slot in 1..=through {
-        assert_eq!(reads.iter().filter(|read| **read == slot).count(), 1, "{reads:?}");
-    }
-    for device in [&ana, &laptop] {
-        device.database.close().await.unwrap();
-    }
-}
-
 /// Ana restores her laptop from a store with no floor, so the scan for her
 /// copy reads every slot. Each slot's bytes are released once the scan has
 /// read them: a budget of zero evicts them all, where a scan that kept them
@@ -197,6 +172,8 @@ async fn a_restore_reads_slots_ahead_and_a_quiet_pass_still_sends_one_miss() {
     release.send(()).unwrap();
     restoring.await.unwrap();
     assert_eq!(rows(&laptop.database).await.len(), 10);
+    // Without a floor, the key scan reads every slot; reading forward then
+    // uses the bytes the scan retained, with no second request.
     let reads = slot_reads(&storage);
     for slot in 1..=through {
         assert_eq!(reads.iter().filter(|read| **read == slot).count(), 1);

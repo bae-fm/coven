@@ -157,23 +157,6 @@ async fn opening_writes_the_expiry_of_an_invite_that_ended_while_closed() {
 }
 
 #[tokio::test]
-async fn an_invite_expires_seven_days_later_on_the_inviting_device() {
-    let group = InvitesGroup::shared();
-    let ana = group.device(1).await;
-    group.create(&ana).await;
-    invite(&ana).await;
-    group.clock.set(std::time::UNIX_EPOCH + std::time::Duration::from_secs(604_800));
-    ana.invites.pass().await.unwrap();
-    // The pass deletes the request, and the next takes back the share.
-    ana.invites.pass().await.unwrap();
-    ana.invites.pass().await.unwrap();
-    assert!(ana.database().operations().await.unwrap().is_empty());
-    let access = ana.database().provider_access("carol@example.org".into()).await.unwrap().unwrap();
-    assert_eq!((access.intended, access.granted), (false, Some(false)));
-    ana.database().close().await.unwrap();
-}
-
-#[tokio::test]
 async fn a_replacement_invite_rebinds_an_existing_member_on_a_new_device() {
     let group = InvitesGroup::shared();
     let ana = group.device(1).await;
@@ -389,7 +372,8 @@ async fn a_live_query_follows_each_open_invite_in_order() {
 /// Approving, declining or cancelling once the invite's lifetime has ended
 /// fails and writes nothing: ending the invite is its expiry's write, which
 /// the next pass makes here, as the handle's expiry wake would. The pass
-/// after it takes back the share (§13.2).
+/// after it takes back the share. A request waiting for the app's decision
+/// does not keep the expired invite open (§13.2).
 #[tokio::test]
 async fn a_decision_after_the_lifetime_fails_and_leaves_the_expiry() {
     let group = InvitesGroup::shared();
@@ -410,6 +394,7 @@ async fn a_decision_after_the_lifetime_fails_and_leaves_the_expiry() {
     assert_eq!(listed(&ana).await.len(), 1, "a refused decision writes nothing");
     ana.invites.pass().await.unwrap();
     assert!(listed(&ana).await.is_empty());
+    assert!(ana.database.operations().await.unwrap().iter().all(|record| record.kind != "invite"));
     ana.invites.pass().await.unwrap();
     assert!(ana.database().operations().await.unwrap().is_empty());
     let access = ana.database().provider_access("carol@example.org".into()).await.unwrap().unwrap();
@@ -452,26 +437,6 @@ async fn a_pass_under_way_records_nothing_over_a_cancel() {
     ana.invites.pass().await.unwrap();
     assert!(ana.database().operation(operation).await.unwrap().is_none());
     ana.database().close().await.unwrap();
-}
-
-/// A request waiting for the app's decision does not keep an expired invite
-/// open: the next pass takes its grant back (§13.2).
-#[tokio::test]
-async fn an_invite_waiting_for_a_decision_still_expires() {
-    let group = InvitesGroup::shared();
-    let ana = group.device(1).await;
-    group.create(&ana).await;
-    let invite = invite(&ana).await;
-    let carol = join(&group, invite.shown_code(), "Carol's phone").await;
-    ana.invites.pass().await.unwrap();
-    assert_eq!(requests(&ana).await.len(), 1);
-    group.clock.set(invite.expires_at);
-    ana.invites.pass().await.unwrap();
-    assert!(requests(&ana).await.is_empty());
-    assert!(ana.database.operations().await.unwrap().iter().all(|record| record.kind != "invite"));
-    for device in [&ana, &carol.device] {
-        device.database().close().await.unwrap();
-    }
 }
 
 /// An invite's request read that got no reply waits its backoff; a pass

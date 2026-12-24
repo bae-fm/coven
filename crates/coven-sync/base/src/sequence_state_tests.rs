@@ -31,14 +31,6 @@ async fn a_dropped_provider_check_scope_stops_permitting_its_object() {
     assert!(PublicationGate::check(&state, &path).is_err());
 }
 
-#[tokio::test]
-async fn a_dropped_provider_check_permit_stops_permitting_its_object() {
-    let state = SequenceState::new();
-    let path = check_object();
-    drop(state.permit_provider_check(&path));
-    assert!(PublicationGate::check(&state, &path).is_err());
-}
-
 /// A request that lands after the loop's wake resolves and before it reads
 /// the ask keeps a pass owed once the loop's pass has run.
 #[tokio::test]

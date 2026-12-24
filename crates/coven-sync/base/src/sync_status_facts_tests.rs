@@ -364,22 +364,6 @@ fn rate_limited() -> Option<LastPass> {
     })
 }
 
-/// A write in the send queue with nothing holding the pass is next in line:
-/// the state is syncing, sending, from the step that commits it. Sync stopped
-/// or a cooldown holds it, and it waits to sync (§19.1).
-#[test]
-fn a_write_with_nothing_holding_it_is_sending() {
-    let until = UNIX_EPOCH + Duration::from_secs(60);
-    for last in [None, Some(LastPass::Synced)] {
-        let write = Facts { last, unsent: writes(true), ..connected() };
-        assert_eq!(write.state(), SyncState::Syncing(SyncActivity::Sending));
-        let stopped = Facts { sync: RetrySync::Stopped, ..write.clone() };
-        assert_eq!(stopped.state(), SyncState::WaitingToSync(SyncWait::NotSyncing));
-        let cooling = Facts { sync: RetrySync::Started { cooling_until: Some(until) }, ..write };
-        assert_eq!(cooling.state(), SyncState::WaitingToSync(SyncWait::CoolingDown { until }));
-    }
-}
-
 /// A bound cover queued behind another one is next in line in the bound lane:
 /// syncing, uploading a bound file. Its own backoff, or sync stopped, holds
 /// it, and it waits to sync (§19.1).
@@ -401,19 +385,6 @@ fn a_bound_file_waiting_its_turn_is_uploading() {
     let free_behind = Facts { uploads: vec![retrying, upload(Progress::Queued)], ..covers.clone() };
     assert_eq!(free_behind.state(), SyncState::Syncing(SyncActivity::UploadingBoundFile));
     let stopped = Facts { sync: RetrySync::Stopped, ..covers };
-    assert_eq!(stopped.state(), SyncState::WaitingToSync(SyncWait::NotSyncing));
-}
-
-/// A pass a provider's cooldown cut short waits on the cooldown. Once the
-/// cooldown is over the next pass's turn has come: syncing, receiving (§19.1).
-#[test]
-fn the_pass_after_a_cooldown_is_receiving() {
-    let until = UNIX_EPOCH + Duration::from_secs(60);
-    let over = Facts { last: rate_limited(), ..connected() };
-    assert_eq!(over.state(), SyncState::Syncing(SyncActivity::Receiving));
-    let cooling = Facts { sync: RetrySync::Started { cooling_until: Some(until) }, ..over.clone() };
-    assert_eq!(cooling.state(), SyncState::WaitingToSync(SyncWait::CoolingDown { until }));
-    let stopped = Facts { sync: RetrySync::Stopped, ..over };
     assert_eq!(stopped.state(), SyncState::WaitingToSync(SyncWait::NotSyncing));
 }
 

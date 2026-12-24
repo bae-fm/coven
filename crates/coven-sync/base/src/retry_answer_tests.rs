@@ -56,17 +56,6 @@ fn until(fixture: &Fixture, seconds: u64) -> SystemTime {
     fixture.clock.now() + Duration::from_secs(seconds)
 }
 
-/// Ana pulls to refresh while sync is stopped: no pass follows, so she is
-/// told at once (IO `stopped_answers_at_once`).
-#[tokio::test]
-async fn a_retry_while_stopped_is_answered_not_syncing_at_once() {
-    let fixture = Fixture::new();
-    let (database, waits) = open(&fixture).await;
-    let answer = ask(&waits).await.now_or_never();
-    assert!(matches!(answer, Some(RetryOutcome::NotSyncing)), "{answer:?}");
-    database.close().await.unwrap();
-}
-
 /// A pass answers the requests the owner acted on before it began; Ben's
 /// request, made after, waits for the next pass. Concurrent requests share
 /// a pass (IO `running_pass_skips`, `concurrent_requests_share`).
@@ -251,6 +240,8 @@ async fn the_rows_effect_is_how_a_retry_is_answered() {
     let (database, waits) = open(&fixture).await;
     let mut effect = RetryEffect::follow(&database);
     assert_eq!(effect.next().await, RetryEffect::NotSyncing);
+    // No pass follows while sync is stopped, so Ana is told at once (IO
+    // `stopped_answers_at_once`).
     assert!(matches!(ask(&waits).await.now_or_never(), Some(RetryOutcome::NotSyncing)));
     // Nothing holds the pass: a pass runs for Ana's retry and answers it.
     waits.sync_started().await.unwrap();
