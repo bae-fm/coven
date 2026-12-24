@@ -1,4 +1,4 @@
-use crate::test_support::coven_tables;
+use crate::test_support::{coven_connection, coven_tables};
 use coven_database_base::sqlite::StoreSql;
 use coven_database_base::DbError;
 
@@ -12,6 +12,13 @@ impl Database {
     fn read<T>(&self, run: impl FnOnce(&StoreSql) -> Result<T, DbError>) -> Result<T, DbError> {
         run(&self.0)
     }
+}
+
+/// A database with no tables, for a test of a function's answer.
+fn without_tables() -> Database {
+    let directory = tempfile::tempdir().unwrap();
+    let connection = coven_connection(&directory.path().join("store.db"));
+    Database(connection, directory)
 }
 
 /// A database whose planner reads an analyzed index of coven keys.
@@ -62,7 +69,7 @@ fn coven_key_without_arguments_is_refused_where_the_planner_reads_statistics() {
 /// SQLite's own limit does.
 #[test]
 fn coven_key_takes_every_width_an_sql_call_can_pass() {
-    let db = analyzed_keys();
+    let db = without_tables();
     let widest = db.0.function_argument_limit().unwrap();
     for width in [1, 2, widest] {
         let arguments = vec!["1"; width].join(",");
@@ -91,7 +98,7 @@ fn coven_key_takes_every_width_an_sql_call_can_pass() {
 fn coven_path_text_shows_what_path_text_shows() {
     use coven_foundation::files::{path_bytes, path_text};
     use std::path::PathBuf;
-    let db = analyzed_keys();
+    let db = without_tables();
     let mut paths: Vec<PathBuf> =
         ["Abbey Road/01 Come Together.flac", "Björk/Homogenic/Jóga.flac", r"Caf\xE9.flac", ""]
             .into_iter()
@@ -145,7 +152,7 @@ fn a_time_reads_as_whole_seconds_and_nanoseconds_in_sql_and_rust() {
     use coven_database_base::unix_seconds_and_nanos;
     use coven_database_base::user_file::encode_time;
     use std::time::{Duration, UNIX_EPOCH};
-    let db = analyzed_keys();
+    let db = without_tables();
     // Nanoseconds in hundreds, as Windows keeps them.
     let cases = vec![
         (UNIX_EPOCH + Duration::new(1_700_000_000, 123_456_700), (1_700_000_000, 123_456_700)),
@@ -214,7 +221,7 @@ fn a_time_reads_as_whole_seconds_and_nanoseconds_in_sql_and_rust() {
 /// of one key. Any other value is damage.
 #[test]
 fn a_variant_kind_is_the_name_serde_wrote_in_snake_case() {
-    let db = analyzed_keys();
+    let db = without_tables();
     for (json, kind) in [
         (r#""Missing""#, "missing"),
         (r#""NoStorage""#, "no_storage"),
@@ -258,7 +265,7 @@ fn a_variant_kind_is_the_name_serde_wrote_in_snake_case() {
 /// anything but an array of 0 to 255 is damage.
 #[test]
 fn a_json_array_of_byte_numbers_becomes_a_blob() {
-    let db = analyzed_keys();
+    let db = without_tables();
     for (json, bytes) in [
         ("[]", vec![]),
         ("[0,255,67]", vec![0, 255, 67]),

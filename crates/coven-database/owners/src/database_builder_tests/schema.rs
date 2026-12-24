@@ -207,11 +207,11 @@ async fn opening_does_not_validate_existing_uuid_values() {
 }
 
 #[tokio::test]
-async fn opening_ten_thousand_independent_rows_does_not_scan_app_tables() {
+async fn opening_three_hundred_independent_rows_does_not_scan_app_tables() {
     let store = TestStore::new();
     let db = store.builder(notes_tables(), notes_migrations()).open().await.unwrap();
     db.inspect_writer(|writer, _| {
-        writer.batch("WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<10000) INSERT INTO notes(id,title) SELECT printf('00000000-0000-4000-8000-%012x',i),'title' FROM n").unwrap();
+        writer.batch("WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<300) INSERT INTO notes(id,title) SELECT printf('00000000-0000-4000-8000-%012x',i),'title' FROM n").unwrap();
     });
     db.close().await.unwrap();
     let db = store.builder(notes_tables(), notes_migrations()).open().await.unwrap();

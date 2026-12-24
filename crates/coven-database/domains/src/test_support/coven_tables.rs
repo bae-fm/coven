@@ -1,14 +1,14 @@
-//! A lone connection to a database of coven's own tables, for a test of one
-//! module's statements.
+//! A lone connection with coven's setup, to a database of coven's own tables
+//! or of none, for a test of one module's statements.
 
 use coven_database_base::app_policy::CovenPolicy;
 use coven_database_base::sqlite::StoreSql;
 use coven_database_base::SqliteSettings;
 
-/// Open a new database at `path` with coven's setup and coven's tables.
-pub fn coven_tables(path: &std::path::Path) -> StoreSql {
+/// Open a new database at `path` with coven's setup and no tables.
+pub fn coven_connection(path: &std::path::Path) -> StoreSql {
     let functions = crate::SqlFunctions::default();
-    let mut connection = StoreSql::open(
+    let connection = StoreSql::open(
         path,
         false,
         CovenPolicy::new(&[]),
@@ -16,6 +16,12 @@ pub fn coven_tables(path: &std::path::Path) -> StoreSql {
         &crate::sql::connection_setup::setup(&functions, None),
     )
     .unwrap();
+    connection
+}
+
+/// Open a new database at `path` with coven's setup and coven's tables.
+pub fn coven_tables(path: &std::path::Path) -> StoreSql {
+    let mut connection = coven_connection(path);
     crate::sql::sql_versions::prepare_internal_schema(&mut connection).unwrap();
     connection
 }

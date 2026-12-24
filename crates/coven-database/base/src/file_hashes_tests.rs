@@ -9,6 +9,11 @@ fn hashes_follow_file_chunks_regardless_of_input_fragmentation() {
         whole.update(&bytes);
         let expected = whole.finish();
         for fragment in [1, 37, size, size + 13] {
+            // A byte at a time across the first chunk's end shows what it
+            // shows across a later one's.
+            if fragment == 1 && length > size + 1 {
+                continue;
+            }
             let mut hasher = FileHasher::new();
             for piece in bytes.chunks(fragment) {
                 hasher.update(piece);

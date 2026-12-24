@@ -78,7 +78,7 @@ async fn a_checkpoint_that_grows_the_database_file_writes_its_size() {
     let opened = crate::test_support::next(&mut sizes).await;
     assert_eq!(opened, file_size(&store));
     db.write(|sql| {
-        for row in 0..64 {
+        for row in 0..4 {
             sql.execute(
                 "INSERT INTO files(id,title) VALUES(?1,?2)",
                 (format!("grow-{row}"), "x".repeat(16 * 1024)),

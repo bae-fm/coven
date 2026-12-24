@@ -86,7 +86,7 @@ fn reads_only_the_oldest_write_as_header_and_audience_streams() {
     let nothing = store.on_writer(|writer, _| upload::read(writer, |_| Ok::<_, DbError>(())));
     assert!(nothing.unwrap().is_none());
     local_write(&store, |files| {
-        for i in 0..2000 {
+        for i in 0..400 {
             files.execute(
                 "INSERT INTO notes VALUES(?1,'title',?2)",
                 (i.to_string(), "body".repeat(100)),

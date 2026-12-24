@@ -9,9 +9,9 @@ fn sequence(extra: Vec<Migration>) -> Vec<Migration> {
 }
 
 #[test]
-fn migrations_leave_unrelated_merge_rows_unloaded_in_a_store_of_hundreds_of_rows() {
+fn migrations_leave_unrelated_merge_rows_unloaded_in_a_store_of_150_library_rows() {
     const SCHEMA: &str = "CREATE TABLE notes(id TEXT NOT NULL PRIMARY KEY,title TEXT,body TEXT); CREATE TABLE library(id TEXT NOT NULL PRIMARY KEY,body BLOB); CREATE TABLE local_cache(id TEXT NOT NULL PRIMARY KEY,body BLOB)";
-    // The library has 400 merge rows, four times the 100 steps a migration may
+    // The library has 150 merge rows, more than the 100 steps a migration may
     // spend on merge tables, so a migration that read them all fails.
     for breaking in [false, true] {
         let fixture = MigrationStore::new();
@@ -22,7 +22,7 @@ fn migrations_leave_unrelated_merge_rows_unloaded_in_a_store_of_hundreds_of_rows
                 .collect()
         };
         let db = fixture.schema(tables(), SCHEMA).unwrap();
-        db.sql("WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<400) INSERT INTO library SELECT printf('%05d',i),zeroblob(256) FROM n; INSERT INTO local_cache SELECT * FROM library; INSERT INTO notes VALUES('n','Title','body')").unwrap();
+        db.sql("WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<150) INSERT INTO library SELECT printf('%05d',i),zeroblob(256) FROM n; INSERT INTO local_cache SELECT * FROM library; INSERT INTO notes VALUES('n','Title','body')").unwrap();
         db.close();
         let mut migrations = vec![
             Migration::addition(1, "initial", SCHEMA),

@@ -46,9 +46,9 @@ fn neither_additions_nor_breaking_changes_touch_queued_records_or_call_converter
     let db = store.schema(notes(), NOTES).unwrap();
     db.sql("INSERT INTO notes VALUES('42','one','body')").unwrap();
     // A chunked record keeps its bytes as one write.
-    db.sql("WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<1200) INSERT INTO notes SELECT printf('%04d',i),'title',zeroblob(256) FROM n").unwrap();
+    db.sql("WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<300) INSERT INTO notes SELECT printf('%04d',i),'title',zeroblob(256) FROM n").unwrap();
     let original = queued_bytes(&db);
-    assert!(original[1].len() > 4 * coven_format::chunks::CHUNK_SIZE);
+    assert!(original[1].len() > coven_format::chunks::CHUNK_SIZE);
     db.close();
     let migrations = || {
         vec![

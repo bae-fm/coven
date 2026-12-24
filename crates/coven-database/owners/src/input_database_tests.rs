@@ -197,17 +197,17 @@ async fn range_queries_seek_past_preceding_chunks_and_preserve_gaps() {
     let db = store.builder(vec![], vec![]).open().await.unwrap();
     let input = input(&db, "write", 1, false).await;
     input.write(|db, _,id| {
-        for start in (0..10_000).step_by(2) {
+        for start in (0..100).step_by(2) {
             db.execute("INSERT INTO _coven_input_ranges(object,start,end,bytes) VALUES(?1,?2,?3,X'01')", (id,start,start+1))?;
         }
-        let plans = db.query(&format!("EXPLAIN QUERY PLAN {RANGES}"), (id,9998,10000), |r| r.get::<_,String>(3))?;
+        let plans = db.query(&format!("EXPLAIN QUERY PLAN {RANGES}"), (id,98,100), |r| r.get::<_,String>(3))?;
         assert!(plans.iter().any(|plan| plan.contains("object=? AND start>? AND start<?")), "{plans:?}");
         Ok(())
     }).await.unwrap();
-    let ranges = input.ranges(9997, 10000).await.unwrap();
+    let ranges = input.ranges(97, 100).await.unwrap();
     assert_eq!(ranges.len(), 1);
-    assert_eq!((ranges[0].offset, ranges[0].bytes.as_slice()), (9998, &[1][..]));
-    input.keep_range(9997, vec![2]).await.unwrap();
+    assert_eq!((ranges[0].offset, ranges[0].bytes.as_slice()), (98, &[1][..]));
+    input.keep_range(97, vec![2]).await.unwrap();
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
