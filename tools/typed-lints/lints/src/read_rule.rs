@@ -770,10 +770,7 @@ impl<'tcx> Walker<'_, '_, 'tcx> {
     /// The crate function a call runs, resolving a trait's implementation
     /// with the call's generic arguments.
     fn resolved(&self, expr: &Expr<'tcx>) -> Option<LocalDefId> {
-        let id = callee(self.search.tcx, expr)?;
-        if !matches!(self.search.tcx.def_kind(id), DefKind::Fn | DefKind::AssocFn) {
-            return None;
-        }
+        let id = called_function(self.search.tcx, expr)?;
         let args_of = match expr.kind {
             ExprKind::Call(function, _) => function.hir_id,
             _ => expr.hir_id,
