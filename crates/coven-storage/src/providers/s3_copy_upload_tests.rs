@@ -21,7 +21,7 @@ pub(super) fn list_uploads(state: &Remote, q: &BTreeMap<String, String>) -> Resp
 }
 
 #[tokio::test]
-#[ignore]
+#[ignore = "requires COVEN_CREATE_LEAN; lean_differential_test builds createRunner"]
 async fn lean_differential_s3_create() {
     for profile in profile::PROFILES {
         for limit in [3, 5 * 1024 * 1024 * 1024] {
