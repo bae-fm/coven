@@ -139,46 +139,6 @@ rust_doc_test(
 )
 
 rust_library(
-    name = "coven-schema_no_features",
-    crate_name = "coven_schema",
-    srcs = glob(["src/**/*.rs"]),
-    crate_root = "src/lib.rs",
-    edition = "2021",
-    version = "0.1.0",
-    rustc_env = {"CARGO_PKG_NAME": "coven-schema"},
-    rustc_flags = [],
-    crate_features = [],
-    deps = [],
-    proc_macro_deps = [],
-    aliases = {},
-    lint_config = ":lints",
-    tags = ["manual", "noclippy"],
-    target_compatible_with = select({
-        "//bazel/config:linux_x86_64": [],
-        "//conditions:default": ["@platforms//:incompatible"],
-    }),
-)
-
-rust_test(
-    name = "unit_tests_no_features",
-    crate = ":coven-schema_no_features",
-    crate_features = [],
-    deps = [],
-    proc_macro_deps = [],
-    aliases = {},
-    data = [
-        ":files",
-    ],
-    lint_config = ":lints",
-    size = "medium",
-    tags = ["ci", "manual", "noclippy"],
-    target_compatible_with = select({
-        "//bazel/config:linux_x86_64": [],
-        "//conditions:default": ["@platforms//:incompatible"],
-    }),
-)
-
-rust_library(
     name = "coven-schema_production",
     crate_name = "coven_schema",
     srcs = glob(["src/**/*.rs"]),

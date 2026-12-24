@@ -545,15 +545,22 @@ class FeatureOffTargetsTest(unittest.TestCase):
     MEMBERS = {
         "tests_or_feature": ([], "", {"src/lib.rs": '#[cfg(any(test, feature = "extra"))]\nfn helper() {}\n'}),
         "feature": ([], "", {"src/lib.rs": '#[cfg(feature = "extra")]\nfn helper() {}\n'}),
-        "neither": ([], "", {"src/lib.rs": '#[cfg(not(any(test, feature = "extra")))]\nfn stub() {}\n'}),
         "tests_and_feature": ([], "", {"src/lib.rs": '#[cfg(all(test, feature = "extra"))]\nfn helper() {}\n'}),
-        "several_lines": (
+        "neither": ([], "", {"src/lib.rs": '#[cfg(not(any(test, feature = "extra")))]\nfn stub() {}\n'}),
+        "no_feature": ([], "", {"src/lib.rs": '#[cfg(not(feature = "extra"))]\nfn stub() {}\n'}),
+        "platform_without_feature": (
             [],
             "",
             {
-                "src/lib.rs": "#[cfg_attr(\n    not(any(\n        test,\n"
-                '        feature = "extra"\n    )),\n    allow(dead_code)\n)]\nfn helper() {}\n'
+                "src/lib.rs": "#[cfg_attr(\n    any(\n        unix,\n"
+                '        not(all(target_os = "android", feature = "extra"))\n    ),\n'
+                "    allow(dead_code)\n)]\nfn helper() {}\n"
             },
+        ),
+        "documented_without_feature": (
+            [],
+            "",
+            {"src/lib.rs": '#[cfg_attr(not(feature = "extra"), doc = "An example, (without).")]\npub struct Made;\n'},
         ),
         "in_a_macro": ([], "", {"src/lib.rs": 'pub fn on() -> bool {\n    cfg!(feature = "extra")\n}\n'}),
         "in_an_integration_test": ([], "", {"tests/it.rs": '#![cfg(feature = "extra")]\n'}),
@@ -564,7 +571,6 @@ class FeatureOffTargetsTest(unittest.TestCase):
             '[dev-dependencies]\noutside = "0.1.0"\n',
             {},
         ),
-        "build_script": ([], "", {"build.rs": "fn main() {}\n"}),
     }
 
     @classmethod
@@ -607,13 +613,17 @@ class FeatureOffTargetsTest(unittest.TestCase):
         self.assert_without_features("tests_or_feature")
         self.assert_without_features("neither", "doc_tests")
 
-    def test_a_cfg_that_still_depends_on_a_feature_gives_unit_tests(self):
-        self.assert_without_features("feature", "unit_tests")
-        self.assert_without_features("tests_and_feature", "unit_tests")
+    def test_a_cfg_that_only_drops_code_gives_no_unit_tests(self):
+        self.assert_without_features("feature")
+        self.assert_without_features("tests_and_feature")
+        self.assert_without_features("documented_without_feature", "doc_tests")
+
+    def test_code_that_only_the_build_without_features_compiles_gives_unit_tests(self):
+        self.assert_without_features("no_feature", "unit_tests", "doc_tests")
         self.assert_without_features("in_a_macro", "unit_tests", "doc_tests")
 
     def test_a_predicate_over_several_lines_is_read_whole(self):
-        self.assert_without_features("several_lines", "doc_tests")
+        self.assert_without_features("platform_without_feature", "unit_tests", "doc_tests")
 
     def test_integration_tests_leave_the_unit_test_program_alone(self):
         self.assert_without_features("in_an_integration_test")
@@ -621,9 +631,6 @@ class FeatureOffTargetsTest(unittest.TestCase):
     def test_an_outside_dependency_gives_unit_tests_unless_it_is_a_dev_dependency(self):
         self.assert_without_features("outside_dependency", "unit_tests", "doc_tests")
         self.assert_without_features("dev_dependency", "doc_tests")
-
-    def test_a_build_script_gives_unit_tests(self):
-        self.assert_without_features("build_script", "unit_tests")
 
 
 class UntestedTargetTest(unittest.TestCase):

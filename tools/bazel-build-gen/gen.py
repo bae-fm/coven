@@ -56,15 +56,16 @@ such a target hold a test, which nothing would run.
 
 With FEATURE_OFF_TESTS, a crate with features runs tests again without them
 (`cargo test -p <crate> --no-default-features`) where that build compiles other
-code than the one with them all. Its unit tests compile with `test` set and with
-the dev-dependencies, so they run again when a cfg's value in their sources
-still depends on a feature there, when a feature turns on a dependency outside
-the workspace that is not a dev-dependency, or when the crate has a build
-script, whose use of the features the generator cannot read. Its integration
-tests and doc tests run again when a file of the crate has a `not(…)` cfg or a
-`cfg!` that names a feature, or a feature turns on a dependency outside the
-workspace. Its doc tests alone run again when the only such code is a
-`cfg_attr(not(feature …), doc = …)` example. They build for one configuration
+code that the build with them all lacks. Its integration tests and doc tests run
+again when a file of the crate has a `not(…)` cfg or a `cfg!` that names a
+feature, or a feature turns on a dependency outside the workspace. Its doc tests
+alone run again when the only such code is a `cfg_attr(not(feature …), doc = …)`
+example. Its unit tests compile with `test` set and with the dev-dependencies, so
+they run again only when a cfg in their sources holds without the features and
+not with them there, or a `cfg!` changes its value, or a feature turns on a
+dependency outside the workspace that is not a dev-dependency. A cfg that only
+drops code without the features leaves tests that the run with them all has
+run already. The tests without features build for one configuration
 (FEATURE_OFF_CONFIG): with the dependencies cargo gives the crate on that
 configuration's triple, and its member dependencies as the configuration builds
 them.
@@ -1280,14 +1281,14 @@ def feature_off(name):
             outside.add(dependency)
     # A unit test program links these whatever the features are.
     dev = {d["rename"] or d["name"] for d in package["dependencies"] if d["kind"] == "dev" and d["target"] is None}
-    build_script = any("custom-build" in target["kind"] for target in package["targets"])
-    unit_tests = bool(outside - dev) or build_script or any(facts_of(s).tests_read_feature for s in library_sources(name))
+    unit_tests = bool(outside - dev) or any(facts_of(s).tests_without_feature for s in library_sources(name))
     # The integration tests and the doc tests compile the library without
     # `test`, from any file of the crate.
     found = {facts_of(s).without_feature for s in Path(package["manifest_path"]).parent.rglob("*.rs")}
     code = bool(outside) or "all" in found
     off = FeatureOff(unit_tests=unit_tests, integration_tests=code, doc_tests=code or "doc" in found)
-    return off if off.unit_tests or off.doc_tests else None
+    # The doc tests run again wherever any other tests do.
+    return off if off.doc_tests else None
 
 
 class Package:

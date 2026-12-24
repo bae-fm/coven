@@ -8,6 +8,7 @@ generated Bazel files (rust_facts.bzl) takes these facts in place of the files,
 so an edit that changes no fact runs no check.
 """
 
+import itertools
 import json
 import re
 import sys
@@ -33,14 +34,16 @@ class RustFacts:
     # is some, "doc" when the only such code is a `cfg_attr(not(feature …),
     # doc = …)` example, and "" when there is none.
     without_feature: str
-    # Whether a cfg's value still depends on a feature where `test` is set, as
-    # in a unit test program.
-    tests_read_feature: bool
+    # Whether a unit test program, where `test` is set, compiles code without
+    # the features that one with them all lacks.
+    tests_without_feature: bool
 
 
 # The start of a cfg! or of a cfg or cfg_attr attribute, up to its predicate.
 CFG = re.compile(r"\bcfg(?:_attr)?!?\s*\(")
 OPERATOR = re.compile(r"(all|any|not)\s*\((.*)\)", re.DOTALL)
+FEATURE = re.compile(r"feature\s*=")
+DOC_ATTRIBUTE = re.compile(r"doc\s*=")
 INCLUDE = re.compile(r'include_(?:str|bytes)!\(\s*"([^"]+)"')
 MODULE_PATH = re.compile(r'#\[path\s*=\s*"([^"]+)"\]')
 MODULE_DECLARATION = re.compile(
@@ -95,35 +98,56 @@ def arguments(text, start):
     return [argument for argument in found if argument]
 
 
-def value_under_test(predicate):
-    """The value of a cfg predicate where `test` is set and nothing else is
-    known: True, False, or what it still depends on, "feature" when a feature
-    is part of that and "other" when none is."""
+def operands(predicate):
+    """The operator of a cfg predicate and its operands, or None and the
+    predicate where it is a name."""
     operator = OPERATOR.fullmatch(predicate)
     if not operator:
-        if predicate == "test":
-            return True
-        return "feature" if re.search(r"\bfeature\s*=", predicate) else "other"
-    name = operator[1]
-    values = [value_under_test(argument) for argument in arguments(operator[2] + ")", 0)]
-    if name == "not":
-        return not values[0] if isinstance(values[0], bool) else values[0]
-    # The constant that decides the operator whatever the others are.
-    decides = name == "any"
-    if any(value is decides for value in values):
-        return decides
-    return next((unknown for unknown in ("feature", "other") if unknown in values), not decides)
+        return None, [predicate]
+    return operator[1], arguments(operator[2] + ")", 0)
 
 
-def tests_read_feature(text):
-    """RustFacts.tests_read_feature of a file."""
+def other_names(predicate):
+    """The names in a cfg predicate other than `test` and the features, such as
+    `unix`."""
+    operator, inner = operands(predicate)
+    if operator:
+        return set().union(*map(other_names, inner))
+    return set() if predicate == "test" or FEATURE.match(predicate) else {predicate}
+
+
+def holds(predicate, features, names):
+    """Whether a cfg predicate holds in a unit test program: `test` is set,
+    every feature is set where `features` is true and none where it is false,
+    and of the other names those in `names` are set."""
+    operator, inner = operands(predicate)
+    if not operator:
+        if FEATURE.match(predicate):
+            return features
+        return predicate == "test" or predicate in names
+    values = [holds(argument, features, names) for argument in inner]
+    if operator == "not":
+        return not values[0]
+    return any(values) if operator == "any" else all(values)
+
+
+def tests_without_feature(text):
+    """RustFacts.tests_without_feature of a file: a cfg that holds only without
+    the features, or a `cfg!` whose value they change. A `cfg_attr` that adds
+    documentation changes no code."""
     code = LINE_COMMENT.sub("", text)
-    return any(
-        value_under_test(predicate) == "feature"
-        for start in CFG.finditer(code)
+    for start in CFG.finditer(code):
         # The first argument of a cfg!, a cfg or a cfg_attr is its predicate.
-        for predicate in arguments(code, start.end())[:1]
-    )
+        parts = arguments(code, start.end())
+        if not parts or (len(parts) > 1 and DOC_ATTRIBUTE.match(parts[1])):
+            continue
+        others = sorted(other_names(parts[0]))
+        for count in range(len(others) + 1):
+            for names in itertools.combinations(others, count):
+                without, full = (holds(parts[0], features, names) for features in (False, True))
+                if without != full and (without or "!" in start[0]):
+                    return True
+    return False
 
 
 def read_rust_file(path):
@@ -135,7 +159,7 @@ def read_rust_file(path):
         modules=[list(module) for module in sorted(set(MODULE_DECLARATION.findall(text)))],
         holds_test=TEST_MAKER.search(LINE_COMMENT.sub("", text)) is not None,
         without_feature=without_feature(text),
-        tests_read_feature=tests_read_feature(text),
+        tests_without_feature=tests_without_feature(text),
     )
 
 
