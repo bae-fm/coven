@@ -550,13 +550,9 @@ async fn a_refusal_only_a_person_can_fix_ends_the_invite_and_keeps_its_reason() 
         assert!(phone.database().pending::<PendingRecord>().await.unwrap().is_empty());
         // Acknowledging is local to the phone and ends the listing.
         let (operation, ..) = listed_outcome(&phone).await.remove(0);
-        let steps = phone.invites.operation_steps();
         phone
             .database()
-            .write_as(move |sql| {
-                let _ = &steps;
-                sql.acknowledge_operation(coven_database::OperationId(operation))
-            })
+            .write_as(move |sql| sql.acknowledge_operation(coven_database::OperationId(operation)))
             .await
             .unwrap();
         assert!(listed_outcome(&phone).await.is_empty());

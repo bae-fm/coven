@@ -44,7 +44,6 @@ struct Case {
     binding: Option<OperationId>,
     op: Option<OperationId>,
     renames: u32,
-    shown: bool,
     sent: bool,
     demoted: bool,
     removed: bool,
@@ -84,7 +83,6 @@ impl Case {
             binding: None,
             op: None,
             renames: 0,
-            shown: true,
             sent: false,
             demoted: false,
             removed: false,
@@ -278,7 +276,7 @@ impl Case {
                 }
             }
             "send" | "sendUsed" => {
-                if !self.shown || self.sent || !self.journaled().await {
+                if self.sent || !self.journaled().await {
                     return "skipped";
                 }
                 self.sent = true;
@@ -394,7 +392,6 @@ impl Case {
             }
             if !matches!(listed.stage, InviteStage::Granting) {
                 self.invite = listed.clone();
-                self.shown = true;
             }
         }
         let invite = match listed.map(|invite| invite.stage) {

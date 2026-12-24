@@ -236,18 +236,14 @@ async fn completed_catch_up_wakes_a_worker_blocked_between_file_sends() {
 }
 
 /// The upload worker's storage, traced: each call first moves the clock
-/// `step` seconds, then records its time and whether the shared sequence state let
-/// it through. A create can also lose its reply after publishing.
+/// `step` seconds, and records its kind.
 struct StepStorage {
     storage: Arc<MemoryStorage>,
     clock: Arc<FixedClock>,
     step: Duration,
-    lose_create_reply: std::sync::atomic::AtomicBool,
-    /// Seconds the clock moves after a create returns, before the worker continues.
-    after_create: std::sync::atomic::AtomicU64,
     /// Runs once after the next confirmed part.
     on_part: std::sync::Mutex<Option<Box<dyn FnOnce() + Send>>>,
-    trace: std::sync::Mutex<Vec<(serde_json::Value, bool)>>,
+    trace: std::sync::Mutex<Vec<&'static str>>,
 }
 
 impl StepStorage {
@@ -256,48 +252,23 @@ impl StepStorage {
             storage: f.storage.clone(),
             clock: clock.clone(),
             step: Duration::from_secs(step),
-            lose_create_reply: false.into(),
-            after_create: 0.into(),
             on_part: std::sync::Mutex::new(None),
             trace: std::sync::Mutex::new(Vec::new()),
         })
     }
-    fn seconds(&self) -> u64 {
-        self.clock.elapsed().as_secs()
-    }
-    fn note(&self, event: serde_json::Value) {
-        self.trace.lock().unwrap().push((event, true));
-    }
-    /// A completed catch-up: its phase begins now and completes a second later.
+    /// A completed catch-up, a second after its phase begins.
     fn catch_up(&self, send: &coven_sync_base::SequenceState) {
         send.set(coven_sync_base::SequenceStatus::Opening);
-        self.note(serde_json::json!({"op":"begin","time":self.seconds()}));
         self.clock.set(self.clock.now() + Duration::from_secs(1));
         send.set(coven_sync_base::SequenceStatus::Synced { through: 0 });
-        self.note(
-            serde_json::json!({"op":"checked","time":self.seconds(),"send":true,"retired":false}),
-        );
     }
-    fn tick(&self) -> u64 {
+    /// Move the clock a step for a call of `kind`, and record it.
+    fn call(&self, kind: &'static str) {
         self.clock.set(self.clock.now() + self.step);
-        self.seconds()
-    }
-    fn record<T>(
-        &self,
-        kind: &str,
-        time: u64,
-        result: Result<T, coven_storage::StorageError>,
-    ) -> Result<T, coven_storage::StorageError> {
-        let refused =
-            matches!(&result, Err(error) if error.failure() == StorageFailure::CatchUpRequired);
-        self.trace.lock().unwrap().push((
-            serde_json::json!({"op":"request","actor":"upload","kind":kind,"time":time}),
-            !refused,
-        ));
-        result
+        self.trace.lock().unwrap().push(kind);
     }
     fn calls(&self, kind: &str) -> usize {
-        self.trace.lock().unwrap().iter().filter(|(event, _)| event["kind"] == kind).count()
+        self.trace.lock().unwrap().iter().filter(|called| **called == kind).count()
     }
 }
 
@@ -315,17 +286,8 @@ impl coven_storage::Storage for StepStorage {
         bytes: &[u8],
         sent: &coven_storage::ByteProgress,
     ) -> Result<Option<coven_storage::StoredObject>, coven_storage::StorageError> {
-        let time = self.tick();
-        let result = self.storage.create_reporting(path, bytes, sent).await;
-        let after = self.after_create.load(std::sync::atomic::Ordering::SeqCst);
-        self.clock.set(self.clock.now() + Duration::from_secs(after));
-        let result = match result {
-            Ok(_) if self.lose_create_reply.swap(false, std::sync::atomic::Ordering::SeqCst) => {
-                Err(StorageFailure::Network.into())
-            }
-            result => result,
-        };
-        self.record("create", time, result)
+        self.call("create");
+        self.storage.create_reporting(path, bytes, sent).await
     }
     async fn replace(
         &self,
@@ -338,9 +300,8 @@ impl coven_storage::Storage for StepStorage {
         &self,
         path: &coven_storage::ObjectPath,
     ) -> Result<Option<coven_storage::StoredObject>, coven_storage::StorageError> {
-        let time = self.tick();
-        let result = self.storage.status(path).await;
-        self.record("status", time, result)
+        self.call("status");
+        self.storage.status(path).await
     }
     async fn stream_object_reporting(
         &self,
@@ -348,9 +309,8 @@ impl coven_storage::Storage for StepStorage {
         range: Option<coven_storage::ByteRange>,
         received: &coven_storage::ByteProgress,
     ) -> Result<coven_storage::ObjectStream<'_>, coven_storage::StorageError> {
-        let time = self.tick();
-        let result = self.storage.stream_object_reporting(path, range, received).await;
-        self.record("read", time, result)
+        self.call("read");
+        self.storage.stream_object_reporting(path, range, received).await
     }
     async fn list(
         &self,
@@ -381,17 +341,15 @@ impl coven_storage::Storage for StepStorage {
         path: &coven_storage::ObjectPath,
         total: u64,
     ) -> Result<coven_storage::UploadSession, coven_storage::StorageError> {
-        let time = self.tick();
-        let result = self.storage.begin_upload(path, total).await;
-        self.record("begin", time, result)
+        self.call("begin");
+        self.storage.begin_upload(path, total).await
     }
     async fn resume_upload(
         &self,
         session: &mut coven_storage::UploadSession,
     ) -> Result<(), coven_storage::StorageError> {
-        let time = self.tick();
-        let result = self.storage.resume_upload(session).await;
-        self.record("resume", time, result)
+        self.call("resume");
+        self.storage.resume_upload(session).await
     }
     fn admit_part<'a>(
         &self,
@@ -406,14 +364,14 @@ impl coven_storage::Storage for StepStorage {
         session: &mut coven_storage::UploadSession,
         sent: &coven_storage::ByteProgress,
     ) -> Result<(), coven_storage::StorageError> {
-        let time = self.tick();
+        self.call("part");
         let result = self.storage.send_part(permit, session, sent).await;
         if result.is_ok() {
             if let Some(then) = self.on_part.lock().unwrap().take() {
                 then();
             }
         }
-        self.record("part", time, result)
+        result
     }
     async fn send_independent_part(
         &self,
@@ -422,17 +380,15 @@ impl coven_storage::Storage for StepStorage {
         bytes: &[u8],
         sent: &coven_storage::ByteProgress,
     ) -> Result<coven_storage::ConfirmedPart, coven_storage::StorageError> {
-        let time = self.tick();
-        let result = self.storage.send_independent_part(session, offset, bytes, sent).await;
-        self.record("part", time, result)
+        self.call("part");
+        self.storage.send_independent_part(session, offset, bytes, sent).await
     }
     async fn finish_upload(
         &self,
         session: &mut coven_storage::UploadSession,
     ) -> Result<(), coven_storage::StorageError> {
-        let time = self.tick();
-        let result = self.storage.finish_upload(session).await;
-        self.record("finish", time, result)
+        self.call("finish");
+        self.storage.finish_upload(session).await
     }
     async fn end_settled_claims(
         &self,
@@ -452,20 +408,16 @@ impl coven_storage::Storage for StepStorage {
         &self,
         session: &coven_storage::UploadSession,
     ) -> Result<(), coven_storage::StorageError> {
-        let time = self.tick();
-        let result = self.storage.abort_upload(session).await;
-        self.record("abort", time, result)
+        self.call("abort");
+        self.storage.abort_upload(session).await
     }
 }
 
-/// A fixture whose upload worker sends through `StepStorage`, with its
-/// catch-up completed at second 0 and recorded in the trace.
+/// A fixture whose upload worker sends through `StepStorage`.
 async fn stepping(step: u64) -> (Fixture, Arc<FixedClock>, Arc<StepStorage>) {
     let clock = Arc::new(FixedClock::new(SystemTime::UNIX_EPOCH));
     let f = fixture(&clock).await;
     let storage = StepStorage::new(&f, &clock, step);
-    storage.note(serde_json::json!({"op":"begin","time":0}));
-    storage.note(serde_json::json!({"op":"checked","time":0,"send":true,"retired":false}));
     f.files.set_storage(Some(storage.clone()), std::future::ready(Ok(()))).await.unwrap();
     (f, clock, storage)
 }

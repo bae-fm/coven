@@ -16,7 +16,6 @@ use coven_storage::test_utils::MemoryStorage;
 use coven_storage::Storage;
 pub use coven_sync_base::test_support::access;
 use coven_sync_base::{SequenceStatus, SyncError};
-use coven_sync_files::Files;
 use coven_sync_history::test_support::open_key_sessions;
 use coven_sync_keys::RestoreCodes;
 use coven_sync_retention::Retention;
@@ -67,9 +66,6 @@ impl Device {
     }
     pub fn database(&self) -> &StoreDatabase {
         &self.database
-    }
-    pub fn files(&self) -> &Files {
-        &self.files
     }
 }
 pub struct Group {

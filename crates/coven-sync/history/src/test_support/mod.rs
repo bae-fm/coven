@@ -12,8 +12,7 @@ use coven_crypto::{
     MemberIdentity, StoreKey, StoreKeyring,
 };
 use coven_database::{
-    DatabaseBuilder, DbError, Migration, NewOperation, OldWrites, RowIdentity, StoreDatabase,
-    SyncedTable,
+    DatabaseBuilder, DbError, Migration, OldWrites, RowIdentity, StoreDatabase, SyncedTable,
 };
 use coven_foundation::{
     files::{StoreDir, StoreDirAccess, StoreDirectories, StoreFile},
@@ -36,25 +35,9 @@ pub struct HistoryDevice {
     pub storage: MemoryStorage,
     /// The member this installation belongs to.
     pub identity: MemberIdentity,
-    /// What the installation's database has done.
-    pub work: coven_database::test_utils::WorkCounter,
-    /// Holds the person's entries, and keys under `Custody::Keychain`.
-    pub keychain: Arc<Keychain>,
 }
 
 impl HistoryDevice {
-    /// Make this device's connection sign with the S3 key `id`, as taking
-    /// that key does, so an entry recording it as the member's runs (§14.3).
-    pub async fn hold_key(&self, id: &str) {
-        self.storage
-            .set_s3_credentials(coven_storage::S3Credentials {
-                access_key_id: id.into(),
-                secret_access_key: coven_crypto::SecretText::new(format!("{id}-secret")),
-            })
-            .await
-            .unwrap();
-    }
-
     /// This installation's device id.
     pub fn device_id(&self) -> coven_foundation::id_source::DeviceId {
         self.history.device
@@ -70,21 +53,6 @@ impl HistoryDevice {
         &self.history.database
     }
 
-    /// The installation's files.
-    pub fn files(&self) -> &coven_sync_files::Files {
-        &self.files
-    }
-
-    /// The store keys this device holds, as its custody reads them.
-    pub fn ring(&self) -> StoreKeyring {
-        self.history.keys.read().unwrap().unwrap()
-    }
-
-    /// The history this device has applied.
-    pub async fn applied_history(&self) -> coven_sync_objects::history::History {
-        self.history.lock().await.history().clone()
-    }
-
     /// Slot 1 as this device decided it, the bytes its creation kept.
     pub async fn kept_slot_1(&self) -> Vec<u8> {
         self.history
@@ -98,67 +66,6 @@ impl HistoryDevice {
             })
             .await
             .unwrap()
-    }
-
-    /// Replace the store keys this device's custody holds.
-    pub fn persist_ring(&self, ring: &StoreKeyring) {
-        self.history.keys.persist(ring).unwrap();
-    }
-
-    /// Whether a slot blocks this device's reading.
-    pub async fn is_blocked(&self) -> bool {
-        self.history.lock().await.blocked().is_some()
-    }
-
-    /// Read the announced snapshot's prefix as a reload does, and check it
-    /// against its announcement.
-    pub async fn snapshot_prefix(
-        &self,
-        announcement: &coven_format::sequence::SnapshotAnnouncement,
-    ) -> Result<coven_sync_objects::snapshot_object::SnapshotObject, SyncError> {
-        self.history.snapshot_prefix(announcement).await
-    }
-
-    /// Read the announced snapshot, and the member who wrote it as each of
-    /// `histories` resolves its author.
-    pub async fn snapshot_authors(
-        &self,
-        announced: coven_format::sequence::SnapshotAnnouncement,
-        histories: &[&coven_sync_objects::history::History],
-    ) -> Result<Vec<Result<MemberId, SyncError>>, SyncError> {
-        let ring = self.ring();
-        let object = self.history.snapshot_prefix(&announced).await?;
-        let read = self
-            .history
-            .read_snapshot(announced, object, &ring, None, None)
-            .await
-            .map_err(|failure| failure.error)?;
-        Ok(histories.iter().map(|history| read.authenticate(history)).collect())
-    }
-
-    /// Check `floor`'s signer and copies against `history`, as a reload does
-    /// before it commits.
-    pub async fn authenticate_floor(
-        &self,
-        floor: &coven_sync_objects::floor_object::FloorObject,
-        history: &coven_sync_objects::history::History,
-    ) -> Result<(), SyncError> {
-        let mut ring = self.ring();
-        self.history.authenticate_floor(floor, history, &mut ring, &self.identity).await
-    }
-
-    /// Stream the announced snapshot into staging, as a load does.
-    pub async fn select_snapshot(
-        &self,
-        announcement: coven_format::sequence::SnapshotAnnouncement,
-    ) -> Result<(), SyncError> {
-        let ring = self.ring();
-        self.history.select(announcement, &ring, None).await.map(drop)
-    }
-
-    /// The retry waits this device keeps.
-    pub fn waits(&self) -> &Arc<RetryWaits> {
-        &self.history.waits
     }
 
     /// The status this device shows.
@@ -322,24 +229,9 @@ pub struct HistoryGroup {
     pub storage: MemoryStorage,
     /// The clock every installation reads, held until a test moves it.
     pub clock: Arc<coven_foundation::clock::FixedClock>,
-    /// The app schema version installations open at.
-    pub version: std::sync::atomic::AtomicU32,
-    /// Whether a breaking migration journals the raises passes publish, with
-    /// the operation `raise_with` makes.
-    pub raises: std::sync::atomic::AtomicBool,
-    /// Whether the app also syncs `deeds`, a table whose rows only their
-    /// creating member may change (§9.6).
-    pub owned: std::sync::atomic::AtomicBool,
-    /// Whether installations open as joining a store.
-    pub joining: std::sync::atomic::AtomicBool,
-    /// Where installations keep their keys.
-    pub custody: Custody,
     /// The app's bug sink, shared by every device of the group, which a
     /// test that expects a bug takes it from.
     pub bugs: Arc<coven_foundation::task::HeardBugs>,
-    /// The operation a breaking migration commits with its schema, which the
-    /// part that raises supplies.
-    pub(crate) raise_with: Option<fn(u32) -> Result<NewOperation, DbError>>,
 }
 
 impl Default for HistoryGroup {
@@ -367,19 +259,8 @@ impl HistoryGroup {
             ring,
             storage: storage.clock(clock.clone()).build().unwrap(),
             clock,
-            version: 1.into(),
-            raises: false.into(),
-            owned: false.into(),
-            joining: false.into(),
-            custody: Custody::Memory,
             bugs: coven_foundation::task::HeardBugs::shared(),
-            raise_with: None,
         }
-    }
-
-    /// A group on a provider that shares the store with accounts.
-    pub fn shared() -> Self {
-        Self::on(MemoryStorage::builder().provider(coven_storage::CloudProvider::Dropbox))
     }
 
     /// A new installation of a new member whose keys come from `seed`.
@@ -395,19 +276,7 @@ impl HistoryGroup {
         self.open(temp, identity).await
     }
 
-    /// Close `device` and open it again beside a copy of its installation,
-    /// device id included, as restoring a backup with intact custody does.
-    pub async fn copy(&self, device: HistoryDevice) -> (HistoryDevice, HistoryDevice) {
-        device.history.database.close().await.unwrap();
-        let temp = tempfile::tempdir().unwrap();
-        coven_foundation::files::copy_tree(device._temp.path(), temp.path());
-        let identity = device.identity.clone();
-        let original = self.open(device._temp, identity.clone()).await;
-        (original, self.open(temp, identity).await)
-    }
-
-    /// Close `device` and open its installation again at the group's
-    /// current schema version.
+    /// Close `device` and open its installation again.
     pub async fn reopen(&self, device: HistoryDevice) -> HistoryDevice {
         device.history.database.close().await.unwrap();
         self.open(device._temp, device.identity).await
@@ -415,150 +284,11 @@ impl HistoryGroup {
 
     /// Open the installation in `temp` as `identity`, holding the store key.
     pub async fn open(&self, temp: tempfile::TempDir, identity: MemberIdentity) -> HistoryDevice {
-        self.open_with(temp, identity, Some(self.ring.clone()), self.storage.for_device()).await
-    }
-
-    /// A new installation of `identity` whose store custody holds no key yet,
-    /// reaching storage through `storage` (§13).
-    pub async fn newcomer(
-        &self,
-        identity: MemberIdentity,
-        storage: MemoryStorage,
-    ) -> HistoryDevice {
-        let (temp, _) = self.directory();
-        self.open_with(temp, identity, None, storage).await
-    }
-
-    /// A newcomer, as [`Self::newcomer`], that reads `clock` instead of the
-    /// group's.
-    pub async fn newcomer_with_clock(
-        &self,
-        identity: MemberIdentity,
-        storage: MemoryStorage,
-        clock: coven_foundation::clock::ClockRef,
-    ) -> HistoryDevice {
-        let (temp, _) = self.directory();
-        self.open_with_clock(temp, identity, None, storage, clock).await
-    }
-
-    /// A new installation's unpublished directory.
-    pub fn directory(&self) -> (tempfile::TempDir, coven_foundation::files::StoreDir) {
-        let temp = tempfile::tempdir().unwrap();
-        let directory = StoreDirectories::new(temp.path().into(), self.bugs.clone())
-            .create_store_dir(self.store, self.ids.as_ref())
-            .unwrap();
-        (temp, directory)
-    }
-
-    /// Open the installation in `temp` as `identity`, holding `ring` if given, over `storage`.
-    pub async fn open_with(
-        &self,
-        temp: tempfile::TempDir,
-        identity: MemberIdentity,
-        ring: Option<StoreKeyring>,
-        storage: MemoryStorage,
-    ) -> HistoryDevice {
-        self.open_with_clock(temp, identity, ring, storage, self.clock.clone()).await
-    }
-
-    /// [`Self::open_with`], reading `clock` instead of the group's.
-    pub async fn open_with_clock(
-        &self,
-        temp: tempfile::TempDir,
-        identity: MemberIdentity,
-        ring: Option<StoreKeyring>,
-        storage: MemoryStorage,
-        clock: coven_foundation::clock::ClockRef,
-    ) -> HistoryDevice {
         let directory =
             StoreDirectories::new(temp.path().into(), self.bugs.clone()).store_dir(&self.store);
-        let mut database = DatabaseBuilder::new(directory, coven_database::test_utils::BUILD)
-            .sync_functions(coven_sync_base::sync_functions());
-        if let (true, Some(raise_with)) =
-            (self.raises.load(std::sync::atomic::Ordering::SeqCst), self.raise_with)
-        {
-            database = database.migration_operation(raise_with);
-        }
-        if self.joining.load(std::sync::atomic::Ordering::SeqCst) {
-            database = database.loading_store();
-        }
-        let owned = self.owned.load(std::sync::atomic::Ordering::SeqCst);
-        let tables = move || {
-            let mut tables = vec![
-                SyncedTable::new("notes", RowIdentity::SharedKey),
-                SyncedTable::new("pins", RowIdentity::IndependentUuid).audience_column("audience"),
-            ];
-            if owned {
-                tables.push(
-                    SyncedTable::new("deeds", RowIdentity::IndependentUuid)
-                        .audience_column("audience")
-                        .owner_only(),
-                );
-            }
-            tables
-        };
-        let database = database
-            .synced_tables(tables())
-            .migrations(
-                [
-                    Migration::addition(
-                        1,
-                        "notes",
-                        "CREATE TABLE notes(id TEXT PRIMARY KEY NOT NULL,title TEXT NOT NULL);
-                         CREATE TABLE pins(id TEXT PRIMARY KEY NOT NULL,audience TEXT NOT NULL,
-                           title TEXT NOT NULL);
-                         CREATE TABLE deeds(id TEXT PRIMARY KEY NOT NULL,audience TEXT NOT NULL,
-                           title TEXT NOT NULL)",
-                    ),
-                    Migration::breaking(
-                        2,
-                        "titles",
-                        "CREATE INDEX titles ON notes(title)",
-                        OldWrites::Drop,
-                        tables(),
-                    ),
-                    Migration::addition(3, "colors", "ALTER TABLE notes ADD COLUMN color TEXT"),
-                    Migration::breaking(
-                        4,
-                        "p",
-                        "CREATE INDEX p ON pins(title)",
-                        OldWrites::Drop,
-                        tables(),
-                    ),
-                ]
-                .into_iter()
-                .take(self.version.load(std::sync::atomic::Ordering::SeqCst) as usize)
-                .collect(),
-            )
-            .open()
-            .await
-            .unwrap();
-        self.attach_with_clock(temp, identity, ring, storage, database, clock).await
-    }
-
-    /// Attach `database`, opened in `temp`, as an installation of `identity`.
-    pub async fn attach(
-        &self,
-        temp: tempfile::TempDir,
-        identity: MemberIdentity,
-        ring: Option<StoreKeyring>,
-        storage: MemoryStorage,
-        database: StoreDatabase,
-    ) -> HistoryDevice {
-        self.attach_with_clock(temp, identity, ring, storage, database, self.clock.clone()).await
-    }
-
-    async fn attach_with_clock(
-        &self,
-        temp: tempfile::TempDir,
-        identity: MemberIdentity,
-        ring: Option<StoreKeyring>,
-        storage: MemoryStorage,
-        database: StoreDatabase,
-        clock: coven_foundation::clock::ClockRef,
-    ) -> HistoryDevice {
-        let directory =
-            StoreDirectories::new(temp.path().into(), self.bugs.clone()).store_dir(&self.store);
+        let database = open_database(directory.clone(), 1, None, false, false).await;
+        let storage = self.storage.for_device();
+        let clock: coven_foundation::clock::ClockRef = self.clock.clone();
         // As coven's opening does with storage set up, before any loop runs.
         coven_sync_base::record_location(
             &database,
@@ -567,15 +297,13 @@ impl HistoryGroup {
         )
         .await
         .unwrap();
-        let work = coven_database::test_utils::WorkCounter::new();
-        database.test_track_work(work.clone()).await.unwrap();
         let keychain = Keychain::in_memory("sequence-test").unwrap();
         let (store_keys, member_keys) = open_key_sessions(
-            &self.custody,
+            &Custody::Memory,
             &directory,
             self.store,
             &keychain,
-            ring.as_ref(),
+            Some(&self.ring),
             &identity,
         );
         let device = directory.settings().unwrap().device_id;
@@ -617,16 +345,7 @@ impl HistoryGroup {
         )
         .await
         .unwrap();
-        HistoryDevice {
-            _temp: temp,
-            history,
-            ids: self.ids.clone(),
-            files,
-            storage,
-            identity,
-            work,
-            keychain,
-        }
+        HistoryDevice { _temp: temp, history, ids: self.ids.clone(), files, storage, identity }
     }
 
     /// How `name` reaches this group's storage: an account where the
@@ -692,43 +411,6 @@ pub async fn insert(db: &StoreDatabase, id: &'static str, title: &'static str) {
     })
     .await
     .unwrap();
-}
-
-/// Insert a row into the app's `pins` table, in `circle`.
-pub async fn pin(
-    db: &StoreDatabase,
-    id: &'static str,
-    circle: coven_foundation::id_source::CircleId,
-    title: &'static str,
-) {
-    db.write(move |sql| {
-        sql.execute("INSERT INTO pins VALUES(?1,?2,?3)", (id, circle.to_string(), title))?;
-        Ok(())
-    })
-    .await
-    .unwrap();
-}
-
-async fn titles(db: &StoreDatabase, table: &'static str) -> Vec<(String, String)> {
-    db.read(move |sql| {
-        Ok::<_, DbError>(sql.query(
-            &format!("SELECT id,title FROM {table} ORDER BY id"),
-            [],
-            |row| Ok((row.get(0)?, row.get(1)?)),
-        )?)
-    })
-    .await
-    .unwrap()
-}
-
-/// The app's `pins` rows, as (id, title) in id order.
-pub async fn pins(db: &StoreDatabase) -> Vec<(String, String)> {
-    titles(db, "pins").await
-}
-
-/// The app's `notes` rows, as (id, title) in id order.
-pub async fn rows(db: &StoreDatabase) -> Vec<(String, String)> {
-    titles(db, "notes").await
 }
 
 /// The store and member key sessions an installation opens over `custody`,
