@@ -126,6 +126,47 @@ async fn closing_ends_an_account_change_that_waits_for_the_call_lock() {
     within(closing).await.unwrap();
 }
 
+/// A connection that a call made while the attempt waited is replaced at an
+/// account change as the loop's own is: the waiting attempt ends and the one
+/// after it syncs.
+#[tokio::test]
+async fn an_icloud_account_change_replaces_a_connection_made_while_an_attempt_waits() {
+    let f = StoreFixture::synced_on_cloudkit().await;
+    f.stop().await;
+    *f.connector().failure.lock().unwrap() =
+        Some(StorageFailure::Authentication.with_source("signed out of iCloud"));
+    f.connections.start().await.unwrap();
+    f.last_pass(|last| matches!(last, Some(LastPass::Failed { .. }))).await;
+    f.connections.parked().await;
+    f.connections.connected().await.unwrap();
+    f.advance(Duration::from_secs(1));
+    f.storage().change_account();
+    f.synced_since(f.now()).await;
+    f.close().await;
+}
+
+/// The account follower panics as it acts on a change. No later change is
+/// heard, so sync halts until the store reopens, as on the upload worker's
+/// panic: the loop ends, and a start fails with the bug (E15).
+#[tokio::test]
+async fn a_panicking_account_follower_halts_sync() {
+    let f = StoreFixture::synced_on_cloudkit().await;
+    f.connections.panic_at_next_account_change();
+    f.storage().change_account();
+    f.last_pass(|last| matches!(last, Some(LastPass::Failed { .. }))).await;
+    f.connections.parked().await;
+    let [bug] = <[_; 1]>::try_from(f.bugs().take()).expect("the sink heard the one bug");
+    assert_eq!(bug.operation, "follow the storage account");
+    let started = f.connections.start().await;
+    assert!(
+        matches!(&started, Err(SyncError::WorkerFailed(heard)) if *heard == bug),
+        "{started:?}"
+    );
+    // The loop ended on the halt, so closing answers with its bug.
+    let (_, closed) = f.close_answered().await;
+    assert!(matches!(&closed, Err(SyncError::WorkerFailed(heard)) if *heard == bug), "{closed:?}");
+}
+
 /// Write a note and hold the pass that sends it as it claims its slot: the
 /// pass has moved, so the state shows it syncing. The sender lets it go on.
 async fn held_pass(f: &StoreFixture, id: &'static str) -> tokio::sync::oneshot::Sender<()> {

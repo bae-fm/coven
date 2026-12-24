@@ -338,14 +338,22 @@ impl StoreFixture {
 
     /// Close the store's owners in the handle's order.
     pub async fn close(self) -> ClosedStore {
+        let (closed, answered) = self.close_answered().await;
+        answered.unwrap();
+        closed
+    }
+
+    /// `close`, for a store whose connections answer closing with a failure:
+    /// that answer beside the closed store.
+    pub async fn close_answered(self) -> (ClosedStore, Result<(), SyncError>) {
         let Self { closed, database, files, connections, network_follow, .. } = self;
         database.begin_close();
         network_follow.close().await;
-        connections.close().await.unwrap();
+        let answered = connections.close().await;
         files.close().await;
         drop(connections);
         database.close().await.unwrap();
-        closed
+        (closed, answered)
     }
 
     /// Close the store's owners and open them again, as the app's next

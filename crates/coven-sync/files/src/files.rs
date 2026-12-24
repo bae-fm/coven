@@ -341,19 +341,7 @@ impl Files {
             upload_worker(Arc::downgrade(&inner), stop.subscribe(), uploads_changes),
             |bug| async move {
                 if let Some(owner) = owner.upgrade() {
-                    // A failed write has failed the handle, which reports
-                    // it, or its bug goes to the sink.
-                    if let Err(error) = owner.waits.sync_halted(bug.clone()).await {
-                        let error = coven_sync_base::SyncError::from(error);
-                        if !coven_foundation::task::report_carried(
-                            owner.database.bugs().as_ref(),
-                            &error,
-                        ) {
-                            tracing::debug!(
-                                "halting sync after the upload worker's panic failed: {error}"
-                            );
-                        }
-                    }
+                    owner.waits.halt_after_panic(bug.clone(), owner.database.bugs().as_ref()).await;
                     owner.worker_ended(file_upload_pool::WorkerEnd::Panicked(bug));
                 }
             },

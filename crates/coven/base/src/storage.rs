@@ -129,6 +129,10 @@ pub struct StorageConnections {
     /// follows a failed close.
     #[cfg(any(test, feature = "test-utils"))]
     close_failure: std::sync::Mutex<Option<SyncError>>,
+    /// Whether the account follower panics at the next change, as a bug in
+    /// acting on one would.
+    #[cfg(any(test, feature = "test-utils"))]
+    account_panics: std::sync::atomic::AtomicBool,
     /// The new Dropbox folders being made, which hold no call lock (§20.3).
     dropbox: Arc<dropbox_folder::DropboxFolders>,
     /// This session's storage setup: where it stands and its journal (E5).
@@ -205,6 +209,8 @@ impl StorageConnections {
             call_waits: tokio::sync::watch::channel(0).0,
             #[cfg(any(test, feature = "test-utils"))]
             close_failure: std::sync::Mutex::new(None),
+            #[cfg(any(test, feature = "test-utils"))]
+            account_panics: std::sync::atomic::AtomicBool::new(false),
             dropbox,
             runs,
         }

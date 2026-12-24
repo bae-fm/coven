@@ -26,12 +26,14 @@ impl StorageConnections {
             return;
         };
         let (end, ended) = oneshot::channel();
-        let attempts = self.attempts.clone();
+        let (waits, bugs) = (self.waits.clone(), self.database.bugs().clone());
         let task = crate::task::spawn_owned(
             "follow the storage account",
             self.database.bugs().clone(),
             follow(Arc::downgrade(self), account, ended),
-            |bug| async move { attempts.panicked(bug).await },
+            // No later change is heard, and one half made may leave nothing
+            // to plan a pass: sync halts (E15).
+            |bug| async move { waits.halt_after_panic(bug, bugs.as_ref()).await },
         );
         *follower = Some(AccountFollower { end, task });
     }
@@ -54,31 +56,50 @@ impl StorageConnections {
         if !self.waits.started() {
             return;
         }
+        #[cfg(any(test, feature = "test-utils"))]
+        assert!(
+            !self.account_panics.swap(false, std::sync::atomic::Ordering::SeqCst),
+            "acting on the account change panicked"
+        );
         if let Err(error) = self.connect_again().await {
             let error = crate::task::reported(self.database.bugs().as_ref(), error);
             #[expect(
                 clippy::let_underscore_must_use,
-                reason = "nobody waits for the change; a failed write has failed the handle, which reports it"
+                reason = "nobody waits for the change; a bug has gone to the sink, and any other failed write has failed the handle, which reports it"
             )]
-            let _ = self.show(LastPass::failed(error)).await;
+            let _ = self.attempts.shown(LastPass::failed(error)).await;
         }
     }
 
     /// Leave a made connection released, keeping the retries that wait for the
-    /// one that follows, and begin an attempt, unless one that has made no
-    /// connection yet runs: that one builds a new client. Backoffs and
-    /// cooldowns stay as they are.
+    /// one that follows, and begin an attempt. A running attempt that has made
+    /// no connection builds a new client, so it goes on; one whose connection a
+    /// call made meanwhile ends before the next begins. Backoffs and cooldowns
+    /// stay as they are.
     async fn connect_again(self: &Arc<Self>) -> Result<(), SyncError> {
         let mut live = self.live.lock().await;
-        let connected = !matches!(&*live, ConnectionState::Released);
-        let released = if connected { self.disconnect(&mut live).await } else { Ok(()) };
+        let released = if matches!(&*live, ConnectionState::Released) {
+            Ok(())
+        } else {
+            // Superseded under the lock, so an attempt that waits for it
+            // starts no loop on the connection being replaced.
+            self.attempts.supersede();
+            self.disconnect(&mut live).await
+        };
         drop(live);
         self.waits.connection_changed();
-        if !connected && self.attempts.under_way().await {
+        if self.attempts.under_way().await {
             return released;
         }
-        let begun = self.attempts.begin(self.clone()).await;
-        released.and(begun)
+        SyncError::after_cleanup(released, self.attempts.begin(self.clone()).await)
+    }
+}
+
+#[cfg(any(test, feature = "test-utils"))]
+impl StorageConnections {
+    /// Make the account follower panic at the next change it acts on.
+    pub fn panic_at_next_account_change(&self) {
+        self.account_panics.store(true, std::sync::atomic::Ordering::SeqCst);
     }
 }
 

@@ -375,7 +375,7 @@ async fn panicked(sync: &SequenceSync, bug: coven_foundation::task::Bug) {
     }
 }
 
-/// The upload worker's panic halted sync with `bug`, which the sink heard:
+/// A worker's panic halted sync with `bug`, which the sink heard:
 /// the loop ends as on its own panic, so the last pass shows the bug, even
 /// over a pass that ended since, and later commands hear it as
 /// `SyncError::WorkerFailed` (E15).

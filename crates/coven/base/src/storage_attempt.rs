@@ -163,7 +163,7 @@ impl ConnectionAttempts {
     /// store's bug sink: the last pass is recorded failed with it, sync
     /// stops, and the retries waiting, those the attempt took among them,
     /// are answered with it as `SyncError::WorkerFailed` (E15).
-    pub(super) async fn panicked(&self, bug: crate::task::Bug) {
+    async fn panicked(&self, bug: crate::task::Bug) {
         #[expect(
             clippy::let_underscore_must_use,
             reason = "the attempt has ended either way; a bug has gone to the sink, and any other failed write has failed the handle, which reports it"
@@ -212,8 +212,8 @@ impl ConnectionAttempts {
             if superseded() {
                 break;
             }
-            // The upload worker's panic halted sync: the attempt ends as on
-            // its own panic (E15).
+            // A worker's panic halted sync: the attempt ends as on its own
+            // panic (E15).
             if let Some(bug) = self.waits.halted() {
                 return self.panicked(bug).await;
             }
@@ -373,7 +373,7 @@ impl ConnectionAttempts {
     /// Write how the attempt failed as the last pass. The attempt writes on
     /// its own, so a bug its write fails on goes to the store's bug sink;
     /// any other failed write has failed the handle (E15).
-    async fn shown(&self, failure: LastPass) -> Result<(), SyncError> {
+    pub(super) async fn shown(&self, failure: LastPass) -> Result<(), SyncError> {
         let written = failure.record(&self.database).await.map_err(SyncError::from);
         written.map_err(|error| self.reported(error))
     }

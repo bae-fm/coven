@@ -456,8 +456,9 @@ impl RetryWaits {
         Ok(())
     }
 
-    /// The upload worker, which serves the whole store, panicked with
-    /// `bug`, which the sink heard: sync halts for the rest of this store's
+    /// A worker that the whole store's sync depends on, the upload worker or
+    /// the account follower, panicked with `bug`, which the sink heard: sync
+    /// halts for the rest of this store's
     /// session, as the connection owner's own panic halts it (E15). The last
     /// pass shows the bug with nothing moving, sync stops, each waiting
     /// request hears it as `SyncError::WorkerFailed`, the connection's owner
@@ -473,6 +474,21 @@ impl RetryWaits {
                 .await?;
         }
         self.sync_panicked(bug).await
+    }
+
+    /// `sync_halted`, for a panicked worker's owner, which nobody waits for:
+    /// a bug the halt's write fails on goes to `bugs`, and any other failed
+    /// write has failed the handle, which reports it (E15).
+    pub async fn halt_after_panic(
+        self: &Arc<Self>,
+        bug: coven_foundation::task::Bug,
+        bugs: &dyn coven_foundation::task::BugSink,
+    ) {
+        let worker = bug.operation;
+        if let Err(error) = self.sync_halted(bug).await {
+            let error = coven_foundation::task::reported(bugs, error);
+            tracing::debug!("halting sync after {worker} panicked failed: {error}");
+        }
     }
 
     /// The connection's owner panicked with `bug`, which the sink heard, so

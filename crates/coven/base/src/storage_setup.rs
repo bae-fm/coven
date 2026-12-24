@@ -69,19 +69,7 @@ impl StorageConnections {
         steps: impl AsyncFnOnce(&mut SetupJournal) -> Result<T, StorageSetupError>,
     ) -> Result<T, StorageSetupError> {
         let error = match steps(&mut journal).await {
-            Ok(done) => {
-                // Setup started sync on the connection it made (§11.6).
-                let location = journal.location().ok_or_else(|| {
-                    setup_error(
-                        DbError::Invariant {
-                            what: "a setup that succeeded passed its point of no return",
-                        }
-                        .into(),
-                    )
-                })?;
-                self.follow_account(location);
-                return Ok(done);
-            }
+            Ok(done) => return Ok(done),
             Err(error) => error,
         };
         #[cfg(any(test, feature = "test-utils"))]
@@ -111,7 +99,7 @@ impl StorageConnections {
     /// connection, which the sequence, the files and the sync loop keep,
     /// never does (§20.8). Its steps go to `progress`, from `Connecting` on.
     pub(super) async fn setup_connection(
-        &self,
+        self: &Arc<Self>,
         journal: &mut SetupJournal,
         config: StorageConfig,
         auth: ProviderAuth,
@@ -186,6 +174,8 @@ impl StorageConnections {
             .await
             .and_then(|claimed| claimed)
             .map_err(setup_error)?;
+        // Setup started sync on the connection it made (§11.6).
+        self.follow_account(&config);
         Ok(StorageSetup {
             connection: ConnectedStorage { storage: config, key_state: StoreKeyState::Available },
             restore_code,

@@ -4403,7 +4403,7 @@ let moved = handle
 | | `location` | the recorded location with its account and folder labels, the `StorageConfig` that `storage_config` returns, read as `StorageConfig`; coven puts it as the handle opens, in each step that records the location, and in the connection's step that records a new folder label (E5); NULL with none |
 | | `last_pass` | how the last pass ended, read as `LastPass`; NULL until a pass ends on this device, which counts as synced, since setup, joining and restoring read the store to its end |
 | | `moved` | what this handle's running pass moved last: `read` for a slot it hadn't read, `claimed` for a slot it claimed; NULL while it has moved nothing, and on a read-only handle |
-| | `halted` | 1 once the upload worker's panic has halted this handle's sync until the store reopens (E15): no pass records how it ended from then on, so the failure the halt recorded stands; 0 until then, and on a read-only handle |
+| | `halted` | 1 once the upload worker's or the account follower's panic has halted this handle's sync until the store reopens (E15): no pass records how it ended from then on, so the failure the halt recorded stands; 0 until then, and on a read-only handle |
 | | `last_synced` | when a pass last reached the end of the sequence, or setup, joining or restoring finished, in milliseconds since the Unix epoch by the store's clock; never earlier than before; NULL until then |
 | `coven_retry_effect`: what the person's retry would do if made now, in one row, from the sync this handle runs, which it stores in memory from its open on (E5) | `effect` | `pass`, `cooling_down`, `failed` or `not_syncing`, computed from the columns below, read as `RetryEffect` with `RetryEffect::read` once or `RetryEffect::live()` in a live query, or, in an app's own query that joins the view, with `RetryEffect::from_columns(effect, cooling_until)` |
 | | `syncing` | 1 while a started connection will plan; 0 from the handle's open until sync starts, and always on a read-only handle |
@@ -6534,9 +6534,9 @@ pub enum SyncError {
     /// (E15). Its category is `LocalFailure::Bug`.
     Bug(Bug),
     /// The worker this call waits on hit a bug: the sync loop, a
-    /// connection attempt or the upload worker panicked and ended, the sync
-    /// loop ended on a bug in its own work, or the upload worker's run
-    /// serving this call failed on it. The bug sink
+    /// connection attempt, the upload worker or the account follower
+    /// panicked and ended, the sync loop ended on a bug in its own work, or
+    /// the upload worker's run serving this call failed on it. The bug sink
     /// heard the bug as it happened, so the app shows this and doesn't
     /// report it again (E15). Its category is `LocalFailure::Bug`.
     WorkerFailed(Bug),
@@ -11585,7 +11585,9 @@ forever.
   owner ends on it, and every retry, `retry_uploads_now` and start fails
   with `WorkerFailed` until the store reopens. Sync never runs on with
   writes going out while files stay queued with no worker to send them; the
-  queued files wait with sync not running beside the failed state. When a
+  queued files wait with sync not running beside the failed state. The panic
+  of the account follower, which connects again at an iCloud account change,
+  halts sync in the same way, as coven would hear no later change. When a
   failed handle ends the upload worker instead, each `retry_uploads_now`
   hears that failure. The invite expiry, the
   network follower and a read-ahead only report: the next open writes the

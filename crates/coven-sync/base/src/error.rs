@@ -156,9 +156,10 @@ pub enum SyncError {
     #[error(transparent)]
     Bug(#[from] coven_foundation::task::Bug),
     /// The worker this call needs ended on a panic: the sync loop, a
-    /// connection attempt or the upload worker. The store's bug sink heard
-    /// the bug as it happened, so the app shows this and doesn't report it
-    /// again (E15). Its category is `LocalFailure::Bug`.
+    /// connection attempt, the upload worker or the account follower. The
+    /// store's bug sink heard the bug as it happened, so the app shows this
+    /// and doesn't report it again (E15). Its category is
+    /// `LocalFailure::Bug`.
     #[error("{0}; it has stopped")]
     WorkerFailed(coven_foundation::task::Bug),
 }
