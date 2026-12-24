@@ -80,50 +80,52 @@ async fn lost_replies_are_settled_through_the_storage_connection() {
     .unwrap();
 }
 
-#[tokio::test(start_paused = true)]
-async fn throttled_slot_round_is_retried_without_counting_it() {
+/// A round of `width` writers that storage throttles once is run again after
+/// the wait storage names, and counts as no trial.
+async fn throttled_slot_round_is_retried_without_counting_it(width: usize) {
     let trials = 3;
-    for width in STAGES.map(|(width, _)| width) {
-        let clock = Arc::new(RaceClock(AtomicU64::new(0)));
-        let storage = Arc::new(
-            crate::test_utils::MemoryStorage::builder().clock(clock.clone()).build().unwrap(),
-        );
-        let mut faults = crate::test_utils::Faults::none();
-        faults.fail_next = 1;
-        faults.failure = StorageFailure::RateLimited;
-        faults.retry_after = Some(7);
-        storage.set_faults(faults).await;
-        storage.hold_creations(Arc::new(Barrier::new(width))).await;
-        let writers: Vec<Arc<dyn Storage>> =
-            (0..width).map(|_| storage.clone() as Arc<dyn Storage>).collect();
-        let started = tokio::time::Instant::now();
-        let tally = rounds(clock.as_ref(), "create", trials, async |trial, attempt| {
-            run(
-                clock.as_ref(),
-                &writers,
-                &ObjectPath::slot(crate::test_utils::STORE_ID, attempt.try_into().unwrap()),
-                None,
-                AllRefused::Fails,
-                trial,
-                attempt,
-            )
-            .await
-        })
+    let clock = Arc::new(RaceClock(AtomicU64::new(0)));
+    let storage =
+        Arc::new(crate::test_utils::MemoryStorage::builder().clock(clock.clone()).build().unwrap());
+    let mut faults = crate::test_utils::Faults::none();
+    faults.fail_next = 1;
+    faults.failure = StorageFailure::RateLimited;
+    faults.retry_after = Some(7);
+    storage.set_faults(faults).await;
+    storage.hold_creations(Arc::new(Barrier::new(width))).await;
+    let writers: Vec<Arc<dyn Storage>> =
+        (0..width).map(|_| storage.clone() as Arc<dyn Storage>).collect();
+    let started = tokio::time::Instant::now();
+    let tally = rounds(clock.as_ref(), "create", trials, async |trial, attempt| {
+        run(
+            clock.as_ref(),
+            &writers,
+            &ObjectPath::slot(crate::test_utils::STORE_ID, attempt.try_into().unwrap()),
+            None,
+            AllRefused::Fails,
+            trial,
+            attempt,
+        )
         .await
-        .unwrap();
-        assert!(started.elapsed() >= Duration::from_secs(7));
-        assert_eq!(tally, Tally { throttled: 1, refused: 0 });
-        let throttled = tally.throttled;
-        assert_eq!(storage.peak_requests(), width);
-        assert_eq!(
-            storage
-                .list(&crate::ObjectPrefix::all(crate::test_utils::STORE_ID))
-                .await
-                .unwrap()
-                .len() as u64,
-            trials + throttled
-        );
-    }
+    })
+    .await
+    .unwrap();
+    assert!(started.elapsed() >= Duration::from_secs(7));
+    assert_eq!(tally, Tally { throttled: 1, refused: 0 });
+    let throttled = tally.throttled;
+    assert_eq!(storage.peak_requests(), width);
+    assert_eq!(
+        storage.list(&crate::ObjectPrefix::all(crate::test_utils::STORE_ID)).await.unwrap().len()
+            as u64,
+        trials + throttled
+    );
+}
+
+coven_foundation::test_cases! {
+    tokio::test(start_paused = true);
+    throttled_slot_round_is_retried_without_counting_it;
+    a_throttled_slot_round_of_two_writers_is_retried_without_counting_it(STAGES[0].0);
+    a_throttled_slot_round_of_eight_writers_is_retried_without_counting_it(STAGES[1].0);
 }
 
 fn throttled(seconds: u64) -> StorageError {

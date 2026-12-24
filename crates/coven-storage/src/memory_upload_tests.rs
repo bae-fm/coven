@@ -170,108 +170,145 @@ async fn pointer_case(ops: &[Value]) -> (Value, Value) {
     (json!({"ops": ops}), json!(results))
 }
 
-fn pointer_cases() -> Vec<Vec<Value>> {
-    let up = |owner: u64, number: u64| json!({"op": "upload", "owner": owner, "number": number});
-    let late =
-        |owner: u64, number: u64| json!({"op": "late_create", "owner": owner, "number": number});
-    let replace = |owner: u64, number: u64, observed: u64| json!({"op": "replace", "owner": owner, "number": number, "observed": observed});
-    let settle =
-        |owner: u64, number: u64| json!({"op": "settle", "owner": owner, "number": number});
-    let own =
-        |owner: u64, number: u64| json!({"op": "delete_own", "owner": owner, "number": number});
-    let gone =
-        |owner: u64, number: u64| json!({"op": "delete_gone", "owner": owner, "number": number});
+/// The operation `op` on the body that `owner` numbered `number`.
+fn on(op: &str, owner: u64, number: u64) -> Value {
+    json!({"op": op, "owner": owner, "number": number})
+}
+
+/// `owner` replaces the floor it observed at revision `observed` with its
+/// body `number`.
+fn replace(owner: u64, number: u64, observed: u64) -> Value {
+    json!({"op": "replace", "owner": owner, "number": number, "observed": observed})
+}
+
+/// A floor lands, the next one replaces it, and the first body goes.
+fn replaced_floor() -> Vec<Value> {
     vec![
-        // A floor lands, the next one replaces it, and the first body goes.
-        vec![
-            up(1, 1),
-            replace(1, 1, 0),
-            settle(1, 1),
-            up(1, 2),
-            replace(1, 2, 1),
-            settle(1, 2),
-            own(1, 1),
-            own(1, 2),
-        ],
-        // Two devices race for the same revision: the second is refused and
-        // deletes its own body.
-        vec![up(1, 1), up(2, 1), replace(1, 1, 0), replace(2, 1, 0), settle(2, 1), own(2, 1)],
-        // A delayed create at a deleted name lands, and the pointer never
-        // names it.
-        vec![
-            up(1, 1),
-            replace(1, 1, 0),
-            settle(1, 1),
-            up(1, 2),
-            replace(1, 2, 1),
-            settle(1, 2),
-            own(1, 1),
-            late(1, 1),
-            own(1, 1),
-        ],
-        // A gone device's body goes once the pointer names another.
-        vec![
-            up(7, 1),
-            replace(7, 1, 0),
-            settle(7, 1),
-            json!({"op": "gone", "device": 7}),
-            gone(7, 1),
-            up(1, 1),
-            replace(1, 1, 1),
-            settle(1, 1),
-            gone(7, 1),
-        ],
+        on("upload", 1, 1),
+        replace(1, 1, 0),
+        on("settle", 1, 1),
+        on("upload", 1, 2),
+        replace(1, 2, 1),
+        on("settle", 1, 2),
+        on("delete_own", 1, 1),
+    ]
+}
+
+/// The first body of [`replaced_floor`] is gone, and its owner deletes the
+/// body the pointer names.
+fn named_body_deleted() -> Vec<Value> {
+    let mut ops = replaced_floor();
+    ops.push(on("delete_own", 1, 2));
+    ops
+}
+
+/// Two devices race for the same revision: the second is refused and
+/// deletes its own body.
+fn raced_floor() -> Vec<Value> {
+    vec![
+        on("upload", 1, 1),
+        on("upload", 2, 1),
+        replace(1, 1, 0),
+        replace(2, 1, 0),
+        on("settle", 2, 1),
+        on("delete_own", 2, 1),
+    ]
+}
+
+/// A delayed create at a deleted name lands, and the pointer never names
+/// it.
+fn late_create() -> Vec<Value> {
+    let mut ops = replaced_floor();
+    ops.push(on("late_create", 1, 1));
+    ops.push(on("delete_own", 1, 1));
+    ops
+}
+
+/// A gone device's body goes once the pointer names another.
+fn gone_device() -> Vec<Value> {
+    vec![
+        on("upload", 7, 1),
+        replace(7, 1, 0),
+        on("settle", 7, 1),
+        json!({"op": "gone", "device": 7}),
+        on("delete_gone", 7, 1),
+        on("upload", 1, 1),
+        replace(1, 1, 1),
+        on("settle", 1, 1),
+        on("delete_gone", 7, 1),
+    ]
+}
+
+fn pointer_cases() -> Vec<Vec<Value>> {
+    vec![named_body_deleted(), raced_floor(), late_create(), gone_device()]
+}
+
+/// The bodies stored, the body the pointer names and the pointer's revision
+/// after an operation.
+fn state(bodies: &[(u64, u64)], pointer: Option<(u64, u64)>, revision: u64) -> Value {
+    json!({"bodies": bodies, "pointer": pointer, "revision": revision})
+}
+
+const FIRST: (u64, u64) = (1, 1);
+const SECOND: (u64, u64) = (1, 2);
+const RIVAL: (u64, u64) = (2, 1);
+const LEFT: (u64, u64) = (7, 1);
+
+/// The state after each operation of [`replaced_floor`].
+fn replaced_floor_states() -> Vec<Value> {
+    vec![
+        state(&[FIRST], None, 0),
+        state(&[FIRST], Some(FIRST), 1),
+        state(&[FIRST], Some(FIRST), 1),
+        state(&[FIRST, SECOND], Some(FIRST), 1),
+        state(&[FIRST, SECOND], Some(SECOND), 2),
+        state(&[FIRST, SECOND], Some(SECOND), 2),
+        state(&[SECOND], Some(SECOND), 2),
     ]
 }
 
 #[tokio::test]
-async fn the_floor_pointer_follows_the_rules_of_its_bodies() {
-    // The bodies stored, the body the pointer names and the pointer's
-    // revision after an operation.
-    let state = |bodies: &[(u64, u64)], pointer: Option<(u64, u64)>, revision: u64| json!({"bodies": bodies, "pointer": pointer, "revision": revision});
-    let (first, second, rival, left) = ((1, 1), (1, 2), (2, 1), (7, 1));
-    let mut results = Vec::new();
-    for ops in pointer_cases() {
-        results.push(pointer_case(&ops).await.1);
-    }
-    let replaced = vec![
-        state(&[first], None, 0),
-        state(&[first], Some(first), 1),
-        state(&[first], Some(first), 1),
-        state(&[first, second], Some(first), 1),
-        state(&[first, second], Some(second), 2),
-        state(&[first, second], Some(second), 2),
-        state(&[second], Some(second), 2),
+async fn deleting_the_body_the_floor_pointer_names_does_nothing() {
+    let mut states = replaced_floor_states();
+    states.push(state(&[SECOND], Some(SECOND), 2));
+    assert_eq!(pointer_case(&named_body_deleted()).await.1, json!(states));
+}
+
+#[tokio::test]
+async fn a_floor_refused_in_a_race_leaves_the_pointer_and_its_owner_deletes_its_body() {
+    let states = vec![
+        state(&[FIRST], None, 0),
+        state(&[FIRST, RIVAL], None, 0),
+        state(&[FIRST, RIVAL], Some(FIRST), 1),
+        state(&[FIRST, RIVAL], Some(FIRST), 1),
+        state(&[FIRST, RIVAL], Some(FIRST), 1),
+        state(&[FIRST], Some(FIRST), 1),
     ];
-    // Deleting the body the pointer names does nothing.
-    let mut first_body_goes = replaced.clone();
-    first_body_goes.push(state(&[second], Some(second), 2));
-    let raced = vec![
-        state(&[first], None, 0),
-        state(&[first, rival], None, 0),
-        state(&[first, rival], Some(first), 1),
-        state(&[first, rival], Some(first), 1),
-        state(&[first, rival], Some(first), 1),
-        state(&[first], Some(first), 1),
+    assert_eq!(pointer_case(&raced_floor()).await.1, json!(states));
+}
+
+#[tokio::test]
+async fn a_delayed_create_at_a_deleted_name_lands_and_the_floor_pointer_never_names_it() {
+    let mut states = replaced_floor_states();
+    states.push(state(&[FIRST, SECOND], Some(SECOND), 2));
+    states.push(state(&[SECOND], Some(SECOND), 2));
+    assert_eq!(pointer_case(&late_create()).await.1, json!(states));
+}
+
+#[tokio::test]
+async fn a_gone_devices_body_goes_once_the_floor_pointer_names_another() {
+    let states = vec![
+        state(&[LEFT], None, 0),
+        state(&[LEFT], Some(LEFT), 1),
+        state(&[LEFT], Some(LEFT), 1),
+        state(&[LEFT], Some(LEFT), 1),
+        state(&[LEFT], Some(LEFT), 1),
+        state(&[FIRST, LEFT], Some(LEFT), 1),
+        state(&[FIRST, LEFT], Some(FIRST), 2),
+        state(&[FIRST, LEFT], Some(FIRST), 2),
+        state(&[FIRST], Some(FIRST), 2),
     ];
-    let mut late_create = replaced;
-    late_create.push(state(&[first, second], Some(second), 2));
-    late_create.push(state(&[second], Some(second), 2));
-    let gone_device = vec![
-        state(&[left], None, 0),
-        state(&[left], Some(left), 1),
-        state(&[left], Some(left), 1),
-        state(&[left], Some(left), 1),
-        state(&[left], Some(left), 1),
-        state(&[first, left], Some(left), 1),
-        state(&[first, left], Some(first), 2),
-        state(&[first, left], Some(first), 2),
-        state(&[first], Some(first), 2),
-    ];
-    assert_eq!(
-        results,
-        [json!(first_body_goes), json!(raced), json!(late_create), json!(gone_device)]
-    );
+    assert_eq!(pointer_case(&gone_device()).await.1, json!(states));
 }
 
 #[tokio::test]

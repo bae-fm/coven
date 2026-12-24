@@ -14,35 +14,43 @@ async fn whole(input: &ObjectInput, storage: &dyn Storage) -> Result<Vec<u8>, Sy
     Ok(bytes)
 }
 
-#[tokio::test]
-async fn split_transport_frames_share_one_response_and_bounded_received_buffers() {
-    // The reads below need a body past byte 65,564, where the second ends.
-    // Frames of one and three bytes take a body just past it.
-    for (chunk, length) in
-        [(1, 65_600), (3, 65_600), (65_535, 200_003), (65_536, 200_003), (65_537, 200_003)]
-    {
-        let storage = Arc::new(MemoryStorage::builder().build().unwrap());
-        let receiver = Fixture::new().await;
-        let path = ObjectPath::slot(store(), 1.try_into().unwrap());
-        let bytes: Vec<_> = (0..length).map(|i| (i % 251) as u8).collect();
-        storage.create(&path, &bytes).await.unwrap();
-        let object = storage.status(&path).await.unwrap().unwrap();
-        let input = ObjectInput::observe(&receiver.db, &object).await.unwrap();
-        let mut faults = Faults::none();
-        faults.read_chunk_size = chunk;
-        storage.set_faults(faults).await;
-        let before = storage.request_trace().len();
-        let mut stream = input.stream(storage.as_ref()).await;
-        assert_eq!(stream.read_exact(23).await.unwrap(), bytes[..23]);
-        assert_eq!(stream.read_exact(65_541).await.unwrap(), bytes[23..65_564]);
-        assert_eq!(stream.read_exact(bytes.len() - 65_564).await.unwrap(), bytes[65_564..]);
-        stream.drain().await.unwrap();
-        assert!(input.received().await.unwrap());
-        assert_eq!(&storage.request_trace()[before..], &[MemoryRequest::Read(path, None)]);
-        let buffers = storage.received_buffers().await;
-        assert_eq!(buffers.iter().sum::<usize>(), bytes.len());
-        assert!(buffers.iter().all(|n| *n <= chunk.min(BUFFER)));
-    }
+/// Read a body of `length` bytes that storage sends in frames of `chunk`
+/// bytes: the reads share one response, and no received buffer is past the
+/// frame or the stream's buffer. The reads need a body past byte 65,564,
+/// where the second ends.
+async fn split_transport_frames_share_one_response(chunk: usize, length: usize) {
+    let storage = Arc::new(MemoryStorage::builder().build().unwrap());
+    let receiver = Fixture::new().await;
+    let path = ObjectPath::slot(store(), 1.try_into().unwrap());
+    let bytes: Vec<_> = (0..length).map(|i| (i % 251) as u8).collect();
+    storage.create(&path, &bytes).await.unwrap();
+    let object = storage.status(&path).await.unwrap().unwrap();
+    let input = ObjectInput::observe(&receiver.db, &object).await.unwrap();
+    let mut faults = Faults::none();
+    faults.read_chunk_size = chunk;
+    storage.set_faults(faults).await;
+    let before = storage.request_trace().len();
+    let mut stream = input.stream(storage.as_ref()).await;
+    assert_eq!(stream.read_exact(23).await.unwrap(), bytes[..23]);
+    assert_eq!(stream.read_exact(65_541).await.unwrap(), bytes[23..65_564]);
+    assert_eq!(stream.read_exact(bytes.len() - 65_564).await.unwrap(), bytes[65_564..]);
+    stream.drain().await.unwrap();
+    assert!(input.received().await.unwrap());
+    assert_eq!(&storage.request_trace()[before..], &[MemoryRequest::Read(path, None)]);
+    let buffers = storage.received_buffers().await;
+    assert_eq!(buffers.iter().sum::<usize>(), bytes.len());
+    assert!(buffers.iter().all(|n| *n <= chunk.min(BUFFER)));
+}
+
+// Frames of one and three bytes take a body just past the second read's end.
+coven_foundation::test_cases! {
+    tokio::test;
+    split_transport_frames_share_one_response;
+    frames_of_one_byte_share_one_response_and_bounded_received_buffers(1, 65_600);
+    frames_of_three_bytes_share_one_response_and_bounded_received_buffers(3, 65_600);
+    frames_a_byte_under_the_buffer_share_one_response_and_bounded_received_buffers(65_535, 200_003);
+    frames_of_the_buffers_size_share_one_response_and_bounded_received_buffers(65_536, 200_003);
+    frames_a_byte_over_the_buffer_share_one_response_and_bounded_received_buffers(65_537, 200_003);
 }
 
 #[tokio::test]
