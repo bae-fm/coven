@@ -14876,11 +14876,9 @@ Each check is a Bazel target or a lint of Bazel's check configuration
 12. The Bazel files that `tools/bazel-build-gen` writes from the Cargo
     manifests, among them each crate's `BUILD.bazel` and the third-party crates'
     manifest and lock, are the ones it would write now
-    (`//tools/bazel-build-gen:bazel_files`). The check reads the third-party
-    crates' manifests from the sources that `Cargo.lock` names, which Bazel
-    downloads, and reads no cargo home, so a machine that has downloaded no crate
-    gets the same result as one that has. A package that `bazel/packages.bzl`
-    does not list fails to load, since no check would read its files.
+    (`//tools/bazel-build-gen:bazel_files`). A package that
+    `bazel/packages.bzl` does not list fails to load, since no check would read
+    its files.
 
 The checker is the first thing built, before any crate, so every rule holds from
 the first line of code.
@@ -14904,9 +14902,7 @@ A workspace that takes coven's Bazel module, as bae does, writes its own Bazel
 build files with the same generator, at the coven revision it takes. Its
 `bazel/build_gen_config.py` states what differs between the workspaces: the
 cargo commands its builds resolve, what its build scripts and tests read, and
-which of the generator's targets it builds. Such a workspace declares its crate
-sources for check 12 with the same module extension
-(`tools/bazel-build-gen/cargo_sources.bzl`).
+which of the generator's targets it builds.
 
 ---
 
