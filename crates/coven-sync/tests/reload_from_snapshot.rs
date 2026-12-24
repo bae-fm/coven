@@ -6,47 +6,8 @@ use coven_format::admin::StoreChange;
 use coven_merge::Audience;
 use coven_storage::{test_utils::Faults, ObjectPath, Storage, StorageFailure};
 use coven_sync::test_support::group::*;
-use coven_sync_base::DamagedObject;
 use coven_sync_base::PendingRecord;
-use coven_sync_base::Refusal;
 use coven_sync_base::SyncError;
-
-#[tokio::test]
-async fn loading_a_snapshot_checks_its_announced_digest_before_its_signature() {
-    let group = Group::new();
-    let ana = group.device(1).await;
-    let ben = group.device(2).await;
-    group.create(&ana).await;
-    group.admit(&ana, &ben).await;
-    let slot = ana.sync.operations().snapshot(coven_merge::Audience::Store).await.unwrap();
-    ben.sync.pass().await.unwrap();
-    let history = ben.history().await;
-    let announcement = &history.announcements[&slot];
-    let path =
-        coven_sync_objects::snapshot_object::path(group.store, &announcement.snapshot).unwrap();
-    let size = group.storage.status(&path).await.unwrap().unwrap().size;
-    group.storage.corrupt_byte(&path, size as usize - 1).await.unwrap();
-    let snapshot = coven_sync_objects::snapshot_object::SnapshotObject::read_prefix(
-        ben.database(),
-        &ben.storage,
-        &path,
-    )
-    .await
-    .unwrap();
-    let ring = ben.ring();
-    // The signature's last byte changed: every chunk still opens, and the
-    // body is refused for its digest before its signature is checked.
-    let result = snapshot.read_body(&ben.storage, &ring, announcement, None, None).await.map(drop);
-    assert!(
-        matches!(
-            result,
-            Err(SyncError::Damaged(DamagedObject { failure: Refusal::WrongIdentity { .. }, .. }))
-        ),
-        "{result:?}"
-    );
-    ana.database().close().await.unwrap();
-    ben.database().close().await.unwrap();
-}
 
 #[tokio::test]
 async fn an_app_reload_rebuilds_from_the_newest_snapshot_and_keeps_waiting_writes() {

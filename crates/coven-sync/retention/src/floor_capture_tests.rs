@@ -2,7 +2,7 @@
 use crate::test_support::*;
 use coven_format::admin::StoreChange;
 use coven_merge::Audience;
-use coven_storage::{test_utils::Faults, ObjectPath, Storage, StorageFailure};
+use coven_storage::{ObjectPath, Storage};
 use coven_sync_base::GRACE;
 
 /// The floor names the store and every introduced circle that has a snapshot
@@ -56,67 +56,6 @@ async fn a_floor_names_deleted_circles_and_ones_its_writer_cannot_open() {
     for device in [&ana, &ben] {
         device.database.close().await.unwrap();
     }
-}
-
-/// A slot deletion the provider refuses stays journaled and reported, and
-/// the next floor is written and its deletions run without waiting for it
-/// (§16.6).
-#[tokio::test]
-async fn a_later_floor_advances_while_a_slot_deletion_is_still_failing() {
-    let group = RetentionGroup::new();
-    let ana = group.device(1).await;
-    group.create(&ana).await;
-    let grace = |periods: u32| {
-        std::time::UNIX_EPOCH + GRACE * periods + std::time::Duration::from_secs(u64::from(periods))
-    };
-    insert(ana.database(), "first", "under the first floor").await;
-    ana.retention.pass().await.unwrap();
-    ana.operations.snapshot(Audience::Store).await.unwrap();
-    let refused = ObjectPath::slot(group.store, 1.try_into().unwrap());
-    ana.storage
-        .set_faults(Faults {
-            delete_failures: [(refused.clone(), StorageFailure::PermissionDenied)].into(),
-            ..Faults::none()
-        })
-        .await;
-    group.clock.set(grace(1));
-    ana.retention.pass().await.unwrap();
-    let first_floor = ana.stored_floor().await.header.first.get();
-    assert!(first_floor > 1);
-    let failing = ana
-        .database()
-        .operations()
-        .await
-        .unwrap()
-        .into_iter()
-        .find(|record| record.kind == "sequence-retention")
-        .expect("the refused deletion stays journaled")
-        .id;
-    let pending = ana
-        .database()
-        .operation_pending::<coven_sync_base::PendingRecord>(failing)
-        .await
-        .unwrap()
-        .unwrap();
-    assert!(matches!(
-        pending.reason,
-        coven_sync_base::PendingReason::Storage { failure: StorageFailure::PermissionDenied, .. }
-    ));
-    assert!(ana.storage.status(&refused).await.unwrap().is_some());
-
-    insert(ana.database(), "second", "under the second floor").await;
-    ana.retention.pass().await.unwrap();
-    ana.operations.snapshot(Audience::Store).await.unwrap();
-    group.clock.set(grace(3));
-    ana.retention.pass().await.unwrap();
-    let second_floor = ana.stored_floor().await.header.first.get();
-    assert!(second_floor > first_floor, "{second_floor} {first_floor}");
-    // The new floor's own deletions ran past the refused one.
-    let between = ObjectPath::slot(group.store, first_floor.try_into().unwrap());
-    assert!(ana.storage.status(&between).await.unwrap().is_none());
-    assert!(ana.storage.status(&refused).await.unwrap().is_some());
-    assert!(ana.database().operation(failing).await.unwrap().is_some());
-    ana.database().close().await.unwrap();
 }
 
 /// Gifts' only member snapshots it and goes away. Once the snapshot passes

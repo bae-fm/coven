@@ -10,48 +10,6 @@ use coven_storage::{test_utils::Faults, StorageFailure};
 use coven_sync::test_support::group::{during_load, insert, pin, pins, rows, Group};
 use coven_sync::SyncError;
 
-/// A reload refuses writes only to its own audience: while a circle loads,
-/// the store's rows stay writable (§2.1, §16.5).
-#[tokio::test]
-async fn a_reloading_circle_leaves_the_store_audience_writable() {
-    let group = Group::new();
-    let ana = group.circle_device(1).await;
-    let ben = group.circle_device(2).await;
-    group.create(&ana).await;
-    group.admit(&ana, &ben).await;
-    let circle = ana.invites().create_circle("Shared keys".into()).await.unwrap();
-    pin(ana.database(), "7", circle, "loaded").await;
-    ana.sync.pass().await.unwrap();
-    let snapshot = ana.sync.operations().snapshot(Audience::Circle(circle)).await.unwrap();
-    ben.read_forward().await;
-    ana.sync
-        .operations()
-        .administer(StoreChange::AddCircleMember { circle, member: ben.identity.member() })
-        .await
-        .unwrap();
-    let snapshot = ana.history().await.announcements[&snapshot].snapshot.clone();
-    let path = coven_sync_objects::snapshot_object::path(group.store, &snapshot).unwrap();
-    during_load(&ben, path, async {
-        let circle_write = ben
-            .database()
-            .write(move |sql| {
-                sql.execute("INSERT INTO pins VALUES('8',?1,'fresh')", [circle.to_string()])?;
-                Ok(())
-            })
-            .await;
-        assert!(
-            matches!(circle_write, Err(DbError::AudienceReloading(Audience::Circle(c))) if c == circle),
-            "{circle_write:?}"
-        );
-        insert(ben.database(), "during", "store write").await;
-    })
-    .await;
-    assert!(rows(ben.database()).await.contains(&("during".into(), "store write".into())));
-    for device in [&ana, &ben] {
-        device.database().close().await.unwrap();
-    }
-}
-
 /// While Ben loads Gifts, which Ana just added him to, his writes to the
 /// store go through; only his writes to Gifts wait for the load (§15.7).
 #[tokio::test]
