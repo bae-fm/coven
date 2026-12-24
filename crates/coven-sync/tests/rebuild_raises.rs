@@ -331,19 +331,17 @@ async fn a_second_breaking_migration_after_a_rebuild_captures_the_rebuilt_circle
         })
         .await
         .unwrap();
-    // Stop when Ben has installed the rebuilt Garden and holds its capture,
-    // before the raise is published.
+    // Ben's third pass installs the rebuilt Garden and captures it, before
+    // the raise is published.
     let circle = Audience::Circle(garden);
-    let mut captured = false;
-    for _ in 0..12 {
+    for _ in 0..3 {
         ben.sync.pass().await.unwrap();
-        let captures = ben.database().raise_captures().await.unwrap();
-        if captures.iter().any(|capture| capture.audience == circle) {
-            captured = true;
-            break;
-        }
     }
-    assert!(captured, "the rebuild installed Garden with a capture");
+    let captures = ben.database().raise_captures().await.unwrap();
+    assert!(
+        captures.iter().any(|capture| capture.audience == circle),
+        "the rebuild installed Garden with a capture"
+    );
     assert_eq!(ben.database().store_state().await.unwrap().reached(&circle), 0);
 
     let held = ben.ring();
