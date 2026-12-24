@@ -42,12 +42,12 @@ use rustc_hir::intravisit::{self, Visitor};
 use rustc_hir::{Expr, ExprKind, HirId};
 use rustc_lint::Lint;
 use rustc_middle::hir::nested_filter::OnlyBodies;
-use rustc_middle::ty::{self, TyCtxt, TypeckResults, TypingEnv};
+use rustc_middle::ty::{self, TyCtxt, TypingEnv};
 use rustc_span::Span;
 
 use super::flow::{Flow, Origin, Origins};
 use super::row_flow::{args_of, given, passed_on};
-use super::{READ_RULE_LINTS, Search, Setup, resolve_callee};
+use super::{READ_RULE_LINTS, Search, Setup, resolve_callee, typeck_at};
 use crate::finding::Finding;
 use crate::metadata_record;
 
@@ -410,7 +410,6 @@ pub(super) fn check_calls<'tcx>(
         records,
         flow,
         reporter,
-        typeck: tcx.typeck(unit),
         typing_env: TypingEnv::post_analysis(tcx, root),
         bounds: tcx.param_env(root),
         process_only,
@@ -424,7 +423,6 @@ struct Calls<'a, 'f, 's, 'tcx> {
     records: &'a Records<'tcx>,
     flow: &'a Flow<'f, 'tcx>,
     reporter: &'a Reporter<'a, 'tcx>,
-    typeck: &'tcx TypeckResults<'tcx>,
     typing_env: TypingEnv<'tcx>,
     bounds: ty::ParamEnv<'tcx>,
     process_only: &'a FxHashSet<LocalDefId>,
@@ -444,7 +442,7 @@ impl<'tcx> Calls<'_, '_, '_, 'tcx> {
         argument: &dyn Fn(usize) -> Origins,
     ) {
         let tcx = self.search.tcx;
-        let callee = resolve_callee(tcx, self.typeck, self.typing_env, callee, args_of);
+        let callee = resolve_callee(tcx, self.typing_env, callee, args_of);
         if callee.is_local()
             || !self.search.is_workspace(callee)
             || !matches!(tcx.def_kind(callee), DefKind::Fn | DefKind::AssocFn)
@@ -466,7 +464,7 @@ impl<'tcx> Calls<'_, '_, '_, 'tcx> {
     /// The function the path `expr` names, if any.
     fn named(&self, expr: &Expr<'tcx>) -> Option<DefId> {
         let ExprKind::Path(ref qpath) = expr.kind else { return None };
-        match self.typeck.qpath_res(qpath, expr.hir_id) {
+        match typeck_at(self.search.tcx, expr.hir_id).qpath_res(qpath, expr.hir_id) {
             Res::Def(DefKind::Fn | DefKind::AssocFn, id) => Some(id),
             _ => None,
         }
@@ -494,7 +492,7 @@ impl<'tcx> Calls<'_, '_, '_, 'tcx> {
                 })
             });
         }
-        let beside = passed_on(self.search, self.typeck, self.bounds, values, &origins);
+        let beside = passed_on(self.search, self.bounds, values, &origins);
         for value in values {
             match self.named(value) {
                 Some(passed) => self.call(value, passed, value.hir_id, &|_| beside.clone()),
@@ -522,8 +520,7 @@ impl<'tcx> Visitor<'tcx> for Calls<'_, '_, '_, 'tcx> {
                 self.report_call(expr, callee, &given(expr));
             }
             ExprKind::MethodCall(..) => {
-                let callee = self
-                    .typeck
+                let callee = typeck_at(self.search.tcx, expr.hir_id)
                     .type_dependent_def_id(expr.hir_id)
                     .map(|callee| (callee, args_of(expr)));
                 self.report_call(expr, callee, &given(expr));

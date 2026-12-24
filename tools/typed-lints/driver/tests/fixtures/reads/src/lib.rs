@@ -233,6 +233,13 @@ fn limit() -> usize {
     LIMIT * 2
 }
 
+/// Writes array lengths as expressions, each a constant with types of its own.
+pub fn read_lengths(_read: &SqlReadContext) -> usize {
+    let every = [true; [0, 1].len()];
+    let capped = [true; if [0, 1].len() < LIMIT { 1 } else { 2 }]; // read_cutoff
+    every.len() + capped.len()
+}
+
 pub fn count_deliveries(query: &LiveQuery<Vec<Album>>) {
     let mut total = 0;
     query.subscribe(move |_| {

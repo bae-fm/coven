@@ -17,9 +17,9 @@ use rustc_hir::{
     StructTailExpr,
 };
 use rustc_middle::hir::nested_filter::OnlyBodies;
-use rustc_middle::ty::{self, TyCtxt, TypeckResults};
+use rustc_middle::ty::{self, TyCtxt};
 
-use super::{is_library, library_method};
+use super::{is_library, library_method, typeck_at};
 
 /// Where what a value carries came from.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
@@ -97,7 +97,6 @@ pub(super) enum Spread {
 /// The locals of one body that hold what flows from its sources.
 pub(super) struct Flow<'s, 'tcx> {
     tcx: TyCtxt<'tcx>,
-    typeck: &'tcx TypeckResults<'tcx>,
     spread: Spread,
     /// The origins of an expression's value when it is a source.
     source: &'s dyn Fn(&Expr<'tcx>) -> Origins,
@@ -109,25 +108,23 @@ impl<'s, 'tcx> Flow<'s, 'tcx> {
     /// binding, to a fixed point, so a loop's later assignment counts.
     pub(super) fn of(
         tcx: TyCtxt<'tcx>,
-        typeck: &'tcx TypeckResults<'tcx>,
         body: &'tcx Expr<'tcx>,
         spread: Spread,
         source: &'s dyn Fn(&Expr<'tcx>) -> Origins,
     ) -> Self {
-        Self::from_locals(tcx, typeck, body, spread, source, FxHashMap::default())
+        Self::from_locals(tcx, body, spread, source, FxHashMap::default())
     }
 
     /// What flows in `body` from `source` and from the locals of `held`,
     /// which hold what came from their origins.
     pub(super) fn from_locals(
         tcx: TyCtxt<'tcx>,
-        typeck: &'tcx TypeckResults<'tcx>,
         body: &'tcx Expr<'tcx>,
         spread: Spread,
         source: &'s dyn Fn(&Expr<'tcx>) -> Origins,
         held: FxHashMap<HirId, Origins>,
     ) -> Self {
-        let mut flow = Self { tcx, typeck, spread, source, locals: held };
+        let mut flow = Self { tcx, spread, source, locals: held };
         loop {
             let mut binder = Binder { flow: &mut flow, changed: false };
             binder.visit_expr(body);
@@ -186,8 +183,7 @@ impl<'s, 'tcx> Flow<'s, 'tcx> {
             }
             ExprKind::Call(function, arguments) => {
                 let library = match function.kind {
-                    ExprKind::Path(ref qpath) => self
-                        .typeck
+                    ExprKind::Path(ref qpath) => typeck_at(self.tcx, function.hir_id)
                         .qpath_res(qpath, function.hir_id)
                         .opt_def_id()
                         .is_some_and(|callee| is_library(self.tcx, callee)),
@@ -294,7 +290,7 @@ impl<'tcx> Binder<'_, '_, 'tcx> {
     /// method may fill it.
     fn lends_receiver(&self, expr: &Expr<'tcx>) -> bool {
         let tcx = self.flow.tcx;
-        self.flow.typeck.type_dependent_def_id(expr.hir_id).is_some_and(|method| {
+        typeck_at(tcx, expr.hir_id).type_dependent_def_id(expr.hir_id).is_some_and(|method| {
             tcx.fn_sig(method)
                 .skip_binder()
                 .skip_binder()
@@ -380,7 +376,7 @@ impl<'tcx> Visitor<'tcx> for Binder<'_, '_, 'tcx> {
                     let given = on.with(&given);
                     self.bind_lent(arguments, &given);
                     self.bind_closures(arguments, &given);
-                } else if library_method(self.flow.tcx, self.flow.typeck, expr).is_some() {
+                } else if library_method(self.flow.tcx, expr).is_some() {
                     self.bind_closures(arguments, &on);
                 }
             }

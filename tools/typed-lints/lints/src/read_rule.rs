@@ -76,8 +76,16 @@ fn is_library(tcx: TyCtxt<'_>, id: DefId) -> bool {
     LIBRARIES.contains(&tcx.crate_name(id.krate).as_str())
 }
 
+/// The typeck results of the body the node `node` is in. A nested constant,
+/// such as an array length, is a body with results of its own, so a check asks
+/// for them where it reads a node and keeps none for the bodies it walks.
+fn typeck_at<'tcx>(tcx: TyCtxt<'tcx>, node: HirId) -> &'tcx ty::TypeckResults<'tcx> {
+    tcx.typeck(tcx.hir_enclosing_body_owner(node))
+}
+
 /// The function a call or a method call runs, when the compile resolves it.
-fn callee(typeck: &ty::TypeckResults<'_>, expr: &Expr<'_>) -> Option<DefId> {
+fn callee(tcx: TyCtxt<'_>, expr: &Expr<'_>) -> Option<DefId> {
+    let typeck = typeck_at(tcx, expr.hir_id);
     match expr.kind {
         ExprKind::Call(function, _) => match function.kind {
             ExprKind::Path(ref qpath) => typeck.qpath_res(qpath, function.hir_id).opt_def_id(),
@@ -92,12 +100,11 @@ fn callee(typeck: &ty::TypeckResults<'_>, expr: &Expr<'_>) -> Option<DefId> {
 /// `args_of`, runs: a trait method's impl when the arguments say which.
 fn resolve_callee<'tcx>(
     tcx: TyCtxt<'tcx>,
-    typeck: &ty::TypeckResults<'tcx>,
     typing_env: TypingEnv<'tcx>,
     callee: DefId,
     args_of: HirId,
 ) -> DefId {
-    let args = typeck.node_args(args_of);
+    let args = typeck_at(tcx, args_of).node_args(args_of);
     if tcx.trait_of_assoc(callee).is_some()
         && args.len() == tcx.generics_of(callee).count()
         && let Ok(Some(instance)) = Instance::try_resolve(tcx, typing_env, callee, args)
@@ -110,12 +117,10 @@ fn resolve_callee<'tcx>(
 
 /// The method of the standard library, itertools or indexmap that the
 /// method call `expr` runs.
-fn library_method(
-    tcx: TyCtxt<'_>,
-    typeck: &ty::TypeckResults<'_>,
-    expr: &Expr<'_>,
-) -> Option<DefId> {
-    typeck.type_dependent_def_id(expr.hir_id).filter(|&callee| is_library(tcx, callee))
+fn library_method(tcx: TyCtxt<'_>, expr: &Expr<'_>) -> Option<DefId> {
+    typeck_at(tcx, expr.hir_id)
+        .type_dependent_def_id(expr.hir_id)
+        .filter(|&callee| is_library(tcx, callee))
 }
 
 /// Whether `ty` is, or holds through its type arguments, references,
@@ -139,14 +144,16 @@ fn help(rows: &ReadShapes, what: &str) -> &'static str {
 
 /// The closure or function an argument is, when it is code a callee may run:
 /// a closure, or the path of a function.
-fn callback(typeck: &ty::TypeckResults<'_>, argument: &Expr<'_>) -> Option<DefId> {
+fn callback(tcx: TyCtxt<'_>, argument: &Expr<'_>) -> Option<DefId> {
     match argument.kind {
         ExprKind::Closure(closure) => Some(closure.def_id.to_def_id()),
-        ExprKind::AddrOf(_, _, inner) => callback(typeck, inner),
-        ExprKind::Path(ref qpath) => match typeck.qpath_res(qpath, argument.hir_id) {
-            Res::Def(DefKind::Fn | DefKind::AssocFn, id) => Some(id),
-            _ => None,
-        },
+        ExprKind::AddrOf(_, _, inner) => callback(tcx, inner),
+        ExprKind::Path(ref qpath) => {
+            match typeck_at(tcx, argument.hir_id).qpath_res(qpath, argument.hir_id) {
+                Res::Def(DefKind::Fn | DefKind::AssocFn, id) => Some(id),
+                _ => None,
+            }
+        }
         _ => None,
     }
 }
@@ -717,7 +724,6 @@ impl<'s, 'tcx> Search<'s, 'tcx> {
         let root = tcx.typeck_root_def_id(body.to_def_id());
         let mut walker = Walker {
             search: self,
-            typeck: tcx.typeck(body),
             typing_env: TypingEnv::post_analysis(tcx, root),
             bounds: tcx.param_env(root),
             found: Walked::default(),
@@ -742,7 +748,6 @@ struct Walked {
 
 struct Walker<'w, 's, 'tcx> {
     search: &'w Search<'s, 'tcx>,
-    typeck: &'tcx ty::TypeckResults<'tcx>,
     typing_env: TypingEnv<'tcx>,
     /// The bounds of the generics the body sees.
     bounds: ty::ParamEnv<'tcx>,
@@ -753,13 +758,13 @@ impl<'tcx> Walker<'_, '_, 'tcx> {
     /// The closure or crate function an argument is, when it is code a callee
     /// may run.
     fn code(&self, argument: &Expr<'tcx>) -> Option<LocalDefId> {
-        callback(self.typeck, argument).and_then(DefId::as_local)
+        callback(self.search.tcx, argument).and_then(DefId::as_local)
     }
 
     /// The crate function a call runs, resolving a trait's implementation
     /// with the call's generic arguments.
     fn resolved(&self, expr: &Expr<'tcx>) -> Option<LocalDefId> {
-        let id = callee(self.typeck, expr)?;
+        let id = callee(self.search.tcx, expr)?;
         if !matches!(self.search.tcx.def_kind(id), DefKind::Fn | DefKind::AssocFn) {
             return None;
         }
@@ -767,7 +772,7 @@ impl<'tcx> Walker<'_, '_, 'tcx> {
             ExprKind::Call(function, _) => function.hir_id,
             _ => expr.hir_id,
         };
-        resolve_callee(self.search.tcx, self.typeck, self.typing_env, id, args_of).as_local()
+        resolve_callee(self.search.tcx, self.typing_env, id, args_of).as_local()
     }
 }
 
@@ -775,9 +780,9 @@ impl<'tcx> Visitor<'tcx> for Walker<'_, '_, 'tcx> {
     fn visit_expr(&mut self, expr: &'tcx Expr<'tcx>) {
         match expr.kind {
             ExprKind::MethodCall(segment, receiver, arguments, _) => {
-                let through = self.search.reads_through(self.typeck.expr_ty(receiver));
-                let live = self
-                    .typeck
+                let typeck = typeck_at(self.search.tcx, expr.hir_id);
+                let through = self.search.reads_through(typeck.expr_ty(receiver));
+                let live = typeck
                     .expr_ty(receiver)
                     .peel_refs()
                     .ty_adt_def()
@@ -786,7 +791,7 @@ impl<'tcx> Visitor<'tcx> for Walker<'_, '_, 'tcx> {
                 let beside = arguments
                     .iter()
                     .chain([receiver])
-                    .any(|value| self.names_read_value(self.typeck.expr_ty(value)));
+                    .any(|value| self.names_read_value(typeck.expr_ty(value)));
                 for argument in arguments {
                     if live && let ExprKind::Closure(closure) = argument.kind {
                         self.found.kept.push(closure.def_id);
@@ -802,8 +807,9 @@ impl<'tcx> Visitor<'tcx> for Walker<'_, '_, 'tcx> {
                 }
             }
             ExprKind::Call(_, arguments) => {
+                let typeck = typeck_at(self.search.tcx, expr.hir_id);
                 let beside =
-                    arguments.iter().any(|value| self.names_read_value(self.typeck.expr_ty(value)));
+                    arguments.iter().any(|value| self.names_read_value(typeck.expr_ty(value)));
                 for argument in arguments {
                     if let Some(code) = self.code(argument) {
                         if beside {

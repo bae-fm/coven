@@ -14,10 +14,10 @@ use rustc_hir::def_id::DefId;
 use rustc_hir::intravisit::{self, Visitor};
 use rustc_hir::{AssignOpKind, BinOpKind, Expr, ExprKind};
 use rustc_middle::hir::nested_filter::OnlyBodies;
-use rustc_middle::ty::{self, Ty, TyCtxt, TypeckResults};
+use rustc_middle::ty::{self, Ty, TyCtxt};
 
 use super::records::Reporter;
-use super::{READ_REQUEST_BUMP, Search};
+use super::{READ_REQUEST_BUMP, Search, typeck_at};
 use crate::workspace_bodies::workspace_bodies;
 
 /// Reports each request bump in the crate's production code outside the
@@ -39,13 +39,7 @@ pub(super) fn check<'tcx>(
         if tcx.def_kind(body) == rustc_hir::def::DefKind::Closure {
             continue;
         }
-        let mut bumps = Bumps {
-            tcx,
-            reporter,
-            requests: &requests,
-            typeck: tcx.typeck(body),
-            item: tcx.def_path_str(body),
-        };
+        let mut bumps = Bumps { tcx, reporter, requests: &requests, item: tcx.def_path_str(body) };
         bumps.visit_expr(tcx.hir_body_owned_by(body).value);
     }
 }
@@ -102,7 +96,6 @@ struct Bumps<'a, 'tcx> {
     tcx: TyCtxt<'tcx>,
     reporter: &'a Reporter<'a, 'tcx>,
     requests: &'a FxHashSet<DefId>,
-    typeck: &'tcx TypeckResults<'tcx>,
     item: String,
 }
 
@@ -110,12 +103,13 @@ impl<'tcx> Bumps<'_, 'tcx> {
     /// The integer field of a request type the expression reads: `x.f`.
     fn request_field(&self, expr: &Expr<'tcx>) -> Option<DefId> {
         let ExprKind::Field(base, _) = expr.kind else { return None };
-        let adt = self.typeck.expr_ty_adjusted(base).peel_refs().ty_adt_def()?;
+        let typeck = typeck_at(self.tcx, expr.hir_id);
+        let adt = typeck.expr_ty_adjusted(base).peel_refs().ty_adt_def()?;
         if !adt.is_struct() || !self.requests.contains(&adt.did()) {
             return None;
         }
-        let field = &adt.non_enum_variant().fields[self.typeck.field_index(expr.hir_id)];
-        self.typeck.expr_ty(expr).is_integral().then_some(field.did)
+        let field = &adt.non_enum_variant().fields[typeck.field_index(expr.hir_id)];
+        typeck.expr_ty(expr).is_integral().then_some(field.did)
     }
 
     /// The field `x.f` of `x.f + 1` or `1 + x.f`.
@@ -176,11 +170,12 @@ impl<'tcx> Visitor<'tcx> for Bumps<'_, 'tcx> {
                 }
             }
             ExprKind::Struct(_, fields, _) => {
-                if let Some(adt) = self.typeck.expr_ty(expr).ty_adt_def()
+                let typeck = typeck_at(self.tcx, expr.hir_id);
+                if let Some(adt) = typeck.expr_ty(expr).ty_adt_def()
                     && self.requests.contains(&adt.did())
                 {
                     for value in fields {
-                        let index = self.typeck.field_index(value.hir_id);
+                        let index = typeck.field_index(value.hir_id);
                         let field = adt.non_enum_variant().fields[index].did;
                         if self.plus_one(value.expr) == Some(field) {
                             self.report(value.expr, field);

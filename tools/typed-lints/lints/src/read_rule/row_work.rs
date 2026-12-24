@@ -36,7 +36,7 @@ use rustc_hir::intravisit::{self, Visitor};
 use rustc_hir::{BinOpKind, Expr, ExprKind, LetStmt, Node, Pat, PatKind};
 use rustc_lint::Lint;
 use rustc_middle::hir::nested_filter::OnlyBodies;
-use rustc_middle::ty::{self, TyCtxt, TypeckResults, TypingEnv};
+use rustc_middle::ty::{self, TyCtxt, TypingEnv};
 use rustc_span::Symbol;
 
 use super::flow::{Flow, Origins, Spread};
@@ -44,7 +44,7 @@ use super::records::Reporter;
 use super::rows::{Made, Mappers, RowTypes, is_collection, peel_result};
 use super::{
     READ_AGGREGATE, READ_DROP_ROW, READ_FILTER, READ_GROUP, READ_JOIN, READ_LENGTH_BRANCH,
-    READ_PICK, READ_SORT, callback, callee, is_library, library_method,
+    READ_PICK, READ_SORT, callback, callee, is_library, library_method, typeck_at,
 };
 
 const SORT_WITHOUT_ARGUMENTS: [&str; 4] = ["sort", "sort_unstable", "sorted", "reverse"];
@@ -102,7 +102,6 @@ pub(super) fn check<'tcx>(
     process_only: &FxHashSet<LocalDefId>,
     reporter: &Reporter<'_, 'tcx>,
 ) {
-    let typeck = tcx.typeck(unit);
     let root = tcx.typeck_root_def_id(unit.to_def_id());
     let typing_env = TypingEnv::post_analysis(tcx, root);
     let body = tcx.hir_body_owned_by(unit).value;
@@ -114,13 +113,17 @@ pub(super) fn check<'tcx>(
             _ => return false,
         };
         arguments.iter().any(|argument| {
-            callback(typeck, argument).and_then(|id| mappers.made(id)) == Some(Made::Column)
-        }) && is_collection(tcx, typing_env, peel_result(tcx, typeck.expr_ty(expr)))
+            callback(tcx, argument).and_then(|id| mappers.made(id)) == Some(Made::Column)
+        }) && is_collection(
+            tcx,
+            typing_env,
+            peel_result(tcx, typeck_at(tcx, expr.hir_id).expr_ty(expr)),
+        )
     };
     let column_read = |expr: &Expr<'tcx>| {
         if column_read(expr) { Origins::read() } else { Origins::default() }
     };
-    let column_rows = Flow::of(tcx, typeck, body, Spread::Value, &column_read);
+    let column_rows = Flow::of(tcx, body, Spread::Value, &column_read);
     let mut work = RowWork {
         tcx,
         reporter,
@@ -130,7 +133,6 @@ pub(super) fn check<'tcx>(
         typing_env,
         process_only,
         item: tcx.def_path_str(root),
-        typeck,
         compared_lengths: FxHashSet::default(),
         row_loops: Vec::new(),
         matched_rows: Origins::default(),
@@ -150,7 +152,6 @@ struct RowWork<'a, 'tcx> {
     process_only: &'a FxHashSet<LocalDefId>,
     /// How findings name the unit: its function's path.
     item: String,
-    typeck: &'tcx TypeckResults<'tcx>,
     /// The `len` calls a comparison already reported.
     compared_lengths: FxHashSet<rustc_hir::HirId>,
     /// The origins of the rows of each loop over rows around the code.
@@ -173,14 +174,14 @@ impl<'tcx> RowWork<'_, 'tcx> {
 
     /// The library method a method call resolves to, by name.
     fn library_method(&self, expr: &Expr<'tcx>) -> Option<Symbol> {
-        library_method(self.tcx, self.typeck, expr).map(|callee| self.tcx.item_name(callee))
+        library_method(self.tcx, expr).map(|callee| self.tcx.item_name(callee))
     }
 
     /// The origins of the rows the expression's value holds: its type holds
     /// a row type and it came from what a read returned, or it is a
     /// collection that flows from a read of one column.
     fn holds_rows(&self, expr: &'tcx Expr<'tcx>) -> Origins {
-        let ty = self.typeck.expr_ty(expr);
+        let ty = typeck_at(self.tcx, expr.hir_id).expr_ty(expr);
         let mut found =
             if self.rows.holds_rows(ty) { self.flow.origins(expr) } else { Origins::default() };
         if is_collection(self.tcx, self.typing_env, ty) {
@@ -191,7 +192,7 @@ impl<'tcx> RowWork<'_, 'tcx> {
 
     /// Whether an argument is a closure or the path of a function.
     fn is_callback(&self, argument: &Expr<'tcx>) -> bool {
-        callback(self.typeck, argument).is_some()
+        callback(self.tcx, argument).is_some()
     }
 
     /// Visits patterns that match `scrutinee`'s value.
@@ -237,7 +238,10 @@ impl<'tcx> RowWork<'_, 'tcx> {
         let ExprKind::Closure(closure) = argument.kind else { return false };
         let body = self.tcx.hir_body(closure.body);
         let [parameter] = body.params else { return false };
-        if !self.rows.is_row(self.typeck.pat_ty(parameter.pat).peel_refs()) {
+        if !self
+            .rows
+            .is_row(typeck_at(self.tcx, parameter.pat.hir_id).pat_ty(parameter.pat).peel_refs())
+        {
             return false;
         }
         let mut value = body.value;
@@ -321,10 +325,10 @@ impl<'tcx> RowWork<'_, 'tcx> {
     /// makes: of a read's rows, or empty for the local it starts to take
     /// them.
     fn grouped(&self, expr: &'tcx Expr<'tcx>) {
-        if !callee(self.typeck, expr).is_some_and(|callee| is_library(self.tcx, callee)) {
+        if !callee(self.tcx, expr).is_some_and(|callee| is_library(self.tcx, callee)) {
             return;
         }
-        let made = self.typeck.expr_ty(expr);
+        let made = typeck_at(self.tcx, expr.hir_id).expr_ty(expr);
         let ty::Adt(adt, _) = made.kind() else { return };
         let name = self.tcx.item_name(adt.did());
         if !is_library(self.tcx, adt.did()) || !COLLECTIONS.contains(&name.as_str()) {

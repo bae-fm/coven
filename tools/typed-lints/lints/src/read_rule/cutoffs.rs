@@ -15,10 +15,10 @@ use rustc_hir::{BinOpKind, Expr, ExprKind};
 use rustc_middle::hir::nested_filter::OnlyBodies;
 use rustc_middle::mir::visit::Visitor as MirVisitor;
 use rustc_middle::mir::{self, Location};
-use rustc_middle::ty::{TyCtxt, TypeckResults};
+use rustc_middle::ty::TyCtxt;
 
 use super::records::Reporter;
-use super::{READ_CUTOFF, Search, callee};
+use super::{READ_CUTOFF, Search, callee, typeck_at};
 
 /// Reports the cutoffs in the read code `unit`, with the closures inside it,
 /// but those only a live query's `process` runs.
@@ -32,7 +32,6 @@ pub(super) fn check<'tcx>(
     let mut comparisons = Comparisons {
         search,
         reporter,
-        typeck: tcx.typeck(unit),
         process_only,
         item: tcx.def_path_str(tcx.typeck_root_def_id(unit.to_def_id())),
     };
@@ -42,7 +41,6 @@ pub(super) fn check<'tcx>(
 struct Comparisons<'a, 's, 'tcx> {
     search: &'a Search<'s, 'tcx>,
     reporter: &'a Reporter<'a, 'tcx>,
-    typeck: &'tcx TypeckResults<'tcx>,
     process_only: &'a FxHashSet<LocalDefId>,
     item: String,
 }
@@ -93,10 +91,9 @@ impl<'tcx> Visitor<'tcx> for Fixed<'_, '_, '_, 'tcx> {
         }
         let comparisons = self.comparisons;
         let tcx = comparisons.search.tcx;
-        let typeck = comparisons.typeck;
         match expr.kind {
             ExprKind::Path(ref qpath) => {
-                if let Res::Def(_, id) = typeck.qpath_res(qpath, expr.hir_id)
+                if let Res::Def(_, id) = typeck_at(tcx, expr.hir_id).qpath_res(qpath, expr.hir_id)
                     && comparisons.is_constant(id)
                 {
                     self.found = Some(format!("the constant `{}`", tcx.def_path_str(id)));
@@ -110,7 +107,7 @@ impl<'tcx> Visitor<'tcx> for Fixed<'_, '_, '_, 'tcx> {
                 }
             }
             ExprKind::Call(..) | ExprKind::MethodCall(..) => {
-                if let Some(callee) = callee(typeck, expr)
+                if let Some(callee) = callee(tcx, expr)
                     && let Some(constant) = comparisons.constant_in(callee)
                 {
                     self.found = Some(format!(

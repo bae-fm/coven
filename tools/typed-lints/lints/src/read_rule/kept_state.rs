@@ -33,7 +33,7 @@ use rustc_span::kw;
 use std::cell::RefCell;
 
 use super::records::Reporter;
-use super::{READ_KEPT_STATE, Search};
+use super::{READ_KEPT_STATE, Search, typeck_at};
 use crate::owner_rules::impl_type;
 use crate::owners::TypeSet;
 
@@ -167,13 +167,7 @@ impl<'a, 's, 'tcx> Kept<'a, 's, 'tcx> {
     fn writes(&self, method: LocalDefId, others: &FxHashSet<DefId>, reporter: &Reporter<'_, 'tcx>) {
         let tcx = self.tcx();
         let body = tcx.hir_body_owned_by(method);
-        let mut writes = Writes {
-            kept: self,
-            reporter,
-            typeck: tcx.typeck(method),
-            others,
-            item: tcx.def_path_str(method),
-        };
+        let mut writes = Writes { kept: self, reporter, others, item: tcx.def_path_str(method) };
         writes.visit_expr(body.value);
     }
 
@@ -213,7 +207,6 @@ impl<'a, 's, 'tcx> Kept<'a, 's, 'tcx> {
             kept: self,
             reporter,
             passed_over,
-            typeck: tcx.typeck(unit),
             item: tcx.def_path_str(tcx.typeck_root_def_id(unit.to_def_id())),
             seen: FxHashSet::default(),
         };
@@ -252,7 +245,6 @@ impl<'a, 's, 'tcx> Kept<'a, 's, 'tcx> {
 struct Writes<'a, 'k, 's, 'tcx> {
     kept: &'a Kept<'k, 's, 'tcx>,
     reporter: &'a Reporter<'a, 'tcx>,
-    typeck: &'tcx ty::TypeckResults<'tcx>,
     others: &'a FxHashSet<DefId>,
     item: String,
 }
@@ -267,8 +259,9 @@ impl<'tcx> Writes<'_, '_, '_, 'tcx> {
                 let on_self = matches!(base.kind, ExprKind::Path(QPath::Resolved(None, path))
                     if matches!(path.res, Res::Local(local) if self.kept.tcx().hir_name(local) == kw::SelfLower));
                 if on_self {
-                    let index = self.typeck.field_index(expr.hir_id);
-                    let adt = self.typeck.expr_ty_adjusted(base).peel_refs().ty_adt_def()?;
+                    let typeck = typeck_at(self.kept.tcx(), expr.hir_id);
+                    let index = typeck.field_index(expr.hir_id);
+                    let adt = typeck.expr_ty_adjusted(base).peel_refs().ty_adt_def()?;
                     Some(adt.non_enum_variant().fields[index].did)
                 } else {
                     self.self_field(base)
@@ -313,8 +306,9 @@ impl<'tcx> Visitor<'tcx> for Writes<'_, '_, '_, 'tcx> {
                 self.write(target, expr)
             }
             ExprKind::MethodCall(_, receiver, ..) => {
-                let takes_mut = self.typeck.type_dependent_def_id(expr.hir_id).is_some_and(|callee| {
-                    let tcx = self.kept.tcx();
+                let tcx = self.kept.tcx();
+                let typeck = typeck_at(tcx, expr.hir_id);
+                let takes_mut = typeck.type_dependent_def_id(expr.hir_id).is_some_and(|callee| {
                     tcx.fn_sig(callee).skip_binder().skip_binder().inputs().first().is_some_and(
                         |input| matches!(input.kind(), ty::Ref(_, _, mutability) if mutability.is_mut()),
                     )
@@ -334,7 +328,6 @@ struct Statics<'a, 'k, 's, 'tcx> {
     kept: &'a Kept<'k, 's, 'tcx>,
     reporter: &'a Reporter<'a, 'tcx>,
     passed_over: &'a FxHashSet<LocalDefId>,
-    typeck: &'tcx ty::TypeckResults<'tcx>,
     item: String,
     seen: FxHashSet<DefId>,
 }
@@ -353,7 +346,8 @@ impl<'tcx> Visitor<'tcx> for Statics<'_, '_, '_, 'tcx> {
             return;
         }
         if let ExprKind::Path(ref qpath) = expr.kind
-            && let Res::Def(DefKind::Static { .. }, id) = self.typeck.qpath_res(qpath, expr.hir_id)
+            && let Res::Def(DefKind::Static { .. }, id) =
+                typeck_at(self.kept.tcx(), expr.hir_id).qpath_res(qpath, expr.hir_id)
             && self.seen.insert(id)
         {
             let tcx = self.kept.tcx();

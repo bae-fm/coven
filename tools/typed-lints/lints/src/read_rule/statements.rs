@@ -20,13 +20,15 @@ use rustc_hir::def_id::{DefId, LocalDefId};
 use rustc_hir::intravisit::{self, Visitor};
 use rustc_hir::{Expr, ExprKind};
 use rustc_middle::hir::nested_filter::OnlyBodies;
-use rustc_middle::ty::{ParamEnv, TyCtxt, TypeckResults, TypingEnv};
+use rustc_middle::ty::{ParamEnv, TyCtxt, TypingEnv};
 use rustc_span::sym;
 
 use super::flow::{Flow, Origins, Spread};
 use super::records::Reporter;
 use super::rows::Mappers;
-use super::{READ_KEYED_STATEMENT, READ_QUERY_PER_ROW, Search, callback, library_method};
+use super::{
+    READ_KEYED_STATEMENT, READ_QUERY_PER_ROW, Search, callback, library_method, typeck_at,
+};
 
 /// Reports the statements of the read code `unit` that run once for each
 /// row or are keyed by what an earlier one returned, with the closures
@@ -39,14 +41,13 @@ pub(super) fn check<'tcx>(
     reporter: &Reporter<'_, 'tcx>,
 ) {
     let tcx = search.tcx;
-    let typeck = tcx.typeck(unit);
     let root = tcx.typeck_root_def_id(unit.to_def_id());
     let body = tcx.hir_body_owned_by(unit).value;
-    let kinds = Kinds { search, typeck, bounds: tcx.param_env(root) };
+    let kinds = Kinds { search, bounds: tcx.param_env(root) };
     let is_statement = |expr: &Expr<'tcx>| {
         if kinds.statement(expr).is_some() { Origins::read() } else { Origins::default() }
     };
-    let returned = Flow::of(tcx, typeck, body, Spread::Mention, &is_statement);
+    let returned = Flow::of(tcx, body, Spread::Mention, &is_statement);
     let mut statements = Statements {
         tcx,
         reporter,
@@ -64,7 +65,6 @@ pub(super) fn check<'tcx>(
 /// What tells a statement from other calls in one body.
 struct Kinds<'a, 's, 'tcx> {
     search: &'a Search<'s, 'tcx>,
-    typeck: &'tcx TypeckResults<'tcx>,
     /// The bounds of the generics the body sees.
     bounds: ParamEnv<'tcx>,
 }
@@ -73,10 +73,11 @@ impl<'tcx> Kinds<'_, '_, 'tcx> {
     /// The function a call runs, when it is a statement.
     fn statement(&self, expr: &Expr<'tcx>) -> Option<DefId> {
         let tcx = self.search.tcx;
+        let typeck = typeck_at(tcx, expr.hir_id);
         let callee = match expr.kind {
-            ExprKind::MethodCall(..) => self.typeck.type_dependent_def_id(expr.hir_id)?,
+            ExprKind::MethodCall(..) => typeck.type_dependent_def_id(expr.hir_id)?,
             ExprKind::Call(function, _) => match function.kind {
-                ExprKind::Path(ref qpath) => match self.typeck.qpath_res(qpath, function.hir_id) {
+                ExprKind::Path(ref qpath) => match typeck.qpath_res(qpath, function.hir_id) {
                     Res::Def(DefKind::Fn | DefKind::AssocFn, callee) => callee,
                     _ => return None,
                 },
@@ -93,7 +94,7 @@ impl<'tcx> Kinds<'_, '_, 'tcx> {
             .inputs()
             .iter()
             .any(|&input| self.search.names_read(input, bounds).0);
-        (takes_read && !self.names_read(self.typeck.expr_ty(expr))).then_some(callee)
+        (takes_read && !self.names_read(typeck.expr_ty(expr))).then_some(callee)
     }
 
     /// Whether a value of the type is or holds a read value or a live query.
@@ -126,7 +127,8 @@ impl<'tcx> Statements<'_, '_, 'tcx> {
         let (lint, what) = if self.per_row > 0 {
             (READ_QUERY_PER_ROW, format!("runs `{name}`, which runs SQL, once for each row"))
         } else if given.iter().any(|value| {
-            !self.kinds.names_read(self.kinds.typeck.expr_ty(value)) && self.returned.carries(value)
+            !self.kinds.names_read(typeck_at(self.tcx, value.hir_id).expr_ty(value))
+                && self.returned.carries(value)
         }) {
             (
                 READ_KEYED_STATEMENT,
@@ -144,16 +146,17 @@ impl<'tcx> Statements<'_, '_, 'tcx> {
     /// row: a closure or function a library method of an iterator runs on
     /// each item, or a statement's row mapper.
     fn runs_per_row(&self, expr: &Expr<'tcx>, argument: &Expr<'tcx>) -> bool {
-        let Some(code) = callback(self.kinds.typeck, argument) else { return false };
+        let Some(code) = callback(self.tcx, argument) else { return false };
         if self.mappers.made(code).is_some() {
             return true;
         }
         let ExprKind::MethodCall(_, receiver, ..) = expr.kind else { return false };
         let tcx = self.tcx;
-        library_method(tcx, self.kinds.typeck, expr).is_some()
+        library_method(tcx, expr).is_some()
             && tcx.get_diagnostic_item(sym::Iterator).is_some_and(|iterator| {
-                let ty =
-                    tcx.erase_and_anonymize_regions(self.kinds.typeck.expr_ty_adjusted(receiver));
+                let ty = tcx.erase_and_anonymize_regions(
+                    typeck_at(tcx, receiver.hir_id).expr_ty_adjusted(receiver),
+                );
                 implements_trait_with_env(tcx, self.typing_env, ty, iterator, None, &[])
             })
     }

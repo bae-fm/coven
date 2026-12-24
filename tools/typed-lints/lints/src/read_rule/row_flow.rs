@@ -28,11 +28,11 @@ use rustc_hir::def_id::{DefId, LocalDefId};
 use rustc_hir::intravisit::{self, Visitor};
 use rustc_hir::{Expr, ExprKind, HirId};
 use rustc_middle::hir::nested_filter::OnlyBodies;
-use rustc_middle::ty::{self, TyCtxt, TypeckResults, TypingEnv};
+use rustc_middle::ty::{self, TyCtxt, TypingEnv};
 
 use super::flow::{Flow, Origin, Origins, Spread};
 use super::records::Records;
-use super::{Search, callback, callee, resolve_callee};
+use super::{Search, callback, callee, resolve_callee, typeck_at};
 
 /// Where a read's rows go in the crate.
 pub(super) struct RowFlow<'a, 's, 'tcx> {
@@ -75,11 +75,9 @@ impl<'a, 's, 'tcx> RowFlow<'a, 's, 'tcx> {
             let mut changed = false;
             for &function in &functions {
                 let (passed, returns) = flow.in_body(function, |body| {
-                    let typeck = tcx.typeck(function);
                     let mut passes = Passes {
                         flow: &flow,
                         body,
-                        typeck,
                         typing_env: TypingEnv::post_analysis(tcx, function),
                         bounds: tcx.param_env(function),
                         passed: Vec::new(),
@@ -117,7 +115,6 @@ impl<'a, 's, 'tcx> RowFlow<'a, 's, 'tcx> {
         then: impl FnOnce(&Flow<'_, 'tcx>) -> R,
     ) -> R {
         let tcx = self.search.tcx;
-        let typeck = tcx.typeck(root);
         let bounds = tcx.param_env(root);
         let body = tcx.hir_body_owned_by(root);
         let mut held: FxHashMap<HirId, Origins> = FxHashMap::default();
@@ -128,30 +125,29 @@ impl<'a, 's, 'tcx> RowFlow<'a, 's, 'tcx> {
                 });
             }
         }
-        let mut given = Given { search: self.search, typeck, bounds, held: &mut held };
+        let mut given = Given { search: self.search, bounds, held: &mut held };
         given.visit_expr(body.value);
         let typing_env = TypingEnv::post_analysis(tcx, root);
-        let source = |expr: &Expr<'tcx>| self.source(typeck, typing_env, bounds, expr);
-        let flow = Flow::from_locals(tcx, typeck, body.value, Spread::Made, &source, held);
+        let source = |expr: &Expr<'tcx>| self.source(typing_env, bounds, expr);
+        let flow = Flow::from_locals(tcx, body.value, Spread::Made, &source, held);
         then(&flow)
     }
 
     /// What a read returned, when the expression is a call that reads.
     fn source(
         &self,
-        typeck: &'tcx TypeckResults<'tcx>,
         typing_env: TypingEnv<'tcx>,
         bounds: ty::ParamEnv<'tcx>,
         expr: &Expr<'tcx>,
     ) -> Origins {
         let tcx = self.search.tcx;
-        let Some(called) = callee(typeck, expr) else { return Origins::default() };
+        let Some(called) = callee(tcx, expr) else { return Origins::default() };
         if !matches!(tcx.def_kind(called), DefKind::Fn | DefKind::AssocFn) {
             return Origins::default();
         }
-        let resolved = resolve_callee(tcx, typeck, typing_env, called, args_of(expr));
-        let reads =
-            self.takes_read(called) && !self.search.names_read_value(typeck.expr_ty(expr), bounds);
+        let resolved = resolve_callee(tcx, typing_env, called, args_of(expr));
+        let reads = self.takes_read(called)
+            && !self.search.names_read_value(typeck_at(tcx, expr.hir_id).expr_ty(expr), bounds);
         let returns = match resolved.as_local() {
             Some(local) => self.returns.contains(&local),
             None => {
@@ -212,12 +208,11 @@ impl<'tcx> Visitor<'tcx> for Returns<'tcx> {
 /// query: what a closure or function passed to it runs on.
 fn beside_read<'tcx>(
     search: &Search<'_, 'tcx>,
-    typeck: &TypeckResults<'tcx>,
     bounds: ty::ParamEnv<'tcx>,
     values: &[&Expr<'tcx>],
 ) -> bool {
     values.iter().any(|value| {
-        let ty = typeck.expr_ty(value);
+        let ty = typeck_at(search.tcx, value.hir_id).expr_ty(value);
         search.names_read_value(ty, bounds) || search.reads_through(ty)
     })
 }
@@ -227,12 +222,11 @@ fn beside_read<'tcx>(
 /// query is among them, else what they carry.
 pub(super) fn passed_on<'tcx>(
     search: &Search<'_, 'tcx>,
-    typeck: &TypeckResults<'tcx>,
     bounds: ty::ParamEnv<'tcx>,
     values: &[&Expr<'tcx>],
     origins: &[Origins],
 ) -> Origins {
-    if beside_read(search, typeck, bounds, values) {
+    if beside_read(search, bounds, values) {
         Origins::read()
     } else {
         origins.iter().fold(Origins::default(), |found, given| found.with(given))
@@ -263,7 +257,6 @@ pub(super) fn given<'tcx>(expr: &'tcx Expr<'tcx>) -> Vec<&'tcx Expr<'tcx>> {
 /// a live query to what a read returned.
 struct Given<'a, 's, 'tcx> {
     search: &'a Search<'s, 'tcx>,
-    typeck: &'tcx TypeckResults<'tcx>,
     bounds: ty::ParamEnv<'tcx>,
     held: &'a mut FxHashMap<HirId, Origins>,
 }
@@ -277,7 +270,7 @@ impl<'tcx> Visitor<'tcx> for Given<'_, '_, 'tcx> {
 
     fn visit_expr(&mut self, expr: &'tcx Expr<'tcx>) {
         let values = given(expr);
-        if !values.is_empty() && beside_read(self.search, self.typeck, self.bounds, &values) {
+        if !values.is_empty() && beside_read(self.search, self.bounds, &values) {
             for value in &values {
                 if let ExprKind::Closure(closure) = value.kind {
                     for parameter in self.search.tcx.hir_body(closure.body).params {
@@ -296,7 +289,6 @@ impl<'tcx> Visitor<'tcx> for Given<'_, '_, 'tcx> {
 struct Passes<'a, 'f, 's, 'tcx> {
     flow: &'a RowFlow<'a, 's, 'tcx>,
     body: &'a Flow<'f, 'tcx>,
-    typeck: &'tcx TypeckResults<'tcx>,
     typing_env: TypingEnv<'tcx>,
     bounds: ty::ParamEnv<'tcx>,
     passed: Vec<((LocalDefId, usize), Origins)>,
@@ -306,8 +298,7 @@ impl<'tcx> Passes<'_, '_, '_, 'tcx> {
     /// The crate's function a call of `called`, with the generic arguments of
     /// the node `args_of`, runs.
     fn local(&self, called: DefId, args_of: HirId) -> Option<LocalDefId> {
-        resolve_callee(self.flow.search.tcx, self.typeck, self.typing_env, called, args_of)
-            .as_local()
+        resolve_callee(self.flow.search.tcx, self.typing_env, called, args_of).as_local()
     }
 
     fn pass(&mut self, function: LocalDefId, place: usize, origins: Origins) {
@@ -327,7 +318,7 @@ impl<'tcx> Visitor<'tcx> for Passes<'_, '_, '_, 'tcx> {
     fn visit_expr(&mut self, expr: &'tcx Expr<'tcx>) {
         let values = given(expr);
         if !values.is_empty() {
-            let called = callee(self.typeck, expr)
+            let called = callee(self.flow.search.tcx, expr)
                 .filter(|&called| {
                     matches!(self.flow.search.tcx.def_kind(called), DefKind::Fn | DefKind::AssocFn)
                 })
@@ -339,9 +330,10 @@ impl<'tcx> Visitor<'tcx> for Passes<'_, '_, '_, 'tcx> {
                 }
             }
             // A function passed on runs on what the call is given beside it.
-            let beside = passed_on(self.flow.search, self.typeck, self.bounds, &values, &origins);
+            let beside = passed_on(self.flow.search, self.bounds, &values, &origins);
             for value in &values {
-                if let Some(passed) = callback(self.typeck, value).and_then(DefId::as_local)
+                if let Some(passed) =
+                    callback(self.flow.search.tcx, value).and_then(DefId::as_local)
                     && matches!(
                         self.flow.search.tcx.def_kind(passed),
                         DefKind::Fn | DefKind::AssocFn
