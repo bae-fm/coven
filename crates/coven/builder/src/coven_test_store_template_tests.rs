@@ -30,12 +30,13 @@ fn creation() -> TestStoreCreation {
     }
 }
 
-/// A copy of `template` in `installation`, whose first write adds a note.
-async fn copy(
-    template: &TestStoreTemplate,
-    installation: &Coven,
-) -> Result<CovenHandle, TestStoreError> {
-    template.copy(installation, notes, &creation(), |_| "Private".into(), first_note).await
+/// The one store these tests copy.
+static TEMPLATE: TestStoreTemplate = TestStoreTemplate::new();
+
+/// A copy of the template store in `installation`, whose first write adds a
+/// note.
+async fn copy(installation: &Coven) -> Result<CovenHandle, TestStoreError> {
+    TEMPLATE.copy(installation, notes, &creation(), |_| "Private".into(), first_note).await
 }
 
 fn first_note(write: &MemberWrite<'_>, _: &[CircleId]) -> CovenResult<()> {
@@ -63,11 +64,9 @@ async fn read(handle: &CovenHandle, folded: &'static str) -> (Vec<String>, Vec<S
 /// connection: a write to one copy never reaches another.
 #[tokio::test]
 async fn each_copy_is_a_store_of_its_own() {
-    static TEMPLATE: TestStoreTemplate = TestStoreTemplate::new();
     let (ana, ben) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
     let (ana, ben) = (Coven::in_memory(ana.path().into()), Coven::in_memory(ben.path().into()));
-    let (on_ana, on_ben) =
-        (copy(&TEMPLATE, &ana).await.unwrap(), copy(&TEMPLATE, &ben).await.unwrap());
+    let (on_ana, on_ben) = (copy(&ana).await.unwrap(), copy(&ben).await.unwrap());
     on_ana
         .write(|sql| {
             sql.execute("INSERT INTO notes VALUES ('ana','École')", [])?;
@@ -89,7 +88,6 @@ async fn each_copy_is_a_store_of_its_own() {
 /// opens it through a builder of its own.
 #[tokio::test]
 async fn a_closed_copy_opens_when_the_test_opens_it() {
-    static TEMPLATE: TestStoreTemplate = TestStoreTemplate::new();
     let folder = tempfile::tempdir().unwrap();
     let installation = Coven::in_memory(folder.path().into());
     let directory = TEMPLATE
@@ -104,11 +102,10 @@ async fn a_closed_copy_opens_when_the_test_opens_it() {
 /// Every copy is the same store, so an installation holds one copy at most.
 #[tokio::test]
 async fn an_installation_takes_one_copy() {
-    static TEMPLATE: TestStoreTemplate = TestStoreTemplate::new();
     let folder = tempfile::tempdir().unwrap();
     let installation = Coven::in_memory(folder.path().into());
-    let handle = copy(&TEMPLATE, &installation).await.unwrap();
-    let refused = copy(&TEMPLATE, &installation).await.unwrap_err();
+    let handle = copy(&installation).await.unwrap();
+    let refused = copy(&installation).await.unwrap_err();
     assert!(
         matches!(refused, TestStoreError::SecondCopy(store) if store == handle.store_id()),
         "{refused}"
@@ -120,9 +117,8 @@ async fn an_installation_takes_one_copy() {
 /// is refused.
 #[tokio::test]
 async fn a_copy_gives_the_templates_arguments() {
-    static TEMPLATE: TestStoreTemplate = TestStoreTemplate::new();
     let (first, second) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
-    let handle = copy(&TEMPLATE, &Coven::in_memory(first.path().into())).await.unwrap();
+    let handle = copy(&Coven::in_memory(first.path().into())).await.unwrap();
     let asked = TestStoreCreation { device_name: "Another device".into(), ..creation() };
     let refused = TEMPLATE
         .copy(
