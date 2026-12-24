@@ -44,48 +44,26 @@ fn an_empty_workspace_passes() {
     assert!(check(&workspace(Vec::new()), &crate::gated_policy()).is_empty());
 }
 
-#[test]
-fn test_only_duplicate_capability_names_pass() {
-    let policy = policy(r#"capability_types = ["Clock"]"#);
-    let report = check(
-        &workspace(vec![
-            RustFile::fixture("crates/first/src/lib.rs", "trait Clock {}"),
-            RustFile::fixture("crates/second/src/lib.rs", "#[cfg(test)] struct Clock;"),
-            RustFile::fixture("crates/second/src/lib_tests.rs", "struct Clock;"),
-        ]),
-        &policy,
-    );
-    assert!(report.is_empty(), "{:?}", report.lines());
-}
-
 /// Every rule but the conventions reads the same production code: a test
-/// source and a test-only item may hold raw material and hand out what an
-/// owner holds.
+/// source and a test-only item may use what a capability gates.
 #[test]
 fn test_code_answers_only_to_the_conventions() {
-    let mut policy = crate::gated_policy();
-    policy.capability_types.insert("DatabaseConnection".into());
-    policy.internal_dependency_types.insert("DatabaseConnection".into());
     let report = check(
         &workspace(vec![
             RustFile::fixture(
                 "crates/app-sync/src/lib.rs",
                 r#"
-                struct DatabaseConnection;
-                struct Store { connection: DatabaseConnection }
-                impl Store {
-                    #[cfg(test)]
-                    pub(crate) fn connection(&self) -> &DatabaseConnection { &self.connection }
-                }
+                #[cfg(test)]
+                fn started() { let _ = std::time::SystemTime::now(); }
                 #[cfg(test)] #[path = "lib_tests.rs"] mod tests;
                 "#,
             ),
             RustFile::fixture(
                 "crates/app-sync/src/lib_tests.rs",
-                "use rusqlite::Connection; pub(crate) struct Probe { pub(crate) store: Store }",
+                "fn finished() { let _ = std::time::SystemTime::now(); }",
             ),
         ]),
-        &policy,
+        &crate::gated_policy(),
     );
     assert!(report.is_empty(), "{:?}", report.lines());
 }

@@ -47,6 +47,11 @@ fn component_value_with_behavior_is_allowed() {
             fn new(first: First, second: Second) -> Self { Self { first, second } }
             fn install(self) { use_components(self.first, self.second); }
         }
+
+        fn compose(first: First, second: Second) {
+            let PreparedComponents { first, second } = PreparedComponents::new(first, second);
+            use_components(first, second);
+        }
         "#,
     )];
 
