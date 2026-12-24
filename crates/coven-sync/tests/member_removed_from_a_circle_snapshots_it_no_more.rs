@@ -2,6 +2,7 @@
 #![cfg(feature = "test-utils")]
 use coven_format::admin::StoreChange;
 use coven_merge::Audience;
+use coven_storage::test_utils::MemoryRequest;
 use coven_sync::test_support::group::*;
 
 /// Once Ben reads his removal from Gifts, his device no longer takes a
@@ -32,17 +33,18 @@ async fn a_member_removed_from_a_circle_no_longer_snapshots_it() {
         .clock
         .set(std::time::UNIX_EPOCH + coven_sync_base::GRACE + std::time::Duration::from_secs(1));
     ben.sync.pass().await.unwrap();
-    let mine =
-        |audience: Audience| {
-            let ben = &ben;
-            async move {
-                ben.history().await.announcements.values().any(|a| {
-                    a.snapshot.device == ben.device_id() && a.snapshot.audience == audience
-                })
-            }
-        };
-    assert!(mine(Audience::Circle(garden)).await, "Ben snapshots Garden");
-    assert!(!mine(Audience::Circle(gifts)).await, "Ben no longer snapshots Gifts");
+    // The history keeps no announcement from a member outside its circle, so
+    // Ben's own uploads show which snapshots he takes.
+    let uploaded = |audience: Audience| {
+        ben.storage.request_trace().into_iter().any(|request| {
+            matches!(request, MemoryRequest::Create(path)
+            if path.snapshot_id().is_some_and(|snapshot| {
+                snapshot.device == ben.device_id() && snapshot.audience == audience
+            }))
+        })
+    };
+    assert!(uploaded(Audience::Circle(garden)), "Ben snapshots Garden");
+    assert!(!uploaded(Audience::Circle(gifts)), "Ben no longer snapshots Gifts");
     for device in [&ana, &ben] {
         device.database().close().await.unwrap();
     }

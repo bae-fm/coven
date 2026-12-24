@@ -679,12 +679,12 @@ async fn a_circle_made_after_its_makers_migration_counts_snapshots_at_its_base()
 
 /// Ben's app updates with a breaking migration while he reads only the
 /// store, so his raise covers the store alone. Ana, still on the old app,
-/// then adds him to Garden, which nobody has raised. Every device would
-/// refuse a Garden snapshot he announced, its breaking version being above
-/// Garden's, so he asks for none: aged history brings a snapshot of the store
-/// and none of Garden (§16.2, §16.3).
+/// then adds him to Garden, which holds a row and nobody has raised. Every
+/// device would refuse a Garden snapshot he announced, its breaking version
+/// being above Garden's, so he asks for none while its history ages: he
+/// snapshots the store and not Garden (§16.2, §16.3).
 #[tokio::test]
-async fn only_a_raise_is_taken_of_an_audience_not_raised_to_the_devices_migration() {
+async fn no_snapshot_is_taken_of_an_audience_not_raised_to_the_devices_migration() {
     let group = RetentionGroup::new();
     group.journal_raises();
     let ana = group.device(1).await;
@@ -692,6 +692,8 @@ async fn only_a_raise_is_taken_of_an_audience_not_raised_to_the_devices_migratio
     group.create(&ana).await;
     group.admit(&ana, &ben).await;
     let garden = ana.operations.create_circle(&ana.ids, "Garden").await.unwrap();
+    pin(&ana.database, "00000000-0000-4000-8000-000000000001", garden, "plant").await;
+    ana.retention.pass().await.unwrap();
     ben.retention.pass().await.unwrap();
     group.version.store(2, std::sync::atomic::Ordering::SeqCst);
     let ben = group.reopen(ben).await;
@@ -702,16 +704,22 @@ async fn only_a_raise_is_taken_of_an_audience_not_raised_to_the_devices_migratio
         })
         .await
         .unwrap();
+    // Past grace, so Garden's history asks for coverage while it is unraised.
+    group
+        .clock
+        .set(std::time::UNIX_EPOCH + coven_sync_base::GRACE + std::time::Duration::from_secs(1));
     ben.retention.pass().await.unwrap();
     ben.retention.pass().await.unwrap();
     let state = ben.database.store_state().await.unwrap();
     assert_eq!(state.schema[&coven_merge::Audience::Store].number, 2);
     assert!(!state.schema.contains_key(&coven_merge::Audience::Circle(garden)));
     assert!(state.reads_circle(garden, &ben.identity.member()));
-    group
-        .clock
-        .set(std::time::UNIX_EPOCH + coven_sync_base::GRACE + std::time::Duration::from_secs(1));
-    ben.retention.pass().await.unwrap();
+    // A circle with no part asks for no snapshot at any version.
+    assert!(ben
+        .database
+        .audience_holds_parts(coven_merge::Audience::Circle(garden))
+        .await
+        .unwrap());
     let uploaded = |audience: coven_merge::Audience| {
         ben.storage.request_trace().into_iter().any(|request| {
             matches!(request, coven_storage::test_utils::MemoryRequest::Create(path)
@@ -721,23 +729,7 @@ async fn only_a_raise_is_taken_of_an_audience_not_raised_to_the_devices_migratio
         })
     };
     assert!(uploaded(coven_merge::Audience::Store), "Ben snapshots the store");
-    // Garden is not raised to his migration when the pass starts: the
-    // snapshot he uploads is the raise his rebuild of it makes, not an
-    // ordinary one.
-    let history = ben.history.lock().await.history().clone();
-    let garden_announcements: Vec<_> = history
-        .announcements
-        .values()
-        .filter(|announcement| {
-            announcement.snapshot.audience == coven_merge::Audience::Circle(garden)
-        })
-        .collect();
-    assert!(
-        garden_announcements
-            .iter()
-            .all(|announcement| announcement.purpose == coven_format::sequence::Purpose::Raise(2)),
-        "{garden_announcements:?}"
-    );
+    assert!(!uploaded(coven_merge::Audience::Circle(garden)), "Ben takes no snapshot of Garden");
     for device in [&ana, &ben] {
         device.database.close().await.unwrap();
     }
