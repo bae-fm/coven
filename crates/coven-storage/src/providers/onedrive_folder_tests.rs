@@ -248,7 +248,7 @@ async fn failed_page_does_not_publish_partial_folder_discovery() {
 }
 
 #[tokio::test]
-async fn disappeared_parent_fails_write_and_retry_recreates_it() {
+async fn disappeared_parent_fails_the_write_and_only_a_create_retry_recreates_it() {
     for replace in [false, true] {
         let state = remote();
         let server =

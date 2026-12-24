@@ -13,7 +13,7 @@ fn message(text: &str) -> String {
 }
 
 #[tokio::test]
-async fn timeout_and_storage_full_responses_preserve_their_classification_and_cause() {
+async fn coded_error_responses_preserve_their_classification_and_cause() {
     use StorageFailure::{
         Conflict, Network, PermissionDenied, QuotaExceeded, RateLimited, Refused,
     };
