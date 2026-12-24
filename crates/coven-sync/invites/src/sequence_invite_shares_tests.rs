@@ -18,7 +18,8 @@ use coven_sync_sequence::test_support::insert;
 #[tokio::test]
 async fn an_uncancellable_provider_grant_keeps_its_cleanup_until_it_ends() {
     let group = InvitesGroup::shared();
-    let (phone, ben, laptop) = household(&group).await;
+    let phone = group.device(1).await;
+    group.create(&phone).await;
     let (entered, entering) = tokio::sync::oneshot::channel();
     let (release, released) = tokio::sync::oneshot::channel();
     phone.storage.hold_next_access(CAROL, true, entered, released).await;
@@ -65,9 +66,7 @@ async fn an_uncancellable_provider_grant_keeps_its_cleanup_until_it_ends() {
     assert!(!group.storage.shared_with(CAROL).await);
     assert!(phone.database().operations().await.unwrap().is_empty());
     assert!(phone.database().pending::<PendingRecord>().await.unwrap().is_empty());
-    for device in [&phone, &ben, &laptop] {
-        device.database().close().await.unwrap();
-    }
+    phone.database().close().await.unwrap();
 }
 
 /// Ben removes Ana's phone while its invite to Carol is open and shared. The
@@ -492,7 +491,8 @@ async fn a_refusal_only_a_person_can_fix_ends_the_invite_and_keeps_its_reason() 
         SharingRefusal::TooManyMembers,
     ] {
         let group = InvitesGroup::shared();
-        let (phone, ben, laptop) = household(&group).await;
+        let phone = group.device(1).await;
+        group.create(&phone).await;
         phone
             .storage
             .set_faults(Faults {
@@ -556,9 +556,7 @@ async fn a_refusal_only_a_person_can_fix_ends_the_invite_and_keeps_its_reason() 
             .await
             .unwrap();
         assert!(listed_outcome(&phone).await.is_empty());
-        for device in [&phone, &ben, &laptop] {
-            device.database().close().await.unwrap();
-        }
+        phone.database().close().await.unwrap();
     }
 }
 
@@ -567,7 +565,8 @@ async fn a_refusal_only_a_person_can_fix_ends_the_invite_and_keeps_its_reason() 
 #[tokio::test]
 async fn a_failure_a_retry_can_fix_keeps_the_invite_waiting() {
     let group = InvitesGroup::shared();
-    let (phone, ben, laptop) = household(&group).await;
+    let phone = group.device(1).await;
+    group.create(&phone).await;
     phone
         .storage
         .set_faults(Faults {
@@ -586,7 +585,5 @@ async fn a_failure_a_retry_can_fix_keeps_the_invite_waiting() {
     assert!(made.is_err());
     assert_eq!(listed(&phone).await.len(), 1);
     assert!(listed_outcome(&phone).await.is_empty());
-    for device in [&phone, &ben, &laptop] {
-        device.database().close().await.unwrap();
-    }
+    phone.database().close().await.unwrap();
 }

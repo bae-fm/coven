@@ -183,40 +183,45 @@ async fn an_upload_reader_retains_the_store_after_its_database_closes() {
     f.directory.lock_for_deletion().unwrap().unwrap().remove_directory().unwrap();
 }
 
+/// Upload a file of four chunks, a user's original or a copy coven owns, in
+/// requests of at most one chunk: the record changes once storage has it.
+async fn a_bounded_upload_publishes_after_storage(provenance: Provenance) {
+    let original = matches!(provenance, Provenance::UserProvided);
+    let f = Fixture::new(provenance).await;
+    let bytes = (0..CHUNK * 3 + 19).map(|i| (i % 251) as u8).collect::<Vec<_>>();
+    let attached = if original {
+        f.original("large", &bytes).await
+    } else {
+        f.attach("files", "large", bytes.clone()).await
+    };
+    assert!(f.queued(&attached).await);
+    assert!(f
+        .storage
+        .list(&coven_storage::ObjectPrefix::files(f.directory.id()))
+        .await
+        .unwrap()
+        .is_empty());
+    f.drain().await;
+    let uploaded = f.database.file_ref(attached.id()).await.unwrap();
+    assert!(matches!(uploaded.place(), FilePlace::Cloud { .. }));
+    assert!(!f.queued(&uploaded).await);
+    // The stored object is at the path the staging write fixed.
+    assert!(f.storage.read(&f.path(&uploaded)).await.is_ok());
+    let (sent, largest) = f.storage.transferred().await;
+    assert!(sent > bytes.len() as u64);
+    assert!(largest <= CHUNK);
+    assert_eq!(f.files.read_file(&uploaded, &FileLease::for_test().await).await.unwrap(), bytes);
+    f.close().await;
+}
+
 #[tokio::test]
-async fn bounded_uploads_from_originals_and_owned_copies_publish_after_storage() {
-    for original in [false, true] {
-        let f =
-            Fixture::new(if original { Provenance::UserProvided } else { Provenance::AppProvided })
-                .await;
-        let bytes = (0..8 * 1024 * 1024 + 19).map(|i| (i % 251) as u8).collect::<Vec<_>>();
-        let attached = if original {
-            f.original("large", &bytes).await
-        } else {
-            f.attach("files", "large", bytes.clone()).await
-        };
-        assert!(f.queued(&attached).await);
-        assert!(f
-            .storage
-            .list(&coven_storage::ObjectPrefix::files(f.directory.id()))
-            .await
-            .unwrap()
-            .is_empty());
-        f.drain().await;
-        let uploaded = f.database.file_ref(attached.id()).await.unwrap();
-        assert!(matches!(uploaded.place(), FilePlace::Cloud { .. }));
-        assert!(!f.queued(&uploaded).await);
-        // The stored object is at the path the staging write fixed.
-        assert!(f.storage.read(&f.path(&uploaded)).await.is_ok());
-        let (sent, largest) = f.storage.transferred().await;
-        assert!(sent > bytes.len() as u64);
-        assert!(largest <= CHUNK);
-        assert_eq!(
-            f.files.read_file(&uploaded, &FileLease::for_test().await).await.unwrap(),
-            bytes
-        );
-        f.close().await;
-    }
+async fn a_bounded_upload_from_an_original_publishes_after_storage() {
+    a_bounded_upload_publishes_after_storage(Provenance::UserProvided).await;
+}
+
+#[tokio::test]
+async fn a_bounded_upload_from_an_owned_copy_publishes_after_storage() {
+    a_bounded_upload_publishes_after_storage(Provenance::AppProvided).await;
 }
 
 /// An original rewritten with its size and modification time restored still

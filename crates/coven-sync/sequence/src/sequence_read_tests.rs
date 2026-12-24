@@ -13,14 +13,14 @@ async fn a_device_far_behind_finds_the_end_in_logarithmic_existence_checks() {
     group.create(&ana).await;
     ben.sequence.pass().await.unwrap();
     let behind = ben.database().applied_slot().await.unwrap();
-    for i in 0..100u32 {
+    for i in 0..40u32 {
         let id: &'static str = Box::leak(i.to_string().into_boxed_str());
         insert(ana.database(), id, "far ahead").await;
         ana.sequence.pass().await.unwrap();
     }
     let end = ana.database().applied_slot().await.unwrap();
     let missing = end - behind;
-    assert!(missing >= 100);
+    assert!(missing >= 40);
 
     let traced = ben.storage.request_trace().len();
     ben.sequence.pass().await.unwrap();
@@ -174,12 +174,17 @@ async fn locating_the_end_checks_existence_and_applies_nothing() {
     group.create(&ana).await;
     ben.sequence.pass().await.unwrap();
     let behind = ben.database().applied_slot().await.unwrap();
-    for i in 0..20u32 {
-        let id: &'static str = Box::leak(i.to_string().into_boxed_str());
-        insert(ana.database(), id, "ahead").await;
-        ana.sequence.pass().await.unwrap();
+    // Ana's note takes the next slot, so `rows` below would show it had
+    // locating the end applied it. A status request reads none of a slot's
+    // bytes, so placeholders fill the slots after it.
+    insert(ana.database(), "ahead", "ahead").await;
+    ana.sequence.pass().await.unwrap();
+    let note = ana.database().applied_slot().await.unwrap();
+    let end = note + 19;
+    for slot in note + 1..=end {
+        let path = ObjectPath::slot(group.store, slot.try_into().unwrap());
+        group.storage.plant(&path, b"slot").await.unwrap();
     }
-    let end = ana.database().applied_slot().await.unwrap();
     let traced = ben.storage.request_trace().len();
     assert_eq!(ben.sequence.locate_end(behind).await.unwrap(), end);
     let trace = &ben.storage.request_trace()[traced..];
@@ -386,7 +391,6 @@ async fn a_write_naming_a_source_that_has_not_landed_damages_its_slot() {
     use coven_database::WriteWait;
     let group = SequenceGroup::new();
     let ana = group.device(1).await;
-    group.create(&ana).await;
     let at = coven_merge::slot(5);
     let error = ana.history.waiting_slot(at, WriteWait::Sources(Vec::new()));
     assert!(

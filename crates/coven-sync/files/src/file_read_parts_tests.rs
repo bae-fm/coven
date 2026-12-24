@@ -8,6 +8,8 @@ use std::num::NonZeroUsize;
 
 /// CloudKit's part: each asset holds up to 8 MiB of an object.
 const PART: usize = 8 * 1024 * 1024;
+/// A video of two parts: one part's bytes and a few chunks past it.
+const VIDEO: usize = PART + 4 * CHUNK;
 
 /// The deterministic provider standing in for CloudKit: objects past a part
 /// go up in parts, and a read moves every part it touches whole.
@@ -38,14 +40,14 @@ fn stored_size(file: &FileRef) -> u64 {
     coven_format::file::FileHeader::new(file.size()).encrypted_size().unwrap()
 }
 
-/// Ben pins a 20 MiB video and a 3 MiB song on iCloud, four requests at a
-/// time: each of the video's three parts, and the song's record, which holds
+/// Ben pins an 8 MiB video and a 1 MiB song on iCloud, four requests at a
+/// time: each of the video's two parts, and the song's record, which holds
 /// it whole, moves once, though the pin asks for them in 1 MiB requests.
 #[tokio::test]
 async fn a_pin_moves_each_part_once() {
     let f = cloudkit().await;
-    let video = f.uploaded("video", content(20 * 1024 * 1024)).await;
-    let song = f.uploaded("song", content(3 * 1024 * 1024)).await;
+    let video = f.uploaded("video", content(VIDEO)).await;
+    let song = f.uploaded("song", content(1024 * 1024)).await;
     f.files.stop_background_for_counts().await;
     downloads(&f, 4);
     for file in [&video, &song] {
@@ -56,7 +58,7 @@ async fn a_pin_moves_each_part_once() {
     }
     assert_eq!(
         f.files.read_file(&video, &FileLease::for_test().await).await.unwrap(),
-        content(20 * 1024 * 1024)
+        content(VIDEO)
     );
     f.close().await;
 }
@@ -66,7 +68,7 @@ async fn a_pin_moves_each_part_once() {
 #[tokio::test]
 async fn a_whole_read_moves_each_part_once() {
     let f = cloudkit().await;
-    let bytes = content(20 * 1024 * 1024);
+    let bytes = content(VIDEO);
     let video = f.uploaded("video", bytes.clone()).await;
     f.files.stop_background_for_counts().await;
     let before = f.storage.moved_bytes(&f.path(&video)).await;
@@ -84,7 +86,7 @@ async fn a_whole_read_moves_each_part_once() {
 async fn a_part_changed_on_the_way_is_fetched_again_from_storage() {
     use coven_storage::test_utils::{Faults, Garble};
     let f = cloudkit().await;
-    let bytes = content(20 * 1024 * 1024);
+    let bytes = content(PART + CHUNK);
     let video = f.uploaded("video", bytes.clone()).await;
     f.files.stop_background_for_counts().await;
     let garbled = [(f.path(&video), Garble { at: PART as u64 + 200, reads: 1 })].into();

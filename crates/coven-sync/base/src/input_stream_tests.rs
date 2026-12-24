@@ -16,11 +16,15 @@ async fn whole(input: &ObjectInput, storage: &dyn Storage) -> Result<Vec<u8>, Sy
 
 #[tokio::test]
 async fn split_transport_frames_share_one_response_and_bounded_received_buffers() {
-    for chunk in [1, 3, 65_535, 65_536, 65_537] {
+    // The reads below need a body past byte 65,564, where the second ends.
+    // Frames of one and three bytes take a body just past it.
+    for (chunk, length) in
+        [(1, 65_600), (3, 65_600), (65_535, 200_003), (65_536, 200_003), (65_537, 200_003)]
+    {
         let storage = Arc::new(MemoryStorage::builder().build().unwrap());
         let receiver = Fixture::new().await;
         let path = ObjectPath::slot(store(), 1.try_into().unwrap());
-        let bytes: Vec<_> = (0..200_003).map(|i| (i % 251) as u8).collect();
+        let bytes: Vec<_> = (0..length).map(|i| (i % 251) as u8).collect();
         storage.create(&path, &bytes).await.unwrap();
         let object = storage.status(&path).await.unwrap().unwrap();
         let input = ObjectInput::observe(&receiver.db, &object).await.unwrap();

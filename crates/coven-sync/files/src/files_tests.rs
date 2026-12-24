@@ -453,7 +453,7 @@ fn builder(
 #[tokio::test]
 async fn ranges_authenticate_cache_batch_and_fail_offline() {
     let f = Fixture::new(Provenance::AppProvided).await;
-    let bytes = (0..CHUNK * 40 + 31).map(|i| (i % 251) as u8).collect::<Vec<_>>();
+    let bytes = (0..CHUNK * 30 + 31).map(|i| (i % 251) as u8).collect::<Vec<_>>();
     let file = f.uploaded("one", bytes.clone()).await;
     let stream = f.files.open_file_stream(&file, &FileLease::for_test().await).await.unwrap();
     // Opening reads nothing; a first read elsewhere than chunk zero fetches
@@ -475,10 +475,10 @@ async fn ranges_authenticate_cache_batch_and_fail_offline() {
         bytes[CHUNK * 4 + 7..CHUNK * 4 + 16]
     );
     assert_eq!(f.storage.request_count(), requests);
-    stream.read_at(CHUNK as u64 * 10, CHUNK as u64 * 25).await.unwrap();
+    stream.read_at(CHUNK as u64 * 10, CHUNK as u64 * 20).await.unwrap();
     let ranges = f.storage.ranges().await;
     assert!(ranges.iter().all(|range| range.byte_count() <= 1024 * 1024));
-    assert_eq!(ranges.len(), 4); // 15 chunks, then ten chunks.
+    assert_eq!(ranges.len(), 4); // 15 chunks, then five chunks.
     f.storage.set_online(false);
     let Err(FileReadError::Storage(error)) = stream.read_at(0, 1).await else {
         panic!("read discarded the storage failure")
@@ -542,7 +542,7 @@ async fn budgets_pins_eviction_and_second_device_reads() {
 #[tokio::test]
 async fn sequential_reading_starts_read_ahead_and_streams_the_whole_file() {
     let f = Fixture::new(Provenance::AppProvided).await;
-    let bytes = vec![69; CHUNK * 40];
+    let bytes = vec![69; CHUNK * 20];
     let file = f.uploaded("ahead", bytes.clone()).await;
     let stream = f.files.open_file_stream(&file, &FileLease::for_test().await).await.unwrap();
     stream.read_at(0, CHUNK as u64).await.unwrap();

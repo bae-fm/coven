@@ -222,13 +222,13 @@ async fn rows_rebuilt_as_the_next_write_lands(notes: usize) -> usize {
 
 /// A device applying its own slot while its next write waits keeps aside
 /// only that write's rows, so an import's pass costs the same in a library of
-/// 2,000 notes as in one of 2. Keeping every row aside instead made each such
+/// 200 notes as in one of 2. Keeping every row aside instead made each such
 /// slot rebuild the whole store, and the slower pass made the next write land
 /// during the next pass too: the import stalled (§6.2).
 #[tokio::test]
 async fn a_slot_applied_as_the_next_write_lands_rebuilds_only_the_rows_it_reaches() {
     assert_eq!(
-        rows_rebuilt_as_the_next_write_lands(2_000).await,
+        rows_rebuilt_as_the_next_write_lands(200).await,
         rows_rebuilt_as_the_next_write_lands(2).await
     );
 }

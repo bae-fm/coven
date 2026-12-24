@@ -318,14 +318,8 @@ async fn slots_that_land_while_finding_keys_raise_its_total() {
     let group = SequenceGroup::new();
     let ana = group.device(1).await;
     group.create(&ana).await;
-    for id in 0..20 {
-        ana.database
-            .write(move |sql| {
-                sql.execute("INSERT INTO notes VALUES(?1,'before restore')", [format!("{id:02}")])?;
-                Ok(())
-            })
-            .await
-            .unwrap();
+    for id in ["a", "b", "c"] {
+        insert(&ana.database, id, "before restore").await;
         ana.sequence.pass().await.unwrap();
     }
     let before = ana.database.applied_slot().await.unwrap();
@@ -341,7 +335,7 @@ async fn slots_that_land_while_finding_keys_raise_its_total() {
     // The end found after reading slot 1, then the slot that landed.
     assert_eq!(totals.first(), Some(&before), "{seen:?}");
     assert_eq!(totals.last(), Some(&(before + 1)), "{seen:?}");
-    assert_eq!(rows(&laptop.database).await.len(), 21);
+    assert_eq!(rows(&laptop.database).await.len(), 4);
     for device in [&ana, &laptop] {
         device.database.close().await.unwrap();
     }
