@@ -43,7 +43,7 @@ fn every_commitment_byte_is_checked_with_the_audiences_typed_error() {
 }
 
 #[test]
-fn concurrent_rotations_keep_both_generated_keys() {
+fn a_keyring_keeps_every_inserted_generated_key() {
     let key_ids = coven_foundation::id_source::SequentialIds::new();
     let mut ring = StoreKeyring::new(StoreKey::generate(KeyId(key_ids.new_id())).unwrap());
     let circle = CircleId(Uuid::from_u128(8));
