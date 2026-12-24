@@ -2,6 +2,8 @@
 part, as the runfiles of one target: gen.py finds a crate's targets by which
 Rust files exist, and reads a few facts of what they hold (rust_facts.py)."""
 
+load("//bazel:platform_independent.bzl", "platform_independent")
+
 def _generator_sources_impl(ctx):
     # One step for each package, so an edit reads its own package's files again.
     packages = {}
@@ -45,6 +47,8 @@ generator_sources = rule(
           "the settings: the folder of this target's name, which --rust-facts takes, the files " +
           "in `written`, and an empty file at the path of each other file.",
     implementation = _generator_sources_impl,
+    # The check targets the Mac, and a build with --config=box targets Linux.
+    cfg = platform_independent,
     attrs = {
         "named": attr.label_list(
             doc = "Files besides the Rust files that gen.py reads nothing of but their names.",
