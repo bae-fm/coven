@@ -112,7 +112,7 @@ async fn a_circle_at_version_one_opens_a_rebuild_at_that_version() {
 }
 
 #[tokio::test]
-async fn snapshots_and_slots_of_version_one_load_into_it() {
+async fn snapshots_of_version_one_load_into_it() {
     let store = TestStore::new();
     let app = open_app(&store).await;
     let (_source_store, source, circle, store_frames) = version_one().await;
@@ -377,7 +377,7 @@ async fn newest_writes(
 }
 
 #[tokio::test]
-async fn this_devices_migration_marker_is_consumed_without_waiting() {
+async fn a_migration_marker_is_consumed_without_waiting() {
     let ids = SequentialIds::new();
     use coven_format::write::WriteDisposition;
     let store = TestStore::with_ids(&ids);

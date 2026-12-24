@@ -56,7 +56,7 @@ fn no_trigger_follows_an_apps_host_table() {
 /// A table or view of an app's host table's name would take its place in
 /// every read, so app SQL can make none, in a migration or later.
 #[test]
-fn no_table_or_view_takes_an_apps_host_tables_name() {
+fn no_table_takes_an_apps_host_tables_name() {
     let error = written("CREATE TABLE Now_Playing (player TEXT NOT NULL PRIMARY KEY)");
     assert!(matches!(error, DbError::StatementForbidden { .. }), "{error:?}");
 }

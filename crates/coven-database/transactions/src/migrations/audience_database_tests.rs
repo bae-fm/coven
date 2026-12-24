@@ -150,7 +150,7 @@ fn sql_that_answers_differently_each_run_fails() {
 }
 
 #[test]
-fn an_addition_never_runs_the_check() {
+fn an_addition_over_two_circles_commits() {
     let store = MigrationStore::new();
     library(&store, &[gifts(), garden()]);
     let addition = Migration::addition(2, "tags", "ALTER TABLE pins ADD COLUMN tag TEXT");
