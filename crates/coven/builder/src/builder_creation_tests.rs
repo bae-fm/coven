@@ -854,21 +854,59 @@ async fn creation_runs_the_joining_write_with_the_creators_facts() {
     handle.close().await.unwrap();
 }
 
-/// A creating write that fails, or a name the format refuses (a circle's, the
-/// creator's or her private circle's), leaves no store in `stores()` and
-/// nothing in custody: no member identity, device id or key, circle keys
-/// included (§10.3, §12.4).
-#[tokio::test]
-async fn a_creating_write_that_fails_leaves_no_store_and_no_custody() {
+/// Assert that a failed creation left no store in `stores()` and nothing in
+/// custody: no member identity, device id or key, circle keys included
+/// (§10.3, §12.4). `app`'s builder is [`circle_notes`], whose ids name the
+/// store.
+async fn assert_nothing_made(app: &Coven, error: &StoreCreationError) {
     use coven_crypto::custody::KeyringCustody;
     let expected = StoreId(SequentialIds::new().new_id());
+    assert!(app.stores().await.unwrap().is_empty(), "{error:?}");
+    assert!(app.readable_stores().await.is_empty());
+    let keychain = Arc::new(app.store_keychain(expected));
+    let identity: KeyringCustody<MemberIdentity> = KeyringCustody::new(keychain.clone());
+    let keys: KeyringCustody<StoreKeyring> = KeyringCustody::new(keychain.clone());
+    assert!(identity.unlock().unwrap().is_none());
+    assert!(keys.unlock().unwrap().is_none());
+    assert!(keychain.device_id().unwrap().is_none());
+}
+
+/// A creating write that fails leaves no store and nothing in custody.
+#[tokio::test]
+async fn a_creating_write_that_fails_leaves_no_store_and_no_custody() {
+    let root = tempfile::tempdir().unwrap();
+    let app = Coven::in_memory(root.path().into());
+    let error = circle_notes(&app)
+        .create_store(
+            "Household",
+            "Ana's laptop",
+            "Ana",
+            |_| "Private".into(),
+            &["Shared"],
+            |write, circles| {
+                write.execute(
+                    "INSERT INTO circle_notes VALUES('00000000-0000-4000-8000-000000000001','mine',?1)",
+                    [circles[0].to_string()],
+                )?;
+                write.execute_batch("INSERT INTO no_such_table VALUES(1)")?;
+                Ok(())
+            },
+        )
+        .await
+        .map(drop)
+        .unwrap_err();
+    assert_nothing_made(&app, &error).await;
+}
+
+/// A name the format refuses (a circle's, the creator's or her private
+/// circle's) fails the creation, whose write would succeed, and leaves no
+/// store and nothing in custody.
+#[tokio::test]
+async fn a_name_the_format_refuses_leaves_no_store_and_no_custody() {
     let refused = "bad\0name";
-    for (person, private, circle) in [
-        ("Ana", "Private", "Shared"),
-        ("Ana", "Private", refused),
-        (refused, "Private", "Shared"),
-        ("Ana", refused, "Shared"),
-    ] {
+    for (person, private, circle) in
+        [("Ana", "Private", refused), (refused, "Private", "Shared"), ("Ana", refused, "Shared")]
+    {
         let root = tempfile::tempdir().unwrap();
         let app = Coven::in_memory(root.path().into());
         let error = circle_notes(&app)
@@ -878,25 +916,11 @@ async fn a_creating_write_that_fails_leaves_no_store_and_no_custody() {
                 person,
                 move |_| private.to_owned(),
                 &[circle],
-                |write, circles| {
-                    write.execute(
-                        "INSERT INTO circle_notes VALUES('00000000-0000-4000-8000-000000000001','mine',?1)",
-                        [circles[0].to_string()],
-                    )?;
-                    write.execute_batch("INSERT INTO no_such_table VALUES(1)")?;
-                    Ok(())
-                },
+                |_, _| Ok(()),
             )
             .await
             .map(drop)
             .unwrap_err();
-        assert!(app.stores().await.unwrap().is_empty(), "{error:?}");
-        assert!(app.readable_stores().await.is_empty());
-        let keychain = Arc::new(app.store_keychain(expected));
-        let identity: KeyringCustody<MemberIdentity> = KeyringCustody::new(keychain.clone());
-        let keys: KeyringCustody<StoreKeyring> = KeyringCustody::new(keychain.clone());
-        assert!(identity.unlock().unwrap().is_none());
-        assert!(keys.unlock().unwrap().is_none());
-        assert!(keychain.device_id().unwrap().is_none());
+        assert_nothing_made(&app, &error).await;
     }
 }
