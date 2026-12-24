@@ -16,7 +16,7 @@ use crate::random_scopes::Rng;
 use crate::tests::{app, compiled_read, no_values, QueryError, TestDatabase, TestRead, HANG_GUARD};
 use crate::{LiveQuery, SqlValue};
 use serde_json::{json, Value as Json};
-use std::io::Write as _;
+use std::io::{BufRead as _, Read as _, Write as _};
 use std::process::{Command, Stdio};
 use std::sync::Arc;
 
@@ -554,28 +554,55 @@ struct Answer {
     scopes: Json,
 }
 
-fn ask(runner: &std::ffi::OsStr, input: &Json) -> Answer {
-    let mut child = Command::new(runner)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .expect("the runner starts");
-    child.stdin.take().unwrap().write_all(input.to_string().as_bytes()).unwrap();
-    let output = child.wait_with_output().unwrap();
-    assert!(
-        output.status.success(),
-        "the runner refused {input}: {}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    let answer: Json = serde_json::from_slice(&output.stdout).unwrap();
-    let rows = |key: &str| -> Rows { serde_json::from_value(answer[key].clone()).unwrap() };
-    Answer {
-        reruns: answer["reruns"].as_bool().unwrap(),
-        well_formed: answer["wellFormed"].as_bool().unwrap(),
-        before: rows("before"),
-        after: rows("after"),
-        scopes: answer["scopes"].clone(),
+/// The model's runner: one process, which answers a test's questions in turn,
+/// because the runner takes far longer to start than to answer a question.
+struct Runner {
+    process: std::process::Child,
+    answers: std::io::BufReader<std::process::ChildStdout>,
+}
+
+impl Runner {
+    /// Start the runner that `SQLIVE_NARROWING_LEAN` names.
+    fn start() -> Self {
+        let path = std::env::var_os("SQLIVE_NARROWING_LEAN")
+            .expect("SQLIVE_NARROWING_LEAN names narrowingRunner");
+        let mut process = Command::new(path)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("the runner starts");
+        let answers = std::io::BufReader::new(process.stdout.take().expect("the runner's output"));
+        Self { process, answers }
+    }
+
+    /// The model's answer for one write: the runner reads `input` as a line
+    /// and writes its answer as a line. It ends when it can't read a case.
+    fn ask(&mut self, input: &Json) -> Answer {
+        writeln!(self.process.stdin.as_mut().expect("the runner's input"), "{input}")
+            .expect("the runner reads a case");
+        let mut line = String::new();
+        self.answers.read_line(&mut line).expect("the runner's answer");
+        if line.is_empty() {
+            let mut refusal = String::new();
+            let errors = self.process.stderr.as_mut().expect("the runner's errors");
+            errors.read_to_string(&mut refusal).expect("the runner's refusal");
+            panic!("the runner refused {input}: {refusal}");
+        }
+        let answer: Json = serde_json::from_str(&line).unwrap();
+        let rows = |key: &str| -> Rows { serde_json::from_value(answer[key].clone()).unwrap() };
+        Answer {
+            reruns: answer["reruns"].as_bool().unwrap(),
+            well_formed: answer["wellFormed"].as_bool().unwrap(),
+            before: rows("before"),
+            after: rows("after"),
+            scopes: answer["scopes"].clone(),
+        }
+    }
+
+    /// Close the runner's input, at which it ends.
+    fn end(mut self) {
+        assert!(self.process.wait().expect("the runner ends").success());
     }
 }
 
@@ -615,7 +642,7 @@ struct Case {
 /// runs as a compiled statement when `compile` is set and sqlive can analyze
 /// the statement.
 async fn run_case(
-    runner: &std::ffi::OsStr,
+    runner: &mut Runner,
     seed: u64,
     rule: &str,
     statement: &Query,
@@ -672,7 +699,7 @@ async fn run_case(
             "after": after,
             "stopped": stopped,
         });
-        let model = ask(runner, &input);
+        let model = runner.ask(&input);
         let case = || {
             format!(
                 "{rule}, seed {seed}, step {step}: `{sql}` after `{change}`\nsqlive reruns: {marked}, the model reruns: {}, a question stopped: {stopped}, compiled: {}\nscopes: {}\nrows before: {last:?}\nrows after: {fresh:?}\nbefore: {before}\nafter: {after}\ninput: {input}",
@@ -728,8 +755,7 @@ async fn differential_with(
     generate: fn(&mut Rng) -> Query,
     writes: fn(&mut Rng) -> String,
 ) {
-    let runner = std::env::var_os("SQLIVE_NARROWING_LEAN")
-        .expect("SQLIVE_NARROWING_LEAN names narrowingRunner");
+    let mut runner = Runner::start();
     let seeds: u64 = std::env::var("SQLIVE_NARROWING_SEEDS")
         .ok()
         .map_or(60, |seeds| seeds.parse().expect("SQLIVE_NARROWING_SEEDS is a count"));
@@ -737,10 +763,12 @@ async fn differential_with(
     for seed in 0..seeds {
         let mut rng = Rng::seeded(seed);
         let statement = generate(&mut rng);
-        let case = run_case(&runner, seed, rule, &statement, writes, &mut rng, seed % 2 == 1).await;
+        let case =
+            run_case(&mut runner, seed, rule, &statement, writes, &mut rng, seed % 2 == 1).await;
         spared += case.spared;
         compiled += usize::from(case.compiled);
     }
+    runner.end();
     eprintln!("{rule}: {seeds} statements, {compiled} compiled, {spared} writes neither reran");
     assert!(spared > 0, "{rule}: every write reran its statement, so nothing narrowed");
 }

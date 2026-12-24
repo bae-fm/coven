@@ -3,8 +3,9 @@ import SqliveNarrowing.References
 import SqliveNarrowing.WellFormed
 import SqliveNarrowing.Rules.Unread
 
-/-! The model's runner: one case per process on stdin, the answer on stdout;
-a case it can't read fails on stderr with a nonzero exit.
+/-! The model's runner: each line of stdin is a case, and the runner writes
+the case's answer as a line of stdout before it reads the next case. It ends
+at the end of stdin; a case it can't read fails on stderr with a nonzero exit.
 
 Input: `schema` (`tables`, `views`), `statement` (a query tree whose FROM
 items name the shapes sqlive reads whole), the database `before` and `after`
@@ -44,11 +45,16 @@ def run (input : Json) : Except String Json := do
     ("after", rowsJson (s.result db'))]
 
 def main : IO UInt32 := do
-  let input ← (← IO.getStdin).readToEnd
-  match Json.parse input >>= run with
-  | .ok result =>
-    (← IO.getStdout).putStrLn result.compress
-    return 0
-  | .error err =>
-    (← IO.getStderr).putStrLn err
-    return 1
+  let stdin ← IO.getStdin
+  let stdout ← IO.getStdout
+  repeat
+    let line ← stdin.getLine
+    if line.isEmpty then break
+    match Json.parse line >>= run with
+    | .ok result =>
+      stdout.putStrLn result.compress
+      stdout.flush
+    | .error err =>
+      (← IO.getStderr).putStrLn err
+      return 1
+  return 0

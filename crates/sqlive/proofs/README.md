@@ -961,7 +961,8 @@ once a statement changes it.
 
 ## The runner and the differential
 
-`narrowingRunner` reads one case as JSON on stdin: the schema (each table's
+`narrowingRunner` reads a case as JSON from each line of stdin, and writes
+the case's answer as a line of stdout before it reads the next. A case has the schema (each table's
 columns and their affinities, and each view's query), the statement as a tree
 that names its sources by alias, the database before and after the write, the
 write's row changes, and whether one of sqlive's questions about the write
