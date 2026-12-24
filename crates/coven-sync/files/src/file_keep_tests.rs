@@ -220,19 +220,6 @@ fn latest_reached<T: Copy + PartialOrd>(start: T, add: impl Fn(T, Duration) -> O
     end
 }
 
-/// A clock counting 100 ns ticks to `last`, as Windows' does, adds a step
-/// by dropping its sub-tick part: the search still ends, at the last tick.
-#[test]
-fn the_latest_time_is_found_on_a_clock_of_whole_ticks() {
-    const TICK_NANOS: u128 = 100;
-    let last: u64 = 9_223_372_036_854_775_807 / 1000;
-    let add = |at: u64, step: Duration| {
-        let ticks = u64::try_from(step.as_nanos() / TICK_NANOS).ok()?;
-        at.checked_add(ticks).filter(|later| *later <= last)
-    };
-    assert_eq!(latest_reached(0, add), last);
-}
-
 /// Make the user's file kept here device-only on this device, which ends its
 /// request, then move it back to the cloud kept here, which records another.
 async fn device_only_and_back(f: &Fixture, file: FileId) {

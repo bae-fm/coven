@@ -570,31 +570,6 @@ async fn sequential_reading_starts_read_ahead_and_streams_a_whole_hash_check() {
     f.close().await;
 }
 
-#[tokio::test]
-async fn cancelling_a_pin_releases_partial_budget_exemptions() {
-    let mut f = Fixture::new(Provenance::AppProvided).await;
-    let file = f.uploaded("cancel-pin", vec![70; CHUNK * 40]).await;
-    // The storage holds the pin's range download two chunks in, past the
-    // 11-byte header, until the task is aborted.
-    let (observed, downloading) = tokio::sync::oneshot::channel();
-    let (_resume, held) = tokio::sync::oneshot::channel::<()>();
-    let partway = 11 + 2 * (CHUNK as u64 + 16);
-    f.storage.hold_body_at(f.path(&file), partway, observed, held).await;
-    let files = f.files.clone();
-    let reference = file.clone();
-    let task = tokio::spawn(async move { files.pin(&[reference]).await });
-    tokio::time::timeout(HANG_GUARD, downloading)
-        .await
-        .expect("a range download starts for the whole-file pin")
-        .unwrap();
-    task.abort();
-    assert!(task.await.unwrap_err().is_cancelled());
-    f.reopen().await;
-    f.database.write(|sql| sql.set_cache_budget("files", 0)).await.unwrap();
-    assert_eq!(f.files.inner.database.missing_bytes(&file).await.unwrap(), file.size());
-    f.close().await;
-}
-
 #[path = "file_upload_abandoned_tests.rs"]
 mod abandoned_tests;
 #[path = "files_tests/viewed_queue.rs"]

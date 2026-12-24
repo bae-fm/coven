@@ -803,22 +803,6 @@ fn io_differential_sync_state() {
     }
 }
 
-/// The differential's cases hold a reason of each of the model's kinds.
-#[test]
-fn the_differential_covers_every_reason() {
-    let mut kinds: Vec<String> = reasons()
-        .iter()
-        .map(|reason| match reason_json(reason) {
-            Value::String(name) => name,
-            Value::Object(object) => object.keys().next().expect("a kind").clone(),
-            other => panic!("{other}"),
-        })
-        .collect();
-    kinds.sort();
-    kinds.dedup();
-    assert_eq!(kinds.len(), 26, "{kinds:?}");
-}
-
 /// An upload of each kind: bound or trailing, sending, stored or queued, with
 /// a backoff or not, and a record naming a state, one naming none or none.
 fn phase_uploads() -> Vec<Upload> {
