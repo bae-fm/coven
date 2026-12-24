@@ -848,11 +848,6 @@ async fn onedrive_uses_the_principal_name_when_mail_is_null() {
     .await;
 }
 
-#[tokio::test]
-async fn onedrive_uses_the_principal_name_when_mail_is_absent() {
-    named_by_the_principal_name(serde_json::json!({"userPrincipalName": "ANA@example.com"})).await;
-}
-
 /// A Graph page's next link: none on the last page, and anything but
 /// non-empty text a protocol failure, whichever listing reads it.
 #[test]

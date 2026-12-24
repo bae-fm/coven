@@ -151,6 +151,7 @@ async fn a_bucket_holding_anything_else_refuses_creation_before_any_write() {
         vec![vec![own(), other()]],
         vec![vec!["notes.txt".into()]],
         vec![vec!["coven-location/".into()]],
+        vec![vec!["music/".into()]],
         vec![vec!["Coven-bucket".into()]],
         vec![vec![own()], vec![other()]],
     ] {
@@ -272,21 +273,6 @@ fn credentials() -> S3Credentials {
     S3Credentials {
         access_key_id: "access".into(),
         secret_access_key: SecretText::new("secret".into()),
-    }
-}
-
-#[tokio::test]
-async fn setup_refuses_a_bucket_holding_a_foreign_object() {
-    for service in SERVICES {
-        for foreign in [
-            "notes.txt".to_owned(),
-            "music/song.flac".to_owned(),
-            ObjectPath::floor(OTHER).as_str().to_owned(),
-        ] {
-            let served = Served::new(service, std::slice::from_ref(&foreign)).await;
-            assert!(refused(served.check_new().await), "{:?} holding {foreign}", served.profile);
-            assert!(served.state.lock().unwrap().written.is_empty());
-        }
     }
 }
 

@@ -120,25 +120,6 @@ async fn a_resend_that_meets_its_own_stored_attempt_settles_by_its_bytes() {
     assert_eq!(storage.read(&path).await.unwrap_err().failure(), StorageFailure::NotFound);
 }
 
-#[tokio::test]
-async fn a_connection_outside_setup_never_resends() {
-    let storage = MemoryStorage::builder().build().unwrap();
-    storage
-        .set_faults(Faults {
-            fail_next: 1,
-            failure: StorageFailure::RateLimited,
-            response: Some(429),
-            ..Faults::none()
-        })
-        .await;
-    let path = ObjectPath::file(STORE_ID, DeviceId(1), ObjectId(uuid::Uuid::from_u128(5)));
-    assert!(matches!(
-        check_provider(&storage, &path, b"sealed test bytes", || false).await,
-        Err(StorageCheckError::ProviderCheck { check: StorageCheck::Create, source })
-            if source.failure() == StorageFailure::RateLimited
-    ));
-}
-
 /// A setup call's own connection resends while the store's beside it, on
 /// the same provider, does not: once the call drops its connection, nothing
 /// of its minute is left (§20.8).

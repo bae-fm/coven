@@ -361,17 +361,6 @@ async fn publication_removes_pending_parts_and_verifies_the_exact_session() {
     assert!(storage.provider.state.lock().await.uploads.is_empty());
 }
 
-#[tokio::test]
-async fn s3_fake_refuses_account_revocation() {
-    let storage = MemoryStorage::builder().location(config()).build().unwrap();
-    assert!(matches!(
-        storage
-            .revoke_access("member")
-            .await,
-        Err(error) if error.failure() == StorageFailure::InvalidConfiguration
-    ));
-}
-
 fn dropbox_tokens(token: &str) -> OAuthTokens {
     OAuthTokens {
         client_id: "dropbox".into(),

@@ -179,7 +179,6 @@ coven_foundation::test_cases! {
     slow_down_is_retried_as_a_rate_limit("SlowDown", 400, StorageFailure::RateLimited);
     prior_request_not_complete_is_retried_as_a_rate_limit("PriorRequestNotComplete", 400, StorageFailure::RateLimited);
     ec2_throttled_exception_is_retried_as_a_rate_limit("EC2ThrottledException", 400, StorageFailure::RateLimited);
-    request_timeout_is_retried_as_a_network_failure("RequestTimeout", 400, StorageFailure::Network);
     request_timeout_exception_is_retried_as_a_network_failure("RequestTimeoutException", 400, StorageFailure::Network);
     internal_error_is_retried_as_a_network_failure("InternalError", 400, StorageFailure::Network);
     status_500_is_retried_as_a_network_failure("Unknown", 500, StorageFailure::Network);

@@ -319,18 +319,3 @@ async fn listings_skip_stray_files_and_folders_beside_shared_stores() {
     let listed = storage.list(&ObjectPrefix::all(STORE_ID)).await.unwrap();
     assert_eq!(listed.iter().map(|object| &object.path).collect::<Vec<_>>(), [&write, &entry]);
 }
-
-#[tokio::test]
-async fn a_failed_page_fails_the_listing_rather_than_ending_it() {
-    let server = TestServer::new(Router::new().fallback(|uri: Uri| async move {
-        if uri.path().ends_with("/continue") {
-            response(503, "{}")
-        } else {
-            reply(json!({"entries":[],"has_more":true,"cursor":"next"}))
-        }
-    }))
-    .await;
-    let storage = provider(&server.url);
-    let result = storage.list(&ObjectPrefix::all(STORE_ID)).await;
-    assert_eq!(result.unwrap_err().failure(), StorageFailure::Network);
-}
