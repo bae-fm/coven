@@ -2,6 +2,7 @@ load("@rules_python//python:py_binary.bzl", "py_binary")
 load("@rules_python//python:py_test.bzl", "py_test")
 load("//bazel:check_srcs.bzl", "check_srcs")
 load("//bazel:mac.bzl", "mac_sh_test")
+load(":rust_facts.bzl", "generator_sources")
 
 # The Mac's Rust tools by name (MODULE.bazel), for the check that runs them: the
 # toolchain that resolves for a build is the one of the machine that compiles.
@@ -13,11 +14,8 @@ RUSTC = MAC_RUST + ":rustc"
 
 check_srcs()
 
-# bae runs these files at the coven revision it pins.
-exports_files([
-    "crate_lock.py",
-    "gen.py",
-])
+# bae runs this file, :gen and :rust_facts at the coven revision it pins.
+exports_files(["crate_lock.py"])
 
 py_test(
     name = "crate_lock_test",
@@ -40,6 +38,7 @@ py_test(
     ],
     data = [
         "gen.py",
+        "rust_facts.py",
         "@rules_rust//rust/toolchain:current_cargo_files",
         "@rules_rust//rust/toolchain:current_rustc_files",
         "@rules_rust//rust/toolchain:current_rustc_lib_files",
@@ -51,12 +50,31 @@ py_test(
 
 py_binary(
     name = "gen",
-    srcs = ["gen.py"],
+    srcs = [
+        "gen.py",
+        "rust_facts.py",
+    ],
+    imports = ["."],
     main = "gen.py",
     # Python compiles the script that it runs from the source and reads no
     # compiled copy of it. A build would compile that unread copy for Linux and
     # again for the Mac that :bazel_files runs on.
     precompile = "disabled",
+    visibility = ["//visibility:public"],
+)
+
+py_binary(
+    name = "rust_facts",
+    srcs = ["rust_facts.py"],
+    precompile = "disabled",
+    visibility = ["//visibility:public"],
+)
+
+# What the generator reads of the workspace's Rust files.
+generator_sources(
+    name = "sources",
+    rust = ["//:srcs_rs"],
+    written = ["//bazel/crates:check_srcs_rs"],
 )
 
 # The check that the generated Bazel files are the ones gen.py writes from the
@@ -71,13 +89,15 @@ mac_sh_test(
         "--check",
         # The runfiles are no git checkout.
         "--no-git",
+        "--rust-facts",
+        package_name() + "/sources",
     ],
     data = [
         ":gen",
+        ":sources",
         "//:.bazelignore",
         "//:Cargo.lock",
         "//:srcs_bazel",
-        "//:srcs_rs",
         "//:srcs_toml",
         "//bazel:build_gen_config.py",
         "//bazel:crates.MODULE.bazel",

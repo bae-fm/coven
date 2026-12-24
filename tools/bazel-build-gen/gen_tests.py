@@ -9,6 +9,7 @@ import unittest
 
 
 GENERATOR = Path(__file__).with_name("gen.py")
+RUST_FACTS = Path(__file__).with_name("rust_facts.py")
 LINUX = "x86_64-unknown-linux-gnu"
 
 
@@ -502,6 +503,106 @@ class CargoCallsTest(unittest.TestCase):
         self.assertEqual(sorted(self.rustc), sorted(set(self.rustc)))
 
 
+class RustFactsTest(unittest.TestCase):
+    """--check over a workspace whose Rust files are empty, with what the
+    generator reads of them in a folder of facts."""
+
+    LIBRARY = 'const TEXT: &str = include_str!("../text.txt");\n#[path = "../shared.rs"]\nmod shared;\n'
+
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        directory = Path(temporary.name)
+        self.workspace = directory / "workspace"
+        self.facts = directory / "facts/member/rust_facts.json"
+        self.facts.parent.mkdir(parents=True)
+        write_crate(self.workspace / "member", "member", "\n[lib]\ntest = false\n")
+        self.sources = {
+            "member/src/lib.rs": self.LIBRARY,
+            "member/shared.rs": "",
+            "member/build.rs": "mod steps;\nfn main() {}\n",
+            "member/steps.rs": 'const STEP: &str = include_str!("step.txt");\n',
+        }
+        self.write_sources()
+        (self.workspace / "Cargo.toml").write_text('[workspace]\nmembers = ["member"]\nresolver = "2"\n')
+        (self.workspace / "bazel").mkdir()
+        (self.workspace / "bazel/build_gen_config.py").write_text(
+            'CONFIGS = [Config("dev", [HOST], ["--workspace"], universe_folder="bazel/dev-crates")]\n'
+            "PACKAGE_LIST = False\n"
+        )
+        self.env = dict(os.environ, CARGO=CARGO, RUSTC=RUSTC, CARGO_HOME=str(directory / "cargo"))
+        subprocess.run([CARGO, "generate-lockfile", "--offline"], cwd=self.workspace, env=self.env, check=True)
+        self.generate().check_returncode()
+
+    def write_sources(self):
+        for path, text in self.sources.items():
+            (self.workspace / path).write_text(text)
+
+    def generate(self, *arguments):
+        return subprocess.run(
+            [sys.executable, str(GENERATOR), "--root", str(self.workspace), *arguments],
+            env=self.env,
+            capture_output=True,
+            text=True,
+        )
+
+    def write_facts(self):
+        self.write_sources()
+        subprocess.run(
+            [sys.executable, str(RUST_FACTS), str(self.facts), *self.sources], cwd=self.workspace, check=True
+        )
+        return self.facts.read_text()
+
+    def check(self):
+        """--check over the sources' facts and names alone."""
+        self.write_facts()
+        for path in self.sources:
+            (self.workspace / path).write_text("")
+        return self.generate("--check", "--rust-facts", str(self.facts.parent.parent))
+
+    def test_current_files_pass(self):
+        run = self.check()
+        self.assertEqual(run.returncode, 0, run.stderr)
+
+    def test_code_the_generator_does_not_read_leaves_the_facts_alone(self):
+        before = self.write_facts()
+        self.sources["member/src/lib.rs"] += "pub fn added() {}\n"
+        self.assertEqual(self.write_facts(), before)
+
+    def test_a_new_included_file_makes_the_build_file_stale(self):
+        self.sources["member/src/lib.rs"] += 'const MORE: &str = include_str!("../more.txt");\n'
+        run = self.check()
+        self.assertNotEqual(run.returncode, 0)
+        self.assertIn("member/BUILD.bazel", run.stderr)
+
+    def test_a_file_that_a_build_scripts_module_includes_makes_the_build_file_stale(self):
+        self.sources["member/steps.rs"] = 'const STEP: &str = include_str!("other.txt");\n'
+        run = self.check()
+        self.assertNotEqual(run.returncode, 0)
+        self.assertIn("member/BUILD.bazel", run.stderr)
+
+    def test_a_module_named_by_path_makes_the_build_file_stale(self):
+        self.sources["member/more.rs"] = ""
+        self.sources["member/src/lib.rs"] += '#[path = "../more.rs"]\nmod more;\n'
+        run = self.check()
+        self.assertNotEqual(run.returncode, 0)
+        self.assertIn("member/BUILD.bazel", run.stderr)
+
+    def test_a_new_target_makes_the_build_file_stale(self):
+        self.sources["member/src/main.rs"] = "fn main() {}\n"
+        run = self.check()
+        self.assertNotEqual(run.returncode, 0)
+        self.assertIn("member/BUILD.bazel", run.stderr)
+
+    def test_a_test_in_a_target_without_tests_fails(self):
+        self.sources["member/shared.rs"] = "#[test]\nfn adds() {}\n"
+        run = self.check()
+        self.assertNotEqual(run.returncode, 0)
+        self.assertIn("`test = false` for the target `member`", run.stderr)
+
+
 if __name__ == "__main__":
     CARGO, RUSTC = (str(Path(path).absolute()) for path in sys.argv[1:3])
+    # Each test runs gen.py as a program of its own, which imports rust_facts.
+    os.environ["PYTHONPATH"] = str(GENERATOR.absolute().parent)
     unittest.main(argv=sys.argv[:1] + sys.argv[3:])

@@ -1,6 +1,6 @@
 """Writes the Bazel files of a Rust workspace from its Cargo manifests.
 
-Usage: python3 gen.py [--check] [--no-git] [--root DIR] [--crates-of FILE...]
+Usage: python3 gen.py [--check] [--no-git] [--rust-facts FOLDER] [--root DIR] [--crates-of FILE...]
 
 coven's and bae's workspaces both build with it: bae runs this file at the
 coven revision it pins. DIR is the workspace's top (default: the folder that
@@ -74,6 +74,11 @@ write.
 bazel/packages.bzl lists the BUILD.bazel files that git tracks or would add.
 With --no-git, for a DIR that is no checkout, such as the runfiles of a test,
 it lists each BUILD.bazel file below DIR.
+
+With --rust-facts, it takes what it reads of the Rust files from the files
+that rust_facts.py wrote in FOLDER, and reads none of the Rust files: DIR then
+holds a file of any content at each one's path, by which cargo finds the
+crates' targets.
 """
 
 import json
@@ -88,6 +93,8 @@ import tomllib
 from dataclasses import dataclass, field
 from functools import cache
 from pathlib import Path
+
+import rust_facts
 
 HOST = "aarch64-apple-darwin"
 HEADER = "# Written by coven's tools/bazel-build-gen/gen.py from the Cargo manifests; do not edit.\n"
@@ -1057,7 +1064,24 @@ def integration_srcs(package, target, tests):
     return f'{json.dumps([root])} + glob(["tests/*/**/*.rs"]{exclude}, allow_empty = True)'
 
 
-INCLUDE = re.compile(r'include_(?:str|bytes)!\(\s*"([^"]+)"')
+def read_rust_facts():
+    """The facts of the workspace's Rust files, by their paths in it, that
+    --rust-facts names; None without it."""
+    args = sys.argv[1:]
+    if "--rust-facts" not in args:
+        return None
+    return rust_facts.load(Path(args[args.index("--rust-facts") + 1]))
+
+
+RUST_FACTS = read_rust_facts()
+
+
+@cache
+def facts_of(source):
+    """What the generator reads of the Rust file `source`."""
+    if RUST_FACTS is None:
+        return rust_facts.read_rust_file(source)
+    return RUST_FACTS[source.relative_to(ROOT).as_posix()]
 
 
 def bazel_package_of(path):
@@ -1077,7 +1101,7 @@ def included_labels(name, sources):
     crate = Path(package_dir(name))
     labels = set()
     for source in sources:
-        for included in INCLUDE.findall(source.read_text(encoding="utf-8")):
+        for included in facts_of(source).includes:
             path = Path(os.path.normpath(source.parent / included)).relative_to(ROOT)
             package = bazel_package_of(path)
             inside = path.relative_to(package).as_posix() if package else path.as_posix()
@@ -1156,16 +1180,13 @@ MANUAL_UNLINTED = '["manual", "noclippy"]'
 CI_ONLY_UNLINTED = '["ci", "manual", "noclippy"]'
 
 
-MODULE_PATH = re.compile(r'#\[path\s*=\s*"([^"]+)"\]')
-
-
 def modules_outside_src(name):
     """The crate's files outside src/ that a module of src/ names with
     #[path], as paths in the crate."""
     crate = ROOT / package_dir(name)
     found = set()
     for source in sorted((crate / "src").rglob("*.rs")):
-        for named in MODULE_PATH.findall(source.read_text(encoding="utf-8")):
+        for named in facts_of(source).module_paths:
             path = Path(os.path.normpath(source.parent / named))
             if path.is_relative_to(crate / "src"):
                 continue
@@ -1175,16 +1196,11 @@ def modules_outside_src(name):
     return sorted(found)
 
 
-MODULE_DECLARATION = re.compile(
-    r'^[ \t]*(?:#\[path\s*=\s*"([^"]+)"\]\s*)?(?:pub(?:\([^)]*\))?\s+)?mod\s+(\w+)\s*;', re.MULTILINE
-)
-
-
 def module_files(root, folder):
     """The files of the modules that the file `root` declares, and of theirs:
     its submodules without a #[path] are in `folder`."""
     found = []
-    for named, module in MODULE_DECLARATION.findall(root.read_text(encoding="utf-8")):
+    for named, module in facts_of(root).modules:
         if named:
             path = Path(os.path.normpath(root.parent / named))
         else:
@@ -1198,22 +1214,11 @@ def module_files(root, folder):
     return found
 
 
-# An attribute or a macro that makes a test: #[test], a framework's own
-# (#[tokio::test], #[gpui::test], #[test_case]), #[cfg_attr(…, test)] and
-# proptest! or quickcheck!.
-TEST_MAKER = re.compile(
-    r"#!?\[\s*(?:\w+\s*::\s*)*(?:test|test_case|rstest|property_test)\b"
-    r"|#!?\[\s*cfg_attr\([^\]]*?,\s*(?:\w+\s*::\s*)*test\s*[(,)\]]"
-    r"|\b(?:proptest|quickcheck)!"
-)
-LINE_COMMENT = re.compile(r"^\s*//.*$", re.MULTILINE)
-
-
 def refuse_tests(name, target, sources):
     """Fails when one of `sources`, the files of the target `target` of the
     crate `name`, which says `test = false`, holds a test."""
     for source in sorted(sources):
-        if TEST_MAKER.search(LINE_COMMENT.sub("", source.read_text(encoding="utf-8"))):
+        if facts_of(source).holds_test:
             sys.exit(
                 f"{source} contains a test, and {name}'s Cargo.toml says `test = false` for the target "
                 f"`{target['name']}`, so no build runs the test: remove `test = false`, or remove the test"

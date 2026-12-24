@@ -25,7 +25,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-GENERATOR = Path(os.environ["BUILD_GEN"]).resolve()
+GENERATOR = Path(os.environ["BUILD_GEN"]).absolute()
 
 
 # What in a Rust file the generator reads: the files it includes, the modules
@@ -100,7 +100,7 @@ def main():
     crates = [f for f in files if crate_input(root, f)]
     if whole or crates:
         before = changed_files(root)
-        generate = [sys.executable, str(GENERATOR), "--root", str(root)]
+        generate = [str(GENERATOR), "--root", str(root)]
         if not whole:
             generate += ["--crates-of"] + crates
         if check:

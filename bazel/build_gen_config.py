@@ -1,8 +1,7 @@
 """coven's workspace as tools/bazel-build-gen/gen.py builds it (the names
 gen.py's Settings lists). gen.py defines Config, Variant, HOST and ROOT."""
 
-import os
-import re
+from pathlib import Path
 
 # Every crate's tests with every feature, on this Mac, on x86-64 Linux, where
 # `--config=box` (.bazelrc) builds and runs them, and on Windows, where GitHub's
@@ -100,23 +99,10 @@ def FEATURE_OFF_TESTS(gen):
             dependency = enabled.removeprefix("dep:").split("/")[0].rstrip("?")
             if dependency not in members and dependency not in features:
                 code = True
-        for directory, _, files in os.walk(os.path.dirname(package["manifest_path"])):
-            for file_name in (f for f in files if f.endswith(".rs")):
-                with open(os.path.join(directory, file_name), encoding="utf-8") as file:
-                    text = file.read()
-                for negation in re.finditer(r"\bnot\(", text):
-                    depth, end = 1, negation.end()
-                    while depth and end < len(text):
-                        depth += {"(": 1, ")": -1}.get(text[end], 0)
-                        end += 1
-                    if "feature" not in text[negation.start():end]:
-                        continue
-                    if re.search(r"cfg_attr\(\s*\Z", text[:negation.start()]) and re.match(r"\s*,\s*doc\s*=", text[end:]):
-                        examples = True
-                    else:
-                        code = True
-                if re.search(r"cfg!\([^;]*feature", text):
-                    code = True
+        for source in Path(package["manifest_path"]).parent.rglob("*.rs"):
+            without_feature = gen["facts_of"](source).without_feature
+            code |= without_feature == "all"
+            examples |= without_feature == "doc"
         if code or examples:
             off[name] = "all" if code else "doc"
     return off
