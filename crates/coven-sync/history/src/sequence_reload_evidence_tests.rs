@@ -43,7 +43,7 @@ fn pointer_to(body: &[u8], first: u64) -> Vec<u8> {
 }
 
 #[tokio::test]
-async fn an_authenticated_floor_fixture_coexists_with_undeleted_original_slots() {
+async fn a_floor_reads_and_authenticates_and_an_unchanged_one_costs_one_request() {
     let mut group = HistoryGroup::new();
     group.store = f::STORE_ID;
     group.ring = coven_crypto::StoreKeyring::new(f::store_key());

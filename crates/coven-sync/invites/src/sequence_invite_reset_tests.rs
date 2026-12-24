@@ -153,7 +153,7 @@ async fn a_reset_ends_a_replacement_invite_and_records_nothing_about_its_s3_key(
 }
 
 #[tokio::test]
-async fn reset_keeps_an_invite_key_whose_approval_landed_before_journal_completion() {
+async fn reset_finishes_an_invite_whose_approval_landed_before_journal_completion() {
     let group = InvitesGroup::new();
     let ana = group.device(1).await;
     group.create(&ana).await;

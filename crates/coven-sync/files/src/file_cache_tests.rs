@@ -839,7 +839,7 @@ async fn opening_a_file_respects_a_zero_cache_budget_including_empty_files() {
 }
 
 #[tokio::test]
-async fn pinning_preserves_cached_tail_chunks_while_assembling_the_whole_file() {
+async fn pinning_a_file_with_a_cached_tail_chunk_caches_the_whole_file() {
     let f = Fixture::new(Provenance::AppProvided).await;
     let file = f.uploaded("cached-tail", vec![74; CHUNK * 4]).await;
     f.database

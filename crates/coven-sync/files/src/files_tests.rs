@@ -540,7 +540,7 @@ async fn budgets_pins_eviction_and_second_device_reads() {
 }
 
 #[tokio::test]
-async fn sequential_reading_starts_read_ahead_and_streams_a_whole_hash_check() {
+async fn sequential_reading_starts_read_ahead_and_streams_the_whole_file() {
     let f = Fixture::new(Provenance::AppProvided).await;
     let bytes = vec![69; CHUNK * 40];
     let file = f.uploaded("ahead", bytes.clone()).await;
