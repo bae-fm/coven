@@ -11556,9 +11556,9 @@ call's own error says it was a bug.
 
 Work nobody waits for has no caller to return its bug to. A store's
 long-lived workers run that way: its sync loop, a connection attempt, the
-upload worker, the invite expiry, the network follower and a read-ahead. So
-does work a call runs as its own task once its caller stops waiting, such as
-closing a store. Such a bug goes to the app's bug sink, which the app passes
+upload worker, the account follower, the invite expiry, the network follower
+and a read-ahead. So does work a call runs as its own task once its caller
+stops waiting, such as closing a store. Such a bug goes to the app's bug sink, which the app passes
 to `Coven::new`, usually its crash reporter; every store and call of that
 `Coven` reports there. The sink has no default. An app that wants its bugs
 only logged passes `LoggedBugs`, which logs each at error. Without the sink a

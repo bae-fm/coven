@@ -10654,9 +10654,10 @@ The state is one of, in the order an app lists them:
 - **Failed:** a failure only a person clears that has no state of its own, one
   that never clears, a bug, or a bound file that can't be uploaded or read,
   naming it. A bug that ends the sync loop, the attempt to
-  connect, or the upload worker is one: sync stops, and the state stays
-  failed until the store reopens, its queued files waiting with sync not
-  running ([api.md E15](api.md#e15-background-work-panics-and-shutdown)).
+  connect, the upload worker or the account follower is one: sync stops, and
+  the state stays failed until the store reopens, its queued files waiting with
+  sync not running
+  ([api.md E15](api.md#e15-background-work-panics-and-shutdown)).
 
 Coven computes the state each time the app reads it and never stores it. The
 app reads the state from `coven_sync_state` (§4), whose function runs coven's
