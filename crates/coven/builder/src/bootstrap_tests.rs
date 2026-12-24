@@ -298,7 +298,7 @@ async fn restart_while_waiting_reuses_the_member_device_and_request_bytes() {
         // `stop_at`; nothing wakes it again until the approval timer, so the
         // attempt also ends when the wait parks.
         let parked = control.parked_from_now();
-        let reached_wait = tokio::select! {
+        tokio::select! {
             () = poll_fn(|cx| {
                 assert!(joining.as_mut().poll(cx).is_pending());
                 polls += 1;
@@ -307,14 +307,10 @@ async fn restart_while_waiting_reuses_the_member_device_and_request_bytes() {
                 } else {
                     Poll::Pending
                 }
-            }) => false,
-            () = parked => true,
-        };
-        drop(joining);
-        // A later attempt would stop at that wait too.
-        if reached_wait {
-            break;
+            }) => (),
+            () = parked => (),
         }
+        drop(joining);
     }
     let mut joining = Box::pin(join_with_invite(
         install.builder(&owner, owner.recipient()),
