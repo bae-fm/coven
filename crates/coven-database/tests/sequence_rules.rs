@@ -902,7 +902,7 @@ impl std::io::Read for HeldPart {
 /// fails after its writes lost a unique value, no lost value is recorded and
 /// the applied number stays; applying it again records the one (§2.2).
 #[tokio::test]
-async fn a_failed_slot_apply_shows_no_lost_values_or_refusals() {
+async fn a_failed_slot_apply_shows_no_lost_values() {
     let (_temp, db) = open(false).await;
     apply(&db, 1, vec![insert(10, 1, 1, "a", "same")]).await.unwrap();
     let losing = insert(20, 1, 2, "b", "same");

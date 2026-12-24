@@ -196,26 +196,26 @@ async fn compare_case(runner: Option<&std::ffi::OsStr>, case: usize, streamed: b
 coven_foundation::test_cases! {
     tokio::test;
     compare_case;
-    additions_after_a_breaking_raise_preserve_admission_and_conversion_case_0_whole(None, 0, false);
-    additions_after_a_breaking_raise_preserve_admission_and_conversion_case_0_streamed(None, 0, true);
-    additions_after_a_breaking_raise_preserve_admission_and_conversion_case_1_whole(None, 1, false);
-    additions_after_a_breaking_raise_preserve_admission_and_conversion_case_1_streamed(None, 1, true);
-    additions_after_a_breaking_raise_preserve_admission_and_conversion_case_2_whole(None, 2, false);
-    additions_after_a_breaking_raise_preserve_admission_and_conversion_case_2_streamed(None, 2, true);
-    additions_after_a_breaking_raise_preserve_admission_and_conversion_case_3_whole(None, 3, false);
-    additions_after_a_breaking_raise_preserve_admission_and_conversion_case_3_streamed(None, 3, true);
-    additions_after_a_breaking_raise_preserve_admission_and_conversion_case_4_whole(None, 4, false);
-    additions_after_a_breaking_raise_preserve_admission_and_conversion_case_4_streamed(None, 4, true);
-    additions_after_a_breaking_raise_preserve_admission_and_conversion_case_5_whole(None, 5, false);
-    additions_after_a_breaking_raise_preserve_admission_and_conversion_case_5_streamed(None, 5, true);
-    additions_after_a_breaking_raise_preserve_admission_and_conversion_case_6_whole(None, 6, false);
-    additions_after_a_breaking_raise_preserve_admission_and_conversion_case_6_streamed(None, 6, true);
-    additions_after_a_breaking_raise_preserve_admission_and_conversion_case_7_whole(None, 7, false);
-    additions_after_a_breaking_raise_preserve_admission_and_conversion_case_7_streamed(None, 7, true);
-    additions_after_a_breaking_raise_preserve_admission_and_conversion_case_8_whole(None, 8, false);
-    additions_after_a_breaking_raise_preserve_admission_and_conversion_case_8_streamed(None, 8, true);
-    additions_after_a_breaking_raise_preserve_admission_and_conversion_case_9_whole(None, 9, false);
-    additions_after_a_breaking_raise_preserve_admission_and_conversion_case_9_streamed(None, 9, true);
+    a_version_2_write_under_raise_3_applies_unchanged_whole(None, 0, false);
+    a_version_2_write_under_raise_3_applies_unchanged_streamed(None, 0, true);
+    a_version_2_write_under_raise_3_skips_the_converter_below_it_whole(None, 1, false);
+    a_version_2_write_under_raise_3_skips_the_converter_below_it_streamed(None, 1, true);
+    a_version_1_write_without_a_converter_is_lost_under_raise_3_whole(None, 2, false);
+    a_version_1_write_without_a_converter_is_lost_under_raise_3_streamed(None, 2, true);
+    a_version_1_write_converts_at_version_2_under_raise_3_whole(None, 3, false);
+    a_version_1_write_converts_at_version_2_under_raise_3_streamed(None, 3, true);
+    a_version_3_write_under_raise_3_applies_unchanged_whole(None, 4, false);
+    a_version_3_write_under_raise_3_applies_unchanged_streamed(None, 4, true);
+    a_version_1_write_converts_at_versions_2_and_4_under_raise_5_whole(None, 5, false);
+    a_version_1_write_converts_at_versions_2_and_4_under_raise_5_streamed(None, 5, true);
+    a_version_1_write_without_a_version_4_converter_is_lost_under_raise_5_whole(None, 6, false);
+    a_version_1_write_without_a_version_4_converter_is_lost_under_raise_5_streamed(None, 6, true);
+    a_version_1_write_without_a_version_2_converter_is_lost_under_raise_5_whole(None, 7, false);
+    a_version_1_write_without_a_version_2_converter_is_lost_under_raise_5_streamed(None, 7, true);
+    a_version_2_write_converts_at_version_4_under_raise_5_whole(None, 8, false);
+    a_version_2_write_converts_at_version_4_under_raise_5_streamed(None, 8, true);
+    a_version_4_write_under_raise_5_applies_unchanged_whole(None, 9, false);
+    a_version_4_write_under_raise_5_applies_unchanged_streamed(None, 9, true);
 }
 
 /// An old-schema write converts on receipt after a raise whether its author

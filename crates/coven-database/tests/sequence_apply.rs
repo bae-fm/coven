@@ -360,14 +360,14 @@ macro_rules! parts {
     )*};
 }
 parts! {
-    sequence_rows_exhaustive_0_match_lean(exhaustive, 0);
-    sequence_rows_exhaustive_1_match_lean(exhaustive, 1);
-    sequence_rows_exhaustive_2_match_lean(exhaustive, 2);
-    sequence_rows_exhaustive_3_match_lean(exhaustive, 3);
-    sequence_rows_seeded_0_match_lean(seeded, 0);
-    sequence_rows_seeded_1_match_lean(seeded, 1);
-    sequence_rows_seeded_2_match_lean(seeded, 2);
-    sequence_rows_seeded_3_match_lean(seeded, 3);
+    sequence_rows_exhaustive_device_masks_0_of_4_match_lean(exhaustive, 0);
+    sequence_rows_exhaustive_device_masks_1_of_4_match_lean(exhaustive, 1);
+    sequence_rows_exhaustive_device_masks_2_of_4_match_lean(exhaustive, 2);
+    sequence_rows_exhaustive_device_masks_3_of_4_match_lean(exhaustive, 3);
+    sequence_rows_random_seeds_0_of_4_match_lean(seeded, 0);
+    sequence_rows_random_seeds_1_of_4_match_lean(seeded, 1);
+    sequence_rows_random_seeds_2_of_4_match_lean(seeded, 2);
+    sequence_rows_random_seeds_3_of_4_match_lean(seeded, 3);
 }
 
 #[tokio::test]

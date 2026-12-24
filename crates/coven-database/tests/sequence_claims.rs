@@ -274,7 +274,7 @@ async fn writes_and_operations_share_the_counter_and_failed_sealing_reserves_not
 }
 
 #[tokio::test]
-async fn different_bytes_at_an_attempted_path_are_contention() {
+async fn an_open_claim_remembers_only_the_paths_it_attempted() {
     let (_temp, directory, db) = open().await;
     let id = operation(&db).await;
     let first = attempt(directory.id(), 1, b"ours");

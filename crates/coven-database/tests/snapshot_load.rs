@@ -224,7 +224,7 @@ async fn malformed_or_inconsistent_snapshots_roll_back_every_table() {
 }
 
 #[tokio::test]
-async fn loading_twice_preserves_values_losses_and_snapshot_records() {
+async fn loading_twice_leaves_the_snapshots_state_and_queues_nothing() {
     let ids = SequentialIds::new();
     let a_store = TestStore::with_ids(&ids);
     let b_store = TestStore::with_ids(&ids);

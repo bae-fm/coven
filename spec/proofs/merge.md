@@ -1204,10 +1204,10 @@ setting each column whose reference status changes, deletes each hidden row,
 and is newer than every setter it read, so `step` leaves no older setter on
 such a cell. `drop_keeps` covers dropping tables and columns. The schema
 versions, columns as identities across renames, and the converter's check
-are inputs. The tests `judge_tests::loaded_history_judges_as_applied_history_in_receipt_case_0`
-to `_17`, one for each receipt case, check the Rust side: judging a receipt
-case above against history loaded from a snapshot gives every verdict and lost
-value that judging against applied history does.
+are inputs. The `loaded_history_judges_alike_` tests of coven-database's
+`owned_rows_received.rs`, one for each receipt case, check the Rust side:
+judging a receipt case above against history loaded from a snapshot gives every
+verdict and lost value that judging against applied history does.
 The `place` mode runs the model's operations on one parent key from each kind
 of view, inserts, updates, deletes, moves, changes at no step in the view and
 beside it, and operations on other rows, and returns the steps they record,
