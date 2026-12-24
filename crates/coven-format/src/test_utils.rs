@@ -766,6 +766,14 @@ pub fn join_request() -> JoinRequest {
         },
     }
 }
+/// The blob of `chunked_write`, which spans two chunk boundaries.
+pub fn chunked_write_blob() -> Vec<u8> {
+    vec![0x41; crate::chunks::CHUNK_SIZE * 2 + 29]
+}
+/// The blob of `chunked_snapshot_frames`, which spans a chunk boundary.
+pub fn chunked_snapshot_blob() -> Vec<u8> {
+    vec![0x42; crate::chunks::CHUNK_SIZE + 31]
+}
 /// A two-audience write with a row frame spanning three chunks.
 pub fn chunked_write() -> WriteRecord {
     let mut record = write();
@@ -776,7 +784,7 @@ pub fn chunked_write() -> WriteRecord {
     record.parts.push(circle);
     let blob = Operation::Update(BTreeMap::from([(
         "x".into(),
-        column(Value::Blob(vec![0x41; crate::chunks::CHUNK_SIZE * 2 + 29])),
+        column(Value::Blob(chunked_write_blob())),
     )]));
     record.parts[0].rows[0].change.operation = blob.clone();
     record.parts[0].rows[0].execution.steps[0].change.operation = blob;
@@ -787,10 +795,8 @@ pub fn chunked_snapshot_frames() -> Vec<Vec<u8>> {
     let (mut encoder, header) = SnapshotEncoder::start(snapshot_header()).unwrap();
     let mut records = snapshot_records();
     let large = records.iter_mut().find(|record| matches!(record, SnapshotRecord::Merge(_)));
-    *large.expect("the fixture's merge row") = SnapshotRecord::Merge(merge_row_of(
-        row(),
-        Value::Blob(vec![0x42; crate::chunks::CHUNK_SIZE + 31]),
-    ));
+    *large.expect("the fixture's merge row") =
+        SnapshotRecord::Merge(merge_row_of(row(), Value::Blob(chunked_snapshot_blob())));
     let mut frames = vec![header];
     for record in records {
         frames.push(encoder.record(record).unwrap());

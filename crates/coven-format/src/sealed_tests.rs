@@ -696,7 +696,7 @@ mod fixture_mutations {
         sealed_write::WriteObjectPrefix,
         snapshot::{SnapshotDecoder, SnapshotEncoder},
         test_utils as f,
-        tests::{hex, mutations, mutations_of, sealed_mutations, within},
+        tests::{blob_mutations, hex, mutations, sealed_mutations, within},
         write_stream::WriteHeaderFrame,
         Error,
     };
@@ -853,9 +853,6 @@ mod fixture_mutations {
         }
     }
 
-    // The plaintext fixture has no tag, so every one of its mutations decodes
-    // different bytes. The write's and the snapshot's mutations run as parallel
-    // tests, each one a slice of the positions (`mutations_of`).
     struct Pinned {
         write_prefix: Vec<u8>,
         snapshot_prefix: Vec<u8>,
@@ -880,24 +877,6 @@ mod fixture_mutations {
     fn decode_write(bytes: &[u8]) -> Result<Vec<u8>, Error> {
         let record = crate::write_stream::decode_plaintext(bytes)?;
         f::write_plaintext(&record)
-    }
-
-    fn write_check(_: &Pinned) -> impl Fn(&[u8]) {
-        |changed| {
-            if let Ok(encoded) = decode_write(changed) {
-                assert_eq!(encoded, changed);
-            }
-        }
-    }
-
-    fn snapshot_check(pinned: &Pinned) -> impl Fn(&[u8]) {
-        let prefix =
-            crate::sealed_snapshot::SnapshotObjectPrefix::decode(&pinned.snapshot_prefix).unwrap();
-        move |changed| {
-            if let Ok(encoded) = snapshot(changed, &prefix) {
-                assert_eq!(encoded, changed);
-            }
-        }
     }
 
     #[test]
@@ -926,34 +905,26 @@ mod fixture_mutations {
         });
     }
 
-    macro_rules! slices {
-        ($of:literal, $bytes:ident, $check:ident: $($name:ident = $slice:literal,)*) => {$(
-            #[test]
-            fn $name() {
-                let pinned = pinned();
-                mutations_of(&pinned.$bytes, $slice, $of, $check(&pinned));
+    #[test]
+    fn pinned_plaintext_write_decodes_its_truncations_and_bit_changes() {
+        let pinned = pinned();
+        blob_mutations(&pinned.write, &f::chunked_write_blob(), |changed| {
+            if let Ok(encoded) = decode_write(changed) {
+                assert_eq!(encoded, changed);
             }
-        )*};
+        });
     }
 
-    mod plaintext_write {
-        use super::*;
-        slices!(24, write, write_check:
-            slice_00 = 0, slice_01 = 1, slice_02 = 2, slice_03 = 3, slice_04 = 4,
-            slice_05 = 5, slice_06 = 6, slice_07 = 7, slice_08 = 8, slice_09 = 9,
-            slice_10 = 10, slice_11 = 11, slice_12 = 12, slice_13 = 13, slice_14 = 14,
-            slice_15 = 15, slice_16 = 16, slice_17 = 17, slice_18 = 18, slice_19 = 19,
-            slice_20 = 20, slice_21 = 21, slice_22 = 22, slice_23 = 23,
-        );
-    }
-
-    mod plaintext_snapshot {
-        use super::*;
-        slices!(12, snapshot, snapshot_check:
-            slice_00 = 0, slice_01 = 1, slice_02 = 2, slice_03 = 3, slice_04 = 4,
-            slice_05 = 5, slice_06 = 6, slice_07 = 7, slice_08 = 8, slice_09 = 9,
-            slice_10 = 10, slice_11 = 11,
-        );
+    #[test]
+    fn pinned_plaintext_snapshot_decodes_its_truncations_and_bit_changes() {
+        let pinned = pinned();
+        let prefix =
+            crate::sealed_snapshot::SnapshotObjectPrefix::decode(&pinned.snapshot_prefix).unwrap();
+        blob_mutations(&pinned.snapshot, &f::chunked_snapshot_blob(), |changed| {
+            if let Ok(encoded) = snapshot(changed, &prefix) {
+                assert_eq!(encoded, changed);
+            }
+        });
     }
 
     #[test]
