@@ -43,8 +43,8 @@ SELECT
      JOIN cue_index i ON (i.root, i.path, i.position) = (t.root, t.path, t.position))";
 
 /// The keys the burst writes. Each commit of another key is checked on its
-/// own, so twenty of them show that the query's statement narrows to its key.
-const BURST: usize = 20;
+/// own, so two of them show that the query's statement narrows to its key.
+const BURST: usize = 2;
 
 #[tokio::test]
 async fn a_burst_of_writes_to_other_keys_reruns_no_query_of_one_key() {

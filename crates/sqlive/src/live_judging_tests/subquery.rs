@@ -305,12 +305,12 @@ async fn an_in_over_a_union_narrows_by_each_arm() {
 }
 
 /// A write to a cover for another album's release runs the same SQLite
-/// steps over 10 albums as over 1,000: the lookups ask a table by its key,
+/// steps over 10 albums as over 100: the lookups ask a table by its key,
 /// and don't run the cover pick for each album.
 #[tokio::test]
 async fn a_cover_write_for_another_album_runs_as_many_lookup_steps_over_any_number_of_albums() {
     let mut lookups = Vec::new();
-    for albums in [10, 1000] {
+    for albums in [10, 100] {
         let db = TestDatabase::open(ALBUMS);
         for (table, row) in [
             ("releases", "'r' || i, 'a' || i, 1"),

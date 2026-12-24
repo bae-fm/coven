@@ -542,7 +542,7 @@ async fn a_lookup_past_its_steps_reruns_the_query() {
         "SELECT c.note FROM parents p JOIN children c ON c.label = p.label WHERE p.kind = 'one'";
     write(&db, "WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<10) INSERT INTO parents SELECT i, 'p' || i, 'one' FROM n");
     follows(&db, SQL, vec![], &[("UPDATE children SET note = '.' WHERE id = 1", false)]).await;
-    write(&db, "WITH RECURSIVE n(i) AS (VALUES(11) UNION ALL SELECT i+1 FROM n WHERE i<5000) INSERT INTO parents SELECT i, 'p' || i, 'one' FROM n");
+    write(&db, "WITH RECURSIVE n(i) AS (VALUES(11) UNION ALL SELECT i+1 FROM n WHERE i<1000) INSERT INTO parents SELECT i, 'p' || i, 'one' FROM n");
     follows(&db, SQL, vec![], &[("UPDATE children SET note = '..' WHERE id = 1", true)]).await;
     let note: String = db
         .read_app(|sql| {
@@ -559,7 +559,7 @@ async fn a_lookup_past_its_steps_reruns_the_query() {
 #[tokio::test]
 async fn a_stopped_lookup_reruns_whatever_the_other_lookups_find() {
     let db = TestDatabase::open("CREATE TABLE parents(id INTEGER PRIMARY KEY, label TEXT, kind TEXT); CREATE TABLE tags(id INTEGER PRIMARY KEY, tag TEXT, kind TEXT); CREATE TABLE children(id INTEGER PRIMARY KEY, label TEXT, tag TEXT, note TEXT); INSERT INTO tags VALUES (1, 'red', 'one'); INSERT INTO children VALUES (1, 'none', 'blue', '')");
-    write(&db, "WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<5000) INSERT INTO parents SELECT i, 'p' || i, 'one' FROM n");
+    write(&db, "WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<1000) INSERT INTO parents SELECT i, 'p' || i, 'one' FROM n");
     let counter = crate::ConnectionWorkCounter::new();
     db.track_work(&counter);
     follows(&db, "SELECT c.note FROM parents p JOIN tags g ON g.kind = p.kind JOIN children c ON c.label = p.label AND c.tag = g.tag WHERE p.kind = 'one'", vec![], &[

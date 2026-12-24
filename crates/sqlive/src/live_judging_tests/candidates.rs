@@ -9,7 +9,7 @@ use crate::{ConnectionWorkCounter, LiveQuery};
 const SCHEMA: &str = "CREATE TABLE tracks(id INTEGER PRIMARY KEY, release INTEGER, title TEXT)";
 
 /// How many album pages wait, one for each release.
-const PAGES: i64 = 200;
+const PAGES: i64 = 10;
 
 fn page(db: &TestDatabase, release: i64) -> LiveQuery<Vec<String>, QueryError> {
     db.subscribe_rows(

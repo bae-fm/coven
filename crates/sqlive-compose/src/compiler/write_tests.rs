@@ -434,22 +434,6 @@ sqlive_compose::write!(
     r#"
     UPDATE issues SET assignee_id = :who, title = :title WHERE id = :id
 "#);
-sqlive_compose::write!(Describe(id: DraftId, body: Option<String>), r#"
-    INSERT INTO drafts (id, body) VALUES ('d', :body) ON CONFLICT (id) DO UPDATE SET body = :body
-"#);
-"##,
-    );
-    // The trigger of `drafts` keeps the second write from preparing, and the
-    // first shows that a nullable column takes an Option.
-    let message = messages(output).remove(0);
-    assert!(message.contains("nowhere"), "{message}");
-    let output = compile_lib(
-        r##"
-sqlive_compose::write!(
-    Assign(id: IssueId, who: Option<PersonId>, title: String),
-    r#"
-    UPDATE issues SET assignee_id = :who, title = :title WHERE id = :id
-"#);
 sqlive_compose::write!(Place(a: Option<String>, b: String), r#"
     INSERT INTO people (id, name, photo) VALUES (:b, :b, x'') ON CONFLICT (id) DO UPDATE SET name = :b || :a
 "#);

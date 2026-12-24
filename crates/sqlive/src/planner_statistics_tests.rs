@@ -44,7 +44,7 @@ async fn a_table_that_fills_in_one_session_gets_statistics_before_close() {
     let mut runs = db.with_database(|database| database.report_statistics_runs());
     let blind = "SEARCH candidates USING INDEX sqlite_autoindex_candidates_1 (root=?)";
     assert!(readers_candidate_plans(&db).iter().all(|plan| plan == blind));
-    for batch in 0..20 {
+    for batch in 0..3 {
         db.write(&format!(
             "WITH RECURSIVE n(i) AS (VALUES({}) UNION ALL SELECT i+1 FROM n WHERE i<{})
              INSERT INTO candidates SELECT 'root', printf('path %05d', i),

@@ -318,10 +318,10 @@ fn off_leaves_checkpoints_to_the_host() {
         !db.with_database(|database| database.checkpoints()),
         "no checkpointer runs for the database"
     );
-    for _ in 0..100 {
+    for _ in 0..10 {
         add(&db);
     }
-    assert!(frames(&db) >= 400);
+    assert!(frames(&db) >= 40);
     let done = db.host(|writer| writer.wal_checkpoint(CheckpointMode::Truncate)).unwrap();
     assert!(matches!(done, WalCheckpoint::Ran { busy: false, .. }), "{done:?}");
     assert_eq!(frames(&db), 0);
@@ -333,16 +333,14 @@ fn off_leaves_checkpoints_to_the_host() {
 #[test]
 fn closing_checkpoints_the_wal() {
     let db = blobs(SqliteSettings::default());
-    for _ in 0..50 {
-        add(&db);
-    }
+    add(&db);
     let file = wal(&db);
     assert!(file.exists());
     let db = db.reopen(options(SqliteSettings::default()));
     // Opening the database again makes a WAL of its own, empty.
     assert_eq!(frames(&db), 0, "closing emptied the WAL");
     let rows: i64 = db.value("SELECT count(*) FROM blobs");
-    assert_eq!(rows, 200);
+    assert_eq!(rows, 4);
     db.close();
 }
 

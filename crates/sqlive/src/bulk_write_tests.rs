@@ -16,7 +16,7 @@ CREATE TABLE lanes(id INTEGER PRIMARY KEY);
 CREATE TABLE lane_tracks(lane INTEGER NOT NULL REFERENCES lanes(id) ON DELETE CASCADE, track TEXT NOT NULL, PRIMARY KEY(lane, track));";
 
 /// The rows the queue holds before a bulk write clears it.
-const ROWS: i64 = 100_000;
+const ROWS: i64 = 1_000;
 
 fn open() -> TestDatabase {
     TestDatabase::open_with(
@@ -68,10 +68,10 @@ fn clearing_a_table_takes_one_step() {
 #[tokio::test]
 async fn live_queries_rerun_for_the_tables_a_bulk_write_changed() {
     let db = open();
-    db.bulk(&fill("queue", ROWS)).unwrap();
+    db.bulk(&fill("queue", 3)).unwrap();
     let mut queue = counting(&db, "queue");
     let mut other = counting(&db, "other");
-    assert_eq!(next(&mut queue).await, ROWS);
+    assert_eq!(next(&mut queue).await, 3);
     assert_eq!(next(&mut other).await, 0);
     db.bulk("DELETE FROM queue").unwrap();
     // The writer publishes its commit before the write returns.

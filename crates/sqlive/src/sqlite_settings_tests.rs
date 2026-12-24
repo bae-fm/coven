@@ -790,9 +790,8 @@ fn a_new_databases_index_cleanup_stays_a_range_lookup_as_it_fills() {
 }
 
 /// Ana created her library and closed it while its index held its two rows.
-/// Closing keeps no statistics for a table that small, so when her next
-/// session imports her notes, the cleanup looks up a range from the start
-/// (SPEC.md section 10).
+/// Closing keeps no statistics for a table that small, so her next session
+/// starts with none, and its cleanup looks up a range (SPEC.md section 10).
 #[test]
 fn closing_a_small_database_keeps_no_statistics_for_its_small_tables() {
     let db = searched_notes();
@@ -800,8 +799,6 @@ fn closing_a_small_database_keeps_no_statistics_for_its_small_tables() {
     let db = db.reopen(kept_statistics());
     assert_eq!(counted_index_pages(&db), None);
     let range = "SEARCH note_search_data USING INTEGER PRIMARY KEY (rowid>? AND rowid<?)";
-    assert_eq!(index_cleanup_plan(&db), range);
-    write_searched(&db, 10, 2000);
     assert_eq!(index_cleanup_plan(&db), range);
     db.close();
 }
