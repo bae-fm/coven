@@ -13,6 +13,7 @@ pub struct AccountWatch {
 
 impl AccountWatch {
     /// A watch that hears `changes` while `registration` lives.
+    #[cfg(any(target_vendor = "apple", test, feature = "test-utils"))]
     pub(crate) fn new(
         changes: watch::Receiver<u64>,
         registration: impl Send + Sync + 'static,
