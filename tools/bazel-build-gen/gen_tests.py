@@ -1,8 +1,11 @@
+import hashlib
+import io
 import json
 import os
 from pathlib import Path
 import subprocess
 import sys
+import tarfile
 import tempfile
 import tomllib
 import unittest
@@ -10,6 +13,7 @@ import unittest
 
 GENERATOR = Path(__file__).with_name("gen.py")
 RUST_FACTS = Path(__file__).with_name("rust_facts.py")
+CARGO_SOURCES = Path(__file__).with_name("cargo_sources.py")
 LINUX = "x86_64-unknown-linux-gnu"
 
 
@@ -19,6 +23,117 @@ def write_crate(directory, name, manifest):
     (directory / "Cargo.toml").write_text(
         f'[package]\nname = "{name}"\nversion = "0.1.0"\nedition = "2021"\n' + manifest
     )
+
+
+def write_archive(path, top, files):
+    """A gzipped tar of files under one folder, as a .crate and a git host's
+    archive of a commit are."""
+    with tarfile.open(path, "w:gz") as tar:
+        for name, text in files.items():
+            member = tarfile.TarInfo(f"{top}/{name}")
+            member.size = len(text.encode())
+            tar.addfile(member, io.BytesIO(text.encode()))
+
+
+class CargoSourcesTest(unittest.TestCase):
+    """--cargo-sources over the folders that cargo_sources.py writes, with an
+    empty cargo home: a crates.io dependency, a git dependency that inherits
+    its version and a dependency from its workspace, and a git crate patched
+    in for a crates.io one."""
+
+    COMMIT = "0123456789abcdef0123456789abcdef01234567"
+    GIT = "https://github.com/example/shared"
+    SOURCE = f"git+{GIT}?rev={COMMIT}#{COMMIT}"
+    REGISTRY = "registry+https://github.com/rust-lang/crates.io-index"
+
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        directory = Path(temporary.name)
+
+        plain = directory / "plain.crate"
+        write_archive(plain, "plain-1.0.0", {
+            "Cargo.toml": '[package]\nname = "plain"\nversion = "1.0.0"\nedition = "2021"\n'
+            "\n[features]\nextra = []\n",
+            "src/lib.rs": "pub fn plain() {}\n",
+        })
+        checksum = hashlib.sha256(plain.read_bytes()).hexdigest()
+        inherits = 'version.workspace = true\nedition = "2021"\n\n[dependencies]\nplain.workspace = true\n'
+        shared = directory / "shared.tar.gz"
+        write_archive(shared, f"shared-{self.COMMIT}", {
+            "Cargo.toml": '[workspace]\nmembers = ["patched", "shared"]\n'
+            '\n[workspace.package]\nversion = "0.2.0"\n'
+            '\n[workspace.dependencies]\nplain = "1.0.0"\n',
+            "patched/Cargo.toml": '[package]\nname = "patched"\n' + inherits,
+            "patched/src/lib.rs": "pub fn patched() {}\n",
+            "shared/Cargo.toml": '[package]\nname = "shared"\n' + inherits,
+            "shared/src/lib.rs": "pub fn shared() {}\n",
+            "shared/build.rs": "fn main() {}\n",
+        })
+        (directory / "crates.txt").write_text(f"plain 1.0.0 {checksum} {plain}\n")
+        for arguments in (
+            ["crates", directory / "crates.txt", directory / "crates-io"],
+            ["git", shared, directory / "git", "patched@0.2.0", "shared@0.2.0"],
+            ["config", directory / "group/config.toml", "../crates-io/packages", self.SOURCE, "../git/packages"],
+        ):
+            subprocess.run([sys.executable, str(CARGO_SOURCES), *map(str, arguments)], check=True)
+
+        self.workspace = directory / "workspace"
+        write_crate(
+            self.workspace / "member",
+            "member",
+            '\n[dependencies]\npatched = "0.2.0"\nplain = "1.0.0"\n'
+            f'shared = {{ git = "{self.GIT}", rev = "{self.COMMIT}" }}\n',
+        )
+        (self.workspace / "Cargo.toml").write_text(
+            '[workspace]\nmembers = ["member"]\nresolver = "2"\n'
+            f'\n[patch.crates-io]\npatched = {{ git = "{self.GIT}", rev = "{self.COMMIT}" }}\n'
+        )
+        (self.workspace / "Cargo.lock").write_text(
+            "version = 4\n"
+            '\n[[package]]\nname = "member"\nversion = "0.1.0"\n'
+            'dependencies = [\n "patched",\n "plain",\n "shared",\n]\n'
+            f'\n[[package]]\nname = "patched"\nversion = "0.2.0"\nsource = "{self.SOURCE}"\n'
+            'dependencies = [\n "plain",\n]\n'
+            f'\n[[package]]\nname = "plain"\nversion = "1.0.0"\nsource = "{self.REGISTRY}"\n'
+            f'checksum = "{checksum}"\n'
+            f'\n[[package]]\nname = "shared"\nversion = "0.2.0"\nsource = "{self.SOURCE}"\n'
+            'dependencies = [\n "plain",\n]\n'
+        )
+        (self.workspace / "bazel").mkdir()
+        (self.workspace / "bazel/build_gen_config.py").write_text(
+            'CONFIGS = [Config("dev", [HOST], ["--workspace"], universe_folder="bazel/dev-crates")]\n'
+            "PACKAGE_LIST = False\n"
+        )
+        self.arguments = [
+            sys.executable, str(GENERATOR), "--root", str(self.workspace),
+            "--cargo-sources", str(directory / "group/config.toml"),
+        ]
+        self.env = dict(os.environ, CARGO=CARGO, RUSTC=RUSTC, CARGO_HOME=str(directory / "cargo-home"))
+
+    def generate(self, *arguments):
+        return subprocess.run(self.arguments + list(arguments), env=self.env, capture_output=True, text=True)
+
+    def test_the_sources_stand_in_for_a_cargo_home(self):
+        written = self.generate()
+        self.assertEqual(written.returncode, 0, written.stderr)
+        manifest = tomllib.loads((self.workspace / "bazel/dev-crates/Cargo.toml").read_text())
+        dependencies = manifest["target"]["aarch64-apple-darwin"]["dependencies"]
+        self.assertEqual(sorted(dependencies), ["patched-0_2_0", "plain-1_0_0", "shared-0_2_0"])
+        self.assertEqual(dependencies["shared-0_2_0"]["rev"], self.COMMIT)
+        checked = self.generate("--check")
+        self.assertEqual(checked.returncode, 0, checked.stderr)
+
+    def test_a_changed_manifest_makes_the_files_stale(self):
+        written = self.generate()
+        self.assertEqual(written.returncode, 0, written.stderr)
+        member = self.workspace / "member/Cargo.toml"
+        member.write_text(member.read_text().replace(
+            'plain = "1.0.0"', 'plain = { version = "1.0.0", features = ["extra"] }'
+        ))
+        checked = self.generate("--check")
+        self.assertEqual(checked.returncode, 1)
+        self.assertIn("\n  bazel/dev-crates/Cargo.toml", checked.stderr)
 
 
 class LinkTargetsTest(unittest.TestCase):

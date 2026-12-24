@@ -1,6 +1,7 @@
 """Writes the Bazel files of a Rust workspace from its Cargo manifests.
 
-Usage: python3 gen.py [--check] [--no-git] [--rust-facts FOLDER] [--root DIR] [--crates-of FILE...]
+Usage: python3 gen.py [--check] [--no-git] [--rust-facts FOLDER] [--cargo-sources CONFIG] [--root DIR]
+                      [--crates-of FILE...]
 
 coven's and bae's workspaces both build with it: bae runs this file at the
 coven revision it pins. DIR is the workspace's top (default: the folder that
@@ -79,6 +80,10 @@ With --rust-facts, it takes what it reads of the Rust files from the files
 that rust_facts.py wrote in FOLDER, and reads none of the Rust files: DIR then
 holds a file of any content at each one's path, by which cargo finds the
 crates' targets.
+
+With --cargo-sources, cargo reads the third-party crates' manifests from the
+folders that CONFIG, a configuration that cargo_sources.py wrote, puts in place
+of Cargo.lock's sources, and reads nothing from the machine's cargo home.
 """
 
 import json
@@ -94,6 +99,7 @@ from dataclasses import dataclass, field
 from functools import cache
 from pathlib import Path
 
+import cargo_sources
 import rust_facts
 
 HOST = "aarch64-apple-darwin"
@@ -268,6 +274,11 @@ if FEATURE_OFF is None:
 # generator compiles nothing, so it needs no workspace's compile cache.
 CARGO_TARGET = tempfile.TemporaryDirectory()
 CARGO_ENV = os.environ | {"CARGO_TARGET_DIR": CARGO_TARGET.name, "RUSTC_WRAPPER": "/usr/bin/env"}
+if "--cargo-sources" in sys.argv:
+    CARGO_HOME = tempfile.TemporaryDirectory()
+    CONFIG = Path(sys.argv[sys.argv.index("--cargo-sources") + 1])
+    cargo_sources.write_cargo_home(CONFIG, Path(CARGO_HOME.name))
+    CARGO_ENV["CARGO_HOME"] = CARGO_HOME.name
 
 
 def run(args, env=CARGO_ENV):

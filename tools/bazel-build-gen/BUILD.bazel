@@ -37,6 +37,7 @@ py_test(
         "$(rootpath @rules_rust//rust/toolchain:current_rustc_files)",
     ],
     data = [
+        "cargo_sources.py",
         "gen.py",
         "rust_facts.py",
         "@rules_rust//rust/toolchain:current_cargo_files",
@@ -51,6 +52,7 @@ py_test(
 py_binary(
     name = "gen",
     srcs = [
+        "cargo_sources.py",
         "gen.py",
         "rust_facts.py",
     ],
