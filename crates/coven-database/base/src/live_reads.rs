@@ -7,31 +7,75 @@ use sqlive::{LiveStatement, Values};
 use sqlive_compose::Read;
 
 /// What a live query reads on each request and returns: a read the app's
-/// build compiled (`read!`), which returns its rows, two that read one
-/// snapshot (`Both`), which return each one's rows, one whose rows read as
-/// another type (`ReadAs`), a read of coven's own tables (`CovenRead`), or
-/// one of these only when there is a request, which returns the request with
-/// its rows (`Maybe`).
+/// build compiled (`read!`), which returns its rows, one whose rows read as
+/// another type (`ReadAs`), a read of coven's own tables (`CovenRead`), one
+/// of these only when there is a request, which returns the request with its
+/// rows (`Maybe`), or two of these, another pair included, that read one
+/// snapshot (`Both`), which return each one's rows.
 /// coven implements it for those alone, and for its own tests' SQL
 /// (`LiveSql`).
 pub trait LiveReads: sealed::Sealed + Send + Sync + 'static {
     /// The rows the reads return.
     type Rows: Send + 'static;
 
-    /// Run the reads through `run`, which runs statements on one snapshot
-    /// and hands each row to `each` with its statement's place in the list.
+    /// The rows the statements have read, before they make `Rows`.
     #[doc(hidden)]
-    fn read(&self, run: Run<'_>) -> Result<Self::Rows, DbError>;
+    type Taken: Default;
+
+    /// The statements to run, in order, each with its values and with what
+    /// takes its rows into `taken`, or the error of a value that doesn't
+    /// bind.
+    #[doc(hidden)]
+    fn statements<'a>(&'a self, taken: &'a mut Self::Taken) -> Result<Vec<Reading<'a>>, DbError>;
+
+    /// What the reads return, made of the rows taken.
+    #[doc(hidden)]
+    fn rows(&self, taken: Self::Taken) -> Result<Self::Rows, DbError>;
 }
+
+/// One of the statements a read runs, with what takes each row it reads.
+#[doc(hidden)]
+pub type Reading<'a> =
+    (LiveStatement<'a>, Box<dyn FnMut(&Row<'_>) -> sqlive::rusqlite::Result<()> + 'a>);
 
 /// How a read makes a `T` of each row it reads.
 type RowReader<T> = Box<dyn Fn(&Row<'_>) -> sqlive::rusqlite::Result<T> + Send + Sync>;
 
-/// What runs a live query's statements on one snapshot (`LiveReads::read`).
+/// What runs statements on one snapshot and hands each row to `each` with its
+/// statement's place in the list.
 pub type Run<'a> = &'a mut dyn FnMut(
     &[LiveStatement<'_>],
     &mut dyn FnMut(usize, &Row<'_>) -> sqlive::rusqlite::Result<()>,
 ) -> Result<(), DbError>;
+
+/// What `reads` returns: `run` gets all their statements in one call, so they
+/// read one snapshot. Reads with no statement don't call `run`.
+pub fn run_reads<S: LiveReads>(reads: &S, run: Run<'_>) -> Result<S::Rows, DbError> {
+    let mut taken = S::Taken::default();
+    {
+        let (statements, mut takers): (Vec<_>, Vec<_>) =
+            reads.statements(&mut taken)?.into_iter().unzip();
+        if !statements.is_empty() {
+            run(&statements, &mut |place, row| takers[place](row))?;
+        }
+    }
+    reads.rows(taken)
+}
+
+/// `statement`, each of whose rows `read` reads into `rows`.
+fn reading<'a, T>(
+    statement: LiveStatement<'a>,
+    rows: &'a mut Vec<T>,
+    read: impl Fn(&Row<'_>) -> sqlive::rusqlite::Result<T> + 'a,
+) -> Reading<'a> {
+    (
+        statement,
+        Box::new(move |row| {
+            rows.push(read(row)?);
+            Ok(())
+        }),
+    )
+}
 
 /// The statement of `read` with the values it binds.
 fn statement<Q: Read>(read: &Q) -> Result<LiveStatement<'static>, DbError> {
@@ -45,42 +89,36 @@ where
     Q::Row: Send + 'static,
 {
     type Rows = Vec<Q::Row>;
+    type Taken = Vec<Q::Row>;
 
-    fn read(&self, run: Run<'_>) -> Result<Self::Rows, DbError> {
-        let mut rows = Vec::new();
-        run(&[statement(self)?], &mut |_, row| {
-            rows.push(Q::read(row)?);
-            Ok(())
-        })?;
-        Ok(rows)
+    fn statements<'a>(&'a self, taken: &'a mut Self::Taken) -> Result<Vec<Reading<'a>>, DbError> {
+        Ok(vec![reading(statement(self)?, taken, Q::read)])
+    }
+
+    fn rows(&self, taken: Self::Taken) -> Result<Self::Rows, DbError> {
+        Ok(taken)
     }
 }
 
-/// Two reads the app's build compiled, which a live query reads on one
-/// snapshot: a concern's read that is too large for SQLite to prepare as one
-/// statement.
+/// Two reads that a live query reads on one snapshot, such as a concern's read
+/// that is too large for SQLite to prepare as one statement, or a window of a
+/// list and the number of rows before it, which two different statements
+/// read.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Both<A, B>(pub A, pub B);
 
-impl<A, B> LiveReads for Both<A, B>
-where
-    A: Read + Send + Sync + 'static,
-    B: Read + Send + Sync + 'static,
-    A::Row: Send + 'static,
-    B::Row: Send + 'static,
-{
-    type Rows = (Vec<A::Row>, Vec<B::Row>);
+impl<A: LiveReads, B: LiveReads> LiveReads for Both<A, B> {
+    type Rows = (A::Rows, B::Rows);
+    type Taken = (A::Taken, B::Taken);
 
-    fn read(&self, run: Run<'_>) -> Result<Self::Rows, DbError> {
-        let (mut first, mut second) = (Vec::new(), Vec::new());
-        run(&[statement(&self.0)?, statement(&self.1)?], &mut |index, row| {
-            match index {
-                0 => first.push(A::read(row)?),
-                _ => second.push(B::read(row)?),
-            }
-            Ok(())
-        })?;
-        Ok((first, second))
+    fn statements<'a>(&'a self, taken: &'a mut Self::Taken) -> Result<Vec<Reading<'a>>, DbError> {
+        let mut statements = self.0.statements(&mut taken.0)?;
+        statements.extend(self.1.statements(&mut taken.1)?);
+        Ok(statements)
+    }
+
+    fn rows(&self, taken: Self::Taken) -> Result<Self::Rows, DbError> {
+        Ok((self.0.rows(taken.0)?, self.1.rows(taken.1)?))
     }
 }
 
@@ -146,7 +184,7 @@ impl<T: 'static, U: 'static> CovenRead<T, U> {
 /// What `reads` returns, read once on `db` inside its transaction, as a live
 /// query reads it on each run.
 pub fn once<S: LiveReads>(reads: &S, db: &crate::sqlite::StoreSql) -> Result<S::Rows, DbError> {
-    reads.read(&mut |statements, each| {
+    run_reads(reads, &mut |statements, each| {
         for (index, statement) in statements.iter().enumerate() {
             db.once_rows(statement, |row| each(index, row))?;
         }
@@ -156,15 +194,15 @@ pub fn once<S: LiveReads>(reads: &S, db: &crate::sqlite::StoreSql) -> Result<S::
 
 impl<T: Send + 'static, U: Send + 'static> LiveReads for CovenRead<T, U> {
     type Rows = U;
+    type Taken = Vec<T>;
 
-    fn read(&self, run: Run<'_>) -> Result<Self::Rows, DbError> {
-        let mut rows = Vec::new();
+    fn statements<'a>(&'a self, taken: &'a mut Self::Taken) -> Result<Vec<Reading<'a>>, DbError> {
         let statement = LiveStatement::host(&self.sql, (self.values)()?);
-        run(&[statement], &mut |_, row| {
-            rows.push((self.row)(row)?);
-            Ok(())
-        })?;
-        (self.finish)(rows)
+        Ok(vec![reading(statement, taken, &self.row)])
+    }
+
+    fn rows(&self, taken: Self::Taken) -> Result<Self::Rows, DbError> {
+        (self.finish)(taken)
     }
 }
 
@@ -172,11 +210,9 @@ impl<T: Send + 'static, U: Send + 'static> LiveReads for CovenRead<T, U> {
 /// several statements reads, as its sort picks, each with its own row type,
 /// reads its rows as one type whichever statement the request picks.
 pub struct ReadAs<R> {
-    read: ReadsOf<Vec<R>>,
+    statement: Box<dyn Fn() -> Result<LiveStatement<'static>, DbError> + Send + Sync>,
+    row: RowReader<R>,
 }
-
-/// Reads that return `R`, as `LiveReads::read` runs them.
-type ReadsOf<R> = Box<dyn Fn(Run<'_>) -> Result<R, DbError> + Send + Sync>;
 
 impl<R: 'static> ReadAs<R> {
     /// `read`'s rows, each made an `R` by `row`. A value of `read`'s that
@@ -187,18 +223,22 @@ impl<R: 'static> ReadAs<R> {
         Q::Row: Send + 'static,
     {
         Self {
-            read: Box::new(move |run| {
-                Ok(LiveReads::read(&read, run)?.into_iter().map(&row).collect())
-            }),
+            statement: Box::new(move || statement(&read)),
+            row: Box::new(move |columns| Ok(row(Q::read(columns)?))),
         }
     }
 }
 
 impl<R: Send + 'static> LiveReads for ReadAs<R> {
     type Rows = Vec<R>;
+    type Taken = Vec<R>;
 
-    fn read(&self, run: Run<'_>) -> Result<Self::Rows, DbError> {
-        (self.read)(run)
+    fn statements<'a>(&'a self, taken: &'a mut Self::Taken) -> Result<Vec<Reading<'a>>, DbError> {
+        Ok(vec![reading((self.statement)()?, taken, &self.row)])
+    }
+
+    fn rows(&self, taken: Self::Taken) -> Result<Self::Rows, DbError> {
+        Ok(taken)
     }
 }
 
@@ -233,10 +273,18 @@ impl<Q, S> Maybe<Q, S> {
 
 impl<Q: Clone + Send + Sync + 'static, S: LiveReads> LiveReads for Maybe<Q, S> {
     type Rows = Option<(Q, S::Rows)>;
+    type Taken = S::Taken;
 
-    fn read(&self, run: Run<'_>) -> Result<Self::Rows, DbError> {
+    fn statements<'a>(&'a self, taken: &'a mut Self::Taken) -> Result<Vec<Reading<'a>>, DbError> {
+        match &self.0 {
+            Some((_, reads)) => reads.statements(taken),
+            None => Ok(Vec::new()),
+        }
+    }
+
+    fn rows(&self, taken: Self::Taken) -> Result<Self::Rows, DbError> {
         let Some((request, reads)) = &self.0 else { return Ok(None) };
-        Ok(Some((request.clone(), reads.read(run)?)))
+        Ok(Some((request.clone(), reads.rows(taken)?)))
     }
 }
 
@@ -312,19 +360,19 @@ fn first<T>(rows: Vec<T>) -> Result<T, DbError> {
 #[cfg(any(test, feature = "test-utils"))]
 impl<T: Send + 'static, U: Send + 'static> LiveReads for LiveSql<T, U> {
     type Rows = U;
+    type Taken = Vec<T>;
 
-    fn read(&self, run: Run<'_>) -> Result<Self::Rows, DbError> {
-        let mut rows = Vec::new();
+    fn statements<'a>(&'a self, taken: &'a mut Self::Taken) -> Result<Vec<Reading<'a>>, DbError> {
         let values = self.values.clone();
         let statement = match &self.statement {
             TestStatement::App(sql) => LiveStatement::app(sql, values),
             TestStatement::Compiled(statement) => LiveStatement::compiled(*statement, values),
         };
-        run(&[statement], &mut |_, row| {
-            rows.push((self.row)(row)?);
-            Ok(())
-        })?;
-        (self.finish)(rows)
+        Ok(vec![reading(statement, taken, &self.row)])
+    }
+
+    fn rows(&self, taken: Self::Taken) -> Result<Self::Rows, DbError> {
+        (self.finish)(taken)
     }
 }
 

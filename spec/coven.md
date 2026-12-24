@@ -1194,17 +1194,22 @@ let screen: LiveQuery<Vec<(String, String)>, CovenError> = handle
     });
 ```
 
-A live query takes compiled reads alone: one, or two that read one snapshot
-(`Both`), each bound by its own parameters ([api.md E4](api.md#e4-reading)). No
-Rust runs between its statements, so a live query can't take one statement's
-values from another's rows: a screen whose rows depend on other rows reads them
-in one statement. A context takes a compiled statement by its type. Every
-context that reads runs a read with `fetch`, which returns its rows, or
-`fetch_row`, which returns the first of them. Every context that writes runs a
-write with `run`, which returns how many rows it changed, or, for a write with a
-RETURNING clause, `run_returning`, which returns the rows the clause gives
-([api.md E4](api.md#e4-reading)). A compiled read runs on `CovenHandle`'s reads,
-live queries and writes and on `CovenReadHandle`'s reads alike.
+A live query takes compiled reads and the reads of coven's own tables that coven
+gives, and no other SQL: one, or two that read one snapshot (`Both`), each bound
+by its own parameters. Each of the two may be a compiled read, one whose rows read as
+another type (`ReadAs`), one that runs only when there is a request (`Maybe`), a
+read of coven's own tables (`CovenRead`) or another pair
+([api.md E4](api.md#e4-reading)). So a screen can read a window of a list and
+the number of rows before it from one state of the database. No Rust runs between
+the statements, so a live query can't take one statement's values from another's
+rows: a screen whose rows depend on other rows reads them in one statement. A
+context takes a compiled statement by its type. Every context that reads runs a
+read with `fetch`, which returns its rows, or `fetch_row`, which returns the first
+of them. Every context that writes runs a write with `run`, which returns how many
+rows it changed, or, for a write with a RETURNING clause, `run_returning`, which
+returns the rows the clause gives ([api.md E4](api.md#e4-reading)). A compiled
+read runs on `CovenHandle`'s reads, live queries and writes and on
+`CovenReadHandle`'s reads alike.
 
 The structs the build writes for a read's rows and for its fragments derive no
 `PartialEq`, and their fields are visible only in the crate that writes the

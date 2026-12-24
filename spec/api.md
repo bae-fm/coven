@@ -4092,8 +4092,10 @@ let moved = handle
   coven gives, such as `SyncStatus::live()`, and a request with nothing to
   read reads none (`Maybe`), while a request with something to read returns
   its rows together with the request. A list whose sort picks one of several
-  statements reads each one's rows as one type (`ReadAs`). A one-shot read
-  runs the same reads with `SqlReadContext::reads`. Each statement takes its values
+  statements reads each one's rows as one type (`ReadAs`). Each of the two
+  that `Both` reads may be a compiled read, a `ReadAs`, a `Maybe`, a
+  `CovenRead` or another pair. A one-shot read runs the same reads with
+  `SqlReadContext::reads`. Each statement takes its values
   from its own parameters, and no Rust runs between two statements, so a
   live query can't take one statement's values from another's rows. A
   screen whose rows depend on other rows reads them in one statement. A
@@ -4536,22 +4538,25 @@ where
 /// coven returns fails with `E`, which its caller names.
 
 /// What a live query reads on each request (sealed): a compiled read
-/// (`read!`), whose rows it returns; two on one snapshot (`Both`),
-/// which return each one's rows; a read of coven's own tables that coven
+/// (`read!`), whose rows it returns; a read of coven's own tables that coven
 /// gives (`CovenRead`), such as `SyncStatus::live()`; one whose rows read
-/// as another type (`ReadAs`); or one of these only when there is a
-/// request (`Maybe`), which returns the request with its rows.
+/// as another type (`ReadAs`); one of these only when there is a request
+/// (`Maybe`), which returns the request with its rows; or two of these on
+/// one snapshot (`Both`), which return each one's rows.
 pub trait LiveReads: Send + Sync + 'static {
     type Rows: Send + 'static;
 }
 impl<Q: coven::Read + Send + Sync + 'static> LiveReads for Q {
     type Rows = Vec<Q::Row>;
 }
-/// Two compiled reads that a live query runs on one snapshot: a concern's
-/// read that is too large for SQLite to prepare as one statement.
+/// Two reads that a live query runs on one snapshot, such as a concern's read
+/// that is too large for SQLite to prepare as one statement, or a window of a
+/// list and the number of rows before it, which two different statements
+/// read. Each side may be a pair too. When one side is a `Maybe` with no
+/// request, the other side still runs.
 pub struct Both<A, B>(pub A, pub B);
-impl<A, B> LiveReads for Both<A, B> {
-    type Rows = (Vec<A::Row>, Vec<B::Row>);
+impl<A: LiveReads, B: LiveReads> LiveReads for Both<A, B> {
+    type Rows = (A::Rows, B::Rows);
 }
 /// A read of coven's own tables, which coven gives for a live query and
 /// reads in one statement. `U` is what it returns of rows of `T`.

@@ -2,7 +2,7 @@
 //! when a commit changes what it read (§4).
 
 use super::StoreDatabase;
-use coven_database_base::live_reads::{LiveReads, Run};
+use coven_database_base::live_reads::{run_reads, LiveReads, Run};
 use coven_database_base::{DbError, LiveQuery, LostValue, ReconfigurableLiveQuery};
 use coven_foundation::task::CarriesBug;
 use std::sync::Arc;
@@ -16,7 +16,7 @@ impl StoreDatabase {
         S: LiveReads,
         E: From<DbError> + CarriesBug + Send + 'static,
     {
-        LiveQuery::new(self.live((), move |(), run| Ok(reads.read(run)?)))
+        LiveQuery::new(self.live((), move |(), run| Ok(run_reads(&reads, run)?)))
     }
 
     /// Observe the rows the reads `reads` makes of each request return,
@@ -33,7 +33,7 @@ impl StoreDatabase {
         S: LiveReads,
         E: From<DbError> + CarriesBug + Send + 'static,
     {
-        self.live(initial_request, move |request, run| Ok(reads(request)?.read(run)?))
+        self.live(initial_request, move |request, run| Ok(run_reads(&reads(request)?, run)?))
     }
 
     /// A live query that runs `read` on the store's readers for each

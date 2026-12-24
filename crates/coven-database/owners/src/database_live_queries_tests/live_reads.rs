@@ -1,6 +1,6 @@
 use crate::test_support::{next_result, TestStore};
 use crate::write::tests::{notes, NOTES};
-use coven_database_base::live_reads::{Both, ReadAs};
+use coven_database_base::live_reads::{Both, Maybe, ReadAs};
 use coven_database_base::DbError;
 use sqlive::rusqlite::{Row, ToSql};
 use sqlive::CompiledStatement;
@@ -115,5 +115,66 @@ async fn a_one_shot_read_runs_the_reads_a_live_query_runs() {
     assert_eq!(read, (vec!["a".to_owned()], vec![1]));
     let mut live = db.subscribe::<_, DbError>(Both(Titled { title: "Plan".into() }, Counted));
     assert_eq!(next_result(&mut live).await.unwrap(), read);
+    db.close().await.unwrap();
+}
+
+/// Two reads whose requests pick them run on one snapshot: a request with no
+/// second read returns the first side's rows alone, and one write that changes
+/// both sides gives one result with both changes.
+#[tokio::test]
+async fn a_pair_reads_one_snapshot_whichever_reads_it_holds() {
+    let store = TestStore::new();
+    let db = store.checked_schema(notes(), NOTES).await.unwrap();
+    crate::write::tests::sql(&db, "INSERT INTO notes(id,title) VALUES('a','Plan')").await.unwrap();
+    let mut query: coven_database_base::ReconfigurableLiveQuery<_, _, DbError> = db
+        .subscribe_reconfigurable(None, |titled: &Option<String>| {
+            let second = Maybe::try_new(titled.clone(), |title| picked(&Some(title.clone())))?;
+            Ok(Both(picked(&None)?, second))
+        });
+    let counted = query.next_inline().await.unwrap().result.unwrap();
+    assert_eq!(counted, (vec!["1".to_owned()], None));
+    query.requests().set(Some("Plan".into())).unwrap();
+    let named = query.next_inline().await.unwrap().result.unwrap();
+    assert_eq!(named, (vec!["1".to_owned()], Some(("Plan".to_owned(), vec!["a".to_owned()]))));
+    crate::write::tests::sql(&db, "INSERT INTO notes(id,title) VALUES('b','Plan')").await.unwrap();
+    let written = query.next_inline().await.unwrap().result.unwrap();
+    let ids = vec!["a".to_owned(), "b".to_owned()];
+    assert_eq!(written, (vec!["2".to_owned()], Some(("Plan".to_owned(), ids))));
+    assert!(!query.is_marked_for_rerun());
+    db.close().await.unwrap();
+}
+
+/// A pair whose sides both have no request reads nothing, so no write runs it
+/// again.
+#[tokio::test]
+async fn a_pair_with_no_request_runs_no_statement() {
+    let store = TestStore::new();
+    let db = store.checked_schema(notes(), NOTES).await.unwrap();
+    let nothing = || Maybe::new(None::<String>, |title| Titled { title: title.clone() });
+    let mut query = db.subscribe::<_, DbError>(Both(nothing(), nothing()));
+    assert_eq!(query.run_changed().unwrap().unwrap(), (None, None));
+    crate::write::tests::sql(&db, "INSERT INTO notes(id,title) VALUES('a','Plan')").await.unwrap();
+    assert!(!query.is_marked_for_rerun());
+    db.close().await.unwrap();
+}
+
+/// A write to a row that either side of a pair reads runs the pair again, and
+/// a write to a row that neither reads does not.
+#[tokio::test]
+async fn a_write_reruns_a_pair_for_either_side() {
+    let store = TestStore::new();
+    let db = store.checked_schema(notes(), NOTES).await.unwrap();
+    let titled = |title: &str| Titled { title: title.into() };
+    let mut query = db.subscribe::<_, DbError>(Both(titled("Plan"), titled("List")));
+    assert_eq!(query.run_changed().unwrap().unwrap(), (vec![], vec![]));
+    crate::write::tests::sql(&db, "INSERT INTO notes(id,title) VALUES('a','Plan')").await.unwrap();
+    assert!(query.is_marked_for_rerun());
+    assert_eq!(query.run_changed().unwrap().unwrap(), (vec!["a".to_owned()], vec![]));
+    crate::write::tests::sql(&db, "INSERT INTO notes(id,title) VALUES('b','List')").await.unwrap();
+    assert!(query.is_marked_for_rerun());
+    let both = (vec!["a".to_owned()], vec!["b".to_owned()]);
+    assert_eq!(query.run_changed().unwrap().unwrap(), both);
+    crate::write::tests::sql(&db, "INSERT INTO notes(id,title) VALUES('c','Other')").await.unwrap();
+    assert!(!query.is_marked_for_rerun());
     db.close().await.unwrap();
 }
