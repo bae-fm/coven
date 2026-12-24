@@ -753,11 +753,6 @@ impl CovenHandle {
     ) -> coven_database::test_utils::Followed<coven_database::StoreState, DbError> {
         coven_database::test_utils::Followed::new(self.database.subscribe_store_state())
     }
-    /// Wait until a pause is asked of the sync loop after this call.
-    #[cfg(any(test, feature = "test-utils"))]
-    pub fn test_pause_asked(&self) -> impl std::future::Future<Output = ()> {
-        self.storage.pause_asked_from_now()
-    }
     /// The store's restore codes, for a test that closes them directly.
     #[cfg(any(test, feature = "test-utils"))]
     pub fn test_codes(&self) -> &coven_sync::RestoreCodes {
@@ -785,17 +780,6 @@ impl CovenHandle {
     #[cfg(any(test, feature = "test-utils"))]
     pub async fn test_connection_retry_wait(&self) -> Option<coven_database::RetryWait> {
         self.database.retry_wait(coven_database::RetrySubject::Sync).await.unwrap()
-    }
-    /// Record `record` as a failure saved before a process stopped, without
-    /// the status that shows it.
-    #[cfg(any(test, feature = "test-utils"))]
-    pub async fn test_record_pending(&self, record: coven_sync::PendingRecord) {
-        self.database.record_pending(record).await.unwrap();
-    }
-    /// Halt sync with `bug`, as the upload worker's panic does (E15).
-    #[cfg(any(test, feature = "test-utils"))]
-    pub async fn test_halt(&self, bug: crate::task::Bug) {
-        self.waits.sync_halted(bug).await.unwrap();
     }
 
     /// Panic in the next write the store's writer judges, as a bug in it

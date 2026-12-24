@@ -22,8 +22,6 @@ pub struct TrackedStore {
     pub clock: Arc<FixedClock>,
     /// The directory.
     pub directory: StoreDir,
-    /// The app's bug sink, which keeps every bug it hears of.
-    pub bugs: Arc<crate::task::HeardBugs>,
     _root: tempfile::TempDir,
 }
 
@@ -32,8 +30,7 @@ impl TrackedStore {
     /// set up.
     pub async fn new() -> Self {
         let root = tempfile::tempdir().unwrap();
-        let bugs = crate::task::HeardBugs::shared();
-        let app = Coven::in_memory_reporting_to(root.path().into(), bugs.clone());
+        let app = Coven::in_memory(root.path().into());
         let clock = Arc::new(FixedClock::new(UNIX_EPOCH + Duration::from_secs(1000)));
         let storage = Arc::new(
             MemoryStorage::builder()
@@ -49,7 +46,7 @@ impl TrackedStore {
             .await
             .unwrap();
 
-        Self { app, handle, storage, connector, clock, directory, bugs, _root: root }
+        Self { app, handle, storage, connector, clock, directory, _root: root }
     }
 
     /// Set the store up on the in-memory S3 storage.
