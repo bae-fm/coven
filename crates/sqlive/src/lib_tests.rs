@@ -10,6 +10,7 @@ use panic_as_error::{Bug, BugSink, BugSinkRef, CarriesBug};
 use std::collections::BTreeSet;
 use std::num::NonZeroUsize;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 
 /// The error a test's call fails with.
@@ -21,11 +22,10 @@ pub(crate) type TestError = PolicyError<NoPolicy>;
 async fn a_live_query_whose_reader_did_not_open_runs_after_the_next_commit() {
     let db = TestDatabase::open("CREATE TABLE items (id INTEGER PRIMARY KEY)");
     let mut query = db.subscribe_rows("SELECT id FROM items", no_values(), |r| r.get::<_, i64>(0));
-    // No reader is open yet, and none opens while the file is elsewhere.
-    let aside = db.path().with_extension("aside");
-    std::fs::rename(db.path(), &aside).unwrap();
+    // No reader is open yet, and the setup of one that opens now fails.
+    db.refuse_new_connections(true);
     assert!(next_result(&mut query).await.is_err());
-    std::fs::rename(&aside, db.path()).unwrap();
+    db.refuse_new_connections(false);
     db.commit("INSERT INTO items VALUES (1)");
     assert!(query.is_marked_for_rerun());
     assert_eq!(next(&mut query).await, [1]);
@@ -426,6 +426,8 @@ pub(crate) struct TestDatabase {
     /// The pause the next run of a live query `subscribe_paused` made waits
     /// in.
     pause: Arc<Mutex<Option<Pause>>>,
+    /// While set, the setup of a connection that opens fails.
+    refused: Arc<AtomicBool>,
     // Dropped last: the connections close before their directory goes.
     directory: tempfile::TempDir,
 }
@@ -452,6 +454,8 @@ impl TestDatabase {
         let handle = Handle::new(Arc::clone(&bugs) as BugSinkRef, options.unrecorded);
         let pause = Arc::<Mutex<Option<Pause>>>::default();
         let armed = Arc::clone(&pause);
+        let refused = Arc::<AtomicBool>::default();
+        let refusing = Arc::clone(&refused);
         let (host_tables, collations) = (options.host_tables.clone(), options.collations.clone());
         let functions = options.functions.clone();
         let (database, ()) = Database::open_with(
@@ -463,6 +467,12 @@ impl TestDatabase {
                 prepare_on_reader: options.prepare_on_reader,
                 policy: Arc::new(|| NoPolicy),
                 setup: Arc::new(move |setup, _| {
+                    if refusing.load(Ordering::Relaxed) {
+                        return Err(rusqlite::Error::SqliteFailure(
+                            rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_CANTOPEN),
+                            None,
+                        ));
+                    }
                     if let Some(tables) = &host_tables {
                         setup.host_tables(tables)?;
                     }
@@ -518,8 +528,14 @@ impl TestDatabase {
             bugs,
             path,
             pause,
+            refused,
             directory,
         }
+    }
+
+    /// Set whether the setup of a connection that opens from now on fails.
+    pub(crate) fn refuse_new_connections(&self, refused: bool) {
+        self.refused.store(refused, Ordering::Relaxed);
     }
 
     /// The database's file.
