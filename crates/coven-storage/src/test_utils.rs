@@ -703,9 +703,6 @@ impl ProviderOps for MemoryProvider {
     async fn status(&self, path: &ObjectPath) -> Result<Option<StoredObject>, StorageError> {
         self.before(MemoryRequest::Status(path.clone())).await?;
         let state = self.state.lock().await;
-        if let Some(failure) = state.faults.status_failures.get(path) {
-            return Err((*failure).into());
-        }
         Ok(state.objects.get(path).map(|object| object.metadata(path)))
     }
     async fn stream_object(
