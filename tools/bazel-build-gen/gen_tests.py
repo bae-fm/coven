@@ -564,6 +564,15 @@ class FeatureOffTargetsTest(unittest.TestCase):
         ),
         "in_a_macro": ([], "", {"src/lib.rs": 'pub fn on() -> bool {\n    cfg!(feature = "extra")\n}\n'}),
         "in_an_integration_test": ([], "", {"tests/it.rs": '#![cfg(feature = "extra")]\n'}),
+        "integration_test_needs_feature": (
+            [],
+            "",
+            {
+                "src/lib.rs": '#[cfg(not(feature = "extra"))]\npub fn stub() {}\n',
+                "tests/it.rs": '//! What it checks.\n#![cfg(feature = "extra")]\n',
+                "tests/open.rs": "mod inside {\n    #![cfg(feature = \"extra\")]\n}\n",
+            },
+        ),
         "outside_dependency": (["dep:outside"], '[dependencies]\noutside = { version = "0.1.0", optional = true }\n', {}),
         "dev_dependency": (
             ["dep:outside"],
@@ -606,7 +615,11 @@ class FeatureOffTargetsTest(unittest.TestCase):
     def assert_without_features(self, member, *targets):
         """The member's tests without features are `targets`."""
         build = self.build_files[member]
-        found = tuple(kind for kind in ("unit_tests", "test_it", "doc_tests") if f'name = "{kind}_no_features"' in build)
+        found = tuple(
+            kind
+            for kind in ("unit_tests", "test_it", "test_open", "doc_tests")
+            if f'name = "{kind}_no_features"' in build
+        )
         self.assertEqual(found, targets, member)
 
     def test_a_cfg_that_a_unit_test_program_answers_gives_no_unit_tests(self):
@@ -627,6 +640,9 @@ class FeatureOffTargetsTest(unittest.TestCase):
 
     def test_integration_tests_leave_the_unit_test_program_alone(self):
         self.assert_without_features("in_an_integration_test")
+
+    def test_an_integration_test_that_needs_a_feature_does_not_run_again(self):
+        self.assert_without_features("integration_test_needs_feature", "unit_tests", "test_open", "doc_tests")
 
     def test_an_outside_dependency_gives_unit_tests_unless_it_is_a_dev_dependency(self):
         self.assert_without_features("outside_dependency", "unit_tests", "doc_tests")

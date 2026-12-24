@@ -8,8 +8,9 @@ also runs the BUILD generator (tools/bazel-build-gen), so they stay current.
 A Cargo.toml, Cargo.lock, BUILD.bazel or .bazelignore (they make the crates'
 targets and the package list), or the generator or its settings, rewrites
 every file it writes. A Rust file that is new, gone, or holds an
-include_str!, a #[path] module or a `not(feature …)` cfg, which the
-generator reads, rewrites only its own crate's BUILD file (--crates-of). A
+include_str!, a #[path] module, a `not(feature …)` cfg or an inner `#![cfg(…)]`,
+which the generator reads, rewrites only its own crate's BUILD file
+(--crates-of). A
 file no step takes is left alone.
 
 Without --check, it changes the files in place and prints each file it
@@ -29,8 +30,9 @@ GENERATOR = Path(os.environ["BUILD_GEN"]).absolute()
 
 
 # What in a Rust file the generator reads: the files it includes, the modules
-# it names by path, and the code a crate compiles only without a feature.
-GENERATOR_READS = re.compile(r"include_(?:str|bytes)!|#\[path\b|not\(feature")
+# it names by path, the code a crate compiles only without a feature, and an
+# inner cfg, which can leave a file out of that build.
+GENERATOR_READS = re.compile(r"include_(?:str|bytes)!|#\[path\b|not\(feature|#!\[\s*cfg\b")
 
 
 def workspace_input(path):

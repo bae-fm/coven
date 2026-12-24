@@ -58,9 +58,11 @@ With FEATURE_OFF_TESTS, a crate with features runs tests again without them
 (`cargo test -p <crate> --no-default-features`) where that build compiles other
 code that the build with them all lacks. Its integration tests and doc tests run
 again when a file of the crate has a `not(…)` cfg or a `cfg!` that names a
-feature, or a feature turns on a dependency outside the workspace. Its doc tests
-alone run again when the only such code is a `cfg_attr(not(feature …), doc = …)`
-example. Its unit tests compile with `test` set and with the dev-dependencies, so
+feature, or a feature turns on a dependency outside the workspace. An
+integration test does not run again when an inner `#![cfg(…)]` of its file
+leaves the file empty without the features. Its doc tests alone run again when
+the only such code is a `cfg_attr(not(feature …), doc = …)` example. Its unit
+tests compile with `test` set and with the dev-dependencies, so
 they run again only when a cfg in their sources holds without the features and
 not with them there, or a `cfg!` changes its value, or a feature turns on a
 dependency outside the workspace that is not a dev-dependency. A cfg that only
@@ -1761,7 +1763,7 @@ class Package:
             self.body.append(self.unit_tests("unit_tests_no_features", lib, [], CI_ONLY_UNLINTED, off))
         if self.feature_off.integration_tests:
             for test in self.tests:
-                if not test.get("required-features"):
+                if not test.get("required-features") and not facts_of(Path(test["src_path"])).needs_feature:
                     self.body.append(
                         self.integration_test(
                             f"test_{test['name']}_no_features", test, [], f'":{lib}"', script, CI_ONLY_UNLINTED, off

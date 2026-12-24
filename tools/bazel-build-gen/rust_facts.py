@@ -37,10 +37,18 @@ class RustFacts:
     # Whether a unit test program, where `test` is set, compiles code without
     # the features that one with them all lacks.
     tests_without_feature: bool
+    # Whether an inner `#![cfg(…)]` at the top of the file leaves the file
+    # empty in a build without features.
+    needs_feature: bool
 
 
 # The start of a cfg! or of a cfg or cfg_attr attribute, up to its predicate.
 CFG = re.compile(r"\bcfg(?:_attr)?!?\s*\(")
+# The start of an inner cfg attribute, up to its predicate.
+INNER_CFG = re.compile(r"#!\[\s*cfg\s*\(")
+# Inner attributes alone, which is what comes before an inner attribute of the
+# file itself: one after an item belongs to a module inside the file.
+INNER_ATTRIBUTES = re.compile(r"(?:\s*#!\[[^\]]*\])*\s*")
 OPERATOR = re.compile(r"(all|any|not)\s*\((.*)\)", re.DOTALL)
 FEATURE = re.compile(r"feature\s*=")
 DOC_ATTRIBUTE = re.compile(r"doc\s*=")
@@ -150,6 +158,25 @@ def tests_without_feature(text):
     return False
 
 
+def needs_feature(text):
+    """RustFacts.needs_feature of a file: an inner `#![cfg(…)]` of the file
+    itself that holds in no test program without features, whichever of its
+    other names are set."""
+    code = LINE_COMMENT.sub("", text)
+    for start in INNER_CFG.finditer(code):
+        parts = arguments(code, start.end())
+        if not parts or not INNER_ATTRIBUTES.fullmatch(code[: start.start()]):
+            continue
+        others = sorted(other_names(parts[0]))
+        if not any(
+            holds(parts[0], False, names)
+            for count in range(len(others) + 1)
+            for names in itertools.combinations(others, count)
+        ):
+            return True
+    return False
+
+
 def read_rust_file(path):
     """The facts of the Rust file at `path`."""
     text = path.read_text(encoding="utf-8")
@@ -160,6 +187,7 @@ def read_rust_file(path):
         holds_test=TEST_MAKER.search(LINE_COMMENT.sub("", text)) is not None,
         without_feature=without_feature(text),
         tests_without_feature=tests_without_feature(text),
+        needs_feature=needs_feature(text),
     )
 
 
