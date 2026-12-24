@@ -13,7 +13,6 @@ pub mod judging;
 pub mod lean;
 pub mod lean_effects;
 pub mod library;
-pub mod losses;
 pub mod migration_kinds;
 pub mod migrations;
 pub mod pending;

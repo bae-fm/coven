@@ -1,40 +1,12 @@
 //! The writes waiting for upload: key selection, attempts, landing and the batch a claim captures.
 use coven_database::test_support::records;
-use coven_database::test_support::upload::{attempt, selected};
+use coven_database::test_support::upload::{attempt, landed, selected};
 use coven_database::test_support::TestStore;
 use coven_database::test_support::{count, notes, sql, NOTES};
-use coven_database::StoreDatabase;
 use coven_database_base::DbError;
 use coven_database_domains::sending::upload::*;
 use coven_format::sealed_write::WriteObjectPrefix;
 use coven_format::write_stream::WriteHeaderFrame;
-use coven_merge::WriteId;
-
-async fn landed(db: &StoreDatabase, through: WriteId) {
-    db.begin_claim(coven_database_domains::ClaimWork::Writes(through.number), |_| {
-        Ok::<_, coven_database_base::DbError>(coven_database_domains::ClaimAttempt {
-            path: coven_format::path::ObjectPath::slot(
-                coven_database::test_support::store_id(),
-                1u64.try_into().unwrap(),
-            ),
-            bytes: Box::new(std::io::Cursor::new(vec![1, 2])),
-        })
-    })
-    .await
-    .unwrap();
-    db.settle_claim(coven_database_domains::ClaimRead::Kept(Some(Box::new(std::io::Cursor::new(
-        vec![1, 2],
-    )))))
-    .await
-    .unwrap();
-    assert!(db.finish_claim(None).await.is_err());
-    for record in records(db).into_iter().filter(|r| r.header.position.number <= through.number) {
-        assert_eq!(
-            db.receive(record.into()).await.unwrap(),
-            coven_database_base::ApplyOutcome::Applied
-        );
-    }
-}
 
 #[tokio::test]
 async fn a_landed_claim_gives_back_free_pages_past_four_mebibytes() {

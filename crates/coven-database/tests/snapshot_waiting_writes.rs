@@ -425,7 +425,7 @@ async fn snapshots_with_the_same_key_in_different_audiences_recompute_together()
     for audience in [Audience::Store, circle.clone()] {
         assert_eq!(test_support::data(&c, audience), (Vec::new(), Vec::new()));
     }
-    for mode in [0, 1] {
+    for reversed in [false, true] {
         let mut snapshots = vec![
             (
                 id(Audience::Store),
@@ -440,12 +440,8 @@ async fn snapshots_with_the_same_key_in_different_audiences_recompute_together()
                 test_support::snapshots::author(),
             ),
         ];
-        match mode {
-            0 => {}
-            1 => snapshots.reverse(),
-            _ => {
-                snapshots.pop();
-            }
+        if reversed {
+            snapshots.reverse();
         }
         c.load_snapshots::<test_support::pending::Record, _>(
             test_support::reload(

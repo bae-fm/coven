@@ -588,7 +588,7 @@ fn a_process_crash_during_removal_or_restoration_keeps_the_previous_database() {
                 &[("title", Value::Text("Groceries".into()))],
             ));
         } else {
-            runtime.block_on(coven_database::test_support::losses::hidden_plan_note(&db));
+            runtime.block_on(coven_database::test_support::removal::hidden_plan_note(&db));
         }
         let before = contents(&db);
         runtime.block_on(db.close()).unwrap();
