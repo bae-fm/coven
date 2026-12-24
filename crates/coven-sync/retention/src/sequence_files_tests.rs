@@ -758,21 +758,11 @@ async fn stored_objects_never_hold_a_files_key_hashes_or_path() {
     ben.retention.pass().await.unwrap();
     ana.operations.snapshot(coven_merge::Audience::Store).await.unwrap();
     let file = ana.database().file_ref(staged).await.unwrap();
-    let FilePlace::Cloud { location, .. } = file.place() else {
+    let FilePlace::Cloud { location, content_hash, .. } = file.place() else {
         panic!("the upload stored the file");
     };
-    let (coordinates, content_hash) = ana
-        .database()
-        .read(|sql| {
-            Ok::<_, DbError>(sql.query_row(
-                "SELECT coordinates,hash FROM coven_files",
-                [],
-                |row| Ok((row.get::<_, String>(0)?, row.get::<_, Vec<u8>>(1)?)),
-            )?)
-        })
-        .await
-        .unwrap();
-    let key_text = coordinates.split_whitespace().last().unwrap().to_owned();
+    let content_hash = content_hash.as_bytes().to_vec();
+    let key_text = location.text().split_whitespace().last().unwrap().to_owned();
     let mut secrets: Vec<(&str, Vec<u8>)> = vec![
         ("the file key", key_text.clone().into_bytes()),
         ("the content hash", content_hash.clone()),
