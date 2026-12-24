@@ -1,6 +1,6 @@
 //! A storage connector over in-memory storage that a test answers for: it
-//! fails, holds or panics a connection attempt, keeps the clients it makes
-//! and counts those dropped. Stopping sync returns after its release, which
+//! fails or holds a connection attempt, keeps the clients it makes and
+//! counts those dropped. Stopping sync returns after its release, which
 //! finishes the active pass and the connection's transfers, drops the
 //! provider's client, then records the location as custody holds it (E5);
 //! a test checks that release through the drop.
@@ -14,7 +14,7 @@ use coven_storage::{
     StorageError, TransferBudget,
 };
 use std::sync::{
-    atomic::{AtomicBool, AtomicUsize, Ordering},
+    atomic::{AtomicUsize, Ordering},
     Arc,
 };
 
@@ -103,10 +103,6 @@ pub struct TrackingConnector {
     pub providers: std::sync::Mutex<Vec<MemoryStorage>>,
     /// The failure.
     pub failure: std::sync::Mutex<Option<StorageError>>,
-    /// Panic in the next attempt, as a bug in connecting would.
-    pub panics: AtomicBool,
-    /// The attempts.
-    pub attempts: tokio::sync::watch::Sender<usize>,
     /// The same clients, counted as they are made and dropped.
     pub counted: Clients,
     /// The held.
@@ -124,8 +120,6 @@ impl TrackingConnector {
             credentials: std::sync::Mutex::new(Vec::new()),
             providers: std::sync::Mutex::new(Vec::new()),
             failure: std::sync::Mutex::new(None),
-            panics: AtomicBool::new(false),
-            attempts: tokio::sync::watch::channel(0).0,
             counted: Clients::new(),
             held: tokio::sync::Mutex::new(None),
         })
@@ -157,12 +151,10 @@ impl StorageConnector for TrackingConnector {
         cooldown: Arc<dyn Cooldown>,
         transfers: Arc<TransferBudget>,
     ) -> Result<Arc<StorageConnection>, StorageError> {
-        self.attempts.send_modify(|attempts| *attempts += 1);
         if let Some((entered, resume)) = self.held.lock().await.take() {
             entered.send(()).unwrap();
             resume.await.unwrap();
         }
-        assert!(!self.panics.swap(false, Ordering::SeqCst), "connecting panicked");
         if let Some(error) = self.failure.lock().unwrap().take() {
             return Err(error);
         }
