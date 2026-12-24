@@ -24,7 +24,7 @@ async fn a_stream_exceeds_its_memory_budget_and_is_read_once() {
     };
     use tokio::io::{AsyncRead, ReadBuf};
     const BUDGET: usize = 64 * 1024;
-    const LENGTH: usize = 32 * 1024 * 1024 + 17;
+    const LENGTH: usize = 4 * BUDGET + 17;
     struct Generated {
         read: Arc<AtomicUsize>,
         directory: std::path::PathBuf,

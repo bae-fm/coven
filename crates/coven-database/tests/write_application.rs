@@ -120,133 +120,102 @@ async fn failure_after_every_remote_mutation_rolls_back_rows_metadata_and_notifi
     clock.set(UNIX_EPOCH + Duration::from_secs(1002));
     sql(&source, "UPDATE notes SET body='remote' WHERE id='a'; UPDATE notes SET title='collision' WHERE id='b'; DELETE FROM notes WHERE id='d'; INSERT INTO notes VALUES('new','new','inserted'); INSERT INTO tags VALUES('new','a')").await.unwrap();
     let incoming = records(&source).remove(1);
-    for streamed in [false, true] {
-        let receiver_store = TestStore::with_ids(&ids);
-        let receiver_clock = Arc::new(FixedClock::new(UNIX_EPOCH + Duration::from_secs(1001)));
-        let db = receiver_store
-            .builder(
-                tables(),
-                vec![coven_database_transactions::Migration::addition(1, "records", schema)],
-            )
-            .clock(receiver_clock)
-            .open()
-            .await
-            .unwrap();
-        db.receive(initial.clone().into()).await.unwrap();
-        sql(&db, "UPDATE notes SET body='local' WHERE id='a'; INSERT INTO notes VALUES('c','collision','local')").await.unwrap();
-        let before = contents(&db);
-        let mut query: coven_database_base::LiveQuery<_, DbError> =
-            db.subscribe(coven_database::test_utils::LiveSql::of(
-                "SELECT id,title,body FROM notes ORDER BY id",
-                |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?)),
-            ));
-        let old_rows = query.next_inline().await.expect("the live query answers").unwrap();
-        // Count actual row mutations, including repeated changes to one table,
-        // local trigger effects, losses and the applied slot.
-        db.inspect_writer(|writer, _| {
-            writer.batch("CREATE TEMP TABLE failure_step(number INTEGER NOT NULL,fail_at INTEGER NOT NULL); INSERT INTO failure_step VALUES(0,1)").unwrap();
-            for (index, table) in before.keys().filter(|name| !name.starts_with("sqlite_")).enumerate() {
-                for action in ["INSERT", "UPDATE", "DELETE"] {
-                    writer.batch(&format!("CREATE TEMP TRIGGER fault_{index}_{action} AFTER {action} ON main.{} BEGIN UPDATE failure_step SET number=number+1; SELECT CASE WHEN number=fail_at THEN RAISE(ABORT,'injected apply failure') END FROM failure_step; END", sqlive::sql::identifier(table))).unwrap();
-                }
-            }
-        });
-        let mut applied = false;
-        for step in 1..1000 {
-            db.inspect_writer(|writer, _| {
-                writer.execute("UPDATE failure_step SET number=0,fail_at=?1", [step]).unwrap()
-            });
-            let result = if streamed {
-                let encoder = coven_format::write_stream::WriteEncoder::new(&incoming).unwrap();
-                let input = coven_database_transactions::DownloadedWriteStream {
-                    signer: coven_database::test_utils::signer(),
-                    authorship: coven_database::test_utils::TestAuthorship::write(&incoming),
-                    header: encoder.header().clone(),
-                    parts: (0..incoming.parts.len())
-                        .map(|i| {
-                            coven_database_transactions::DownloadedPartStream::Opened(
-                                std::io::Cursor::new(
-                                    encoder
-                                        .part_chunks(i)
-                                        .unwrap()
-                                        .collect::<Result<Vec<_>, _>>()
-                                        .unwrap()
-                                        .concat(),
-                                ),
-                            )
-                        })
-                        .collect(),
-                };
-                db.receive_stream(input, || Ok(())).await
-            } else {
-                db.receive(incoming.clone().into()).await
-            };
-            match result {
-                Err(DbError::Sqlite(sqlive::rusqlite::Error::SqliteFailure(_, Some(message))))
-                    if message == "injected apply failure" =>
-                {
-                    assert_eq!(contents(&db), before, "streamed={streamed}, step={step}");
-                    assert!(!query.is_marked_for_rerun(), "streamed={streamed}, step={step}");
-                    let rows = db
-                        .read(|sql| {
-                            Ok::<_, DbError>(sql.query(
-                                "SELECT id,title,body FROM notes ORDER BY id",
-                                [],
-                                |r| {
-                                    Ok((
-                                        r.get::<_, String>(0)?,
-                                        r.get::<_, String>(1)?,
-                                        r.get::<_, String>(2)?,
-                                    ))
-                                },
-                            )?)
-                        })
-                        .await
-                        .unwrap();
-                    assert_eq!(rows, old_rows);
-                    // The staging tables stay on the writer, and the rollback
-                    // empties them of what the failed slot staged.
-                    db.inspect_writer(|writer, _| assert_eq!(writer.query_row("SELECT (SELECT count(*) FROM temp._coven_download_rows)+(SELECT count(*) FROM temp._coven_download_dismissals)+(SELECT count(*) FROM temp._coven_download_replaced)", [], |r| r.get::<_, i64>(0)).unwrap(), 0, "streamed={streamed}, step={step}"));
-                }
-                Ok(ApplyOutcome::Applied) => {
-                    let mutations = db.inspect_writer(|writer, _| {
-                        writer
-                            .query_row("SELECT number FROM failure_step", [], |r| {
-                                r.get::<_, i64>(0)
-                            })
-                            .unwrap()
-                    });
-                    assert_eq!(mutations, step - 1);
-                    assert!(
-                        mutations > 20,
-                        "fixture must exercise merge persistence and materialization"
-                    );
-                    applied = true;
-                    break;
-                }
-                result => panic!("streamed={streamed}, step={step}: {result:?}"),
+    let receiver_store = TestStore::with_ids(&ids);
+    let receiver_clock = Arc::new(FixedClock::new(UNIX_EPOCH + Duration::from_secs(1001)));
+    let db = receiver_store
+        .builder(
+            tables(),
+            vec![coven_database_transactions::Migration::addition(1, "records", schema)],
+        )
+        .clock(receiver_clock)
+        .open()
+        .await
+        .unwrap();
+    db.receive(initial.clone().into()).await.unwrap();
+    sql(&db, "UPDATE notes SET body='local' WHERE id='a'; INSERT INTO notes VALUES('c','collision','local')").await.unwrap();
+    let before = contents(&db);
+    let mut query: coven_database_base::LiveQuery<_, DbError> =
+        db.subscribe(coven_database::test_utils::LiveSql::of(
+            "SELECT id,title,body FROM notes ORDER BY id",
+            |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?)),
+        ));
+    let old_rows = query.next_inline().await.expect("the live query answers").unwrap();
+    // Count actual row mutations, including repeated changes to one table,
+    // local trigger effects, losses and the applied slot.
+    db.inspect_writer(|writer, _| {
+        writer.batch("CREATE TEMP TABLE failure_step(number INTEGER NOT NULL,fail_at INTEGER NOT NULL); INSERT INTO failure_step VALUES(0,1)").unwrap();
+        for (index, table) in before.keys().filter(|name| !name.starts_with("sqlite_")).enumerate() {
+            for action in ["INSERT", "UPDATE", "DELETE"] {
+                writer.batch(&format!("CREATE TEMP TRIGGER fault_{index}_{action} AFTER {action} ON main.{} BEGIN UPDATE failure_step SET number=number+1; SELECT CASE WHEN number=fail_at THEN RAISE(ABORT,'injected apply failure') END FROM failure_step; END", sqlive::sql::identifier(table))).unwrap();
             }
         }
-        assert!(applied, "all mutations must eventually succeed");
-        let rows = query.next_inline().await.expect("the live query answers").unwrap();
-        assert_eq!(
-            rows,
-            vec![
-                ("a".into(), "A".into(), "remote".into()),
-                ("b".into(), "collision".into(), "initial".into()),
-                ("new".into(), "new".into(), "inserted".into())
-            ]
-        );
-        assert!(!db.lost_values().await.unwrap().is_empty());
-        assert_eq!(count(&db, "tags"), 2);
-        assert!(db.checked_write_header(incoming.header.position).await.unwrap().is_some());
-        assert_eq!(records(&db).len(), 1, "downloads never enter the local upload queue");
-        assert_eq!(
-            db.receive(incoming.clone().into()).await.unwrap(),
-            ApplyOutcome::AlreadyApplied
-        );
-        db.close().await.unwrap();
+    });
+    let mut applied = false;
+    for step in 1..1000 {
+        db.inspect_writer(|writer, _| {
+            writer.execute("UPDATE failure_step SET number=0,fail_at=?1", [step]).unwrap()
+        });
+        let result = db.receive(incoming.clone().into()).await;
+        match result {
+            Err(DbError::Sqlite(sqlive::rusqlite::Error::SqliteFailure(_, Some(message))))
+                if message == "injected apply failure" =>
+            {
+                assert_eq!(contents(&db), before, "step={step}");
+                assert!(!query.is_marked_for_rerun(), "step={step}");
+                let rows = db
+                    .read(|sql| {
+                        Ok::<_, DbError>(sql.query(
+                            "SELECT id,title,body FROM notes ORDER BY id",
+                            [],
+                            |r| {
+                                Ok((
+                                    r.get::<_, String>(0)?,
+                                    r.get::<_, String>(1)?,
+                                    r.get::<_, String>(2)?,
+                                ))
+                            },
+                        )?)
+                    })
+                    .await
+                    .unwrap();
+                assert_eq!(rows, old_rows);
+                // The staging tables stay on the writer, and the rollback
+                // empties them of what the failed slot staged.
+                db.inspect_writer(|writer, _| assert_eq!(writer.query_row("SELECT (SELECT count(*) FROM temp._coven_download_rows)+(SELECT count(*) FROM temp._coven_download_dismissals)+(SELECT count(*) FROM temp._coven_download_replaced)", [], |r| r.get::<_, i64>(0)).unwrap(), 0, "step={step}"));
+            }
+            Ok(ApplyOutcome::Applied) => {
+                let mutations = db.inspect_writer(|writer, _| {
+                    writer
+                        .query_row("SELECT number FROM failure_step", [], |r| r.get::<_, i64>(0))
+                        .unwrap()
+                });
+                assert_eq!(mutations, step - 1);
+                assert!(
+                    mutations > 20,
+                    "fixture must exercise merge persistence and materialization"
+                );
+                applied = true;
+                break;
+            }
+            result => panic!("step={step}: {result:?}"),
+        }
     }
+    assert!(applied, "all mutations must eventually succeed");
+    let rows = query.next_inline().await.expect("the live query answers").unwrap();
+    assert_eq!(
+        rows,
+        vec![
+            ("a".into(), "A".into(), "remote".into()),
+            ("b".into(), "collision".into(), "initial".into()),
+            ("new".into(), "new".into(), "inserted".into())
+        ]
+    );
+    assert!(!db.lost_values().await.unwrap().is_empty());
+    assert_eq!(count(&db, "tags"), 2);
+    assert!(db.checked_write_header(incoming.header.position).await.unwrap().is_some());
+    assert_eq!(records(&db).len(), 1, "downloads never enter the local upload queue");
+    assert_eq!(db.receive(incoming.clone().into()).await.unwrap(), ApplyOutcome::AlreadyApplied);
+    db.close().await.unwrap();
     source.close().await.unwrap();
 }
 

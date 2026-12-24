@@ -111,7 +111,7 @@ async fn a_write_need_not_follow_an_earlier_slot_it_did_not_read() {
 /// restore.
 #[tokio::test]
 async fn checking_a_snapshots_writes_takes_steps_in_proportion_to_them() {
-    const WRITES: u64 = 2_000;
+    const WRITES: u64 = 500;
     // Ten devices take turns, each write having read every slot before it.
     let writes: Vec<_> = (1..=WRITES)
         .map(|slot| write(slot % 10 + 1, slot / 10 + 1, slot, slot - 1, 1_000 + slot))

@@ -233,27 +233,26 @@ async fn queued_writes_apply_once_over_the_installed_library() {
         .unwrap();
     publish(&a, &[&a]).await;
     let later = frames(&a, Audience::Store).await;
+    // The queue reapplied over the snapshot gives what the source has once it
+    // applies the same writes.
+    let source = TestStore::with_ids(&ids);
+    let d = open(&source).await;
+    load_one(&d, id(Audience::Store), later.prefix.clone(), Cursor::new(later.concat()))
+        .await
+        .unwrap();
+    for write in &waiting {
+        d.receive(write.clone().into()).await.unwrap();
+    }
     for _ in 0..2 {
         load_one(&c, id(Audience::Store), later.prefix.clone(), Cursor::new(later.concat()))
             .await
             .unwrap();
         assert_eq!(records(&c), waiting);
-        // The queue reapplied over the snapshot gives what the source has
-        // once it applies the same writes.
-        let source = TestStore::with_ids(&ids);
-        let d = open(&source).await;
-        load_one(&d, id(Audience::Store), later.prefix.clone(), Cursor::new(later.concat()))
-            .await
-            .unwrap();
-        for write in &waiting {
-            d.receive(write.clone().into()).await.unwrap();
-        }
         assert_eq!(app_rows(&c), app_rows(&d));
         assert_eq!(recorded(&c), recorded(&d));
         assert_rules_settled(&c);
-        d.close().await.unwrap();
     }
-    for db in [a, b, c] {
+    for db in [a, b, c, d] {
         db.close().await.unwrap();
     }
 }

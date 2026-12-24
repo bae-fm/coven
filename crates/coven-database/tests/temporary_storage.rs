@@ -70,7 +70,7 @@ async fn staged_records_spill_to_files_in_the_named_temporary_folder() {
         .unwrap();
     assert_eq!(db.input_temp_store().await.unwrap(), 1, "temp_store=FILE");
 
-    // 200,000 records, about 11 MB staged: far past the connection's 2 MiB
+    // 60,000 records, about 3 MB staged: past the connection's 2 MiB
     // cache, so the temporary database must be a file.
     let id = SnapshotId { device: DeviceId(99), number: 1, audience: Audience::Store };
     let prefix = SnapshotObjectPrefix {
@@ -79,12 +79,12 @@ async fn staged_records_spill_to_files_in_the_named_temporary_folder() {
         covers: 2,
         purpose: Purpose::Ordinary,
     };
-    let bytes = claims_snapshot(&id, prefix.covers, 200_000);
+    let bytes = claims_snapshot(&id, prefix.covers, 60_000);
     let staged =
         coven_database::test_utils::stage_plaintext(&db, id, prefix, std::io::Cursor::new(bytes))
             .await
             .unwrap();
-    assert!(db.staged_snapshot_records().await.unwrap() >= 200_000);
+    assert!(db.staged_snapshot_records().await.unwrap() >= 60_000);
     let open = coven_foundation::files::open_files_under(folder.path());
     assert!(!open.is_empty(), "no temporary file open under {}", folder.path().display());
     staged.discard().await.unwrap();

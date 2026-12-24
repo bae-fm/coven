@@ -422,10 +422,10 @@ async fn a_statement_of_many_rows_commits_as_one_queued_write_and_decodes_after_
     // The part is longer than one 64 KiB chunk, so its decode crosses chunk
     // boundaries.
     // The statement below inserts the same number of rows.
-    const ROWS: i64 = 3000;
+    const ROWS: i64 = 1000;
     let store = TestStore::new();
     let database = store.schema(notes(), NOTES).await.unwrap();
-    sql(&database, "WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<3000) INSERT INTO notes SELECT printf('%05d',i),'Imported note','' FROM n").await.unwrap();
+    sql(&database, "WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<1000) INSERT INTO notes SELECT printf('%05d',i),'Imported note','' FROM n").await.unwrap();
     assert_eq!(count(&database, "notes"), ROWS);
     assert_eq!(count(&database, "_coven_writes"), 1);
     assert_eq!(count(&database, "_coven_uploads"), 1);

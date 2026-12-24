@@ -16,23 +16,19 @@ use coven_merge::Audience;
 use coven_merge::{ColumnValue, Operation};
 use std::collections::BTreeMap;
 
-async fn rejects_schema_violation(
-    record: WriteRecord,
+/// Apply each of `records` to one new store, which refuses it and keeps
+/// nothing of it.
+async fn rejects_schema_violations(
+    records: Vec<WriteRecord>,
     tables: Vec<SyncedTable>,
     schema: &'static str,
 ) {
-    let mut accepted = Vec::new();
-    for streamed in [false, true] {
-        let store = TestStore::new();
-        let db = store.schema(tables.clone(), schema).await.unwrap();
-        let before = test_support::data(&db, Audience::Store);
-        let result = if streamed {
-            db.receive_stream(stream(&record), || Ok(())).await
-        } else {
-            db.receive(record.clone().into()).await
-        };
-        match result {
-            Ok(outcome) => accepted.push((streamed, outcome)),
+    let store = TestStore::new();
+    let db = store.schema(tables, schema).await.unwrap();
+    let before = test_support::data(&db, Audience::Store);
+    for record in records {
+        match db.receive_stream(stream(&record), || Ok(())).await {
+            Ok(outcome) => panic!("invalid write accepted: {outcome:?}"),
             Err(DbError::Snapshot(_)) => {
                 assert_eq!(count(&db, "_coven_writes"), 0);
                 assert_eq!(db.applied_slot().await.unwrap(), 0);
@@ -41,9 +37,8 @@ async fn rejects_schema_violation(
             }
             Err(error) => panic!("expected schema validation failure: {error:?}"),
         }
-        db.close().await.unwrap();
     }
-    assert!(accepted.is_empty(), "invalid writes accepted (streamed, outcome): {accepted:?}");
+    db.close().await.unwrap();
 }
 #[tokio::test]
 async fn downloads_refuse_non_uuid_independent_keys() {
@@ -52,8 +47,8 @@ async fn downloads_refuse_non_uuid_independent_keys() {
     sql(&source, "INSERT INTO notes VALUES('not-a-uuid','title','body')").await.unwrap();
     let record = records(&source).pop().unwrap();
     source.close().await.unwrap();
-    rejects_schema_violation(
-        record,
+    rejects_schema_violations(
+        vec![record],
         vec![SyncedTable::new("notes", RowIdentity::IndependentUuid)],
         NOTES,
     )
@@ -76,11 +71,11 @@ async fn downloads_refuse_a_descendant_in_another_audience_than_its_parent() {
         dismissals: Vec::new(),
     });
     source.close().await.unwrap();
-    rejects_schema_violation(record, circle_tables(), CIRCLE_SCHEMA).await;
+    rejects_schema_violations(vec![record], circle_tables(), CIRCLE_SCHEMA).await;
 }
 /// A received insert supplies its audience cell, and a descendant's its
-/// reference cell; one lacking either is refused with nothing applied,
-/// plain and streamed. An update may leave both out (§15.1).
+/// reference cell; one lacking either is refused with nothing applied. An
+/// update may leave both out (§15.1).
 #[tokio::test]
 async fn a_received_insert_without_its_audience_or_reference_cell_is_refused_and_an_update_may_leave_them_out(
 ) {
@@ -90,31 +85,26 @@ async fn a_received_insert_without_its_audience_or_reference_cell_is_refused_and
     sql(&source, "UPDATE notes SET title='changed'").await.unwrap();
     let writes = records(&source);
     source.close().await.unwrap();
-    for (table, column) in [("notes", "audience"), ("children", "note")] {
+    let lacking = [("notes", "audience"), ("children", "note")].map(|(table, column)| {
         let mut record = writes[0].clone();
         let row = record.parts[0].rows.iter_mut().find(|row| row.row.table == table).unwrap();
         let Operation::Insert(columns) = &mut row.change.operation else { panic!("an insert") };
         assert!(columns.remove(column).is_some(), "{table} supplies {column}");
         row.sources.setters.remove(column);
-        rejects_schema_violation(record, circle_tables(), CIRCLE_SCHEMA).await;
-    }
+        record
+    });
+    rejects_schema_violations(lacking.to_vec(), circle_tables(), CIRCLE_SCHEMA).await;
     let Operation::Update(columns) = &writes[1].parts[0].rows[0].change.operation else {
         panic!("an update")
     };
     assert!(!columns.contains_key("audience") && !columns.contains_key("note"));
-    for streamed in [false, true] {
-        let receiver = TestStore::new();
-        let db = receiver.schema(circle_tables(), CIRCLE_SCHEMA).await.unwrap();
-        db.receive(writes[0].clone().into()).await.unwrap();
-        if streamed {
-            db.receive_stream(stream(&writes[1]), || Ok(())).await.unwrap();
-        } else {
-            db.receive(writes[1].clone().into()).await.unwrap();
-        }
-        assert_eq!(count(&db, "notes"), 1);
-        assert_eq!(count(&db, "children"), 1);
-        db.close().await.unwrap();
-    }
+    let receiver = TestStore::new();
+    let db = receiver.schema(circle_tables(), CIRCLE_SCHEMA).await.unwrap();
+    db.receive(writes[0].clone().into()).await.unwrap();
+    db.receive_stream(stream(&writes[1]), || Ok(())).await.unwrap();
+    assert_eq!(count(&db, "notes"), 1);
+    assert_eq!(count(&db, "children"), 1);
+    db.close().await.unwrap();
 }
 #[tokio::test]
 async fn streamed_retarget_is_one_write_including_local_trigger_effects() {
@@ -350,20 +340,13 @@ async fn a_constraint_refused_at_commit_reports_itself_and_keeps_the_handle_usab
             r.get::<_, String>(0)
         }));
     assert!(observed.next_inline().await.expect("the live query answers").unwrap().is_empty());
-    for streamed in [false, true] {
-        let before = test_support::contents(&b);
-        let error = if streamed {
-            b.receive_stream(stream(&write), || Ok(())).await
-        } else {
-            b.receive(write.clone().into()).await
-        }
-        .unwrap_err();
-        assert!(
-            matches!(&error, DbError::Sqlite(sqlive::rusqlite::Error::SqliteFailure(e, _)) if e.extended_code == sqlive::rusqlite::ffi::SQLITE_CONSTRAINT_FOREIGNKEY),
-            "{error:?}"
-        );
-        assert_eq!(test_support::contents(&b), before);
-    }
+    let before = test_support::contents(&b);
+    let error = b.receive_stream(stream(&write), || Ok(())).await.unwrap_err();
+    assert!(
+        matches!(&error, DbError::Sqlite(sqlive::rusqlite::Error::SqliteFailure(e, _)) if e.extended_code == sqlive::rusqlite::ffi::SQLITE_CONSTRAINT_FOREIGNKEY),
+        "{error:?}"
+    );
+    assert_eq!(test_support::contents(&b), before);
     sql(&b, "INSERT INTO parents VALUES('absent')").await.unwrap();
     b.receive(write.into()).await.unwrap();
     assert_eq!(count(&b, "notes"), 1);

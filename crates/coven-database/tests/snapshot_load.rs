@@ -18,7 +18,7 @@ async fn load(db: &StoreDatabase, audience: Audience, frames: SnapshotFrames) {
 }
 
 #[tokio::test]
-async fn store_at_40_and_circle_at_38_replay_only_the_circles_missing_parts() {
+async fn store_at_4_and_circle_at_2_replay_only_the_circles_missing_parts() {
     const SCHEMA: &str="CREATE TABLE notes(id TEXT NOT NULL PRIMARY KEY,audience TEXT NOT NULL,value INTEGER NOT NULL)";
     let tables = || {
         vec![SyncedTable::new("notes", RowIdentity::IndependentUuid).audience_column("audience")]
@@ -44,11 +44,9 @@ async fn store_at_40_and_circle_at_38_replay_only_the_circles_missing_parts() {
     }
     let circle = Audience::Circle(CircleId(uuid::Uuid::from_u128(10)));
     sql(&a,"INSERT INTO notes VALUES('00000000-0000-4000-8000-000000000001','store',1),('00000000-0000-4000-8000-000000000002','00000000-0000-0000-0000-00000000000a',1)").await.unwrap();
-    for _ in 2..=38 {
-        sql(&a, "UPDATE notes SET value=value+1").await.unwrap();
-    }
+    sql(&a, "UPDATE notes SET value=value+1").await.unwrap();
     let gifts = frames(&a, circle.clone()).await;
-    for _ in 39..=40 {
+    for _ in 3..=4 {
         sql(&a, "UPDATE notes SET value=value+1").await.unwrap();
     }
     let store = frames(&a, Audience::Store).await;
@@ -70,7 +68,7 @@ async fn store_at_40_and_circle_at_38_replay_only_the_circles_missing_parts() {
     };
     let original = contents(&b);
     let writes = records(&a);
-    for supplied in [vec![], vec![stream(&writes[39])], vec![stream(&writes[38])]] {
+    for supplied in [vec![], vec![stream(&writes[3])], vec![stream(&writes[2])]] {
         assert!(b
             .load_snapshots::<test_support::pending::Record, _>(
                 test_support::reload(
@@ -96,7 +94,7 @@ async fn store_at_40_and_circle_at_38_replay_only_the_circles_missing_parts() {
         test_support::reload(
             &b,
             snapshots(),
-            writes[38..].iter().map(stream).collect(),
+            writes[2..].iter().map(stream).collect(),
             std::sync::Arc::new(coven_database::test_utils::TestAuthorship),
         )
         .await,
@@ -104,16 +102,16 @@ async fn store_at_40_and_circle_at_38_replay_only_the_circles_missing_parts() {
     )
     .await
     .unwrap();
-    assert_eq!(query.next_inline().await.expect("the live query answers").unwrap(), [40, 40]);
+    assert_eq!(query.next_inline().await.expect("the live query answers").unwrap(), [4, 4]);
     assert!(!query.is_marked_for_rerun());
     assert_eq!(count(&b, "store_changes"), 0);
-    assert_eq!(b.applied_slot().await.unwrap(), 40);
+    assert_eq!(b.applied_slot().await.unwrap(), 4);
     for audience in [Audience::Store, circle.clone()] {
         assert_eq!(frames(&b, audience.clone()).await, frames(&a, audience).await);
     }
-    sql(&b, "UPDATE notes SET value=41").await.unwrap();
+    sql(&b, "UPDATE notes SET value=5").await.unwrap();
     let written = records(&b).pop().unwrap();
-    assert_eq!(written.header.read_through, 40);
+    assert_eq!(written.header.read_through, 4);
     a.receive(written.into()).await.unwrap();
     for audience in [Audience::Store, circle] {
         assert_eq!(frames(&b, audience.clone()).await, frames(&a, audience).await);

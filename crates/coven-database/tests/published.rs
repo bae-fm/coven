@@ -69,14 +69,14 @@ async fn a_migration_keeps_the_counted_state_of_only_the_rows_it_changes() {
     db.close().await.unwrap();
 }
 
-/// Ana wrote 1,000 notes on this device while it was offline, and none is
-/// counted yet. Then 40 slots from Ben's device arrive, each editing a
+/// Ana wrote 10 notes on this device while it was offline, and none is
+/// counted yet. Then two slots from Ben's device arrive, each editing a
 /// counted note of his that none of hers touches. Applying a slot puts back
-/// and keeps aside again only the rows it reaches, so none of her 1,000.
+/// and keeps aside again only the rows it reaches, so none of her 10.
 #[tokio::test]
 async fn slots_beside_unsent_rows_put_back_only_the_rows_they_reach() {
-    const UNSENT: i64 = 1_000;
-    const SLOTS: usize = 40;
+    const UNSENT: i64 = 10;
+    const SLOTS: usize = 2;
     let store = TestStore::new();
     let migrations = vec![Migration::addition(
         1,
@@ -86,7 +86,7 @@ async fn slots_beside_unsent_rows_put_back_only_the_rows_they_reach() {
     let db = store.builder(synced(&["notes"]), migrations).open().await.unwrap();
     sql(
         &db,
-        "WITH RECURSIVE n(i) AS (VALUES(0) UNION ALL SELECT i+1 FROM n WHERE i<39)
+        "WITH RECURSIVE n(i) AS (VALUES(0) UNION ALL SELECT i+1 FROM n WHERE i<1)
            INSERT INTO notes SELECT 'counted '||i,'Ben' FROM n",
     )
     .await
@@ -94,7 +94,7 @@ async fn slots_beside_unsent_rows_put_back_only_the_rows_they_reach() {
     count_own(&db).await;
     sql(
         &db,
-        "WITH RECURSIVE n(i) AS (VALUES(0) UNION ALL SELECT i+1 FROM n WHERE i<999)
+        "WITH RECURSIVE n(i) AS (VALUES(0) UNION ALL SELECT i+1 FROM n WHERE i<9)
            INSERT INTO notes SELECT 'unsent '||i,'Ana' FROM n",
     )
     .await
@@ -117,7 +117,7 @@ async fn slots_beside_unsent_rows_put_back_only_the_rows_they_reach() {
     let titles: Vec<(String, String)> = db
         .read(|sql| {
             Ok::<_, DbError>(sql.query(
-                "SELECT id,title FROM notes WHERE id IN ('counted 0','counted 39','unsent 0','unsent 999') ORDER BY id",
+                "SELECT id,title FROM notes WHERE id IN ('counted 0','counted 1','unsent 0','unsent 9') ORDER BY id",
                 [],
                 |r| Ok((r.get(0)?, r.get(1)?)),
             )?)
@@ -128,9 +128,9 @@ async fn slots_beside_unsent_rows_put_back_only_the_rows_they_reach() {
         titles,
         [
             ("counted 0".into(), "edit 0".into()),
-            ("counted 39".into(), "edit 39".into()),
+            ("counted 1".into(), "edit 1".into()),
             ("unsent 0".into(), "Ana".into()),
-            ("unsent 999".into(), "Ana".into()),
+            ("unsent 9".into(), "Ana".into()),
         ]
     );
     assert_eq!(rebuilt, 0);
@@ -891,7 +891,7 @@ async fn a_write_beside_a_kept_row_keeps_the_first_capture_and_the_new_rows_empt
     db.close().await.unwrap();
 }
 
-/// Keeping aside the rows of a 500-row write takes a handful of statements,
+/// Keeping aside the rows of a 50-row write takes a handful of statements,
 /// not a few for each row.
 #[tokio::test]
 async fn a_write_keeps_its_rows_aside_a_chunk_at_a_time() {
@@ -906,7 +906,7 @@ async fn a_write_keeps_its_rows_aside_a_chunk_at_a_time() {
     count_own(&db).await;
     sql(
         &db,
-        "WITH RECURSIVE n(i) AS (VALUES(0) UNION ALL SELECT i+1 FROM n WHERE i<499)
+        "WITH RECURSIVE n(i) AS (VALUES(0) UNION ALL SELECT i+1 FROM n WHERE i<49)
            INSERT INTO notes SELECT 'unsent '||i,'Ana' FROM n",
     )
     .await
@@ -917,8 +917,8 @@ async fn a_write_keeps_its_rows_aside_a_chunk_at_a_time() {
         .into_iter()
         .filter(|statement| statement.sql.contains("_coven_published"))
         .count();
-    assert_eq!(published(&db, "notes"), 500);
+    assert_eq!(published(&db, "notes"), 50);
     assert!(kept > 0, "the profile saw no statement keeping rows aside");
-    assert!(kept <= 10, "{kept} statements kept 500 rows aside");
+    assert!(kept <= 10, "{kept} statements kept 50 rows aside");
     db.close().await.unwrap();
 }

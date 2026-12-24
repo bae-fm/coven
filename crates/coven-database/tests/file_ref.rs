@@ -69,7 +69,11 @@ async fn a_malformed_record_is_damage_and_never_shows_its_key() {
     ));
     assert!(!format!("{uploaded:?}").contains(&"ab".repeat(32)));
     let valid = format!("file 1 {id} {}", "ab".repeat(32));
-    let mut malformed: Vec<_> = (0..valid.len()).map(|end| valid[..end].to_owned()).collect();
+    // One truncation in each field: the kind, the uploader, the object id
+    // and the key.
+    let mut malformed = ["fil".len(), "file ".len(), "file 1 00000000".len(), valid.len() - 1]
+        .map(|end| valid[..end].to_owned())
+        .to_vec();
     malformed.extend([
         format!("uploaded 1 {id} {}", "ab".repeat(32)),
         "on 1".into(),

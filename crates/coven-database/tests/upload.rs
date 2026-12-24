@@ -14,7 +14,7 @@ async fn a_landed_claim_gives_back_free_pages_past_four_mebibytes() {
     let db = store.schema(notes(), NOTES).await.unwrap();
     sql(
         &db,
-        "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 48)
+        "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 20)
          INSERT INTO notes SELECT i, 'title', zeroblob(262144) FROM n",
     )
     .await
