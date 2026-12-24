@@ -1979,6 +1979,11 @@ joining, missing keys and uploads, share one schedule of delays: 1, 2, 4, …, 2
 seconds, then 300.
 Unrelated commits and finished passes don't reset the delay.
 
+A pass or a connection attempt that storage refuses for want of space retries on
+this schedule, and so does one that stops on another failure that clears by
+itself, so sync goes on once the person frees space. An operation the app
+started is the exception: its call returns the failure, and the app calls again.
+
 - **Deadlines survive restarts.** Before waiting, coven saves with the work the
   wall-clock deadline T and the full wait W. It measures the delay with a clock
   that wall-clock changes don't move. Once saved, it waits
@@ -10607,7 +10612,8 @@ The state is one of, in the order an app lists them:
 - **No access to storage:** signed in, but the account isn't allowed
   (`PermissionDenied`, `AccessNotGranted`).
 - **Storage full** (`QuotaExceeded`), **storage folder missing**
-  (`ContainerNotFound`) and **clock wrong** (`ClockSkew`).
+  (`ContainerNotFound`) and **clock wrong** (`ClockSkew`). Coven retries full
+  storage by itself (§6.7), so sync goes on once the person frees space.
 - **Update needed:** a slot, a write or a stored object needs a newer app or
   coven.
 - **Removed:** this device isn't in the store, and won't be again. It says

@@ -284,6 +284,11 @@ fn storage_pending_retry_distinguishes_transient_failures_from_app_actions() {
                 StorageFailure::RateLimited,
                 StorageFailure::NotFound,
                 StorageFailure::SessionExpired,
+                StorageFailure::Corrupted,
+                StorageFailure::CatchUpRequired,
+                StorageFailure::QuotaExceeded,
+                StorageFailure::File,
+                StorageFailure::Bug,
             ],
         ),
         (
@@ -298,7 +303,6 @@ fn storage_pending_retry_distinguishes_transient_failures_from_app_actions() {
                 StorageFailure::AlreadyExists,
                 StorageFailure::ContainerNotFound,
                 StorageFailure::RegionMismatch,
-                StorageFailure::QuotaExceeded,
                 StorageFailure::InvalidConfiguration,
                 StorageFailure::Refused,
                 StorageFailure::Protocol,
@@ -312,7 +316,6 @@ fn storage_pending_retry_distinguishes_transient_failures_from_app_actions() {
                 StorageFailure::InvalidPart,
                 StorageFailure::SingleRequestTooLarge { size: 2, limit: 1 },
                 StorageFailure::Encoding,
-                StorageFailure::File,
                 StorageFailure::MemberKeysMissing,
             ],
         ),
@@ -328,6 +331,26 @@ fn storage_pending_retry_distinguishes_transient_failures_from_app_actions() {
                 "{failure:?}"
             );
         }
+    }
+}
+
+/// An operation the app started returns its failure to the app's call, so
+/// the app calls again, even for a failure that clears by itself.
+#[test]
+fn an_app_operation_waits_for_the_app_after_a_storage_failure() {
+    let subject =
+        PendingSubject::Operation { id: OperationId(3), kind: OperationKind::CreateCircle };
+    for failure in [
+        StorageFailure::QuotaExceeded,
+        StorageFailure::File,
+        StorageFailure::CatchUpRequired,
+        StorageFailure::Bug,
+    ] {
+        let record = PendingRecord::new(
+            subject.clone(),
+            PendingReason::Storage { provider: CloudProvider::S3, failure, answered: true },
+        );
+        assert_eq!(record.retry(), Retry::AppAction, "{failure:?}");
     }
 }
 

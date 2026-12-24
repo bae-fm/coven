@@ -6726,11 +6726,12 @@ impl PendingRecord {
 
     /// Automatic: retryable reads, keys, snapshots, provider work and
     /// unfinished operation/undo work, subject to shared backoff.
-    /// Storage Network/Conflict/RateLimited/NotFound/SessionExpired retry
-    /// automatically. So do local database, disk or custody failures, such
-    /// as a locked keychain, except in an operation the app started: its call
-    /// returns them and the app calls again (§19.1). Uploads and coven-owned
-    /// operations also retry storage QuotaExceeded/File.
+    /// A failure that clears by itself, of storage or of the local database,
+    /// disk or key custody, such as full storage or a locked keychain,
+    /// retries automatically. An operation the app started is the exception:
+    /// its call returns the failure and the app calls again (§19.1), except
+    /// for storage Network/Corrupted/Conflict/RateLimited/NotFound/
+    /// SessionExpired, which retry automatically there too.
     /// AfterUpdate: refused immutable objects, which every build of coven
     /// other than the one that refused them rechecks once, and unsupported
     /// formats/schema, retried once coven or the app supports them (§19.1).

@@ -415,9 +415,9 @@ impl PendingRecord {
             }
             // An operation the app started returned this failure to the
             // app's call, and the app calls again. Nobody calls again for
-            // work coven drives itself, such as the pass: a local failure
-            // that clears by itself retries under the shared backoff.
-            (subject, reason @ PendingReason::Failed(_))
+            // work coven drives itself, such as the pass: a failure that
+            // clears by itself retries under the shared backoff.
+            (subject, reason @ (PendingReason::Failed(_) | PendingReason::Storage { .. }))
                 if !matches!(subject, PendingSubject::Operation { .. })
                     && reason.clears() == Some(Clears::ByItself) =>
             {
@@ -446,8 +446,9 @@ pub(crate) fn offline(failure: StorageFailure, answered: bool) -> bool {
     failure == StorageFailure::Network && !answered
 }
 
-/// Storage failures that subjects other than files and coven's own
-/// operations retry automatically (E5).
+/// Storage failures that an operation the app started retries automatically
+/// (E5). Its call returns any other failure, one that clears by itself
+/// included, and the app calls again.
 pub(crate) fn automatic_storage(failure: StorageFailure) -> bool {
     matches!(
         failure,

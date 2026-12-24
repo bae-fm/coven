@@ -411,6 +411,29 @@ async fn a_refused_rotation_is_reported_until_it_retries_itself() {
     network.close().await;
 }
 
+/// A pass that storage refuses for want of space retries under the backoff,
+/// so sync goes on once there is space, with no app call (§6.7).
+#[tokio::test]
+async fn a_pass_refused_for_want_of_space_retries_itself() {
+    let network = Network::new(1).await;
+    let owner = &network.devices[0];
+    let slot = coven_storage::ObjectPath::slot(
+        owner.store,
+        (owner.handle.applied_slot().await + 1).try_into().unwrap(),
+    );
+    let mut faults = Faults::none();
+    faults.create_failures.insert(slot, (StorageFailure::QuotaExceeded, 507));
+    owner.storage.set_faults(faults).await;
+    let mut last = owner.handle.test_last_pass();
+    insert(&owner.handle, "written while full").await;
+    last.wait_for(|last| storage_failure(last) == Some(StorageFailure::QuotaExceeded)).await;
+    owner.storage.set_faults(Faults::none()).await;
+    // The first retry waits a second.
+    network.clock.set(network.clock.now() + Duration::from_secs(1));
+    last.wait_for(|last| *last == Some(LastPass::Synced)).await;
+    network.close().await;
+}
+
 /// A rotation the provider refuses outright never clears: sync stops, the
 /// last pass stays `Failed` with its record, the state shows it failed, and
 /// no later pass runs (E5).
