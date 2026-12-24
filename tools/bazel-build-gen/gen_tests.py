@@ -460,6 +460,48 @@ class UntestedTargetTest(unittest.TestCase):
                 self.assertIn("`test = false` for the target `member`", run.stderr)
 
 
+class CargoCallsTest(unittest.TestCase):
+    """What one run starts, for a workspace whose configurations `dev` and
+    `again` are the same cargo command."""
+
+    @classmethod
+    def setUpClass(cls):
+        with tempfile.TemporaryDirectory() as temporary:
+            directory = Path(temporary)
+            workspace = directory / "workspace"
+            write_crate(workspace / "member", "member", "")
+            (workspace / "Cargo.toml").write_text('[workspace]\nmembers = ["member"]\nresolver = "2"\n')
+            (workspace / "bazel").mkdir()
+            (workspace / "bazel/build_gen_config.py").write_text(
+                'CONFIGS = [\n'
+                '    Config("dev", [HOST], ["--workspace"], universe_folder="bazel/dev-crates"),\n'
+                '    Config("again", [HOST], ["--workspace"]),\n'
+                f'    Config("linux", ["{LINUX}"], ["--workspace"]),\n'
+                f'    Config("phone", ["{LINUX}"], ["--workspace"], cfgs=["phone"]),\n'
+                ']\n'
+                'PACKAGE_LIST = False\n'
+            )
+            env = dict(os.environ, CARGO_HOME=str(directory / "cargo-home"), RUSTC_WRAPPER="")
+            subprocess.run(
+                [CARGO, "generate-lockfile", "--offline"], cwd=workspace, env=dict(env, RUSTC=RUSTC), check=True
+            )
+            for name, program in (("CARGO", CARGO), ("RUSTC", RUSTC)):
+                logged = directory / name
+                logged.write_text(f'#!/bin/sh\necho "$RUSTFLAGS $*" >> "{logged}.log"\nexec "{program}" "$@"\n')
+                logged.chmod(0o755)
+                env[name] = str(logged)
+            subprocess.run([sys.executable, str(GENERATOR), "--root", str(workspace)], env=env, check=True)
+            cls.cargo = (directory / "CARGO.log").read_text().splitlines()
+            cls.rustc = (directory / "RUSTC.log").read_text().splitlines()
+
+    def test_configurations_with_one_cargo_command_ask_cargo_once(self):
+        trees = [call for call in self.cargo if " tree " in call]
+        self.assertEqual(len(trees), 3, trees)
+
+    def test_cargo_asks_rustc_nothing_twice(self):
+        self.assertEqual(sorted(self.rustc), sorted(set(self.rustc)))
+
+
 if __name__ == "__main__":
     CARGO, RUSTC = (str(Path(path).absolute()) for path in sys.argv[1:3])
     unittest.main(argv=sys.argv[:1] + sys.argv[3:])

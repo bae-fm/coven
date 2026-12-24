@@ -86,6 +86,7 @@ import sys
 import tempfile
 import tomllib
 from dataclasses import dataclass, field
+from functools import cache
 from pathlib import Path
 
 HOST = "aarch64-apple-darwin"
@@ -254,7 +255,15 @@ if FEATURE_OFF is None:
     sys.exit(f"{CONFIG_FILE}: FEATURE_OFF_CONFIG {S.FEATURE_OFF_CONFIG} names no configuration that builds tests")
 
 
-def run(args, env=None):
+# cargo keeps what rustc tells it (its version, each triple's cfg) in the target
+# folder, where the run's next command finds it. With an empty RUSTC_WRAPPER
+# cargo keeps nothing, so the wrapper is `env`, which runs rustc as it is: the
+# generator compiles nothing, so it needs no workspace's compile cache.
+CARGO_TARGET = tempfile.TemporaryDirectory()
+CARGO_ENV = os.environ | {"CARGO_TARGET_DIR": CARGO_TARGET.name, "RUSTC_WRAPPER": "/usr/bin/env"}
+
+
+def run(args, env=CARGO_ENV):
     result = subprocess.run(
         args, cwd=ROOT, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True
     )
@@ -264,23 +273,23 @@ def run(args, env=None):
 
 
 # --- cfg expressions -----------------------------------------------------------
-_CFG_CACHE = {}
-
-
-def triple_cfg(triple, extra):
+@cache
+def rustc_cfg(triple):
     """The cfg names and key/value pairs rustc sets for a triple."""
-    key = (triple, tuple(extra))
-    if key in _CFG_CACHE:
-        return _CFG_CACHE[key]
-    names, pairs = set(extra), set()
+    names, pairs = set(), set()
     for line in run([RUSTC, "--print", "cfg", "--target", triple]).splitlines():
         if "=" in line:
             k, value = line.split("=", 1)
             pairs.add((k, value.strip('"')))
         else:
             names.add(line)
-    _CFG_CACHE[key] = (names, pairs)
     return names, pairs
+
+
+def triple_cfg(triple, extra):
+    """The cfg names, with `extra`, and key/value pairs of a triple."""
+    names, pairs = rustc_cfg(triple)
+    return names | set(extra), pairs
 
 
 def eval_cfg(expr, triple, cfg):
@@ -369,17 +378,25 @@ class Resolution:
 
 
 def resolve(config, triple):
-    env = dict(os.environ)
-    if config.cfgs:
-        env["RUSTFLAGS"] = " ".join(f"--cfg {c}" for c in config.cfgs)
+    """What cargo builds for a configuration on a triple."""
+    return resolve_command(triple, config.edges, tuple(config.selection), tuple(config.cfgs))
+
+
+@cache
+def resolve_command(triple, dependency_kinds, selection, cfgs):
+    """What one cargo command builds. Several configurations may be the same
+    command on a triple. Each command names one triple: given several, cargo
+    turns on in a crate the features that any of them does."""
+    env = dict(CARGO_ENV)
+    if cfgs:
+        env["RUSTFLAGS"] = " ".join(f"--cfg {c}" for c in cfgs)
     out = run(
-        [CARGO, "tree", "--offline", "--locked", "--target", triple, "-e", config.edges]
-        + config.selection
+        [CARGO, "tree", "--offline", "--locked", "--target", triple, "-e", dependency_kinds, *selection]
         + ["--prefix", "depth", "--format", "|{p}|{f}|", "--charset", "ascii"],
         env=env,
     )
     host_cfg = triple_cfg(HOST, [])
-    target_cfg = triple_cfg(triple, config.cfgs)
+    target_cfg = triple_cfg(triple, cfgs)
     units, edges = {}, {}
     # (package id, built for the host) of the line at each depth.
     stack = []
