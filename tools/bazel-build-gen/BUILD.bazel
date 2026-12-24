@@ -80,9 +80,8 @@ generator_sources(
 )
 
 # The check that the generated Bazel files are the ones gen.py writes from the
-# Cargo manifests. cargo reads the crates' sources from the registry of the
-# machine's cargo home (--offline), which Bazel cannot hash, so the test runs on
-# this machine.
+# Cargo manifests. cargo reads the third-party crates' manifests from the
+# sources that Cargo.lock names (MODULE.bazel), and no cargo home.
 mac_sh_test(
     name = "bazel_files",
     srcs = ["//bazel:run.sh"],
@@ -91,6 +90,8 @@ mac_sh_test(
         "--check",
         # The runfiles are no git checkout.
         "--no-git",
+        "--cargo-sources",
+        "$(rootpath @coven_cargo_sources//:config.toml)",
         "--rust-facts",
         package_name() + "/sources",
     ],
@@ -105,6 +106,8 @@ mac_sh_test(
         "//bazel:crates.MODULE.bazel",
         "//bazel:packages.bzl",
         "//bazel/crates:Cargo.lock",
+        "@coven_cargo_sources//:config.toml",
+        "@coven_cargo_sources//:files",
         CARGO,
         RUSTC,
         MAC_RUST + ":rustc_lib",
@@ -113,10 +116,6 @@ mac_sh_test(
         "CARGO": "$(rootpath %s)" % CARGO,
         "RUSTC": "$(rootpath %s)" % RUSTC,
     },
-    env_inherit = ["HOME"],
     size = "small",
-    tags = [
-        "check",
-        "local",
-    ],
+    tags = ["check"],
 )

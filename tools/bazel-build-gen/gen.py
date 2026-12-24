@@ -805,7 +805,9 @@ def universe_lock(manifest_text):
         folder = Path(folder)
         (folder / "Cargo.toml").write_text(manifest_text)
         (folder / "lib.rs").write_text("")
-        shutil.copy(ROOT / "Cargo.lock", folder / "Cargo.lock")
+        # The contents alone: cargo rewrites the copy, and the workspace's lock
+        # may be read-only, as a build service's inputs are.
+        shutil.copyfile(ROOT / "Cargo.lock", folder / "Cargo.lock")
         run([CARGO, "metadata", "--format-version", "1", "--offline", "--manifest-path", str(folder / "Cargo.toml")])
         lock = (folder / "Cargo.lock").read_text()
     # Each crate of the universe is one of the workspace's, at the same

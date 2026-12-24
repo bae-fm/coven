@@ -50,9 +50,3 @@ build:box --platforms=//bazel/platforms:linux_x86_64
 build:box --//bazel/config:bridge=linux_x86_64
 build:box --//bazel/config:rust_exec=linux
 build:box --extra_execution_platforms=//bazel/platforms:linux_x86_64
-
-# A test tagged `local`, such as //tools/bazel-build-gen:bazel_files, runs on
-# the Mac that runs Bazel: a spawn takes the first strategy that can run it, and
-# this is no fallback for a spawn that NativeLink fails. Each other test runs on
-# NativeLink.
-test --strategy=TestRunner=remote,local

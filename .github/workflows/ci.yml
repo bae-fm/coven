@@ -73,8 +73,7 @@ jobs:
               coven-bazel test --test_tag_filters=-check --keep_going //spec/proofs/... //crates/sqlive/proofs/...
           # Clippy, the tests, each crate's build without test code, which
           # Bazel builds for the Mac alone (bazel/mac.bzl), and the check of the
-          # generated Bazel files, whose cargo reads the crates' sources from the
-          # Mac's cargo home: `cargo fetch` puts them there, and builds nothing.
+          # generated Bazel files.
           - name: macOS
             cache: macos
             runner: xcode-27
@@ -83,7 +82,6 @@ jobs:
                 -- //... -//spec/proofs/... -//crates/sqlive/proofs/...
               coven-bazel test --test_tag_filters=-check --build_tests_only --keep_going \
                 -- //... -//spec/proofs/... -//crates/sqlive/proofs/...
-              cargo fetch --locked || failed=1
               coven-bazel test --config=check --test_tag_filters=mac-build --build_tests_only --keep_going \
                 -- //... -//spec/proofs/... -//crates/sqlive/proofs/...
           # Clippy for Android on arm64, with every feature, and then with

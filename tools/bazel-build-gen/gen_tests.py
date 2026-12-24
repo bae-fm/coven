@@ -100,6 +100,8 @@ class CargoSourcesTest(unittest.TestCase):
             f'\n[[package]]\nname = "shared"\nversion = "0.2.0"\nsource = "{self.SOURCE}"\n'
             'dependencies = [\n "plain",\n]\n'
         )
+        # A build service gives a test its inputs read-only.
+        (self.workspace / "Cargo.lock").chmod(0o444)
         (self.workspace / "bazel").mkdir()
         (self.workspace / "bazel/build_gen_config.py").write_text(
             'CONFIGS = [Config("dev", [HOST], ["--workspace"], universe_folder="bazel/dev-crates")]\n'

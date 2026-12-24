@@ -31,6 +31,9 @@ python.toolchain(
     is_default = True,
     python_version = "3.13",
 )
+# The interpreter of the machine that runs Bazel, for the repository rules of
+# tools/bazel-build-gen/cargo_sources.bzl.
+use_repo(python, "python_3_13_host")
 
 # The Xcode cc toolchain: cc-built dependencies and rustc's linker go through
 # it, against the SDK of the Xcode xcode-select names.
@@ -338,6 +341,15 @@ register_toolchains(
 # Every third-party crate, from Cargo.lock (tools/bazel-build-gen writes the
 # call).
 include("//bazel:crates.MODULE.bazel")
+
+# The manifests of the third-party crates that Cargo.lock names, which the check
+# of the generated Bazel files reads (tools/bazel-build-gen:bazel_files).
+cargo_sources = use_extension("//tools/bazel-build-gen:cargo_sources.bzl", "cargo_sources", dev_dependency = True)
+cargo_sources.lock(
+    name = "coven_cargo_sources",
+    lockfile = "//:Cargo.lock",
+)
+use_repo(cargo_sources, "coven_cargo_sources")
 
 # The annotations of the third-party crates of bazel/crates.MODULE.bazel's
 # universe: the typed lints' universe takes none.
