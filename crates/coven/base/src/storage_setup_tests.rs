@@ -661,6 +661,32 @@ async fn a_setup_whose_credentials_cant_be_deleted_fails_to_its_caller() {
     f.close().await;
 }
 
+/// Setup has started sync on the CloudKit container, but deleting its own
+/// credentials from the keychain fails. The connection stands, so a later
+/// change of the iCloud account makes a new one (§6.7).
+#[tokio::test]
+async fn a_setup_whose_cleanup_fails_follows_its_icloud_account() {
+    let f = StoreFixture::new_on_cloudkit().await;
+    let (reached, resume) = pause_at(&f, SetupStop::Finished);
+    let connections = f.connections.clone();
+    let setup = tokio::spawn(async move {
+        let progress = tokio::sync::watch::channel(None).0;
+        connections.setup_cloudkit("container", progress).await
+    });
+    reached.await.unwrap();
+    f.keychain().fail_next_operation();
+    resume.send(()).unwrap();
+    assert!(matches!(setup.await.unwrap(), Err(StorageSetupError::SecureStorage(_))));
+    f.synced().await;
+    let clients = f.connector().clients.lock().unwrap().len();
+
+    f.advance(std::time::Duration::from_secs(1));
+    f.storage().change_account();
+    f.synced_since(f.now()).await;
+    assert_eq!(f.connector().clients.lock().unwrap().len(), clients + 1);
+    f.close().await;
+}
+
 /// Ana taps Cancel while setup checks the provider. Setup undoes what it
 /// wrote and fails with `Cancelled`; `coven_operations` lists it cancelled,
 /// and nothing was created or kept.

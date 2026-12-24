@@ -316,8 +316,8 @@ impl StoreFixture {
         f
     }
 
-    /// A new store set up on in-memory CloudKit storage, its first pass ended.
-    pub async fn synced_on_cloudkit() -> Self {
+    /// A new store on in-memory CloudKit storage, not set up yet.
+    pub async fn new_on_cloudkit() -> Self {
         let clock = fixture_clock();
         let storage = Arc::new(
             MemoryStorage::builder()
@@ -327,7 +327,12 @@ impl StoreFixture {
                 .build()
                 .unwrap(),
         );
-        let f = ClosedStore::new(storage, clock).await.open().await;
+        ClosedStore::new(storage, clock).await.open().await
+    }
+
+    /// A new store set up on in-memory CloudKit storage, its first pass ended.
+    pub async fn synced_on_cloudkit() -> Self {
+        let f = Self::new_on_cloudkit().await;
         f.connections
             .setup_cloudkit("container", tokio::sync::watch::channel(None).0)
             .await

@@ -168,14 +168,12 @@ impl StorageConnections {
                 credentials,
                 sign_in,
                 false,
-                true,
+                Some(self),
                 progress,
             )
             .await
             .and_then(|claimed| claimed)
             .map_err(setup_error)?;
-        // Setup started sync on the connection it made (§11.6).
-        self.follow_account(&config);
         Ok(StorageSetup {
             connection: ConnectedStorage { storage: config, key_state: StoreKeyState::Available },
             restore_code,
@@ -230,7 +228,7 @@ impl StorageConnections {
             credentials,
             sign_in,
             true,
-            false,
+            None,
             &mut progress,
         )
         .await
@@ -240,8 +238,9 @@ impl StorageConnections {
     /// Past the point of no return: claim what creating the store or a
     /// changed access needs on the candidate's own connection, commit its
     /// store connection, end the
-    /// journal row with its outcome and install `sync`, starting its loop
-    /// when `start` (§11.6). A reconnect resumed after a crash catches up
+    /// journal row with its outcome and install `sync`. With `starting`, the
+    /// owner of this connection, start its loop and follow the location's
+    /// account (§11.6, §6.7). A reconnect resumed after a crash catches up
     /// first, when `catch_up`. A claim refused before it landed undoes
     /// setup: the inner error is that refusal, and the outer one any other
     /// failure, which may leave setup finishing.
@@ -259,7 +258,7 @@ impl StorageConnections {
         credentials: StorageCredentials,
         sign_in: Option<Arc<SessionSignIn>>,
         catch_up: bool,
-        start: bool,
+        starting: Option<&Arc<Self>>,
         progress: &mut ProgressReport<StorageSetupStep>,
     ) -> Result<Result<SecretText, SyncError>, SyncError> {
         let location = journal
@@ -323,7 +322,11 @@ impl StorageConnections {
         // The picker is done with: no new Dropbox folder is waited for.
         let folders_ended = self.dropbox.end().await;
         let released = self.close_live(live).await;
-        let started = self.activate(live, sync, start).await;
+        let started = self.activate(live, sync, starting.is_some()).await;
+        // Ahead of the cleanup's failures below, which leave the connection up.
+        if let Some(owner) = starting {
+            owner.follow_account(&committed);
+        }
         // Custody and provider are committed, and setup read the store to its
         // end. Worker failures now belong to the sync state; setup must
         // return the connection it published. A row that can't be written
