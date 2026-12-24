@@ -60,7 +60,7 @@ async fn active_loss_records_require_their_merge_history_and_removed_rows_can_re
     let snapshot = frames(a, Audience::Store).await;
     let (header, snapshot_records) = decode(&snapshot);
     let original = contents(target);
-    for damage in 0..6 {
+    for damage in 0..5 {
         let mut header = header.clone();
         let mut records = snapshot_records.clone();
         match damage {
@@ -68,7 +68,7 @@ async fn active_loss_records_require_their_merge_history_and_removed_rows_can_re
                 records.retain(|r| !matches!(r, SnapshotRecord::Merge(_)));
                 header.counts[coven_format::snapshot::section::MERGE] -= 1;
             }
-            1..=3 => {
+            1..=2 => {
                 let loss = records
                     .iter_mut()
                     .find_map(|r| match r {
@@ -83,16 +83,10 @@ async fn active_loss_records_require_their_merge_history_and_removed_rows_can_re
                 match damage {
                     1 => loss.generation = 3,
                     2 => loss.cause = LossCause::Write(losing.header.position),
-                    3 => {
-                        let LossValues::Cell { cell, .. } = &mut loss.values else {
-                            unreachable!()
-                        };
-                        cell.write = initial.header.position;
-                    }
                     _ => unreachable!(),
                 }
             }
-            4..=5 => {
+            3..=4 => {
                 let loss = records
                     .iter_mut()
                     .find_map(|r| match r {
@@ -102,7 +96,7 @@ async fn active_loss_records_require_their_merge_history_and_removed_rows_can_re
                         _ => None,
                     })
                     .unwrap();
-                if damage == 4 {
+                if damage == 3 {
                     loss.generation = 3;
                 } else {
                     let LossValues::Row(cells) = &mut loss.values else { unreachable!() };

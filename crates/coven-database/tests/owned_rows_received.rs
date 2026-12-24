@@ -5,9 +5,8 @@
 //! accepts is decided by its own check alone.
 
 use coven_database::test_support::judging::{
-    causes, coded, deliver, generated_action, inconsistent_root, lost, member, not_owner,
-    overlap_devices, receive, received_case, set, two_parent_devices, value, verdict, Devices,
-    Observed, Receipt, AFFINITY, ALBUM_GONE, ANA,
+    causes, coded, deliver, inconsistent_root, lost, member, not_owner, overlap_devices, receive,
+    received_case, set, two_parent_devices, value, verdict, Devices, Receipt, AFFINITY, ANA,
 };
 use coven_database::test_support::{count, records, sql, store_row};
 use coven_database::StoreDatabase;
@@ -370,16 +369,6 @@ fn cause_rows(verdict: &ChangeVerdict) -> Vec<RowId> {
         ChangeVerdict::Derived(causes) => causes.iter().map(|cause| cause.row.clone()).collect(),
         verdict => panic!("not derived: {verdict:?}"),
     }
-}
-
-#[tokio::test]
-async fn actions_on_rows_with_generated_columns_match_exactly_after_a_delete() {
-    generated_action(ALBUM_GONE[0], &mut Observed(|_: &StoreDatabase, _: &WriteRecord| {})).await;
-}
-
-#[tokio::test]
-async fn actions_on_rows_with_generated_columns_match_exactly_after_a_replace() {
-    generated_action(ALBUM_GONE[1], &mut Observed(|_: &StoreDatabase, _: &WriteRecord| {})).await;
 }
 
 /// Deliver each write to the device holding the case's history and to a

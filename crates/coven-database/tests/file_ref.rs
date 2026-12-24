@@ -30,6 +30,7 @@ async fn a_reference_reads_the_files_record_by_its_id() {
     // The same bytes again are a new file, with a new id.
     let again = stage(&db, b"old".to_vec(), false).await.unwrap();
     assert_ne!(again, file);
+    assert_eq!(db.file_ref(again).await.unwrap().size(), 3);
     assert!(matches!(
         db.file_ref(file).await,
         Err(DbError::FileAbsent { file: absent }) if absent == file

@@ -227,26 +227,6 @@ async fn originals_are_checked_while_prepared_and_never_under_the_writer() {
     db.close().await.unwrap();
 }
 
-/// Preparing a user's original reports the bytes read so far, rising to its
-/// size, which is what the prepared file records (E3).
-#[tokio::test]
-async fn preparing_a_users_file_reports_the_bytes_read_so_far() {
-    let original = tempfile::NamedTempFile::new().unwrap();
-    let size = 3 * 1024 * 1024 + 17;
-    std::fs::write(original.path(), vec![7; size]).unwrap();
-    let reported = std::sync::Mutex::new(Vec::new());
-    let prepared = prepare_user_file(original.path(), &lease().await, |read| {
-        reported.lock().unwrap().push(read)
-    })
-    .await
-    .unwrap();
-    let reported = reported.into_inner().unwrap();
-    assert!(reported.len() > 1, "{reported:?}");
-    assert!(reported.windows(2).all(|pair| pair[0] < pair[1]), "{reported:?}");
-    assert_eq!(reported.last(), Some(&(size as u64)));
-    assert_eq!(prepared.size(), size as u64);
-}
-
 /// Deleting a user file's last reference forgets its original, which it
 /// never touches.
 #[tokio::test]
@@ -650,19 +630,6 @@ async fn constraint_removal_keeps_the_file_until_the_row_is_restored() {
     assert!(has_record(&a, file));
     a.close().await.unwrap();
     b.close().await.unwrap();
-}
-
-/// A staged file's size is its bytes'; app rows hold no size of their own.
-#[tokio::test]
-async fn staged_bytes_supply_the_files_size() {
-    let store = TestStore::new();
-    let db = open(&store, Provenance::AppProvided).await;
-    for (insert, bytes) in [(true, b"original".to_vec()), (false, b"replacement".to_vec())] {
-        let size = bytes.len() as u64;
-        let file = stage(&db, bytes, insert).await.unwrap();
-        assert_eq!(db.file_ref(file).await.unwrap().size(), size);
-    }
-    db.close().await.unwrap();
 }
 
 /// A shared trigger that removes the row naming a staged file leaves the

@@ -239,7 +239,8 @@ async fn an_original_staged_on_this_device_only_is_read_from_disk() {
 }
 
 /// Staging an original on this device only reads it whole once, as staging
-/// for the cloud does, reporting the bytes read as it goes. Its content hash
+/// for the cloud does, reporting the bytes read as it goes, rising to the
+/// size the prepared file records (E3). Its content hash
 /// and the hash of each 64 KiB chunk come from that read and stay on this
 /// device with the original, for a later move to check against. The file's
 /// record still has no hash: it names no stored bytes (§17.3).
@@ -260,8 +261,10 @@ async fn staging_an_original_on_this_device_only_records_its_hashes() {
     .await
     .unwrap();
     let read = read.into_inner().unwrap();
+    assert!(read.len() > 1, "{read:?}");
     assert!(read.windows(2).all(|pair| pair[0] < pair[1]), "{read:?}");
     assert_eq!(read.last(), Some(&(bytes.len() as u64)));
+    assert_eq!(prepared.size(), bytes.len() as u64);
     let file = original_row(&db, prepared, coven_database_base::Place::DeviceOnly).await;
     let hash = |bytes: &[u8]| {
         let mut hasher = coven_crypto::ContentHasher::new();

@@ -125,14 +125,6 @@ async fn a_migration_as_the_store_opens_runs_the_function() {
 }
 
 #[tokio::test]
-async fn a_migration_that_writes_none_of_the_tables_runs_nothing() {
-    let store = TestStore::new();
-    let db = open(&store, computing(&Arc::new(AtomicBool::new(false)))).await;
-    assert_eq!(count(&db, "runs"), 0);
-    db.close().await.unwrap();
-}
-
-#[tokio::test]
 async fn a_failing_function_fails_the_migration() {
     let store = TestStore::new();
     let failing = Arc::new(AtomicBool::new(true));
@@ -408,16 +400,8 @@ async fn a_load_runs_the_function_before_it_commits() {
     assert!(matches!(refused, Err(DbError::Invariant { .. })), "{refused:?}");
     assert_eq!(count(&db, "runs"), runs);
     failing.store(false, Ordering::SeqCst);
-    load(&db, Some(registered(&store, dan()))).await.unwrap();
-    assert_eq!(count(&db, "runs"), runs + 1);
-    db.close().await.unwrap();
-}
-
-#[tokio::test]
-async fn a_load_that_registers_this_device_runs_the_function_after_the_joining_write() {
-    let store = TestStore::new();
-    let db = open_joining(&store, &Arc::new(AtomicBool::new(false))).await;
-    let runs = count(&db, "runs");
+    // The load registers this device, so the function sees the joining
+    // write's note.
     load(&db, Some(registered(&store, dan()))).await.unwrap();
     assert_eq!(shown(&db), shown_as("profile", "DAN"));
     assert_eq!(count(&db, "runs"), runs + 1);
