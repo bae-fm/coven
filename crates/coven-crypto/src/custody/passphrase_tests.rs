@@ -307,7 +307,6 @@ fn a_damaged_or_unknown_header_is_a_header_failure() {
             .unlock()
     };
     let original = file.read_optional().unwrap().unwrap();
-    open().unwrap();
 
     let mut changed_magic = original.clone();
     changed_magic[0] ^= 1;

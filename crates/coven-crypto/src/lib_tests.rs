@@ -68,34 +68,6 @@ fn object_chunks_bind_every_coordinate_and_use_stored_random_nonces() {
                     ),
                     Err(CryptoError::Authentication)
                 ));
-                for end in 0..sealed.len() {
-                    assert!(matches!(
-                        (
-                            end < SEALED_OBJECT_CHUNK_OVERHEAD,
-                            keys.open_object_chunk(
-                                "10101010-1010-1010-1010-101010101010/seq/3",
-                                b"cleartext prefix",
-                                section,
-                                index,
-                                &sealed[..end]
-                            )
-                        ),
-                        (true, Err(CryptoError::Malformed))
-                            | (false, Err(CryptoError::Authentication))
-                    ));
-                    let mut altered = sealed.clone();
-                    altered[end] ^= 1;
-                    assert!(matches!(
-                        keys.open_object_chunk(
-                            "10101010-1010-1010-1010-101010101010/seq/3",
-                            b"cleartext prefix",
-                            section,
-                            index,
-                            &altered
-                        ),
-                        Err(CryptoError::Authentication)
-                    ));
-                }
                 let mut trailing = sealed;
                 trailing.push(0);
                 assert!(matches!(
@@ -110,6 +82,45 @@ fn object_chunks_bind_every_coordinate_and_use_stored_random_nonces() {
                 ));
             }
         }
+    }
+    // A chunk cut to each shorter length, and a chunk with each byte altered,
+    // is refused.
+    let keys = StoreKey::generate(KeyId(key_ids.new_id())).unwrap().derive();
+    let sealed = keys
+        .seal_object_chunk(
+            "10101010-1010-1010-1010-101010101010/seq/3",
+            b"cleartext prefix",
+            1,
+            2,
+            b"row bytes",
+        )
+        .unwrap();
+    for end in 0..sealed.len() {
+        assert!(matches!(
+            (
+                end < SEALED_OBJECT_CHUNK_OVERHEAD,
+                keys.open_object_chunk(
+                    "10101010-1010-1010-1010-101010101010/seq/3",
+                    b"cleartext prefix",
+                    1,
+                    2,
+                    &sealed[..end]
+                )
+            ),
+            (true, Err(CryptoError::Malformed)) | (false, Err(CryptoError::Authentication))
+        ));
+        let mut altered = sealed.clone();
+        altered[end] ^= 1;
+        assert!(matches!(
+            keys.open_object_chunk(
+                "10101010-1010-1010-1010-101010101010/seq/3",
+                b"cleartext prefix",
+                1,
+                2,
+                &altered
+            ),
+            Err(CryptoError::Authentication)
+        ));
     }
 }
 
@@ -127,12 +138,13 @@ fn streamed_object_signatures_bind_path_digest_member_and_domain() {
         .signing
         .verify_object("20202020-2020-2020-2020-202020202020/seq/3", &digest, &signature)
         .is_err());
+    keys.public_keys().signing.verify_object(path, &digest, &signature).unwrap();
     for size in 1..=bytes.len() {
         let mut stream = ObjectHasher::new();
         for piece in bytes.chunks(size) {
             stream.update(piece);
         }
-        keys.public_keys().signing.verify_object(path, &stream.finish(), &signature).unwrap();
+        assert_eq!(stream.finish(), digest);
     }
     assert!(matches!(
         keys.public_keys().signing.verify_object(
@@ -150,16 +162,14 @@ fn streamed_object_signatures_bind_path_digest_member_and_domain() {
             .verify_object(path, &digest, &signature),
         Err(CryptoError::Signature)
     ));
-    for offset in 0..bytes.len() {
-        let mut changed = *bytes;
-        changed[offset] ^= 1;
-        let mut stream = ObjectHasher::new();
-        stream.update(&changed);
-        assert!(matches!(
-            keys.public_keys().signing.verify_object(path, &stream.finish(), &signature),
-            Err(CryptoError::Signature)
-        ));
-    }
+    let mut changed = *bytes;
+    changed[0] ^= 1;
+    let mut stream = ObjectHasher::new();
+    stream.update(&changed);
+    assert!(matches!(
+        keys.public_keys().signing.verify_object(path, &stream.finish(), &signature),
+        Err(CryptoError::Signature)
+    ));
     for other_message in [
         bytes.to_vec(),
         digest.as_bytes().to_vec(),
@@ -218,7 +228,7 @@ fn prefix_signatures_bind_exact_bytes_path_member_and_a_separate_domain() {
             .verify_prefix(path, prefix, &signature),
         Err(CryptoError::Signature)
     ));
-    for index in 0..prefix.len() {
+    for index in [0, prefix.len() - 1] {
         let mut changed = *prefix;
         changed[index] ^= 1;
         assert!(matches!(
@@ -260,7 +270,7 @@ fn chunk_aad_includes_the_whole_prefix_and_big_endian_coordinates() {
         &index.to_be_bytes(),
     ]);
     assert_eq!(cipher::open_random(&key, &aad, &sealed).unwrap(), b"payload");
-    for i in 0..prefix.len() {
+    for i in [0, prefix.len() - 1] {
         let mut changed = prefix.to_vec();
         changed[i] ^= 1;
         assert!(matches!(

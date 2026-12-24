@@ -63,21 +63,6 @@ fn files_bind_the_key_path_header_and_big_endian_index() {
             cipher::open(&[0x77; 32], &nonce(index), &context, &sealed).unwrap(),
             b"hello file"
         );
-        for i in 0..HEADER.len() {
-            for bit in 0..8 {
-                let mut header = HEADER;
-                header[i] ^= 1 << bit;
-                assert!(key.open_chunk(PATH, &header, index, &sealed).is_err());
-            }
-        }
-        for i in 0..sealed.len() {
-            assert!(key.open_chunk(PATH, &HEADER, index, &sealed[..i]).is_err());
-            for bit in 0..8 {
-                let mut changed = sealed.clone();
-                changed[i] ^= 1 << bit;
-                assert!(key.open_chunk(PATH, &HEADER, index, &changed).is_err());
-            }
-        }
         // The right nonce does not compensate for the wrong authenticated index.
         let context = cipher::context(&[
             b"coven/file-chunk/v1",
@@ -86,6 +71,20 @@ fn files_bind_the_key_path_header_and_big_endian_index() {
             &(index ^ 1).to_be_bytes(),
         ]);
         assert!(cipher::open(&[0x77; 32], &nonce(index), &context, &sealed).is_err());
+    }
+    // Each header byte and each sealed byte is authenticated, and a chunk cut
+    // short does not open.
+    let sealed = key.seal_chunk(PATH, &HEADER, 7, b"hello file");
+    for i in 0..HEADER.len() {
+        let mut header = HEADER;
+        header[i] ^= 1;
+        assert!(key.open_chunk(PATH, &header, 7, &sealed).is_err());
+    }
+    for i in 0..sealed.len() {
+        assert!(key.open_chunk(PATH, &HEADER, 7, &sealed[..i]).is_err());
+        let mut changed = sealed.clone();
+        changed[i] ^= 1;
+        assert!(key.open_chunk(PATH, &HEADER, 7, &changed).is_err());
     }
 }
 

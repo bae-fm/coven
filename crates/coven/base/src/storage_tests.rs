@@ -105,7 +105,7 @@ impl Custody<StoreKeyring> for PanicsForgetting {
 /// bug as `KeyError::Bug`, not as custody that is unavailable (E15).
 #[tokio::test]
 async fn a_panicking_key_forget_fails_with_its_bug() {
-    let closed = StoreFixture::new().await.close().await;
+    let closed = StoreFixture::closed().await;
     let keychain = Arc::new(StoreKeychain::new(closed.keychain.clone(), closed.id));
     let seeded = Custody::<StoreKeyring>::unlock(&KeyringCustody::new(keychain)).unwrap();
     let custody = Arc::new(PanicsForgetting(std::sync::Mutex::new(seeded)));
@@ -163,7 +163,7 @@ impl Custody<MemberIdentity> for CountedIdentity {
 /// starts (E5).
 #[tokio::test]
 async fn unlocking_reads_no_member_key_custody_and_starts_no_sync() {
-    let closed = StoreFixture::new().await.close().await;
+    let closed = StoreFixture::closed().await;
     let keychain = Arc::new(StoreKeychain::new(closed.keychain.clone(), closed.id));
     let identity = Arc::new(CountedIdentity {
         inner: KeyringCustody::new(keychain),
@@ -239,7 +239,7 @@ async fn a_storage_call_keeps_its_work_off_a_narrow_callers_stack() {
 #[tokio::test]
 async fn a_dropped_sign_in_leaves_the_call_lock_free() {
     let sign_in = SignIn::new().await;
-    let f = StoreFixture::new().await.close().await.sign_in(&sign_in).open().await;
+    let f = StoreFixture::closed().await.sign_in(&sign_in).open().await;
     let (reached, presenting) = tokio::sync::oneshot::channel();
     *sign_in.presenter.held.lock().await = Some(reached);
     let mut signing_in =

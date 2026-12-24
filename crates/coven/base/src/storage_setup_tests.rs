@@ -4,7 +4,7 @@
 
 use super::*;
 use crate::test_support::{fixture_clock, ClosedStore, StoreFixture};
-use coven_crypto::custody::{Custody, KeyringCustody, StoreKeychain};
+use coven_crypto::custody::{Custody, KeyringCustody, PersonEntries, StoreKeychain};
 use coven_crypto::SecretBytes;
 use coven_database::UndoCause;
 use coven_foundation::clock::{Clock, HANG_GUARD};
@@ -302,12 +302,12 @@ impl Custody<StoreKeyring> for RefusePersist {
 
 #[tokio::test]
 async fn setup_key_failure_restores_the_separate_saved_values() {
-    let f = StoreFixture::new().await;
+    let closed = StoreFixture::closed().await;
     let old_code = SecretBytes::new(b"previous saved code".to_vec());
     let old_key = SecretBytes::new(b"previous saved S3 key".to_vec());
-    f.person_entries().set_restore_code(&old_code).unwrap();
-    f.person_entries().set_s3_credentials(&old_key).unwrap();
-    let closed = f.close().await;
+    let saved = PersonEntries::new(closed.keychain.clone(), closed.id);
+    saved.set_restore_code(&old_code).unwrap();
+    saved.set_s3_credentials(&old_key).unwrap();
     let keychain = Arc::new(StoreKeychain::new(closed.keychain.clone(), closed.id));
     let seeded = Custody::<StoreKeyring>::unlock(&KeyringCustody::new(keychain)).unwrap();
     let f = closed

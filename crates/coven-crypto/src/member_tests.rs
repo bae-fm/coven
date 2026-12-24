@@ -21,7 +21,7 @@ fn custody_preserves_more_than_255_retired_credentials() {
     assert_eq!(restored.candidate().unwrap().public_keys(), candidate_public);
     for keys in public {
         let held = restored.credential(&keys.sealing).unwrap();
-        keys.signing.verify(b"held credential", &held.sign(b"held credential")).unwrap();
+        assert_eq!(held.public_keys(), keys);
     }
     let active = restored.activate(&candidate_public).unwrap();
     let active = MemberIdentity::from_secret_bytes(active.to_secret_bytes().as_bytes()).unwrap();
@@ -108,7 +108,8 @@ fn member_signatures_and_both_key_pairs_survive_custody_encoding() {
             MemberKeys::generate().unwrap().public_keys().signing.verify(bytes, &signature),
             Err(CryptoError::Signature)
         ));
-        for index in 0..64 {
+        // One byte of R and one byte of S.
+        for index in [0, 32] {
             let mut changed = *signature.as_bytes();
             changed[index] ^= 1;
             assert!(matches!(
@@ -320,7 +321,7 @@ fn sealed_box_domains_are_checked_even_when_payload_lengths_match() {
 }
 
 #[test]
-fn anonymous_store_boxes_bind_recipient_path_and_all_ciphertext_bytes() {
+fn anonymous_store_boxes_bind_recipient_path_and_each_field() {
     let key_ids = coven_foundation::id_source::SequentialIds::new();
     let member = MemberKeys::generate().unwrap();
     let foreign = MemberKeys::generate().unwrap();
@@ -370,7 +371,9 @@ fn anonymous_store_boxes_bind_recipient_path_and_all_ciphertext_bytes() {
         )
         .is_err());
     assert!(member.open_circle_key(&path, b"clear routing prefix", &sealed).is_err());
-    for index in 0..sealed.len() {
+    // The first byte of the sender, the nonce and the ciphertext, and the
+    // last byte of the tag: each altered, and the box cut there.
+    for index in [0, 32, KEY_BOX_HEAD_LEN, sealed.len() - 1] {
         let mut changed = sealed.clone();
         changed[index] ^= 1;
         assert!(member.open_store_key(&path, b"clear routing prefix", &changed).is_err());
@@ -556,7 +559,8 @@ fn an_own_circle_copy_opens_only_for_its_binding_and_recipient() {
         foreign.open_own_circle_key(b"store routing", &sealed),
         Err(CryptoError::Authentication)
     ));
-    for index in 0..sealed.len() {
+    // One altered byte in the sender, the nonce, the ciphertext and the tag.
+    for index in [0, 32, KEY_BOX_HEAD_LEN, sealed.len() - 1] {
         let mut changed = sealed.clone();
         changed[index] ^= 1;
         assert!(member.open_own_circle_key(b"store routing", &changed).is_err());

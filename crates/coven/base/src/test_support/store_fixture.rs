@@ -290,8 +290,8 @@ pub struct StoreFixture {
 }
 
 impl StoreFixture {
-    /// A new store on in-memory S3 storage, opened with no storage set up.
-    pub async fn new() -> Self {
+    /// A new store that will reach in-memory S3 storage, not opened yet.
+    pub async fn closed() -> ClosedStore {
         let clock = fixture_clock();
         let storage = Arc::new(
             MemoryStorage::builder()
@@ -300,7 +300,12 @@ impl StoreFixture {
                 .build()
                 .unwrap(),
         );
-        ClosedStore::new(storage, clock).await.open().await
+        ClosedStore::new(storage, clock).await
+    }
+
+    /// A new store on in-memory S3 storage, opened with no storage set up.
+    pub async fn new() -> Self {
+        Self::closed().await.open().await
     }
 
     /// A new store that will reach `storage`, opened with no storage set up.
