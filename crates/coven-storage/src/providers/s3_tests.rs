@@ -47,8 +47,6 @@ struct PendingUpload {
     key: String,
     token: String,
     parts: BTreeMap<u32, Vec<u8>>,
-    /// When the service says it began, as ListMultipartUploads gives it.
-    initiated: String,
 }
 #[derive(Default)]
 struct Remote {
@@ -149,9 +147,7 @@ fn respond(
         .to_owned();
         state.next_upload += 1;
         let id = state.next_upload.to_string();
-        let initiated = "2026-10-06T00:00:00.000Z".into();
-        let upload = PendingUpload { key, token, parts: BTreeMap::new(), initiated };
-        state.uploads.insert(id.clone(), upload);
+        state.uploads.insert(id.clone(), PendingUpload { key, token, parts: BTreeMap::new() });
         if std::mem::replace(&mut state.lose_initiation_reply, false) {
             return response(503, "<Error><Code>ServiceUnavailable</Code></Error>");
         }

@@ -9,8 +9,8 @@ pub(super) fn list_uploads(state: &Remote, q: &BTreeMap<String, String>) -> Resp
         .filter(|(_, upload)| upload.key.starts_with(&prefix))
         .map(|(id, upload)| {
             format!(
-                "<Upload><Key>{}</Key><UploadId>{id}</UploadId><Initiated>{}</Initiated></Upload>",
-                upload.key, upload.initiated
+                "<Upload><Key>{}</Key><UploadId>{id}</UploadId><Initiated>2026-10-06T00:00:00.000Z</Initiated></Upload>",
+                upload.key
             )
         })
         .collect();
