@@ -563,17 +563,12 @@ async fn a_halt_during_a_pass_ends_the_loop_and_the_pass_writes_nothing_after_it
     let bug = coven_foundation::task::Bug::new("the upload worker", "the upload of a photo broke");
     ben.waits.sync_halted(bug.clone()).await.unwrap();
     at(&group, 200);
+    // The loop takes the halt before it parks again, so this wait for its
+    // next park ends as the loop does.
+    let parked = ben_loop.parked_from_now();
     resume.send(()).unwrap();
-    let ended = tokio::time::timeout(HANG_GUARD, async {
-        loop {
-            match ben_loop.sync_now() {
-                Err(error) => break error,
-                Ok(()) => tokio::task::yield_now().await,
-            }
-        }
-    })
-    .await
-    .expect("the loop ends on the halt");
+    parked.await;
+    let ended = ben_loop.sync_now().expect_err("the loop ends on the halt");
     assert!(matches!(&ended, SyncError::WorkerFailed(heard) if heard == &bug), "{ended:?}");
     let status = coven_sync_base::sync_status(ben.database()).await.unwrap();
     assert!(matches!(status.state, SyncState::Failed(_)), "{:?}", status.state);

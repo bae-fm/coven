@@ -416,19 +416,20 @@ async fn a_damaged_copy_is_recorded_against_the_file_while_it_downloads() {
     std::fs::write(&path, vec![51; bytes.len()]).unwrap();
     let gate = Arc::new(tokio::sync::Semaphore::new(0));
     f.storage.gate_reads(gate.clone()).await;
+    let before = f.storage.request_trace().len();
+    let mut requests = f.storage.subscribe_requests();
     let inner = f.files.inner.clone();
     let keeping = tokio::spawn(async move { inner.keep_pinned().await });
-    let recorded = tokio::time::timeout(coven_foundation::clock::HANG_GUARD, async {
-        loop {
-            let records = keep_records(&f).await;
-            if !records.is_empty() {
-                break records;
-            }
-            tokio::task::yield_now().await;
-        }
-    })
+    // coven records the damaged copy before the download asks storage for
+    // the file.
+    tokio::time::timeout(
+        coven_foundation::clock::HANG_GUARD,
+        requests.wait_for(|_| reads(&f, before) > 0),
+    )
     .await
-    .expect("the damaged copy is recorded while the download waits");
+    .expect("the download asks storage")
+    .unwrap();
+    let recorded = keep_records(&f).await;
     assert!(matches!(
         recorded.as_slice(),
         [coven_sync_base::PendingRecord { subject: coven_sync_base::PendingSubject::Keep { file: named }, .. }]
