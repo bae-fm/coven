@@ -12249,6 +12249,12 @@ new slot sends only the miss after it, and slots the device already holds
 don't widen the window. The cost is at most 15 reads past the end whose slots
 are absent.
 
+When the device reaches a missing slot, or one it can't open, it cancels the
+reads still in flight before it sends its next request. A read it left waiting
+could keep the lock a token refresh takes, and the next request would then wait
+for that lock until the app restarts. While the device checks how far the
+sequence reaches, the reads in flight go on.
+
 The sequence's reads don't count against the download limit the app sets,
 which is for files (api.md E5). Ben's music app keeps three file downloads at
 once. If his phone's slot reads shared those three, a restore would read three

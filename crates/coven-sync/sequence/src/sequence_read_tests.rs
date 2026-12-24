@@ -75,6 +75,63 @@ async fn one_new_note_costs_its_reader_three_reads() {
     }
 }
 
+/// Ben's pass reads two new slots, then asks for the next two at once. The
+/// first of those is missing and ends the run while the read of the other
+/// waits in line at storage. The pass cancels that read, so its place in the
+/// line goes to the floor read and the pass ends (§21.1).
+#[tokio::test]
+async fn a_read_past_the_end_does_not_hold_back_the_floor_read() {
+    let group = SequenceGroup::new();
+    let ana = group.device(1).await;
+    let ben = group.reader(&ana).await;
+    group.create(&ana).await;
+    ben.sequence.pass().await.unwrap();
+    let applied = ben.database().applied_slot().await.unwrap();
+    for id in ["first", "second"] {
+        insert(ana.database(), id, "a note").await;
+        ana.sequence.pass().await.unwrap();
+    }
+    let missing = ben.history.path(coven_merge::slot(applied + 3));
+    let past = ben.history.path(coven_merge::slot(applied + 4));
+
+    // Storage lets three reads through: the two notes and the missing slot.
+    let gate = std::sync::Arc::new(tokio::sync::Semaphore::new(3));
+    ben.storage.gate_reads(gate.clone()).await;
+    let (past_started, past_waits) = tokio::sync::oneshot::channel();
+    let (release_past, past_released) = tokio::sync::oneshot::channel();
+    let past = coven_storage::test_utils::MemoryRequest::Read(past, None);
+    ben.storage.hold_next_request_of(past, past_started, past_released).await;
+    let (missing_read, missing_waits) = tokio::sync::oneshot::channel();
+    let (release_missing, missing_released) = tokio::sync::oneshot::channel();
+    ben.storage.hold_next_read(missing, missing_read, missing_released).await;
+
+    let before = ben.storage.request_count();
+    let mut requests = ben.storage.subscribe_requests();
+    let steps = async {
+        past_waits.await.unwrap();
+        missing_waits.await.unwrap();
+        // The pass polls the reads in the order they are released: the read
+        // past the end joins the line at the gate, then the run ends.
+        release_past.send(()).unwrap();
+        release_missing.send(()).unwrap();
+        // The fifth request is the floor read, which joins the same line.
+        requests.wait_for(|count| *count >= before + 5).await.unwrap();
+        gate.add_permits(1);
+    };
+    let (passed, ()) =
+        coven_foundation::clock::within(async { tokio::join!(ben.sequence.pass(), steps) })
+            .await
+            .expect("the pass ends");
+    passed.unwrap();
+    assert_eq!(
+        rows(ben.database()).await,
+        [("first".into(), "a note".into()), ("second".into(), "a note".into())]
+    );
+    for device in [&ana, &ben] {
+        device.database().close().await.unwrap();
+    }
+}
+
 /// Finding the sequence never lists a folder: slots, snapshots and members are
 /// found by exact path, through writing, catching up across more slots than one
 /// batch holds (which locates the end) and a newcomer's restore (§20.4).

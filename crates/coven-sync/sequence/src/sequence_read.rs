@@ -204,7 +204,7 @@ impl Sequence {
                     known_end = known_end.max(next.get());
                     if slots.len() == 32 {
                         let locating = self.clock.elapsed();
-                        known_end = self.locate_end(next.get()).await?;
+                        known_end = reads.beside(self.locate_end(next.get())).await?;
                         timing.locating += self.clock.elapsed() - locating;
                     }
                     if let Some(progress) = progress.as_deref_mut() {
@@ -212,6 +212,9 @@ impl Sequence {
                     }
                     next = next_slot(next.get())?;
                 }
+                // Cancel the reads past the stop: one left unpolled can be
+                // given a lock that the floor read waits for.
+                drop(reads);
                 // The final floor observation follows every input read. A
                 // floor written after the ending miss may name new slots: read
                 // them before deciding that a hole or signer is missing.

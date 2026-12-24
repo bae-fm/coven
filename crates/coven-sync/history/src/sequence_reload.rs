@@ -646,6 +646,9 @@ impl SequenceHistory {
             };
             slots.push(incoming);
         }
+        // Cancel the reads past the stop: one left unpolled can be given a
+        // lock that the floor read waits for.
+        drop(reads);
         // A reload past this device's own removal, or its member's, stops
         // there, as reading the removal's slot does: it installs none of
         // what it read (§14.1).
