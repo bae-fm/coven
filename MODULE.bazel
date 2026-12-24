@@ -406,6 +406,24 @@ BINDGEN_TRIPLES = {
     ),
 }
 
+# The C that the build scripts of libsqlite3-sys and zstd-sys compile, as bae
+# compiles it (its MODULE.bazel): at opt-level 3, as cargo's release compiles a
+# dependency, with no debug info. Bazel hands a build script the C toolchain's
+# flags for --compilation_mode=dbg and OPT_LEVEL=0 DEBUG=true, and appends
+# these to the flags, so the later -O3 -g0 -UDEBUG win; cc-rs reads OPT_LEVEL
+# and DEBUG. Each C file is named relative to the execution root instead of the
+# action's sandbox, so an object does not depend on the sandbox's path. The C of
+# aws-lc-sys keeps the toolchain's flags.
+THIRD_PARTY_C = {
+    triple: {
+        "CFLAGS": "-ffile-prefix-map=$${pwd}=. -O3 -g0 -UDEBUG",
+        "CXXFLAGS": "-ffile-prefix-map=$${pwd}=. -O3 -g0 -UDEBUG",
+        "DEBUG": "false",
+        "OPT_LEVEL": "3",
+    }
+    for triple in BINDGEN_TRIPLES
+}
+
 # sqlite3-parser's build script compiles the lemon parser generator for the
 # host and runs it. Bazel hands a build script the target's C compiler and
 # flags, so on a Mac, and in a build for Android, the host compile gets the
@@ -447,8 +465,18 @@ crate.annotation(
 [
     crate.annotation_select(
         build_script_data = BINDGEN_TRIPLES[triple]["data"],
-        build_script_env = BINDGEN_TRIPLES[triple]["env"],
+        build_script_env = THIRD_PARTY_C[triple] | BINDGEN_TRIPLES[triple]["env"],
         crate = "libsqlite3-sys",
+        repositories = ["crates"],
+        triples = [triple],
+    )
+    for triple in BINDGEN_TRIPLES
+]
+
+[
+    crate.annotation_select(
+        build_script_env = THIRD_PARTY_C[triple],
+        crate = "zstd-sys",
         repositories = ["crates"],
         triples = [triple],
     )

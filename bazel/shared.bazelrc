@@ -8,9 +8,11 @@ common --experimental_convenience_symlinks=ignore
 # their keys are the same in every folder and on every machine.
 build --incompatible_strict_action_env
 build --macos_cpus=arm64
-# bae's deployment target, which bae's bazel/shared.bazelrc sets, so the C that coven's
-# dependencies compile (aws-lc-sys, libsqlite3-sys, ring, zstd-sys) is the
-# same action in both repos.
+# bae's deployment target, which bae's bazel/shared.bazelrc sets. With it, the C
+# of libsqlite3-sys and zstd-sys compiles for the Mac with the same compiler
+# flags as in bae's builds (MODULE.bazel, THIRD_PARTY_C). The two repos' build
+# script actions still differ, in their linker flags and inputs, so each repo's
+# builds compile that C.
 build --macos_minimum_os=15.0
 build --host_macos_minimum_os=15.0
 build --compilation_mode=dbg

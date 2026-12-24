@@ -1,5 +1,5 @@
 {
-  "checksum": "534e7ba4fe4c31b85abfbb049002c68187452da51f9f58067ef828fdfcfdec74",
+  "checksum": "3f295557632abae6501fc2a5a395c9743a5a13344ee4ecf25189ed02639e5b15",
   "conditions": {
     "aarch64-apple-darwin": [
       "aarch64-apple-darwin"
@@ -12256,14 +12256,26 @@
           "selects": {
             "aarch64-apple-darwin": {
               "BINDGEN_EXTRA_CLANG_ARGS": "-isysroot /Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk",
-              "LIBCLANG_PATH": "/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/lib"
+              "CFLAGS": "-ffile-prefix-map=$${pwd}=. -O3 -g0 -UDEBUG",
+              "CXXFLAGS": "-ffile-prefix-map=$${pwd}=. -O3 -g0 -UDEBUG",
+              "DEBUG": "false",
+              "LIBCLANG_PATH": "/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/lib",
+              "OPT_LEVEL": "3"
             },
             "aarch64-linux-android": {
-              "LIBCLANG_PATH": "$${pwd}/external/toolchains_llvm++llvm+llvm_linux_x86_64_llvm/lib"
+              "CFLAGS": "-ffile-prefix-map=$${pwd}=. -O3 -g0 -UDEBUG",
+              "CXXFLAGS": "-ffile-prefix-map=$${pwd}=. -O3 -g0 -UDEBUG",
+              "DEBUG": "false",
+              "LIBCLANG_PATH": "$${pwd}/external/toolchains_llvm++llvm+llvm_linux_x86_64_llvm/lib",
+              "OPT_LEVEL": "3"
             },
             "x86_64-unknown-linux-gnu": {
               "BINDGEN_EXTRA_CLANG_ARGS": "--target=x86_64-unknown-linux-gnu --sysroot=$${pwd}/external/+http_archive+linux_x86_64_sysroot -resource-dir $${pwd}/external/toolchains_llvm++llvm+llvm_linux_x86_64_llvm/lib/clang/22",
-              "LIBCLANG_PATH": "$${pwd}/external/toolchains_llvm++llvm+llvm_linux_x86_64_llvm/lib"
+              "CFLAGS": "-ffile-prefix-map=$${pwd}=. -O3 -g0 -UDEBUG",
+              "CXXFLAGS": "-ffile-prefix-map=$${pwd}=. -O3 -g0 -UDEBUG",
+              "DEBUG": "false",
+              "LIBCLANG_PATH": "$${pwd}/external/toolchains_llvm++llvm+llvm_linux_x86_64_llvm/lib",
+              "OPT_LEVEL": "3"
             }
           }
         },
@@ -22398,6 +22410,29 @@
     },
     "zstd-sys 2.2.0+zstd.1.6.0": {
       "build_script_attrs": {
+        "build_script_env": {
+          "common": {},
+          "selects": {
+            "aarch64-apple-darwin": {
+              "CFLAGS": "-ffile-prefix-map=$${pwd}=. -O3 -g0 -UDEBUG",
+              "CXXFLAGS": "-ffile-prefix-map=$${pwd}=. -O3 -g0 -UDEBUG",
+              "DEBUG": "false",
+              "OPT_LEVEL": "3"
+            },
+            "aarch64-linux-android": {
+              "CFLAGS": "-ffile-prefix-map=$${pwd}=. -O3 -g0 -UDEBUG",
+              "CXXFLAGS": "-ffile-prefix-map=$${pwd}=. -O3 -g0 -UDEBUG",
+              "DEBUG": "false",
+              "OPT_LEVEL": "3"
+            },
+            "x86_64-unknown-linux-gnu": {
+              "CFLAGS": "-ffile-prefix-map=$${pwd}=. -O3 -g0 -UDEBUG",
+              "CXXFLAGS": "-ffile-prefix-map=$${pwd}=. -O3 -g0 -UDEBUG",
+              "DEBUG": "false",
+              "OPT_LEVEL": "3"
+            }
+          }
+        },
         "deps": [
           {
             "id": "cc 1.6.0",
