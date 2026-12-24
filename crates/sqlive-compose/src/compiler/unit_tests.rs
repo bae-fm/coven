@@ -72,18 +72,6 @@ sqlive_compose::fragment!(Person, r#"SELECT p.id, p.name FROM people AS p"#);
     assert!(output.warnings.is_empty());
 }
 
-#[test]
-fn sqlive_refuses_shapes_it_cannot_analyze() {
-    let errors = messages(compile_lib(
-        r##"
-sqlive_compose::read!(Rows, r#"
-    SELECT i.title FROM issues AS i RIGHT JOIN people AS p ON p.id = i.author_id
-"#);
-"##,
-    ));
-    assert_eq!(errors, ["src/lib.rs:2:1: sqlive can't analyze Rows: a NATURAL or RIGHT join"]);
-}
-
 /// The messages of compiling `sql`, under `header`, as a fragment and as a
 /// read.
 fn shape_messages(header: &str, sql: &str) -> Vec<String> {

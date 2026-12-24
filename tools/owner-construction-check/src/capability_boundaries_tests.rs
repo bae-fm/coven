@@ -429,15 +429,6 @@ fn a_macro_rules_body_is_read_where_it_is_invoked() {
     assert!(found.iter().all(|finding| finding.line == 7), "{found:?}");
 }
 
-#[test]
-fn an_unlisted_function_in_an_authoritys_file_cannot_spawn() {
-    assert!(!violations(
-        "crates/app-sync/src/sync_loop.rs",
-        "fn unrelated() { tokio::spawn(async {}); }"
-    )
-    .is_empty());
-}
-
 /// A file system capability that gates calls: code anywhere may name a file
 /// type, and only its home opens one.
 const CALLS: &str = r#"

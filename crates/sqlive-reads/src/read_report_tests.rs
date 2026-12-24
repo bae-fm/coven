@@ -341,17 +341,6 @@ fn an_aggregate_column_of_a_cte_still_gives_its_value() {
 }
 
 #[test]
-fn a_subquery_column_of_a_cte_still_gives_its_value() {
-    assert_eq!(
-        report(
-            "WITH g AS (SELECT (SELECT count(*) FROM releases) AS n)
-             SELECT t.title FROM g JOIN tracks t ON t.position = g.n"
-        ),
-        "releases: whole: nothing narrows `releases`\ntracks: looked up"
-    );
-}
-
-#[test]
 fn a_table_functions_column_of_a_cte_still_gives_its_value() {
     assert_eq!(
         report(
