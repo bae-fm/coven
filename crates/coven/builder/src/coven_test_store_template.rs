@@ -10,7 +10,7 @@ use crate::{
 };
 use coven_crypto::custody::StoreDeviceEntries;
 use coven_foundation::clock::FixedClock;
-use coven_foundation::files::{DirectoryCreationError, StoreFiles};
+use coven_foundation::files::{DirectoryCreationError, StoreDir, StoreFiles};
 use coven_foundation::id_source::{IdSource, UuidIds};
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
@@ -132,17 +132,39 @@ impl TestStoreTemplate {
         C: FnOnce(MemberId) -> String + Send + 'static,
         F: FnOnce(&MemberWrite<'_>, &[CircleId]) -> CovenResult<()> + Send + 'static,
     {
+        let directory =
+            self.copy_closed(installation, &builder, creation, circle_name, creating).await?;
+        Ok(builder(installation).open(directory.id(), |_| ()).await?)
+    }
+
+    /// What `copy` does before it opens the copy: make the store on the
+    /// first call, then write its files and its device-only keychain entries
+    /// into `installation` and return the closed store's directory there, for
+    /// a test that opens it later. `builder` configures the builder that
+    /// makes the store.
+    pub(crate) async fn copy_closed<C, F>(
+        &self,
+        installation: &Coven,
+        builder: &impl Fn(&Coven) -> CovenBuilder,
+        creation: &TestStoreCreation,
+        circle_name: C,
+        creating: F,
+    ) -> Result<StoreDir, TestStoreError>
+    where
+        C: FnOnce(MemberId) -> String + Send + 'static,
+        F: FnOnce(&MemberWrite<'_>, &[CircleId]) -> CovenResult<()> + Send + 'static,
+    {
         let made =
-            self.made.get_or_try_init(|| make(&builder, creation, circle_name, creating)).await?;
+            self.made.get_or_try_init(|| make(builder, creation, circle_name, creating)).await?;
         if made.creation != *creation {
             return Err(TestStoreError::OtherCreation {
                 made: made.creation.clone(),
                 asked: creation.clone(),
             });
         }
-        installation.directories.publish_store_files(made.store, &made.files)?;
+        let directory = installation.directories.publish_store_files(made.store, &made.files)?;
         installation.keychain.add_store_device_entries(&made.entries);
-        Ok(builder(installation).open(made.store, |_| ()).await?)
+        Ok(directory)
     }
 }
 

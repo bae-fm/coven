@@ -28,7 +28,8 @@ pub struct TrackedStore {
 }
 
 impl TrackedStore {
-    /// A new store opened with no storage set up.
+    /// A copy of the store a test process makes once, opened with no storage
+    /// set up.
     pub async fn new() -> Self {
         let root = tempfile::tempdir().unwrap();
         let bugs = crate::task::HeardBugs::shared();
@@ -41,7 +42,7 @@ impl TrackedStore {
                 .build()
                 .unwrap(),
         );
-        let directory = app.create_closed_store("Loop", Arc::new(UuidIds)).await.unwrap();
+        let directory = copy_closed_store(&app).await;
         let connector = TrackingConnector::new(storage.clone());
         let handle = tracked_builder(&app, clock.clone(), connector.clone())
             .open(directory.id(), |_| ())

@@ -130,7 +130,7 @@ impl Network {
         let ids: IdSourceRef = Arc::new(SequentialIds::new());
         let app = Coven::in_memory(app_dir);
         let directory = match creation {
-            None => app.create_closed_store("Household", ids.clone()).await.unwrap(),
+            None => copy_closed_store(&app).await,
             Some((circles, creating)) => {
                 let circles: Vec<&str> = circles.iter().map(String::as_str).collect();
                 let created = app

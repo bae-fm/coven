@@ -35,18 +35,12 @@ async fn copy(
     template: &TestStoreTemplate,
     installation: &Coven,
 ) -> Result<CovenHandle, TestStoreError> {
-    template
-        .copy(
-            installation,
-            notes,
-            &creation(),
-            |_| "Private".into(),
-            |write, _| {
-                write.execute("INSERT INTO notes VALUES ('first','Première')", [])?;
-                Ok(())
-            },
-        )
-        .await
+    template.copy(installation, notes, &creation(), |_| "Private".into(), first_note).await
+}
+
+fn first_note(write: &MemberWrite<'_>, _: &[CircleId]) -> CovenResult<()> {
+    write.execute("INSERT INTO notes VALUES ('first','Première')", [])?;
+    Ok(())
 }
 
 /// The notes `handle` reads whose folded title is `folded`, through the
@@ -89,6 +83,22 @@ async fn each_copy_is_a_store_of_its_own() {
     assert_eq!(read(&on_ben, "première").await.0, ["first"]);
     on_ana.close().await.unwrap();
     on_ben.close().await.unwrap();
+}
+
+/// A closed copy is in its installation with its keys and not open: the test
+/// opens it through a builder of its own.
+#[tokio::test]
+async fn a_closed_copy_opens_when_the_test_opens_it() {
+    static TEMPLATE: TestStoreTemplate = TestStoreTemplate::new();
+    let folder = tempfile::tempdir().unwrap();
+    let installation = Coven::in_memory(folder.path().into());
+    let directory = TEMPLATE
+        .copy_closed(&installation, &notes, &creation(), |_| "Private".into(), first_note)
+        .await
+        .unwrap();
+    let handle = notes(&installation).open(directory.id(), |_| ()).await.unwrap();
+    assert_eq!(read(&handle, "première").await.0, ["first"]);
+    handle.close().await.unwrap();
 }
 
 /// Every copy is the same store, so an installation holds one copy at most.
