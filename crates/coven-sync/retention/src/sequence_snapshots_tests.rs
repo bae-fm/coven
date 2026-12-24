@@ -2,7 +2,7 @@ use crate::test_support::*;
 use coven_storage::{test_utils::Faults, ObjectPath, Storage, StorageFailure};
 
 #[tokio::test]
-async fn a_snapshot_is_uploaded_before_its_counted_announcement() {
+async fn a_counted_announcement_names_a_stored_body_and_the_covered_slot() {
     let group = RetentionGroup::new();
     let ana = group.device(1).await;
     let ben = group.device(2).await;
