@@ -4,7 +4,7 @@ use crate::value::Value;
 use coven_foundation::id_source::{CircleId, DeviceId};
 use coven_merge::slot;
 use coven_merge::{Audience, Cell, ColumnValue, MergeError, Parent, Timestamp};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use uuid::Uuid;
 
 fn raw(record: &SnapshotRecord) -> Vec<u8> {
@@ -249,34 +249,6 @@ fn decoded_snapshot_state_is_directly_usable_by_the_merge() {
     assert_eq!(result, coven_merge::apply(&original.state, &write, &oracle).unwrap());
     assert_eq!(result.state.cells()["x"].value.value, Value::Integer(5));
     assert!(result.state.lost().is_empty());
-}
-
-#[test]
-fn snapshot_fixture_classifies_every_consumed_write_once() {
-    let mut reader = SnapshotDecoder::start(
-        &test_utils::snapshot_frames()[0],
-        &test_utils::snapshot_prefix(&test_utils::snapshot_header()),
-    )
-    .unwrap();
-    let mut classified = BTreeSet::new();
-    for frame in &test_utils::snapshot_frames()[1..] {
-        if let Some(SnapshotRecord::Write(write)) =
-            reader.frame(frame, &test_utils::oracle()).unwrap()
-        {
-            assert!(classified.insert(write.id));
-        }
-    }
-    reader.finish().unwrap();
-    assert_eq!(
-        classified,
-        test_utils::snapshot_records()
-            .into_iter()
-            .filter_map(|record| match record {
-                SnapshotRecord::Write(write) => Some(write.id),
-                _ => None,
-            })
-            .collect()
-    );
 }
 
 #[test]

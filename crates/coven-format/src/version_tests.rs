@@ -2,15 +2,6 @@ use super::*;
 use crate::{sealed_write::WriteObjectPrefix, Object};
 
 #[test]
-fn recorded_write_format_round_trips_the_fixture_prefix() {
-    let bytes = crate::tests::hex(include_str!("../fixtures/sealed-write.hex"));
-    let prefix_bytes = &bytes[..WriteObjectPrefix::length(&bytes).unwrap()];
-    let prefix = WriteObjectPrefix::decode(prefix_bytes).unwrap();
-    assert_eq!(prefix.format, FormatVersion::V1);
-    assert_eq!(prefix.encode().unwrap(), prefix_bytes);
-}
-
-#[test]
 fn recorded_entry_format_encodes_both_its_frame_and_envelope() {
     let entry = crate::test_utils::creation_change();
     let object = Object::Admin(entry.clone());

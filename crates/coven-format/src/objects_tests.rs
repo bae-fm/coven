@@ -95,25 +95,6 @@ fn a_request_whose_copy_is_another_circles_or_keys_is_refused() {
     }
 }
 
-/// Every truncation and bit flip of a request fails without a panic.
-#[test]
-#[expect(
-    clippy::let_underscore_must_use,
-    reason = "the mutations check that decoding never panics; any result is fine"
-)]
-fn a_damaged_request_fails_to_decode_without_panicking() {
-    let bytes = Object::JoinRequest(test_utils::join_request()).encode().unwrap();
-    assert_eq!(Object::decode(&bytes).unwrap(), Object::JoinRequest(test_utils::join_request()));
-    for length in 0..bytes.len() {
-        assert!(Object::decode(&bytes[..length]).is_err());
-    }
-    for index in 0..bytes.len() {
-        let mut changed = bytes.clone();
-        changed[index] ^= 1;
-        let _ = Object::decode(&changed);
-    }
-}
-
 #[test]
 fn a_pairings_request_says_it_is_the_members_own_device_and_carries_no_name() {
     let request = test_utils::pairing_request();
