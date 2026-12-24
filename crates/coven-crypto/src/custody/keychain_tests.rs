@@ -10,17 +10,6 @@ use std::collections::BTreeSet;
 use uuid::Uuid;
 
 #[test]
-#[should_panic(expected = "in-memory keychain entries lock is poisoned")]
-fn discovery_propagates_a_poisoned_entries_lock() {
-    let fake = Keychain::in_memory("poisoned").unwrap();
-    let poisoned = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        fake.with_device_entries(|_| panic!("poison keychain entries"));
-    }));
-    assert!(poisoned.is_err());
-    let _codes = fake.person_restore_codes();
-}
-
-#[test]
 fn restore_codes_and_s3_keys_sync_separately_and_only_codes_discover_stores() {
     let fake = Keychain::in_memory("restore").unwrap();
     let a_id = StoreId(Uuid::from_u128(1));

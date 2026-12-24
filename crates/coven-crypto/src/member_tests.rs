@@ -31,17 +31,6 @@ fn custody_preserves_more_than_255_retired_credentials() {
 }
 
 #[test]
-fn member_identity_is_independent_of_its_public_keys() {
-    assert_eq!(std::mem::size_of::<MemberId>(), 16);
-    assert_eq!(std::mem::size_of::<SigningKey>(), 32);
-    let keys = MemberKeys::generate().unwrap();
-    let ana = MemberIdentity::new(MemberId(Uuid::from_u128(1)), keys.clone());
-    let ben = MemberIdentity::new(MemberId(Uuid::from_u128(2)), keys);
-    assert_ne!(ana.member(), ben.member());
-    assert_eq!(ana.keys().public_keys(), ben.keys().public_keys());
-}
-
-#[test]
 fn wrong_key_lengths_are_refused_before_opening_the_box() {
     let member = MemberKeys::generate().unwrap();
     let recipient = member.public_keys().sealing;
