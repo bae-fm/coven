@@ -66,12 +66,12 @@ fn a_new_write_offers_creations_and_retains_sources_without_reading() {
     write("INSERT INTO notes VALUES('a','one'),('b','one')");
     let first = creations();
     assert_eq!(first.len(), 2);
-    write("INSERT INTO notes VALUES('c','two')");
-    write("UPDATE notes SET title='three'");
-    let statements = store.on_writer(|writer, _| writer.profiled_statements());
-    let runs = |text: &str| statements.iter().filter(|s| s.sql.contains(text)).count();
-    assert_eq!(runs("SELECT write_id,creator FROM _coven_creations"), 0);
-    assert_eq!(runs("SELECT (SELECT record FROM _coven_authored_changes"), 0);
+    // Each write starts a new profile, so each check reads the write before it.
+    for sql in ["INSERT INTO notes VALUES('c','two')", "UPDATE notes SET title='three'"] {
+        write(sql);
+        assert_eq!(runs(&store, "SELECT write_id,creator FROM _coven_creations"), 0, "{sql}");
+        assert_eq!(runs(&store, "SELECT (SELECT record FROM _coven_authored_changes"), 0, "{sql}");
+    }
     let all = creations();
     assert_eq!(all.len(), 3);
     assert_eq!(all[..2], first[..], "an update leaves the earlier creations");

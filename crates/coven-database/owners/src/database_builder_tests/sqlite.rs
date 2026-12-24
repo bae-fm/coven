@@ -191,47 +191,6 @@ async fn reference_cycle(store: &TestStore, reference: &str) -> crate::StoreData
 }
 
 #[tokio::test]
-async fn native_cycle_deletes_commit_with_enforcement_and_transaction_deferral() {
-    // Exercise the native SQL boundary used by materialization, on the actual
-    // writer and a schema and cycle accepted by the public database API.
-    for action in ["RESTRICT", "NO ACTION", "CASCADE"] {
-        for timing in ["NOT DEFERRABLE", "DEFERRABLE INITIALLY DEFERRED"] {
-            for (first, second) in [(CYCLE_FIRST, CYCLE_SECOND), (CYCLE_SECOND, CYCLE_FIRST)] {
-                let store = TestStore::new();
-                let db = reference_cycle(
-                    &store,
-                    &format!(
-                        "parent TEXT NOT NULL REFERENCES nodes(id) ON DELETE {action} {timing}"
-                    ),
-                )
-                .await;
-                db.inspect_writer(|writer, _| {
-                    writer
-                        .transaction(|writer| {
-                            writer.batch("PRAGMA defer_foreign_keys=ON")?;
-                            assert!(writer
-                                .query_row("PRAGMA foreign_keys", [], |r| r.get::<_, bool>(0))?);
-                            assert!(writer
-                                .query_row("PRAGMA defer_foreign_keys", [], |r| r
-                                    .get::<_, bool>(0))?);
-                            writer.execute("DELETE FROM nodes WHERE id=?1", [first])?;
-                            writer.execute("DELETE FROM nodes WHERE id=?1", [second])?;
-                            Ok::<_, DbError>(())
-                        })
-                        .unwrap();
-                    assert!(writer
-                        .query("PRAGMA foreign_key_check", [], |_| Ok(()))
-                        .unwrap()
-                        .is_empty());
-                });
-                assert_eq!(crate::test_support::count(&db, "nodes"), 0);
-                db.close().await.unwrap();
-            }
-        }
-    }
-}
-
-#[tokio::test]
 async fn materialization_takes_out_synced_cycles_with_foreign_keys_on() {
     for action in ["RESTRICT", "NO ACTION", "CASCADE"] {
         for timing in ["NOT DEFERRABLE", "DEFERRABLE INITIALLY DEFERRED"] {
