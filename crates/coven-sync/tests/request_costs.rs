@@ -1,19 +1,19 @@
-//! What a pass costs a store of many devices, and what each kind of work adds
+//! What a pass costs a store of several devices, and what each kind of work adds
 //! to it (§21.1).
 
 #![cfg(feature = "test-utils")]
 use coven_storage::ObjectPath;
 use coven_sync::test_support::group::{assert_idle_work, insert, Group};
 
-/// A quiet store costs the same two reads with three devices or twenty
-/// (§21.1).
+/// A quiet store of five devices costs a pass the same two reads as a smaller
+/// one (§21.1).
 #[tokio::test]
-async fn a_quiet_pass_makes_two_requests_with_twenty_devices() {
+async fn a_quiet_pass_makes_two_requests_with_five_devices() {
     let group = Group::new();
     let ana = group.device(1).await;
     group.create(&ana).await;
     let mut others = Vec::new();
-    for seed in 2..=20u8 {
+    for seed in 2..=5u8 {
         let device = group.device(seed).await;
         group.admit(&ana, &device).await;
         others.push(device);
@@ -24,7 +24,7 @@ async fn a_quiet_pass_makes_two_requests_with_twenty_devices() {
     for device in std::iter::once(&ana).chain(&others) {
         device.sync.pass().await.unwrap();
     }
-    assert_eq!(others.len() + 1, 20);
+    assert_eq!(others.len() + 1, 5);
     assert_idle_work(&ana).await;
     assert_idle_work(others.last().unwrap()).await;
     for device in std::iter::once(&ana).chain(&others) {

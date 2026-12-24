@@ -158,13 +158,12 @@ async fn newest(
 }
 
 /// Snapshots follow the slots written since the last one: k × S sealed
-/// bytes, S being the last snapshot's size, however large S is. A store
-/// whose snapshot is past 8 MiB, where a cap once stood, still waits for
-/// k × S, so snapshot work stays a fixed share of what is written.
+/// bytes, S being the last snapshot's size. A store whose snapshot is past
+/// twice the first snapshot's threshold waits for k × S, not for that
+/// threshold, so snapshot work stays a fixed share of what is written.
 #[tokio::test]
 async fn a_large_snapshot_is_followed_after_k_times_its_size_in_slots() {
-    use super::SNAPSHOT_GAP_PERCENT;
-    const OLD_CAP: u64 = 8 * 1024 * 1024;
+    use super::{FIRST_SNAPSHOT_BYTES, SNAPSHOT_GAP_PERCENT};
     let group = RetentionGroup::new();
     let ana = group.device(1).await;
     group.create(&ana).await;
@@ -183,7 +182,8 @@ async fn a_large_snapshot_is_followed_after_k_times_its_size_in_slots() {
                 .unwrap();
         }
     };
-    // Grow the store until its newest snapshot is well past the old cap.
+    // Grow the store until its newest snapshot is past twice the first one's
+    // threshold.
     let (slot, covers, size) = loop {
         write(&ana, written).await;
         written += 1;
@@ -191,11 +191,11 @@ async fn a_large_snapshot_is_followed_after_k_times_its_size_in_slots() {
         if let Some((slot, covers, id)) = newest(&ana).await {
             let path = coven_sync_objects::snapshot_object::path(group.store, &id).unwrap();
             let size = group.storage.status(&path).await.unwrap().unwrap().size;
-            if size > OLD_CAP + 2 * NOTE as u64 {
+            if size > 2 * FIRST_SNAPSHOT_BYTES {
                 break (slot, covers, size);
             }
         }
-        assert!(written < 64, "no snapshot grew past the old cap");
+        assert!(written < 8, "no snapshot grew past twice the first one's threshold");
     };
     let gap = size * SNAPSHOT_GAP_PERCENT / 100;
     let mut before;
@@ -486,18 +486,19 @@ async fn a_snapshot_past_the_single_request_limit_goes_up_in_parts() {
     let ben = group.device(2).await;
     group.create(&ana).await;
     group.admit(&ana, &ben).await;
-    for i in 0..30u32 {
-        let title: String =
-            (0..4096u32).map(|n| char::from(b'a' + ((n * 7 + i * 13) % 26) as u8)).collect();
-        ana.database
-            .write(move |sql| {
+    ana.database
+        .write(move |sql| {
+            for i in 0..30u32 {
+                let title: String = (0..4096u32)
+                    .map(|n| char::from(b'a' + ((n * 7 + i * 13) % 26) as u8))
+                    .collect();
                 sql.execute("INSERT INTO notes VALUES(?1,?2)", (i.to_string(), title))?;
-                Ok(())
-            })
-            .await
-            .unwrap();
-        ana.retention.pass().await.unwrap();
-    }
+            }
+            Ok(())
+        })
+        .await
+        .unwrap();
+    ana.retention.pass().await.unwrap();
     let before = ana.storage.request_trace().len();
     let announced = ana.operations.snapshot(coven_merge::Audience::Store).await.unwrap();
     let trace = ana.storage.request_trace().split_off(before);

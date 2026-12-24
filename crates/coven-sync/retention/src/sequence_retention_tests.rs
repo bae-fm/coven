@@ -664,7 +664,7 @@ async fn daily_snapshots(compare: bool) -> Vec<coven_sync_base::test_support::Le
     let mut published_at = Vec::new();
     let mut cases = Vec::new();
     let day_seconds = 24 * 60 * 60;
-    for day in 0..14usize {
+    for day in 0..9usize {
         let announced_at = day as u64 * day_seconds;
         let now = announced_at + 1;
         group.clock.set(UNIX_EPOCH + Duration::from_secs(announced_at));

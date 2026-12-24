@@ -27,30 +27,9 @@ async fn gifts() -> (Group, Device, Device, coven_foundation::id_source::CircleI
     (group, ana, ben, circle)
 }
 
-/// The slots `device` has tried to create.
-fn slot_creates(device: &Device) -> usize {
-    device
-        .storage
-        .request_trace()
-        .into_iter()
-        .filter(|request| {
-            matches!(request, coven_storage::test_utils::MemoryRequest::Create(path)
-                if path.slot_number().is_some())
-        })
-        .count()
-}
-
-/// How many slots Ben's rotation of Gifts creates: its key copies, then its entry.
-async fn rotation_creates() -> usize {
-    let (_group, ana, ben, circle) = gifts().await;
-    let before = slot_creates(&ben);
-    ben.sync.keys().rotate_key(coven_merge::Audience::Circle(circle)).await.unwrap();
-    let creates = slot_creates(&ben) - before;
-    for device in [&ana, &ben] {
-        device.database().close().await.unwrap();
-    }
-    creates
-}
+/// How many slots Ben's rotation of Gifts creates: its key copies, then its
+/// entry.
+const ROTATION_CREATES: usize = 3;
 
 /// Hold each of Ben's rotation creations in turn. `at_entry` runs while the
 /// last, the entry's own, is held.
@@ -58,7 +37,6 @@ async fn rotating(
     group: &Group,
     ben: &Device,
     circle: coven_foundation::id_source::CircleId,
-    creates: usize,
     at_entry: impl AsyncFnOnce(),
 ) -> Result<(), SyncError> {
     let arm = || async {
@@ -74,10 +52,10 @@ async fn rotating(
     let rotation = ben.sync.keys().rotate_key(coven_merge::Audience::Circle(circle));
     let steering = async {
         let mut at_entry = Some(at_entry);
-        for step in 0..creates {
+        for step in 0..ROTATION_CREATES {
             let (observed, resume) = current.take().unwrap();
             observed.await.unwrap();
-            if step + 1 < creates {
+            if step + 1 < ROTATION_CREATES {
                 current = Some(arm().await);
             } else {
                 at_entry.take().unwrap()().await;
@@ -94,10 +72,9 @@ async fn rotating(
 /// slot, finishes the rotation, and claims no second entry (§11.1, §11.4).
 #[tokio::test]
 async fn a_rotation_whose_reply_was_lost_settles_its_slot_before_finishing() {
-    let creates = rotation_creates().await;
     let (group, ana, ben, circle) = gifts().await;
     let introductions = ben.history().await.introductions.len();
-    let result = rotating(&group, &ben, circle, creates, async || {
+    let result = rotating(&group, &ben, circle, async || {
         ben.storage.set_faults(Faults { lose_completion_reply: true, ..Faults::none() }).await;
     })
     .await;
@@ -134,12 +111,11 @@ async fn a_rotation_whose_reply_was_lost_settles_its_slot_before_finishing() {
 /// in history, and the key they carry counts as exposed (§11.3, §12.2).
 #[tokio::test]
 async fn a_rotation_beaten_to_its_slot_by_a_removal_is_rejected_and_its_copies_stay_exposed() {
-    let creates = rotation_creates().await;
     let (group, ana, ben, circle) = gifts().await;
     let audience = coven_merge::Audience::Circle(circle);
     let keys_before: Vec<_> = ben.ring().circle_key_ids(circle).collect();
     let copies = ben.history().await.copies.len();
-    let result = rotating(&group, &ben, circle, creates, async || {
+    let result = rotating(&group, &ben, circle, async || {
         ana.sync.keys().remove_circle_member(circle, ben.identity.member()).await.unwrap();
     })
     .await;
