@@ -278,41 +278,6 @@ rust_library(
     }),
 )
 
-rust_test(
-    name = "unit_tests_no_features",
-    crate = ":coven-database-base_no_features",
-    crate_features = [],
-    deps = [
-        "//crates/coven-crypto:coven-crypto",
-        "//crates/coven-format:coven-format",
-        "//crates/coven-foundation:coven-foundation",
-        "//crates/coven-merge:coven-merge",
-        "//crates/coven-schema:coven-schema",
-        "//crates/sqlive:sqlive",
-        "@crates//:tempfile-3.27.0",
-        "@crates//:tokio-1.54.1",
-    ],
-    proc_macro_deps = [],
-    aliases = {},
-    data = [
-        "//crates/coven-crypto:files",
-        "//crates/coven-format:files",
-        "//crates/coven-foundation:files",
-        "//crates/coven-merge:files",
-        "//crates/coven-schema:files",
-        "//crates/sqlive-compose:files",
-        "//crates/sqlive:files",
-        ":files",
-    ],
-    lint_config = ":lints",
-    size = "large",
-    tags = ["ci", "manual", "noclippy"],
-    target_compatible_with = select({
-        "//bazel/config:linux_x86_64": [],
-        "//conditions:default": ["@platforms//:incompatible"],
-    }),
-)
-
 rust_doc_test(
     name = "doc_tests_no_features",
     crate = ":coven-database-base_no_features",

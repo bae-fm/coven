@@ -1,8 +1,6 @@
 """coven's workspace as tools/bazel-build-gen/gen.py builds it (the names
 gen.py's Settings lists). gen.py defines Config, Variant, HOST and ROOT."""
 
-from pathlib import Path
-
 # Every crate's tests with every feature, on this Mac, on x86-64 Linux, where
 # `--config=box` (.bazelrc) builds and runs them, and on Windows, where GitHub's
 # check does (.github/workflows/ci.yml); and for Android, where that check lints
@@ -64,8 +62,10 @@ VARIANTS = [
 # boxes', and the Windows runner's.
 EXEC_TRIPLES = ["x86_64-unknown-linux-gnu", "x86_64-pc-windows-msvc"]
 
-# The runs without features build and run where the tests with them do, on the
-# boxes.
+# A crate's tests run again without its features where that build compiles
+# other code (gen.py's help says which targets). They build and run where the
+# tests with every feature do, on the boxes.
+FEATURE_OFF_TESTS = True
 FEATURE_OFF_CONFIG = "linux_x86_64"
 
 # The production build checks, which build for the Mac (bazel/mac.bzl).
@@ -81,35 +81,6 @@ RUST_TEST_LOAD = "//bazel:rust_test.bzl"
 # The docs' check: -Dwarnings also denies a public doc's link to a
 # private item (rustdoc::private_intra_doc_links).
 RUSTDOC_CHECK_FLAGS = ["-Drustdoc::broken_intra_doc_links", "-Dwarnings"]
-
-
-def FEATURE_OFF_TESTS(gen):
-    """The crates whose build without their features compiles something the
-    build with them all does not, each with the tests that build changes:
-    `all`, or `doc` when the only such code is a `cfg_attr(not(feature …),
-    doc = …)` example. That code is a
-    `not(…)` cfg naming a feature, a `cfg!` naming one, or a feature that
-    turns on a feature of a dependency outside the workspace."""
-    members = gen["MEMBERS"]
-    off = {}
-    # Only the crates the run writes: a run for one crate's files reads no
-    # other crate's sources.
-    for name, package in sorted(gen["SELECTED"].items()):
-        features = package["features"]
-        if not features:
-            continue
-        code = examples = False
-        for enabled in (entry for entries in features.values() for entry in entries):
-            dependency = enabled.removeprefix("dep:").split("/")[0].rstrip("?")
-            if dependency not in members and dependency not in features:
-                code = True
-        for source in Path(package["manifest_path"]).parent.rglob("*.rs"):
-            without_feature = gen["facts_of"](source).without_feature
-            code |= without_feature == "all"
-            examples |= without_feature == "doc"
-        if code or examples:
-            off[name] = "all" if code else "doc"
-    return off
 
 
 # Bazel's size of each crate's test targets: large (15 minutes) for the

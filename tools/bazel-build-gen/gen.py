@@ -54,11 +54,20 @@ A library or a binary whose Cargo.toml says `test = false` gets no unit test
 target, as `cargo test` builds none. The generator fails when the sources of
 such a target hold a test, which nothing would run.
 
-A crate listed in FEATURE_OFF_TESTS gets its tests again without its own
-features (`cargo test -p <crate> --no-default-features`), built for one
-configuration (FEATURE_OFF_CONFIG): with the dependencies cargo gives the crate
-on that configuration's triple, and its member dependencies as the
-configuration builds them.
+With FEATURE_OFF_TESTS, a crate with features runs tests again without them
+(`cargo test -p <crate> --no-default-features`) where that build compiles other
+code than the one with them all. Its unit tests compile with `test` set and with
+the dev-dependencies, so they run again when a cfg's value in their sources
+still depends on a feature there, when a feature turns on a dependency outside
+the workspace that is not a dev-dependency, or when the crate has a build
+script, whose use of the features the generator cannot read. Its integration
+tests and doc tests run again when a file of the crate has a `not(…)` cfg or a
+`cfg!` that names a feature, or a feature turns on a dependency outside the
+workspace. Its doc tests alone run again when the only such code is a
+`cfg_attr(not(feature …), doc = …)` example. They build for one configuration
+(FEATURE_OFF_CONFIG): with the dependencies cargo gives the crate on that
+configuration's triple, and its member dependencies as the configuration builds
+them.
 
 Every package's BUILD.bazel calls check_srcs() (CHECK_SRCS_LOAD), and
 bazel/packages.bzl lists every package, so the top package can gather each
@@ -164,10 +173,8 @@ class Settings:
     CONFIG_PACKAGE: str = "//bazel/config"
     # Optional (.bzl file, macro) for workspace settings alongside bridge.
     CONFIG_SETTINGS_MACRO: object = None
-    # Crate name -> "all" (every test) or "doc" (the doctests): the tests that
-    # run again without the crate's features. A function of the generator's
-    # globals may compute it.
-    FEATURE_OFF_TESTS: object = field(default_factory=dict)
+    # Whether crates with features run tests again without them.
+    FEATURE_OFF_TESTS: bool = False
     # The name of the configuration that builds those tests, one that builds
     # tests; the first configuration when empty.
     FEATURE_OFF_CONFIG: str = ""
@@ -1244,15 +1251,54 @@ def link_alias(lib):
     return lib["name"].replace("-", "_") + "_rlib"
 
 
+def library_sources(name):
+    """The files a member's library and unit tests compile from."""
+    crate = ROOT / package_dir(name)
+    return set((crate / "src").rglob("*.rs")) | {crate / path for path in modules_outside_src(name)}
+
+
+@dataclass(frozen=True)
+class FeatureOff:
+    """The tests of one crate that run again without its features."""
+
+    unit_tests: bool
+    integration_tests: bool
+    doc_tests: bool
+
+
+def feature_off(name):
+    """The tests of the member `name` that run again without its features, or
+    None when none does."""
+    package = MEMBERS[name]
+    features = package["features"]
+    if not features:
+        return None
+    outside = set()
+    for enabled in (entry for entries in features.values() for entry in entries):
+        dependency = enabled.removeprefix("dep:").split("/")[0].rstrip("?")
+        if dependency not in MEMBERS and dependency not in features:
+            outside.add(dependency)
+    # A unit test program links these whatever the features are.
+    dev = {d["rename"] or d["name"] for d in package["dependencies"] if d["kind"] == "dev" and d["target"] is None}
+    build_script = any("custom-build" in target["kind"] for target in package["targets"])
+    unit_tests = bool(outside - dev) or build_script or any(facts_of(s).tests_read_feature for s in library_sources(name))
+    # The integration tests and the doc tests compile the library without
+    # `test`, from any file of the crate.
+    found = {facts_of(s).without_feature for s in Path(package["manifest_path"]).parent.rglob("*.rs")}
+    code = bool(outside) or "all" in found
+    off = FeatureOff(unit_tests=unit_tests, integration_tests=code, doc_tests=code or "doc" in found)
+    return off if off.unit_tests or off.doc_tests else None
+
+
 class Package:
     """One member crate's BUILD file as it is written."""
 
-    def __init__(self, name, builds, variants, feature_off):
+    def __init__(self, name, builds, variants):
         self.name = name
         self.package = MEMBERS[name]
         self.builds = builds
         self.variants = variants
-        self.feature_off = feature_off.get(name)
+        self.feature_off = feature_off(name) if S.FEATURE_OFF_TESTS else None
         self.loads = set()
         self.body = []
         self.lib = lib_target(self.package)
@@ -1295,8 +1341,7 @@ class Package:
         crate = ROOT / package_dir(self.name)
         roots = {Path(target["src_path"]) for target in self.bins}
         if self.lib and not self.lib["test"]:
-            sources = set((crate / "src").rglob("*.rs")) | {crate / path for path in outside}
-            refuse_tests(self.name, self.lib, (sources | {Path(self.lib["src_path"])}) - roots)
+            refuse_tests(self.name, self.lib, (library_sources(self.name) | {Path(self.lib["src_path"])}) - roots)
         for target in self.bins:
             if not target["test"]:
                 root = Path(target["src_path"])
@@ -1677,8 +1722,8 @@ class Package:
             self.render_feature_off()
 
     def render_feature_off(self):
-        """The crate again without its features, with its build script and
-        tests, as FEATURE_OFF builds them."""
+        """The crate again without its features, with its build script and the
+        tests that self.feature_off names, as FEATURE_OFF builds them."""
         name, config = self.name, FEATURE_OFF
         if config.name not in self.tested:
             sys.exit(f"{CONFIG_FILE}: {name} runs tests without its features, and configuration {config.name} does not build it")
@@ -1711,9 +1756,9 @@ class Package:
             "aliases": render_aliases(a),
         }
         self.body.append(self.lib_rule(lib, attrs, script, compatible, tags=MANUAL_UNLINTED))
-        if self.feature_off == "all":
-            if self.lib["test"]:
-                self.body.append(self.unit_tests("unit_tests_no_features", lib, [], CI_ONLY_UNLINTED, off))
+        if self.feature_off.unit_tests and self.lib["test"]:
+            self.body.append(self.unit_tests("unit_tests_no_features", lib, [], CI_ONLY_UNLINTED, off))
+        if self.feature_off.integration_tests:
             for test in self.tests:
                 if not test.get("required-features"):
                     self.body.append(
@@ -1721,7 +1766,7 @@ class Package:
                             f"test_{test['name']}_no_features", test, [], f'":{lib}"', script, CI_ONLY_UNLINTED, off
                         )
                     )
-        if S.DOC_TESTS:
+        if self.feature_off.doc_tests and S.DOC_TESTS:
             self.body.append(self.doc_tests("doc_tests_no_features", lib, [], CI_ONLY_UNLINTED, off))
 
     def active_without_features(self):
@@ -1944,19 +1989,15 @@ def crates_of(paths):
     return names
 
 
-# The crates whose files this run writes: every member, or the crates of
-# --crates-of. FEATURE_OFF_TESTS reads only these crates' sources.
-SELECTED = dict(MEMBERS)
-
-
 def main():
-    global SELECTED
     args = sys.argv[1:]
     check = "--check" in args
     partial = "--crates-of" in args
+    # The crates whose files this run writes, and whose sources alone it reads.
+    selected = MEMBERS
     if partial:
         named = [a for a in args[args.index("--crates-of") + 1 :] if not a.startswith("--")]
-        SELECTED = {name: MEMBERS[name] for name in sorted(crates_of(named))}
+        selected = crates_of(named)
     for config in universes():
         if not config.universe_folder:
             sys.exit(f"{CONFIG_FILE}: configuration {config.name} names no universe_folder")
@@ -1965,11 +2006,10 @@ def main():
         builds[config.name], per_config[config.name] = member_builds(config)
     exec_dependencies = exec_member_dependencies(per_config, builds[DEV.name])
     variants = [VariantBuilds(v, builds[v.name], builds[DEV.name]) for v in S.VARIANTS]
-    feature_off = S.FEATURE_OFF_TESTS(globals()) if callable(S.FEATURE_OFF_TESTS) else S.FEATURE_OFF_TESTS
     files = {}
     checks = production_checks(variants) if variants else {}
-    for name in sorted(SELECTED):
-        text = Package(name, builds, variants, feature_off).render()
+    for name in sorted(selected):
+        text = Package(name, builds, variants).render()
         if name in checks:
             kind, load = "build_test", "@bazel_skylib//rules:build_test.bzl"
             if S.BUILD_CHECK_LOAD is not None:

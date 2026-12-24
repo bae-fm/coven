@@ -384,48 +384,6 @@ rust_library(
     }),
 )
 
-rust_test(
-    name = "unit_tests_no_features",
-    crate = ":coven-sync-sequence_no_features",
-    crate_features = [],
-    deps = [
-        "//crates/coven-crypto:coven-crypto",
-        "//crates/coven-database:coven-database",
-        "//crates/coven-format:coven-format",
-        "//crates/coven-foundation:coven-foundation",
-        "//crates/coven-merge:coven-merge",
-        "//crates/coven-storage:coven-storage",
-        "//crates/coven-sync/base:coven-sync-base",
-        "//crates/coven-sync/files:coven-sync-files",
-        "//crates/coven-sync/history:coven-sync-history",
-        "//crates/coven-sync/objects:coven-sync-objects",
-        "@crates//:tempfile-3.27.0",
-        "@crates//:uuid-1.27.0",
-    ],
-    proc_macro_deps = [],
-    aliases = {},
-    data = [
-        "//crates/coven-crypto:files",
-        "//crates/coven-database:files",
-        "//crates/coven-format:files",
-        "//crates/coven-foundation:files",
-        "//crates/coven-merge:files",
-        "//crates/coven-storage:files",
-        "//crates/coven-sync/base:files",
-        "//crates/coven-sync/files:files",
-        "//crates/coven-sync/history:files",
-        "//crates/coven-sync/objects:files",
-        ":files",
-    ],
-    lint_config = ":lints",
-    size = "large",
-    tags = ["ci", "manual", "noclippy"],
-    target_compatible_with = select({
-        "//bazel/config:linux_x86_64": [],
-        "//conditions:default": ["@platforms//:incompatible"],
-    }),
-)
-
 rust_doc_test(
     name = "doc_tests_no_features",
     crate = ":coven-sync-sequence_no_features",

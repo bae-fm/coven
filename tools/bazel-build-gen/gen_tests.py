@@ -493,6 +493,7 @@ class FeatureOffTest(unittest.TestCase):
                 '\n[target.\'cfg(target_os = "linux")\'.dependencies]\non-linux = { path = "../on-linux" }\n'
                 '\n[target.\'cfg(target_os = "macos")\'.dependencies]\non-mac = { path = "../on-mac" }\n',
             )
+            (workspace / "member/src/lib.rs").write_text('#[cfg(not(feature = "extra"))]\nfn without_it() {}\n')
             (workspace / "Cargo.toml").write_text(f'[workspace]\nmembers = {json.dumps(members)}\nresolver = "2"\n')
             (workspace / "bazel").mkdir()
             (workspace / "bazel/build_gen_config.py").write_text(
@@ -501,7 +502,7 @@ class FeatureOffTest(unittest.TestCase):
                 f'    Config("linux", ["{LINUX}"], ["--workspace", "--all-features"], tests=True,\n'
                 '           universe="crates_linux", universe_folder="bazel/linux-crates"),\n'
                 ']\n'
-                'FEATURE_OFF_TESTS = {"member": "all"}\n'
+                'FEATURE_OFF_TESTS = True\n'
                 'FEATURE_OFF_CONFIG = "linux"\n'
                 'PACKAGE_LIST = False\n'
             )
@@ -534,6 +535,95 @@ class FeatureOffTest(unittest.TestCase):
             self.assertIn('"//on-linux:on-linux"', library)
             self.assertNotIn("on-mac", library)
             self.assertNotIn("optional", library)
+
+
+class FeatureOffTargetsTest(unittest.TestCase):
+    """Which tests run again without a crate's features. Each member has the
+    feature `extra` and differs in what reads it."""
+
+    # Member -> (what `extra` turns on, more of the manifest, files).
+    MEMBERS = {
+        "tests_or_feature": ([], "", {"src/lib.rs": '#[cfg(any(test, feature = "extra"))]\nfn helper() {}\n'}),
+        "feature": ([], "", {"src/lib.rs": '#[cfg(feature = "extra")]\nfn helper() {}\n'}),
+        "neither": ([], "", {"src/lib.rs": '#[cfg(not(any(test, feature = "extra")))]\nfn stub() {}\n'}),
+        "tests_and_feature": ([], "", {"src/lib.rs": '#[cfg(all(test, feature = "extra"))]\nfn helper() {}\n'}),
+        "several_lines": (
+            [],
+            "",
+            {
+                "src/lib.rs": "#[cfg_attr(\n    not(any(\n        test,\n"
+                '        feature = "extra"\n    )),\n    allow(dead_code)\n)]\nfn helper() {}\n'
+            },
+        ),
+        "in_a_macro": ([], "", {"src/lib.rs": 'pub fn on() -> bool {\n    cfg!(feature = "extra")\n}\n'}),
+        "in_an_integration_test": ([], "", {"tests/it.rs": '#![cfg(feature = "extra")]\n'}),
+        "outside_dependency": (["dep:outside"], '[dependencies]\noutside = { version = "0.1.0", optional = true }\n', {}),
+        "dev_dependency": (
+            ["dep:outside"],
+            '[dependencies]\noutside = { version = "0.1.0", optional = true }\n'
+            '[dev-dependencies]\noutside = "0.1.0"\n',
+            {},
+        ),
+        "build_script": ([], "", {"build.rs": "fn main() {}\n"}),
+    }
+
+    @classmethod
+    def setUpClass(cls):
+        with tempfile.TemporaryDirectory() as temporary:
+            workspace, outside = Path(temporary) / "workspace", Path(temporary) / "outside"
+            write_crate(outside, "outside", "")
+            for name, (enabled, manifest, files) in cls.MEMBERS.items():
+                write_crate(
+                    workspace / name,
+                    name,
+                    f"\n[features]\nextra = {json.dumps(enabled)}\n" + manifest,
+                )
+                for path, text in files.items():
+                    (workspace / name / path).parent.mkdir(exist_ok=True)
+                    (workspace / name / path).write_text(text)
+            members = json.dumps(list(cls.MEMBERS))
+            (workspace / "Cargo.toml").write_text(
+                f'[workspace]\nmembers = {members}\nresolver = "2"\n'
+                f'[patch.crates-io]\noutside = {{ path = {json.dumps(str(outside))} }}\n'
+            )
+            (workspace / "bazel").mkdir()
+            (workspace / "bazel/build_gen_config.py").write_text(
+                'CONFIGS = [Config("dev", [HOST], ["--workspace", "--all-features"], universe_folder="bazel/dev-crates")]\n'
+                "FEATURE_OFF_TESTS = True\n"
+                "PACKAGE_LIST = False\n"
+            )
+            env = dict(os.environ, CARGO=CARGO, RUSTC=RUSTC, CARGO_HOME=str(Path(temporary) / "cargo"))
+            subprocess.run([CARGO, "generate-lockfile", "--offline"], cwd=workspace, env=env, check=True)
+            subprocess.run([sys.executable, str(GENERATOR), "--root", str(workspace)], env=env, check=True)
+            cls.build_files = {name: (workspace / name / "BUILD.bazel").read_text() for name in cls.MEMBERS}
+
+    def assert_without_features(self, member, *targets):
+        """The member's tests without features are `targets`."""
+        build = self.build_files[member]
+        found = tuple(kind for kind in ("unit_tests", "test_it", "doc_tests") if f'name = "{kind}_no_features"' in build)
+        self.assertEqual(found, targets, member)
+
+    def test_a_cfg_that_a_unit_test_program_answers_gives_no_unit_tests(self):
+        self.assert_without_features("tests_or_feature")
+        self.assert_without_features("neither", "doc_tests")
+
+    def test_a_cfg_that_still_depends_on_a_feature_gives_unit_tests(self):
+        self.assert_without_features("feature", "unit_tests")
+        self.assert_without_features("tests_and_feature", "unit_tests")
+        self.assert_without_features("in_a_macro", "unit_tests", "doc_tests")
+
+    def test_a_predicate_over_several_lines_is_read_whole(self):
+        self.assert_without_features("several_lines", "doc_tests")
+
+    def test_integration_tests_leave_the_unit_test_program_alone(self):
+        self.assert_without_features("in_an_integration_test")
+
+    def test_an_outside_dependency_gives_unit_tests_unless_it_is_a_dev_dependency(self):
+        self.assert_without_features("outside_dependency", "unit_tests", "doc_tests")
+        self.assert_without_features("dev_dependency", "doc_tests")
+
+    def test_a_build_script_gives_unit_tests(self):
+        self.assert_without_features("build_script", "unit_tests")
 
 
 class UntestedTargetTest(unittest.TestCase):

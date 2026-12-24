@@ -53,8 +53,9 @@ jobs:
                 --build_tests_only --keep_going //...
           # The tests with every feature, and those of the check scripts and of
           # the typed lints, whose driver's tests run on Linux alone. Then the
-          # tests of each crate whose build without its features compiles other
-          # code, which Bazel tags `ci` and leaves out of `//...`.
+          # tests without their crate's features where that build compiles
+          # other code, which the generator tags `ci` and Bazel leaves out of
+          # `//...`.
           - name: Linux tests
             cache: linux-tests
             runner: ubuntu-24.04
