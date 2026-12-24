@@ -277,7 +277,7 @@ const FILE_REFERENCE: &str = include_str!("../../fixtures/file-reference.txt");
 fn pinned_restore_code_text_decodes_every_truncation_and_bit_change() {
     text_mutations(CODES, 0, |text| {
         let code = crate::codes::RestoreCode::from_text(text).ok()?;
-        Some(code.to_text().ok()?.as_str().to_owned())
+        Some(code.to_text().expect("an accepted code encodes").as_str().to_owned())
     });
 }
 
@@ -285,7 +285,7 @@ fn pinned_restore_code_text_decodes_every_truncation_and_bit_change() {
 fn pinned_invite_code_text_decodes_every_truncation_and_bit_change() {
     text_mutations(CODES, 1, |text| {
         let code = crate::codes::InviteCode::from_text(text).ok()?;
-        Some(code.to_text().ok()?.as_str().to_owned())
+        Some(code.to_text().expect("an accepted code encodes").as_str().to_owned())
     });
 }
 
@@ -293,7 +293,7 @@ fn pinned_invite_code_text_decodes_every_truncation_and_bit_change() {
 fn pinned_pairing_code_text_decodes_every_truncation_and_bit_change() {
     text_mutations(CODES, 2, |text| {
         let code = crate::codes::PairingCode::from_text(text).ok()?;
-        Some(code.to_text().ok()?.as_str().to_owned())
+        Some(code.to_text().expect("an accepted code encodes").as_str().to_owned())
     });
 }
 
