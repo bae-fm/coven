@@ -429,7 +429,7 @@ async fn a_pass_refused_for_want_of_space_retries_itself() {
     last.wait_for(|last| storage_failure(last) == Some(StorageFailure::QuotaExceeded)).await;
     owner.storage.set_faults(Faults::none()).await;
     // The first retry waits a second.
-    network.clock.set(network.clock.now() + Duration::from_secs(1));
+    network.move_clock(Duration::from_secs(1));
     last.wait_for(|last| *last == Some(LastPass::Synced)).await;
     network.close().await;
 }

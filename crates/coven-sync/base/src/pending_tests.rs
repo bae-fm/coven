@@ -336,22 +336,34 @@ fn storage_pending_retry_distinguishes_transient_failures_from_app_actions() {
 
 /// An operation the app started returns its failure to the app's call, so
 /// the app calls again, even for a failure that clears by itself.
-#[test]
-fn an_app_operation_waits_for_the_app_after_a_storage_failure() {
+fn assert_an_app_operation_waits(failure: StorageFailure) {
     let subject =
         PendingSubject::Operation { id: OperationId(3), kind: OperationKind::CreateCircle };
-    for failure in [
-        StorageFailure::QuotaExceeded,
-        StorageFailure::File,
-        StorageFailure::CatchUpRequired,
-        StorageFailure::Bug,
-    ] {
-        let record = PendingRecord::new(
-            subject.clone(),
-            PendingReason::Storage { provider: CloudProvider::S3, failure, answered: true },
-        );
-        assert_eq!(record.retry(), Retry::AppAction, "{failure:?}");
-    }
+    let record = PendingRecord::new(
+        subject,
+        PendingReason::Storage { provider: CloudProvider::S3, failure, answered: true },
+    );
+    assert_eq!(record.retry(), Retry::AppAction, "{failure:?}");
+}
+
+#[test]
+fn an_app_operation_waits_for_the_app_after_full_storage() {
+    assert_an_app_operation_waits(StorageFailure::QuotaExceeded);
+}
+
+#[test]
+fn an_app_operation_waits_for_the_app_after_a_file_failure() {
+    assert_an_app_operation_waits(StorageFailure::File);
+}
+
+#[test]
+fn an_app_operation_waits_for_the_app_after_a_catch_up() {
+    assert_an_app_operation_waits(StorageFailure::CatchUpRequired);
+}
+
+#[test]
+fn an_app_operation_waits_for_the_app_after_a_storage_bug() {
+    assert_an_app_operation_waits(StorageFailure::Bug);
 }
 
 #[test]

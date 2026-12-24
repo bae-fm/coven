@@ -1982,7 +1982,10 @@ Unrelated commits and finished passes don't reset the delay.
 A pass or a connection attempt that storage refuses for want of space retries on
 this schedule, and so does one that stops on another failure that clears by
 itself, so sync goes on once the person frees space. An operation the app
-started is the exception: its call returns the failure, and the app calls again.
+started retries some of these by itself, such as an unreached network. After
+want of space, a failure of the local database, disk or key custody, a storage
+bug or a refusal to send before a catch-up, its call returns the failure, and
+the app calls again.
 
 - **Deadlines survive restarts.** Before waiting, coven saves with the work the
   wall-clock deadline T and the full wait W. It measures the delay with a clock
