@@ -96,6 +96,12 @@ fn callee(tcx: TyCtxt<'_>, expr: &Expr<'_>) -> Option<DefId> {
     }
 }
 
+/// The function or method a call runs: `callee`, without the constructors of
+/// tuple structs and variants.
+fn called_function(tcx: TyCtxt<'_>, expr: &Expr<'_>) -> Option<DefId> {
+    callee(tcx, expr).filter(|&id| matches!(tcx.def_kind(id), DefKind::Fn | DefKind::AssocFn))
+}
+
 /// The function a call of `callee`, with the generic arguments of the node
 /// `args_of`, runs: a trait method's impl when the arguments say which.
 fn resolve_callee<'tcx>(

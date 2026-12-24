@@ -32,7 +32,7 @@ use rustc_middle::ty::{self, TyCtxt, TypingEnv};
 
 use super::flow::{Flow, Origin, Origins, Spread};
 use super::records::Records;
-use super::{Search, callback, callee, resolve_callee, typeck_at};
+use super::{Search, callback, called_function, resolve_callee, typeck_at};
 
 /// Where a read's rows go in the crate.
 pub(super) struct RowFlow<'a, 's, 'tcx> {
@@ -141,10 +141,7 @@ impl<'a, 's, 'tcx> RowFlow<'a, 's, 'tcx> {
         expr: &Expr<'tcx>,
     ) -> Origins {
         let tcx = self.search.tcx;
-        let Some(called) = callee(tcx, expr) else { return Origins::default() };
-        if !matches!(tcx.def_kind(called), DefKind::Fn | DefKind::AssocFn) {
-            return Origins::default();
-        }
+        let Some(called) = called_function(tcx, expr) else { return Origins::default() };
         let resolved = resolve_callee(tcx, typing_env, called, args_of(expr));
         let reads = self.takes_read(called)
             && !self.search.names_read_value(typeck_at(tcx, expr.hir_id).expr_ty(expr), bounds);
@@ -318,10 +315,7 @@ impl<'tcx> Visitor<'tcx> for Passes<'_, '_, '_, 'tcx> {
     fn visit_expr(&mut self, expr: &'tcx Expr<'tcx>) {
         let values = given(expr);
         if !values.is_empty() {
-            let called = callee(self.flow.search.tcx, expr)
-                .filter(|&called| {
-                    matches!(self.flow.search.tcx.def_kind(called), DefKind::Fn | DefKind::AssocFn)
-                })
+            let called = called_function(self.flow.search.tcx, expr)
                 .and_then(|called| self.local(called, args_of(expr)));
             let origins = values.iter().map(|value| self.body.origins(value)).collect::<Vec<_>>();
             if let Some(called) = called {

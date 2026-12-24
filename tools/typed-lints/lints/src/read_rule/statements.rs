@@ -15,7 +15,6 @@
 
 use clippy_utils::ty::implements_trait_with_env;
 use rustc_data_structures::fx::FxHashSet;
-use rustc_hir::def::{DefKind, Res};
 use rustc_hir::def_id::{DefId, LocalDefId};
 use rustc_hir::intravisit::{self, Visitor};
 use rustc_hir::{Expr, ExprKind};
@@ -27,7 +26,8 @@ use super::flow::{Flow, Origins, Spread};
 use super::records::Reporter;
 use super::rows::Mappers;
 use super::{
-    READ_KEYED_STATEMENT, READ_QUERY_PER_ROW, Search, callback, library_method, typeck_at,
+    READ_KEYED_STATEMENT, READ_QUERY_PER_ROW, Search, callback, called_function, library_method,
+    typeck_at,
 };
 
 /// Reports the statements of the read code `unit` that run once for each
@@ -73,18 +73,7 @@ impl<'tcx> Kinds<'_, '_, 'tcx> {
     /// The function a call runs, when it is a statement.
     fn statement(&self, expr: &Expr<'tcx>) -> Option<DefId> {
         let tcx = self.search.tcx;
-        let typeck = typeck_at(tcx, expr.hir_id);
-        let callee = match expr.kind {
-            ExprKind::MethodCall(..) => typeck.type_dependent_def_id(expr.hir_id)?,
-            ExprKind::Call(function, _) => match function.kind {
-                ExprKind::Path(ref qpath) => match typeck.qpath_res(qpath, function.hir_id) {
-                    Res::Def(DefKind::Fn | DefKind::AssocFn, callee) => callee,
-                    _ => return None,
-                },
-                _ => return None,
-            },
-            _ => return None,
-        };
+        let callee = called_function(tcx, expr)?;
         let bounds = tcx.param_env(callee);
         let takes_read = tcx
             .fn_sig(callee)
@@ -94,7 +83,8 @@ impl<'tcx> Kinds<'_, '_, 'tcx> {
             .inputs()
             .iter()
             .any(|&input| self.search.names_read(input, bounds).0);
-        (takes_read && !self.names_read(typeck.expr_ty(expr))).then_some(callee)
+        (takes_read && !self.names_read(typeck_at(tcx, expr.hir_id).expr_ty(expr)))
+            .then_some(callee)
     }
 
     /// Whether a value of the type is or holds a read value or a live query.

@@ -19,7 +19,7 @@ use rustc_hir::{
 use rustc_middle::hir::nested_filter::OnlyBodies;
 use rustc_middle::ty::{self, TyCtxt};
 
-use super::{is_library, library_method, typeck_at};
+use super::{callee, is_library, library_method, typeck_at};
 
 /// Where what a value carries came from.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
@@ -181,14 +181,9 @@ impl<'s, 'tcx> Flow<'s, 'tcx> {
                 let on = carried(receiver);
                 if made { on.with(&any(&mut arguments.iter())) } else { on }
             }
-            ExprKind::Call(function, arguments) => {
-                let library = match function.kind {
-                    ExprKind::Path(ref qpath) => typeck_at(self.tcx, function.hir_id)
-                        .qpath_res(qpath, function.hir_id)
-                        .opt_def_id()
-                        .is_some_and(|callee| is_library(self.tcx, callee)),
-                    _ => false,
-                };
+            ExprKind::Call(_, arguments) => {
+                let library =
+                    callee(self.tcx, expr).is_some_and(|callee| is_library(self.tcx, callee));
                 if made || library { any(&mut arguments.iter()) } else { Origins::default() }
             }
             ExprKind::Tup(items) | ExprKind::Array(items) if made => any(&mut items.iter()),
