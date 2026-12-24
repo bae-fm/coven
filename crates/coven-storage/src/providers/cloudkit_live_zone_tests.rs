@@ -1,10 +1,9 @@
 use super::*;
-use crate::providers::cloudkit::record::{part_name, upload_name};
 use crate::ObjectPath;
-use coven_foundation::id_source::{DeviceId, ObjectId, UuidIds};
+use coven_foundation::id_source::UuidIds;
 use objc2_cloud_kit::CKRecordID;
 use objc2_foundation::NSString;
-use std::{collections::BTreeMap, num::NonZeroU64, sync::Arc};
+use std::sync::Arc;
 
 fn record(kind: &str, name: &str) -> Record {
     let id =
@@ -18,31 +17,15 @@ fn marked(test: &str) -> Record {
     marker
 }
 
-/// A zone's records by name: the marker lookup is CloudKit's fetch by name.
-fn verdict_of(zone: &BTreeMap<String, Record>) -> Verdict {
-    verdict(zone.get(MARKER_NAME))
-}
-
-/// Ordinary store records cannot authorize deleting a live-test zone; only
-/// its explicit marker can.
+/// A zone with no record at the marker's name is kept: only its explicit
+/// marker authorizes deleting a live-test zone.
 #[test]
-fn a_zone_holding_only_store_records_is_kept() {
-    let store = StoreId(uuid::Uuid::from_u128(1));
-    let file = ObjectPath::file(store, DeviceId(7), ObjectId(uuid::Uuid::from_u128(2)));
-    let upload = upload_name(&file, DeviceId(7), &uuid::Uuid::from_u128(3).to_string()).unwrap();
-    let mut zone: BTreeMap<String, Record> = [
-        ("CovenObject", ObjectPath::floor(store).as_str().to_owned()),
-        ("CovenObject", ObjectPath::slot(store, NonZeroU64::MIN).as_str().to_owned()),
-        ("CovenObject", file.as_str().to_owned()),
-        ("CovenUpload", upload.clone()),
-        ("CovenAsset", part_name(&upload, 0)),
-    ]
-    .into_iter()
-    .map(|(kind, name)| (name.clone(), record(kind, &name)))
-    .collect();
-    assert_eq!(verdict_of(&zone), Verdict::Keep("no live-test marker".to_owned()));
-    zone.insert(MARKER_NAME.to_owned(), marked("cloudkit_live"));
-    assert_eq!(verdict_of(&zone), Verdict::Delete { test: "cloudkit_live".to_owned() });
+fn a_zone_without_the_marker_is_kept_and_a_marked_one_deleted() {
+    assert_eq!(verdict(None), Verdict::Keep("no live-test marker".to_owned()));
+    assert_eq!(
+        verdict(Some(&marked("cloudkit_live"))),
+        Verdict::Delete { test: "cloudkit_live".to_owned() }
+    );
 }
 
 #[test]

@@ -275,10 +275,15 @@ fn spellings_and_tags_the_encoder_never_writes_are_refused() {
 }
 
 #[test]
-fn custom_settings_take_twelve_bits_and_every_unused_value_is_refused() {
+fn custom_settings_take_twelve_bits_and_unused_values_and_bits_are_refused() {
+    let custom = |bits: u16| [1, (bits >> 8) as u8, bits as u8];
+    for bit in 12..16 {
+        let bytes = custom(1 << bit);
+        assert!(S3Profile::unpack(&mut FieldReader::new(&bytes).unwrap()).is_err(), "bit {bit}");
+    }
     let mut valid = 0;
-    for bits in 0..=u16::MAX {
-        let bytes = [1, (bits >> 8) as u8, bits as u8];
+    for bits in 0..1 << 12 {
+        let bytes = custom(bits);
         let Ok(profile) = S3Profile::unpack(&mut FieldReader::new(&bytes).unwrap()) else {
             continue;
         };

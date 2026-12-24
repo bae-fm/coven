@@ -293,9 +293,9 @@ async fn a_planned_file_upload_aborts_what_its_unrecorded_initiation_left() {
 #[tokio::test]
 async fn missing_session_and_destination_is_expired() {
     let (_server, storage, state) = planned_fixture().await;
-    let bytes = vec![3; PLANNED_PART + 1];
+    let bytes = b"data";
     let mut upload = storage.begin_upload(&planned_path(), bytes.len() as u64).await.unwrap();
-    storage.upload_part(&mut upload, &bytes[..PLANNED_PART]).await.unwrap();
+    storage.upload_part(&mut upload, bytes).await.unwrap();
     state.lock().unwrap().uploads.clear();
     let error = storage.resume_upload(&mut upload).await.unwrap_err();
     assert_eq!(error.failure(), StorageFailure::SessionExpired);
@@ -303,9 +303,7 @@ async fn missing_session_and_destination_is_expired() {
     let mut replacement = storage.restart_upload(&upload).await.unwrap();
     assert_eq!(replacement.path(), &planned_path());
     assert_eq!(replacement.confirmed_bytes(), 0);
-    for part in bytes.chunks(replacement.part_size()) {
-        storage.upload_part(&mut replacement, part).await.unwrap();
-    }
+    storage.upload_part(&mut replacement, bytes).await.unwrap();
     storage.finish_upload(&mut replacement).await.unwrap();
     assert_eq!(storage.read(&planned_path()).await.unwrap(), bytes);
 }

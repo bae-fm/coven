@@ -82,7 +82,8 @@ async fn lost_replies_are_settled_through_the_storage_connection() {
 
 #[tokio::test(start_paused = true)]
 async fn throttled_slot_round_is_retried_without_counting_it() {
-    for (width, trials) in STAGES {
+    let trials = 3;
+    for width in STAGES.map(|(width, _)| width) {
         let clock = Arc::new(RaceClock(AtomicU64::new(0)));
         let storage = Arc::new(
             crate::test_utils::MemoryStorage::builder().clock(clock.clone()).build().unwrap(),

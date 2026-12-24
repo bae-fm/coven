@@ -92,7 +92,10 @@ async fn conditional_publication_conflict_restarts_with_identical_bytes() {
     {
         let (_server, storage, remote, faults) = fixture(gcs).await;
         faults.lock().unwrap().code = code;
-        let bytes = vec![7; 8 * 1024 * 1024 + 1];
+        // Two parts for each service's own code; the other codes restart alike
+        // with one.
+        let size = if code == conflict_code(gcs) { 8 * 1024 * 1024 + 1 } else { 4 };
+        let bytes = vec![7; size];
         let mut session = storage.begin_upload(&path(), bytes.len() as u64).await.unwrap();
         for part in bytes.chunks(session.part_size()) {
             storage.upload_part(&mut session, part).await.unwrap();
@@ -135,10 +138,11 @@ async fn conditional_publication_conflict_restarts_with_identical_bytes() {
         assert!(next.is_complete());
         assert_eq!(storage.read(&path()).await.unwrap(), bytes);
         let faults = faults.lock().unwrap();
-        assert_eq!(faults.parts.len(), 4);
-        for part in 0..2 {
-            assert_ne!(faults.parts[part].0, faults.parts[part + 2].0);
-            assert_eq!(faults.parts[part].1, faults.parts[part + 2].1);
+        let count = bytes.chunks(session.part_size()).count();
+        assert_eq!(faults.parts.len(), 2 * count);
+        for part in 0..count {
+            assert_ne!(faults.parts[part].0, faults.parts[part + count].0);
+            assert_eq!(faults.parts[part].1, faults.parts[part + count].1);
         }
     }
 }

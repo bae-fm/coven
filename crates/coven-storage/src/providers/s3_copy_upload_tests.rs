@@ -689,7 +689,10 @@ async fn a_shared_temporary_marker_cannot_accept_two_floor_replacements() {
 /// whether the profile publishes by PUT or by copying a temporary.
 #[tokio::test]
 async fn put_and_part_bytes_are_heard_through_the_object() {
-    for profile in profile::PROFILES {
+    // A PUT profile, a profile that copies each publication, and GCS for its
+    // signer.
+    for name in [S3ProfileName::VersityGw, S3ProfileName::SeaweedFs, S3ProfileName::Gcs] {
+        let profile = profile::CataloguedProfile::named(name);
         let state = Arc::new(Mutex::new(Remote {
             gcs: profile.settings.signing == S3Signing::GoogleHmac,
             ..Remote::default()

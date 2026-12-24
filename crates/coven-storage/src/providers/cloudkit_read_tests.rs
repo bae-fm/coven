@@ -45,9 +45,9 @@ async fn each_native_part_is_fetched_once_and_only_when_its_bytes_are_needed() {
         if length == 0 {
             break;
         }
-        for (index, byte) in output[..length].iter().enumerate() {
-            assert_eq!(*byte, ((through + index) / PART_SIZE) as u8);
-        }
+        // Parts are a whole number of reads long, so a read is within one.
+        let filled = [(through / PART_SIZE) as u8; 65_536];
+        assert!(output[..length] == filled[..length], "bytes from {through}");
         through += length;
         assert_eq!(source.requested.lock().unwrap().len(), through.div_ceil(PART_SIZE));
         assert!(body.part.get_ref().len() <= PART_SIZE);
@@ -92,7 +92,7 @@ async fn each_parts_fetch_is_heard_through_the_object() {
         storage: &source,
         root: "upload".into(),
         size: source.total as u64,
-        offset: 0,
+        offset: PART_SIZE as u64 - 3,
         end,
         part: Cursor::new(Vec::new()),
         received: ByteProgress::new({

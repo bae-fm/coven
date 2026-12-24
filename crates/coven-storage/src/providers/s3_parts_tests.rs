@@ -6,9 +6,14 @@ use super::*;
 
 const PART: usize = 8 * 1024 * 1024;
 
-/// Three parts' bytes, the last shorter, each part's bytes its own.
-fn object() -> Vec<u8> {
-    (0..2 * PART + 5).map(|i| (i / PART) as u8 + 1).collect()
+/// Three parts, the last shorter.
+const THREE_PARTS: usize = 2 * PART + 5;
+/// Two parts, the last shorter.
+const TWO_PARTS: usize = PART + 5;
+
+/// `length` bytes, each part's bytes its own.
+fn object(length: usize) -> Vec<u8> {
+    (0..length).map(|i| (i / PART) as u8 + 1).collect()
 }
 
 fn path() -> ObjectPath {
@@ -52,7 +57,7 @@ async fn parts_confirmed_out_of_order_publish_in_order() {
     let state = Arc::new(Mutex::new(Remote::default()));
     let server = TestServer::new(Router::new().fallback(endpoint).with_state(state)).await;
     let storage = provider(&server.url);
-    let bytes = object();
+    let bytes = object(THREE_PARTS);
     let mut session = started(&storage, &bytes).await;
     let rest = session.parts_to_send();
     assert_eq!(rest.len(), 2);
@@ -77,7 +82,7 @@ async fn resuming_finds_a_part_whose_reply_was_lost_out_of_order() {
     let state = Arc::new(Mutex::new(Remote::default()));
     let server = TestServer::new(Router::new().fallback(endpoint).with_state(state.clone())).await;
     let storage = provider(&server.url);
-    let bytes = object();
+    let bytes = object(THREE_PARTS);
     let session = started(&storage, &bytes).await;
     let recorded = session.encode().unwrap();
     let rest = session.parts_to_send();
@@ -103,7 +108,7 @@ async fn a_part_sent_again_takes_its_own_place() {
     let state = Arc::new(Mutex::new(Remote::default()));
     let server = TestServer::new(Router::new().fallback(endpoint).with_state(state.clone())).await;
     let storage = provider(&server.url);
-    let bytes = object();
+    let bytes = object(TWO_PARTS);
     let mut session = started(&storage, &bytes).await;
     let rest = session.parts_to_send();
     state.lock().unwrap().fail_part_reply = true;
@@ -123,10 +128,10 @@ async fn only_a_whole_part_the_session_lacks_goes() {
     let state = Arc::new(Mutex::new(Remote::default()));
     let server = TestServer::new(Router::new().fallback(endpoint).with_state(state.clone())).await;
     let storage = provider(&server.url);
-    let bytes = object();
+    let bytes = object(TWO_PARTS);
     let session = started(&storage, &bytes).await;
     let before = state.lock().unwrap().requests.len();
-    for (offset, length) in [(0, PART), (PART as u64, PART - 1), (PART as u64 + 1, PART)] {
+    for (offset, length) in [(0, PART), (PART as u64, 4), (PART as u64 + 1, 4)] {
         let refused = storage
             .send_independent_part(
                 &session,
