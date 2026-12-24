@@ -328,11 +328,10 @@ fn off_leaves_checkpoints_to_the_host() {
     db.close();
 }
 
-/// Closing the database still checkpoints the whole WAL and removes its
-/// file, as the last connection to close does: the checkpointer's connection
-/// closes first.
+/// Closing the database still checkpoints the whole WAL, as the last
+/// connection to close does: the checkpointer's connection closes first.
 #[test]
-fn closing_checkpoints_and_removes_the_wal() {
+fn closing_checkpoints_the_wal() {
     let db = blobs(SqliteSettings::default());
     for _ in 0..50 {
         add(&db);

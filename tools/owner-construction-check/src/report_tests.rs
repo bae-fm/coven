@@ -92,7 +92,7 @@ fn tools_answer_to_the_conventions_but_not_to_the_capability_table() {
 }
 
 #[test]
-fn crates_answer_to_every_rule() {
+fn crates_answer_to_the_capability_table() {
     let report = check(
         &workspace(vec![RustFile::fixture(
             "crates/app-merge/src/merge.rs",

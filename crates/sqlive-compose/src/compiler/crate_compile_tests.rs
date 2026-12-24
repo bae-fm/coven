@@ -256,10 +256,9 @@ fn a_reads_file_has_a_file_beside_it_naming_the_call() {
 }
 
 #[test]
-fn a_read_of_every_row_of_a_table_warns() {
+fn a_computed_column_needs_a_type_that_holds_its_values() {
     let output = compile_lib(
         r##"
-sqlive_compose::read!(AllIssues, r#"SELECT i.title FROM issues AS i"#);
 sqlive_compose::read!(Counted, r#"SELECT (SELECT count(*) FROM issues AS every) AS total"#);
 "##,
     )
@@ -268,17 +267,16 @@ sqlive_compose::read!(Counted, r#"SELECT (SELECT count(*) FROM issues AS every) 
     // `total` computes a value with no declaration.
     assert_eq!(
         output[0].to_string(),
-        "src/lib.rs:3:1: Counted computes the column total, and its header gives total no type"
+        "src/lib.rs:2:1: Counted computes the column total, and its header gives total no type"
     );
     let output = compile_lib(
         r##"
-sqlive_compose::read!(AllIssues, r#"SELECT i.title FROM issues AS i"#);
 sqlive_compose::read!(Counted { total: i64 }, r#"SELECT (SELECT max(every.number) FROM issues AS every) AS total"#);
 "##,
     );
     assert_eq!(
         messages(output),
-        ["src/lib.rs:3:1: total can be NULL, and the header types it i64, which holds no NULL"]
+        ["src/lib.rs:2:1: total can be NULL, and the header types it i64, which holds no NULL"]
     );
 }
 

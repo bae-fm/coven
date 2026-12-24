@@ -33,7 +33,7 @@ fn shared_locks_coexist_and_refuse_an_exclusive_one() {
 }
 
 #[test]
-fn a_waiting_lock_takes_the_file_once_the_holder_drops() {
+fn lock_takes_an_exclusive_lock() {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("held.lock");
     let held = FileLock::lock(open(&path), LockMode::Exclusive).unwrap();
@@ -41,8 +41,8 @@ fn a_waiting_lock_takes_the_file_once_the_holder_drops() {
         let file = open(&path);
         std::thread::spawn(move || FileLock::lock(file, LockMode::Exclusive).unwrap())
     };
-    // That the waiter can't take the held lock is the refusal the tests
-    // above show; this one shows it takes the lock once it is free.
+    // The thread may call `lock` before or after `held` drops. Either way it
+    // takes the file, and its lock refuses a shared one.
     drop(held);
     let taken = waiting.join().unwrap();
     assert!(refused(&path, LockMode::Shared));

@@ -194,7 +194,7 @@ async fn a_live_read_refuses_a_schema_with_a_table_that_has_no_primary_key() {
 }
 
 #[tokio::test]
-async fn ordinary_tables_get_no_hook_change_and_retain_column_and_key_precision() {
+async fn ordinary_tables_keep_column_and_key_precision() {
     for (key, suffix, first, second) in [
         ("INTEGER PRIMARY KEY", "", "1", "2"),
         ("TEXT NOT NULL PRIMARY KEY", "", "'a'", "'b'"),
