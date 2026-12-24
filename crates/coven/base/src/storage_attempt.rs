@@ -163,7 +163,7 @@ impl ConnectionAttempts {
     /// store's bug sink: the last pass is recorded failed with it, sync
     /// stops, and the retries waiting, those the attempt took among them,
     /// are answered with it as `SyncError::WorkerFailed` (E15).
-    async fn panicked(&self, bug: crate::task::Bug) {
+    pub(super) async fn panicked(&self, bug: crate::task::Bug) {
         #[expect(
             clippy::let_underscore_must_use,
             reason = "the attempt has ended either way; a bug has gone to the sink, and any other failed write has failed the handle, which reports it"

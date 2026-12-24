@@ -134,6 +134,20 @@ impl TrackingConnector {
 
 #[async_trait::async_trait]
 impl StorageConnector for TrackingConnector {
+    async fn prepare_cloudkit(
+        &self,
+        container: &str,
+        store: StoreId,
+    ) -> Result<StorageConfig, StorageError> {
+        self.storage.prepare_cloudkit(container, store).await
+    }
+    fn watch_account(
+        &self,
+        config: &StorageConfig,
+        bugs: &coven_foundation::task::BugSinkRef,
+    ) -> Option<coven_storage::providers::AccountWatch> {
+        self.storage.watch_account(config, bugs)
+    }
     async fn connect(
         &self,
         config: StorageConfig,

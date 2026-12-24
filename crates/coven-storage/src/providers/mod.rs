@@ -97,5 +97,7 @@ pub(crate) use cloudkit::CloudKitStorage;
 #[path = "mod_tests.rs"]
 mod tests;
 
+mod account_watch;
 mod connector;
+pub use account_watch::AccountWatch;
 pub use connector::{ProviderConnector, StorageConnector};

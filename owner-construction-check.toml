@@ -1609,9 +1609,15 @@ tables = [
     # does (§20.3).
     "ProviderConnector::check_new_store",
     "ProviderConnector::new",
-    # A connector makes each connection, in every connector.
+    # A connector makes each connection, in every connector, and each
+    # watch of a location's account.
     "StorageConnector::connect",
+    "ProviderConnector::watch_account",
+    "StorageConnector::watch_account",
 ]
+# One location's watch of its provider's account, which the connector that
+# makes it composes (§6.7).
+"crates/coven-storage/src/providers/account_watch.rs" = ["AccountWatch::new"]
 # One provider's connection, composed once when connecting.
 "crates/coven-storage/src/connection.rs" = [
     "StorageConnection::with_gate",
@@ -1946,6 +1952,9 @@ tables = [
 ]
 # Each attempt is its own task, marked on the file layer while it lives.
 "crates/coven/base/src/storage_attempt.rs" = ["ConnectionAttempts::new", "ConnectionAttempts::begin"]
+# The follower of a location's account is its own task with its own watch,
+# while sync is started.
+"crates/coven/base/src/storage_account.rs" = ["StorageConnections::follow_account"]
 
 # These methods derive a scoped capability from their injected directory.
 # They do not acquire an unrelated directory or file for another owner.

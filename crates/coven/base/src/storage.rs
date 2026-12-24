@@ -115,6 +115,9 @@ pub struct StorageConnections {
     location: location::LocationRecord,
     /// The started loop's connection attempts.
     attempts: Arc<attempt::ConnectionAttempts>,
+    /// What follows the account the location's provider signs in to outside
+    /// coven, while sync is started.
+    account: std::sync::Mutex<Option<account::AccountFollower>>,
     device: DeviceId,
     ids: IdSourceRef,
     clock: ClockRef,
@@ -193,6 +196,7 @@ impl StorageConnections {
             control: std::sync::Mutex::new(None),
             location,
             attempts,
+            account: std::sync::Mutex::new(None),
             device,
             ids,
             clock,
@@ -388,14 +392,15 @@ impl StorageConnections {
         }
     }
 
-    /// End the sync loop: retries waiting for a pass are answered
-    /// `NotSyncing`, as no connection plans afterwards, and the connection's
-    /// owners close after its active pass. Answers whether the retries heard
-    /// so, then whether the owners closed.
+    /// End the sync loop: the account is followed no more, retries waiting
+    /// for a pass are answered `NotSyncing`, as no connection plans
+    /// afterwards, and the connection's owners close after its active pass.
+    /// Answers whether the retries heard so, then whether the owners closed.
     async fn end_loop(
         &self,
         live: &mut ConnectionState,
     ) -> (Result<(), DbError>, Result<(), SyncError>) {
+        self.stop_following().await;
         let stopped = self.waits.sync_stopped().await;
         (stopped, self.close_live(live).await)
     }
@@ -403,6 +408,7 @@ impl StorageConnections {
     /// Release the current connection after its active pass and transfers,
     /// with the files' provider client.
     async fn release(&self, live: &mut ConnectionState) -> Result<(), SyncError> {
+        self.stop_following().await;
         let stopped = self.waits.sync_stopped().await;
         self.disconnect(live).await.and(stopped.map_err(SyncError::from))
     }
@@ -623,6 +629,9 @@ impl StorageConnections {
         .await
     }
 }
+
+#[path = "storage_account.rs"]
+mod account;
 
 #[path = "storage_attempt.rs"]
 mod attempt;

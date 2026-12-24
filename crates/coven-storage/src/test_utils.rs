@@ -208,6 +208,8 @@ pub struct MemoryProvider {
     clock: ClockRef,
     tokens: Arc<Mutex<Option<Arc<crate::HeldTokens>>>>,
     s3_key: Arc<Mutex<Option<S3Credentials>>>,
+    /// How many times this device's account outside coven has changed.
+    account_changes: tokio::sync::watch::Sender<u64>,
     state: Arc<Mutex<MemoryState>>,
 }
 impl Clone for MemoryStorage {
@@ -294,6 +296,7 @@ impl MemoryStorage {
             clock: owner.provider.clock.clone(),
             tokens: Arc::new(Mutex::new(None)),
             s3_key: Arc::new(Mutex::new(None)),
+            account_changes: tokio::sync::watch::channel(0).0,
             state: owner.provider.state.clone(),
         })))
     }

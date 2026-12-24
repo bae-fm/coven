@@ -9,6 +9,12 @@ impl MemoryStorage {
     pub async fn rename_folder(&self, name: &str) {
         self.provider.state.lock().await.folder_name = name.into();
     }
+    /// Change the account this device is signed in to outside coven, as the
+    /// person signing in to iCloud in the device's settings does: each watch
+    /// of it hears.
+    pub fn change_account(&self) {
+        self.provider.account_changes.send_modify(|changes| *changes += 1);
+    }
     /// Replace or remove the location marker as an external actor, without a request.
     pub async fn plant_location_marker(&self, bytes: Option<Vec<u8>>) {
         self.provider.state.lock().await.location_marker = bytes;
@@ -80,6 +86,18 @@ impl MemoryStorage {
 
 #[async_trait]
 impl crate::providers::StorageConnector for MemoryStorage {
+    /// A CloudKit location's account is the device's iCloud account, which
+    /// [`MemoryStorage::change_account`] changes.
+    fn watch_account(
+        &self,
+        config: &StorageConfig,
+        _bugs: &coven_foundation::task::BugSinkRef,
+    ) -> Option<crate::providers::AccountWatch> {
+        matches!(config, StorageConfig::CloudKit { .. }).then(|| {
+            crate::providers::AccountWatch::new(self.provider.account_changes.subscribe(), ())
+        })
+    }
+
     async fn account_label(
         &self,
         auth: crate::ProviderAuth,

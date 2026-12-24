@@ -1,5 +1,5 @@
 {
-  "checksum": "545a32ca04ed0e381ff8cd21929b96f3e522c81b94189c529005abbb0b6e0c48",
+  "checksum": "534e7ba4fe4c31b85abfbb049002c68187452da51f9f58067ef828fdfcfdec74",
   "conditions": {
     "aarch64-apple-darwin": [
       "aarch64-apple-darwin"
@@ -13431,6 +13431,7 @@
           "NSDictionary",
           "NSEnumerator",
           "NSError",
+          "NSNotification",
           "NSObjCRuntime",
           "NSObject",
           "NSOperation",
@@ -13442,12 +13443,17 @@
           "NSValue",
           "alloc",
           "bitflags",
+          "block2",
           "std"
         ],
         "deps": [
           {
             "id": "bitflags 2.13.2",
             "target": "bitflags"
+          },
+          {
+            "id": "block2 0.6.2",
+            "target": "block2"
           },
           {
             "id": "objc2 0.6.5",

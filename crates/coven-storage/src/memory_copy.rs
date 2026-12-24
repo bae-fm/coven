@@ -101,6 +101,7 @@ impl MemoryProvider {
             clock,
             tokens: Arc::new(Mutex::new(None)),
             s3_key: Arc::new(Mutex::new(None)),
+            account_changes: tokio::sync::watch::channel(0).0,
             state,
         }
     }

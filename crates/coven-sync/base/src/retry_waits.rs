@@ -50,10 +50,10 @@ pub struct RetryWaits {
     state: Arc<Mutex<WaitSchedule>>,
     /// What each waiting operation's wait names, and whether it changed.
     evidence: Mutex<operation_evidence::OperationEvidence>,
-    /// How many times the app has acted, read as each attempt begins
+    /// How many actions `app_actions` counts, read as each attempt begins
     /// (`connection_retry.rs`).
     app_actions: AtomicU64,
-    /// Bumped whenever a failed attempt arms a new wait or the app acts, so
+    /// Bumped whenever a failed attempt arms a new wait or an action counts, so
     /// an owner waiting on the earlier schedule plans again.
     rearmed: tokio::sync::watch::Sender<u64>,
     /// The network reports, and how far each owner acted on them.
@@ -273,19 +273,21 @@ impl RetryWaits {
         }
     }
 
-    /// Changes whenever a failed attempt arms a new wait or the app acts.
+    /// Changes whenever a failed attempt arms a new wait or an action counts.
     pub fn rearmed(&self) -> RearmWatch {
         RearmWatch(self.rearmed.subscribe())
     }
 
-    /// How many times the app has acted: given new credentials, changed the
-    /// connection or started sync. A connection failure that a person clears
-    /// waits for the next (IO `Loop.acts`).
+    /// How many times what permits a try has changed: new credentials, a
+    /// new connection, as coven makes after an iCloud account change, or a
+    /// start of sync. A connection failure that a person clears waits for the
+    /// next (IO `Loop.acts`).
     pub fn app_actions(&self) -> u64 {
         self.app_actions.load(Ordering::SeqCst)
     }
 
-    /// The app acted: wake the connection's owner, which plans again.
+    /// Count one such action and wake the connection's owner, which plans
+    /// again.
     pub(crate) fn count_app_action(&self) {
         self.app_actions.fetch_add(1, Ordering::SeqCst);
         self.rearmed.send_modify(|count| *count = count.wrapping_add(1));

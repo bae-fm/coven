@@ -69,7 +69,19 @@ impl StorageConnections {
         steps: impl AsyncFnOnce(&mut SetupJournal) -> Result<T, StorageSetupError>,
     ) -> Result<T, StorageSetupError> {
         let error = match steps(&mut journal).await {
-            Ok(done) => return Ok(done),
+            Ok(done) => {
+                // Setup started sync on the connection it made (§11.6).
+                let location = journal.location().ok_or_else(|| {
+                    setup_error(
+                        DbError::Invariant {
+                            what: "a setup that succeeded passed its point of no return",
+                        }
+                        .into(),
+                    )
+                })?;
+                self.follow_account(location);
+                return Ok(done);
+            }
             Err(error) => error,
         };
         #[cfg(any(test, feature = "test-utils"))]

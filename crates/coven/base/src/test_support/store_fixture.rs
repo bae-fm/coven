@@ -23,7 +23,7 @@ use coven_foundation::progress::RecordingClock;
 use coven_foundation::task::HeardBugs;
 use coven_storage::providers::{OAuthExchange, OAuthFlow, StorageConnector};
 use coven_storage::test_utils::{MemoryStorage, SignIn};
-use coven_storage::{Storage, TransferBudget, TransferLimits};
+use coven_storage::{CloudProvider, Storage, TransferBudget, TransferLimits};
 use coven_sync::{
     DeviceCredentials, Files, LastPass, NetworkFollow, OperationSteps, RestoreCodes, Retention,
     RetryWaits, SequenceState, SyncError, SyncStatus,
@@ -312,6 +312,26 @@ impl StoreFixture {
     pub async fn synced_on_s3() -> Self {
         let f = Self::new().await;
         f.setup().await.unwrap();
+        f.synced().await;
+        f
+    }
+
+    /// A new store set up on in-memory CloudKit storage, its first pass ended.
+    pub async fn synced_on_cloudkit() -> Self {
+        let clock = fixture_clock();
+        let storage = Arc::new(
+            MemoryStorage::builder()
+                .provider(CloudProvider::CloudKit)
+                .clock(clock.clone())
+                .transfer_limits(1024 * 1024, 64 * 1024)
+                .build()
+                .unwrap(),
+        );
+        let f = ClosedStore::new(storage, clock).await.open().await;
+        f.connections
+            .setup_cloudkit("container", tokio::sync::watch::channel(None).0)
+            .await
+            .unwrap();
         f.synced().await;
         f
     }

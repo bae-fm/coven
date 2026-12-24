@@ -93,6 +93,39 @@ async fn unconfigured_storage_and_lost_credentials_stay_disconnected_on_start() 
     f.close().await;
 }
 
+#[tokio::test]
+async fn an_icloud_account_change_after_stopping_connects_nothing() {
+    let f = StoreFixture::synced_on_cloudkit().await;
+    f.stop().await;
+    let clients = f.connector().clients.lock().unwrap().len();
+    f.storage().change_account();
+    f.parked().await;
+    assert_eq!(f.connector().clients.lock().unwrap().len(), clients);
+    f.close().await;
+}
+
+#[tokio::test]
+async fn closing_ends_an_account_change_that_waits_for_the_call_lock() {
+    let f = StoreFixture::synced_on_cloudkit().await;
+    let connections = f.connections.clone();
+    let call = connections.lock_calls().await;
+    let waits = connections.call_waits_from_now();
+    f.storage().change_account();
+    waits.await;
+    let waits = connections.call_waits_from_now();
+    let closing = f.close();
+    tokio::pin!(closing);
+    // Closing ends the follower while the lock is still held, then waits for
+    // the lock itself.
+    tokio::select! {
+        biased;
+        _ = &mut closing => panic!("closed while a call holds the lock"),
+        () = waits => {}
+    }
+    drop(call);
+    within(closing).await.unwrap();
+}
+
 /// Write a note and hold the pass that sends it as it claims its slot: the
 /// pass has moved, so the state shows it syncing. The sender lets it go on.
 async fn held_pass(f: &StoreFixture, id: &'static str) -> tokio::sync::oneshot::Sender<()> {

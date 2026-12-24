@@ -12,7 +12,8 @@ the pass ends, its requests are answered with its result: synced or failed.
 
 What a retry made now would do (`Loop.effect`) is read from the same state:
 whether a started connection will plan, and what holds the next pass, a
-provider cooldown or a failure only new credentials, another start, an update
+provider cooldown or a failure only new credentials, another start, an iCloud
+account change, an update
 or a reset can clear. A request made while that state holds the pass, or while sync is
 stopped, is answered at once with what the effect names: cooling down, failed,
 or not syncing (`ask`). A held pass would leave the person waiting for
@@ -20,7 +21,8 @@ something a pull cannot change. A request already waiting when a hold begins
 is answered by the owner, between passes, with the hold (`wait`).
 
 A failure a person clears, such as storage refusing permission, holds passes
-only until the app acts: new credentials, a new connection, or starting sync,
+only until the next action: new credentials, a new connection, as coven makes
+after an iCloud account change, or starting sync,
 which is how the app says the person fixed it at the provider. The app's
 actions are counted (`acts`), and such a failure keeps the count its attempt
 began with, so an action during the attempt ends its hold too. A failure only
@@ -134,8 +136,8 @@ structure Loop where
   handled : Nat
   /-- A started connection will plan. -/
   syncing : Bool
-  /-- The app's actions so far: each start, new credentials and new
-  connection. -/
+  /-- The actions so far: each start, new credentials and new connection, one
+  coven makes after an iCloud account change included. -/
   acts : Nat
   /-- What the owner last found holding every pass. -/
   found : Option Held
@@ -153,7 +155,8 @@ inductive Event
   | report
   /-- `start_sync`, or setup starting a new connection's loop. -/
   | start
-  /-- New credentials or a new connection. -/
+  /-- New credentials or a new connection, as coven makes after an iCloud
+  account change. -/
   | credentials
   /-- `stop_sync`, closing the handle, or a failure that stops the loop. -/
   | stop
@@ -822,6 +825,23 @@ theorem start_again_keeps {s t : Loop} (syncing : s.syncing = true)
         | person began => exact absurd found (kept began)
         | cooldown | final => rfl
   exact ⟨hold, by simp only [Loop.effect, Loop.hold, hold, syncing]⟩
+
+/-- While sync is started, new credentials or a new connection, as coven makes
+after an iCloud account change, try again what a person may have cleared: the
+next pass answers a retry made then. -/
+theorem new_connection_retries {s : Loop} {began : Nat} (e : PassEnd) (idle : s.running = false)
+    (syncing : s.syncing = true) (held : s.hold = some (.person began)) :
+    ∃ t, run s [.credentials, .ask, .plan, .begin, .finish e] = some t ∧
+      t.request (s.reported + 1) = .answered e.outcome := by
+  have found : s.found = some (.person s.acts) := stillHeld_person held
+  cases ran : run s [.credentials, .ask, .plan, .begin, .finish e] with
+  | none => simp [run, step, idle, syncing, found, Loop.hold, stillHeld] at ran
+  | some t =>
+      refine ⟨t, rfl, ?_⟩
+      simp [run, step, idle, syncing, found, Loop.hold, stillHeld, Loop.effect,
+        Effect.asked] at ran
+      subst ran
+      simp [move_apply]
 
 /-- A start begins no attempt that only an update or a reset would let
 succeed. -/

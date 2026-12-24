@@ -13,8 +13,8 @@ pub enum ConnectionRetry {
     /// The persisted backoff and provider cooldown decide when to try.
     Automatic,
     /// A person clears this failure, here or at the provider: it holds until
-    /// the app acts, with new credentials, a new connection or a start (IO
-    /// `Held.person`).
+    /// new credentials, a new connection, as coven makes after an iCloud
+    /// account change, or a start (IO `Held.person`).
     AppAction {
         /// How many times the app had acted as the failed attempt began
         /// (`RetryWaits::app_actions`), so an action during it counts.

@@ -434,6 +434,59 @@ async fn a_pass_refused_for_want_of_space_retries_itself() {
     network.close().await;
 }
 
+/// A sign-in that iCloud refuses holds every pass until the account changes,
+/// as the person signs in again in the device's settings: coven hears that and
+/// connects again, with no app call (§6.7).
+#[tokio::test]
+async fn an_icloud_account_change_syncs_again_after_a_refused_sign_in() {
+    let network = Network::with_schema(CloudProvider::CloudKit, vec![], vec![]).await;
+    let owner = &network.devices[0];
+    let floor = coven_storage::ObjectPath::floor(owner.store);
+    let mut faults = Faults::none();
+    faults.read_failures.insert(floor, StorageFailure::Authentication);
+    owner.storage.set_faults(faults).await;
+    let mut last = owner.handle.test_last_pass();
+    owner.handle.sync_now();
+    last.wait_for(|last| storage_failure(last) == Some(StorageFailure::Authentication)).await;
+    owner.storage.set_faults(Faults::none()).await;
+    // Time ends no wait for a person.
+    let before = passes(owner);
+    network.move_clock(Duration::from_secs(600));
+    owner.handle.test_parked().await;
+    assert_eq!(passes(owner), before);
+    owner.storage.change_account();
+    last.wait_for(|last| *last == Some(LastPass::Synced)).await;
+    network.close().await;
+}
+
+/// An upload that a refused iCloud sign-in holds goes once the account
+/// changes, on the connection coven then makes (§17.9).
+#[tokio::test]
+async fn an_icloud_account_change_uploads_the_file_a_refused_sign_in_held() {
+    let (tables, migrations) = file_schema();
+    let network = Network::with_schema(CloudProvider::CloudKit, tables, migrations).await;
+    let device = &network.devices[0];
+    let mut faults = Faults::none();
+    faults.refuse_file_uploads = 1;
+    faults.failure = StorageFailure::Authentication;
+    faults.response = Some(401);
+    device.storage.set_faults(faults).await;
+    let mut records = subscribe_records(&device.handle);
+    let photo = attach(&device.handle, "photo", vec![7; 2048]).await;
+    tokio::time::timeout(HANG_GUARD, async {
+        while !records.next_inline().await.unwrap().unwrap().iter().any(|record| {
+            matches!(record.subject, PendingSubject::Upload { .. })
+                && record.retry() == Retry::AppAction
+        }) {}
+    })
+    .await
+    .unwrap();
+    device.storage.change_account();
+    wait_for_empty_queue(&device.handle).await;
+    assert!(file_stored(device, photo).await);
+    network.close().await;
+}
+
 /// A rotation the provider refuses outright never clears: sync stops, the
 /// last pass stays `Failed` with its record, the state shows it failed, and
 /// no later pass runs (E5).

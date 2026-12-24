@@ -1,7 +1,7 @@
 //! Provider construction from an explicit location and device credentials.
 
 use super::{
-    http_client::HttpClient, oauth_folders::OAuthFolders, DropboxName, DropboxShare,
+    http_client::HttpClient, oauth_folders::OAuthFolders, AccountWatch, DropboxName, DropboxShare,
     DropboxShareJob, DropboxSharedFolder, DropboxStorage, OAuthSession, OneDriveStorage, S3Storage,
     StorageFolder,
 };
@@ -12,6 +12,7 @@ use crate::{
 use coven_foundation::{
     clock::ClockRef,
     id_source::{DeviceId, IdSourceRef, StoreId},
+    task::BugSinkRef,
 };
 use std::sync::Arc;
 
@@ -130,6 +131,13 @@ pub trait StorageConnector: Send + Sync {
         _store: StoreId,
     ) -> Result<StorageConfig, StorageError> {
         Err(StorageFailure::ProviderUnavailable.into())
+    }
+    /// Watch the account that `config`'s provider signs in to outside coven,
+    /// which the app hears nothing about, as the person signs in to iCloud in
+    /// the device's settings: none for a provider with no such account. A
+    /// panic hearing a change goes to `bugs`.
+    fn watch_account(&self, _config: &StorageConfig, _bugs: &BugSinkRef) -> Option<AccountWatch> {
+        None
     }
     /// Validate settings and wrap the selected native provider once. The caller
     /// verifies the connection before publication. Every request waits for
@@ -389,6 +397,15 @@ impl StorageConnector for ProviderConnector {
             let _ = (container, store);
             Err(StorageFailure::ProviderUnavailable.into())
         }
+    }
+    fn watch_account(&self, config: &StorageConfig, bugs: &BugSinkRef) -> Option<AccountWatch> {
+        #[cfg(target_vendor = "apple")]
+        if let StorageConfig::CloudKit { container, .. } = config {
+            return super::cloudkit::watch_account(container, bugs.clone());
+        }
+        #[cfg(not(target_vendor = "apple"))]
+        let _ = (config, bugs);
+        None
     }
     async fn connect(
         &self,

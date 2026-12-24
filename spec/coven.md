@@ -2090,7 +2090,8 @@ uploads'. A pass runs at once, and the photo uploads.
   the person tapping again doesn't change that.
 - **Failures that never retry stay,** and so does a failure a person clears,
   such as a refused key or permission: a pull to refresh doesn't say that the
-  person cleared it. New credentials, a new connection or starting sync does.
+  person cleared it. New credentials, a new connection or starting sync does,
+  and so does an iCloud account change, which coven hears itself.
 - **Starting sync tries a person's fix.** Dropbox refuses Ana's laptop
   permission, and she fixes the permission on Dropbox's website. Nothing
   tells coven, and no new credentials come. So her app calls `start_sync`,
@@ -2099,6 +2100,16 @@ uploads'. A pass runs at once, and the photo uploads.
   fix is still on its way when she starts, its refusal doesn't use up the
   start: the connection tries again after it. A start leaves every backoff,
   cooldown and failure only an update or a reset can clear as it was.
+- **Coven hears an iCloud sign-in.** Ana's phone is signed out of iCloud, so
+  iCloud refuses its pass, and the connection holds. She signs in again in the
+  phone's settings, which gives her app no credentials. While sync is started,
+  coven watches the account of a CloudKit location (Appendix E.1), and each
+  change makes a new connection
+  ([`new_connection_retries`](proofs/io/CovenIO/RetryAnswer.lean)): her phone
+  syncs, an upload the refusal held goes out, and her app does nothing. A
+  change during an attempt counts, so that attempt's refusal holds no pass. A
+  change adds at most one attempt, and leaves every backoff and cooldown as it
+  was. While sync is stopped, a change connects nothing.
 - **The backoff step stays.** An ended wait keeps its failure count. If the
   retry fails again, the next wait is the next longer delay, not one second. So
   each retry adds exactly one attempt to each wait; restarting the count would
@@ -2113,9 +2124,10 @@ uploads'. A pass runs at once, and the photo uploads.
 - **A held pass answers at once.** If the provider's cooldown holds the pass,
   the answer says when the cooldown ends; the pass runs then without another
   pull. If a failure holds it that only new credentials, another start, an
-  update or a reset can clear, the answer is that failure. Waiting would keep
-  the spinner for something a pull can't change. A retry already waiting when
-  the cooldown or failure begins hears so when the connection next plans.
+  iCloud account change, an update or a reset can clear, the answer is that
+  failure. Waiting would keep the spinner for something a pull can't change. A
+  retry already waiting when the cooldown or failure begins hears so when the
+  connection next plans.
 - **Stopping answers too.** If sync is stopped, or stops before the pass, the
   answer is that sync isn't running. A pass already running when sync stops
   still finishes and gives its own answer.
@@ -2124,16 +2136,16 @@ uploads'. A pass runs at once, and the photo uploads.
   minutes: pressing it would only say the cooldown holds. So what a retry made
   now would do is the one row of `coven_retry_effect`: run a pass, or be
   answered at once that the cooldown lasts until a given time, that a failure
-  only new credentials, another start, an update or a reset can clear holds the
-  pass, or that sync isn't running ([api.md E5](api.md#e5-storage-and-sync)). Ben's app
-  follows it with a live query. The row shows what decides it, which the
-  handle stores in memory (§4), and each change puts it in the step that makes
-  it, on the store's writer, where the
-  retry's answer is decided from the same row, so the offer and the answer
-  can't disagree. It changes as sync starts and stops, as a pass fails or
-  succeeds, and as the cooldown begins and ends. The cooldown's end is a change
-  too: coven wakes when it ends and puts it, so Retry Now comes back without
-  the app watching a clock.
+  only new credentials, another start, an iCloud account change, an update or a
+  reset can clear holds the pass, or that sync isn't running ([api.md
+  E5](api.md#e5-storage-and-sync)). Ben's app follows it with a live query. The
+  row shows what decides it, which the handle stores in memory (§4), and each
+  change puts it in the step that makes it, on the store's writer, where the
+  retry's answer is decided from the same row, so the offer and the answer can't
+  disagree. It changes as sync starts and stops, as a pass fails or succeeds,
+  and as the cooldown begins and ends. The cooldown's end is a change too: coven
+  wakes when it ends and puts it, so Retry Now comes back without the app
+  watching a clock.
 - **The answer is about the pass.** Uploads retry on their own schedule, and a
   download when the app next reads or pins its file (§17.7); their failures
   show in `pending()`.
@@ -9217,7 +9229,7 @@ request. Uploads retry storage failures by their class
 | Class | Retry |
 |---|---|
 | `Automatic` | under backoff |
-| `AppAction` | when credentials or the connection change, with no timer |
+| `AppAction` | when credentials or the connection change, as after an iCloud account change, with no timer |
 | `Never` | not retried; the pending reason stays |
 
 `retry_uploads_now` lets the app try recoverable uploads early. Progress never
@@ -13249,6 +13261,14 @@ native causes as authentication, permission and quota failures. `partialFailure`
 is read through `CKPartialErrorsByItemIDKey`, never taken as success.
 `CKErrorRetryAfterKey` supplies the provider's retry delay.
 
+**Account changes.** While sync is started, coven observes
+[CKAccountChangedNotification](https://developer.apple.com/documentation/cloudkit/ckaccountchangednotification),
+with a `CKContainer` of its own for the recorded container, which the
+notification needs. Each change makes a new connection (§6.7): a refused sign-in
+holds no longer, and the new connection chooses the private or the shared
+database by the account it then finds. An OS version that can't use CloudKit
+gets no observer, and its connection reports why.
+
 ### E.2 Dropbox and OneDrive
 
 **Dropbox access levels.** The app registers an App-folder key, a Full Dropbox
@@ -14976,7 +14996,8 @@ Write-ups explain each model and state its assumptions:
 | The person's retry ends every ordinary wait, whatever it names, at once or after the attempt it arrives during, and keeps its backoff, saving the end so a reopen finds the wait due; a provider cooldown holds | `retry_ends_wait`, `retry_during_attempt_wakes`, `retry_keeps_backoff`, `report_survives_reopen`, `retry_keeps_cooldown` | `proofs/io/CovenIO/WaitingNetwork.lean` | §6.7 |
 | The person's retry is answered once, by the first pass that begins after the connection's owner acted on it, never by a pass already running, and requests made together share that pass. A pass held by a provider cooldown, or by a failure only the person can clear, answers at once, and the owner answers a request already waiting when the hold begins, running nothing. Stopping answers every waiting request "not syncing" and leaves a running pass to answer its own. From every reachable state, the owner's own steps answer every request | `answer_final`, `pass_answers_acted_on`, `running_pass_skips`, `next_pass_answers`, `concurrent_requests_share`, `held_answers`, `held_runs_no_pass`, `stopped_answers_at_once`, `stop_lets_pass_answer`, `waits_only_while_syncing`, `never_stranded` | `proofs/io/CovenIO/RetryAnswer.lean` | §6.7 |
 | What `coven_retry_effect` says the person's retry would do is how a retry made then is answered, decided in the step that takes it: at once with the answer it names, or by the next pass when it names a pass. Only starting, stopping, new credentials and a change of what holds the pass change it | `ask_answers_by_effect`, `effect_answers_at_once`, `effect_pass_runs`, `effect_steady` | `proofs/io/CovenIO/RetryAnswer.lean` | §6.7 |
-| Starting sync, started already or not, tries again a failure a person clears: the next pass runs and answers a retry made then. A start made while an attempt runs is not lost when that attempt then fails on such a failure. With no such failure, another start changes nothing, and a failure only an update or a reset can clear lets no pass begin | `start_retries`, `start_during_pass_retries`, `start_again_keeps`, `start_keeps_final` | `proofs/io/CovenIO/RetryAnswer.lean` | §6.7 |
+| Starting sync, started already or not, tries again a failure a person clears: the next pass runs and answers a retry made then. A start made while an attempt runs is not lost when that attempt then fails on such a failure. With no such failure, another start changes nothing, and a failure only an update or a reset can clear lets no pass begin. | `start_retries`, `start_during_pass_retries`, `start_again_keeps`, `start_keeps_final` | `proofs/io/CovenIO/RetryAnswer.lean` | §6.7 |
+| *Body.* While sync is started, new credentials or a new connection, as coven makes after an iCloud account change, try again a failure a person clears: the next pass runs and answers a retry made then | `new_connection_retries` | `proofs/io/CovenIO/RetryAnswer.lean` | §6.7 |
 | The authored `read_through` and every queued original are preserved; a device's own earlier writes count as read | `authored_readThrough`, `catchup_preserves_originals`, `own_predecessor_is_read` | `proofs/sequence/CovenSequence/Causality.lean` | §7.1 |
 | Given publication after the authored read, a device's own writes in number order, and authored reads that never decrease, slot order consumes every cause first; authored pasts are transitive | `ordered_application_causal`, `past_transitive` | `proofs/sequence/CovenSequence/Causality.lean` | §7.1 |
 | Receivers that agree on a cause's slot agree whether it is in a write's past; later publication adds no intervening remote write | `receivers_agree`, `intervening_write_not_read` | `proofs/sequence/CovenSequence/Causality.lean` | §7.1 |

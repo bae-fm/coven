@@ -1070,6 +1070,20 @@ pub enum DropboxShareJob {
 }
 
 #[cfg(feature = "test-utils")]
+/// One location's watch of the account its provider signs in to outside
+/// coven, as the person signs in to iCloud in the device's settings. The
+/// platform's registration ends as the watch drops.
+pub struct AccountWatch { /* private */ }
+
+#[cfg(feature = "test-utils")]
+impl AccountWatch {
+    /// Resolves once the account has changed after the change this last
+    /// resolved for, or after the watch started; never once no change can be
+    /// heard.
+    pub async fn changed(&mut self);
+}
+
+#[cfg(feature = "test-utils")]
 /// Constructs provider connections without committing settings or credentials.
 /// Tests replace the connection boundary with in-memory storage.
 #[async_trait]
@@ -1175,6 +1189,13 @@ pub trait StorageConnector: Send + Sync {
         _store: StoreId,
     ) -> Result<StorageConfig, StorageError> {
         Err(StorageFailure::ProviderUnavailable.into())
+    }
+    /// Watch the account that `config`'s provider signs in to outside coven,
+    /// which the app hears nothing about, as the person signs in to iCloud in
+    /// the device's settings: none for a provider with no such account. A
+    /// panic hearing a change goes to `bugs`.
+    fn watch_account(&self, _config: &StorageConfig, _bugs: &BugSinkRef) -> Option<AccountWatch> {
+        None
     }
     /// Validate settings and wrap the selected native provider once. The caller
     /// verifies the connection before publication. Every request waits for
@@ -4386,7 +4407,7 @@ let moved = handle
 | | `last_synced` | when a pass last reached the end of the sequence, or setup, joining or restoring finished, in milliseconds since the Unix epoch by the store's clock; never earlier than before; NULL until then |
 | `coven_retry_effect`: what the person's retry would do if made now, in one row, from the sync this handle runs, which it stores in memory from its open on (E5) | `effect` | `pass`, `cooling_down`, `failed` or `not_syncing`, computed from the columns below, read as `RetryEffect` with `RetryEffect::read` once or `RetryEffect::live()` in a live query, or, in an app's own query that joins the view, with `RetryEffect::from_columns(effect, cooling_until)` |
 | | `syncing` | 1 while a started connection will plan; 0 from the handle's open until sync starts, and always on a read-only handle |
-| | `held` | 1 while a failure only new credentials, another start, an update or a reset can clear holds every pass |
+| | `held` | 1 while a failure only new credentials, another start, an iCloud account change, an update or a reset can clear holds every pass |
 | | `cooling_until` | while syncing, when the provider cooldown holding every pass ends, in milliseconds since the Unix epoch by the store's clock, rounded up; NULL with no cooldown, and while stopped |
 | `coven_sync_state`: the sync state a status screen shows, in one row (E5, [§19.1](coven.md#191-what-the-app-sees)); computed in the read by coven's own code, never stored | `state` | the state's kind, in snake case: `not_synced`, `syncing`, `waiting_to_sync`, `synced`, `offline`, `offline_with_unsent_changes`, `signed_out`, `no_access`, `storage_full`, `folder_missing`, `clock_wrong`, `update_needed`, `removed`, `needs_reset` or `failed` |
 | | `last_synced` | when sync last finished, as `coven_sync_status.last_synced` shows it |
@@ -5424,7 +5445,7 @@ loop {
     that fails again waits the next longer delay. Provider cooldowns,
     failures that never retry, and failures a person clears hold
     ([§6.7](coven.md#67-waiting-and-retrying)): new credentials, a new
-    connection or `start_sync` ends the last.
+    connection, `start_sync` or an iCloud account change ends the last.
   - `retry_now` returns, once the request is in place, a `RetryAnswer`: a
     future that resolves when the first pass after the request ends, so a
     pull-to-refresh spinner can stay until then: `Synced`, or `Failed` with
@@ -5432,13 +5453,14 @@ loop {
     pass, which it runs; requests made together share one. While a provider
     cooldown holds every pass it resolves at once, `CoolingDown` with when the
     cooldown ends; while a failure only new credentials, another start, an
-    update or a reset can clear holds them, `Failed` with that failure; while sync is stopped,
-    or on a closed handle, `NotSyncing`. A request already waiting when a
-    cooldown or such a failure begins hears so when the connection's owner
-    next plans, and stopping answers every waiting request `NotSyncing`.
-    Dropping the future leaves the retry in place. The answer is about the
-    pass; uploads retry on their own, downloads when the app reads or pins
-    again, and uploads and pins report in `pending()`.
+    iCloud account change, an update or a reset can clear holds them, `Failed`
+    with that failure; while sync is stopped, or on a closed handle,
+    `NotSyncing`. A request already waiting when a cooldown or such a failure
+    begins hears so when the connection's owner next plans, and stopping answers
+    every waiting request `NotSyncing`. Dropping the future leaves the retry in
+    place. The answer is about the pass; uploads retry on their own, downloads
+    when the app reads or pins again, and uploads and pins report in
+    `pending()`.
   - What `retry_now` would do if called now is the one row of
     `coven_retry_effect` (E4), which the app follows with a live query, as
     `RetryEffect::live()` reads it, or with a local trigger. `pass`: a pass runs
@@ -5589,7 +5611,9 @@ loop {
   custody credentials, failing and backing off like any pass. Tokens refresh
   on provider rejection (§20.2). Called while sync runs, `start_sync` tries
   again a failure that a person clears, such as storage refusing permission,
-  and changes nothing else ([§6.7](coven.md#67-waiting-and-retrying)).
+  and changes nothing else ([§6.7](coven.md#67-waiting-and-retrying)). While
+  sync is started, coven hears each change of a CloudKit location's iCloud
+  account and makes a new connection, with no app call.
 - `stop_sync` first records sync not running, which `coven_retry_effect`
   shows, and answers
   the waiting retries; then the active pass and transfers finish, the
@@ -6737,8 +6761,9 @@ impl PendingRecord {
     /// formats/schema, retried once coven or the app supports them (§19.1).
     /// Never: WritesRefused or this device's removal/replacement.
     /// AppAction: failures a person clears, such as required credentials;
-    /// retried on new credentials or connection, and the connection's own
-    /// also when the app starts sync (§6.7).
+    /// retried on new credentials or a new connection, as the one coven makes
+    /// after an iCloud account change, and the connection's own also when the
+    /// app starts sync (§6.7).
     /// Other permanent file or coven-owned operation failures are Never.
     /// A move's missing original, and coven's copy failing its check, retry
     /// automatically. A changed original fails its move, which is AppAction:
@@ -7225,7 +7250,8 @@ pub enum RetryOutcome {
     /// The pass reached its read end.
     Synced { finished_at: SystemTime },
     /// The pass failed, or a failure only new credentials, another start,
-    /// an update or a reset can clear holds every pass.
+    /// an iCloud account change, an update or a reset can clear holds every
+    /// pass.
     Failed(PassFailure),
     /// A provider cooldown holds every pass until then, by the store's clock.
     /// The pass runs once it ends, with no further request.
@@ -7251,9 +7277,9 @@ pub enum RetryEffect {
     /// clock: the retry is answered `CoolingDown` at once, and the pass runs
     /// once the cooldown ends.
     CoolingDown { until: SystemTime },
-    /// A failure only new credentials, another start, an update or a reset
-    /// can clear holds every pass: the retry is answered `Failed` with it at
-    /// once. The sync state shows the failure.
+    /// A failure only new credentials, another start, an iCloud account
+    /// change, an update or a reset can clear holds every pass: the retry is
+    /// answered `Failed` with it at once. The sync state shows the failure.
     Failed,
     /// Sync is stopped or the handle closed: the retry is answered
     /// `NotSyncing` at once.

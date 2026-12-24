@@ -169,9 +169,10 @@ async fn the_exported_statement_returns_the_row_read_decodes() {
     database.close().await.unwrap();
 }
 
-/// A failure only new credentials, another start, an update or a reset can
-/// clear holds the pass: a retry made then is answered with it at once, even during a
-/// cooldown, and one already waiting is answered by the owner's plan.
+/// A failure only new credentials, another start, an iCloud account change,
+/// an update or a reset can clear holds the pass: a retry made then is
+/// answered with it at once, even during a cooldown, and one already waiting
+/// is answered by the owner's plan.
 #[tokio::test]
 async fn a_held_failure_answers_failed_at_once() {
     let fixture = Fixture::new();

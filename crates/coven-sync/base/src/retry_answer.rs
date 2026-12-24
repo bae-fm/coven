@@ -2,7 +2,8 @@
 //!
 //! What decides it is `coven_retry_effect`'s row: whether a started
 //! connection will plan, whether a failure only new credentials, another
-//! start, an update or a reset can clear holds every pass, and the provider
+//! start, an iCloud account change, an update or a reset can clear holds every
+//! pass, and the provider
 //! cooldown holding them. Each step below changes that row and acts on the
 //! requests in one step on the store's writer
 //! (`StoreDatabase::change_retry_state`), so the answer a request gets is the effect the row shows when it is made (IO
@@ -55,7 +56,8 @@ pub enum RetryOutcome {
         finished_at: SystemTime,
     },
     /// The pass failed, or a failure only new credentials, another start,
-    /// an update or a reset can clear holds every pass; the failure says
+    /// an iCloud account change, an update or a reset can clear holds every
+    /// pass; the failure says
     /// which.
     Failed(PassFailure),
     /// A provider cooldown holds every pass until then. The pass runs once
@@ -89,9 +91,9 @@ pub enum RetryEffect {
         /// When the cooldown ends, by the store's clock.
         until: SystemTime,
     },
-    /// A failure only new credentials, another start, an update or a reset
-    /// can clear holds every pass: the retry is answered `Failed` with it at
-    /// once. The status shows the failure.
+    /// A failure only new credentials, another start, an iCloud account
+    /// change, an update or a reset can clear holds every pass: the retry is
+    /// answered `Failed` with it at once. The status shows the failure.
     Failed,
     /// Sync is stopped or the handle closed: the retry is answered
     /// `NotSyncing` at once.
@@ -509,7 +511,8 @@ impl RetryWaits {
 
     /// The connection's owner found what permits a pass, `retry`: nothing
     /// but time, or a failure that holds every pass until new credentials,
-    /// another start, an update or a reset clears it. It says so
+    /// another start, an iCloud account change, an update or a reset clears
+    /// it. It says so
     /// as it opens and after each pass, before writing the status a failed
     /// pass leaves, so the effect never trails that status; each time it
     /// plans, `answer_held` says so too.
@@ -535,7 +538,8 @@ impl RetryWaits {
     /// The owner plans: it records what holds every pass, as `holds` does,
     /// and answers the requests it has acted on now if no pass will run for
     /// them (IO `held_answers`). A failure only new credentials, another
-    /// start, an update or a reset can clear answers `Failed`; otherwise a
+    /// start, an iCloud account change, an update or a reset can clear
+    /// answers `Failed`; otherwise a
     /// live provider cooldown answers `CoolingDown`, and anything else that
     /// holds the pass leaves them for it. The answer is the effect's.
     pub async fn answer_held(self: &Arc<Self>, retry: &ConnectionRetry) -> Result<(), DbError> {

@@ -77,6 +77,11 @@ impl StorageConnections {
         if let Some(key) = Sequence::missing_store_key(&self.database, &keys).await? {
             return Err(SyncError::KeyUnavailable { audience: coven_merge::Audience::Store, key });
         }
+        // Before the first attempt, so a change during one that is refused
+        // counts (§6.7).
+        if let Some(location) = attempt::Connects::location(&**self).await? {
+            self.follow_account(&location);
+        }
         if self.attempts.under_way().await {
             return Ok(self.attempts.started_again().await?);
         }
@@ -154,6 +159,8 @@ impl StorageConnections {
         self.files.closing();
         // A sharing job being followed stops here; the next open resumes it.
         self.dropbox.close().await;
+        // A change it acts on may begin an attempt, so it ends first.
+        self.stop_following().await;
         let stopped = self.attempts.end().await;
         let _call = self.lock_calls().await;
         let released = self.release(&mut *self.live.lock().await).await;

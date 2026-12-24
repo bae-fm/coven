@@ -160,12 +160,12 @@ loop's first pass.
 What a retry made now would do, the effect, is read from the state the
 answers come from: whether a started connection will plan, and what holds the
 next pass, a provider cooldown or a failure only new credentials, another
-start, an update or a reset can clear. A request made while the effect names an answer gets it at
-once: cooling down, failed, or not syncing; otherwise it waits for a pass. A
-request already waiting when a hold begins is answered by the owner, between
-passes, with that hold. Stopping sync answers every waiting request "not
-syncing"; a pass already running still answers its own requests with its
-result.
+start, an iCloud account change, an update or a reset can clear. A request made
+while the effect names an answer gets it at once: cooling down, failed, or not
+syncing; otherwise it waits for a pass. A request already waiting when a hold
+begins is answered by the owner, between passes, with that hold. Stopping sync
+answers every waiting request "not syncing"; a pass already running still
+answers its own requests with its result.
 
 `answer_final` proves an answer never changes, so each request is answered at
 most once. `pass_answers_acted_on`, `running_pass_skips` and
@@ -188,15 +188,18 @@ the request at once and the next pass answers it. `effect_steady` proves only
 starting, stopping, new credentials and a change of hold change the effect.
 
 A failure a person clears, such as storage refusing permission, holds passes
-until the app acts: a start, new credentials or a new connection. The model
-counts those actions, and such a failure keeps the count its attempt began
+until the next start, new credentials or new connection. The model counts
+those actions, and such a failure keeps the count its attempt began
 with. `start_retries` proves that after a start the next pass runs and answers
 a retry made then, whether or not sync ran already.
 `start_during_pass_retries` proves that a start made while an attempt runs is
 not lost: when that attempt fails on such a failure, nothing holds the pass
 after it. `start_again_keeps` proves another start changes nothing when no
 such failure was found, and `start_keeps_final` that a failure only an update
-or a reset can clear still lets no pass begin.
+or a reset can clear still lets no pass begin. A new connection, as coven
+makes after an iCloud account change, is the same action as new credentials:
+`new_connection_retries` proves that while sync is started, the next pass after
+one runs and answers a retry made then.
 
 The model's atomicity is the store's. Rust keeps whether a started connection
 will plan, whether a failure holds the pass and the cooldown's end in the

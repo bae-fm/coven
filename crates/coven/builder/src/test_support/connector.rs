@@ -53,6 +53,13 @@ impl Connector {
 
 #[async_trait::async_trait]
 impl coven_storage::providers::StorageConnector for Connector {
+    fn watch_account(
+        &self,
+        config: &StorageConfig,
+        bugs: &coven_foundation::task::BugSinkRef,
+    ) -> Option<coven_storage::providers::AccountWatch> {
+        self.storage.watch_account(config, bugs)
+    }
     async fn account_label(
         &self,
         auth: coven_storage::ProviderAuth,

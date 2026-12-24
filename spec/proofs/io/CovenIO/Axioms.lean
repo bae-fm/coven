@@ -120,6 +120,7 @@ import CovenIO
 #print axioms CovenIO.RetryAnswer.start_during_pass_retries
 #print axioms CovenIO.RetryAnswer.start_again_keeps
 #print axioms CovenIO.RetryAnswer.start_keeps_final
+#print axioms CovenIO.RetryAnswer.new_connection_retries
 #print axioms CovenIO.RetryAnswer.Examples.ben_waits_for_the_next_pass
 #print axioms CovenIO.RetryAnswer.Examples.ana_hears_of_the_cooldown
 #print axioms CovenIO.RetryAnswer.Examples.dan_hears_when_the_cooldown_begins

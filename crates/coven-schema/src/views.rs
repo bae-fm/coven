@@ -64,7 +64,8 @@ pub const READABLE: [&str; 28] = [
 /// device and this device holds its credentials (`storage`), with the
 /// location's `provider` and the `location` itself, with its labels;
 /// whether a started connection will plan (`syncing`), whether a failure
-/// only new credentials, another start, an update or a reset can clear holds
+/// only new credentials, another start, an iCloud account change, an update or
+/// a reset can clear holds
 /// every pass (`held`), and when the provider cooldown holding every pass ends
 /// (`cooling_until`, milliseconds since the Unix epoch by the store's
 /// clock); what the running pass moved last (`moved`); and whether a

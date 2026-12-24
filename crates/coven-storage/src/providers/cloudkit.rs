@@ -2,6 +2,8 @@
 
 #[path = "cloudkit_access.rs"]
 mod access;
+#[path = "cloudkit_account.rs"]
+mod account;
 #[path = "cloudkit_native.rs"]
 mod native;
 #[path = "cloudkit_query.rs"]
@@ -15,6 +17,7 @@ mod upload;
 #[path = "cloudkit_zone.rs"]
 mod zone;
 use crate::*;
+pub(super) use account::watch_account;
 use coven_foundation::id_source::IdSourceRef;
 use objc2::{rc::Retained, AnyThread};
 use objc2_cloud_kit::{CKContainer, CKDatabase, CKRecordID, CKRecordSavePolicy, CKRecordZoneID};
