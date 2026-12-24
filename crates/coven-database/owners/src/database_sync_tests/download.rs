@@ -570,7 +570,8 @@ async fn an_invalid_local_child_migration_rolls_back_its_schema_and_version() {
         .await;
     assert!(matches!(
         database_error(result.err().expect("refused migration")),
-        DbError::Schema(coven_database_base::SchemaError::LocalChildAction { .. })
+        DbError::Schema(coven_database_base::SchemaError::LocalChildAction { table, column })
+            if table == "pins" && column == "note"
     ));
     let db = open(&store).await;
     assert_eq!(db.schema_version().await.unwrap(), 1);

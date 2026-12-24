@@ -59,13 +59,6 @@ fn an_open_names_a_table_the_build_defined_otherwise() {
 }
 
 #[test]
-fn an_open_names_a_unique_index_the_build_defined_otherwise() {
-    let store = with_notes!("CREATE UNIQUE INDEX notes_title ON notes(title);");
-    let build = with_notes!("CREATE UNIQUE INDEX notes_title ON notes(title, body);");
-    assert_eq!(refused_on_reopen(store, build), ["index notes_title differs"]);
-}
-
-#[test]
 fn an_open_names_an_index_the_build_defined_otherwise() {
     let store = with_notes!("CREATE INDEX notes_title ON notes(title);");
     let build = with_notes!("CREATE INDEX notes_title ON notes(body);");

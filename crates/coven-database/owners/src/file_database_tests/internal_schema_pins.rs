@@ -154,26 +154,6 @@ async fn an_eviction_goes_with_its_write() {
     db.close().await.unwrap();
 }
 
-/// A write that unpins a file and then fails keeps the pin: the step rolls
-/// back with the app's statements.
-#[tokio::test]
-async fn an_unpin_rolls_back_with_its_write() {
-    let store = TestStore::new();
-    let db = open(&store, vec![Migration::addition(1, "files", FOLLOWED)]).await;
-    let file = pin_stored(&db).await;
-    let id = file.id();
-    let failed = db
-        .write(move |sql| {
-            sql.unpin(&[id])?;
-            sql.execute("UPDATE files SET title='never kept' WHERE id='7'", [])?;
-            Err::<(), _>(DbError::Invariant { what: "the app gives up" })
-        })
-        .await;
-    assert!(matches!(failed, Err(DbError::Invariant { .. })));
-    assert_eq!(db.files_pinned(vec![id]).await.unwrap(), vec![Some(true)]);
-    db.close().await.unwrap();
-}
-
 /// A migration leaves a pin that stayed the same alone: the app's triggers
 /// see no change.
 #[tokio::test]

@@ -459,21 +459,6 @@ async fn rowid_authorization_does_not_query_metadata_for_each_write_or_trigger()
 }
 
 #[tokio::test]
-async fn local_restrict_children_are_refused_before_circle_removal() {
-    let store = TestStore::new();
-    let result = store.schema(
-        vec![SyncedTable::new("notes", RowIdentity::IndependentUuid).audience_column("audience")],
-        "CREATE TABLE notes(id TEXT NOT NULL PRIMARY KEY,audience TEXT NOT NULL); CREATE TABLE pins(id INTEGER PRIMARY KEY, note TEXT REFERENCES notes(id) ON DELETE RESTRICT)",
-    ).await;
-    let error = crate::test_support::database_error(
-        result.err().expect("local pins must not block a synced deletion"),
-    );
-    assert!(
-        matches!(error, DbError::Schema(coven_database_base::SchemaError::LocalChildAction { table, column }) if table == "pins" && column == "note")
-    );
-}
-
-#[tokio::test]
 async fn a_failed_rollback_fails_every_later_call_until_reopen() {
     for internal in [false, true] {
         let store = TestStore::new();

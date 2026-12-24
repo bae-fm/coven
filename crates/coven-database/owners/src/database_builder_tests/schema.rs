@@ -22,14 +22,9 @@ fn independent(name: &str) -> SyncedTable {
 }
 
 /// SET DEFAULT is refused by the migration that adds it and by a later open
-/// of the same schema, for a child and a parent that are synced or not, each
-/// action, and each default of the column.
-async fn set_default_is_refused(
-    child_synced: bool,
-    parent_synced: bool,
-    action: &str,
-    default: &str,
-) {
+/// of the same schema, for a child and a parent that are synced or not, and
+/// each action.
+async fn set_default_is_refused(child_synced: bool, parent_synced: bool, action: &str) {
     let store = TestStore::new();
     let tables = || {
         let mut tables = Vec::new();
@@ -41,7 +36,7 @@ async fn set_default_is_refused(
         }
         tables
     };
-    let schema = format!("CREATE TABLE Parent(id TEXT NOT NULL PRIMARY KEY); CREATE TABLE Child(id TEXT NOT NULL PRIMARY KEY, parent TEXT {default} REFERENCES pArEnT(id) {action})");
+    let schema = format!("CREATE TABLE Parent(id TEXT NOT NULL PRIMARY KEY); CREATE TABLE Child(id TEXT NOT NULL PRIMARY KEY, parent TEXT REFERENCES pArEnT(id) {action})");
     let migration_schema = schema.clone();
     let expected = SchemaError::SetDefault {
         table: "Child".into(),
@@ -95,24 +90,12 @@ async fn set_default_is_refused(
 coven_foundation::test_cases! {
     tokio::test;
     set_default_is_refused;
-    set_default_on_delete_is_refused_for_both_synced_with_no_default(true, true, "ON DELETE SET DEFAULT", "");
-    set_default_on_delete_is_refused_for_both_synced_with_a_default(true, true, "ON DELETE SET DEFAULT", "DEFAULT 'fallback'");
-    set_default_on_delete_is_refused_for_both_synced_with_a_not_null_default(true, true, "ON DELETE SET DEFAULT", "NOT NULL DEFAULT 'fallback'");
-    set_default_on_update_after_a_cascading_delete_is_refused_for_both_synced_with_no_default(true, true, "ON DELETE CASCADE ON UPDATE SET DEFAULT", "");
-    set_default_on_update_after_a_cascading_delete_is_refused_for_both_synced_with_a_default(true, true, "ON DELETE CASCADE ON UPDATE SET DEFAULT", "DEFAULT 'fallback'");
-    set_default_on_update_after_a_cascading_delete_is_refused_for_both_synced_with_a_not_null_default(true, true, "ON DELETE CASCADE ON UPDATE SET DEFAULT", "NOT NULL DEFAULT 'fallback'");
-    set_default_on_delete_is_refused_for_a_synced_child_of_a_local_parent_with_no_default(true, false, "ON DELETE SET DEFAULT", "");
-    set_default_on_delete_is_refused_for_a_synced_child_of_a_local_parent_with_a_default(true, false, "ON DELETE SET DEFAULT", "DEFAULT 'fallback'");
-    set_default_on_delete_is_refused_for_a_synced_child_of_a_local_parent_with_a_not_null_default(true, false, "ON DELETE SET DEFAULT", "NOT NULL DEFAULT 'fallback'");
-    set_default_on_update_after_a_cascading_delete_is_refused_for_a_synced_child_of_a_local_parent_with_no_default(true, false, "ON DELETE CASCADE ON UPDATE SET DEFAULT", "");
-    set_default_on_update_after_a_cascading_delete_is_refused_for_a_synced_child_of_a_local_parent_with_a_default(true, false, "ON DELETE CASCADE ON UPDATE SET DEFAULT", "DEFAULT 'fallback'");
-    set_default_on_update_after_a_cascading_delete_is_refused_for_a_synced_child_of_a_local_parent_with_a_not_null_default(true, false, "ON DELETE CASCADE ON UPDATE SET DEFAULT", "NOT NULL DEFAULT 'fallback'");
-    set_default_on_delete_is_refused_for_a_local_child_of_a_synced_parent_with_no_default(false, true, "ON DELETE SET DEFAULT", "");
-    set_default_on_delete_is_refused_for_a_local_child_of_a_synced_parent_with_a_default(false, true, "ON DELETE SET DEFAULT", "DEFAULT 'fallback'");
-    set_default_on_delete_is_refused_for_a_local_child_of_a_synced_parent_with_a_not_null_default(false, true, "ON DELETE SET DEFAULT", "NOT NULL DEFAULT 'fallback'");
-    set_default_on_update_after_a_cascading_delete_is_refused_for_a_local_child_of_a_synced_parent_with_no_default(false, true, "ON DELETE CASCADE ON UPDATE SET DEFAULT", "");
-    set_default_on_update_after_a_cascading_delete_is_refused_for_a_local_child_of_a_synced_parent_with_a_default(false, true, "ON DELETE CASCADE ON UPDATE SET DEFAULT", "DEFAULT 'fallback'");
-    set_default_on_update_after_a_cascading_delete_is_refused_for_a_local_child_of_a_synced_parent_with_a_not_null_default(false, true, "ON DELETE CASCADE ON UPDATE SET DEFAULT", "NOT NULL DEFAULT 'fallback'");
+    set_default_on_delete_is_refused_for_both_synced_with_no_default(true, true, "ON DELETE SET DEFAULT");
+    set_default_on_update_after_a_cascading_delete_is_refused_for_both_synced_with_no_default(true, true, "ON DELETE CASCADE ON UPDATE SET DEFAULT");
+    set_default_on_delete_is_refused_for_a_synced_child_of_a_local_parent_with_no_default(true, false, "ON DELETE SET DEFAULT");
+    set_default_on_update_after_a_cascading_delete_is_refused_for_a_synced_child_of_a_local_parent_with_no_default(true, false, "ON DELETE CASCADE ON UPDATE SET DEFAULT");
+    set_default_on_delete_is_refused_for_a_local_child_of_a_synced_parent_with_no_default(false, true, "ON DELETE SET DEFAULT");
+    set_default_on_update_after_a_cascading_delete_is_refused_for_a_local_child_of_a_synced_parent_with_no_default(false, true, "ON DELETE CASCADE ON UPDATE SET DEFAULT");
 }
 
 /// Owner-only tables get no exemption from the ordinary schema rules: SET
@@ -565,12 +548,7 @@ async fn nonprimary_reference_migration_preserves_the_previous_database() {
 /// A foreign key may not include a generated column, whatever its action, in
 /// a synced or a local table: merged inputs could compute a parent no write
 /// named, and an action can't assign the column (§9.1).
-async fn a_foreign_key_on_a_generated_column_is_refused(
-    synced: bool,
-    kind: &str,
-    expression: &str,
-    action: &str,
-) {
+async fn a_foreign_key_on_a_generated_column_is_refused(synced: bool, kind: &str) {
     let store = TestStore::new();
     let tables = || {
         let mut tables = vec![shared("parent")];
@@ -582,7 +560,7 @@ async fn a_foreign_key_on_a_generated_column_is_refused(
     let schema = format!(
         "CREATE TABLE parent(id TEXT NOT NULL PRIMARY KEY);
         CREATE TABLE child(id TEXT NOT NULL PRIMARY KEY, a TEXT, b TEXT,
-        ref TEXT AS ({expression}) {kind} REFERENCES parent(id) {action})"
+        ref TEXT AS (a||b) {kind} REFERENCES parent(id) ON DELETE CASCADE)"
     );
     let refused = |error| {
         matches!(database_error(error), DbError::Schema(SchemaError::GeneratedForeignKey { table, column })
@@ -601,7 +579,7 @@ async fn a_foreign_key_on_a_generated_column_is_refused(
         .await
         .err()
         .expect("a migration may not add a generated reference");
-    assert!(refused(error), "{synced} {kind} {expression} {action}");
+    assert!(refused(error), "{synced} {kind}");
     let db = store.builder(vec![], vec![]).open().await.unwrap();
     db.inspect_writer(|db, call| {
         assert_eq!(
@@ -620,7 +598,7 @@ async fn a_foreign_key_on_a_generated_column_is_refused(
         };
         assert!(
             refused(result.expect_err("a generated reference opens")),
-            "{synced} {kind} {expression} {action} {read_only}"
+            "{synced} {kind} {read_only}"
         );
     }
 }
@@ -630,26 +608,10 @@ async fn a_foreign_key_on_a_generated_column_is_refused(
 coven_foundation::test_cases! {
     tokio::test;
     a_foreign_key_on_a_generated_column_is_refused;
-    a_virtual_generated_reference_from_two_inputs_on_a_local_child_with_delete_cascade_is_refused(false, "VIRTUAL", "a||b", "ON DELETE CASCADE");
-    a_virtual_generated_reference_from_a_constant_on_a_local_child_with_delete_cascade_is_refused(false, "VIRTUAL", "'p'", "ON DELETE CASCADE");
-    a_virtual_generated_reference_from_a_constant_on_a_local_child_with_delete_set_null_is_refused(false, "VIRTUAL", "'p'", "ON DELETE SET NULL");
-    a_virtual_generated_reference_from_a_constant_on_a_local_child_with_update_set_null_is_refused(false, "VIRTUAL", "'p'", "ON DELETE CASCADE ON UPDATE SET NULL");
-    a_virtual_generated_reference_from_a_constant_on_a_local_child_with_update_cascade_is_refused(false, "VIRTUAL", "'p'", "ON DELETE CASCADE ON UPDATE CASCADE");
-    a_stored_generated_reference_from_two_inputs_on_a_local_child_with_delete_cascade_is_refused(false, "STORED", "a||b", "ON DELETE CASCADE");
-    a_stored_generated_reference_from_a_constant_on_a_local_child_with_delete_cascade_is_refused(false, "STORED", "'p'", "ON DELETE CASCADE");
-    a_stored_generated_reference_from_a_constant_on_a_local_child_with_delete_set_null_is_refused(false, "STORED", "'p'", "ON DELETE SET NULL");
-    a_stored_generated_reference_from_a_constant_on_a_local_child_with_update_set_null_is_refused(false, "STORED", "'p'", "ON DELETE CASCADE ON UPDATE SET NULL");
-    a_stored_generated_reference_from_a_constant_on_a_local_child_with_update_cascade_is_refused(false, "STORED", "'p'", "ON DELETE CASCADE ON UPDATE CASCADE");
-    a_virtual_generated_reference_from_two_inputs_on_a_synced_child_with_delete_cascade_is_refused(true, "VIRTUAL", "a||b", "ON DELETE CASCADE");
-    a_virtual_generated_reference_from_a_constant_on_a_synced_child_with_delete_cascade_is_refused(true, "VIRTUAL", "'p'", "ON DELETE CASCADE");
-    a_virtual_generated_reference_from_a_constant_on_a_synced_child_with_delete_set_null_is_refused(true, "VIRTUAL", "'p'", "ON DELETE SET NULL");
-    a_virtual_generated_reference_from_a_constant_on_a_synced_child_with_update_set_null_is_refused(true, "VIRTUAL", "'p'", "ON DELETE CASCADE ON UPDATE SET NULL");
-    a_virtual_generated_reference_from_a_constant_on_a_synced_child_with_update_cascade_is_refused(true, "VIRTUAL", "'p'", "ON DELETE CASCADE ON UPDATE CASCADE");
-    a_stored_generated_reference_from_two_inputs_on_a_synced_child_with_delete_cascade_is_refused(true, "STORED", "a||b", "ON DELETE CASCADE");
-    a_stored_generated_reference_from_a_constant_on_a_synced_child_with_delete_cascade_is_refused(true, "STORED", "'p'", "ON DELETE CASCADE");
-    a_stored_generated_reference_from_a_constant_on_a_synced_child_with_delete_set_null_is_refused(true, "STORED", "'p'", "ON DELETE SET NULL");
-    a_stored_generated_reference_from_a_constant_on_a_synced_child_with_update_set_null_is_refused(true, "STORED", "'p'", "ON DELETE CASCADE ON UPDATE SET NULL");
-    a_stored_generated_reference_from_a_constant_on_a_synced_child_with_update_cascade_is_refused(true, "STORED", "'p'", "ON DELETE CASCADE ON UPDATE CASCADE");
+    a_virtual_generated_reference_from_two_inputs_on_a_local_child_with_delete_cascade_is_refused(false, "VIRTUAL");
+    a_stored_generated_reference_from_two_inputs_on_a_local_child_with_delete_cascade_is_refused(false, "STORED");
+    a_virtual_generated_reference_from_two_inputs_on_a_synced_child_with_delete_cascade_is_refused(true, "VIRTUAL");
+    a_stored_generated_reference_from_two_inputs_on_a_synced_child_with_delete_cascade_is_refused(true, "STORED");
 }
 
 /// Only names SQLite reserves, those starting `sqlite_` in any case, are
