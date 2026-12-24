@@ -857,7 +857,22 @@ mod fixture_mutations {
         write_prefix: Vec<u8>,
         snapshot_prefix: Vec<u8>,
         write: Vec<u8>,
+        /// Where the pieces of `write` meet: its header frame and its chunks.
+        write_boundaries: Vec<usize>,
         snapshot: Vec<u8>,
+        /// Where the chunks of `snapshot` meet.
+        snapshot_boundaries: Vec<usize>,
+    }
+
+    /// The offsets at which `pieces` meet in their concatenation.
+    fn boundaries(pieces: &[Vec<u8>]) -> Vec<usize> {
+        pieces[..pieces.len() - 1]
+            .iter()
+            .scan(0, |end, piece| {
+                *end += piece.len();
+                Some(*end)
+            })
+            .collect()
     }
 
     fn pinned() -> Pinned {
@@ -870,7 +885,9 @@ mod fixture_mutations {
             write_prefix: pieces[write_at].clone(),
             snapshot_prefix: pieces[snapshot_at].clone(),
             write: pieces[write_at + 1..snapshot_at].concat(),
+            write_boundaries: boundaries(&pieces[write_at + 1..snapshot_at]),
             snapshot: pieces[snapshot_at + 1..].concat(),
+            snapshot_boundaries: boundaries(&pieces[snapshot_at + 1..]),
         }
     }
 
@@ -908,7 +925,8 @@ mod fixture_mutations {
     #[test]
     fn pinned_plaintext_write_decodes_its_truncations_and_bit_changes() {
         let pinned = pinned();
-        blob_mutations(&pinned.write, &f::chunked_write_blob(), |changed| {
+        let blob = f::chunked_write_blob();
+        blob_mutations(&pinned.write, &blob, &pinned.write_boundaries, |changed| {
             if let Ok(encoded) = decode_write(changed) {
                 assert_eq!(encoded, changed);
             }
@@ -920,7 +938,8 @@ mod fixture_mutations {
         let pinned = pinned();
         let prefix =
             crate::sealed_snapshot::SnapshotObjectPrefix::decode(&pinned.snapshot_prefix).unwrap();
-        blob_mutations(&pinned.snapshot, &f::chunked_snapshot_blob(), |changed| {
+        let blob = f::chunked_snapshot_blob();
+        blob_mutations(&pinned.snapshot, &blob, &pinned.snapshot_boundaries, |changed| {
             if let Ok(encoded) = snapshot(changed, &prefix) {
                 assert_eq!(encoded, changed);
             }

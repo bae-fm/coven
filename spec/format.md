@@ -2796,9 +2796,13 @@ kind, sealed object, file and code. Format 1 includes:
 
 - Every successful decode re-encodes to the same bytes.
 - Tests decode every truncation and every single-bit change of every fixture
-  without panicking, except inside the sealed bodies of the large fixtures. A
+  without panicking, except inside the sealed bodies of the large fixtures and
+  inside the blob of the plaintext write and of the plaintext snapshot. A
   change anywhere in a sealed body fails the same tag check, so those bodies
-  change only at their first, middle and last bytes and in their tag.
+  change only at their first, middle and last bytes and in their tag. A decoder
+  copies a blob's bytes without reading them, so those blobs change only at
+  their first, middle and last bytes and at the byte on each side of each
+  chunk boundary inside them.
 
 **Cryptography.**
 

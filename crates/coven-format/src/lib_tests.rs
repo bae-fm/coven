@@ -353,15 +353,29 @@ pub(super) fn sealed_mutations(
 /// every position changed except inside `blob`, the bytes of one blob value of
 /// the object. A decoder copies a blob's bytes without reading them, so a
 /// change of any of them decodes to the same object with another blob. The
-/// blob changes only at its first, middle and last bytes. Everything else, the
-/// headers, lengths, chunk boundaries and other values, takes every mutation.
-pub(super) fn blob_mutations(bytes: &[u8], blob: &[u8], decode: impl FnMut(&[u8])) {
+/// blob changes only at its first, middle and last bytes, and at the byte on
+/// each side of each of `boundaries`, the offsets where the object's chunks
+/// meet, that lies inside it. Everything else, the headers, lengths and other
+/// values, takes every mutation.
+pub(super) fn blob_mutations(
+    bytes: &[u8],
+    blob: &[u8],
+    boundaries: &[usize],
+    decode: impl FnMut(&[u8]),
+) {
     let start = bytes
         .windows(blob.len())
         .position(|window| window == blob)
         .expect("the object holds the blob's bytes in one run");
+    let inside = start + 1..start + blob.len() - 1;
     let mut changes = vec![true; bytes.len()];
-    changes[start + 1..start + blob.len() - 1].fill(false);
+    changes[inside.clone()].fill(false);
     changes[start + blob.len() / 2] = true;
+    let mut crossed = 0;
+    for &boundary in boundaries.iter().filter(|boundary| inside.contains(boundary)) {
+        changes[boundary - 1..=boundary].fill(true);
+        crossed += 1;
+    }
+    assert!(crossed > 0, "the blob spans a chunk boundary");
     mutations_at(bytes, &changes, decode);
 }
