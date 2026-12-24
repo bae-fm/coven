@@ -946,37 +946,58 @@ mod fixture_mutations {
         });
     }
 
+    /// The truncations and bit changes of line `line` of `fixture` that are
+    /// text: each that `reencoded` accepts, it encodes to the same text.
+    fn text_mutations(fixture: &str, line: usize, reencoded: impl Fn(&str) -> Option<String>) {
+        let text = fixture.lines().nth(line).expect("the fixture's line");
+        mutations(text.as_bytes(), |changed| {
+            if let Ok(text) = std::str::from_utf8(changed) {
+                if let Some(encoded) = reencoded(text) {
+                    assert_eq!(encoded, text);
+                }
+            }
+        });
+    }
+
+    const CODES: &str = include_str!("../fixtures/codes.txt");
+    const FILE_REFERENCE: &str = include_str!("../fixtures/file-reference.txt");
+
     #[test]
-    fn pinned_text_decodes_every_truncation_and_bit_change() {
-        for (index, text) in include_str!("../fixtures/codes.txt").lines().enumerate() {
-            mutations(text.as_bytes(), |changed| {
-                if let Ok(text) = std::str::from_utf8(changed) {
-                    use crate::codes::{InviteCode, PairingCode, RestoreCode};
-                    let encoded = match index {
-                        0 => RestoreCode::from_text(text).and_then(|code| code.to_text()),
-                        1 => InviteCode::from_text(text).and_then(|code| code.to_text()),
-                        2 => PairingCode::from_text(text).and_then(|code| code.to_text()),
-                        _ => panic!("codes.txt holds a restore, an invite and a pairing code"),
-                    };
-                    if let Ok(encoded) = encoded {
-                        assert_eq!(encoded.as_bytes(), changed);
-                    }
-                }
-            });
-        }
-        for (index, text) in include_str!("../fixtures/file-reference.txt").lines().enumerate() {
-            mutations(text.as_bytes(), |changed| {
-                if let Ok(text) = std::str::from_utf8(changed) {
-                    if index == 0 {
-                        if let Ok(path) = crate::path::ObjectPath::parse(text) {
-                            assert_eq!(path.as_str(), text);
-                        }
-                    } else if let Ok(reference) = crate::file_reference::FileReference::decode(text)
-                    {
-                        assert_eq!(reference.encode().as_str(), text);
-                    }
-                }
-            });
-        }
+    fn pinned_restore_code_text_decodes_every_truncation_and_bit_change() {
+        text_mutations(CODES, 0, |text| {
+            let code = crate::codes::RestoreCode::from_text(text).ok()?;
+            Some(code.to_text().ok()?.as_str().to_owned())
+        });
+    }
+
+    #[test]
+    fn pinned_invite_code_text_decodes_every_truncation_and_bit_change() {
+        text_mutations(CODES, 1, |text| {
+            let code = crate::codes::InviteCode::from_text(text).ok()?;
+            Some(code.to_text().ok()?.as_str().to_owned())
+        });
+    }
+
+    #[test]
+    fn pinned_pairing_code_text_decodes_every_truncation_and_bit_change() {
+        text_mutations(CODES, 2, |text| {
+            let code = crate::codes::PairingCode::from_text(text).ok()?;
+            Some(code.to_text().ok()?.as_str().to_owned())
+        });
+    }
+
+    #[test]
+    fn pinned_object_path_text_decodes_every_truncation_and_bit_change() {
+        text_mutations(FILE_REFERENCE, 0, |text| {
+            Some(crate::path::ObjectPath::parse(text).ok()?.as_str().to_owned())
+        });
+    }
+
+    #[test]
+    fn pinned_file_reference_text_decodes_every_truncation_and_bit_change() {
+        text_mutations(FILE_REFERENCE, 1, |text| {
+            let reference = crate::file_reference::FileReference::decode(text).ok()?;
+            Some(reference.encode().as_str().to_owned())
+        });
     }
 }
