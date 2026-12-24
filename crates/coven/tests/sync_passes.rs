@@ -78,7 +78,7 @@ async fn a_write_racing_a_pass_retains_one_pass_and_own_commits_retain_none() {
 }
 
 #[tokio::test]
-async fn a_stopped_loop_runs_no_pass_until_started_and_close_ends_it() {
+async fn a_stopped_loop_runs_no_pass_until_started() {
     let network = Network::new(1).await;
     let device = &network.devices[0];
     device.stop_sync().await;
@@ -90,13 +90,13 @@ async fn a_stopped_loop_runs_no_pass_until_started_and_close_ends_it() {
     device.handle.start_sync().await.unwrap();
     wait_for_sent(&device.handle).await;
     assert_eq!(passes(device) - before, 1);
-    // Closing ends the loop: a write committed after stopping is not sent.
+    // Closing a store whose loop is stopped sends nothing: a write committed
+    // after stopping stays unsent.
     device.stop_sync().await;
     insert(&device.handle, "after stopping").await;
     let storage = device.storage.clone();
     let requests = storage.request_trace().len();
     network.close().await;
-    // Closed, the store has no loop left to send it.
     assert_eq!(storage.request_trace().len(), requests);
 }
 

@@ -584,7 +584,7 @@ async fn approval_after_a_copy_miss_is_not_mistaken_for_decline() {
 }
 
 #[tokio::test]
-async fn removal_lists_every_recorded_key_including_a_concurrent_replacement() {
+async fn removing_a_member_after_or_during_a_key_replacement_leaves_nothing_pending() {
     for concurrent in [true, false] {
         let owner = Owner::new(CloudProvider::S3, false).await;
         let invite = owner.invite().await;

@@ -192,7 +192,7 @@ async fn a_failed_device_identity_prevents_publication() {
 #[tokio::test]
 /// A local migration never converts the queue: the waiting write keeps its
 /// original schema and the callback serves only received late writes (§18.6).
-async fn a_breaking_migration_keeps_the_waiting_write_as_authored() {
+async fn a_local_migration_does_not_call_the_old_writes_converter() {
     let root = tempfile::tempdir().unwrap();
     let app = Coven::in_memory(root.path().to_owned());
     let directory = app.create_closed_store("migrations", Arc::new(UuidIds)).await.unwrap();

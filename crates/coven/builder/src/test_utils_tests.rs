@@ -573,7 +573,7 @@ async fn admit_member(f: &Fixture, handle: &CovenHandle, keys: &MemberKeys) -> M
 }
 
 #[tokio::test]
-async fn removal_preserves_key_material_and_publishes_only_the_member_target() {
+async fn removing_a_member_keeps_every_key_and_adds_replacements() {
     let (f, handle) = Fixture::new().await;
     let removed = admit_member(&f, &handle, member(29).keys()).await;
     let (circle, created) = handle.circles().create("Shared").await.unwrap();

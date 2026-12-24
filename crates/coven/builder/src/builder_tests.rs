@@ -525,7 +525,7 @@ async fn a_builder_left_alone_runs_one_upload_and_one_download_at_a_time() {
 }
 
 #[tokio::test]
-async fn creation_identity_matches_settings_before_and_after_reopening() {
+async fn a_rename_reads_back_after_reopening_and_read_only() {
     let root = tempfile::tempdir().unwrap();
     let app = Coven::in_memory(root.path().into());
     let directory = app.create_closed_store("Recipes", Arc::new(UuidIds)).await.unwrap();

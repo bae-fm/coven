@@ -795,7 +795,7 @@ async fn a_reset_replaces_a_database_a_call_found_damaged() {
 /// call with the keychain's error. The store's files, settings and custody
 /// stay as they were, and the store opens as before (§19.3).
 #[tokio::test]
-async fn a_reset_with_an_unavailable_key_leaves_the_damaged_files_and_names_it() {
+async fn a_reset_whose_keychain_read_fails_changes_nothing() {
     for after in 0..3 {
         let f = Fixture::new().await;
         f.setup().await.unwrap();
