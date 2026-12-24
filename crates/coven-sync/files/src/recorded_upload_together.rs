@@ -3,6 +3,7 @@
 
 use super::{save_failure, UploadSource};
 use coven_storage::{ByteProgress, ConfirmedPart, Storage, StorageError, UploadSession};
+use coven_sync_base::beside;
 use futures_util::{stream::FuturesUnordered, StreamExt};
 use std::collections::{BTreeMap, BTreeSet};
 use std::future::Future;
@@ -47,21 +48,6 @@ impl PartsMoving {
             state.1.insert(start, reached.saturating_sub(start));
             moving.tell(&state);
         })
-    }
-}
-
-/// Run `work` while the parts in flight go on, keeping their replies.
-async fn beside<T>(
-    work: impl Future<Output = T>,
-    sending: &mut Sending<'_>,
-    replies: &mut Vec<Reply>,
-) -> T {
-    tokio::pin!(work);
-    loop {
-        tokio::select! {
-            done = &mut work => return done,
-            Some(reply) = sending.next(), if !sending.is_empty() => replies.push(reply),
-        }
     }
 }
 

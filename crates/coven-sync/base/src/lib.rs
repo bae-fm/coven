@@ -3,6 +3,7 @@
 //! the values the other parts of coven-sync share.
 
 pub mod account_change;
+mod beside;
 pub mod circle_effects;
 mod codes;
 mod connection_retry;
@@ -39,6 +40,7 @@ pub mod upload_phase;
 pub mod write_object;
 pub mod write_seal;
 
+pub use beside::beside;
 pub use codes::{
     decode_code_info, decode_invite_info, decode_pairing_info, decode_restore_info,
     read_invite_code, read_pairing_code, read_restore_code, restore_sign_in, CodeError, CodeInfo,

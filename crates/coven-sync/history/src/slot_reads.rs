@@ -3,7 +3,7 @@
 
 use crate::SequenceHistory;
 use coven_merge::SlotRange;
-use coven_sync_base::{object_input::ObjectInput, SyncError};
+use coven_sync_base::{beside, object_input::ObjectInput, SyncError};
 use futures_util::{stream::FuturesOrdered, StreamExt};
 use std::{collections::VecDeque, future::Future, pin::Pin};
 
@@ -93,15 +93,7 @@ impl<'a> SlotReads<'a> {
     /// Run `work` while the reads in flight go on, keeping their replies for
     /// `next`. It starts no read.
     pub async fn beside<T>(&mut self, work: impl Future<Output = T>) -> T {
-        tokio::pin!(work);
-        loop {
-            tokio::select! {
-                done = &mut work => return done,
-                Some(reply) = self.reads.next(), if !self.reads.is_empty() => {
-                    self.replies.push_back(reply);
-                }
-            }
-        }
+        beside(work, &mut self.reads, &mut self.replies).await
     }
 }
 
