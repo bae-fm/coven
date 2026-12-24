@@ -636,7 +636,7 @@ async fn a_completion_answered_200_with_an_error_fails() {
     let failed = storage.finish_upload(&mut upload).await.unwrap_err();
     assert_eq!(failed.failure(), StorageFailure::Network, "{failed:?}");
     assert!(!upload.is_complete());
-    assert!(!state.lock().unwrap().objects.contains_key(&format!("bucket/{}", path.as_str())));
+    assert!(!state.lock().unwrap().objects.contains_key(path.as_str()));
     storage.finish_upload(&mut upload).await.unwrap();
     assert_eq!(storage.read(&path).await.unwrap(), b"data");
 }

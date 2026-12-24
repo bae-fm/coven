@@ -156,6 +156,11 @@ async fn pointer_case(ops: &[Value]) -> (Value, Value) {
             }
         }
         bodies.sort_by_key(|name| (name[0].as_u64(), name[1].as_u64()));
+        assert_eq!(
+            floor_bytes(&storage, &floor).await,
+            pointer.map(|(owner, number)| vec![owner as u8, number as u8]),
+            "the stored floor after {op}"
+        );
         results.push(json!({
             "bodies": bodies,
             "pointer": pointer.map(|(owner, number)| json!([owner, number])),
@@ -221,9 +226,52 @@ fn pointer_cases() -> Vec<Vec<Value>> {
 
 #[tokio::test]
 async fn the_floor_pointer_follows_the_rules_of_its_bodies() {
+    // The bodies stored, the body the pointer names and the pointer's
+    // revision after an operation.
+    let state = |bodies: &[(u64, u64)], pointer: Option<(u64, u64)>, revision: u64| json!({"bodies": bodies, "pointer": pointer, "revision": revision});
+    let (first, second, rival, left) = ((1, 1), (1, 2), (2, 1), (7, 1));
+    let mut results = Vec::new();
     for ops in pointer_cases() {
-        pointer_case(&ops).await;
+        results.push(pointer_case(&ops).await.1);
     }
+    let replaced = vec![
+        state(&[first], None, 0),
+        state(&[first], Some(first), 1),
+        state(&[first], Some(first), 1),
+        state(&[first, second], Some(first), 1),
+        state(&[first, second], Some(second), 2),
+        state(&[first, second], Some(second), 2),
+        state(&[second], Some(second), 2),
+    ];
+    // Deleting the body the pointer names does nothing.
+    let mut first_body_goes = replaced.clone();
+    first_body_goes.push(state(&[second], Some(second), 2));
+    let raced = vec![
+        state(&[first], None, 0),
+        state(&[first, rival], None, 0),
+        state(&[first, rival], Some(first), 1),
+        state(&[first, rival], Some(first), 1),
+        state(&[first, rival], Some(first), 1),
+        state(&[first], Some(first), 1),
+    ];
+    let mut late_create = replaced;
+    late_create.push(state(&[first, second], Some(second), 2));
+    late_create.push(state(&[second], Some(second), 2));
+    let gone_device = vec![
+        state(&[left], None, 0),
+        state(&[left], Some(left), 1),
+        state(&[left], Some(left), 1),
+        state(&[left], Some(left), 1),
+        state(&[left], Some(left), 1),
+        state(&[first, left], Some(left), 1),
+        state(&[first, left], Some(first), 2),
+        state(&[first, left], Some(first), 2),
+        state(&[first], Some(first), 2),
+    ];
+    assert_eq!(
+        results,
+        [json!(first_body_goes), json!(raced), json!(late_create), json!(gone_device)]
+    );
 }
 
 #[tokio::test]
