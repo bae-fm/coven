@@ -74,6 +74,10 @@ BUILD_CHECK_LOAD = "//bazel:mac.bzl"
 # The compiler platform is independent of the generated Cargo resolutions.
 CONFIG_SETTINGS_MACRO = ("//bazel/config:rust_exec.bzl", "rust_exec_settings")
 
+# Each rust_test keeps its temporary files in memory on Linux, and runs in the
+# shards its file names.
+RUST_TEST_LOAD = "//bazel:rust_test.bzl"
+
 # The docs' check: -Dwarnings also denies a public doc's link to a
 # private item (rustdoc::private_intra_doc_links).
 RUSTDOC_CHECK_FLAGS = ["-Drustdoc::broken_intra_doc_links", "-Dwarnings"]

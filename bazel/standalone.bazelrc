@@ -34,3 +34,6 @@ build:windows --experimental_ui_max_stdouterr_bytes=16777216
 build:windows --platforms=//bazel/platforms:windows_x86_64
 build:windows --host_platform=//bazel/platforms:windows_x86_64
 build:windows --//bazel/config:bridge=windows_x86_64
+# A Windows test is rules_rust's program alone (bazel/rust_test_rule.bzl),
+# which has no sharding of its own, so each sharded test runs in one.
+test:windows --test_sharding_strategy=disabled

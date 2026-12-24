@@ -1,6 +1,7 @@
 """The Bazel targets of the driver's tests (driver/tests)."""
 
-load("@rules_rust//rust:defs.bzl", "rust_binary", "rust_proc_macro", "rust_test")
+load("@rules_rust//rust:defs.bzl", "rust_binary", "rust_proc_macro")
+load("//bazel:rust_test.bzl", "rust_test")
 
 _TOOLCHAIN = "@rules_rust//rust/toolchain:current_rust_toolchain"
 

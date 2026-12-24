@@ -7,6 +7,11 @@
 set -euo pipefail
 binary=$1
 shift
+# The binary is a rust_test's launcher (bazel/rust_test_rule.bzl), which splits
+# tests between shards when it sees a shard count. This script splits the names
+# between this test's shards, so the launcher gets no count.
+total_shards=${TEST_TOTAL_SHARDS:-}
+unset TEST_TOTAL_SHARDS
 listed=$("$binary" --list --ignored --format terse)
 kept=()
 for test in "$@"; do
@@ -22,11 +27,11 @@ if [ ${#kept[@]} -eq 0 ]; then
     echo "no test's name contains ${TESTBRIDGE_TEST_ONLY:-}" >&2
     exit 1
 fi
-if [ -n "${TEST_TOTAL_SHARDS:-}" ]; then
+if [ -n "$total_shards" ]; then
     # Tells Bazel that this script splits the tests between the shards.
     touch "$TEST_SHARD_STATUS_FILE"
     shard=()
-    for ((i = TEST_SHARD_INDEX; i < ${#kept[@]}; i += TEST_TOTAL_SHARDS)); do
+    for ((i = TEST_SHARD_INDEX; i < ${#kept[@]}; i += total_shards)); do
         shard+=("${kept[i]}")
     done
     # A filter can leave a shard without a name, and no name would run every
