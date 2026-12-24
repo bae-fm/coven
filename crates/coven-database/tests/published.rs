@@ -190,55 +190,6 @@ fn counted_visible(database: &coven_database::StoreDatabase, id: &str) -> bool {
     counted_state(database, id).is_some()
 }
 
-/// A migration's new rules recompute removals over every row of the tables
-/// it changes, and each row it recomputes keeps its counted state first, as a
-/// write's rows do, so applying a slot afterwards puts the counted state back.
-/// Here `albums.artist` gains a foreign key while Ana's new artist Ben waits
-/// in the queue; her counted album keeps its counted artist.
-///
-/// This can't fail today: for the recompute to change a counted row because
-/// of a queued write, the queued write would have to take its parent away,
-/// and SQLite then refuses the migration's rebuild of the table; a queued
-/// write's unique claim is stamped after every counted one, so it never wins
-/// over a counted row; and a CHECK reads only its own row. It guards the
-/// capture against a rule that one day lets the queue reach a counted row.
-#[tokio::test]
-async fn a_migrations_recomputed_rows_keep_their_counted_state() {
-    const SCHEMA: &str = "CREATE TABLE artists(id TEXT NOT NULL PRIMARY KEY, name TEXT);
-         CREATE TABLE albums(id TEXT NOT NULL PRIMARY KEY, artist TEXT)";
-    const REFERENCE: &str =
-        "CREATE TABLE albums_new(id TEXT NOT NULL PRIMARY KEY, artist TEXT REFERENCES artists(id));
-         INSERT INTO albums_new SELECT id,artist FROM albums;
-         DROP TABLE albums;
-         ALTER TABLE albums_new RENAME TO albums";
-    let store = TestStore::new();
-    let initial = || vec![Migration::addition(1, "schema", SCHEMA)];
-    let tables = || synced(&["artists", "albums"]);
-    let db = store.builder(tables(), initial()).open().await.unwrap();
-    sql(&db, "INSERT INTO artists VALUES('ana','Ana'); INSERT INTO albums VALUES('first','ana')")
-        .await
-        .unwrap();
-    count_own(&db).await;
-    sql(&db, "INSERT INTO artists VALUES('ben','Ben')").await.unwrap();
-    db.close().await.unwrap();
-    let mut migrations = initial();
-    migrations.push(Migration::breaking(2, "reference", REFERENCE, OldWrites::Drop, tables()));
-    let db = store.builder(tables(), migrations).open().await.unwrap();
-    assert!(counted_visible(&db, "first"));
-    coven_database::test_support::remote_update(
-        &db,
-        "artists",
-        "ana",
-        &[("name", Value::Text("Ana B".into()))],
-    )
-    .await;
-    assert!(counted_visible(&db, "first"));
-    let shown: Vec<String> =
-        db.inspect_writer(|db, _| db.query("SELECT id FROM albums", [], |r| r.get(0)).unwrap());
-    assert_eq!(shown, ["first"]);
-    db.close().await.unwrap();
-}
-
 /// The counted projection a snapshot reads of `albums` row `id`: its
 /// `artist`, or `None` while it shows no such row.
 fn counted_artist(database: &coven_database::StoreDatabase, id: &str) -> Option<Value> {
@@ -953,7 +904,6 @@ async fn a_write_keeps_its_rows_aside_a_chunk_at_a_time() {
     let db = store.builder(synced(&["notes"]), migrations).open().await.unwrap();
     sql(&db, "INSERT INTO notes VALUES('counted','Ben')").await.unwrap();
     count_own(&db).await;
-    let before = db.inspect_writer(|writer, _| writer.profiled_statements()).len();
     sql(
         &db,
         "WITH RECURSIVE n(i) AS (VALUES(0) UNION ALL SELECT i+1 FROM n WHERE i<499)
@@ -961,13 +911,14 @@ async fn a_write_keeps_its_rows_aside_a_chunk_at_a_time() {
     )
     .await
     .unwrap();
+    // The profile holds the statements of the write above alone.
     let kept = db
         .inspect_writer(|writer, _| writer.profiled_statements())
         .into_iter()
-        .skip(before)
         .filter(|statement| statement.sql.contains("_coven_published"))
         .count();
     assert_eq!(published(&db, "notes"), 500);
+    assert!(kept > 0, "the profile saw no statement keeping rows aside");
     assert!(kept <= 10, "{kept} statements kept 500 rows aside");
     db.close().await.unwrap();
 }

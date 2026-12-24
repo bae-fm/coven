@@ -71,5 +71,9 @@ async fn a_migration_reading_file_records_sees_its_audiences() {
         Err(error) => panic!("{:?}", database_error(error)),
     };
     assert_eq!(db.schema_version().await.unwrap(), 2);
+    let tally: i64 = db.inspect_writer(|sql, _| {
+        sql.query_row("SELECT tally FROM pins", [], |r| r.get(0)).unwrap()
+    });
+    assert_eq!(tally, 1);
     db.close().await.unwrap();
 }

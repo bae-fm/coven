@@ -297,6 +297,7 @@ async fn an_applied_deletion_forgets_a_users_original_once_no_reset_can_undo_it(
     }
     assert!(!has_record(&a, file));
     assert_eq!(a.user_file(file).await.unwrap(), None);
+    assert_eq!(count(&a, "_coven_user_files"), 1, "a reset may bring it back");
     a.test_past_every_reset().await;
     assert_eq!(count(&a, "_coven_user_files"), 0);
     assert_eq!(count(&a, "_coven_user_chunks"), 0);
