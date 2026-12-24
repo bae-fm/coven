@@ -185,11 +185,6 @@ impl RetentionDevice {
         Self { inner, retention }
     }
 
-    /// The store keys in this installation's custody.
-    pub fn ring(&self) -> StoreKeyring {
-        self.keys.read().unwrap().unwrap()
-    }
-
     /// The floor storage holds, which must exist.
     pub async fn stored_floor(&self) -> coven_sync_objects::floor_object::FloorObject {
         self.history.stored_floor(&self.identity).await

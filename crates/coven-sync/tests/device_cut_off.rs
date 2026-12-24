@@ -3,57 +3,11 @@
 
 #![cfg(feature = "test-utils")]
 use coven_format::admin::{MemberRole, StoreChange};
-use coven_format::MemberAccess;
-use coven_storage::test_utils::MemoryRequest;
-use coven_sync::test_support::group::{admission, Device, Group};
+use coven_sync::test_support::group::{Device, Group};
+use coven_sync::test_support::group_invites::{grants, household, row};
 use coven_sync::{CutOffRefusal, InviteAccess, InviteLifetime, PendingRecord, SyncError};
 
 const CAROL: &str = "carol@example.org";
-
-/// Ana's phone makes Household on Dropbox and admits Ben, an admin with his
-/// own account; then Ana's laptop, holding the same account that holds the
-/// store, registers.
-async fn household(group: &Group) -> (Device, Device, Device) {
-    let phone = group.device(1).await;
-    let ben = group.device(2).await;
-    group.create(&phone).await;
-    phone
-        .sync
-        .operations()
-        .administer_admission(admission(
-            &ben,
-            MemberRole::Admin,
-            MemberAccess::ProviderAccount("ben@example.org".into()),
-            "Ben's phone",
-        ))
-        .await
-        .unwrap();
-    ben.sync.pass().await.unwrap();
-    let laptop = group.laptop(&phone).await;
-    phone.sync.pass().await.unwrap();
-    ben.sync.pass().await.unwrap();
-    (phone, ben, laptop)
-}
-
-/// The account's row on `device`: whether it is meant to be shared, and
-/// whether a grant is confirmed.
-async fn row(device: &Device, account: &str) -> Option<(bool, Option<bool>)> {
-    device
-        .database()
-        .provider_access(account.into())
-        .await
-        .unwrap()
-        .map(|access| (access.intended, access.granted))
-}
-
-fn grants(device: &Device) -> usize {
-    device
-        .storage
-        .request_trace()
-        .into_iter()
-        .filter(|request| *request == MemoryRequest::Other("grant_access"))
-        .count()
-}
 
 /// The device's invite for Carol, a new member, through Carol's account.
 async fn invite(device: &Device) {
