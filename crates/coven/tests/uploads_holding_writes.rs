@@ -29,14 +29,19 @@ const SCHEMA: &str = "CREATE TABLE covers(id TEXT NOT NULL PRIMARY KEY, file TEX
     CREATE TABLE tracks(id TEXT NOT NULL PRIMARY KEY, file TEXT);
     CREATE TABLE notes(id TEXT NOT NULL PRIMARY KEY, title TEXT NOT NULL);";
 
-/// Ana's Household store on S3, with Ben joined on device 1.
-async fn household() -> Network {
-    let mut network = Network::with_schema(
+/// Ana's Household store on S3, on her laptop alone.
+async fn ana_alone() -> Network {
+    Network::with_schema(
         CloudProvider::S3,
         tables(),
         vec![Migration::addition(1, "covers", SCHEMA)],
     )
-    .await;
+    .await
+}
+
+/// Ana's Household store on S3, with Ben joined on device 1.
+async fn household() -> Network {
+    let mut network = ana_alone().await;
     network.join_as(1, MemberRole::Member).await;
     network.sync(0).await;
     network.sync(1).await;
@@ -306,7 +311,7 @@ async fn moves(device: &Device, table: &'static str) -> Vec<(String, Option<Move
 /// uploads: the queue empties, and both tracks stay on her laptop only.
 #[tokio::test]
 async fn the_app_finds_a_cloud_imports_move_in_coven_uploads_and_cancels_it() {
-    let network = household().await;
+    let network = ana_alone().await;
     let ana = &network.devices[0];
     stopped(ana).await;
     let originals = tempfile::tempdir().unwrap();
@@ -354,7 +359,7 @@ async fn the_app_finds_a_cloud_imports_move_in_coven_uploads_and_cancels_it() {
 /// read.
 #[tokio::test]
 async fn coven_uploads_names_no_move_for_a_bound_upload() {
-    let network = household().await;
+    let network = ana_alone().await;
     let ana = &network.devices[0];
     stopped(ana).await;
     ana.handle
@@ -756,7 +761,7 @@ async fn changes_on_a_migration_another_raise_replaced_are_lost_everywhere() {
 /// both (§17.4).
 #[tokio::test]
 async fn both_lanes_wait_while_sync_is_stopped() {
-    let network = household().await;
+    let network = ana_alone().await;
     let ana = &network.devices[0];
     stopped(ana).await;
     ana.handle.unlock_store_key().await.unwrap();

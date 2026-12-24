@@ -85,24 +85,17 @@ async fn an_entered_key_and_one_the_code_carries_both_restore_and_leave_the_code
 /// changes (§13.1).
 #[tokio::test]
 async fn a_key_entered_beside_a_code_that_carries_one_is_refused() {
-    let owner = Owner::new(CloudProvider::S3, false).await;
-    let location =
-        coven_storage::RestoreStorage::decode(owner.code.storage.as_bytes()).unwrap().location;
-    let code = RestoreCode {
-        store: owner.code.store,
-        member: owner.code.member,
-        member_keys: owner.code.member_keys.clone(),
-        storage: coven_storage::RestoreStorage {
-            location,
-            s3_key: Some(supplied_key("own-device")),
-        }
-        .encode()
-        .unwrap(),
-    };
+    let (mut code, storage) = code_on(CloudProvider::S3);
+    code.storage = coven_storage::RestoreStorage {
+        location: storage.config(),
+        s3_key: Some(supplied_key("own-device")),
+    }
+    .encode()
+    .unwrap();
     let install = Installation::new();
     let (_, cancel) = watch::channel(false);
     let result = restore_from_code(
-        install.builder(&owner, owner.storage.clone()),
+        install.app.builder().storage_connector(storage),
         &code.to_text().unwrap(),
         Some(supplied_key("entered")),
         "Laptop",
@@ -117,11 +110,11 @@ async fn a_key_entered_beside_a_code_that_carries_one_is_refused() {
         result.map(drop)
     );
     assert!(!install.root.path().join("stores").exists());
-    assert!(scoped(&install, &owner).storage_credentials().unwrap().is_none());
-    let person = person_entries(&install, &owner);
+    let store = StoreKeychain::new(install.keychain.clone(), code.store);
+    assert!(store.storage_credentials().unwrap().is_none());
+    let person = PersonEntries::new(install.keychain.clone(), code.store);
     assert!(person.restore_code().unwrap().is_none());
     assert!(person.s3_credentials().unwrap().is_none());
-    owner.close().await;
 }
 
 #[tokio::test]
@@ -168,19 +161,19 @@ async fn missing_invalid_and_wrong_provider_keys_fail_before_bootstrap() {
         CloudProvider::OneDrive,
         CloudProvider::CloudKit,
     ] {
-        let owner = Owner::new(provider, false).await;
+        let (code, storage) = code_on(provider);
         for from_keychain in [false, true] {
             let install = Installation::new();
-            let store = scoped(&install, &owner);
-            let text = owner.code.to_text().unwrap();
+            let store = StoreKeychain::new(install.keychain.clone(), code.store);
+            let text = code.to_text().unwrap();
             if from_keychain {
-                person_entries(&install, &owner)
-                    .set_restore_code(&crate::tests::keychain_entry(&owner.code))
+                PersonEntries::new(install.keychain.clone(), code.store)
+                    .set_restore_code(&crate::tests::keychain_entry(&code))
                     .unwrap();
             }
             let supplied = (provider != CloudProvider::S3).then(|| supplied_key("wrong-provider"));
             let (_, cancel) = watch::channel(false);
-            let builder = install.builder(&owner, owner.storage.clone());
+            let builder = install.app.builder().storage_connector(storage.clone());
             let result = if from_keychain {
                 restore_from_saved_code(
                     builder,
@@ -223,13 +216,14 @@ async fn missing_invalid_and_wrong_provider_keys_fail_before_bootstrap() {
             ] {
                 let install = Installation::new();
                 let (_, cancel) = watch::channel(false);
-                assert!(matches!(restore_from_code(install.builder(&owner, owner.storage.clone()),
-                    &owner.code.to_text().unwrap(), Some(key), "Laptop", |_| panic!("bootstrap began"), &cancel).await,
-                    Err(BootstrapError::Sync(SyncError::Storage(error))) if error.failure() == StorageFailure::InvalidConfiguration));
+                assert!(
+                    matches!(restore_from_code(install.app.builder().storage_connector(storage.clone()),
+                    &code.to_text().unwrap(), Some(key), "Laptop", |_| panic!("bootstrap began"), &cancel).await,
+                    Err(BootstrapError::Sync(SyncError::Storage(error))) if error.failure() == StorageFailure::InvalidConfiguration)
+                );
                 assert!(!install.root.path().join("stores").exists());
             }
         }
-        owner.close().await;
     }
 }
 

@@ -517,15 +517,14 @@ fn note(id: &str) -> String {
 }
 
 /// Ana's device writes past `removal`, Ben's removal or his member's, which
-/// landed at that slot: its large row makes it snapshot what it reads, and
-/// once the snapshots of every audience have passed grace, retention has
+/// landed at that slot: history past grace makes it snapshot what it reads,
+/// and once the snapshots of every audience have passed grace, retention has
 /// deleted the removal's slot (§16.2, §16.6).
 async fn retain_past(network: &Network, removal: Slot) {
-    let large = "x".repeat(1024 * 1024 + 1);
     network.devices[0]
         .handle
-        .write(move |sql| {
-            sql.execute("INSERT INTO parents(id,label,value) VALUES('after',?1,9)", [large])?;
+        .write(|sql| {
+            sql.execute("INSERT INTO parents(id,label,value) VALUES('after','after',9)", [])?;
             Ok::<_, CovenError>(())
         })
         .await

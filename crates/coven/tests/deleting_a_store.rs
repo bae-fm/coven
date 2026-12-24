@@ -554,8 +554,8 @@ async fn a_deletion_stopped_after_its_removal_applied_refuses_opens_and_resumes(
 /// leave the phone one of Household's devices for good (E1).
 #[tokio::test]
 async fn deleting_a_signed_out_store_is_refused_naming_the_sign_in() {
-    let mut network = Network::new(2).await;
-    let phone = network.devices.remove(1);
+    let mut network = Network::new(1).await;
+    let phone = network.devices.remove(0);
     phone.handle.close().await.unwrap();
     phone.app.lose_storage_credentials(phone.store).unwrap();
     let reopened = network.reopen(&phone).open(phone.store, |_| ()).await.unwrap();
@@ -576,8 +576,8 @@ async fn deleting_a_signed_out_store_is_refused_naming_the_sign_in() {
 /// and the store opens as before, its write still to send (§11.6, E1).
 #[tokio::test]
 async fn a_resumed_deletion_before_its_journal_refuses_unsent_work_and_forgets_itself() {
-    let mut network = Network::new(2).await;
-    let phone = network.devices.remove(1);
+    let mut network = Network::new(1).await;
+    let phone = network.devices.remove(0);
     stopped(&phone).await;
     insert(&phone.handle, "unsent").await;
     phone.handle.close().await.unwrap();

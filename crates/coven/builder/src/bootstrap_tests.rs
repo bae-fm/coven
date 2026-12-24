@@ -298,7 +298,7 @@ async fn restart_while_waiting_reuses_the_member_device_and_request_bytes() {
         // `stop_at`; nothing wakes it again until the approval timer, so the
         // attempt also ends when the wait parks.
         let parked = control.parked_from_now();
-        tokio::select! {
+        let reached_wait = tokio::select! {
             () = poll_fn(|cx| {
                 assert!(joining.as_mut().poll(cx).is_pending());
                 polls += 1;
@@ -307,10 +307,14 @@ async fn restart_while_waiting_reuses_the_member_device_and_request_bytes() {
                 } else {
                     Poll::Pending
                 }
-            }) => (),
-            () = parked => (),
-        }
+            }) => false,
+            () = parked => true,
+        };
         drop(joining);
+        // A later attempt would stop at that wait too.
+        if reached_wait {
+            break;
+        }
     }
     let mut joining = Box::pin(join_with_invite(
         install.builder(&owner, owner.recipient()),
@@ -830,10 +834,10 @@ async fn joining_retains_the_approved_member_in_session_custody() {
 
 #[tokio::test]
 async fn missing_keychain_code_returns_none_without_creating_a_store() {
-    let owner = Owner::new(CloudProvider::CloudKit, false).await;
+    let (code, _) = code_on(CloudProvider::CloudKit);
     let install = Installation::new();
-    let person = PersonEntries::new(install.keychain.clone(), owner.directory.id());
-    person.set_restore_code(&crate::tests::keychain_entry(&owner.code)).unwrap();
+    let person = PersonEntries::new(install.keychain.clone(), code.store);
+    person.set_restore_code(&crate::tests::keychain_entry(&code)).unwrap();
     let saved =
         crate::tests::readable(crate::saved_restore::list(install.keychain.clone()).unwrap())
             .remove(0);
@@ -845,7 +849,6 @@ async fn missing_keychain_code_returns_none_without_creating_a_store() {
             .unwrap();
     assert!(result.is_none());
     assert!(install.app.stores().await.unwrap().is_empty());
-    owner.close().await;
 }
 
 #[path = "bootstrap_authentication_tests.rs"]

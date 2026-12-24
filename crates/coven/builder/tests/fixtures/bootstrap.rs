@@ -695,6 +695,20 @@ pub(super) async fn sign_in_held(
     assert_eq!(owner.clock.now(), before, "a wait moved the clock under the sign-in");
 }
 
+/// A restore code for a store on `provider` that no device made, with the
+/// memory storage its location names: for a call that ends before it reads
+/// the store.
+pub(super) fn code_on(provider: CloudProvider) -> (RestoreCode, Arc<MemoryStorage>) {
+    let storage = Arc::new(MemoryStorage::builder().provider(provider).build().unwrap());
+    let code = RestoreCode {
+        store: StoreId(UuidIds.new_id()),
+        member: MemberId(UuidIds.new_id()),
+        member_keys: MemberKeys::generate().unwrap(),
+        storage: coven_storage::RestoreStorage::location_only(storage.config()).encode().unwrap(),
+    };
+    (code, storage)
+}
+
 pub(super) fn saved_code(install: &Installation, store: StoreId) -> Option<SecretText> {
     StoreKeychain::new(install.keychain.clone(), store).invite_code().unwrap()
 }

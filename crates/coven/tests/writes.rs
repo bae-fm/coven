@@ -31,14 +31,7 @@ const SCHEMA: &str = "CREATE TABLE tracks(id TEXT NOT NULL PRIMARY KEY, file TEX
 /// Ana reads Gifts' file by downloading them.
 #[tokio::test]
 async fn making_the_store_file_device_only_leaves_the_circles_readable() {
-    let mut network = Network::with_schema(
-        CloudProvider::S3,
-        tables(),
-        vec![Migration::addition(1, "tracks", SCHEMA)],
-    )
-    .await;
-    network.join_as(1, MemberRole::Member).await;
-    network.sync(0).await;
+    let network = two_devices().await;
     let (ana, carol) = (&network.devices[0], &network.devices[1]);
     let gifts = circle(&ana.handle, "Gifts").await;
     let originals = tempfile::tempdir().unwrap();
@@ -131,9 +124,8 @@ async fn making_the_store_file_device_only_leaves_the_circles_readable() {
     network.close().await;
 }
 
-/// Ana's store with Ben, a member in Gifts with her, and Ana's track,
-/// stored, in the store's row 'one' on both devices.
-async fn shared_track() -> (Network, CircleId, FileId) {
+/// Ana's store on her laptop and on the device of a second member.
+async fn two_devices() -> Network {
     let mut network = Network::with_schema(
         CloudProvider::S3,
         tables(),
@@ -142,11 +134,24 @@ async fn shared_track() -> (Network, CircleId, FileId) {
     .await;
     network.join_as(1, MemberRole::Member).await;
     network.sync(0).await;
+    network
+}
+
+/// Ana's store on two devices, with Ben, the second member, in Gifts with
+/// her.
+async fn gifts_circle() -> (Network, CircleId) {
+    let network = two_devices().await;
     let ana = &network.devices[0];
     let ben =
         ana.handle.members().await.unwrap().into_iter().find(|member| !member.is_self).unwrap().id;
     let gifts = circle(&ana.handle, "Gifts").await;
     ana.handle.circles().add_member(gifts, &ben).await.unwrap();
+    (network, gifts)
+}
+
+/// Ana's track, stored, in the store's row 'one' on both devices.
+async fn stored_track(network: &Network) -> FileId {
+    let ana = &network.devices[0];
     let track = ana
         .handle
         .test_staged_write(
@@ -167,7 +172,7 @@ async fn shared_track() -> (Network, CircleId, FileId) {
     wait_for_empty_queue(&ana.handle).await;
     network.sync(0).await;
     network.sync(1).await;
-    (network, gifts, track)
+    track
 }
 
 /// Where storage holds `file`'s bytes, by this device's record of it.
@@ -200,7 +205,8 @@ async fn pass_history(network: &Network, devices: &[usize]) {
 /// nothing names the bytes and Ana deletes them.
 #[tokio::test]
 async fn a_concurrent_copy_reads_bytes_whose_record_was_deleted() {
-    let (network, gifts, track) = shared_track().await;
+    let (network, gifts) = gifts_circle().await;
+    let track = stored_track(&network).await;
     let (ana, ben) = (&network.devices[0], &network.devices[1]);
     let object = stored_object(ana, track).await;
     ben.storage.set_online(false);
@@ -274,7 +280,7 @@ async fn a_concurrent_copy_reads_bytes_whose_record_was_deleted() {
 /// The bytes stay while Ben is away, and his moved row's file reads them.
 #[tokio::test]
 async fn a_concurrent_move_reads_bytes_whose_record_was_deleted() {
-    let (network, gifts, _) = shared_track().await;
+    let (network, gifts) = gifts_circle().await;
     let (ana, ben) = (&network.devices[0], &network.devices[1]);
     let row = "00000000-0000-7000-8000-000000000002";
     let photo = ana
@@ -352,7 +358,7 @@ async fn a_concurrent_move_reads_bytes_whose_record_was_deleted() {
 /// Ana's laptop.
 #[tokio::test]
 async fn a_concurrent_copy_out_of_a_circle_reads_bytes_whose_record_was_deleted() {
-    let (network, gifts, _) = shared_track().await;
+    let (network, gifts) = gifts_circle().await;
     let (ana, ben) = (&network.devices[0], &network.devices[1]);
     let row = "00000000-0000-7000-8000-000000000003";
     let audience = gifts.to_string();
@@ -424,7 +430,8 @@ async fn a_concurrent_copy_out_of_a_circle_reads_bytes_whose_record_was_deleted(
 /// deletes them.
 #[tokio::test]
 async fn a_removed_device_holds_no_bytes() {
-    let (network, _, track) = shared_track().await;
+    let network = two_devices().await;
+    let track = stored_track(&network).await;
     let (ana, ben) = (&network.devices[0], &network.devices[1]);
     let object = stored_object(ana, track).await;
     ben.storage.set_online(false);
@@ -451,7 +458,7 @@ async fn a_removed_device_holds_no_bytes() {
 /// then Ana's laptop, their uploader, deletes them.
 #[tokio::test]
 async fn a_switch_holds_the_bytes_until_its_device_writes_again() {
-    let (network, _, _) = shared_track().await;
+    let network = two_devices().await;
     let (ana, ben) = (&network.devices[0], &network.devices[1]);
     let originals = tempfile::tempdir().unwrap();
     let original = originals.path().join("track.flac");
