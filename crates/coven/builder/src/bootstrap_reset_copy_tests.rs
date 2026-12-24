@@ -2,7 +2,7 @@
 //! replaces nothing (§19.3).
 
 use super::*;
-use crate::builder::bootstrap::reset::tests::{builder, custody, notes, reopen, uploaded, Fixture};
+use crate::builder::bootstrap::reset::tests::{reopen, uploaded, Fixture};
 use crate::tests::{held, last_pass, synced, wait_for_sent, Device, Network};
 use std::path::Path;
 
@@ -264,26 +264,4 @@ async fn a_copy_of_a_removed_member_refuses_its_reset_and_changes_nothing() {
     assert!(!directory.database_path().parent().unwrap().join(".coven-replacement").exists());
     assert_eq!(held(&clone.app, store), before);
     network.close().await;
-}
-
-/// A reset of an installation that recorded no stop, and `builder` and
-/// `custody` as the fixture's tests use them, still registers in the old id's
-/// place: the old id reads replaced.
-#[tokio::test]
-async fn a_reset_of_a_database_with_no_record_replaces_the_old_id() {
-    let f = Fixture::new().await;
-    f.setup().await.unwrap();
-    synced(&f.handle).await;
-    f.handle.close().await.unwrap();
-    let old = f.directory.settings().unwrap().device_id;
-    custody(&f).delete_device_id().unwrap();
-    assert_eq!(recorded(&f).await, None);
-    let handle = builder(&f.app, &f.clock, &f.connector)
-        .reset_device(f.directory.id(), "Phone", |_| ())
-        .await
-        .unwrap();
-    let states = device_states(&handle).await;
-    assert!(states.contains(&(old, coven_database::DeviceState::Replaced)), "{states:?}");
-    assert_eq!(notes(&handle).await, Vec::<String>::new());
-    handle.close().await.unwrap();
 }

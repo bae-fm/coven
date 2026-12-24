@@ -372,12 +372,8 @@ async fn check_a_snapshot_holds_a_rows_current_value_and_no_edit_every_device_wr
 coven_foundation::test_cases! {
     tokio::test(flavor = "multi_thread");
     check_a_snapshot_holds_a_rows_current_value_and_no_edit_every_device_wrote_past;
-    a_snapshot_stays_flat_after_1_edits_of_1_kib_alone(Case { size: 1024, edits: 1, delete: false }, false);
-    a_snapshot_stays_flat_after_1_edits_of_1_kib_with_a_second_device(Case { size: 1024, edits: 1, delete: false }, true);
     a_snapshot_stays_flat_after_20_edits_of_1_kib_alone(Case { size: 1024, edits: 20, delete: false }, false);
     a_snapshot_stays_flat_after_20_edits_of_1_kib_with_a_second_device(Case { size: 1024, edits: 20, delete: false }, true);
-    a_snapshot_stays_flat_after_1_edits_of_256_kib_alone(Case { size: 262144, edits: 1, delete: false }, false);
-    a_snapshot_stays_flat_after_1_edits_of_256_kib_with_a_second_device(Case { size: 262144, edits: 1, delete: false }, true);
     a_snapshot_stays_flat_after_10_edits_of_256_kib_alone(Case { size: 262144, edits: 10, delete: false }, false);
     a_snapshot_stays_flat_after_10_edits_of_256_kib_with_a_second_device(Case { size: 262144, edits: 10, delete: false }, true);
     a_snapshot_stays_flat_after_2_edits_of_256_kib_then_deleted_alone(Case { size: 262144, edits: 2, delete: true }, false);

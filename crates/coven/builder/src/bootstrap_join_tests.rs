@@ -365,39 +365,6 @@ async fn a_restore_learns_the_renamed_name_from_the_floor_snapshot() {
     owner.close().await;
 }
 
-/// Carol watches her waiting screen as Ana approves: the guard her app
-/// holds runs the next check at once, instead of after the join's wait
-/// (§13.2).
-#[tokio::test]
-async fn a_held_check_finds_an_approval_before_the_joins_wait_ends() {
-    let owner = Owner::new(CloudProvider::S3, false).await;
-    let invite = owner.invite().await;
-    let install = Installation::new();
-    let builder = install.builder(&owner, owner.recipient());
-    let control = JoinControl::new();
-    let (waits, mut waiting) = watch::channel(false);
-    let joining = join_with_invite(
-        builder,
-        invite.shown_code(),
-        carol_joins(invite.shown_code()),
-        crate::tests::CIRCLE,
-        "New phone",
-        |status| {
-            if matches!(status, BootstrapStatus::WaitingForApproval { .. }) {
-                waits.send_replace(true);
-            }
-        },
-        &control,
-    );
-    let approve = async {
-        waiting.wait_for(|waiting| *waiting).await.unwrap();
-        owner.approve_join(&control).await;
-    };
-    let (result, ()) = join_with_response(joining, approve).await;
-    result.unwrap().unwrap().close().await.unwrap();
-    owner.close().await;
-}
-
 /// Ana approves Carol's request with sync stopped, beside a row of her
 /// app's. Her write journals the binding, which `coven_operations` lists
 /// running, and the invite shows its approval under way with that binding,

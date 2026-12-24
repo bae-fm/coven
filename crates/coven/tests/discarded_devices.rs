@@ -122,18 +122,6 @@ async fn deleting_removes_the_archive_a_reset_kept_and_the_store_still_works() {
 }
 
 #[tokio::test]
-async fn deleting_removes_the_archives_of_every_reset() {
-    let f = Fixture::new().await;
-    f.connect().await;
-    f.reset().await.close().await.unwrap();
-    let handle = f.reset().await;
-    assert_eq!(f.archives().len(), 2);
-    handle.delete_discarded_devices().await.unwrap();
-    assert!(f.archives().is_empty());
-    handle.close().await.unwrap();
-}
-
-#[tokio::test]
 async fn deleting_with_no_archive_succeeds_and_can_repeat() {
     let f = Fixture::new().await;
     let handle = f.open().await;

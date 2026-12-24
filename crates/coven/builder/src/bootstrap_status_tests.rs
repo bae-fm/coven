@@ -32,20 +32,6 @@ fn reported_whole(loading: &[Progress<LoadStep>], step: LoadStep) -> bool {
         && of_step().any(|progress| progress.done == progress.total)
 }
 
-/// A restore opens its new installation first, running its migration and
-/// reporting it, and only then connects (E10).
-#[tokio::test]
-async fn a_restore_opens_its_new_installation_before_connecting() {
-    let owner = Owner::new(CloudProvider::S3, false).await;
-    let (reported, _) = restore_statuses(&owner).await;
-    assert_eq!(
-        after_opening(&reported).first(),
-        Some(&BootstrapStatus::Connecting),
-        "{reported:?}"
-    );
-    owner.close().await;
-}
-
 /// Restoring Ana's store from its floor reports loading's steps as
 /// `Loading`, in order, from streaming the store's snapshot to applying the
 /// last slot after it. Registering the device follows, then keeping keys and
@@ -118,7 +104,9 @@ async fn a_joined_store_whose_first_load_stopped_loads_the_rest_in_its_next_pass
 
 /// Ana's store has no floor, so no snapshot holds her copy: restoring reads
 /// every slot for it, and reports that as loading's first step, its total
-/// found as it begins, before reading and applying the slots (E10).
+/// found as it begins, before reading and applying the slots (E10). The
+/// restore opens its new installation first, running its migration and
+/// reporting it, and only then connects.
 #[tokio::test]
 async fn a_restore_without_a_floor_reports_finding_its_keys_first() {
     let owner = Owner::new(CloudProvider::S3, false).await;
@@ -141,7 +129,9 @@ async fn a_restore_without_a_floor_reports_finding_its_keys_first() {
 /// the scan as loading's first step; the join publishes the store and
 /// reports its loading after (E10, §13.2). Carol's
 /// waits end only when the test moves the clock, so no check runs while
-/// Ana's approval is half written; a held check runs the next one.
+/// Ana's approval is half written; a held check runs the next one. Carol
+/// watches her waiting screen as Ana approves: the guard her app holds runs
+/// that check at once, instead of after the join's wait (§13.2).
 #[tokio::test]
 async fn a_join_reports_finding_its_keys_before_it_loads() {
     let owner = Owner::new(CloudProvider::S3, false).await;
