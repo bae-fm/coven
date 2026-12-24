@@ -60,16 +60,13 @@ coven_foundation::test_cases! {
     get_utf8(&suite::GET_UTF8);
     get_vanilla(&suite::GET_VANILLA);
     get_vanilla_empty_query_key(&suite::GET_VANILLA_EMPTY_QUERY_KEY);
-    get_vanilla_query(&suite::GET_VANILLA_QUERY);
     get_vanilla_query_order_encoded(&suite::GET_VANILLA_QUERY_ORDER_ENCODED);
     get_vanilla_query_order_key_case(&suite::GET_VANILLA_QUERY_ORDER_KEY_CASE);
     get_vanilla_query_unreserved(&suite::GET_VANILLA_QUERY_UNRESERVED);
     get_vanilla_utf8_query(&suite::GET_VANILLA_UTF8_QUERY);
-    post_header_key_case(&suite::POST_HEADER_KEY_CASE);
     post_header_key_sort(&suite::POST_HEADER_KEY_SORT);
     post_header_value_case(&suite::POST_HEADER_VALUE_CASE);
     post_vanilla(&suite::POST_VANILLA);
-    post_vanilla_empty_query_value(&suite::POST_VANILLA_EMPTY_QUERY_VALUE);
     post_vanilla_query(&suite::POST_VANILLA_QUERY);
     post_x_www_form_urlencoded(&suite::POST_X_WWW_FORM_URLENCODED);
     post_x_www_form_urlencoded_parameters(&suite::POST_X_WWW_FORM_URLENCODED_PARAMETERS);

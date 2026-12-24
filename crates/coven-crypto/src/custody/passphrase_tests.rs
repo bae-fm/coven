@@ -73,9 +73,10 @@ fn a_session_holds_its_material_and_saves_without_rereading_the_file() {
             id,
         ));
         let session = KeySession::open(custody.clone()).unwrap();
+        assert!(session.read().unwrap().is_none());
         let first = StoreKeyring::new(StoreKey::generate(KeyId(Uuid::from_u128(1))).unwrap());
         session.persist(&first).unwrap();
-        let header = file.read_optional().unwrap().unwrap()[..37].to_vec();
+        let first_file = file.read_optional().unwrap().unwrap();
         // External changes cannot replace held keys. Saving uses the held sealing
         // capability, even when rereading the prior file would fail authentication.
         file.replace(b"damaged external replacement").unwrap();
@@ -88,7 +89,13 @@ fn a_session_holds_its_material_and_saves_without_rereading_the_file() {
             .insert_store_key(StoreKey::generate(KeyId(Uuid::from_u128(2))).unwrap())
             .unwrap();
         session.persist(&replacement).unwrap();
-        assert_eq!(&file.read_optional().unwrap().unwrap()[..37], header);
+        let second_file = file.read_optional().unwrap().unwrap();
+        assert_eq!(
+            &first_file[..37],
+            &second_file[..37],
+            "saving must retain the unlocked salt and parameters"
+        );
+        assert_ne!(&first_file[37..61], &second_file[37..61], "each save needs a fresh nonce");
         assert_eq!(counter.take().custody_derivations, 1);
         session.close();
         assert!(custody.protection.lock().unwrap().is_none());
@@ -234,34 +241,6 @@ fn file_failures_are_not_absence_or_success() {
         custody.persist(&StoreKeyring::new(StoreKey::generate(KeyId(key_ids.new_id())).unwrap())),
         Err(KeyError::File(_))
     ));
-}
-
-#[test]
-fn saving_additions_reuses_the_unlocked_passphrase_key() {
-    let counter = coven_foundation::test_work::Counter::new();
-    counter.scope(|| {
-        let ids = SequentialIds::new();
-        let (_temp, file, id) = file();
-        let custody = PassphraseCustody::<StoreKeyring>::new(
-            Passphrase::new("phrase".into()),
-            file.clone(),
-            id,
-        );
-        assert!(custody.unlock().unwrap().is_none());
-        let mut keys = StoreKeyring::new(StoreKey::generate(KeyId(ids.new_id())).unwrap());
-        custody.persist(&keys).unwrap();
-        let first = file.read_optional().unwrap().unwrap();
-        keys.insert_store_key(StoreKey::generate(KeyId(ids.new_id())).unwrap()).unwrap();
-        custody.persist(&keys).unwrap();
-        let second = file.read_optional().unwrap().unwrap();
-        assert_eq!(counter.take().custody_derivations, 1);
-        assert_eq!(
-            &first[..37],
-            &second[..37],
-            "saving must retain the unlocked salt and parameters"
-        );
-        assert_ne!(&first[37..61], &second[37..61], "each save needs a fresh nonce");
-    });
 }
 
 #[test]

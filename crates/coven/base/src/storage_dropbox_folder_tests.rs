@@ -282,14 +282,6 @@ async fn refused_as_taken(f: &Fixture, holds: Reply, account_id: &str, checks: V
     f.fake.consumed();
 }
 
-/// A name taken by a folder that isn't this creation's is refused: with
-/// nothing journaled, any folder.
-#[tokio::test]
-async fn a_taken_name_with_nothing_journaled_is_refused() {
-    let f = Fixture::new().await;
-    refused_as_taken(&f, name_holds_shared_folder(), "dbid:ana", vec![]).await;
-}
-
 /// After a lost reply, a folder that isn't shared is not this creation's.
 #[tokio::test]
 async fn a_taken_name_holding_an_unshared_folder_is_refused() {

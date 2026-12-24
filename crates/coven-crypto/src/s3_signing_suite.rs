@@ -7,7 +7,9 @@
 //! case's folder is one constant, with its path and query decoded.
 //! Left out are the cases that S3 or coven signs otherwise or not at all:
 //! normalized and twice-encoded paths, session tokens, and a header value of
-//! several lines.
+//! several lines. Left out too are `get-vanilla-query`, `post-header-key-case`
+//! and `post-vanilla-empty-query-value`, whose constants here would equal
+//! `GET_VANILLA`, `POST_VANILLA` and `POST_VANILLA_QUERY`.
 
 pub(super) struct Case {
     pub(super) method: &'static str,
@@ -161,16 +163,6 @@ pub(super) const GET_VANILLA_EMPTY_QUERY_KEY: Case = Case {
     canonical_request: "GET\n/\nParam1=value1\nhost:example.amazonaws.com\nx-amz-date:20150830T123600Z\n\nhost;x-amz-date\ne3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
     signature: "a67d582fa61cc504c4bae71f336f98b97f1ea3c7a6bfe1b6e45aec72011b9aeb",
 };
-pub(super) const GET_VANILLA_QUERY: Case = Case {
-    method: "GET",
-    path: "/",
-    query: &[],
-    headers: &[("Host", "example.amazonaws.com")],
-    body: "",
-    payload_header: false,
-    canonical_request: "GET\n/\n\nhost:example.amazonaws.com\nx-amz-date:20150830T123600Z\n\nhost;x-amz-date\ne3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-    signature: "5fa00fa31553b73ebf1942676e86291e8372ff2a2260956d9b8aae1d763fbf31",
-};
 pub(super) const GET_VANILLA_QUERY_ORDER_ENCODED: Case = Case {
     method: "GET",
     path: "/",
@@ -211,16 +203,6 @@ pub(super) const GET_VANILLA_UTF8_QUERY: Case = Case {
     canonical_request: "GET\n/\n%E1%88%B4=bar\nhost:example.amazonaws.com\nx-amz-date:20150830T123600Z\n\nhost;x-amz-date\ne3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
     signature: "2cdec8eed098649ff3a119c94853b13c643bcf08f8b0a1d91e12c9027818dd04",
 };
-pub(super) const POST_HEADER_KEY_CASE: Case = Case {
-    method: "POST",
-    path: "/",
-    query: &[],
-    headers: &[("Host", "example.amazonaws.com")],
-    body: "",
-    payload_header: false,
-    canonical_request: "POST\n/\n\nhost:example.amazonaws.com\nx-amz-date:20150830T123600Z\n\nhost;x-amz-date\ne3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-    signature: "5da7c1a2acd57cee7505fc6676e4e544621c30862966e37dddb68e92efbe5d6b",
-};
 pub(super) const POST_HEADER_KEY_SORT: Case = Case {
     method: "POST",
     path: "/",
@@ -250,16 +232,6 @@ pub(super) const POST_VANILLA: Case = Case {
     payload_header: false,
     canonical_request: "POST\n/\n\nhost:example.amazonaws.com\nx-amz-date:20150830T123600Z\n\nhost;x-amz-date\ne3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
     signature: "5da7c1a2acd57cee7505fc6676e4e544621c30862966e37dddb68e92efbe5d6b",
-};
-pub(super) const POST_VANILLA_EMPTY_QUERY_VALUE: Case = Case {
-    method: "POST",
-    path: "/",
-    query: &[("Param1", "value1")],
-    headers: &[("Host", "example.amazonaws.com")],
-    body: "",
-    payload_header: false,
-    canonical_request: "POST\n/\nParam1=value1\nhost:example.amazonaws.com\nx-amz-date:20150830T123600Z\n\nhost;x-amz-date\ne3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-    signature: "28038455d6de14eafc1f9222cf5aa6f1a96197d7deb8263271d420d138af7f11",
 };
 pub(super) const POST_VANILLA_QUERY: Case = Case {
     method: "POST",

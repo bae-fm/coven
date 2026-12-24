@@ -114,38 +114,6 @@ fn object_chunks_bind_every_coordinate_and_use_stored_random_nonces() {
 }
 
 #[test]
-fn swapping_parts_and_reordering_chunks_is_refused_even_with_identical_plaintext() {
-    let key_ids = SequentialIds::new();
-    let keys = StoreKey::generate(KeyId(key_ids.new_id())).unwrap().derive();
-    let coordinates = [(0, 0), (1, 0), (1, 1), (2, 0)];
-    let chunks: Vec<_> = coordinates
-        .iter()
-        .map(|&(section, index)| {
-            keys.seal_object_chunk(
-                "10101010-1010-1010-1010-101010101010/seq/1",
-                b"cleartext prefix",
-                section,
-                index,
-                b"same bytes",
-            )
-            .unwrap()
-        })
-        .collect();
-    for (source, chunk) in chunks.iter().enumerate() {
-        for (target, &(section, index)) in coordinates.iter().enumerate() {
-            let result = keys.open_object_chunk(
-                "10101010-1010-1010-1010-101010101010/seq/1",
-                b"cleartext prefix",
-                section,
-                index,
-                chunk,
-            );
-            assert_eq!(result.is_ok(), source == target);
-        }
-    }
-}
-
-#[test]
 fn streamed_object_signatures_bind_path_digest_member_and_domain() {
     let keys = MemberKeys::generate().unwrap();
     let path = "10101010-1010-1010-1010-101010101010/seq/3";

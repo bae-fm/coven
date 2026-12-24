@@ -257,23 +257,6 @@ async fn a_start_after_a_stop_during_backoff_owns_a_replacement_attempt() {
 }
 
 #[tokio::test]
-async fn stopping_a_failing_attempt_does_not_wait_for_its_backoff() {
-    let f = Fixture::new().await;
-    let (entering, resume) = f.hold_next();
-    f.fail_next(storage(StorageFailure::Network));
-    f.start().await.unwrap();
-    entering.await.unwrap();
-    let attempts = f.attempts.clone();
-    let stopping = tokio::spawn(async move { attempts.end().await });
-    resume.send(()).unwrap();
-    within(stopping)
-        .await
-        .expect("stopping must wake an attempt even while its request is in flight")
-        .unwrap()
-        .unwrap();
-}
-
-#[tokio::test]
 async fn connection_backoff_keeps_its_deadline_and_exponent_across_reopening() {
     let f = Fixture::new().await;
     f.fail_next(attempt_failure(1));
@@ -396,7 +379,11 @@ async fn stopping_an_inflight_failure_preserves_its_delay_for_the_next_start() {
     let attempts = f.attempts.clone();
     let stopping = tokio::spawn(async move { attempts.end().await });
     resume.send(()).unwrap();
-    stopping.await.unwrap().unwrap();
+    within(stopping)
+        .await
+        .expect("stopping must wake an attempt even while its request is in flight")
+        .unwrap()
+        .unwrap();
     f.start().await.unwrap();
     assert_eq!(f.wait().await.unwrap().wait, Duration::from_secs(1));
     f.advance(Duration::from_secs(1));
