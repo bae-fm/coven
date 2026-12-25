@@ -2,13 +2,13 @@
 //! snapshots, and what a store holds once a snapshot is installed.
 
 use crate::test_support::snapshots::{decode, frames, SnapshotFrames};
-use crate::test_support::{records, sql, TestStore};
+use crate::test_support::{records, sql, MadeStores, TestStore};
 use crate::StoreDatabase;
 use coven_database_base::sqlite::StoreSql;
 use coven_database_base::{RowIdentity, SyncedTable};
 use coven_database_transactions::Migration;
 use coven_format::snapshot::{SnapshotHeader, SnapshotRecord};
-use coven_foundation::id_source::CircleId;
+use coven_foundation::id_source::{CircleId, IdSource};
 use coven_merge::Audience;
 use std::collections::BTreeMap;
 
@@ -258,7 +258,7 @@ pub fn assert_parents_first(
 /// unique value held twice, a reference to a deleted release, a failing
 /// CHECK with the rows it takes out, a lost cell, and a cover whose release
 /// is gone, which SQLite reads as NULL though its cell keeps the release.
-pub async fn concurrent_library(a: &StoreDatabase, b: &StoreDatabase) {
+async fn concurrent_library(a: &StoreDatabase, b: &StoreDatabase) {
     sql(
         a,
         "INSERT INTO releases VALUES('r1','One',NULL,NULL),('r2','Two',NULL,NULL),('r3','Three',1,5);
@@ -287,6 +287,21 @@ pub async fn concurrent_library(a: &StoreDatabase, b: &StoreDatabase) {
     sql(b, "UPDATE tracks SET position=7 WHERE id='t2'").await.unwrap();
     publish(a, &[a]).await;
     publish(b, &[a]).await;
+}
+
+/// The next two devices of `ids`, holding what `concurrent_library` writes on
+/// them, open.
+pub async fn concurrent_devices(ids: &dyn IdSource) -> ([TestStore; 2], [StoreDatabase; 2]) {
+    static MADE: MadeStores<2> = MadeStores::new();
+    let (stores, ()) = MADE
+        .copy(ids, async |[a, b]| {
+            let (a, b) = (open(a).await, open(b).await);
+            concurrent_library(&a, &b).await;
+            ([a, b], ())
+        })
+        .await;
+    let databases = [open(&stores[0]).await, open(&stores[1]).await];
+    (stores, databases)
 }
 
 pub const CIRCLE_NOTES: &str = "

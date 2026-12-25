@@ -3,7 +3,7 @@
 
 use coven_database::test_support::migrations::connect;
 use coven_database::test_support::snapshots::{decode, prefix, SnapshotFrames};
-use coven_database::test_support::{notes, records, sql, TestStore, NOTES};
+use coven_database::test_support::{notes, records, sql, MadeStores, TestStore, NOTES};
 use coven_database::StoreDatabase;
 use coven_database_base::DbError;
 use coven_database_transactions::Migration;
@@ -11,6 +11,7 @@ use coven_format::admin::SnapshotId;
 use coven_format::snapshot::SnapshotRecord;
 use coven_format::value::Value;
 use coven_format::write::WriteDisposition;
+use coven_foundation::id_source::SequentialIds;
 use coven_merge::{Audience, WriteId};
 use std::sync::{Arc, Mutex};
 
@@ -184,12 +185,23 @@ fn converted_index() -> Migration {
     index(2, coven_database_base::OldWrites::Convert(std::sync::Arc::new(|_| Ok(()))))
 }
 
-async fn migrated(store: &TestStore) -> StoreDatabase {
-    let db = store.schema(notes(), NOTES).await.unwrap();
-    connect(&db).await;
-    sql(&db, "INSERT INTO notes VALUES('n','title','body')").await.unwrap();
-    db.close().await.unwrap();
-    store.builder(notes(), vec![initial(), converted_index()]).open().await.unwrap()
+/// A store with one note that its app then migrated by `converted_index`.
+async fn migrated() -> (TestStore, StoreDatabase) {
+    static MADE: MadeStores<1> = MadeStores::new();
+    let migrate = async |store: &TestStore| {
+        store.builder(notes(), vec![initial(), converted_index()]).open().await.unwrap()
+    };
+    let ([store], ()) = MADE
+        .copy(&SequentialIds::new(), async |[store]| {
+            let db = store.schema(notes(), NOTES).await.unwrap();
+            connect(&db).await;
+            sql(&db, "INSERT INTO notes VALUES('n','title','body')").await.unwrap();
+            db.close().await.unwrap();
+            ([migrate(store).await], ())
+        })
+        .await;
+    let db = migrate(&store).await;
+    (store, db)
 }
 
 async fn title(db: &StoreDatabase) -> String {
@@ -202,8 +214,7 @@ async fn title(db: &StoreDatabase) -> String {
 
 #[tokio::test]
 async fn a_migrated_device_judges_received_writes_under_its_capture() {
-    let store = TestStore::new();
-    let db = migrated(&store).await;
+    let (_store, db) = migrated().await;
     let capture = db.raise_captures().await.unwrap().remove(0);
     // An old-schema write from a peer that has not updated converts as the
     // kept raise will judge it, instead of waiting for that raise (§18.5).
@@ -235,8 +246,7 @@ async fn a_migrated_device_judges_received_writes_under_its_capture() {
 
 #[tokio::test]
 async fn refreshing_coverage_preserves_the_original_captured_prefix() {
-    let store = TestStore::new();
-    let db = migrated(&store).await;
+    let (_store, db) = migrated().await;
     let capture = db.raise_captures().await.unwrap().remove(0);
     sql(&db, "UPDATE notes SET title='after the marker'").await.unwrap();
     coven_database::test_support::publish_through(&db, capture.through.number).await.unwrap();
@@ -320,8 +330,7 @@ async fn a_second_breaking_migration_captures_the_writes_between_its_markers() {
 /// (§18.5).
 #[tokio::test]
 async fn a_raise_snapshot_after_another_slot_applies_fails_as_capture_changed() {
-    let store = TestStore::new();
-    let db = migrated(&store).await;
+    let (_store, db) = migrated().await;
     let capture = db.raise_captures().await.unwrap().remove(0);
     let outcome = coven_database::test_support::try_remote_update_at(
         &db,
@@ -355,8 +364,7 @@ async fn a_raise_snapshot_after_another_slot_applies_fails_as_capture_changed() 
 /// nothing (§18.5; sequence `RaiseQueue.addition_raises_its_version`).
 #[tokio::test]
 async fn an_addition_moves_a_waiting_raise_to_its_version() {
-    let store = TestStore::new();
-    let db = migrated(&store).await;
+    let (store, db) = migrated().await;
     let before = db.raise_captures().await.unwrap().remove(0);
     db.close().await.unwrap();
     let color = Migration::addition(3, "color", "ALTER TABLE notes ADD COLUMN color TEXT");

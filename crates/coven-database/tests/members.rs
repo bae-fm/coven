@@ -1,13 +1,13 @@
 //! The store's members, devices and circles: who is listed, what changes them and what listeners see.
-use coven_database::test_support::TestStore;
-use coven_database::test_support::{keys, member};
+use coven_database::test_support::{keys, member, MadeStores, TestStore};
+use coven_database::StoreDatabase;
 use coven_database_base::store_state::DeviceState;
 use coven_database_base::DbError;
 use coven_database_base::{StoreCircle, StoreDevice, StoreMember};
 use coven_database_domains::store::members::*;
 use coven_format::admin::MemberRole;
 use coven_foundation::clock::HANG_GUARD;
-use coven_foundation::id_source::{CircleId, DeviceId, MemberId};
+use coven_foundation::id_source::{CircleId, DeviceId, MemberId, SequentialIds};
 
 /// Member 2 reaches storage through a provider account, the others through
 /// S3 keys.
@@ -37,7 +37,7 @@ fn store_member(seed: u8, role: MemberRole, removed: bool) -> (MemberId, StoreMe
 /// Replay state with this device's member 1, member 2 with an active, a
 /// removed and a replaced device, and removed member 3; circle 7 holds 1 and
 /// 2, and deleted circle 8 held 1.
-async fn fixture(db: &coven_database::StoreDatabase) {
+async fn fixture(db: &StoreDatabase) {
     let own = db.inspect_writer(|_, call| call.local_device()).unwrap();
     let mut state = db.store_state().await.unwrap();
     state.members = [
@@ -86,6 +86,21 @@ async fn fixture(db: &coven_database::StoreDatabase) {
     )
     .await
     .unwrap();
+}
+
+/// A store holding `fixture`'s state.
+async fn listed() -> (TestStore, StoreDatabase) {
+    static MADE: MadeStores<1> = MadeStores::new();
+    let open = async |store: &TestStore| store.builder(vec![], vec![]).open().await.unwrap();
+    let ([store], ()) = MADE
+        .copy(&SequentialIds::new(), async |[store]| {
+            let db = open(store).await;
+            fixture(&db).await;
+            ([db], ())
+        })
+        .await;
+    let db = open(&store).await;
+    (store, db)
 }
 
 #[tokio::test]
@@ -204,9 +219,7 @@ async fn subscriptions_start_with_the_committed_value_and_follow_replay() {
 /// list. Damaged replay state fails the query instead of being skipped.
 #[tokio::test]
 async fn read_failures_reach_callers_and_subscribers() {
-    let store = TestStore::new();
-    let db = store.builder(vec![], vec![]).open().await.unwrap();
-    fixture(&db).await;
+    let (_store, db) = listed().await;
     let mut members = db.subscribe_members::<DbError>();
     assert_eq!(members.next_inline().await.expect("the live query answers").unwrap().len(), 2);
     db.inspect_writer(|db, _| {
@@ -228,9 +241,7 @@ async fn read_failures_reach_callers_and_subscribers() {
 
 #[tokio::test]
 async fn retired_local_registration_still_identifies_this_installation() {
-    let store = TestStore::new();
-    let db = store.builder(vec![], vec![]).open().await.unwrap();
-    fixture(&db).await;
+    let (_store, db) = listed().await;
     let own = db.inspect_writer(|_, call| call.local_device()).unwrap();
     for state in [DeviceState::Removed, DeviceState::Replaced] {
         let mut prefix = db.store_state().await.unwrap();
@@ -339,9 +350,7 @@ async fn the_apps_sql_reads_members_and_devices_former_ones_included() {
 /// `members()` gives them (Appendix C.1).
 #[tokio::test]
 async fn the_apps_sql_reads_each_members_keys_and_access() {
-    let store = TestStore::new();
-    let db = store.builder(vec![], vec![]).open().await.unwrap();
-    fixture(&db).await;
+    let (_store, db) = listed().await;
     type KeysRow = (MemberId, [u8; 32], [u8; 32], Option<String>, Option<String>);
     let rows: Vec<KeysRow> = db
         .read(|sql| {
@@ -385,9 +394,7 @@ async fn the_apps_sql_reads_each_members_keys_and_access() {
 #[tokio::test]
 async fn the_apps_sql_reads_roles_access_and_states_as_covens_types() {
     type Listed = (MemberId, MemberRole, Option<coven_format::MemberAccess>, Vec<DeviceState>);
-    let store = TestStore::new();
-    let db = store.builder(vec![], vec![]).open().await.unwrap();
-    fixture(&db).await;
+    let (_store, db) = listed().await;
     let mut listed: Vec<Listed> = db
         .read(|sql| {
             Ok::<_, DbError>(sql.query(
@@ -430,9 +437,7 @@ async fn the_apps_sql_reads_roles_access_and_states_as_covens_types() {
 /// (Appendix C.1).
 #[tokio::test]
 async fn the_apps_sql_finds_a_circle_by_name_and_reads_its_members() {
-    let store = TestStore::new();
-    let db = store.builder(vec![], vec![]).open().await.unwrap();
-    fixture(&db).await;
+    let (_store, db) = listed().await;
     let gifts = CircleId(uuid::Uuid::from_u128(7));
     let named = |name: &'static str| {
         db.read(move |sql| {
@@ -525,9 +530,7 @@ async fn a_member_with_no_recorded_access_has_none_and_null_columns() {
 /// but not for another member's.
 #[tokio::test]
 async fn the_circles_follow_runs_again_only_for_the_local_members_circles() {
-    let store = TestStore::new();
-    let db = store.builder(vec![], vec![]).open().await.unwrap();
-    fixture(&db).await;
+    let (_store, db) = listed().await;
     let mut circles = db.subscribe_circles::<DbError>();
     let listed = coven_database::test_support::next(&mut circles).await;
     assert_eq!(listed, db.circles().await.unwrap());
@@ -566,9 +569,7 @@ async fn the_circles_follow_runs_again_only_for_the_local_members_circles() {
 /// circle's.
 #[tokio::test]
 async fn the_circle_members_follow_runs_again_only_for_its_circle() {
-    let store = TestStore::new();
-    let db = store.builder(vec![], vec![]).open().await.unwrap();
-    fixture(&db).await;
+    let (_store, db) = listed().await;
     let gifts = CircleId(uuid::Uuid::from_u128(7));
     let mut members = db.subscribe_circle_members::<DbError>(gifts);
     let listed = coven_database::test_support::next(&mut members).await;
@@ -621,9 +622,7 @@ async fn the_state_follow_delivers_the_applied_state_whole() {
 #[tokio::test]
 async fn a_damaged_own_device_row_fails_the_circles_read() {
     use coven_database_domains::store::store_state_tables::{damage, MEMBER_DAMAGE};
-    let store = TestStore::new();
-    let db = store.builder(vec![], vec![]).open().await.unwrap();
-    fixture(&db).await;
+    let (_store, db) = listed().await;
     db.inspect_writer(|sql, _| damage(sql, MEMBER_DAMAGE[5]));
     assert!(matches!(db.circles().await, Err(DbError::DamagedDatabase)));
     assert!(matches!(
@@ -638,9 +637,7 @@ async fn a_damaged_own_device_row_fails_the_circles_read() {
 #[tokio::test]
 async fn a_damaged_own_device_row_fails_the_circle_members_read() {
     use coven_database_domains::store::store_state_tables::{damage, MEMBER_DAMAGE};
-    let store = TestStore::new();
-    let db = store.builder(vec![], vec![]).open().await.unwrap();
-    fixture(&db).await;
+    let (_store, db) = listed().await;
     // A circle with no members: no row of the list carries the damaged member.
     let gifts = CircleId(uuid::Uuid::from_u128(9));
     db.inspect_writer(|sql, _| damage(sql, MEMBER_DAMAGE[5]));

@@ -8,7 +8,7 @@
 
 use coven_database::test_support::count;
 use coven_database::test_support::files::{complete_uploads, has_record, owned_paths};
-use coven_database::test_support::{records, TestStore};
+use coven_database::test_support::{records, MadeStores, TestStore};
 use coven_database::FileCandidate;
 use coven_database_base::{DbError, FileColumn, Place, Provenance, RowIdentity, SyncedTable};
 use coven_database_domains::FilePlace;
@@ -229,6 +229,21 @@ async fn stored_track(
     (track, location)
 }
 
+/// A store holding a `stored_track`, with that track.
+async fn track_store(
+) -> (TestStore, coven_database::StoreDatabase, (FileId, coven_database_base::FileLocation)) {
+    static MADE: MadeStores<1, (FileId, coven_database_base::FileLocation)> = MadeStores::new();
+    let ([store], track) = MADE
+        .copy(&SequentialIds::new(), async |[store]| {
+            let db = open(store, Provenance::UserProvided).await;
+            let track = stored_track(&db).await;
+            ([db], track)
+        })
+        .await;
+    let db = open(&store, Provenance::UserProvided).await;
+    (store, db, track)
+}
+
 /// Make `track`, stored at `location`, device-only on this device: write a
 /// copy of its bytes and switch the file to it, in a write not yet
 /// published.
@@ -301,10 +316,8 @@ async fn prepare_device_only(
 /// open refuses the earlier preparation and leaves its own copy there.
 #[tokio::test]
 async fn a_device_only_switch_refuses_an_earlier_opens_reservation_at_the_same_path() {
-    let store = TestStore::new();
     let music = tempfile::tempdir().unwrap();
-    let db = open(&store, Provenance::UserProvided).await;
-    let (file, location) = stored_track(&db).await;
+    let (store, db, (file, location)) = track_store().await;
     let earlier = prepare_device_only(&db, file, location.clone(), music.path()).await;
     db.close().await.unwrap();
 
@@ -324,9 +337,7 @@ async fn a_device_only_switch_refuses_an_earlier_opens_reservation_at_the_same_p
 /// one observable change.
 #[tokio::test]
 async fn a_failed_device_only_write_releases_its_copy_reservations_together() {
-    let store = TestStore::new();
-    let db = open(&store, Provenance::UserProvided).await;
-    let (file, location) = stored_track(&db).await;
+    let (_store, db, (file, location)) = track_store().await;
     let other = share_into(&db, 2, CIRCLE, file).await;
     let first_folder = tempfile::tempdir().unwrap();
     let second_folder = tempfile::tempdir().unwrap();
@@ -364,9 +375,7 @@ async fn a_failed_device_only_write_releases_its_copy_reservations_together() {
 /// candidate, since Gifts' record names them.
 #[tokio::test]
 async fn making_the_store_file_device_only_leaves_the_circles_stored() {
-    let store = TestStore::new();
-    let db = open(&store, Provenance::UserProvided).await;
-    let (track, location) = stored_track(&db).await;
+    let (store, db, (track, location)) = track_store().await;
     let copy = share_into(&db, 2, CIRCLE, track).await;
     coven_database::test_support::publish(&db).await.unwrap();
     make_device_only(&db, track, location.clone()).await;
@@ -397,9 +406,7 @@ async fn making_the_store_file_device_only_leaves_the_circles_stored() {
 /// candidate (§17.10).
 #[tokio::test]
 async fn a_switch_off_stored_bytes_keeps_them_until_it_is_published() {
-    let store = TestStore::new();
-    let db = open(&store, Provenance::UserProvided).await;
-    let (track, location) = stored_track(&db).await;
+    let (store, db, (track, location)) = track_store().await;
     coven_database::test_support::publish(&db).await.unwrap();
     make_device_only(&db, track, location.clone()).await;
     let switch = records(&db).pop().unwrap();

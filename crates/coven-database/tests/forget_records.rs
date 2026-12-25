@@ -1,5 +1,8 @@
 //! Forgetting records: how a store drops the history of rows and what it keeps of them.
-use coven_database::{test_support::TestStore, *};
+use coven_database::{
+    test_support::{MadeStores, TestStore},
+    *,
+};
 use coven_format::{
     merge_fields,
     sequence::SlotHeader,
@@ -8,7 +11,7 @@ use coven_format::{
     write::WriteRecord,
     write_sources::{CellSource, ChangeId, WriteSources},
 };
-use coven_foundation::id_source::DeviceId;
+use coven_foundation::id_source::{DeviceId, SequentialIds};
 use coven_merge::{Audience, ColumnValue, Operation, Timestamp, WriteId};
 use std::collections::BTreeMap;
 
@@ -22,14 +25,21 @@ fn id(device: DeviceId, number: u64) -> WriteId {
     WriteId { device, number }
 }
 
+async fn open(store: &TestStore) -> StoreDatabase {
+    store.schema(vec![SyncedTable::new("rows", RowIdentity::SharedKey)], SCHEMA).await.unwrap()
+}
+
 async fn store() -> (TestStore, StoreDatabase) {
     let store = TestStore::new();
-    let db =
-        store.schema(vec![SyncedTable::new("rows", RowIdentity::SharedKey)], SCHEMA).await.unwrap();
-    TestStore::register(&db, BEN, 2);
-    TestStore::register(&db, CLEO, 3);
-    TestStore::register(&db, DAN, 4);
+    let db = open(&store).await;
+    register(&db);
     (store, db)
+}
+
+fn register(db: &StoreDatabase) {
+    TestStore::register(db, BEN, 2);
+    TestStore::register(db, CLEO, 3);
+    TestStore::register(db, DAN, 4);
 }
 
 /// `write` stamped `tick`, having read through `read`.
@@ -177,6 +187,45 @@ async fn overwritten(db: &StoreDatabase, writers: &[DeviceId]) {
     land(db, 4, insert(id(BEN, 3), 4, 3, 2), writers).await;
 }
 
+/// The other devices that can still write to a store that `written_past` gives.
+#[derive(Clone, Copy, PartialEq)]
+enum StillWriting {
+    BenAndCleo,
+    /// Dan's phone too, idle, which holds back what the store forgets.
+    WithIdleDan,
+}
+
+impl StillWriting {
+    fn devices(self) -> &'static [DeviceId] {
+        match self {
+            Self::BenAndCleo => &[BEN, CLEO],
+            Self::WithIdleDan => &[BEN, CLEO, DAN],
+        }
+    }
+}
+
+/// A store `overwritten` with Cleo's next write landed in slot 5, which read
+/// slot 4: Ben and Cleo have both written past Ben's edit.
+async fn written_past(writers: StillWriting) -> (TestStore, StoreDatabase) {
+    static BEN_AND_CLEO: MadeStores<1> = MadeStores::new();
+    static WITH_IDLE_DAN: MadeStores<1> = MadeStores::new();
+    let made = match writers {
+        StillWriting::BenAndCleo => &BEN_AND_CLEO,
+        StillWriting::WithIdleDan => &WITH_IDLE_DAN,
+    };
+    let ([store], ()) = made
+        .copy(&SequentialIds::new(), async |[store]| {
+            let db = open(store).await;
+            register(&db);
+            overwritten(&db, writers.devices()).await;
+            land(&db, 5, insert(id(CLEO, 2), 5, 4, 3), writers.devices()).await;
+            ([db], ())
+        })
+        .await;
+    let db = open(&store).await;
+    (store, db)
+}
+
 /// Ben's edit stopped being current in slot 3. Once Ben has landed a write
 /// that read slot 3 and Cleo one that read slot 4, no write either can still
 /// land names it: its record, verdict, part header and leaf hashes go, and
@@ -229,12 +278,11 @@ async fn a_forged_write_naming_a_forgotten_edit_is_judged_alike() {
         delete(id(CLEO, 3), 6, 5, id(BEN, 1), id(BEN, 2)),
     ] {
         let mut verdicts = Vec::new();
-        for writers in [&[BEN, CLEO, DAN][..], &[BEN, CLEO]] {
-            let (_store, db) = store().await;
-            overwritten(&db, writers).await;
-            land(&db, 5, insert(id(CLEO, 2), 5, 4, 3), writers).await;
-            assert_eq!(kept(&db, id(BEN, 2))[0], i64::from(writers.contains(&DAN)));
-            land(&db, 6, forged.clone(), writers).await;
+        for writers in [StillWriting::WithIdleDan, StillWriting::BenAndCleo] {
+            let (_store, db) = written_past(writers).await;
+            let idle = writers == StillWriting::WithIdleDan;
+            assert_eq!(kept(&db, id(BEN, 2))[0], i64::from(idle));
+            land(&db, 6, forged.clone(), writers.devices()).await;
             let verdict = verdict(&db, forged.header.position);
             assert!(!verdict.retained(), "{verdict:?}");
             verdicts.push(verdict);
@@ -296,11 +344,9 @@ async fn snapshot_writes(db: &StoreDatabase) -> Vec<WriteId> {
 /// request. With Dan's idle phone holding everything back, it stays.
 #[tokio::test]
 async fn an_applied_write_nothing_names_is_forgotten() {
-    for writers in [&[BEN, CLEO][..], &[BEN, CLEO, DAN]] {
-        let (_store, db) = store().await;
-        overwritten(&db, writers).await;
-        land(&db, 5, insert(id(CLEO, 2), 5, 4, 3), writers).await;
-        let idle = writers.contains(&DAN);
+    for writers in [StillWriting::BenAndCleo, StillWriting::WithIdleDan] {
+        let (_store, db) = written_past(writers).await;
+        let idle = writers == StillWriting::WithIdleDan;
         assert_eq!(entry(&db, id(BEN, 2)), (idle, idle));
         assert_eq!(snapshot_writes(&db).await.contains(&id(BEN, 2)), idle);
         for write in [id(BEN, 1), id(CLEO, 1), id(BEN, 3), id(CLEO, 2)] {
@@ -318,9 +364,7 @@ async fn an_applied_write_nothing_names_is_forgotten() {
 /// refused as a repeated write.
 #[tokio::test]
 async fn a_forgotten_write_is_still_known_by_number() {
-    let (_store, db) = store().await;
-    overwritten(&db, &[BEN, CLEO]).await;
-    land(&db, 5, insert(id(CLEO, 2), 5, 4, 3), &[BEN, CLEO]).await;
+    let (_store, db) = written_past(StillWriting::BenAndCleo).await;
     land(&db, 6, update(id(BEN, 4), 6, 5, id(BEN, 1), id(BEN, 2)), &[BEN, CLEO]).await;
     assert_eq!(entry(&db, id(BEN, 2)), (false, false));
     let named = verdict(&db, id(BEN, 4));

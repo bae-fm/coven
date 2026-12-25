@@ -6,8 +6,8 @@ use coven_database::test_support;
 use coven_database::test_support::library::*;
 use coven_database::test_support::records;
 use coven_database::test_support::snapshots::{frames, id, load_one};
-use coven_database::test_support::TestStore;
 use coven_database::test_support::{count, sql};
+use coven_database::test_support::{MadeStores, TestStore};
 use coven_database::StoreDatabase;
 use coven_database_base::{RowIdentity, SyncedTable};
 use coven_format::snapshot::SnapshotRecord;
@@ -36,11 +36,9 @@ fn without_rule_losses(snapshot: &test_support::snapshots::SnapshotFrames) -> (V
 #[tokio::test]
 async fn rows_a_snapshot_shows_are_taken_out_by_this_devices_rules() {
     let ids = SequentialIds::new();
-    let [a_store, b_store, c_store] = [(); 3].map(|()| TestStore::with_ids(&ids));
-    let a = open(&a_store).await;
-    let b = open(&b_store).await;
+    let (_stores, [a, b]) = concurrent_devices(&ids).await;
+    let c_store = TestStore::with_ids(&ids);
     let c = open(&c_store).await;
-    concurrent_library(&a, &b).await;
     let snapshot = frames(&a, Audience::Store).await;
     let (bytes, taken_out) = without_rule_losses(&snapshot);
     assert!(taken_out > 0);
@@ -373,9 +371,10 @@ async fn a_random_history_installs_what_replay_gives(seed: u64) {
         seed % n
     };
     let ids = SequentialIds::new();
-    let [a_store, b_store, c_store, d_store] = [(); 4].map(|()| TestStore::with_ids(&ids));
-    let a = open(&a_store).await;
-    let b = open(&b_store).await;
+    static MADE: MadeStores<2> = MadeStores::new();
+    let ([a_store, b_store], ()) = MADE
+        .copy(&ids, async |[a, b]| {
+            let (a, b) = (open(a).await, open(b).await);
     sql(
         &a,
         "INSERT INTO releases VALUES('r1','One',NULL,NULL),('r2','Two',1,NULL),('r3','Three',NULL,5);
@@ -385,6 +384,12 @@ async fn a_random_history_installs_what_replay_gives(seed: u64) {
     .await
     .unwrap();
     publish(&a, &[&a, &b]).await;
+            ([a, b], ())
+        })
+        .await;
+    let [c_store, d_store] = [(); 2].map(|()| TestStore::with_ids(&ids));
+    let a = open(&a_store).await;
+    let b = open(&b_store).await;
     for (device, name) in [(&a, "a"), (&b, "b")] {
         for n in 0..14 {
             let release = format!("r{}", 1 + pick(3));

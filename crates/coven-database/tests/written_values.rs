@@ -6,8 +6,10 @@ use coven_database::StoreDatabase;
 use coven_database_base::DbError;
 use coven_database_base::{RowIdentity, SyncedTable};
 use coven_format::value::Value;
+use coven_format::write::WriteRecord;
 use coven_foundation::id_source::SequentialIds;
 use coven_merge::Audience;
+use tokio::sync::OnceCell;
 
 async fn open(store: &TestStore, seconds: u64) -> StoreDatabase {
     store.builder(tables(), vec![coven_database_transactions::Migration::addition_with(1, "references", move |sql| {
@@ -382,45 +384,69 @@ async fn open_generated(store: &TestStore, seconds: u64) -> StoreDatabase {
 
 /// The case's initial write and its three concurrent writes, each made by an
 /// author that had only the initial write.
-async fn generated_writes(
-    ids: &SequentialIds,
-    case: usize,
-) -> (coven_format::write::WriteRecord, Vec<coven_format::write::WriteRecord>) {
-    let origin_store = TestStore::with_ids(ids);
-    let origin = open_generated(&origin_store, 1).await;
-    sql(
-        &origin,
-        "INSERT INTO parents VALUES('o'),('p'),('q'); INSERT INTO children(id,parent,a,b) VALUES('c','o','x','y')",
-    )
-    .await
-    .unwrap();
-    let initial = records(&origin).remove(0);
-    let mut writes = Vec::new();
-    for (index, statement) in GENERATED_CASES[case].1.into_iter().enumerate() {
-        let store = TestStore::with_ids(ids);
-        let author = open_generated(&store, 2 + index as u64).await;
-        author.receive(initial.clone().into()).await.unwrap();
-        sql(&author, statement).await.unwrap();
-        writes.push(records(&author).remove(0));
-        author.close().await.unwrap();
-    }
-    origin.close().await.unwrap();
-    (initial, writes)
+struct GeneratedWrites {
+    initial: WriteRecord,
+    writes: Vec<WriteRecord>,
 }
+
+impl GeneratedWrites {
+    /// The devices that make a case's writes: the initial write's author and
+    /// one for each concurrent write.
+    const AUTHORS: usize = 4;
+
+    /// The writes of `case`, which each test process makes once.
+    async fn of(case: usize) -> &'static Self {
+        static MADE: [OnceCell<GeneratedWrites>; GENERATED_CASES.len()] =
+            [const { OnceCell::const_new() }; GENERATED_CASES.len()];
+        MADE[case].get_or_init(|| Self::make(case)).await
+    }
+
+    async fn make(case: usize) -> Self {
+        let ids = SequentialIds::new();
+        let stores: [TestStore; Self::AUTHORS] = std::array::from_fn(|_| TestStore::with_ids(&ids));
+        let [origin_store, authors @ ..] = &stores;
+        let origin = open_generated(origin_store, 1).await;
+        sql(
+            &origin,
+            "INSERT INTO parents VALUES('o'),('p'),('q'); INSERT INTO children(id,parent,a,b) VALUES('c','o','x','y')",
+        )
+        .await
+        .unwrap();
+        let initial = records(&origin).remove(0);
+        let mut writes = Vec::new();
+        for (index, (store, statement)) in authors.iter().zip(GENERATED_CASES[case].1).enumerate() {
+            let author = open_generated(store, 2 + index as u64).await;
+            author.receive(initial.clone().into()).await.unwrap();
+            sql(&author, statement).await.unwrap();
+            writes.push(records(&author).remove(0));
+            author.close().await.unwrap();
+        }
+        origin.close().await.unwrap();
+        Self { initial, writes }
+    }
+
+    /// Ids for the stores that receive the writes, past their authors'.
+    fn receivers() -> SequentialIds {
+        let ids = SequentialIds::new();
+        for _ in 0..Self::AUTHORS {
+            TestStore::with_ids(&ids);
+        }
+        ids
+    }
+}
+
+/// A device's losses as a sorted listing, its data and its count of lost rows.
+type GeneratedOutcome =
+    (Vec<String>, (Vec<coven_merge::RowState<Value>>, Vec<coven_format::loss::Loss>), i64);
 
 /// What a device holds after the case's writes arrive in `order`: its losses
 /// as a sorted listing, its data and its count of lost rows. A device never
 /// loses the generated column, shows what SQLite computes from the merged
 /// inputs, and keeps no written value.
-async fn generated_outcome(
-    ids: &SequentialIds,
-    case: usize,
-    order: [usize; 3],
-    initial: &coven_format::write::WriteRecord,
-    writes: &[coven_format::write::WriteRecord],
-) -> (Vec<String>, (Vec<coven_merge::RowState<Value>>, Vec<coven_format::loss::Loss>), i64) {
+async fn generated_outcome(case: usize, order: [usize; 3]) -> GeneratedOutcome {
+    let GeneratedWrites { initial, writes } = GeneratedWrites::of(case).await;
     let (name, _, column, shown, input) = GENERATED_CASES[case];
-    let store = TestStore::with_ids(ids);
+    let store = TestStore::with_ids(&GeneratedWrites::receivers());
     let receiver = open_generated(&store, 10).await;
     receiver.receive(initial.clone().into()).await.unwrap();
     for index in order {
@@ -454,25 +480,25 @@ async fn generated_outcome(
 /// A device that receives the writes in `order` holds what one that receives
 /// them in the first order holds.
 async fn generated_columns_are_never_lost_or_kept_as_written_in(case: usize, order: usize) {
-    let ids = SequentialIds::new();
-    let (initial, writes) = generated_writes(&ids, case).await;
-    let first = generated_outcome(&ids, case, ORDERS[0], &initial, &writes).await;
+    static FIRST: [OnceCell<GeneratedOutcome>; GENERATED_CASES.len()] =
+        [const { OnceCell::const_new() }; GENERATED_CASES.len()];
+    let first = FIRST[case].get_or_init(|| generated_outcome(case, ORDERS[0])).await;
     if order != 0 {
-        let later = generated_outcome(&ids, case, ORDERS[order], &initial, &writes).await;
-        assert_eq!(later, first, "{} {:?}", GENERATED_CASES[case].0, ORDERS[order]);
+        let later = generated_outcome(case, ORDERS[order]).await;
+        assert_eq!(&later, first, "{} {:?}", GENERATED_CASES[case].0, ORDERS[order]);
     }
 }
 
 /// A snapshot taken while the generated column shows a value no write set
 /// carries no generated column, and the loaded copy shows and loses the same.
 async fn a_snapshot_of_a_generated_column_loads_the_same(case: usize) {
-    let ids = SequentialIds::new();
-    let (initial, writes) = generated_writes(&ids, case).await;
+    let GeneratedWrites { initial, writes } = GeneratedWrites::of(case).await;
+    let ids = GeneratedWrites::receivers();
     let source_store = TestStore::with_ids(&ids);
     let source = open_generated(&source_store, 10).await;
     let target_store = TestStore::with_ids(&ids);
     let target = open_generated(&target_store, 10).await;
-    for write in [&initial, &writes[0], &writes[1]] {
+    for write in [initial, &writes[0], &writes[1]] {
         source.receive(write.clone().into()).await.unwrap();
     }
     coven_database::test_support::snapshots::assert_loaded_losses(&source, &target).await;

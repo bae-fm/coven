@@ -73,6 +73,22 @@ async fn source(store: &TestStore, writes: &[WriteRecord]) -> StoreDatabase {
     db
 }
 
+/// The snapshot of a store holding device 100's row and device 101's
+/// replacement of its column `a`.
+async fn replaced_cell() -> SnapshotFrames {
+    static TAKEN: tokio::sync::OnceCell<SnapshotFrames> = tokio::sync::OnceCell::const_new();
+    TAKEN
+        .get_or_init(|| async {
+            let store = TestStore::new();
+            let db = source(&store, &[insert(0, 0), overwrite()]).await;
+            let snapshot = frames(&db, Audience::Store).await;
+            db.close().await.unwrap();
+            snapshot
+        })
+        .await
+        .clone()
+}
+
 fn evidence(snapshot: &SnapshotFrames) -> Vec<WriteEvidence> {
     decode(snapshot)
         .1
@@ -117,9 +133,7 @@ fn refused(result: Result<(), DbError>) -> &'static str {
 
 #[tokio::test]
 async fn prepared_authorship_is_not_decoded_during_installation() {
-    let store = TestStore::new();
-    let db = source(&store, &[insert(0, 0), overwrite()]).await;
-    let snapshot = frames(&db, Audience::Store).await;
+    let snapshot = replaced_cell().await;
     assert!(!evidence(&snapshot).is_empty());
     let counter = coven_foundation::test_work::Counter::new();
     counter.run(load(&snapshot, snapshot.concat())).await.unwrap();
@@ -129,7 +143,6 @@ async fn prepared_authorship_is_not_decoded_during_installation() {
         counts.snapshot_decodes_with_writer, 0,
         "snapshot evidence decoded while the application writer was held"
     );
-    db.close().await.unwrap();
 }
 
 /// No snapshot this device writes carries evidence of its own member's
@@ -185,9 +198,7 @@ async fn a_write_by_this_devices_member_keeps_no_evidence() {
 /// another member's row, and hides the replaced value behind a hash (§9.6).
 #[tokio::test]
 async fn openings_name_the_creation_and_surviving_cells_but_not_replaced_ones() {
-    let store = TestStore::new();
-    let db = source(&store, &[insert(0, 0), overwrite()]).await;
-    let snapshot = frames(&db, Audience::Store).await;
+    let snapshot = replaced_cell().await;
     let carried = evidence(&snapshot);
     assert_eq!(carried.len(), 2, "the creating write and the replacing one");
     let created = &carried[0];
@@ -209,7 +220,6 @@ async fn openings_name_the_creation_and_surviving_cells_but_not_replaced_ones() 
         [Leaf::Cell { kind: CellKind::Update, column, .. }, ..] if column == "a"
     ));
     load(&snapshot, snapshot.concat()).await.unwrap();
-    db.close().await.unwrap();
 }
 
 /// Without the creating write's evidence, the snapshot names another
@@ -233,9 +243,7 @@ async fn missing_evidence_refuses_the_snapshot() {
 /// write must be among its opened leaves.
 #[tokio::test]
 async fn forged_openings_and_invented_creations_are_refused() {
-    let store = TestStore::new();
-    let db = source(&store, &[insert(0, 0), overwrite()]).await;
-    let snapshot = frames(&db, Audience::Store).await;
+    let snapshot = replaced_cell().await;
     let forged = edited(&snapshot, |records| {
         for record in records.iter_mut() {
             if let SnapshotRecord::Evidence(evidence) = record {
@@ -262,16 +270,13 @@ async fn forged_openings_and_invented_creations_are_refused() {
         refused(load(&snapshot, invented).await),
         "snapshot names another member's authorship without its write's evidence"
     );
-    db.close().await.unwrap();
 }
 
 /// A device that loaded the snapshot holds only the openings, and its own
 /// snapshot reuses them: authorship survives a second reload.
 #[tokio::test]
 async fn a_reloaded_device_carries_the_same_evidence_on() {
-    let store = TestStore::new();
-    let db = source(&store, &[insert(0, 0), overwrite()]).await;
-    let snapshot = frames(&db, Audience::Store).await;
+    let snapshot = replaced_cell().await;
     let middle_store = TestStore::new();
     let middle = middle_store.schema(owned(), SCHEMA).await.unwrap();
     let (expected, prefix, input, _) = snapshot.input();
@@ -279,9 +284,7 @@ async fn a_reloaded_device_carries_the_same_evidence_on() {
     let again = frames(&middle, Audience::Store).await;
     assert_eq!(evidence(&again), evidence(&snapshot));
     load(&again, again.concat()).await.unwrap();
-    for db in [db, middle] {
-        db.close().await.unwrap();
-    }
+    middle.close().await.unwrap();
 }
 
 #[tokio::test]

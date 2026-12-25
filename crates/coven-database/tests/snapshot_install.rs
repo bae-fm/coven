@@ -19,11 +19,9 @@ use std::io::Cursor;
 #[tokio::test]
 async fn a_new_device_installs_the_library_with_its_removals_and_written_values() {
     let ids = SequentialIds::new();
-    let [a_store, b_store, c_store] = [(); 3].map(|()| TestStore::with_ids(&ids));
-    let a = open(&a_store).await;
-    let b = open(&b_store).await;
+    let (_stores, [a, b]) = concurrent_devices(&ids).await;
+    let c_store = TestStore::with_ids(&ids);
     let c = open(&c_store).await;
-    concurrent_library(&a, &b).await;
     // The source's own state has every kind of removal and written value.
     assert!(count(&a, "_coven_claims") > 0);
     assert!(count(&a, "_coven_written_values") > 0);
@@ -208,11 +206,9 @@ async fn circles_install_with_their_store_parents_and_keys_in_two_audiences() {
 #[tokio::test]
 async fn queued_writes_apply_once_over_the_installed_library() {
     let ids = SequentialIds::new();
-    let [a_store, b_store, c_store] = [(); 3].map(|()| TestStore::with_ids(&ids));
-    let a = open(&a_store).await;
-    let b = open(&b_store).await;
+    let (_stores, [a, b]) = concurrent_devices(&ids).await;
+    let c_store = TestStore::with_ids(&ids);
     let c = open(&c_store).await;
-    concurrent_library(&a, &b).await;
     let snapshot = frames(&a, Audience::Store).await;
     load_one(&c, id(Audience::Store), snapshot.prefix.clone(), Cursor::new(snapshot.concat()))
         .await
@@ -292,11 +288,9 @@ fn edit_track(records: &mut [SnapshotRecord], key: &str, edit: impl FnOnce(&mut 
 async fn inconsistent_library_snapshots_are_refused_with_their_reason_and_change_nothing() {
     use coven_format::value::Value;
     let ids = SequentialIds::new();
-    let [a_store, b_store, c_store] = [(); 3].map(|()| TestStore::with_ids(&ids));
-    let a = open(&a_store).await;
-    let b = open(&b_store).await;
+    let (_stores, [a, b]) = concurrent_devices(&ids).await;
+    let c_store = TestStore::with_ids(&ids);
     let c = open(&c_store).await;
-    concurrent_library(&a, &b).await;
     let snapshot = frames(&a, Audience::Store).await;
     let original = test_support::contents(&c);
     type Edit = Box<dyn FnOnce(&mut SnapshotHeader, &mut Vec<SnapshotRecord>)>;
@@ -360,11 +354,9 @@ async fn inconsistent_library_snapshots_are_refused_with_their_reason_and_change
 async fn a_row_its_author_took_out_need_not_fit_its_table() {
     use coven_format::{loss::LossCause, loss::LossValues, value::Value};
     let ids = SequentialIds::new();
-    let [a_store, b_store, c_store] = [(); 3].map(|()| TestStore::with_ids(&ids));
-    let a = open(&a_store).await;
-    let b = open(&b_store).await;
+    let (_stores, [a, b]) = concurrent_devices(&ids).await;
+    let c_store = TestStore::with_ids(&ids);
     let c = open(&c_store).await;
-    concurrent_library(&a, &b).await;
     let snapshot = frames(&a, Audience::Store).await;
     let unfitting = Value::Text("1".into());
     let bytes = edited(&snapshot, |_, records| {
