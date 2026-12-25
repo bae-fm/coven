@@ -325,8 +325,6 @@ async fn audience_validation_looks_up_children_only_when_the_parent_moves() {
     .unwrap();
     for moving in [false, true] {
         db.inspect_writer_schema(|writer, _,schema| {
-            // The profile holds the update and its recording too, which run
-            // none of the statements counted below.
             let update = if moving { "UPDATE albums SET audience='00000000-0000-4000-8000-00000000000a' WHERE id='00000000-0000-4000-8000-000000000001'" } else { "UPDATE albums SET title='After' WHERE id='00000000-0000-4000-8000-000000000001'" };
             let mut changes = None;
             // The profile holds the update and its recording too, which run

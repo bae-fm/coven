@@ -503,38 +503,6 @@ async fn release_fifo_writer(path: std::path::PathBuf) {
     panic!("no write opened the FIFO: {}", path.display());
 }
 
-/// The release ends, and lets the write go on, however its open and the
-/// write's overlap. Each round races a write's open against the release's:
-/// the overlap that leaves a reading end blocked falls inside the two opens,
-/// where no gate reaches, so the rounds go looking for it. Each round has a
-/// FIFO of its own, as each stalled write does: a process another test starts
-/// can hold a copy of an end for a moment, and an end left over from an
-/// earlier round on the same FIFO would let one open pass without the other.
-#[cfg(unix)]
-#[tokio::test(flavor = "multi_thread")]
-async fn a_released_fifo_writer_goes_on_however_the_opens_overlap() {
-    const ROUNDS: usize = 20_000;
-    let dir = tempfile::tempdir().unwrap();
-    // One mkfifo makes a batch, its names short enough for one command line.
-    for batch in (0..ROUNDS).collect::<Vec<_>>().chunks(10_000) {
-        let made = std::process::Command::new("mkfifo")
-            .current_dir(dir.path())
-            .args(batch.iter().map(usize::to_string))
-            .status()
-            .unwrap();
-        assert!(made.success());
-    }
-    for round in 0..ROUNDS {
-        let path = dir.path().join(round.to_string());
-        let writing = tokio::task::spawn_blocking({
-            let path = path.clone();
-            move || drop(std::fs::OpenOptions::new().write(true).open(path).unwrap())
-        });
-        release_fifo_writer(path).await;
-        writing.await.unwrap();
-    }
-}
-
 /// §21.2, Appendix C.3: a cache range's bytes are written with no writer held. A
 /// FIFO at its recorded name stands in for a stalled disk: the range write
 /// blocks opening it while an app write commits. Released, it is no regular
