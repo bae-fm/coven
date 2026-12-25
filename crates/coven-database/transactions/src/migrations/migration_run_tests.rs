@@ -125,135 +125,185 @@ fn title_setter_survives_while_slug_and_changed_rows_belong_to_one_migration_wri
     db.close();
 }
 
-#[test]
-fn drops_rebuilds_and_drop_recreate_preserve_only_matching_cells() {
-    for migration in [
-        "ALTER TABLE notes DROP COLUMN body",
-        "CREATE TABLE rebuilt(id TEXT NOT NULL PRIMARY KEY,title TEXT NOT NULL); INSERT INTO rebuilt SELECT id,title FROM notes; DROP TABLE notes; ALTER TABLE rebuilt RENAME TO notes",
-        "CREATE TEMP TABLE backup AS SELECT id,title FROM notes; DROP TABLE notes; CREATE TABLE notes(id TEXT NOT NULL PRIMARY KEY,title TEXT NOT NULL); INSERT INTO notes SELECT id,title FROM backup; DROP TABLE backup",
-    ] {
-        let store = seeded();
-        let db = store.migrate(notes(), sequence(vec![Migration::breaking(2, "change", migration, coven_database_base::OldWrites::Drop, notes())])).open().unwrap();
-        assert_eq!(setters(&db,"notes","n"), [("id".into(),1),("title".into(),2)].into(), "{migration}");
-        assert_eq!(db.records().last().unwrap().header.disposition, WriteDisposition::Migration);
-        assert_eq!(db.store.on_writer(|db, _| db.query_row("SELECT count(*) FROM _coven_columns WHERE column_name='body'",[],|r|r.get::<_,i64>(0)).unwrap()),0);
-        db.close();
-    }
-}
-
-#[test]
-fn additions_make_no_write_but_updates_make_an_addition_breaking() {
-    for (statement, change, number) in [
-        ("ALTER TABLE notes ADD COLUMN slug TEXT", MigrationChange::Addition, 2),
-        (
-            "ALTER TABLE notes ADD COLUMN slug TEXT; UPDATE notes SET slug=title",
-            MigrationChange::Breaking,
-            3,
-        ),
-        (
-            "UPDATE notes SET title='temporary'; UPDATE notes SET title='New title' WHERE id='n'",
-            MigrationChange::Breaking,
-            3,
-        ),
-    ] {
-        let store = seeded();
-        let db = store
-            .migrate(
+fn a_migration_preserves_only_matching_cells(migration: &'static str) {
+    let store = seeded();
+    let db = store
+        .migrate(
+            notes(),
+            sequence(vec![Migration::breaking(
+                2,
+                "change",
+                migration,
+                coven_database_base::OldWrites::Drop,
                 notes(),
-                sequence(vec![if change == MigrationChange::Breaking {
-                    Migration::breaking(
-                        2,
-                        "change",
-                        statement,
-                        coven_database_base::OldWrites::Drop,
-                        notes(),
-                    )
-                } else {
-                    Migration::addition(2, "change", statement)
-                }]),
-            )
-            .open()
-            .unwrap();
-        assert_eq!(db.outcomes[0].change, change);
-        assert_eq!(db.records().len(), number);
-        assert_eq!(setters(&db, "notes", "n")["title"], 2);
-        db.close();
-    }
+            )]),
+        )
+        .open()
+        .unwrap();
+    assert_eq!(
+        setters(&db, "notes", "n"),
+        [("id".into(), 1), ("title".into(), 2)].into(),
+        "{migration}"
+    );
+    assert_eq!(db.records().last().unwrap().header.disposition, WriteDisposition::Migration);
+    assert_eq!(
+        db.store.on_writer(|db, _| db
+            .query_row("SELECT count(*) FROM _coven_columns WHERE column_name='body'", [], |r| r
+                .get::<_, i64>(0))
+            .unwrap()),
+        0
+    );
+    db.close();
 }
 
-#[test]
-fn explicit_rename_chains_override_names_through_every_context_method() {
+coven_foundation::test_cases! {
+    test;
+    a_migration_preserves_only_matching_cells;
+    a_dropped_column_preserves_only_matching_cells("ALTER TABLE notes DROP COLUMN body");
+    a_rebuilt_table_preserves_only_matching_cells(
+        "CREATE TABLE rebuilt(id TEXT NOT NULL PRIMARY KEY,title TEXT NOT NULL); INSERT INTO rebuilt SELECT id,title FROM notes; DROP TABLE notes; ALTER TABLE rebuilt RENAME TO notes"
+    );
+    a_dropped_and_recreated_table_preserves_only_matching_cells(
+        "CREATE TEMP TABLE backup AS SELECT id,title FROM notes; DROP TABLE notes; CREATE TABLE notes(id TEXT NOT NULL PRIMARY KEY,title TEXT NOT NULL); INSERT INTO notes SELECT id,title FROM backup; DROP TABLE backup"
+    );
+}
+
+fn an_updating_migration_is_breaking_and_makes_a_write(
+    statement: &'static str,
+    change: MigrationChange,
+    number: usize,
+) {
+    let store = seeded();
+    let db = store
+        .migrate(
+            notes(),
+            sequence(vec![if change == MigrationChange::Breaking {
+                Migration::breaking(
+                    2,
+                    "change",
+                    statement,
+                    coven_database_base::OldWrites::Drop,
+                    notes(),
+                )
+            } else {
+                Migration::addition(2, "change", statement)
+            }]),
+        )
+        .open()
+        .unwrap();
+    assert_eq!(db.outcomes[0].change, change);
+    assert_eq!(db.records().len(), number);
+    assert_eq!(setters(&db, "notes", "n")["title"], 2);
+    db.close();
+}
+
+coven_foundation::test_cases! {
+    test;
+    an_updating_migration_is_breaking_and_makes_a_write;
+    an_addition_makes_no_write(
+        "ALTER TABLE notes ADD COLUMN slug TEXT",
+        MigrationChange::Addition,
+        2
+    );
+    an_addition_that_fills_its_column_is_breaking_and_makes_a_write(
+        "ALTER TABLE notes ADD COLUMN slug TEXT; UPDATE notes SET slug=title",
+        MigrationChange::Breaking,
+        3
+    );
+    an_update_is_breaking_and_makes_a_write(
+        "UPDATE notes SET title='temporary'; UPDATE notes SET title='New title' WHERE id='n'",
+        MigrationChange::Breaking,
+        3
+    );
+}
+
+/// The migration context's methods that run a statement.
+enum ContextMethod {
+    Execute,
+    ExecuteBatch,
+    QueryRow,
+    Query,
+}
+
+fn an_explicit_rename_chain_overrides_names(method: ContextMethod) {
     const INITIAL: &str = "CREATE TABLE a(id TEXT NOT NULL PRIMARY KEY,x TEXT,y TEXT); CREATE TABLE b(id TEXT NOT NULL PRIMARY KEY,x TEXT,y TEXT)";
-    for method in 0..4 {
-        let store = MigrationStore::new();
-        let db = store
-            .schema(
-                vec![
-                    SyncedTable::new("a", RowIdentity::SharedKey),
-                    SyncedTable::new("b", RowIdentity::SharedKey),
-                ],
-                INITIAL,
-            )
-            .unwrap();
-        db.sql("INSERT INTO a VALUES('n','a','old'); INSERT INTO b VALUES('n','b','old')").unwrap();
-        db.sql("UPDATE a SET x='from a'").unwrap();
-        db.sql("UPDATE b SET y='from b'").unwrap();
-        db.close();
-        let db = store
-            .migrate(
-                vec![SyncedTable::new("b", RowIdentity::SharedKey)],
-                vec![
-                    Migration::addition(1, "initial", INITIAL),
-                    Migration::breaking_with(
-                        2,
-                        "rename",
-                        move |context| {
-                            for statement in [
-                                "DROP TABLE b",
-                                "ALTER TABLE a RENAME TO intermediate",
-                                "ALTER TABLE intermediate RENAME TO b",
-                                "ALTER TABLE b DROP COLUMN y",
-                                "ALTER TABLE b RENAME COLUMN x TO temporary",
-                                "ALTER TABLE b RENAME COLUMN temporary TO y",
-                            ] {
-                                match method {
-                                    0 => {
-                                        context.execute(statement, [])?;
-                                    }
-                                    1 => context.execute_batch(statement)?,
-                                    2 => {
-                                        assert!(matches!(
-                                            context.query_row(statement, [], |_| Ok(())),
-                                            Err(sqlive::rusqlite::Error::QueryReturnedNoRows)
-                                        ));
-                                    }
-                                    _ => {
-                                        assert!(context
-                                            .query(statement, [], |_| Ok(()))
-                                            .unwrap()
-                                            .is_empty());
-                                    }
+    let store = MigrationStore::new();
+    let db = store
+        .schema(
+            vec![
+                SyncedTable::new("a", RowIdentity::SharedKey),
+                SyncedTable::new("b", RowIdentity::SharedKey),
+            ],
+            INITIAL,
+        )
+        .unwrap();
+    db.sql("INSERT INTO a VALUES('n','a','old'); INSERT INTO b VALUES('n','b','old')").unwrap();
+    db.sql("UPDATE a SET x='from a'").unwrap();
+    db.sql("UPDATE b SET y='from b'").unwrap();
+    db.close();
+    let db = store
+        .migrate(
+            vec![SyncedTable::new("b", RowIdentity::SharedKey)],
+            vec![
+                Migration::addition(1, "initial", INITIAL),
+                Migration::breaking_with(
+                    2,
+                    "rename",
+                    move |context| {
+                        for statement in [
+                            "DROP TABLE b",
+                            "ALTER TABLE a RENAME TO intermediate",
+                            "ALTER TABLE intermediate RENAME TO b",
+                            "ALTER TABLE b DROP COLUMN y",
+                            "ALTER TABLE b RENAME COLUMN x TO temporary",
+                            "ALTER TABLE b RENAME COLUMN temporary TO y",
+                        ] {
+                            match method {
+                                ContextMethod::Execute => {
+                                    context.execute(statement, [])?;
+                                }
+                                ContextMethod::ExecuteBatch => context.execute_batch(statement)?,
+                                ContextMethod::QueryRow => {
+                                    assert!(matches!(
+                                        context.query_row(statement, [], |_| Ok(())),
+                                        Err(sqlive::rusqlite::Error::QueryReturnedNoRows)
+                                    ));
+                                }
+                                ContextMethod::Query => {
+                                    assert!(context
+                                        .query(statement, [], |_| Ok(()))
+                                        .unwrap()
+                                        .is_empty());
                                 }
                             }
-                            Ok(())
-                        },
-                        coven_database_base::OldWrites::Drop,
-                        vec![SyncedTable::new("b", RowIdentity::SharedKey)],
-                    ),
-                ],
-            )
-            .open()
-            .unwrap();
-        assert_eq!(setters(&db, "b", "n"), [("id".into(), 1), ("y".into(), 2)].into());
-        assert_eq!(
-            db.store.on_writer(|db, _| db
-                .query_row("SELECT count(*) FROM _coven_rows WHERE table_name<>'b'", [], |r| r
-                    .get::<_, i64>(0))
-                .unwrap()),
-            0
-        );
-        db.close();
-    }
+                        }
+                        Ok(())
+                    },
+                    coven_database_base::OldWrites::Drop,
+                    vec![SyncedTable::new("b", RowIdentity::SharedKey)],
+                ),
+            ],
+        )
+        .open()
+        .unwrap();
+    assert_eq!(setters(&db, "b", "n"), [("id".into(), 1), ("y".into(), 2)].into());
+    assert_eq!(
+        db.store.on_writer(|db, _| db
+            .query_row("SELECT count(*) FROM _coven_rows WHERE table_name<>'b'", [], |r| r
+                .get::<_, i64>(0))
+            .unwrap()),
+        0
+    );
+    db.close();
+}
+
+coven_foundation::test_cases! {
+    test;
+    an_explicit_rename_chain_overrides_names;
+    an_explicit_rename_chain_overrides_names_through_execute(ContextMethod::Execute);
+    an_explicit_rename_chain_overrides_names_through_execute_batch(ContextMethod::ExecuteBatch);
+    an_explicit_rename_chain_overrides_names_through_query_row(ContextMethod::QueryRow);
+    an_explicit_rename_chain_overrides_names_through_query(ContextMethod::Query);
 }
 
 #[test]
@@ -425,19 +475,23 @@ fn new_foreign_keys_set_existing_cells_and_name_the_new_parent_generation() {
     db.close();
 }
 
-#[test]
-fn rebuilding_the_same_schema_is_breaking_even_when_no_values_change() {
-    for (copy, title_setter) in [("title", 2), ("upper(title)", 3)] {
-        let store = seeded();
-        let db = store.migrate(notes(),sequence(vec![Migration::breaking_with(2, "rebuild", move |c| {
+fn rebuilding_the_same_schema_is_breaking(copy: &'static str, title_setter: u64) {
+    let store = seeded();
+    let db = store.migrate(notes(),sequence(vec![Migration::breaking_with(2, "rebuild", move |c| {
             c.execute_batch(&format!("CREATE TABLE rebuilt(id TEXT NOT NULL PRIMARY KEY,title TEXT NOT NULL,body TEXT NOT NULL DEFAULT ''); INSERT INTO rebuilt SELECT id,{copy},body FROM notes; DROP TABLE notes; ALTER TABLE rebuilt RENAME TO notes"))?;
             Ok(())
         }, coven_database_base::OldWrites::Drop, notes())])).open().unwrap();
-        assert_eq!(db.outcomes[0].change, MigrationChange::Breaking);
-        assert_eq!(setters(&db, "notes", "n")["title"], title_setter);
-        assert_eq!(db.records().len(), 3);
-        db.close();
-    }
+    assert_eq!(db.outcomes[0].change, MigrationChange::Breaking);
+    assert_eq!(setters(&db, "notes", "n")["title"], title_setter);
+    assert_eq!(db.records().len(), 3);
+    db.close();
+}
+
+coven_foundation::test_cases! {
+    test;
+    rebuilding_the_same_schema_is_breaking;
+    rebuilding_the_same_schema_with_the_same_values_is_breaking("title", 2);
+    rebuilding_the_same_schema_with_a_changed_value_is_breaking("upper(title)", 3);
 }
 
 #[test]

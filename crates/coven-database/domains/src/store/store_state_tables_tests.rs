@@ -45,27 +45,40 @@ fn membership() -> (tempfile::TempDir, StoreSql) {
 /// Each stored member fact, and the member a device registered under, that
 /// doesn't decode fails the read as `DamagedDatabase` (§19.3), whichever
 /// read meets it.
-#[test]
-fn a_stored_member_fact_that_does_not_decode_is_damaged_database() {
-    for broken in super::MEMBER_DAMAGE {
-        let (_directory, sql) = membership();
-        super::damage(&sql, broken);
-        let read = crate::store::members::members(&sql, OWN);
-        assert!(matches!(read, Err(DbError::DamagedDatabase)), "{broken}: {read:?}");
-        if broken.contains("member=") {
-            assert!(matches!(super::device_member(&sql, OWN), Err(DbError::DamagedDatabase)));
-        }
+fn a_damaged_member_fact_fails_the_read(broken: &str) {
+    let (_directory, sql) = membership();
+    super::damage(&sql, broken);
+    let read = crate::store::members::members(&sql, OWN);
+    assert!(matches!(read, Err(DbError::DamagedDatabase)), "{broken}: {read:?}");
+    if broken.contains("member=") {
+        assert!(matches!(super::device_member(&sql, OWN), Err(DbError::DamagedDatabase)));
     }
+}
+
+coven_foundation::test_cases! {
+    test;
+    a_damaged_member_fact_fails_the_read;
+    an_unknown_member_role_is_damaged_database(super::MEMBER_DAMAGE[0]);
+    a_short_signing_key_is_damaged_database(super::MEMBER_DAMAGE[1]);
+    a_short_sealing_key_is_damaged_database(super::MEMBER_DAMAGE[2]);
+    an_undecodable_member_access_is_damaged_database(super::MEMBER_DAMAGE[3]);
+    an_unknown_device_state_is_damaged_database(super::MEMBER_DAMAGE[4]);
+    an_undecodable_device_member_is_damaged_database(super::MEMBER_DAMAGE[5]);
 }
 
 /// §19.3: a stored circle, audience or slot that doesn't decode is damage,
 /// as a member fact's is, never a query error or a panic.
-#[test]
-fn a_stored_circle_or_slot_that_does_not_decode_is_damaged_database() {
-    for broken in super::CIRCLE_DAMAGE {
-        let (_directory, sql) = membership();
-        super::damage(&sql, broken);
-        let read = super::read(&sql);
-        assert!(matches!(read, Err(DbError::DamagedDatabase)), "{broken}: {read:?}");
-    }
+fn a_damaged_circle_or_slot_fails_the_read(broken: &str) {
+    let (_directory, sql) = membership();
+    super::damage(&sql, broken);
+    let read = super::read(&sql);
+    assert!(matches!(read, Err(DbError::DamagedDatabase)), "{broken}: {read:?}");
+}
+
+coven_foundation::test_cases! {
+    test;
+    a_damaged_circle_or_slot_fails_the_read;
+    a_circle_stored_as_the_store_is_damaged_database(super::CIRCLE_DAMAGE[0]);
+    a_circle_members_unknown_audience_is_damaged_database(super::CIRCLE_DAMAGE[1]);
+    a_short_circle_deletion_slot_is_damaged_database(super::CIRCLE_DAMAGE[2]);
 }

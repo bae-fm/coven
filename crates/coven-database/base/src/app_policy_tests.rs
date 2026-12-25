@@ -56,21 +56,21 @@ fn is_hidden_rowid(error: &DbError) -> bool {
     matches!(error, DbError::StatementForbidden { operation: "changing a hidden rowid" })
 }
 
-#[test]
-fn app_statements_cannot_read_or_mutate_internal_objects() {
-    for attack in [
-        "SELECT * FROM _coven_rows",
-        "SELECT count(*) FROM _COVEN_ROWS",
-        "DROP TABLE _coven_columns",
-        "ALTER TABLE _coven_rows ADD COLUMN bad INTEGER",
-        "CREATE TABLE _coven_fake (x)",
-        "CREATE TABLE local(x); ALTER TABLE local RENAME TO _coven_fake",
-        "CREATE TEMP TABLE _coven_cells(x)",
-        "CREATE VIEW hidden AS SELECT * FROM _coven_rows; SELECT * FROM hidden",
-    ] {
-        let error = app(&[]).migrate(attack).unwrap_err();
-        assert!(matches!(error, DbError::InternalTable { .. }), "{attack}: {error:?}");
-    }
+fn an_app_statement_on_an_internal_object_is_refused(attack: &str) {
+    let error = app(&[]).migrate(attack).unwrap_err();
+    assert!(matches!(error, DbError::InternalTable { .. }), "{attack}: {error:?}");
+}
+
+coven_foundation::test_cases! {
+    test;
+    an_app_statement_on_an_internal_object_is_refused;
+    an_app_cannot_read_an_internal_table("SELECT * FROM _coven_rows");
+    an_app_cannot_read_an_internal_table_named_in_capitals("SELECT count(*) FROM _COVEN_ROWS");
+    an_app_cannot_drop_an_internal_table("DROP TABLE _coven_columns");
+    an_app_cannot_alter_an_internal_table("ALTER TABLE _coven_rows ADD COLUMN bad INTEGER");
+    an_app_cannot_read_an_internal_table_through_a_view(
+        "CREATE VIEW hidden AS SELECT * FROM _coven_rows; SELECT * FROM hidden"
+    );
 }
 
 /// An object or rename destination named with a reserved prefix is refused,
@@ -150,15 +150,22 @@ coven_foundation::test_cases! {
     the_mixed_case_coven_prefix_is_refused_by_rename_to_a_string_name("CoVeN_", "ALTER TABLE local RENAME TO '{name}'");
 }
 
-#[test]
-fn names_resembling_reserved_prefixes_remain_app_tables() {
-    for name in ["coven", "_coven", "xcoven_private", "_covenant", "app_coven_rows"] {
-        let mut app = app(&[SyncedTable::new(name, RowIdentity::SharedKey)]);
-        app.migrate(&format!("CREATE TABLE {name}(id TEXT NOT NULL PRIMARY KEY); REINDEX {name}"))
-            .unwrap();
-        app.write(&format!("INSERT INTO {name} VALUES('app')")).unwrap();
-        assert_eq!(app.value::<String>(&format!("SELECT id FROM {name}")), "app");
-    }
+fn a_name_like_a_reserved_prefix_remains_an_app_table(name: &str) {
+    let mut app = app(&[SyncedTable::new(name, RowIdentity::SharedKey)]);
+    app.migrate(&format!("CREATE TABLE {name}(id TEXT NOT NULL PRIMARY KEY); REINDEX {name}"))
+        .unwrap();
+    app.write(&format!("INSERT INTO {name} VALUES('app')")).unwrap();
+    assert_eq!(app.value::<String>(&format!("SELECT id FROM {name}")), "app");
+}
+
+coven_foundation::test_cases! {
+    test;
+    a_name_like_a_reserved_prefix_remains_an_app_table;
+    a_table_named_coven_remains_the_apps("coven");
+    a_table_named_underscore_coven_remains_the_apps("_coven");
+    a_table_named_with_coven_inside_remains_the_apps("xcoven_private");
+    a_table_named_covenant_remains_the_apps("_covenant");
+    a_table_named_after_an_app_prefix_remains_the_apps("app_coven_rows");
 }
 
 /// A write changes no schema, so it can't make a trigger on a table the app
@@ -174,24 +181,28 @@ fn a_write_cannot_create_a_trigger_on_a_followed_table() {
     );
 }
 
-#[test]
-fn trigger_targets_are_rejected_while_preparing_before_any_row_changes() {
-    for shared in [false, true] {
-        let mut app = app(&notes(if shared { &["effect"] } else { &[] }));
-        app.migrate("CREATE TABLE notes(id TEXT NOT NULL PRIMARY KEY, n INTEGER); CREATE TABLE local(n INTEGER PRIMARY KEY); INSERT INTO local VALUES (0)").unwrap();
-        app.migrate(if shared {
+fn a_triggers_target_is_rejected_before_any_row_changes(shared: bool) {
+    let mut app = app(&notes(if shared { &["effect"] } else { &[] }));
+    app.migrate("CREATE TABLE notes(id TEXT NOT NULL PRIMARY KEY, n INTEGER); CREATE TABLE local(n INTEGER PRIMARY KEY); INSERT INTO local VALUES (0)").unwrap();
+    app.migrate(if shared {
             "CREATE TRIGGER effect AFTER INSERT ON notes WHEN NOT coven_applying() BEGIN UPDATE local SET n = n+1; END"
         } else {
             "CREATE TRIGGER effect AFTER INSERT ON notes BEGIN UPDATE notes SET n = n+1; END"
         })
         .unwrap();
-        let error = app.migrate("INSERT INTO notes VALUES ('a',0)").unwrap_err();
-        assert!(
-            matches!(error, DbError::TriggerTarget { trigger, table } if trigger == "effect" && table == if shared { "local" } else { "notes" })
-        );
-        assert_eq!(app.value::<i64>("SELECT count(*) FROM notes"), 0);
-        assert_eq!(app.value::<i64>("SELECT n FROM local"), 0);
-    }
+    let error = app.migrate("INSERT INTO notes VALUES ('a',0)").unwrap_err();
+    assert!(
+        matches!(error, DbError::TriggerTarget { trigger, table } if trigger == "effect" && table == if shared { "local" } else { "notes" })
+    );
+    assert_eq!(app.value::<i64>("SELECT count(*) FROM notes"), 0);
+    assert_eq!(app.value::<i64>("SELECT n FROM local"), 0);
+}
+
+coven_foundation::test_cases! {
+    test;
+    a_triggers_target_is_rejected_before_any_row_changes;
+    a_local_triggers_synced_target_is_rejected_before_any_row_changes(false);
+    a_shared_triggers_local_target_is_rejected_before_any_row_changes(true);
 }
 
 #[test]
@@ -203,12 +214,16 @@ fn permitted_local_and_shared_triggers_run_with_applying_false() {
     assert!(!app.value::<bool>("SELECT coven_applying()"));
 }
 
-#[test]
-fn app_reindex_cannot_write_an_internal_index() {
-    for name in ["_coven_write_identity", "sqlite_autoindex__coven_columns_1"] {
-        let error = app(&[]).migrate(&format!("REINDEX {name}")).unwrap_err();
-        assert!(matches!(error, DbError::InternalTable { table } if table == name));
-    }
+fn an_app_reindex_of_an_internal_index_is_refused(name: &str) {
+    let error = app(&[]).migrate(&format!("REINDEX {name}")).unwrap_err();
+    assert!(matches!(error, DbError::InternalTable { table } if table == name));
+}
+
+coven_foundation::test_cases! {
+    test;
+    an_app_reindex_of_an_internal_index_is_refused;
+    an_app_cannot_reindex_an_internal_index("_coven_write_identity");
+    an_app_cannot_reindex_an_internal_tables_automatic_index("sqlite_autoindex__coven_columns_1");
 }
 
 #[test]
@@ -269,24 +284,72 @@ coven_foundation::test_cases! {
     hidden_rowid_assignments_are_refused_on_a_descending_integer_key_named_string_rowid("id INTEGER NOT NULL PRIMARY KEY DESC", "'rowid'");
 }
 
-#[test]
-fn integer_primary_key_aliases_and_real_rowid_named_columns_remain_writable() {
-    for (shape, suffix) in [
-        ("id INTEGER PRIMARY KEY,value TEXT", ""),
-        ("id INTEGER,value TEXT,PRIMARY KEY(id DESC)", ""),
-        ("id TEXT NOT NULL PRIMARY KEY,rowid INTEGER,_rowid_ INTEGER,oid INTEGER,value TEXT", ""),
-        (
-            "id TEXT PRIMARY KEY,rowid INTEGER,_rowid_ INTEGER,oid INTEGER,value TEXT",
-            " WITHOUT ROWID",
-        ),
-    ] {
-        for column in ["rowid", "_rowid_", "oid"] {
-            let mut app = app(&[]);
-            app.migrate(&format!("CREATE TABLE items({shape}){suffix}; INSERT INTO items(id,value) VALUES(1,'one'); UPDATE items SET {column}=2 WHERE id=1; INSERT INTO items({column},id,value) VALUES(3,3,'three')")).unwrap();
-            app.write(&format!("UPDATE items SET {column}=4 WHERE id=3")).unwrap();
-            app.write(&format!("INSERT INTO items({column},id,value) VALUES(5,5,'five')")).unwrap();
-        }
-    }
+fn a_declared_rowid_name_remains_writable(shape: &str, suffix: &str, column: &str) {
+    let mut app = app(&[]);
+    app.migrate(&format!("CREATE TABLE items({shape}){suffix}; INSERT INTO items(id,value) VALUES(1,'one'); UPDATE items SET {column}=2 WHERE id=1; INSERT INTO items({column},id,value) VALUES(3,3,'three')")).unwrap();
+    app.write(&format!("UPDATE items SET {column}=4 WHERE id=3")).unwrap();
+    app.write(&format!("INSERT INTO items({column},id,value) VALUES(5,5,'five')")).unwrap();
+}
+
+coven_foundation::test_cases! {
+    test;
+    a_declared_rowid_name_remains_writable;
+    rowid_remains_writable_as_an_integer_keys_alias(
+        "id INTEGER PRIMARY KEY,value TEXT",
+        "",
+        "rowid"
+    );
+    underscored_rowid_remains_writable_as_an_integer_keys_alias(
+        "id INTEGER PRIMARY KEY,value TEXT",
+        "",
+        "_rowid_"
+    );
+    oid_remains_writable_as_an_integer_keys_alias("id INTEGER PRIMARY KEY,value TEXT", "", "oid");
+    rowid_remains_writable_as_a_descending_table_keys_alias(
+        "id INTEGER,value TEXT,PRIMARY KEY(id DESC)",
+        "",
+        "rowid"
+    );
+    underscored_rowid_remains_writable_as_a_descending_table_keys_alias(
+        "id INTEGER,value TEXT,PRIMARY KEY(id DESC)",
+        "",
+        "_rowid_"
+    );
+    oid_remains_writable_as_a_descending_table_keys_alias(
+        "id INTEGER,value TEXT,PRIMARY KEY(id DESC)",
+        "",
+        "oid"
+    );
+    rowid_remains_writable_as_a_declared_column(
+        "id TEXT NOT NULL PRIMARY KEY,rowid INTEGER,_rowid_ INTEGER,oid INTEGER,value TEXT",
+        "",
+        "rowid"
+    );
+    underscored_rowid_remains_writable_as_a_declared_column(
+        "id TEXT NOT NULL PRIMARY KEY,rowid INTEGER,_rowid_ INTEGER,oid INTEGER,value TEXT",
+        "",
+        "_rowid_"
+    );
+    oid_remains_writable_as_a_declared_column(
+        "id TEXT NOT NULL PRIMARY KEY,rowid INTEGER,_rowid_ INTEGER,oid INTEGER,value TEXT",
+        "",
+        "oid"
+    );
+    rowid_remains_writable_as_a_column_without_rowids(
+        "id TEXT PRIMARY KEY,rowid INTEGER,_rowid_ INTEGER,oid INTEGER,value TEXT",
+        " WITHOUT ROWID",
+        "rowid"
+    );
+    underscored_rowid_remains_writable_as_a_column_without_rowids(
+        "id TEXT PRIMARY KEY,rowid INTEGER,_rowid_ INTEGER,oid INTEGER,value TEXT",
+        " WITHOUT ROWID",
+        "_rowid_"
+    );
+    oid_remains_writable_as_a_column_without_rowids(
+        "id TEXT PRIMARY KEY,rowid INTEGER,_rowid_ INTEGER,oid INTEGER,value TEXT",
+        " WITHOUT ROWID",
+        "oid"
+    );
 }
 
 #[test]
@@ -303,21 +366,31 @@ fn rowid_policy_covers_tuple_assignments_ctes_upserts_and_returning() {
     }
 }
 
-#[test]
-fn rowid_updates_in_triggers_are_refused_before_any_changes() {
-    for trigger in ["TRIGGER", "TEMP TRIGGER"] {
-        for operation in [
-            "UPDATE target SET rowid=2",
-            "INSERT INTO target(id) VALUES('a') ON CONFLICT(id) DO UPDATE SET oid=2",
-        ] {
-            let mut app = app(&[]);
-            app.migrate(&format!("CREATE TABLE source(id INTEGER PRIMARY KEY); CREATE {trigger} effect AFTER INSERT ON source BEGIN {operation}; END; CREATE TABLE target(id TEXT NOT NULL PRIMARY KEY); INSERT INTO target VALUES('a')")).unwrap();
-            let error = app.migrate("INSERT INTO source VALUES(1)").unwrap_err();
-            assert!(is_hidden_rowid(&error), "{trigger}: {operation}: {error:?}");
-            assert_eq!(app.value::<i64>("SELECT count(*) FROM source"), 0);
-            assert_eq!(app.value::<i64>("SELECT rowid FROM target"), 1);
-        }
-    }
+fn a_triggers_rowid_change_is_refused_before_any_changes(trigger: &str, operation: &str) {
+    let mut app = app(&[]);
+    app.migrate(&format!("CREATE TABLE source(id INTEGER PRIMARY KEY); CREATE {trigger} effect AFTER INSERT ON source BEGIN {operation}; END; CREATE TABLE target(id TEXT NOT NULL PRIMARY KEY); INSERT INTO target VALUES('a')")).unwrap();
+    let error = app.migrate("INSERT INTO source VALUES(1)").unwrap_err();
+    assert!(is_hidden_rowid(&error), "{trigger}: {operation}: {error:?}");
+    assert_eq!(app.value::<i64>("SELECT count(*) FROM source"), 0);
+    assert_eq!(app.value::<i64>("SELECT rowid FROM target"), 1);
+}
+
+coven_foundation::test_cases! {
+    test;
+    a_triggers_rowid_change_is_refused_before_any_changes;
+    a_triggers_rowid_update_is_refused_before_any_changes("TRIGGER", "UPDATE target SET rowid=2");
+    a_triggers_rowid_upsert_is_refused_before_any_changes(
+        "TRIGGER",
+        "INSERT INTO target(id) VALUES('a') ON CONFLICT(id) DO UPDATE SET oid=2"
+    );
+    a_temporary_triggers_rowid_update_is_refused_before_any_changes(
+        "TEMP TRIGGER",
+        "UPDATE target SET rowid=2"
+    );
+    a_temporary_triggers_rowid_upsert_is_refused_before_any_changes(
+        "TEMP TRIGGER",
+        "INSERT INTO target(id) VALUES('a') ON CONFLICT(id) DO UPDATE SET oid=2"
+    );
 }
 
 #[test]
@@ -335,40 +408,46 @@ fn rowid_policy_distinguishes_temporary_tables_and_declared_alias_columns() {
     .unwrap();
 }
 
-#[test]
-fn rowid_policy_distinguishes_same_named_main_and_temp_triggers() {
-    for event in ["INSERT ON other", "DELETE ON source", "UPDATE OF oid ON source"] {
-        let mut app = app(&[]);
-        app.migrate(&format!("CREATE TABLE source(id INTEGER PRIMARY KEY); CREATE TABLE other(id INTEGER PRIMARY KEY); CREATE TABLE allowed(id INTEGER PRIMARY KEY); CREATE TEMP TRIGGER same AFTER {event} BEGIN UPDATE target SET rowid=2; END; CREATE TRIGGER same AFTER UPDATE OF _rowid_ ON source BEGIN INSERT INTO allowed VALUES(3); END; CREATE TABLE target(id TEXT NOT NULL PRIMARY KEY); INSERT INTO source VALUES(1); UPDATE source SET _rowid_=2;")).unwrap();
-        assert_eq!(app.value::<i64>("SELECT id FROM source"), 2);
-        assert_eq!(app.value::<i64>("SELECT id FROM allowed"), 3);
-        assert_eq!(app.value::<i64>("SELECT count(*) FROM target"), 0);
-    }
+fn a_temporary_trigger_of_another_event_leaves_its_namesake_alone(event: &str) {
+    let mut app = app(&[]);
+    app.migrate(&format!("CREATE TABLE source(id INTEGER PRIMARY KEY); CREATE TABLE other(id INTEGER PRIMARY KEY); CREATE TABLE allowed(id INTEGER PRIMARY KEY); CREATE TEMP TRIGGER same AFTER {event} BEGIN UPDATE target SET rowid=2; END; CREATE TRIGGER same AFTER UPDATE OF _rowid_ ON source BEGIN INSERT INTO allowed VALUES(3); END; CREATE TABLE target(id TEXT NOT NULL PRIMARY KEY); INSERT INTO source VALUES(1); UPDATE source SET _rowid_=2;")).unwrap();
+    assert_eq!(app.value::<i64>("SELECT id FROM source"), 2);
+    assert_eq!(app.value::<i64>("SELECT id FROM allowed"), 3);
+    assert_eq!(app.value::<i64>("SELECT count(*) FROM target"), 0);
 }
 
-#[test]
-fn rowid_policy_follows_nested_alias_updates_and_foreign_key_actions() {
-    for (schema, statement) in [
-        (
-            "CREATE TABLE source(id INTEGER PRIMARY KEY); CREATE TABLE middle(id INTEGER PRIMARY KEY); INSERT INTO middle VALUES(1); CREATE TRIGGER a_child AFTER UPDATE OF oid ON middle BEGIN UPDATE target SET rowid=2; END; CREATE TRIGGER z_parent AFTER UPDATE OF _rowid_ ON source BEGIN UPDATE middle SET oid=3; END;",
-            "UPDATE source SET _rowid_=2",
-        ),
-        (
-            "CREATE TABLE source(id INTEGER PRIMARY KEY); CREATE TABLE middle(id TEXT NOT NULL PRIMARY KEY, parent INTEGER REFERENCES source(id) ON UPDATE CASCADE); CREATE TRIGGER child AFTER UPDATE OF parent ON middle BEGIN UPDATE target SET rowid=2; END;",
-            "UPDATE source SET id=2",
-        ),
-    ] {
-        let mut app = app(&[]);
-        app.migrate(schema).unwrap();
-        app.migrate("CREATE TABLE target(id TEXT NOT NULL PRIMARY KEY); INSERT INTO target VALUES('a'); INSERT INTO source VALUES(1)").unwrap();
-        if statement == "UPDATE source SET id=2" {
-            app.migrate("INSERT INTO middle VALUES('b',1)").unwrap();
-        }
-        let error = app.migrate(statement).unwrap_err();
-        assert!(is_hidden_rowid(&error), "{statement}: {error:?}");
-        assert_eq!(app.value::<i64>("SELECT id FROM source"), 1);
-        assert_eq!(app.value::<i64>("SELECT rowid FROM target"), 1);
+coven_foundation::test_cases! {
+    test;
+    a_temporary_trigger_of_another_event_leaves_its_namesake_alone;
+    a_temporary_trigger_on_another_table_leaves_its_namesake_alone("INSERT ON other");
+    a_temporary_delete_trigger_leaves_its_namesake_alone("DELETE ON source");
+    a_temporary_trigger_on_another_rowid_name_leaves_its_namesake_alone("UPDATE OF oid ON source");
+}
+
+fn the_rowid_policy_follows_a_statements_effects(schema: &str, statement: &str) {
+    let mut app = app(&[]);
+    app.migrate(schema).unwrap();
+    app.migrate("CREATE TABLE target(id TEXT NOT NULL PRIMARY KEY); INSERT INTO target VALUES('a'); INSERT INTO source VALUES(1)").unwrap();
+    if statement == "UPDATE source SET id=2" {
+        app.migrate("INSERT INTO middle VALUES('b',1)").unwrap();
     }
+    let error = app.migrate(statement).unwrap_err();
+    assert!(is_hidden_rowid(&error), "{statement}: {error:?}");
+    assert_eq!(app.value::<i64>("SELECT id FROM source"), 1);
+    assert_eq!(app.value::<i64>("SELECT rowid FROM target"), 1);
+}
+
+coven_foundation::test_cases! {
+    test;
+    the_rowid_policy_follows_a_statements_effects;
+    the_rowid_policy_follows_nested_alias_updates(
+        "CREATE TABLE source(id INTEGER PRIMARY KEY); CREATE TABLE middle(id INTEGER PRIMARY KEY); INSERT INTO middle VALUES(1); CREATE TRIGGER a_child AFTER UPDATE OF oid ON middle BEGIN UPDATE target SET rowid=2; END; CREATE TRIGGER z_parent AFTER UPDATE OF _rowid_ ON source BEGIN UPDATE middle SET oid=3; END;",
+        "UPDATE source SET _rowid_=2"
+    );
+    the_rowid_policy_follows_foreign_key_actions(
+        "CREATE TABLE source(id INTEGER PRIMARY KEY); CREATE TABLE middle(id TEXT NOT NULL PRIMARY KEY, parent INTEGER REFERENCES source(id) ON UPDATE CASCADE); CREATE TRIGGER child AFTER UPDATE OF parent ON middle BEGIN UPDATE target SET rowid=2; END;",
+        "UPDATE source SET id=2"
+    );
 }
 
 #[test]
@@ -384,29 +463,32 @@ fn rowid_policy_uses_the_storage_schema_of_implicitly_temporary_triggers() {
     .unwrap();
 }
 
-#[test]
-fn rowid_policy_allows_declared_alias_columns_without_exposing_hidden_addresses() {
-    for alias in ["RoWiD", "_ROWID_", "OiD"] {
-        let mut app = app(&[]);
-        app.migrate(&format!("CREATE TABLE items(id TEXT NOT NULL PRIMARY KEY,{alias} INTEGER); INSERT INTO items VALUES('a',1)")).unwrap();
-        app.write(&format!("UPDATE items SET {alias}=2")).unwrap();
-        assert_eq!(app.value::<i64>(&format!("SELECT {alias} FROM items")), 2);
-        for hidden in ["rowid", "_rowid_", "oid"] {
-            if hidden.eq_ignore_ascii_case(alias) {
-                continue;
-            }
-            for statement in [
-                format!("UPDATE items SET {hidden}=9"),
-                format!("UPDATE items SET ({hidden},id)=(9,'b') RETURNING id"),
-                format!(
-                    "INSERT INTO items(id) VALUES('a') ON CONFLICT(id) DO UPDATE SET {hidden}=9"
-                ),
-            ] {
-                let error = app.write(&statement).unwrap_err();
-                assert!(is_hidden_rowid(&error), "{alias}: {error:?}");
-            }
+fn a_declared_alias_column_exposes_no_hidden_address(alias: &str) {
+    let mut app = app(&[]);
+    app.migrate(&format!("CREATE TABLE items(id TEXT NOT NULL PRIMARY KEY,{alias} INTEGER); INSERT INTO items VALUES('a',1)")).unwrap();
+    app.write(&format!("UPDATE items SET {alias}=2")).unwrap();
+    assert_eq!(app.value::<i64>(&format!("SELECT {alias} FROM items")), 2);
+    for hidden in ["rowid", "_rowid_", "oid"] {
+        if hidden.eq_ignore_ascii_case(alias) {
+            continue;
+        }
+        for statement in [
+            format!("UPDATE items SET {hidden}=9"),
+            format!("UPDATE items SET ({hidden},id)=(9,'b') RETURNING id"),
+            format!("INSERT INTO items(id) VALUES('a') ON CONFLICT(id) DO UPDATE SET {hidden}=9"),
+        ] {
+            let error = app.write(&statement).unwrap_err();
+            assert!(is_hidden_rowid(&error), "{alias}: {error:?}");
         }
     }
+}
+
+coven_foundation::test_cases! {
+    test;
+    a_declared_alias_column_exposes_no_hidden_address;
+    a_declared_rowid_column_exposes_no_hidden_address("RoWiD");
+    a_declared_underscored_rowid_column_exposes_no_hidden_address("_ROWID_");
+    a_declared_oid_column_exposes_no_hidden_address("OiD");
 }
 
 /// A table that declares a column named `rowid` keeps a guard on its hidden

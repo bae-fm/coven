@@ -23,36 +23,52 @@ fn read(sql: &str) -> Notes {
     Notes { db, schema, rules: [("notes".to_owned(), rules)].into(), _directory: directory }
 }
 
-#[test]
-fn unnamed_check_identity_keeps_the_full_expression() {
-    for table_constraint in [false, true] {
-        for expression in [
-            " n > 0 ",
-            "\t\n n > 0 \r\u{000c}",
-            " /* first */ n > 0 /* last */ ",
-            " \"n\" > 0 ",
-            " [n] > 0 ",
-            " `n` > 0 ",
-            " '0''quoted' != '0''quoted' ",
-        ] {
-            let schema = format!(
-                "CREATE TABLE notes(id TEXT NOT NULL PRIMARY KEY,n INT{} CHECK({expression}))",
-                if table_constraint { "," } else { "" }
-            );
-            let notes = read(&schema);
-            let error =
-                DbError::from(notes.db.execute("INSERT INTO notes VALUES('n',0)", []).unwrap_err());
-            let DbError::Sqlite(sqlive::rusqlite::Error::SqliteFailure(_, Some(message))) = error
-            else {
-                panic!("expected SQLite CHECK failure: {error:?}")
-            };
-            let reported = message.strip_prefix("CHECK constraint failed: ").unwrap();
-            let (identity, evaluation) = &notes.rules["notes"].checks[0];
-            assert_eq!(identity, expression.trim_ascii());
-            assert!(!reported.is_empty());
-            assert_eq!(evaluation, expression);
-        }
-    }
+fn an_unnamed_checks_identity_is_its_whole_expression(table_constraint: bool, expression: &str) {
+    let schema = format!(
+        "CREATE TABLE notes(id TEXT NOT NULL PRIMARY KEY,n INT{} CHECK({expression}))",
+        if table_constraint { "," } else { "" }
+    );
+    let notes = read(&schema);
+    let error = DbError::from(notes.db.execute("INSERT INTO notes VALUES('n',0)", []).unwrap_err());
+    let DbError::Sqlite(sqlive::rusqlite::Error::SqliteFailure(_, Some(message))) = error else {
+        panic!("expected SQLite CHECK failure: {error:?}")
+    };
+    let reported = message.strip_prefix("CHECK constraint failed: ").unwrap();
+    let (identity, evaluation) = &notes.rules["notes"].checks[0];
+    assert_eq!(identity, expression.trim_ascii());
+    assert!(!reported.is_empty());
+    assert_eq!(evaluation, expression);
+}
+
+coven_foundation::test_cases! {
+    test;
+    an_unnamed_checks_identity_is_its_whole_expression;
+    a_columns_check_in_spaces_keeps_its_whole_expression(false, " n > 0 ");
+    a_columns_check_in_other_whitespace_keeps_its_whole_expression(false, "\t\n n > 0 \r\u{000c}");
+    a_columns_check_between_comments_keeps_its_whole_expression(
+        false,
+        " /* first */ n > 0 /* last */ "
+    );
+    a_columns_check_of_a_quoted_name_keeps_its_whole_expression(false, " \"n\" > 0 ");
+    a_columns_check_of_a_bracketed_name_keeps_its_whole_expression(false, " [n] > 0 ");
+    a_columns_check_of_a_backticked_name_keeps_its_whole_expression(false, " `n` > 0 ");
+    a_columns_check_of_string_literals_keeps_its_whole_expression(
+        false,
+        " '0''quoted' != '0''quoted' "
+    );
+    a_tables_check_in_spaces_keeps_its_whole_expression(true, " n > 0 ");
+    a_tables_check_in_other_whitespace_keeps_its_whole_expression(true, "\t\n n > 0 \r\u{000c}");
+    a_tables_check_between_comments_keeps_its_whole_expression(
+        true,
+        " /* first */ n > 0 /* last */ "
+    );
+    a_tables_check_of_a_quoted_name_keeps_its_whole_expression(true, " \"n\" > 0 ");
+    a_tables_check_of_a_bracketed_name_keeps_its_whole_expression(true, " [n] > 0 ");
+    a_tables_check_of_a_backticked_name_keeps_its_whole_expression(true, " `n` > 0 ");
+    a_tables_check_of_string_literals_keeps_its_whole_expression(
+        true,
+        " '0''quoted' != '0''quoted' "
+    );
 }
 #[test]
 fn parsed_constraints_keep_names_expressions_collations_and_generated_values() {

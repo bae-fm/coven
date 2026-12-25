@@ -417,34 +417,35 @@ mod removal {
         assert_eq!(count(&store, "_coven_lost"), 0);
     }
 
-    #[test]
-    fn local_restrict_and_no_action_children_refuse_parent_deletion_atomically() {
-        for action in ["RESTRICT", "NO ACTION"] {
-            let store = AppStore::open(
+    fn a_local_child_refuses_its_parents_deletion_atomically(action: &str) {
+        let store = AppStore::open(
                 vec![table("notes"), table("links")],
                 &format!("CREATE TABLE notes(id TEXT NOT NULL PRIMARY KEY); CREATE TABLE links(id TEXT NOT NULL PRIMARY KEY,note_id TEXT REFERENCES notes(id) ON DELETE {action})"),
             );
-            write_batch(
-                &store,
-                "INSERT INTO notes VALUES('43'); INSERT INTO links VALUES('6','43')",
-            );
-            let kept = || {
-                (
-                    count(&store, "notes"),
-                    count(&store, "links"),
-                    count(&store, "_coven_rows"),
-                    count(&store, "_coven_uploads"),
-                )
-            };
-            let before = kept();
-            let refused = local_write(&store, |files| {
-                files.execute_batch("DELETE FROM notes")?;
-                Ok::<_, DbError>(())
-            });
-            assert!(matches!(refused, Err(DbError::Sqlite(_))), "{action}");
-            assert_eq!(kept(), before, "{action}");
-            assert_eq!(before, (1, 1, 2, 1));
-        }
+        write_batch(&store, "INSERT INTO notes VALUES('43'); INSERT INTO links VALUES('6','43')");
+        let kept = || {
+            (
+                count(&store, "notes"),
+                count(&store, "links"),
+                count(&store, "_coven_rows"),
+                count(&store, "_coven_uploads"),
+            )
+        };
+        let before = kept();
+        let refused = local_write(&store, |files| {
+            files.execute_batch("DELETE FROM notes")?;
+            Ok::<_, DbError>(())
+        });
+        assert!(matches!(refused, Err(DbError::Sqlite(_))), "{action}");
+        assert_eq!(kept(), before, "{action}");
+        assert_eq!(before, (1, 1, 2, 1));
+    }
+
+    coven_foundation::test_cases! {
+        test;
+        a_local_child_refuses_its_parents_deletion_atomically;
+        a_local_restrict_child_refuses_its_parents_deletion_atomically("RESTRICT");
+        a_local_no_action_child_refuses_its_parents_deletion_atomically("NO ACTION");
     }
 
     /// A generated column has no cell, so a claim on it dates from the latest

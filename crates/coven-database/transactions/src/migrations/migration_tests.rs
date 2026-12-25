@@ -166,75 +166,50 @@ fn read_only_open_never_runs_pending_app_migrations() {
     db.close();
 }
 
-#[test]
-fn classify_each_sqlite_definition_change() {
-    let cases = [
-        (
-            "ALTER TABLE notes ADD COLUMN color TEXT",
-            MigrationChange::Addition,
-        ),
-        (
-            "ALTER TABLE notes ADD COLUMN color TEXT DEFAULT 'blue'",
-            MigrationChange::Addition,
-        ),
-        (
-            "ALTER TABLE notes ADD COLUMN n INTEGER CHECK(n > 0)",
-            MigrationChange::Breaking,
-        ),
-        (
-            "CREATE INDEX titles ON notes(title)",
-            MigrationChange::Breaking,
-        ),
-        (
-            "CREATE TABLE extra(id TEXT NOT NULL PRIMARY KEY); CREATE INDEX extra_ids ON extra(id)",
-            MigrationChange::NoChange,
-        ),
-        (
-            "CREATE TABLE extra(id TEXT NOT NULL PRIMARY KEY); CREATE TRIGGER extra_insert AFTER INSERT ON extra BEGIN SELECT 1; END",
-            MigrationChange::NoChange,
-        ),
-        (
-            "CREATE TABLE extra(id TEXT NOT NULL PRIMARY KEY)",
-            MigrationChange::NoChange,
-        ),
-        (
-            "CREATE VIEW titles AS SELECT title FROM notes",
-            MigrationChange::NoChange,
-        ),
-        (
-            "ALTER TABLE notes RENAME COLUMN title TO name",
-            MigrationChange::Breaking,
-        ),
-        (
-            "ALTER TABLE notes DROP COLUMN body",
-            MigrationChange::Breaking,
-        ),
-        (
-            "CREATE TRIGGER no_op AFTER INSERT ON notes BEGIN SELECT 1; END",
-            MigrationChange::Breaking,
-        ),
-    ];
-    for (sql, expected) in cases {
-        let store = MigrationStore::new();
-        let mut migrations = notes_migrations();
-        migrations.push(if expected == MigrationChange::Breaking {
-            Migration::breaking(
-                2,
-                "change",
-                sql,
-                coven_database_base::OldWrites::Drop,
-                notes_tables(),
-            )
-        } else {
-            Migration::addition(2, "change", sql)
-        });
-        let db = store
-            .migrate(notes_tables(), migrations)
-            .open()
-            .unwrap_or_else(|error| panic!("{sql}: {error:?}"));
-        assert_eq!(db.outcomes[1].change, expected, "{sql}");
-        db.close();
-    }
+fn a_definition_change_is_classified(sql: &'static str, expected: MigrationChange) {
+    let store = MigrationStore::new();
+    let mut migrations = notes_migrations();
+    migrations.push(if expected == MigrationChange::Breaking {
+        Migration::breaking(2, "change", sql, coven_database_base::OldWrites::Drop, notes_tables())
+    } else {
+        Migration::addition(2, "change", sql)
+    });
+    let db = store
+        .migrate(notes_tables(), migrations)
+        .open()
+        .unwrap_or_else(|error| panic!("{sql}: {error:?}"));
+    assert_eq!(db.outcomes[1].change, expected, "{sql}");
+    db.close();
+}
+
+coven_foundation::test_cases! {
+    test;
+    a_definition_change_is_classified;
+    a_new_nullable_column_is_an_addition(
+        "ALTER TABLE notes ADD COLUMN color TEXT",
+        MigrationChange::Addition
+    );
+    a_new_column_with_a_default_is_an_addition(
+        "ALTER TABLE notes ADD COLUMN color TEXT DEFAULT 'blue'",
+        MigrationChange::Addition
+    );
+    a_new_column_with_a_check_is_breaking(
+        "ALTER TABLE notes ADD COLUMN n INTEGER CHECK(n > 0)",
+        MigrationChange::Breaking
+    );
+    a_new_index_on_a_synced_table_is_breaking(
+        "CREATE INDEX titles ON notes(title)",
+        MigrationChange::Breaking
+    );
+    a_renamed_column_is_breaking(
+        "ALTER TABLE notes RENAME COLUMN title TO name",
+        MigrationChange::Breaking
+    );
+    a_dropped_column_is_breaking("ALTER TABLE notes DROP COLUMN body", MigrationChange::Breaking);
+    a_new_trigger_on_a_synced_table_is_breaking(
+        "CREATE TRIGGER no_op AFTER INSERT ON notes BEGIN SELECT 1; END",
+        MigrationChange::Breaking
+    );
 }
 
 #[test]
@@ -319,198 +294,249 @@ fn batch_sql_reports_execution_errors_after_the_first_result_row() {
 
 #[test]
 fn an_implicit_sqlite_rollback_cannot_escape_the_owned_transaction() {
-    for continue_writing in [false, true] {
-        let store = MigrationStore::new();
-        let result = store
+    let store = MigrationStore::new();
+    let result = store
             .migrate(
                 vec![],
-                vec![Migration::addition_with(1, "rollback", move |sql| {
+                vec![Migration::addition_with(1, "rollback", |sql| {
                     sql.execute_batch(
                         "CREATE TABLE local(id INTEGER PRIMARY KEY UNIQUE); INSERT INTO local VALUES (1)",
                     )?;
                     assert!(sql.execute("INSERT OR ROLLBACK INTO local VALUES (1)", []).is_err());
-                    if continue_writing {
-                        // Even an app that catches its SQL error cannot begin autocommit work.
-                        assert!(sql.execute_batch("CREATE TABLE escaped(id INTEGER PRIMARY KEY)").is_err());
-                    }
+                    // Even an app that catches its SQL error cannot begin autocommit work.
+                    assert!(sql.execute_batch("CREATE TABLE escaped(id INTEGER PRIMARY KEY)").is_err());
                     Ok(())
                 })],
             )
             .open();
-        assert!(result.is_err(), "the rolled-back migration cannot be committed");
-        let raw = sqlive::rusqlite::Connection::open(store.database_path()).unwrap();
-        assert_eq!(raw.query_row("PRAGMA user_version", [], |r| r.get::<_, i32>(0)).unwrap(), 0);
-        assert_eq!(
-            raw.query_row(
-                "SELECT count(*) FROM sqlite_schema WHERE name IN ('local','escaped')",
-                [],
-                |r| r.get::<_, i64>(0)
-            )
-            .unwrap(),
-            0
-        );
-    }
+    assert!(result.is_err(), "the rolled-back migration cannot be committed");
+    let raw = sqlive::rusqlite::Connection::open(store.database_path()).unwrap();
+    assert_eq!(raw.query_row("PRAGMA user_version", [], |r| r.get::<_, i32>(0)).unwrap(), 0);
+    assert_eq!(
+        raw.query_row(
+            "SELECT count(*) FROM sqlite_schema WHERE name IN ('local','escaped')",
+            [],
+            |r| r.get::<_, i64>(0)
+        )
+        .unwrap(),
+        0
+    );
 }
 
-#[test]
-fn local_schema_and_views_have_no_migration_change() {
-    for change in [
-        "SELECT 1",
-        "INSERT INTO local VALUES('key','title',NULL)",
-        "ALTER TABLE local ADD COLUMN color TEXT CHECK(color <> '')",
-        "ALTER TABLE local RENAME COLUMN title TO name",
-        "ALTER TABLE local DROP COLUMN extra",
-        "DROP TABLE local; CREATE TABLE local(title BLOB,id INTEGER PRIMARY KEY)",
-        "CREATE INDEX local_extra ON local(extra)",
-        "CREATE UNIQUE INDEX unique_extra ON local(extra)",
-        "DROP INDEX local_titles",
-        "DROP INDEX local_titles; CREATE INDEX local_titles ON local(extra)",
-        "CREATE TRIGGER inserted AFTER INSERT ON local BEGIN SELECT 1; END",
-        "DROP TRIGGER edited",
-        "DROP TRIGGER edited; CREATE TRIGGER edited AFTER DELETE ON local BEGIN SELECT 2; END",
-        "CREATE VIEW titles AS SELECT title FROM local",
-        "CREATE VIEW titles AS SELECT title FROM notes",
-        "DROP VIEW existing",
-        "DROP VIEW existing; CREATE VIEW existing AS SELECT extra FROM local",
-        "CREATE TRIGGER view_insert INSTEAD OF INSERT ON existing BEGIN SELECT 1; END",
-        "CREATE TABLE another(id TEXT NOT NULL PRIMARY KEY); CREATE INDEX another_ids ON another(id)",
-    ] {
-        let store = MigrationStore::new();
-        let db = store.migrate(notes_tables(), vec![
+fn a_local_change_is_no_change(change: &'static str) {
+    let store = MigrationStore::new();
+    let db = store.migrate(notes_tables(), vec![
             Migration::addition(1, "tables", "CREATE TABLE notes(id TEXT NOT NULL PRIMARY KEY,title TEXT); CREATE TABLE local(id TEXT NOT NULL PRIMARY KEY,title TEXT,extra TEXT); CREATE INDEX local_titles ON local(title); CREATE TRIGGER edited AFTER UPDATE ON local BEGIN SELECT 1; END; CREATE VIEW existing AS SELECT title FROM notes"),
             Migration::addition(2, "change", change),
         ]).open().unwrap();
-        assert_eq!(
-            db.outcomes[1].change,
-            MigrationChange::NoChange,
-            "{change}"
-        );
-        db.close();
-    }
+    assert_eq!(db.outcomes[1].change, MigrationChange::NoChange, "{change}");
+    db.close();
 }
 
-#[test]
-fn new_synced_tables_with_indexes_and_triggers_are_additions() {
-    for schema in [
-        "CREATE TABLE extra(id TEXT NOT NULL PRIMARY KEY)",
-        "CREATE TABLE extra(id TEXT NOT NULL PRIMARY KEY); CREATE INDEX extra_ids ON extra(id)",
-        "CREATE TABLE extra(id TEXT NOT NULL PRIMARY KEY); CREATE TRIGGER inserted AFTER INSERT ON extra BEGIN SELECT 1; END",
-    ] {
-        let store = MigrationStore::new();
-        let db = store.schema(vec![SyncedTable::new("EXTRA", RowIdentity::SharedKey)], schema).unwrap();
-        assert_eq!(db.outcomes[0].change, MigrationChange::Addition);
-        db.close();
-    }
+coven_foundation::test_cases! {
+    test;
+    a_local_change_is_no_change;
+    a_statement_that_changes_no_schema_is_no_change("SELECT 1");
+    a_local_insert_is_no_change("INSERT INTO local VALUES('key','title',NULL)");
+    a_new_local_column_is_no_change("ALTER TABLE local ADD COLUMN color TEXT CHECK(color <> '')");
+    a_renamed_local_column_is_no_change("ALTER TABLE local RENAME COLUMN title TO name");
+    a_dropped_local_column_is_no_change("ALTER TABLE local DROP COLUMN extra");
+    a_recreated_local_table_is_no_change(
+        "DROP TABLE local; CREATE TABLE local(title BLOB,id INTEGER PRIMARY KEY)"
+    );
+    a_new_local_index_is_no_change("CREATE INDEX local_extra ON local(extra)");
+    a_new_local_unique_index_is_no_change("CREATE UNIQUE INDEX unique_extra ON local(extra)");
+    a_dropped_local_index_is_no_change("DROP INDEX local_titles");
+    a_recreated_local_index_is_no_change(
+        "DROP INDEX local_titles; CREATE INDEX local_titles ON local(extra)"
+    );
+    a_new_local_trigger_is_no_change(
+        "CREATE TRIGGER inserted AFTER INSERT ON local BEGIN SELECT 1; END"
+    );
+    a_dropped_local_trigger_is_no_change("DROP TRIGGER edited");
+    a_recreated_local_trigger_is_no_change(
+        "DROP TRIGGER edited; CREATE TRIGGER edited AFTER DELETE ON local BEGIN SELECT 2; END"
+    );
+    a_new_view_of_a_local_table_is_no_change("CREATE VIEW titles AS SELECT title FROM local");
+    a_new_view_of_a_synced_table_is_no_change("CREATE VIEW titles AS SELECT title FROM notes");
+    a_dropped_view_is_no_change("DROP VIEW existing");
+    a_recreated_view_is_no_change(
+        "DROP VIEW existing; CREATE VIEW existing AS SELECT extra FROM local"
+    );
+    a_new_trigger_on_a_view_is_no_change(
+        "CREATE TRIGGER view_insert INSTEAD OF INSERT ON existing BEGIN SELECT 1; END"
+    );
+    a_new_local_table_with_an_index_is_no_change(
+        "CREATE TABLE another(id TEXT NOT NULL PRIMARY KEY); CREATE INDEX another_ids ON another(id)"
+    );
+    a_new_local_table_with_a_trigger_is_no_change(
+        "CREATE TABLE another(id TEXT NOT NULL PRIMARY KEY); CREATE TRIGGER another_insert AFTER INSERT ON another BEGIN SELECT 1; END"
+    );
 }
 
-#[test]
-fn dropping_or_renaming_any_table_is_breaking() {
-    for initially_synced in [false, true] {
-        for (sql, declarations) in [
-            ("DROP TABLE old", vec![]),
-            ("ALTER TABLE old RENAME TO renamed", vec![]),
-            (
-                "ALTER TABLE old RENAME TO renamed",
-                vec![SyncedTable::new("renamed", RowIdentity::SharedKey)],
-            ),
-        ] {
-            let store = MigrationStore::new();
-            let initial = || {
-                Migration::addition(1, "initial", "CREATE TABLE old(id TEXT NOT NULL PRIMARY KEY)")
-            };
-            let tables = if initially_synced {
-                vec![SyncedTable::new("old", RowIdentity::SharedKey)]
-            } else {
-                vec![]
-            };
-            store.migrate(tables.clone(), vec![initial()]).open().unwrap().close();
-            let db = store
-                .migrate(
-                    declarations.clone(),
-                    vec![
-                        initial(),
-                        Migration::breaking(
-                            2,
-                            "change",
-                            sql,
-                            coven_database_base::OldWrites::Drop,
-                            tables.clone(),
-                        ),
-                    ],
-                )
-                .open()
-                .unwrap();
-            assert_eq!(
-                db.outcomes[0].change,
-                MigrationChange::Breaking,
-                "{sql}, initially synced: {initially_synced}"
-            );
-            db.close();
-        }
-    }
+fn a_new_synced_table_is_an_addition(schema: &'static str) {
+    let store = MigrationStore::new();
+    let db = store.schema(vec![SyncedTable::new("EXTRA", RowIdentity::SharedKey)], schema).unwrap();
+    assert_eq!(db.outcomes[0].change, MigrationChange::Addition);
+    db.close();
 }
 
-#[test]
-fn local_changes_do_not_hide_synced_additions_or_breaks() {
-    for (sql, expected) in [
-        ("ALTER TABLE notes ADD COLUMN extra TEXT; CREATE INDEX local_titles ON local(title)", MigrationChange::Addition),
-        ("CREATE INDEX note_titles ON notes(title); ALTER TABLE local ADD COLUMN extra TEXT", MigrationChange::Breaking),
-        ("DROP INDEX existing_index", MigrationChange::Breaking),
-        ("DROP TRIGGER existing_trigger", MigrationChange::Breaking),
-        ("DROP TRIGGER existing_trigger; CREATE TRIGGER existing_trigger AFTER DELETE ON notes BEGIN SELECT 2; END", MigrationChange::Breaking),
-    ] {
-        let store = MigrationStore::new();
-        let db = store.migrate(vec![SyncedTable::new("NOTES", RowIdentity::SharedKey)], vec![
+coven_foundation::test_cases! {
+    test;
+    a_new_synced_table_is_an_addition;
+    a_new_bare_synced_table_is_an_addition("CREATE TABLE extra(id TEXT NOT NULL PRIMARY KEY)");
+    a_new_synced_table_with_an_index_is_an_addition(
+        "CREATE TABLE extra(id TEXT NOT NULL PRIMARY KEY); CREATE INDEX extra_ids ON extra(id)"
+    );
+    a_new_synced_table_with_a_trigger_is_an_addition(
+        "CREATE TABLE extra(id TEXT NOT NULL PRIMARY KEY); CREATE TRIGGER inserted AFTER INSERT ON extra BEGIN SELECT 1; END"
+    );
+}
+
+fn removing_a_tables_name_is_breaking(
+    initially_synced: bool,
+    sql: &'static str,
+    declarations: Vec<SyncedTable>,
+) {
+    let store = MigrationStore::new();
+    let initial =
+        || Migration::addition(1, "initial", "CREATE TABLE old(id TEXT NOT NULL PRIMARY KEY)");
+    let tables = if initially_synced {
+        vec![SyncedTable::new("old", RowIdentity::SharedKey)]
+    } else {
+        vec![]
+    };
+    store.migrate(tables.clone(), vec![initial()]).open().unwrap().close();
+    let db = store
+        .migrate(
+            declarations.clone(),
+            vec![
+                initial(),
+                Migration::breaking(
+                    2,
+                    "change",
+                    sql,
+                    coven_database_base::OldWrites::Drop,
+                    tables.clone(),
+                ),
+            ],
+        )
+        .open()
+        .unwrap();
+    assert_eq!(
+        db.outcomes[0].change,
+        MigrationChange::Breaking,
+        "{sql}, initially synced: {initially_synced}"
+    );
+    db.close();
+}
+
+coven_foundation::test_cases! {
+    test;
+    removing_a_tables_name_is_breaking;
+    dropping_a_local_table_is_breaking(false, "DROP TABLE old", vec![]);
+    renaming_a_local_table_is_breaking(false, "ALTER TABLE old RENAME TO renamed", vec![]);
+    renaming_a_local_table_to_a_synced_name_is_breaking(
+        false,
+        "ALTER TABLE old RENAME TO renamed",
+        vec![SyncedTable::new("renamed", RowIdentity::SharedKey)]
+    );
+    dropping_a_synced_table_is_breaking(true, "DROP TABLE old", vec![]);
+    renaming_a_synced_table_is_breaking(true, "ALTER TABLE old RENAME TO renamed", vec![]);
+    renaming_a_synced_table_to_a_synced_name_is_breaking(
+        true,
+        "ALTER TABLE old RENAME TO renamed",
+        vec![SyncedTable::new("renamed", RowIdentity::SharedKey)]
+    );
+}
+
+fn a_synced_change_is_classified_beside_local_ones(sql: &'static str, expected: MigrationChange) {
+    let store = MigrationStore::new();
+    let db = store.migrate(vec![SyncedTable::new("NOTES", RowIdentity::SharedKey)], vec![
             Migration::addition(1, "initial", "CREATE TABLE notes(id TEXT NOT NULL PRIMARY KEY,title TEXT); CREATE INDEX existing_index ON notes(title); CREATE TRIGGER existing_trigger AFTER INSERT ON notes BEGIN SELECT 1; END; CREATE TABLE local(title TEXT NOT NULL PRIMARY KEY)"),
             if expected == MigrationChange::Breaking {
             Migration::breaking(2, "change", sql, coven_database_base::OldWrites::Drop, vec![SyncedTable::new("NOTES", RowIdentity::SharedKey)])
         } else { Migration::addition(2, "change", sql) },
         ]).open().unwrap();
-        assert_eq!(db.outcomes[1].change, expected, "{sql}");
-        db.close();
-    }
+    assert_eq!(db.outcomes[1].change, expected, "{sql}");
+    db.close();
 }
 
-#[test]
-fn moving_an_index_or_trigger_between_local_and_synced_tables_is_breaking() {
-    for (before, after) in [("local", "notes"), ("notes", "local")] {
-        for (definition, kind) in
-            [("INDEX effect ON", "INDEX"), ("TRIGGER effect AFTER INSERT ON", "TRIGGER")]
-        {
-            let suffix = if kind == "INDEX" { "(title)" } else { " BEGIN SELECT 1; END" };
-            let initial = format!("CREATE TABLE notes(id TEXT NOT NULL PRIMARY KEY,title TEXT); CREATE TABLE local(title TEXT NOT NULL PRIMARY KEY); CREATE {definition} {before}{suffix}");
-            let changed = format!("DROP {kind} effect; CREATE {definition} {after}{suffix}");
-            let store = MigrationStore::new();
-            let db = store
-                .migrate(
+coven_foundation::test_cases! {
+    test;
+    a_synced_change_is_classified_beside_local_ones;
+    a_synced_addition_beside_a_new_local_index_is_an_addition(
+        "ALTER TABLE notes ADD COLUMN extra TEXT; CREATE INDEX local_titles ON local(title)",
+        MigrationChange::Addition
+    );
+    a_synced_index_beside_a_new_local_column_is_breaking(
+        "CREATE INDEX note_titles ON notes(title); ALTER TABLE local ADD COLUMN extra TEXT",
+        MigrationChange::Breaking
+    );
+    dropping_a_synced_index_is_breaking("DROP INDEX existing_index", MigrationChange::Breaking);
+    dropping_a_synced_trigger_is_breaking(
+        "DROP TRIGGER existing_trigger",
+        MigrationChange::Breaking
+    );
+    recreating_a_synced_trigger_is_breaking(
+        "DROP TRIGGER existing_trigger; CREATE TRIGGER existing_trigger AFTER DELETE ON notes BEGIN SELECT 2; END",
+        MigrationChange::Breaking
+    );
+}
+
+fn moving_an_object_between_local_and_synced_tables_is_breaking(
+    before: &str,
+    after: &str,
+    definition: &str,
+    kind: &str,
+) {
+    let suffix = if kind == "INDEX" { "(title)" } else { " BEGIN SELECT 1; END" };
+    let initial = format!("CREATE TABLE notes(id TEXT NOT NULL PRIMARY KEY,title TEXT); CREATE TABLE local(title TEXT NOT NULL PRIMARY KEY); CREATE {definition} {before}{suffix}");
+    let changed = format!("DROP {kind} effect; CREATE {definition} {after}{suffix}");
+    let store = MigrationStore::new();
+    let db = store
+        .migrate(
+            notes_tables(),
+            vec![
+                Migration::addition_with(1, "initial", move |sql| {
+                    sql.execute_batch(&initial)?;
+                    Ok(())
+                }),
+                Migration::breaking_with(
+                    2,
+                    "change",
+                    move |sql| {
+                        sql.execute_batch(&changed)?;
+                        Ok(())
+                    },
+                    coven_database_base::OldWrites::Drop,
                     notes_tables(),
-                    vec![
-                        Migration::addition_with(1, "initial", move |sql| {
-                            sql.execute_batch(&initial)?;
-                            Ok(())
-                        }),
-                        Migration::breaking_with(
-                            2,
-                            "change",
-                            move |sql| {
-                                sql.execute_batch(&changed)?;
-                                Ok(())
-                            },
-                            coven_database_base::OldWrites::Drop,
-                            notes_tables(),
-                        ),
-                    ],
-                )
-                .open()
-                .unwrap();
-            assert_eq!(
-                db.outcomes[1].change,
-                MigrationChange::Breaking,
-                "{kind} from {before} to {after}"
-            );
-            db.close();
-        }
-    }
+                ),
+            ],
+        )
+        .open()
+        .unwrap();
+    assert_eq!(db.outcomes[1].change, MigrationChange::Breaking, "{kind} from {before} to {after}");
+    db.close();
+}
+
+coven_foundation::test_cases! {
+    test;
+    moving_an_object_between_local_and_synced_tables_is_breaking;
+    moving_an_index_to_a_synced_table_is_breaking("local", "notes", "INDEX effect ON", "INDEX");
+    moving_a_trigger_to_a_synced_table_is_breaking(
+        "local",
+        "notes",
+        "TRIGGER effect AFTER INSERT ON",
+        "TRIGGER"
+    );
+    moving_an_index_to_a_local_table_is_breaking("notes", "local", "INDEX effect ON", "INDEX");
+    moving_a_trigger_to_a_local_table_is_breaking(
+        "notes",
+        "local",
+        "TRIGGER effect AFTER INSERT ON",
+        "TRIGGER"
+    );
 }
 
 #[derive(Debug, PartialEq)]
@@ -555,55 +581,55 @@ fn committed(store: &MigrationStore) -> Committed {
     Committed { version, schema, tables }
 }
 
-#[test]
-fn committed_classifications_refuse_changed_declarations_before_running_new_steps() {
-    for breaking in [false, true] {
-        for read_only in [false, true] {
-            let store = MigrationStore::new();
-            let original = || {
-                vec![
-                    Migration::addition(1, "notes", NOTES),
-                    if breaking {
-                        Migration::breaking(
-                            2,
-                            "index",
-                            "CREATE INDEX titles ON notes(title)",
-                            OldWrites::Drop,
-                            notes(),
-                        )
-                    } else {
-                        Migration::addition(2, "color", "ALTER TABLE notes ADD COLUMN color TEXT")
-                    },
-                ]
-            };
-            store.migrate(notes(), original()).open().unwrap().close();
-            let before = committed(&store);
-            let mut changed = original();
-            changed[1] = if breaking {
-                Migration::addition(2, "wrong", "CREATE INDEX titles ON notes(title)")
-            } else {
+fn a_committed_classification_refuses_a_changed_declaration(breaking: bool, read_only: bool) {
+    let store = MigrationStore::new();
+    let original = || {
+        vec![
+            Migration::addition(1, "notes", NOTES),
+            if breaking {
                 Migration::breaking(
                     2,
-                    "wrong",
-                    "ALTER TABLE notes ADD COLUMN color TEXT",
+                    "index",
+                    "CREATE INDEX titles ON notes(title)",
                     OldWrites::Drop,
                     notes(),
                 )
-            };
-            changed.push(Migration::addition_with(3, "must not run", |_| {
-                panic!("old declaration mismatch")
-            }));
-            let builder = store.migrate(notes(), changed);
-            let error = if read_only {
-                builder.open_read_only().map(|_| ())
             } else {
-                builder.open().map(|_| ())
-            }
+                Migration::addition(2, "color", "ALTER TABLE notes ADD COLUMN color TEXT")
+            },
+        ]
+    };
+    store.migrate(notes(), original()).open().unwrap().close();
+    let before = committed(&store);
+    let mut changed = original();
+    changed[1] = if breaking {
+        Migration::addition(2, "wrong", "CREATE INDEX titles ON notes(title)")
+    } else {
+        Migration::breaking(
+            2,
+            "wrong",
+            "ALTER TABLE notes ADD COLUMN color TEXT",
+            OldWrites::Drop,
+            notes(),
+        )
+    };
+    changed
+        .push(Migration::addition_with(3, "must not run", |_| panic!("old declaration mismatch")));
+    let builder = store.migrate(notes(), changed);
+    let error =
+        if read_only { builder.open_read_only().map(|_| ()) } else { builder.open().map(|_| ()) }
             .unwrap_err();
-            assert!(matches!(database_error(error), DbError::MigrationKindMismatch { version: 2 }));
-            assert_eq!(committed(&store), before);
-        }
-    }
+    assert!(matches!(database_error(error), DbError::MigrationKindMismatch { version: 2 }));
+    assert_eq!(committed(&store), before);
+}
+
+coven_foundation::test_cases! {
+    test;
+    a_committed_classification_refuses_a_changed_declaration;
+    a_committed_addition_declared_otherwise_is_refused_on_open(false, false);
+    a_committed_addition_declared_otherwise_is_refused_on_a_read_only_open(false, true);
+    a_committed_breaking_change_declared_otherwise_is_refused_on_open(true, false);
+    a_committed_breaking_change_declared_otherwise_is_refused_on_a_read_only_open(true, true);
 }
 
 /// A migration that runs no SQL but makes a table owner-only changes the

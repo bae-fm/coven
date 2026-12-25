@@ -488,14 +488,6 @@ pub fn scan_reason(file: &str, template: &str, _sql: &str, relation: &str) -> Op
     }
 }
 
-/// App SQL that would change the merge store, or index or follow it.
-#[cfg(any(test, feature = "test-utils"))]
-pub const APP_MERGE_STORE_WRITES: [&str; 3] = [
-    "UPDATE _coven_rows SET audience = 'store'",
-    "CREATE INDEX bad ON _coven_rows(audience)",
-    "CREATE TRIGGER bad AFTER INSERT ON _coven_rows BEGIN SELECT 1; END",
-];
-
 /// Damage every write's timestamp.
 #[cfg(any(test, feature = "test-utils"))]
 pub fn damage_timestamps(db: &StoreSql) {
