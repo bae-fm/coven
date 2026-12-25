@@ -1,6 +1,8 @@
 use super::*;
 use crate::tests::ConfigureSignIn;
 pub(super) use crate::tests::{carol_joins, join_with_response};
+use crate::tests::{MadeNetwork, MadeOnEachProvider, Network};
+use crate::InstallationCopy;
 use coven_database::LoadStep;
 use coven_foundation::clock::FixedClock;
 use coven_foundation::clock::HANG_GUARD;
@@ -48,7 +50,7 @@ pub(super) fn joining_write(
 
 #[cfg(test)]
 pub(super) struct Owner {
-    network: crate::tests::Network,
+    network: Network,
     pub(super) directory: StoreDir,
     pub(super) handle: CovenHandle,
     pub(super) member: MemberIdentity,
@@ -61,19 +63,57 @@ pub(super) struct Owner {
 
 impl Owner {
     /// Ana's store with two rows of notes, the first in a snapshot when
-    /// `snapshot` says. Her waits are held, as every network's are: a
-    /// backoff or cooldown of hers ends only as the test moves the clock or
-    /// asks for a pass, so an invite looks for its request only then.
+    /// `snapshot` says, a copy of the one the test process makes for these
+    /// arguments. Her waits are held, as every network's are: a backoff or
+    /// cooldown of hers ends only as the test moves the clock or asks for a
+    /// pass, so an invite looks for its request only then.
     pub(super) async fn new(provider: CloudProvider, snapshot: bool) -> Self {
-        let network = crate::tests::Network::with_schema(provider, tables(), migrations()).await;
+        static MADE: [MadeOnEachProvider; 2] = [const { MadeOnEachProvider::new() }; 2];
+        let made = MADE[usize::from(snapshot)].on(provider);
+        let make = || async move { (Self::two_notes(provider, snapshot).await, ()) };
+        Self::of(made.copy(make).await.0).await
+    }
+
+    /// Ana's store as [`Self::new`] gives it with no snapshot, and an open
+    /// invite of hers for a new member, a copy of the one the test process
+    /// makes for `provider`.
+    pub(super) async fn inviting(provider: CloudProvider) -> (Self, Invite) {
+        static MADE: MadeOnEachProvider<Invite> = MadeOnEachProvider::new();
+        let make = || async move {
+            let owner = Self::new(provider, false).await;
+            let invite = owner.invite().await;
+            (owner.network, invite)
+        };
+        let (network, invite) = MADE.on(provider).copy(make).await;
+        (Self::of(network).await, invite)
+    }
+
+    /// Ana's store as [`Self::new`] gives it on S3, and her laptop, restored
+    /// from her code: its installation and its handle, connected with no pass
+    /// asked for. A copy of the two the test process makes once.
+    pub(super) async fn with_laptop() -> (Self, Installation, CovenHandle) {
+        static MADE: MadeNetwork<Arc<InstallationCopy>> = MadeNetwork::new();
+        let make = || async {
+            let owner = Self::new(CloudProvider::S3, false).await;
+            let install = Installation::new();
+            install.restore(&owner).await.close().await.unwrap();
+            let laptop = install.app.copy().await.unwrap();
+            (owner.network, Arc::new(laptop))
+        };
+        let (network, laptop) = MADE.copy(make).await;
+        let owner = Self::of(network).await;
+        let install = Installation::new();
+        install.app.add_copy(&laptop).unwrap();
+        let handle = install.handle(owner.directory.clone(), &owner).await;
+        (owner, install, handle)
+    }
+
+    /// The network that [`Self::new`] copies.
+    async fn two_notes(provider: CloudProvider, snapshot: bool) -> Network {
+        let network = Network::with_schema(provider, tables(), migrations()).await;
         let device = &network.devices[0];
-        let handle = device.handle.clone();
-        let directory = device.app.store_dir(&device.store);
-        let storage = device.storage.clone();
-        let clock = network.clock.clone();
-        let code = coven_sync::read_restore_code(&handle.restore_code().await.unwrap()).unwrap();
-        let member = MemberIdentity::new(code.member, code.member_keys.clone());
-        handle
+        device
+            .handle
             .write(move |sql| {
                 sql.execute(
                     "INSERT INTO notes VALUES('before',?1)",
@@ -85,9 +125,10 @@ impl Owner {
             .unwrap();
         network.sync(0).await;
         if snapshot {
-            assert_eq!(crate::tests::snapshots(&storage, directory.id()).await.len(), 1);
+            assert_eq!(crate::tests::snapshots(&device.storage, device.store).await.len(), 1);
         }
-        handle
+        device
+            .handle
             .write(|sql| {
                 sql.execute(
                     "INSERT INTO notes VALUES('after',?1)",
@@ -98,7 +139,19 @@ impl Owner {
             .await
             .unwrap();
         network.sync(0).await;
-        // Passes read join requests and approve them; the loop keeps running.
+        network
+    }
+
+    /// Ana's store on the one device of `network`, whose loop runs: its passes
+    /// read join requests and approve them.
+    async fn of(network: Network) -> Self {
+        let device = &network.devices[0];
+        let handle = device.handle.clone();
+        let directory = device.app.store_dir(&device.store);
+        let storage = device.storage.clone();
+        let clock = network.clock.clone();
+        let code = coven_sync::read_restore_code(&handle.restore_code().await.unwrap()).unwrap();
+        let member = MemberIdentity::new(code.member, code.member_keys.clone());
         handle.start_sync().await.unwrap();
         Self { network, directory, handle, member, storage, clock, code, often: Default::default() }
     }
@@ -109,24 +162,11 @@ impl Owner {
     where
         F: FnOnce(&MemberWrite<'_>, &[CircleId]) -> CovenResult<()> + Send + 'static,
     {
-        let network = crate::tests::Network::with_creation(
-            CloudProvider::S3,
-            tables(),
-            migrations(),
-            circles,
-            creating,
-        )
-        .await;
-        let device = &network.devices[0];
-        let handle = device.handle.clone();
-        let directory = device.app.store_dir(&device.store);
-        let storage = device.storage.clone();
-        let clock = network.clock.clone();
-        let code = coven_sync::read_restore_code(&handle.restore_code().await.unwrap()).unwrap();
-        let member = MemberIdentity::new(code.member, code.member_keys.clone());
+        let network =
+            Network::with_creation(CloudProvider::S3, tables(), migrations(), circles, creating)
+                .await;
         network.sync(0).await;
-        handle.start_sync().await.unwrap();
-        Self { network, directory, handle, member, storage, clock, code, often: Default::default() }
+        Self::of(network).await
     }
 
     pub(super) async fn sync(&self) {

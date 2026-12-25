@@ -2,17 +2,14 @@
 //! replaces nothing (§19.3).
 
 use super::*;
-use crate::builder::bootstrap::reset::tests::{reopen, uploaded, Fixture};
-use crate::tests::{held, last_pass, synced, wait_for_sent, Device, Network};
+use crate::builder::bootstrap::reset::tests::{reopen, Fixture};
+use crate::tests::{held, last_pass, wait_for_sent, Device, Network};
 use std::path::Path;
 
 /// Back up the device, let it upload one more note, then restore the backup:
 /// the store's directory holds a copy that is behind the storage. Returns
 /// the copy's device id.
 async fn restored_behind(f: &Fixture) -> DeviceId {
-    f.setup().await.unwrap();
-    synced(&f.handle).await;
-    uploaded(f, "kept").await;
     f.handle.close().await.unwrap();
     let store = f.directory.database_path().parent().unwrap().to_owned();
     let backup = tempfile::tempdir().unwrap();
@@ -66,7 +63,7 @@ async fn device_states(handle: &CovenHandle) -> Vec<(DeviceId, coven_database::D
 /// records it.
 #[tokio::test]
 async fn a_failed_write_of_the_stop_fails_the_pass_and_the_next_pass_records_it() {
-    let f = Fixture::new().await;
+    let f = Fixture::with_kept_note().await;
     restored_behind(&f).await;
     let handle = reopen(&f).open(f.directory.id(), |_| ()).await.unwrap();
     handle.test_fail_device_id_in_use(true).await.unwrap();
@@ -107,7 +104,7 @@ async fn a_failed_write_of_the_stop_fails_the_pass_and_the_next_pass_records_it(
 #[tokio::test]
 async fn an_interrupted_reset_of_a_copy_registers_a_new_device_when_it_finishes() {
     for after_swap in [false, true] {
-        let f = Fixture::new().await;
+        let f = Fixture::with_kept_note().await;
         let old = restored_behind(&f).await;
         let handle = reopen(&f).open(f.directory.id(), |_| ()).await.unwrap();
         handle.start_sync().await.unwrap();

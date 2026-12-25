@@ -8,6 +8,10 @@ use coven_storage::test_utils::MemoryStorage;
 use std::sync::Arc;
 use std::time::{Duration, UNIX_EPOCH};
 
+mod made;
+
+pub use made::{MadeNetwork, MadeOnEachProvider};
+
 pub struct Device {
     pub app: Coven,
     pub store: StoreId,
@@ -24,6 +28,21 @@ impl Device {
     pub async fn stop_sync(&self) {
         self.connector.stop(&self.handle).await;
     }
+
+    /// Close the store, as quitting the app does.
+    pub async fn close(self) -> ClosedDevice {
+        self.handle.close().await.unwrap();
+        let Self { app, store, storage, connector, .. } = self;
+        ClosedDevice { app, store, storage, connector }
+    }
+}
+
+/// A device whose store is closed.
+pub struct ClosedDevice {
+    pub app: Coven,
+    pub store: StoreId,
+    pub storage: Arc<MemoryStorage>,
+    pub connector: Arc<Connector>,
 }
 
 /// Stop `handle`'s sync in a task of its own, for a test that lets the pass
@@ -46,11 +65,11 @@ pub struct Network {
     /// Where the test's own moves have put the clock: a second for each
     /// pass it asked for, and the waits it ended.
     moved_to: std::sync::Mutex<std::time::SystemTime>,
-    ids: IdSourceRef,
+    ids: Arc<SequentialIds>,
     /// The synced tables and migrations every device opens with.
     schema: (Vec<SyncedTable>, Vec<Migration>),
     pub devices: Vec<Device>,
-    _sign_in: Option<SignIn>,
+    sign_in: Option<SignIn>,
 }
 fn tables() -> Vec<SyncedTable> {
     vec![
@@ -66,26 +85,44 @@ pub fn migrations() -> Vec<Migration> {
         CREATE TABLE circle_notes(id TEXT NOT NULL PRIMARY KEY, value INTEGER NOT NULL, audience TEXT NOT NULL);
     ")]
 }
-fn builder(
-    app: &Coven,
-    clock: Arc<PollingClock>,
-    ids: IdSourceRef,
-    connector: Arc<Connector>,
-) -> CovenBuilder {
-    app.builder()
-        .synced_tables(tables())
-        .namespaces(file_network::namespaces())
-        .migrations(migrations())
-        .clock(clock)
-        .id_source(ids)
-        .storage_connector(connector)
+
+/// The storage a network's devices share, on `provider`.
+fn network_storage(provider: CloudProvider, clock: Arc<FixedClock>) -> Arc<MemoryStorage> {
+    Arc::new(
+        MemoryStorage::builder()
+            .provider(provider)
+            .clock(clock)
+            .transfer_limits(1024 * 1024, 65536)
+            .build()
+            .unwrap(),
+    )
 }
 
 impl Network {
+    /// A copy of the network of `count` settled devices, each a person of its
+    /// own: the process makes the networks of one and two devices once, and a
+    /// larger one joins the rest to its copy.
     pub async fn new(count: usize) -> Self {
+        static ONE: MadeNetwork = MadeNetwork::new();
+        static TWO: MadeNetwork = MadeNetwork::new();
+        if count == 1 {
+            return ONE.copy(|| async { (Self::settled(1).await, ()) }).await.0;
+        }
+        let (mut network, ()) = TWO.copy(|| async { (Self::settled(2).await, ()) }).await;
+        if count > 2 {
+            for device in 2..count {
+                network.join_as(device, MemberRole::Member).await;
+            }
+            network.quiet().await;
+        }
+        network
+    }
+
+    /// A network of `count` settled devices that joined in this test.
+    pub async fn settled(count: usize) -> Self {
         let mut network = Self::with_schema(CloudProvider::S3, tables(), migrations()).await;
         for device in 1..count {
-            network.join(device).await;
+            network.join_as(device, MemberRole::Member).await;
         }
         network.quiet().await;
         network
@@ -121,23 +158,22 @@ impl Network {
         migrations: Vec<Migration>,
         creation: Option<(Vec<String>, Box<Creating>)>,
     ) -> Self {
-        let root = tempfile::tempdir().unwrap();
-        let app_dir = root.path().join("0");
-        std::fs::create_dir(&app_dir).unwrap();
         let clock = Arc::new(FixedClock::new(UNIX_EPOCH + Duration::from_secs(1000)));
-        let polling = Arc::new(PollingClock::new(clock.clone()));
-        polling.hold_waits();
-        let ids: IdSourceRef = Arc::new(SequentialIds::new());
-        let app = Coven::in_memory(app_dir);
+        let sign_in = match provider.signs_in_with_oauth() {
+            true => Some(SignIn::new().await),
+            false => None,
+        };
+        let mut network = Self::with_no_devices(clock.clone(), (tables, migrations), sign_in);
+        let app = network.app(0);
         let directory = match creation {
-            None => copy_closed_store(&app).await,
+            None => closed_store(&app).await,
             Some((circles, creating)) => {
                 let circles: Vec<&str> = circles.iter().map(String::as_str).collect();
                 let created = app
                     .builder()
-                    .id_source(ids.clone())
-                    .synced_tables(tables.clone())
-                    .migrations(migrations.clone())
+                    .id_source(network.ids.clone())
+                    .synced_tables(network.schema.0.clone())
+                    .migrations(network.schema.1.clone())
                     .create_store(
                         "Household",
                         "Test device",
@@ -153,26 +189,12 @@ impl Network {
                 directory
             }
         };
-        let storage = Arc::new(
-            MemoryStorage::builder()
-                .provider(provider)
-                .clock(clock.clone())
-                .transfer_limits(1024 * 1024, 65536)
-                .build()
-                .unwrap(),
-        );
+        let storage = network_storage(provider, clock);
         let connector = Connector::new(storage.clone());
-        let builder = builder(&app, polling.clone(), ids.clone(), connector.clone())
-            .synced_tables(tables.clone())
-            .migrations(migrations.clone());
-        let (builder, sign_in) = if provider.signs_in_with_oauth() {
-            let sign_in = SignIn::new().await;
-            let mut builder = sign_in.configure(builder);
-            builder.authenticate(storage.config().oauth_access().unwrap()).await.unwrap();
-            (builder, Some(sign_in))
-        } else {
-            (builder, None)
-        };
+        let mut builder = network.builder(&app, connector.clone());
+        if let Some(access) = storage.config().oauth_access() {
+            builder.authenticate(access).await.unwrap();
+        }
         let handle = builder.open(directory.id(), |_| ()).await.unwrap();
 
         match provider {
@@ -190,22 +212,55 @@ impl Network {
             }
             _ => handle.setup_oauth_storage(storage.config(), |_| {}).await.unwrap(),
         };
-        let network = Self {
-            _sign_in: sign_in,
-            root,
-            moved_to: std::sync::Mutex::new(clock.now()),
-            clock,
-            polling,
-            ids,
-            schema: (tables, migrations),
-            devices: vec![Device { app, store: directory.id(), handle, storage, connector }],
-        };
+        network.devices.push(Device { app, store: directory.id(), handle, storage, connector });
         network.sync(0).await;
         network
     }
-    async fn join(&mut self, index: usize) {
-        self.join_as(index, MemberRole::Member).await;
+
+    /// A network no device has joined, on `clock`, every wait held.
+    fn with_no_devices(
+        clock: Arc<FixedClock>,
+        schema: (Vec<SyncedTable>, Vec<Migration>),
+        sign_in: Option<SignIn>,
+    ) -> Self {
+        let polling = Arc::new(PollingClock::new(clock.clone()));
+        polling.hold_waits();
+        Self {
+            root: tempfile::tempdir().unwrap(),
+            moved_to: std::sync::Mutex::new(clock.now()),
+            clock,
+            polling,
+            ids: Arc::new(SequentialIds::new()),
+            schema,
+            devices: Vec::new(),
+            sign_in,
+        }
     }
+
+    /// The new installation of device `index`.
+    fn app(&self, index: usize) -> Coven {
+        let folder = self.root.path().join(index.to_string());
+        std::fs::create_dir(&folder).unwrap();
+        Coven::in_memory(folder)
+    }
+
+    /// The builder of this network's app on the installation `app`, connecting
+    /// through `connector`.
+    fn builder(&self, app: &Coven, connector: Arc<Connector>) -> CovenBuilder {
+        let builder = app
+            .builder()
+            .synced_tables(self.schema.0.clone())
+            .namespaces(file_network::namespaces())
+            .migrations(self.schema.1.clone())
+            .clock(self.polling.clone())
+            .id_source(self.ids.clone())
+            .storage_connector(connector);
+        match &self.sign_in {
+            Some(sign_in) => sign_in.configure(builder),
+            None => builder,
+        }
+    }
+
     /// Join device `index` as a new person with `role`, through an invite
     /// approved by device 0.
     pub async fn join_as(&mut self, index: usize, role: MemberRole) {
@@ -249,18 +304,14 @@ impl Network {
         // for its approval, each backing off between looks, on held waits:
         // device 0 reads the request in the pass asked for once the join
         // waits, and a held check runs the check that finds the approval.
-        let app_dir = self.root.path().join(index.to_string());
-        std::fs::create_dir(&app_dir).unwrap();
-        let app = Coven::in_memory(app_dir);
+        let app = self.app(index);
         let storage = Arc::new(self.devices[0].storage.for_device());
         let connector = Connector::new(storage.clone());
         let control = JoinControl::new();
         let name = format!("Device {index}");
         let (waiting, mut waits) = tokio::sync::watch::channel(false);
         let joining = join_with_invite(
-            builder(&app, self.polling.clone(), self.ids.clone(), connector.clone())
-                .synced_tables(self.schema.0.clone())
-                .migrations(self.schema.1.clone()),
+            self.builder(&app, connector.clone()),
             invite.shown_code(),
             carol_joins(invite.shown_code()),
             CIRCLE,
@@ -378,19 +429,17 @@ impl Network {
             OldWrites::Drop,
             tables(),
         ));
-        for device in &mut self.devices {
+        for index in 0..self.devices.len() {
+            let device = &self.devices[index];
             device.handle.close().await.unwrap();
-            device.handle = builder(
-                &device.app,
-                self.polling.clone(),
-                self.ids.clone(),
-                device.connector.clone(),
-            )
-            .migrations(changed.clone())
-            .open(device.store, |_| ())
-            .await
-            .unwrap();
-            device.handle.start_sync().await.unwrap();
+            let handle = self
+                .reopen(device)
+                .migrations(changed.clone())
+                .open(device.store, |_| ())
+                .await
+                .unwrap();
+            handle.start_sync().await.unwrap();
+            self.devices[index].handle = handle;
         }
         self.quiet().await;
     }
@@ -415,16 +464,17 @@ impl Network {
     /// The builder of another installation of this network's app, reaching
     /// storage through `storage`.
     pub fn installation(&self, app: &Coven, storage: Arc<MemoryStorage>) -> CovenBuilder {
-        builder(app, self.polling.clone(), self.ids.clone(), Connector::new(storage))
-            .synced_tables(self.schema.0.clone())
-            .migrations(self.schema.1.clone())
+        self.builder(app, Connector::new(storage))
     }
 
     /// A builder for a device's directory, as the app would reopen it.
     pub fn reopen(&self, device: &Device) -> CovenBuilder {
-        builder(&device.app, self.polling.clone(), self.ids.clone(), device.connector.clone())
-            .synced_tables(self.schema.0.clone())
-            .migrations(self.schema.1.clone())
+        self.builder(&device.app, device.connector.clone())
+    }
+
+    /// A builder for a closed device's directory, as the app would reopen it.
+    pub fn reopen_closed(&self, device: &ClosedDevice) -> CovenBuilder {
+        self.builder(&device.app, device.connector.clone())
     }
     pub async fn close(self) {
         for device in self.devices {
@@ -436,7 +486,7 @@ impl Network {
 /// Carol, the member on device 1, after Ana replaced her keys with a pair
 /// Carol prepared elsewhere. Her laptop applied the replacement and closed.
 pub struct KeysReplaced {
-    pub carol: Device,
+    pub carol: ClosedDevice,
     pub member: MemberId,
     /// Carol's restore code with the prepared pair, current in history.
     pub code: String,
@@ -444,10 +494,46 @@ pub struct KeysReplaced {
     pub stale: String,
 }
 
+/// What a process keeps of the [`KeysReplaced`] it made, beside its network.
+struct MadeKeysReplaced {
+    laptop: InstallationCopy,
+    store: StoreId,
+    member: MemberId,
+    code: String,
+    stale: String,
+}
+
 impl Network {
+    /// A copy of the network of two settled devices once device 1's member
+    /// keys were replaced and it closed, with what that left: the process
+    /// makes it once.
+    pub async fn with_keys_replaced() -> (Self, KeysReplaced) {
+        static MADE: MadeNetwork<Arc<MadeKeysReplaced>> = MadeNetwork::new();
+        let make = || async {
+            let mut network = Self::new(2).await;
+            let KeysReplaced { carol, member, code, stale } =
+                network.replace_keys_elsewhere().await;
+            let laptop = carol.app.copy().await.unwrap();
+            let store = carol.store;
+            (network, Arc::new(MadeKeysReplaced { laptop, store, member, code, stale }))
+        };
+        let (network, made) = MADE.copy(make).await;
+        let app = network.app(1);
+        app.add_copy(&made.laptop).unwrap();
+        let storage = Arc::new(network.devices[0].storage.for_device());
+        let connector = Connector::new(storage.clone());
+        let replaced = KeysReplaced {
+            carol: ClosedDevice { app, store: made.store, storage, connector },
+            member: made.member,
+            code: made.code.clone(),
+            stale: made.stale.clone(),
+        };
+        (network, replaced)
+    }
+
     /// Replace device 1's member keys from device 0, the admin, and remove
     /// device 1 from the network once it has stopped on the replacement.
-    pub async fn replace_keys_elsewhere(&mut self) -> KeysReplaced {
+    async fn replace_keys_elsewhere(&mut self) -> KeysReplaced {
         let carol = self.devices.remove(1);
         let stale = carol.handle.restore_code().await.unwrap();
         let old = coven_sync::read_restore_code(&stale).unwrap();
@@ -466,7 +552,7 @@ impl Network {
             matches!(carol.handle.restore_code().await, Err(SyncError::MemberKeysReplaced { .. })),
             "the pass after the replacement ended {outcome:?}"
         );
-        carol.handle.close().await.unwrap();
+        let carol = carol.close().await;
         let member = old.member;
         let code = coven_format::codes::RestoreCode { member_keys: prepared, ..old }
             .to_text()

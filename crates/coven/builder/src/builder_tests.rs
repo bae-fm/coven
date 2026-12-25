@@ -41,7 +41,7 @@ fn migrations() -> Vec<Migration> {
 async fn opening_reports_its_steps_to_the_app() {
     let root = tempfile::tempdir().unwrap();
     let app = Coven::in_memory(root.path().into());
-    let directory = app.create_closed_store("Household", Arc::new(UuidIds)).await.unwrap();
+    let directory = crate::tests::closed_store(&app).await;
     let seen = std::cell::RefCell::new(Vec::new());
     let handle = app
         .builder()
@@ -316,7 +316,7 @@ mod recovery {
         ] {
             let root = tempfile::tempdir().unwrap();
             let app = Coven::in_memory(root.path().into());
-            let directory = app.create_closed_store("Recovery", Arc::new(UuidIds)).await.unwrap();
+            let directory = crate::tests::closed_store(&app).await;
             let clock = Arc::new(FixedClock::new(UNIX_EPOCH));
             let sign_in = crate::tests::SignIn::new().await;
             let storage = Arc::new(
@@ -528,7 +528,7 @@ async fn a_builder_left_alone_runs_one_upload_and_one_download_at_a_time() {
 async fn a_rename_reads_back_after_reopening_and_read_only() {
     let root = tempfile::tempdir().unwrap();
     let app = Coven::in_memory(root.path().into());
-    let directory = app.create_closed_store("Recipes", Arc::new(UuidIds)).await.unwrap();
+    let directory = crate::tests::closed_store(&app).await;
     let storage = Arc::new(MemoryStorage::builder().build().unwrap());
     let builder = || {
         app.builder().synced_tables(vec![]).migrations(vec![]).storage_connector(storage.clone())

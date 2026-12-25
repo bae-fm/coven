@@ -2,8 +2,8 @@
 //! storage and a held clock, the connectors and provider sign-in they use,
 //! and the steps and probes tests take on their handles.
 use crate::{
-    join_with_invite, BootstrapError, BootstrapStatus, Coven, CovenBuilder, JoinControl,
-    SavedRestoreCode, SavedRestoreEntry, TestStoreCreation, TestStoreTemplate,
+    join_with_invite, BootstrapError, BootstrapStatus, Coven, CovenBuilder, InstallationCopy,
+    JoinControl, SavedRestoreCode, SavedRestoreEntry, TestStoreCreation, TestStoreTemplate,
 };
 use coven_base::{CovenError, CovenResult, MemberWrite};
 use coven_crypto::custody::Custody;
@@ -24,6 +24,7 @@ use std::sync::Arc;
 mod connector;
 mod file_network;
 mod helpers;
+mod made_store;
 mod network;
 mod sign_in;
 mod tracked;
@@ -33,14 +34,16 @@ pub use coven_base::test_support::{labelled, recorded, Clients, TrackingConnecto
 pub use coven_storage::test_utils::{Presenter, SignIn};
 pub use file_network::*;
 pub use helpers::*;
+pub use made_store::MadeStore;
 pub use network::*;
 pub use sign_in::ConfigureSignIn;
 pub use tracked::*;
 
 /// Write into `app` a closed copy of the store a test process makes once for
-/// its networks and tracked stores: Ana's, with no synced tables and no
-/// circle but her private one. The caller opens it with its own schema.
-async fn copy_closed_store(app: &Coven) -> StoreDir {
+/// the tests that need one: Ana's Household, with no synced tables and no
+/// circle but her private one. The caller opens it with its own schema. An
+/// installation takes one copy, since every copy is the same store.
+pub async fn closed_store(app: &Coven) -> StoreDir {
     static STORE: TestStoreTemplate = TestStoreTemplate::new();
     let creation = TestStoreCreation {
         name: "Household".into(),

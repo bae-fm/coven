@@ -195,7 +195,7 @@ async fn a_failed_device_identity_prevents_publication() {
 async fn a_local_migration_does_not_call_the_old_writes_converter() {
     let root = tempfile::tempdir().unwrap();
     let app = Coven::in_memory(root.path().to_owned());
-    let directory = app.create_closed_store("migrations", Arc::new(UuidIds)).await.unwrap();
+    let directory = crate::tests::closed_store(&app).await;
     let first = || {
         Migration::addition(
             1,
@@ -370,23 +370,22 @@ fn person_entries(app: &Coven, store: StoreId) -> (Option<Vec<u8>>, Option<Vec<u
 #[tokio::test]
 async fn discarding_a_store_whose_replacement_stopped_after_its_swap_removes_both_copies() {
     for by in [ReplacedBy::Reset, ReplacedBy::Restore] {
-        let mut network = crate::tests::Network::new(2).await;
-        let (carol, interrupted) = match by {
+        let (network, carol, interrupted) = match by {
             ReplacedBy::Reset => {
-                let carol = network.devices.remove(1);
-                carol.handle.close().await.unwrap();
+                let mut network = crate::tests::Network::new(2).await;
+                let carol = network.devices.remove(1).close().await;
                 let interrupted = network
-                    .reopen(&carol)
+                    .reopen_closed(&carol)
                     .interrupt_after_swap()
                     .reset_device(carol.store, "Carol's laptop", |_| ())
                     .await;
-                (carol, interrupted)
+                (network, carol, interrupted)
             }
             ReplacedBy::Restore => {
-                let replaced = network.replace_keys_elsewhere().await;
+                let (network, replaced) = crate::tests::Network::with_keys_replaced().await;
                 let (_, cancel) = tokio::sync::watch::channel(false);
                 let interrupted = network
-                    .reopen(&replaced.carol)
+                    .reopen_closed(&replaced.carol)
                     .interrupt_after_swap()
                     .restore_device(
                         replaced.carol.store,
@@ -401,7 +400,7 @@ async fn discarding_a_store_whose_replacement_stopped_after_its_swap_removes_bot
                         &cancel,
                     )
                     .await;
-                (replaced.carol, interrupted)
+                (network, replaced.carol, interrupted)
             }
         };
         assert!(matches!(interrupted, Err(BootstrapError::Cancelled)));
@@ -694,7 +693,7 @@ async fn cancelling_a_read_only_close_still_closes_every_clone() {
     };
     let root = tempfile::tempdir().unwrap();
     let app = Coven::in_memory(root.path().to_owned());
-    let directory = app.create_closed_store("Household", Arc::new(UuidIds)).await.unwrap();
+    let directory = crate::tests::closed_store(&app).await;
     builder(&app).open(directory.id(), |_| ()).await.unwrap().close().await.unwrap();
     let reader = builder(&app).open_read_only(directory.id()).await.unwrap();
     let clone = reader.clone();
@@ -724,7 +723,7 @@ async fn a_dropped_read_only_close_releases_its_connections_and_readers_lock() {
     };
     let root = tempfile::tempdir().unwrap();
     let app = Coven::in_memory(root.path().to_owned());
-    let directory = app.create_closed_store("Household", Arc::new(UuidIds)).await.unwrap();
+    let directory = crate::tests::closed_store(&app).await;
     builder(&app).open(directory.id(), |_| ()).await.unwrap().close().await.unwrap();
     let reader = builder(&app).open_read_only(directory.id()).await.unwrap();
     let _clone = reader.clone();
@@ -958,8 +957,7 @@ mod closed_sync_status {
     async fn an_open_waits_for_a_closed_read() {
         let app_dir = tempfile::tempdir().unwrap();
         let app = Coven::in_memory(app_dir.path().into());
-        let directory =
-            app.create_closed_store("Household", std::sync::Arc::new(UuidIds)).await.unwrap();
+        let directory = crate::tests::closed_store(&app).await;
         let store = directory.id();
         let writer = coven_foundation::files::writer_lock(
             directory.database_path().parent().unwrap(),

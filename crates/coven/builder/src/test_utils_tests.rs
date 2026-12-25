@@ -1,3 +1,4 @@
+use crate::tests::MadeStore;
 use crate::*;
 use coven_crypto::custody::CustodyChoice;
 use coven_crypto::custody::{InMemoryCustody, KeyringCustody, StoreKeychain};
@@ -41,7 +42,6 @@ fn member(seed: u8) -> MemberIdentity {
 struct Fixture {
     app: Coven,
     directory: StoreDir,
-    ids: IdSourceRef,
     clock: Arc<FixedClock>,
     storage: Arc<MemoryStorage>,
     /// The connector over `storage` every handle opens with.
@@ -52,10 +52,44 @@ struct Fixture {
 }
 
 impl Fixture {
+    /// A store with storage set up and a connection for explicit member and
+    /// file operations, its loop stopped: a copy of the one the test process
+    /// makes once.
     async fn new() -> (Self, CovenHandle) {
+        static MADE: MadeStore = MadeStore::new();
+        let f = Self::with(async |app, storage| {
+            let make = || async {
+                let f = Self::with(async |app, _| crate::tests::closed_store(app).await).await;
+                let handle = f.open().await;
+                handle
+                    .setup_s3_storage(
+                        f.storage.config(),
+                        "owner-key".into(),
+                        SecretText::new("secret".into()),
+                        |_| {},
+                    )
+                    .await
+                    .unwrap();
+                person(&handle).await;
+                f.connector.stop(&handle).await;
+                handle.close().await.unwrap();
+                (f.app.copy().await.unwrap(), f.storage.copy().await)
+            };
+            MADE.copy(app, storage, make).await
+        })
+        .await;
+        let handle = f.open().await;
+        handle.start_sync().await.unwrap();
+        person(&handle).await;
+        stop_connected(&f, &handle).await;
+        (f, handle)
+    }
+
+    /// The closed store that `store` puts in a new installation and its
+    /// storage.
+    async fn with(store: impl AsyncFnOnce(&Coven, &MemoryStorage) -> StoreDir) -> Self {
         let root = tempfile::tempdir().unwrap();
         let app = Coven::in_memory(root.path().into());
-        let ids: IdSourceRef = Arc::new(SequentialIds::new());
         let clock = Arc::new(FixedClock::new(UNIX_EPOCH + Duration::from_secs(1000)));
         let storage = Arc::new(
             MemoryStorage::builder()
@@ -74,43 +108,28 @@ impl Fixture {
                 .build()
                 .unwrap(),
         );
-        let directory = app.create_closed_store("Guarantees", ids.clone()).await.unwrap();
+        let directory = store(&app, &storage).await;
         let keys = Arc::new(KeyringCustody::new(Arc::new(StoreKeychain::new(
             app.keychain.clone(),
             directory.id(),
         ))));
         // The identity creation made is the store's creator: the store's
         // history binds it.
-        let created = Custody::<MemberIdentity>::unlock(&KeyringCustody::new(Arc::new(
+        let member = Custody::<MemberIdentity>::unlock(&KeyringCustody::new(Arc::new(
             StoreKeychain::new(app.keychain.clone(), directory.id()),
         )))
         .unwrap()
         .unwrap();
-        let f = Self {
+        Self {
+            connector: crate::tests::Connector::new(storage.clone()),
             app,
             directory,
-            ids,
             clock,
-            connector: crate::tests::Connector::new(storage.clone()),
             storage,
             keys,
-            member: created,
+            member,
             _root: root,
-        };
-        let handle = f.open().await;
-        handle
-            .setup_s3_storage(
-                f.storage.config(),
-                "owner-key".into(),
-                SecretText::new("secret".into()),
-                |_| {},
-            )
-            .await
-            .unwrap();
-        person(&handle).await;
-        // Keep a connection for explicit member/file operations, with the loop stopped.
-        stop_connected(&f, &handle).await;
-        (f, handle)
+        }
     }
 
     async fn open(&self) -> CovenHandle {
@@ -120,7 +139,6 @@ impl Fixture {
             .namespaces(namespaces())
             .migrations(vec![Migration::addition(1, "records", SCHEMA)])
             .clock(self.clock.clone())
-            .id_source(self.ids.clone())
             .storage_connector(self.connector.clone())
             .key_custody(CustodyChoice::Custom(self.keys.clone()))
             .identity_custody(CustodyChoice::Custom(Arc::new(InMemoryCustody::new(
@@ -657,7 +675,7 @@ async fn a_store_opened_through_an_installation_uses_the_budget_the_app_gave_it(
         crate::task::HeardBugs::shared(),
         budget.clone(),
     );
-    let directory = app.create_closed_store("Household", Arc::new(UuidIds)).await.unwrap();
+    let directory = crate::tests::closed_store(&app).await;
     let handle = app
         .builder()
         .synced_tables(Vec::new())
@@ -690,7 +708,7 @@ async fn a_store_reopened_over_a_saved_keychain_uses_the_budget_the_test_gave_it
     let saved = tempfile::tempdir().unwrap();
     let saved = saved.path().join("keychain");
     let first = Coven::in_memory(root.path().to_owned());
-    let directory = first.create_closed_store("Household", Arc::new(UuidIds)).await.unwrap();
+    let directory = crate::tests::closed_store(&first).await;
     first.save_device_keychain(&saved).unwrap();
     drop(first);
 

@@ -173,8 +173,7 @@ async fn cancelling_a_restore_after_it_registers_refuses_and_keeps_it() {
 /// restore ends without its store and leaves nothing behind (§11.6).
 #[tokio::test]
 async fn a_restore_whose_registration_is_refused_ends_and_removes_its_installation() {
-    let owner = Owner::new(CloudProvider::S3, false).await;
-    let invite = owner.invite().await;
+    let (owner, invite) = Owner::inviting(CloudProvider::S3).await;
     let joined = Installation::new();
     let (_, cancel) = watch::channel(false);
     let control = JoinControl::new();
@@ -356,8 +355,7 @@ async fn a_restore_whose_device_was_removed_ends_and_removes_its_installation() 
 #[tokio::test]
 async fn a_restore_refuses_a_waiting_joins_installation() {
     for provider in [CloudProvider::S3, CloudProvider::Dropbox] {
-        let owner = Owner::new(provider, false).await;
-        let invite = owner.invite().await;
+        let (owner, invite) = Owner::inviting(provider).await;
         let install = Installation::new();
         let store = owner.directory.id();
         waiting_join(&owner, &install, &invite).await;
@@ -411,8 +409,7 @@ async fn a_restore_refuses_a_waiting_joins_installation() {
 /// registered with nothing listed to finish it (§13.4).
 #[tokio::test]
 async fn a_join_refuses_a_recorded_restores_installation() {
-    let owner = Owner::new(CloudProvider::S3, false).await;
-    let invite = owner.invite().await;
+    let (owner, invite) = Owner::inviting(CloudProvider::S3).await;
     let install = Installation::new();
     let store = owner.directory.id();
     let (_, cancel) = watch::channel(false);
@@ -770,8 +767,7 @@ async fn in_memory_key_custody_keeps_opened_keys_only_until_close() {
 /// with them and the profile lands (§13.2).
 #[tokio::test]
 async fn a_device_restored_after_the_joining_phone_was_lost_writes_the_profile() {
-    let owner = Owner::new(CloudProvider::S3, false).await;
-    let invite = owner.invite().await;
+    let (owner, invite) = Owner::inviting(CloudProvider::S3).await;
     let install = Installation::joining();
     let store = owner.directory.id();
     let (_, cancel) = watch::channel(false);
@@ -854,8 +850,7 @@ async fn a_device_restored_for_the_stores_creator_writes_her_profile() {
 /// and writes nothing, so no write waits to be sent (§13.2).
 #[tokio::test]
 async fn a_device_restored_after_the_profile_landed_runs_the_write_and_changes_nothing() {
-    let owner = Owner::new(CloudProvider::S3, false).await;
-    let invite = owner.invite().await;
+    let (owner, invite) = Owner::inviting(CloudProvider::S3).await;
     let install = Installation::joining();
     let (_, cancel) = watch::channel(false);
     let control = JoinControl::new();

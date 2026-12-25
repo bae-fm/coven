@@ -56,7 +56,7 @@ async fn random_write(handle: &CovenHandle, random: &mut Generator, audience: St
 /// its own.
 #[tokio::test]
 async fn a_join_moves_the_clock_only_by_its_passes() {
-    let network = Network::new(2).await;
+    let network = Network::settled(2).await;
     assert_eq!(network.clock.now(), UNIX_EPOCH + Duration::from_secs(1009));
     network.close().await;
 }

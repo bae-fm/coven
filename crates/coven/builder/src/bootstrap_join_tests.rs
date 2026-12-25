@@ -4,8 +4,7 @@ use coven_sync::PendingRecord;
 
 #[tokio::test]
 async fn joining_refuses_an_invite_for_another_store_before_keeping_an_identity() {
-    let owner = Owner::new(CloudProvider::S3, false).await;
-    let invite = owner.invite().await;
+    let (owner, invite) = Owner::inviting(CloudProvider::S3).await;
     let install = Installation::new();
     let pending =
         install.app.directories().begin_bootstrap(owner.directory.id(), &UuidIds).await.unwrap();
@@ -36,8 +35,7 @@ async fn joining_refuses_an_invite_for_another_store_before_keeping_an_identity(
 
 #[tokio::test]
 async fn resuming_join_authenticates_the_initial_key_and_writer_cursor() {
-    let owner = Owner::new(CloudProvider::S3, false).await;
-    let invite = owner.invite().await;
+    let (owner, invite) = Owner::inviting(CloudProvider::S3).await;
     let install = Installation::new();
     let pending =
         install.app.directories().begin_bootstrap(owner.directory.id(), &UuidIds).await.unwrap();
@@ -129,8 +127,7 @@ async fn resuming_join_authenticates_the_initial_key_and_writer_cursor() {
 /// report the replacement.
 #[tokio::test]
 async fn a_recovery_invite_rebinds_a_lost_member_through_the_public_calls() {
-    let owner = Owner::new(CloudProvider::S3, false).await;
-    let invite = owner.invite().await;
+    let (owner, invite) = Owner::inviting(CloudProvider::S3).await;
     let first = Installation::new();
     let (_, cancel) = watch::channel(false);
     let control = JoinControl::new();
@@ -224,8 +221,7 @@ async fn a_recovery_invite_rebinds_a_lost_member_through_the_public_calls() {
 /// (`a_waiting_join_that_loses_its_access_ends_as_an_ended_invite`).
 #[tokio::test]
 async fn a_refused_join_request_is_sent_again() {
-    let owner = Owner::new(CloudProvider::S3, false).await;
-    let invite = owner.invite().await;
+    let (owner, invite) = Owner::inviting(CloudProvider::S3).await;
     let path = crate::tests::request_path(&invite);
     owner
         .storage
@@ -372,8 +368,7 @@ async fn a_restore_learns_the_renamed_name_from_the_floor_snapshot() {
 /// sync runs, the binding lands and Carol's join loads (§13.2, §11.4).
 #[tokio::test]
 async fn an_approval_journals_beside_the_apps_row_and_lands_once_sync_runs() {
-    let owner = Owner::new(CloudProvider::S3, false).await;
-    let invite = owner.invite().await;
+    let (owner, invite) = Owner::inviting(CloudProvider::S3).await;
     let install = Installation::new();
     let (_, cancel) = watch::channel(false);
     let control = JoinControl::new();
@@ -438,8 +433,7 @@ async fn an_approval_journals_beside_the_apps_row_and_lands_once_sync_runs() {
 /// a later call with the same code continues it to approval (§13.2).
 #[tokio::test]
 async fn cancelling_a_sent_join_keeps_it_for_a_later_call() {
-    let owner = Owner::new(CloudProvider::S3, false).await;
-    let invite = owner.invite().await;
+    let (owner, invite) = Owner::inviting(CloudProvider::S3).await;
     let install = Installation::new();
     let (stop, cancel) = watch::channel(false);
     let joining = install.run(
@@ -492,8 +486,7 @@ async fn cancelling_a_join_before_its_request_is_sent_removes_every_local_value(
 }
 
 async fn cancel_before_sending(provider: CloudProvider) {
-    let owner = Owner::new(provider, false).await;
-    let invite = owner.invite().await;
+    let (owner, invite) = Owner::inviting(provider).await;
     let install = Installation::new();
     let (stop, cancel) = watch::channel(false);
     let result = install
@@ -560,8 +553,7 @@ async fn a_closed_join_is_listed_and_resumes_without_its_code() {
 /// asked to check, its saved wait held.
 #[tokio::test]
 async fn a_closed_join_declined_meanwhile_resumes_to_none_and_forgets_its_code() {
-    let owner = Owner::new(CloudProvider::S3, false).await;
-    let invite = owner.invite().await;
+    let (owner, invite) = Owner::inviting(CloudProvider::S3).await;
     let install = Installation::new();
     let store = owner.directory.id();
     waiting_join(&owner, &install, &invite).await;
@@ -590,8 +582,7 @@ async fn a_closed_join_declined_meanwhile_resumes_to_none_and_forgets_its_code()
 /// sent its request is never silently left out (§13.2).
 #[tokio::test]
 async fn an_unreadable_saved_code_fails_the_listing() {
-    let owner = Owner::new(CloudProvider::S3, false).await;
-    let invite = owner.invite().await;
+    let (owner, invite) = Owner::inviting(CloudProvider::S3).await;
     let install = Installation::new();
     let store = owner.directory.id();
     waiting_join(&owner, &install, &invite).await;
@@ -630,8 +621,7 @@ fn retained_grant(
 /// asked for.
 #[tokio::test]
 async fn a_removed_members_retained_grant_stays_pending_until_a_retry_revokes_it() {
-    let owner = Owner::new(CloudProvider::OneDrive, false).await;
-    let invite = owner.invite().await;
+    let (owner, invite) = Owner::inviting(CloudProvider::OneDrive).await;
     let install = Installation::new();
     let (_, cancel) = watch::channel(false);
     let control = JoinControl::new();
@@ -689,8 +679,7 @@ async fn a_removed_members_retained_grant_stays_pending_until_a_retry_revokes_it
 /// an expired one does, leaving nothing behind (§13.2).
 #[tokio::test]
 async fn a_join_after_the_invite_ended_sends_no_request() {
-    let owner = Owner::new(CloudProvider::S3, false).await;
-    let invite = owner.invite().await;
+    let (owner, invite) = Owner::inviting(CloudProvider::S3).await;
     owner.clock.set(invite.expires_at);
     let install = Installation::new();
     let (_, cancel) = watch::channel(false);
@@ -719,8 +708,7 @@ async fn a_join_after_the_invite_ended_sends_no_request() {
 /// declined, and no second request is sent (§13.2).
 #[tokio::test]
 async fn a_join_request_whose_create_reply_was_lost_ends_as_settled() {
-    let owner = Owner::new(CloudProvider::S3, false).await;
-    let invite = owner.invite().await;
+    let (owner, invite) = Owner::inviting(CloudProvider::S3).await;
     let path = crate::tests::request_path(&invite);
     let install = Installation::new();
     let (_, cancel) = watch::channel(false);
@@ -781,8 +769,7 @@ fn other_account(owner: &Owner) -> Arc<MemoryStorage> {
 #[tokio::test]
 async fn a_join_signed_in_as_another_account_is_refused_and_keeps_nothing() {
     for provider in [CloudProvider::Dropbox, CloudProvider::OneDrive] {
-        let owner = Owner::new(provider, false).await;
-        let invite = owner.invite().await;
+        let (owner, invite) = Owner::inviting(provider).await;
         let install = Installation::new();
         let store = owner.directory.id();
         let result = join_with_invite(
@@ -827,8 +814,7 @@ async fn a_join_signed_in_as_another_account_is_refused_and_keeps_nothing() {
 
 #[tokio::test]
 async fn resuming_with_the_invited_account_joins_after_a_wrong_one() {
-    let owner = Owner::new(CloudProvider::Dropbox, false).await;
-    let invite = owner.invite().await;
+    let (owner, invite) = Owner::inviting(CloudProvider::Dropbox).await;
     let install = Installation::new();
     let store = owner.directory.id();
     let control = JoinControl::new();
@@ -855,8 +841,7 @@ async fn resuming_with_the_invited_account_joins_after_a_wrong_one() {
 
 #[tokio::test]
 async fn a_resume_signed_in_as_another_account_is_refused_and_the_kept_sign_in_stays() {
-    let owner = Owner::new(CloudProvider::Dropbox, false).await;
-    let invite = owner.invite().await;
+    let (owner, invite) = Owner::inviting(CloudProvider::Dropbox).await;
     let install = Installation::new();
     let store = owner.directory.id();
     waiting_join(&owner, &install, &invite).await;
@@ -880,8 +865,7 @@ async fn a_resume_signed_in_as_another_account_is_refused_and_the_kept_sign_in_s
 #[tokio::test]
 async fn the_invited_accounts_refused_mount_ends_the_join_with_nothing_left() {
     for provider in [CloudProvider::Dropbox, CloudProvider::OneDrive] {
-        let owner = Owner::new(provider, false).await;
-        let invite = owner.invite().await;
+        let (owner, invite) = Owner::inviting(provider).await;
         let install = Installation::new();
         let store = owner.directory.id();
         owner.storage.revoke_access("join@example.com").await.unwrap();

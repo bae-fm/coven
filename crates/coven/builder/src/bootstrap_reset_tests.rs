@@ -1,5 +1,5 @@
 use super::*;
-use crate::tests::{held, last_pass, synced, wait_for_sent, ConfigureSignIn};
+use crate::tests::{held, last_pass, synced, wait_for_sent, ConfigureSignIn, MadeStore};
 use coven_crypto::custody::Passphrase;
 use coven_foundation::clock::FixedClock;
 use coven_storage::ObjectPath;
@@ -21,7 +21,58 @@ pub(super) struct Fixture {
 }
 
 impl Fixture {
+    /// A new store with no storage set up.
     pub(super) async fn new() -> Self {
+        Self::with(async |app, _| crate::tests::closed_store(app).await).await
+    }
+
+    /// A store set up on its storage, whose last pass ended synced: a copy of
+    /// the one the test process makes once.
+    pub(super) async fn synced() -> Self {
+        static MADE: MadeStore = MadeStore::new();
+        Self::copy_of(&MADE, async || {
+            let f = Self::new().await;
+            f.setup().await.unwrap();
+            synced(&f.handle).await;
+            f
+        })
+        .await
+    }
+
+    /// [`Self::synced`] with the note "kept" uploaded, a copy of the one the
+    /// test process makes once.
+    pub(super) async fn with_kept_note() -> Self {
+        static MADE: MadeStore = MadeStore::new();
+        Self::copy_of(&MADE, async || {
+            let f = Self::synced().await;
+            uploaded(&f, "kept").await;
+            f
+        })
+        .await
+    }
+
+    /// A copy of the store `made` keeps, open, with a pass of its own ended
+    /// synced. `make` makes that store.
+    async fn copy_of(made: &MadeStore, make: impl AsyncFnOnce() -> Self) -> Self {
+        let f = Self::with(async |app, storage| {
+            made.copy(app, storage, || async {
+                let f = make().await;
+                f.handle.close().await.unwrap();
+                (f.app.copy().await.unwrap(), f.storage.copy().await)
+            })
+            .await
+        })
+        .await;
+        f.handle.start_sync().await.unwrap();
+        match f.handle.retry_now().await.unwrap().await {
+            RetryOutcome::Synced { .. } => f,
+            outcome => panic!("the copy's pass: {outcome:?}"),
+        }
+    }
+
+    /// The store that `store` puts in a new installation and its storage,
+    /// open.
+    async fn with(store: impl AsyncFnOnce(&Coven, &MemoryStorage) -> StoreDir) -> Self {
         let root = tempfile::tempdir().unwrap();
         let app = Coven::in_memory(root.path().into());
         let clock = Arc::new(FixedClock::new(UNIX_EPOCH + Duration::from_secs(1000)));
@@ -32,7 +83,7 @@ impl Fixture {
                 .build()
                 .unwrap(),
         );
-        let directory = app.create_closed_store("Reset", Arc::new(UuidIds)).await.unwrap();
+        let directory = store(&app, &storage).await;
         let connector = crate::tests::Connector::new(storage.clone());
         let handle = builder(&app, &clock, &connector).open(directory.id(), |_| ()).await.unwrap();
 
@@ -67,7 +118,7 @@ pub(super) fn builder(
         )])
 }
 
-pub(super) async fn uploaded(f: &Fixture, id: &'static str) {
+async fn uploaded(f: &Fixture, id: &'static str) {
     f.handle
         .write(move |sql| {
             sql.execute("INSERT INTO notes VALUES(?1,'uploaded')", [id])?;
@@ -105,10 +156,7 @@ pub(super) fn custody(f: &Fixture) -> coven_crypto::custody::StoreKeychain {
 #[tokio::test]
 async fn reset_keeps_passphrase_sessions_until_the_replacement_handle_closes() {
     use coven_crypto::custody::{KeyringCustody, PassphraseCustody};
-    let f = Fixture::new().await;
-    f.setup().await.unwrap();
-    synced(&f.handle).await;
-    uploaded(&f, "kept").await;
+    let f = Fixture::with_kept_note().await;
     f.handle.close().await.unwrap();
     let keychain = Arc::new(custody(&f));
     let member =
@@ -146,10 +194,7 @@ async fn reset_keeps_passphrase_sessions_until_the_replacement_handle_closes() {
 
 #[tokio::test]
 async fn missing_custody_resets_as_a_new_device_and_keeps_the_notice() {
-    let f = Fixture::new().await;
-    f.setup().await.unwrap();
-    synced(&f.handle).await;
-    uploaded(&f, "kept").await;
+    let f = Fixture::with_kept_note().await;
     f.connector.stop(&f.handle).await;
     f.handle
         .write(|sql| {
@@ -243,10 +288,7 @@ fn sends(f: &Fixture) -> usize {
 /// reset_device registers a new device beside the old id (§19.3).
 #[tokio::test]
 async fn a_restored_copy_behind_storage_stops_until_the_app_resets_it() {
-    let f = Fixture::new().await;
-    f.setup().await.unwrap();
-    synced(&f.handle).await;
-    uploaded(&f, "kept").await;
+    let f = Fixture::with_kept_note().await;
     f.handle.close().await.unwrap();
     let store = f.directory.database_path().parent().unwrap().to_owned();
     let backup = tempfile::tempdir().unwrap();
@@ -352,10 +394,7 @@ async fn a_restored_copy_behind_storage_stops_until_the_app_resets_it() {
 /// next reset finishes it with the same fresh id (§19.3).
 #[tokio::test]
 async fn a_reset_interrupted_after_its_swap_is_finished_by_the_next_reset() {
-    let f = Fixture::new().await;
-    f.setup().await.unwrap();
-    synced(&f.handle).await;
-    uploaded(&f, "kept").await;
+    let f = Fixture::with_kept_note().await;
     let code = f.handle.restore_code().await.unwrap();
     f.handle.close().await.unwrap();
     custody(&f).delete_device_id().unwrap();
@@ -378,7 +417,7 @@ async fn a_reset_interrupted_after_its_swap_is_finished_by_the_next_reset() {
         f.app.readable_stores().await,
         [StoreInfo {
             id: store,
-            name: "Reset".into(),
+            name: "Household".into(),
             unfinished: Some(Unfinished::Replacement(ReplacedBy::Reset)),
         }]
     );
@@ -423,10 +462,7 @@ async fn a_reset_interrupted_after_its_swap_is_finished_by_the_next_reset() {
 /// it with the fresh device it registered (§19.3).
 #[tokio::test]
 async fn a_reset_stopped_after_registering_is_finished_by_resuming() {
-    let f = Fixture::new().await;
-    f.setup().await.unwrap();
-    synced(&f.handle).await;
-    uploaded(&f, "kept").await;
+    let f = Fixture::with_kept_note().await;
     f.handle.close().await.unwrap();
     let store = f.directory.id();
     assert!(matches!(
@@ -483,7 +519,7 @@ async fn a_reset_whose_kept_sign_in_is_refused_finishes_after_a_new_one() {
     let connector = crate::tests::Connector::new(storage.clone());
     let sign_in = crate::tests::SignIn::new().await;
     let reopen = || sign_in.configure(builder(&app, &clock, &connector));
-    let directory = app.create_closed_store("Reset", Arc::new(UuidIds)).await.unwrap();
+    let directory = crate::tests::closed_store(&app).await;
     let store = directory.id();
     let handle = reopen().open(store, |_| ()).await.unwrap();
     let access = config.oauth_access().unwrap();
@@ -545,9 +581,7 @@ async fn a_reset_whose_kept_sign_in_is_refused_finishes_after_a_new_one() {
 /// registered under an empty name.
 #[tokio::test]
 async fn resuming_a_connected_reset_whose_kept_record_is_lost_is_refused() {
-    let f = Fixture::new().await;
-    f.setup().await.unwrap();
-    synced(&f.handle).await;
+    let f = Fixture::synced().await;
     f.handle.close().await.unwrap();
     let store = f.directory.id();
     assert!(matches!(
@@ -570,10 +604,7 @@ async fn resuming_a_connected_reset_whose_kept_record_is_lost_is_refused() {
 /// opens as before, and the next reset continues the load (§19.3).
 #[tokio::test]
 async fn a_reset_failing_while_it_loads_leaves_the_store_as_it_was() {
-    let f = Fixture::new().await;
-    f.setup().await.unwrap();
-    synced(&f.handle).await;
-    uploaded(&f, "kept").await;
+    let f = Fixture::with_kept_note().await;
     f.handle.close().await.unwrap();
     let old = f.directory.settings().unwrap().device_id;
     let (entered, entering) = tokio::sync::oneshot::channel();
@@ -650,9 +681,7 @@ async fn a_connected_reset_carries_a_cut_detection_run() {
 
 #[tokio::test]
 async fn a_keychain_without_the_store_refuses_and_names_the_missing_member_keys() {
-    let f = Fixture::new().await;
-    f.setup().await.unwrap();
-    synced(&f.handle).await;
+    let f = Fixture::synced().await;
     f.handle.close().await.unwrap();
     let old = f.directory.settings().unwrap().device_id;
     // Another keychain, as after the app changes its service name: neither the
@@ -679,15 +708,15 @@ async fn a_keychain_without_the_store_refuses_and_names_the_missing_member_keys(
 /// opens with its keychain unchanged (§19.3).
 #[tokio::test]
 async fn a_reset_with_replaced_member_keys_refuses_and_changes_nothing() {
-    let mut network = crate::tests::Network::new(2).await;
-    let crate::tests::KeysReplaced { carol, member, .. } = network.replace_keys_elsewhere().await;
+    let (network, replaced) = crate::tests::Network::with_keys_replaced().await;
+    let crate::tests::KeysReplaced { carol, member, .. } = replaced;
     let directory = carol.app.store_dir(&carol.store);
     let settings = directory.settings().unwrap();
     let before = held(&carol.app, carol.store);
     let devices = network.devices[0].handle.members().await.unwrap();
     for _ in 0..2 {
         let reset =
-            network.reopen(&carol).reset_device(carol.store, "Carol's laptop", |_| ()).await;
+            network.reopen_closed(&carol).reset_device(carol.store, "Carol's laptop", |_| ()).await;
         assert!(
             matches!(&reset, Err(BootstrapError::Sync(SyncError::MemberKeysReplaced { member: found, .. })) if *found == member),
             "{:?}",
@@ -701,94 +730,11 @@ async fn a_reset_with_replaced_member_keys_refuses_and_changes_nothing() {
     // Nothing was registered for a device that cannot count.
     network.sync(0).await;
     assert_eq!(network.devices[0].handle.members().await.unwrap(), devices);
-    let handle = network.reopen(&carol).open(carol.store, |_| ()).await.unwrap();
+    let handle = network.reopen_closed(&carol).open(carol.store, |_| ()).await.unwrap();
     assert_eq!(handle.device_reset().await.unwrap(), None);
     assert_eq!(handle.device_id(), settings.device_id);
     handle.close().await.unwrap();
     network.close().await;
-}
-
-/// Opening reads none of the database to look for damage, so damage only a
-/// later call meets fails that call with `DamagedDatabase`. The app resets
-/// the device as it would for a database that failed to open, and the new
-/// installation loads from storage (§19.3).
-#[tokio::test]
-async fn a_reset_replaces_a_database_a_call_found_damaged() {
-    use std::io::{Read, Seek, SeekFrom, Write};
-    let f = Fixture::new().await;
-    f.setup().await.unwrap();
-    synced(&f.handle).await;
-    uploaded(&f, "kept").await;
-    f.handle.close().await.unwrap();
-    let with_drafts = || {
-        reopen(&f).migrations(vec![
-            Migration::addition(
-                1,
-                "notes",
-                "CREATE TABLE notes(id TEXT NOT NULL PRIMARY KEY,body TEXT NOT NULL)",
-            ),
-            Migration::addition(
-                2,
-                "drafts",
-                "CREATE TABLE drafts(id INTEGER PRIMARY KEY, body TEXT NOT NULL)",
-            ),
-        ])
-    };
-    let handle = with_drafts().open(f.directory.id(), |_| ()).await.unwrap();
-    assert_eq!(
-        handle.sqlite_settings().await.unwrap().page_size,
-        coven_database::PageSize::Bytes4096
-    );
-    let page = 4096;
-    // A device-local draft four pages long, whose bytes coven copies nowhere.
-    let draft = "A".repeat(page * 4);
-    handle
-        .write(move |sql| {
-            sql.execute("INSERT INTO drafts VALUES(1, ?1)", [draft])?;
-            Ok::<_, CovenError>(())
-        })
-        .await
-        .unwrap();
-    handle.close().await.unwrap();
-    // Damage the draft's first full overflow page: its next page lies past
-    // the end of the file.
-    let mut file = std::fs::OpenOptions::new()
-        .read(true)
-        .write(true)
-        .open(f.directory.database_path())
-        .unwrap();
-    let mut bytes = Vec::new();
-    file.read_to_end(&mut bytes).unwrap();
-    let overflow = bytes
-        .chunks(page)
-        .position(|bytes| bytes[4..].iter().all(|b| *b == b'A'))
-        .expect("an overflow page of the draft");
-    file.seek(SeekFrom::Start((overflow * page) as u64)).unwrap();
-    file.write_all(&u32::MAX.to_be_bytes()).unwrap();
-    file.sync_all().unwrap();
-
-    let handle = with_drafts().open(f.directory.id(), |_| ()).await.unwrap();
-    let read = handle
-        .read(|sql| Ok(sql.query_row("SELECT body FROM drafts", [], |r| r.get::<_, String>(0))?))
-        .await;
-    assert!(matches!(read, Err(CovenError::Database(DbError::DamagedDatabase))), "{read:?}");
-    handle.close().await.unwrap();
-    let old = f.directory.settings().unwrap().device_id;
-    let handle =
-        with_drafts().reset_device(f.directory.id(), "Restored laptop", |_| ()).await.unwrap();
-    let reset = handle.device_reset().await.unwrap().unwrap();
-    assert_eq!(reset.old_device, old);
-    assert_eq!(notes(&handle).await, ["kept"]);
-    let drafts = handle
-        .read(|sql| {
-            Ok::<_, CovenError>(
-                sql.query("SELECT body FROM drafts", [], |r| r.get::<_, String>(0))?,
-            )
-        })
-        .await
-        .unwrap();
-    assert!(drafts.is_empty());
-    handle.close().await.unwrap();
 }
 
 /// A keychain that refuses a read while the reset unlocks its keys fails the
@@ -797,10 +743,7 @@ async fn a_reset_replaces_a_database_a_call_found_damaged() {
 #[tokio::test]
 async fn a_reset_whose_keychain_read_fails_changes_nothing() {
     for after in 0..3 {
-        let f = Fixture::new().await;
-        f.setup().await.unwrap();
-        synced(&f.handle).await;
-        uploaded(&f, "kept").await;
+        let f = Fixture::with_kept_note().await;
         f.handle.close().await.unwrap();
         let old = f.directory.settings().unwrap().device_id;
         let path = f.directory.database_path().parent().unwrap().to_owned();
@@ -829,10 +772,7 @@ async fn a_reset_whose_keychain_read_fails_changes_nothing() {
 /// store (§19.3).
 #[tokio::test]
 async fn a_reset_keeps_the_old_installation_whole_for_inspection() {
-    let f = Fixture::new().await;
-    f.setup().await.unwrap();
-    synced(&f.handle).await;
-    uploaded(&f, "kept").await;
+    let f = Fixture::with_kept_note().await;
     f.handle.close().await.unwrap();
     let old = f.directory.settings().unwrap().device_id;
     let path = f.directory.database_path().parent().unwrap().to_owned();
@@ -854,118 +794,13 @@ async fn a_reset_keeps_the_old_installation_whole_for_inspection() {
     handle.close().await.unwrap();
 }
 
-/// A reset reads the replaced database's operation journal for owed cleanup,
-/// and a journal SQLite reports damaged supplies none: the reset still
-/// completes, as it does past damage to a table of the app's (§19.3).
-#[tokio::test]
-async fn a_reset_completes_when_the_replaced_journal_is_damaged() {
-    use std::io::{Read, Seek, SeekFrom, Write};
-    let page = 4096;
-    for damage_journal in [false, true] {
-        let f = Fixture::new().await;
-        f.setup().await.unwrap();
-        synced(&f.handle).await;
-        // An unsent rename stays in the journal, its text in no other table.
-        f.handle.stop_sync().await.unwrap();
-        assert!(f.handle.rename_store("Zebra Journal Row").await.unwrap().is_some());
-        f.handle.close().await.unwrap();
-        let with_drafts = || {
-            reopen(&f).migrations(vec![
-                Migration::addition(
-                    1,
-                    "notes",
-                    "CREATE TABLE notes(id TEXT NOT NULL PRIMARY KEY,body TEXT NOT NULL)",
-                ),
-                Migration::addition(
-                    2,
-                    "drafts",
-                    "CREATE TABLE drafts(id INTEGER PRIMARY KEY, body TEXT NOT NULL)",
-                ),
-            ])
-        };
-        let handle = with_drafts().open(f.directory.id(), |_| ()).await.unwrap();
-        let draft = "A".repeat(page * 4);
-        handle
-            .write(move |sql| {
-                sql.execute("INSERT INTO drafts VALUES(1, ?1)", [draft])?;
-                Ok::<_, CovenError>(())
-            })
-            .await
-            .unwrap();
-        handle.close().await.unwrap();
-
-        let mut file = std::fs::OpenOptions::new()
-            .read(true)
-            .write(true)
-            .open(f.directory.database_path())
-            .unwrap();
-        let mut bytes = Vec::new();
-        file.read_to_end(&mut bytes).unwrap();
-        let pages: Vec<usize> = if damage_journal {
-            // The page the journal read depends on: the first whose b-tree
-            // page kind, made one SQLite refuses, the read meets.
-            let mut found = None;
-            for candidate in 1..bytes.len() / page {
-                let at = (candidate * page) as u64;
-                file.seek(SeekFrom::Start(at)).unwrap();
-                file.write_all(&[0xff]).unwrap();
-                file.sync_all().unwrap();
-                let read = coven_database::discarded_operations(
-                    f.directory.database_path(),
-                    f.directory.bugs(),
-                )
-                .await;
-                file.seek(SeekFrom::Start(at)).unwrap();
-                file.write_all(&bytes[candidate * page..candidate * page + 1]).unwrap();
-                file.sync_all().unwrap();
-                if matches!(read, Err(coven_database::DbError::DamagedDatabase)) {
-                    found = Some(candidate);
-                    break;
-                }
-            }
-            vec![found.expect("a page of the journal")]
-        } else {
-            // The draft's first full overflow page: its next page lies past
-            // the end of the file.
-            vec![bytes
-                .chunks(page)
-                .position(|bytes| bytes[4..].iter().all(|b| *b == b'A'))
-                .expect("an overflow page of the draft")]
-        };
-        let overwrite: &[u8] = if damage_journal { &[0xff] } else { &u32::MAX.to_be_bytes() };
-        for damaged in pages {
-            file.seek(SeekFrom::Start((damaged * page) as u64)).unwrap();
-            file.write_all(overwrite).unwrap();
-        }
-        file.sync_all().unwrap();
-
-        let journal =
-            coven_database::discarded_operations(f.directory.database_path(), f.directory.bugs())
-                .await;
-        match journal {
-            Err(coven_database::DbError::DamagedDatabase) => assert!(damage_journal),
-            Ok(records) => assert!(!damage_journal && records.len() == 1, "{records:?}"),
-            Err(error) => panic!("{error:?}"),
-        }
-        let old = f.directory.settings().unwrap().device_id;
-        let handle =
-            with_drafts().reset_device(f.directory.id(), "Restored laptop", |_| ()).await.unwrap();
-        let reset = handle.device_reset().await.unwrap().unwrap();
-        assert_eq!(reset.old_device, old, "journal damaged: {damage_journal}");
-        handle.close().await.unwrap();
-    }
-}
-
 /// A reset whose notice can't be stored fails and hands back no handle, so
 /// no working handle hides the discarded installation (§19.3). The reset
 /// fails once its replacement is recorded, so the store refuses opens until
 /// the next reset finishes it, and the next reset records the notice.
 #[tokio::test]
 async fn a_reset_whose_notice_cannot_be_stored_returns_no_handle() {
-    let f = Fixture::new().await;
-    f.setup().await.unwrap();
-    synced(&f.handle).await;
-    uploaded(&f, "kept").await;
+    let f = Fixture::with_kept_note().await;
     f.handle.close().await.unwrap();
     let old = f.directory.settings().unwrap().device_id;
     let failed =
@@ -984,3 +819,6 @@ async fn a_reset_whose_notice_cannot_be_stored_returns_no_handle() {
     assert_eq!(handle.device_reset().await.unwrap().unwrap().old_device, old);
     handle.close().await.unwrap();
 }
+
+#[path = "bootstrap_reset_tests/damage.rs"]
+mod damage;

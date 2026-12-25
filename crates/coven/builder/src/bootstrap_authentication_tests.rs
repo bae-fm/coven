@@ -80,8 +80,7 @@ async fn bootstrap_requires_explicit_sign_in_and_never_presents_ui() {
 
 #[tokio::test]
 async fn join_requires_the_shared_folder_access_before_contacting_storage() {
-    let owner = Owner::new(CloudProvider::Dropbox, false).await;
-    let invite = owner.invite().await;
+    let (owner, invite) = Owner::inviting(CloudProvider::Dropbox).await;
     let install = Installation::new();
     let sign_in = SignIn::new().await;
     let recipient = Arc::new(owner.recipient().for_device());
@@ -103,8 +102,7 @@ async fn join_requires_the_shared_folder_access_before_contacting_storage() {
 
 #[tokio::test]
 async fn a_join_waiting_past_its_token_refreshes_on_rejection_and_publishes_the_replacement() {
-    let owner = Owner::new(CloudProvider::Dropbox, false).await;
-    let invite = owner.invite().await;
+    let (owner, invite) = Owner::inviting(CloudProvider::Dropbox).await;
     let install = Installation::new();
     let sign_in = SignIn::new().await;
     let (sleeping, mut asleep) = watch::channel(false);
@@ -226,8 +224,7 @@ async fn restore_replaces_a_codes_label_with_the_members_own_sign_in() {
 /// with no new sign-in, and the joined store keeps that sign-in (§13.2).
 #[tokio::test]
 async fn a_closed_join_on_dropbox_resumes_with_the_sign_in_it_kept() {
-    let owner = Owner::new(CloudProvider::Dropbox, false).await;
-    let invite = owner.invite().await;
+    let (owner, invite) = Owner::inviting(CloudProvider::Dropbox).await;
     let install = Installation::new();
     let store = owner.directory.id();
     waiting_join(&owner, &install, &invite).await;
@@ -262,8 +259,7 @@ async fn a_closed_join_on_dropbox_resumes_with_the_sign_in_it_kept() {
 #[tokio::test]
 async fn a_join_records_the_folder_label_once_it_accepted_the_share() {
     for provider in [CloudProvider::Dropbox, CloudProvider::OneDrive] {
-        let owner = Owner::new(provider, false).await;
-        let invite = owner.invite().await;
+        let (owner, invite) = Owner::inviting(provider).await;
         owner.storage.rename_folder("Family").await;
         let install = Installation::new();
         let sign_in = SignIn::new().await;
@@ -307,8 +303,7 @@ async fn a_join_records_the_folder_label_once_it_accepted_the_share() {
 /// requests and end their stall windows.
 #[tokio::test]
 async fn a_refresh_while_waiting_is_kept_for_the_resumed_join() {
-    let owner = Owner::new(CloudProvider::Dropbox, false).await;
-    let invite = owner.invite().await;
+    let (owner, invite) = Owner::inviting(CloudProvider::Dropbox).await;
     let install = Installation::new();
     let store = owner.directory.id();
     let sign_in = SignIn::new().await;
@@ -365,8 +360,7 @@ async fn a_refresh_while_waiting_is_kept_for_the_resumed_join() {
 /// App-folder sign-in is refused and leaves the kept one (§13.2).
 #[tokio::test]
 async fn a_new_sign_in_replaces_the_kept_one_only_with_the_locations_access() {
-    let owner = Owner::new(CloudProvider::Dropbox, false).await;
-    let invite = owner.invite().await;
+    let (owner, invite) = Owner::inviting(CloudProvider::Dropbox).await;
     let install = Installation::new();
     let store = owner.directory.id();
     let sign_in = SignIn::new().await;
@@ -404,8 +398,7 @@ async fn a_new_sign_in_replaces_the_kept_one_only_with_the_locations_access() {
 /// the join, which resumes once she signs in (§13.2).
 #[tokio::test]
 async fn a_refused_kept_sign_in_asks_for_a_new_one_and_keeps_the_join() {
-    let owner = Owner::new(CloudProvider::Dropbox, false).await;
-    let invite = owner.invite().await;
+    let (owner, invite) = Owner::inviting(CloudProvider::Dropbox).await;
     let install = Installation::new();
     let store = owner.directory.id();
     waiting_join(&owner, &install, &invite).await;
@@ -455,8 +448,7 @@ async fn a_refused_kept_sign_in_asks_for_a_new_one_and_keeps_the_join() {
 #[tokio::test]
 async fn a_join_that_fails_to_end_still_lists_and_the_next_call_ends_it() {
     for sign_in_removed in [false, true] {
-        let owner = Owner::new(CloudProvider::Dropbox, false).await;
-        let invite = owner.invite().await;
+        let (owner, invite) = Owner::inviting(CloudProvider::Dropbox).await;
         let install = Installation::new();
         let store = owner.directory.id();
         waiting_join(&owner, &install, &invite).await;
@@ -512,8 +504,7 @@ async fn a_join_that_fails_to_end_still_lists_and_the_next_call_ends_it() {
 /// beside the file. Publishing the store leaves no copy of it (§12.4).
 #[tokio::test]
 async fn publishing_a_join_leaves_no_sealed_copy_of_its_identity() {
-    let owner = Owner::new(CloudProvider::S3, false).await;
-    let invite = owner.invite().await;
+    let (owner, invite) = Owner::inviting(CloudProvider::S3).await;
     let install = Installation::new();
     let (_, cancel) = tokio::sync::watch::channel(false);
     let control = JoinControl::new();

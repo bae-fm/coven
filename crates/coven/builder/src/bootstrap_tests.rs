@@ -180,8 +180,7 @@ async fn join_accepts_provider_access_and_approval_then_loads_the_store() {
         CloudProvider::OneDrive,
         CloudProvider::CloudKit,
     ] {
-        let owner = Owner::new(provider, false).await;
-        let invite = owner.invite().await;
+        let (owner, invite) = Owner::inviting(provider).await;
         let install = Installation::new();
         let (_, cancel) = watch::channel(false);
         let control = JoinControl::new();
@@ -276,8 +275,7 @@ async fn restart_while_waiting_reuses_the_member_device_and_request_bytes() {
         future::{poll_fn, Future},
         task::Poll,
     };
-    let owner = Owner::new(CloudProvider::S3, false).await;
-    let invite = owner.invite().await;
+    let (owner, invite) = Owner::inviting(CloudProvider::S3).await;
     let install = Installation::new();
     let (_, cancel) = watch::channel(false);
     // Interrupt successive await points, including database opening and reads.
@@ -374,8 +372,7 @@ async fn restart_while_waiting_reuses_the_member_device_and_request_bytes() {
 
 #[tokio::test]
 async fn permission_revocation_while_joining_ends_the_join() {
-    let owner = Owner::new(CloudProvider::OneDrive, false).await;
-    let invite = owner.invite().await;
+    let (owner, invite) = Owner::inviting(CloudProvider::OneDrive).await;
     let install = Installation::new();
     let (_, cancel) = watch::channel(false);
     let control = JoinControl::new();
@@ -467,9 +464,7 @@ async fn a_restore_failing_before_its_record_removes_its_installation() {
 
 #[tokio::test]
 async fn s3_credential_changes_preserve_the_code_location_and_member_across_reopen() {
-    let owner = Owner::new(CloudProvider::S3, false).await;
-    let install = Installation::new();
-    let handle = install.restore(&owner).await;
+    let (owner, install, handle) = Owner::with_laptop().await;
     let directory = install.app.store_dir(&owner.directory.id());
     let before = handle.restore_code().await.unwrap();
     let code = coven_sync::read_restore_code(&before).unwrap();
@@ -543,8 +538,7 @@ async fn s3_credential_changes_preserve_the_code_location_and_member_across_reop
 
 #[tokio::test]
 async fn approval_after_a_copy_miss_is_not_mistaken_for_decline() {
-    let owner = Owner::new(CloudProvider::S3, false).await;
-    let invite = owner.invite().await;
+    let (owner, invite) = Owner::inviting(CloudProvider::S3).await;
     let install = Installation::new();
     let (_, cancel) = watch::channel(false);
     let (listed, listing) = tokio::sync::oneshot::channel();
@@ -589,8 +583,7 @@ async fn approval_after_a_copy_miss_is_not_mistaken_for_decline() {
 #[tokio::test]
 async fn removing_a_member_after_or_during_a_key_replacement_leaves_nothing_pending() {
     for concurrent in [true, false] {
-        let owner = Owner::new(CloudProvider::S3, false).await;
-        let invite = owner.invite().await;
+        let (owner, invite) = Owner::inviting(CloudProvider::S3).await;
         let install = Installation::new();
         let (_, cancel) = watch::channel(false);
         let control = JoinControl::new();
@@ -651,9 +644,7 @@ async fn removing_a_member_after_or_during_a_key_replacement_leaves_nothing_pend
 /// entry stays journaled, and calling again finishes once (§14.3).
 #[tokio::test]
 async fn a_failed_check_changes_nothing_and_retry_finishes_once() {
-    let owner = Owner::new(CloudProvider::S3, false).await;
-    let install = Installation::new();
-    let handle = install.restore(&owner).await;
+    let (owner, install, handle) = Owner::with_laptop().await;
     let directory = install.app.store_dir(&owner.directory.id());
     let before = handle.restore_code().await.unwrap();
     let slots = || async {
@@ -799,8 +790,7 @@ async fn restores_return_session_keys_and_builder_choices_without_reopening() {
 
 #[tokio::test]
 async fn joining_retains_the_approved_member_in_session_custody() {
-    let owner = Owner::new(CloudProvider::S3, false).await;
-    let invite = owner.invite().await;
+    let (owner, invite) = Owner::inviting(CloudProvider::S3).await;
     let install = Installation::new();
     let control = JoinControl::new();
     let builder = install

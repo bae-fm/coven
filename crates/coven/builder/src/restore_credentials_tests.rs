@@ -291,9 +291,7 @@ async fn non_s3_handles_refuse_a_new_access_key() {
 
 #[tokio::test]
 async fn failed_keychain_updates_restore_both_keys_and_keep_the_code() {
-    let owner = Owner::new(CloudProvider::S3, false).await;
-    let install = Installation::new();
-    let handle = install.restore(&owner).await;
+    let (owner, install, handle) = Owner::with_laptop().await;
     let original = owner.s3_credentials().unwrap();
     let before = handle.restore_code().await.unwrap();
     for after in 0..5 {
@@ -371,9 +369,7 @@ async fn cancelled_keychain_restore_preserves_the_code_and_separately_held_key()
 
 #[tokio::test]
 async fn deleting_a_restored_store_keeps_the_code_and_separate_key() {
-    let owner = Owner::new(CloudProvider::S3, false).await;
-    let install = Installation::new();
-    let handle = install.restore(&owner).await;
+    let (owner, install, handle) = Owner::with_laptop().await;
     let directory = install.app.store_dir(&owner.directory.id());
     let store = scoped(&install, &owner);
     let person = person_entries(&install, &owner);
@@ -466,9 +462,7 @@ async fn synced_now(handle: &CovenHandle) {
 /// an empty journal, and goes on syncing with the old key (§14.3).
 #[tokio::test]
 async fn a_key_storage_refuses_changes_nothing() {
-    let owner = Owner::new(CloudProvider::S3, false).await;
-    let install = Installation::new();
-    let handle = install.restore(&owner).await;
+    let (owner, install, handle) = Owner::with_laptop().await;
     let directory = install.app.store_dir(&owner.directory.id());
     let original = owner.s3_credentials().unwrap();
     let slot = next_slot(&owner).await;
@@ -488,9 +482,7 @@ async fn a_key_storage_refuses_changes_nothing() {
 /// fails with the check and saves nothing (§14.3).
 #[tokio::test]
 async fn a_signed_out_device_saves_no_key_storage_refuses() {
-    let owner = Owner::new(CloudProvider::S3, false).await;
-    let install = Installation::new();
-    let handle = install.restore(&owner).await;
+    let (owner, install, handle) = Owner::with_laptop().await;
     let directory = install.app.store_dir(&owner.directory.id());
     handle.close().await.unwrap();
     install.app.lose_storage_credentials(directory.id()).unwrap();
@@ -511,9 +503,7 @@ async fn a_signed_out_device_saves_no_key_storage_refuses() {
 /// first write, and nothing changes (§20.8).
 #[tokio::test]
 async fn a_key_that_cannot_write_fails_its_check() {
-    let owner = Owner::new(CloudProvider::S3, false).await;
-    let install = Installation::new();
-    let handle = install.restore(&owner).await;
+    let (owner, install, handle) = Owner::with_laptop().await;
     let directory = install.app.store_dir(&owner.directory.id());
     let original = owner.s3_credentials().unwrap();
     owner.storage.refuse_s3_key("read-only", KeyRefusal::Writes).await;
@@ -536,9 +526,7 @@ async fn a_key_that_cannot_write_fails_its_check() {
 /// nothing changes (§14.3).
 #[tokio::test]
 async fn a_cancel_during_the_check_changes_nothing() {
-    let owner = Owner::new(CloudProvider::S3, false).await;
-    let install = Installation::new();
-    let handle = install.restore(&owner).await;
+    let (owner, install, handle) = Owner::with_laptop().await;
     let directory = install.app.store_dir(&owner.directory.id());
     let original = owner.s3_credentials().unwrap();
     let files = ObjectPrefix::files(owner.directory.id());
@@ -571,9 +559,7 @@ async fn a_cancel_during_the_check_changes_nothing() {
 /// and the person's hold it (§14.3).
 #[tokio::test]
 async fn a_good_key_replaces_the_recorded_one() {
-    let owner = Owner::new(CloudProvider::S3, false).await;
-    let install = Installation::new();
-    let handle = install.restore(&owner).await;
+    let (owner, install, handle) = Owner::with_laptop().await;
     let directory = install.app.store_dir(&owner.directory.id());
     let key = supplied_key("replacement");
     let used = use_key(&handle, &key).await.unwrap();
@@ -589,10 +575,8 @@ async fn a_good_key_replaces_the_recorded_one() {
 /// are sent again within the call's minute, and the key is used (§20.8).
 #[tokio::test]
 async fn a_rate_limited_check_is_waited_out() {
-    let owner = Owner::new(CloudProvider::S3, false).await;
+    let (owner, _install, handle) = Owner::with_laptop().await;
     owner.stop_sync().await;
-    let install = Installation::new();
-    let handle = install.restore(&owner).await;
     owner
         .storage
         .set_faults(Faults {
@@ -629,9 +613,7 @@ async fn a_rate_limited_check_is_waited_out() {
 /// a refused key never blocks a later one (§14.3).
 #[tokio::test]
 async fn a_refused_keys_entry_never_blocks_a_later_key() {
-    let owner = Owner::new(CloudProvider::S3, false).await;
-    let install = Installation::new();
-    let handle = install.restore(&owner).await;
+    let (owner, install, handle) = Owner::with_laptop().await;
     let directory = install.app.store_dir(&owner.directory.id());
     refuse_claim(&owner, next_slot(&owner).await).await;
     let first = supplied_key("first");
@@ -657,9 +639,7 @@ async fn a_refused_keys_entry_never_blocks_a_later_key() {
 /// the next pass claims it with the key (§14.3).
 #[tokio::test]
 async fn a_claim_that_fails_after_the_check_waits_for_a_pass() {
-    let owner = Owner::new(CloudProvider::S3, false).await;
-    let install = Installation::new();
-    let handle = install.restore(&owner).await;
+    let (owner, install, handle) = Owner::with_laptop().await;
     let directory = install.app.store_dir(&owner.directory.id());
     let slot = next_slot(&owner).await;
     // The network drops as the claim goes out.
@@ -691,9 +671,7 @@ async fn a_claim_that_fails_after_the_check_waits_for_a_pass() {
 /// (§14.3, E9).
 #[tokio::test]
 async fn retrying_a_refused_key_finishes_it_once() {
-    let owner = Owner::new(CloudProvider::S3, false).await;
-    let install = Installation::new();
-    let handle = install.restore(&owner).await;
+    let (owner, install, handle) = Owner::with_laptop().await;
     let directory = install.app.store_dir(&owner.directory.id());
     let slots = || async {
         crate::tests::stored(&owner.storage, owner.directory.id(), |path| {
@@ -725,9 +703,7 @@ async fn retrying_a_refused_key_finishes_it_once() {
 /// claims no slot and names no replaced key (§14.3).
 #[tokio::test]
 async fn the_key_the_record_names_journals_no_entry() {
-    let owner = Owner::new(CloudProvider::S3, false).await;
-    let install = Installation::new();
-    let handle = install.restore(&owner).await;
+    let (owner, install, handle) = Owner::with_laptop().await;
     let directory = install.app.store_dir(&owner.directory.id());
     let slot = || next_slot(&owner);
     let key = supplied_key("fresh");
@@ -747,10 +723,8 @@ async fn the_key_the_record_names_journals_no_entry() {
 /// (§6.7, §14.3).
 #[tokio::test]
 async fn a_cooldown_holds_a_retried_key() {
-    let owner = Owner::new(CloudProvider::S3, false).await;
+    let (owner, install, handle) = Owner::with_laptop().await;
     owner.stop_sync().await;
-    let install = Installation::new();
-    let handle = install.restore(&owner).await;
     let directory = install.app.store_dir(&owner.directory.id());
     refuse_claim(&owner, next_slot(&owner).await).await;
     let replacement = supplied_key("replacement");

@@ -63,8 +63,7 @@ async fn a_restore_reports_loading_from_the_snapshot_to_the_last_slot() {
 /// store's pass does (§13.2).
 #[tokio::test]
 async fn a_joined_store_whose_first_load_stopped_loads_the_rest_in_its_next_pass() {
-    let owner = Owner::new(CloudProvider::S3, false).await;
-    let invite = owner.invite().await;
+    let (owner, invite) = Owner::inviting(CloudProvider::S3).await;
     let install = Installation::new();
     let (_, cancel) = watch::channel(false);
     let control = JoinControl::new();
@@ -134,8 +133,7 @@ async fn a_restore_without_a_floor_reports_finding_its_keys_first() {
 /// that check at once, instead of after the join's wait (§13.2).
 #[tokio::test]
 async fn a_join_reports_finding_its_keys_before_it_loads() {
-    let owner = Owner::new(CloudProvider::S3, false).await;
-    let invite = owner.invite().await;
+    let (owner, invite) = Owner::inviting(CloudProvider::S3).await;
     let install = Installation::new();
     let recorder = Arc::new(RecordingClock::new(owner.clock.clone()));
     let builder = install.builder(&owner, owner.recipient()).record_loading(recorder.clone());
@@ -263,8 +261,7 @@ async fn a_join_reports_each_bootstrap_phase_in_order() {
 #[tokio::test]
 async fn a_join_whose_keys_opened_never_reports_waiting_again() {
     use coven_storage::test_utils::{Faults, MemoryRequest};
-    let owner = Owner::new(CloudProvider::S3, false).await;
-    let invite = owner.invite().await;
+    let (owner, invite) = Owner::inviting(CloudProvider::S3).await;
     let install = Installation::new();
     let builder = install.builder(&owner, owner.recipient());
     let control = JoinControl::new();
@@ -350,8 +347,7 @@ async fn a_join_whose_keys_opened_never_reports_waiting_again() {
 #[tokio::test]
 async fn a_waiting_joins_scan_reports_its_wait() {
     use coven_storage::test_utils::MemoryRequest;
-    let owner = Owner::new(CloudProvider::S3, false).await;
-    let invite = owner.invite().await;
+    let (owner, invite) = Owner::inviting(CloudProvider::S3).await;
     let install = Installation::new();
     let builder = install.builder(&owner, owner.recipient());
     let control = JoinControl::new();

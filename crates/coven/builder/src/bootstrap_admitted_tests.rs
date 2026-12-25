@@ -11,8 +11,7 @@ use super::*;
 /// (§13.2).
 #[tokio::test]
 async fn an_approved_join_stopped_while_loading_is_a_store_its_next_pass_loads() {
-    let owner = Owner::new(CloudProvider::S3, false).await;
-    let invite = owner.invite().await;
+    let (owner, invite) = Owner::inviting(CloudProvider::S3).await;
     let install = Installation::new();
     let store = owner.directory.id();
     let (_, cancel) = watch::channel(false);
@@ -65,8 +64,7 @@ async fn an_approved_join_stopped_while_loading_is_a_store_its_next_pass_loads()
 /// no access and retries, and the app removes it as any store (§13.2).
 #[tokio::test]
 async fn an_admitted_join_that_loses_storage_access_before_loading_is_a_store() {
-    let owner = Owner::new(CloudProvider::S3, false).await;
-    let invite = owner.invite().await;
+    let (owner, invite) = Owner::inviting(CloudProvider::S3).await;
     let install = Installation::new();
     let store = owner.directory.id();
     let (_, cancel) = watch::channel(false);
@@ -150,8 +148,7 @@ async fn an_admitted_join_that_loses_storage_access_before_loading_is_a_store() 
 /// back, and the call publishes Household and loads it (§13.2).
 #[tokio::test]
 async fn cancelling_an_admitted_join_still_publishes_its_store() {
-    let owner = Owner::new(CloudProvider::S3, false).await;
-    let invite = owner.invite().await;
+    let (owner, invite) = Owner::inviting(CloudProvider::S3).await;
     let install = Installation::new();
     let (stop, cancel) = watch::channel(false);
     let control = JoinControl::new();
@@ -187,8 +184,7 @@ async fn cancelling_an_admitted_join_still_publishes_its_store() {
 /// the call returns it with the refusal, and no join is listed (§13.2).
 #[tokio::test]
 async fn a_member_removed_while_joining_has_a_store_the_provider_refuses() {
-    let owner = Owner::new(CloudProvider::OneDrive, false).await;
-    let invite = owner.invite().await;
+    let (owner, invite) = Owner::inviting(CloudProvider::OneDrive).await;
     let install = Installation::new();
     let (_, cancel) = watch::channel(false);
     let (read, reading) = tokio::sync::oneshot::channel();
@@ -267,8 +263,7 @@ async fn a_member_removed_while_joining_has_a_store_the_provider_refuses() {
 /// store's removal does, and the app removes it (§13.2, §14.1).
 #[tokio::test]
 async fn an_admitted_store_whose_member_is_removed_before_it_loads_stops() {
-    let owner = Owner::new(CloudProvider::S3, false).await;
-    let invite = owner.invite().await;
+    let (owner, invite) = Owner::inviting(CloudProvider::S3).await;
     let install = Installation::new();
     let store = owner.directory.id();
     let (_, cancel) = watch::channel(false);
@@ -408,8 +403,7 @@ async fn a_joined_stores_profile_is_written_as_its_registration_applies() {
 /// pass commits the registration and the profile together (§13.2).
 #[tokio::test]
 async fn a_failing_joining_write_stops_the_load_and_the_next_pass_commits_both() {
-    let owner = Owner::new(CloudProvider::S3, false).await;
-    let invite = owner.invite().await;
+    let (owner, invite) = Owner::inviting(CloudProvider::S3).await;
     let install = Installation::joining();
     install.joining_fails.store(true, std::sync::atomic::Ordering::SeqCst);
     let store = owner.directory.id();
@@ -449,8 +443,7 @@ async fn a_failing_joining_write_stops_the_load_and_the_next_pass_commits_both()
 /// §13.3).
 #[tokio::test]
 async fn a_recovery_runs_the_joining_write_with_its_new_circle_and_no_name() {
-    let owner = Owner::new(CloudProvider::S3, false).await;
-    let invite = owner.invite().await;
+    let (owner, invite) = Owner::inviting(CloudProvider::S3).await;
     let install = Installation::joining();
     let store = owner.directory.id();
     let (_, cancel) = watch::channel(false);
@@ -682,8 +675,7 @@ async fn a_waiting_join_that_loses_its_access_ends_as_an_ended_invite() {
             StorageFailure::PermissionDenied
         };
         for point in ["request", "marker", "scan"] {
-            let owner = Owner::new(provider, false).await;
-            let invite = owner.invite().await;
+            let (owner, invite) = Owner::inviting(provider).await;
             let install = Installation::new();
             let code = coven_sync::read_invite_code(invite.shown_code()).unwrap();
             let faults = match point {
@@ -715,8 +707,7 @@ async fn a_waiting_join_that_loses_its_access_ends_as_an_ended_invite() {
 /// failing every call (§13.2).
 #[tokio::test]
 async fn a_sent_join_whose_share_was_revoked_while_closed_ends_when_resumed() {
-    let owner = Owner::new(CloudProvider::Dropbox, false).await;
-    let invite = owner.invite().await;
+    let (owner, invite) = Owner::inviting(CloudProvider::Dropbox).await;
     let install = Installation::new();
     let store = owner.directory.id();
     waiting_join(&owner, &install, &invite).await;
@@ -737,8 +728,7 @@ async fn a_sent_join_whose_share_was_revoked_while_closed_ends_when_resumed() {
 #[tokio::test]
 async fn a_rejected_oauth_sign_in_leaves_a_waiting_join_listed() {
     use coven_storage::test_utils::Faults;
-    let owner = Owner::new(CloudProvider::Dropbox, false).await;
-    let invite = owner.invite().await;
+    let (owner, invite) = Owner::inviting(CloudProvider::Dropbox).await;
     let install = Installation::new();
     let store = owner.directory.id();
     waiting_join(&owner, &install, &invite).await;
@@ -773,8 +763,7 @@ async fn a_rejected_oauth_sign_in_leaves_a_waiting_join_listed() {
 #[tokio::test]
 async fn ana_approving_a_request_whose_join_ended_admits_a_device_she_can_remove() {
     use coven_storage::test_utils::Faults;
-    let owner = Owner::new(CloudProvider::S3, false).await;
-    let invite = owner.invite().await;
+    let (owner, invite) = Owner::inviting(CloudProvider::S3).await;
     let install = Installation::new();
     let faults =
         Faults { fail_next: 1_000, failure: StorageFailure::Authentication, ..Faults::none() };
@@ -804,8 +793,7 @@ async fn ana_approving_a_request_whose_join_ended_admits_a_device_she_can_remove
 #[tokio::test]
 async fn a_joined_member_writes_into_the_circle_her_admission_made_and_a_restored_device_reads_it()
 {
-    let owner = Owner::new(CloudProvider::S3, false).await;
-    let invite = owner.invite().await;
+    let (owner, invite) = Owner::inviting(CloudProvider::S3).await;
     let install = Installation::new();
     let control = JoinControl::new();
     let (_, cancel) = watch::channel(false);
@@ -885,8 +873,7 @@ async fn a_joined_member_writes_into_the_circle_her_admission_made_and_a_restore
 /// that names another circle is a changed join (§13.2).
 #[tokio::test]
 async fn a_resumed_join_keeps_its_circle_and_another_circle_name_is_a_changed_join() {
-    let owner = Owner::new(CloudProvider::S3, false).await;
-    let invite = owner.invite().await;
+    let (owner, invite) = Owner::inviting(CloudProvider::S3).await;
     let install = Installation::new();
     let code = coven_sync::read_invite_code(invite.shown_code()).unwrap();
     let pending =

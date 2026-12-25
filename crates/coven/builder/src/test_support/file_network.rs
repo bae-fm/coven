@@ -27,9 +27,15 @@ pub fn namespaces() -> Vec<Namespace> {
     ]
 }
 
+/// A copy of the one-device network with [`file_schema`] that a test process
+/// makes once.
 pub async fn file_network() -> Network {
-    let (tables, migrations) = file_schema();
-    Network::with_schema(coven_storage::CloudProvider::S3, tables, migrations).await
+    static MADE: MadeNetwork = MadeNetwork::new();
+    let make = || async {
+        let (tables, migrations) = file_schema();
+        (Network::with_schema(CloudProvider::S3, tables, migrations).await, ())
+    };
+    MADE.copy(make).await.0
 }
 
 /// Stage these bytes for row `id`; returns the new file's id.

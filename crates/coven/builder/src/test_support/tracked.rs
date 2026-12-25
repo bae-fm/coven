@@ -39,7 +39,7 @@ impl TrackedStore {
                 .build()
                 .unwrap(),
         );
-        let directory = copy_closed_store(&app).await;
+        let directory = closed_store(&app).await;
         let connector = TrackingConnector::new(storage.clone());
         let handle = tracked_builder(&app, clock.clone(), connector.clone())
             .open(directory.id(), |_| ())

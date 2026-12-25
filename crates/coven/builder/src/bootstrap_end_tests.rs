@@ -9,8 +9,7 @@ use super::*;
 /// after the kept sign-in went finishes on the next try without signing in.
 #[tokio::test]
 async fn a_join_stopped_after_its_sign_in_was_deleted_finishes_without_signing_in() {
-    let owner = Owner::new(CloudProvider::Dropbox, false).await;
-    let invite = owner.invite().await;
+    let (owner, invite) = Owner::inviting(CloudProvider::Dropbox).await;
     let install = Installation::new();
     let store = owner.directory.id();
     waiting_join(&owner, &install, &invite).await;
@@ -43,8 +42,7 @@ async fn a_declined_join_resumed_after_a_failure_at(failing: usize) -> bool {
     // step it stopped at.
     let progress = std::sync::Mutex::new(String::from("setting up"));
     let case = async {
-        let owner = Owner::new(CloudProvider::Dropbox, false).await;
-        let invite = owner.invite().await;
+        let (owner, invite) = Owner::inviting(CloudProvider::Dropbox).await;
         let install = Installation::new();
         let store = owner.directory.id();
         waiting_join(&owner, &install, &invite).await;
@@ -153,8 +151,7 @@ async fn the_ending_makes_no_more_keychain_operations() {
 /// the leftover saved request opens only with the first invite's code.
 #[tokio::test]
 async fn an_ended_join_left_without_its_code_does_not_fail_the_next_invite() {
-    let owner = Owner::new(CloudProvider::S3, false).await;
-    let first = owner.invite().await;
+    let (owner, first) = Owner::inviting(CloudProvider::S3).await;
     let install = Installation::new();
     let store = owner.directory.id();
     waiting_join(&owner, &install, &first).await;
@@ -173,8 +170,7 @@ async fn an_ended_join_left_without_its_code_does_not_fail_the_next_invite() {
 /// code leaves the same.
 #[tokio::test]
 async fn an_unsent_join_left_without_its_code_does_not_fail_the_next_invite() {
-    let owner = Owner::new(CloudProvider::S3, false).await;
-    let first = owner.invite().await;
+    let (owner, first) = Owner::inviting(CloudProvider::S3).await;
     let install = Installation::new();
     let store = owner.directory.id();
     let builder = install.builder(&owner, owner.recipient());
@@ -216,8 +212,7 @@ async fn joins_and_is_approved(owner: &Owner, install: &Installation, invite: &I
 /// open, so it sends the request, and Ana approves it.
 #[tokio::test]
 async fn a_join_that_stopped_before_its_create_sends_the_request_on_resume() {
-    let owner = Owner::new(CloudProvider::S3, false).await;
-    let invite = owner.invite().await;
+    let (owner, invite) = Owner::inviting(CloudProvider::S3).await;
     let install = Installation::joining();
     let store = owner.directory.id();
     waiting_join(&owner, &install, &invite).await;
@@ -241,8 +236,7 @@ async fn a_join_that_stopped_before_its_create_sends_the_request_on_resume() {
 /// once the invite has expired by the device's clock.
 #[tokio::test]
 async fn a_join_that_stopped_before_its_create_sends_nothing_once_the_invite_ended() {
-    let owner = Owner::new(CloudProvider::S3, false).await;
-    let invite = owner.invite().await;
+    let (owner, invite) = Owner::inviting(CloudProvider::S3).await;
     let install = Installation::new();
     let store = owner.directory.id();
     waiting_join(&owner, &install, &invite).await;
@@ -261,8 +255,7 @@ async fn a_join_that_stopped_before_its_create_sends_nothing_once_the_invite_end
 /// keys and saved code. The next open of the store deletes them.
 #[tokio::test]
 async fn opening_a_published_store_deletes_the_joining_keys_and_code_a_stopped_join_left() {
-    let owner = Owner::new(CloudProvider::S3, false).await;
-    let invite = owner.invite().await;
+    let (owner, invite) = Owner::inviting(CloudProvider::S3).await;
     let install = Installation::new();
     let store = owner.directory.id();
     joins_and_is_approved(&owner, &install, &invite).await;
@@ -290,8 +283,7 @@ async fn declined_cancelled_and_expired_requests_finish_without_committing_custo
         .into_iter()
         .flat_map(|provider| ["decline", "cancel", "expiry"].map(|ending| (provider, ending)))
     {
-        let owner = Owner::new(provider, false).await;
-        let invite = owner.invite().await;
+        let (owner, invite) = Owner::inviting(provider).await;
         let install = Installation::new();
         let (_, cancel) = watch::channel(false);
         let control = JoinControl::new();
@@ -373,8 +365,7 @@ async fn declined_cancelled_and_expired_requests_finish_without_committing_custo
 /// cancel knows of the mount only from what the join recorded (§13.2).
 #[tokio::test]
 async fn cancelling_an_unsent_join_unmounts_its_dropbox_folder() {
-    let owner = Owner::new(CloudProvider::Dropbox, false).await;
-    let invite = owner.invite().await;
+    let (owner, invite) = Owner::inviting(CloudProvider::Dropbox).await;
     owner
         .storage
         .set_faults(coven_storage::test_utils::Faults {
@@ -430,8 +421,7 @@ async fn cancelling_an_unsent_join_unmounts_its_dropbox_folder() {
 /// mounted, which counts as done, and removes the join (§13.2).
 #[tokio::test]
 async fn cancelling_after_an_acceptance_that_never_reached_the_provider_succeeds() {
-    let owner = Owner::new(CloudProvider::Dropbox, false).await;
-    let invite = owner.invite().await;
+    let (owner, invite) = Owner::inviting(CloudProvider::Dropbox).await;
     let install = Installation::new();
     let control = JoinControl::new();
     let (_, running) = watch::channel(false);
@@ -479,8 +469,7 @@ async fn cancelling_after_an_acceptance_that_never_reached_the_provider_succeeds
 /// cancel Dan tries again unmounts it and removes the join (§13.2).
 #[tokio::test]
 async fn a_cancel_whose_unmount_failed_succeeds_when_retried() {
-    let owner = Owner::new(CloudProvider::Dropbox, false).await;
-    let invite = owner.invite().await;
+    let (owner, invite) = Owner::inviting(CloudProvider::Dropbox).await;
     owner
         .storage
         .set_faults(coven_storage::test_utils::Faults {

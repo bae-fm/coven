@@ -51,7 +51,8 @@ fn leftovers(replaced: &KeysReplaced) -> Vec<String> {
 
 /// The laptop's store opens as before, with its old device id.
 async fn opens_as_before(network: &Network, replaced: &KeysReplaced, device: DeviceId) {
-    let handle = network.reopen(&replaced.carol).open(replaced.carol.store, |_| ()).await.unwrap();
+    let handle =
+        network.reopen_closed(&replaced.carol).open(replaced.carol.store, |_| ()).await.unwrap();
     assert_eq!(handle.device_id(), device);
     assert_eq!(handle.device_reset().await.unwrap(), None);
     handle.close().await.unwrap();
@@ -97,7 +98,8 @@ async fn restored(
             .public_keys(),
         current.member_keys.public_keys()
     );
-    let handle = network.reopen(&replaced.carol).open(replaced.carol.store, |_| ()).await.unwrap();
+    let handle =
+        network.reopen_closed(&replaced.carol).open(replaced.carol.store, |_| ()).await.unwrap();
     assert_eq!(handle.device_id(), new);
     handle.close().await.unwrap();
     new
@@ -111,12 +113,12 @@ async fn restored(
 /// app adds.
 #[tokio::test]
 async fn a_restore_installs_the_current_pair_in_place_of_the_replaced_installation() {
-    let mut network = Network::new(2).await;
-    let replaced = network.replace_keys_elsewhere().await;
+    let (network, replaced) = Network::with_keys_replaced().await;
     let store = replaced.carol.store;
     let old = held(&replaced.carol.app, store).device.unwrap();
     assert!(held(&replaced.carol.app, store).code.is_some());
-    let handle = restore(network.reopen(&replaced.carol), store, &replaced.code).await.unwrap();
+    let handle =
+        restore(network.reopen_closed(&replaced.carol), store, &replaced.code).await.unwrap();
     let new = restored(&network, &replaced, handle, old).await;
     let mut migrations = crate::tests::migrations();
     migrations.push(Migration::addition(
@@ -127,7 +129,7 @@ async fn a_restore_installs_the_current_pair_in_place_of_the_replaced_installati
     let (_, cancel) = watch::channel(false);
     let statuses = std::cell::RefCell::new(Vec::new());
     let again = network
-        .reopen(&replaced.carol)
+        .reopen_closed(&replaced.carol)
         .migrations(migrations)
         .restore_device(
             store,
@@ -153,12 +155,11 @@ async fn a_restore_installs_the_current_pair_in_place_of_the_replaced_installati
 /// before anything changes.
 #[tokio::test]
 async fn a_stale_code_or_another_stores_code_changes_nothing() {
-    let mut network = Network::new(2).await;
-    let replaced = network.replace_keys_elsewhere().await;
+    let (network, replaced) = Network::with_keys_replaced().await;
     let store = replaced.carol.store;
     let before = held(&replaced.carol.app, store);
     let old = before.device.unwrap();
-    let refused = restore(network.reopen(&replaced.carol), store, &replaced.stale).await;
+    let refused = restore(network.reopen_closed(&replaced.carol), store, &replaced.stale).await;
     assert!(
         matches!(&refused, Err(BootstrapError::Sync(SyncError::MemberKeysReplaced { member, .. })) if *member == replaced.member),
         "{:?}",
@@ -172,7 +173,7 @@ async fn a_stale_code_or_another_stores_code_changes_nothing() {
     .to_text()
     .unwrap();
     assert!(matches!(
-        restore(network.reopen(&replaced.carol), store, &foreign).await,
+        restore(network.reopen_closed(&replaced.carol), store, &foreign).await,
         Err(BootstrapError::Code(CodeError::WrongStore { expected, actual }))
             if expected == store && actual == other
     ));
@@ -187,8 +188,7 @@ async fn a_stale_code_or_another_stores_code_changes_nothing() {
 /// The next call continues with the same fresh device.
 #[tokio::test]
 async fn failures_while_loading_or_swapping_leave_the_old_installation() {
-    let mut network = Network::new(2).await;
-    let replaced = network.replace_keys_elsewhere().await;
+    let (network, replaced) = Network::with_keys_replaced().await;
     let store = replaced.carol.store;
     let before = held(&replaced.carol.app, store);
     let old = before.device.unwrap();
@@ -196,7 +196,7 @@ async fn failures_while_loading_or_swapping_leave_the_old_installation() {
     let (entered, entering) = tokio::sync::oneshot::channel();
     let (resume, resumed) = tokio::sync::oneshot::channel();
     storage.hold_next_read(coven_storage::ObjectPath::floor(store), entered, resumed).await;
-    let builder = network.reopen(&replaced.carol);
+    let builder = network.reopen_closed(&replaced.carol);
     let code = replaced.code.clone();
     let loading = tokio::spawn(async move { restore(builder, store, &code).await.map(drop) });
     entering.await.unwrap();
@@ -206,9 +206,9 @@ async fn failures_while_loading_or_swapping_leave_the_old_installation() {
     storage.set_online(true);
     assert_eq!(held(&replaced.carol.app, store), before);
     opens_as_before(&network, &replaced, old).await;
-    let reader = network.reopen(&replaced.carol).open_read_only(store).await.unwrap();
+    let reader = network.reopen_closed(&replaced.carol).open_read_only(store).await.unwrap();
     assert!(matches!(
-        restore(network.reopen(&replaced.carol), store, &replaced.code).await,
+        restore(network.reopen_closed(&replaced.carol), store, &replaced.code).await,
         Err(BootstrapError::Directory(BootstrapDirectoryError::Lock(StoreLockError::AlreadyOpen(
             _
         ))))
@@ -217,7 +217,8 @@ async fn failures_while_loading_or_swapping_leave_the_old_installation() {
     assert_eq!(held(&replaced.carol.app, store), before);
     assert_eq!(replaced.carol.app.store_dir(&store).unfinished_replacement().unwrap(), None);
     opens_as_before(&network, &replaced, old).await;
-    let handle = restore(network.reopen(&replaced.carol), store, &replaced.code).await.unwrap();
+    let handle =
+        restore(network.reopen_closed(&replaced.carol), store, &replaced.code).await.unwrap();
     restored(&network, &replaced, handle, old).await;
     network.close().await;
 }
@@ -252,8 +253,7 @@ impl Custody<MemberIdentity> for RefusesFirstWrite {
 /// resuming finishes it (§19.3).
 #[tokio::test]
 async fn a_failed_key_commit_leaves_the_swap_for_resuming() {
-    let mut network = Network::new(2).await;
-    let replaced = network.replace_keys_elsewhere().await;
+    let (network, replaced) = Network::with_keys_replaced().await;
     let store = replaced.carol.store;
     let before = held(&replaced.carol.app, store);
     let old = before.device.unwrap();
@@ -262,7 +262,9 @@ async fn a_failed_key_commit_leaves_the_swap_for_resuming() {
         refused: AtomicBool::new(false),
     };
     let failed = restore(
-        network.reopen(&replaced.carol).identity_custody(CustodyChoice::Custom(Arc::new(custody))),
+        network
+            .reopen_closed(&replaced.carol)
+            .identity_custody(CustodyChoice::Custom(Arc::new(custody))),
         store,
         &replaced.code,
     )
@@ -274,7 +276,7 @@ async fn a_failed_key_commit_leaves_the_swap_for_resuming() {
     );
     assert_eq!(held(&replaced.carol.app, store), before);
     assert!(matches!(
-        network.reopen(&replaced.carol).open(store, |_| ()).await,
+        network.reopen_closed(&replaced.carol).open(store, |_| ()).await,
         Err(CovenError::Lock(StoreLockError::ReplacementUnfinished {
             by: ReplacedBy::Restore,
             ..
@@ -288,7 +290,10 @@ async fn a_failed_key_commit_leaves_the_swap_for_resuming() {
 /// Resume Carol's replacement through a builder given nothing of hers.
 async fn resume(network: &Network, replaced: &KeysReplaced) -> Result<CovenHandle, BootstrapError> {
     let (_, cancel) = watch::channel(false);
-    network.reopen(&replaced.carol).resume_replacement(replaced.carol.store, |_| {}, &cancel).await
+    network
+        .reopen_closed(&replaced.carol)
+        .resume_replacement(replaced.carol.store, |_| {}, &cancel)
+        .await
 }
 
 /// Opening the store is refused while Carol's restore is unfinished, naming
@@ -297,11 +302,11 @@ async fn refuses_opens(network: &Network, replaced: &KeysReplaced) {
     let store = replaced.carol.store;
     let unfinished = |error: &StoreLockError| matches!(error, StoreLockError::ReplacementUnfinished { store: named, by: ReplacedBy::Restore } if *named == store);
     assert!(matches!(
-        network.reopen(&replaced.carol).open(store, |_| ()).await,
+        network.reopen_closed(&replaced.carol).open(store, |_| ()).await,
         Err(CovenError::Lock(error)) if unfinished(&error)
     ));
     assert!(matches!(
-        network.reopen(&replaced.carol).open_read_only(store).await,
+        network.reopen_closed(&replaced.carol).open_read_only(store).await,
         Err(ReadOnlyOpenError::Local(CovenError::Lock(error))) if unfinished(&error)
     ));
     assert_eq!(
@@ -317,13 +322,12 @@ async fn refuses_opens(network: &Network, replaced: &KeysReplaced) {
 /// Resuming with nothing from the app finishes it (§13.1, §19.3).
 #[tokio::test]
 async fn a_restore_stopped_after_registering_refuses_opens_and_resumes_from_what_it_kept() {
-    let mut network = Network::new(2).await;
-    let replaced = network.replace_keys_elsewhere().await;
+    let (network, replaced) = Network::with_keys_replaced().await;
     let store = replaced.carol.store;
     let before = held(&replaced.carol.app, store);
     let old = before.device.unwrap();
     let interrupted = restore(
-        network.reopen(&replaced.carol).interrupt_after_registering(),
+        network.reopen_closed(&replaced.carol).interrupt_after_registering(),
         store,
         &replaced.code,
     )
@@ -365,13 +369,12 @@ async fn hold_registration(
 /// (§19.3, §11.6).
 #[tokio::test]
 async fn cancelling_a_restore_in_place_after_it_registers_refuses_and_keeps_it() {
-    let mut network = Network::new(2).await;
-    let replaced = network.replace_keys_elsewhere().await;
+    let (network, replaced) = Network::with_keys_replaced().await;
     let store = replaced.carol.store;
     let old = held(&replaced.carol.app, store).device.unwrap();
     let (started, release) = hold_registration(&network, &replaced).await;
     let (stop, cancel) = watch::channel(false);
-    let builder = network.reopen(&replaced.carol);
+    let builder = network.reopen_closed(&replaced.carol);
     let restoring = builder.restore_device(
         store,
         &replaced.code,
@@ -404,12 +407,11 @@ async fn cancelling_a_restore_in_place_after_it_registers_refuses_and_keeps_it()
 /// and the old copy is the store again (§19.3).
 #[tokio::test]
 async fn a_restore_in_place_whose_registration_is_refused_leaves_the_old_copy() {
-    let mut network = Network::new(2).await;
-    let replaced = network.replace_keys_elsewhere().await;
+    let (network, replaced) = Network::with_keys_replaced().await;
     let store = replaced.carol.store;
     let before = held(&replaced.carol.app, store);
     let (started, release) = hold_registration(&network, &replaced).await;
-    let restoring = restore(network.reopen(&replaced.carol), store, &replaced.code);
+    let restoring = restore(network.reopen_closed(&replaced.carol), store, &replaced.code);
     let ana = &network.devices[0].handle;
     let removing = async {
         started.await.unwrap();
@@ -431,7 +433,7 @@ async fn a_restore_in_place_whose_registration_is_refused_leaves_the_old_copy() 
     // The laptop's custody is as it was, but for Carol's restore code: her
     // removal deletes it as the new device applied it (§14.1).
     assert_eq!(held(&replaced.carol.app, store), Held { code: None, ..before });
-    let handle = network.reopen(&replaced.carol).open(store, |_| ()).await.unwrap();
+    let handle = network.reopen_closed(&replaced.carol).open(store, |_| ()).await.unwrap();
     assert_eq!(handle.device_id(), before.device.unwrap());
     handle.close().await.unwrap();
     network.close().await;
@@ -444,8 +446,7 @@ async fn a_restore_in_place_whose_registration_is_refused_leaves_the_old_copy() 
 /// device the swap recorded.
 #[tokio::test]
 async fn a_restore_interrupted_after_its_swap_is_finished_by_retrying_it() {
-    let mut network = Network::new(2).await;
-    let replaced = network.replace_keys_elsewhere().await;
+    let (network, replaced) = Network::with_keys_replaced().await;
     let store = replaced.carol.store;
     let app = &replaced.carol.app;
     let before = held(&replaced.carol.app, store);
@@ -454,8 +455,12 @@ async fn a_restore_interrupted_after_its_swap_is_finished_by_retrying_it() {
     assert_eq!(listed.len(), 1);
     let name = listed[0].name.clone();
     assert!(matches!(
-        restore(network.reopen(&replaced.carol).interrupt_after_swap(), store, &replaced.code)
-            .await,
+        restore(
+            network.reopen_closed(&replaced.carol).interrupt_after_swap(),
+            store,
+            &replaced.code
+        )
+        .await,
         Err(BootstrapError::Cancelled)
     ));
     let directory = app.store_dir(&store);
@@ -464,11 +469,11 @@ async fn a_restore_interrupted_after_its_swap_is_finished_by_retrying_it() {
     assert_eq!(decided.by, ReplacedBy::Restore);
     let unfinished = |error: &StoreLockError| matches!(error, StoreLockError::ReplacementUnfinished { store: named, by: ReplacedBy::Restore } if *named == store);
     assert!(matches!(
-        network.reopen(&replaced.carol).open(store, |_| ()).await,
+        network.reopen_closed(&replaced.carol).open(store, |_| ()).await,
         Err(CovenError::Lock(error)) if unfinished(&error)
     ));
     assert!(matches!(
-        network.reopen(&replaced.carol).open_read_only(store).await,
+        network.reopen_closed(&replaced.carol).open_read_only(store).await,
         Err(ReadOnlyOpenError::Local(CovenError::Lock(error))) if unfinished(&error)
     ));
     assert_eq!(
@@ -483,7 +488,7 @@ async fn a_restore_interrupted_after_its_swap_is_finished_by_retrying_it() {
     // A reset would load under the replaced pair and keep the old copy.
     let files = files_under(&store_path(&replaced));
     let refused =
-        network.reopen(&replaced.carol).reset_device(store, "Carol's laptop", |_| ()).await;
+        network.reopen_closed(&replaced.carol).reset_device(store, "Carol's laptop", |_| ()).await;
     assert!(
         matches!(&refused, Err(BootstrapError::Directory(BootstrapDirectoryError::Lock(error))) if unfinished(error)),
         "{:?}",
@@ -491,7 +496,8 @@ async fn a_restore_interrupted_after_its_swap_is_finished_by_retrying_it() {
     );
     assert_eq!(files_under(&store_path(&replaced)), files);
     assert_eq!(held(&replaced.carol.app, store), before);
-    let handle = restore(network.reopen(&replaced.carol), store, &replaced.code).await.unwrap();
+    let handle =
+        restore(network.reopen_closed(&replaced.carol), store, &replaced.code).await.unwrap();
     assert_eq!(restored(&network, &replaced, handle, old).await, decided.reset.new_device);
     assert_eq!(app.readable_stores().await[0].unfinished, None);
     network.close().await;
@@ -504,11 +510,10 @@ async fn a_restore_interrupted_after_its_swap_is_finished_by_retrying_it() {
 #[tokio::test]
 async fn discarding_a_store_waiting_for_its_restore_keeps_the_persons_entries() {
     for after_swap in [false, true] {
-        let mut network = Network::new(2).await;
-        let replaced = network.replace_keys_elsewhere().await;
+        let (network, replaced) = Network::with_keys_replaced().await;
         let store = replaced.carol.store;
         let app = &replaced.carol.app;
-        let builder = network.reopen(&replaced.carol);
+        let builder = network.reopen_closed(&replaced.carol);
         let builder = if after_swap {
             builder.interrupt_after_swap()
         } else {
@@ -534,7 +539,7 @@ async fn discarding_a_store_waiting_for_its_restore_keeps_the_persons_entries() 
 
         let (_, cancel) = watch::channel(false);
         let handle = restore_from_code(
-            network.reopen(&replaced.carol),
+            network.reopen_closed(&replaced.carol),
             &replaced.code,
             Some(carol_key()),
             "Carol's laptop",
@@ -584,11 +589,10 @@ async fn theme(handle: &CovenHandle) -> Option<String> {
 /// the theme over with the new device (§13.1).
 #[tokio::test]
 async fn a_restore_carries_device_local_rows_its_step_writes() {
-    let mut network = Network::new(2).await;
-    let replaced = network.replace_keys_elsewhere().await;
+    let (network, replaced) = Network::with_keys_replaced().await;
     let store = replaced.carol.store;
     let old = held(&replaced.carol.app, store).device.unwrap();
-    let laptop = || network.reopen(&replaced.carol).migrations(with_preferences());
+    let laptop = || network.reopen_closed(&replaced.carol).migrations(with_preferences());
     let handle = laptop().open(store, |_| ()).await.unwrap();
     handle
         .write_bulk(|sql| {
@@ -651,10 +655,9 @@ async fn a_restore_carries_device_local_rows_its_step_writes() {
 /// and the theme the first call's step wrote is there (§13.1).
 #[tokio::test]
 async fn a_restore_finished_after_its_swap_keeps_the_rows_its_step_wrote() {
-    let mut network = Network::new(2).await;
-    let replaced = network.replace_keys_elsewhere().await;
+    let (network, replaced) = Network::with_keys_replaced().await;
     let store = replaced.carol.store;
-    let laptop = || network.reopen(&replaced.carol).migrations(with_preferences());
+    let laptop = || network.reopen_closed(&replaced.carol).migrations(with_preferences());
     let (_, cancel) = watch::channel(false);
     let interrupted = laptop()
         .interrupt_after_swap()
@@ -696,13 +699,12 @@ async fn a_restore_finished_after_its_swap_keeps_the_rows_its_step_wrote() {
 /// needs to move the directory.
 #[tokio::test]
 async fn discarding_a_store_whose_dropped_restore_is_loading_waits_for_its_files_to_close() {
-    let mut network = Network::new(2).await;
-    let replaced = network.replace_keys_elsewhere().await;
+    let (network, replaced) = Network::with_keys_replaced().await;
     let store = replaced.carol.store;
     let app = &replaced.carol.app;
     let (registering, release) = hold_registration(&network, &replaced).await;
     tokio::select! {
-        result = restore(network.reopen(&replaced.carol), store, &replaced.code) => {
+        result = restore(network.reopen_closed(&replaced.carol), store, &replaced.code) => {
             panic!("the restore finished before it was dropped: {:?}", result.err());
         }
         _ = registering => {}
@@ -725,12 +727,11 @@ async fn discarding_a_store_whose_dropped_restore_is_loading_waits_for_its_files
 /// leave a file of the store open, which Windows needs to move the directory.
 #[tokio::test]
 async fn discarding_an_unfinished_restore_after_refused_opens_finds_no_file_open() {
-    let mut network = Network::new(2).await;
-    let replaced = network.replace_keys_elsewhere().await;
+    let (network, replaced) = Network::with_keys_replaced().await;
     let store = replaced.carol.store;
     let app = &replaced.carol.app;
     let interrupted = restore(
-        network.reopen(&replaced.carol).interrupt_after_registering(),
+        network.reopen_closed(&replaced.carol).interrupt_after_registering(),
         store,
         &replaced.code,
     )
@@ -751,12 +752,11 @@ async fn discarding_an_unfinished_restore_after_refused_opens_finds_no_file_open
 /// file of the store open, which Windows needs to move the directory.
 #[tokio::test]
 async fn discarding_a_store_dropped_at_its_restore_record_finds_no_file_open() {
-    let mut network = Network::new(2).await;
-    let replaced = network.replace_keys_elsewhere().await;
+    let (network, replaced) = Network::with_keys_replaced().await;
     let store = replaced.carol.store;
     let app = &replaced.carol.app;
     {
-        let restoring = restore(network.reopen(&replaced.carol), store, &replaced.code);
+        let restoring = restore(network.reopen_closed(&replaced.carol), store, &replaced.code);
         tokio::pin!(restoring);
         loop {
             tokio::select! {
