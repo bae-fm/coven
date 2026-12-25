@@ -12,11 +12,8 @@ use coven_sync_sequence::test_support::{pin, pins};
 #[tokio::test]
 async fn a_stuck_reader_finds_a_late_circle_copy_and_reads_on() {
     let group = OperationsGroup::new();
-    let ana = group.device(1).await;
-    let ben = group.device(2).await;
+    let (ana, ben) = group.admitted().await;
     let carol = group.device(3).await;
-    group.create(&ana).await;
-    group.admit(&ana, &ben).await;
     group.admit(&ana, &carol).await;
     let gifts = carol.operations.create_circle(&carol.ids, "Gifts").await.unwrap();
     carol
@@ -94,10 +91,7 @@ async fn a_stuck_reader_finds_a_late_circle_copy_and_reads_on() {
 #[tokio::test]
 async fn a_device_without_the_key_owes_nothing() {
     let group = OperationsGroup::new();
-    let ana = group.device(1).await;
-    let ben = group.device(2).await;
-    group.create(&ana).await;
-    group.admit(&ana, &ben).await;
+    let (ana, ben) = group.admitted().await;
     ben.operations.create_circle(&ben.ids, "Ben's").await.unwrap();
     ana.operations.pass().await.unwrap();
     let keys = coven_format::test_utils::keys_from_seed(12).public_keys();
@@ -190,10 +184,7 @@ fn an_admission_over_a_slots_size_is_refused_with_its_own_rejection() {
 #[tokio::test]
 async fn a_member_replacing_their_keys_copies_their_admitted_circles_key_to_the_new_pair() {
     let group = OperationsGroup::new();
-    let ana = group.device(1).await;
-    let ben = group.device(2).await;
-    group.create(&ana).await;
-    group.admit(&ana, &ben).await;
+    let (ana, ben) = group.admitted().await;
     let member = ben.identity.member();
     let state = ben.database.store_state().await.unwrap();
     let (circle, _) =

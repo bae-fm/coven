@@ -13,7 +13,9 @@ use coven_storage::test_utils::MemoryStorage;
 use coven_sync_base::operation_outcome::SettledByPass;
 use coven_sync_base::{SequenceStatus, SyncError};
 use coven_sync_history::Session;
-use coven_sync_sequence::test_support::{GroupState, SequenceDevice, SequenceGroup};
+use coven_sync_sequence::test_support::{
+    CopiedInstallation, GroupState, MadeStores, SequenceDevice, SequenceGroup,
+};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
 impl Operations {
@@ -119,7 +121,9 @@ impl OperationsGroup {
         Self::on(MemoryStorage::builder().provider(coven_storage::CloudProvider::Dropbox))
     }
 
-    fn on(storage: coven_storage::test_utils::MemoryStorageBuilder) -> Self {
+    /// A group whose installations reach the deterministic provider
+    /// `storage` builds, on the group's clock.
+    pub fn on(storage: coven_storage::test_utils::MemoryStorageBuilder) -> Self {
         Self {
             base: SequenceGroup::on(storage),
             version: 1.into(),
@@ -225,6 +229,45 @@ impl OperationsGroup {
             self.base.attach_with_clock(temp, identity, ring, storage, database, clock).await;
         let operations = operations(&inner.dependencies, inner.sequence.clone());
         OperationsDevice { inner, operations }
+    }
+
+    /// Ana's installation in this new group, after she made the store
+    /// ([`Self::create`]): a copy of the one this test process made.
+    pub async fn created(&self) -> OperationsDevice {
+        static CREATED: MadeStores = MadeStores::new();
+        let ([ana], ()) = CREATED
+            .copy_into(self, |storage| async move {
+                let group = Self::on(storage);
+                let ana = group.device(1).await;
+                group.create(&ana).await;
+                group.made([&ana], ()).await
+            })
+            .await;
+        self.open_copy(ana).await
+    }
+
+    /// Ana's and Ben's installations in this new group, after she made the
+    /// store and admitted him ([`Self::admit`]): copies of the ones this test
+    /// process made.
+    pub async fn admitted(&self) -> (OperationsDevice, OperationsDevice) {
+        static ADMITTED: MadeStores = MadeStores::new();
+        let ([ana, ben], ()) = ADMITTED
+            .copy_into(self, |storage| async move {
+                let group = Self::on(storage);
+                let (ana, ben) = (group.device(1).await, group.device(2).await);
+                group.create(&ana).await;
+                group.admit(&ana, &ben).await;
+                group.made([&ana, &ben], ()).await
+            })
+            .await;
+        (self.open_copy(ana).await, self.open_copy(ben).await)
+    }
+
+    /// Open an installation of this group's copy of a made store, at the
+    /// group's schema version.
+    pub async fn open_copy(&self, copied: CopiedInstallation) -> OperationsDevice {
+        let CopiedInstallation { temp, identity, ring } = copied;
+        self.open_with(temp, identity, Some(ring), self.storage.for_device()).await
     }
 
     /// Ana makes the store: she decides slot 1, claims the storage's location,

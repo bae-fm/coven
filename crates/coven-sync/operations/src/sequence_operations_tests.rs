@@ -52,11 +52,8 @@ async fn the_provider_owner_cannot_be_removed_or_claim_a_removal() {
 #[tokio::test]
 async fn abandoned_preparation_deletion_preserves_reader_progress() {
     let group = OperationsGroup::new();
-    let ana = group.device(1).await;
-    let ben = group.device(2).await;
+    let (ana, ben) = group.admitted().await;
     let carol = group.device(3).await;
-    group.create(&ana).await;
-    group.admit(&ana, &ben).await;
     group.admit(&ana, &carol).await;
     ben.operations.pass().await.unwrap();
     let before = carol.database().applied_slot().await.unwrap();
@@ -139,11 +136,8 @@ async fn abandoned_preparation_deletion_preserves_reader_progress() {
 #[tokio::test]
 async fn replaced_and_removed_s3_keys_leave_no_work_behind() {
     let group = OperationsGroup::new();
-    let ana = group.device(1).await;
-    let ben = group.device(2).await;
+    let (ana, ben) = group.admitted().await;
     let carol = group.device(3).await;
-    group.create(&ana).await;
-    group.admit(&ana, &ben).await;
     group.admit(&ana, &carol).await;
     ana.operations
         .administer(StoreChange::SetAccess {
@@ -169,8 +163,7 @@ async fn replaced_and_removed_s3_keys_leave_no_work_behind() {
 #[tokio::test]
 async fn creating_a_circle_does_not_require_a_snapshot_of_nonexistent_history() {
     let group = OperationsGroup::new();
-    let ana = group.device(1).await;
-    group.create(&ana).await;
+    let ana = group.created().await;
     let circle = coven_foundation::id_source::CircleId(group.ids.new_id());
     let key = coven_crypto::CircleKey::from_bytes(circle, KeyId(group.ids.new_id()), [9; 32]);
     let mut ring = ana.keys.read().unwrap().unwrap();
@@ -206,10 +199,7 @@ fn stopped(stop: DeviceStop) -> Option<ChangeOutcome> {
 /// admission.
 async fn household() -> (OperationsGroup, OperationsDevice, OperationsDevice) {
     let group = OperationsGroup::new();
-    let ana = group.device(1).await;
-    let ben = group.device(2).await;
-    group.create(&ana).await;
-    group.admit(&ana, &ben).await;
+    let (ana, ben) = group.admitted().await;
     ben.operations.pass().await.unwrap();
     (group, ana, ben)
 }
@@ -283,10 +273,7 @@ async fn a_device_whose_member_keys_were_replaced_ends_its_operations() {
 #[tokio::test]
 async fn a_failed_undo_keeps_both_causes_in_the_journal_and_retries() {
     let group = OperationsGroup::new();
-    let ana = group.device(1).await;
-    let ben = group.device(2).await;
-    group.create(&ana).await;
-    group.admit(&ana, &ben).await;
+    let (ana, ben) = group.admitted().await;
     ben.operations.pass().await.unwrap();
     let (upload_started, upload_observed) = tokio::sync::oneshot::channel();
     let (upload_resume, upload_held) = tokio::sync::oneshot::channel();
@@ -363,10 +350,7 @@ async fn a_failed_undo_keeps_both_causes_in_the_journal_and_retries() {
 #[tokio::test]
 async fn a_preparation_covered_by_a_later_announcement_is_recaptured() {
     let group = OperationsGroup::new();
-    let ana = group.device(1).await;
-    let ben = group.device(2).await;
-    group.create(&ana).await;
-    group.admit(&ana, &ben).await;
+    let (ana, ben) = group.admitted().await;
     ben.operations.pass().await.unwrap();
     let prepared = ana.database().applied_slot().await.unwrap();
     let activation = ObjectPath::slot(group.store, (prepared + 2).try_into().unwrap());
@@ -411,10 +395,7 @@ async fn a_preparation_covered_by_a_later_announcement_is_recaptured() {
 #[tokio::test]
 async fn asking_again_for_a_reset_runs_the_journaled_one() {
     let group = OperationsGroup::new();
-    let ana = group.device(1).await;
-    let ben = group.device(2).await;
-    group.create(&ana).await;
-    group.admit(&ana, &ben).await;
+    let (ana, ben) = group.admitted().await;
     ben.operations.pass().await.unwrap();
     let boundaries = ana.history.lock().await.history().boundaries.len();
     let prepared = ana.database().applied_slot().await.unwrap();
@@ -444,10 +425,7 @@ async fn asking_again_for_a_reset_runs_the_journaled_one() {
 #[tokio::test]
 async fn writes_after_a_breaking_migration_wait_in_the_queue_until_the_raise_lands() {
     let group = OperationsGroup::new();
-    let ana = group.device(1).await;
-    let ben = group.device(2).await;
-    group.create(&ana).await;
-    group.admit(&ana, &ben).await;
+    let (ana, ben) = group.admitted().await;
     insert(ana.database(), "before", "old version").await;
     ana.operations.pass().await.unwrap();
     ben.operations.pass().await.unwrap();
@@ -483,10 +461,7 @@ async fn writes_after_a_breaking_migration_wait_in_the_queue_until_the_raise_lan
 #[tokio::test]
 async fn a_raise_whose_version_is_already_established_is_satisfied() {
     let group = OperationsGroup::new();
-    let ana = group.device(1).await;
-    let ben = group.device(2).await;
-    group.create(&ana).await;
-    group.admit(&ana, &ben).await;
+    let (ana, ben) = group.admitted().await;
     insert(ana.database(), "a", "before the raise").await;
     ana.operations.pass().await.unwrap();
     ben.operations.pass().await.unwrap();
@@ -526,10 +501,7 @@ async fn a_raise_whose_version_is_already_established_is_satisfied() {
 #[tokio::test]
 async fn a_losing_raise_deletes_its_announced_body_and_publishes_no_entry() {
     let group = OperationsGroup::new();
-    let ana = group.device(1).await;
-    let ben = group.device(2).await;
-    group.create(&ana).await;
-    group.admit(&ana, &ben).await;
+    let (ana, ben) = group.admitted().await;
     insert(ana.database(), "a", "before the raise").await;
     ana.operations.pass().await.unwrap();
     ben.operations.pass().await.unwrap();

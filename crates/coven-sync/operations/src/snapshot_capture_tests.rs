@@ -12,8 +12,7 @@ use coven_storage::{test_utils::Faults, ObjectPath, StorageFailure};
 #[tokio::test]
 async fn a_captured_snapshot_counts_until_its_operation_deletes_it() {
     let group = OperationsGroup::new();
-    let ana = group.device(1).await;
-    group.create(&ana).await;
+    let ana = group.created().await;
     assert_eq!(captured_bytes(ana.database()).await, 0);
     let next = ana.database().applied_slot().await.unwrap() + 1;
     let announcement = ObjectPath::slot(group.store, next.try_into().unwrap());
