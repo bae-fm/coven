@@ -26,8 +26,7 @@ async fn floors_above_the_request_limit_create_and_replace_atomically() {
         .transfer_limits(256, 128)
         .build()
         .unwrap();
-    let ana = group.device(1).await;
-    group.create(&ana).await;
+    let ana = group.created().await;
     let floor_path = ObjectPath::floor(group.store);
     let mut previous = None;
     let mut written = Vec::new();
@@ -80,8 +79,7 @@ async fn a_floor_body_whose_path_holds_another_copys_bytes_takes_the_next_number
         .transfer_limits(256, 128)
         .build()
         .unwrap();
-    let ana = group.device(1).await;
-    group.create(&ana).await;
+    let ana = group.created().await;
     ana.operations.snapshot(coven_merge::Audience::Store).await.unwrap();
     ana.retention.pass().await.unwrap();
     // The pass that plans the next floor loses its first part, and its journal
@@ -134,8 +132,7 @@ async fn an_interrupted_floor_write_that_moves_only_the_names_publishes_on_retry
         .transfer_limits(256, 128)
         .build()
         .unwrap();
-    let ana = group.device(1).await;
-    group.create(&ana).await;
+    let ana = group.created().await;
     let path = ObjectPath::floor(group.store);
     ana.operations.snapshot(coven_merge::Audience::Store).await.unwrap();
     ana.retention.pass().await.unwrap();
@@ -190,8 +187,7 @@ async fn an_interrupted_floor_upload_keeps_its_journal_across_reopening(
         .transfer_limits(256, 128)
         .build()
         .unwrap();
-    let ana = group.device(1).await;
-    group.create(&ana).await;
+    let ana = group.created().await;
     if replacement {
         ana.operations.snapshot(coven_merge::Audience::Store).await.unwrap();
         group.clock.set(
@@ -284,8 +280,7 @@ async fn a_failed_body_deletion_keeps_the_record_and_prevents_deletion() {
         .transfer_limits(256, 128)
         .build()
         .unwrap();
-    let ana = group.device(1).await;
-    group.create(&ana).await;
+    let ana = group.created().await;
     ana.operations.snapshot(coven_merge::Audience::Store).await.unwrap();
     group
         .clock
@@ -343,8 +338,7 @@ async fn a_captured_floor_body_counts_until_its_write_deletes_it() {
         .transfer_limits(256, 128)
         .build()
         .unwrap();
-    let ana = group.device(1).await;
-    group.create(&ana).await;
+    let ana = group.created().await;
     ana.operations.snapshot(coven_merge::Audience::Store).await.unwrap();
     ana.retention.pass().await.unwrap();
     ana.operations.snapshot(coven_merge::Audience::Store).await.unwrap();

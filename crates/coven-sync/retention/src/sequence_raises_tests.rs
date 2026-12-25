@@ -3,15 +3,12 @@
 
 use crate::test_support::*;
 use coven_database::{DbError, Replacement, StoreDatabase};
+use coven_foundation::id_source::CircleId;
 use coven_merge::Audience;
-use coven_sync_operations::test_support::private_circle;
+use coven_sync_operations::test_support::{private_circle, OperationsGroup};
+use coven_sync_sequence::test_support::MadeStores;
 
-async fn deed(
-    db: &StoreDatabase,
-    id: &'static str,
-    circle: coven_foundation::id_source::CircleId,
-    title: &'static str,
-) {
+async fn deed(db: &StoreDatabase, id: &'static str, circle: CircleId, title: &'static str) {
     db.write(move |sql| {
         sql.execute("INSERT INTO deeds VALUES(?1,?2,?3)", (id, circle.to_string(), title))?;
         Ok(())
@@ -29,6 +26,28 @@ async fn deeds(db: &StoreDatabase) -> Vec<(String, String)> {
     .unwrap()
 }
 
+/// Ana's circle Garden, which Ben, an admin, isn't in, on the old app, and
+/// Ben's installation opened by an app with a breaking migration to version 2:
+/// a copy of the store this test process made.
+async fn garden_before_ben() -> (RetentionGroup, RetentionDevice, RetentionDevice, CircleId) {
+    static GARDEN: MadeStores<CircleId> = MadeStores::new();
+    let group = RetentionGroup::new();
+    group.journal_raises();
+    let ([ana, ben], garden) = GARDEN
+        .copy_into(&group, |storage| async move {
+            let group = RetentionGroup { base: OperationsGroup::on(storage) };
+            let (ana, ben) = group.admitted().await;
+            let garden = ana.operations.create_circle(&ana.ids, "Garden").await.unwrap();
+            ben.retention.pass().await.unwrap();
+            group.made([&ana, &ben], garden).await
+        })
+        .await;
+    let ana = group.open_copy(ana).await;
+    group.version.store(2, std::sync::atomic::Ordering::SeqCst);
+    let ben = group.open_copy(ben).await;
+    (group, ana, ben, garden)
+}
+
 /// Ana's phone prepares Garden on the old app, so its creation entry records
 /// base 0, and her app updates with a breaking migration before the entry
 /// applies. Her migration raised only what she read then, the store, and that
@@ -38,14 +57,11 @@ async fn deeds(db: &StoreDatabase) -> Vec<(String, String)> {
 /// (§15.5, §18.3).
 #[tokio::test]
 async fn a_circle_its_maker_migrated_before_creating_is_raised_by_the_maker() {
-    use coven_foundation::id_source::{CircleId, IdSource, KeyId};
+    use coven_foundation::id_source::{IdSource, KeyId};
     use coven_sync_operations::Request;
     let group = RetentionGroup::new();
     group.journal_raises();
-    let ana = group.device(1).await;
-    let ben = group.device(2).await;
-    group.create(&ana).await;
-    group.admit(&ana, &ben).await;
+    let (ana, ben) = group.admitted().await;
     group.version.store(2, std::sync::atomic::Ordering::SeqCst);
     let ana = group.reopen(ana).await;
     ana.retention.pass().await.unwrap();
@@ -98,16 +114,7 @@ async fn a_circle_its_maker_migrated_before_creating_is_raised_by_the_maker() {
 /// and his Garden snapshots count from then on (§15.7, §18.3).
 #[tokio::test]
 async fn a_circle_joined_after_migrating_is_raised_by_a_member_who_held_it() {
-    let group = RetentionGroup::new();
-    group.journal_raises();
-    let ana = group.device(1).await;
-    let ben = group.device(2).await;
-    group.create(&ana).await;
-    group.admit(&ana, &ben).await;
-    let garden = ana.operations.create_circle(&ana.ids, "Garden").await.unwrap();
-    ben.retention.pass().await.unwrap();
-    group.version.store(2, std::sync::atomic::Ordering::SeqCst);
-    let ben = group.reopen(ben).await;
+    let (group, ana, ben, garden) = garden_before_ben().await;
     ana.operations
         .administer(coven_format::admin::StoreChange::AddCircleMember {
             circle: garden,
@@ -157,16 +164,7 @@ async fn a_circle_joined_after_migrating_is_raised_by_a_member_who_held_it() {
 #[tokio::test]
 async fn a_raise_started_before_its_circle_is_deleted_claims_nothing() {
     use coven_storage::test_utils::Faults;
-    let group = RetentionGroup::new();
-    group.journal_raises();
-    let ana = group.device(1).await;
-    let ben = group.device(2).await;
-    group.create(&ana).await;
-    group.admit(&ana, &ben).await;
-    let garden = ana.operations.create_circle(&ana.ids, "Garden").await.unwrap();
-    ben.retention.pass().await.unwrap();
-    group.version.store(2, std::sync::atomic::Ordering::SeqCst);
-    let ben = group.reopen(ben).await;
+    let (group, ana, ben, garden) = garden_before_ben().await;
     ana.operations
         .administer(coven_format::admin::StoreChange::AddCircleMember {
             circle: garden,
@@ -247,8 +245,7 @@ async fn an_addition_moves_a_raise_journaled_before_its_snapshot() {
     use coven_sync_operations::SnapshotRequest;
     let group = RetentionGroup::new();
     group.journal_raises();
-    let ana = group.device(1).await;
-    group.create(&ana).await;
+    let ana = group.created().await;
     group.version.store(2, std::sync::atomic::Ordering::SeqCst);
     let ana = group.reopen(ana).await;
     ana.operations
@@ -294,10 +291,7 @@ async fn a_raise_resumed_at_its_snapshot_after_a_pass_applied_more_publishes() {
     use coven_sync_operations::SnapshotRequest;
     let group = RetentionGroup::new();
     group.journal_raises();
-    let ana = group.device(1).await;
-    let ben = group.device(2).await;
-    group.create(&ana).await;
-    group.admit(&ana, &ben).await;
+    let (ana, ben) = group.admitted().await;
     group.version.store(2, std::sync::atomic::Ordering::SeqCst);
     let ana = group.reopen(ana).await;
     let raise = ana
@@ -349,16 +343,7 @@ async fn a_raise_resumed_at_its_snapshot_after_a_pass_applied_more_publishes() {
 async fn a_circle_readable_below_the_devices_version_waits_for_its_rebuild_while_the_pass_goes_on()
 {
     use coven_merge::Audience;
-    let group = RetentionGroup::new();
-    group.journal_raises();
-    let ana = group.device(1).await;
-    let ben = group.device(2).await;
-    group.create(&ana).await;
-    group.admit(&ana, &ben).await;
-    let garden = ana.operations.create_circle(&ana.ids, "Garden").await.unwrap();
-    ben.retention.pass().await.unwrap();
-    group.version.store(2, std::sync::atomic::Ordering::SeqCst);
-    let ben = group.reopen(ben).await;
+    let (_group, ana, ben, garden) = garden_before_ben().await;
     pin(ana.database(), "00000000-0000-4000-8000-000000000001", garden, "before").await;
     ana.operations
         .administer(coven_format::admin::StoreChange::AddCircleMember {
@@ -437,16 +422,7 @@ async fn a_circle_readable_below_the_devices_version_waits_for_its_rebuild_while
 #[tokio::test]
 async fn a_circle_joined_after_migrating_is_rebuilt_and_raised_by_the_member_who_joined() {
     use coven_merge::Audience;
-    let group = RetentionGroup::new();
-    group.journal_raises();
-    let ana = group.device(1).await;
-    let ben = group.device(2).await;
-    group.create(&ana).await;
-    group.admit(&ana, &ben).await;
-    let garden = ana.operations.create_circle(&ana.ids, "Garden").await.unwrap();
-    ben.retention.pass().await.unwrap();
-    group.version.store(2, std::sync::atomic::Ordering::SeqCst);
-    let ben = group.reopen(ben).await;
+    let (group, ana, ben, garden) = garden_before_ben().await;
     let before = "00000000-0000-4000-8000-000000000001";
     let after = "00000000-0000-4000-8000-000000000002";
     pin(ana.database(), before, garden, "before").await;
@@ -549,16 +525,7 @@ async fn a_rebuilt_circle_carries_the_evidence_of_another_members_owned_rows() {
 #[tokio::test]
 async fn a_write_into_a_circle_awaiting_its_rebuild_is_refused_until_a_raise_of_the_circle_loads() {
     use coven_merge::Audience;
-    let group = RetentionGroup::new();
-    group.journal_raises();
-    let ana = group.device(1).await;
-    let ben = group.device(2).await;
-    group.create(&ana).await;
-    group.admit(&ana, &ben).await;
-    let garden = ana.operations.create_circle(&ana.ids, "Garden").await.unwrap();
-    ben.retention.pass().await.unwrap();
-    group.version.store(2, std::sync::atomic::Ordering::SeqCst);
-    let ben = group.reopen(ben).await;
+    let (group, ana, ben, garden) = garden_before_ben().await;
     ana.operations
         .administer(coven_format::admin::StoreChange::AddCircleMember {
             circle: garden,
@@ -608,16 +575,7 @@ async fn a_write_into_a_circle_awaiting_its_rebuild_is_refused_until_a_raise_of_
 #[tokio::test]
 async fn a_circle_deleted_while_it_awaits_its_rebuild_waits_no_more() {
     use coven_merge::Audience;
-    let group = RetentionGroup::new();
-    group.journal_raises();
-    let ana = group.device(1).await;
-    let ben = group.device(2).await;
-    group.create(&ana).await;
-    group.admit(&ana, &ben).await;
-    let garden = ana.operations.create_circle(&ana.ids, "Garden").await.unwrap();
-    ben.retention.pass().await.unwrap();
-    group.version.store(2, std::sync::atomic::Ordering::SeqCst);
-    let ben = group.reopen(ben).await;
+    let (_group, ana, ben, garden) = garden_before_ben().await;
     ana.operations
         .administer(coven_format::admin::StoreChange::AddCircleMember {
             circle: garden,
@@ -676,16 +634,7 @@ async fn a_circle_deleted_while_it_awaits_its_rebuild_waits_no_more() {
 #[tokio::test]
 async fn a_second_breaking_migration_points_a_waiting_rebuild_at_its_marker() {
     use coven_merge::Audience;
-    let group = RetentionGroup::new();
-    group.journal_raises();
-    let ana = group.device(1).await;
-    let ben = group.device(2).await;
-    group.create(&ana).await;
-    group.admit(&ana, &ben).await;
-    let garden = ana.operations.create_circle(&ana.ids, "Garden").await.unwrap();
-    ben.retention.pass().await.unwrap();
-    group.version.store(2, std::sync::atomic::Ordering::SeqCst);
-    let ben = group.reopen(ben).await;
+    let (group, ana, ben, garden) = garden_before_ben().await;
     ana.operations
         .administer(coven_format::admin::StoreChange::AddCircleMember {
             circle: garden,
@@ -719,16 +668,7 @@ async fn a_second_breaking_migration_points_a_waiting_rebuild_at_its_marker() {
 #[tokio::test]
 async fn a_second_breaking_migration_does_not_capture_a_circle_awaiting_its_rebuild() {
     use coven_merge::Audience;
-    let group = RetentionGroup::new();
-    group.journal_raises();
-    let ana = group.device(1).await;
-    let ben = group.device(2).await;
-    group.create(&ana).await;
-    group.admit(&ana, &ben).await;
-    let garden = ana.operations.create_circle(&ana.ids, "Garden").await.unwrap();
-    ben.retention.pass().await.unwrap();
-    group.version.store(2, std::sync::atomic::Ordering::SeqCst);
-    let ben = group.reopen(ben).await;
+    let (group, ana, ben, garden) = garden_before_ben().await;
     ana.operations
         .administer(coven_format::admin::StoreChange::AddCircleMember {
             circle: garden,

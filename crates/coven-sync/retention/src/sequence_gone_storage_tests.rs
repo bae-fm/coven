@@ -20,11 +20,9 @@ fn photo(group: &RetentionGroup, device: &RetentionDevice, number: u128) -> Obje
 #[tokio::test]
 async fn the_device_that_deletes_a_gone_devices_files_ends_its_uploads() {
     let group = RetentionGroup::new();
-    let phone = group.device(1).await;
-    let ben = group.device(2).await;
-    group.create(&phone).await;
-    group.admit(&phone, &ben).await;
+    let (phone, ben) = group.admitted().await;
     let laptop = group.laptop(&phone).await;
+    phone.retention.pass().await.unwrap();
     phone.storage.started_upload(&photo(&group, &phone, 1)).await.unwrap();
     laptop.storage.started_upload(&photo(&group, &laptop, 2)).await.unwrap();
     laptop.operations.administer(StoreChange::RemoveDevice { device: phone.device }).await.unwrap();
@@ -46,8 +44,7 @@ async fn the_device_that_deletes_a_gone_devices_files_ends_its_uploads() {
 #[tokio::test]
 async fn a_gone_devices_floor_bodies_the_floor_does_not_name_go() {
     let group = RetentionGroup::new();
-    let phone = group.device(1).await;
-    group.create(&phone).await;
+    let phone = group.created().await;
     let laptop = group.laptop(&phone).await;
     let unnamed =
         ObjectPath::floor_body(group.store, phone.device, std::num::NonZeroU64::new(77).unwrap());
@@ -69,9 +66,9 @@ async fn a_gone_devices_floor_bodies_the_floor_does_not_name_go() {
 #[tokio::test]
 async fn the_apps_cleanup_ends_what_a_gone_device_left_since() {
     let group = RetentionGroup::new();
-    let phone = group.device(1).await;
-    group.create(&phone).await;
+    let phone = group.created().await;
     let laptop = group.laptop(&phone).await;
+    phone.retention.pass().await.unwrap();
     laptop.operations.administer(StoreChange::RemoveDevice { device: phone.device }).await.unwrap();
     laptop.retention.pass().await.unwrap();
     let late = photo(&group, &phone, 3);
@@ -103,8 +100,7 @@ async fn the_apps_cleanup_ends_what_a_gone_device_left_since() {
 #[tokio::test]
 async fn a_gone_devices_body_only_a_forgotten_announcement_named_goes() {
     let group = RetentionGroup::new();
-    let phone = group.device(1).await;
-    group.create(&phone).await;
+    let phone = group.created().await;
     let laptop = group.laptop(&phone).await;
     let mut bodies = Vec::new();
     for (id, title) in [("one", "first"), ("two", "second")] {
@@ -160,8 +156,7 @@ async fn original_slots(device: &RetentionDevice) -> Vec<coven_merge::Slot> {
 #[tokio::test]
 async fn announcements_the_floor_passed_are_forgotten() {
     let group = RetentionGroup::new();
-    let ana = group.device(1).await;
-    group.create(&ana).await;
+    let ana = group.created().await;
     let mut announced = Vec::new();
     for (id, title) in [("one", "first"), ("two", "second"), ("three", "third")] {
         insert(ana.database(), id, title).await;
@@ -208,8 +203,7 @@ async fn announcements_the_floor_passed_are_forgotten() {
 async fn a_raises_announcement_stays_after_the_floor_passes_it() {
     let group = RetentionGroup::new();
     group.journal_raises();
-    let ana = group.device(1).await;
-    group.create(&ana).await;
+    let ana = group.created().await;
     group.version.store(2, std::sync::atomic::Ordering::SeqCst);
     let ana = group.reopen(ana).await;
     ana.retention.pass().await.unwrap();
@@ -259,8 +253,7 @@ async fn a_raises_announcement_stays_after_the_floor_passes_it() {
 #[tokio::test]
 async fn a_forgotten_announcements_body_goes_with_the_listing_of_its_folder() {
     let group = RetentionGroup::new();
-    let ana = group.device(1).await;
-    group.create(&ana).await;
+    let ana = group.created().await;
     let mut bodies = Vec::new();
     for (id, title) in [("one", "first"), ("two", "second")] {
         insert(ana.database(), id, title).await;
@@ -295,10 +288,7 @@ async fn a_forgotten_announcements_body_goes_with_the_listing_of_its_folder() {
 async fn a_listing_leaves_a_body_its_operation_has_yet_to_announce() {
     use coven_storage::StorageFailure;
     let group = RetentionGroup::new();
-    let ana = group.device(1).await;
-    let ben = group.device(2).await;
-    group.create(&ana).await;
-    group.admit(&ana, &ben).await;
+    let (ana, ben) = group.admitted().await;
     let mut bodies = Vec::new();
     for (id, title) in [("one", "first"), ("two", "second")] {
         insert(ana.database(), id, title).await;

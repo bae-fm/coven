@@ -91,10 +91,7 @@ async fn a_circle_below_the_store_keeps_the_stores_snapshot_at_its_version() {
     use coven_merge::Audience;
     let group = RetentionGroup::new();
     group.journal_raises();
-    let ana = group.device(1).await;
-    let ben = group.device(2).await;
-    group.create(&ana).await;
-    group.admit(&ana, &ben).await;
+    let (ana, ben) = group.admitted().await;
     // Ben, who stays on the old app, makes Garden; Ana is not in it.
     let garden = ben.operations.create_circle(&ben.ids, "Garden").await.unwrap();
     ana.retention.pass().await.unwrap();
@@ -169,11 +166,8 @@ async fn the_bodies_a_rebuild_reads_survive_the_deletion_walk() {
     const LATE: &str = "00000000-0000-4000-8000-000000000002";
     let group = RetentionGroup::new();
     group.journal_raises();
-    let ana = group.device(1).await;
-    let ben = group.device(2).await;
+    let (ana, ben) = group.admitted().await;
     let cy = group.device(3).await;
-    group.create(&ana).await;
-    group.admit(&ana, &ben).await;
     group.admit(&ana, &cy).await;
     cy.retention.pass().await.unwrap();
     let garden = ben.operations.create_circle(&ben.ids, "Garden").await.unwrap();

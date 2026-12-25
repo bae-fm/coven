@@ -12,10 +12,7 @@ use coven_sync_base::GRACE;
 #[tokio::test]
 async fn a_floor_names_deleted_circles_and_ones_its_writer_cannot_open() {
     let group = RetentionGroup::new();
-    let ana = group.device(1).await;
-    let ben = group.device(2).await;
-    group.create(&ana).await;
-    group.admit(&ana, &ben).await;
+    let (ana, ben) = group.admitted().await;
     // Gifts and Old are Ben's: Ana is in neither, so she cannot open them.
     let gifts = ben.operations.create_circle(&ben.ids, "Gifts").await.unwrap();
     let old = ben.operations.create_circle(&ben.ids, "Old").await.unwrap();
@@ -64,10 +61,7 @@ async fn a_floor_names_deleted_circles_and_ones_its_writer_cannot_open() {
 #[tokio::test]
 async fn history_a_circle_already_covers_is_deleted_while_its_members_are_away() {
     let group = RetentionGroup::new();
-    let ana = group.device(1).await;
-    let ben = group.device(2).await;
-    group.create(&ana).await;
-    group.admit(&ana, &ben).await;
+    let (ana, ben) = group.admitted().await;
     let gifts = ben.operations.create_circle(&ben.ids, "Gifts").await.unwrap();
     pin(ben.database(), "00000000-0000-4000-8000-000000000001", gifts, "for Ben alone").await;
     ben.retention.pass().await.unwrap();
@@ -96,10 +90,7 @@ async fn history_a_circle_already_covers_is_deleted_while_its_members_are_away()
 #[tokio::test]
 async fn a_circle_that_gains_a_part_holds_the_floor_until_it_has_a_snapshot() {
     let group = RetentionGroup::new();
-    let ana = group.device(1).await;
-    let ben = group.device(2).await;
-    group.create(&ana).await;
-    group.admit(&ana, &ben).await;
+    let (ana, ben) = group.admitted().await;
     let gifts = ben.operations.create_circle(&ben.ids, "Gifts").await.unwrap();
     insert(ana.database(), "a", "store data").await;
     ana.retention.pass().await.unwrap();
@@ -151,10 +142,7 @@ async fn a_circle_that_gains_a_part_holds_the_floor_until_it_has_a_snapshot() {
 #[tokio::test]
 async fn a_returning_member_loads_a_floor_that_does_not_name_their_bare_circle() {
     let group = RetentionGroup::new();
-    let ana = group.device(1).await;
-    let ben = group.device(2).await;
-    group.create(&ana).await;
-    group.admit(&ana, &ben).await;
+    let (ana, ben) = group.admitted().await;
     let mine = ben.operations.create_circle(&ben.ids, "Mine").await.unwrap();
     ben.retention.pass().await.unwrap();
     insert(ana.database(), "a", "store data").await;
@@ -185,11 +173,8 @@ async fn a_returning_member_loads_a_floor_that_does_not_name_their_bare_circle()
 #[tokio::test]
 async fn a_circle_the_floor_leaves_out_loads_for_a_member_added_after_it() {
     let group = RetentionGroup::new();
-    let ana = group.device(1).await;
-    let ben = group.device(2).await;
+    let (ana, ben) = group.admitted().await;
     let carol = group.device(3).await;
-    group.create(&ana).await;
-    group.admit(&ana, &ben).await;
     group.admit(&ana, &carol).await;
     let mine = ben.operations.create_circle(&ben.ids, "Mine").await.unwrap();
     ben.retention.pass().await.unwrap();
@@ -229,10 +214,7 @@ async fn a_circle_the_floor_leaves_out_loads_for_a_member_added_after_it() {
 #[tokio::test]
 async fn a_write_queued_before_a_reload_from_a_floor_without_the_circle_is_still_sent() {
     let group = RetentionGroup::new();
-    let ana = group.device(1).await;
-    let ben = group.device(2).await;
-    group.create(&ana).await;
-    group.admit(&ana, &ben).await;
+    let (ana, ben) = group.admitted().await;
     let mine = ben.operations.create_circle(&ben.ids, "Mine").await.unwrap();
     pin(ben.database(), "00000000-0000-4000-8000-000000000003", mine, "queued first").await;
     insert(ana.database(), "a", "store data").await;

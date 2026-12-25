@@ -4,10 +4,7 @@ use coven_storage::{test_utils::Faults, ObjectPath, Storage, StorageFailure};
 #[tokio::test]
 async fn a_counted_announcement_names_a_stored_body_and_the_covered_slot() {
     let group = RetentionGroup::new();
-    let ana = group.device(1).await;
-    let ben = group.device(2).await;
-    group.create(&ana).await;
-    group.admit(&ana, &ben).await;
+    let (ana, ben) = group.admitted().await;
     insert(&ana.database, "a", "recorded").await;
     ana.retention.pass().await.unwrap();
     let covered = ana.database.applied_slot().await.unwrap();
@@ -32,8 +29,7 @@ async fn a_counted_announcement_names_a_stored_body_and_the_covered_slot() {
 #[tokio::test]
 async fn a_snapshot_whose_path_holds_another_copys_body_takes_the_next_number() {
     let group = RetentionGroup::new();
-    let ana = group.device(1).await;
-    group.create(&ana).await;
+    let ana = group.created().await;
     insert(&ana.database, "a", "recorded").await;
     ana.retention.pass().await.unwrap();
     let burned = ana.database.reserve_snapshot_number().await.unwrap().get() + 1;
@@ -70,10 +66,7 @@ async fn a_snapshot_whose_path_holds_another_copys_body_takes_the_next_number() 
 #[tokio::test]
 async fn an_applied_snapshot_announcement_stops_counting_the_slots_it_covers() {
     let group = RetentionGroup::new();
-    let ana = group.device(1).await;
-    let ben = group.device(2).await;
-    group.create(&ana).await;
-    group.admit(&ana, &ben).await;
+    let (ana, ben) = group.admitted().await;
     insert(&ana.database, "a", "recorded").await;
     ana.retention.pass().await.unwrap();
     ben.retention.pass().await.unwrap();
@@ -95,8 +88,7 @@ async fn an_applied_snapshot_announcement_stops_counting_the_slots_it_covers() {
 #[tokio::test]
 async fn sealed_slot_growth_requests_a_snapshot_and_an_idle_pass_reuses_its_size() {
     let group = RetentionGroup::new();
-    let ana = group.device(1).await;
-    group.create(&ana).await;
+    let ana = group.created().await;
     let title = "x".repeat(1_048_577);
     ana.database
         .write(move |sql| {
@@ -121,8 +113,7 @@ async fn sealed_slot_growth_requests_a_snapshot_and_an_idle_pass_reuses_its_size
 #[tokio::test]
 async fn aged_history_requests_missing_coverage_below_the_growth_threshold() {
     let group = RetentionGroup::new();
-    let ana = group.device(1).await;
-    group.create(&ana).await;
+    let ana = group.created().await;
     insert(&ana.database, "old", "retention needs this prefix").await;
     ana.retention.pass().await.unwrap();
     assert!(ana.history.lock().await.history().announcements.is_empty());
@@ -165,8 +156,7 @@ async fn newest(
 async fn a_large_snapshot_is_followed_after_k_times_its_size_in_slots() {
     use super::{FIRST_SNAPSHOT_BYTES, SNAPSHOT_GAP_PERCENT};
     let group = RetentionGroup::new();
-    let ana = group.device(1).await;
-    group.create(&ana).await;
+    let ana = group.created().await;
     const NOTE: usize = 1024 * 1024;
     let mut written = 0usize;
     let write = |ana: &RetentionDevice, index: usize| {
@@ -226,8 +216,7 @@ async fn a_large_snapshot_is_followed_after_k_times_its_size_in_slots() {
 async fn sealed_slot_bytes_request_the_first_snapshot_while_the_parts_are_below_it() {
     use super::FIRST_SNAPSHOT_BYTES;
     let group = RetentionGroup::new();
-    let ana = group.device(1).await;
-    group.create(&ana).await;
+    let ana = group.created().await;
     let mut written = 0;
     let mut before;
     let covers = loop {
@@ -265,10 +254,7 @@ async fn sealed_slot_bytes_request_the_first_snapshot_while_the_parts_are_below_
 #[tokio::test]
 async fn an_abandoned_preparation_deletes_its_body_and_keeps_a_failed_deletion() {
     let group = RetentionGroup::new();
-    let ana = group.device(1).await;
-    let ben = group.device(2).await;
-    group.create(&ana).await;
-    group.admit(&ana, &ben).await;
+    let (ana, ben) = group.admitted().await;
     ben.retention.pass().await.unwrap();
     let prepared = ana.database.applied_slot().await.unwrap();
     let activation = ObjectPath::slot(group.store, (prepared + 2).try_into().unwrap());
@@ -334,10 +320,7 @@ async fn an_abandoned_preparation_deletes_its_body_and_keeps_a_failed_deletion()
 async fn ben_with_an_unannounced_snapshot(
 ) -> (RetentionGroup, RetentionDevice, RetentionDevice, u64, coven_database::OperationId) {
     let group = RetentionGroup::new();
-    let ana = group.device(1).await;
-    let ben = group.device(2).await;
-    group.create(&ana).await;
-    group.admit(&ana, &ben).await;
+    let (ana, ben) = group.admitted().await;
     insert(&ana.database, "a", "before the snapshot").await;
     ana.retention.pass().await.unwrap();
     ben.retention.pass().await.unwrap();
@@ -391,10 +374,7 @@ fn announcement_by(
 #[tokio::test]
 async fn an_announcement_counts_only_at_or_above_the_coverage_and_the_latest_reset() {
     let group = RetentionGroup::new();
-    let ana = group.device(1).await;
-    let ben = group.device(2).await;
-    group.create(&ana).await;
-    group.admit(&ana, &ben).await;
+    let (ana, ben) = group.admitted().await;
     insert(&ana.database, "a", "before the snapshot").await;
     ana.retention.pass().await.unwrap();
     let announced = ana.operations.snapshot(coven_merge::Audience::Store).await.unwrap();
@@ -482,10 +462,7 @@ async fn a_snapshot_past_the_single_request_limit_goes_up_in_parts() {
         .transfer_limits(64 * 1024, 64 * 1024)
         .build()
         .unwrap();
-    let ana = group.device(1).await;
-    let ben = group.device(2).await;
-    group.create(&ana).await;
-    group.admit(&ana, &ben).await;
+    let (ana, ben) = group.admitted().await;
     ana.database
         .write(move |sql| {
             for i in 0..30u32 {
@@ -540,10 +517,7 @@ async fn a_snapshot_past_the_single_request_limit_goes_up_in_parts() {
 async fn no_ordinary_snapshot_is_captured_while_a_raise_of_its_audience_waits() {
     use coven_sync_operations::{Request, SnapshotRequest};
     let group = RetentionGroup::new();
-    let ana = group.device(1).await;
-    let ben = group.device(2).await;
-    group.create(&ana).await;
-    group.admit(&ana, &ben).await;
+    let (ana, ben) = group.admitted().await;
     insert(&ana.database, "a", "before the update").await;
     ana.retention.pass().await.unwrap();
     let journaled = ana
@@ -605,10 +579,7 @@ async fn an_announcement_counts_only_at_a_breaking_version_its_audience_reached(
     use coven_format::sequence::Purpose;
     let group = RetentionGroup::new();
     group.journal_raises();
-    let ana = group.device(1).await;
-    let ben = group.device(2).await;
-    group.create(&ana).await;
-    group.admit(&ana, &ben).await;
+    let (ana, ben) = group.admitted().await;
     insert(&ana.database, "a", "before the raise").await;
     ana.retention.pass().await.unwrap();
     let before = ana.operations.snapshot(coven_merge::Audience::Store).await.unwrap();
@@ -658,10 +629,7 @@ async fn an_announcement_counts_only_at_a_breaking_version_its_audience_reached(
 async fn a_circle_made_after_its_makers_migration_counts_snapshots_at_its_base() {
     let group = RetentionGroup::new();
     group.journal_raises();
-    let ana = group.device(1).await;
-    let ben = group.device(2).await;
-    group.create(&ana).await;
-    group.admit(&ana, &ben).await;
+    let (ana, ben) = group.admitted().await;
     group.version.store(2, std::sync::atomic::Ordering::SeqCst);
     let ana = group.reopen(ana).await;
     ana.retention.pass().await.unwrap();
@@ -688,10 +656,7 @@ async fn a_circle_made_after_its_makers_migration_counts_snapshots_at_its_base()
 async fn no_snapshot_is_taken_of_an_audience_not_raised_to_the_devices_migration() {
     let group = RetentionGroup::new();
     group.journal_raises();
-    let ana = group.device(1).await;
-    let ben = group.device(2).await;
-    group.create(&ana).await;
-    group.admit(&ana, &ben).await;
+    let (ana, ben) = group.admitted().await;
     let garden = ana.operations.create_circle(&ana.ids, "Garden").await.unwrap();
     pin(&ana.database, "00000000-0000-4000-8000-000000000001", garden, "plant").await;
     ana.retention.pass().await.unwrap();
@@ -746,10 +711,7 @@ async fn a_snapshot_changed_on_the_way_is_read_again_not_refused() {
     use coven_storage::test_utils::{Faults, Garble};
     for prefix in [true, false] {
         let group = RetentionGroup::new();
-        let ana = group.device(1).await;
-        let ben = group.device(2).await;
-        group.create(&ana).await;
-        group.admit(&ana, &ben).await;
+        let (ana, ben) = group.admitted().await;
         insert(&ana.database, "a", "in the snapshot").await;
         ana.retention.pass().await.unwrap();
         let slot = ana.operations.snapshot(coven_merge::Audience::Store).await.unwrap();

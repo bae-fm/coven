@@ -12,6 +12,7 @@ use coven_sync_base::{SequenceStatus, SyncError};
 use coven_sync_history::Session;
 use coven_sync_operations::test_support::{admission, OperationsDevice, OperationsGroup};
 pub use coven_sync_sequence::test_support::{insert, pin, pins, rows};
+use coven_sync_sequence::test_support::{CopiedInstallation, MadeStores};
 
 impl Retention {
     /// The pass's steps through the retention part and the parts below it:
@@ -152,6 +153,35 @@ impl RetentionGroup {
         database: coven_database::StoreDatabase,
     ) -> RetentionDevice {
         RetentionDevice::over(self.base.attach(temp, identity, ring, storage, database).await)
+    }
+
+    /// Ana's installation in this new group, after she made the store: a copy
+    /// of the one this test process made.
+    pub async fn created(&self) -> RetentionDevice {
+        RetentionDevice::over(self.base.created().await)
+    }
+
+    /// Ana's and Ben's installations in this new group, after she made the
+    /// store and admitted him ([`Self::admit`]): copies of the ones this test
+    /// process made.
+    pub async fn admitted(&self) -> (RetentionDevice, RetentionDevice) {
+        static ADMITTED: MadeStores = MadeStores::new();
+        let ([ana, ben], ()) = ADMITTED
+            .copy_into(self, |storage| async move {
+                let group = Self { base: OperationsGroup::on(storage) };
+                let (ana, ben) = (group.device(1).await, group.device(2).await);
+                group.create(&ana).await;
+                group.admit(&ana, &ben).await;
+                group.made([&ana, &ben], ()).await
+            })
+            .await;
+        (self.open_copy(ana).await, self.open_copy(ben).await)
+    }
+
+    /// Open an installation of this group's copy of a made store, at the
+    /// group's schema version.
+    pub async fn open_copy(&self, copied: CopiedInstallation) -> RetentionDevice {
+        RetentionDevice::over(self.base.open_copy(copied).await)
     }
 
     /// Ana admits `ben` as an admin, with access of the store's kind, and

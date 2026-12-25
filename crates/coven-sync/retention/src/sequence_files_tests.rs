@@ -1,17 +1,16 @@
 use crate::test_support::*;
-use coven_database::DbError;
+use coven_database::{DbError, StoreDatabase};
 use coven_format::admin::StoreChange;
 use coven_foundation::clock::HANG_GUARD;
-use coven_foundation::files::FileLease;
+use coven_foundation::files::{FileLease, StoreDir, StoreDirectories};
 use coven_storage::{ObjectPath, Storage};
+use coven_sync_operations::test_support::OperationsGroup;
+use coven_sync_sequence::test_support::{CopiedInstallation, MadeStores};
 
 /// Ana's store on S3 with Ben admitted, then removed: his key still works.
 async fn removed_fixture() -> (RetentionGroup, RetentionDevice, RetentionDevice) {
     let group = RetentionGroup::new();
-    let ana = group.device(1).await;
-    let ben = group.device(2).await;
-    group.create(&ana).await;
-    group.admit(&ana, &ben).await;
+    let (ana, ben) = group.admitted().await;
     ana.operations
         .administer(StoreChange::RemoveMember { member: ben.identity.member() })
         .await
@@ -148,42 +147,60 @@ async fn io_differential_file_scan() {
     assert_eq!(actual, coven_sync_base::test_support::io_runner(&inputs), "{inputs:?}");
 }
 
-/// One device for each of `seeds`, whose app keeps notes and a table of
-/// recordings that reference user files.
-async fn file_devices(group: &RetentionGroup, seeds: &[u8]) -> Vec<RetentionDevice> {
+/// The database of an app that keeps notes and a table of recordings that
+/// reference user files.
+async fn file_database(directory: StoreDir) -> StoreDatabase {
     use coven_database::{
         DatabaseBuilder, FileColumn, Migration, Namespace, Provenance, RowIdentity, SyncedTable,
     };
-    use coven_foundation::id_source::{IdSource, MemberId};
-    let mut devices = Vec::new();
-    for seed in seeds {
-        let (temp, directory) = group.directory();
-        let database = DatabaseBuilder::new(directory, coven_database::test_utils::BUILD)
-            .synced_tables(vec![
-                SyncedTable::new("notes", RowIdentity::SharedKey),
-                SyncedTable::new("files", RowIdentity::SharedKey)
-                    .file_column(FileColumn::new("file")),
-            ])
-            .namespaces(vec![Namespace::new("files", Provenance::UserProvided, 1 << 20)])
-            .migrations(vec![Migration::addition(1, "files", "CREATE TABLE notes(id TEXT NOT NULL PRIMARY KEY,title TEXT NOT NULL); CREATE TABLE files(id TEXT NOT NULL PRIMARY KEY,file TEXT)")])
-            .open().await.unwrap();
-        let identity = coven_crypto::MemberIdentity::new(
-            MemberId(group.ids.new_id()),
-            coven_format::test_utils::keys_from_seed(*seed),
-        );
-        devices.push(
-            group
-                .attach(
-                    temp,
-                    identity,
-                    Some(group.ring.clone()),
-                    group.storage.for_device(),
-                    database,
-                )
-                .await,
-        );
-    }
-    devices
+    DatabaseBuilder::new(directory, coven_database::test_utils::BUILD)
+        .synced_tables(vec![
+            SyncedTable::new("notes", RowIdentity::SharedKey),
+            SyncedTable::new("files", RowIdentity::SharedKey)
+                .file_column(FileColumn::new("file")),
+        ])
+        .namespaces(vec![Namespace::new("files", Provenance::UserProvided, 1 << 20)])
+        .migrations(vec![Migration::addition(1, "files", "CREATE TABLE notes(id TEXT NOT NULL PRIMARY KEY,title TEXT NOT NULL); CREATE TABLE files(id TEXT NOT NULL PRIMARY KEY,file TEXT)")])
+        .open()
+        .await
+        .unwrap()
+}
+
+/// A new installation of the app of [`file_database`], of a new member.
+async fn file_device(group: &RetentionGroup, seed: u8) -> RetentionDevice {
+    let (temp, directory) = group.directory();
+    let database = file_database(directory).await;
+    let (ring, storage) = (Some(group.ring.clone()), group.storage.for_device());
+    group.attach(temp, group.member(seed), ring, storage, database).await
+}
+
+/// Open an installation of the app of [`file_database`] in this group's copy
+/// of a made store.
+async fn open_file_copy(group: &RetentionGroup, copied: CopiedInstallation) -> RetentionDevice {
+    let CopiedInstallation { temp, identity, ring } = copied;
+    let directory =
+        StoreDirectories::new(temp.path().into(), group.bugs.clone()).store_dir(&group.store);
+    let database = file_database(directory).await;
+    group.attach(temp, identity, Some(ring), group.storage.for_device(), database).await
+}
+
+/// Ana, who made the store, and Ben, whom she admitted, each with the app of
+/// [`file_database`]: copies of the installations this test process made.
+async fn admitted_with_files(group: &RetentionGroup) -> [RetentionDevice; 2] {
+    static ADMITTED: MadeStores = MadeStores::new();
+    let ([ana, ben], ()) = ADMITTED
+        .copy_into(group, |storage| async move {
+            let group = RetentionGroup { base: OperationsGroup::on(storage) };
+            let (ana, ben) = (file_device(&group, 1).await, file_device(&group, 2).await);
+            group.create(&ana).await;
+            group.admit(&ana, &ben).await;
+            group.made([&ana, &ben], ()).await
+        })
+        .await;
+    let (ana, ben) = (open_file_copy(group, ana).await, open_file_copy(group, ben).await);
+    // Ana stores files next, which waits for a pass of the opened installation.
+    ana.retention.pass().await.unwrap();
+    [ana, ben]
 }
 
 /// Ana's original finished uploading, and she pins the stored file, which
@@ -195,11 +212,8 @@ async fn file_devices(group: &RetentionGroup, seeds: &[u8]) -> Vec<RetentionDevi
 async fn stalled_pin_downloads_leave_sequence_passes_free() {
     use coven_database::{FilePlace, PinProgress};
     let group = RetentionGroup::new();
-    let devices = file_devices(&group, &[1, 2]).await;
-    let ana = &devices[0];
-    let ben = &devices[1];
-    group.create(ana).await;
-    group.admit(ana, ben).await;
+    let devices = admitted_with_files(&group).await;
+    let [ana, ben] = &devices;
     let originals = tempfile::tempdir().unwrap();
     let path = originals.path().join("recording");
     std::fs::write(&path, b"sound").unwrap();
@@ -411,14 +425,22 @@ async fn stored_file_whose_row_was_deleted(
 /// Ana stored a recording's file and then deleted its row. Once a snapshot
 /// that leaves the file out has passed grace and the floor has deleted the
 /// slots that named it, nothing refers to the stored file: the next passes
-/// would delete it. Returns the group, Ana and the file's object path.
+/// would delete it. Returns the group, Ana and the file's object path, copies of
+/// the ones this test process made.
 async fn ana_with_an_unreferenced_stored_file() -> (RetentionGroup, RetentionDevice, ObjectPath) {
+    static UNREFERENCED: MadeStores<ObjectPath> = MadeStores::new();
     let group = RetentionGroup::new();
-    let mut devices = file_devices(&group, &[1]).await;
-    let ana = devices.remove(0);
-    group.create(&ana).await;
-    let object = stored_file_whose_row_was_deleted(&group, &ana).await;
-    ana.operations.snapshot(coven_merge::Audience::Store).await.unwrap();
+    let ([ana], object) = UNREFERENCED
+        .copy_into(&group, |storage| async move {
+            let group = RetentionGroup { base: OperationsGroup::on(storage) };
+            let ana = file_device(&group, 1).await;
+            group.create(&ana).await;
+            let object = stored_file_whose_row_was_deleted(&group, &ana).await;
+            ana.operations.snapshot(coven_merge::Audience::Store).await.unwrap();
+            group.made([&ana], object).await
+        })
+        .await;
+    let ana = open_file_copy(&group, ana).await;
     group
         .clock
         .set(std::time::UNIX_EPOCH + coven_sync_base::GRACE + std::time::Duration::from_secs(1));
@@ -599,10 +621,7 @@ async fn file_deletion_reads_the_snapshots_the_floor_names_and_lists_no_snapshot
 async fn removing_a_member_lists_the_folder_of_each_of_their_devices() {
     use coven_foundation::id_source::ObjectId;
     let group = RetentionGroup::new();
-    let ana = group.device(1).await;
-    let ben = group.device(2).await;
-    group.create(&ana).await;
-    group.admit(&ana, &ben).await;
+    let (ana, ben) = group.admitted().await;
     let laptop = group.laptop(&ben).await;
     ana.retention.pass().await.unwrap();
     let mut orphans = Vec::new();
@@ -636,10 +655,8 @@ async fn removing_a_member_lists_the_folder_of_each_of_their_devices() {
 async fn unreadable_evidence_keeps_a_file_and_an_unchanged_pass_reads_it_no_more() {
     use coven_storage::test_utils::MemoryRequest;
     let group = RetentionGroup::new();
-    let devices = file_devices(&group, &[1, 2]).await;
-    let (ana, ben) = (&devices[0], &devices[1]);
-    group.create(ana).await;
-    group.admit(ana, ben).await;
+    let devices = admitted_with_files(&group).await;
+    let [ana, ben] = &devices;
     let object = stored_file_whose_row_was_deleted(&group, ana).await;
     // Ben reads Ana's deletion and publishes a write that read through it.
     ben.retention.pass().await.unwrap();
@@ -732,10 +749,8 @@ async fn stored_objects_never_hold_a_files_key_hashes_or_path() {
     use coven_crypto::ContentHasher;
     use coven_database::FilePlace;
     let group = RetentionGroup::new();
-    let devices = file_devices(&group, &[1, 2]).await;
-    let (ana, ben) = (&devices[0], &devices[1]);
-    group.create(ana).await;
-    group.admit(ana, ben).await;
+    let devices = admitted_with_files(&group).await;
+    let [ana, ben] = &devices;
     let originals = tempfile::tempdir().unwrap();
     let path = originals.path().join("private-recording-title.flac");
     let bytes: Vec<u8> =
@@ -821,8 +836,7 @@ async fn stored_objects_never_hold_a_files_key_hashes_or_path() {
 async fn deleting_stored_files_waits_for_an_unfinished_snapshot() {
     use coven_storage::{test_utils::Faults, StorageFailure};
     let group = RetentionGroup::new();
-    let ana = group.device(1).await;
-    group.create(&ana).await;
+    let ana = group.created().await;
     let next = ana.database().applied_slot().await.unwrap() + 1;
     let announcement = ObjectPath::slot(group.store, next.try_into().unwrap());
     group
@@ -859,8 +873,7 @@ async fn file_deletion_reads_no_snapshot_whose_announcement_was_forgotten() {
         StorageFailure,
     };
     let group = RetentionGroup::new();
-    let mut devices = file_devices(&group, &[1]).await;
-    let ana = devices.remove(0);
+    let ana = file_device(&group, 1).await;
     group.create(&ana).await;
     let originals = tempfile::tempdir().unwrap();
     let recording = originals.path().join("recording");
