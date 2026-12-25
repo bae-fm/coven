@@ -341,20 +341,30 @@ async fn snapshot_writes(db: &StoreDatabase) -> Vec<WriteId> {
 /// below the slot both have read past. So Ben's write 2's applied-write entry
 /// and plaintext header go, and a snapshot no longer names it. The writes
 /// still named stay, and every writes slot still counts toward a snapshot
-/// request. With Dan's idle phone holding everything back, it stays.
+/// request.
 #[tokio::test]
 async fn an_applied_write_nothing_names_is_forgotten() {
-    for writers in [StillWriting::BenAndCleo, StillWriting::WithIdleDan] {
-        let (_store, db) = written_past(writers).await;
-        let idle = writers == StillWriting::WithIdleDan;
-        assert_eq!(entry(&db, id(BEN, 2)), (idle, idle));
-        assert_eq!(snapshot_writes(&db).await.contains(&id(BEN, 2)), idle);
-        for write in [id(BEN, 1), id(CLEO, 1), id(BEN, 3), id(CLEO, 2)] {
-            assert_eq!(entry(&db, write), (true, true), "{write:?}");
-        }
-        assert_eq!(db.snapshot_slot_bytes(Audience::Store, 0).await.unwrap(), 5);
-        db.close().await.unwrap();
+    check_the_entry_of_bens_edit(StillWriting::BenAndCleo, false).await;
+}
+
+/// Dan's idle phone could still land a write that names Ben's write 2, so its
+/// applied-write entry and plaintext header stay, and a snapshot names it.
+#[tokio::test]
+async fn an_idle_writer_holds_back_an_applied_write_nothing_names() {
+    check_the_entry_of_bens_edit(StillWriting::WithIdleDan, true).await;
+}
+
+/// Check that a store `written_past` with `writers` has the entry of Ben's
+/// write 2 only when it `stays`, and has the entries of the writes still named.
+async fn check_the_entry_of_bens_edit(writers: StillWriting, stays: bool) {
+    let (_store, db) = written_past(writers).await;
+    assert_eq!(entry(&db, id(BEN, 2)), (stays, stays));
+    assert_eq!(snapshot_writes(&db).await.contains(&id(BEN, 2)), stays);
+    for write in [id(BEN, 1), id(CLEO, 1), id(BEN, 3), id(CLEO, 2)] {
+        assert_eq!(entry(&db, write), (true, true), "{write:?}");
     }
+    assert_eq!(db.snapshot_slot_bytes(Audience::Store, 0).await.unwrap(), 5);
+    db.close().await.unwrap();
 }
 
 /// Ben's forged write 4 names his write 2's edit once this device forgot
