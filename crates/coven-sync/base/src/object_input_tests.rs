@@ -1,8 +1,8 @@
 use super::*;
 use coven_foundation::clock::HANG_GUARD;
 use coven_foundation::{
-    files::{StoreDir, StoreDirectories},
-    id_source::{SequentialIds, StoreId},
+    files::{StoreDir, StoreDirectories, StoreFiles},
+    id_source::StoreId,
 };
 use coven_storage::{
     test_utils::{MemoryRequest, MemoryStorage},
@@ -202,40 +202,36 @@ async fn io_differential_retained_ranges_and_refusal_eviction() {
 pub(crate) fn store() -> StoreId {
     coven_storage::test_utils::STORE_ID
 }
-#[cfg(test)]
+
+async fn open(directory: StoreDir) -> StoreDatabase {
+    coven_database::DatabaseBuilder::new(directory, coven_database::test_utils::BUILD)
+        .synced_tables(vec![])
+        .migrations(vec![])
+        .open()
+        .await
+        .unwrap()
+}
+
 pub(crate) struct Fixture {
     _temp: tempfile::TempDir,
     directory: StoreDir,
     pub(crate) db: StoreDatabase,
 }
 impl Fixture {
+    /// A copy of the store this test process made, open.
     pub(crate) async fn new() -> Self {
+        static MADE: tokio::sync::OnceCell<StoreFiles> = tokio::sync::OnceCell::const_new();
+        let files = MADE.get_or_init(|| crate::test_support::made_store(store(), open)).await;
         let temp = tempfile::tempdir().unwrap();
         let directory =
             StoreDirectories::new(temp.path().into(), coven_foundation::task::HeardBugs::shared())
-                .create_store_dir(store(), &SequentialIds::new())
+                .publish_store_files(store(), files)
                 .unwrap();
-        let db = coven_database::DatabaseBuilder::new(
-            directory.clone(),
-            coven_database::test_utils::BUILD,
-        )
-        .synced_tables(vec![])
-        .migrations(vec![])
-        .open()
-        .await
-        .unwrap();
+        let db = open(directory.clone()).await;
         Self { _temp: temp, directory, db }
     }
     pub(crate) async fn reopen(&mut self) {
         self.db.close().await.unwrap();
-        self.db = coven_database::DatabaseBuilder::new(
-            self.directory.clone(),
-            coven_database::test_utils::BUILD,
-        )
-        .synced_tables(vec![])
-        .migrations(vec![])
-        .open()
-        .await
-        .unwrap();
+        self.db = open(self.directory.clone()).await;
     }
 }

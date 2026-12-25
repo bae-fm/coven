@@ -61,7 +61,7 @@ fn until(fixture: &Fixture, seconds: u64) -> SystemTime {
 /// a pass (IO `running_pass_skips`, `concurrent_requests_share`).
 #[tokio::test]
 async fn a_pass_answers_only_retries_acted_on_before_it_began() {
-    let fixture = Fixture::new();
+    let fixture = Fixture::new().await;
     let (database, waits) = open(&fixture).await;
     waits.sync_started().await.unwrap();
     let ana = ask(&waits).await;
@@ -93,7 +93,7 @@ async fn a_pass_answers_only_retries_acted_on_before_it_began() {
 /// `held_runs_no_pass`).
 #[tokio::test]
 async fn a_cooldown_answers_retries_with_its_end() {
-    let fixture = Fixture::new();
+    let fixture = Fixture::new().await;
     let (database, waits) = open(&fixture).await;
     waits.sync_started().await.unwrap();
     let ana = ask(&waits).await;
@@ -116,7 +116,7 @@ async fn a_cooldown_answers_retries_with_its_end() {
 /// is then answered by a pass.
 #[tokio::test]
 async fn a_cooldowns_end_is_written_by_the_next_step() {
-    let fixture = Fixture::new();
+    let fixture = Fixture::new().await;
     let (database, waits) = open(&fixture).await;
     let mut effect = RetryEffect::follow(&database);
     assert_eq!(effect.next().await, RetryEffect::NotSyncing);
@@ -143,7 +143,7 @@ async fn a_cooldowns_end_is_written_by_the_next_step() {
 /// row changes.
 #[tokio::test]
 async fn the_exported_statement_returns_the_row_read_decodes() {
-    let fixture = Fixture::new();
+    let fixture = Fixture::new().await;
     let (database, waits) = open(&fixture).await;
     let by_statement = |sql: coven_database::SqlReadContext<'_>| -> Result<RetryEffect, DbError> {
         let (effect, until) = sql.query_row(RetryEffect::READ, [], |row| {
@@ -164,7 +164,7 @@ async fn the_exported_statement_returns_the_row_read_decodes() {
 /// is answered by the owner's plan.
 #[tokio::test]
 async fn a_held_failure_answers_failed_at_once() {
-    let fixture = Fixture::new();
+    let fixture = Fixture::new().await;
     let (database, waits) = open(&fixture).await;
     waits.sync_started().await.unwrap();
     let waiting = ask(&waits).await;
@@ -180,7 +180,7 @@ async fn a_held_failure_answers_failed_at_once() {
 /// running still answers its own (IO `stop_lets_pass_answer`).
 #[tokio::test]
 async fn stopping_answers_waiting_retries_and_leaves_a_running_pass_its_own() {
-    let fixture = Fixture::new();
+    let fixture = Fixture::new().await;
     let (database, waits) = open(&fixture).await;
     waits.sync_started().await.unwrap();
     let taken = ask(&waits).await;
@@ -199,7 +199,7 @@ async fn stopping_answers_waiting_retries_and_leaves_a_running_pass_its_own() {
 /// loop's first pass, or hear that sync stopped meanwhile.
 #[tokio::test]
 async fn a_connected_attempt_hands_its_retries_to_the_first_pass() {
-    let fixture = Fixture::new();
+    let fixture = Fixture::new().await;
     let (database, waits) = open(&fixture).await;
     waits.sync_started().await.unwrap();
     let mut handed = ask(&waits).await;
@@ -221,7 +221,7 @@ async fn a_connected_attempt_hands_its_retries_to_the_first_pass() {
 /// A dropped answer leaves the retry in place: it still ends every wait.
 #[tokio::test]
 async fn a_dropped_answer_still_retries() {
-    let fixture = Fixture::new();
+    let fixture = Fixture::new().await;
     let (database, waits) = open(&fixture).await;
     waits.sync_started().await.unwrap();
     drop(ask(&waits).await);
@@ -236,7 +236,7 @@ async fn a_dropped_answer_still_retries() {
 /// `ask_answers_by_effect`).
 #[tokio::test]
 async fn the_rows_effect_is_how_a_retry_is_answered() {
-    let fixture = Fixture::new();
+    let fixture = Fixture::new().await;
     let (database, waits) = open(&fixture).await;
     let mut effect = RetryEffect::follow(&database);
     assert_eq!(effect.next().await, RetryEffect::NotSyncing);
@@ -281,7 +281,7 @@ async fn the_rows_effect_is_how_a_retry_is_answered() {
 /// returns, a pass answers her next retry (IO `start_retries`).
 #[tokio::test]
 async fn starting_again_ends_the_hold_of_a_failure_a_person_clears() {
-    let fixture = Fixture::new();
+    let fixture = Fixture::new().await;
     let (database, waits) = open(&fixture).await;
     waits.sync_started().await.unwrap();
     waits.holds(&refused(&waits)).await.unwrap();
@@ -303,7 +303,7 @@ async fn starting_again_ends_the_hold_of_a_failure_a_person_clears() {
 /// begins no attempt that would fail again (IO `start_keeps_final`).
 #[tokio::test]
 async fn starting_again_keeps_the_hold_of_a_failure_only_a_reset_clears() {
-    let fixture = Fixture::new();
+    let fixture = Fixture::new().await;
     let (database, waits) = open(&fixture).await;
     waits.sync_started().await.unwrap();
     waits.holds(&never()).await.unwrap();
@@ -321,7 +321,7 @@ async fn starting_again_keeps_the_hold_of_a_failure_only_a_reset_clears() {
 /// carries that same instant.
 #[tokio::test]
 async fn one_cooldown_writes_one_end() {
-    let fixture = Fixture::new();
+    let fixture = Fixture::new().await;
     let (database, waits) = open(&fixture).await;
     waits.sync_started().await.unwrap();
     waits.record(Duration::from_secs(600)).await.unwrap();
@@ -345,7 +345,7 @@ async fn one_cooldown_writes_one_end() {
 /// instead of waiting for a pass that won't come.
 #[tokio::test]
 async fn a_step_on_a_failed_handle_answers_the_waiting_retries_with_its_failure() {
-    let fixture = Fixture::new();
+    let fixture = Fixture::new().await;
     let (database, waits) = open(&fixture).await;
     waits.sync_started().await.unwrap();
     let waiting = ask(&waits).await;
@@ -434,7 +434,7 @@ async fn io_differential_retry_answer() {
     let mut inputs = Vec::new();
     let mut actual = Vec::new();
     for _ in 0..8 {
-        let fixture = Fixture::new();
+        let fixture = Fixture::new().await;
         let (database, waits) = open(&fixture).await;
         let mut events: Vec<Value> = Vec::new();
         let mut observed = Vec::new();

@@ -126,6 +126,27 @@ pub async fn apply_write(
         .await
 }
 
+/// The files of a new store `store` once `open` has made its database, which
+/// this closes: a test process makes a store once, and each test copies it.
+#[cfg(test)]
+pub(crate) async fn made_store<F>(
+    store: coven_foundation::id_source::StoreId,
+    open: impl FnOnce(coven_foundation::files::StoreDir) -> F,
+) -> coven_foundation::files::StoreFiles
+where
+    F: std::future::Future<Output = coven_database::StoreDatabase>,
+{
+    let temporary = tempfile::tempdir().unwrap();
+    let directory = coven_foundation::files::StoreDirectories::new(
+        temporary.path().to_owned(),
+        coven_foundation::task::HeardBugs::shared(),
+    )
+    .create_store_dir(store, &coven_foundation::id_source::SequentialIds::new())
+    .unwrap();
+    open(directory.clone()).await.close().await.unwrap();
+    directory.read_files().unwrap()
+}
+
 /// An S3 access key whose id is `name`.
 pub fn access(name: &str) -> coven_format::MemberAccess {
     coven_format::MemberAccess::S3AccessKey { access_key_id: name.into() }

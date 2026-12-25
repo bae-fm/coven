@@ -19,7 +19,7 @@ fn bucket(name: &str, profile: Option<S3Profile>) -> StorageConfig {
 /// rest (§20.7).
 #[tokio::test]
 async fn runs_are_found_by_the_objects_their_probes_sit_with() {
-    let (database, _) = Fixture::new().open().await;
+    let (database, _) = Fixture::new().await.open().await;
     let database = &database;
     let household = bucket("household", None);
     let first = DetectionRecord::start(database, &household, uuid::Uuid::from_bytes([1; 16]))

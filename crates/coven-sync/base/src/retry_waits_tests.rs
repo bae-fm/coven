@@ -3,12 +3,23 @@ use coven_foundation::clock::Clock;
 use coven_foundation::clock::HANG_GUARD;
 use coven_foundation::{
     clock::FixedClock,
-    files::{StoreDir, StoreDirectories},
-    id_source::{SequentialIds, StoreId},
+    files::{StoreDir, StoreDirectories, StoreFiles},
+    id_source::StoreId,
 };
 use coven_storage::Cooldown;
 use serde_json::json;
 use std::{sync::Arc, time::UNIX_EPOCH};
+
+const STORE: StoreId = StoreId(uuid::Uuid::from_u128(1));
+
+async fn open(directory: StoreDir) -> StoreDatabase {
+    coven_database::DatabaseBuilder::new(directory, coven_database::test_utils::BUILD)
+        .synced_tables(vec![])
+        .migrations(vec![coven_database::Migration::addition(1, "local", "SELECT 1")])
+        .open()
+        .await
+        .unwrap()
+}
 
 pub(crate) struct Fixture {
     _temporary: tempfile::TempDir,
@@ -17,13 +28,17 @@ pub(crate) struct Fixture {
 }
 
 impl Fixture {
-    pub(crate) fn new() -> Self {
+    /// A copy of the store this test process made, whose app has run its
+    /// migration.
+    pub(crate) async fn new() -> Self {
+        static MADE: tokio::sync::OnceCell<StoreFiles> = tokio::sync::OnceCell::const_new();
+        let files = MADE.get_or_init(|| crate::test_support::made_store(STORE, open)).await;
         let temporary = tempfile::tempdir().unwrap();
         let directory = StoreDirectories::new(
             temporary.path().to_owned(),
             coven_foundation::task::HeardBugs::shared(),
         )
-        .create_store_dir(StoreId(uuid::Uuid::from_u128(1)), &SequentialIds::new())
+        .publish_store_files(STORE, files)
         .unwrap();
         Self {
             _temporary: temporary,
@@ -33,15 +48,7 @@ impl Fixture {
     }
 
     pub(crate) async fn open(&self) -> (StoreDatabase, RetryWaits) {
-        let database = coven_database::DatabaseBuilder::new(
-            self.directory.clone(),
-            coven_database::test_utils::BUILD,
-        )
-        .synced_tables(vec![])
-        .migrations(vec![coven_database::Migration::addition(1, "local", "SELECT 1")])
-        .open()
-        .await
-        .unwrap();
+        let database = open(self.directory.clone()).await;
         let waits = RetryWaits::open(database.clone(), self.clock.clone()).await.unwrap();
         (database, waits)
     }
@@ -64,7 +71,7 @@ pub(crate) async fn due(
 
 #[tokio::test]
 async fn unsuccessful_attempts_double_their_persisted_wait() {
-    let fixture = Fixture::new();
+    let fixture = Fixture::new().await;
     let (database, waits) = fixture.open().await;
     let mut delays = Vec::new();
     for _ in 0..11 {
@@ -89,7 +96,7 @@ async fn unsuccessful_attempts_double_their_persisted_wait() {
 /// then is already over, not a full `W` later than the `T` it reported.
 #[tokio::test]
 async fn a_wait_armed_once_its_deadline_has_passed_is_over() {
-    let fixture = Fixture::new();
+    let fixture = Fixture::new().await;
     let (database, waits) = fixture.open().await;
     let wait = waits.next(None).unwrap();
     fixture.advance(wait.wait.as_secs());
@@ -104,7 +111,7 @@ async fn a_wait_armed_once_its_deadline_has_passed_is_over() {
 async fn reopening_arms_the_remaining_wait_bounded_by_the_full_wait() {
     // Ana restarts with four seconds left in an eight-second delay (§6.7).
     for (jump, expected) in [(0i64, 4u64), (-1_000_000, 8), (1_000, 0)] {
-        let fixture = Fixture::new();
+        let fixture = Fixture::new().await;
         let (database, waits) = fixture.open().await;
         for _ in 0..4 {
             let previous = database.retry_wait(JOIN).await.unwrap();
@@ -134,7 +141,7 @@ async fn reopening_arms_the_remaining_wait_bounded_by_the_full_wait() {
 
 #[tokio::test]
 async fn a_provider_cooldown_holds_every_consumer_across_reopening() {
-    let fixture = Fixture::new();
+    let fixture = Fixture::new().await;
     let (database, waits) = fixture.open().await;
     waits.fail(JOIN, None).await.unwrap();
     waits.record(Duration::from_secs(600)).await.unwrap();
@@ -164,7 +171,7 @@ async fn a_provider_cooldown_holds_every_consumer_across_reopening() {
 
 #[tokio::test]
 async fn a_wait_that_cannot_be_persisted_holds_until_the_app_retries() {
-    let fixture = Fixture::new();
+    let fixture = Fixture::new().await;
     let (database, waits) = fixture.open().await;
     database.close().await.unwrap();
     assert!(waits.fail(JOIN, None).await.is_err());
@@ -268,7 +275,7 @@ async fn io_differential_waiting() {
 #[tokio::test]
 async fn the_worker_wakes_for_the_earliest_due_retry() {
     use futures_util::FutureExt;
-    let fixture = Fixture::new();
+    let fixture = Fixture::new().await;
     let (database, waits) = fixture.open().await;
     let operation = |id| RetrySubject::Operation(coven_database::OperationId(id));
     let later = RetryWait {

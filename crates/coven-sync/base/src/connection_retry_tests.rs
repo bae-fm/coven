@@ -36,7 +36,7 @@ async fn report(waits: &RetryWaits) -> bool {
 /// report ends the wait at once; the next failure continues the backoff.
 #[tokio::test]
 async fn a_report_ends_an_offline_wait_and_keeps_its_backoff() {
-    let fixture = Fixture::new();
+    let fixture = Fixture::new().await;
     let (database, waits) = fixture.open().await;
     let mut retry = ConnectionRetry::Automatic;
     for _ in 0..2 {
@@ -65,7 +65,7 @@ async fn a_report_ends_an_offline_wait_and_keeps_its_backoff() {
 /// consumer: a new network changes neither (§6.7).
 #[tokio::test]
 async fn a_report_leaves_an_answered_wait_and_the_provider_cooldown() {
-    let fixture = Fixture::new();
+    let fixture = Fixture::new().await;
     let (database, waits) = fixture.open().await;
     let mut retry = ConnectionRetry::Automatic;
     fail(&mut retry, &database, &waits, true).await;
@@ -92,7 +92,7 @@ async fn a_report_leaves_an_answered_wait_and_the_provider_cooldown() {
 /// clears it like any wait.
 #[tokio::test]
 async fn an_ended_wait_stays_ended_across_reopening() {
-    let fixture = Fixture::new();
+    let fixture = Fixture::new().await;
     let (database, waits) = fixture.open().await;
     let mut retry = ConnectionRetry::Automatic;
     for _ in 0..9 {
@@ -117,7 +117,7 @@ async fn an_ended_wait_stays_ended_across_reopening() {
 /// shows why from the record alone (E5).
 #[tokio::test]
 async fn a_failed_pass_writes_its_error_as_the_connections_cause() {
-    let fixture = Fixture::new();
+    let fixture = Fixture::new().await;
     let (database, waits) = fixture.open().await;
     let mut retry = ConnectionRetry::Automatic;
     fail(&mut retry, &database, &waits, false).await;
@@ -136,7 +136,7 @@ async fn a_failed_pass_writes_its_error_as_the_connections_cause() {
 /// permission to retry it.
 #[tokio::test]
 async fn a_report_leaves_a_wait_held_for_the_app() {
-    let fixture = Fixture::new();
+    let fixture = Fixture::new().await;
     let (database, waits) = fixture.open().await;
     let mut retry = ConnectionRetry::Automatic;
     fail(&mut retry, &database, &waits, false).await;
@@ -154,7 +154,7 @@ async fn a_report_leaves_a_wait_held_for_the_app() {
 /// keeps its backoff, and acting again ends it (§6.7).
 #[tokio::test]
 async fn a_report_whose_end_failed_to_save_ends_the_wait_next_time() {
-    let fixture = Fixture::new();
+    let fixture = Fixture::new().await;
     let (database, waits) = fixture.open().await;
     let mut retry = ConnectionRetry::Automatic;
     fail(&mut retry, &database, &waits, false).await;
@@ -236,7 +236,7 @@ fn model_actions(steps: &[Step]) -> Vec<serde_json::Value> {
 /// Run `steps` on the connection's wait, and report each attempt's due and
 /// the saved failure count after it.
 async fn connection_history(steps: &[Step]) -> serde_json::Value {
-    let fixture = Fixture::new();
+    let fixture = Fixture::new().await;
     let (mut database, mut waits) = fixture.open().await;
     let mut retry = ConnectionRetry::Automatic;
     let mut observed = Vec::new();
