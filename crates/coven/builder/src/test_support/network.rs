@@ -12,13 +12,18 @@ mod made;
 
 pub use made::{MadeNetwork, MadeOnEachProvider};
 
+/// A device whose store is open: its installation and the store's handle.
 pub struct Device {
-    pub app: Coven,
-    pub store: StoreId,
+    pub installation: DeviceInstallation,
     pub handle: CovenHandle,
-    pub storage: Arc<MemoryStorage>,
-    /// The device's connector over `storage`, across reopening.
-    pub connector: Arc<Connector>,
+}
+
+impl std::ops::Deref for Device {
+    type Target = DeviceInstallation;
+
+    fn deref(&self) -> &DeviceInstallation {
+        &self.installation
+    }
 }
 
 impl Device {
@@ -30,18 +35,18 @@ impl Device {
     }
 
     /// Close the store, as quitting the app does.
-    pub async fn close(self) -> ClosedDevice {
+    pub async fn close(self) -> DeviceInstallation {
         self.handle.close().await.unwrap();
-        let Self { app, store, storage, connector, .. } = self;
-        ClosedDevice { app, store, storage, connector }
+        self.installation
     }
 }
 
-/// A device whose store is closed.
-pub struct ClosedDevice {
+/// What a device keeps whether its store is open or closed.
+pub struct DeviceInstallation {
     pub app: Coven,
     pub store: StoreId,
     pub storage: Arc<MemoryStorage>,
+    /// The device's connector over `storage`, across reopening.
     pub connector: Arc<Connector>,
 }
 
@@ -84,18 +89,6 @@ pub fn migrations() -> Vec<Migration> {
         CREATE TABLE children(id TEXT NOT NULL PRIMARY KEY, parent TEXT NOT NULL REFERENCES parents(id) ON DELETE CASCADE, value INTEGER NOT NULL);
         CREATE TABLE circle_notes(id TEXT NOT NULL PRIMARY KEY, value INTEGER NOT NULL, audience TEXT NOT NULL);
     ")]
-}
-
-/// The storage a network's devices share, on `provider`.
-fn network_storage(provider: CloudProvider, clock: Arc<FixedClock>) -> Arc<MemoryStorage> {
-    Arc::new(
-        MemoryStorage::builder()
-            .provider(provider)
-            .clock(clock)
-            .transfer_limits(1024 * 1024, 65536)
-            .build()
-            .unwrap(),
-    )
 }
 
 impl Network {
@@ -189,7 +182,7 @@ impl Network {
                 directory
             }
         };
-        let storage = network_storage(provider, clock);
+        let storage = memory_storage(provider, clock);
         let connector = Connector::new(storage.clone());
         let mut builder = network.builder(&app, connector.clone());
         if let Some(access) = storage.config().oauth_access() {
@@ -212,7 +205,10 @@ impl Network {
             }
             _ => handle.setup_oauth_storage(storage.config(), |_| {}).await.unwrap(),
         };
-        network.devices.push(Device { app, store: directory.id(), handle, storage, connector });
+        network.devices.push(Device {
+            installation: DeviceInstallation { app, store: directory.id(), storage, connector },
+            handle,
+        });
         network.sync(0).await;
         network
     }
@@ -336,7 +332,8 @@ impl Network {
         let handle = handle?.expect("an approved join opens");
         let store = decode_code_info(invite.shown_code()).unwrap().metadata().store_id;
         handle.start_sync().await.unwrap();
-        self.devices.push(Device { app, store, handle, storage, connector });
+        let installation = DeviceInstallation { app, store, storage, connector };
+        self.devices.push(Device { installation, handle });
         self.sync(index).await;
         Ok(())
     }
@@ -468,12 +465,7 @@ impl Network {
     }
 
     /// A builder for a device's directory, as the app would reopen it.
-    pub fn reopen(&self, device: &Device) -> CovenBuilder {
-        self.builder(&device.app, device.connector.clone())
-    }
-
-    /// A builder for a closed device's directory, as the app would reopen it.
-    pub fn reopen_closed(&self, device: &ClosedDevice) -> CovenBuilder {
+    pub fn reopen(&self, device: &DeviceInstallation) -> CovenBuilder {
         self.builder(&device.app, device.connector.clone())
     }
     pub async fn close(self) {
@@ -486,7 +478,13 @@ impl Network {
 /// Carol, the member on device 1, after Ana replaced her keys with a pair
 /// Carol prepared elsewhere. Her laptop applied the replacement and closed.
 pub struct KeysReplaced {
-    pub carol: ClosedDevice,
+    pub carol: DeviceInstallation,
+    pub keys: ReplacedKeys,
+}
+
+/// Whose keys were replaced, and the restore codes from each side of it.
+#[derive(Clone)]
+pub struct ReplacedKeys {
     pub member: MemberId,
     /// Carol's restore code with the prepared pair, current in history.
     pub code: String,
@@ -498,9 +496,7 @@ pub struct KeysReplaced {
 struct MadeKeysReplaced {
     laptop: InstallationCopy,
     store: StoreId,
-    member: MemberId,
-    code: String,
-    stale: String,
+    keys: ReplacedKeys,
 }
 
 impl Network {
@@ -511,11 +507,10 @@ impl Network {
         static MADE: MadeNetwork<Arc<MadeKeysReplaced>> = MadeNetwork::new();
         let make = || async {
             let mut network = Self::new(2).await;
-            let KeysReplaced { carol, member, code, stale } =
-                network.replace_keys_elsewhere().await;
+            let KeysReplaced { carol, keys } = network.replace_keys_elsewhere().await;
             let laptop = carol.app.copy().await.unwrap();
             let store = carol.store;
-            (network, Arc::new(MadeKeysReplaced { laptop, store, member, code, stale }))
+            (network, Arc::new(MadeKeysReplaced { laptop, store, keys }))
         };
         let (network, made) = MADE.copy(make).await;
         let app = network.app(1);
@@ -523,10 +518,8 @@ impl Network {
         let storage = Arc::new(network.devices[0].storage.for_device());
         let connector = Connector::new(storage.clone());
         let replaced = KeysReplaced {
-            carol: ClosedDevice { app, store: made.store, storage, connector },
-            member: made.member,
-            code: made.code.clone(),
-            stale: made.stale.clone(),
+            carol: DeviceInstallation { app, store: made.store, storage, connector },
+            keys: made.keys.clone(),
         };
         (network, replaced)
     }
@@ -558,6 +551,6 @@ impl Network {
             .to_text()
             .unwrap()
             .to_string();
-        KeysReplaced { carol, member, code, stale }
+        KeysReplaced { carol, keys: ReplacedKeys { member, code, stale } }
     }
 }

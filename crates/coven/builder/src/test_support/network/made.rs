@@ -106,7 +106,7 @@ impl<T> ClosedNetwork<T> {
 
     async fn open(&self) -> Network {
         let clock = Arc::new(FixedClock::new(self.time));
-        let storage = network_storage(self.provider, clock.clone());
+        let storage = memory_storage(self.provider, clock.clone());
         storage.hold(&self.storage).await;
         let sign_in = match self.token_requests {
             Some(answered) => {
@@ -129,7 +129,10 @@ impl<T> ClosedNetwork<T> {
             let handle =
                 network.builder(&app, connector.clone()).open(*store, |_| ()).await.unwrap();
             handle.start_sync().await.unwrap();
-            network.devices.push(Device { app, store: *store, handle, storage, connector });
+            network.devices.push(Device {
+                installation: DeviceInstallation { app, store: *store, storage, connector },
+                handle,
+            });
             network.pass(index).await;
         }
         network

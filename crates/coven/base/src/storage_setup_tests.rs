@@ -508,7 +508,7 @@ async fn concurrent_setups_after_empty_root_listings_admit_exactly_one_store() {
     });
     let first = ClosedStore::new(storage.clone(), fixture_clock()).await;
     let first = first.connector(connector.clone()).open().await;
-    let second = ClosedStore::another(storage.clone(), fixture_clock()).await;
+    let second = ClosedStore::another(storage.clone()).await;
     let second = second.connector(connector).open().await;
     let results = tokio::join!(first.setup(), second.setup());
     let results = [results.0, results.1];
@@ -528,7 +528,7 @@ async fn a_store_is_created_only_in_a_bucket_of_its_own() {
         first.setup().await.unwrap();
         // Every member's key reaches the whole bucket, so a second store
         // there is refused before setup writes anything.
-        let second = ClosedStore::another(storage.clone(), fixture_clock()).await.open().await;
+        let second = ClosedStore::another(storage.clone()).await.open().await;
         let before = storage.request_count();
         let error = second.setup().await.unwrap_err();
         assert!(own_location_required(&error), "{location:?}: {error:?}");

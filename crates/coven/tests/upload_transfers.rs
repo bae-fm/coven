@@ -49,10 +49,7 @@ async fn paused_store(
     let directory = MADE.copy(&app, &memory, make).await;
     let handle = open(&app, &memory, &directory).await;
     handle.start_sync().await.unwrap();
-    match handle.retry_now().await.unwrap().await {
-        RetryOutcome::Synced { .. } => {}
-        outcome => panic!("the copy's pass: {outcome:?}"),
-    }
+    passed(&handle).await;
     handle.test_hold_passes(true).await;
     (root, memory, handle)
 }

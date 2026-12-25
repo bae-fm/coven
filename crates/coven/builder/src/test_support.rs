@@ -5,6 +5,7 @@ use crate::{
     join_with_invite, BootstrapError, BootstrapStatus, Coven, CovenBuilder, InstallationCopy,
     JoinControl, SavedRestoreCode, SavedRestoreEntry, TestStoreCreation, TestStoreTemplate,
 };
+use coven_base::test_support::memory_storage;
 use coven_base::{CovenError, CovenResult, MemberWrite};
 use coven_crypto::custody::Custody;
 use coven_crypto::*;

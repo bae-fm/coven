@@ -38,7 +38,7 @@ pub fn fixture_clock() -> Arc<FixedClock> {
 }
 
 /// New in-memory storage on `provider`, timed by `clock`.
-fn memory_storage(provider: CloudProvider, clock: Arc<FixedClock>) -> Arc<MemoryStorage> {
+pub fn memory_storage(provider: CloudProvider, clock: Arc<FixedClock>) -> Arc<MemoryStorage> {
     let storage = MemoryStorage::builder()
         .provider(provider)
         .clock(clock)
@@ -90,17 +90,16 @@ impl ClosedStore {
     pub async fn new(storage: Arc<MemoryStorage>, clock: Arc<FixedClock>) -> Self {
         static CREATED: OnceCell<MadeStore> = OnceCell::const_new();
         let created = CREATED
-            .get_or_init(|| async {
-                Box::pin(Self::another(storage.clone(), fixture_clock())).await.made()
-            })
+            .get_or_init(|| async { Box::pin(Self::another(storage.clone())).await.made() })
             .await;
         Self::holding(created, storage, clock)
     }
 
-    /// Create a store of its own that will reach `storage`, for a test of two
-    /// stores: its member, keys and slot 1, as creating a store decides them.
-    pub async fn another(storage: Arc<MemoryStorage>, clock: Arc<FixedClock>) -> Self {
-        let closed = Self::with_no_store(StoreId(UuidIds.new_id()), storage, clock);
+    /// Create a store of its own that will reach `storage`, at
+    /// `fixture_clock`'s time, for a test of two stores: its member, keys and
+    /// slot 1, as creating a store decides them.
+    pub async fn another(storage: Arc<MemoryStorage>) -> Self {
+        let closed = Self::with_no_store(StoreId(UuidIds.new_id()), storage, fixture_clock());
         closed.create().await;
         closed
     }

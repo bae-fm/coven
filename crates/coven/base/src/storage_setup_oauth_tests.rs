@@ -209,7 +209,7 @@ async fn signed_in(storage: &Arc<MemoryStorage>) -> (StoreFixture, SignIn) {
 /// Another store than `signed_in`'s, on its own device, signed in to
 /// `storage`'s provider.
 async fn another_signed_in(storage: &Arc<MemoryStorage>) -> (StoreFixture, SignIn) {
-    sign_in_to(ClosedStore::another(storage.clone(), fixture_clock()).await).await
+    sign_in_to(ClosedStore::another(storage.clone()).await).await
 }
 
 async fn sign_in_to(closed: ClosedStore) -> (StoreFixture, SignIn) {

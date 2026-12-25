@@ -238,10 +238,7 @@ impl Owner {
     /// One pass of Ana's at the clock's current time, which runs her
     /// operations whatever their waits.
     pub(super) async fn pass_now(&self) {
-        match self.handle.retry_now().await.unwrap().await {
-            RetryOutcome::Synced { .. } => {}
-            outcome => panic!("Ana's pass: {outcome:?}"),
-        }
+        crate::tests::passed(&self.handle).await;
     }
 
     /// Stop sync and wait for its release: no pass runs until sync starts

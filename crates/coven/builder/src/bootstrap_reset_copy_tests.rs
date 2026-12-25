@@ -3,7 +3,7 @@
 
 use super::*;
 use crate::builder::bootstrap::reset::tests::{reopen, Fixture};
-use crate::tests::{held, last_pass, wait_for_sent, Device, Network};
+use crate::tests::{held, last_pass, wait_for_sent, Device, DeviceInstallation, Network};
 use std::path::Path;
 
 /// Back up the device, let it upload one more note, then restore the backup:
@@ -160,8 +160,10 @@ async fn clone_of(network: &mut Network, index: usize, root: &Path) -> Device {
     );
     let storage = Arc::new(network.devices[0].storage.for_device());
     let connector = crate::tests::Connector::new(storage.clone());
-    let mut clone =
-        Device { app, store, handle: network.devices[0].handle.clone(), storage, connector };
+    let mut clone = Device {
+        installation: DeviceInstallation { app, store, storage, connector },
+        handle: network.devices[0].handle.clone(),
+    };
     clone.handle = network.reopen(&clone).open(store, |_| ()).await.unwrap();
     let reopened = network.reopen(&network.devices[index]).open(store, |_| ()).await.unwrap();
     reopened.start_sync().await.unwrap();

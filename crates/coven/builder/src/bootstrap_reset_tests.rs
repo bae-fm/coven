@@ -1,5 +1,5 @@
 use super::*;
-use crate::tests::{held, last_pass, synced, wait_for_sent, ConfigureSignIn, MadeStore};
+use crate::tests::{held, last_pass, passed, synced, wait_for_sent, ConfigureSignIn, MadeStore};
 use coven_crypto::custody::Passphrase;
 use coven_foundation::clock::FixedClock;
 use coven_storage::ObjectPath;
@@ -45,7 +45,14 @@ impl Fixture {
         static MADE: MadeStore = MadeStore::new();
         Self::copy_of(&MADE, async || {
             let f = Self::synced().await;
-            uploaded(&f, "kept").await;
+            f.handle
+                .write(|sql| {
+                    sql.execute("INSERT INTO notes VALUES('kept','uploaded')", [])?;
+                    Ok::<_, CovenError>(())
+                })
+                .await
+                .unwrap();
+            wait_for_sent(&f.handle).await;
             f
         })
         .await
@@ -64,10 +71,8 @@ impl Fixture {
         })
         .await;
         f.handle.start_sync().await.unwrap();
-        match f.handle.retry_now().await.unwrap().await {
-            RetryOutcome::Synced { .. } => f,
-            outcome => panic!("the copy's pass: {outcome:?}"),
-        }
+        passed(&f.handle).await;
+        f
     }
 
     /// The store that `store` puts in a new installation and its storage,
@@ -116,17 +121,6 @@ pub(super) fn builder(
             "notes",
             "CREATE TABLE notes(id TEXT NOT NULL PRIMARY KEY,body TEXT NOT NULL)",
         )])
-}
-
-async fn uploaded(f: &Fixture, id: &'static str) {
-    f.handle
-        .write(move |sql| {
-            sql.execute("INSERT INTO notes VALUES(?1,'uploaded')", [id])?;
-            Ok::<_, CovenError>(())
-        })
-        .await
-        .unwrap();
-    wait_for_sent(&f.handle).await;
 }
 
 pub(super) async fn notes(handle: &CovenHandle) -> Vec<String> {
@@ -709,16 +703,16 @@ async fn a_keychain_without_the_store_refuses_and_names_the_missing_member_keys(
 #[tokio::test]
 async fn a_reset_with_replaced_member_keys_refuses_and_changes_nothing() {
     let (network, replaced) = crate::tests::Network::with_keys_replaced().await;
-    let crate::tests::KeysReplaced { carol, member, .. } = replaced;
+    let crate::tests::KeysReplaced { carol, keys } = replaced;
     let directory = carol.app.store_dir(&carol.store);
     let settings = directory.settings().unwrap();
     let before = held(&carol.app, carol.store);
     let devices = network.devices[0].handle.members().await.unwrap();
     for _ in 0..2 {
         let reset =
-            network.reopen_closed(&carol).reset_device(carol.store, "Carol's laptop", |_| ()).await;
+            network.reopen(&carol).reset_device(carol.store, "Carol's laptop", |_| ()).await;
         assert!(
-            matches!(&reset, Err(BootstrapError::Sync(SyncError::MemberKeysReplaced { member: found, .. })) if *found == member),
+            matches!(&reset, Err(BootstrapError::Sync(SyncError::MemberKeysReplaced { member: found, .. })) if *found == keys.member),
             "{:?}",
             reset.as_ref().err()
         );
@@ -730,7 +724,7 @@ async fn a_reset_with_replaced_member_keys_refuses_and_changes_nothing() {
     // Nothing was registered for a device that cannot count.
     network.sync(0).await;
     assert_eq!(network.devices[0].handle.members().await.unwrap(), devices);
-    let handle = network.reopen_closed(&carol).open(carol.store, |_| ()).await.unwrap();
+    let handle = network.reopen(&carol).open(carol.store, |_| ()).await.unwrap();
     assert_eq!(handle.device_reset().await.unwrap(), None);
     assert_eq!(handle.device_id(), settings.device_id);
     handle.close().await.unwrap();

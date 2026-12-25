@@ -18,7 +18,7 @@ mod connector;
 mod setup_probes;
 mod store_fixture;
 pub use connector::{Clients, TrackingConnector};
-pub use store_fixture::{fixture_clock, ClosedStore, StoreFixture};
+pub use store_fixture::{fixture_clock, memory_storage, ClosedStore, StoreFixture};
 
 /// What a retry came to, within the test's patience.
 pub async fn answer(answer: RetryAnswer) -> RetryOutcome {

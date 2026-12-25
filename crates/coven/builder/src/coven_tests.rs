@@ -375,7 +375,7 @@ async fn discarding_a_store_whose_replacement_stopped_after_its_swap_removes_bot
                 let mut network = crate::tests::Network::new(2).await;
                 let carol = network.devices.remove(1).close().await;
                 let interrupted = network
-                    .reopen_closed(&carol)
+                    .reopen(&carol)
                     .interrupt_after_swap()
                     .reset_device(carol.store, "Carol's laptop", |_| ())
                     .await;
@@ -385,11 +385,11 @@ async fn discarding_a_store_whose_replacement_stopped_after_its_swap_removes_bot
                 let (network, replaced) = crate::tests::Network::with_keys_replaced().await;
                 let (_, cancel) = tokio::sync::watch::channel(false);
                 let interrupted = network
-                    .reopen_closed(&replaced.carol)
+                    .reopen(&replaced.carol)
                     .interrupt_after_swap()
                     .restore_device(
                         replaced.carol.store,
-                        &replaced.code,
+                        &replaced.keys.code,
                         Some(S3Credentials {
                             access_key_id: "member-1".into(),
                             secret_access_key: SecretText::new("secret".into()),

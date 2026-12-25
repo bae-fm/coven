@@ -3,6 +3,7 @@
 //! before and after the handover, and what it keeps (§13.4).
 
 use super::*;
+use crate::tests::passed;
 use coven_format::codes::PairingCode;
 use coven_format::{handover::Handover, invite_end::InviteEnd, objects::JoinRequest as AskRequest};
 use coven_foundation::locks::lock_unpoisoned;
@@ -533,12 +534,6 @@ async fn a_showing_device_removed_while_a_handover_waits_ends_the_call() {
     phone.start_sync().await.unwrap();
     let pairing = phone.add_device().await.unwrap();
     let path = coven_sync::read_pairing_code(&pairing.shared_code).unwrap().request_path();
-    let pass = || async {
-        match phone.retry_now().await.unwrap().await {
-            RetryOutcome::Synced { .. } => {}
-            outcome => panic!("the phone's pass: {outcome:?}"),
-        }
-    };
     let laptop = Installation::new();
     let control = JoinControl::new();
     let (status, _, mut waits) = recording();
@@ -553,14 +548,14 @@ async fn a_showing_device_removed_while_a_handover_waits_ends_the_call() {
     let responding = async {
         waits.wait_for(|waiting| *waiting).await.unwrap();
         control.parked_from_now().await;
-        pass().await;
+        passed(&phone).await;
         let Some(AddDeviceStatus::Waiting { request: Some(request) }) =
             phone.add_device_status(pairing.id).await.unwrap()
         else {
             panic!("the phone offers the laptop's request")
         };
         phone.approve_add_device(&request).await.unwrap();
-        pass().await;
+        passed(&phone).await;
         assert!(Handover::decode(&owner.storage.read(&path).await.unwrap()).is_ok());
         let (removal, _) = owner.handle.remove_device(phone.device_id()).await.unwrap();
         crate::tests::landed(&owner.handle, removal).await;

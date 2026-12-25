@@ -1,4 +1,5 @@
 use super::*;
+use crate::tests::passed;
 use coven_format::MemberAccess;
 
 fn supplied_key(id: &str) -> S3Credentials {
@@ -451,10 +452,7 @@ async fn use_key(
 /// One pass of `handle`'s at the clock's current time.
 async fn synced_now(handle: &CovenHandle) {
     handle.start_sync().await.unwrap();
-    match handle.retry_now().await.unwrap().await {
-        RetryOutcome::Synced { .. } => {}
-        outcome => panic!("the pass: {outcome:?}"),
-    }
+    passed(handle).await;
 }
 
 /// Ana mistypes her new key's secret, and S3 storage refuses it: the call

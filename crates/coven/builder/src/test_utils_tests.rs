@@ -1,4 +1,4 @@
-use crate::tests::MadeStore;
+use crate::tests::{passed, MadeStore};
 use crate::*;
 use coven_crypto::custody::CustodyChoice;
 use coven_crypto::custody::{InMemoryCustody, KeyringCustody, StoreKeychain};
@@ -70,7 +70,7 @@ impl Fixture {
                     )
                     .await
                     .unwrap();
-                person(&handle).await;
+                passed(&handle).await;
                 f.connector.stop(&handle).await;
                 handle.close().await.unwrap();
                 (f.app.copy().await.unwrap(), f.storage.copy().await)
@@ -80,7 +80,7 @@ impl Fixture {
         .await;
         let handle = f.open().await;
         handle.start_sync().await.unwrap();
-        person(&handle).await;
+        passed(&handle).await;
         stop_connected(&f, &handle).await;
         (f, handle)
     }
@@ -152,17 +152,8 @@ impl Fixture {
     async fn sync(&self, handle: &CovenHandle) {
         self.clock.set(self.clock.now() + Duration::from_secs(1));
         handle.start_sync().await.unwrap();
-        person(handle).await;
+        passed(handle).await;
         stop_connected(self, handle).await;
-    }
-}
-
-/// Wait for the first pass that begins after the request, and check it
-/// ended synced.
-async fn person(handle: &CovenHandle) {
-    match handle.retry_now().await.unwrap().await {
-        RetryOutcome::Synced { .. } => {}
-        outcome => panic!("{outcome:?}"),
     }
 }
 
@@ -412,7 +403,7 @@ async fn app_reads_and_writes_finish_while_a_sync_pass_is_held() {
     );
     let queued = handle.test_queued_writes().await.unwrap();
     release.send(()).unwrap();
-    person(&handle).await;
+    passed(&handle).await;
     handle.stop_sync().await.unwrap();
     assert_uploaded(&f, &handle, &queued).await;
     handle.close().await.unwrap();

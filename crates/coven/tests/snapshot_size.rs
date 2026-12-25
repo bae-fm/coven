@@ -22,9 +22,10 @@
 #![cfg(feature = "test-utils")]
 
 use coven::{
-    Coven, CovenHandle, MemoryStorage, Migration, ObjectPrefix, RetryOutcome, RowIdentity,
-    S3Credentials, SecretText, Storage, SyncedTable,
+    Coven, CovenHandle, MemoryStorage, Migration, ObjectPrefix, RowIdentity, S3Credentials,
+    SecretText, Storage, SyncedTable,
 };
+use coven_builder::test_support::passed;
 use coven_format::snapshot::section;
 use grace_clock::GraceClock;
 use std::sync::Arc;
@@ -48,13 +49,6 @@ const SECTIONS: [(&str, usize); 11] = [
     ("announcement slots", section::ANNOUNCEMENT),
     ("last claims", section::CLAIM),
 ];
-
-async fn pass(handle: &CovenHandle) {
-    match handle.retry_now().await.unwrap().await {
-        RetryOutcome::Synced { .. } => (),
-        outcome => panic!("{outcome:?}"),
-    }
-}
 
 /// A new store of one synced table, `notes(id, body)`, set up on `storage`
 /// and syncing.
@@ -162,9 +156,9 @@ async fn a_large_value_in_a_snapshot_costs() {
         (WINNING, "UPDATE notes SET body = ?1 WHERE id = 'note'"),
     ] {
         write(&handle, statement, size, b'n').await;
-        pass(&handle).await;
+        passed(&handle).await;
     }
-    pass(&handle).await;
+    passed(&handle).await;
 
     let sections = handle.test_snapshot_section_bytes().await.unwrap();
     for (name, at) in SECTIONS {
@@ -264,7 +258,7 @@ async fn second_device(
 /// own row's first value, or a new one after `written` of the laptop's
 /// edits.
 async fn write_past(phone: &CovenHandle, written: usize) {
-    pass(phone).await;
+    passed(phone).await;
     let value = written.to_string();
     phone
         .write(move |sql| {
@@ -276,7 +270,7 @@ async fn write_past(phone: &CovenHandle, written: usize) {
         })
         .await
         .unwrap();
-    pass(phone).await;
+    passed(phone).await;
 }
 
 /// A snapshot holds a row's current value once, and nothing of the edits
@@ -306,7 +300,7 @@ async fn check_a_snapshot_holds_a_rows_current_value_and_no_edit_every_device_wr
     )
     .await;
     write(&handle, "INSERT INTO notes VALUES('note', ?1)", case.size, b'a').await;
-    pass(&handle).await;
+    passed(&handle).await;
     let phone = match second {
         true => Some(second_device(&storage, &clock, &handle, phone_root.path()).await),
         false => None,
@@ -316,7 +310,7 @@ async fn check_a_snapshot_holds_a_rows_current_value_and_no_edit_every_device_wr
     for edit in 0..case.edits {
         let fill = b'b' + (edit % 24) as u8;
         write(&handle, "UPDATE notes SET body = ?1 WHERE id = 'note'", case.size, fill).await;
-        pass(&handle).await;
+        passed(&handle).await;
         if let Some(phone) = &phone {
             write_past(phone, edit + 1).await;
         }
@@ -331,13 +325,13 @@ async fn check_a_snapshot_holds_a_rows_current_value_and_no_edit_every_device_wr
             })
             .await
             .unwrap();
-        pass(&handle).await;
+        passed(&handle).await;
         if let Some(phone) = &phone {
             write_past(phone, written + 1).await;
         }
     }
-    pass(&handle).await;
-    pass(&handle).await;
+    passed(&handle).await;
+    passed(&handle).await;
     let sections = handle.test_snapshot_section_bytes().await.unwrap();
     let total: u64 = sections.iter().sum();
     handle.close().await.unwrap();
@@ -427,8 +421,8 @@ async fn snapshot_growth_with_edit_history() {
                 .await
                 .unwrap();
         }
-        pass(&handle).await;
-        pass(&handle).await;
+        passed(&handle).await;
+        passed(&handle).await;
 
         let sections = handle.test_snapshot_section_bytes().await.unwrap();
         let (snapshots, slots, floor) = stored(&storage, handle.store_id()).await;

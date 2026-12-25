@@ -60,15 +60,6 @@ async fn hold_passes(handle: &CovenHandle) {
     handle.test_hold_passes(true).await;
 }
 
-/// Wait for the first pass that begins after the request, and check it
-/// ended synced.
-async fn passed(handle: &CovenHandle) {
-    match handle.retry_now().await.unwrap().await {
-        RetryOutcome::Synced { .. } => {}
-        outcome => panic!("{outcome:?}"),
-    }
-}
-
 /// A store of app-provided files set up on in-memory S3, its last pass ended
 /// synced: its installation's folder, its storage, its directory and its
 /// handle, a copy of the store the test process makes once.

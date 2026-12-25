@@ -21,6 +21,15 @@ pub async fn synced(handle: &CovenHandle) {
     last_pass(handle, |last| *last == Some(LastPass::Synced)).await;
 }
 
+/// Wait for the first pass that begins after the request, and check it ended
+/// synced.
+pub async fn passed(handle: &CovenHandle) {
+    match handle.retry_now().await.unwrap().await {
+        RetryOutcome::Synced { .. } => {}
+        outcome => panic!("the pass: {outcome:?}"),
+    }
+}
+
 /// How many cache files the device keeps.
 pub fn cached(device: &Device) -> usize {
     let cache =
