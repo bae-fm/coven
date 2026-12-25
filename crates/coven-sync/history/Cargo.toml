@@ -7,7 +7,7 @@ repository.workspace = true
 description = "Applies the slots of a coven store's sequence and reloads its floors and snapshots."
 
 [features]
-test-utils = ["coven-crypto/test-utils", "coven-database/test-utils", "coven-format/test-utils", "coven-foundation/test-utils", "coven-merge/test-utils", "coven-storage/test-utils", "coven-sync-base/test-utils", "dep:coven-sync-files", "coven-sync-files/test-utils", "coven-sync-objects/test-utils", "dep:tempfile"]
+test-utils = ["coven-crypto/test-utils", "coven-database/test-utils", "coven-format/test-utils", "coven-foundation/test-utils", "coven-merge/test-utils", "coven-storage/test-utils", "coven-sync-base/test-utils", "coven-sync-objects/test-utils", "dep:tempfile"]
 
 [dependencies]
 futures-util.workspace = true
@@ -23,7 +23,6 @@ coven-database.workspace = true
 coven-storage.workspace = true
 coven-sync-base.workspace = true
 coven-sync-objects.workspace = true
-coven-sync-files = { workspace = true, optional = true }
 tempfile = { workspace = true, optional = true }
 
 [dev-dependencies]
@@ -34,7 +33,6 @@ coven-format = { workspace = true, features = ["test-utils"] }
 coven-database = { workspace = true, features = ["test-utils"] }
 coven-storage = { workspace = true, features = ["test-utils"] }
 coven-sync-base = { workspace = true, features = ["test-utils"] }
-coven-sync-files = { workspace = true, features = ["test-utils"] }
 coven-sync-objects = { workspace = true, features = ["test-utils"] }
 uuid.workspace = true
 tempfile.workspace = true

@@ -18,9 +18,8 @@ use coven_foundation::{
     files::{StoreDir, StoreDirAccess, StoreDirectories, StoreFile},
     id_source::{IdSource, KeyId, MemberId, SequentialIds, StoreId},
 };
-use coven_storage::{test_utils::MemoryStorage, ObjectPath, Storage, StorageFailure};
+use coven_storage::{test_utils::MemoryStorage, ObjectPath, StorageFailure};
 use coven_sync_base::{RetryWaits, SequenceState, SequenceStatus, SyncError};
-use coven_sync_files::{Files, TransferLimits};
 use std::sync::Arc;
 
 /// An installation that opened the history alone.
@@ -29,8 +28,6 @@ pub struct HistoryDevice {
     pub(crate) history: SequenceHistory,
     /// The source of the ids this installation makes.
     pub ids: coven_foundation::id_source::IdSourceRef,
-    /// The installation's file transfers.
-    pub files: Files,
     /// The provider this installation reaches the store through.
     pub storage: MemoryStorage,
     /// The member this installation belongs to.
@@ -243,12 +240,6 @@ impl Default for HistoryGroup {
 impl HistoryGroup {
     /// A group on a fresh in-memory provider.
     pub fn new() -> Self {
-        Self::on(MemoryStorage::builder())
-    }
-
-    /// A group whose devices reach the deterministic provider `storage`
-    /// builds, on the group's clock.
-    pub fn on(storage: coven_storage::test_utils::MemoryStorageBuilder) -> Self {
         let ids = Arc::new(SequentialIds::new());
         let store = StoreId(ids.new_id());
         let ring = StoreKeyring::new(StoreKey::from_bytes(KeyId(ids.new_id()), [7; 32]));
@@ -257,7 +248,7 @@ impl HistoryGroup {
             ids,
             store,
             ring,
-            storage: storage.clock(clock.clone()).build().unwrap(),
+            storage: MemoryStorage::builder().clock(clock.clone()).build().unwrap(),
             clock,
             bugs: coven_foundation::task::HeardBugs::shared(),
         }
@@ -309,27 +300,12 @@ impl HistoryGroup {
         let device = directory.settings().unwrap().device_id;
         let state = Arc::new(SequenceState::new());
         let waits = Arc::new(RetryWaits::open(database.clone(), clock.clone()).await.unwrap());
-        // The fixture's passes run as a started sync's do; uploads run only then (§17.4).
+        // The fixture's passes run as a started sync's do.
         waits.sync_started().await.unwrap();
-        let transfers = Arc::new(coven_storage::TransferBudget::new(TransferLimits::default()));
         let storage = storage
             .with_device(device)
-            .with_transfers(transfers.clone())
             .with_publication_gate(state.clone())
             .with_cooldown(waits.clone());
-        let ids: coven_foundation::id_source::IdSourceRef = self.ids.clone();
-        let files = Files::new(
-            coven_database::FileDatabase::new(database.clone()),
-            directory.clone(),
-            Some(Arc::new(storage.clone())),
-            state.clone(),
-            waits.clone(),
-            ids,
-            transfers,
-            coven_foundation::files::FileBudget::for_test(),
-            clock.clone(),
-            coven_foundation::network_watch::NetworkWatch::unwatched().view(),
-        );
         let history = SequenceHistory::open(
             database,
             Arc::new(storage.clone()),
@@ -345,16 +321,7 @@ impl HistoryGroup {
         )
         .await
         .unwrap();
-        HistoryDevice { _temp: temp, history, ids: self.ids.clone(), files, storage, identity }
-    }
-
-    /// How `name` reaches this group's storage: an account where the
-    /// provider shares stores with accounts, an S3 key on S3.
-    pub fn access(&self, name: &str) -> coven_format::MemberAccess {
-        match self.storage.config().provider() {
-            coven_storage::CloudProvider::S3 => coven_sync_base::test_support::access(name),
-            _ => coven_format::MemberAccess::ProviderAccount(format!("{name}@example.org")),
-        }
+        HistoryDevice { _temp: temp, history, ids: self.ids.clone(), storage, identity }
     }
 
     /// Place slot 1, as `device` decided it, in the group's storage, as

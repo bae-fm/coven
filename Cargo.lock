@@ -999,7 +999,6 @@ dependencies = [
  "coven-merge",
  "coven-storage",
  "coven-sync-base",
- "coven-sync-files",
  "coven-sync-objects",
  "futures-util",
  "serde",
