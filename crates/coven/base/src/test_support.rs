@@ -7,7 +7,7 @@ use coven_database::{
     SyncedTable,
 };
 use coven_foundation::clock::within;
-use coven_foundation::files::{StoreDir, StoreDirectories};
+use coven_foundation::files::{StoreDir, StoreDirectories, StoreFiles};
 use coven_foundation::id_source::{SequentialIds, StoreId};
 use coven_foundation::task::HeardBugs;
 use coven_storage::{DropboxLocation, FolderLabel, StorageConfig};
@@ -110,13 +110,25 @@ pub struct TestStore {
 }
 
 impl TestStore {
-    /// A new store with one local table and no sync history.
+    /// A store with one local table and no sync history: a copy of the one
+    /// this test process made.
     pub async fn new() -> Self {
+        static MADE: tokio::sync::OnceCell<StoreFiles> = tokio::sync::OnceCell::const_new();
+        let id = StoreId(uuid::Uuid::from_u128(1));
+        let made = MADE
+            .get_or_init(|| async {
+                let root = tempfile::tempdir().unwrap();
+                let directory = StoreDirectories::new(root.path().to_owned(), HeardBugs::shared())
+                    .create_store_dir(id, &SequentialIds::new())
+                    .unwrap();
+                open_local(directory.clone()).await.close().await.unwrap();
+                directory.read_files().unwrap()
+            })
+            .await;
         let root = tempfile::tempdir().unwrap();
         let bugs = HeardBugs::shared();
-        let id = StoreId(uuid::Uuid::from_u128(1));
         let directory = StoreDirectories::new(root.path().to_owned(), bugs.clone())
-            .create_store_dir(id, &SequentialIds::new())
+            .publish_store_files(id, made)
             .unwrap();
         let database = open_local(directory.clone()).await;
         Self { _root: root, directory, id, database, bugs }

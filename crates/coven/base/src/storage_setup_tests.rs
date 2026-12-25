@@ -506,11 +506,10 @@ async fn concurrent_setups_after_empty_root_listings_admit_exactly_one_store() {
         storage: storage.clone(),
         listed: tokio::sync::Barrier::new(2),
     });
-    let open = async || {
-        let closed = ClosedStore::new(storage.clone(), fixture_clock()).await;
-        closed.connector(connector.clone()).open().await
-    };
-    let (first, second) = (open().await, open().await);
+    let first = ClosedStore::new(storage.clone(), fixture_clock()).await;
+    let first = first.connector(connector.clone()).open().await;
+    let second = ClosedStore::another(storage.clone(), fixture_clock()).await;
+    let second = second.connector(connector).open().await;
     let results = tokio::join!(first.setup(), second.setup());
     let results = [results.0, results.1];
     first.close().await;
@@ -529,7 +528,7 @@ async fn a_store_is_created_only_in_a_bucket_of_its_own() {
         first.setup().await.unwrap();
         // Every member's key reaches the whole bucket, so a second store
         // there is refused before setup writes anything.
-        let second = StoreFixture::on(storage.clone()).await;
+        let second = ClosedStore::another(storage.clone(), fixture_clock()).await.open().await;
         let before = storage.request_count();
         let error = second.setup().await.unwrap_err();
         assert!(own_location_required(&error), "{location:?}: {error:?}");
@@ -620,7 +619,9 @@ async fn setup_fails_once_its_minute_of_rate_limit_waits_is_spent() {
 /// marker it claims (§20.3).
 #[tokio::test]
 async fn setup_reads_and_writes_only_under_its_stores_folder() {
-    let f = StoreFixture::synced_on_s3().await;
+    let f = StoreFixture::new().await;
+    f.setup().await.unwrap();
+    f.synced().await;
     let store = format!("{}/", f.id());
     let trace = f.storage().request_trace();
     assert!(!trace.is_empty());

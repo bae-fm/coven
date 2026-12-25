@@ -194,17 +194,28 @@ async fn setup_oauth(
     f.connections.setup_oauth(location, tokio::sync::watch::channel(None).0).await
 }
 
-/// A new store on its own device that reaches `storage`'s provider, with the
-/// app's clients to sign in with.
-async fn on_provider(storage: &Arc<MemoryStorage>, sign_in: &SignIn) -> StoreFixture {
-    let closed = ClosedStore::new(storage.clone(), fixture_clock()).await;
-    closed.connector(storage.clone()).sign_in(sign_in).open().await
+/// `closed`, opened to reach its storage's provider with the app's clients to
+/// sign in with.
+async fn on_provider(closed: ClosedStore, sign_in: &SignIn) -> StoreFixture {
+    let storage = closed.storage.clone();
+    closed.connector(storage).sign_in(sign_in).open().await
 }
 
-/// A new store on its own device, signed in to `storage`'s provider.
+/// A store on its own device, signed in to `storage`'s provider.
 async fn signed_in(storage: &Arc<MemoryStorage>) -> (StoreFixture, SignIn) {
+    sign_in_to(ClosedStore::new(storage.clone(), fixture_clock()).await).await
+}
+
+/// Another store than `signed_in`'s, on its own device, signed in to
+/// `storage`'s provider.
+async fn another_signed_in(storage: &Arc<MemoryStorage>) -> (StoreFixture, SignIn) {
+    sign_in_to(ClosedStore::another(storage.clone(), fixture_clock()).await).await
+}
+
+async fn sign_in_to(closed: ClosedStore) -> (StoreFixture, SignIn) {
+    let storage = closed.storage.clone();
     let sign_in = SignIn::new().await;
-    let f = on_provider(storage, &sign_in).await;
+    let f = on_provider(closed, &sign_in).await;
     f.connections.authenticate(storage.config().oauth_access().unwrap()).await.unwrap();
     (f, sign_in)
 }
@@ -547,7 +558,8 @@ async fn builder_sign_in_is_provider_bound_and_refreshes_when_setup_is_rejected(
     let sign_in = SignIn::new().await;
     let storage =
         Arc::new(MemoryStorage::builder().provider(CloudProvider::Dropbox).build().unwrap());
-    let f = on_provider(&storage, &sign_in).await;
+    let closed = ClosedStore::new(storage.clone(), fixture_clock()).await;
+    let f = on_provider(closed, &sign_in).await;
     f.connections.authenticate(OAuthAccess::OneDrive).await.unwrap();
 
     assert!(matches!(
@@ -732,7 +744,7 @@ async fn a_store_is_created_only_in_a_folder_of_its_own() {
         let location = storage.config();
         let (household, _household_sign_in) = signed_in(&storage).await;
         setup_oauth(&household, location.clone()).await.unwrap();
-        let (garden, _garden_sign_in) = signed_in(&storage).await;
+        let (garden, _garden_sign_in) = another_signed_in(&storage).await;
         // Setup starts Household's sync; its first pass's requests come first.
         household.parked().await;
         let before = storage.request_count();
@@ -767,7 +779,7 @@ async fn the_app_folder_holds_several_stores() {
     let location = app_folder();
     let storage = Arc::new(MemoryStorage::builder().location(location.clone()).build().unwrap());
     let (household, _household_sign_in) = signed_in(&storage).await;
-    let (recipes, _recipes_sign_in) = signed_in(&storage).await;
+    let (recipes, _recipes_sign_in) = another_signed_in(&storage).await;
     setup_oauth(&household, location.clone()).await.unwrap();
     setup_oauth(&recipes, location.clone()).await.unwrap();
     setup_oauth(&household, location).await.unwrap();

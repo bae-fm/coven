@@ -8,13 +8,13 @@ use crate::{
     StorageSetupError, StorageSetupStep,
 };
 use coven_crypto::custody::{
-    Custody, KeySession, Keychain, KeyringCustody, PersonEntries, StoreKeychain,
+    Custody, KeySession, Keychain, KeychainEntries, KeyringCustody, PersonEntries, StoreKeychain,
 };
 use coven_crypto::{CircleKey, MemberIdentity, SecretText, StoreKey, StoreKeyring};
 use coven_database::test_utils::Followed;
 use coven_database::{DatabaseBuilder, DbError, FileDatabase, StoreDatabase};
 use coven_foundation::clock::{Clock, ClockRef, FixedClock};
-use coven_foundation::files::{FileBudget, StoreDir, StoreDirAccess, StoreDirectories};
+use coven_foundation::files::{FileBudget, StoreDir, StoreDirAccess, StoreDirectories, StoreFiles};
 use coven_foundation::id_source::{
     CircleId, IdSource, IdSourceRef, KeyId, MemberId, StoreId, UuidIds,
 };
@@ -22,19 +22,42 @@ use coven_foundation::network_watch::{NetworkSource, NetworkWatch, TestNetwork};
 use coven_foundation::progress::RecordingClock;
 use coven_foundation::task::HeardBugs;
 use coven_storage::providers::{OAuthExchange, OAuthFlow, StorageConnector};
-use coven_storage::test_utils::{MemoryStorage, SignIn};
+use coven_storage::test_utils::{MemoryCopy, MemoryStorage, SignIn};
 use coven_storage::{CloudProvider, Storage, TransferBudget, TransferLimits};
 use coven_sync::{
     DeviceCredentials, Files, LastPass, NetworkFollow, OperationSteps, RestoreCodes, Retention,
-    RetryWaits, SequenceState, SyncError, SyncStatus,
+    RetryOutcome, RetryWaits, SequenceState, SyncError, SyncStatus,
 };
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use tokio::sync::OnceCell;
 
 /// A clock held at the time a fixture's store is made.
 pub fn fixture_clock() -> Arc<FixedClock> {
     Arc::new(FixedClock::new(UNIX_EPOCH + Duration::from_secs(1000)))
 }
+
+/// New in-memory storage on `provider`, timed by `clock`.
+fn memory_storage(provider: CloudProvider, clock: Arc<FixedClock>) -> Arc<MemoryStorage> {
+    let storage = MemoryStorage::builder()
+        .provider(provider)
+        .clock(clock)
+        .transfer_limits(1024 * 1024, 64 * 1024);
+    Arc::new(storage.build().unwrap())
+}
+
+/// A closed store that a test process makes once and its tests copy: its files
+/// and its keychain's entries. Every copy is the same store, with the same ids
+/// and the same keys.
+struct MadeStore {
+    id: StoreId,
+    files: StoreFiles,
+    keychain: KeychainEntries,
+}
+
+/// A store set up on in-memory storage that a test process makes once and its
+/// tests copy, with what the storage held.
+type MadeSyncedStore = OnceCell<(MadeStore, MemoryCopy)>;
 
 /// One store on disk with no owner open, everything outside it, and what its
 /// next opening is configured with, as an app configures its builder.
@@ -61,14 +84,50 @@ pub struct ClosedStore {
 }
 
 impl ClosedStore {
-    /// Make a store that will reach `storage`: its member, keys and slot 1,
-    /// as creating a store decides them.
+    /// A store that will reach `storage`, created at `fixture_clock`'s time: a
+    /// copy of the one this test process created, so two of them are one
+    /// store on two installations.
     pub async fn new(storage: Arc<MemoryStorage>, clock: Arc<FixedClock>) -> Self {
-        let id = StoreId(UuidIds.new_id());
+        static CREATED: OnceCell<MadeStore> = OnceCell::const_new();
+        let created = CREATED
+            .get_or_init(|| async {
+                Box::pin(Self::another(storage.clone(), fixture_clock())).await.made()
+            })
+            .await;
+        Self::holding(created, storage, clock)
+    }
+
+    /// Create a store of its own that will reach `storage`, for a test of two
+    /// stores: its member, keys and slot 1, as creating a store decides them.
+    pub async fn another(storage: Arc<MemoryStorage>, clock: Arc<FixedClock>) -> Self {
+        let closed = Self::with_no_store(StoreId(UuidIds.new_id()), storage, clock);
+        closed.create().await;
+        closed
+    }
+
+    /// A copy of `made` that will reach `storage`.
+    fn holding(made: &MadeStore, storage: Arc<MemoryStorage>, clock: Arc<FixedClock>) -> Self {
+        let closed = Self::with_no_store(made.id, storage, clock);
+        closed.directories().publish_store_files(made.id, &made.files).unwrap();
+        closed.keychain.add_entries(&made.keychain);
+        closed
+    }
+
+    /// This store's files and keychain entries, for `holding` to copy.
+    fn made(&self) -> MadeStore {
+        MadeStore {
+            id: self.id,
+            files: self.directory().read_files().unwrap(),
+            keychain: self.keychain.entries(),
+        }
+    }
+
+    /// An installation for the store `id`, which it doesn't hold yet.
+    fn with_no_store(id: StoreId, storage: Arc<MemoryStorage>, clock: Arc<FixedClock>) -> Self {
         let keychain = Keychain::in_memory("coven-test").expect("a valid service name");
         let store_keychain = Arc::new(StoreKeychain::new(keychain.clone(), id));
         let tracking = TrackingConnector::new(storage.clone());
-        let closed = Self {
+        Self {
             root: tempfile::tempdir().unwrap(),
             id,
             bugs: HeardBugs::shared(),
@@ -82,9 +141,7 @@ impl ClosedStore {
             sign_in: None,
             ids: Arc::new(UuidIds),
             network: TestNetwork::new(true, false),
-        };
-        closed.create().await;
-        closed
+        }
     }
 
     /// Connect through `connector` instead.
@@ -293,14 +350,7 @@ impl StoreFixture {
     /// A new store that will reach in-memory S3 storage, not opened yet.
     pub async fn closed() -> ClosedStore {
         let clock = fixture_clock();
-        let storage = Arc::new(
-            MemoryStorage::builder()
-                .clock(clock.clone())
-                .transfer_limits(1024 * 1024, 64 * 1024)
-                .build()
-                .unwrap(),
-        );
-        ClosedStore::new(storage, clock).await
+        ClosedStore::new(memory_storage(CloudProvider::S3, clock.clone()), clock).await
     }
 
     /// A new store on in-memory S3 storage, opened with no storage set up.
@@ -313,37 +363,64 @@ impl StoreFixture {
         ClosedStore::new(storage, fixture_clock()).await.open().await
     }
 
-    /// A new store set up on in-memory S3 storage, its first pass ended.
+    /// A store set up on in-memory S3 storage that syncs, its last pass ended:
+    /// a copy of the one this test process set up.
     pub async fn synced_on_s3() -> Self {
-        let f = Self::new().await;
-        f.setup().await.unwrap();
-        f.synced().await;
+        static SYNCED: MadeSyncedStore = OnceCell::const_new();
+        Self::copy_synced(&SYNCED, CloudProvider::S3, async || {
+            let f = Self::new().await;
+            f.setup().await.unwrap();
+            f
+        })
+        .await
+    }
+
+    /// A copy of the store set up on `provider` that `made` keeps, whose sync
+    /// has started and ended a pass. The first call sets the store up with
+    /// `set_up`.
+    async fn copy_synced(
+        made: &MadeSyncedStore,
+        provider: CloudProvider,
+        set_up: impl AsyncFnOnce() -> Self,
+    ) -> Self {
+        let (store, held) = made
+            .get_or_init(|| {
+                Box::pin(async {
+                    let f = set_up().await;
+                    f.synced().await;
+                    let closed = f.close().await;
+                    (closed.made(), closed.storage.copy().await)
+                })
+            })
+            .await;
+        let clock = fixture_clock();
+        let storage = memory_storage(provider, clock.clone());
+        storage.hold(held).await;
+        let f = ClosedStore::holding(store, storage, clock).open().await;
+        f.connections.start().await.unwrap();
+        let passed = f.waits.retry_requested().await.unwrap().await;
+        assert!(matches!(passed, RetryOutcome::Synced { .. }), "{passed:?}");
         f
     }
 
     /// A new store on in-memory CloudKit storage, not set up yet.
     pub async fn new_on_cloudkit() -> Self {
         let clock = fixture_clock();
-        let storage = Arc::new(
-            MemoryStorage::builder()
-                .provider(CloudProvider::CloudKit)
-                .clock(clock.clone())
-                .transfer_limits(1024 * 1024, 64 * 1024)
-                .build()
-                .unwrap(),
-        );
+        let storage = memory_storage(CloudProvider::CloudKit, clock.clone());
         ClosedStore::new(storage, clock).await.open().await
     }
 
-    /// A new store set up on in-memory CloudKit storage, its first pass ended.
+    /// A store set up on in-memory CloudKit storage that syncs, its last pass
+    /// ended: a copy of the one this test process set up.
     pub async fn synced_on_cloudkit() -> Self {
-        let f = Self::new_on_cloudkit().await;
-        f.connections
-            .setup_cloudkit("container", tokio::sync::watch::channel(None).0)
-            .await
-            .unwrap();
-        f.synced().await;
-        f
+        static SYNCED: MadeSyncedStore = OnceCell::const_new();
+        Self::copy_synced(&SYNCED, CloudProvider::CloudKit, async || {
+            let f = Self::new_on_cloudkit().await;
+            let progress = tokio::sync::watch::channel(None).0;
+            f.connections.setup_cloudkit("container", progress).await.unwrap();
+            f
+        })
+        .await
     }
 
     /// Close the store's owners in the handle's order.
