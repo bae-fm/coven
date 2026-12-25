@@ -988,9 +988,6 @@ impl PollingClock {
     /// Pass later waits as the code arms them again.
     pub fn release_waits(&self);
 
-    /// Whether waits are held.
-    pub fn holds_waits(&self) -> bool;
-
     /// Each backoff, cooldown or spacing the code armed, in order.
     pub fn waited(&self) -> Vec<Duration>;
 }

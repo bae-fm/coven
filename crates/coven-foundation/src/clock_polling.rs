@@ -36,10 +36,6 @@ impl PollingClock {
     pub fn release_waits(&self) {
         self.held.store(false, Ordering::SeqCst);
     }
-    /// Whether waits are held.
-    pub fn holds_waits(&self) -> bool {
-        self.held.load(Ordering::SeqCst)
-    }
     /// Each backoff, cooldown or spacing the code armed, in order.
     pub fn waited(&self) -> Vec<Duration> {
         crate::locks::lock_unpoisoned(&self.waited).clone()
