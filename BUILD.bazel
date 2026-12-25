@@ -20,7 +20,7 @@ source_aggregates()
 # generator for the files the BUILD files come from (bazel/format.py).
 format_binary(
     name = "format",
-    generator = "//tools/bazel-build-gen:gen",
+    generator = "//tools/bazel-build-gen:coven_gen",
     tags = ["mac-build"],
     tool = "//bazel:format_tool",
 )

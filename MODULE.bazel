@@ -342,8 +342,8 @@ register_toolchains(
 # call).
 include("//bazel:crates.MODULE.bazel")
 
-# The manifests of the third-party crates that Cargo.lock names, which the check
-# of the generated Bazel files reads (tools/bazel-build-gen:bazel_files).
+# The manifests of the third-party crates that Cargo.lock names, which the
+# generator of the Bazel files reads (tools/bazel-build-gen:coven_gen).
 cargo_sources = use_extension("//tools/bazel-build-gen:cargo_sources.bzl", "cargo_sources", dev_dependency = True)
 cargo_sources.lock(
     name = "coven_cargo_sources",

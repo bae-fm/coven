@@ -1,11 +1,13 @@
 load("@rules_python//python:py_binary.bzl", "py_binary")
 load("@rules_python//python:py_test.bzl", "py_test")
+load("@rules_shell//shell:sh_binary.bzl", "sh_binary")
 load("//bazel:check_srcs.bzl", "check_srcs")
 load("//bazel:mac.bzl", "mac_sh_test")
 load(":rust_facts.bzl", "generator_sources")
 
-# The Mac's Rust tools by name (MODULE.bazel), for the check that runs them: the
-# toolchain that resolves for a build is the one of the machine that compiles.
+# The Mac's Rust tools by name (MODULE.bazel), for the generator that runs them:
+# the toolchain that resolves for a build is the one of the machine that
+# compiles.
 MAC_RUST = "@rust_macos_aarch64__aarch64-apple-darwin__stable_tools//"
 
 CARGO = MAC_RUST + ":cargo"
@@ -72,6 +74,26 @@ py_binary(
     visibility = ["//visibility:public"],
 )
 
+# The generator over coven's workspace, with what it runs with (coven_gen.sh).
+# `bazel run //:format`, `bazel run //tools/bazel-build-gen:coven_gen` and the
+# check below run it. bae runs :gen with its own crate manifests.
+sh_binary(
+    name = "coven_gen",
+    srcs = ["coven_gen.sh"],
+    data = [
+        ":gen",
+        "@coven_cargo_sources//:config.toml",
+        "@coven_cargo_sources//:files",
+        CARGO,
+        RUSTC,
+        MAC_RUST + ":rustc_lib",
+    ],
+    # It names Mac programs, so a build on a Linux machine leaves it out.
+    tags = ["mac-build"],
+    visibility = ["//:__pkg__"],
+    deps = ["@bazel_tools//tools/bash/runfiles"],
+)
+
 # What the generator reads of the workspace's Rust files.
 generator_sources(
     name = "sources",
@@ -80,23 +102,22 @@ generator_sources(
 )
 
 # The check that the generated Bazel files are the ones gen.py writes from the
-# Cargo manifests. cargo reads the third-party crates' manifests from the
-# sources that Cargo.lock names (MODULE.bazel), and no cargo home.
+# Cargo manifests. Its CARGO_HOME is an empty folder that it cannot write to, so
+# a generator that read a cargo home would fail here, also on a Mac whose cargo
+# home has each crate.
 mac_sh_test(
     name = "bazel_files",
     srcs = ["//bazel:run.sh"],
     args = [
-        "$(rootpath :gen)",
+        "$(rootpath :coven_gen)",
         "--check",
         # The runfiles are no git checkout.
         "--no-git",
-        "--cargo-sources",
-        "$(rootpath @coven_cargo_sources//:config.toml)",
         "--rust-facts",
         package_name() + "/sources",
     ],
     data = [
-        ":gen",
+        ":coven_gen",
         ":sources",
         "//:.bazelignore",
         "//:Cargo.lock",
@@ -106,16 +127,8 @@ mac_sh_test(
         "//bazel:crates.MODULE.bazel",
         "//bazel:packages.bzl",
         "//bazel/crates:Cargo.lock",
-        "@coven_cargo_sources//:config.toml",
-        "@coven_cargo_sources//:files",
-        CARGO,
-        RUSTC,
-        MAC_RUST + ":rustc_lib",
     ],
-    env = {
-        "CARGO": "$(rootpath %s)" % CARGO,
-        "RUSTC": "$(rootpath %s)" % RUSTC,
-    },
+    env = {"CARGO_HOME": "/var/empty"},
     size = "small",
     tags = ["check"],
 )

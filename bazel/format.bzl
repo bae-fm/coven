@@ -1,7 +1,7 @@
 """//:format's program: bazel/format.py with the Mac's Rust toolchain's
-rustfmt, cargo and rustc, and the BUILD generator. The program runs on the Mac
-in a `--config=box` build too, which compiles for Linux, so it names that
-toolchain rather than resolving one."""
+rustfmt and the BUILD generator. The program runs on the Mac in a
+`--config=box` build too, which compiles for Linux, so it names that toolchain
+rather than resolving one."""
 
 def _format_impl(ctx):
     toolchain = ctx.attr.toolchain[platform_common.ToolchainInfo]
@@ -18,19 +18,19 @@ def _format_impl(ctx):
         "\n".join([
             "#!/bin/bash",
             "set -euo pipefail",
+            # The generator's program (tools/bazel-build-gen/coven_gen.sh) reads
+            # this to find its files in these runfiles.
+            'export RUNFILES_DIR="${PWD%/*}"',
             "export RUSTFMT=" + runfile(toolchain.rustfmt),
-            "export CARGO=" + runfile(toolchain.cargo),
-            "export RUSTC=" + runfile(toolchain.rustc),
             "export BUILD_GEN=" + runfile(ctx.executable.generator),
             'exec %s "$@"' % runfile(ctx.executable.tool),
             "",
         ]),
         is_executable = True,
     )
-    files = [toolchain.rustfmt, toolchain.cargo, toolchain.rustc]
     runfiles = ctx.runfiles(
-        files = files,
-        transitive_files = depset(transitive = [toolchain.rustc_lib, toolchain.rust_std]),
+        files = [toolchain.rustfmt],
+        transitive_files = toolchain.rustc_lib,
     ).merge_all([
         tool.default_runfiles,
         ctx.attr.generator[DefaultInfo].default_runfiles,
