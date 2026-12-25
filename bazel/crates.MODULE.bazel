@@ -36,7 +36,7 @@ crate.annotation(
     crate = "aws-lc-rs",
     build_script_use_cc_toolchain = "off",
     repositories = ["crates"],
-    version = "1.18.1",
+    version = "1.20.0",
 )
 
 crate.annotation(

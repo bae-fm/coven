@@ -1,5 +1,5 @@
 {
-  "checksum": "3f295557632abae6501fc2a5a395c9743a5a13344ee4ecf25189ed02639e5b15",
+  "checksum": "743a4a48279f82e84a154a83f0f0c8dd4bd03155270ccb0ddf6305869afe87a2",
   "conditions": {
     "aarch64-apple-darwin": [
       "aarch64-apple-darwin"
@@ -1157,15 +1157,15 @@
       ],
       "version": "1.5.1"
     },
-    "aws-lc-rs 1.18.1": {
+    "aws-lc-rs 1.20.0": {
       "build_script_attrs": {
         "link_deps": [
           {
-            "id": "aws-lc-sys 0.45.0",
+            "id": "aws-lc-sys 0.48.0",
             "target": "aws_lc_sys"
           }
         ],
-        "links": "aws_lc_rs_1_18_1_sys",
+        "links": "aws_lc_rs_1_20_0_sys",
         "use_cc_toolchain": 0
       },
       "common_attrs": {
@@ -1175,7 +1175,7 @@
         ],
         "deps": [
           {
-            "id": "aws-lc-sys 0.45.0",
+            "id": "aws-lc-sys 0.48.0",
             "target": "aws_lc_sys"
           },
           {
@@ -1199,8 +1199,8 @@
       "package_url": "https://github.com/aws/aws-lc-rs",
       "repository": {
         "Http": {
-          "sha256": "b281d307588d634de920874890732659e2e7672f72b5e10e81badc1a8a83621e",
-          "url": "https://static.crates.io/crates/aws-lc-rs/1.18.1/download"
+          "sha256": "2dbbdc8722ddc7f6da71858a981715a41419aec33c97fee383567cece1b67ba8",
+          "url": "https://static.crates.io/crates/aws-lc-rs/1.20.0/download"
         }
       },
       "targets": [
@@ -1217,9 +1217,9 @@
           }
         }
       ],
-      "version": "1.18.1"
+      "version": "1.20.0"
     },
-    "aws-lc-sys 0.45.0": {
+    "aws-lc-sys 0.48.0": {
       "build_script_attrs": {
         "deps": {
           "common": [
@@ -1234,10 +1234,6 @@
             {
               "id": "dunce 1.0.5",
               "target": "dunce"
-            },
-            {
-              "id": "fs_extra 1.3.0",
-              "target": "fs_extra"
             }
           ],
           "selects": {
@@ -1249,7 +1245,7 @@
             ]
           }
         },
-        "links": "aws_lc_0_45_0"
+        "links": "aws_lc_0_48_0"
       },
       "common_attrs": {
         "crate_features": [
@@ -1274,8 +1270,8 @@
       "package_url": "https://github.com/aws/aws-lc-rs",
       "repository": {
         "Http": {
-          "sha256": "9bff6c3b54fad79a2e60b8102caf565819711497c1f5f092f49508e2f5c31b27",
-          "url": "https://static.crates.io/crates/aws-lc-sys/0.45.0/download"
+          "sha256": "82ec955e13eec806cd038e664fd67b891ed5df90d973b525ce6b61464f0e2563",
+          "url": "https://static.crates.io/crates/aws-lc-sys/0.48.0/download"
         }
       },
       "targets": [
@@ -1292,7 +1288,7 @@
           }
         }
       ],
-      "version": "0.45.0"
+      "version": "0.48.0"
     },
     "axum 0.8.9": {
       "common_attrs": {
@@ -3048,13 +3044,13 @@
                 "target": "autocfg"
               },
               {
-                "alias": "aws_lc_rs_1_18_1",
-                "id": "aws-lc-rs 1.18.1",
+                "alias": "aws_lc_rs_1_20_0",
+                "id": "aws-lc-rs 1.20.0",
                 "target": "aws_lc_rs"
               },
               {
-                "alias": "aws_lc_sys_0_45_0",
-                "id": "aws-lc-sys 0.45.0",
+                "alias": "aws_lc_sys_0_48_0",
+                "id": "aws-lc-sys 0.48.0",
                 "target": "aws_lc_sys"
               },
               {
@@ -3301,11 +3297,6 @@
                 "alias": "form_urlencoded_1_2_3",
                 "id": "form_urlencoded 1.2.3",
                 "target": "form_urlencoded"
-              },
-              {
-                "alias": "fs_extra_1_3_0",
-                "id": "fs_extra 1.3.0",
-                "target": "fs_extra"
               },
               {
                 "alias": "futures_channel_0_3_34",
@@ -4230,13 +4221,13 @@
                 "target": "atomic_waker"
               },
               {
-                "alias": "aws_lc_rs_1_18_1",
-                "id": "aws-lc-rs 1.18.1",
+                "alias": "aws_lc_rs_1_20_0",
+                "id": "aws-lc-rs 1.20.0",
                 "target": "aws_lc_rs"
               },
               {
-                "alias": "aws_lc_sys_0_45_0",
-                "id": "aws-lc-sys 0.45.0",
+                "alias": "aws_lc_sys_0_48_0",
+                "id": "aws-lc-sys 0.48.0",
                 "target": "aws_lc_sys"
               },
               {
@@ -5232,13 +5223,13 @@
                 "target": "autocfg"
               },
               {
-                "alias": "aws_lc_rs_1_18_1",
-                "id": "aws-lc-rs 1.18.1",
+                "alias": "aws_lc_rs_1_20_0",
+                "id": "aws-lc-rs 1.20.0",
                 "target": "aws_lc_rs"
               },
               {
-                "alias": "aws_lc_sys_0_45_0",
-                "id": "aws-lc-sys 0.45.0",
+                "alias": "aws_lc_sys_0_48_0",
+                "id": "aws-lc-sys 0.48.0",
                 "target": "aws_lc_sys"
               },
               {
@@ -5470,11 +5461,6 @@
                 "alias": "form_urlencoded_1_2_3",
                 "id": "form_urlencoded 1.2.3",
                 "target": "form_urlencoded"
-              },
-              {
-                "alias": "fs_extra_1_3_0",
-                "id": "fs_extra 1.3.0",
-                "target": "fs_extra"
               },
               {
                 "alias": "futures_channel_0_3_34",
@@ -6459,13 +6445,13 @@
                 "target": "autocfg"
               },
               {
-                "alias": "aws_lc_rs_1_18_1",
-                "id": "aws-lc-rs 1.18.1",
+                "alias": "aws_lc_rs_1_20_0",
+                "id": "aws-lc-rs 1.20.0",
                 "target": "aws_lc_rs"
               },
               {
-                "alias": "aws_lc_sys_0_45_0",
-                "id": "aws-lc-sys 0.45.0",
+                "alias": "aws_lc_sys_0_48_0",
+                "id": "aws-lc-sys 0.48.0",
                 "target": "aws_lc_sys"
               },
               {
@@ -6737,11 +6723,6 @@
                 "alias": "form_urlencoded_1_2_3",
                 "id": "form_urlencoded 1.2.3",
                 "target": "form_urlencoded"
-              },
-              {
-                "alias": "fs_extra_1_3_0",
-                "id": "fs_extra 1.3.0",
-                "target": "fs_extra"
               },
               {
                 "alias": "futures_channel_0_3_34",
@@ -9233,34 +9214,6 @@
         }
       ],
       "version": "1.2.3"
-    },
-    "fs_extra 1.3.0": {
-      "common_attrs": {
-        "edition": "2018"
-      },
-      "library_target_name": "fs_extra",
-      "license": "MIT",
-      "license_file": "LICENSE",
-      "license_ids": [
-        "MIT"
-      ],
-      "name": "fs_extra",
-      "package_url": "https://github.com/webdesus/fs_extra",
-      "repository": {
-        "Http": {
-          "sha256": "42703706b716c37f96a77aea830392ad231f44c9e9a67872fa5548707e11b11c",
-          "url": "https://static.crates.io/crates/fs_extra/1.3.0/download"
-        }
-      },
-      "targets": [
-        {
-          "Library": {
-            "crate_name": "fs_extra",
-            "crate_root": "src/lib.rs"
-          }
-        }
-      ],
-      "version": "1.3.0"
     },
     "futures-channel 0.3.34": {
       "common_attrs": {
@@ -15586,7 +15539,7 @@
       "build_script_attrs": {
         "link_deps": [
           {
-            "id": "aws-lc-rs 1.18.1",
+            "id": "aws-lc-rs 1.20.0",
             "target": "aws_lc_rs"
           }
         ],
@@ -15601,7 +15554,7 @@
         ],
         "deps": [
           {
-            "id": "aws-lc-rs 1.18.1",
+            "id": "aws-lc-rs 1.20.0",
             "target": "aws_lc_rs"
           },
           {
@@ -15904,7 +15857,7 @@
         ],
         "deps": [
           {
-            "id": "aws-lc-rs 1.18.1",
+            "id": "aws-lc-rs 1.20.0",
             "target": "aws_lc_rs"
           },
           {
@@ -22676,8 +22629,8 @@
     "async-trait 0.1.92",
     "atomic-waker 1.1.2",
     "autocfg 1.5.1",
-    "aws-lc-rs 1.18.1",
-    "aws-lc-sys 0.45.0",
+    "aws-lc-rs 1.20.0",
+    "aws-lc-sys 0.48.0",
     "axum 0.8.9",
     "axum-core 0.5.6",
     "base64 0.22.1",
@@ -22741,7 +22694,6 @@
     "find-msvc-tools 0.1.14",
     "foldhash 0.2.0",
     "form_urlencoded 1.2.3",
-    "fs_extra 1.3.0",
     "futures-channel 0.3.34",
     "futures-core 0.3.34",
     "futures-io 0.3.34",
