@@ -1,5 +1,6 @@
 //! The sources each cell of a write names, and how a store stores and reads them.
 use coven_database::test_support::records;
+use coven_database::test_support::MadeStores;
 use coven_database::test_support::TestStore;
 use coven_database::test_support::{notes, sql, NOTES};
 use coven_database_base::sqlite::StoreSql;
@@ -223,57 +224,86 @@ async fn a_landed_source_with_no_record_held_counts_as_dropped() {
     }
 }
 
+/// The records of a note's insert and its two updates, and a receiver that
+/// holds the insert and the first update.
+async fn receiver_of_two_writes() -> (TestStore, coven_database::StoreDatabase, Vec<WriteRecord>) {
+    static MADE: MadeStores<1, Vec<WriteRecord>> = MadeStores::new();
+    let ([store], history) = MADE
+        .copy(&coven_foundation::id_source::SequentialIds::new(), async |[receiver]| {
+            let author_store = TestStore::new();
+            let author = author_store.schema(notes(), NOTES).await.unwrap();
+            sql(&author, "INSERT INTO notes VALUES('n','same','same')").await.unwrap();
+            sql(&author, "UPDATE notes SET title='two'").await.unwrap();
+            sql(&author, "UPDATE notes SET title='three'").await.unwrap();
+            let history = records(&author);
+            author.close().await.unwrap();
+            let db = receiver.schema(notes(), NOTES).await.unwrap();
+            for record in &history[..2] {
+                db.receive(record.clone().into()).await.unwrap();
+            }
+            ([db], history)
+        })
+        .await;
+    let db = store.schema(notes(), NOTES).await.unwrap();
+    (store, db, history)
+}
+
+/// A source naming a row the receiver holds no record of, in a write that
+/// landed, doesn't count instead of proving the write invalid: the change is
+/// lost (§9.5).
 #[tokio::test]
-async fn forged_roles_refuse_without_consumption_or_partial_rows() {
-    let author_store = TestStore::new();
-    let author = author_store.schema(notes(), NOTES).await.unwrap();
-    sql(&author, "INSERT INTO notes VALUES('n','same','same')").await.unwrap();
-    sql(&author, "UPDATE notes SET title='two'").await.unwrap();
-    sql(&author, "UPDATE notes SET title='three'").await.unwrap();
-    let history = records(&author);
-    // A source naming a row the receiver holds no record of, in a write that
-    // landed, doesn't count instead of proving the write invalid: the change
-    // is lost (§9.5).
-    let store = TestStore::new();
-    let receiver = store.schema(notes(), NOTES).await.unwrap();
-    for record in &history[..2] {
-        receiver.receive(record.clone().into()).await.unwrap();
-    }
+async fn a_source_naming_an_absent_row_loses_its_change() {
+    let (_store, receiver, history) = receiver_of_two_writes().await;
     let mut record = history[2].clone();
     record.parts[0].rows[0].sources.generation.as_mut().unwrap().row.table = "absent".into();
     assert_eq!(receiver.receive(record.clone().into()).await.unwrap(), ApplyOutcome::Applied);
     let row = &record.parts[0].rows[0].row;
     assert!(!verdict(&receiver, record.header.position, row).retained());
     receiver.close().await.unwrap();
-    // One receiver refuses each forgery, since a refusal leaves it as it was.
-    let store = TestStore::new();
-    let receiver = store.schema(notes(), NOTES).await.unwrap();
-    for record in &history[..2] {
-        receiver.receive(record.clone().into()).await.unwrap();
-    }
+}
+
+/// What a forged copy of the second update says in place of the truth.
+#[derive(Clone, Copy, Debug)]
+enum Forgery {
+    NoGenerationSource,
+    GenerationFromTheFirstUpdate,
+    SetterOfAnotherColumn,
+    SetterFromItsOwnWrite,
+    TimestampOfTheInsert,
+}
+
+async fn a_forged_write_is_refused(forgery: Forgery) {
+    let (_store, receiver, history) = receiver_of_two_writes().await;
     let before = coven_database::test_support::contents(&receiver);
-    for forgery in 0..5 {
-        let mut record = history[2].clone();
-        let row = &mut record.parts[0].rows[0];
-        match forgery {
-            0 => row.sources.generation = None,
-            1 => row.sources.generation.as_mut().unwrap().write = history[1].header.position,
-            2 => row.sources.setters.get_mut("title").unwrap().column = "body".into(),
-            3 => {
-                row.sources.setters.get_mut("title").unwrap().change.write = record.header.position
-            }
-            4 => record.header.timestamp = history[0].header.timestamp,
-            _ => unreachable!(),
+    let mut record = history[2].clone();
+    let row = &mut record.parts[0].rows[0];
+    match forgery {
+        Forgery::NoGenerationSource => row.sources.generation = None,
+        Forgery::GenerationFromTheFirstUpdate => {
+            row.sources.generation.as_mut().unwrap().write = history[1].header.position
         }
-        let error = receiver.receive(record.into()).await.unwrap_err();
-        assert!(
-            matches!(error, DbError::WriteFormat(_) | DbError::InvalidWrite { .. }),
-            "{forgery}: {error:?}"
-        );
-        assert_eq!(coven_database::test_support::contents(&receiver), before, "{forgery}");
+        Forgery::SetterOfAnotherColumn => {
+            row.sources.setters.get_mut("title").unwrap().column = "body".into()
+        }
+        Forgery::SetterFromItsOwnWrite => {
+            row.sources.setters.get_mut("title").unwrap().change.write = record.header.position
+        }
+        Forgery::TimestampOfTheInsert => record.header.timestamp = history[0].header.timestamp,
     }
+    let error = receiver.receive(record.into()).await.unwrap_err();
+    assert!(matches!(error, DbError::WriteFormat(_) | DbError::InvalidWrite { .. }), "{error:?}");
+    assert_eq!(coven_database::test_support::contents(&receiver), before);
     receiver.close().await.unwrap();
-    author.close().await.unwrap();
+}
+
+coven_foundation::test_cases! {
+    tokio::test;
+    a_forged_write_is_refused;
+    a_write_with_no_generation_source_is_refused(Forgery::NoGenerationSource);
+    a_generation_sourced_from_an_update_is_refused(Forgery::GenerationFromTheFirstUpdate);
+    a_setter_source_naming_another_column_is_refused(Forgery::SetterOfAnotherColumn);
+    a_setter_source_naming_its_own_write_is_refused(Forgery::SetterFromItsOwnWrite);
+    a_write_stamped_as_early_as_its_source_is_refused(Forgery::TimestampOfTheInsert);
 }
 
 #[tokio::test]

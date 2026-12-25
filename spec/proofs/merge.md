@@ -629,8 +629,8 @@ The merge crate's `lean_differential`, `entry_differential_histories` and
 `entry_differential_agreement` compare merge fields and removal causes.
 `dependency::tests::mg_differential_data_dependency` compares retained and
 excluded changes, source chains and repeated sources. The database's
-`composite_reference_differential` compares captured whole-tuple setters and
-losses; `freeze_differential_histories` and `freeze_differential_agreement`
+`composite_reference_differential_of_*` tests compare captured whole-tuple
+setters and losses; `freeze_differential_histories` and `freeze_differential_agreement`
 compare records preserved when a migration drops schema, after an earlier
 breaking migration has frozen hidden rows. B18 describes the
 foreign-key comparisons. The sequence package owns first-slot creation,

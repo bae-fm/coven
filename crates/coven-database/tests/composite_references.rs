@@ -2,6 +2,7 @@
 use coven_database::test_support;
 use coven_database::test_support::records;
 use coven_database::test_support::sql;
+use coven_database::test_support::MadeStores;
 use coven_database::test_support::TestStore;
 use coven_database::StoreDatabase;
 use coven_database_base::DbError;
@@ -55,10 +56,20 @@ coven_foundation::test_cases! {
 
 #[tokio::test]
 #[ignore = "requires COVEN_MERGE_LEAN"]
-async fn composite_reference_differential() {
-    for (null, hybrid_parent) in [(false, false), (false, true), (true, false)] {
-        compare(true, null, hybrid_parent).await;
-    }
+async fn composite_reference_differential_of_a_reference() {
+    compare(true, false, false).await;
+}
+
+#[tokio::test]
+#[ignore = "requires COVEN_MERGE_LEAN"]
+async fn composite_reference_differential_of_a_mixed_tuple_naming_a_parent() {
+    compare(true, false, true).await;
+}
+
+#[tokio::test]
+#[ignore = "requires COVEN_MERGE_LEAN"]
+async fn composite_reference_differential_of_a_null_reference() {
+    compare(true, true, false).await;
 }
 
 async fn compare(lean: bool, null: bool, hybrid_parent: bool) {
@@ -201,70 +212,95 @@ fn compare_lean(writes: &[WriteRecord], order: &[usize], db: &StoreDatabase) {
     assert_eq!(actual, json!(expected));
 }
 
-/// One receiver refuses each broken form of a write, since a refusal leaves
-/// the database as it was.
-async fn broken_forms_of_a_composite_reference_are_refused(null: bool) {
-    let writes = history(null, false).await;
-    let fixture = TestStore::new();
-    let db = fixture.schema(tables(), SCHEMA).await.unwrap();
-    db.receive(writes[0].clone().into()).await.unwrap();
+/// How a forged update of a composite reference breaks its tuple.
+#[derive(Clone, Copy, Debug)]
+enum Broken {
+    MissingColumn,
+    ColumnsDisagreeOnTheParent,
+    NoColumnNamesTheParent,
+    NullNamesAParent,
+}
+
+/// The writes of one history of the reference, and a receiver holding the
+/// first of them.
+async fn received_first_write(null: bool) -> (TestStore, StoreDatabase, Vec<WriteRecord>) {
+    static REFERENCE: MadeStores<1, Vec<WriteRecord>> = MadeStores::new();
+    static NULL_REFERENCE: MadeStores<1, Vec<WriteRecord>> = MadeStores::new();
+    let made = if null { &NULL_REFERENCE } else { &REFERENCE };
+    let ([store], writes) = made
+        .copy(&SequentialIds::new(), async |[receiver]| {
+            let writes = history(null, false).await;
+            let db = receiver.schema(tables(), SCHEMA).await.unwrap();
+            db.receive(writes[0].clone().into()).await.unwrap();
+            ([db], writes)
+        })
+        .await;
+    let db = store.schema(tables(), SCHEMA).await.unwrap();
+    (store, db, writes)
+}
+
+async fn a_broken_composite_reference_is_refused(null: bool, broken: Broken) {
+    let (_store, db, writes) = received_first_write(null).await;
     let before = test_support::contents(&db);
-    for broken in 0..4 {
-        let mut write = writes[1].clone();
-        let change = &mut write.parts[0].rows[0];
-        let Operation::Update(columns) = &mut change.change.operation else { panic!("update") };
-        let parent = coven_merge::Parent {
-            row: coven_merge::RowId {
-                table: "parents".into(),
-                key: coven_format::key::encode_key(&[Value::Text("B".into()), Value::Integer(3)])
-                    .unwrap(),
-                audience: Audience::Store,
-            },
-            generation: 1,
-        };
-        match broken {
-            0 => {
-                columns.remove("b");
-                change.sources.setters.remove("b");
-            }
-            1 => {
-                columns.get_mut("b").unwrap().parents.clear();
-                if null {
-                    columns.get_mut("a").unwrap().parents = BTreeMap::from([(
-                        coven_merge::ForeignKey::new(["a", "b"], "parents", ["a", "b"]),
-                        parent.clone(),
-                    )]);
-                }
-            }
-            2 => {
-                columns.values_mut().for_each(|c| c.parents.clear());
-                if null {
-                    columns.get_mut("b").unwrap().value = Value::Integer(3);
-                }
-            }
-            3 => {
-                columns.get_mut("b").unwrap().value = Value::Null;
-                for value in columns.values_mut() {
-                    value.parents.insert(
-                        coven_merge::ForeignKey::new(["a", "b"], "parents", ["a", "b"]),
-                        parent.clone(),
-                    );
-                }
-            }
-            _ => unreachable!(),
+    let mut write = writes[1].clone();
+    let change = &mut write.parts[0].rows[0];
+    let Operation::Update(columns) = &mut change.change.operation else { panic!("update") };
+    let parent = coven_merge::Parent {
+        row: coven_merge::RowId {
+            table: "parents".into(),
+            key: coven_format::key::encode_key(&[Value::Text("B".into()), Value::Integer(3)])
+                .unwrap(),
+            audience: Audience::Store,
+        },
+        generation: 1,
+    };
+    match broken {
+        Broken::MissingColumn => {
+            columns.remove("b");
+            change.sources.setters.remove("b");
         }
-        let result = db.receive(write.into()).await;
-        assert!(matches!(result, Err(DbError::Snapshot(_))), "{null} {broken}: {result:?}");
-        assert_eq!(test_support::contents(&db), before, "{broken}");
+        Broken::ColumnsDisagreeOnTheParent => {
+            columns.get_mut("b").unwrap().parents.clear();
+            if null {
+                columns.get_mut("a").unwrap().parents = BTreeMap::from([(
+                    coven_merge::ForeignKey::new(["a", "b"], "parents", ["a", "b"]),
+                    parent.clone(),
+                )]);
+            }
+        }
+        Broken::NoColumnNamesTheParent => {
+            columns.values_mut().for_each(|c| c.parents.clear());
+            if null {
+                columns.get_mut("b").unwrap().value = Value::Integer(3);
+            }
+        }
+        Broken::NullNamesAParent => {
+            columns.get_mut("b").unwrap().value = Value::Null;
+            for value in columns.values_mut() {
+                value.parents.insert(
+                    coven_merge::ForeignKey::new(["a", "b"], "parents", ["a", "b"]),
+                    parent.clone(),
+                );
+            }
+        }
     }
+    let result = db.receive(write.into()).await;
+    assert!(matches!(result, Err(DbError::Snapshot(_))), "{result:?}");
+    assert_eq!(test_support::contents(&db), before);
     db.close().await.unwrap();
 }
 
 coven_foundation::test_cases! {
     tokio::test;
-    broken_forms_of_a_composite_reference_are_refused;
-    incomplete_or_inconsistent_composite_references_are_refused(false);
-    incomplete_or_inconsistent_changes_to_a_null_composite_reference_are_refused(true);
+    a_broken_composite_reference_is_refused;
+    a_composite_reference_missing_a_column_is_refused(false, Broken::MissingColumn);
+    a_composite_reference_whose_columns_disagree_on_its_parent_is_refused(false, Broken::ColumnsDisagreeOnTheParent);
+    a_composite_reference_naming_no_parent_is_refused(false, Broken::NoColumnNamesTheParent);
+    a_composite_reference_with_a_null_naming_a_parent_is_refused(false, Broken::NullNamesAParent);
+    a_change_to_a_null_composite_reference_missing_a_column_is_refused(true, Broken::MissingColumn);
+    a_change_to_a_null_composite_reference_whose_columns_disagree_on_its_parent_is_refused(true, Broken::ColumnsDisagreeOnTheParent);
+    a_change_to_a_null_composite_reference_naming_no_parent_is_refused(true, Broken::NoColumnNamesTheParent);
+    a_change_to_a_null_composite_reference_with_a_null_naming_a_parent_is_refused(true, Broken::NullNamesAParent);
 }
 
 #[tokio::test]

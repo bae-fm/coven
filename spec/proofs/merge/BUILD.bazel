@@ -64,7 +64,9 @@ lean_differential_test(
 lean_differential_test(
     name = "coven-database_mergeRunner",
     cases = [
-        "composite_reference_differential",
+        "composite_reference_differential_of_a_mixed_tuple_naming_a_parent",
+        "composite_reference_differential_of_a_null_reference",
+        "composite_reference_differential_of_a_reference",
     ],
     package = "crates/coven-database",
     runner = ":mergeRunner",

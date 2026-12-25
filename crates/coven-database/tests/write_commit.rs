@@ -5,7 +5,7 @@ use coven_foundation::id_source::{DeviceId, StoreId};
 use coven_merge::{Timestamp, WriteId};
 
 use coven_database::test_support::records;
-use coven_database::test_support::{contents, TestStore};
+use coven_database::test_support::{contents, MadeStores, TestStore};
 use coven_database::test_support::{count, notes, sql, NOTES};
 use coven_database::StoreDatabase;
 use coven_database_base::{DbError, SyncedTable};
@@ -552,62 +552,64 @@ fn crash_statement(restoring: bool) -> &'static str {
     }
 }
 
-fn a_process_crash_keeps_the_previous_database(restoring: bool, points: Vec<(&str, &str)>) {
+fn removal_tables() -> Vec<SyncedTable> {
+    vec![SyncedTable::new("notes", coven_database_base::RowIdentity::SharedKey)]
+}
+
+/// The rows of each table of a database.
+type Contents = std::collections::BTreeMap<String, Vec<Vec<coven_database_base::types::Value>>>;
+
+/// A store whose `crash_statement` removes rows, or restores one, and what
+/// the store holds before it runs.
+async fn before_a_removal_or_restoration(restoring: bool) -> (TestStore, Contents) {
+    static REMOVAL: MadeStores<1, Contents> = MadeStores::new();
+    static RESTORATION: MadeStores<1, Contents> = MadeStores::new();
+    let made = if restoring { &RESTORATION } else { &REMOVAL };
+    let ([store], before) = made
+        .copy(&coven_foundation::id_source::SequentialIds::new(), async |[store]| {
+            let db = store.schema(removal_tables(), CRASH_SCHEMA).await.unwrap();
+            if restoring {
+                sql(&db, "INSERT INTO notes VALUES('45','Groceries',NULL)").await.unwrap();
+                sql(&db, "INSERT INTO notes VALUES('46','Shopping',NULL)").await.unwrap();
+                coven_database::test_support::remote_update(
+                    &db,
+                    "notes",
+                    "46",
+                    &[("title", Value::Text("Groceries".into()))],
+                )
+                .await;
+            } else {
+                coven_database::test_support::removal::hidden_plan_note(&db).await;
+            }
+            let before = contents(&db);
+            ([db], before)
+        })
+        .await;
+    (store, before)
+}
+
+fn a_process_crash_keeps_the_previous_database(restoring: bool, target: &str, action: &str) {
     let runtime = tokio::runtime::Runtime::new().unwrap();
-    let store = TestStore::new();
-    let db = runtime
-        .block_on(store.schema(
-            vec![SyncedTable::new("notes", coven_database_base::RowIdentity::SharedKey)],
-            CRASH_SCHEMA,
-        ))
+    let (store, before) = runtime.block_on(before_a_removal_or_restoration(restoring));
+    let output = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", "crashing_removal_writer", "--nocapture"])
+        .env("COVEN_REMOVAL_FILE", store.database_path())
+        .env("COVEN_REMOVAL_STORE", store.id().to_string())
+        .env("COVEN_REMOVAL_RESTORE", restoring.to_string())
+        .env("COVEN_REMOVAL_TABLE", target)
+        .env("COVEN_REMOVAL_ACTION", action)
+        .output()
         .unwrap();
-    if restoring {
-        runtime.block_on(sql(&db, "INSERT INTO notes VALUES('45','Groceries',NULL)")).unwrap();
-        runtime.block_on(sql(&db, "INSERT INTO notes VALUES('46','Shopping',NULL)")).unwrap();
-        runtime.block_on(coven_database::test_support::remote_update(
-            &db,
-            "notes",
-            "46",
-            &[("title", Value::Text("Groceries".into()))],
-        ));
-    } else {
-        runtime.block_on(coven_database::test_support::removal::hidden_plan_note(&db));
-    }
-    let before = contents(&db);
-    runtime.block_on(db.close()).unwrap();
-    for (target, action) in points {
-        let output = std::process::Command::new(std::env::current_exe().unwrap())
-            .args(["--exact", "crashing_removal_writer", "--nocapture"])
-            .env("COVEN_REMOVAL_FILE", store.database_path())
-            .env("COVEN_REMOVAL_STORE", store.id().to_string())
-            .env("COVEN_REMOVAL_RESTORE", restoring.to_string())
-            .env("COVEN_REMOVAL_TABLE", target)
-            .env("COVEN_REMOVAL_ACTION", action)
-            .output()
-            .unwrap();
-        assert_eq!(
-            output.status.code(),
-            Some(86),
-            "{}{}",
-            String::from_utf8_lossy(&output.stdout),
-            String::from_utf8_lossy(&output.stderr)
-        );
-        let db = runtime
-            .block_on(store.schema(
-                vec![SyncedTable::new("notes", coven_database_base::RowIdentity::SharedKey)],
-                CRASH_SCHEMA,
-            ))
-            .unwrap();
-        assert_eq!(contents(&db), before, "{target} {action}");
-        db.inspect_writer(|db, _| db.batch("DROP TRIGGER _coven_crash").unwrap());
-        runtime.block_on(db.close()).unwrap();
-    }
-    let db = runtime
-        .block_on(store.schema(
-            vec![SyncedTable::new("notes", coven_database_base::RowIdentity::SharedKey)],
-            CRASH_SCHEMA,
-        ))
-        .unwrap();
+    assert_eq!(
+        output.status.code(),
+        Some(86),
+        "{}{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let db = runtime.block_on(store.schema(removal_tables(), CRASH_SCHEMA)).unwrap();
+    assert_eq!(contents(&db), before);
+    db.inspect_writer(|db, _| db.batch("DROP TRIGGER _coven_crash").unwrap());
     runtime.block_on(sql(&db, crash_statement(restoring))).unwrap();
     assert_eq!(count(&db, "notes"), i64::from(restoring));
     runtime.block_on(db.close()).unwrap();
@@ -616,20 +618,14 @@ fn a_process_crash_keeps_the_previous_database(restoring: bool, points: Vec<(&st
 coven_foundation::test_cases! {
     test;
     a_process_crash_keeps_the_previous_database;
-    a_process_crash_during_a_removal_keeps_the_previous_database(
-        false,
-        vec![
-            ("notes", "DELETE"),
-            ("_coven_lost", "INSERT"),
-            ("_coven_lost", "UPDATE"),
-            ("_coven_constraints", "INSERT"),
-            ("_coven_claims", "INSERT"),
-        ]
-    );
-    a_process_crash_during_a_restoration_keeps_the_previous_database(
-        true,
-        vec![("notes", "INSERT"), ("_coven_lost", "DELETE"), ("_coven_claims", "DELETE")]
-    );
+    a_removal_crashed_after_deleting_a_note_keeps_the_previous_database(false, "notes", "DELETE");
+    a_removal_crashed_after_recording_a_lost_value_keeps_the_previous_database(false, "_coven_lost", "INSERT");
+    a_removal_crashed_after_updating_a_lost_value_keeps_the_previous_database(false, "_coven_lost", "UPDATE");
+    a_removal_crashed_after_recording_a_constraint_keeps_the_previous_database(false, "_coven_constraints", "INSERT");
+    a_removal_crashed_after_recording_a_claim_keeps_the_previous_database(false, "_coven_claims", "INSERT");
+    a_restoration_crashed_after_inserting_a_note_keeps_the_previous_database(true, "notes", "INSERT");
+    a_restoration_crashed_after_deleting_a_lost_value_keeps_the_previous_database(true, "_coven_lost", "DELETE");
+    a_restoration_crashed_after_deleting_a_claim_keeps_the_previous_database(true, "_coven_claims", "DELETE");
 }
 
 #[test]
@@ -652,10 +648,7 @@ fn crashing_removal_writer() {
                 layout.store_dir(&store),
                 coven_database::test_utils::BUILD,
             )
-            .synced_tables(vec![SyncedTable::new(
-                "notes",
-                coven_database_base::RowIdentity::SharedKey,
-            )])
+            .synced_tables(removal_tables())
             .migrations(vec![coven_database_transactions::Migration::addition(
                 1,
                 "schema",
