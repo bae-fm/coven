@@ -96,6 +96,8 @@ def _lint(ctx, crate_info, dependency_records, dependency_sources):
         dep_info,
         build_info,
         lint_files,
+        # The driver emits metadata and links nothing, as clippy does.
+        links = False,
     )
     args, env = construct_arguments(
         ctx = ctx,
