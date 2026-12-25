@@ -434,6 +434,23 @@ its worker. `database::changes::tests::io_differential_wakes` compares the
 Rust notification decisions with `ioRunner`. The model concerns which work
 becomes runnable, not a proof of an operating system scheduler.
 
+## The upload run's reads
+
+[UploadRun.lean](io/CovenIO/UploadRun.lean) models how one run of the upload
+worker reads the queue while several uploads are in flight, cited by §17.9. A
+read passes over the uploads in flight, so an attempt that fails after a change
+since it started makes the run read again. The model leaves out the upload
+limit and lets a read and a start happen at any point, so what it proves holds
+under any limit. It also leaves out the wakes of timers, newly queued uploads
+and network reports.
+
+`due_upload_is_taken` proves that once the run has no read to make and no change
+to hear of, every queued upload that is due is in flight or taken to start.
+`refused_while_another_runs` shows the case: an upload refused after a new key
+is taken again while another is still in flight.
+`files::tests::upload_retry::failures::a_refused_upload_goes_again_while_another_upload_runs`
+in coven-sync runs that case against the upload worker.
+
 ## Gone-device file scan
 
 [Retired.lean](io/CovenIO/Retired.lean) models the folder of an uploader gone

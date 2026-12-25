@@ -207,6 +207,9 @@ import CovenIO
 #print axioms CovenIO.Wakes.one_pass
 #print axioms CovenIO.Wakes.outside_run
 #print axioms CovenIO.Wakes.racing_passes
+#print axioms CovenIO.UploadRun.covered_run
+#print axioms CovenIO.UploadRun.due_upload_is_taken
+#print axioms CovenIO.UploadRun.refused_while_another_runs
 #print axioms CovenIO.Retired.candidates_kept
 #print axioms CovenIO.Retired.pass_lists_once
 #print axioms CovenIO.Retired.cleanup_finds_a_later_upload

@@ -371,13 +371,58 @@ async fn a_refusal_arriving_after_a_new_key_holds_nothing() {
     // The run that met the refusal may have tried again itself.
     f.files.inner.drain_uploads().await.unwrap();
     assert!(!f.queued(&file).await);
-    let creates = f
-        .storage
+    assert_eq!(creates(&f), 2, "the refused request, and the upload's next");
+    f.close().await;
+}
+
+/// The creates the provider has seen start.
+fn creates(f: &Fixture) -> usize {
+    f.storage
         .request_trace()
         .into_iter()
         .filter(|request| matches!(request, coven_storage::test_utils::MemoryRequest::Create(_)))
-        .count();
-    assert_eq!(creates, 2, "the refused request, and the upload's next");
+        .count()
+}
+
+/// An upload that the old key's refusal stops goes again at once, and does
+/// not wait for another upload in flight to end (§17.9).
+#[tokio::test]
+async fn a_refused_upload_goes_again_while_another_upload_runs() {
+    let clock = Arc::new(FixedClock::new(SystemTime::UNIX_EPOCH));
+    let f = fixture(&clock).await;
+    // With no free slot the run would not read the queue as the key arrives.
+    f.files.set_transfer_limits(coven_storage::TransferLimits {
+        uploads: std::num::NonZeroUsize::new(3).unwrap(),
+        downloads: std::num::NonZeroUsize::MIN,
+    });
+    let hold = || async {
+        let (started, observed) = tokio::sync::oneshot::channel();
+        let (resume, held) = tokio::sync::oneshot::channel();
+        f.storage.hold_next_request(started, held).await;
+        (observed, resume)
+    };
+    let first = f.attach("files", "photo", b"photo".to_vec()).await;
+    let (first_started, resume_first) = hold().await;
+    let inner = f.files.inner.clone();
+    let run = tokio::spawn(async move { inner.drain_uploads().await });
+    tokio::time::timeout(HANG_GUARD, first_started).await.unwrap().unwrap();
+    let (other_started, resume_other) = hold().await;
+    let other = f.attach("files", "song", b"song".to_vec()).await;
+    tokio::time::timeout(HANG_GUARD, other_started).await.unwrap().unwrap();
+    f.storage.set_faults(fail_next(StorageFailure::Authentication, None)).await;
+    f.files.inner.waits.connection_changed();
+    // The run is a task of this one-thread runtime: it takes the action and
+    // begins to read the queue before the test goes on.
+    tokio::task::yield_now().await;
+    let (again_started, resume_again) = hold().await;
+    resume_first.send(()).unwrap();
+    tokio::time::timeout(HANG_GUARD, again_started).await.unwrap().unwrap();
+    resume_again.send(()).unwrap();
+    resume_other.send(()).unwrap();
+    tokio::time::timeout(HANG_GUARD, run).await.unwrap().unwrap().unwrap();
+    assert!(!f.queued(&first).await);
+    assert!(!f.queued(&other).await);
+    assert_eq!(creates(&f), 3, "the refused request, its upload's next, and the other upload");
     f.close().await;
 }
 

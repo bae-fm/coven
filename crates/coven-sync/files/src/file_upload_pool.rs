@@ -6,7 +6,9 @@
 //! no bound upload for a trailing one. Pausing holds the trailing lane only.
 //! An app's early retry joins the run in progress.
 
-use crate::files::{file_failure::upload_subject, FilesInner, StorageState, TrailingHold};
+use crate::files::{
+    file_failure::upload_subject, ChangesSeen, FilesInner, StorageState, TrailingHold,
+};
 use coven_database::{DbError, FileUpload, RetrySubject};
 use coven_foundation::locks::lock_unpoisoned;
 use coven_storage::StorageFailure;
@@ -191,13 +193,23 @@ impl Blocked {
 
 type Attempt<'a> = BoxFuture<'a, (i64, Result<super::file_upload::Attempted, SyncError>)>;
 
+/// What had happened as an attempt started: what it is compared with when it
+/// fails or is held.
+#[derive(Clone, Copy)]
+struct AttemptStart {
+    /// The network reports made.
+    network_reports: u64,
+    /// The changes a failure a person clears waits for.
+    changes: ChangesSeen,
+}
+
 /// One run's scheduling state.
 #[derive(Default)]
 struct Run<'a> {
     /// Attempts in flight, each yielding its queue id and result.
     attempts: FuturesUnordered<Attempt<'a>>,
-    /// The network reports seen as each attempt in flight started.
-    started: BTreeMap<i64, u64>,
+    /// The start of each attempt in flight.
+    started: BTreeMap<i64, AttemptStart>,
     /// The lane of each attempt in flight.
     lanes: BTreeMap<i64, Lane>,
     /// The bound uploads of the last read of the queue, whose retries wake
@@ -659,7 +671,11 @@ impl FilesInner {
             let id = item.id;
             run.lanes.insert(id, lane);
             self.set_lane_attempts(lane, run.in_flight(lane));
-            run.started.insert(id, self.waits.network_reported());
+            let start = AttemptStart {
+                network_reports: self.waits.network_reported(),
+                changes: self.changes_seen(),
+            };
+            run.started.insert(id, start);
             // A resumed session starts where the provider confirmed it.
             let progress = coven_database::TransferProgress {
                 bytes_transferred: item.progress.map_or(0, |progress| progress.bytes_confirmed),
@@ -704,8 +720,14 @@ impl FilesInner {
             Attempted::Stored => run.uploaded += 1,
             Attempted::Retired => {}
             Attempted::Failed | Attempted::Held => {
-                if let Some(ending) = started.and_then(|seen| self.waits.reports_since(seen)) {
-                    run.crossed.insert(RetrySubject::Upload(id), ending);
+                if let Some(start) = started {
+                    if let Some(ending) = self.waits.reports_since(start.network_reports) {
+                        run.crossed.insert(RetrySubject::Upload(id), ending);
+                    }
+                    // A change since the start may make the upload due, and any
+                    // read of the queue since then passed over it, in flight:
+                    // read the queue again.
+                    run.stale |= start.changes != self.changes_seen();
                 }
             }
         }
