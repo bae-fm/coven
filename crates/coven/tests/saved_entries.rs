@@ -5,6 +5,16 @@
 #![cfg(feature = "test-utils")]
 use coven::*;
 use coven_builder::test_support::*;
+
+/// Ana's store on S3 on one device, with no tables of the app's: a copy of
+/// the network the test process makes once.
+async fn ana_alone() -> Network {
+    static MADE: MadeNetwork = MadeNetwork::new();
+    let make =
+        || async { (Network::with_schema(CloudProvider::S3, Vec::new(), Vec::new()).await, ()) };
+    MADE.copy(make).await.0
+}
+
 async fn own_member(handle: &CovenHandle) -> MemberId {
     handle.members().await.unwrap().into_iter().find(|member| member.is_self).unwrap().id
 }
@@ -177,7 +187,7 @@ async fn leaving_the_store_deletes_the_persons_synced_entries() {
 }
 
 async fn leave(refused: bool) {
-    let mut network = Network::with_schema(CloudProvider::S3, Vec::new(), Vec::new()).await;
+    let mut network = ana_alone().await;
     network.join_as(1, MemberRole::Admin).await;
     let ana = &network.devices[0];
     let ben = &network.devices[1];
@@ -213,7 +223,7 @@ async fn leave(refused: bool) {
 /// Ana is still a member, so her restore code and S3 key stay.
 #[tokio::test]
 async fn removing_one_device_keeps_the_person_entries() {
-    let network = Network::with_schema(CloudProvider::S3, Vec::new(), Vec::new()).await;
+    let network = ana_alone().await;
     let phone = &network.devices[0];
     let laptop_dir = tempfile::tempdir().unwrap();
     let laptop = phone.app.another_device(laptop_dir.path().into());
@@ -253,7 +263,7 @@ async fn removing_one_device_keeps_the_person_entries() {
 /// registration (§14.1).
 #[tokio::test]
 async fn a_device_is_removable_right_after_its_restore_finished() {
-    let network = Network::with_schema(CloudProvider::S3, Vec::new(), Vec::new()).await;
+    let network = ana_alone().await;
     let phone = &network.devices[0];
     let laptop_dir = tempfile::tempdir().unwrap();
     let laptop = phone.app.another_device(laptop_dir.path().into());

@@ -69,21 +69,47 @@ async fn passed(handle: &CovenHandle) {
     }
 }
 
-#[tokio::test]
-async fn an_uncached_file_body_waits_for_the_download_limit_and_a_pass_does_not() {
-    use coven_storage::{test_utils::MemoryStorage, Storage};
-    tokio::time::timeout(HANG_GUARD, async {
+/// A store of app-provided files set up on in-memory S3, its last pass ended
+/// synced: its installation's folder, its storage, its directory and its
+/// handle, a copy of the store the test process makes once.
+async fn files_store() -> (tempfile::TempDir, Arc<MemoryStorage>, StoreDir, CovenHandle) {
+    static MADE: MadeStore = MadeStore::new();
+    let new = || {
         let root = tempfile::tempdir().unwrap();
         let app = Coven::in_memory(root.path().into());
-        let memory = Arc::new(MemoryStorage::builder().clock(Arc::new(SystemClock)).build().unwrap());
-        let directory = app.create_closed_store("Downloads", Arc::new(UuidIds)).await.unwrap();
-        let connector = Connector::new(memory.clone());
-        let handle = app.builder().storage_connector(connector.clone())
+        let memory = MemoryStorage::builder().clock(Arc::new(SystemClock)).build().unwrap();
+        (root, app, Arc::new(memory))
+    };
+    let open = async |app: &Coven, memory: &Arc<MemoryStorage>, directory: &StoreDir| {
+        app.builder()
+            .storage_connector(Connector::new(memory.clone()))
             .synced_tables(files_table())
             .namespaces(files_namespace())
             .migrations(vec![Migration::addition(1, "files", FILES)])
-            .open(directory.id(), |_| ()).await.unwrap();
-        handle.setup_s3_storage(memory.config(), "key".into(), SecretText::new("secret".into()), |_| {}).await.unwrap();
+            .open(directory.id(), |_| ())
+            .await
+            .unwrap()
+    };
+    let (root, app, memory) = new();
+    let make = || async {
+        let (_root, app, memory) = new();
+        let handle = open(&app, &memory, &closed_store(&app).await).await;
+        let (key, secret) = ("key".into(), SecretText::new("secret".into()));
+        handle.setup_s3_storage(memory.config(), key, secret, |_| {}).await.unwrap();
+        handle.close().await.unwrap();
+        (app.copy().await.unwrap(), memory.copy().await)
+    };
+    let directory = MADE.copy(&app, &memory, make).await;
+    let handle = open(&app, &memory, &directory).await;
+    handle.start_sync().await.unwrap();
+    passed(&handle).await;
+    (root, memory, directory, handle)
+}
+
+#[tokio::test]
+async fn an_uncached_file_body_waits_for_the_download_limit_and_a_pass_does_not() {
+    tokio::time::timeout(HANG_GUARD, async {
+        let (_root, memory, directory, handle) = files_store().await;
         hold_passes(&handle).await;
         let ids = stage_rows(&handle, 2, |id| vec![id; 2048].into()).await;
         handle.retry_uploads_now().await.unwrap();
@@ -147,7 +173,7 @@ async fn transfer_limits_bound_requests_and_a_changed_limit_applies_to_the_next_
                 .build()
                 .unwrap(),
         );
-        let directory = app.create_closed_store("Files", Arc::new(UuidIds)).await.unwrap();
+        let directory = closed_store(&app).await;
         let connector = Connector::new(memory.clone());
         let handle = app
             .builder()
@@ -816,31 +842,8 @@ async fn the_apps_sql_reads_uploads_pins_and_pending_records() {
 /// must the bytes the write took off it (§17.11, §19.4).
 #[tokio::test]
 async fn a_reset_that_ignores_a_delete_finds_the_device_only_bytes() {
-    use coven_storage::test_utils::MemoryStorage;
     tokio::time::timeout(HANG_GUARD, async {
-        let root = tempfile::tempdir().unwrap();
-        let app = Coven::in_memory(root.path().into());
-        let memory =
-            Arc::new(MemoryStorage::builder().clock(Arc::new(SystemClock)).build().unwrap());
-        let directory = app.create_closed_store("Reset", Arc::new(UuidIds)).await.unwrap();
-        let handle = app
-            .builder()
-            .storage_connector(Connector::new(memory.clone()))
-            .synced_tables(files_table())
-            .namespaces(files_namespace())
-            .migrations(vec![Migration::addition(1, "files", FILES)])
-            .open(directory.id(), |_| ())
-            .await
-            .unwrap();
-        handle
-            .setup_s3_storage(
-                memory.config(),
-                "key".into(),
-                SecretText::new("secret".into()),
-                |_| {},
-            )
-            .await
-            .unwrap();
+        let (_root, memory, directory, handle) = files_store().await;
         let file = handle
             .test_staged_write(
                 |batch| {
@@ -913,31 +916,8 @@ fn staged_copies(directory: &StoreDir) -> usize {
 /// delete leaves no reset able to undo it, and the copy goes (§17.11).
 #[tokio::test]
 async fn a_deleted_device_only_copy_stays_until_no_reset_can_undo_the_delete() {
-    use coven_storage::test_utils::MemoryStorage;
     tokio::time::timeout(HANG_GUARD, async {
-        let root = tempfile::tempdir().unwrap();
-        let app = Coven::in_memory(root.path().into());
-        let memory =
-            Arc::new(MemoryStorage::builder().clock(Arc::new(SystemClock)).build().unwrap());
-        let directory = app.create_closed_store("Reset", Arc::new(UuidIds)).await.unwrap();
-        let handle = app
-            .builder()
-            .storage_connector(Connector::new(memory.clone()))
-            .synced_tables(files_table())
-            .namespaces(files_namespace())
-            .migrations(vec![Migration::addition(1, "files", FILES)])
-            .open(directory.id(), |_| ())
-            .await
-            .unwrap();
-        handle
-            .setup_s3_storage(
-                memory.config(),
-                "key".into(),
-                SecretText::new("secret".into()),
-                |_| {},
-            )
-            .await
-            .unwrap();
+        let (_root, _storage, directory, handle) = files_store().await;
         handle
             .test_staged_write(
                 |batch| {

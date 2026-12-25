@@ -14,22 +14,20 @@ use coven_storage::StorageFailure;
 /// Ana's store on S3 with Ben joined and his file "kept" in a row of his.
 /// Returns Ben's member id and the file.
 async fn bens_upload() -> (Network, MemberId, FileId) {
-    let mut network = file_network().await;
-    network.join_as(1, MemberRole::Member).await;
-    let ben = &network.devices[1];
-    let kept = attach(&ben.handle, "kept", vec![5; 1024]).await;
-    wait_for_empty_queue(&ben.handle).await;
-    network.sync(1).await;
-    network.sync(0).await;
-    let ben = network.devices[0]
-        .handle
-        .members()
-        .await
-        .unwrap()
-        .into_iter()
-        .find(|member| !member.is_self)
-        .unwrap()
-        .id;
+    static MADE: MadeNetwork<(MemberId, FileId)> = MadeNetwork::new();
+    let make = || async {
+        let mut network = file_network().await;
+        network.join_as(1, MemberRole::Member).await;
+        let ben = &network.devices[1];
+        let kept = attach(&ben.handle, "kept", vec![5; 1024]).await;
+        wait_for_empty_queue(&ben.handle).await;
+        network.sync(1).await;
+        network.sync(0).await;
+        let members = network.devices[0].handle.members().await.unwrap();
+        let ben = members.into_iter().find(|member| !member.is_self).unwrap().id;
+        (network, (ben, kept))
+    };
+    let (network, (ben, kept)) = MADE.copy(make).await;
     (network, ben, kept)
 }
 

@@ -117,7 +117,7 @@ async fn stopped_store_with_files() -> (tempfile::TempDir, Coven, CovenHandle) {
     use coven_storage::{test_utils::MemoryStorage, Storage};
     let root = tempfile::tempdir().unwrap();
     let app = Coven::in_memory(root.path().into());
-    let directory = app.create_closed_store("Files", std::sync::Arc::new(UuidIds)).await.unwrap();
+    let directory = closed_store(&app).await;
     let memory = std::sync::Arc::new(
         MemoryStorage::builder()
             .clock(std::sync::Arc::new(SystemClock))

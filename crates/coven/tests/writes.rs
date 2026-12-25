@@ -126,27 +126,35 @@ async fn making_the_store_file_device_only_leaves_the_circles_readable() {
 
 /// Ana's store on her laptop and on the device of a second member.
 async fn two_devices() -> Network {
-    let mut network = Network::with_schema(
-        CloudProvider::S3,
-        tables(),
-        vec![Migration::addition(1, "tracks", SCHEMA)],
-    )
-    .await;
-    network.join_as(1, MemberRole::Member).await;
-    network.sync(0).await;
-    network
+    static MADE: MadeNetwork = MadeNetwork::new();
+    let make = || async {
+        let mut network = Network::with_schema(
+            CloudProvider::S3,
+            tables(),
+            vec![Migration::addition(1, "tracks", SCHEMA)],
+        )
+        .await;
+        network.join_as(1, MemberRole::Member).await;
+        network.sync(0).await;
+        (network, ())
+    };
+    MADE.copy(make).await.0
 }
 
 /// Ana's store on two devices, with Ben, the second member, in Gifts with
 /// her.
 async fn gifts_circle() -> (Network, CircleId) {
-    let network = two_devices().await;
-    let ana = &network.devices[0];
-    let ben =
-        ana.handle.members().await.unwrap().into_iter().find(|member| !member.is_self).unwrap().id;
-    let gifts = circle(&ana.handle, "Gifts").await;
-    ana.handle.circles().add_member(gifts, &ben).await.unwrap();
-    (network, gifts)
+    static MADE: MadeNetwork<CircleId> = MadeNetwork::new();
+    let make = || async {
+        let network = two_devices().await;
+        let ana = &network.devices[0].handle;
+        let members = ana.members().await.unwrap();
+        let ben = members.into_iter().find(|member| !member.is_self).unwrap().id;
+        let gifts = circle(ana, "Gifts").await;
+        landed(ana, ana.circles().add_member(gifts, &ben).await.unwrap()).await;
+        (network, gifts)
+    };
+    MADE.copy(make).await
 }
 
 /// Ana's track, stored, in the store's row 'one' on both devices.

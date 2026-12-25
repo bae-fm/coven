@@ -30,7 +30,7 @@ async fn reopening_waits_after_the_last_handle_drops_or_close_starts() {
     for close in [false, true] {
         let root = tempfile::tempdir().unwrap();
         let app = Coven::in_memory(root.path().into());
-        let directory = app.create_closed_store("Reopen", Arc::new(UuidIds)).await.unwrap();
+        let directory = closed_store(&app).await;
         let handle = builder(&app).open(directory.id(), |_| ()).await.unwrap();
         let clone = handle.clone();
         drop(handle);
@@ -232,7 +232,7 @@ async fn cancelling_the_close_caller_still_closes_all_clones() {
     };
     let root = tempfile::tempdir().unwrap();
     let app = Coven::in_memory(root.path().to_owned());
-    let directory = app.create_closed_store("closing", Arc::new(UuidIds)).await.unwrap();
+    let directory = closed_store(&app).await;
     let handle = builder(&app).open(directory.id(), |_| ()).await.unwrap();
     let mut live: LiveQuery<_, CovenError> = handle
         .subscribe(coven_database::test_utils::LiveSql::of("SELECT 1", |r| r.get::<_, i64>(0)));
@@ -267,7 +267,7 @@ async fn cancelling_the_close_caller_still_closes_all_clones() {
 async fn closed_storage_calls_keep_their_public_errors_on_every_clone() {
     let root = tempfile::tempdir().unwrap();
     let app = Coven::in_memory(root.path().to_owned());
-    let directory = app.create_closed_store("closed", Arc::new(UuidIds)).await.unwrap();
+    let directory = closed_store(&app).await;
     let original = builder(&app).open(directory.id(), |_| ()).await.unwrap();
     let handle = original.clone();
     assert_eq!(handle.store_key_state().unwrap(), StoreKeyState::Available);
@@ -335,7 +335,7 @@ async fn closed_storage_calls_keep_their_public_errors_on_every_clone() {
 async fn disconnected_member_and_circle_reads_match_their_subscriptions() {
     let root = tempfile::tempdir().unwrap();
     let app = Coven::in_memory(root.path().to_owned());
-    let directory = app.create_closed_store("members", Arc::new(UuidIds)).await.unwrap();
+    let directory = closed_store(&app).await;
     let handle = builder(&app).open(directory.id(), |_| ()).await.unwrap();
     assert_eq!(handle.store_key_state().unwrap(), StoreKeyState::Available);
     // The creator is a member from creation, with no access recorded yet.
@@ -361,7 +361,7 @@ async fn closing_waits_for_setup_after_its_caller_is_cancelled() {
         use coven_storage::test_utils::MemoryStorage;
         let root = tempfile::tempdir().unwrap();
         let app = Coven::in_memory(root.path().to_owned());
-        let directory = app.create_closed_store("setup", Arc::new(UuidIds)).await.unwrap();
+        let directory = closed_store(&app).await;
         let config = StorageConfig::S3 {
             bucket: "bucket".into(), region: "region".into(), endpoint: None, profile: None,
         };
@@ -457,7 +457,7 @@ async fn workers_share_keys_across_stop_forget_and_reacquisition_until_close() {
 async fn failed_identity_unlock_releases_the_opened_store_session() {
     let root = tempfile::tempdir().unwrap();
     let app = Coven::in_memory(root.path().into());
-    let directory = app.create_closed_store("session", Arc::new(UuidIds)).await.unwrap();
+    let directory = closed_store(&app).await;
     let keys = Arc::new(Keys::default());
     let identity = Arc::new(Identity::default());
     identity.refuse.store(true, Ordering::SeqCst);
@@ -479,7 +479,7 @@ async fn failed_identity_unlock_releases_the_opened_store_session() {
 async fn migration_failure_precedes_custody_unlock() {
     let root = tempfile::tempdir().unwrap();
     let app = Coven::in_memory(root.path().into());
-    let directory = app.create_closed_store("session", Arc::new(UuidIds)).await.unwrap();
+    let directory = closed_store(&app).await;
     let keys = Arc::new(Keys::default());
     let identity = Arc::new(Identity::default());
     keys.refuse.store(true, Ordering::SeqCst);

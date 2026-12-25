@@ -22,12 +22,41 @@ struct Fixture {
 }
 
 impl Fixture {
+    /// A closed store with no storage set up.
     async fn new() -> Self {
+        Self::with(async |app, _| closed_store(app).await).await
+    }
+
+    /// A closed store set up on its storage, as a reset needs: a copy of the
+    /// one the test process makes once.
+    async fn connected() -> Self {
+        static MADE: MadeStore = MadeStore::new();
+        let make = || async {
+            let f = Self::new().await;
+            let handle = f.open().await;
+            handle
+                .setup_s3_storage(
+                    f.storage.config(),
+                    "member-key".into(),
+                    SecretText::new("secret".into()),
+                    |_| {},
+                )
+                .await
+                .unwrap();
+            handle.close().await.unwrap();
+            (f.app.copy().await.unwrap(), f.storage.copy().await)
+        };
+        Self::with(async |app, storage| MADE.copy(app, storage, make).await).await
+    }
+
+    /// The closed store that `store` puts in a new installation and its
+    /// storage.
+    async fn with(store: impl AsyncFnOnce(&Coven, &MemoryStorage) -> StoreDir) -> Self {
         let root = tempfile::tempdir().unwrap();
         let app = Coven::in_memory(root.path().into());
         let clock = Arc::new(FixedClock::new(UNIX_EPOCH + Duration::from_secs(1000)));
         let storage = Arc::new(MemoryStorage::builder().clock(clock.clone()).build().unwrap());
-        let directory = app.create_closed_store("Kept", Arc::new(UuidIds)).await.unwrap();
+        let directory = store(&app, &storage).await;
         let connector = Connector::new(storage.clone());
         Self { app, clock, connector, storage, directory, _root: root }
     }
@@ -43,22 +72,6 @@ impl Fixture {
                 "notes",
                 "CREATE TABLE notes(id TEXT NOT NULL PRIMARY KEY,body TEXT NOT NULL)",
             )])
-    }
-
-    /// Set the store up on the fixture's storage, as a reset needs, and
-    /// close it.
-    async fn connect(&self) {
-        let handle = self.open().await;
-        handle
-            .setup_s3_storage(
-                self.storage.config(),
-                "member-key".into(),
-                SecretText::new("secret".into()),
-                |_| {},
-            )
-            .await
-            .unwrap();
-        handle.close().await.unwrap();
     }
 
     async fn open(&self) -> CovenHandle {
@@ -106,8 +119,7 @@ async fn notes(handle: &CovenHandle) -> Vec<String> {
 
 #[tokio::test]
 async fn deleting_removes_the_archive_a_reset_kept_and_the_store_still_works() {
-    let f = Fixture::new().await;
-    f.connect().await;
+    let f = Fixture::connected().await;
     let handle = f.reset().await;
     note(&handle, "before").await;
     assert_eq!(f.archives().len(), 1);
@@ -129,8 +141,7 @@ async fn deleting_with_no_archive_succeeds_and_can_repeat() {
     handle.delete_discarded_devices().await.unwrap();
     note(&handle, "kept").await;
     handle.close().await.unwrap();
-    let f = Fixture::new().await;
-    f.connect().await;
+    let f = Fixture::connected().await;
     let handle = f.reset().await;
     handle.delete_discarded_devices().await.unwrap();
     handle.delete_discarded_devices().await.unwrap();
@@ -146,8 +157,7 @@ async fn deleting_with_no_archive_succeeds_and_can_repeat() {
 #[tokio::test]
 async fn a_deletion_that_stops_partway_leaves_the_rest_for_the_next_call() {
     use std::os::unix::fs::PermissionsExt;
-    let f = Fixture::new().await;
-    f.connect().await;
+    let f = Fixture::connected().await;
     let handle = f.reset().await;
     let archive = f.archives().remove(0);
     let stuck = archive.join("stuck");
@@ -203,8 +213,7 @@ fn tree(path: &std::path::Path) -> i64 {
 /// when it removes the archive (§17.8, §19.3).
 #[tokio::test]
 async fn each_archive_has_a_row_with_its_size_until_it_is_removed() {
-    let f = Fixture::new().await;
-    f.connect().await;
+    let f = Fixture::connected().await;
     f.reset().await.close().await.unwrap();
     let handle = f.reset().await;
     let archives = f.archives();

@@ -28,7 +28,7 @@ impl Fixture {
         let app = Coven::in_memory(root.path().into());
         let clock = Arc::new(FixedClock::new(UNIX_EPOCH + Duration::from_secs(1000)));
         let storage = Arc::new(MemoryStorage::builder().clock(clock.clone()).build().unwrap());
-        let directory = app.create_closed_store("Kept", Arc::new(UuidIds)).await.unwrap();
+        let directory = closed_store(&app).await;
         let connector = Connector::new(storage.clone());
         Self { app, clock, connector, storage, directory, _root: root }
     }

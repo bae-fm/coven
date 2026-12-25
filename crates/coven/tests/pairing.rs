@@ -16,6 +16,12 @@ async fn ana_on(provider: CloudProvider) -> Network {
     Network::with_schema(provider, Vec::new(), migrations()).await
 }
 
+/// A copy of Ana's network on S3 that the test process makes once.
+async fn ana_on_s3() -> Network {
+    static MADE: MadeNetwork = MadeNetwork::new();
+    MADE.copy(|| async { (ana_on(CloudProvider::S3).await, ()) }).await.0
+}
+
 /// The S3 key Ana's device connects with.
 fn kept_key(owner: &Device) -> S3Credentials {
     let kept = owner.app.store_keychain(owner.store).storage_credentials().unwrap().unwrap();
@@ -101,7 +107,7 @@ async fn status(owner: &Device, pairing: &AddDevice) -> Option<AddDeviceStatus> 
 
 #[tokio::test]
 async fn an_s3_pairings_qr_code_carries_the_key_this_device_uses_now() {
-    let network = ana_on(CloudProvider::S3).await;
+    let network = ana_on_s3().await;
     let owner = &network.devices[0];
     let phone = Phone::restore(&network).await;
     let handle = phone.handle.clone();
@@ -188,7 +194,7 @@ async fn a_member_who_is_no_admin_can_start_a_pairing() {
 
 #[tokio::test]
 async fn a_removed_device_cannot_start_a_pairing() {
-    let network = ana_on(CloudProvider::S3).await;
+    let network = ana_on_s3().await;
     let owner = &network.devices[0];
     let phone = Phone::restore(&network).await;
     let handle = phone.handle;
@@ -219,7 +225,7 @@ async fn a_removed_device_cannot_start_a_pairing() {
 /// approved pairing can't be declined, and closing it still ends it.
 #[tokio::test]
 async fn approval_takes_the_request_shown_and_declining_an_approved_pairing_fails() {
-    let network = ana_on(CloudProvider::S3).await;
+    let network = ana_on_s3().await;
     let owner = &network.devices[0];
     let pairing = owner.handle.add_device().await.unwrap();
     assert_eq!(status(owner, &pairing).await, Some(AddDeviceStatus::Waiting { request: None }));
@@ -279,7 +285,7 @@ async fn approval_takes_the_request_shown_and_declining_an_approved_pairing_fail
 
 #[tokio::test]
 async fn an_expired_pairing_refuses_approval_and_reports_how_it_ended() {
-    let network = ana_on(CloudProvider::S3).await;
+    let network = ana_on_s3().await;
     let owner = &network.devices[0];
     let pairing = owner.handle.add_device().await.unwrap();
     ask(owner, &pairing, DeviceId(70)).await;
@@ -302,7 +308,7 @@ async fn an_expired_pairing_refuses_approval_and_reports_how_it_ended() {
 /// request, approved, ended and then forgotten.
 #[tokio::test]
 async fn the_live_status_moves_forward_and_ends_forgotten() {
-    let network = ana_on(CloudProvider::S3).await;
+    let network = ana_on_s3().await;
     let owner = &network.devices[0];
     let pairing = owner.handle.add_device().await.unwrap();
     let mut live =

@@ -31,21 +31,25 @@ const SCHEMA: &str = "CREATE TABLE covers(id TEXT NOT NULL PRIMARY KEY, file TEX
 
 /// Ana's Household store on S3, on her laptop alone.
 async fn ana_alone() -> Network {
-    Network::with_schema(
-        CloudProvider::S3,
-        tables(),
-        vec![Migration::addition(1, "covers", SCHEMA)],
-    )
-    .await
+    static MADE: MadeNetwork = MadeNetwork::new();
+    let make = || async {
+        let migrations = vec![Migration::addition(1, "covers", SCHEMA)];
+        (Network::with_schema(CloudProvider::S3, tables(), migrations).await, ())
+    };
+    MADE.copy(make).await.0
 }
 
 /// Ana's Household store on S3, with Ben joined on device 1.
 async fn household() -> Network {
-    let mut network = ana_alone().await;
-    network.join_as(1, MemberRole::Member).await;
-    network.sync(0).await;
-    network.sync(1).await;
-    network
+    static MADE: MadeNetwork = MadeNetwork::new();
+    let make = || async {
+        let mut network = ana_alone().await;
+        network.join_as(1, MemberRole::Member).await;
+        network.sync(0).await;
+        network.sync(1).await;
+        (network, ())
+    };
+    MADE.copy(make).await.0
 }
 
 async fn note(device: &Device, id: &str) {

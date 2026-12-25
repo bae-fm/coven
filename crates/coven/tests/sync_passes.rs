@@ -30,6 +30,21 @@ fn passes(device: &Device) -> usize {
         .count()
 }
 
+/// A copy of a network of one device with its uploads paused and a photo of
+/// 2 KiB waiting in its queue, which the test process makes once.
+async fn paused_photo() -> (Network, FileId) {
+    static MADE: MadeNetwork<FileId> = MadeNetwork::new();
+    let make = || async {
+        let network = file_network().await;
+        let handle = &network.devices[0].handle;
+        handle.set_uploads_paused(true).await.unwrap();
+        let photo = attach(handle, "photo", vec![3; 2048]).await;
+        network.sync(0).await;
+        (network, photo)
+    };
+    MADE.copy(make).await
+}
+
 async fn insert(handle: &CovenHandle, id: &str) {
     let id = id.to_owned();
     handle
@@ -259,11 +274,8 @@ async fn stopping_finishes_a_held_file_upload_and_restarting_resumes_the_queue()
 /// loop included; both continue once it ends (§6.7).
 #[tokio::test]
 async fn an_uploads_retry_after_holds_the_next_pass() {
-    let network = file_network().await;
+    let (network, photo) = paused_photo().await;
     let device = &network.devices[0];
-    device.handle.set_uploads_paused(true).await.unwrap();
-    let photo = attach(&device.handle, "photo", vec![3; 2048]).await;
-    network.sync(0).await;
     device
         .storage
         .set_faults(Faults {
@@ -304,11 +316,8 @@ async fn an_uploads_retry_after_holds_the_next_pass() {
 /// provider's refusal of one subject does not fail the pass.
 #[tokio::test]
 async fn a_refused_file_upload_leaves_the_pass_synced_with_its_pending_record() {
-    let network = file_network().await;
+    let (network, photo) = paused_photo().await;
     let device = &network.devices[0];
-    device.handle.set_uploads_paused(true).await.unwrap();
-    let photo = attach(&device.handle, "photo", vec![3; 2048]).await;
-    network.sync(0).await;
     let path = upload_path(device, photo).await;
     let mut faults = Faults::none();
     faults.create_failures.insert(path, (StorageFailure::QuotaExceeded, 507));
@@ -779,11 +788,8 @@ async fn opening_on_a_usable_network_ends_an_offline_backoff() {
 /// report ends that wait too, and the photo uploads at once (§6.7).
 #[tokio::test]
 async fn a_network_report_ends_an_offline_upload_backoff() {
-    let network = file_network().await;
+    let (network, photo) = paused_photo().await;
     let device = &network.devices[0];
-    device.handle.set_uploads_paused(true).await.unwrap();
-    let photo = attach(&device.handle, "photo", vec![3; 2048]).await;
-    network.sync(0).await;
     device.storage.set_online(false);
     let offline = |records: &[PendingRecord]| {
         records.iter().any(|record| {
@@ -819,11 +825,8 @@ async fn a_network_report_ends_an_offline_upload_backoff() {
 /// that wait too, and the photo uploads at once (§6.7).
 #[tokio::test]
 async fn retry_now_ends_an_answered_upload_backoff() {
-    let network = file_network().await;
+    let (network, photo) = paused_photo().await;
     let device = &network.devices[0];
-    device.handle.set_uploads_paused(true).await.unwrap();
-    let photo = attach(&device.handle, "photo", vec![4; 2048]).await;
-    network.sync(0).await;
     device
         .storage
         .set_faults(Faults {
@@ -860,11 +863,8 @@ async fn retry_now_ends_an_answered_upload_backoff() {
 /// the record (E4, E5).
 #[tokio::test]
 async fn a_view_record_arrives_with_its_cause() {
-    let network = file_network().await;
+    let (network, photo) = paused_photo().await;
     let device = &network.devices[0];
-    device.handle.set_uploads_paused(true).await.unwrap();
-    let photo = attach(&device.handle, "photo", vec![3; 2048]).await;
-    network.sync(0).await;
     let path = upload_path(device, photo).await;
     let mut faults = Faults::none();
     faults.create_failures.insert(path, (StorageFailure::QuotaExceeded, 507));

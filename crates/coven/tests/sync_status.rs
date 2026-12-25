@@ -32,12 +32,12 @@ const SCHEMA: &str = "CREATE TABLE covers(id TEXT NOT NULL PRIMARY KEY, file TEX
 
 /// Ana's Household store on S3.
 async fn household() -> Network {
-    Network::with_schema(
-        CloudProvider::S3,
-        tables(),
-        vec![Migration::addition(1, "covers", SCHEMA)],
-    )
-    .await
+    static MADE: MadeNetwork = MadeNetwork::new();
+    let make = || async {
+        let migrations = vec![Migration::addition(1, "covers", SCHEMA)];
+        (Network::with_schema(CloudProvider::S3, tables(), migrations).await, ())
+    };
+    MADE.copy(make).await.0
 }
 
 async fn state(device: &Device, expected: impl Fn(&SyncState) -> bool) -> SyncStatus {
@@ -364,7 +364,7 @@ async fn a_server_error_on_a_pass_waits_to_sync_and_no_answer_is_offline() {
 async fn the_first_value_is_the_state_and_the_last_synced_time_is_kept() {
     let app_dir = tempfile::tempdir().unwrap();
     let app = Coven::in_memory(app_dir.path().into());
-    let directory = app.create_closed_store("Notes", std::sync::Arc::new(UuidIds)).await.unwrap();
+    let directory = closed_store(&app).await;
     let alone = app
         .builder()
         .synced_tables(tables())
@@ -407,8 +407,7 @@ async fn a_write_before_setup_is_sending_until_the_first_pass_sends_it() {
     let root = tempfile::tempdir().unwrap();
     let app = Coven::in_memory(root.path().into());
     let storage = std::sync::Arc::new(MemoryStorage::builder().build().unwrap());
-    let directory =
-        app.create_closed_store("Household", std::sync::Arc::new(UuidIds)).await.unwrap();
+    let directory = closed_store(&app).await;
     let dan = app
         .builder()
         .storage_connector(storage.clone())

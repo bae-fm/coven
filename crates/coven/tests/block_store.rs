@@ -4,9 +4,11 @@
 
 use coven::{
     restore_from_saved_code, BootstrapError, ChangeOutcome, CloudProvider, Coven, CovenBuilder,
-    CovenHandle, FixedClock, IdSourceRef, MemoryStorage, SavedRestoreCode, SavedRestoreEntry,
-    SecretText, SequentialIds, Storage, StorageSetup, StorageSetupError, SyncError,
+    CovenHandle, FixedClock, IdSourceRef, MemoryStorage, RetryOutcome, SavedRestoreCode,
+    SavedRestoreEntry, SecretText, SequentialIds, Storage, StorageSetup, StorageSetupError,
+    SyncError,
 };
+use coven_builder::test_support::MadeStore;
 use std::sync::Arc;
 use std::time::{Duration, UNIX_EPOCH};
 
@@ -78,11 +80,26 @@ async fn set_up(
     (phone, setup)
 }
 
+/// A copy of Dan's phone that the test process makes once.
 async fn household() -> Phone {
+    static MADE: MadeStore = MadeStore::new();
+    let make = || async {
+        let root = tempfile::tempdir().unwrap();
+        let (phone, setup) = set_up(Coven::with_block_store(root.path().into()), root).await;
+        setup.unwrap();
+        phone.handle.close().await.unwrap();
+        (phone.app.copy().await.unwrap(), phone.storage.copy().await)
+    };
     let root = tempfile::tempdir().unwrap();
-    let (phone, setup) = set_up(Coven::with_block_store(root.path().into()), root).await;
-    setup.unwrap();
-    phone
+    let app = Coven::with_block_store(root.path().into());
+    let clock = Arc::new(FixedClock::new(UNIX_EPOCH + Duration::from_secs(1000)));
+    let storage = storage(&clock);
+    let directory = MADE.copy(&app, &storage, make).await;
+    let handle = builder(&app, &clock, storage.clone()).open(directory.id(), |_| ()).await.unwrap();
+    handle.start_sync().await.unwrap();
+    let passed = handle.retry_now().await.unwrap().await;
+    assert!(matches!(passed, RetryOutcome::Synced { .. }), "{passed:?}");
+    Phone { app, handle, storage, clock, _root: root }
 }
 
 impl Phone {

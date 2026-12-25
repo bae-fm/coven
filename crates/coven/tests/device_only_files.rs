@@ -31,15 +31,19 @@ const SCHEMA: &str = "CREATE TABLE tracks(id TEXT NOT NULL PRIMARY KEY, file TEX
 
 /// Ana's Household store on S3, with Carol joined as a member on device 1.
 async fn household() -> Network {
-    let mut network = Network::with_schema(
-        CloudProvider::S3,
-        tables(),
-        vec![Migration::addition(1, "tracks", SCHEMA)],
-    )
-    .await;
-    network.join_as(1, MemberRole::Member).await;
-    network.sync(0).await;
-    network
+    static MADE: MadeNetwork = MadeNetwork::new();
+    let make = || async {
+        let mut network = Network::with_schema(
+            CloudProvider::S3,
+            tables(),
+            vec![Migration::addition(1, "tracks", SCHEMA)],
+        )
+        .await;
+        network.join_as(1, MemberRole::Member).await;
+        network.sync(0).await;
+        (network, ())
+    };
+    MADE.copy(make).await.0
 }
 
 /// Stage `bytes` as the user's original `name` under `originals`, where
