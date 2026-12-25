@@ -99,11 +99,15 @@ fn coven_path_text_shows_what_path_text_shows() {
     use coven_foundation::files::{path_bytes, path_text};
     use std::path::PathBuf;
     let db = without_tables();
-    let mut paths: Vec<PathBuf> =
-        ["Abbey Road/01 Come Together.flac", "Björk/Homogenic/Jóga.flac", r"Caf\xE9.flac", ""]
-            .into_iter()
-            .map(PathBuf::from)
-            .collect();
+    let mut paths: Vec<PathBuf> = [
+        "Album Title/01 First Track.flac",
+        "Ärtist Name/Album Title/Sóng Title.flac",
+        r"Caf\xE9.flac",
+        "",
+    ]
+    .into_iter()
+    .map(PathBuf::from)
+    .collect();
     #[cfg(unix)]
     {
         use std::os::unix::ffi::OsStrExt;

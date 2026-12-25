@@ -162,8 +162,8 @@ async fn copies_land_and_every_file_switches_in_one_write() {
         .make_device_only(
             music.path(),
             vec![
-                (one, path("Abbey Road/01 Come Together.flac")),
-                (two, path("Abbey Road/02 Something.flac")),
+                (one, path("Album Title/01 First Track.flac")),
+                (two, path("Album Title/02 Second Track.flac")),
             ],
             &uncancelled(),
             |_| {},
@@ -171,16 +171,16 @@ async fn copies_land_and_every_file_switches_in_one_write() {
         .await
         .unwrap();
     entering.await.unwrap();
-    let album = music.path().join("Abbey Road");
+    let album = music.path().join("Album Title");
     assert_eq!(
         names(&album),
-        ["01 Come Together.flac", "02 Something.flac"],
+        ["01 First Track.flac", "02 Second Track.flac"],
         "no temporary name is left"
     );
     let device = carol.handle.device_id();
     for (file, name, bytes) in [
-        (one, "01 Come Together.flac", vec![1; 100_000]),
-        (two, "02 Something.flac", vec![2; 3000]),
+        (one, "01 First Track.flac", vec![1; 100_000]),
+        (two, "02 Second Track.flac", vec![2; 3000]),
     ] {
         assert_eq!(std::fs::read(album.join(name)).unwrap(), bytes);
         let local = carol.handle.file_ref(file).await.unwrap();
@@ -338,15 +338,15 @@ async fn each_synced_name_lands_as_a_name_valid_everywhere() {
     network.sync(0).await;
     network.sync(1).await;
     let music = tempfile::tempdir().unwrap();
-    let album = |name| RelativePath::new(["AC/DC", "So Long...", name]).unwrap();
+    let album = |name| RelativePath::new(["Artist/Name", "Album Title...", name]).unwrap();
     let files = tracks.iter().map(|&(file, synced, ..)| (file, album(synced)));
     carol
         .handle
         .make_device_only(music.path(), files.collect(), &uncancelled(), |_| {})
         .await
         .unwrap();
-    assert_eq!(names(music.path()), ["AC／DC"]);
-    let folder = music.path().join("AC／DC").join("So Long..．");
+    assert_eq!(names(music.path()), ["Artist／Name"]);
+    let folder = music.path().join("Artist／Name").join("Album Title..．");
     let written: Vec<&str> = tracks.iter().map(|&(_, _, local, _)| local).collect();
     assert_eq!(names(&folder), written, "sorted as they are listed");
     for (file, _, local, byte) in tracks {

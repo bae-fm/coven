@@ -15,8 +15,8 @@ async fn a_plan_makes_each_missing_folder_once_outermost_first() {
         .await
         .unwrap()
         .plan(vec![
-            relative("Abbey Road/Disc 1/01 Come Together.flac"),
-            relative("Abbey Road/Disc 1/02 Something.flac"),
+            relative("Album Title/Disc 1/01 First Track.flac"),
+            relative("Album Title/Disc 1/02 Second Track.flac"),
             relative("Existing/cover.jpg"),
         ])
         .await
@@ -24,16 +24,16 @@ async fn a_plan_makes_each_missing_folder_once_outermost_first() {
     assert_eq!(
         plan,
         CopyPlan {
-            folders: vec![folder.join("Abbey Road"), folder.join("Abbey Road").join("Disc 1")],
+            folders: vec![folder.join("Album Title"), folder.join("Album Title").join("Disc 1")],
             files: vec![
-                folder.join("Abbey Road").join("Disc 1").join("01 Come Together.flac"),
-                folder.join("Abbey Road").join("Disc 1").join("02 Something.flac"),
+                folder.join("Album Title").join("Disc 1").join("01 First Track.flac"),
+                folder.join("Album Title").join("Disc 1").join("02 Second Track.flac"),
                 folder.join("Existing").join("cover.jpg"),
             ],
         }
     );
     // Planning makes nothing.
-    assert!(!folder.join("Abbey Road").exists());
+    assert!(!folder.join("Album Title").exists());
 }
 
 #[tokio::test]
@@ -102,22 +102,22 @@ async fn a_plan_refuses_paths_that_differ_only_in_case_or_unicode_form() {
         }
     };
     assert_eq!(
-        clash(["Abbey Road/Something.flac", "Abbey Road/something.FLAC"]).await,
-        (relative("Abbey Road/something.FLAC"), relative("Abbey Road/Something.flac"))
+        clash(["Album Title/Track.flac", "Album Title/track.FLAC"]).await,
+        (relative("Album Title/track.FLAC"), relative("Album Title/Track.flac"))
     );
     assert_eq!(
-        clash(["Abbey Road/one.flac", "abbey road/two.flac"]).await,
-        (relative("abbey road"), relative("Abbey Road"))
+        clash(["Album Title/one.flac", "album title/two.flac"]).await,
+        (relative("album title"), relative("Album Title"))
     );
     assert_eq!(
         clash(["Existing/one.flac", "existing/two.flac"]).await,
         (relative("existing"), relative("Existing"))
     );
     assert_eq!(clash(["Album", "album/track.flac"]).await, (relative("album"), relative("Album")));
-    // "Björk" composed, and with its "ö" as "o" and a combining diaeresis.
+    // "Ärtist" composed, and with its "Ä" as "A" and a combining diaeresis.
     assert_eq!(
-        clash(["Bj\u{f6}rk/Joga.flac", "Bjo\u{308}rk/Joga.flac"]).await,
-        (relative("Bjo\u{308}rk"), relative("Bj\u{f6}rk"))
+        clash(["\u{c4}rtist Name/Song.flac", "A\u{308}rtist Name/Song.flac"]).await,
+        (relative("A\u{308}rtist Name"), relative("\u{c4}rtist Name"))
     );
     // Full case folding: "ß" folds as "ss".
     assert_eq!(
@@ -128,7 +128,7 @@ async fn a_plan_refuses_paths_that_differ_only_in_case_or_unicode_form() {
     // Names that differ by more than case are separate.
     assert_eq!(
         chosen
-            .plan(vec![relative("Abbey Road/one.flac"), relative("Abbey Road 2/one.flac")])
+            .plan(vec![relative("Album Title/one.flac"), relative("Album Title 2/one.flac")])
             .await
             .unwrap()
             .files
@@ -147,23 +147,19 @@ async fn a_plan_writes_each_name_valid_everywhere() {
         .await
         .unwrap()
         .plan(vec![
-            RelativePath::new(["AC/DC", "Back in Black.", r"Caf\xE9.flac"]).unwrap(),
-            RelativePath::new(["AC/DC", "Back in Black", "CON.flac"]).unwrap(),
+            RelativePath::new(["Artist/Name", "Album Title.", r"Caf\xE9.flac"]).unwrap(),
+            RelativePath::new(["Artist/Name", "Album Title", "CON.flac"]).unwrap(),
         ])
         .await
         .unwrap();
-    let ac_dc = folder.join("AC／DC");
+    let artist = folder.join("Artist／Name");
     assert_eq!(
         plan,
         CopyPlan {
-            folders: vec![
-                ac_dc.clone(),
-                ac_dc.join("Back in Black．"),
-                ac_dc.join("Back in Black"),
-            ],
+            folders: vec![artist.clone(), artist.join("Album Title．"), artist.join("Album Title"),],
             files: vec![
-                ac_dc.join("Back in Black．").join("Caf＼xE9.flac"),
-                ac_dc.join("Back in Black").join("ＣＯＮ.flac"),
+                artist.join("Album Title．").join("Caf＼xE9.flac"),
+                artist.join("Album Title").join("ＣＯＮ.flac"),
             ],
         }
     );
@@ -189,9 +185,9 @@ async fn a_plan_refuses_paths_that_map_to_one_name() {
     };
     clash([&["Why?.flac"], &["Why？.flac"]]).await;
     clash([&["CON.flac"], &["ＣＯＮ.flac"]]).await;
-    clash([&["AC/DC"], &["AC／DC"]]).await;
+    clash([&["Artist/Name"], &["Artist／Name"]]).await;
     // Mapped, then compared ignoring case.
-    clash([&["AC:DC"], &["ac：dc"]]).await;
+    clash([&["Artist:Name"], &["artist：name"]]).await;
     let (one, two) = (format!("{}1.flac", "a".repeat(260)), format!("{}2.flac", "a".repeat(260)));
     clash([&[one.as_str()], &[two.as_str()]]).await;
     // A folder on the way counts, named up to the name that clashes.
@@ -319,7 +315,7 @@ async fn a_copy_lands_past_the_windows_path_limit() {
     while root.path().join(names.join("/")).as_os_str().len() < 300 {
         names.push("A Long Folder Name For A Deep Album");
     }
-    names.push("01 Come Together.flac");
+    names.push("01 First Track.flac");
     let plan = chosen.plan(vec![relative(&names.join("/"))]).await.unwrap();
     for folder in plan.folders {
         assert!(chosen.create_folder(folder).await.unwrap());

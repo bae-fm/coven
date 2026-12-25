@@ -321,7 +321,7 @@ its own.
 
 ```rust
 let (_stop, cancel) = watch::channel(false);
-let files = vec![(track, RelativePath::new(["Abbey Road", "01 Come Together.flac"])?)];
+let files = vec![(track, RelativePath::new(["Album Title", "01 First Track.flac"])?)];
 let prepared = handle
     .prepare_device_only(&music_folder, files, &cancel, |progress| draw(progress))
     .await?;
@@ -333,10 +333,10 @@ handle.write(move |sql| sql.make_device_only(prepared).map_err(CovenError::from)
   control characters `␀`–`␟` and DEL `␡`; a last `.` or space becomes `．` or
   `␠`; a Windows device name such as `CON.flac` becomes `ＣＯＮ.flac`; and a
   name past 255 bytes keeps its extension and is cut before it, with `…`. So
-  `AC/DC` is the folder `AC／DC`, and the `Caf\xE9.flac` that `path_text` made
-  from a Latin-1 name is `Caf＼xE9.flac`. Other names stay as given. A path
-  with no names, or an empty one, is `RelativePathError::Empty`, and the
-  folder's path must be valid Unicode (`CopyPathError::NotUnicode`).
+  `Artist/Name` is the folder `Artist／Name`, and the `Caf\xE9.flac` that
+  `path_text` made from a Latin-1 name is `Caf＼xE9.flac`. Other names stay as
+  given. A path with no names, or an empty one, is `RelativePathError::Empty`,
+  and the folder's path must be valid Unicode (`CopyPathError::NotUnicode`).
 - A path through a symbolic link below the folder fails with
   `CopyPathError::Link`, and one where something is already with
   `CopyPathError::Exists`: coven never replaces a file. Two paths written as

@@ -765,7 +765,7 @@ async fn both_lanes_wait_while_sync_is_stopped() {
     let ana = &network.devices[0];
     stopped(ana).await;
     ana.handle.unlock_store_key().await.unwrap();
-    let cover = stage(ana, "covers", "abbey-road", vec![1; 1024]).await;
+    let cover = stage(ana, "covers", "album-title", vec![1; 1024]).await;
     let photo = stage(ana, "photos", "studio", vec![2; 2048]).await;
     assert_eq!(ana.handle.retry_uploads_now().await.unwrap(), DrainOutcome::NotSyncing);
     ana.handle.test_parked().await;

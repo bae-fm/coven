@@ -3,8 +3,8 @@ use super::*;
 #[test]
 fn text_escapes_each_byte_that_isnt_utf8_and_keeps_backslashes() {
     for (bytes, text) in [
-        (&b"Abbey Road/01 Come Together.flac"[..], "Abbey Road/01 Come Together.flac"),
-        ("Björk/Jóga.flac".as_bytes(), "Björk/Jóga.flac"),
+        (&b"Album Title/01 First Track.flac"[..], "Album Title/01 First Track.flac"),
+        ("Ärtist Name/Sóng Title.flac".as_bytes(), "Ärtist Name/Sóng Title.flac"),
         (b"Caf\xE9.flac", r"Caf\xE9.flac"),
         // A name already spelled with an escape shows the same text.
         (br"Caf\xE9.flac", r"Caf\xE9.flac"),
@@ -23,7 +23,7 @@ fn text_escapes_each_byte_that_isnt_utf8_and_keeps_backslashes() {
 
 #[test]
 fn a_unicode_path_is_its_utf8() {
-    let path = Path::new("Björk").join("Homogenic").join("Jóga.flac");
+    let path = Path::new("Ärtist Name").join("Album Title").join("Sóng Title.flac");
     let bytes = path_bytes(&path);
     assert_eq!(bytes, path.to_str().unwrap().as_bytes());
     assert_eq!(path_text(&path), path.to_str().unwrap());

@@ -105,7 +105,7 @@ fn a_path_round_trips_through_its_recorded_bytes() {
     use coven::{path_bytes, path_from_bytes, path_text};
     use std::path::Path;
     // A path that is valid Unicode is its UTF-8 on every platform.
-    let path = Path::new("Björk").join("Jóga.flac");
+    let path = Path::new("Ärtist Name").join("Sóng Title.flac");
     let bytes = path_bytes(&path);
     assert_eq!(bytes, path.to_str().unwrap().as_bytes());
     assert_eq!(path_from_bytes(bytes), Ok(path));

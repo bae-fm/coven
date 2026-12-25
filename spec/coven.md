@@ -8189,7 +8189,7 @@ device. It comes in two parts, as pinning does (§17.8). Preparing
 (`prepare_device_only`, [api.md E8](api.md#e8-files-and-the-cache)) takes the
 folder the person picked and, for each file, its path under that folder, and
 downloads the files there. Then a step of a write (§4) switches them all.
-Ben makes an album local again on his laptop, into `Music/Abbey Road/`. Coven
+Ben makes an album local again on his laptop, into `Music/Album Title/`. Coven
 downloads each track, checking its content hash as every download does
 (§17.7), writes it under a temporary name in its final folder, and renames it
 there once it is whole and synced. The album's folder and the drive's cache
@@ -8217,10 +8217,11 @@ laptop.
   `DeviceOnlyUnreferenced`, and nothing of it commits.
 
 - **A path is names.** The app gives each copy's path as names, outermost
-  first (`RelativePath`): Ben's app names `AC/DC`, then `Back in Black`, then
-  `01 Hells Bells.flac`. A name is one name whatever it holds, so the slash in
-  `AC/DC` is a character, not a folder, on every device. A path with no
-  names, or with an empty name, can't be made (`RelativePathError::Empty`).
+  first (`RelativePath`): Ben's app names `Artist/Name`, then `Album Title`,
+  then `01 First Track.flac`. A name is one name whatever it holds, so the
+  slash in `Artist/Name` is a character, not a folder, on every device. A path
+  with no names, or with an empty name, can't be made
+  (`RelativePathError::Empty`).
 - **Each name is made valid wherever it lands.** A name that syncs was valid
   where it was made, and may not be here: Ana's Latin-1 track syncs as
   `Caf\xE9.flac`, and Windows reads `\` as a separator; Windows, Android and
@@ -8240,7 +8241,7 @@ laptop.
     before it, with `…` where it was cut. Every drive coven writes to holds
     such a name.
 
-  Ben's copies are `AC／DC/Back in Black/01 Hells Bells.flac` and
+  Ben's copies are `Artist／Name/Album Title/01 First Track.flac` and
   `Caf＼xE9.flac`, on his Windows laptop and on his Linux one alike. Every
   other name stays as the app gave it, its case and Unicode form included.
   An app that writes a file of its own under a name it stores, such as an
@@ -8255,8 +8256,8 @@ laptop.
   replaces a file. Coven records each copy's path as text, so the folder's
   path must be valid Unicode (`CopyPathError::NotUnicode`); the names below
   it are, by the rule above.
-- **One name, one path.** Ben names `Abbey Road/Something.flac` and
-  `abbey road/something.flac` in one call. The default macOS and Windows
+- **One name, one path.** Ben names `Album Title/Track.flac` and
+  `album title/track.flac` in one call. The default macOS and Windows
   volumes hold names that differ only in case, or in Unicode form, as one,
   so the second copy could never be placed. Names the rule above writes as
   one are one too: `Why?.flac` and `Why？.flac` are both `Why？.flac`. Coven
@@ -8294,7 +8295,7 @@ laptop.
   ends, and closing the store waits for it. Then the store's next write
   removes what the call made, or the next open. So no removal meets a copy
   a step still holds open, which Windows refuses to remove. Ben's app drops
-  Make Local just as track 3 is renamed into `Music/Abbey Road/`: the rename
+  Make Local just as track 3 is renamed into `Music/Album Title/`: the rename
   finishes, the copy is recorded at its path, and Ben's next write removes
   it. Without this, the copy would stay there with no record naming it. A
   crash right after the call made a folder, before it recorded that, leaves

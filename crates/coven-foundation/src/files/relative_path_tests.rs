@@ -8,10 +8,10 @@ fn base(name: &str) -> &str {
 
 #[test]
 fn a_relative_path_is_the_names_the_app_gives() {
-    let album = RelativePath::new(["AC/DC", "Back in Black", r"Caf\xE9.flac"]).unwrap();
-    assert_eq!(album.names().collect::<Vec<_>>(), ["AC/DC", "Back in Black", r"Caf\xE9.flac"]);
-    assert_eq!(album.first(1).names().collect::<Vec<_>>(), ["AC/DC"]);
-    assert_eq!(album.to_string(), r"AC/DC/Back in Black/Caf\xE9.flac");
+    let album = RelativePath::new(["Artist/Name", "Album Title", r"Caf\xE9.flac"]).unwrap();
+    assert_eq!(album.names().collect::<Vec<_>>(), ["Artist/Name", "Album Title", r"Caf\xE9.flac"]);
+    assert_eq!(album.first(1).names().collect::<Vec<_>>(), ["Artist/Name"]);
+    assert_eq!(album.to_string(), r"Artist/Name/Album Title/Caf\xE9.flac");
     assert_eq!(RelativePath::new(Vec::<String>::new()), Err(RelativePathError::Empty));
     assert_eq!(RelativePath::new(["album", ""]), Err(RelativePathError::Empty));
 }
@@ -34,10 +34,10 @@ fn a_local_path_is_each_name_as_coven_writes_it() {
 fn each_refused_character_becomes_its_lookalike() {
     for (synced, local) in [
         (r"Caf\xE9.flac", "Caf＼xE9.flac"),
-        ("AC/DC", "AC／DC"),
+        ("Artist/Name", "Artist／Name"),
         ("Live: Tokyo.flac", "Live： Tokyo.flac"),
         ("Why?.flac", "Why？.flac"),
-        ("\"Heroes\".flac", "＂Heroes＂.flac"),
+        ("\"Title\".flac", "＂Title＂.flac"),
         ("<3>.flac", "＜3＞.flac"),
         ("A*B|C.flac", "A＊B｜C.flac"),
         ("C:track.flac", "C：track.flac"),
@@ -60,7 +60,7 @@ fn each_refused_character_becomes_its_lookalike() {
 fn a_last_dot_or_space_becomes_its_lookalike() {
     for (synced, local) in [
         ("Album.", "Album．"),
-        ("So Long...", "So Long..．"),
+        ("Track Title...", "Track Title..．"),
         (".", "．"),
         ("..", ".．"),
         ("Album ", "Album␠"),
@@ -101,15 +101,15 @@ fn a_windows_device_name_has_its_letters_in_full_width() {
 #[test]
 fn other_names_stay_as_given() {
     for name in [
-        "01 Come Together.flac",
-        "Björk",
-        "Bjo\u{308}rk",
-        "Sigur Rós",
+        "01 First Track.flac",
+        "Ärtist",
+        "A\u{308}rtist",
+        "Sóng Title",
         "なぜ？",
         "Straße",
         ".hidden",
         " leading space",
-        "...And Justice for All",
+        "...And Track Title",
         "👨‍👩‍👧",
         &"a".repeat(251),
         &format!("{}.flac", "a".repeat(250)),

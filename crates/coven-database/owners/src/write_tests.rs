@@ -431,8 +431,8 @@ async fn generated_columns_never_sync() {
     let ben = stores[1].schema(tables(), ALBUMS).await.unwrap();
     let generated = |name: &String| name == "sort" || name == "shout";
     for (statement, shown) in [
-        ("INSERT INTO albums(id,title) VALUES('a','Blue')", Some("blue BLUE")),
-        ("UPDATE albums SET title='Kind of Blue'", Some("kind of blue KIND OF BLUE")),
+        ("INSERT INTO albums(id,title) VALUES('a','Title')", Some("title TITLE")),
+        ("UPDATE albums SET title='Album Title'", Some("album title ALBUM TITLE")),
         ("DELETE FROM albums", None),
     ] {
         sql(&ana, statement).await.unwrap();
