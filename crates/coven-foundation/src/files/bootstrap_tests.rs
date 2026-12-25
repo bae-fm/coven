@@ -162,34 +162,38 @@ async fn cancellation_removes_unpublished_bytes_and_permits_a_new_identity() {
     assert!(fresh.directory().owned_file(StoreFile::Bootstrap).read_optional().unwrap().is_none());
 }
 
-#[tokio::test]
-async fn finished_bootstrap_releases_its_lease_even_when_directory_clones_remain() {
-    for publish in [false, true] {
-        let temp = tempfile::tempdir().unwrap();
-        let layout = StoreDirectories::new(temp.path().into(), crate::task::HeardBugs::shared());
-        let id = StoreId(UuidIds.new_id());
-        let pending = layout.begin_bootstrap(id, &UuidIds).await.unwrap();
-        let directory = pending.directory();
-        if publish {
-            pending.publish().unwrap();
-            layout.store_dir(&id).lock_for_deletion().unwrap().unwrap().remove_directory().unwrap();
-        } else {
-            pending.cancel().unwrap();
-        }
-        // Nothing named for the store remains, its bootstrap lock included.
-        assert_eq!(lock::store_entries(&temp.path().join("stores")), 0);
-        let replacement = layout.begin_bootstrap(id, &UuidIds).await.unwrap();
-        assert!(matches!(directory.lock_exclusive(), Err(StoreLockError::BootstrapPending(_))));
-        assert!(matches!(
-            pending.cancel(),
-            Err(BootstrapDirectoryError::Lock(StoreLockError::BootstrapPending(_)))
-        ));
-        assert!(matches!(
-            pending.publish(),
-            Err(BootstrapDirectoryError::Lock(StoreLockError::BootstrapPending(_)))
-        ));
-        replacement.cancel().unwrap();
+async fn a_finished_bootstrap_releases_its_lease(publish: bool) {
+    let temp = tempfile::tempdir().unwrap();
+    let layout = StoreDirectories::new(temp.path().into(), crate::task::HeardBugs::shared());
+    let id = StoreId(UuidIds.new_id());
+    let pending = layout.begin_bootstrap(id, &UuidIds).await.unwrap();
+    let directory = pending.directory();
+    if publish {
+        pending.publish().unwrap();
+        layout.store_dir(&id).lock_for_deletion().unwrap().unwrap().remove_directory().unwrap();
+    } else {
+        pending.cancel().unwrap();
     }
+    // Nothing named for the store remains, its bootstrap lock included.
+    assert_eq!(lock::store_entries(&temp.path().join("stores")), 0);
+    let replacement = layout.begin_bootstrap(id, &UuidIds).await.unwrap();
+    assert!(matches!(directory.lock_exclusive(), Err(StoreLockError::BootstrapPending(_))));
+    assert!(matches!(
+        pending.cancel(),
+        Err(BootstrapDirectoryError::Lock(StoreLockError::BootstrapPending(_)))
+    ));
+    assert!(matches!(
+        pending.publish(),
+        Err(BootstrapDirectoryError::Lock(StoreLockError::BootstrapPending(_)))
+    ));
+    replacement.cancel().unwrap();
+}
+
+crate::test_cases! {
+    tokio::test;
+    a_finished_bootstrap_releases_its_lease;
+    a_cancelled_bootstrap_releases_its_lease_while_a_directory_clone_remains(false);
+    a_published_bootstrap_releases_its_lease_while_a_directory_clone_remains(true);
 }
 
 /// The bootstrap lock is the bootstrap's own: dropping the bootstrap

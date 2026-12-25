@@ -151,35 +151,39 @@ fn readers_coexist_with_the_writer_but_all_must_close_before_deletion() {
     deletion.remove_directory().unwrap();
 }
 
-#[test]
-fn deletion_retries_when_only_some_lock_files_remain_before_id_reuse() {
-    for removed_locks in [0, 1, 2] {
-        let root = tempfile::tempdir().unwrap();
-        let layout =
-            StoreDirectories::new(root.path().to_owned(), crate::task::HeardBugs::shared());
-        let id = StoreId(Uuid::from_u128(1));
-        let store = layout.create_store_dir(id, &UuidIds).unwrap();
-        let deletion = store.lock_for_deletion().unwrap().unwrap();
-        let path = deletion.store.directory.clone();
-        let paths = deletion_lock_paths(&path, id);
-        // Interruption after removing the directory, before removing all locks.
-        std::fs::remove_dir_all(&path).unwrap();
-        drop(deletion);
-        for path in paths.iter().take(removed_locks) {
-            std::fs::remove_file(path).unwrap();
-        }
-        assert!(matches!(
-            layout.create_store_dir(id, &UuidIds),
-            Err(crate::files::DirectoryCreationError::AlreadyExists(_))
-        ));
-        store.lock_for_deletion().unwrap().unwrap().remove_directory().unwrap();
-        assert!(store.lock_for_deletion().unwrap().is_none());
-        assert_eq!(store_entries(&root.path().join("stores")), 0);
-        let replacement = layout.create_store_dir(id, &UuidIds).unwrap();
-        let writer = replacement.lock_exclusive().unwrap();
-        assert!(matches!(store.lock_exclusive(), Err(StoreLockError::AlreadyOpen(_))));
-        drop(writer);
+fn deletion_retries_with_its_directory_gone_before_id_reuse(removed_locks: usize) {
+    let root = tempfile::tempdir().unwrap();
+    let layout = StoreDirectories::new(root.path().to_owned(), crate::task::HeardBugs::shared());
+    let id = StoreId(Uuid::from_u128(1));
+    let store = layout.create_store_dir(id, &UuidIds).unwrap();
+    let deletion = store.lock_for_deletion().unwrap().unwrap();
+    let path = deletion.store.directory.clone();
+    let paths = deletion_lock_paths(&path, id);
+    // Interruption after removing the directory, before removing all locks.
+    std::fs::remove_dir_all(&path).unwrap();
+    drop(deletion);
+    for path in paths.iter().take(removed_locks) {
+        std::fs::remove_file(path).unwrap();
     }
+    assert!(matches!(
+        layout.create_store_dir(id, &UuidIds),
+        Err(crate::files::DirectoryCreationError::AlreadyExists(_))
+    ));
+    store.lock_for_deletion().unwrap().unwrap().remove_directory().unwrap();
+    assert!(store.lock_for_deletion().unwrap().is_none());
+    assert_eq!(store_entries(&root.path().join("stores")), 0);
+    let replacement = layout.create_store_dir(id, &UuidIds).unwrap();
+    let writer = replacement.lock_exclusive().unwrap();
+    assert!(matches!(store.lock_exclusive(), Err(StoreLockError::AlreadyOpen(_))));
+    drop(writer);
+}
+
+crate::test_cases! {
+    test;
+    deletion_retries_with_its_directory_gone_before_id_reuse;
+    deletion_retries_with_its_directory_gone_and_both_lock_files_left(0);
+    deletion_retries_with_its_directory_and_one_lock_file_gone(1);
+    deletion_retries_with_its_directory_and_both_lock_files_gone(2);
 }
 
 #[test]

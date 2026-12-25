@@ -87,11 +87,11 @@ async fn a_system_wall_wait_for_a_time_already_past_ends_at_once() {
     }
 }
 
-/// The system's timer for a time a few hundred milliseconds ahead fires
-/// once the wall clock reads it, not before.
+/// The system's timer for a time some milliseconds ahead fires once the
+/// wall clock reads it, not before.
 #[tokio::test]
 async fn a_system_wall_wait_ends_when_the_clock_reaches_its_time() {
-    let at = SystemClock.now() + Duration::from_millis(300);
+    let at = SystemClock.now() + Duration::from_millis(30);
     let waited = tokio::time::timeout(HANG_GUARD, SystemClock.sleep_until(at)).await;
     waited.expect("the timer fired").unwrap();
     let woke = SystemClock.now();

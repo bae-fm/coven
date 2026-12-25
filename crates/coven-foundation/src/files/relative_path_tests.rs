@@ -1,11 +1,5 @@
 use super::*;
 
-/// The part of `name` Windows checks for a device: before its first `.`,
-/// without trailing spaces.
-fn base(name: &str) -> &str {
-    name[..name.find('.').unwrap_or(name.len())].trim_end_matches(' ')
-}
-
 #[test]
 fn a_relative_path_is_the_names_the_app_gives() {
     let album = RelativePath::new(["Artist/Name", "Album Title", r"Caf\xE9.flac"]).unwrap();
@@ -87,15 +81,19 @@ fn a_windows_device_name_has_its_letters_in_full_width() {
         ("com¹", "ｃｏｍ¹"),
         ("CONIN$", "ＣＯＮＩＮ＄"),
         ("conout$.log", "ｃｏｎｏｕｔ＄.log"),
+        ("COM0", "COM0"),
+        ("COM10", "COM10"),
+        ("LPT", "LPT"),
+        ("CONSOLE.flac", "CONSOLE.flac"),
+        ("ACON", "ACON"),
+        ("CON.", "CON．"),
+        ("CON ", "CON␠"),
+        ("CON:x", "CON：x"),
+        ("ＣＯＮ", "ＣＯＮ"),
+        (".CON", ".CON"),
     ] {
         assert_eq!(local_name(synced), local, "{synced:?}");
     }
-    for name in
-        ["COM0", "COM10", "LPT", "CONSOLE.flac", "ACON", "CON.", "CON ", "CON:x", "ＣＯＮ", ".CON"]
-    {
-        assert!(!windows_device(base(&local_name(name))), "{name:?}");
-    }
-    assert_eq!(local_name("CON."), "CON．");
 }
 
 #[test]
@@ -205,7 +203,7 @@ fn every_written_name_is_valid_everywhere() {
             "{name:?}: {local:?}"
         );
         assert!(!local.ends_with('.') && !local.ends_with(' '), "{name:?}: {local:?}");
-        assert!(!windows_device(base(&local)), "{name:?}: {local:?}");
-        assert!(fits(&local), "{name:?}: {local:?}");
+        assert!(local.len() <= 255, "{name:?}: {local:?}");
+        assert_eq!(local_name(&local), local, "{name:?}: a written name stays as it is");
     }
 }

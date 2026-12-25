@@ -34,7 +34,7 @@ pub mod test_work;
 ///     the_second_case(2, "two");
 /// }
 /// ```
-#[cfg(feature = "test-utils")]
+#[cfg(any(test, feature = "test-utils"))]
 #[macro_export]
 macro_rules! test_cases {
     (test; $helper:path; $($name:ident($($arg:expr),*);)*) => {$(

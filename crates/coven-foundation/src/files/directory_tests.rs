@@ -4,73 +4,80 @@ use crate::files::StoreDirectories;
 use crate::id_source::UuidIds;
 use uuid::Uuid;
 
-#[test]
-fn cancelled_writes_retain_the_store_until_blocking_io_finishes() {
+fn a_cancelled_write_retains_the_store_until_its_io_finishes(finish: bool) {
     use std::{future::Future, task::Poll};
     let runtime =
         tokio::runtime::Builder::new_current_thread().max_blocking_threads(1).build().unwrap();
     runtime.block_on(async {
-        for finish in [false, true] {
-            let root = tempfile::tempdir().unwrap();
-            let layout =
-                StoreDirectories::new(root.path().to_owned(), crate::task::HeardBugs::shared());
-            let store = layout.create_store_dir(StoreId(Uuid::from_u128(123)), &UuidIds).unwrap();
-            let name = FileName::new("cancelled").unwrap();
-            let mut writer = store.create_writer(FileArea::Cache, &name).unwrap();
-            if finish {
-                writer.append(b"queued bytes").await.unwrap();
-            }
-            let (started, ready) = std::sync::mpsc::channel();
-            let (release, gate) = std::sync::mpsc::channel();
-            let blocker = tokio::task::spawn_blocking(move || {
-                started.send(()).unwrap();
-                gate.recv_timeout(HANG_GUARD).unwrap();
-            });
-            ready.recv_timeout(HANG_GUARD).unwrap();
-            let mut write = Box::pin(async move {
-                if finish {
-                    writer.finish().await
-                } else {
-                    writer.append(b"queued bytes").await
-                }
-            });
-            std::future::poll_fn(|cx| {
-                assert!(write.as_mut().poll(cx).is_pending());
-                Poll::Ready(())
-            })
-            .await;
-            drop(write);
-            let refused = matches!(store.lock_for_deletion(), Err(StoreLockError::AlreadyOpen(_)));
-            release.send(()).unwrap();
-            blocker.await.unwrap();
-            // One blocking thread makes this a completion barrier for the queued write.
-            tokio::task::spawn_blocking(|| {}).await.unwrap();
-            assert!(refused, "cancelled I/O released the store before its file handle");
-            assert_eq!(
-                store.file(FileArea::Cache, &name).read_optional().unwrap().unwrap(),
-                b"queued bytes"
-            );
-            store.lock_for_deletion().unwrap().unwrap().remove_directory().unwrap();
-        }
-    });
-}
-
-#[tokio::test]
-async fn a_streaming_writer_prevents_store_deletion_until_it_closes() {
-    for area in [FileArea::AppProvided, FileArea::Cache] {
         let root = tempfile::tempdir().unwrap();
         let layout =
             StoreDirectories::new(root.path().to_owned(), crate::task::HeardBugs::shared());
-        let id = StoreId(Uuid::from_u128(123));
-        let store = layout.create_store_dir(id, &UuidIds).unwrap();
-        let name = FileName::new("streamed").unwrap();
-        let mut writer = store.create_writer(area, &name).unwrap();
-        assert!(matches!(store.lock_for_deletion(), Err(StoreLockError::AlreadyOpen(_))));
-        writer.append(b"kept bytes").await.unwrap();
-        writer.finish().await.unwrap();
-        assert_eq!(store.file(area, &name).read_optional().unwrap().unwrap(), b"kept bytes");
+        let store = layout.create_store_dir(StoreId(Uuid::from_u128(123)), &UuidIds).unwrap();
+        let name = FileName::new("cancelled").unwrap();
+        let mut writer = store.create_writer(FileArea::Cache, &name).unwrap();
+        if finish {
+            writer.append(b"queued bytes").await.unwrap();
+        }
+        let (started, ready) = std::sync::mpsc::channel();
+        let (release, gate) = std::sync::mpsc::channel();
+        let blocker = tokio::task::spawn_blocking(move || {
+            started.send(()).unwrap();
+            gate.recv_timeout(HANG_GUARD).unwrap();
+        });
+        ready.recv_timeout(HANG_GUARD).unwrap();
+        let mut write = Box::pin(async move {
+            if finish {
+                writer.finish().await
+            } else {
+                writer.append(b"queued bytes").await
+            }
+        });
+        std::future::poll_fn(|cx| {
+            assert!(write.as_mut().poll(cx).is_pending());
+            Poll::Ready(())
+        })
+        .await;
+        drop(write);
+        let refused = matches!(store.lock_for_deletion(), Err(StoreLockError::AlreadyOpen(_)));
+        release.send(()).unwrap();
+        blocker.await.unwrap();
+        // One blocking thread makes this a completion barrier for the queued write.
+        tokio::task::spawn_blocking(|| {}).await.unwrap();
+        assert!(refused, "cancelled I/O released the store before its file handle");
+        assert_eq!(
+            store.file(FileArea::Cache, &name).read_optional().unwrap().unwrap(),
+            b"queued bytes"
+        );
         store.lock_for_deletion().unwrap().unwrap().remove_directory().unwrap();
-    }
+    });
+}
+
+crate::test_cases! {
+    test;
+    a_cancelled_write_retains_the_store_until_its_io_finishes;
+    a_cancelled_append_retains_the_store_until_blocking_io_finishes(false);
+    a_cancelled_finish_retains_the_store_until_blocking_io_finishes(true);
+}
+
+async fn a_streaming_writer_prevents_store_deletion(area: FileArea) {
+    let root = tempfile::tempdir().unwrap();
+    let layout = StoreDirectories::new(root.path().to_owned(), crate::task::HeardBugs::shared());
+    let id = StoreId(Uuid::from_u128(123));
+    let store = layout.create_store_dir(id, &UuidIds).unwrap();
+    let name = FileName::new("streamed").unwrap();
+    let mut writer = store.create_writer(area, &name).unwrap();
+    assert!(matches!(store.lock_for_deletion(), Err(StoreLockError::AlreadyOpen(_))));
+    writer.append(b"kept bytes").await.unwrap();
+    writer.finish().await.unwrap();
+    assert_eq!(store.file(area, &name).read_optional().unwrap().unwrap(), b"kept bytes");
+    store.lock_for_deletion().unwrap().unwrap().remove_directory().unwrap();
+}
+
+crate::test_cases! {
+    tokio::test;
+    a_streaming_writer_prevents_store_deletion;
+    a_writer_of_an_app_provided_file_prevents_store_deletion_until_it_closes(FileArea::AppProvided);
+    a_writer_of_a_cached_file_prevents_store_deletion_until_it_closes(FileArea::Cache);
 }
 
 #[test]

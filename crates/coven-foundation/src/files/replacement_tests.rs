@@ -55,92 +55,93 @@ async fn a_resets_archive_holds_no_temporary_copies() {
     assert!(!copy.exists());
 }
 
-#[tokio::test]
-async fn the_store_stays_as_it_was_until_the_loaded_replacement_swaps_in() {
-    for discard in [false, true] {
-        let f = store(1);
-        let old = f.store.settings().unwrap().device_id;
-        let replacement = f
-            .layout
-            .begin_replacement(f.store.id(), ReplacedBy::Reset, Registration::ReplacesOld, &UuidIds)
-            .await
-            .unwrap();
-        let reset = replacement.device_reset();
-        assert_eq!(reset.old_device, old);
-        assert_ne!(reset.new_device, old);
-        // While it loads, the store's writer lock is held, its files are
-        // untouched and it still lists; nothing names a reset.
-        assert!(matches!(f.store.lock_exclusive(), Err(StoreLockError::AlreadyOpen(_))));
-        load(&replacement);
-        assert_eq!(std::fs::read(f.store.database_path()).unwrap(), b"old database");
-        assert_eq!(f.layout.readable_store_ids().await.unwrap(), [f.store.id()]);
-        assert_eq!(f.store.unfinished_replacement().unwrap(), None);
-        assert_eq!(replacement.directory().settings().unwrap().device_id, reset.new_device);
-        replacement.swap("Household".into()).unwrap();
-        assert!(replacement.is_swapped());
-        // The marker now refuses other opens, naming the call that finishes
-        // the swap; the new installation opens through the replacement's own
-        // directory. The store still lists, so the app can offer to finish it.
-        assert!(matches!(
-            f.store.lock_exclusive(),
-            Err(StoreLockError::ReplacementUnfinished { store, by: ReplacedBy::Reset })
-                if store == f.store.id()
-        ));
-        drop(replacement.directory().lock_exclusive().unwrap());
-        assert_eq!(
-            f.store.unfinished_replacement().unwrap(),
-            Some(ReplacementRecord {
-                reset,
-                by: ReplacedBy::Reset,
-                registration: Registration::ReplacesOld,
-                name: "Household".into(),
-                phase: ReplacementPhase::Swapping,
-            })
-        );
-        assert_eq!(f.layout.readable_store_ids().await.unwrap(), [f.store.id()]);
-        // A replacement under way is the store's, not a first installation.
-        assert!(f.layout.unfinished_first_installations().await.unwrap().is_empty());
-        let directory = replacement.directory();
-        assert_eq!(directory.settings().unwrap().device_id, reset.new_device);
-        assert_eq!(std::fs::read(directory.database_path()).unwrap(), b"new database");
-        assert_eq!(
-            directory
-                .file(FileArea::Cache, &FileName::new("chunk").unwrap())
-                .read_optional()
-                .unwrap(),
-            Some(b"cached".to_vec())
-        );
-        // The store's location stays; its unsent file moved to the archive.
-        assert_eq!(
-            directory.owned_file(StoreFile::StorageSettings).read_optional().unwrap(),
-            Some(b"location".to_vec())
-        );
-        assert_eq!(
-            directory
-                .file(FileArea::AppProvided, &FileName::new("photo").unwrap())
-                .read_optional()
-                .unwrap(),
-            None
-        );
-        assert_eq!(std::fs::read(replacement.discarded_database_path()).unwrap(), b"old database");
-        assert_eq!(
-            std::fs::read(archive(&f, &replacement).join("files").join("photo")).unwrap(),
-            b"unsent"
-        );
-        if discard {
-            let name = replacement.discarded_device_name();
-            assert!(f.store.retire_discarded_device(&name).unwrap());
-            f.store.remove_retired_devices().unwrap();
-        }
-        replacement.publish().unwrap();
-        assert_eq!(archive(&f, &replacement).exists(), !discard);
-        assert!(!f.path.join(".coven-replacement").exists());
-        assert_eq!(f.store.unfinished_replacement().unwrap(), None);
-        drop(replacement);
-        assert_eq!(f.layout.readable_store_ids().await.unwrap(), [f.store.id()]);
-        assert_eq!(f.store.settings().unwrap().device_id, reset.new_device);
-        f.store.lock_exclusive().unwrap();
+async fn the_store_stays_as_it_was_until_the_swap(discard: bool) {
+    let f = store(1);
+    let old = f.store.settings().unwrap().device_id;
+    let replacement = f
+        .layout
+        .begin_replacement(f.store.id(), ReplacedBy::Reset, Registration::ReplacesOld, &UuidIds)
+        .await
+        .unwrap();
+    let reset = replacement.device_reset();
+    assert_eq!(reset.old_device, old);
+    assert_ne!(reset.new_device, old);
+    // While it loads, the store's writer lock is held, its files are
+    // untouched and it still lists; nothing names a reset.
+    assert!(matches!(f.store.lock_exclusive(), Err(StoreLockError::AlreadyOpen(_))));
+    load(&replacement);
+    assert_eq!(std::fs::read(f.store.database_path()).unwrap(), b"old database");
+    assert_eq!(f.layout.readable_store_ids().await.unwrap(), [f.store.id()]);
+    assert_eq!(f.store.unfinished_replacement().unwrap(), None);
+    assert_eq!(replacement.directory().settings().unwrap().device_id, reset.new_device);
+    replacement.swap("Household".into()).unwrap();
+    assert!(replacement.is_swapped());
+    // The marker now refuses other opens, naming the call that finishes
+    // the swap; the new installation opens through the replacement's own
+    // directory. The store still lists, so the app can offer to finish it.
+    assert!(matches!(
+        f.store.lock_exclusive(),
+        Err(StoreLockError::ReplacementUnfinished { store, by: ReplacedBy::Reset })
+            if store == f.store.id()
+    ));
+    drop(replacement.directory().lock_exclusive().unwrap());
+    assert_eq!(
+        f.store.unfinished_replacement().unwrap(),
+        Some(ReplacementRecord {
+            reset,
+            by: ReplacedBy::Reset,
+            registration: Registration::ReplacesOld,
+            name: "Household".into(),
+            phase: ReplacementPhase::Swapping,
+        })
+    );
+    assert_eq!(f.layout.readable_store_ids().await.unwrap(), [f.store.id()]);
+    // A replacement under way is the store's, not a first installation.
+    assert!(f.layout.unfinished_first_installations().await.unwrap().is_empty());
+    let directory = replacement.directory();
+    assert_eq!(directory.settings().unwrap().device_id, reset.new_device);
+    assert_eq!(std::fs::read(directory.database_path()).unwrap(), b"new database");
+    assert_eq!(
+        directory.file(FileArea::Cache, &FileName::new("chunk").unwrap()).read_optional().unwrap(),
+        Some(b"cached".to_vec())
+    );
+    // The store's location stays; its unsent file moved to the archive.
+    assert_eq!(
+        directory.owned_file(StoreFile::StorageSettings).read_optional().unwrap(),
+        Some(b"location".to_vec())
+    );
+    assert_eq!(
+        directory
+            .file(FileArea::AppProvided, &FileName::new("photo").unwrap())
+            .read_optional()
+            .unwrap(),
+        None
+    );
+    assert_eq!(std::fs::read(replacement.discarded_database_path()).unwrap(), b"old database");
+    assert_eq!(
+        std::fs::read(archive(&f, &replacement).join("files").join("photo")).unwrap(),
+        b"unsent"
+    );
+    if discard {
+        let name = replacement.discarded_device_name();
+        assert!(f.store.retire_discarded_device(&name).unwrap());
+        f.store.remove_retired_devices().unwrap();
     }
+    replacement.publish().unwrap();
+    assert_eq!(archive(&f, &replacement).exists(), !discard);
+    assert!(!f.path.join(".coven-replacement").exists());
+    assert_eq!(f.store.unfinished_replacement().unwrap(), None);
+    drop(replacement);
+    assert_eq!(f.layout.readable_store_ids().await.unwrap(), [f.store.id()]);
+    assert_eq!(f.store.settings().unwrap().device_id, reset.new_device);
+    f.store.lock_exclusive().unwrap();
+}
+
+crate::test_cases! {
+    tokio::test;
+    the_store_stays_as_it_was_until_the_swap;
+    the_store_stays_as_it_was_until_the_loaded_replacement_swaps_in(false);
+    a_retired_devices_archive_goes_before_its_replacement_publishes(true);
 }
 
 #[tokio::test]
@@ -385,80 +386,86 @@ async fn a_record_left_by_interrupted_publication_begins_a_new_replacement() {
 
 /// A swap one call began is finished only by that call: the other is refused
 /// before anything moves, whichever began it (§19.3).
-#[tokio::test]
-async fn the_other_call_is_refused_by_a_swap_under_way() {
-    for (began, other) in
-        [(ReplacedBy::Reset, ReplacedBy::Restore), (ReplacedBy::Restore, ReplacedBy::Reset)]
-    {
-        let f = store(7);
-        let replacement = f
-            .layout
-            .begin_replacement(f.store.id(), began, Registration::ReplacesOld, &UuidIds)
-            .await
-            .unwrap();
-        let reset = replacement.device_reset();
-        load(&replacement);
-        replacement.swap("Household".into()).unwrap();
-        drop(replacement);
-        let before = walk(&f.path);
-        assert!(matches!(
-            f.layout.begin_replacement(f.store.id(), other, Registration::ReplacesOld, &UuidIds).await,
-            Err(BootstrapDirectoryError::Lock(StoreLockError::ReplacementUnfinished { store, by }))
-                if store == f.store.id() && by == began
-        ));
-        assert_eq!(walk(&f.path), before);
-        assert!(matches!(
-            f.store.lock_exclusive(),
-            Err(StoreLockError::ReplacementUnfinished { by, .. }) if by == began
-        ));
-        let resumed = f
-            .layout
-            .begin_replacement(f.store.id(), began, Registration::ReplacesOld, &UuidIds)
-            .await
-            .unwrap();
-        assert!(resumed.is_swapped());
-        assert_eq!(resumed.device_reset(), reset);
-        resumed.publish().unwrap();
-        drop(resumed);
-        f.store.lock_exclusive().unwrap();
-    }
+async fn a_swap_under_way_refuses_the_other_call(began: ReplacedBy, other: ReplacedBy) {
+    let f = store(7);
+    let replacement = f
+        .layout
+        .begin_replacement(f.store.id(), began, Registration::ReplacesOld, &UuidIds)
+        .await
+        .unwrap();
+    let reset = replacement.device_reset();
+    load(&replacement);
+    replacement.swap("Household".into()).unwrap();
+    drop(replacement);
+    let before = walk(&f.path);
+    assert!(matches!(
+        f.layout.begin_replacement(f.store.id(), other, Registration::ReplacesOld, &UuidIds).await,
+        Err(BootstrapDirectoryError::Lock(StoreLockError::ReplacementUnfinished { store, by }))
+            if store == f.store.id() && by == began
+    ));
+    assert_eq!(walk(&f.path), before);
+    assert!(matches!(
+        f.store.lock_exclusive(),
+        Err(StoreLockError::ReplacementUnfinished { by, .. }) if by == began
+    ));
+    let resumed = f
+        .layout
+        .begin_replacement(f.store.id(), began, Registration::ReplacesOld, &UuidIds)
+        .await
+        .unwrap();
+    assert!(resumed.is_swapped());
+    assert_eq!(resumed.device_reset(), reset);
+    resumed.publish().unwrap();
+    drop(resumed);
+    f.store.lock_exclusive().unwrap();
+}
+
+crate::test_cases! {
+    tokio::test;
+    a_swap_under_way_refuses_the_other_call;
+    a_restore_is_refused_by_a_resets_swap_under_way(ReplacedBy::Reset, ReplacedBy::Restore);
+    a_reset_is_refused_by_a_restores_swap_under_way(ReplacedBy::Restore, ReplacedBy::Reset);
 }
 
 /// A store whose swap is unfinished can be deleted, but not while the call
 /// that swapped still runs: after the swap that call holds only its
 /// bootstrap lock. Deleting holds that lock too, so no replacement begins
 /// while the directory goes (§19.3).
-#[tokio::test]
-async fn deletion_removes_an_unfinished_swap_once_its_call_stops() {
-    for by in [ReplacedBy::Reset, ReplacedBy::Restore] {
-        let f = store(8);
-        let replacement = f
-            .layout
-            .begin_replacement(f.store.id(), by, Registration::ReplacesOld, &UuidIds)
-            .await
-            .unwrap();
-        load(&replacement);
-        replacement.swap("Household".into()).unwrap();
-        assert!(matches!(
-            f.store.lock_for_deletion(),
-            Err(StoreLockError::AlreadyOpen(store)) if store == f.store.id()
-        ));
-        drop(replacement);
-        let deletion = f.store.lock_for_deletion().unwrap().unwrap();
-        assert!(matches!(
-            f.layout.begin_replacement(f.store.id(), by, Registration::ReplacesOld, &UuidIds).await,
-            Err(BootstrapDirectoryError::Lock(StoreLockError::AlreadyOpen(_)))
-        ));
-        deletion.remove_directory().unwrap();
-        assert!(!f.path.exists());
-        assert_eq!(
-            super::lock::store_entries(f.path.parent().unwrap()),
-            0,
-            "no lock file named for the store remains"
-        );
-        assert!(f.layout.readable_store_ids().await.unwrap().is_empty());
-        assert!(f.store.lock_for_deletion().unwrap().is_none());
-    }
+async fn deletion_removes_a_swap_once_its_call_stops(by: ReplacedBy) {
+    let f = store(8);
+    let replacement = f
+        .layout
+        .begin_replacement(f.store.id(), by, Registration::ReplacesOld, &UuidIds)
+        .await
+        .unwrap();
+    load(&replacement);
+    replacement.swap("Household".into()).unwrap();
+    assert!(matches!(
+        f.store.lock_for_deletion(),
+        Err(StoreLockError::AlreadyOpen(store)) if store == f.store.id()
+    ));
+    drop(replacement);
+    let deletion = f.store.lock_for_deletion().unwrap().unwrap();
+    assert!(matches!(
+        f.layout.begin_replacement(f.store.id(), by, Registration::ReplacesOld, &UuidIds).await,
+        Err(BootstrapDirectoryError::Lock(StoreLockError::AlreadyOpen(_)))
+    ));
+    deletion.remove_directory().unwrap();
+    assert!(!f.path.exists());
+    assert_eq!(
+        super::lock::store_entries(f.path.parent().unwrap()),
+        0,
+        "no lock file named for the store remains"
+    );
+    assert!(f.layout.readable_store_ids().await.unwrap().is_empty());
+    assert!(f.store.lock_for_deletion().unwrap().is_none());
+}
+
+crate::test_cases! {
+    tokio::test;
+    deletion_removes_a_swap_once_its_call_stops;
+    deletion_removes_a_resets_unfinished_swap_once_its_call_stops(ReplacedBy::Reset);
+    deletion_removes_a_restores_unfinished_swap_once_its_call_stops(ReplacedBy::Restore);
 }
 
 /// Every entry under `path` with its contents, relative to it and sorted,
