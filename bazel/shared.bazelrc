@@ -9,10 +9,10 @@ common --experimental_convenience_symlinks=ignore
 build --incompatible_strict_action_env
 build --macos_cpus=arm64
 # bae's deployment target, which bae's bazel/shared.bazelrc sets. With it, the C
-# of libsqlite3-sys and zstd-sys compiles for the Mac with the same compiler
-# flags as in bae's builds (MODULE.bazel, THIRD_PARTY_C). The two repos' build
-# script actions still differ, in their linker flags and inputs, so each repo's
-# builds compile that C.
+# of aws-lc-sys, libsqlite3-sys and zstd-sys compiles for the Mac with the same
+# compiler flags as in bae's builds (MODULE.bazel, THIRD_PARTY_C). The two
+# repos' build script actions still differ, in their linker flags and inputs, so
+# each repo's builds compile that C.
 build --macos_minimum_os=15.0
 build --host_macos_minimum_os=15.0
 build --compilation_mode=dbg

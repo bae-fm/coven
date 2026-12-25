@@ -1,5 +1,5 @@
 {
-  "checksum": "743a4a48279f82e84a154a83f0f0c8dd4bd03155270ccb0ddf6305869afe87a2",
+  "checksum": "ec0c0a5b37221b34dc585a59e7507a15052791fe734d680ab924f3f039a2d0a3",
   "conditions": {
     "aarch64-apple-darwin": [
       "aarch64-apple-darwin"
@@ -1221,6 +1221,35 @@
     },
     "aws-lc-sys 0.48.0": {
       "build_script_attrs": {
+        "build_script_env": {
+          "common": {},
+          "selects": {
+            "aarch64-apple-darwin": {
+              "CFLAGS": "-ffile-prefix-map=$${pwd}=. -O3 -g0 -UDEBUG",
+              "CXXFLAGS": "-ffile-prefix-map=$${pwd}=. -O3 -g0 -UDEBUG",
+              "DEBUG": "false",
+              "OPT_LEVEL": "3"
+            },
+            "aarch64-linux-android": {
+              "CFLAGS": "-ffile-prefix-map=$${pwd}=. -O3 -g0 -UDEBUG",
+              "CXXFLAGS": "-ffile-prefix-map=$${pwd}=. -O3 -g0 -UDEBUG",
+              "DEBUG": "false",
+              "OPT_LEVEL": "3"
+            },
+            "x86_64-pc-windows-msvc": {
+              "CFLAGS": "/O2 /UDEBUG",
+              "CXXFLAGS": "/O2 /UDEBUG",
+              "DEBUG": "false",
+              "OPT_LEVEL": "3"
+            },
+            "x86_64-unknown-linux-gnu": {
+              "CFLAGS": "-ffile-prefix-map=$${pwd}=. -O3 -g0 -UDEBUG",
+              "CXXFLAGS": "-ffile-prefix-map=$${pwd}=. -O3 -g0 -UDEBUG",
+              "DEBUG": "false",
+              "OPT_LEVEL": "3"
+            }
+          }
+        },
         "deps": {
           "common": [
             {
@@ -12222,6 +12251,12 @@
               "LIBCLANG_PATH": "$${pwd}/external/toolchains_llvm++llvm+llvm_linux_x86_64_llvm/lib",
               "OPT_LEVEL": "3"
             },
+            "x86_64-pc-windows-msvc": {
+              "CFLAGS": "/O2 /UDEBUG",
+              "CXXFLAGS": "/O2 /UDEBUG",
+              "DEBUG": "false",
+              "OPT_LEVEL": "3"
+            },
             "x86_64-unknown-linux-gnu": {
               "BINDGEN_EXTRA_CLANG_ARGS": "--target=x86_64-unknown-linux-gnu --sysroot=$${pwd}/external/+http_archive+linux_x86_64_sysroot -resource-dir $${pwd}/external/toolchains_llvm++llvm+llvm_linux_x86_64_llvm/lib/clang/22",
               "CFLAGS": "-ffile-prefix-map=$${pwd}=. -O3 -g0 -UDEBUG",
@@ -22375,6 +22410,12 @@
             "aarch64-linux-android": {
               "CFLAGS": "-ffile-prefix-map=$${pwd}=. -O3 -g0 -UDEBUG",
               "CXXFLAGS": "-ffile-prefix-map=$${pwd}=. -O3 -g0 -UDEBUG",
+              "DEBUG": "false",
+              "OPT_LEVEL": "3"
+            },
+            "x86_64-pc-windows-msvc": {
+              "CFLAGS": "/O2 /UDEBUG",
+              "CXXFLAGS": "/O2 /UDEBUG",
               "DEBUG": "false",
               "OPT_LEVEL": "3"
             },

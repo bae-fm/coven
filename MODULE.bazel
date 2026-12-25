@@ -384,7 +384,8 @@ LIBCLANG = [
 # crate's repository, at the folders the repositories have in the execution
 # root. The machine that builds for Android names its NDK's sysroot itself
 # (.github/actions/setup-bazel): bazel-rs would look for an NDK that these
-# lines named on each Mac.
+# lines named on each Mac. The Windows runner's own LLVM gives bindgen its
+# libclang (.github/actions/setup-bazel).
 BINDGEN_TRIPLES = {
     "aarch64-apple-darwin": dict(
         data = [],
@@ -404,24 +405,28 @@ BINDGEN_TRIPLES = {
         data = LIBCLANG,
         env = {"LIBCLANG_PATH": "$${pwd}/external/%s/lib" % LLVM},
     ),
+    "x86_64-pc-windows-msvc": dict(data = [], env = {}),
 }
 
-# The C that the build scripts of libsqlite3-sys and zstd-sys compile, as bae
-# compiles it (its MODULE.bazel): at opt-level 3, as cargo's release compiles a
-# dependency, with no debug info. Bazel hands a build script the C toolchain's
-# flags for --compilation_mode=dbg and OPT_LEVEL=0 DEBUG=true, and appends
-# these to the flags, so the later -O3 -g0 -UDEBUG win; cc-rs reads OPT_LEVEL
-# and DEBUG. Each C file is named relative to the execution root instead of the
-# action's sandbox, so an object does not depend on the sandbox's path. The C of
-# aws-lc-sys keeps the toolchain's flags.
+# The C that the build scripts of aws-lc-sys, libsqlite3-sys and zstd-sys
+# compile, as bae compiles it (its MODULE.bazel): at opt-level 3, as cargo's
+# release compiles a dependency. Bazel hands a build script the C toolchain's
+# flags for its compilation mode and appends the table's flags to them, so the
+# later optimization flag wins. cc-rs reads OPT_LEVEL and DEBUG, which the table
+# sets over that mode's. The flags for compilers other than Microsoft's turn off
+# debug info, and name each C file relative to the execution root instead of the
+# action's sandbox, so an object does not depend on the sandbox's path. A
+# Windows build links the dynamic C runtime, so its flags name no C runtime.
+# aws-lc-sys itself compiles its jitter entropy source without optimization.
 THIRD_PARTY_C = {
     triple: {
-        "CFLAGS": "-ffile-prefix-map=$${pwd}=. -O3 -g0 -UDEBUG",
-        "CXXFLAGS": "-ffile-prefix-map=$${pwd}=. -O3 -g0 -UDEBUG",
+        "CFLAGS": flags,
+        "CXXFLAGS": flags,
         "DEBUG": "false",
         "OPT_LEVEL": "3",
     }
     for triple in BINDGEN_TRIPLES
+    for flags in ["/O2 /UDEBUG" if triple.endswith("-msvc") else "-ffile-prefix-map=$${pwd}=. -O3 -g0 -UDEBUG"]
 }
 
 # sqlite3-parser's build script compiles the lemon parser generator for the
@@ -476,10 +481,11 @@ crate.annotation(
 [
     crate.annotation_select(
         build_script_env = THIRD_PARTY_C[triple],
-        crate = "zstd-sys",
+        crate = name,
         repositories = ["crates"],
         triples = [triple],
     )
+    for name in ["aws-lc-sys", "zstd-sys"]
     for triple in BINDGEN_TRIPLES
 ]
 
