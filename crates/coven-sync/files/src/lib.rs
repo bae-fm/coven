@@ -5,7 +5,7 @@ mod files;
 pub mod recorded_upload;
 
 pub use files::{
-    ConnectionComing, DeviceOnlyError, DeviceOnlyStep, DrainOutcome, FileRangeStream,
-    FileReadError, FileStatus, FileStream, Files, FilesMode, PinProgress, QueuedUpload,
-    ReadProgress, TransferLimits, UploadProgress, UploadQueue, UploadSettings,
+    read_upload_queue, ConnectionComing, DeviceOnlyError, DeviceOnlyStep, DrainOutcome,
+    FileRangeStream, FileReadError, FileStatus, FileStream, Files, FilesMode, PinProgress,
+    QueuedUpload, ReadProgress, TransferLimits, UploadProgress, UploadQueue, UploadSettings,
 };

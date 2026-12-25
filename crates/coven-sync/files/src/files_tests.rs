@@ -351,7 +351,7 @@ impl Fixture {
     }
     /// The queue as the app reads it (E7).
     async fn queue(&self) -> UploadQueue {
-        self.database.upload_queue_facts(UploadQueue::from_facts).await.unwrap()
+        self.database.upload_queue_facts(read_upload_queue).await.unwrap()
     }
     /// The queue as the app's SQL reads it from coven's views (E4), as a
     /// live query.

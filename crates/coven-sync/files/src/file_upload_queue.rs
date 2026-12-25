@@ -35,51 +35,49 @@ pub struct QueuedUpload {
     pub queued_at: SystemTime,
 }
 
-impl UploadQueue {
-    /// The queue as one committed snapshot read it: each upload's phase from
-    /// the facts the sync state reads, what holds trailing uploads, the
-    /// upload's retry wait and what coven records about it. A move's record
-    /// names an original, and shows as the record of the upload that uploads
-    /// that original, as the upload's own record does for its bytes.
-    pub fn from_facts(facts: QueueFacts<PendingRecord>) -> Result<Self, DbError> {
-        let QueueFacts { sync, holds, queue, recorded } = facts;
-        let (state, _) = coven_sync_base::sync_status::Facts::read(sync)?;
-        let mut files = Vec::new();
-        for upload in queue.uploads {
-            let recorded = recorded.iter().find(|recorded| recorded.upload == upload.id);
-            let record = recorded
-                .and_then(|recorded| {
-                    upload_record(
-                        recorded.own.as_ref(),
-                        recorded.moving.as_ref(),
-                        recorded.original.as_deref(),
-                        |record| record,
-                    )
-                })
-                .cloned();
-            let sending = upload.files.iter().any(|file| queue.sending.contains(file));
-            let phase = state.upload_phase(
-                &holds,
-                &coven_sync_base::sync_status::Upload {
-                    progress: if sending {
-                        coven_sync_base::sync_status::Progress::Moving
-                    } else if upload.stored {
-                        coven_sync_base::sync_status::Progress::Stored
-                    } else {
-                        coven_sync_base::sync_status::Progress::Queued
-                    },
-                    bound: upload.holds.is_some(),
-                    retry_at: upload.retry.map(|retry| retry.not_before),
-                    record,
+/// The queue as one committed snapshot read it: each upload's phase from
+/// the facts the sync state reads, what holds trailing uploads, the
+/// upload's retry wait and what coven records about it. A move's record
+/// names an original, and shows as the record of the upload that uploads
+/// that original, as the upload's own record does for its bytes.
+pub fn read_upload_queue(facts: QueueFacts<PendingRecord>) -> Result<UploadQueue, DbError> {
+    let QueueFacts { sync, holds, queue, recorded } = facts;
+    let (state, _) = coven_sync_base::sync_status::Facts::read(sync)?;
+    let mut files = Vec::new();
+    for upload in queue.uploads {
+        let recorded = recorded.iter().find(|recorded| recorded.upload == upload.id);
+        let record = recorded
+            .and_then(|recorded| {
+                upload_record(
+                    recorded.own.as_ref(),
+                    recorded.moving.as_ref(),
+                    recorded.original.as_deref(),
+                    |record| record,
+                )
+            })
+            .cloned();
+        let sending = upload.files.iter().any(|file| queue.sending.contains(file));
+        let phase = state.upload_phase(
+            &holds,
+            &coven_sync_base::sync_status::Upload {
+                progress: if sending {
+                    coven_sync_base::sync_status::Progress::Moving
+                } else if upload.stored {
+                    coven_sync_base::sync_status::Progress::Stored
+                } else {
+                    coven_sync_base::sync_status::Progress::Queued
                 },
-            );
-            files.extend(upload.files.iter().map(|file| QueuedUpload {
-                phase: phase.clone(),
-                file: *file,
-                progress: upload.progress,
-                queued_at: upload.queued_at,
-            }));
-        }
-        Ok(Self { paused: queue.paused, files })
+                bound: upload.holds.is_some(),
+                retry_at: upload.retry.map(|retry| retry.not_before),
+                record,
+            },
+        );
+        files.extend(upload.files.iter().map(|file| QueuedUpload {
+            phase: phase.clone(),
+            file: *file,
+            progress: upload.progress,
+            queued_at: upload.queued_at,
+        }));
     }
+    Ok(UploadQueue { paused: queue.paused, files })
 }
