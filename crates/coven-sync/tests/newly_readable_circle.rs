@@ -21,9 +21,7 @@ async fn gifts_before_ben() -> (Group, Device, Device, CircleId) {
     let ([ana, ben], gifts) = GIFTS
         .copy_into(&group, |storage| async move {
             let group = Group::on(storage);
-            let (ana, ben) = (group.device(1).await, group.device(2).await);
-            group.create(&ana).await;
-            group.admit(&ana, &ben).await;
+            let (ana, ben) = group.admitted().await;
             let gifts = ana.invites().create_circle("Gifts".into()).await.unwrap();
             pin(ana.database(), PIN_1, gifts, "before Ben").await;
             group.made([&ana, &ben], gifts).await

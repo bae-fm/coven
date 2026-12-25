@@ -17,9 +17,7 @@ async fn snapshotted() -> (Group, Device, Device) {
     let ([ana, ben], ()) = SNAPSHOTTED
         .copy_into(&group, |storage| async move {
             let group = Group::on(storage);
-            let (ana, ben) = (group.device(1).await, group.device(2).await);
-            group.create(&ana).await;
-            group.admit(&ana, &ben).await;
+            let (ana, ben) = group.admitted().await;
             insert(ana.database(), "a", "in the snapshot").await;
             ana.sync.pass().await.unwrap();
             ana.sync.operations().snapshot(Audience::Store).await.unwrap();
