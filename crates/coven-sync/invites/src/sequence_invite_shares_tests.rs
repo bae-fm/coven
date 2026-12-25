@@ -7,6 +7,7 @@ use coven_format::{
     MemberAccess,
 };
 use coven_foundation::clock::Clock;
+use coven_foundation::sharing::SharingRefusal;
 use coven_storage::test_utils::{Faults, MemoryRequest};
 use coven_sync_base::*;
 use coven_sync_sequence::test_support::insert;
@@ -477,83 +478,80 @@ async fn listed_outcome(device: &InvitesDevice) -> Vec<(i64, OperationKind, Invi
 /// failed request check does: it leaves `coven_invites`, nothing stays shared,
 /// and its operation's outcome names the address and the refusal until the
 /// app acknowledges it (§13.2).
-#[tokio::test]
-async fn a_refusal_only_a_person_can_fix_ends_the_invite_and_keeps_its_reason() {
-    use coven_foundation::sharing::SharingRefusal;
-    for refusal in [
-        SharingRefusal::InvalidAddress,
-        SharingRefusal::EmailUnverified,
-        SharingRefusal::TeamSharingOff,
-        SharingRefusal::PlanWithoutSharing,
-        SharingRefusal::TooManyMembers,
-    ] {
-        let group = InvitesGroup::shared();
-        let phone = group.created().await;
-        phone
-            .storage
-            .set_faults(Faults {
-                grant_failure: Some(coven_storage::StorageFailure::SharingRefused(refusal)),
-                ..Faults::none()
-            })
-            .await;
-        let made = phone
-            .invites
-            .create_invite(
-                MemberRole::Member,
-                InviteAccess::ProviderAccount { email: CAROL.into() },
-                InviteLifetime::SevenDays,
-            )
-            .await;
-        assert!(made.is_err(), "{refusal:?}: the invite never shows a code");
-        for _ in 0..3 {
-            phone.invites.pass().await.unwrap();
-        }
-        assert!(listed(&phone).await.is_empty(), "{refusal:?}");
-        assert!(!group.storage.shared_with(CAROL).await);
-        assert_eq!(
-            listed_outcome(&phone)
-                .await
-                .into_iter()
-                .map(|(_, kind, outcome)| (kind, outcome))
-                .collect::<Vec<_>>(),
-            [(
-                OperationKind::Invite,
-                InviteOutcome::SharingRefused { account: CAROL.into(), refusal }
-            )],
-            "{refusal:?}"
-        );
-        // The outcome's kind and the address it names are columns too.
-        let columns: Vec<(String, Option<String>)> = phone
-            .database()
-            .read(|sql| {
-                Ok::<_, coven_database::DbError>(sql.query(
-                    "SELECT outcome_kind,account FROM coven_operations WHERE outcome IS NOT NULL",
-                    [],
-                    |row| Ok((row.get(0)?, row.get(1)?)),
-                )?)
-            })
-            .await
-            .unwrap();
-        assert_eq!(columns, [("sharing_refused".to_owned(), Some(CAROL.to_owned()))]);
-        let left = phone.database().operations().await.unwrap();
-        assert!(
-            left.is_empty(),
-            "{refusal:?}: {:?}",
-            left.iter()
-                .map(|r| (&r.kind, r.last_step, String::from_utf8_lossy(&r.data).to_string()))
-                .collect::<Vec<_>>()
-        );
-        assert!(phone.database().pending::<PendingRecord>().await.unwrap().is_empty());
-        // Acknowledging is local to the phone and ends the listing.
-        let (operation, ..) = listed_outcome(&phone).await.remove(0);
-        phone
-            .database()
-            .write_as(move |sql| sql.acknowledge_operation(coven_database::OperationId(operation)))
-            .await
-            .unwrap();
-        assert!(listed_outcome(&phone).await.is_empty());
-        phone.database().close().await.unwrap();
+async fn a_refusal_ends_the_invite_and_keeps_its_reason(refusal: SharingRefusal) {
+    let group = InvitesGroup::shared();
+    let phone = group.created().await;
+    phone
+        .storage
+        .set_faults(Faults {
+            grant_failure: Some(coven_storage::StorageFailure::SharingRefused(refusal)),
+            ..Faults::none()
+        })
+        .await;
+    let made = phone
+        .invites
+        .create_invite(
+            MemberRole::Member,
+            InviteAccess::ProviderAccount { email: CAROL.into() },
+            InviteLifetime::SevenDays,
+        )
+        .await;
+    assert!(made.is_err(), "{refusal:?}: the invite never shows a code");
+    for _ in 0..3 {
+        phone.invites.pass().await.unwrap();
     }
+    assert!(listed(&phone).await.is_empty(), "{refusal:?}");
+    assert!(!group.storage.shared_with(CAROL).await);
+    assert_eq!(
+        listed_outcome(&phone)
+            .await
+            .into_iter()
+            .map(|(_, kind, outcome)| (kind, outcome))
+            .collect::<Vec<_>>(),
+        [(OperationKind::Invite, InviteOutcome::SharingRefused { account: CAROL.into(), refusal })],
+        "{refusal:?}"
+    );
+    // The outcome's kind and the address it names are columns too.
+    let columns: Vec<(String, Option<String>)> = phone
+        .database()
+        .read(|sql| {
+            Ok::<_, coven_database::DbError>(sql.query(
+                "SELECT outcome_kind,account FROM coven_operations WHERE outcome IS NOT NULL",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )?)
+        })
+        .await
+        .unwrap();
+    assert_eq!(columns, [("sharing_refused".to_owned(), Some(CAROL.to_owned()))]);
+    let left = phone.database().operations().await.unwrap();
+    assert!(
+        left.is_empty(),
+        "{refusal:?}: {:?}",
+        left.iter()
+            .map(|r| (&r.kind, r.last_step, String::from_utf8_lossy(&r.data).to_string()))
+            .collect::<Vec<_>>()
+    );
+    assert!(phone.database().pending::<PendingRecord>().await.unwrap().is_empty());
+    // Acknowledging is local to the phone and ends the listing.
+    let (operation, ..) = listed_outcome(&phone).await.remove(0);
+    phone
+        .database()
+        .write_as(move |sql| sql.acknowledge_operation(coven_database::OperationId(operation)))
+        .await
+        .unwrap();
+    assert!(listed_outcome(&phone).await.is_empty());
+    phone.database().close().await.unwrap();
+}
+
+coven_foundation::test_cases! {
+    tokio::test;
+    a_refusal_ends_the_invite_and_keeps_its_reason;
+    an_invalid_address_ends_the_invite_and_keeps_its_reason(SharingRefusal::InvalidAddress);
+    an_unverified_email_ends_the_invite_and_keeps_its_reason(SharingRefusal::EmailUnverified);
+    team_sharing_turned_off_ends_the_invite_and_keeps_its_reason(SharingRefusal::TeamSharingOff);
+    a_plan_without_sharing_ends_the_invite_and_keeps_its_reason(SharingRefusal::PlanWithoutSharing);
+    too_many_members_ends_the_invite_and_keeps_its_reason(SharingRefusal::TooManyMembers);
 }
 
 /// A failure a retry can fix keeps the invite: it waits on its pending

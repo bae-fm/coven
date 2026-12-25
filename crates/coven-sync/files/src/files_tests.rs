@@ -760,92 +760,93 @@ async fn a_first_read_from_zero_fetches_the_header_with_the_first_chunks() {
 /// it. The staging device reads it from its source and reports it uploading.
 /// Once the upload completes, one more write switches the record to the
 /// cloud, and the second device reads it at once (§17.3, §17.6).
-#[tokio::test]
-async fn a_file_is_on_its_device_only_until_its_upload_completes() {
-    for provenance in [Provenance::AppProvided, Provenance::UserProvided] {
-        let a = Fixture::new(provenance.clone()).await;
-        let b = Fixture::second_device(provenance.clone()).await;
-        a.files.set_storage(None, std::future::ready(Ok(()))).await.unwrap();
-        a.set_uploads_paused(false).await;
-        let local = match provenance {
-            Provenance::AppProvided => a.attach("files", "waiting", b"content".to_vec()).await,
-            Provenance::UserProvided => a.original("waiting", b"content").await,
-        };
-        let FilePlace::DeviceOnly { device } = local.place() else {
-            panic!("a staged file is on its device only");
-        };
-        let queued = a.files.inner.database.uploads().await.unwrap();
-        assert_eq!(queued.len(), 1);
-        assert_eq!(queued[0].files, [local.id()]);
-        assert!(queued[0].retry.is_none());
-        assert_eq!(a.upload_reason(&local).await, None);
-        // The staging device reads it from its source, with no storage
-        // connected.
-        assert_eq!(
-            a.files.read_file(&local, &FileLease::for_test().await).await.unwrap(),
-            b"content"
-        );
-        assert_eq!(a.files.file_status(&local).await.unwrap(), FileStatus::Uploading);
-        let staging = a.database.test_queued_writes().await.unwrap();
-        for write in staging.clone() {
-            coven_sync_base::test_support::apply_write(&b.database, write).await.unwrap();
-        }
-        // The second device has the record, on the staging device only.
-        let remote = b.database.file_ref(local.id()).await.unwrap();
-        assert_eq!(remote.place(), FilePlace::DeviceOnly { device });
-        assert_eq!(b.files.file_status(&remote).await.unwrap(), FileStatus::DeviceOnly { device });
-        assert!(matches!(
-            b.files.read_file(&remote, &FileLease::for_test().await).await,
-            Err(FileReadError::DeviceOnly { .. })
-        ));
-        assert!(matches!(
-            b.files.pin(std::slice::from_ref(&remote)).await,
-            Err(FileReadError::DeviceOnly { .. })
-        ));
-        assert!(b.files.inner.database.uploads().await.unwrap().is_empty());
-        let mut uploads = a.subscribe_queue();
-        a.files.set_storage(Some(a.storage.clone()), std::future::ready(Ok(()))).await.unwrap();
-        tokio::time::timeout(HANG_GUARD, async {
-            while !uploads.next_inline().await.unwrap().unwrap().files.is_empty() {}
-        })
+async fn a_file_is_on_its_device_until_its_upload_completes(provenance: Provenance) {
+    let a = Fixture::new(provenance.clone()).await;
+    let b = Fixture::second_device(provenance.clone()).await;
+    a.files.set_storage(None, std::future::ready(Ok(()))).await.unwrap();
+    a.set_uploads_paused(false).await;
+    let local = match provenance {
+        Provenance::AppProvided => a.attach("files", "waiting", b"content".to_vec()).await,
+        Provenance::UserProvided => a.original("waiting", b"content").await,
+    };
+    let FilePlace::DeviceOnly { device } = local.place() else {
+        panic!("a staged file is on its device only");
+    };
+    let queued = a.files.inner.database.uploads().await.unwrap();
+    assert_eq!(queued.len(), 1);
+    assert_eq!(queued[0].files, [local.id()]);
+    assert!(queued[0].retry.is_none());
+    assert_eq!(a.upload_reason(&local).await, None);
+    // The staging device reads it from its source, with no storage
+    // connected.
+    assert_eq!(a.files.read_file(&local, &FileLease::for_test().await).await.unwrap(), b"content");
+    assert_eq!(a.files.file_status(&local).await.unwrap(), FileStatus::Uploading);
+    let staging = a.database.test_queued_writes().await.unwrap();
+    for write in staging.clone() {
+        coven_sync_base::test_support::apply_write(&b.database, write).await.unwrap();
+    }
+    // The second device has the record, on the staging device only.
+    let remote = b.database.file_ref(local.id()).await.unwrap();
+    assert_eq!(remote.place(), FilePlace::DeviceOnly { device });
+    assert_eq!(b.files.file_status(&remote).await.unwrap(), FileStatus::DeviceOnly { device });
+    assert!(matches!(
+        b.files.read_file(&remote, &FileLease::for_test().await).await,
+        Err(FileReadError::DeviceOnly { .. })
+    ));
+    assert!(matches!(
+        b.files.pin(std::slice::from_ref(&remote)).await,
+        Err(FileReadError::DeviceOnly { .. })
+    ));
+    assert!(b.files.inner.database.uploads().await.unwrap().is_empty());
+    let mut uploads = a.subscribe_queue();
+    a.files.set_storage(Some(a.storage.clone()), std::future::ready(Ok(()))).await.unwrap();
+    tokio::time::timeout(HANG_GUARD, async {
+        while !uploads.next_inline().await.unwrap().unwrap().files.is_empty() {}
+    })
+    .await
+    .unwrap();
+    // Completion queued exactly one more write, storing the same file.
+    let all = a.database.test_queued_writes().await.unwrap();
+    assert_eq!(all.len(), staging.len() + 1);
+    let stored_here = a.database.file_ref(local.id()).await.unwrap();
+    assert!(matches!(stored_here.place(), FilePlace::Cloud { .. }));
+    for write in all.into_iter().skip(staging.len()) {
+        coven_sync_base::test_support::apply_write(&b.database, write).await.unwrap();
+    }
+    b.files
+        .set_storage(
+            Some(Arc::new(a.storage.with_transfers(b.files.inner.transfers.clone()))),
+            std::future::ready(Ok(())),
+        )
         .await
         .unwrap();
-        // Completion queued exactly one more write, storing the same file.
-        let all = a.database.test_queued_writes().await.unwrap();
-        assert_eq!(all.len(), staging.len() + 1);
-        let stored_here = a.database.file_ref(local.id()).await.unwrap();
-        assert!(matches!(stored_here.place(), FilePlace::Cloud { .. }));
-        for write in all.into_iter().skip(staging.len()) {
-            coven_sync_base::test_support::apply_write(&b.database, write).await.unwrap();
-        }
-        b.files
-            .set_storage(
-                Some(Arc::new(a.storage.with_transfers(b.files.inner.transfers.clone()))),
-                std::future::ready(Ok(())),
-            )
-            .await
-            .unwrap();
-        let uploaded = b.database.file_ref(local.id()).await.unwrap();
-        assert_eq!(uploaded, stored_here);
-        assert_eq!(b.files.file_status(&uploaded).await.unwrap(), FileStatus::Available);
-        assert_eq!(
-            b.files.read_file(&uploaded, &FileLease::for_test().await).await.unwrap(),
-            b"content"
-        );
-        assert!(b.files.inner.database.uploads().await.unwrap().is_empty());
-        b.files.pin(std::slice::from_ref(&uploaded)).await.unwrap();
-        let id = uploaded.id();
-        b.database.write(move |sql| sql.unpin(&[id])).await.unwrap();
-        let id = uploaded.id();
-        b.database.write(move |sql| sql.evict_file(id)).await.unwrap();
-        assert_eq!(b.database.file_ref(local.id()).await.unwrap(), uploaded);
-        assert_eq!(
-            b.files.read_file(&uploaded, &FileLease::for_test().await).await.unwrap(),
-            b"content"
-        );
-        b.close().await;
-        a.close().await;
-    }
+    let uploaded = b.database.file_ref(local.id()).await.unwrap();
+    assert_eq!(uploaded, stored_here);
+    assert_eq!(b.files.file_status(&uploaded).await.unwrap(), FileStatus::Available);
+    assert_eq!(
+        b.files.read_file(&uploaded, &FileLease::for_test().await).await.unwrap(),
+        b"content"
+    );
+    assert!(b.files.inner.database.uploads().await.unwrap().is_empty());
+    b.files.pin(std::slice::from_ref(&uploaded)).await.unwrap();
+    let id = uploaded.id();
+    b.database.write(move |sql| sql.unpin(&[id])).await.unwrap();
+    let id = uploaded.id();
+    b.database.write(move |sql| sql.evict_file(id)).await.unwrap();
+    assert_eq!(b.database.file_ref(local.id()).await.unwrap(), uploaded);
+    assert_eq!(
+        b.files.read_file(&uploaded, &FileLease::for_test().await).await.unwrap(),
+        b"content"
+    );
+    b.close().await;
+    a.close().await;
+}
+
+coven_foundation::test_cases! {
+    tokio::test;
+    a_file_is_on_its_device_until_its_upload_completes;
+    an_app_file_is_on_its_device_only_until_its_upload_completes(Provenance::AppProvided);
+    a_user_file_is_on_its_device_only_until_its_upload_completes(Provenance::UserProvided);
 }
 
 /// A reference taken while a user's original uploads names the same file

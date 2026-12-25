@@ -522,10 +522,10 @@ honestly stored snapshot that passes is never refused
 (`honest_announced_never_refused`). Refused as soon as its digest differs, one
 fault makes it not the announced one (`digest_once_refuses_honest`); read again,
 the next read applies it (`announced_fault_recovers`).
-`files::tests::cache::bytes_changed_on_the_way_are_fetched_again_not_refused`
-changes a byte of a file's header and of its chunk on the way, for a read and a
-pin, and
-`sequence_sync::sequence_snapshots::tests::a_snapshot_changed_on_the_way_is_read_again_not_refused`
+The cases of `files::tests::cache::a_byte_changed_on_the_way_is_fetched_again`
+change a byte of a file's header and of its chunk on the way, for a read and a
+pin, and those of
+`sequence_sync::sequence_snapshots::tests::a_byte_changed_on_the_way_is_read_again`
 one of a snapshot's prefix and of its body: each read fails with `Corrupted`
 and records no refusal, and the next one succeeds.
 
@@ -537,15 +537,16 @@ bytes then pass (`cached_stored_passes`), so a file whose cached copy fails its
 check is never refused (`damaged_copy_never_refused`), and a copy that passes
 applies with no read of storage (`passing_copy_applies`). Refused on the copy,
 a file whose stored bytes pass is refused (`copy_once_refuses_honest`).
-`files::tests::read::a_damaged_cached_copy_is_fetched_and_written_back_not_refused`
-changes a byte of a cached header and of a cached chunk on disk, in a read's
+The cases of `files::tests::read::a_damaged_copy_is_fetched_and_written_back`
+change a byte of a cached header and of a cached chunk on disk, in a read's
 entries and in a pin's whole copy: the next read or pin fetches them and records
 nothing, a pinned file stays pinned, and the read after it asks storage for
 nothing.
 A cache file of another size than its entry records is such a copy: it takes
 back that size, and the bytes it lost read as zeros, which fail their check.
-`files::tests::read::a_cache_file_of_another_size_is_fetched_and_written_back`
-cuts a read's header and chunk entries and a pin's whole copy short, and grows
+The cases of
+`files::tests::read::a_copy_of_another_size_is_fetched_and_written_back`
+cut a read's header and chunk entries and a pin's whole copy short, and grow
 one past its end, with the same outcome.
 
 A snapshot's checks read its records as this device staged them on its own disk
@@ -554,21 +555,22 @@ with the stagings as its reads, the staging of the stored bytes as what is
 stored, and damage on this device's disk as a fault: a check that refuses a
 staging stages the snapshot again from another read, and the snapshot is
 refused only when the second staging's digest is the first's.
-`sequence_sync::snapshot_staged::tests::a_staged_snapshot_damaged_before_its_load_is_not_refused`
+`staged_snapshots::a_staged_snapshot_damaged_before_its_load_is_not_refused`
 changes a staged record before a reload's load reads it, and
-`sequence_sync::snapshot_staged::tests::a_staged_snapshot_damaged_while_it_stages_is_not_refused`
-a staged write as its staging checks it;
-`sequence_sync::sequence_files::tests::a_snapshot_staged_for_file_deletion_damaged_here_is_not_refused`
-does both to the snapshot a file deletion reads. Each fails with
+`staged_snapshots::a_staged_snapshot_damaged_while_it_stages_is_not_refused`
+a staged write as its staging checks it; the cases of
+`sequence_sync::sequence_files::tests::a_staged_snapshot_damaged_here_is_not_refused`
+do both to the snapshot a file deletion reads. Each fails with
 `DamagedDatabase` and records no refusal, and the next one loads the snapshot
 or deletes the file.
-`sequence_sync::snapshot_staged::tests::a_snapshot_whose_stagings_agree_is_refused`
-damages both stagings alike, as a snapshot whose own records fail stages
+The cases of `staged_snapshots::agreeing_stagings_refuse_the_snapshot`
+damage both stagings alike, as a snapshot whose own records fail stages
 them, and the refusal stands, at the staging's check and at the load's.
 A failed removal of the staging a failed check ends is a local failure outside
 the model, and changes no outcome `pass` gives:
-`sequence_sync::snapshot_staged::tests::a_body_failure_is_judged_when_removing_its_staging_fails`
-fails that removal under both damages at a reload, and
+the cases of
+`staged_snapshots::a_body_failure_is_judged_beside_a_failed_removal`
+fail that removal under both damages at a reload, and
 `sequence_sync::sequence_files::tests::a_snapshot_damaged_here_is_not_refused_when_removing_its_staging_fails`
 under local damage at a file deletion's check; each reports the outcome with
 the failed removal beside it.

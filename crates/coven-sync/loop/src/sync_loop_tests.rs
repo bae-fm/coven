@@ -3,54 +3,57 @@ use crate::*;
 use coven_crypto::custody::Keychain;
 use coven_database::test_utils::Followed;
 use coven_foundation::clock::HANG_GUARD;
+use coven_storage::{
+    test_utils::{BodyFailure, Faults},
+    StorageFailure,
+};
 use coven_sync_base::*;
 use coven_sync_invites::Invite;
 
 /// E5 and §6.5: an incomplete read is retryable input,
 /// never evidence that the slot's bytes cannot apply.
-#[tokio::test]
-async fn slot_read_failures_keep_their_pass_status_and_retry() {
-    use coven_storage::{
-        test_utils::{BodyFailure, Faults},
-        StorageFailure,
-    };
-    for body in [false, true] {
-        for failure in [StorageFailure::Network, StorageFailure::PermissionDenied] {
-            if body && failure != StorageFailure::Network {
-                continue;
-            }
-            let group = Group::new();
-            let (ana, ben) = group.admitted().await;
-            ben.sync.pass().await.unwrap();
-            let before = ben.database().applied_slot().await.unwrap();
-            insert(ana.database(), "a", "read after retry").await;
-            ana.sync.pass().await.unwrap();
-            let path = ana.history.path(coven_merge::slot(before + 1));
-            let mut faults = Faults::none();
-            if body {
-                faults.body_failures.insert(path, BodyFailure::Interrupted(1));
-            } else {
-                faults.read_failures.insert(path, failure);
-            }
-            ben.storage.set_faults(faults).await;
-            let error = ben.sync.pass().await.unwrap_err();
-            let shown = super::failed(&ben.sync, error);
-            match failure {
-                StorageFailure::Network => {
-                    assert!(matches!(shown, PassFailure::Offline { .. }), "{shown:?}")
-                }
-                _ => assert!(matches!(shown, PassFailure::Failed { .. }), "{shown:?}"),
-            }
-            assert_eq!(ben.database().applied_slot().await.unwrap(), before);
-            assert!(ben.database().pending::<PendingRecord>().await.unwrap().is_empty());
-            ben.storage.set_faults(Faults::none()).await;
-            ben.sync.pass().await.unwrap();
-            assert_eq!(rows(ben.database()).await, [("a".into(), "read after retry".into())]);
-            for device in [&ana, &ben] {
-                device.database().close().await.unwrap();
-            }
-        }
+async fn a_slot_read_failure_keeps_its_pass_status_and_retries(
+    body: bool,
+    failure: StorageFailure,
+) {
+    let group = Group::new();
+    let (ana, ben) = group.admitted().await;
+    ben.sync.pass().await.unwrap();
+    let before = ben.database().applied_slot().await.unwrap();
+    insert(ana.database(), "a", "read after retry").await;
+    ana.sync.pass().await.unwrap();
+    let path = ana.history.path(coven_merge::slot(before + 1));
+    let mut faults = Faults::none();
+    if body {
+        faults.body_failures.insert(path, BodyFailure::Interrupted(1));
+    } else {
+        faults.read_failures.insert(path, failure);
     }
+    ben.storage.set_faults(faults).await;
+    let error = ben.sync.pass().await.unwrap_err();
+    let shown = super::failed(&ben.sync, error);
+    match failure {
+        StorageFailure::Network => {
+            assert!(matches!(shown, PassFailure::Offline { .. }), "{shown:?}")
+        }
+        _ => assert!(matches!(shown, PassFailure::Failed { .. }), "{shown:?}"),
+    }
+    assert_eq!(ben.database().applied_slot().await.unwrap(), before);
+    assert!(ben.database().pending::<PendingRecord>().await.unwrap().is_empty());
+    ben.storage.set_faults(Faults::none()).await;
+    ben.sync.pass().await.unwrap();
+    assert_eq!(rows(ben.database()).await, [("a".into(), "read after retry".into())]);
+    for device in [&ana, &ben] {
+        device.database().close().await.unwrap();
+    }
+}
+
+coven_foundation::test_cases! {
+    tokio::test;
+    a_slot_read_failure_keeps_its_pass_status_and_retries;
+    a_slot_read_the_network_failed_reports_offline_and_retries(false, StorageFailure::Network);
+    a_refused_slot_read_reports_failed_and_retries(false, StorageFailure::PermissionDenied);
+    an_interrupted_slot_body_reports_offline_and_retries(true, StorageFailure::Network);
 }
 
 async fn reached(device: &Device, slot: u64) {

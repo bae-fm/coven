@@ -155,8 +155,6 @@ enum At {
     HandedOver,
 }
 
-const ALL: [At; 4] = [At::Nothing, At::Offered, At::Approved, At::HandedOver];
-
 async fn reach(
     group: &InvitesGroup,
     ana: &InvitesDevice,
@@ -449,102 +447,114 @@ async fn the_new_devices_registration_ends_the_pairing_as_added() {
 /// Declining, expiry and the app ending the pairing, at every stage, leave
 /// only the marker at the path; once the app has closed the screen no row is
 /// left.
-#[tokio::test]
-async fn every_ending_leaves_only_the_marker_and_then_no_row() {
-    for at in ALL {
-        for how in ["expiry", "end", "decline"] {
-            if how == "decline" && !matches!(at, At::Offered) {
-                continue;
-            }
-            let group = InvitesGroup::shared();
-            let ana = group.created().await;
-            let (pairing, asked) = reach(&group, &ana, at).await;
-            let label = format!("{how} at {at:?}");
-            match how {
-                "decline" => {
-                    let (request, _) = asked.as_ref().expect("an offered request");
-                    ana.invites.decline_request(pairing.id, &plaintext(request)).await.unwrap();
-                }
-                "expiry" => {
-                    group.clock.advance(LIFETIME);
-                    let waits = ana.waits.clone();
-                    let state = ana.state.clone();
-                    let next = crate::invites_facet::sequence_invites::expiry::expire(
-                        ana.database(),
-                        ana.clock.now(),
-                        &waits,
-                        &state,
-                    )
-                    .await
-                    .unwrap();
-                    assert_eq!(next, None, "{label}");
-                    assert!(
-                        matches!(
-                            state_of(&ana, &pairing).await,
-                            Some(PairingState::Ending { how: AddDeviceEnd::Expired })
-                        ),
-                        "{label}: {:?}",
-                        state_of(&ana, &pairing).await
-                    );
-                }
-                _ => {
-                    ana.invites.end_add_device(pairing.id).await.unwrap();
-                    assert!(
-                        matches!(state_of(&ana, &pairing).await, Some(PairingState::Forgetting)),
-                        "{label}"
-                    );
-                }
-            }
-            ana.invites.pass().await.unwrap();
-            assert!(marker_at(&group.storage, &pairing.path).await, "{label}: marker");
-            assert!(owed_removals(&ana).await.contains(&pairing.path.as_str().to_owned()));
-            if how == "end" {
-                assert!(state_of(&ana, &pairing).await.is_none(), "{label}: forgotten");
-            } else {
-                assert!(
-                    matches!(state_of(&ana, &pairing).await, Some(PairingState::Ended { .. })),
-                    "{label}: {:?}",
-                    state_of(&ana, &pairing).await
-                );
-                ana.invites.end_add_device(pairing.id).await.unwrap();
-                assert!(state_of(&ana, &pairing).await.is_none(), "{label}: forgotten");
-                assert!(marker_at(&group.storage, &pairing.path).await, "{label}");
-            }
-            // Ending it again changes nothing.
+async fn an_ending_leaves_only_the_marker_and_then_no_row(at: At, how: &str) {
+    let group = InvitesGroup::shared();
+    let ana = group.created().await;
+    let (pairing, asked) = reach(&group, &ana, at).await;
+    let label = format!("{how} at {at:?}");
+    match how {
+        "decline" => {
+            let (request, _) = asked.as_ref().expect("an offered request");
+            ana.invites.decline_request(pairing.id, &plaintext(request)).await.unwrap();
+        }
+        "expiry" => {
+            group.clock.advance(LIFETIME);
+            let waits = ana.waits.clone();
+            let state = ana.state.clone();
+            let next = crate::invites_facet::sequence_invites::expiry::expire(
+                ana.database(),
+                ana.clock.now(),
+                &waits,
+                &state,
+            )
+            .await
+            .unwrap();
+            assert_eq!(next, None, "{label}");
+            assert!(
+                matches!(
+                    state_of(&ana, &pairing).await,
+                    Some(PairingState::Ending { how: AddDeviceEnd::Expired })
+                ),
+                "{label}: {:?}",
+                state_of(&ana, &pairing).await
+            );
+        }
+        _ => {
             ana.invites.end_add_device(pairing.id).await.unwrap();
-            ana.database().close().await.unwrap();
+            assert!(
+                matches!(state_of(&ana, &pairing).await, Some(PairingState::Forgetting)),
+                "{label}"
+            );
         }
     }
+    ana.invites.pass().await.unwrap();
+    assert!(marker_at(&group.storage, &pairing.path).await, "{label}: marker");
+    assert!(owed_removals(&ana).await.contains(&pairing.path.as_str().to_owned()));
+    if how == "end" {
+        assert!(state_of(&ana, &pairing).await.is_none(), "{label}: forgotten");
+    } else {
+        assert!(
+            matches!(state_of(&ana, &pairing).await, Some(PairingState::Ended { .. })),
+            "{label}: {:?}",
+            state_of(&ana, &pairing).await
+        );
+        ana.invites.end_add_device(pairing.id).await.unwrap();
+        assert!(state_of(&ana, &pairing).await.is_none(), "{label}: forgotten");
+        assert!(marker_at(&group.storage, &pairing.path).await, "{label}");
+    }
+    // Ending it again changes nothing.
+    ana.invites.end_add_device(pairing.id).await.unwrap();
+    ana.database().close().await.unwrap();
+}
+
+coven_foundation::test_cases! {
+    tokio::test;
+    an_ending_leaves_only_the_marker_and_then_no_row;
+    expiry_before_a_request_leaves_only_the_marker_and_then_no_row(At::Nothing, "expiry");
+    ending_before_a_request_leaves_only_the_marker_and_then_no_row(At::Nothing, "end");
+    expiry_of_an_offered_request_leaves_only_the_marker_and_then_no_row(At::Offered, "expiry");
+    ending_an_offered_request_leaves_only_the_marker_and_then_no_row(At::Offered, "end");
+    declining_an_offered_request_leaves_only_the_marker_and_then_no_row(At::Offered, "decline");
+    expiry_of_an_approved_request_leaves_only_the_marker_and_then_no_row(At::Approved, "expiry");
+    ending_an_approved_request_leaves_only_the_marker_and_then_no_row(At::Approved, "end");
+    expiry_of_a_handover_leaves_only_the_marker_and_then_no_row(At::HandedOver, "expiry");
+    ending_a_handover_leaves_only_the_marker_and_then_no_row(At::HandedOver, "end");
 }
 
 /// Opening the store forgets every pairing it finds, and still places the
 /// marker where its request or handover is.
-#[tokio::test]
-async fn opening_the_store_forgets_every_pairing_and_still_places_the_marker() {
-    for at in ALL {
-        let group = InvitesGroup::shared();
-        let ana = group.created().await;
-        let (pairing, _) = reach(&group, &ana, at).await;
-        // A pairing that ended already: its request failed a check.
-        let ended = started(&ana).await;
-        let keys = MemberKeys::generate().unwrap();
-        let asking =
-            request(&ended, &keys, DeviceId(73), Tag::MemberKeys { circle: circle(&ended, &keys) });
-        send(&group, &ended, &asking, &keys).await;
-        ana.invites.pass().await.unwrap();
-        assert!(matches!(state_of(&ana, &ended).await, Some(PairingState::Ended { .. })));
-        pairings_opened(ana.database()).await.unwrap();
-        assert!(state_of(&ana, &ended).await.is_none(), "an ended pairing is forgotten at once");
-        assert!(
-            matches!(state_of(&ana, &pairing).await, Some(PairingState::Forgetting)),
-            "{at:?}: {:?}",
-            state_of(&ana, &pairing).await
-        );
-        ana.invites.pass().await.unwrap();
-        assert!(state_of(&ana, &pairing).await.is_none(), "{at:?}");
-        assert!(marker_at(&group.storage, &pairing.path).await, "{at:?}");
-        ana.database().close().await.unwrap();
-    }
+async fn opening_the_store_forgets_the_pairing_and_places_the_marker(at: At) {
+    let group = InvitesGroup::shared();
+    let ana = group.created().await;
+    let (pairing, _) = reach(&group, &ana, at).await;
+    // A pairing that ended already: its request failed a check.
+    let ended = started(&ana).await;
+    let keys = MemberKeys::generate().unwrap();
+    let asking =
+        request(&ended, &keys, DeviceId(73), Tag::MemberKeys { circle: circle(&ended, &keys) });
+    send(&group, &ended, &asking, &keys).await;
+    ana.invites.pass().await.unwrap();
+    assert!(matches!(state_of(&ana, &ended).await, Some(PairingState::Ended { .. })));
+    pairings_opened(ana.database()).await.unwrap();
+    assert!(state_of(&ana, &ended).await.is_none(), "an ended pairing is forgotten at once");
+    assert!(
+        matches!(state_of(&ana, &pairing).await, Some(PairingState::Forgetting)),
+        "{at:?}: {:?}",
+        state_of(&ana, &pairing).await
+    );
+    ana.invites.pass().await.unwrap();
+    assert!(state_of(&ana, &pairing).await.is_none(), "{at:?}");
+    assert!(marker_at(&group.storage, &pairing.path).await, "{at:?}");
+    ana.database().close().await.unwrap();
+}
+
+coven_foundation::test_cases! {
+    tokio::test;
+    opening_the_store_forgets_the_pairing_and_places_the_marker;
+    opening_the_store_forgets_a_pairing_with_no_request_and_places_the_marker(At::Nothing);
+    opening_the_store_forgets_an_offered_pairing_and_places_the_marker(At::Offered);
+    opening_the_store_forgets_an_approved_pairing_and_places_the_marker(At::Approved);
+    opening_the_store_forgets_a_handed_over_pairing_and_places_the_marker(At::HandedOver);
 }
 
 /// A stop for good finishes the pairing rows in its own transaction and
@@ -580,44 +590,46 @@ async fn a_stop_for_good_finishes_the_rows_and_claims_nothing() {
 /// A reset carries an open pairing into the new database ended, so the new
 /// installation puts the marker where the request is, under the old
 /// device's id.
-#[tokio::test]
-async fn a_reset_carries_the_ending_under_the_old_device_id() {
-    for at in ALL {
-        let group = InvitesGroup::shared();
-        let ana = group.created().await;
-        let (pairing, _) = reach(&group, &ana, at).await;
-        let new = group.newcomer(ana.identity.clone(), ana.storage.for_device()).await;
-        new.invites.sequence.unlock().await.unwrap();
-        new.invites
-            .operations
-            .register_device("Replacement".into(), Some(ana.device))
-            .await
-            .unwrap();
-        let records = ana.database().operations().await.unwrap();
-        new.invites
-            .record_device_reset(
-                DeviceReset { old_device: ana.device, new_device: new.device },
-                &records,
-            )
-            .await
-            .unwrap();
-        let carried = work_of(&new, &pairing).await.expect("carried");
-        assert_eq!(carried.device, ana.device, "{at:?}");
-        assert!(matches!(carried.state, PairingState::Forgetting), "{at:?}");
-        new.invites.pass().await.unwrap();
-        assert!(work_of(&new, &pairing).await.is_none(), "{at:?}");
-        // The marker went in the place of the request or handover. The
-        // replaced device's gone marker sweep follows in the same pass and
-        // takes it with everything else under that device's requests.
-        match group.storage.read(&pairing.path).await {
-            Ok(found) => assert!(InviteEnd::decode(&found).is_ok(), "{at:?}: only the marker"),
-            Err(error) => assert_eq!(error.failure(), StorageFailure::NotFound, "{at:?}"),
-        }
-        let gone = ObjectPath::device_gone(group.store, ana.device);
-        assert!(group.storage.read(&gone).await.is_ok(), "{at:?}: the gone marker");
-        ana.database().close().await.unwrap();
-        new.database().close().await.unwrap();
+async fn a_reset_carries_the_ending(at: At) {
+    let group = InvitesGroup::shared();
+    let ana = group.created().await;
+    let (pairing, _) = reach(&group, &ana, at).await;
+    let new = group.newcomer(ana.identity.clone(), ana.storage.for_device()).await;
+    new.invites.sequence.unlock().await.unwrap();
+    new.invites.operations.register_device("Replacement".into(), Some(ana.device)).await.unwrap();
+    let records = ana.database().operations().await.unwrap();
+    new.invites
+        .record_device_reset(
+            DeviceReset { old_device: ana.device, new_device: new.device },
+            &records,
+        )
+        .await
+        .unwrap();
+    let carried = work_of(&new, &pairing).await.expect("carried");
+    assert_eq!(carried.device, ana.device, "{at:?}");
+    assert!(matches!(carried.state, PairingState::Forgetting), "{at:?}");
+    new.invites.pass().await.unwrap();
+    assert!(work_of(&new, &pairing).await.is_none(), "{at:?}");
+    // The marker went in the place of the request or handover. The
+    // replaced device's gone marker sweep follows in the same pass and
+    // takes it with everything else under that device's requests.
+    match group.storage.read(&pairing.path).await {
+        Ok(found) => assert!(InviteEnd::decode(&found).is_ok(), "{at:?}: only the marker"),
+        Err(error) => assert_eq!(error.failure(), StorageFailure::NotFound, "{at:?}"),
     }
+    let gone = ObjectPath::device_gone(group.store, ana.device);
+    assert!(group.storage.read(&gone).await.is_ok(), "{at:?}: the gone marker");
+    ana.database().close().await.unwrap();
+    new.database().close().await.unwrap();
+}
+
+coven_foundation::test_cases! {
+    tokio::test;
+    a_reset_carries_the_ending;
+    a_reset_ends_a_pairing_with_no_request_under_the_old_device_id(At::Nothing);
+    a_reset_ends_an_offered_pairing_under_the_old_device_id(At::Offered);
+    a_reset_ends_an_approved_pairing_under_the_old_device_id(At::Approved);
+    a_reset_ends_a_handed_over_pairing_under_the_old_device_id(At::HandedOver);
 }
 
 /// A storage failure is the pairing's pending record, with no wait armed;

@@ -75,11 +75,11 @@ async fn newest_with_floor(damaged: bool) -> (Value, Value) {
     (json!({"kind":"selectReload","candidates":candidates}), actual)
 }
 
-#[tokio::test]
-async fn an_explicit_reload_selects_the_newest_snapshot_even_with_a_floor() {
-    for damaged in [false, true] {
-        newest_with_floor(damaged).await;
-    }
+coven_foundation::test_cases! {
+    tokio::test;
+    newest_with_floor;
+    an_explicit_reload_selects_the_newest_snapshot_even_with_a_floor(false);
+    an_explicit_reload_selects_a_damaged_newest_snapshot_even_with_a_floor(true);
 }
 
 #[tokio::test]

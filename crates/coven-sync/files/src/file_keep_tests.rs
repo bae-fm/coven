@@ -158,45 +158,49 @@ async fn making_a_kept_file_device_only_here_ends_its_request() {
 /// couldn't be saved, or one waiting for a new connection after a failure
 /// only a person can clear, ends as the file leaves the cloud, and the
 /// request a later move back records is made at once.
-#[tokio::test]
-async fn a_kept_pins_wait_ends_with_its_request() {
-    for cause in ["unsaved", "sign-in"] {
-        let start = SystemTime::UNIX_EPOCH + Duration::from_secs(1000);
-        let clock = Arc::new(FixedClock::new(start));
-        let f = Fixture::with_clock(Provenance::UserProvided, clock.clone()).await;
-        f.files.stop_background_for_counts().await;
-        let bytes = vec![58; CHUNK + 9];
-        let file = kept_original(&f, "song", &bytes).await;
-        f.drain().await;
-        match cause {
-            "unsaved" => {
-                // A clock at the end of its range has no instant for the
-                // wait's deadline, so the wait can't be saved.
-                f.storage.set_online(false);
-                clock.set(end_of_time());
-                assert!(f.files.inner.keep_pinned().await.is_err());
-                clock.set(start);
-                f.storage.set_online(true);
-            }
-            _ => {
-                f.storage
-                    .set_faults(coven_storage::test_utils::Faults {
-                        fail_next: 1,
-                        failure: coven_storage::StorageFailure::Authentication,
-                        ..coven_storage::test_utils::Faults::none()
-                    })
-                    .await;
-                f.files.inner.keep_pinned().await.unwrap();
-            }
+async fn a_kept_pins_wait_ends(cause: &str) {
+    let start = SystemTime::UNIX_EPOCH + Duration::from_secs(1000);
+    let clock = Arc::new(FixedClock::new(start));
+    let f = Fixture::with_clock(Provenance::UserProvided, clock.clone()).await;
+    f.files.stop_background_for_counts().await;
+    let bytes = vec![58; CHUNK + 9];
+    let file = kept_original(&f, "song", &bytes).await;
+    f.drain().await;
+    match cause {
+        "unsaved" => {
+            // A clock at the end of its range has no instant for the
+            // wait's deadline, so the wait can't be saved.
+            f.storage.set_online(false);
+            clock.set(end_of_time());
+            assert!(f.files.inner.keep_pinned().await.is_err());
+            clock.set(start);
+            f.storage.set_online(true);
         }
-        // The wait holds the request: storage answers, and nothing is made.
-        f.files.inner.keep_pinned().await.unwrap();
-        assert!(!pinned(&f, file).await, "{cause}");
-        device_only_and_back(&f, file).await;
-        f.files.inner.keep_pinned().await.unwrap();
-        assert!(pinned(&f, file).await, "{cause}");
-        f.close().await;
+        _ => {
+            f.storage
+                .set_faults(coven_storage::test_utils::Faults {
+                    fail_next: 1,
+                    failure: coven_storage::StorageFailure::Authentication,
+                    ..coven_storage::test_utils::Faults::none()
+                })
+                .await;
+            f.files.inner.keep_pinned().await.unwrap();
+        }
     }
+    // The wait holds the request: storage answers, and nothing is made.
+    f.files.inner.keep_pinned().await.unwrap();
+    assert!(!pinned(&f, file).await, "{cause}");
+    device_only_and_back(&f, file).await;
+    f.files.inner.keep_pinned().await.unwrap();
+    assert!(pinned(&f, file).await, "{cause}");
+    f.close().await;
+}
+
+coven_foundation::test_cases! {
+    tokio::test;
+    a_kept_pins_wait_ends;
+    a_wait_that_could_not_be_saved_ends_with_its_pin_request("unsaved");
+    a_wait_for_a_new_connection_ends_with_its_pin_request("sign-in");
 }
 
 /// The latest time this platform's clock can name: on Windows long before

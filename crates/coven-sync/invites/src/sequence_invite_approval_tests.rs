@@ -409,127 +409,130 @@ async fn outcome(
 // §13.2, §11 and E9: an invite cannot replace a competing binding on retry.
 // The approval's rejection is its binding's outcome, and the invite ends as
 // a decline does; a failed deletion of the request stays the invite's work.
-#[tokio::test]
-async fn a_replacement_invite_keeps_its_expected_pair_across_approval_and_retry() {
-    for (interrupted, failed_cleanup) in
-        [(true, false), (false, false), (false, true), (true, true)]
-    {
-        let group = InvitesGroup::shared();
-        let (ana, ben) = group.admitted().await;
-        let target = coven_foundation::id_source::MemberId(uuid::Uuid::from_u128(91));
-        ana.invites
-            .operations
-            .administer_admission(
-                coven_sync_base::admitting(
-                    group.store,
-                    target,
-                    coven_format::test_utils::keys_from_seed(3).public_keys(),
-                    MemberRole::Member,
-                    MemberAccess::ProviderAccount("carol@example.org".into()),
-                    coven_foundation::id_source::DeviceId(81),
-                    "Carol's old phone",
-                    &coven_foundation::id_source::UuidIds,
-                )
-                .unwrap(),
+async fn a_replacement_invite_keeps_its_expected_pair(interrupted: bool, failed_cleanup: bool) {
+    let group = InvitesGroup::shared();
+    let (ana, ben) = group.admitted().await;
+    let target = coven_foundation::id_source::MemberId(uuid::Uuid::from_u128(91));
+    ana.invites
+        .operations
+        .administer_admission(
+            coven_sync_base::admitting(
+                group.store,
+                target,
+                coven_format::test_utils::keys_from_seed(3).public_keys(),
+                MemberRole::Member,
+                MemberAccess::ProviderAccount("carol@example.org".into()),
+                coven_foundation::id_source::DeviceId(81),
+                "Carol's old phone",
+                &coven_foundation::id_source::UuidIds,
             )
-            .await
-            .unwrap();
-        let invite = key_replacement_invite(&ana, target).await;
-        let carol = join(&group, invite.shown_code(), "Carol's replacement").await;
+            .unwrap(),
+        )
+        .await
+        .unwrap();
+    let invite = key_replacement_invite(&ana, target).await;
+    let carol = join(&group, invite.shown_code(), "Carol's replacement").await;
+    ana.invites.pass().await.unwrap();
+    let request = requests(&ana).await.remove(0);
+    let operation = ana
+        .database
+        .operations()
+        .await
+        .unwrap()
+        .into_iter()
+        .find(|record| record.kind == "invite")
+        .unwrap()
+        .id;
+    let interrupted_binding = if interrupted {
+        let next = ana.database.applied_slot().await.unwrap() + 1;
+        ana.storage
+            .set_faults(coven_storage::test_utils::Faults {
+                create_failures: [(
+                    ObjectPath::slot(group.store, next.try_into().unwrap()),
+                    (coven_storage::StorageFailure::Network, 500),
+                )]
+                .into(),
+                ..coven_storage::test_utils::Faults::none()
+            })
+            .await;
+        let binding = approve(&ana, &request).await;
         ana.invites.pass().await.unwrap();
-        let request = requests(&ana).await.remove(0);
-        let operation = ana
-            .database
-            .operations()
+        // The claim that failed is the invite's to retry.
+        assert_eq!(outcome(&ana, binding).await, None);
+        assert!(ana
+            .database()
+            .operation_pending::<PendingRecord>(operation)
             .await
             .unwrap()
-            .into_iter()
-            .find(|record| record.kind == "invite")
-            .unwrap()
-            .id;
-        let interrupted_binding = if interrupted {
-            let next = ana.database.applied_slot().await.unwrap() + 1;
-            ana.storage
-                .set_faults(coven_storage::test_utils::Faults {
-                    create_failures: [(
-                        ObjectPath::slot(group.store, next.try_into().unwrap()),
-                        (coven_storage::StorageFailure::Network, 500),
-                    )]
-                    .into(),
-                    ..coven_storage::test_utils::Faults::none()
-                })
-                .await;
+            .is_some());
+        ana.storage.set_faults(coven_storage::test_utils::Faults::none()).await;
+        Some(binding)
+    } else {
+        None
+    };
+    let competing = coven_format::test_utils::keys_from_seed(4).public_keys();
+    // Ben's write checks the replacement against the slots he has applied.
+    ben.invites.pass().await.unwrap();
+    ben.invites.replace_member_keys_for(target, competing).await.unwrap();
+    if failed_cleanup {
+        ana.storage
+            .set_faults(coven_storage::test_utils::Faults {
+                delete_failures: [(
+                    request_path(&invite),
+                    coven_storage::StorageFailure::PermissionDenied,
+                )]
+                .into(),
+                ..coven_storage::test_utils::Faults::none()
+            })
+            .await;
+    }
+    let binding = match interrupted_binding {
+        Some(binding) => {
+            ana.invites.retry_pending_operation(operation).await.unwrap();
+            binding
+        }
+        None => {
             let binding = approve(&ana, &request).await;
             ana.invites.pass().await.unwrap();
-            // The claim that failed is the invite's to retry.
-            assert_eq!(outcome(&ana, binding).await, None);
-            assert!(ana
-                .database()
-                .operation_pending::<PendingRecord>(operation)
-                .await
-                .unwrap()
-                .is_some());
-            ana.storage.set_faults(coven_storage::test_utils::Faults::none()).await;
-            Some(binding)
-        } else {
-            None
-        };
-        let competing = coven_format::test_utils::keys_from_seed(4).public_keys();
-        // Ben's write checks the replacement against the slots he has applied.
-        ben.invites.pass().await.unwrap();
-        ben.invites.replace_member_keys_for(target, competing).await.unwrap();
-        if failed_cleanup {
-            ana.storage
-                .set_faults(coven_storage::test_utils::Faults {
-                    delete_failures: [(
-                        request_path(&invite),
-                        coven_storage::StorageFailure::PermissionDenied,
-                    )]
-                    .into(),
-                    ..coven_storage::test_utils::Faults::none()
-                })
-                .await;
+            binding
         }
-        let binding = match interrupted_binding {
-            Some(binding) => {
-                ana.invites.retry_pending_operation(operation).await.unwrap();
-                binding
-            }
-            None => {
-                let binding = approve(&ana, &request).await;
-                ana.invites.pass().await.unwrap();
-                binding
-            }
-        };
-        assert_eq!(
-            outcome(&ana, binding).await,
-            Some(ChangeOutcome::Rejected(OperationRejection::MemberKeysChanged(target)))
-        );
-        if failed_cleanup {
-            let pending =
-                ana.database().operation_pending::<PendingRecord>(operation).await.unwrap();
-            assert!(pending.is_some(), "the ended invite keeps its request's deletion");
-            ana.storage.set_faults(coven_storage::test_utils::Faults::none()).await;
-            ana.invites.retry_pending_operation(operation).await.unwrap();
-        }
-        assert!(
-            ana.database.operation(operation).await.unwrap().is_none(),
-            "rejection must finish the parent undo"
-        );
-        assert!(ana
-            .database
-            .operations()
-            .await
-            .unwrap()
-            .iter()
-            .all(|record| record.started_by != "invite"));
-        assert!(no_request(&group.storage, &request_path(&invite)).await);
-        ana.invites.pass().await.unwrap();
-        assert_eq!(ana.database.store_state().await.unwrap().members[&target].keys, competing);
-        for device in [&ana, &ben, &carol.device] {
-            device.database.close().await.unwrap();
-        }
+    };
+    assert_eq!(
+        outcome(&ana, binding).await,
+        Some(ChangeOutcome::Rejected(OperationRejection::MemberKeysChanged(target)))
+    );
+    if failed_cleanup {
+        let pending = ana.database().operation_pending::<PendingRecord>(operation).await.unwrap();
+        assert!(pending.is_some(), "the ended invite keeps its request's deletion");
+        ana.storage.set_faults(coven_storage::test_utils::Faults::none()).await;
+        ana.invites.retry_pending_operation(operation).await.unwrap();
     }
+    assert!(
+        ana.database.operation(operation).await.unwrap().is_none(),
+        "rejection must finish the parent undo"
+    );
+    assert!(ana
+        .database
+        .operations()
+        .await
+        .unwrap()
+        .iter()
+        .all(|record| record.started_by != "invite"));
+    assert!(no_request(&group.storage, &request_path(&invite)).await);
+    ana.invites.pass().await.unwrap();
+    assert_eq!(ana.database.store_state().await.unwrap().members[&target].keys, competing);
+    for device in [&ana, &ben, &carol.device] {
+        device.database.close().await.unwrap();
+    }
+}
+
+coven_foundation::test_cases! {
+    tokio::test;
+    a_replacement_invite_keeps_its_expected_pair;
+    a_replacement_invite_keeps_its_expected_pair_across_an_interrupted_approval(true, false);
+    a_replacement_invite_keeps_its_expected_pair_across_approval(false, false);
+    a_replacement_invite_keeps_its_expected_pair_when_its_cleanup_fails(false, true);
+    a_replacement_invite_keeps_its_expected_pair_across_both_failures(true, true);
 }
 
 /// Ana's recovery invite for Carol on S3 carries Carol's new key. The one
@@ -699,86 +702,94 @@ async fn publish_request(
 /// invite leaves her list with no pending record and no binding journaled,
 /// its marker takes the request's place, and the next pass takes back
 /// Carol's account (§13.2).
-#[tokio::test]
-async fn a_request_failing_a_check_ends_its_invite() {
-    for check in ["signature", "member", "keys", "device", "circle", "copy"] {
-        let group = InvitesGroup::shared();
-        let (ana, ben) = group.admitted().await;
-        // A circle some entry of the history already made, before the invite
-        // looks for its request.
-        let used = ana.invites.create_circle("Used".into()).await.unwrap();
-        let (code, member) = carol_request_slot(&group, &ana).await;
-        let operation = listed(&ana).await[0].operation;
-        let carol = coven_crypto::MemberKeys::generate().unwrap();
-        let (keys, member, signer) = match check {
-            // Signed by a pair other than the one it names.
-            "signature" => (carol.public_keys(), member, ben.identity.keys()),
-            // Naming another member than the invite fixed.
-            "member" => (
-                carol.public_keys(),
-                coven_foundation::id_source::MemberId(uuid::Uuid::from_u128(99)),
-                &carol,
-            ),
-            // Ben's pair, which history bound when he joined.
-            "keys" => (ben.identity.keys().public_keys(), member, ben.identity.keys()),
-            // A fresh pair naming Ben's phone, which history registered.
-            _ => (carol.public_keys(), member, &carol),
-        };
-        let device = match check {
-            "device" => ben.device,
-            _ => coven_foundation::id_source::DeviceId(70),
-        };
-        let mut request = coven_format::objects::JoinRequest {
-            invite: code.invite,
-            member,
-            keys,
-            device,
-            device_name: "Carol's phone".into(),
-            joiner: carol_asks(&code, &keys.sealing),
-        };
-        let (coven_format::objects::Joiner::NewPerson { circle, .. }
-        | coven_format::objects::Joiner::MemberKeys { circle }) = &mut request.joiner
-        else {
-            unreachable!("an invite's request names a circle")
-        };
-        match check {
-            "circle" => {
-                circle.circle.circle = used;
-                circle.copy.routing.audience = coven_merge::Audience::Circle(used);
-            }
-            "copy" => circle.copy.routing.member = ben.identity.member(),
-            _ => (),
+async fn a_failed_check_ends_the_invite(check: &str) {
+    let group = InvitesGroup::shared();
+    let (ana, ben) = group.admitted().await;
+    // A circle some entry of the history already made, before the invite
+    // looks for its request.
+    let used = ana.invites.create_circle("Used".into()).await.unwrap();
+    let (code, member) = carol_request_slot(&group, &ana).await;
+    let operation = listed(&ana).await[0].operation;
+    let carol = coven_crypto::MemberKeys::generate().unwrap();
+    let (keys, member, signer) = match check {
+        // Signed by a pair other than the one it names.
+        "signature" => (carol.public_keys(), member, ben.identity.keys()),
+        // Naming another member than the invite fixed.
+        "member" => (
+            carol.public_keys(),
+            coven_foundation::id_source::MemberId(uuid::Uuid::from_u128(99)),
+            &carol,
+        ),
+        // Ben's pair, which history bound when he joined.
+        "keys" => (ben.identity.keys().public_keys(), member, ben.identity.keys()),
+        // A fresh pair naming Ben's phone, which history registered.
+        _ => (carol.public_keys(), member, &carol),
+    };
+    let device = match check {
+        "device" => ben.device,
+        _ => coven_foundation::id_source::DeviceId(70),
+    };
+    let mut request = coven_format::objects::JoinRequest {
+        invite: code.invite,
+        member,
+        keys,
+        device,
+        device_name: "Carol's phone".into(),
+        joiner: carol_asks(&code, &keys.sealing),
+    };
+    let (coven_format::objects::Joiner::NewPerson { circle, .. }
+    | coven_format::objects::Joiner::MemberKeys { circle }) = &mut request.joiner
+    else {
+        unreachable!("an invite's request names a circle")
+    };
+    match check {
+        "circle" => {
+            circle.circle.circle = used;
+            circle.copy.routing.audience = coven_merge::Audience::Circle(used);
         }
-        publish_request(&group, &code, &request, signer).await;
-        let pass = ana.invites.pass().await;
-        assert!(pass.is_ok(), "{check}: {:?}", pass.err());
-        assert!(listed(&ana).await.is_empty(), "{check}");
-        assert_eq!(
-            ana.database.operation_pending::<PendingRecord>(operation).await.unwrap(),
-            None,
-            "{check}"
-        );
-        let journaled = ana.database.operations().await.unwrap();
-        assert!(
-            journaled.iter().all(|record| {
-                record.kind != operation_kind::INVITE && record.kind != operation_kind::SEQUENCE
-            }),
-            "{check}: the invite ended, and no binding was journaled"
-        );
-        let marker = group.storage.read(&code.request_path()).await.unwrap();
-        assert!(
-            coven_format::invite_end::InviteEnd::decode(&marker).is_ok(),
-            "{check}: the marker takes the request's place"
-        );
-        ana.invites.pass().await.unwrap();
-        assert!(
-            !group.storage.shared_with("carol@example.org").await,
-            "{check}: the account goes back"
-        );
-        for device in [&ana, &ben] {
-            device.database.close().await.unwrap();
-        }
+        "copy" => circle.copy.routing.member = ben.identity.member(),
+        _ => (),
     }
+    publish_request(&group, &code, &request, signer).await;
+    let pass = ana.invites.pass().await;
+    assert!(pass.is_ok(), "{check}: {:?}", pass.err());
+    assert!(listed(&ana).await.is_empty(), "{check}");
+    assert_eq!(
+        ana.database.operation_pending::<PendingRecord>(operation).await.unwrap(),
+        None,
+        "{check}"
+    );
+    let journaled = ana.database.operations().await.unwrap();
+    assert!(
+        journaled.iter().all(|record| {
+            record.kind != operation_kind::INVITE && record.kind != operation_kind::SEQUENCE
+        }),
+        "{check}: the invite ended, and no binding was journaled"
+    );
+    let marker = group.storage.read(&code.request_path()).await.unwrap();
+    assert!(
+        coven_format::invite_end::InviteEnd::decode(&marker).is_ok(),
+        "{check}: the marker takes the request's place"
+    );
+    ana.invites.pass().await.unwrap();
+    assert!(
+        !group.storage.shared_with("carol@example.org").await,
+        "{check}: the account goes back"
+    );
+    for device in [&ana, &ben] {
+        device.database.close().await.unwrap();
+    }
+}
+
+coven_foundation::test_cases! {
+    tokio::test;
+    a_failed_check_ends_the_invite;
+    a_request_signed_by_another_pair_ends_its_invite("signature");
+    a_request_naming_another_member_ends_its_invite("member");
+    a_request_with_a_bound_pair_ends_its_invite("keys");
+    a_request_naming_a_registered_device_ends_its_invite("device");
+    a_request_naming_a_used_circle_ends_its_invite("circle");
+    a_request_routing_its_copy_to_another_member_ends_its_invite("copy");
 }
 
 /// Ana's phone made Carol's invite and holds its secret; her laptop, a

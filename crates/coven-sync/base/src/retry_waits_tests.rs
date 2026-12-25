@@ -107,36 +107,42 @@ async fn a_wait_armed_once_its_deadline_has_passed_is_over() {
     database.close().await.unwrap();
 }
 
-#[tokio::test]
-async fn reopening_arms_the_remaining_wait_bounded_by_the_full_wait() {
-    // Ana restarts with four seconds left in an eight-second delay (§6.7).
-    for (jump, expected) in [(0i64, 4u64), (-1_000_000, 8), (1_000, 0)] {
-        let fixture = Fixture::new().await;
-        let (database, waits) = fixture.open().await;
-        for _ in 0..4 {
-            let previous = database.retry_wait(JOIN).await.unwrap();
-            waits.fail(JOIN, previous.as_ref()).await.unwrap();
-        }
-        assert_eq!(database.retry_wait(JOIN).await.unwrap().unwrap().wait, Duration::from_secs(8));
-        fixture.advance(4);
-        database.close().await.unwrap();
-        // The device clock moved backward, not at all, or forward.
-        let now = fixture.clock.now();
-        fixture.clock.set(if jump < 0 {
-            now - Duration::from_secs(jump.unsigned_abs())
-        } else {
-            now + Duration::from_secs(jump as u64)
-        });
-        let (database, waits) = fixture.open().await;
-        let left = waits.next_due(|subject| *subject == JOIN).unwrap_or_default();
-        assert_eq!(left, Duration::from_secs(expected), "clock jump {jump}");
-        // Reopening keeps the exponent: the next failure waits sixteen seconds.
+/// Ana restarts with four seconds left in an eight-second delay, and her clock
+/// moved by `jump` seconds meanwhile (§6.7).
+async fn reopening_arms_the_remaining_wait(jump: i64, expected: u64) {
+    let fixture = Fixture::new().await;
+    let (database, waits) = fixture.open().await;
+    for _ in 0..4 {
         let previous = database.retry_wait(JOIN).await.unwrap();
-        assert_eq!(previous.unwrap().failures, 4);
         waits.fail(JOIN, previous.as_ref()).await.unwrap();
-        assert_eq!(database.retry_wait(JOIN).await.unwrap().unwrap().wait, Duration::from_secs(16));
-        database.close().await.unwrap();
     }
+    assert_eq!(database.retry_wait(JOIN).await.unwrap().unwrap().wait, Duration::from_secs(8));
+    fixture.advance(4);
+    database.close().await.unwrap();
+    // The device clock moved backward, not at all, or forward.
+    let now = fixture.clock.now();
+    fixture.clock.set(if jump < 0 {
+        now - Duration::from_secs(jump.unsigned_abs())
+    } else {
+        now + Duration::from_secs(jump as u64)
+    });
+    let (database, waits) = fixture.open().await;
+    let left = waits.next_due(|subject| *subject == JOIN).unwrap_or_default();
+    assert_eq!(left, Duration::from_secs(expected), "clock jump {jump}");
+    // Reopening keeps the exponent: the next failure waits sixteen seconds.
+    let previous = database.retry_wait(JOIN).await.unwrap();
+    assert_eq!(previous.unwrap().failures, 4);
+    waits.fail(JOIN, previous.as_ref()).await.unwrap();
+    assert_eq!(database.retry_wait(JOIN).await.unwrap().unwrap().wait, Duration::from_secs(16));
+    database.close().await.unwrap();
+}
+
+coven_foundation::test_cases! {
+    tokio::test;
+    reopening_arms_the_remaining_wait;
+    reopening_arms_the_remaining_wait_with_the_clock_unmoved(0i64, 4u64);
+    reopening_arms_the_full_wait_when_the_clock_moved_backward(-1_000_000, 8);
+    reopening_arms_no_wait_when_the_clock_moved_past_it(1_000, 0);
 }
 
 #[tokio::test]

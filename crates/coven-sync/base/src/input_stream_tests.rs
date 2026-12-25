@@ -1,5 +1,7 @@
 use super::*;
 use crate::object_input::tests::{store, Fixture};
+use coven_format::{sealed_snapshot::SnapshotObjectPrefix, sealed_write::WriteObjectPrefix};
+use coven_foundation::id_source::KeyId;
 use coven_storage::{
     test_utils::{BodyFailure, Faults, MemoryRequest, MemoryStorage},
     ObjectPath,
@@ -53,38 +55,41 @@ coven_foundation::test_cases! {
     frames_a_byte_over_the_buffer_share_one_response_and_bounded_received_buffers(65_537, 200_003);
 }
 
-#[tokio::test]
-async fn failed_transport_eof_cannot_be_recovered_from_a_complete_cached_body() {
-    for failure in
-        [BodyFailure::Interrupted(150_000), BodyFailure::Truncated(149_999), BodyFailure::ExtraByte]
+async fn a_failed_transport_eof_is_read_again(failure: BodyFailure) {
+    let storage = Arc::new(MemoryStorage::builder().build().unwrap());
+    let mut receiver = Fixture::new().await;
+    let path = ObjectPath::slot(store(), 1.try_into().unwrap());
+    let bytes = vec![7; 150_000];
+    storage.create(&path, &bytes).await.unwrap();
+    let object = storage.status(&path).await.unwrap().unwrap();
+    let mut faults = Faults::none();
+    faults.body_failures.insert(path.clone(), failure);
+    storage.set_faults(faults).await;
+    let retained =
+        if matches!(failure, BodyFailure::Truncated(_)) { 149_999 } else { 2 * BUFFER as u64 };
     {
-        let storage = Arc::new(MemoryStorage::builder().build().unwrap());
-        let mut receiver = Fixture::new().await;
-        let path = ObjectPath::slot(store(), 1.try_into().unwrap());
-        let bytes = vec![7; 150_000];
-        storage.create(&path, &bytes).await.unwrap();
-        let object = storage.status(&path).await.unwrap().unwrap();
-        let mut faults = Faults::none();
-        faults.body_failures.insert(path.clone(), failure);
-        storage.set_faults(faults).await;
-        let retained =
-            if matches!(failure, BodyFailure::Truncated(_)) { 149_999 } else { 2 * BUFFER as u64 };
-        {
-            let input = ObjectInput::observe(&receiver.db, &object).await.unwrap();
-            let result = input.stream(storage.as_ref()).await.drain().await;
-            assert!(matches!(result, Err(SyncError::Storage(_))));
-            assert!(!input.received().await.unwrap());
-            assert_eq!(receiver.db.input_budget().await.unwrap().retained, retained);
-        }
-        receiver.reopen().await;
-        storage.set_faults(Faults::none()).await;
-        let before = storage.reads().await.len();
         let input = ObjectInput::observe(&receiver.db, &object).await.unwrap();
-        assert_eq!(whole(&input, storage.as_ref()).await.unwrap(), bytes);
-        let reads = storage.reads().await;
-        assert_eq!(&reads[before..], &[(path, retained, 150_000 - retained)]);
-        assert!(input.received().await.unwrap());
+        let result = input.stream(storage.as_ref()).await.drain().await;
+        assert!(matches!(result, Err(SyncError::Storage(_))));
+        assert!(!input.received().await.unwrap());
+        assert_eq!(receiver.db.input_budget().await.unwrap().retained, retained);
     }
+    receiver.reopen().await;
+    storage.set_faults(Faults::none()).await;
+    let before = storage.reads().await.len();
+    let input = ObjectInput::observe(&receiver.db, &object).await.unwrap();
+    assert_eq!(whole(&input, storage.as_ref()).await.unwrap(), bytes);
+    let reads = storage.reads().await;
+    assert_eq!(&reads[before..], &[(path, retained, 150_000 - retained)]);
+    assert!(input.received().await.unwrap());
+}
+
+coven_foundation::test_cases! {
+    tokio::test;
+    a_failed_transport_eof_is_read_again;
+    an_interrupted_body_is_read_again_from_its_retained_bytes(BodyFailure::Interrupted(150_000));
+    a_truncated_body_is_read_again_from_its_retained_bytes(BodyFailure::Truncated(149_999));
+    a_body_with_an_extra_byte_is_read_again_from_its_retained_bytes(BodyFailure::ExtraByte);
 }
 
 #[tokio::test]
@@ -122,10 +127,9 @@ async fn failed_input_commit_preserves_neither_completion_nor_bytes() {
     assert_eq!(receiver.db.input_budget().await.unwrap().retained, 0);
 }
 
-#[tokio::test]
-async fn maximum_header_vectors_use_two_ranges_and_preserve_every_overread_byte() {
-    use coven_format::{sealed_snapshot::SnapshotObjectPrefix, sealed_write::WriteObjectPrefix};
-    use coven_foundation::id_source::KeyId;
+/// The longest write header that `header_end` reads: a store's largest header,
+/// its first chunk, and the roots of the most parts.
+fn maximum_write_header() -> Vec<u8> {
     let key = KeyId(uuid::Uuid::from_u128(1));
     let write = WriteObjectPrefix {
         format: coven_format::FormatVersion::CURRENT,
@@ -144,6 +148,12 @@ async fn maximum_header_vectors_use_two_ranges_and_preserve_every_overread_byte(
         0,
     );
     assert_eq!(header.len(), WriteObjectPrefix::MAX_HEADER_END);
+    header
+}
+
+/// The longest signed prefix a snapshot object starts with.
+fn maximum_snapshot_prefix() -> Vec<u8> {
+    let key = KeyId(uuid::Uuid::from_u128(1));
     let snapshot = SnapshotObjectPrefix {
         audience: coven_merge::Audience::Circle(coven_foundation::id_source::CircleId(
             uuid::Uuid::from_u128(2),
@@ -155,40 +165,55 @@ async fn maximum_header_vectors_use_two_ranges_and_preserve_every_overread_byte(
     let mut signed = snapshot.encode().unwrap();
     signed.extend([0; 64]);
     assert_eq!(signed.len(), SnapshotObjectPrefix::MAX_SIGNED_PREFIX);
-    type Boundary = fn(&[u8]) -> Result<usize, coven_format::Error>;
-    for (expected, maximum, boundary) in [
-        (header, WriteObjectPrefix::MAX_HEADER_END, WriteObjectPrefix::header_end as Boundary),
-        (
-            signed,
-            SnapshotObjectPrefix::MAX_SIGNED_PREFIX,
-            SnapshotObjectPrefix::signed_length as Boundary,
-        ),
-    ] {
-        let storage = Arc::new(MemoryStorage::builder().build().unwrap());
-        let receiver = Fixture::new().await;
-        let path = ObjectPath::slot(store(), 1.try_into().unwrap());
-        let mut bytes = expected.clone();
-        bytes.extend([7; 1000]);
-        storage.create(&path, &bytes).await.unwrap();
-        let object = storage.status(&path).await.unwrap().unwrap();
-        let input = ObjectInput::observe(&receiver.db, &object).await.unwrap();
-        let before = storage.reads().await.len();
-        assert_eq!(input.prefix(storage.as_ref(), maximum, boundary).await.unwrap(), expected);
-        let header_reads = storage.reads().await;
-        assert_eq!(header_reads.len() - before, 2);
-        assert_eq!(header_reads[before].1, 0);
-        assert_eq!(header_reads[before].2, 64);
-        let mut stream = input.stream(storage.as_ref()).await;
-        stream.drain().await.unwrap();
-        let reads = storage.reads().await;
-        let mut through = 0;
-        for (_, start, length) in &reads[before..] {
-            assert_eq!(*start, through);
-            through += length;
-        }
-        assert_eq!(through, object.size);
-        assert_eq!(reads.len() - header_reads.len(), 1);
+    signed
+}
+
+/// Reading `expected`, whose length `boundary` finds, takes two ranges, and
+/// the stream that follows reads each later byte once.
+async fn a_maximum_header_takes_two_ranges(
+    expected: Vec<u8>,
+    maximum: usize,
+    boundary: fn(&[u8]) -> Result<usize, coven_format::Error>,
+) {
+    let storage = Arc::new(MemoryStorage::builder().build().unwrap());
+    let receiver = Fixture::new().await;
+    let path = ObjectPath::slot(store(), 1.try_into().unwrap());
+    let mut bytes = expected.clone();
+    bytes.extend([7; 1000]);
+    storage.create(&path, &bytes).await.unwrap();
+    let object = storage.status(&path).await.unwrap().unwrap();
+    let input = ObjectInput::observe(&receiver.db, &object).await.unwrap();
+    let before = storage.reads().await.len();
+    assert_eq!(input.prefix(storage.as_ref(), maximum, boundary).await.unwrap(), expected);
+    let header_reads = storage.reads().await;
+    assert_eq!(header_reads.len() - before, 2);
+    assert_eq!(header_reads[before].1, 0);
+    assert_eq!(header_reads[before].2, 64);
+    let mut stream = input.stream(storage.as_ref()).await;
+    stream.drain().await.unwrap();
+    let reads = storage.reads().await;
+    let mut through = 0;
+    for (_, start, length) in &reads[before..] {
+        assert_eq!(*start, through);
+        through += length;
     }
+    assert_eq!(through, object.size);
+    assert_eq!(reads.len() - header_reads.len(), 1);
+}
+
+coven_foundation::test_cases! {
+    tokio::test;
+    a_maximum_header_takes_two_ranges;
+    a_maximum_write_header_uses_two_ranges_and_preserves_every_overread_byte(
+        maximum_write_header(),
+        WriteObjectPrefix::MAX_HEADER_END,
+        WriteObjectPrefix::header_end
+    );
+    a_maximum_snapshot_prefix_uses_two_ranges_and_preserves_every_overread_byte(
+        maximum_snapshot_prefix(),
+        SnapshotObjectPrefix::MAX_SIGNED_PREFIX,
+        SnapshotObjectPrefix::signed_length
+    );
 }
 
 #[tokio::test]

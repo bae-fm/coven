@@ -263,44 +263,46 @@ async fn an_authentication_failure_refuses_the_bytes_a_pin_downloads() {
 /// again, and since the second fetch disagrees, the read fails as a read and
 /// the pin records a failed read, not a refusal; the next read and pin get
 /// the stored bytes.
-#[tokio::test]
-async fn bytes_changed_on_the_way_are_fetched_again_not_refused() {
+async fn a_byte_changed_on_the_way_is_fetched_again(at: u64) {
     use coven_storage::test_utils::{Faults, Garble};
-    for at in [0, 200] {
-        let f = Fixture::new(Provenance::AppProvided).await;
-        let read = f.uploaded("read", vec![20; CHUNK]).await;
-        let pinned = f.uploaded("pinned", vec![21; CHUNK]).await;
-        let garble = |file: &FileRef| {
-            let garbled = [(f.path(file), Garble { at, reads: 1 })].into();
-            f.storage.set_faults(Faults { garbled_reads: garbled, ..Faults::none() })
-        };
-        let corrupted = |error: Option<&FileReadError>| {
-            matches!(error, Some(FileReadError::Storage(error))
+
+    let f = Fixture::new(Provenance::AppProvided).await;
+    let read = f.uploaded("read", vec![20; CHUNK]).await;
+    let pinned = f.uploaded("pinned", vec![21; CHUNK]).await;
+    let garble = |file: &FileRef| {
+        let garbled = [(f.path(file), Garble { at, reads: 1 })].into();
+        f.storage.set_faults(Faults { garbled_reads: garbled, ..Faults::none() })
+    };
+    let corrupted = |error: Option<&FileReadError>| {
+        matches!(error, Some(FileReadError::Storage(error))
                 if error.failure() == StorageFailure::Corrupted)
-        };
-        garble(&read).await;
-        let result = f.files.read_file(&read, &lease().await).await;
-        assert!(corrupted(result.as_ref().err()), "{result:?}");
-        assert!(file_records(&f).await.is_empty());
-        assert_eq!(f.files.read_file(&read, &lease().await).await.unwrap(), vec![20; CHUNK]);
-        garble(&pinned).await;
-        let result = f.files.pin(std::slice::from_ref(&pinned)).await;
-        assert!(corrupted(result.as_ref().err()), "{result:?}");
-        assert!(
-            matches!(
-                file_records(&f).await.as_slice(),
-                [coven_sync_base::PendingReason::Storage {
-                    failure: StorageFailure::Corrupted,
-                    ..
-                }]
-            ),
-            "{:?}",
-            file_records(&f).await
-        );
-        f.files.pin(std::slice::from_ref(&pinned)).await.unwrap();
-        assert!(file_records(&f).await.is_empty());
-        f.close().await;
-    }
+    };
+    garble(&read).await;
+    let result = f.files.read_file(&read, &lease().await).await;
+    assert!(corrupted(result.as_ref().err()), "{result:?}");
+    assert!(file_records(&f).await.is_empty());
+    assert_eq!(f.files.read_file(&read, &lease().await).await.unwrap(), vec![20; CHUNK]);
+    garble(&pinned).await;
+    let result = f.files.pin(std::slice::from_ref(&pinned)).await;
+    assert!(corrupted(result.as_ref().err()), "{result:?}");
+    assert!(
+        matches!(
+            file_records(&f).await.as_slice(),
+            [coven_sync_base::PendingReason::Storage { failure: StorageFailure::Corrupted, .. }]
+        ),
+        "{:?}",
+        file_records(&f).await
+    );
+    f.files.pin(std::slice::from_ref(&pinned)).await.unwrap();
+    assert!(file_records(&f).await.is_empty());
+    f.close().await;
+}
+
+coven_foundation::test_cases! {
+    tokio::test;
+    a_byte_changed_on_the_way_is_fetched_again;
+    a_header_changed_on_the_way_is_fetched_again_not_refused(0);
+    a_chunk_changed_on_the_way_is_fetched_again_not_refused(200);
 }
 
 /// `b` connected to `a`'s storage, with only explicit calls downloading.
@@ -356,35 +358,39 @@ mod retries;
 /// A file still uploading is on this device only, so pinning it is refused,
 /// as on every other device; stored, it pins, and reading it then needs no
 /// request (§17.8, E8).
-#[tokio::test]
-async fn a_queued_file_is_pinned_only_once_stored() {
-    for original in [false, true] {
-        let provenance = match original {
-            false => Provenance::AppProvided,
-            true => Provenance::UserProvided,
-        };
-        let f = Fixture::new(provenance).await;
-        let bytes = vec![81; CHUNK * 3];
-        let queued = match original {
-            false => f.attach("files", "kept", bytes.clone()).await,
-            true => f.original("kept", &bytes).await,
-        };
-        assert!(matches!(
-            f.files.pin(std::slice::from_ref(&queued)).await,
-            Err(FileReadError::DeviceOnly { file, .. }) if file == queued.id()
-        ));
-        let pinned = || f.database.files_pinned(vec![queued.id()]);
-        assert_eq!(pinned().await.unwrap(), [Some(false)]);
-        f.drain().await;
-        let kept = f.database.file_ref(queued.id()).await.unwrap();
-        f.files.pin(std::slice::from_ref(&kept)).await.unwrap();
-        assert_eq!(pinned().await.unwrap(), [Some(true)]);
-        assert_eq!(f.database.pin_progress(vec![kept.clone()]).await.unwrap().files_completed, 1);
-        let before = f.storage.request_count();
-        assert_eq!(f.files.read_file(&kept, &lease().await).await.unwrap(), bytes);
-        assert_eq!(f.storage.request_count(), before);
-        f.close().await;
-    }
+async fn a_file_is_pinned_only_once_stored(original: bool) {
+    let provenance = match original {
+        false => Provenance::AppProvided,
+        true => Provenance::UserProvided,
+    };
+    let f = Fixture::new(provenance).await;
+    let bytes = vec![81; CHUNK * 3];
+    let queued = match original {
+        false => f.attach("files", "kept", bytes.clone()).await,
+        true => f.original("kept", &bytes).await,
+    };
+    assert!(matches!(
+        f.files.pin(std::slice::from_ref(&queued)).await,
+        Err(FileReadError::DeviceOnly { file, .. }) if file == queued.id()
+    ));
+    let pinned = || f.database.files_pinned(vec![queued.id()]);
+    assert_eq!(pinned().await.unwrap(), [Some(false)]);
+    f.drain().await;
+    let kept = f.database.file_ref(queued.id()).await.unwrap();
+    f.files.pin(std::slice::from_ref(&kept)).await.unwrap();
+    assert_eq!(pinned().await.unwrap(), [Some(true)]);
+    assert_eq!(f.database.pin_progress(vec![kept.clone()]).await.unwrap().files_completed, 1);
+    let before = f.storage.request_count();
+    assert_eq!(f.files.read_file(&kept, &lease().await).await.unwrap(), bytes);
+    assert_eq!(f.storage.request_count(), before);
+    f.close().await;
+}
+
+coven_foundation::test_cases! {
+    tokio::test;
+    a_file_is_pinned_only_once_stored;
+    a_queued_app_file_is_pinned_only_once_stored(false);
+    a_queued_user_file_is_pinned_only_once_stored(true);
 }
 
 /// Pin progress is a query over committed, verified cache coverage: bytes a

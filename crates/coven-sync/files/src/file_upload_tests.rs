@@ -22,110 +22,128 @@ pub(super) fn unwatched(
         .meter()
 }
 
-#[tokio::test]
-async fn same_size_edits_with_restored_mtime_send_no_changed_chunks() {
-    for provenance in [Provenance::UserProvided, Provenance::AppProvided] {
-        // A resumed part begins inside chunk zero. Even a change in the part
-        // already sent must prevent re-encrypting that chunk with its old nonce.
-        for resume in [None, Some(false), Some(true)] {
-            let mut f = Fixture::new(provenance.clone()).await;
-            let bytes = vec![41; CHUNK * 2];
-            let file = match provenance {
-                Provenance::UserProvided => f.original("changed-during-upload", &bytes).await,
-                Provenance::AppProvided => {
-                    f.attach("files", "changed-during-upload", bytes.clone()).await
-                }
-            };
-            let owned = f.directory.area_path(coven_foundation::files::FileArea::AppProvided);
-            // Each staging's folder, with the copies in it.
-            let paths = std::fs::read_dir(&owned)
-                .unwrap()
-                .flat_map(|folder| std::fs::read_dir(folder.unwrap().path()).unwrap())
-                .map(|p| p.unwrap().path())
-                .collect::<Vec<_>>();
-            let path = match provenance {
-                Provenance::UserProvided => {
-                    assert!(paths.is_empty());
-                    f.root.path().join("changed-during-upload")
-                }
-                Provenance::AppProvided => {
-                    assert_eq!(paths.len(), 1);
-                    paths[0].clone()
-                }
-            };
-
-            if resume.is_some() {
-                f.storage.set_faults(Faults { lose_part_reply: true, ..Faults::none() }).await;
-                let guard = f.files.inner.drain.lock().await;
-                f.files.inner.set_paused(false);
-                let item = f.files.inner.database.uploads().await.unwrap().remove(0);
-                assert!(matches!(
-                    f.files.inner.upload(&item, unwatched(&f, &item)).await,
-                    Err(TransferError::File(FileReadError::Storage(_)))
-                ));
-                f.files.inner.set_paused(true);
-                drop(guard);
-                let item = f.files.inner.database.uploads().await.unwrap().remove(0);
-                let mut session =
-                    UploadSession::decode(item.session.as_ref().unwrap().as_bytes()).unwrap();
-                f.storage.resume_upload(&mut session).await.unwrap();
-                assert_eq!(session.confirmed_bytes(), CHUNK as u64);
-                f.reopen().await;
-            }
-            let modified = std::fs::metadata(&path).unwrap().modified().unwrap();
-            f.storage
-                .set_faults(Faults { expire_uploads: resume == Some(true), ..Faults::none() })
-                .await;
-            let before = f.storage.transferred().await.0;
-            let before_requests = f.storage.request_count();
-            let guard = f.files.inner.drain.lock().await;
-            f.files.inner.set_paused(false);
-            let item = f.files.inner.database.uploads().await.unwrap().remove(0);
-            let (started, starting) = tokio::sync::oneshot::channel();
-            let (resume_request, held) = tokio::sync::oneshot::channel();
-            f.storage.hold_next_request(started, held).await;
-            let mut upload = Box::pin(f.files.inner.upload(&item, unwatched(&f, &item)));
-            tokio::select! {
-                result = &mut upload => panic!("upload ended before its first request: {result:?}"),
-                result = tokio::time::timeout(HANG_GUARD, starting) => result.unwrap().unwrap(),
-            }
-            let mut changed = bytes.clone();
-            changed[0] = 42;
-            std::fs::write(&path, changed).unwrap();
-            std::fs::OpenOptions::new()
-                .write(true)
-                .open(&path)
-                .unwrap()
-                .set_times(std::fs::FileTimes::new().set_modified(modified))
-                .unwrap();
-            resume_request.send(()).unwrap();
-            let result = upload.await;
-            f.files.inner.set_paused(true);
-            drop(guard);
-            match provenance {
-                Provenance::UserProvided => assert!(
-                    matches!(
-                        result,
-                        Err(TransferError::File(FileReadError::UserFileChanged { .. }))
-                    ),
-                    "{result:?}"
-                ),
-                Provenance::AppProvided => assert!(
-                    matches!(result, Err(TransferError::File(FileReadError::Integrity { .. }))),
-                    "{result:?}"
-                ),
-            }
-            assert_eq!(f.storage.transferred().await.0, before);
-            // Only begin/resume (and an expired session's restart) contacted storage.
-            assert_eq!(
-                f.storage.request_count() - before_requests,
-                if resume == Some(true) { 2 } else { 1 }
-            );
-            assert_eq!(std::fs::read_dir(&owned).unwrap().count(), paths.len());
-            assert_eq!(f.database.file_ref(file.id()).await.unwrap(), file);
-            f.close().await;
+/// `resume` says whether a part was sent before the edit, and then whether its
+/// session expired. A resumed part begins inside chunk zero. Even a change in
+/// the part already sent must prevent re-encrypting that chunk with its old
+/// nonce.
+async fn a_same_size_edit_with_restored_mtime_sends_no_changed_chunk(
+    provenance: Provenance,
+    resume: Option<bool>,
+) {
+    let mut f = Fixture::new(provenance.clone()).await;
+    let bytes = vec![41; CHUNK * 2];
+    let file = match provenance {
+        Provenance::UserProvided => f.original("changed-during-upload", &bytes).await,
+        Provenance::AppProvided => f.attach("files", "changed-during-upload", bytes.clone()).await,
+    };
+    let owned = f.directory.area_path(coven_foundation::files::FileArea::AppProvided);
+    // Each staging's folder, with the copies in it.
+    let paths = std::fs::read_dir(&owned)
+        .unwrap()
+        .flat_map(|folder| std::fs::read_dir(folder.unwrap().path()).unwrap())
+        .map(|p| p.unwrap().path())
+        .collect::<Vec<_>>();
+    let path = match provenance {
+        Provenance::UserProvided => {
+            assert!(paths.is_empty());
+            f.root.path().join("changed-during-upload")
         }
+        Provenance::AppProvided => {
+            assert_eq!(paths.len(), 1);
+            paths[0].clone()
+        }
+    };
+
+    if resume.is_some() {
+        f.storage.set_faults(Faults { lose_part_reply: true, ..Faults::none() }).await;
+        let guard = f.files.inner.drain.lock().await;
+        f.files.inner.set_paused(false);
+        let item = f.files.inner.database.uploads().await.unwrap().remove(0);
+        assert!(matches!(
+            f.files.inner.upload(&item, unwatched(&f, &item)).await,
+            Err(TransferError::File(FileReadError::Storage(_)))
+        ));
+        f.files.inner.set_paused(true);
+        drop(guard);
+        let item = f.files.inner.database.uploads().await.unwrap().remove(0);
+        let mut session = UploadSession::decode(item.session.as_ref().unwrap().as_bytes()).unwrap();
+        f.storage.resume_upload(&mut session).await.unwrap();
+        assert_eq!(session.confirmed_bytes(), CHUNK as u64);
+        f.reopen().await;
     }
+    let modified = std::fs::metadata(&path).unwrap().modified().unwrap();
+    f.storage.set_faults(Faults { expire_uploads: resume == Some(true), ..Faults::none() }).await;
+    let before = f.storage.transferred().await.0;
+    let before_requests = f.storage.request_count();
+    let guard = f.files.inner.drain.lock().await;
+    f.files.inner.set_paused(false);
+    let item = f.files.inner.database.uploads().await.unwrap().remove(0);
+    let (started, starting) = tokio::sync::oneshot::channel();
+    let (resume_request, held) = tokio::sync::oneshot::channel();
+    f.storage.hold_next_request(started, held).await;
+    let mut upload = Box::pin(f.files.inner.upload(&item, unwatched(&f, &item)));
+    tokio::select! {
+        result = &mut upload => panic!("upload ended before its first request: {result:?}"),
+        result = tokio::time::timeout(HANG_GUARD, starting) => result.unwrap().unwrap(),
+    }
+    let mut changed = bytes.clone();
+    changed[0] = 42;
+    std::fs::write(&path, changed).unwrap();
+    std::fs::OpenOptions::new()
+        .write(true)
+        .open(&path)
+        .unwrap()
+        .set_times(std::fs::FileTimes::new().set_modified(modified))
+        .unwrap();
+    resume_request.send(()).unwrap();
+    let result = upload.await;
+    f.files.inner.set_paused(true);
+    drop(guard);
+    match provenance {
+        Provenance::UserProvided => assert!(
+            matches!(result, Err(TransferError::File(FileReadError::UserFileChanged { .. }))),
+            "{result:?}"
+        ),
+        Provenance::AppProvided => assert!(
+            matches!(result, Err(TransferError::File(FileReadError::Integrity { .. }))),
+            "{result:?}"
+        ),
+    }
+    assert_eq!(f.storage.transferred().await.0, before);
+    // Only begin/resume (and an expired session's restart) contacted storage.
+    assert_eq!(
+        f.storage.request_count() - before_requests,
+        if resume == Some(true) { 2 } else { 1 }
+    );
+    assert_eq!(std::fs::read_dir(&owned).unwrap().count(), paths.len());
+    assert_eq!(f.database.file_ref(file.id()).await.unwrap(), file);
+    f.close().await;
+}
+
+coven_foundation::test_cases! {
+    tokio::test;
+    a_same_size_edit_with_restored_mtime_sends_no_changed_chunk;
+    an_edit_before_a_user_files_upload_starts_sends_no_changed_chunk(
+        Provenance::UserProvided,
+        None
+    );
+    an_edit_before_a_user_files_upload_resumes_sends_no_changed_chunk(
+        Provenance::UserProvided,
+        Some(false)
+    );
+    an_edit_before_a_user_files_expired_upload_restarts_sends_no_changed_chunk(
+        Provenance::UserProvided,
+        Some(true)
+    );
+    an_edit_before_an_app_files_upload_starts_sends_no_changed_chunk(Provenance::AppProvided, None);
+    an_edit_before_an_app_files_upload_resumes_sends_no_changed_chunk(
+        Provenance::AppProvided,
+        Some(false)
+    );
+    an_edit_before_an_app_files_expired_upload_restarts_sends_no_changed_chunk(
+        Provenance::AppProvided,
+        Some(true)
+    );
 }
 
 /// An original unchanged since its import moves to the cloud: its upload
@@ -272,51 +290,55 @@ async fn a_reopened_upload_refuses_a_changed_original_without_a_copy() {
     f.close().await;
 }
 
-#[tokio::test]
-async fn recorded_sessions_continue_or_restart_with_the_same_encrypted_bytes() {
-    for expire in [false, true] {
-        let mut f = Fixture::new(Provenance::AppProvided).await;
-        let file = f.attach("files", "recording", vec![94; CHUNK * 5 + 18]).await;
+async fn a_recorded_session_sends_the_same_encrypted_bytes(expire: bool) {
+    let mut f = Fixture::new(Provenance::AppProvided).await;
+    let file = f.attach("files", "recording", vec![94; CHUNK * 5 + 18]).await;
 
-        let item = f.files.inner.database.uploads().await.unwrap().remove(0);
-        f.storage.set_faults(Faults { lose_part_reply: true, ..Faults::none() }).await;
-        // Hold the drain lock so the commit-driven worker cannot consume this
-        // item, or reset the pause it reads from the database meanwhile.
-        let guard = f.files.inner.drain.lock().await;
-        f.files.inner.set_paused(false);
-        assert!(matches!(
-            f.files.inner.upload(&item, unwatched(&f, &item)).await,
-            Err(TransferError::File(FileReadError::Storage(_)))
-        ));
-        f.files.inner.set_paused(true);
-        drop(guard);
-        let item = f.files.inner.database.uploads().await.unwrap().remove(0);
-        let session = UploadSession::decode(item.session.as_ref().unwrap().as_bytes()).unwrap();
-        assert_eq!(session.confirmed_bytes(), 0);
-        let coven_format::file_reference::FileReference { object, key, .. } =
-            item.location.reference().unwrap();
-        let expected_size = 11 + (CHUNK * 5 + 18) as u64 + 6 * 16;
-        f.reopen().await;
-        f.storage.set_faults(Faults { expire_uploads: expire, ..Faults::none() }).await;
-        let before = f.storage.transferred().await.0;
-        f.drain().await;
-        let after = f.storage.transferred().await.0;
-        assert_eq!(after - before, expected_size - if expire { 0 } else { CHUNK as u64 });
-        let uploaded = f.database.file_ref(file.id()).await.unwrap();
-        // The stored file is at the location its upload fixed, under its key.
-        let location = super::stored(&uploaded);
-        assert_eq!(location, &item.location);
-        let reference = location.reference().unwrap();
-        assert_eq!(reference.object, object);
-        assert_eq!(reference.key.to_secret_bytes().as_bytes(), key.to_secret_bytes().as_bytes());
-        let encrypted = f.storage.read(&location.path(f.directory.id())).await.unwrap();
-        assert_eq!(encrypted.len() as u64, expected_size);
-        assert_eq!(
-            f.files.read_file(&uploaded, &FileLease::for_test().await).await.unwrap(),
-            vec![94; CHUNK * 5 + 18]
-        );
-        f.close().await;
-    }
+    let item = f.files.inner.database.uploads().await.unwrap().remove(0);
+    f.storage.set_faults(Faults { lose_part_reply: true, ..Faults::none() }).await;
+    // Hold the drain lock so the commit-driven worker cannot consume this
+    // item, or reset the pause it reads from the database meanwhile.
+    let guard = f.files.inner.drain.lock().await;
+    f.files.inner.set_paused(false);
+    assert!(matches!(
+        f.files.inner.upload(&item, unwatched(&f, &item)).await,
+        Err(TransferError::File(FileReadError::Storage(_)))
+    ));
+    f.files.inner.set_paused(true);
+    drop(guard);
+    let item = f.files.inner.database.uploads().await.unwrap().remove(0);
+    let session = UploadSession::decode(item.session.as_ref().unwrap().as_bytes()).unwrap();
+    assert_eq!(session.confirmed_bytes(), 0);
+    let coven_format::file_reference::FileReference { object, key, .. } =
+        item.location.reference().unwrap();
+    let expected_size = 11 + (CHUNK * 5 + 18) as u64 + 6 * 16;
+    f.reopen().await;
+    f.storage.set_faults(Faults { expire_uploads: expire, ..Faults::none() }).await;
+    let before = f.storage.transferred().await.0;
+    f.drain().await;
+    let after = f.storage.transferred().await.0;
+    assert_eq!(after - before, expected_size - if expire { 0 } else { CHUNK as u64 });
+    let uploaded = f.database.file_ref(file.id()).await.unwrap();
+    // The stored file is at the location its upload fixed, under its key.
+    let location = super::stored(&uploaded);
+    assert_eq!(location, &item.location);
+    let reference = location.reference().unwrap();
+    assert_eq!(reference.object, object);
+    assert_eq!(reference.key.to_secret_bytes().as_bytes(), key.to_secret_bytes().as_bytes());
+    let encrypted = f.storage.read(&location.path(f.directory.id())).await.unwrap();
+    assert_eq!(encrypted.len() as u64, expected_size);
+    assert_eq!(
+        f.files.read_file(&uploaded, &FileLease::for_test().await).await.unwrap(),
+        vec![94; CHUNK * 5 + 18]
+    );
+    f.close().await;
+}
+
+coven_foundation::test_cases! {
+    tokio::test;
+    a_recorded_session_sends_the_same_encrypted_bytes;
+    a_recorded_session_continues_with_the_same_encrypted_bytes(false);
+    an_expired_session_restarts_with_the_same_encrypted_bytes(true);
 }
 
 #[tokio::test]
@@ -388,61 +410,65 @@ pub(super) async fn retargeted_upload(f: &Fixture) -> (FileLocation, FileRef) {
 /// The row is retargeted, then deleted, before any attempt starts: each
 /// write deletes the record nothing references any more, and the worker
 /// retires both uploads without sending a byte (§17.2, §17.9).
-#[tokio::test]
-async fn uploads_no_file_waits_for_are_retired_unsent() {
-    for provenance in [Provenance::AppProvided, Provenance::UserProvided] {
-        let f = Fixture::new(provenance.clone()).await;
-        let old = match provenance {
-            Provenance::AppProvided => f.attach("files", "old", vec![36; CHUNK + 3]).await,
-            Provenance::UserProvided => f.original("old", &vec![36; CHUNK + 3]).await,
-        };
-        let mut locations = vec![f.location(&old).await];
-        let new = match provenance {
-            Provenance::AppProvided => f.attach("files", "old", vec![37; 5]).await,
-            Provenance::UserProvided => {
-                let path = f.root.path().join("new");
-                std::fs::write(&path, [37; 5]).unwrap();
-                let prepared =
-                    coven_database::prepare_user_file(&path, &FileLease::for_test().await, |_| {})
-                        .await
-                        .unwrap();
-                let file = f
-                    .database
-                    .write_as::<_, _, coven_database::DbError>(move |sql| {
-                        let file =
-                            sql.put_user_file("files", prepared, coven_database::Place::Cloud)?;
-                        sql.execute("UPDATE files SET file=?1 WHERE id='old'", [file])?;
-                        Ok(file)
-                    })
+async fn an_upload_no_file_waits_for_is_retired_unsent(provenance: Provenance) {
+    let f = Fixture::new(provenance.clone()).await;
+    let old = match provenance {
+        Provenance::AppProvided => f.attach("files", "old", vec![36; CHUNK + 3]).await,
+        Provenance::UserProvided => f.original("old", &vec![36; CHUNK + 3]).await,
+    };
+    let mut locations = vec![f.location(&old).await];
+    let new = match provenance {
+        Provenance::AppProvided => f.attach("files", "old", vec![37; 5]).await,
+        Provenance::UserProvided => {
+            let path = f.root.path().join("new");
+            std::fs::write(&path, [37; 5]).unwrap();
+            let prepared =
+                coven_database::prepare_user_file(&path, &FileLease::for_test().await, |_| {})
                     .await
                     .unwrap();
-                f.database.file_ref(file).await.unwrap()
-            }
-        };
-        locations.push(f.location(&new).await);
-        f.database
-            .write(|sql| {
-                sql.execute("DELETE FROM files", [])?;
-                Ok(())
-            })
-            .await
-            .unwrap();
-        for file in [&old, &new] {
-            assert!(matches!(
-                f.database.file_ref(file.id()).await,
-                Err(coven_database::DbError::FileAbsent { .. })
-            ));
+            let file = f
+                .database
+                .write_as::<_, _, coven_database::DbError>(move |sql| {
+                    let file =
+                        sql.put_user_file("files", prepared, coven_database::Place::Cloud)?;
+                    sql.execute("UPDATE files SET file=?1 WHERE id='old'", [file])?;
+                    Ok(file)
+                })
+                .await
+                .unwrap();
+            f.database.file_ref(file).await.unwrap()
         }
-        let requests = f.storage.request_count();
-        f.drain().await;
-        assert_eq!(f.storage.request_count(), requests);
-        assert!(f.files.inner.database.all_uploads().await.unwrap().is_empty());
-        for location in &locations {
-            let path = location.path(f.directory.id());
-            assert!(f.storage.status(&path).await.unwrap().is_none());
-        }
-        f.close().await;
+    };
+    locations.push(f.location(&new).await);
+    f.database
+        .write(|sql| {
+            sql.execute("DELETE FROM files", [])?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    for file in [&old, &new] {
+        assert!(matches!(
+            f.database.file_ref(file.id()).await,
+            Err(coven_database::DbError::FileAbsent { .. })
+        ));
     }
+    let requests = f.storage.request_count();
+    f.drain().await;
+    assert_eq!(f.storage.request_count(), requests);
+    assert!(f.files.inner.database.all_uploads().await.unwrap().is_empty());
+    for location in &locations {
+        let path = location.path(f.directory.id());
+        assert!(f.storage.status(&path).await.unwrap().is_none());
+    }
+    f.close().await;
+}
+
+coven_foundation::test_cases! {
+    tokio::test;
+    an_upload_no_file_waits_for_is_retired_unsent;
+    an_app_files_upload_no_file_waits_for_is_retired_unsent(Provenance::AppProvided);
+    a_user_files_upload_no_file_waits_for_is_retired_unsent(Provenance::UserProvided);
 }
 
 #[tokio::test]

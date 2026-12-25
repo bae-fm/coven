@@ -36,23 +36,24 @@ async fn delete_song(f: &Fixture) {
 /// worker's next run, once the failed part's wait has passed, aborts the
 /// session and then retires the upload, on every provider: retiring it
 /// alone would leave the parts at the provider for good (§17.9).
-#[tokio::test]
-async fn retiring_an_upload_aborts_its_session_first() {
-    for provider in [
-        CloudProvider::S3,
-        CloudProvider::Dropbox,
-        CloudProvider::OneDrive,
-        CloudProvider::CloudKit,
-    ] {
-        let clock = Arc::new(FixedClock::new(SystemTime::UNIX_EPOCH + Duration::from_secs(1000)));
-        let (f, _) = left_in_parts(provider, &clock).await;
-        delete_song(&f).await;
-        clock.set(clock.now() + Duration::from_secs(60));
-        f.files.inner.drain_uploads().await.unwrap();
-        assert!(f.storage.unfinished_uploads().await.is_empty(), "{provider:?}");
-        assert!(f.files.inner.database.all_uploads().await.unwrap().is_empty(), "{provider:?}");
-        f.close().await;
-    }
+async fn retiring_aborts_the_session_first(provider: CloudProvider) {
+    let clock = Arc::new(FixedClock::new(SystemTime::UNIX_EPOCH + Duration::from_secs(1000)));
+    let (f, _) = left_in_parts(provider, &clock).await;
+    delete_song(&f).await;
+    clock.set(clock.now() + Duration::from_secs(60));
+    f.files.inner.drain_uploads().await.unwrap();
+    assert!(f.storage.unfinished_uploads().await.is_empty(), "{provider:?}");
+    assert!(f.files.inner.database.all_uploads().await.unwrap().is_empty(), "{provider:?}");
+    f.close().await;
+}
+
+coven_foundation::test_cases! {
+    tokio::test;
+    retiring_aborts_the_session_first;
+    retiring_an_s3_upload_aborts_its_session_first(CloudProvider::S3);
+    retiring_a_dropbox_upload_aborts_its_session_first(CloudProvider::Dropbox);
+    retiring_a_onedrive_upload_aborts_its_session_first(CloudProvider::OneDrive);
+    retiring_a_cloudkit_upload_aborts_its_session_first(CloudProvider::CloudKit);
 }
 
 /// The abort fails. The upload stays queued, its session still recorded,
@@ -159,59 +160,65 @@ async fn without_storage_only_an_upload_with_no_session_retires() {
 /// record names. The upload's next attempt aborts every session at the plan's
 /// place before starting another, and so does the abort of an upload no file
 /// waits for any more (§17.9, Appendix E.10).
-#[tokio::test]
-async fn a_session_no_record_names_is_ended_by_the_next_pass() {
-    for (cut, deleted) in [("reply", false), ("stop", false), ("reply", true), ("stop", true)] {
-        let clock = Arc::new(FixedClock::new(SystemTime::UNIX_EPOCH + Duration::from_secs(1000)));
-        let mut f = Fixture::with_provider(
-            Provenance::AppProvided,
-            clock.clone(),
-            CHUNK as u64,
-            CloudProvider::S3,
-        )
-        .await;
+async fn a_session_no_record_names_is_ended(cut: &str, deleted: bool) {
+    let clock = Arc::new(FixedClock::new(SystemTime::UNIX_EPOCH + Duration::from_secs(1000)));
+    let mut f = Fixture::with_provider(
+        Provenance::AppProvided,
+        clock.clone(),
+        CHUNK as u64,
+        CloudProvider::S3,
+    )
+    .await;
+    f.files.stop_background_for_counts().await;
+    f.set_uploads_paused(false).await;
+    let song = f.attach("files", "song", vec![7; CHUNK * 3]).await;
+    f.connect_as(f.location(&song).await.uploader()).await;
+    if cut == "reply" {
+        f.storage.set_faults(Faults { lose_initiation_reply: true, ..Faults::none() }).await;
+        f.files.inner.drain_uploads().await.unwrap();
+    } else {
+        f.storage.gate_parts(Arc::new(tokio::sync::Semaphore::new(0))).await;
+        let mut requests = f.storage.subscribe_requests();
+        let inner = f.files.inner.clone();
+        let task = tokio::spawn(async move { inner.drain_uploads().await });
+        tokio::time::timeout(coven_foundation::clock::HANG_GUARD, async {
+            while f.storage.unfinished_uploads().await.is_empty() {
+                requests.changed().await.unwrap();
+            }
+        })
+        .await
+        .expect("the first part starts the session");
+        task.abort();
+        assert!(task.await.unwrap_err().is_cancelled());
+        f.reopen().await;
         f.files.stop_background_for_counts().await;
         f.set_uploads_paused(false).await;
-        let song = f.attach("files", "song", vec![7; CHUNK * 3]).await;
-        f.connect_as(f.location(&song).await.uploader()).await;
-        if cut == "reply" {
-            f.storage.set_faults(Faults { lose_initiation_reply: true, ..Faults::none() }).await;
-            f.files.inner.drain_uploads().await.unwrap();
-        } else {
-            f.storage.gate_parts(Arc::new(tokio::sync::Semaphore::new(0))).await;
-            let mut requests = f.storage.subscribe_requests();
-            let inner = f.files.inner.clone();
-            let task = tokio::spawn(async move { inner.drain_uploads().await });
-            tokio::time::timeout(coven_foundation::clock::HANG_GUARD, async {
-                while f.storage.unfinished_uploads().await.is_empty() {
-                    requests.changed().await.unwrap();
-                }
-            })
-            .await
-            .expect("the first part starts the session");
-            task.abort();
-            assert!(task.await.unwrap_err().is_cancelled());
-            f.reopen().await;
-            f.files.stop_background_for_counts().await;
-            f.set_uploads_paused(false).await;
-            let open = tokio::sync::Semaphore::MAX_PERMITS;
-            f.storage.gate_parts(Arc::new(tokio::sync::Semaphore::new(open))).await;
-        }
-        let what = format!("{cut}, deleted: {deleted}");
-        assert!(f.upload_of(&song).await.unwrap().session.is_some(), "{what}");
-        assert_eq!(f.storage.unfinished_uploads().await.len(), 1, "{what}");
-        if deleted {
-            delete_song(&f).await;
-        }
-        clock.set(clock.now() + Duration::from_secs(600));
-        tokio::time::timeout(coven_foundation::clock::HANG_GUARD, f.files.inner.drain_uploads())
-            .await
-            .expect("the run ends")
-            .unwrap();
-        assert!(f.storage.unfinished_uploads().await.is_empty(), "{what}");
-        assert!(f.files.inner.database.all_uploads().await.unwrap().is_empty(), "{what}");
-        f.close().await;
+        let open = tokio::sync::Semaphore::MAX_PERMITS;
+        f.storage.gate_parts(Arc::new(tokio::sync::Semaphore::new(open))).await;
     }
+    let what = format!("{cut}, deleted: {deleted}");
+    assert!(f.upload_of(&song).await.unwrap().session.is_some(), "{what}");
+    assert_eq!(f.storage.unfinished_uploads().await.len(), 1, "{what}");
+    if deleted {
+        delete_song(&f).await;
+    }
+    clock.set(clock.now() + Duration::from_secs(600));
+    tokio::time::timeout(coven_foundation::clock::HANG_GUARD, f.files.inner.drain_uploads())
+        .await
+        .expect("the run ends")
+        .unwrap();
+    assert!(f.storage.unfinished_uploads().await.is_empty(), "{what}");
+    assert!(f.files.inner.database.all_uploads().await.unwrap().is_empty(), "{what}");
+    f.close().await;
+}
+
+coven_foundation::test_cases! {
+    tokio::test;
+    a_session_no_record_names_is_ended;
+    the_next_attempt_ends_a_session_whose_reply_was_lost("reply", false);
+    the_next_attempt_ends_a_session_left_by_a_stop("stop", false);
+    retiring_ends_a_session_whose_reply_was_lost("reply", true);
+    retiring_ends_a_session_left_by_a_stop("stop", true);
 }
 
 /// The upload worker's provider sessions against the storage model's

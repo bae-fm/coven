@@ -18,6 +18,15 @@ use std::{
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
+fn now() -> SystemTime {
+    UNIX_EPOCH + Duration::from_secs(1_790_000_000)
+}
+
+/// A clock ahead of `now` by more than the grace period.
+fn past_grace() -> SystemTime {
+    now() + coven_sync_base::GRACE + Duration::from_secs(1)
+}
+
 /// A group on Dropbox whose provider reads `provider`'s time and whose own
 /// clock reads `deleting`.
 fn clocks(provider: SystemTime, deleting: SystemTime) -> Group {
@@ -155,37 +164,28 @@ async fn approved_with_retention(
     LeanCase::new(input, serde_json::json!(format!("{outcome:?}")))
 }
 
-#[tokio::test]
-async fn provider_time_in_1970_does_not_decline_an_approved_joiner() {
-    let now = UNIX_EPOCH + Duration::from_secs(1_790_000_000);
-    for deleted_copy in [false, true] {
-        approved_with_retention(UNIX_EPOCH, now, deleted_copy).await;
-    }
-}
-
-#[tokio::test]
-async fn a_fast_deleting_clock_does_not_decline_an_approved_joiner() {
-    let now = UNIX_EPOCH + Duration::from_secs(1_790_000_000);
-    let fast = now + coven_sync_base::GRACE + Duration::from_secs(1);
-    for deleted_copy in [false, true] {
-        approved_with_retention(now, fast, deleted_copy).await;
-    }
+coven_foundation::test_cases! {
+    tokio::test;
+    approved_with_retention;
+    provider_time_in_1970_does_not_decline_a_joiner_whose_copies_stay(UNIX_EPOCH, now(), false);
+    provider_time_in_1970_does_not_decline_a_joiner_whose_copies_are_deleted(UNIX_EPOCH, now(), true);
+    a_fast_deleting_clock_does_not_decline_a_joiner_whose_copies_stay(now(), past_grace(), false);
+    a_fast_deleting_clock_does_not_decline_a_joiner_whose_copies_are_deleted(now(), past_grace(), true);
 }
 
 #[tokio::test]
 #[ignore = "requires COVEN_SEQUENCE_LEAN; lean_differential_test builds sequenceRunner"]
 async fn join_scan_retention_matches_lean() {
-    let now = UNIX_EPOCH + Duration::from_secs(1_790_000_000);
     let mut cases = Vec::new();
     for deleted_copy in [false, true] {
-        cases.push(approved_with_retention(UNIX_EPOCH, now, deleted_copy).await);
+        cases.push(approved_with_retention(UNIX_EPOCH, now(), deleted_copy).await);
     }
     cases.push(declined_with_retention().await);
     assert_lean_agrees(cases);
 }
 
 async fn declined_with_retention() -> LeanCase {
-    let group = clocks(UNIX_EPOCH, UNIX_EPOCH + Duration::from_secs(1_790_000_000));
+    let group = clocks(UNIX_EPOCH, now());
     let (ana, mut carol) = waiting(&group).await;
     let scanned = carol.device.scanned().await;
     retained_prefix(&group, &ana).await;
@@ -235,37 +235,31 @@ async fn losing_access(
     LeanCase::new(input, serde_json::json!(format!("{outcome:?}")))
 }
 
-#[tokio::test]
-async fn a_check_that_cannot_read_the_request_marker_or_slots_declines() {
-    use coven_storage::StorageFailure::{ContainerNotFound, PermissionDenied};
-    let now = UNIX_EPOCH + Duration::from_secs(1_790_000_000);
-    losing_access(
-        &clocks(UNIX_EPOCH, now),
+coven_foundation::test_cases! {
+    tokio::test;
+    losing_access;
+    a_check_that_cannot_read_the_request_declines(
+        &clocks(UNIX_EPOCH, now()),
         |_, _, carol| carol.request.path().clone(),
-        PermissionDenied,
-    )
-    .await;
-    let group = clocks(UNIX_EPOCH, now);
-    losing_access(
-        &group,
+        StorageFailure::PermissionDenied
+    );
+    a_check_that_cannot_read_the_approvers_marker_declines(
+        &clocks(UNIX_EPOCH, now()),
         |group, _, carol| ObjectPath::device_gone(group.store, carol.request.approver()),
-        ContainerNotFound,
-    )
-    .await;
-    let group = clocks(UNIX_EPOCH, now);
-    losing_access(
-        &group,
+        StorageFailure::ContainerNotFound
+    );
+    a_check_that_cannot_read_the_slots_declines(
+        &clocks(UNIX_EPOCH, now()),
         |group, scanned, _| ObjectPath::slot(group.store, scanned.into()),
-        PermissionDenied,
-    )
-    .await;
+        StorageFailure::PermissionDenied
+    );
 }
 
 #[tokio::test]
 #[ignore = "requires COVEN_SEQUENCE_LEAN; lean_differential_test builds sequenceRunner"]
 async fn join_scan_lost_access_matches_lean() {
     let case = losing_access(
-        &clocks(UNIX_EPOCH, UNIX_EPOCH + Duration::from_secs(1_790_000_000)),
+        &clocks(UNIX_EPOCH, now()),
         |_, _, carol| carol.request.path().clone(),
         StorageFailure::PermissionDenied,
     )
@@ -280,7 +274,7 @@ async fn a_real_decline_still_reports_declined_after_retention() {
 
 #[tokio::test]
 async fn retention_between_the_miss_and_floor_read_cannot_end_an_approved_join() {
-    let group = clocks(UNIX_EPOCH, UNIX_EPOCH + Duration::from_secs(1_790_000_000));
+    let group = clocks(UNIX_EPOCH, now());
     let (ana, mut carol) = waiting(&group).await;
     let scanned = carol.device.scanned().await;
     let (missed, miss) = tokio::sync::oneshot::channel();

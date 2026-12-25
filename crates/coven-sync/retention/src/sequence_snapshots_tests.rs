@@ -706,47 +706,50 @@ async fn no_snapshot_is_taken_of_an_audience_not_raised_to_the_devices_migration
 /// signed prefix or in its body: the prefix's kept bytes, or the body's
 /// digest, disagree with a second read, so the reload fails as a read with
 /// `Corrupted` and records no refusal, and his next reload loads it.
-#[tokio::test]
-async fn a_snapshot_changed_on_the_way_is_read_again_not_refused() {
+async fn a_byte_changed_on_the_way_is_read_again(prefix: bool) {
     use coven_storage::test_utils::{Faults, Garble};
-    for prefix in [true, false] {
-        let group = RetentionGroup::new();
-        let (ana, ben) = group.admitted().await;
-        insert(&ana.database, "a", "in the snapshot").await;
-        ana.retention.pass().await.unwrap();
-        let slot = ana.operations.snapshot(coven_merge::Audience::Store).await.unwrap();
-        ben.retention.pass().await.unwrap();
-        let snapshot = ben.history.lock().await.history().announcements[&slot].snapshot.clone();
-        let path = coven_sync_objects::snapshot_object::path(group.store, &snapshot).unwrap();
-        let size = group.storage.status(&path).await.unwrap().unwrap().size;
-        // Whatever of the prefix Ben's pass kept goes, so the reload reads it.
-        if let Some(kept) =
-            coven_sync_base::object_input::ObjectInput::retained(ben.database(), &path)
-                .await
-                .unwrap()
-        {
-            kept.discard().await.unwrap();
-        }
-        let at = if prefix { 0 } else { size - 1 };
-        let garbled = [(path.clone(), Garble { at, reads: 1 })].into();
-        group.storage.set_faults(Faults { garbled_reads: garbled, ..Faults::none() }).await;
-        let failed = ben.sequence.reload_from_snapshot().await.unwrap_err();
-        assert!(
-            matches!(&failed, coven_sync_base::SyncError::Storage(error)
-                if error.failure() == StorageFailure::Corrupted),
-            "{failed:?}"
-        );
-        let pending = ben.database().pending::<coven_sync_base::PendingRecord>().await.unwrap();
-        assert!(
-            pending
-                .iter()
-                .all(|record| !matches!(record.reason, coven_sync_base::PendingReason::Refused(_))),
-            "{pending:?}"
-        );
-        ben.sequence.reload_from_snapshot().await.unwrap();
-        assert_eq!(rows(&ben.database).await.len(), 1);
-        for device in [&ana, &ben] {
-            device.database.close().await.unwrap();
-        }
+
+    let group = RetentionGroup::new();
+    let (ana, ben) = group.admitted().await;
+    insert(&ana.database, "a", "in the snapshot").await;
+    ana.retention.pass().await.unwrap();
+    let slot = ana.operations.snapshot(coven_merge::Audience::Store).await.unwrap();
+    ben.retention.pass().await.unwrap();
+    let snapshot = ben.history.lock().await.history().announcements[&slot].snapshot.clone();
+    let path = coven_sync_objects::snapshot_object::path(group.store, &snapshot).unwrap();
+    let size = group.storage.status(&path).await.unwrap().unwrap().size;
+    // Whatever of the prefix Ben's pass kept goes, so the reload reads it.
+    if let Some(kept) =
+        coven_sync_base::object_input::ObjectInput::retained(ben.database(), &path).await.unwrap()
+    {
+        kept.discard().await.unwrap();
     }
+    let at = if prefix { 0 } else { size - 1 };
+    let garbled = [(path.clone(), Garble { at, reads: 1 })].into();
+    group.storage.set_faults(Faults { garbled_reads: garbled, ..Faults::none() }).await;
+    let failed = ben.sequence.reload_from_snapshot().await.unwrap_err();
+    assert!(
+        matches!(&failed, coven_sync_base::SyncError::Storage(error)
+                if error.failure() == StorageFailure::Corrupted),
+        "{failed:?}"
+    );
+    let pending = ben.database().pending::<coven_sync_base::PendingRecord>().await.unwrap();
+    assert!(
+        pending
+            .iter()
+            .all(|record| !matches!(record.reason, coven_sync_base::PendingReason::Refused(_))),
+        "{pending:?}"
+    );
+    ben.sequence.reload_from_snapshot().await.unwrap();
+    assert_eq!(rows(&ben.database).await.len(), 1);
+    for device in [&ana, &ben] {
+        device.database.close().await.unwrap();
+    }
+}
+
+coven_foundation::test_cases! {
+    tokio::test;
+    a_byte_changed_on_the_way_is_read_again;
+    a_snapshot_prefix_changed_on_the_way_is_read_again_not_refused(true);
+    a_snapshot_body_changed_on_the_way_is_read_again_not_refused(false);
 }

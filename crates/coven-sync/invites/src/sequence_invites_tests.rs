@@ -93,45 +93,46 @@ async fn a_declined_request_takes_back_the_share_and_the_joiner_sees_the_decline
 
 /// The lifetime fixes the expiry when the invite is made, and the code
 /// carries the person's name to the joining device.
-#[tokio::test]
-async fn each_lifetime_expires_on_the_inviting_device() {
-    use std::time::Duration;
-    for (lifetime, seconds) in
-        [(InviteLifetime::SevenDays, 604_800), (InviteLifetime::ThirtyDays, 2_592_000)]
-    {
-        let group = InvitesGroup::new();
-        let ana = group.created().await;
-        let made = coven_foundation::clock::Clock::now(group.clock.as_ref());
-        let invite = ana
-            .invites
-            .create_invite(
-                MemberRole::Member,
-                InviteAccess::S3AccessKey {
-                    access_key_id: "dan-key".into(),
-                    secret_access_key: coven_crypto::SecretText::new("dan-secret".into()),
-                },
-                lifetime,
-            )
-            .await
-            .unwrap();
-        assert_eq!(invite.expires_at, made + Duration::from_secs(seconds));
-        assert_eq!(invite.admits, InviteAdmits::NewPerson);
-        let CodeInfo::Invite(InviteInfo { admits, inviter, .. }) =
-            decode_code_info(invite.shown_code()).unwrap()
-        else {
-            panic!("an invite code");
-        };
-        assert_eq!(admits, InviteAdmits::NewPerson);
-        // The code names whom the joining person tells and waits for.
-        assert_eq!(inviter, "Ana");
-        group.clock.set(invite.expires_at - Duration::from_secs(1));
-        ana.invites.pass().await.unwrap();
-        assert_eq!(ana.database().operations().await.unwrap().len(), 1);
-        group.clock.set(invite.expires_at);
-        ana.invites.pass().await.unwrap();
-        assert_eq!(ana.database().operations().await.unwrap().len(), 0);
-        ana.database().close().await.unwrap();
-    }
+async fn a_lifetime_expires_on_the_inviting_device(lifetime: InviteLifetime, seconds: u64) {
+    let group = InvitesGroup::new();
+    let ana = group.created().await;
+    let made = coven_foundation::clock::Clock::now(group.clock.as_ref());
+    let invite = ana
+        .invites
+        .create_invite(
+            MemberRole::Member,
+            InviteAccess::S3AccessKey {
+                access_key_id: "dan-key".into(),
+                secret_access_key: coven_crypto::SecretText::new("dan-secret".into()),
+            },
+            lifetime,
+        )
+        .await
+        .unwrap();
+    assert_eq!(invite.expires_at, made + std::time::Duration::from_secs(seconds));
+    assert_eq!(invite.admits, InviteAdmits::NewPerson);
+    let CodeInfo::Invite(InviteInfo { admits, inviter, .. }) =
+        decode_code_info(invite.shown_code()).unwrap()
+    else {
+        panic!("an invite code");
+    };
+    assert_eq!(admits, InviteAdmits::NewPerson);
+    // The code names whom the joining person tells and waits for.
+    assert_eq!(inviter, "Ana");
+    group.clock.set(invite.expires_at - std::time::Duration::from_secs(1));
+    ana.invites.pass().await.unwrap();
+    assert_eq!(ana.database().operations().await.unwrap().len(), 1);
+    group.clock.set(invite.expires_at);
+    ana.invites.pass().await.unwrap();
+    assert_eq!(ana.database().operations().await.unwrap().len(), 0);
+    ana.database().close().await.unwrap();
+}
+
+coven_foundation::test_cases! {
+    tokio::test;
+    a_lifetime_expires_on_the_inviting_device;
+    a_seven_day_invite_expires_on_the_inviting_device(InviteLifetime::SevenDays, 604_800);
+    a_thirty_day_invite_expires_on_the_inviting_device(InviteLifetime::ThirtyDays, 2_592_000);
 }
 
 /// Opening ends each invite whose lifetime ended while the store was

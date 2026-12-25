@@ -272,11 +272,11 @@ async fn resume_key_generation(saved: bool) -> serde_json::Value {
     output
 }
 
-#[tokio::test]
-async fn key_generation_resumes_on_either_side_of_the_custody_commit() {
-    for saved in [false, true] {
-        resume_key_generation(saved).await;
-    }
+coven_foundation::test_cases! {
+    tokio::test;
+    resume_key_generation;
+    key_generation_resumes_before_the_custody_commit(false);
+    key_generation_resumes_after_the_custody_commit(true);
 }
 
 #[tokio::test]

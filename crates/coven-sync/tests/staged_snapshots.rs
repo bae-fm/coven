@@ -75,30 +75,31 @@ async fn a_staged_snapshot_damaged_while_it_stages_is_not_refused() {
 /// Both stagings of the snapshot hold the same failing records, as every
 /// staging of a snapshot whose own records fail does: the refusal stands,
 /// as the staging's check or as the load's (§19.1).
-#[tokio::test]
-async fn a_snapshot_whose_stagings_agree_is_refused() {
-    for damage in [StagedDamage::Writes, StagedDamage::Record] {
-        let (_group, ana, ben) = snapshotted().await;
-        ben.database().damage_staged_finishes(damage, 2).await.unwrap();
-        let result = ben.sync.sequence().reload_from_snapshot().await;
-        let refused = match damage {
-            StagedDamage::Writes => matches!(
-                &result,
-                Err(SyncError::Damaged(DamagedObject {
-                    failure: Refusal::InvalidWrite { .. },
-                    ..
-                }))
-            ),
-            StagedDamage::Record => matches!(
-                &result,
-                Err(SyncError::Damaged(DamagedObject { failure: Refusal::Parse { .. }, .. }))
-            ),
-            StagedDamage::Row => unreachable!("the loop names the damages that fail records"),
-        };
-        assert!(refused, "{damage:?}: {result:?}");
-        ana.database().close().await.unwrap();
-        ben.database().close().await.unwrap();
-    }
+async fn agreeing_stagings_refuse_the_snapshot(damage: StagedDamage) {
+    let (_group, ana, ben) = snapshotted().await;
+    ben.database().damage_staged_finishes(damage, 2).await.unwrap();
+    let result = ben.sync.sequence().reload_from_snapshot().await;
+    let refused = match damage {
+        StagedDamage::Writes => matches!(
+            &result,
+            Err(SyncError::Damaged(DamagedObject { failure: Refusal::InvalidWrite { .. }, .. }))
+        ),
+        StagedDamage::Record => matches!(
+            &result,
+            Err(SyncError::Damaged(DamagedObject { failure: Refusal::Parse { .. }, .. }))
+        ),
+        StagedDamage::Row => unreachable!("the cases name the damages that fail records"),
+    };
+    assert!(refused, "{damage:?}: {result:?}");
+    ana.database().close().await.unwrap();
+    ben.database().close().await.unwrap();
+}
+
+coven_foundation::test_cases! {
+    tokio::test;
+    agreeing_stagings_refuse_the_snapshot;
+    a_snapshot_whose_stagings_agree_on_invalid_writes_is_refused(StagedDamage::Writes);
+    a_snapshot_whose_stagings_agree_on_an_unreadable_record_is_refused(StagedDamage::Record);
 }
 
 /// The stored snapshot's last byte differs from its announcement: Ben's
@@ -187,42 +188,43 @@ async fn a_refusal_of_announced_bytes_is_not_staged_again() {
 /// failed removal is reported beside the verdict (§19.1): stagings that
 /// agree refuse the snapshot, and a staging damaged here fails locally, and
 /// the next reload loads the snapshot.
-#[tokio::test]
-async fn a_body_failure_is_judged_when_removing_its_staging_fails() {
-    for agreeing in [true, false] {
-        let (_group, ana, ben) = snapshotted().await;
-        if agreeing {
-            ben.database().damage_staged_finishes(StagedDamage::Record, 2).await.unwrap();
-        } else {
-            ben.database()
-                .damage_next_staged_read(coven_database::StagedDamage::Record)
-                .await
-                .unwrap();
-        }
-        ben.database().fail_next_staging_removal().await.unwrap();
-        let result = ben.sync.sequence().reload_from_snapshot().await;
-        let Err(SyncError::Cleanup { operation, cleanup }) = &result else {
-            panic!("{agreeing}: {result:?}");
-        };
-        assert!(
-            matches!(**cleanup, SyncError::Database(coven_database::DbError::Sqlite(_))),
-            "{agreeing}: {cleanup:?}"
-        );
-        let judged = match agreeing {
-            true => matches!(
-                **operation,
-                SyncError::Damaged(DamagedObject { failure: Refusal::Parse { .. }, .. })
-            ),
-            false => {
-                matches!(**operation, SyncError::Database(coven_database::DbError::DamagedDatabase))
-            }
-        };
-        assert!(judged, "{agreeing}: {operation:?}");
-        if !agreeing {
-            ben.sync.sequence().reload_from_snapshot().await.unwrap();
-            assert_eq!(rows(ben.database()).await, rows(ana.database()).await);
-        }
-        ana.database().close().await.unwrap();
-        ben.database().close().await.unwrap();
+async fn a_body_failure_is_judged_beside_a_failed_removal(agreeing: bool) {
+    let (_group, ana, ben) = snapshotted().await;
+    if agreeing {
+        ben.database().damage_staged_finishes(StagedDamage::Record, 2).await.unwrap();
+    } else {
+        ben.database().damage_next_staged_read(coven_database::StagedDamage::Record).await.unwrap();
     }
+    ben.database().fail_next_staging_removal().await.unwrap();
+    let result = ben.sync.sequence().reload_from_snapshot().await;
+    let Err(SyncError::Cleanup { operation, cleanup }) = &result else {
+        panic!("{agreeing}: {result:?}");
+    };
+    assert!(
+        matches!(**cleanup, SyncError::Database(coven_database::DbError::Sqlite(_))),
+        "{agreeing}: {cleanup:?}"
+    );
+    let judged = match agreeing {
+        true => matches!(
+            **operation,
+            SyncError::Damaged(DamagedObject { failure: Refusal::Parse { .. }, .. })
+        ),
+        false => {
+            matches!(**operation, SyncError::Database(coven_database::DbError::DamagedDatabase))
+        }
+    };
+    assert!(judged, "{agreeing}: {operation:?}");
+    if !agreeing {
+        ben.sync.sequence().reload_from_snapshot().await.unwrap();
+        assert_eq!(rows(ben.database()).await, rows(ana.database()).await);
+    }
+    ana.database().close().await.unwrap();
+    ben.database().close().await.unwrap();
+}
+
+coven_foundation::test_cases! {
+    tokio::test;
+    a_body_failure_is_judged_beside_a_failed_removal;
+    agreeing_stagings_refuse_the_snapshot_when_removing_a_staging_fails(true);
+    a_staging_damaged_here_fails_locally_when_removing_it_fails(false);
 }

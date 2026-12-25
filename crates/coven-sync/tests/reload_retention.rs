@@ -11,11 +11,12 @@ use coven_sync::SyncError;
 // §16.5: retention can remove the selected snapshot or its required suffix.
 // The retained reload then ends with that error, and the next call selects
 // afresh.
-#[tokio::test]
-async fn a_retained_reload_ends_when_retention_deletes_its_selection() {
-    for (older_circle_coverage, departure) in [(false, false), (true, false), (true, true)] {
-        retained_reload(older_circle_coverage, departure).await;
-    }
+coven_foundation::test_cases! {
+    tokio::test;
+    retained_reload;
+    a_retained_reload_ends_when_retention_deletes_its_selection(false, false);
+    a_retained_reload_ends_when_retention_deletes_its_older_circle_snapshot(true, false);
+    a_retained_reload_ends_when_retention_deletes_a_departed_circles_snapshot(true, true);
 }
 
 async fn retained_reload(older_circle_coverage: bool, departure: bool) {

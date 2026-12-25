@@ -142,38 +142,42 @@ enum Stop {
 /// Pausing, a provider cooldown, and a metered network the app keeps files
 /// off let the uploads in flight finish but start no other, however many
 /// slots are free.
-#[tokio::test]
-async fn pausing_a_cooldown_and_a_metered_network_start_no_new_upload() {
-    for stop in [Stop::Pause, Stop::Cooldown, Stop::Metered] {
-        let f = Fixture::new(Provenance::AppProvided).await;
-        let gate = gated(&f, 2).await;
-        for id in ["a", "b", "c", "d"] {
-            f.attach("files", id, photo(7)).await;
-        }
-        f.set_unmetered_only(true).await;
-        f.set_uploads_paused(false).await;
-        until_creates(&f, 2).await;
-        match stop {
-            Stop::Cooldown => coven_storage::Cooldown::record(
-                f.files.inner.waits.as_ref(),
-                Duration::from_secs(600),
-            )
-            .await
-            .unwrap(),
-            Stop::Pause => f.set_uploads_paused(true).await,
-            Stop::Metered => f.network.set_metered(true),
-        }
-        gate.add_permits(2);
-        until_queued(&f, 2).await;
-        // The run ends once its attempts did, and started nothing more, nor
-        // did a run the worker woke for after it.
-        drop(f.files.inner.drain.lock().await);
-        f.files.uploads_parked_from_now().await;
-        assert_eq!(creates(&f).len(), 2, "{stop:?}");
-        let queue = f.queue().await;
-        assert!(queue.files.iter().all(|upload| matches!(upload.phase, UploadPhase::Waiting(_))));
-        f.close().await;
+async fn no_new_upload_starts(stop: Stop) {
+    let f = Fixture::new(Provenance::AppProvided).await;
+    let gate = gated(&f, 2).await;
+    for id in ["a", "b", "c", "d"] {
+        f.attach("files", id, photo(7)).await;
     }
+    f.set_unmetered_only(true).await;
+    f.set_uploads_paused(false).await;
+    until_creates(&f, 2).await;
+    match stop {
+        Stop::Cooldown => {
+            coven_storage::Cooldown::record(f.files.inner.waits.as_ref(), Duration::from_secs(600))
+                .await
+                .unwrap()
+        }
+        Stop::Pause => f.set_uploads_paused(true).await,
+        Stop::Metered => f.network.set_metered(true),
+    }
+    gate.add_permits(2);
+    until_queued(&f, 2).await;
+    // The run ends once its attempts did, and started nothing more, nor
+    // did a run the worker woke for after it.
+    drop(f.files.inner.drain.lock().await);
+    f.files.uploads_parked_from_now().await;
+    assert_eq!(creates(&f).len(), 2, "{stop:?}");
+    let queue = f.queue().await;
+    assert!(queue.files.iter().all(|upload| matches!(upload.phase, UploadPhase::Waiting(_))));
+    f.close().await;
+}
+
+coven_foundation::test_cases! {
+    tokio::test;
+    no_new_upload_starts;
+    pausing_starts_no_new_upload(Stop::Pause);
+    a_cooldown_starts_no_new_upload(Stop::Cooldown);
+    a_metered_network_starts_no_new_upload(Stop::Metered);
 }
 
 /// Ben pauses uploads while two are in flight, his phone moves to cellular,

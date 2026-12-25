@@ -65,74 +65,73 @@ async fn a_reload_settles_a_claim_in_flight_first() {
 }
 
 // §16.5 and E6: an explicit reload resumes its original selection and target.
-#[tokio::test]
-async fn a_reload_reopens_with_its_selected_snapshot_and_target() {
-    for background in [false, true] {
-        let group = Group::new();
-        let (ana, ben) = group.admitted().await;
-        insert(ana.database(), "a", "original snapshot").await;
-        ana.sync.pass().await.unwrap();
-        let first = ana.sync.operations().snapshot(Audience::Store).await.unwrap();
-        ben.sync.pass().await.unwrap();
-        let target = ben.database().applied_slot().await.unwrap();
-        let original = ben.history().await.announcements[&first].snapshot.clone();
-        let path = coven_sync_objects::snapshot_object::path(group.store, &original).unwrap();
-        ben.storage
-            .set_faults(Faults {
-                read_failures: [(path, StorageFailure::PermissionDenied)].into(),
-                ..Faults::none()
-            })
-            .await;
-        assert!(ben.sync.sequence().reload_from_snapshot().await.is_err());
-        let operation = ben
-            .database()
-            .operations()
-            .await
-            .unwrap()
-            .into_iter()
-            .find(|record| record.kind == "sequence-reload")
-            .expect("a failed explicit reload retains its selection")
-            .id;
-        assert!(ben
-            .database()
-            .operation_pending::<PendingRecord>(operation)
-            .await
-            .unwrap()
-            .is_some());
-        insert(ben.database(), "local", "waiting throughout reload").await;
-        ben.storage.set_faults(Faults::none()).await;
-        insert(ana.database(), "later", "outside the fixed target").await;
-        ana.sync.pass().await.unwrap();
-        let newest = ana.sync.operations().snapshot(Audience::Store).await.unwrap();
-        let newest = ana.history().await.announcements[&newest].snapshot.clone();
-        let newest_path = coven_sync_objects::snapshot_object::path(group.store, &newest).unwrap();
-        let ben = group.reopen(ben).await;
-        let mut failures =
-            std::collections::BTreeMap::from([(newest_path, StorageFailure::PermissionDenied)]);
-        if background {
-            failures.insert(
-                ObjectPath::slot(group.store, (target + 1).try_into().unwrap()),
-                StorageFailure::Network,
-            );
-        }
-        ben.storage.set_faults(Faults { read_failures: failures, ..Faults::none() }).await;
-        if background {
-            assert!(ben.retry_pending_operation(operation).await.is_err());
-        } else {
-            ben.sync.sequence().reload_from_snapshot().await.unwrap();
-        }
-        assert_eq!(ben.database().applied_slot().await.unwrap(), target);
-        assert_eq!(
-            rows(ben.database()).await,
-            [
-                ("a".into(), "original snapshot".into()),
-                ("local".into(), "waiting throughout reload".into()),
-            ]
+async fn a_reopened_reload_keeps_its_selected_snapshot_and_target(background: bool) {
+    let group = Group::new();
+    let (ana, ben) = group.admitted().await;
+    insert(ana.database(), "a", "original snapshot").await;
+    ana.sync.pass().await.unwrap();
+    let first = ana.sync.operations().snapshot(Audience::Store).await.unwrap();
+    ben.sync.pass().await.unwrap();
+    let target = ben.database().applied_slot().await.unwrap();
+    let original = ben.history().await.announcements[&first].snapshot.clone();
+    let path = coven_sync_objects::snapshot_object::path(group.store, &original).unwrap();
+    ben.storage
+        .set_faults(Faults {
+            read_failures: [(path, StorageFailure::PermissionDenied)].into(),
+            ..Faults::none()
+        })
+        .await;
+    assert!(ben.sync.sequence().reload_from_snapshot().await.is_err());
+    let operation = ben
+        .database()
+        .operations()
+        .await
+        .unwrap()
+        .into_iter()
+        .find(|record| record.kind == "sequence-reload")
+        .expect("a failed explicit reload retains its selection")
+        .id;
+    assert!(ben.database().operation_pending::<PendingRecord>(operation).await.unwrap().is_some());
+    insert(ben.database(), "local", "waiting throughout reload").await;
+    ben.storage.set_faults(Faults::none()).await;
+    insert(ana.database(), "later", "outside the fixed target").await;
+    ana.sync.pass().await.unwrap();
+    let newest = ana.sync.operations().snapshot(Audience::Store).await.unwrap();
+    let newest = ana.history().await.announcements[&newest].snapshot.clone();
+    let newest_path = coven_sync_objects::snapshot_object::path(group.store, &newest).unwrap();
+    let ben = group.reopen(ben).await;
+    let mut failures =
+        std::collections::BTreeMap::from([(newest_path, StorageFailure::PermissionDenied)]);
+    if background {
+        failures.insert(
+            ObjectPath::slot(group.store, (target + 1).try_into().unwrap()),
+            StorageFailure::Network,
         );
-        assert!(ben.database().operation(operation).await.unwrap().is_none());
-        ana.database().close().await.unwrap();
-        ben.database().close().await.unwrap();
     }
+    ben.storage.set_faults(Faults { read_failures: failures, ..Faults::none() }).await;
+    if background {
+        assert!(ben.retry_pending_operation(operation).await.is_err());
+    } else {
+        ben.sync.sequence().reload_from_snapshot().await.unwrap();
+    }
+    assert_eq!(ben.database().applied_slot().await.unwrap(), target);
+    assert_eq!(
+        rows(ben.database()).await,
+        [
+            ("a".into(), "original snapshot".into()),
+            ("local".into(), "waiting throughout reload".into()),
+        ]
+    );
+    assert!(ben.database().operation(operation).await.unwrap().is_none());
+    ana.database().close().await.unwrap();
+    ben.database().close().await.unwrap();
+}
+
+coven_foundation::test_cases! {
+    tokio::test;
+    a_reopened_reload_keeps_its_selected_snapshot_and_target;
+    an_explicit_reload_reopens_with_its_selected_snapshot_and_target(false);
+    a_background_retry_reopens_with_the_reloads_selected_snapshot_and_target(true);
 }
 
 // §16.5: authenticating a later floor must not apply its membership to the fixed target.
@@ -227,51 +226,49 @@ async fn cancelling_a_reload_keeps_its_selected_target_and_waiting_writes() {
 }
 
 // §19.1 and E6: repeating a reload cannot recheck a refused body without an update.
-#[tokio::test]
-async fn a_reload_preserves_a_refused_body_until_an_applicable_update() {
-    for explicit in [false, true] {
-        let group = Group::new();
-        let (ana, ben) = group.admitted().await;
-        let slot = ana.sync.operations().snapshot(Audience::Store).await.unwrap();
-        ben.sync.pass().await.unwrap();
-        let snapshot = ben.history().await.announcements[&slot].snapshot.clone();
-        let path = coven_sync_objects::snapshot_object::path(group.store, &snapshot).unwrap();
-        let size = group.storage.status(&path).await.unwrap().unwrap().size;
-        group.storage.corrupt_byte(&path, size as usize - 1).await.unwrap();
-        assert!(matches!(
-            ben.sync.sequence().reload_from_snapshot().await,
-            Err(SyncError::Damaged(_))
-        ));
-        let operation = ben
-            .database()
-            .operations()
-            .await
-            .unwrap()
-            .into_iter()
-            .find(|record| record.kind == "sequence-reload")
-            .unwrap();
-        let pending =
-            ben.database().operation_pending::<PendingRecord>(operation.id).await.unwrap().unwrap();
-        let result = if explicit {
-            ben.sync.sequence().reload_from_snapshot().await
-        } else {
-            ben.retry_pending_operation(operation.id).await.map(drop)
-        };
-        assert!(
-            matches!(&result, Err(SyncError::Pending(record)) if **record == pending),
-            "{result:?}"
-        );
-        assert_eq!(
-            ben.database().operation_pending::<PendingRecord>(operation.id).await.unwrap(),
-            Some(pending)
-        );
-        assert_eq!(
-            ben.database().operation(operation.id).await.unwrap().unwrap().data,
-            operation.data
-        );
-        ana.database().close().await.unwrap();
-        ben.database().close().await.unwrap();
-    }
+async fn a_repeated_reload_keeps_its_refused_body(explicit: bool) {
+    let group = Group::new();
+    let (ana, ben) = group.admitted().await;
+    let slot = ana.sync.operations().snapshot(Audience::Store).await.unwrap();
+    ben.sync.pass().await.unwrap();
+    let snapshot = ben.history().await.announcements[&slot].snapshot.clone();
+    let path = coven_sync_objects::snapshot_object::path(group.store, &snapshot).unwrap();
+    let size = group.storage.status(&path).await.unwrap().unwrap().size;
+    group.storage.corrupt_byte(&path, size as usize - 1).await.unwrap();
+    assert!(matches!(ben.sync.sequence().reload_from_snapshot().await, Err(SyncError::Damaged(_))));
+    let operation = ben
+        .database()
+        .operations()
+        .await
+        .unwrap()
+        .into_iter()
+        .find(|record| record.kind == "sequence-reload")
+        .unwrap();
+    let pending =
+        ben.database().operation_pending::<PendingRecord>(operation.id).await.unwrap().unwrap();
+    let result = if explicit {
+        ben.sync.sequence().reload_from_snapshot().await
+    } else {
+        ben.retry_pending_operation(operation.id).await.map(drop)
+    };
+    assert!(
+        matches!(&result, Err(SyncError::Pending(record)) if **record == pending),
+        "{result:?}"
+    );
+    assert_eq!(
+        ben.database().operation_pending::<PendingRecord>(operation.id).await.unwrap(),
+        Some(pending)
+    );
+    assert_eq!(ben.database().operation(operation.id).await.unwrap().unwrap().data, operation.data);
+    ana.database().close().await.unwrap();
+    ben.database().close().await.unwrap();
+}
+
+coven_foundation::test_cases! {
+    tokio::test;
+    a_repeated_reload_keeps_its_refused_body;
+    a_background_retry_preserves_a_refused_body_until_an_applicable_update(false);
+    an_explicit_reload_preserves_a_refused_body_until_an_applicable_update(true);
 }
 
 const PIN_1: &str = "00000000-0000-4000-8000-000000000001";

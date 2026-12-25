@@ -8,80 +8,83 @@ use coven_sync_base::{FileMissingReason, FileSourceFailure, Retry};
 /// move says it is missing. A same-size change to coven's copy opens, and the
 /// first chunk check refuses it before any byte is sent. Both retry under
 /// backoff until the source is back (§17.3, §17.9).
-#[tokio::test]
-async fn restored_sources_upload_after_backoff() {
-    for failure in [FileSourceFailure::Missing, FileSourceFailure::Integrity] {
-        let clock = Arc::new(FixedClock::new(SystemTime::UNIX_EPOCH));
-        let provenance = match failure {
-            FileSourceFailure::Integrity => Provenance::AppProvided,
-            _ => Provenance::UserProvided,
-        };
-        let f = Fixture::with_clock(provenance, clock.clone()).await;
-        f.files.stop_background_for_counts().await;
-        let bytes = vec![41; CHUNK * 2];
-        let (file, path) = match failure {
-            FileSourceFailure::Integrity => {
-                let file = f.attach("files", "photo", bytes.clone()).await;
-                let directory =
-                    f.directory.area_path(coven_foundation::files::FileArea::AppProvided);
-                let entries = |folder: &std::path::Path| -> Vec<_> {
-                    std::fs::read_dir(folder).unwrap().map(|entry| entry.unwrap().path()).collect()
-                };
-                // The staging's own folder holds its one copy.
-                let folders = entries(&directory);
-                assert_eq!(folders.len(), 1);
-                let paths = entries(&folders[0]);
-                assert_eq!(paths.len(), 1);
-                (file, paths[0].clone())
-            }
-            _ => (f.original("photo", &bytes).await, f.root.path().join("photo")),
-        };
-        let saved = f.root.path().join("saved");
-        std::fs::rename(&path, &saved).unwrap();
-        if failure != FileSourceFailure::Missing {
-            std::fs::write(&path, vec![42; bytes.len()]).unwrap();
+async fn a_restored_source_uploads_after_backoff(failure: FileSourceFailure) {
+    let clock = Arc::new(FixedClock::new(SystemTime::UNIX_EPOCH));
+    let provenance = match failure {
+        FileSourceFailure::Integrity => Provenance::AppProvided,
+        _ => Provenance::UserProvided,
+    };
+    let f = Fixture::with_clock(provenance, clock.clone()).await;
+    f.files.stop_background_for_counts().await;
+    let bytes = vec![41; CHUNK * 2];
+    let (file, path) = match failure {
+        FileSourceFailure::Integrity => {
+            let file = f.attach("files", "photo", bytes.clone()).await;
+            let directory = f.directory.area_path(coven_foundation::files::FileArea::AppProvided);
+            let entries = |folder: &std::path::Path| -> Vec<_> {
+                std::fs::read_dir(folder).unwrap().map(|entry| entry.unwrap().path()).collect()
+            };
+            // The staging's own folder holds its one copy.
+            let folders = entries(&directory);
+            assert_eq!(folders.len(), 1);
+            let paths = entries(&folders[0]);
+            assert_eq!(paths.len(), 1);
+            (file, paths[0].clone())
         }
-        f.set_uploads_paused(false).await;
-        let requests = f.storage.request_trace().len();
-        for wait in [1, 2] {
-            assert_eq!(drained(f.files.inner.drain_uploads().await.unwrap()), 0);
-            if failure == FileSourceFailure::Missing {
-                assert_eq!(f.upload_reason(&file).await, None);
-                assert_eq!(
-                    f.move_reasons().await,
-                    [PendingReason::Original { path: path.clone(), failure }]
-                );
-            } else {
-                assert_eq!(
-                    f.upload_reason(&file).await,
-                    Some(PendingReason::FileUnavailable(FileMissingReason::Source(failure)))
-                );
-            }
-            assert_eq!(retry(&f).await.unwrap().wait, Duration::from_secs(wait));
-            assert_eq!(retry_in(&f), Some(Duration::from_secs(wait)));
-            if failure == FileSourceFailure::Integrity {
-                assert_eq!(f.storage.transferred().await.0, 0);
-            } else {
-                assert_eq!(f.storage.request_trace().len(), requests);
-            }
-            if wait == 1 {
-                advance(&clock, wait);
-            }
-        }
-        if failure != FileSourceFailure::Missing {
-            std::fs::remove_file(&path).unwrap();
-        }
-        // Restoring the original retains its captured modification time.
-        std::fs::rename(saved, &path).unwrap();
-        assert_eq!(drained(f.files.inner.drain_uploads().await.unwrap()), 0);
-        advance(&clock, 2);
-        assert_eq!(drained(f.files.inner.drain_uploads().await.unwrap()), 1);
-        assert!(!f.queued(&file).await);
-        assert_eq!(f.upload_reason(&file).await, None);
-        assert!(f.move_reasons().await.is_empty());
-        assert_eq!(f.files.read_file(&file, &FileLease::for_test().await).await.unwrap(), bytes);
-        f.close().await;
+        _ => (f.original("photo", &bytes).await, f.root.path().join("photo")),
+    };
+    let saved = f.root.path().join("saved");
+    std::fs::rename(&path, &saved).unwrap();
+    if failure != FileSourceFailure::Missing {
+        std::fs::write(&path, vec![42; bytes.len()]).unwrap();
     }
+    f.set_uploads_paused(false).await;
+    let requests = f.storage.request_trace().len();
+    for wait in [1, 2] {
+        assert_eq!(drained(f.files.inner.drain_uploads().await.unwrap()), 0);
+        if failure == FileSourceFailure::Missing {
+            assert_eq!(f.upload_reason(&file).await, None);
+            assert_eq!(
+                f.move_reasons().await,
+                [PendingReason::Original { path: path.clone(), failure }]
+            );
+        } else {
+            assert_eq!(
+                f.upload_reason(&file).await,
+                Some(PendingReason::FileUnavailable(FileMissingReason::Source(failure)))
+            );
+        }
+        assert_eq!(retry(&f).await.unwrap().wait, Duration::from_secs(wait));
+        assert_eq!(retry_in(&f), Some(Duration::from_secs(wait)));
+        if failure == FileSourceFailure::Integrity {
+            assert_eq!(f.storage.transferred().await.0, 0);
+        } else {
+            assert_eq!(f.storage.request_trace().len(), requests);
+        }
+        if wait == 1 {
+            advance(&clock, wait);
+        }
+    }
+    if failure != FileSourceFailure::Missing {
+        std::fs::remove_file(&path).unwrap();
+    }
+    // Restoring the original retains its captured modification time.
+    std::fs::rename(saved, &path).unwrap();
+    assert_eq!(drained(f.files.inner.drain_uploads().await.unwrap()), 0);
+    advance(&clock, 2);
+    assert_eq!(drained(f.files.inner.drain_uploads().await.unwrap()), 1);
+    assert!(!f.queued(&file).await);
+    assert_eq!(f.upload_reason(&file).await, None);
+    assert!(f.move_reasons().await.is_empty());
+    assert_eq!(f.files.read_file(&file, &FileLease::for_test().await).await.unwrap(), bytes);
+    f.close().await;
+}
+
+coven_foundation::test_cases! {
+    tokio::test;
+    a_restored_source_uploads_after_backoff;
+    a_moved_original_uploads_after_backoff_once_back(FileSourceFailure::Missing);
+    a_changed_app_copy_uploads_after_backoff_once_restored(FileSourceFailure::Integrity);
 }
 
 /// An original that changes before its upload fails its write's move whole:
@@ -355,18 +358,22 @@ async fn an_uploads_wait_ends_with_its_upload() {
     f.close().await;
 }
 
-#[tokio::test]
-async fn manual_retry_drains_recoverable_uploads_early() {
-    for failure in [StorageFailure::Network, StorageFailure::Authentication] {
-        let clock = Arc::new(FixedClock::new(SystemTime::UNIX_EPOCH));
-        let f = fixture(&clock).await;
-        let file = f.attach("files", "photo", b"photo".to_vec()).await;
-        f.storage.set_faults(fail_next(failure, None)).await;
-        assert_eq!(drained(f.files.inner.drain_uploads().await.unwrap()), 0);
-        assert_eq!(drained(f.files.inner.drain_uploads_retrying().await.unwrap()), 1);
-        assert!(!f.queued(&file).await);
-        f.close().await;
-    }
+async fn a_manual_retry_drains_a_recoverable_upload(failure: StorageFailure) {
+    let clock = Arc::new(FixedClock::new(SystemTime::UNIX_EPOCH));
+    let f = fixture(&clock).await;
+    let file = f.attach("files", "photo", b"photo".to_vec()).await;
+    f.storage.set_faults(fail_next(failure, None)).await;
+    assert_eq!(drained(f.files.inner.drain_uploads().await.unwrap()), 0);
+    assert_eq!(drained(f.files.inner.drain_uploads_retrying().await.unwrap()), 1);
+    assert!(!f.queued(&file).await);
+    f.close().await;
+}
+
+coven_foundation::test_cases! {
+    tokio::test;
+    a_manual_retry_drains_a_recoverable_upload;
+    a_manual_retry_drains_an_upload_the_network_failed(StorageFailure::Network);
+    a_manual_retry_drains_an_upload_the_sign_in_failed(StorageFailure::Authentication);
 }
 
 #[tokio::test]

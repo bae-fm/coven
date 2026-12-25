@@ -119,31 +119,35 @@ async fn reset_preserves_an_active_members_account() {
     new.database().close().await.unwrap();
 }
 
-#[tokio::test]
-async fn a_reset_ends_a_replacement_invite_and_records_nothing_about_its_s3_key() {
-    for key in ["ben", "new-key"] {
-        let group = InvitesGroup::new();
-        let (ana, ben) = group.admitted().await;
-        ana.invites
-            .add_device_for(
-                ben.identity.member(),
-                InviteAccess::S3AccessKey {
-                    access_key_id: key.into(),
-                    secret_access_key: SecretText::new("secret".into()),
-                },
-                coven_sync_base::InviteLifetime::SevenDays,
-            )
-            .await
-            .unwrap();
-        let new = replacement(&group, &ana).await;
-        carry(&ana, &new).await;
-        new.invites.pass().await.unwrap();
-        assert!(new.database().operations().await.unwrap().is_empty());
-        assert!(new.database().pending::<PendingRecord>().await.unwrap().is_empty());
-        for device in [&ana, &ben, &new] {
-            device.database().close().await.unwrap();
-        }
+async fn a_reset_records_nothing_about_a_replacement_invites_s3_key(key: &str) {
+    let group = InvitesGroup::new();
+    let (ana, ben) = group.admitted().await;
+    ana.invites
+        .add_device_for(
+            ben.identity.member(),
+            InviteAccess::S3AccessKey {
+                access_key_id: key.into(),
+                secret_access_key: SecretText::new("secret".into()),
+            },
+            coven_sync_base::InviteLifetime::SevenDays,
+        )
+        .await
+        .unwrap();
+    let new = replacement(&group, &ana).await;
+    carry(&ana, &new).await;
+    new.invites.pass().await.unwrap();
+    assert!(new.database().operations().await.unwrap().is_empty());
+    assert!(new.database().pending::<PendingRecord>().await.unwrap().is_empty());
+    for device in [&ana, &ben, &new] {
+        device.database().close().await.unwrap();
     }
+}
+
+coven_foundation::test_cases! {
+    tokio::test;
+    a_reset_records_nothing_about_a_replacement_invites_s3_key;
+    a_reset_records_nothing_about_a_replacement_invites_registered_s3_key("ben");
+    a_reset_records_nothing_about_a_replacement_invites_new_s3_key("new-key");
 }
 
 #[tokio::test]

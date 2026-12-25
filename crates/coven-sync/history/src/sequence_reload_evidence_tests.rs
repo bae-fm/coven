@@ -92,8 +92,7 @@ async fn a_floor_reads_and_authenticates_and_an_unchanged_one_costs_one_request(
     device.database().close().await.unwrap();
 }
 
-#[tokio::test]
-async fn a_signed_floor_whose_clear_first_disagrees_with_its_body_is_damaged() {
+async fn a_clear_first_unlike_the_bodys_is_damaged(first: u64) {
     use coven_format::{
         sealed_floor::{FloorPrefixDecoder, FloorPrefixEncoder},
         sealed_stream::StreamObjectLayout,
@@ -118,61 +117,67 @@ async fn a_signed_floor_whose_clear_first_disagrees_with_its_body_is_damaged() {
         .derive()
         .open_object_chunk(path.as_str(), &fixture[..length], 0, 0, chunk)
         .unwrap();
-    for first in [5, 7] {
-        let mut group = HistoryGroup::new();
-        group.store = f::STORE_ID;
-        group.ring = coven_crypto::StoreKeyring::new(f::store_key());
-        let device = group.device(1).await;
-        let (mut encoder, mut prefix) = FloorPrefixEncoder::start(
-            f::store_key().id(),
-            coven_merge::slot(first),
-            copies.len().try_into().unwrap(),
-        )
-        .unwrap();
-        for copy in &copies {
-            prefix.extend(encoder.copy(copy).unwrap());
-        }
-        encoder.finish().unwrap();
-        let mut stream = coven_sync_base::sealed_stream::SealedStream::new(
-            Cursor::new(plain.clone()),
-            path.clone(),
-            prefix,
-            None,
-            f::store_key().derive(),
-            f::identity(),
-        );
-        let mut bytes = Vec::new();
-        stream.read_to_end(&mut bytes).unwrap();
-        // Both the encryption and signature bind the conflicting prefix.
-        // A mere tamper would fail before exercising the equality check.
-        let mut digest = coven_crypto::ObjectHasher::new();
-        digest.update(&bytes[..bytes.len() - 64]);
-        let signature =
-            coven_crypto::Signature::from_bytes(bytes[bytes.len() - 64..].try_into().unwrap());
-        f::member().signing.verify_object(path.as_str(), &digest.finish(), &signature).unwrap();
-        group.storage.create(&path, &bytes).await.unwrap();
-        // The pointer agrees with the body's clear prefix and digest.
-        group
-            .storage
-            .create(&ObjectPath::floor(f::STORE_ID), &pointer_to(&bytes, first))
-            .await
-            .unwrap();
-        let result = FloorObject::read(
-            device.database(),
-            &group.storage,
-            &ObjectPath::floor(f::STORE_ID),
-            None,
-            &mut group.ring.clone(),
-            &f::identity(),
-        )
-        .await;
-        assert!(
-            matches!(result, Err(coven_sync_base::SyncError::Damaged(ref object))
-            if object.path == path.as_str() && matches!(object.failure, coven_sync_base::Refusal::Parse { .. })),
-            "prefix first {first} disagrees with body first 6"
-        );
-        device.database().close().await.unwrap();
+
+    let mut group = HistoryGroup::new();
+    group.store = f::STORE_ID;
+    group.ring = coven_crypto::StoreKeyring::new(f::store_key());
+    let device = group.device(1).await;
+    let (mut encoder, mut prefix) = FloorPrefixEncoder::start(
+        f::store_key().id(),
+        coven_merge::slot(first),
+        copies.len().try_into().unwrap(),
+    )
+    .unwrap();
+    for copy in &copies {
+        prefix.extend(encoder.copy(copy).unwrap());
     }
+    encoder.finish().unwrap();
+    let mut stream = coven_sync_base::sealed_stream::SealedStream::new(
+        Cursor::new(plain.clone()),
+        path.clone(),
+        prefix,
+        None,
+        f::store_key().derive(),
+        f::identity(),
+    );
+    let mut bytes = Vec::new();
+    stream.read_to_end(&mut bytes).unwrap();
+    // Both the encryption and signature bind the conflicting prefix.
+    // A mere tamper would fail before exercising the equality check.
+    let mut digest = coven_crypto::ObjectHasher::new();
+    digest.update(&bytes[..bytes.len() - 64]);
+    let signature =
+        coven_crypto::Signature::from_bytes(bytes[bytes.len() - 64..].try_into().unwrap());
+    f::member().signing.verify_object(path.as_str(), &digest.finish(), &signature).unwrap();
+    group.storage.create(&path, &bytes).await.unwrap();
+    // The pointer agrees with the body's clear prefix and digest.
+    group
+        .storage
+        .create(&ObjectPath::floor(f::STORE_ID), &pointer_to(&bytes, first))
+        .await
+        .unwrap();
+    let result = FloorObject::read(
+        device.database(),
+        &group.storage,
+        &ObjectPath::floor(f::STORE_ID),
+        None,
+        &mut group.ring.clone(),
+        &f::identity(),
+    )
+    .await;
+    assert!(
+        matches!(result, Err(coven_sync_base::SyncError::Damaged(ref object))
+            if object.path == path.as_str() && matches!(object.failure, coven_sync_base::Refusal::Parse { .. })),
+        "prefix first {first} disagrees with body first 6"
+    );
+    device.database().close().await.unwrap();
+}
+
+coven_foundation::test_cases! {
+    tokio::test;
+    a_clear_first_unlike_the_bodys_is_damaged;
+    a_signed_floor_whose_clear_first_is_below_its_bodys_is_damaged(5);
+    a_signed_floor_whose_clear_first_is_past_its_bodys_is_damaged(7);
 }
 
 /// The pointer names its body by digest: a body that is not the one named is

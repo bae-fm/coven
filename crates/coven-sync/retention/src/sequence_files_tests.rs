@@ -495,49 +495,50 @@ async fn a_refused_file_deletion_keeps_the_file_and_stays_visible() {
 /// holds it staged, before its check or as its staging checks its writes.
 /// It is what she wrote, so it is not refused: the deletion fails here as
 /// the local database's failure, and its retry deletes the file (§19.1).
-#[tokio::test]
-async fn a_snapshot_staged_for_file_deletion_damaged_here_is_not_refused() {
-    for finishing in [false, true] {
-        let (group, ana, object) = ana_with_an_unreferenced_stored_file().await;
-        if finishing {
-            ana.database()
-                .damage_staged_finishes(coven_database::StagedDamage::Writes, 1)
-                .await
-                .unwrap();
-        } else {
-            ana.database()
-                .damage_next_staged_read(coven_database::StagedDamage::Record)
-                .await
-                .unwrap();
-        }
-        ana.retention.pass().await.unwrap();
-        assert!(group.storage.status(&object).await.unwrap().is_some(), "the file stays");
-        let operation = ana
-            .database()
-            .operations()
+async fn a_staged_snapshot_damaged_here_is_not_refused(finishing: bool) {
+    let (group, ana, object) = ana_with_an_unreferenced_stored_file().await;
+    if finishing {
+        ana.database()
+            .damage_staged_finishes(coven_database::StagedDamage::Writes, 1)
             .await
-            .unwrap()
-            .into_iter()
-            .find(|record| record.kind == "sequence-files")
-            .expect("the failed deletion stays journaled")
-            .id;
-        let pending = ana
-            .database()
-            .operation_pending::<coven_sync_base::PendingRecord>(operation)
-            .await
-            .unwrap()
-            .expect("the failure is reported");
-        assert_eq!(
-            pending.reason,
-            coven_sync_base::PendingReason::Failed(coven_sync_base::LocalFailure::Database),
-            "{finishing}: {pending:?}"
-        );
-        ana.retention.retry_pending_operation(operation).await.unwrap();
-        assert!(group.storage.status(&object).await.unwrap().is_none(), "the file is deleted");
-        assert!(ana.database().operation(operation).await.unwrap().is_none());
-        ana.files().close().await;
-        ana.database().close().await.unwrap();
+            .unwrap();
+    } else {
+        ana.database().damage_next_staged_read(coven_database::StagedDamage::Record).await.unwrap();
     }
+    ana.retention.pass().await.unwrap();
+    assert!(group.storage.status(&object).await.unwrap().is_some(), "the file stays");
+    let operation = ana
+        .database()
+        .operations()
+        .await
+        .unwrap()
+        .into_iter()
+        .find(|record| record.kind == "sequence-files")
+        .expect("the failed deletion stays journaled")
+        .id;
+    let pending = ana
+        .database()
+        .operation_pending::<coven_sync_base::PendingRecord>(operation)
+        .await
+        .unwrap()
+        .expect("the failure is reported");
+    assert_eq!(
+        pending.reason,
+        coven_sync_base::PendingReason::Failed(coven_sync_base::LocalFailure::Database),
+        "{finishing}: {pending:?}"
+    );
+    ana.retention.retry_pending_operation(operation).await.unwrap();
+    assert!(group.storage.status(&object).await.unwrap().is_none(), "the file is deleted");
+    assert!(ana.database().operation(operation).await.unwrap().is_none());
+    ana.files().close().await;
+    ana.database().close().await.unwrap();
+}
+
+coven_foundation::test_cases! {
+    tokio::test;
+    a_staged_snapshot_damaged_here_is_not_refused;
+    a_snapshot_damaged_before_its_check_for_file_deletion_is_not_refused(false);
+    a_snapshot_damaged_as_its_staging_checks_its_writes_is_not_refused(true);
 }
 
 /// The same damage, and removing the staging the failed check ends fails
