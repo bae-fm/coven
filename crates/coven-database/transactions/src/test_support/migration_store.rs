@@ -16,17 +16,41 @@ use coven_database_domains::sql::before_commit::BeforeCommits;
 use coven_database_domains::test_support::{store_id, AppStore, AppStoreSetup};
 use coven_database_domains::{SqlFunctions, SyncFunctions};
 use coven_foundation::clock::{ClockRef, SystemClock};
-use coven_foundation::files::{StoreDir, StoreDirAccess, StoreDirectories};
+use coven_foundation::files::{StoreDir, StoreDirAccess, StoreDirectories, StoreFiles};
 use coven_foundation::id_source::{DeviceId, IdSource, SequentialIds};
 use coven_foundation::progress::{ProgressChannel, ProgressReport};
 use sqlive::{Database, Options};
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 /// A store's folder, which an app's migrations open again and again.
 pub struct MigrationStore {
     directory: StoreDir,
     _temporary: tempfile::TempDir,
+}
+
+/// A store that a test process makes once and each of its tests copies.
+#[derive(Default)]
+pub struct MadeStore(OnceLock<StoreFiles>);
+
+impl MadeStore {
+    /// A store not yet made.
+    pub const fn new() -> Self {
+        Self(OnceLock::new())
+    }
+
+    /// A closed copy of the store `make` fills in a new one, on the first
+    /// call, and returns open.
+    pub fn copy(&self, make: impl FnOnce(&MigrationStore) -> Migrated) -> MigrationStore {
+        let files = self.0.get_or_init(|| {
+            let store = MigrationStore::new();
+            make(&store).close();
+            store.directory.read_files().unwrap()
+        });
+        let (layout, temporary) = layout();
+        let directory = layout.publish_store_files(store_id(), files).unwrap();
+        MigrationStore { directory, _temporary: temporary }
+    }
 }
 
 /// A temporary folder that takes one store.

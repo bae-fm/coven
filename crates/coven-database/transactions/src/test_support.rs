@@ -8,5 +8,5 @@ pub use coven_database_domains::test_support::*;
 pub use local_write::{local_write, queued_records, write_batch};
 pub use migration_store::{
     compiled, database_error, fingerprint, notes, notes_migrations, notes_tables, text_key,
-    Migrate, Migrated, MigrationStore, ReadOnlyStore, NOTES,
+    MadeStore, Migrate, Migrated, MigrationStore, ReadOnlyStore, NOTES,
 };

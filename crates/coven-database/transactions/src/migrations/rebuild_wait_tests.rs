@@ -1,6 +1,6 @@
 use super::*;
 use crate::test_support::pending::Record;
-use crate::test_support::{notes, Migrated, MigrationStore, NOTES};
+use crate::test_support::{notes, MadeStore, Migrated, MigrationStore, NOTES};
 use crate::Migration;
 use coven_database_base::OldWrites;
 use coven_format::write::WriteDisposition;
@@ -49,15 +49,21 @@ fn index() -> Migration {
 /// This device after its app migrated: a store raise captured through its
 /// migration marker, which is the third write.
 fn migrated() -> (MigrationStore, Migrated) {
-    let store = MigrationStore::new();
-    let db = store.schema(notes(), NOTES).unwrap();
-    db.connect();
-    db.sql("INSERT INTO notes VALUES('n','title','body')").unwrap();
-    db.close();
-    let db = store
-        .migrate(notes(), vec![Migration::addition(1, "notes", NOTES), index()])
-        .open()
-        .unwrap();
+    static MADE: MadeStore = MadeStore::new();
+    let migrate = |store: &MigrationStore| {
+        store
+            .migrate(notes(), vec![Migration::addition(1, "notes", NOTES), index()])
+            .open()
+            .unwrap()
+    };
+    let store = MADE.copy(|store| {
+        let db = store.schema(notes(), NOTES).unwrap();
+        db.connect();
+        db.sql("INSERT INTO notes VALUES('n','title','body')").unwrap();
+        db.close();
+        migrate(store)
+    });
+    let db = migrate(&store);
     (store, db)
 }
 

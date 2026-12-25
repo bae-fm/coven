@@ -1,4 +1,4 @@
-use crate::test_support::{database_error, Migrated, MigrationStore};
+use crate::test_support::{database_error, MadeStore, Migrated, MigrationStore};
 use crate::Migration;
 use coven_database_base::{DbError, OldWrites, RowIdentity, SyncedTable};
 use coven_foundation::files::StoreDirAccess;
@@ -33,18 +33,27 @@ fn breaking(statements: &'static str) -> Migration {
     Migration::breaking(2, "change", statements, OldWrites::Drop, tables())
 }
 
-/// A store at version 1 holding a pin on `note` in each of `circles`, and a
-/// shared row, a local row.
-fn library(store: &MigrationStore, circles: &[CircleId]) {
-    library_from(store, circles, initial, tables())
+/// A store at version 1 holding a pin on `note` in Gifts, and a shared row, a
+/// local row.
+fn gifts_library() -> MigrationStore {
+    static MADE: MadeStore = MadeStore::new();
+    MADE.copy(|store| library_from(store, &[gifts()], initial, tables()))
 }
 
+/// `gifts_library` with a pin in Garden too.
+fn two_circle_library() -> MigrationStore {
+    static MADE: MadeStore = MadeStore::new();
+    MADE.copy(|store| library_from(store, &[gifts(), garden()], initial, tables()))
+}
+
+/// Fill `store`, at version 1 by `initial`, with a pin on `note` in each of
+/// `circles`, and a shared row, a local row.
 fn library_from(
     store: &MigrationStore,
     circles: &[CircleId],
     initial: fn() -> Migration,
     tables: Vec<SyncedTable>,
-) {
+) -> Migrated {
     let db = store.migrate(tables, vec![initial()]).open().unwrap();
     db.connect();
     for circle in circles {
@@ -59,7 +68,7 @@ fn library_from(
     }
     db.sql("INSERT INTO shared VALUES('s','shared')").unwrap();
     db.sql("INSERT INTO local_notes VALUES('l')").unwrap();
-    db.close();
+    db
 }
 
 fn migrate(store: &MigrationStore, migration: Migration) -> Result<Migrated, DbError> {
@@ -87,8 +96,7 @@ const COUNT_SAME_NOTE: &str =
 
 #[test]
 fn counting_another_circles_pins_fails_on_a_device_reading_both() {
-    let store = MigrationStore::new();
-    library(&store, &[gifts(), garden()]);
+    let store = two_circle_library();
     let (table, audience) = reads_across(migrate(&store, breaking(COUNT_SAME_NOTE)).err().unwrap());
     assert_eq!(table, "pins");
     assert!(matches!(audience, Audience::Circle(_)));
@@ -101,8 +109,7 @@ fn counting_another_circles_pins_fails_on_a_device_reading_both() {
 
 #[test]
 fn the_same_migration_passes_on_a_device_reading_one_circle() {
-    let store = MigrationStore::new();
-    library(&store, &[gifts()]);
+    let store = gifts_library();
     let db = migrate(&store, breaking(COUNT_SAME_NOTE)).unwrap();
     assert_eq!(db.schema_version(), 2);
     db.close();
@@ -111,8 +118,7 @@ fn the_same_migration_passes_on_a_device_reading_one_circle() {
 
 #[test]
 fn filling_a_circle_row_from_a_store_row_passes() {
-    let store = MigrationStore::new();
-    library(&store, &[gifts(), garden()]);
+    let store = two_circle_library();
     let db =
         migrate(&store, breaking("UPDATE pins SET note=(SELECT label FROM shared WHERE id='s')"))
             .unwrap();
@@ -121,8 +127,7 @@ fn filling_a_circle_row_from_a_store_row_passes() {
 
 #[test]
 fn filling_a_store_row_from_a_circle_row_fails() {
-    let store = MigrationStore::new();
-    library(&store, &[gifts()]);
+    let store = gifts_library();
     let error =
         migrate(&store, breaking("UPDATE shared SET label=(SELECT note FROM pins LIMIT 1)"))
             .err()
@@ -132,8 +137,7 @@ fn filling_a_store_row_from_a_circle_row_fails() {
 
 #[test]
 fn filling_a_synced_row_from_a_local_table_fails() {
-    let store = MigrationStore::new();
-    library(&store, &[gifts()]);
+    let store = gifts_library();
     let error =
         migrate(&store, breaking("UPDATE shared SET label=(SELECT count(*) FROM local_notes)"))
             .err()
@@ -143,16 +147,14 @@ fn filling_a_synced_row_from_a_local_table_fails() {
 
 #[test]
 fn sql_that_answers_differently_each_run_fails() {
-    let store = MigrationStore::new();
-    library(&store, &[gifts()]);
+    let store = gifts_library();
     let error = migrate(&store, breaking("UPDATE pins SET tally=random()")).err().unwrap();
     assert_eq!(reads_across(error).0, "pins");
 }
 
 #[test]
 fn an_addition_over_two_circles_commits() {
-    let store = MigrationStore::new();
-    library(&store, &[gifts(), garden()]);
+    let store = two_circle_library();
     let addition = Migration::addition(2, "tags", "ALTER TABLE pins ADD COLUMN tag TEXT");
     let db = migrate(&store, addition).unwrap();
     db.close();
@@ -171,8 +173,7 @@ fn a_library_with_no_rows_and_a_store_not_yet_made_pass() {
 
 #[test]
 fn a_synced_row_with_no_merge_record_fails_naming_its_table() {
-    let store = MigrationStore::new();
-    library(&store, &[gifts()]);
+    let store = gifts_library();
     let db = store.migrate(tables(), vec![initial()]).open().unwrap();
     db.store.on_writer(|writer, _| {
         coven_database_domains::merge::write_commit::plant_unrecorded_rows(writer, "shared")
@@ -210,7 +211,7 @@ fn an_app_trigger_does_not_fire_on_a_copied_row() {
             SyncedTable::new("shared", RowIdentity::SharedKey),
         ]
     };
-    library_from(&store, &[gifts(), garden()], with_trigger, shared());
+    library_from(&store, &[gifts(), garden()], with_trigger, shared()).close();
     let migration =
         Migration::breaking(2, "change", "UPDATE pins SET tally=1", OldWrites::Drop, shared());
     let db = match store.migrate(shared(), vec![with_trigger(), migration]).open() {
@@ -223,8 +224,7 @@ fn an_app_trigger_does_not_fire_on_a_copied_row() {
 
 #[test]
 fn a_table_local_until_the_run_holds_its_rows_in_every_run() {
-    let store = MigrationStore::new();
-    library(&store, &[gifts()]);
+    let store = gifts_library();
     let mut synced = tables();
     synced.push(SyncedTable::new("local_notes", RowIdentity::SharedKey));
     let counting = Migration::breaking(
@@ -255,7 +255,7 @@ fn with_search_index() -> Migration {
 #[test]
 fn a_breaking_migration_runs_over_a_schema_with_a_full_text_index() {
     let store = MigrationStore::new();
-    library_from(&store, &[gifts()], with_search_index, tables());
+    library_from(&store, &[gifts()], with_search_index, tables()).close();
     let db = match store
         .migrate(tables(), vec![with_search_index(), breaking("UPDATE pins SET tally=1")])
         .open()

@@ -1,4 +1,4 @@
-use crate::test_support::{database_error, notes, Migrated, MigrationStore, NOTES};
+use crate::test_support::{database_error, notes, MadeStore, Migrated, MigrationStore, NOTES};
 use crate::Migration;
 use coven_database_base::{DbError, MigrationChange, RowIdentity, SyncedTable};
 use coven_format::write::WriteDisposition;
@@ -78,17 +78,21 @@ fn setters(db: &Migrated, table: &str, key: &str) -> BTreeMap<String, u64> {
     db.store.on_writer(|db, _| db.query("SELECT c.column_name,w.number FROM _coven_cells v JOIN _coven_columns c ON c.id=v.column_id JOIN _coven_writes w ON w.id=v.write_id JOIN _coven_rows r ON r.id=v.row_id WHERE r.table_name=?1 AND r.key=?2 ORDER BY c.column_name", sqlive::rusqlite::params![table,key], |r| Ok((r.get(0)?, coven_database_base::write_encoding::counter(r.get(1)?)?))).unwrap().into_iter().collect())
 }
 
-fn seeded(store: &MigrationStore) -> Migrated {
-    let db = store.migrate(notes(), sequence(vec![])).open().unwrap();
-    db.sql("INSERT INTO notes VALUES('n','Old title','body'); INSERT INTO notes VALUES('deleted','gone','')").unwrap();
-    db.sql("UPDATE notes SET title='New title' WHERE id='n'").unwrap();
-    db
+/// A store at version 1 whose first write inserted two notes and whose second
+/// changed one's title.
+fn seeded() -> MigrationStore {
+    static MADE: MadeStore = MadeStore::new();
+    MADE.copy(|store| {
+        let db = store.migrate(notes(), sequence(vec![])).open().unwrap();
+        db.sql("INSERT INTO notes VALUES('n','Old title','body'); INSERT INTO notes VALUES('deleted','gone','')").unwrap();
+        db.sql("UPDATE notes SET title='New title' WHERE id='n'").unwrap();
+        db
+    })
 }
 
 #[test]
 fn title_setter_survives_while_slug_and_changed_rows_belong_to_one_migration_write() {
-    let store = MigrationStore::new();
-    seeded(&store).close();
+    let store = seeded();
     let db = store.migrate(notes(), sequence(vec![
         Migration::breaking(2, "name and slug", "ALTER TABLE notes RENAME COLUMN title TO name; ALTER TABLE notes ADD COLUMN slug TEXT; UPDATE notes SET slug=lower(replace(name,' ','-')); DELETE FROM notes WHERE id='deleted'; INSERT INTO notes VALUES('new','Inserted','','inserted')", coven_database_base::OldWrites::Drop, notes()),
         Migration::breaking(3, "backfill", "UPDATE notes SET body='changed' WHERE id='n'", coven_database_base::OldWrites::Drop, notes()),
@@ -128,8 +132,7 @@ fn drops_rebuilds_and_drop_recreate_preserve_only_matching_cells() {
         "CREATE TABLE rebuilt(id TEXT NOT NULL PRIMARY KEY,title TEXT NOT NULL); INSERT INTO rebuilt SELECT id,title FROM notes; DROP TABLE notes; ALTER TABLE rebuilt RENAME TO notes",
         "CREATE TEMP TABLE backup AS SELECT id,title FROM notes; DROP TABLE notes; CREATE TABLE notes(id TEXT NOT NULL PRIMARY KEY,title TEXT NOT NULL); INSERT INTO notes SELECT id,title FROM backup; DROP TABLE backup",
     ] {
-        let store = MigrationStore::new();
-        seeded(&store).close();
+        let store = seeded();
         let db = store.migrate(notes(), sequence(vec![Migration::breaking(2, "change", migration, coven_database_base::OldWrites::Drop, notes())])).open().unwrap();
         assert_eq!(setters(&db,"notes","n"), [("id".into(),1),("title".into(),2)].into(), "{migration}");
         assert_eq!(db.records().last().unwrap().header.disposition, WriteDisposition::Migration);
@@ -153,8 +156,7 @@ fn additions_make_no_write_but_updates_make_an_addition_breaking() {
             3,
         ),
     ] {
-        let store = MigrationStore::new();
-        seeded(&store).close();
+        let store = seeded();
         let db = store
             .migrate(
                 notes(),
@@ -256,8 +258,8 @@ fn explicit_rename_chains_override_names_through_every_context_method() {
 
 #[test]
 fn a_migration_write_failure_rolls_back_schema_data_and_metadata() {
-    let store = MigrationStore::new();
-    let db = seeded(&store);
+    let store = seeded();
+    let db = store.migrate(notes(), sequence(vec![])).open().unwrap();
     let old = db.records();
     db.close();
     // The first millisecond a 48-bit timestamp can't hold; Windows can still
@@ -351,8 +353,7 @@ fn a_new_reference_column_is_set_by_the_migration() {
 
 #[test]
 fn dropping_and_recreating_identical_schema_records_deleted_rows() {
-    let store = MigrationStore::new();
-    seeded(&store).close();
+    let store = seeded();
     let db = store.migrate(notes(),sequence(vec![Migration::breaking(2, "empty", "DROP TABLE notes; CREATE TABLE notes(id TEXT NOT NULL PRIMARY KEY,title TEXT NOT NULL,body TEXT NOT NULL DEFAULT '')", coven_database_base::OldWrites::Drop, notes())])).open().unwrap();
     assert_eq!(db.outcomes[0].change, MigrationChange::Breaking);
     assert_eq!(db.count("notes"), 0);
@@ -427,8 +428,7 @@ fn new_foreign_keys_set_existing_cells_and_name_the_new_parent_generation() {
 #[test]
 fn rebuilding_the_same_schema_is_breaking_even_when_no_values_change() {
     for (copy, title_setter) in [("title", 2), ("upper(title)", 3)] {
-        let store = MigrationStore::new();
-        seeded(&store).close();
+        let store = seeded();
         let db = store.migrate(notes(),sequence(vec![Migration::breaking_with(2, "rebuild", move |c| {
             c.execute_batch(&format!("CREATE TABLE rebuilt(id TEXT NOT NULL PRIMARY KEY,title TEXT NOT NULL,body TEXT NOT NULL DEFAULT ''); INSERT INTO rebuilt SELECT id,{copy},body FROM notes; DROP TABLE notes; ALTER TABLE rebuilt RENAME TO notes"))?;
             Ok(())
@@ -442,8 +442,7 @@ fn rebuilding_the_same_schema_is_breaking_even_when_no_values_change() {
 
 #[test]
 fn an_explicit_column_rename_survives_a_subsequent_table_rebuild() {
-    let store = MigrationStore::new();
-    seeded(&store).close();
+    let store = seeded();
     let db = store.migrate(notes(),sequence(vec![Migration::breaking(2, "rename and rebuild", "ALTER TABLE notes RENAME COLUMN title TO name; CREATE TABLE rebuilt(id TEXT NOT NULL PRIMARY KEY,name TEXT NOT NULL,body TEXT); INSERT INTO rebuilt SELECT * FROM notes; DROP TABLE notes; ALTER TABLE rebuilt RENAME TO notes", coven_database_base::OldWrites::Drop, notes())])).open().unwrap();
     assert_eq!(setters(&db, "notes", "n")["name"], 2);
     db.close();
@@ -451,8 +450,7 @@ fn an_explicit_column_rename_survives_a_subsequent_table_rebuild() {
 
 #[test]
 fn changing_primary_key_arity_deletes_old_rows_and_inserts_new_ones() {
-    let store = MigrationStore::new();
-    seeded(&store).close();
+    let store = seeded();
     let db = store.migrate(vec![SyncedTable::new("notes",RowIdentity::SharedKey).key_columns(["id","part"])],sequence(vec![Migration::breaking(2, "key", "CREATE TABLE rebuilt(id TEXT NOT NULL,part INT NOT NULL,title TEXT NOT NULL,body TEXT,PRIMARY KEY(id,part)); INSERT INTO rebuilt SELECT id,1,title,body FROM notes; DROP TABLE notes; ALTER TABLE rebuilt RENAME TO notes", coven_database_base::OldWrites::Drop, notes())])).open().unwrap();
     assert_eq!(db.count("notes"), 2);
     db.store.on_writer(|db, _| {
@@ -507,8 +505,7 @@ fn renaming_a_composite_reference_keeps_its_shared_setter() {
 
 #[test]
 fn matching_cells_survive_absence_between_migrations_of_one_run() {
-    let store = MigrationStore::new();
-    seeded(&store).close();
+    let store = seeded();
     let db = store
         .migrate(
             notes(),

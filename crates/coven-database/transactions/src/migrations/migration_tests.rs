@@ -1,9 +1,15 @@
 use crate::test_support::{
-    database_error, notes, notes_migrations, notes_tables, MigrationStore, NOTES,
+    database_error, notes, notes_migrations, notes_tables, MadeStore, MigrationStore, NOTES,
 };
 use crate::*;
 use coven_database_base::*;
 use std::collections::BTreeMap;
+
+/// A store whose app is at version 1, `notes_migrations`.
+fn version_one() -> MigrationStore {
+    static MADE: MadeStore = MadeStore::new();
+    MADE.copy(|store| store.migrate(notes_tables(), notes_migrations()).open().unwrap())
+}
 
 #[test]
 fn final_declarations_validate_only_after_the_whole_run() {
@@ -39,9 +45,7 @@ fn final_declarations_validate_only_after_the_whole_run() {
 
 #[test]
 fn a_later_failure_rolls_back_every_pending_migration_and_version() {
-    let store = MigrationStore::new();
-    let db = store.migrate(notes_tables(), notes_migrations()).open().unwrap();
-    db.close();
+    let store = version_one();
     let mut migrations = notes_migrations();
     migrations.extend([
         Migration::addition(2, "add", "ALTER TABLE notes ADD COLUMN color TEXT"),
@@ -655,8 +659,7 @@ fn local_only_addition_commits_without_raising_the_synced_schema() {
 /// the run has reached before its statements (§18.3).
 #[test]
 fn starts_from_naming_a_missing_column_fails_the_open_and_commits_nothing() {
-    let store = MigrationStore::new();
-    store.migrate(notes_tables(), notes_migrations()).open().unwrap().close();
+    let store = version_one();
     let mut migrations = notes_migrations();
     migrations.push(Migration::breaking(
         2,
@@ -680,8 +683,7 @@ fn starts_from_naming_a_missing_column_fails_the_open_and_commits_nothing() {
 #[test]
 fn starts_from_declaring_owner_only_the_device_registered_otherwise_fails() {
     let owner = || notes_tables().into_iter().map(|table| table.owner_only()).collect::<Vec<_>>();
-    let store = MigrationStore::new();
-    store.migrate(notes_tables(), notes_migrations()).open().unwrap().close();
+    let store = version_one();
     let migration = |starts_from| {
         let mut migrations = notes_migrations();
         migrations.push(Migration::breaking(2, "owner", "", OldWrites::Drop, starts_from));
@@ -701,8 +703,7 @@ fn starts_from_declaring_owner_only_the_device_registered_otherwise_fails() {
 #[test]
 fn starts_from_matching_what_the_device_registered_opens() {
     let owner = || notes_tables().into_iter().map(|table| table.owner_only()).collect::<Vec<_>>();
-    let store = MigrationStore::new();
-    store.migrate(notes_tables(), notes_migrations()).open().unwrap().close();
+    let store = version_one();
     let mut migrations = notes_migrations();
     migrations.push(Migration::breaking(2, "owner", "", OldWrites::Drop, notes_tables()));
     let db = store.migrate(owner(), migrations).open().unwrap();
