@@ -19,6 +19,8 @@ impl FilesInner {
         if !self.waits.started() {
             return Ok(());
         }
+        // One read for every abort below, before they take the storage.
+        let seen = self.changes_seen();
         let Ok(storage) = super::file_storage::connected(self.storage_state()) else {
             return Ok(());
         };
@@ -37,7 +39,7 @@ impl FilesInner {
                     // A session that does not read is this upload's failure,
                     // not the run's: the other uploads go on.
                     Err(error) => {
-                        self.record_failure(&item, error.into()).await?;
+                        self.record_failure(&item, error.into(), seen).await?;
                         continue;
                     }
                 },
@@ -47,7 +49,7 @@ impl FilesInner {
                 if session.is_complete() { Ok(()) } else { storage.abort_upload(&session).await };
             match ended {
                 Ok(()) => self.database.forget_session(item.id).await?,
-                Err(error) => self.record_failure(&item, error.into()).await?,
+                Err(error) => self.record_failure(&item, error.into(), seen).await?,
             }
         }
         Ok(())

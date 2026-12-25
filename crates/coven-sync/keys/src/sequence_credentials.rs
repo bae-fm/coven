@@ -41,7 +41,8 @@ impl Keys {
             }
             return Err(error);
         }
-        // New credentials are evidence for work waiting on storage.
+        // New credentials are evidence for work waiting on storage. They count
+        // once installed, so an attempt that reads the count signs with them.
         self.waits.connection_changed();
         Ok(())
     }

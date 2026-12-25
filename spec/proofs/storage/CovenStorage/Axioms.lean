@@ -98,6 +98,8 @@ import CovenStorage
 #print axioms CovenStorage.Keep.unpin_ends_request
 #print axioms CovenStorage.Keep.request_ends_made_unpinned_or_gone
 #print axioms CovenStorage.Keep.unkept_unrequested
+#print axioms CovenStorage.Keep.change_ends_pin_wait
+#print axioms CovenStorage.Keep.change_in_pin_attempt_counts
 #print axioms CovenStorage.Files.completion_idempotent
 #print axioms CovenStorage.Files.completion_retires_queue
 #print axioms CovenStorage.Files.stale_completion_writes_nothing
@@ -243,6 +245,7 @@ import CovenStorage
 #print axioms CovenStorage.UploadSession.abort_needs_ready
 #print axioms CovenStorage.UploadSession.failure_waits_by_class
 #print axioms CovenStorage.UploadSession.wait_ends
+#print axioms CovenStorage.UploadSession.change_in_attempt_counts
 #print axioms CovenStorage.UploadSession.never_retried
 #print axioms CovenStorage.UploadSession.run_good
 #print axioms CovenStorage.UploadSession.next_run_sweeps

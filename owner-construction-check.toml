@@ -578,6 +578,9 @@ closed_session_types = [
 # Sync starting and stopping, for the upload worker, which runs only while
 # sync is started (§17.4).
 "coven_sync_base::retry_waits::SyncingWatch" = "coven_sync_base::retry_waits::RetryWaits"
+# Each action that may clear a failure a person clears, for the upload worker,
+# which then tries held uploads and pins again (§6.7).
+"coven_sync_base::retry_waits::AppActionsWatch" = "coven_sync_base::retry_waits::RetryWaits"
 # The answer to an app's early retry of its uploads (§17.9).
 "coven_sync_files::files::file_upload_pool::UploadRetryAnswer" = "coven_sync_files::files::FilesInner"
 # What the file layer's storage is now, which readers match on, and the

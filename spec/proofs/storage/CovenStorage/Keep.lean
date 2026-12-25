@@ -1,3 +1,5 @@
+import CovenStorage.UploadSession
+
 namespace CovenStorage.Keep
 
 /-! §17.8: files kept here. A file staged or moved for the cloud can be kept
@@ -11,7 +13,12 @@ Proved here: a request appears only in the write switching its file to the
 cloud, for a file kept here (`requested_by_switch`); the app's unpin ends it
 with the pin (`unpin_ends_request`); and it ends only once the pin is made,
 the app has unpinned the file, the file's record is gone or the file has
-left the cloud (`request_ends_made_unpinned_or_gone`). -/
+left the cloud (`request_ends_made_unpinned_or_gone`).
+
+A failed attempt waits as an upload's does. Proved of one request's wait: a
+change of credentials or connection, or a start of sync, ends a wait for one
+(`change_ends_pin_wait`) and counts for the attempt then running
+(`change_in_pin_attempt_counts`). -/
 
 /-- One device's files, by id: whether this device has a record of each,
 whether its coordinates say cloud, whether its upload link says keep it
@@ -140,5 +147,37 @@ theorem unkept_unrequested (s : State) (files : Nat → Bool) (f : Nat)
         requested := fun g => s.requested g || (files g && s.keep g) } : State).requested f
       = false := by
   simp [before, plain]
+
+/-! ## A kept pin's wait -/
+
+open CovenStorage.UploadSession (Class Wait)
+
+/-- One request's wait, and whether credentials or the connection changed, or
+sync started, since the last attempt began. -/
+structure Waiting where
+  wait : Wait
+  changed : Bool
+
+/-- What moves a request's wait: an attempt begins, such a change comes, or
+the attempt fails with a class. -/
+inductive Attempting where
+  | begin
+  | change
+  | fail (c : Class)
+
+def Waiting.apply (w : Waiting) : Attempting → Waiting
+  | .begin => { w with changed := false }
+  | .change => { wait := if w.wait = .connection then .ready else w.wait, changed := true }
+  | .fail c => { w with wait := c.waitAfter w.changed }
+
+/-- A change ends a wait for one. -/
+theorem change_ends_pin_wait (w : Waiting) : (w.apply .change).wait ≠ .connection := by
+  simp only [Waiting.apply]; split <;> simp_all
+
+/-- A change that comes while an attempt runs counts for it: its failure
+leaves no wait for another. -/
+theorem change_in_pin_attempt_counts (w : Waiting) (c : Class) :
+    ((w.apply .change).apply (.fail c)).wait ≠ .connection := by
+  cases c <;> simp [Waiting.apply, Class.waitAfter, Class.wait]
 
 end CovenStorage.Keep

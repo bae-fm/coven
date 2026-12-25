@@ -138,7 +138,8 @@ at the plan's place that the row never named; the published object's parts;
 the queue row, gone once the upload completes or retires; whether completion
 switched the files to the stored location; and the attempt. `taken` says
 something is published at the upload's place, this upload's own bytes or
-another's: only a shared place has another's. -/
+another's: only a shared place has another's. `changed` says credentials or
+the connection changed, or sync started, since the last attempt began. -/
 structure State where
   total : Nat
   fixed : Fixed
@@ -149,6 +150,7 @@ structure State where
   row : Option Row
   stored : Bool
   attempt : Attempt
+  changed : Bool
   deriving DecidableEq, Repr
 
 /-- A file staged for the cloud: its upload is queued, with no session. -/
@@ -162,6 +164,7 @@ def initial (total : Nat) (fixed : Fixed) : State where
   row := some ⟨true, .none, none, .ready⟩
   stored := false
   attempt := .idle
+  changed := false
 
 /-- The provider's answer to one part: it holds the part and says so, or holds
 it but the reply is lost. A part it never holds changes nothing; the attempt
@@ -248,7 +251,7 @@ inductive Step where
   | endDead
   /-- The retry delay passes. -/
   | elapse
-  /-- Credentials or the connection change. -/
+  /-- Credentials or the connection change, or the app starts sync. -/
   | connect
   deriving DecidableEq, Repr
 
@@ -261,6 +264,18 @@ def failWith (s : State) (c : Class) : State :=
 /-- A wait the step ends: `w` turns ready, any other stays. -/
 def Row.ending (r : Row) (w : Wait) : Row :=
   if r.wait = w then { r with wait := .ready } else r
+
+/-- The wait a running attempt's failure leaves: its class's, except that a
+change since the attempt began counts for it. The request a person's failure
+refused may have been signed with what the change replaced, so that failure
+leaves no wait for another change. -/
+def Class.waitAfter (c : Class) (changed : Bool) : Wait :=
+  if changed = true ∧ c = .appAction then .ready else c.wait
+
+/-- A failed request of the running attempt becomes the upload's failure. -/
+def failAttempt (s : State) (c : Class) : State :=
+  { s with attempt := .idle,
+           row := s.row.map fun r => { r with failure := some c, wait := c.waitAfter s.changed } }
 
 /-- With no session to resume: record the plan of the next, unmarked. -/
 def replan (s : State) (r : Row) : State :=
@@ -288,7 +303,9 @@ def Step.apply (s : State) : Step → State
   | .start forced =>
     match s.row, s.attempt with
     | some r, .idle =>
-      if r.waited = true ∧ r.wait.due forced = true then { s with attempt := .started } else s
+      if r.waited = true ∧ r.wait.due forced = true then
+        { s with attempt := .started, changed := false }
+      else s
     | _, _ => s
   | .open_ =>
     match s.row, s.attempt with
@@ -327,7 +344,7 @@ def Step.apply (s : State) : Step → State
     match s.row, s.attempt with
     | some r, .planned =>
       if r.recorded = .plan true then
-        failWith { s with row := some { r with recorded := .plan false } } c
+        failAttempt { s with row := some { r with recorded := .plan false } } c
       else s
     | _, _ => s
   | .pause =>
@@ -378,8 +395,9 @@ def Step.apply (s : State) : Step → State
     | _, _ => s
   | .fail c =>
     match s.attempt with
-    | .started | .planned => failWith s c
-    | .holding k => failWith { s with row := s.row.map fun r => { r with recorded := .session k } } c
+    | .started | .planned => failAttempt s c
+    | .holding k =>
+      failAttempt { s with row := s.row.map fun r => { r with recorded := .session k } } c
     | _ => s
   | .crash => { strand s with attempt := .idle, row := s.row.map (·.ending .connection) }
   | .expire => { s with session := none, stray := 0 }
@@ -404,7 +422,7 @@ def Step.apply (s : State) : Step → State
   | .rival => if s.fixed.owned = false then { s with taken := true } else s
   | .endDead => if s.taken then { s with stray := 0, session := none } else s
   | .elapse => { s with row := s.row.map (·.ending .backoff) }
-  | .connect => { s with row := s.row.map (·.ending .connection) }
+  | .connect => { s with row := s.row.map (·.ending .connection), changed := true }
 
 def runSteps (s : State) (steps : List Step) : State := steps.foldl Step.apply s
 
@@ -580,6 +598,21 @@ theorem rows_good (s : State) (f : Row → Row) (g : Good s)
   · intro h
     obtain ⟨gone, r, hr, hp⟩ := pl h
     exact ⟨gone, f r, by simp [hr], by rw [keep]; exact hp⟩
+
+/-- Nor does it read whether a change came during the attempt. -/
+theorem changed_good (s : State) (changed : Bool) (g : Good s) :
+    Good { s with changed := changed } := by
+  obtain ⟨nd, b, w, hh, dc, rc, ls, a, nm, pl, sw, fin, tk⟩ := g
+  exact ⟨nd, b, w, hh, dc, rc, ls, a, nm, pl, sw, fin, tk⟩
+
+theorem failAttempt_good (s : State) (c : Class) (g : Good (failWith s c)) :
+    Good (failAttempt s c) := by
+  have rewaited : failAttempt s c = { failWith s c with
+      row := (failWith s c).row.map fun r => { r with wait := c.waitAfter s.changed } } := by
+    unfold failAttempt failWith
+    cases s.row <;> rfl
+  rw [rewaited]
+  exact rows_good _ _ g (fun _ => rfl)
 
 /-- Planning a new session keeps the invariant once no session or stray is
 live. -/
@@ -811,6 +844,7 @@ theorem apply_good (s : State) (st : Step) (g : Good s) : Good (st.apply s) := b
         have clean : s.fixed.owned = true → s.stray = 0 := sw (by simp [hat])
         by_cases hplan : r.recorded = .plan true
         · simp only [Step.apply, hr, hat, hplan, ite_true]
+          apply failAttempt_good
           apply failWith_good_of
           · intro held h; simp [gone] at h
           · intro held h; simp [gone] at h
@@ -1000,13 +1034,14 @@ theorem apply_good (s : State) (st : Step) (g : Good s) : Good (st.apply s) := b
     cases hat : s.attempt with
     | started =>
       simp only [Step.apply, hat]
-      exact failWith_good s c g (named_session s g (by simp [hat]))
+      exact failAttempt_good s c (failWith_good s c g (named_session s g (by simp [hat])))
     | planned =>
       simp only [Step.apply, hat]
-      exact failWith_good s c g (named_session s g (by simp [hat]))
+      exact failAttempt_good s c (failWith_good s c g (named_session s g (by simp [hat])))
     | holding k =>
       simp only [Step.apply, hat]
       have clean : s.fixed.owned = true → s.stray = 0 := sw (by simp [hat])
+      apply failAttempt_good
       apply failWith_good_of
       · exact nd
       · exact b
@@ -1151,7 +1186,7 @@ theorem apply_good (s : State) (st : Step) (g : Good s) : Good (st.apply s) := b
     exact rows_good s _ g (fun r => ending_recorded r _)
   | connect =>
     simp only [Step.apply]
-    exact rows_good s _ g (fun r => ending_recorded r _)
+    exact changed_good _ true (rows_good s _ g (fun r => ending_recorded r _))
 
 theorem steps_good (s : State) (steps : List Step) (g : Good s) : Good (runSteps s steps) := by
   induction steps generalizing s with
@@ -1219,7 +1254,7 @@ yet as a stray. -/
 theorem crash_keeps (s : State) :
     (Step.crash.apply s).published = s.published ∧ (Step.crash.apply s).progress = s.progress ∧
       (Step.crash.apply s).live = s.live := by
-  obtain ⟨total, fixed, session, stray, published, taken, row, stored, attempt⟩ := s
+  obtain ⟨total, fixed, session, stray, published, taken, row, stored, attempt, changed⟩ := s
   cases row <;> cases session <;> simp [Step.apply, strand, State.progress, State.live] <;>
     (try split) <;> simp_all <;> omega
 
@@ -1244,7 +1279,7 @@ theorem expired_starts_over (s : State) (r : Row) (m : List Nat)
 theorem apply_fixed (s : State) (st : Step) :
     (st.apply s).fixed = s.fixed ∧ (st.apply s).total = s.total := by
   cases st <;> simp only [Step.apply, strand] <;> (repeat' split) <;>
-    simp [failWith, replan, sweep, forget]
+    simp [failAttempt, failWith, replan, sweep, forget]
 
 /-- No step changes what the staging write fixed. -/
 theorem steps_keep_fixed (s : State) (steps : List Step) :
@@ -1277,7 +1312,7 @@ unmarked. -/
 theorem only_mark_marks (s : State) (st : Step) (r r' : Row) (hr : s.row = some r)
     (unmarked : r.recorded ≠ .plan true) (after : (st.apply s).row = some r')
     (marked : r'.recorded = .plan true) : st = .mark ∧ s.attempt = .planned := by
-  obtain ⟨total, fixed, session, stray, published, taken, row, stored, attempt⟩ := s
+  obtain ⟨total, fixed, session, stray, published, taken, row, stored, attempt, changed⟩ := s
   simp only at hr; subst hr
   have unmarked' : r.recorded = .none ∨ r.recorded = .plan false ∨ ∃ m, r.recorded = .session m := by
     cases hrc : r.recorded with
@@ -1286,7 +1321,8 @@ theorem only_mark_marks (s : State) (st : Step) (r r' : Row) (hr : s.row = some 
     | session m => exact Or.inr (Or.inr ⟨m, rfl⟩)
   rcases unmarked' with hrc | hrc | ⟨m, hrc⟩ <;>
     cases st <;> cases attempt <;> cases session <;> cases published <;>
-      simp [Step.apply, failWith, Row.ending, replan, forget, strand, hrc] at after ⊢ <;>
+      simp [Step.apply, failAttempt, failWith, Row.ending, replan, forget, strand, hrc]
+        at after ⊢ <;>
       (repeat' split at after) <;> (try cases ‹Option Class›) <;>
       (try simp only [Option.some.injEq] at after) <;> (try subst after) <;> simp_all
 
@@ -1300,8 +1336,8 @@ theorem refusal_unmarks (s : State) (r : Row) (c : Class) (hr : s.row = some r)
     (Step.refuse c).apply s =
       { s with attempt := .idle,
                row := some { r with recorded := .plan false, failure := some c,
-                                    wait := c.wait } } := by
-  simp [Step.apply, hr, hat, marked, failWith]
+                                    wait := c.waitAfter s.changed } } := by
+  simp [Step.apply, hr, hat, marked, failAttempt]
 
 /-- Where the place is the device's own, every stray sits at the place of the
 marked plan the row records, so the row finds it again. -/
@@ -1320,7 +1356,7 @@ def Step.strands : Step → Bool
 theorem apply_stray_le (s : State) (st : Step) (h : st.strands = false) :
     (st.apply s).stray ≤ s.stray := by
   cases st <;> simp only [Step.strands] at h <;> simp only [Step.apply] <;> (repeat' split) <;>
-    simp_all [failWith, replan, sweep, forget] <;> (try (split <;> omega))
+    simp_all [failAttempt, failWith, replan, sweep, forget] <;> (try (split <;> omega))
 
 theorem steps_stray_le (s : State) (steps : List Step) (h : ∀ st ∈ steps, st.strands = false) :
     (runSteps s steps).stray ≤ s.stray := by
@@ -1439,7 +1475,7 @@ theorem retired_no_session (s : State) (g : Good s) (gone : s.row = none) :
 once it records nothing. -/
 theorem retire_needs_no_session (s : State) (r : Row) (hr : s.row = some r)
     (gone : (Step.retire.apply s).row = none) : r.waited = false ∧ r.recorded = .none := by
-  obtain ⟨total, fixed, session, stray, published, taken, row, stored, attempt⟩ := s
+  obtain ⟨total, fixed, session, stray, published, taken, row, stored, attempt, changed⟩ := s
   simp only at hr; subst hr
   cases attempt <;> simp [Step.apply] at gone
   split at gone
@@ -1454,13 +1490,14 @@ theorem forgotten_by_abort (s : State) (st : Step) (r r' : Row)
     (after : (st.apply s).row = some r') (forgot : r'.recorded = .none) :
     (∃ result, st = .abort result) ∧ (st.apply s).session = none ∧
       (s.fixed.owned = true → (st.apply s).stray = 0) := by
-  obtain ⟨total, fixed, session, stray, published, taken, row, stored, attempt⟩ := s
+  obtain ⟨total, fixed, session, stray, published, taken, row, stored, attempt, changed⟩ := s
   simp only at hr; subst hr
   cases hrc : r.recorded
   · exact absurd hrc hrec
   all_goals
   cases st <;> cases attempt <;> cases session <;> cases published <;>
-    simp [Step.apply, failWith, Row.ending, replan, sweep, forget, strand, hrc] at after ⊢ <;>
+    simp [Step.apply, failAttempt, failWith, Row.ending, replan, sweep, forget, strand, hrc]
+      at after ⊢ <;>
     (repeat' split at after) <;> (repeat' split) <;> (try cases ‹Option Class›) <;>
     (try simp only [Option.some.injEq] at after) <;> (try subst after) <;> simp_all
 
@@ -1512,18 +1549,72 @@ theorem failure_waits_by_class (s : State) (c : Class) (r : Row)
 
 /-- A wait ends only as its class says: backoff when the delay passes, a
 connection wait when credentials or the connection change (a reopened store
-connects anew), and a `Never` failure's never. -/
+connects anew), and a `Never` failure's never. A wait the app's early retry
+left standing also ends when its attempt fails with a failure a person clears
+after a change that came during it. -/
 theorem wait_ends (s : State) (st : Step) (r r' : Row) (hr : s.row = some r)
     (waiting : r.wait ≠ .ready) (after : (st.apply s).row = some r') (ended : r'.wait = .ready) :
     (r.wait = .backoff ∧ st = .elapse) ∨
-      (r.wait = .connection ∧ (st = .connect ∨ st = .crash)) := by
-  obtain ⟨total, fixed, session, stray, published, taken, row, stored, attempt⟩ := s
+      (r.wait = .connection ∧ (st = .connect ∨ st = .crash)) ∨
+      (s.changed = true ∧ (st = .fail .appAction ∨ st = .refuse .appAction)) := by
+  obtain ⟨total, fixed, session, stray, published, taken, row, stored, attempt, changed⟩ := s
   simp only at hr; subst hr
   cases hw : r.wait <;> cases st <;> cases attempt <;> cases session <;> cases published <;>
-    simp [Step.apply, failWith, Row.ending, replan, strand, hw] at after waiting ⊢ <;>
+    simp [Step.apply, failAttempt, failWith, Class.waitAfter, Row.ending, replan, strand, hw]
+      at after waiting ⊢ <;>
     (repeat' split at after) <;> (try cases ‹Option Class›) <;>
     (try cases ‹Class›) <;> (try simp only [Option.some.injEq] at after) <;>
     (try subst after) <;> simp_all [Class.wait]
+
+/-- Only a start forgets that a change came. -/
+theorem changed_stays (s : State) (st : Step) (other : ∀ forced, st ≠ .start forced)
+    (changed : s.changed = true) : (st.apply s).changed = true := by
+  cases st with
+  | start forced => exact absurd rfl (other forced)
+  | _ =>
+    simp only [Step.apply, strand] <;> (repeat' split) <;>
+      simp [failAttempt, failWith, replan, sweep, forget, changed]
+
+theorem changed_steps (s : State) (steps : List Step)
+    (other : ∀ forced, Step.start forced ∉ steps) (changed : s.changed = true) :
+    (runSteps s steps).changed = true := by
+  induction steps generalizing s with
+  | nil => exact changed
+  | cons st rest ih =>
+    refine ih (st.apply s) (fun forced h => other forced (List.mem_cons_of_mem _ h)) ?_
+    refine changed_stays s st (fun forced h => other forced ?_) changed
+    rw [h]; exact List.mem_cons_self
+
+theorem failAttempt_changed (s : State) (c : Class) (r : Row) (changed : s.changed = true)
+    (h : (failAttempt s c).row = some r) : r.wait ≠ .connection := by
+  cases hr : s.row <;> simp [failAttempt, changed, hr] at h
+  subst h; cases c <;> simp [Class.waitAfter, Class.wait]
+
+/-- §17.9: a change that comes while an attempt runs counts for it. Once
+credentials or the connection change, or sync starts, no failure of the
+attempt then running waits for another such change. -/
+theorem change_in_attempt_counts (s : State) (between : List Step)
+    (same : ∀ forced, Step.start forced ∉ between) (st : Step) (c : Class)
+    (fails : st = .fail c ∨ st = .refuse c)
+    (moved : st.apply (runSteps (Step.connect.apply s) between) ≠
+      runSteps (Step.connect.apply s) between)
+    (r : Row) (hr : (st.apply (runSteps (Step.connect.apply s) between)).row = some r) :
+    r.wait ≠ .connection := by
+  have changed := changed_steps (Step.connect.apply s) between same rfl
+  generalize runSteps (Step.connect.apply s) between = t at changed moved hr
+  rcases fails with rfl | rfl
+  · cases hat : t.attempt <;> simp [Step.apply, hat] at moved hr
+    all_goals exact failAttempt_changed _ c r (by simpa using changed) hr
+  · simp only [Step.apply] at moved hr
+    split at moved
+    · rename_i r₀ hr₀ hat
+      simp only [hr₀, hat] at hr
+      split at moved
+      · rename_i marked
+        simp only [marked, ite_true] at hr
+        exact failAttempt_changed _ c r (by simpa using changed) hr
+      · exact absurd rfl moved
+    · exact absurd rfl moved
 
 /-- §17.9: a `Never` failure is not retried. From an idle upload whose
 failure never retries, no step sends anything or changes its failure or what
@@ -1533,18 +1624,20 @@ theorem never_stays (s : State) (st : Step) (r : Row) (hr : s.row = some r)
     (st.apply s).attempt = .idle ∧ (st.apply s).published = s.published ∧
       ((st.apply s).row = none ∨ ∃ r', (st.apply s).row = some r' ∧ r'.wait = .forever ∧
         r'.recorded = r.recorded ∧ r'.failure = r.failure) := by
-  obtain ⟨total, fixed, session, stray, published, taken, row, stored, attempt⟩ := s
+  obtain ⟨total, fixed, session, stray, published, taken, row, stored, attempt, changed⟩ := s
   simp only at hr idle; subst hr idle
-  cases st <;> simp [Step.apply, Row.ending, forever, Wait.due, strand] <;> (repeat' split) <;>
+  cases st <;> simp [Step.apply, failAttempt, Row.ending, forever, Wait.due, strand] <;>
+    (repeat' split) <;>
     simp_all
 
 /-- No step brings back the row of an upload that completed or retired, or
 publishes anything for it. -/
 theorem gone_stays (s : State) (st : Step) (gone : s.row = none) :
     (st.apply s).row = none ∧ (st.apply s).published = s.published := by
-  obtain ⟨total, fixed, session, stray, published, taken, row, stored, attempt⟩ := s
+  obtain ⟨total, fixed, session, stray, published, taken, row, stored, attempt, changed⟩ := s
   simp only at gone; subst gone
-  cases st <;> cases attempt <;> simp [Step.apply, failWith, strand] <;> (try split) <;> simp
+  cases st <;> cases attempt <;> simp [Step.apply, failAttempt, failWith, strand] <;>
+    (try split) <;> simp
 
 theorem gone_steps (s : State) (steps : List Step) (gone : s.row = none) :
     (runSteps s steps).row = none ∧ (runSteps s steps).published = s.published := by
@@ -1830,12 +1923,12 @@ published there: a completion there is refused. -/
 theorem taken_refuses_others (s : State) (st : Step) (taken : s.taken = true) :
     (st.apply s).published = s.published := by
   cases st <;> simp only [Step.apply, strand] <;> (repeat' split) <;>
-    simp_all [failWith, replan, forget, sweep]
+    simp_all [failAttempt, failWith, replan, forget, sweep]
 
 theorem taken_stays (s : State) (st : Step) (taken : s.taken = true) :
     (st.apply s).taken = true := by
   cases st <;> simp only [Step.apply, strand] <;> (repeat' split) <;>
-    simp_all [failWith, replan, forget, sweep]
+    simp_all [failAttempt, failWith, replan, forget, sweep]
 
 /-- E.10, the decision's theorem: the published object is the assembly of the
 parts of the session the row names, and no step publishes anything else. A
@@ -1846,6 +1939,6 @@ theorem stray_never_published (s : State) (st : Step)
       covers s.total m = true ∧ s.published = none ∧
       (st.apply s).published = some (assemble s.total held) := by
   cases st <;> simp only [Step.apply, strand] at changed ⊢ <;> (repeat' split at changed) <;>
-    simp_all [failWith, replan, forget, sweep]
+    simp_all [failAttempt, failWith, replan, forget, sweep]
 
 end CovenStorage.UploadSession

@@ -6772,8 +6772,7 @@ impl PendingRecord {
     /// Never: WritesRefused or this device's removal/replacement.
     /// AppAction: failures a person clears, such as required credentials;
     /// retried on new credentials or a new connection, as the one coven makes
-    /// after an iCloud account change, and the connection's own also when the
-    /// app starts sync (§6.7).
+    /// after an iCloud account change, or when the app starts sync (§6.7).
     /// Other permanent file or coven-owned operation failures are Never.
     /// A move's missing original, and coven's copy failing its check, retry
     /// automatically. A changed original fails its move, which is AppAction:
@@ -6782,8 +6781,8 @@ impl PendingRecord {
     /// failure: one that would otherwise retry on its own, or clear when a
     /// person acts, is AppAction, retried by the app's next pin or read
     /// (§17.7). A pin coven keeps (`Keep`) is coven's own work: its failures
-    /// retry under the shared backoff, a person's clear on new credentials or
-    /// connection, and a permanent one never (§17.8).
+    /// retry under the shared backoff, a person's clear on new credentials, a
+    /// new connection or a start of sync, and a permanent one never (§17.8).
     /// A later slot cannot reverse a cut-off or bypass a blocked slot.
     pub fn retry(&self) -> Retry;
 }
@@ -6907,7 +6906,8 @@ impl CovenHandle {
     /// Starts syncing with the keys unlocked for this session; the first pass
     /// connects. While sync runs, it only tries again a failure that a
     /// person clears, such as a refused permission the person has fixed at
-    /// the provider (§6.7). Does nothing if no storage is set up.
+    /// the provider, in the passes, the uploads and the pins coven keeps
+    /// (§6.7). Does nothing if no storage is set up.
     /// Once the sync loop has ended on its own, it fails with why:
     /// `SyncError::WorkerFailed` for a panic or a bug in the loop's own
     /// work, and otherwise the failure that ended it (E15).
@@ -8717,7 +8717,8 @@ impl CovenHandle {
     /// identity, location and restore code do not change. The person keeps
     /// the key for their other devices, calls this on each, and deletes
     /// the old key, which the result names, in the provider's console;
-    /// coven forgets it (§14.3).
+    /// coven forgets it (§14.3). Uploads and kept pins that the refused key
+    /// left waiting try again once the key is taken (§17.9).
     /// The entry is journaled before the key is taken, and runs only while
     /// the connection holds the key: a device killed in between ends the
     /// entry without claiming, and keeps the old key and record. A failure

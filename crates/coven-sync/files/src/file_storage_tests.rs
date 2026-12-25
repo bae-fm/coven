@@ -141,17 +141,22 @@ async fn a_pin_does_not_wait_for_a_connection() {
     f.close().await;
 }
 
-/// The connection number moves with every change of storage, and a failure
-/// that needs a new connection is due again only then.
+/// A failure that a person clears is due again once there is a change: every
+/// change of storage moves the connection number, and new credentials and
+/// starts of sync count an action.
 #[tokio::test]
-async fn a_connection_wait_ends_when_the_connection_changes() {
+async fn a_wait_for_a_change_ends_with_the_connection_or_an_action() {
     let f = Fixture::new(Provenance::AppProvided).await;
     let subject = coven_database::RetrySubject::Provider;
     let inner = Arc::clone(&f.files.inner);
-    assert!(inner.connection_due(subject));
-    inner.wait_for_connection(subject);
-    assert!(!inner.connection_due(subject));
+    assert!(inner.change_due(subject));
+    inner.wait_for_change(subject, inner.changes_seen());
+    assert!(!inner.change_due(subject));
     f.files.set_storage(None, std::future::ready(Ok(()))).await.unwrap();
-    assert!(inner.connection_due(subject));
+    assert!(inner.change_due(subject));
+    inner.wait_for_change(subject, inner.changes_seen());
+    assert!(!inner.change_due(subject));
+    inner.waits.connection_changed();
+    assert!(inner.change_due(subject));
     f.close().await;
 }

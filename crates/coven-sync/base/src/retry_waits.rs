@@ -20,10 +20,7 @@ use std::{
     collections::{btree_map::Entry, BTreeMap},
     future::Future,
     pin::Pin,
-    sync::{
-        atomic::{AtomicU64, Ordering},
-        Arc, Mutex,
-    },
+    sync::{Arc, Mutex},
     time::{Duration, SystemTime},
 };
 
@@ -51,8 +48,8 @@ pub struct RetryWaits {
     /// What each waiting operation's wait names, and whether it changed.
     evidence: Mutex<operation_evidence::OperationEvidence>,
     /// How many actions `app_actions` counts, read as each attempt begins
-    /// (`connection_retry.rs`).
-    app_actions: AtomicU64,
+    /// (`connection_retry.rs`), and watched by the upload worker.
+    app_actions: tokio::sync::watch::Sender<u64>,
     /// Bumped whenever a failed attempt arms a new wait or an action counts, so
     /// an owner waiting on the earlier schedule plans again.
     rearmed: tokio::sync::watch::Sender<u64>,
@@ -76,6 +73,18 @@ pub struct RearmWatch(tokio::sync::watch::Receiver<u64>);
 
 impl RearmWatch {
     /// Resolves once another wait is armed; an error once the schedule is
+    /// gone.
+    pub async fn changed(&mut self) -> Result<(), tokio::sync::watch::error::RecvError> {
+        self.0.changed().await
+    }
+}
+
+/// Hears each action `RetryWaits::app_actions` counts, so the upload worker
+/// tries again what a person may have cleared.
+pub struct AppActionsWatch(tokio::sync::watch::Receiver<u64>);
+
+impl AppActionsWatch {
+    /// Resolves once another action counts; an error once the schedule is
     /// gone.
     pub async fn changed(&mut self) -> Result<(), tokio::sync::watch::error::RecvError> {
         self.0.changed().await
@@ -132,7 +141,7 @@ impl RetryWaits {
             database: Some(database),
             state: Arc::default(),
             evidence: Mutex::new(operation_evidence::OperationEvidence::new()),
-            app_actions: AtomicU64::new(0),
+            app_actions: tokio::sync::watch::channel(0).0,
             rearmed: tokio::sync::watch::channel(0).0,
             network: network_report::Reports::new(),
             requests: Mutex::new(retry_answer::RetryRequests::new()),
@@ -154,7 +163,7 @@ impl RetryWaits {
             database: None,
             state: Arc::default(),
             evidence: Mutex::new(operation_evidence::OperationEvidence::new()),
-            app_actions: AtomicU64::new(0),
+            app_actions: tokio::sync::watch::channel(0).0,
             rearmed: tokio::sync::watch::channel(0).0,
             network: network_report::Reports::new(),
             requests: Mutex::new(retry_answer::RetryRequests::new()),
@@ -283,13 +292,18 @@ impl RetryWaits {
     /// start of sync. A connection failure that a person clears waits for the
     /// next (IO `Loop.acts`).
     pub fn app_actions(&self) -> u64 {
-        self.app_actions.load(Ordering::SeqCst)
+        *self.app_actions.borrow()
+    }
+
+    /// Hear each action `app_actions` counts.
+    pub fn app_actions_watch(&self) -> AppActionsWatch {
+        AppActionsWatch(self.app_actions.subscribe())
     }
 
     /// Count one such action and wake the connection's owner, which plans
     /// again.
     pub(crate) fn count_app_action(&self) {
-        self.app_actions.fetch_add(1, Ordering::SeqCst);
+        self.app_actions.send_modify(|count| *count = count.wrapping_add(1));
         self.rearmed.send_modify(|count| *count = count.wrapping_add(1));
     }
 

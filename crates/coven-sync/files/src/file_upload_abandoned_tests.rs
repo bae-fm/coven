@@ -295,6 +295,11 @@ mod sessions {
     fn refusing() -> Value {
         run(false, json!({"kind": "refuse", "class": "automatic"}))
     }
+    /// A new key comes while the run's failing request is out, so the run
+    /// finds the upload due and tries it again.
+    fn failing_across_a_new_key(class: &str) -> Value {
+        json!({"op": "run_across_change", "class": class})
+    }
     fn event(op: &str) -> Value {
         json!({"op": op})
     }
@@ -496,6 +501,31 @@ mod sessions {
             self.f.send.set(coven_sync_base::SequenceStatus::Synced { through: 0 });
         }
 
+        /// A run whose first request fails with `class` after a new key that
+        /// came while it was out, and the worker's next run, which the key
+        /// wakes.
+        async fn run_across_new_key(&mut self, class: &str) {
+            let (started, observed) = tokio::sync::oneshot::channel();
+            let (resume, held) = tokio::sync::oneshot::channel();
+            self.f.storage.hold_next_request(started, held).await;
+            let inner = self.f.files.inner.clone();
+            let task = tokio::spawn(async move { inner.drain_uploads().await });
+            tokio::time::timeout(HANG_GUARD, observed)
+                .await
+                .expect("the run's first request")
+                .unwrap();
+            let failure = failure_of(class);
+            self.f.storage.set_faults(Faults { fail_next: 1, failure, ..Faults::none() }).await;
+            self.f.files.inner.waits.connection_changed();
+            resume.send(()).unwrap();
+            tokio::time::timeout(HANG_GUARD, task)
+                .await
+                .expect("the run ends")
+                .unwrap()
+                .expect("the run");
+            self.f.files.inner.drain_uploads().await.expect("the next run");
+        }
+
         async fn apply(&mut self, event: &Value) {
             match event["op"].as_str().unwrap() {
                 "run" => self.run(event["retry"].as_bool().unwrap(), &event["fault"]).await,
@@ -517,6 +547,10 @@ mod sessions {
                         .set_storage(Some(storage), std::future::ready(Ok(())))
                         .await
                         .unwrap();
+                }
+                "new_key" => self.f.files.inner.waits.connection_changed(),
+                "run_across_change" => {
+                    self.run_across_new_key(event["class"].as_str().unwrap()).await
                 }
                 "reopen" => self.reopen().await,
                 other => panic!("unknown event {other}"),
@@ -671,6 +705,8 @@ mod sessions {
             vec![failing("automatic"), plain(), retried()],
             vec![failing("appAction"), elapse(), plain(), event("connect"), plain()],
             vec![failing("appAction"), event("reopen"), plain()],
+            vec![failing("appAction"), event("new_key"), plain()],
+            vec![failing_across_a_new_key("appAction"), plain()],
             vec![failing("never"), elapse(), event("connect"), event("reopen"), plain(), retried()],
             vec![after(1, "crash"), failing("automatic"), elapse(), plain()],
             vec![after(1, "lost"), retried()],

@@ -1,6 +1,7 @@
 //! When queued uploads retry (§17.9, E7): each failure is the file's pending
 //! record. Recoverable source, disk and provider failures wait their persisted
-//! delay; sign-in and access failures wait for a new connection. A catch-up
+//! delay; sign-in and access failures wait for new credentials, a new
+//! connection or a start of sync. A catch-up
 //! wait is woken by the sequence state; a provider cooldown holds the whole queue.
 
 use crate::files::{FilesInner, StorageState};
@@ -10,13 +11,13 @@ use std::collections::BTreeSet;
 
 impl FilesInner {
     /// Whether automatic work may attempt the upload now: it has no pending
-    /// record, its delay elapsed, or a new connection can clear its failure.
+    /// record, its delay elapsed, or a change since can clear its failure.
     pub(super) fn retry_due(&self, item: &FileUpload, record: Option<&PendingRecord>) -> bool {
         record.is_none_or(|record| {
             record.retry() == Retry::Automatic
                 || record.reason.clears() == Some(coven_sync_base::pending::Clears::ByPerson)
                 || record.reason == PendingReason::NoStorage
-        }) && self.connection_due(RetrySubject::Upload(item.id))
+        }) && self.change_due(RetrySubject::Upload(item.id))
             && self.waits.due(RetrySubject::Upload(item.id), item.retry.as_ref())
     }
 

@@ -2102,7 +2102,8 @@ uploads'. A pass runs at once, and the photo uploads.
   the next refusal holds it until she acts again. If a request sent before her
   fix is still on its way when she starts, its refusal doesn't use up the
   start: the connection tries again after it. A start leaves every backoff,
-  cooldown and failure only an update or a reset can clear as it was.
+  cooldown and failure only an update or a reset can clear as it was. Uploads
+  and kept pins that wait for a person try again too (§17.8, §17.9).
 - **Coven hears an iCloud sign-in.** Ana's phone is signed out of iCloud, so
   iCloud refuses its pass, and the connection holds. She signs in again in the
   phone's settings, which gives her app no credentials. While sync is started,
@@ -8474,7 +8475,8 @@ covers are in flight.
 **Failures.** A bound upload fails as any upload does, and retries by the
 failure's class (§17.9): a network failure, throttling or a provider's server
 error under backoff, and one only the person can clear, such as a full account
-or refused credentials, once credentials or the connection change. Its
+or refused credentials, once credentials or the connection change or the app
+starts sync. Its
 pending record shows the failure meanwhile (§19.1). Nothing is undone: the
 held write keeps its file, and the writes wait. Every failure that stops a
 bound upload stops writes slots too, so the hold adds no failure of its own.
@@ -8866,19 +8868,21 @@ it in a write of its own that ends its request too.
   nothing, so it never waits.
 - **Its failures retry by themselves.** Nothing calls again for a pin coven
   keeps, so a failed attempt waits under the shared backoff (§6.7) and tries
-  again; one only a person can clear waits for a new connection, and one that
-  never clears stays. Its record (§19.1), with subject `Keep`, names the file,
+  again; one only a person can clear waits, as an upload's does (§17.9), for
+  new credentials, a new connection or a start of sync, and one that never
+  clears stays. Its record (§19.1), with subject `Keep`, names the file,
   and ends when the pin is made, the app unpins the file, or the file's record
   goes or leaves the cloud (§17.3). This is unlike the
   app's own pin, whose failure goes back to its call and is retried only by the
   app's next pin or read (§17.7).
 - **Its wait ends with its request.** Each request has its own id, never reused,
   and its wait belongs to that id, whether saved, held because it couldn't be
-  saved, or waiting for a new connection. Ana's laptop fails to keep track 7
+  saved, or waiting for a person's fix. Ana's laptop fails to keep track 7
   because her sign-in expired; she makes the album device-only, then moves it
   back to the cloud with "keep a copy here". The new request starts with no
   wait and downloads at once. Without this, the ended request's wait would
-  hold the new one until a new connection or the app's retry.
+  hold the new one until new credentials, a new connection, a start of sync or
+  the app's retry.
 
 **Stopping keeping a file here** is the app's unpin. It releases a pin coven
 already made, and ends a pin request still waiting, in the same write. Ana's
@@ -9065,7 +9069,7 @@ to the same limit, so a cover never waits behind the photos (§17.4).
   storage connected too. A retired upload's stored bytes, if an earlier attempt
   left any, are deleted under §17.10. Its wait goes with it: each upload has
   its own id, never reused, so a photo Ana adds next starts with no wait,
-  even when the retired upload waited for a new connection after a sign-in
+  even when the retired upload waited for a person's fix after a sign-in
   failure.
 - **An upload holding a provider session aborts it before it retires.** Ana
   deletes a 300 MB video whose upload sent two parts before the network
@@ -9233,8 +9237,13 @@ request. Uploads retry storage failures by their class
 | Class | Retry |
 |---|---|
 | `Automatic` | under backoff |
-| `AppAction` | when credentials or the connection change, as after an iCloud account change, with no timer |
+| `AppAction` | when credentials or the connection change, as after an iCloud account change, or when the app starts sync, with no timer |
 | `Never` | not retried; the pending reason stays |
+
+A change that comes while an attempt is out counts for that attempt. Ana gives
+her laptop a new key while a photo's upload, signed with the old one, is still
+on its way. The refusal arrives after the key, so it says nothing about the new
+one, and the upload goes again at once instead of waiting for a further change.
 
 `retry_uploads_now` lets the app try recoverable uploads early. Progress never
 depends on it.
@@ -15264,7 +15273,7 @@ Write-ups explain each model and state its assumptions:
 | A plan never marked has nothing at its place, so at any place its attempt goes on from it and its abort forgets it; a begin refused after the mark but before its request goes out unmarks the plan again; a marked plan at a shared place ends nothing: its abort forgets the plan, and its attempt reads the destination and starts a fresh plan when empty, completes on its own bytes, and fails as occupied on another's | `unmarked_resumes`, `unmarked_aborts`, `refusal_unmarks`, `marked_shared_restarts`, `marked_shared_taken_own`, `marked_shared_occupied`, `abort_sweeps` |
 | A session no record names can never publish, so no step publishes anything but the assembly of the named session's parts; once something is published at a place nothing changes it, and a device that applied the place ends every session there without publishing by it | `stray_never_published`, `taken_refuses_others`, `taken_stays`, `end_dead_harmless`, `ended_dead_run_sweeps` | `proofs/storage/CovenStorage/UploadSession.lean` | §17.9, §17.10, E.10 | `proofs/storage/CovenStorage/UploadSession.lean` | §17.9, E.10 |
 | What a row records is forgotten only by aborting it, which ends the provider's session and, where the place is the device's own, every session begun at its plan's place; an upload retires only once it records nothing, so it retires with no session left; a failed abort keeps the upload queued with what it records, as its failure | `forgotten_by_abort`, `retire_needs_no_session`, `retired_no_session`, `failed_abort_queued` | `proofs/storage/CovenStorage/UploadSession.lean` | §17.9 |
-| Uploads retry by class: a failure waits as its class says, an attempt starts only when due or covered by the app's retry, and an abort only once its wait is over; a delay ends only when it passes and a connection wait only on a new connection; a `Never` failure is never retried, by automatic work or the app | `failure_waits_by_class`, `start_needs_due`, `abort_needs_ready`, `wait_ends`, `never_retried` | `proofs/storage/CovenStorage/UploadSession.lean` | §17.9 |
+| Uploads retry by class: a failure waits as its class says, an attempt starts only when due or covered by the app's retry, and an abort only once its wait is over; a delay ends only when it passes, and a wait for a person only when credentials or the connection change or sync starts, one such change during an attempt counting for it; a `Never` failure is never retried, by automatic work or the app | `failure_waits_by_class`, `start_needs_due`, `abort_needs_ready`, `wait_ends`, `change_in_attempt_counts`, `never_retried` | `proofs/storage/CovenStorage/UploadSession.lean` | §17.9 |
 | Every file whose coordinates say cloud is in storage, and every stored path is named by a record, queued, kept by an unpublished write or a deletion candidate | `steps_cloud_stored`, `steps_reachable` | `proofs/storage/CovenStorage/Files.lean` | §17.3, §17.10 |
 | A new file over an existing file's bytes, in another audience or its own, keeps every file whose coordinates say cloud in storage and every stored path within deletion's reach; stored bytes are deleted only when no record names them, so they stay while either of two records over them does | `Shared.steps_cloud_stored`, `Shared.steps_reachable`, `purge_unnamed`, `bytes_stay_while_either_record_names_them` | `proofs/storage/CovenStorage/Shared.lean` | §17.2, §17.10 |
 | Once a device has seen the slot where stored bytes lost their last name, every write it can still send that counts read through that slot, so every write of another device not gone for good that missed the change is published; a device's next write sends a copy that missed a delete, and a device gone for good holds nothing back | `seen_unpublished`, `missed_published`, `next_write_publishes_copy`, `gone_holds_nothing` | `proofs/storage/CovenStorage/Seen.lean` | §17.10 |
@@ -15274,6 +15283,7 @@ Write-ups explain each model and state its assumptions:
 | While a bound upload is queued, no write from the one staging its file on is published; a pass publishing a held write publishes the write ending its upload in the same slot, unless a raise's marker falls between them | `held_unpublished`, `held_with_completion` | `proofs/storage/CovenStorage/Holds.lean` | §17.4 |
 | With a raise's marker between a held write and its completion, the raise waits while the upload is queued, a pass publishing the held write publishes through the marker, and the completion waits for the raise | `raise_waits_for_held`, `held_with_marker`, `completion_after_raise` | `proofs/storage/CovenStorage/Holds.lean` | §17.4, §18.5 |
 | A kept file's pin request is recorded in the write switching it to the cloud, and ends only when the pin is made, the app unpins the file, the file's record goes or the file leaves the cloud; the app's unpin ends it with the pin | `requested_by_switch`, `unkept_unrequested`, `unpin_ends_request`, `request_ends_made_unpinned_or_gone` | `proofs/storage/CovenStorage/Keep.lean` | §17.3, §17.8 |
+| A kept file's pin that waits for a person tries again once credentials or the connection change or sync starts, and such a change during an attempt counts for it | `change_ends_pin_wait`, `change_in_pin_attempt_counts` | `proofs/storage/CovenStorage/Keep.lean` | §17.8 |
 | Making files device-only is one write that switches every file it names to this device, or changes nothing, and makes no path a candidate before it is published; so is the app's write that carries the switch beside its own change, refused whole if that change removes a switched file's last reference | `make_local_whole`, `make_local_keeps_candidates`, `make_local_with_whole`, `make_local_with_keeps_candidates` | `proofs/storage/CovenStorage/Files.lean` | §17.3, §17.10 |
 | Across crashes, no row names bytes that aren't durable on disk, every file on disk is named by a row or recorded for cleanup, and a deletion never takes bytes a row names | `rows_durable`, `bytes_findable`, `delete_spares_rows` | `proofs/storage/CovenStorage/LocalBytes.lean` | §17.11, C.3 |
 | Across resets, every record that puts a file on this device has its bytes here, and so does every change that took a record off them while a later reset may still undo it; the lowest coverage a later reset may name never falls | `reset_finds_bytes`, `kept_until_bound`, `bound_rises` | `proofs/storage/CovenStorage/ResetBytes.lean` | §17.11, §19.4 |
@@ -15488,7 +15498,7 @@ the constraint or foreign key (§9, §15.1, §15.2, Appendix A).
 | `Failed(LocalFailure::Shutdown)` | the runtime shut down and dropped the work, which the next process runs again | api.md E15 |
 | `Failed(LocalFailure::Bug)` | coven's own code broke its rule or panicked; the work retries under backoff and fails again until the bug is fixed | api.md E15 |
 | `Waiting` | an upload sent in one request, until confirmed completion removes it | §17.9 |
-| `Automatic`, `AppAction`, `Never` | how a storage failure retries: under backoff, when credentials or the connection change, or not at all | §17.9 |
+| `Automatic`, `AppAction`, `Never` | how a storage failure retries: under backoff, when credentials or the connection change or the app starts sync, or not at all | §17.9 |
 
 Which sync state each fact names (§19.1). With several, the state is the first
 of removed, device needs reset, update needed, signed out, no access, folder

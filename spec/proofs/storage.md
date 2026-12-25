@@ -212,7 +212,10 @@ no pin of coven's follows unless a switch requests it again.
 `request_ends_made_unpinned_or_gone` shows a request ends only once its pin
 is made, the app has unpinned the file, its file's record is gone or the file
 has left the cloud: a failed attempt and the app's own pins leave it
-waiting.
+waiting. A failed attempt waits as an upload's does:
+`change_ends_pin_wait` shows a change of credentials or connection, or a start
+of sync, ends a wait for a person, and `change_in_pin_attempt_counts` that such
+a change counts for the attempt then running.
 
 The file model's `makeLocal` step is this device's one write making cloud
 files device-only here (§17.3), with the app's own change in it when the
@@ -388,11 +391,14 @@ provider, named or stray (`retired_no_session`). A failed abort keeps the
 upload queued with what it records, as the upload's failure
 (`failed_abort_queued`). Each failure waits as its class says
 (`failure_waits_by_class`): `Automatic` for its delay, `AppAction` for new
-credentials or a new connection, `Never` for nothing. An attempt starts only when the upload is due, or the app's early
+credentials, a new connection or a start of sync, `Never` for nothing. An attempt starts only when the upload is due, or the app's early
 retry covers it (`start_needs_due`), and an abort only once its wait is over
 (`abort_needs_ready`). `wait_ends` shows a delay ends only when it passes and a
-connection wait only on a new connection, a reopened store's included, and
-`never_retried` that a `Never` failure is never retried, by automatic work or
+wait for a person only on such a change, a reopened store's new connection
+included, except that an attempt during which a change came leaves no wait for
+a person, even one its early retry left standing. `change_in_attempt_counts`
+shows such a change counts for the attempt then running, whether its request
+fails or is refused, and `never_retried` that a `Never` failure is never retried, by automatic work or
 the app: no step sends anything for the upload or changes its failure or its
 recorded session.
 
@@ -408,7 +414,9 @@ the worker's runs, `run` in the model, against the upload worker over
 coven-storage's in-memory provider through `COVEN_UPLOAD_SESSION_LEAN`, once at
 the device's own place and once at a shared one:
 `files::tests::abandoned_tests::sessions::upload_sessions_match_the_storage_model` in
-coven-sync compares, after each run, the queue row, the parts its session
+coven-sync also gives a new key between runs and, in one case, while a run's
+failing request is out, after which the run tries the upload again. It
+compares, after each run, the queue row, the parts its session
 records, the provider's live session and its parts, the sessions it began that
 the row never named, the published object, the switched file and the class of
 the pending failure. A run sends the parts its attempt hasn't confirmed one at a

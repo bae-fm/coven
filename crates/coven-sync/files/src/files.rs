@@ -100,6 +100,17 @@ type FileReadLocks = BTreeMap<
     (String, coven_foundation::id_source::ObjectId),
     std::sync::Weak<tokio::sync::Mutex<()>>,
 >;
+
+/// The changes made before an upload's or a pin's attempt began. A failure a
+/// person clears waits until either count differs (§6.7).
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct ChangesSeen {
+    /// The storage slot's connection number.
+    connection: u64,
+    /// `RetryWaits::app_actions`: new credentials, new connections and starts
+    /// of sync.
+    actions: u64,
+}
 struct FilesInner<M: FilesMode = Writer> {
     database: FileDatabase<M>,
     directory: StoreDir,
@@ -109,11 +120,10 @@ struct FilesInner<M: FilesMode = Writer> {
     storage: watch::Sender<file_storage::StorageSlot>,
     send: Arc<coven_sync_base::SequenceState>,
     waits: Arc<coven_sync_base::RetryWaits>,
-    /// Subjects whose failure needs a new connection, each with the number
-    /// of the connection it failed on: it is due again once the slot's
-    /// connection number differs. Reopening creates a new connection and
-    /// permits one attempt again.
-    connection_waits: Mutex<BTreeMap<coven_database::RetrySubject, u64>>,
+    /// Subjects whose failure a person clears, each with the changes made
+    /// before its failed attempt began: it is due again once there is another.
+    /// Reopening creates a new connection and permits one attempt again.
+    change_waits: Mutex<BTreeMap<coven_database::RetrySubject, ChangesSeen>>,
     ids: IdSourceRef,
     /// Paces the progress a long call reports.
     clock: coven_foundation::clock::ClockRef,
@@ -240,7 +250,7 @@ impl<M: FilesMode> FilesInner<M> {
             storage: watch::channel(file_storage::StorageSlot::opened(storage)).0,
             send,
             waits,
-            connection_waits: Mutex::new(BTreeMap::new()),
+            change_waits: Mutex::new(BTreeMap::new()),
             ids,
             clock,
             uploads,
@@ -505,6 +515,9 @@ async fn serve_uploads(
     let mut sending = first.send.watch();
     let mut syncing = first.waits.syncing();
     let mut reports = first.waits.network_reports();
+    // New credentials, a new connection or a start of sync let a held upload
+    // or pin go (§6.7).
+    let mut actions = first.waits.app_actions_watch();
     // The network turning unmetered lets held uploads and pins go (§17.9).
     let mut network = first.network.clone();
     drop(first);
@@ -528,6 +541,7 @@ async fn serve_uploads(
             // Starting sync lets uploads run (§17.4).
             result = syncing.changed() => if result.is_err() { return Some(DbError::StoreClosed.into()) },
             result = reports.changed() => if result.is_err() { return Some(DbError::StoreClosed.into()) },
+            result = actions.changed() => if result.is_err() { return Some(DbError::StoreClosed.into()) },
             () = network.changed() => {},
             () = &mut retry => {},
             never = parks.parked() => match never {},
@@ -592,25 +606,39 @@ async fn show_worker_failure(owner: &FilesInner, error: SyncError) -> Result<(),
 }
 
 impl<M: FilesMode> FilesInner<M> {
-    fn connection_due(&self, subject: coven_database::RetrySubject) -> bool {
-        let connection = self.storage.borrow().connection();
-        lock_unpoisoned(&self.connection_waits).get(&subject) != Some(&connection)
+    /// The changes made so far. Each attempt reads them as it begins, before
+    /// it takes storage: the refusal of a request the old key signed can
+    /// arrive after a new key is in place, and changes read then would hold
+    /// the upload against the new key. New credentials are installed before
+    /// their action counts, so an attempt that reads the new count signs with
+    /// them.
+    fn changes_seen(&self) -> ChangesSeen {
+        ChangesSeen {
+            connection: self.storage.borrow().connection(),
+            actions: self.waits.app_actions(),
+        }
     }
 
-    /// The subject's failure needs a new connection: it is due again when
-    /// the connection changes.
-    fn wait_for_connection(&self, subject: coven_database::RetrySubject) {
-        let connection = self.storage.borrow().connection();
-        lock_unpoisoned(&self.connection_waits).insert(subject, connection);
+    /// Whether no failure a person clears holds the subject: none did, or a
+    /// change came since its failed attempt began.
+    fn change_due(&self, subject: coven_database::RetrySubject) -> bool {
+        let now = self.changes_seen();
+        lock_unpoisoned(&self.change_waits).get(&subject) != Some(&now)
     }
 
-    fn forget_connection_wait(&self, subject: coven_database::RetrySubject) {
-        lock_unpoisoned(&self.connection_waits).remove(&subject);
+    /// A person clears the failure of the subject's attempt, which began
+    /// after `seen`: it is due again once there is another change.
+    fn wait_for_change(&self, subject: coven_database::RetrySubject, seen: ChangesSeen) {
+        lock_unpoisoned(&self.change_waits).insert(subject, seen);
     }
 
-    /// Keep only the connection waits `keep` accepts.
-    fn retain_connection_waits(&self, keep: impl Fn(&coven_database::RetrySubject) -> bool) {
-        lock_unpoisoned(&self.connection_waits).retain(|subject, _| keep(subject));
+    fn forget_change_wait(&self, subject: coven_database::RetrySubject) {
+        lock_unpoisoned(&self.change_waits).remove(&subject);
+    }
+
+    /// Keep only the change waits `keep` accepts.
+    fn retain_change_waits(&self, keep: impl Fn(&coven_database::RetrySubject) -> bool) {
+        lock_unpoisoned(&self.change_waits).retain(|subject, _| keep(subject));
     }
 
     /// Hold the lock on one stored object's cache entries while reading

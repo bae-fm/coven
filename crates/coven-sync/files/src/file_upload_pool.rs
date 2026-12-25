@@ -407,6 +407,7 @@ impl FilesInner {
         let mut reports = self.waits.network_reports();
         let mut rearmed = self.waits.rearmed();
         let mut syncing = self.waits.syncing();
+        let mut actions = self.waits.app_actions_watch();
         let mut network = self.network.clone();
         if let Some(blocked @ Blocked::Closed) = self.blocked() {
             return self.end_blocked(blocked, 0);
@@ -422,7 +423,7 @@ impl FilesInner {
             .await?
         {
             self.waits.forget(RetrySubject::Upload(id));
-            self.forget_connection_wait(RetrySubject::Upload(id));
+            self.forget_change_wait(RetrySubject::Upload(id));
         }
         if let Some(blocked @ (Blocked::NotSyncing | Blocked::NoStorage)) = self.blocked() {
             return self.end_blocked(blocked, 0);
@@ -549,6 +550,7 @@ impl FilesInner {
                 }
                 _ = sending.changed() => run.stale = true,
                 _ = syncing.changed() => run.stale = true,
+                _ = actions.changed() => run.stale = true,
                 _ = reports.changed() => {}
                 () = network.changed() => run.stale = true,
                 _ = rearmed.changed() => {}

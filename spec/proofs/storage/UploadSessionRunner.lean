@@ -53,7 +53,14 @@ private def step (s : State) (event : Json) : Except String State := do
     pure (run s (← event.getObjValAs? Bool "retry") (← parseFault (← event.getObjVal? "fault")))
   | "delete" => pure (Step.abandon.apply s)
   | "elapse" => pure (Step.elapse.apply s)
-  | "connect" => pure (Step.connect.apply s)
+  | "connect" | "new_key" => pure (Step.connect.apply s)
+  | "run_across_change" =>
+    -- The change comes while the run's failing request is out, and the next
+    -- run follows.
+    let fault := Fault.fail (← parseClass (← event.getObjValAs? String "class"))
+    let failed := runSteps s <| (plan s false fault).flatMap fun next =>
+      if next matches .fail _ then [.connect, next] else [next]
+    pure (run failed false .none)
   | "reopen" => pure (Step.crash.apply s)
   | "taken" => pure (Step.rival.apply s)
   | "end_dead" => pure (Step.endDead.apply s)

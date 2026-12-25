@@ -10,8 +10,8 @@ use coven_sync::PendingRecord;
 use coven_database::test_utils::Followed;
 use coven_foundation::clock::HANG_GUARD;
 use coven_storage::{
-    test_utils::{Faults, MemoryRequest},
-    ObjectPrefix, Storage, StorageFailure,
+    test_utils::{Faults, KeyRefusal, MemoryRequest},
+    ObjectPrefix, Storage, StorageCredentials, StorageFailure,
 };
 use std::time::Duration;
 
@@ -900,6 +900,41 @@ async fn a_view_record_arrives_with_its_cause() {
     let pending = device.handle.pending().await.unwrap();
     let listed = pending.into_iter().find(|listed| *listed == record).unwrap();
     assert_eq!(listed.cause, Some(cause));
+    network.close().await;
+}
+
+/// Storage refuses the key this device connects with, so a file's upload waits
+/// for the person. The key they give then stores the file with no other call
+/// (§6.7, §14.3).
+#[tokio::test]
+async fn a_new_access_key_stores_the_file_a_refused_key_held() {
+    let network = file_network().await;
+    let device = &network.devices[0];
+    let kept = device.app.store_keychain(device.store).storage_credentials().unwrap().unwrap();
+    let StorageCredentials::S3(key) = StorageCredentials::decode(kept.as_bytes()).unwrap() else {
+        panic!("S3 credentials")
+    };
+    device.storage.refuse_s3_key(&key.access_key_id, KeyRefusal::Every).await;
+    let refused = |records: &[PendingRecord]| {
+        records.iter().any(|record| {
+            matches!(record.subject, PendingSubject::Upload { .. })
+                && matches!(record.reason, PendingReason::Storage { failure, .. } if failure == StorageFailure::Authentication)
+        })
+    };
+    let mut pending = subscribe_records(&device.handle);
+    let photo = attach(&device.handle, "photo", vec![3; 2048]).await;
+    tokio::time::timeout(HANG_GUARD, async {
+        while !refused(&pending.next_inline().await.expect("the live query answers").unwrap()) {}
+    })
+    .await
+    .unwrap();
+    device
+        .handle
+        .use_access_key("new-key".into(), SecretText::new("new-secret".into()), &uncancelled())
+        .await
+        .unwrap();
+    wait_for_empty_queue(&device.handle).await;
+    assert!(file_stored(device, photo).await);
     network.close().await;
 }
 

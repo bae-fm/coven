@@ -333,8 +333,56 @@ async fn reopening_permits_one_attempt_for_a_connection_failure() {
     f.close().await;
 }
 
+/// A new key goes to the live connection, which stays the same one: the upload
+/// a refused key held goes on (§6.7, §17.9).
+#[tokio::test]
+async fn a_new_key_lets_a_held_upload_go() {
+    let clock = Arc::new(FixedClock::new(SystemTime::UNIX_EPOCH));
+    let f = fixture(&clock).await;
+    let file = f.attach("files", "photo", b"photo".to_vec()).await;
+    f.storage.set_faults(fail_next(StorageFailure::Authentication, None)).await;
+    assert_eq!(drained(f.files.inner.drain_uploads().await.unwrap()), 0);
+    let requests = f.storage.request_trace().len();
+    assert_eq!(drained(f.files.inner.drain_uploads().await.unwrap()), 0);
+    assert_eq!(f.storage.request_trace().len(), requests);
+    f.files.inner.waits.connection_changed();
+    assert_eq!(drained(f.files.inner.drain_uploads().await.unwrap()), 1);
+    assert!(!f.queued(&file).await);
+    f.close().await;
+}
+
+/// The refusal of a request the old key signed arrives after the new key: it
+/// says nothing about the new one, so it holds nothing (§17.9).
+#[tokio::test]
+async fn a_refusal_arriving_after_a_new_key_holds_nothing() {
+    let clock = Arc::new(FixedClock::new(SystemTime::UNIX_EPOCH));
+    let f = fixture(&clock).await;
+    let file = f.attach("files", "photo", b"photo".to_vec()).await;
+    let (started, observed) = tokio::sync::oneshot::channel();
+    let (resume, held) = tokio::sync::oneshot::channel();
+    f.storage.hold_next_request(started, held).await;
+    let inner = f.files.inner.clone();
+    let run = tokio::spawn(async move { inner.drain_uploads().await });
+    tokio::time::timeout(HANG_GUARD, observed).await.unwrap().unwrap();
+    f.storage.set_faults(fail_next(StorageFailure::Authentication, None)).await;
+    f.files.inner.waits.connection_changed();
+    resume.send(()).unwrap();
+    tokio::time::timeout(HANG_GUARD, run).await.unwrap().unwrap().unwrap();
+    // The run that met the refusal may have tried again itself.
+    f.files.inner.drain_uploads().await.unwrap();
+    assert!(!f.queued(&file).await);
+    let creates = f
+        .storage
+        .request_trace()
+        .into_iter()
+        .filter(|request| matches!(request, coven_storage::test_utils::MemoryRequest::Create(_)))
+        .count();
+    assert_eq!(creates, 2, "the refused request, and the upload's next");
+    f.close().await;
+}
+
 /// A wait belongs to its upload, whose id is never another's (§17.9): an
-/// upload waiting for a new connection after a sign-in failure is retired
+/// upload waiting for a change after a sign-in failure is retired
 /// with its file's last reference, and the upload a later file queues runs
 /// at once.
 #[tokio::test]
@@ -439,6 +487,36 @@ async fn the_worker_retries_sign_in_failure_on_client_swap() {
         )
         .await
         .unwrap();
+    tokio::time::timeout(HANG_GUARD, async {
+        while f.queued(&file).await {
+            uploads.next_inline().await.expect("the live query answers").unwrap();
+        }
+    })
+    .await
+    .unwrap();
+    assert_eq!(f.upload_reason(&file).await, None);
+    f.close().await;
+}
+
+/// The upload worker hears a new key while it waits with nothing to do.
+#[tokio::test]
+async fn the_worker_retries_sign_in_failure_on_a_new_key() {
+    let clock = Arc::new(FixedClock::new(SystemTime::UNIX_EPOCH));
+    let f = Fixture::with_clock(Provenance::AppProvided, clock).await;
+    let file = f.attach("files", "photo", b"photo".to_vec()).await;
+    f.storage.set_faults(fail_next(StorageFailure::Authentication, None)).await;
+    let mut pending = f.subscribe_pending();
+    f.set_uploads_paused(false).await;
+    tokio::time::timeout(HANG_GUARD, async {
+        while f.upload_reason(&file).await.is_none() {
+            pending.next_inline().await.expect("the live query answers").unwrap();
+        }
+    })
+    .await
+    .unwrap();
+    tokio::time::timeout(HANG_GUARD, f.files.uploads_parked_from_now()).await.unwrap();
+    let mut uploads = f.subscribe_queue();
+    f.files.inner.waits.connection_changed();
     tokio::time::timeout(HANG_GUARD, async {
         while f.queued(&file).await {
             uploads.next_inline().await.expect("the live query answers").unwrap();

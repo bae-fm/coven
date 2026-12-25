@@ -155,7 +155,7 @@ async fn making_a_kept_file_device_only_here_ends_its_request() {
 }
 
 /// A wait belongs to its request (§17.8): one held because its deadline
-/// couldn't be saved, or one waiting for a new connection after a failure
+/// couldn't be saved, or one waiting for a change after a failure
 /// only a person can clear, ends as the file leaves the cloud, and the
 /// request a later move back records is made at once.
 async fn a_kept_pins_wait_ends(cause: &str) {
@@ -273,6 +273,32 @@ async fn a_later_requests_first_failure_is_logged() {
     f.files.inner.keep_pinned().await.unwrap();
     assert!(!pinned(&f, file).await);
     assert_eq!(f.files.inner.waits.failures_logged(), before + 2);
+    f.close().await;
+}
+
+/// A new key goes to the live connection, which stays the same one: the pin a
+/// refused key held goes on (§6.7, §17.8).
+#[tokio::test]
+async fn a_new_key_lets_a_held_pin_go() {
+    let f = Fixture::new(Provenance::UserProvided).await;
+    f.files.stop_background_for_counts().await;
+    let file = kept_original(&f, "song", &vec![61; CHUNK + 3]).await;
+    f.drain().await;
+    f.storage
+        .set_faults(coven_storage::test_utils::Faults {
+            fail_next: 1,
+            failure: coven_storage::StorageFailure::Authentication,
+            ..coven_storage::test_utils::Faults::none()
+        })
+        .await;
+    f.files.inner.keep_pinned().await.unwrap();
+    let requests = f.storage.request_trace().len();
+    f.files.inner.keep_pinned().await.unwrap();
+    assert_eq!(f.storage.request_trace().len(), requests);
+    assert!(!pinned(&f, file).await);
+    f.files.inner.waits.connection_changed();
+    f.files.inner.keep_pinned().await.unwrap();
+    assert!(pinned(&f, file).await);
     f.close().await;
 }
 

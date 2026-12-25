@@ -8,7 +8,7 @@
 
 use super::file_error::{FileReadError, TransferError};
 use super::file_failure::{stored, FileFailure};
-use crate::files::FilesInner;
+use crate::files::{ChangesSeen, FilesInner};
 use coven_crypto::ContentHasher;
 use coven_database::{
     CacheReservation, DbError, FileLocationKey, FileRef, PinRequest, RetrySubject,
@@ -32,8 +32,8 @@ enum Kept {
 }
 
 impl FilesInner {
-    /// Make each pin coven keeps whose wait is over and whose failure needs
-    /// no new connection.
+    /// Make each pin coven keeps whose wait is over and whose failure waits
+    /// for no change.
     pub(super) async fn keep_pinned(self: &Arc<Self>) -> Result<(), SyncError> {
         // The upload worker owns these waits: a report it has not acted on
         // ends them before they are judged (§6.7).
@@ -47,7 +47,7 @@ impl FilesInner {
         self.retain_pin_waits(&requests.iter().map(|request| request.id).collect());
         for request in requests {
             let subject = RetrySubject::Pin(request.id);
-            if !self.waits.due(subject, request.retry.as_ref()) || !self.connection_due(subject) {
+            if !self.waits.due(subject, request.retry.as_ref()) || !self.change_due(subject) {
                 continue;
             }
             let file = match self.database.file_ref(request.file).await {
@@ -62,12 +62,13 @@ impl FilesInner {
             }
             let _pins = self.pins.lock().await;
             self.check_open()?;
-            let outcome = match self.pin_kept(&file, &request, true).await {
+            let seen = self.changes_seen();
+            let outcome = match self.pin_kept(&file, &request, true, seen).await {
                 // The copy already kept was evicted before the pin's write:
                 // the file is kept again from its bytes.
                 Err(TransferError::File(FileReadError::Database(DbError::PinChanged {
                     ..
-                }))) => self.pin_kept(&file, &request, false).await,
+                }))) => self.pin_kept(&file, &request, false, seen).await,
                 outcome => outcome,
             };
             match outcome {
@@ -83,7 +84,7 @@ impl FilesInner {
                 Err(TransferError::File(FileReadError::Database(DbError::NoLongerStored {
                     ..
                 }))) => self.ended(&request).await?,
-                Err(error) => self.keep_failed(&request, error).await?,
+                Err(error) => self.keep_failed(&request, error, seen).await?,
             }
         }
         Ok(())
@@ -97,11 +98,12 @@ impl FilesInner {
         file: &FileRef,
         request: &PinRequest,
         kept: bool,
+        seen: ChangesSeen,
     ) -> Result<Kept, TransferError> {
         let prepared = if kept && self.database.kept(file).await? {
             self.database.prepared_pin(Vec::new(), vec![file.clone()])?
         } else {
-            let Some(copy) = self.keep(file, request).await? else {
+            let Some(copy) = self.keep(file, request, seen).await? else {
                 return Ok(Kept::Held);
             };
             self.database.prepared_pin(vec![copy], Vec::new())?
@@ -115,6 +117,7 @@ impl FilesInner {
         self: &Arc<Self>,
         file: &FileRef,
         request: &PinRequest,
+        seen: ChangesSeen,
     ) -> Result<Option<CacheReservation>, TransferError> {
         if let Some(copy) = &request.copy {
             match self.keep_from_copy(file, copy).await {
@@ -129,7 +132,7 @@ impl FilesInner {
                 // ending the request clears the record; a download that
                 // fails replaces it.
                 Err(error) => {
-                    self.keep_failed(request, error).await.map_err(FileReadError::from)?;
+                    self.keep_failed(request, error, seen).await.map_err(FileReadError::from)?;
                     self.database.drop_pin_copy(request.id).await?;
                 }
             }
@@ -189,7 +192,7 @@ impl FilesInner {
     fn ended_here(&self, request: &PinRequest) {
         let subject = RetrySubject::Pin(request.id);
         self.waits.forget(subject);
-        self.forget_connection_wait(subject);
+        self.forget_change_wait(subject);
         let logged =
             coven_sync_base::failure_log::Logged::Kept { request: request.id, file: request.file };
         self.waits.failure_cleared(logged, |_| true);
@@ -201,25 +204,26 @@ impl FilesInner {
         let ended =
             |subject: &RetrySubject| matches!(subject, RetrySubject::Pin(id) if !live.contains(id));
         self.waits.retain(|subject| !ended(subject));
-        self.retain_connection_waits(|subject| !ended(subject));
+        self.retain_change_waits(|subject| !ended(subject));
         self.waits.retain_kept_failures(live);
     }
 
     /// Record a failed attempt as the pin's record, with its next wait when
     /// it clears by itself, persisted before it waits. One a person must
-    /// clear waits for a new connection; one that never clears keeps no
-    /// timer.
+    /// clear waits for a change since its attempt began; one that never
+    /// clears keeps no timer.
     async fn keep_failed(
         &self,
         request: &PinRequest,
         error: TransferError,
+        seen: ChangesSeen,
     ) -> Result<(), SyncError> {
         if matches!(&error, TransferError::File(FileReadError::Database(DbError::StoreClosed))) {
             return Ok(());
         }
         let subject = RetrySubject::Pin(request.id);
         let record = self.kept_failure(request, FileFailure::Held(error));
-        let needs_connection =
+        let needs_person =
             record.reason.clears() == Some(coven_sync_base::pending::Clears::ByPerson);
         let timed = record.retry() == Retry::Automatic
             && record.reason != PendingReason::Waits(Prerequisite::SequenceCatchUp);
@@ -238,8 +242,8 @@ impl FilesInner {
             self.waits.hold(subject);
             return Err(persist.into());
         }
-        if needs_connection {
-            self.wait_for_connection(subject);
+        if needs_person {
+            self.wait_for_change(subject, seen);
         }
         match &retry {
             Some(wait) => self.waits.arm(subject, wait),

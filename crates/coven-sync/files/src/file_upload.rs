@@ -51,7 +51,8 @@ impl FilesInner {
         if item.holds.is_none() && self.trailing_held() {
             return Ok(Attempted::Held);
         }
-        self.forget_connection_wait(RetrySubject::Upload(item.id));
+        let seen = self.changes_seen();
+        self.forget_change_wait(RetrySubject::Upload(item.id));
         match self.upload(&item, meter).await {
             Ok(attempted) => {
                 if attempted != Attempted::Held {
@@ -65,7 +66,7 @@ impl FilesInner {
             // (E15).
             Err(error) => {
                 coven_foundation::task::report_carried(self.database.bugs().as_ref(), &error);
-                self.record_failure(&item, error).await?;
+                self.record_failure(&item, error, seen).await?;
                 Ok(Attempted::Failed)
             }
         }
