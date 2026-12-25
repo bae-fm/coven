@@ -1,7 +1,6 @@
 //! The iCloud account's changes, as `CKContainer` reports them (Appendix E.1).
 
 use super::native;
-use crate::providers::AccountWatch;
 use block2::RcBlock;
 use coven_foundation::task::{caught_sync, report, BugSinkRef};
 use objc2::{rc::Retained, runtime::ProtocolObject};
@@ -10,9 +9,13 @@ use objc2_foundation::{NSNotification, NSNotificationCenter, NSObjectProtocol, N
 use std::ptr::NonNull;
 use tokio::sync::watch;
 
-/// Watch the account `container_id`'s container reads, or none where this OS
-/// version can't use CloudKit.
-pub(crate) fn watch_account(container_id: &str, bugs: BugSinkRef) -> Option<AccountWatch> {
+/// Watch the account `container_id`'s container reads: the count of its
+/// changes, and the registration that counts them while it lives. None where
+/// this OS version can't use CloudKit.
+pub(crate) fn watch_account(
+    container_id: &str,
+    bugs: BugSinkRef,
+) -> Option<(watch::Receiver<u64>, impl Send + Sync + 'static)> {
     if let Err(error) = native::check_available() {
         // The connection that follows reports this failure.
         tracing::debug!("no watch of the iCloud account: {error}");
@@ -23,7 +26,7 @@ pub(crate) fn watch_account(container_id: &str, bugs: BugSinkRef) -> Option<Acco
         CKContainer::containerWithIdentifier(&NSString::from_str(container_id))
     });
     let (changes, observer) = observe(bugs);
-    Some(AccountWatch::new(changes, (container, observer)))
+    Some((changes, (container, observer)))
 }
 
 /// The observer of `CKAccountChangedNotification`, removed as it drops.

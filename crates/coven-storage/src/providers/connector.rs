@@ -401,7 +401,8 @@ impl StorageConnector for ProviderConnector {
     fn watch_account(&self, config: &StorageConfig, bugs: &BugSinkRef) -> Option<AccountWatch> {
         #[cfg(target_vendor = "apple")]
         if let StorageConfig::CloudKit { container, .. } = config {
-            return super::cloudkit::watch_account(container, bugs.clone());
+            let (changes, registration) = super::cloudkit::watch_account(container, bugs.clone())?;
+            return Some(AccountWatch::new(changes, registration));
         }
         #[cfg(not(target_vendor = "apple"))]
         let _ = (config, bugs);
