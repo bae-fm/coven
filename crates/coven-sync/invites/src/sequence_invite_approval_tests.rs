@@ -16,8 +16,7 @@ use coven_sync_sequence::test_support::{insert, pin, pins, rows};
 #[tokio::test]
 async fn an_approved_request_admits_its_pair_and_registers_its_device() {
     let group = InvitesGroup::shared();
-    let ana = group.device(1).await;
-    group.create(&ana).await;
+    let ana = group.created().await;
     insert(&ana.database, "a", "before the invite").await;
     ana.invites.pass().await.unwrap();
     let invite = invite(&ana).await;
@@ -75,8 +74,7 @@ async fn an_approved_request_admits_its_pair_and_registers_its_device() {
 async fn the_admission_makes_the_requests_circle_and_carries_its_copy() {
     use coven_format::sealed_slot::{BoundedSlot, SlotKind};
     let group = InvitesGroup::shared();
-    let ana = group.device(1).await;
-    group.create(&ana).await;
+    let ana = group.created().await;
     let invite = invite(&ana).await;
     let mut carol = join(&group, invite.shown_code(), "Carol's phone").await;
     ana.invites.pass().await.unwrap();
@@ -125,8 +123,7 @@ async fn the_admission_makes_the_requests_circle_and_carries_its_copy() {
 async fn an_approval_under_way_refuses_the_apps_decisions() {
     use coven_storage::test_utils::Faults;
     let group = InvitesGroup::shared();
-    let ana = group.device(1).await;
-    group.create(&ana).await;
+    let ana = group.created().await;
     let invite = invite(&ana).await;
     let mut carol = join(&group, invite.shown_code(), "Carol's phone").await;
     ana.invites.pass().await.unwrap();
@@ -184,8 +181,7 @@ async fn an_approval_under_way_refuses_the_apps_decisions() {
 async fn a_join_waits_until_its_admission_lands_whole() {
     use coven_storage::test_utils::Faults;
     let group = InvitesGroup::shared();
-    let ana = group.device(1).await;
-    group.create(&ana).await;
+    let ana = group.created().await;
     let invite = invite(&ana).await;
     let mut carol = join(&group, invite.shown_code(), "Carol's phone").await;
     ana.invites.pass().await.unwrap();
@@ -236,10 +232,7 @@ async fn a_join_waits_until_its_admission_lands_whole() {
 async fn no_device_rotates_the_store_key_during_an_approval() {
     use coven_storage::test_utils::Faults;
     let group = InvitesGroup::shared();
-    let ana = group.device(1).await;
-    let ben = group.device(2).await;
-    group.create(&ana).await;
-    group.admit(&ana, &ben).await;
+    let (ana, ben) = group.admitted().await;
     ben.invites.pass().await.unwrap();
     let store_keys = |device: &InvitesDevice| {
         let device = device.invites.clone();
@@ -285,10 +278,7 @@ async fn no_device_rotates_the_store_key_during_an_approval() {
 #[tokio::test]
 async fn a_demoted_approvers_approval_is_refused_by_its_pass() {
     let group = InvitesGroup::shared();
-    let ana = group.device(1).await;
-    let ben = group.device(2).await;
-    group.create(&ana).await;
-    group.admit(&ana, &ben).await;
+    let (ana, ben) = group.admitted().await;
     let invite = invite(&ana).await;
     let mut carol = join(&group, invite.shown_code(), "Carol's phone").await;
     ana.invites.pass().await.unwrap();
@@ -344,8 +334,7 @@ async fn coven_invites_shows_the_stage_and_the_requests_member_and_joiner() {
             .unwrap()
     }
     let group = InvitesGroup::shared();
-    let ana = group.device(1).await;
-    group.create(&ana).await;
+    let ana = group.created().await;
     let invite = invite(&ana).await;
     let operation = invite.operation.0;
     // Creating the invite grants its access and shows its code in one call.
@@ -426,10 +415,7 @@ async fn a_replacement_invite_keeps_its_expected_pair_across_approval_and_retry(
         [(true, false), (false, false), (false, true), (true, true)]
     {
         let group = InvitesGroup::shared();
-        let ana = group.device(1).await;
-        let ben = group.device(2).await;
-        group.create(&ana).await;
-        group.admit(&ana, &ben).await;
+        let (ana, ben) = group.admitted().await;
         let target = coven_foundation::id_source::MemberId(uuid::Uuid::from_u128(91));
         ana.invites
             .operations
@@ -555,8 +541,7 @@ async fn a_replacement_invite_keeps_its_expected_pair_across_approval_and_retry(
 async fn a_recovery_on_s3_records_the_invites_key_in_its_admission() {
     use coven_foundation::files::StoreDirAccess;
     let group = InvitesGroup::new();
-    let ana = group.device(1).await;
-    group.create(&ana).await;
+    let ana = group.created().await;
     let carol = coven_crypto::MemberIdentity::new(
         coven_foundation::id_source::MemberId(uuid::Uuid::from_u128(91)),
         coven_format::test_utils::keys_from_seed(3),
@@ -625,8 +610,7 @@ async fn a_recovery_on_s3_records_the_invites_key_in_its_admission() {
 #[tokio::test]
 async fn a_crash_between_any_two_commits_leaves_the_approval_and_its_binding_agreeing() {
     let group = InvitesGroup::shared();
-    let ana = group.device(1).await;
-    group.create(&ana).await;
+    let ana = group.created().await;
     let invite = invite(&ana).await;
     let carol = join(&group, invite.shown_code(), "Carol's phone").await;
     ana.invites.pass().await.unwrap();
@@ -719,10 +703,7 @@ async fn publish_request(
 async fn a_request_failing_a_check_ends_its_invite() {
     for check in ["signature", "member", "keys", "device", "circle", "copy"] {
         let group = InvitesGroup::shared();
-        let ana = group.device(1).await;
-        let ben = group.device(2).await;
-        group.create(&ana).await;
-        group.admit(&ana, &ben).await;
+        let (ana, ben) = group.admitted().await;
         // A circle some entry of the history already made, before the invite
         // looks for its request.
         let used = ana.invites.create_circle("Used".into()).await.unwrap();
@@ -806,8 +787,7 @@ async fn a_request_failing_a_check_ends_its_invite() {
 #[tokio::test]
 async fn only_the_inviting_device_lists_and_decides_its_invite() {
     let group = InvitesGroup::shared();
-    let phone = group.device(1).await;
-    group.create(&phone).await;
+    let phone = group.created().await;
     let laptop = group.laptop(&phone).await;
     let invite = invite(&phone).await;
     let carol = join(&group, invite.shown_code(), "Carol's phone").await;
@@ -838,8 +818,7 @@ async fn only_the_inviting_device_lists_and_decides_its_invite() {
 #[tokio::test]
 async fn an_approval_missing_a_key_it_must_copy_waits_for_it() {
     let group = InvitesGroup::shared();
-    let ana = group.device(1).await;
-    group.create(&ana).await;
+    let ana = group.created().await;
     ana.invites.keys.rotate_key(Audience::Store).await.unwrap();
     let invite = invite(&ana).await;
     let carol = join(&group, invite.shown_code(), "Carol's phone").await;
@@ -895,9 +874,8 @@ async fn an_approval_missing_a_key_it_must_copy_waits_for_it() {
 #[tokio::test]
 async fn a_recovered_member_syncs_past_their_old_circle() {
     let group = InvitesGroup::shared();
-    let ana = group.device(1).await;
+    let ana = group.created().await;
     let carol = group.device(3).await;
-    group.create(&ana).await;
     let admission = admission(&carol, MemberRole::Member, group.access("carol"), "Carol's phone");
     ana.invites.operations.administer_admission(admission).await.unwrap();
     carol.invites.pass().await.unwrap();

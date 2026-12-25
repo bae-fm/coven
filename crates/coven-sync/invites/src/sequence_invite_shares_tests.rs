@@ -18,8 +18,7 @@ use coven_sync_sequence::test_support::insert;
 #[tokio::test]
 async fn an_uncancellable_provider_grant_keeps_its_cleanup_until_it_ends() {
     let group = InvitesGroup::shared();
-    let phone = group.device(1).await;
-    group.create(&phone).await;
+    let phone = group.created().await;
     let (entered, entering) = tokio::sync::oneshot::channel();
     let (release, released) = tokio::sync::oneshot::channel();
     phone.storage.hold_next_access(CAROL, true, entered, released).await;
@@ -237,8 +236,7 @@ async fn assert_ended_and_sending(device: &InvitesDevice) {
 #[tokio::test]
 async fn a_crash_after_a_share_end_lands_ends_its_claim_with_the_invite() {
     let group = InvitesGroup::shared();
-    let phone = group.device(1).await;
-    group.create(&phone).await;
+    let phone = group.created().await;
     let invite = invite(&phone).await;
     losing_the_next_claims_reply(&group, &phone, phone.invites.cancel_invite(invite.id))
         .await
@@ -262,8 +260,7 @@ async fn a_crash_after_a_share_end_lands_ends_its_claim_with_the_invite() {
 #[tokio::test]
 async fn an_invite_cancelled_while_its_share_lands_settles_the_share() {
     let group = InvitesGroup::shared();
-    let phone = group.device(1).await;
-    group.create(&phone).await;
+    let phone = group.created().await;
     let made = losing_the_next_claims_reply(
         &group,
         &phone,
@@ -491,8 +488,7 @@ async fn a_refusal_only_a_person_can_fix_ends_the_invite_and_keeps_its_reason() 
         SharingRefusal::TooManyMembers,
     ] {
         let group = InvitesGroup::shared();
-        let phone = group.device(1).await;
-        group.create(&phone).await;
+        let phone = group.created().await;
         phone
             .storage
             .set_faults(Faults {
@@ -565,8 +561,7 @@ async fn a_refusal_only_a_person_can_fix_ends_the_invite_and_keeps_its_reason() 
 #[tokio::test]
 async fn a_failure_a_retry_can_fix_keeps_the_invite_waiting() {
     let group = InvitesGroup::shared();
-    let phone = group.device(1).await;
-    group.create(&phone).await;
+    let phone = group.created().await;
     phone
         .storage
         .set_faults(Faults {

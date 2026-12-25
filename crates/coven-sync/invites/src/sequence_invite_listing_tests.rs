@@ -6,8 +6,7 @@ use coven_sync_base::*;
 #[tokio::test]
 async fn an_account_invite_code_names_the_account_it_was_shared_with() {
     let group = InvitesGroup::shared();
-    let ana = group.device(1).await;
-    group.create(&ana).await;
+    let ana = group.created().await;
     let invite = ana
         .invites
         .create_invite(

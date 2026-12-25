@@ -5,10 +5,7 @@ use super::*;
 #[tokio::test]
 async fn a_recovery_invite_for_a_removed_member_is_refused() {
     let group = InvitesGroup::shared();
-    let ana = group.device(1).await;
-    let ben = group.device(2).await;
-    group.create(&ana).await;
-    group.admit(&ana, &ben).await;
+    let (ana, ben) = group.admitted().await;
     ana.invites
         .operations
         .administer(coven_format::admin::StoreChange::RemoveMember {

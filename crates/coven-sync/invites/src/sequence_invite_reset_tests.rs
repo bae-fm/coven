@@ -24,8 +24,7 @@ async fn carry(old: &InvitesDevice, new: &InvitesDevice) {
 #[tokio::test]
 async fn carried_account_revocation_reports_failure_and_survives_reopening() {
     let group = InvitesGroup::shared();
-    let ana = group.device(1).await;
-    group.create(&ana).await;
+    let ana = group.created().await;
     invite(&ana).await;
     let new = replacement(&group, &ana).await;
     carry(&ana, &new).await;
@@ -71,8 +70,7 @@ async fn carried_account_revocation_reports_failure_and_survives_reopening() {
 #[tokio::test]
 async fn reset_carries_account_work_after_the_invite_journal_has_finished() {
     let group = InvitesGroup::shared();
-    let ana = group.device(1).await;
-    group.create(&ana).await;
+    let ana = group.created().await;
     let invite = invite(&ana).await;
     ana.invites.cancel_invite(invite.id).await.unwrap();
     assert!(ana.database().first_operation(operation_kind::INVITE).await.unwrap().is_none());
@@ -89,8 +87,7 @@ async fn reset_carries_account_work_after_the_invite_journal_has_finished() {
 #[tokio::test]
 async fn reset_preserves_an_active_members_account() {
     let group = InvitesGroup::shared();
-    let ana = group.device(1).await;
-    group.create(&ana).await;
+    let ana = group.created().await;
     let target = MemberId(group.ids.new_id());
     ana.invites
         .operations
@@ -126,10 +123,7 @@ async fn reset_preserves_an_active_members_account() {
 async fn a_reset_ends_a_replacement_invite_and_records_nothing_about_its_s3_key() {
     for key in ["ben", "new-key"] {
         let group = InvitesGroup::new();
-        let ana = group.device(1).await;
-        let ben = group.device(2).await;
-        group.create(&ana).await;
-        group.admit(&ana, &ben).await;
+        let (ana, ben) = group.admitted().await;
         ana.invites
             .add_device_for(
                 ben.identity.member(),
@@ -155,8 +149,7 @@ async fn a_reset_ends_a_replacement_invite_and_records_nothing_about_its_s3_key(
 #[tokio::test]
 async fn reset_finishes_an_invite_whose_approval_landed_before_journal_completion() {
     let group = InvitesGroup::new();
-    let ana = group.device(1).await;
-    group.create(&ana).await;
+    let ana = group.created().await;
     let invite = s3_invite(&ana, "Carol").await;
     let record = ana.database().first_operation(operation_kind::INVITE).await.unwrap().unwrap();
     let mut work = InviteWork::read(&record).unwrap();
@@ -216,8 +209,7 @@ async fn reset_finishes_an_invite_whose_approval_landed_before_journal_completio
 #[tokio::test]
 async fn an_undecodable_invite_fails_reset_without_a_completion_notice() {
     let group = InvitesGroup::new();
-    let ana = group.device(1).await;
-    group.create(&ana).await;
+    let ana = group.created().await;
     s3_invite(&ana, "Carol").await;
     let mut records = ana.database().operations().await.unwrap();
     records.iter_mut().find(|record| record.kind == operation_kind::INVITE).unwrap().data =
@@ -250,8 +242,7 @@ async fn a_carried_invite_ends_its_request_under_the_device_that_made_it() {
     use crate::test_support::{join, no_request, request_path};
     use coven_storage::Storage;
     let group = InvitesGroup::shared();
-    let ana = group.device(1).await;
-    group.create(&ana).await;
+    let ana = group.created().await;
     let invite = invite(&ana).await;
     let carol = join(&group, invite.shown_code(), "Carol's phone").await;
     let new = replacement(&group, &ana).await;

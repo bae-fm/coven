@@ -17,8 +17,7 @@ use coven_sync_base::*;
 #[tokio::test]
 async fn cancelling_an_invite_with_a_waiting_request_ends_the_join_as_declined() {
     let group = InvitesGroup::shared();
-    let ana = group.device(1).await;
-    group.create(&ana).await;
+    let ana = group.created().await;
     let invite = invite(&ana).await;
     let mut carol = join(&group, invite.shown_code(), "Carol's phone").await;
     ana.invites.pass().await.unwrap();
@@ -42,8 +41,7 @@ async fn cancelling_an_invite_with_a_waiting_request_ends_the_join_as_declined()
 #[tokio::test]
 async fn a_decline_ends_the_invite_in_its_write_and_a_pass_deletes_the_request() {
     let group = InvitesGroup::shared();
-    let ana = group.device(1).await;
-    group.create(&ana).await;
+    let ana = group.created().await;
     let invite = invite(&ana).await;
     let mut carol = join(&group, invite.shown_code(), "Carol's phone").await;
     ana.invites.pass().await.unwrap();
@@ -71,8 +69,7 @@ async fn a_decline_ends_the_invite_in_its_write_and_a_pass_deletes_the_request()
 #[tokio::test]
 async fn a_declined_request_takes_back_the_share_and_the_joiner_sees_the_decline() {
     let group = InvitesGroup::shared();
-    let ana = group.device(1).await;
-    group.create(&ana).await;
+    let ana = group.created().await;
     let invite = invite(&ana).await;
     let mut carol = join(&group, invite.shown_code(), "Carol's phone").await;
     ana.invites.pass().await.unwrap();
@@ -103,8 +100,7 @@ async fn each_lifetime_expires_on_the_inviting_device() {
         [(InviteLifetime::SevenDays, 604_800), (InviteLifetime::ThirtyDays, 2_592_000)]
     {
         let group = InvitesGroup::new();
-        let ana = group.device(1).await;
-        group.create(&ana).await;
+        let ana = group.created().await;
         let made = coven_foundation::clock::Clock::now(group.clock.as_ref());
         let invite = ana
             .invites
@@ -145,8 +141,7 @@ async fn each_lifetime_expires_on_the_inviting_device() {
 async fn opening_writes_the_expiry_of_an_invite_that_ended_while_closed() {
     use std::time::Duration;
     let group = InvitesGroup::shared();
-    let ana = group.device(1).await;
-    group.create(&ana).await;
+    let ana = group.created().await;
     let invite = invite(&ana).await;
     let opened = |at| InviteExpiry::opened(ana.database(), at);
     opened(invite.expires_at - Duration::from_secs(1)).await.unwrap();
@@ -159,8 +154,7 @@ async fn opening_writes_the_expiry_of_an_invite_that_ended_while_closed() {
 #[tokio::test]
 async fn a_replacement_invite_rebinds_an_existing_member_on_a_new_device() {
     let group = InvitesGroup::shared();
-    let ana = group.device(1).await;
-    group.create(&ana).await;
+    let ana = group.created().await;
     let carol_id = coven_crypto::MemberIdentity::new(
         coven_foundation::id_source::MemberId(uuid::Uuid::from_u128(91)),
         coven_format::test_utils::keys_from_seed(3),
@@ -214,8 +208,7 @@ async fn a_replacement_invite_rebinds_an_existing_member_on_a_new_device() {
 #[tokio::test]
 async fn an_explicit_retry_reads_a_request_before_its_backoff_is_due() {
     let group = InvitesGroup::shared();
-    let ana = group.device(1).await;
-    group.create(&ana).await;
+    let ana = group.created().await;
     let invite = invite(&ana).await;
     ana.invites.pass().await.unwrap();
     let operation = ana
@@ -249,8 +242,7 @@ async fn an_explicit_retry_reads_a_request_before_its_backoff_is_due() {
 #[tokio::test]
 async fn a_refused_grant_is_the_invites_pending_record_until_cancelled() {
     let group = InvitesGroup::shared();
-    let ana = group.device(1).await;
-    group.create(&ana).await;
+    let ana = group.created().await;
     let result = ana
         .invites
         .create_invite(
@@ -287,10 +279,7 @@ async fn a_refused_grant_is_the_invites_pending_record_until_cancelled() {
 #[tokio::test]
 async fn an_invite_its_maker_can_no_longer_make_is_refused_before_any_grant() {
     let group = InvitesGroup::shared();
-    let ana = group.device(1).await;
-    let ben = group.device(2).await;
-    group.create(&ana).await;
-    group.admit(&ana, &ben).await;
+    let (ana, ben) = group.admitted().await;
     ben.invites.pass().await.unwrap();
     ben.invites
         .operations
@@ -336,8 +325,7 @@ async fn an_invite_its_maker_can_no_longer_make_is_refused_before_any_grant() {
 async fn a_live_query_follows_each_open_invite_in_order() {
     use coven_format::admin::StoreChange;
     let group = InvitesGroup::shared();
-    let ana = group.device(1).await;
-    group.create(&ana).await;
+    let ana = group.created().await;
     let mut invites = Invite::follow(ana.database());
     assert!(invites.next().await.is_empty());
     let invite = invite(&ana).await;
@@ -377,8 +365,7 @@ async fn a_live_query_follows_each_open_invite_in_order() {
 #[tokio::test]
 async fn a_decision_after_the_lifetime_fails_and_leaves_the_expiry() {
     let group = InvitesGroup::shared();
-    let ana = group.device(1).await;
-    group.create(&ana).await;
+    let ana = group.created().await;
     let invite = invite(&ana).await;
     let carol = join(&group, invite.shown_code(), "Carol's phone").await;
     ana.invites.pass().await.unwrap();
@@ -411,8 +398,7 @@ async fn a_decision_after_the_lifetime_fails_and_leaves_the_expiry() {
 #[tokio::test]
 async fn a_pass_under_way_records_nothing_over_a_cancel() {
     let group = InvitesGroup::shared();
-    let ana = group.device(1).await;
-    group.create(&ana).await;
+    let ana = group.created().await;
     let invite = invite(&ana).await;
     let operation = ana.database().first_operation("invite").await.unwrap().unwrap().id;
     let (observed, read) = tokio::sync::oneshot::channel();
@@ -445,8 +431,7 @@ async fn a_pass_under_way_records_nothing_over_a_cancel() {
 #[tokio::test]
 async fn a_network_report_ends_an_offline_invite_wait() {
     let group = InvitesGroup::shared();
-    let ana = group.device(1).await;
-    group.create(&ana).await;
+    let ana = group.created().await;
     let invite = invite(&ana).await;
     let request = request_path(&invite);
     ana.storage
@@ -496,8 +481,7 @@ async fn a_network_report_ends_an_offline_invite_wait() {
 #[tokio::test]
 async fn an_invite_may_carry_a_key_another_member_uses() {
     let group = InvitesGroup::new();
-    let ana = group.device(1).await;
-    group.create(&ana).await;
+    let ana = group.created().await;
     let invite = ana
         .invites
         .create_invite(
@@ -545,8 +529,7 @@ async fn an_invite_may_carry_a_key_another_member_uses() {
 #[tokio::test]
 async fn a_cancelled_s3_invite_leaves_no_work_behind() {
     let group = InvitesGroup::new();
-    let ana = group.device(1).await;
-    group.create(&ana).await;
+    let ana = group.created().await;
     let invite = ana
         .invites
         .create_invite(
@@ -573,8 +556,7 @@ async fn a_cancelled_s3_invite_leaves_no_work_behind() {
 #[tokio::test]
 async fn a_second_invite_to_an_account_already_shared_is_made() {
     let group = InvitesGroup::shared();
-    let ana = group.device(1).await;
-    group.create(&ana).await;
+    let ana = group.created().await;
     let sent = invite(&ana).await;
     let shown = carol_invite(&ana, InviteLifetime::SevenDays).await;
     let open: Vec<_> = listed(&ana).await.into_iter().map(|invite| invite.id).collect();
@@ -605,10 +587,7 @@ async fn a_second_invite_to_an_account_already_shared_is_made() {
 #[tokio::test]
 async fn a_stop_for_good_ends_this_devices_invites() {
     let group = InvitesGroup::shared();
-    let ana = group.device(1).await;
-    let ben = group.device(2).await;
-    group.create(&ana).await;
-    group.admit(&ana, &ben).await;
+    let (ana, ben) = group.admitted().await;
     let approving = invite(&ana).await;
     let waiting = ana
         .invites
@@ -684,8 +663,7 @@ async fn a_stop_for_good_ends_this_devices_invites() {
 #[tokio::test]
 async fn a_request_sent_after_the_invite_ended_finds_its_marker() {
     let group = InvitesGroup::new();
-    let ana = group.device(1).await;
-    group.create(&ana).await;
+    let ana = group.created().await;
     let invite = s3_invite(&ana, "Carol").await;
     let code = read_invite_code(invite.shown_code()).unwrap();
     let (temp, directory) = group.directory();
@@ -717,8 +695,7 @@ async fn a_request_sent_after_the_invite_ended_finds_its_marker() {
 #[tokio::test]
 async fn an_ended_invites_marker_goes_after_the_grace() {
     let group = InvitesGroup::new();
-    let ana = group.device(1).await;
-    group.create(&ana).await;
+    let ana = group.created().await;
     let invite = s3_invite(&ana, "Carol").await;
     ana.invites.cancel_invite(invite.id).await.unwrap();
     let path = request_path(&invite);

@@ -26,8 +26,7 @@ fn clocks(provider: SystemTime, deleting: SystemTime) -> InvitesGroup {
 }
 
 async fn waiting(group: &InvitesGroup) -> (InvitesDevice, JoiningDevice) {
-    let ana = group.device(1).await;
-    group.create(&ana).await;
+    let ana = group.created().await;
     let invitation = invite(&ana).await;
     let mut carol = join(group, invitation.shown_code(), "Carol's phone").await;
     assert_eq!(
@@ -362,8 +361,7 @@ async fn a_provider_cooldown_holds_the_check_a_guard_would_make() {
 #[tokio::test]
 async fn a_joins_confirmation_number_is_the_one_the_inviting_device_shows() {
     let group = InvitesGroup::shared();
-    let ana = group.device(1).await;
-    group.create(&ana).await;
+    let ana = group.created().await;
     let invite = invite(&ana).await;
     let carol = join(&group, invite.shown_code(), "Carol's phone").await;
     ana.invites.pass().await.unwrap();
@@ -383,8 +381,7 @@ async fn a_joins_confirmation_number_is_the_one_the_inviting_device_shows() {
 #[tokio::test]
 async fn a_store_whose_history_binds_its_pair_nowhere_stops_not_admitted() {
     let group = InvitesGroup::shared();
-    let ana = group.device(1).await;
-    group.create(&ana).await;
+    let ana = group.created().await;
     let carol = group.device(3).await;
     for _ in 0..2 {
         assert!(matches!(

@@ -51,8 +51,7 @@ impl Clock for HandSetClock {
 async fn the_expiry_wake_follows_a_clock_set_by_hand() {
     use std::time::Duration;
     let group = InvitesGroup::shared();
-    let ana = group.device(1).await;
-    group.create(&ana).await;
+    let ana = group.created().await;
     let invite = invite(&ana).await;
     let (armed, mut arming) = tokio::sync::watch::channel(Vec::new());
     let expiry = InviteExpiry::start(
@@ -85,8 +84,7 @@ async fn the_expiry_wake_follows_a_clock_set_by_hand() {
 #[tokio::test]
 async fn a_clock_that_cant_wait_for_an_expiry_fails_the_handle() {
     let group = InvitesGroup::shared();
-    let ana = group.device(1).await;
-    group.create(&ana).await;
+    let ana = group.created().await;
     invite(&ana).await;
     let now = group.clock.now();
     let expiry = InviteExpiry::start(
@@ -116,8 +114,7 @@ async fn a_clock_that_cant_wait_for_an_expiry_fails_the_handle() {
 #[tokio::test]
 async fn a_pass_under_way_records_nothing_over_an_expiry() {
     let group = InvitesGroup::shared();
-    let ana = group.device(1).await;
-    group.create(&ana).await;
+    let ana = group.created().await;
     let invite = invite(&ana).await;
     let operation =
         ana.database().first_operation(operation_kind::INVITE).await.unwrap().unwrap().id;
@@ -153,8 +150,7 @@ async fn a_pass_under_way_records_nothing_over_an_expiry() {
 #[tokio::test]
 async fn an_expiry_after_a_decision_writes_nothing() {
     let group = InvitesGroup::shared();
-    let ana = group.device(1).await;
-    group.create(&ana).await;
+    let ana = group.created().await;
     let invite = invite(&ana).await;
     let carol = join(&group, invite.shown_code(), "Carol's phone").await;
     ana.invites.pass().await.unwrap();

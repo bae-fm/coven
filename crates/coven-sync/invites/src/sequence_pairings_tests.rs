@@ -185,8 +185,7 @@ async fn owed_removals(device: &InvitesDevice) -> Vec<String> {
 #[tokio::test]
 async fn a_checked_request_is_offered_with_its_exact_bytes() {
     let group = InvitesGroup::shared();
-    let ana = group.device(1).await;
-    group.create(&ana).await;
+    let ana = group.created().await;
     let pairing = started(&ana).await;
     assert!(matches!(
         state_of(&ana, &pairing).await,
@@ -217,8 +216,7 @@ async fn a_checked_request_is_offered_with_its_exact_bytes() {
 #[tokio::test]
 async fn a_request_that_fails_a_check_ends_the_pairing_with_the_marker_placed() {
     let group = InvitesGroup::shared();
-    let ana = group.device(1).await;
-    group.create(&ana).await;
+    let ana = group.created().await;
     let other = MemberId(uuid::Uuid::from_u128(99));
     let bound = ana.identity.keys().clone();
     let fresh = || MemberKeys::generate().unwrap();
@@ -297,8 +295,7 @@ async fn a_request_that_fails_a_check_ends_the_pairing_with_the_marker_placed() 
 #[tokio::test]
 async fn approval_replaces_the_request_with_exactly_the_journaled_handover() {
     let group = InvitesGroup::shared();
-    let ana = group.device(1).await;
-    group.create(&ana).await;
+    let ana = group.created().await;
     let pairing = started(&ana).await;
     let (asking, keys) = asked(&group, &ana, &pairing).await;
     ana.invites.approve_request(pairing.id, &plaintext(&asking)).await.unwrap();
@@ -332,8 +329,7 @@ async fn approval_replaces_the_request_with_exactly_the_journaled_handover() {
 #[tokio::test]
 async fn approval_of_a_request_the_pairing_does_not_hold_is_refused() {
     let group = InvitesGroup::shared();
-    let ana = group.device(1).await;
-    group.create(&ana).await;
+    let ana = group.created().await;
     let pairing = started(&ana).await;
     let shown = {
         let keys = MemberKeys::generate().unwrap();
@@ -382,8 +378,7 @@ async fn approval_of_a_request_the_pairing_does_not_hold_is_refused() {
 #[tokio::test]
 async fn a_request_created_between_the_delete_and_the_create_is_deleted_again() {
     let group = InvitesGroup::shared();
-    let ana = group.device(1).await;
-    group.create(&ana).await;
+    let ana = group.created().await;
     let pairing = started(&ana).await;
     let (asking, _) = asked(&group, &ana, &pairing).await;
     ana.invites.approve_request(pairing.id, &plaintext(&asking)).await.unwrap();
@@ -419,8 +414,7 @@ async fn a_request_created_between_the_delete_and_the_create_is_deleted_again() 
 #[tokio::test]
 async fn the_new_devices_registration_ends_the_pairing_as_added() {
     let group = InvitesGroup::shared();
-    let ana = group.device(1).await;
-    group.create(&ana).await;
+    let ana = group.created().await;
     let (temp, _) = group.directory();
     let laptop = group.open(temp, ana.identity.clone()).await;
     let laptop_id = laptop.device;
@@ -463,8 +457,7 @@ async fn every_ending_leaves_only_the_marker_and_then_no_row() {
                 continue;
             }
             let group = InvitesGroup::shared();
-            let ana = group.device(1).await;
-            group.create(&ana).await;
+            let ana = group.created().await;
             let (pairing, asked) = reach(&group, &ana, at).await;
             let label = format!("{how} at {at:?}");
             match how {
@@ -530,8 +523,7 @@ async fn every_ending_leaves_only_the_marker_and_then_no_row() {
 async fn opening_the_store_forgets_every_pairing_and_still_places_the_marker() {
     for at in ALL {
         let group = InvitesGroup::shared();
-        let ana = group.device(1).await;
-        group.create(&ana).await;
+        let ana = group.created().await;
         let (pairing, _) = reach(&group, &ana, at).await;
         // A pairing that ended already: its request failed a check.
         let ended = started(&ana).await;
@@ -561,8 +553,7 @@ async fn opening_the_store_forgets_every_pairing_and_still_places_the_marker() {
 #[tokio::test]
 async fn a_stop_for_good_finishes_the_rows_and_claims_nothing() {
     let group = InvitesGroup::shared();
-    let ana = group.device(1).await;
-    group.create(&ana).await;
+    let ana = group.created().await;
     let (offered, _) = reach(&group, &ana, At::Offered).await;
     let (handed, _) = reach(&group, &ana, At::HandedOver).await;
     assert!(Handover::decode(&group.storage.read(&handed.path).await.unwrap()).is_ok());
@@ -593,8 +584,7 @@ async fn a_stop_for_good_finishes_the_rows_and_claims_nothing() {
 async fn a_reset_carries_the_ending_under_the_old_device_id() {
     for at in ALL {
         let group = InvitesGroup::shared();
-        let ana = group.device(1).await;
-        group.create(&ana).await;
+        let ana = group.created().await;
         let (pairing, _) = reach(&group, &ana, at).await;
         let new = group.newcomer(ana.identity.clone(), ana.storage.for_device()).await;
         new.invites.sequence.unlock().await.unwrap();
@@ -635,8 +625,7 @@ async fn a_reset_carries_the_ending_under_the_old_device_id() {
 #[tokio::test]
 async fn a_storage_failure_is_a_pending_record_that_the_next_success_ends() {
     let group = InvitesGroup::shared();
-    let ana = group.device(1).await;
-    group.create(&ana).await;
+    let ana = group.created().await;
     let pairing = started(&ana).await;
     ana.storage
         .set_faults(Faults {
@@ -666,8 +655,7 @@ async fn a_storage_failure_is_a_pending_record_that_the_next_success_ends() {
 #[tokio::test]
 async fn a_pairing_claims_nothing_and_records_no_provider_access() {
     let group = InvitesGroup::shared();
-    let ana = group.device(1).await;
-    group.create(&ana).await;
+    let ana = group.created().await;
     let before = other_work(&ana).await;
     let (pairing, asked) = reach(&group, &ana, At::HandedOver).await;
     assert!(asked.is_some());
@@ -699,8 +687,7 @@ async fn other_work(device: &InvitesDevice) -> Vec<(String, u32)> {
 #[tokio::test]
 async fn the_expiry_write_covers_pairings_and_wakes_at_the_earliest() {
     let group = InvitesGroup::shared();
-    let ana = group.device(1).await;
-    group.create(&ana).await;
+    let ana = group.created().await;
     let first = started(&ana).await;
     group.clock.advance(Duration::from_secs(60));
     let second = started(&ana).await;

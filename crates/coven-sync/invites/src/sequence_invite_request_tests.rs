@@ -19,8 +19,7 @@ use coven_sync_base::Refusal;
 #[tokio::test]
 async fn a_request_naming_another_member_than_its_invite_is_refused() {
     let group = InvitesGroup::shared();
-    let ana = group.device(1).await;
-    group.create(&ana).await;
+    let ana = group.created().await;
     let invite = invite(&ana).await;
     let code = read_invite_code(invite.shown_code()).unwrap();
     let record = ana
@@ -68,8 +67,7 @@ async fn a_request_naming_another_member_than_its_invite_is_refused() {
 #[tokio::test]
 async fn a_request_not_signed_by_its_pair_is_refused_before_its_fields() {
     let group = InvitesGroup::shared();
-    let ana = group.device(1).await;
-    group.create(&ana).await;
+    let ana = group.created().await;
     let invite = invite(&ana).await;
     let code = read_invite_code(invite.shown_code()).unwrap();
     let named = coven_crypto::MemberKeys::generate().unwrap();
@@ -104,8 +102,7 @@ async fn a_request_not_signed_by_its_pair_is_refused_before_its_fields() {
 #[tokio::test]
 async fn a_request_of_the_other_kind_than_its_invite_is_refused() {
     let group = InvitesGroup::shared();
-    let ana = group.device(1).await;
-    group.create(&ana).await;
+    let ana = group.created().await;
     let invite = invite(&ana).await;
     let code = read_invite_code(invite.shown_code()).unwrap();
     let record = ana
@@ -179,8 +176,7 @@ async fn a_request_of_the_other_kind_than_its_invite_is_refused() {
 #[tokio::test]
 async fn a_new_persons_request_carries_the_name_they_typed_to_the_approval() {
     let group = InvitesGroup::shared();
-    let ana = group.device(1).await;
-    group.create(&ana).await;
+    let ana = group.created().await;
     let invite = invite(&ana).await;
     assert_eq!(invite.admits, InviteAdmits::NewPerson);
     let code = read_invite_code(invite.shown_code()).unwrap();
@@ -212,8 +208,7 @@ async fn a_new_persons_request_carries_the_name_they_typed_to_the_approval() {
 #[tokio::test]
 async fn a_join_of_another_person_than_its_invite_admits_fails_before_it_begins() {
     let group = InvitesGroup::shared();
-    let ana = group.device(1).await;
-    group.create(&ana).await;
+    let ana = group.created().await;
     let invite = invite(&ana).await;
     let code = read_invite_code(invite.shown_code()).unwrap();
     let (_temp, directory) = group.directory();

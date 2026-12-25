@@ -18,6 +18,7 @@ use coven_sync_base::{
     InviteAccess, InviteLifetime, JoinRequest, PendingRecord, SequenceStatus, SyncError,
 };
 use coven_sync_operations::test_support::{OperationsDevice, OperationsGroup};
+use coven_sync_sequence::test_support::{CopiedInstallation, MadeStores};
 use std::sync::Arc;
 
 use crate::invites_facet::sequence_invites::{Invite, NewInvite};
@@ -353,6 +354,34 @@ impl InvitesGroup {
         InvitesDevice::over(self.base.open_with(temp, identity, ring, storage).await)
     }
 
+    /// Ana's installation in this new group, after she made the store
+    /// ([`Self::create`]): a copy of the one this test process made.
+    pub async fn created(&self) -> InvitesDevice {
+        InvitesDevice::over(self.base.created().await)
+    }
+
+    /// Ana's and Ben's installations in this new group, after she made the
+    /// store and admitted him ([`Self::admit`]): copies of the ones this test
+    /// process made.
+    pub async fn admitted(&self) -> (InvitesDevice, InvitesDevice) {
+        static ADMITTED: MadeStores = MadeStores::new();
+        let ([ana, ben], ()) = ADMITTED
+            .copy_into(self, |storage| async move {
+                let group = Self { base: OperationsGroup::on(storage) };
+                let (ana, ben) = (group.device(1).await, group.device(2).await);
+                group.create(&ana).await;
+                group.admit(&ana, &ben).await;
+                group.made([&ana, &ben], ()).await
+            })
+            .await;
+        (self.open_copy(ana).await, self.open_copy(ben).await)
+    }
+
+    /// Open an installation of this group's copy of a made store.
+    async fn open_copy(&self, copied: CopiedInstallation) -> InvitesDevice {
+        InvitesDevice::over(self.base.open_copy(copied).await)
+    }
+
     /// Ana makes the store: she decides slot 1, claims the storage's location,
     /// sends it and sets up storage with her access.
     pub async fn create(&self, ana: &InvitesDevice) {
@@ -535,10 +564,25 @@ pub async fn s3_invite(ana: &InvitesDevice, name: &str) -> Invite {
 
 pub const CAROL: &str = "carol@example.org";
 
-/// Ana's phone makes Household on Dropbox and admits Ben, an admin with his
-/// own account; then
-/// Ana's laptop, holding the same account that holds the store, registers.
+/// Ana's phone, Ben's phone and Ana's laptop in the new group `group`, on
+/// Dropbox, after [`make_household`]: copies of the ones this test process
+/// made.
 pub async fn household(group: &InvitesGroup) -> (InvitesDevice, InvitesDevice, InvitesDevice) {
+    static HOUSEHOLD: MadeStores = MadeStores::new();
+    let ([phone, ben, laptop], ()) = HOUSEHOLD
+        .copy_into(group, |storage| async move {
+            let group = InvitesGroup { base: OperationsGroup::on(storage) };
+            let (phone, ben, laptop) = make_household(&group).await;
+            group.made([&phone, &ben, &laptop], ()).await
+        })
+        .await;
+    (group.open_copy(phone).await, group.open_copy(ben).await, group.open_copy(laptop).await)
+}
+
+/// Ana's phone makes Household on Dropbox and admits Ben, an admin with his
+/// own account; then Ana's laptop, holding the same account that holds the
+/// store, registers.
+async fn make_household(group: &InvitesGroup) -> (InvitesDevice, InvitesDevice, InvitesDevice) {
     let phone = group.device(1).await;
     let ben = group.device(2).await;
     group.create(&phone).await;

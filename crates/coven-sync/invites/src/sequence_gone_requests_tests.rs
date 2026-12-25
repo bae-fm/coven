@@ -51,10 +51,7 @@ async fn folder(group: &InvitesGroup, device: DeviceId) -> Vec<ObjectPath> {
 #[tokio::test]
 async fn an_admin_ends_the_requests_of_a_device_gone_for_good() {
     let group = InvitesGroup::new();
-    let ana = group.device(1).await;
-    let ben = group.device(2).await;
-    group.create(&ana).await;
-    group.admit(&ana, &ben).await;
+    let (ana, ben) = group.admitted().await;
     let carols = s3_invite(&ana, "Carol").await;
     let dans = s3_invite(&ana, "Dan").await;
     let eves = s3_invite(&ana, "Eve").await;
@@ -112,10 +109,7 @@ async fn an_admin_ends_the_requests_of_a_device_gone_for_good() {
 #[tokio::test]
 async fn a_joiner_that_finds_the_gone_marker_deletes_its_waiting_request() {
     let group = InvitesGroup::new();
-    let ana = group.device(1).await;
-    let ben = group.device(2).await;
-    group.create(&ana).await;
-    group.admit(&ana, &ben).await;
+    let (ana, ben) = group.admitted().await;
     let carols = s3_invite(&ana, "Carol").await;
     let mut carol = s3_joiner(&group, &carols, "Carol's phone").await;
     assert!(carol.device.invites.submit_join(&carol.request).await.unwrap());
@@ -151,11 +145,8 @@ async fn a_joiner_that_finds_the_gone_marker_deletes_its_waiting_request() {
 #[tokio::test]
 async fn only_an_admins_device_that_applied_the_stop_ends_the_requests() {
     let group = InvitesGroup::new();
-    let ana = group.device(1).await;
-    let ben = group.device(2).await;
+    let (ana, ben) = group.admitted().await;
     let dan = group.device(4).await;
-    group.create(&ana).await;
-    group.admit(&ana, &ben).await;
     ana.invites
         .operations
         .administer_admission(admission(

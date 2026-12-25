@@ -52,9 +52,8 @@ struct Case {
 impl Case {
     async fn new() -> Self {
         let group = InvitesGroup::shared();
-        let ana = group.device(1).await;
+        let ana = group.created().await;
         let ben = group.device(2).await;
-        group.create(&ana).await;
         ana.invites
             .operations
             .administer_admission(admission(
@@ -585,8 +584,7 @@ coven_sync_base::lean_test_cases! {
 #[tokio::test]
 async fn a_statement_over_coven_invites_decodes_the_invites_list_returns() {
     let group = InvitesGroup::shared();
-    let ana = group.device(1).await;
-    group.create(&ana).await;
+    let ana = group.created().await;
     invite(&ana).await;
     carol_invite(&ana, InviteLifetime::SevenDays).await;
 
