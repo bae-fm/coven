@@ -4,10 +4,8 @@
 #![cfg(feature = "test-utils")]
 use coven_format::admin::{MemberRole, StoreChange};
 use coven_sync::test_support::group::{Device, Group};
-use coven_sync::test_support::group_invites::{grants, household, row};
+use coven_sync::test_support::group_invites::{grants, household, row, CAROL};
 use coven_sync::{CutOffRefusal, InviteAccess, InviteLifetime, PendingRecord, SyncError};
-
-const CAROL: &str = "carol@example.org";
 
 /// The device's invite for Carol, a new member, through Carol's account.
 async fn invite(device: &Device) {
