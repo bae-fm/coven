@@ -698,13 +698,15 @@ async fn classification_matches_the_model() {
         actions += found;
     })
     .await;
-    coven_database::test_support::judging::cascade_deletions(|db, record| {
-        let (steps, found) = classify(&runner, db, record);
-        assert_eq!((steps, found), (3, 2));
-        compared += steps;
-        actions += found;
-    })
-    .await;
+    for select_all in [false, true] {
+        coven_database::test_support::judging::cascade_deletions(select_all, |db, record| {
+            let (steps, found) = classify(&runner, db, record);
+            assert_eq!((steps, found), (3, 2));
+            compared += steps;
+            actions += found;
+        })
+        .await;
+    }
     assert!(compared >= 30 && actions >= 10, "{compared} steps, {actions} actions");
 }
 

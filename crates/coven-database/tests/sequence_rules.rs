@@ -1,6 +1,6 @@
 //! Shared-sequence rules exercised through the database API.
 use coven_database::*;
-use coven_format::admin::MemberRole;
+use coven_format::admin::{MemberRole, StoreChange};
 use coven_format::{
     sequence::SlotHeader,
     value::Value,
@@ -293,17 +293,25 @@ async fn applied_slot_and_all_effects_commit_together() {
     db.close().await.unwrap();
 }
 
+/// `Unique/LiveClaims`: timestamps never move a later claim before an earlier slot.
+async fn the_first_slot_keeps_a_unique_value(timestamps: [u64; 2]) {
+    let (_temp, db) = open(false).await;
+    apply(&db, 1, vec![insert(10, 1, timestamps[0], "a", "same")]).await.unwrap();
+    apply(&db, 2, vec![insert(20, 1, timestamps[1], "b", "same")]).await.unwrap();
+    assert_eq!(rows(&db).await, [("a".into(), "same".into())]);
+    assert_eq!(db.lost_values().await.unwrap().len(), 1);
+    db.close().await.unwrap();
+}
+
+coven_foundation::test_cases! {
+    tokio::test;
+    the_first_slot_keeps_a_unique_value;
+    the_first_slot_keeps_a_unique_value_over_an_earlier_timestamp([100, 1]);
+    the_first_slot_keeps_a_unique_value_over_a_later_timestamp([1, 100]);
+}
+
 #[tokio::test]
-async fn first_slot_and_then_original_number_win_unique_values() {
-    // Unique/LiveClaims: timestamps never move a later claim before an earlier slot.
-    for timestamps in [[100, 1], [1, 100]] {
-        let (_temp, db) = open(false).await;
-        apply(&db, 1, vec![insert(10, 1, timestamps[0], "a", "same")]).await.unwrap();
-        apply(&db, 2, vec![insert(20, 1, timestamps[1], "b", "same")]).await.unwrap();
-        assert_eq!(rows(&db).await, [("a".into(), "same".into())]);
-        assert_eq!(db.lost_values().await.unwrap().len(), 1);
-        db.close().await.unwrap();
-    }
+async fn a_devices_earlier_write_keeps_a_unique_value_within_one_slot() {
     let (_temp, db) = open(false).await;
     apply(&db, 1, vec![insert(10, 1, 1, "a", "same"), insert(10, 2, 2, "b", "same")])
         .await
@@ -385,79 +393,74 @@ async fn admin(
     .unwrap();
 }
 
-#[tokio::test]
-async fn cutoff_consumes_every_kind_of_removed_author_without_effects() {
-    use coven_format::admin::StoreChange;
-    for change in [
-        StoreChange::RemoveDevice { device: DeviceId(10) },
-        StoreChange::RemoveMember { member: member(10) },
+async fn a_cutoff_consumes_a_removed_authors_slot_without_effects(change: StoreChange) {
+    let (_temp, db) = open(false).await;
+    apply(&db, 1, vec![insert(10, 1, 1, "a", "first")]).await.unwrap();
+    let cause = match &change {
+        StoreChange::RemoveDevice { .. } => "DeviceRemoved",
+        StoreChange::RemoveMember { .. } => "MemberRemoved",
+        StoreChange::ReplaceMemberKeys { .. } => "MemberKeysReplaced",
+        _ => unreachable!(),
+    };
+    let replaced_key = matches!(change, StoreChange::ReplaceMemberKeys { .. });
+    admin(&db, 2, change, db.store_state().await.unwrap()).await;
+    // Cutoff: an old authored view cannot move the cut-off past the containing slot.
+    apply(&db, 3, vec![insert(10, 2, 2, "refused", "available")]).await.unwrap();
+    assert_eq!(rows(&db).await, [("a".into(), "first".into())]);
+    assert_eq!(db.applied_slot().await.unwrap(), 3);
+    assert_eq!(
+        db.last_claims().await.unwrap().iter().find(|c| c.device == DeviceId(10)).unwrap().number,
+        3
+    );
+    assert_eq!(
+        db.pending::<Pending>()
+            .await
+            .unwrap()
+            .iter()
+            .map(|p| p.subject.clone())
+            .collect::<Vec<_>>(),
+        [Subject::Slot(3)]
+    );
+    assert_eq!(db.pending::<Pending>().await.unwrap()[0].cutoff, Some((2, cause.into())));
+    assert!(db.lost_values().await.unwrap().is_empty());
+    apply(&db, 4, vec![insert(20, 1, 3, "b", "available")]).await.unwrap();
+    assert_eq!(rows(&db).await.len(), 2);
+    if replaced_key {
+        let mut write = stream(insert(10, 3, 4, "new-key", "accepted"));
+        write.signer = coven_format::test_utils::keys_from_seed(2).public_keys().signing;
+        db.apply_slot::<Pending, _, _>(
+            IncomingSlot {
+                digest: [0x31; 32],
+                slot: slot(5),
+                header: SlotHeader { device: DeviceId(10), claim: 5, author: member(10), after: 4 },
+                content: SlotContent::Writes { size: 1, writes: vec![write] },
+            },
+            coven_database::test_utils::idle_writers(),
+            || Ok(()),
+        )
+        .await
+        .unwrap();
+        assert!(rows(&db).await.contains(&("new-key".into(), "accepted".into())));
+    }
+    db.close().await.unwrap();
+}
+
+coven_foundation::test_cases! {
+    tokio::test;
+    a_cutoff_consumes_a_removed_authors_slot_without_effects;
+    a_removed_devices_later_slot_is_consumed_without_effects(
+        StoreChange::RemoveDevice { device: DeviceId(10) }
+    );
+    a_removed_members_later_slot_is_consumed_without_effects(
+        StoreChange::RemoveMember { member: member(10) }
+    );
+    a_slot_signed_with_replaced_member_keys_is_consumed_without_effects(
         StoreChange::ReplaceMemberKeys {
             member: member(10),
             expected: coven_format::test_utils::keys_from_seed(1).public_keys(),
             keys: coven_format::test_utils::keys_from_seed(2).public_keys(),
-        },
-    ] {
-        let (_temp, db) = open(false).await;
-        apply(&db, 1, vec![insert(10, 1, 1, "a", "first")]).await.unwrap();
-        let cause = match &change {
-            StoreChange::RemoveDevice { .. } => "DeviceRemoved",
-            StoreChange::RemoveMember { .. } => "MemberRemoved",
-            StoreChange::ReplaceMemberKeys { .. } => "MemberKeysReplaced",
-            _ => unreachable!(),
-        };
-        let replaced_key = matches!(change, StoreChange::ReplaceMemberKeys { .. });
-        admin(&db, 2, change, db.store_state().await.unwrap()).await;
-        // Cutoff: an old authored view cannot move the cut-off past the containing slot.
-        apply(&db, 3, vec![insert(10, 2, 2, "refused", "available")]).await.unwrap();
-        assert_eq!(rows(&db).await, [("a".into(), "first".into())]);
-        assert_eq!(db.applied_slot().await.unwrap(), 3);
-        assert_eq!(
-            db.last_claims()
-                .await
-                .unwrap()
-                .iter()
-                .find(|c| c.device == DeviceId(10))
-                .unwrap()
-                .number,
-            3
-        );
-        assert_eq!(
-            db.pending::<Pending>()
-                .await
-                .unwrap()
-                .iter()
-                .map(|p| p.subject.clone())
-                .collect::<Vec<_>>(),
-            [Subject::Slot(3)]
-        );
-        assert_eq!(db.pending::<Pending>().await.unwrap()[0].cutoff, Some((2, cause.into())));
-        assert!(db.lost_values().await.unwrap().is_empty());
-        apply(&db, 4, vec![insert(20, 1, 3, "b", "available")]).await.unwrap();
-        assert_eq!(rows(&db).await.len(), 2);
-        if replaced_key {
-            let mut write = stream(insert(10, 3, 4, "new-key", "accepted"));
-            write.signer = coven_format::test_utils::keys_from_seed(2).public_keys().signing;
-            db.apply_slot::<Pending, _, _>(
-                IncomingSlot {
-                    digest: [0x31; 32],
-                    slot: slot(5),
-                    header: SlotHeader {
-                        device: DeviceId(10),
-                        claim: 5,
-                        author: member(10),
-                        after: 4,
-                    },
-                    content: SlotContent::Writes { size: 1, writes: vec![write] },
-                },
-                coven_database::test_utils::idle_writers(),
-                || Ok(()),
-            )
-            .await
-            .unwrap();
-            assert!(rows(&db).await.contains(&("new-key".into(), "accepted".into())));
         }
-        db.close().await.unwrap();
-    }
+    );
 }
 
 #[tokio::test]
@@ -492,55 +495,59 @@ async fn a_released_unique_value_returns_to_its_earliest_live_loser() {
     db.close().await.unwrap();
 }
 
-#[tokio::test]
-async fn the_first_counted_creation_keeps_the_owner() {
-    for times in [[100, 1], [1, 100]] {
-        let (_temp, db) = open(true).await;
-        let mut state = StoreState::default();
-        for (device, seed) in [(10, 1), (20, 2)] {
-            state.members.insert(
-                member(device),
-                StoreMember {
-                    keys: coven_format::test_utils::keys_from_seed(seed).public_keys(),
-                    keys_by: coven_foundation::id_source::DeviceId(1),
-                    access: Some(coven_format::MemberAccess::S3AccessKey {
-                        access_key_id: format!("fixture-{device}"),
-                    }),
-                    role: coven_format::admin::MemberRole::Member,
-                    removed: false,
-                    joined: Joined {
-                        person: None,
-                        circle: CircleId(uuid::Uuid::from_bytes([seed; 16])),
-                    },
+async fn the_first_counted_creation_keeps_its_owner(times: [u64; 2]) {
+    let (_temp, db) = open(true).await;
+    let mut state = StoreState::default();
+    for (device, seed) in [(10, 1), (20, 2)] {
+        state.members.insert(
+            member(device),
+            StoreMember {
+                keys: coven_format::test_utils::keys_from_seed(seed).public_keys(),
+                keys_by: coven_foundation::id_source::DeviceId(1),
+                access: Some(coven_format::MemberAccess::S3AccessKey {
+                    access_key_id: format!("fixture-{device}"),
+                }),
+                role: coven_format::admin::MemberRole::Member,
+                removed: false,
+                joined: Joined {
+                    person: None,
+                    circle: CircleId(uuid::Uuid::from_bytes([seed; 16])),
                 },
-            );
-            state.devices.insert(
-                DeviceId(device as u64),
-                StoreDevice {
-                    member: member(device),
-                    name: format!("device-{device}"),
-                    state: DeviceState::Active,
-                },
-            );
-        }
-        admin(
-            &db,
-            1,
-            coven_format::admin::StoreChange::AddDevice { name: "fixture".into(), replaces: None },
-            state,
-        )
-        .await;
-        apply(&db, 2, vec![insert(10, 1, times[0], "a", "first")]).await.unwrap();
-        apply(&db, 3, vec![insert(20, 1, times[1], "a", "later")]).await.unwrap();
-        assert_eq!(rows(&db).await, [("a".into(), "first".into())]);
-        assert!(db
-            .lost_values()
-            .await
-            .unwrap()
-            .iter()
-            .any(|loss| matches!(loss.replaced_by, Replacement::NotAuthorized { .. })));
-        db.close().await.unwrap();
+            },
+        );
+        state.devices.insert(
+            DeviceId(device as u64),
+            StoreDevice {
+                member: member(device),
+                name: format!("device-{device}"),
+                state: DeviceState::Active,
+            },
+        );
     }
+    admin(
+        &db,
+        1,
+        coven_format::admin::StoreChange::AddDevice { name: "fixture".into(), replaces: None },
+        state,
+    )
+    .await;
+    apply(&db, 2, vec![insert(10, 1, times[0], "a", "first")]).await.unwrap();
+    apply(&db, 3, vec![insert(20, 1, times[1], "a", "later")]).await.unwrap();
+    assert_eq!(rows(&db).await, [("a".into(), "first".into())]);
+    assert!(db
+        .lost_values()
+        .await
+        .unwrap()
+        .iter()
+        .any(|loss| matches!(loss.replaced_by, Replacement::NotAuthorized { .. })));
+    db.close().await.unwrap();
+}
+
+coven_foundation::test_cases! {
+    tokio::test;
+    the_first_counted_creation_keeps_its_owner;
+    the_first_counted_creation_keeps_its_owner_over_an_earlier_timestamp([100, 1]);
+    the_first_counted_creation_keeps_its_owner_over_a_later_timestamp([1, 100]);
 }
 
 /// Members `10` and `20`, each with the device of the same number and the
@@ -582,7 +589,6 @@ fn members(roles: [MemberRole; 2]) -> StoreState {
 /// before its author's role changed, and each counts by its slot.
 #[tokio::test]
 async fn an_admin_only_table_judges_each_write_by_its_authors_role_before_its_slot() {
-    use coven_format::admin::StoreChange;
     use MemberRole::{Admin, Member};
     let (_temp, db) =
         open_table(SyncedTable::new("items", RowIdentity::SharedKey).admin_only()).await;

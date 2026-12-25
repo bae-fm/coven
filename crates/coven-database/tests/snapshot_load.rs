@@ -240,76 +240,79 @@ async fn loading_twice_leaves_the_snapshots_state_and_queues_nothing() {
     }
 }
 
-#[tokio::test]
-async fn loading_a_parent_snapshot_recomputes_other_audiences_without_rewriting_their_history() {
-    for action in ["CASCADE", "SET NULL"] {
-        let tables = || {
-            vec![
-                SyncedTable::new("parents", RowIdentity::SharedKey),
-                SyncedTable::new("children", RowIdentity::IndependentUuid)
-                    .audience_column("audience"),
-            ]
-        };
-        let migrations = || {
-            vec![coven_database_transactions::Migration::addition_with(
-                1,
-                "references",
-                move |db| {
-                    db.execute_batch(&format!("CREATE TABLE parents(id TEXT NOT NULL PRIMARY KEY); CREATE TABLE children(id TEXT NOT NULL PRIMARY KEY,audience TEXT NOT NULL,parent TEXT REFERENCES parents(id) ON DELETE {action}); CREATE INDEX child_parent ON children(parent)"))?;
-                    Ok(())
-                },
-            )]
-        };
-        let ids = SequentialIds::new();
-        let a_store = TestStore::with_ids(&ids);
-        let b_store = TestStore::with_ids(&ids);
-        let c_store = TestStore::with_ids(&ids);
-        let a = a_store.builder(tables(), migrations()).open().await.unwrap();
-        let b = b_store.builder(tables(), migrations()).open().await.unwrap();
-        let c = c_store.builder(tables(), migrations()).open().await.unwrap();
-        sql(&a, "INSERT INTO parents VALUES('parent')").await.unwrap();
-        let parent = records(&a)[0].clone();
-        for db in [&a, &b, &c] {
-            db.receive(parent.clone().into()).await.unwrap();
-        }
-        let audience = Audience::Circle(CircleId(uuid::Uuid::from_u128(10)));
-        b_store.join_circle(&b, CircleId(uuid::Uuid::from_u128(10)));
-        sql(&b,"INSERT INTO children VALUES('00000000-0000-4000-8000-000000000001','00000000-0000-0000-0000-00000000000a','parent')").await.unwrap();
-        a.receive(records(&b)[0].clone().into()).await.unwrap();
-        let circle = frames(&b, audience).await;
-        let history = |db: &StoreDatabase| {
-            db.inspect_writer(|db, _|db.query("SELECT generation,write_id FROM _coven_rows WHERE table_name='children' ORDER BY generation",[],|r|Ok((r.get::<_,Vec<u8>>(0)?,r.get::<_,i64>(1)?))).unwrap())
-        };
-        let child_history = history(&b);
-        sql(&c, "DELETE FROM parents WHERE id='parent'").await.unwrap();
-        let deletion = records(&c)[0].clone();
-        a.receive(deletion.clone().into()).await.unwrap();
-        b.load_snapshots::<test_support::pending::Record, _>(
-            test_support::reload(
-                &b,
-                vec![frames(&a, Audience::Store).await.input(), circle.input()],
-                vec![stream(&deletion)],
-                std::sync::Arc::new(coven_database::test_utils::TestAuthorship),
-            )
-            .await,
-            None,
+async fn loading_a_parent_snapshot_recomputes_a_circles_children(action: &'static str) {
+    let tables = || {
+        vec![
+            SyncedTable::new("parents", RowIdentity::SharedKey),
+            SyncedTable::new("children", RowIdentity::IndependentUuid).audience_column("audience"),
+        ]
+    };
+    let migrations = || {
+        vec![coven_database_transactions::Migration::addition_with(1, "references", move |db| {
+            db.execute_batch(&format!("CREATE TABLE parents(id TEXT NOT NULL PRIMARY KEY); CREATE TABLE children(id TEXT NOT NULL PRIMARY KEY,audience TEXT NOT NULL,parent TEXT REFERENCES parents(id) ON DELETE {action}); CREATE INDEX child_parent ON children(parent)"))?;
+            Ok(())
+        })]
+    };
+    let ids = SequentialIds::new();
+    let a_store = TestStore::with_ids(&ids);
+    let b_store = TestStore::with_ids(&ids);
+    let c_store = TestStore::with_ids(&ids);
+    let a = a_store.builder(tables(), migrations()).open().await.unwrap();
+    let b = b_store.builder(tables(), migrations()).open().await.unwrap();
+    let c = c_store.builder(tables(), migrations()).open().await.unwrap();
+    sql(&a, "INSERT INTO parents VALUES('parent')").await.unwrap();
+    let parent = records(&a)[0].clone();
+    for db in [&a, &b, &c] {
+        db.receive(parent.clone().into()).await.unwrap();
+    }
+    let audience = Audience::Circle(CircleId(uuid::Uuid::from_u128(10)));
+    b_store.join_circle(&b, CircleId(uuid::Uuid::from_u128(10)));
+    sql(&b,"INSERT INTO children VALUES('00000000-0000-4000-8000-000000000001','00000000-0000-0000-0000-00000000000a','parent')").await.unwrap();
+    a.receive(records(&b)[0].clone().into()).await.unwrap();
+    let circle = frames(&b, audience).await;
+    let history = |db: &StoreDatabase| {
+        db.inspect_writer(|db, _|db.query("SELECT generation,write_id FROM _coven_rows WHERE table_name='children' ORDER BY generation",[],|r|Ok((r.get::<_,Vec<u8>>(0)?,r.get::<_,i64>(1)?))).unwrap())
+    };
+    let child_history = history(&b);
+    sql(&c, "DELETE FROM parents WHERE id='parent'").await.unwrap();
+    let deletion = records(&c)[0].clone();
+    a.receive(deletion.clone().into()).await.unwrap();
+    b.load_snapshots::<test_support::pending::Record, _>(
+        test_support::reload(
+            &b,
+            vec![frames(&a, Audience::Store).await.input(), circle.input()],
+            vec![stream(&deletion)],
+            std::sync::Arc::new(coven_database::test_utils::TestAuthorship),
         )
+        .await,
+        None,
+    )
+    .await
+    .unwrap();
+    assert_eq!(history(&b), child_history);
+    let visible = b
+        .read(|db| {
+            Ok::<_, DbError>(
+                db.query("SELECT parent FROM children", [], |r| r.get::<_, Option<String>>(0))?,
+            )
+        })
         .await
         .unwrap();
-        assert_eq!(history(&b), child_history);
-        let visible = b
-            .read(|db| {
-                Ok::<_, DbError>(
-                    db.query("SELECT parent FROM children", [], |r| r.get::<_, Option<String>>(0))?,
-                )
-            })
-            .await
-            .unwrap();
-        assert_eq!(visible, if action == "CASCADE" { vec![] } else { vec![None] });
-        for db in [a, b, c] {
-            db.close().await.unwrap();
-        }
+    assert_eq!(visible, if action == "CASCADE" { vec![] } else { vec![None] });
+    for db in [a, b, c] {
+        db.close().await.unwrap();
     }
+}
+
+coven_foundation::test_cases! {
+    tokio::test;
+    loading_a_parent_snapshot_recomputes_a_circles_children;
+    loading_a_parent_snapshot_cascades_to_a_circles_children_without_rewriting_their_history(
+        "CASCADE"
+    );
+    loading_a_parent_snapshot_nulls_a_circles_references_without_rewriting_their_history(
+        "SET NULL"
+    );
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -758,52 +761,62 @@ async fn a_snapshot_removing_a_queued_files_row_keeps_its_upload_source() {
     source.close().await.unwrap();
 }
 
-#[tokio::test]
-async fn waiting_changes_replay_after_their_missing_own_predecessor() {
-    for (uploaded_sql, waiting_sql) in [
-        ("UPDATE notes SET title='second'", "UPDATE notes SET title='waiting'"),
-        ("DELETE FROM notes", "INSERT INTO notes VALUES('n','waiting','')"),
-    ] {
-        let store = TestStore::new();
-        let db = store.schema(notes(), NOTES).await.unwrap();
-        sql(&db, "INSERT INTO notes VALUES('n','first','')").await.unwrap();
-        let old = frames(&db, Audience::Store).await;
-        let old_prefix = old.prefix.clone();
-        let old = old.concat();
-        sql(&db, uploaded_sql).await.unwrap();
-        let missing = records(&db).pop().unwrap();
-        let ready = frames(&db, Audience::Store).await;
-        let ready_prefix = ready.prefix.clone();
-        let ready = ready.concat();
-        test_support::upload::empty_queue(&db);
-        sql(&db, waiting_sql).await.unwrap();
-        let waiting = records(&db);
-        let expected = test_support::data(&db, Audience::Store);
-        for _ in 0..2 {
-            db.load_snapshots::<test_support::pending::Record, _>(
-                test_support::reload(
-                    &db,
-                    vec![(
-                        id(Audience::Store),
-                        old_prefix.clone(),
-                        Cursor::new(old.clone()),
-                        test_support::snapshots::author(),
-                    )],
-                    vec![stream(&missing)],
-                    std::sync::Arc::new(coven_database::test_utils::TestAuthorship),
-                )
-                .await,
-                None,
+async fn a_waiting_change_replays_after_its_missing_own_predecessor(
+    uploaded_sql: &'static str,
+    waiting_sql: &'static str,
+) {
+    let store = TestStore::new();
+    let db = store.schema(notes(), NOTES).await.unwrap();
+    sql(&db, "INSERT INTO notes VALUES('n','first','')").await.unwrap();
+    let old = frames(&db, Audience::Store).await;
+    let old_prefix = old.prefix.clone();
+    let old = old.concat();
+    sql(&db, uploaded_sql).await.unwrap();
+    let missing = records(&db).pop().unwrap();
+    let ready = frames(&db, Audience::Store).await;
+    let ready_prefix = ready.prefix.clone();
+    let ready = ready.concat();
+    test_support::upload::empty_queue(&db);
+    sql(&db, waiting_sql).await.unwrap();
+    let waiting = records(&db);
+    let expected = test_support::data(&db, Audience::Store);
+    for _ in 0..2 {
+        db.load_snapshots::<test_support::pending::Record, _>(
+            test_support::reload(
+                &db,
+                vec![(
+                    id(Audience::Store),
+                    old_prefix.clone(),
+                    Cursor::new(old.clone()),
+                    test_support::snapshots::author(),
+                )],
+                vec![stream(&missing)],
+                std::sync::Arc::new(coven_database::test_utils::TestAuthorship),
             )
-            .await
-            .unwrap();
-            assert_eq!(records(&db), waiting);
-        }
-        assert_eq!(test_support::data(&db, Audience::Store), expected);
-        load_one(&db, id(Audience::Store), ready_prefix.clone(), Cursor::new(ready)).await.unwrap();
-        assert_eq!(test_support::data(&db, Audience::Store), expected);
-        db.close().await.unwrap();
+            .await,
+            None,
+        )
+        .await
+        .unwrap();
+        assert_eq!(records(&db), waiting);
     }
+    assert_eq!(test_support::data(&db, Audience::Store), expected);
+    load_one(&db, id(Audience::Store), ready_prefix.clone(), Cursor::new(ready)).await.unwrap();
+    assert_eq!(test_support::data(&db, Audience::Store), expected);
+    db.close().await.unwrap();
+}
+
+coven_foundation::test_cases! {
+    tokio::test;
+    a_waiting_change_replays_after_its_missing_own_predecessor;
+    a_waiting_update_replays_after_its_missing_own_update(
+        "UPDATE notes SET title='second'",
+        "UPDATE notes SET title='waiting'"
+    );
+    a_waiting_insert_replays_after_its_missing_own_delete(
+        "DELETE FROM notes",
+        "INSERT INTO notes VALUES('n','waiting','')"
+    );
 }
 
 #[tokio::test]

@@ -96,62 +96,64 @@ async fn deleting_groceries_winner_returns_note_46_and_its_link() {
     db.close().await.unwrap();
 }
 
-#[tokio::test]
-async fn deleted_note_43_nulls_link_6_but_takes_out_stale_children() {
-    for (action, restored) in
-        [("SET NULL", true), ("CASCADE", false), ("RESTRICT", false), ("NO ACTION", false)]
-    {
-        let store = TestStore::new();
-        let schema = format!("CREATE TABLE notes(id TEXT NOT NULL PRIMARY KEY); CREATE TABLE links(id TEXT NOT NULL PRIMARY KEY,note_id TEXT REFERENCES notes(id) ON DELETE {action}); CREATE TABLE counts(n INT NOT NULL PRIMARY KEY); INSERT INTO counts VALUES(0); CREATE TRIGGER link_insert AFTER INSERT ON links BEGIN UPDATE counts SET n=n+1; END; CREATE TRIGGER link_delete AFTER DELETE ON links BEGIN UPDATE counts SET n=n-1; END;");
-        let db = store
-            .builder(
-                vec![table("notes"), table("links")],
-                vec![coven_database_transactions::Migration::addition_with(
-                    1,
-                    "references",
-                    move |context| {
-                        context.execute_batch(&schema)?;
-                        Ok(())
-                    },
-                )],
-            )
-            .open()
-            .await
-            .unwrap();
-        sql(&db, "INSERT INTO notes VALUES('43'); INSERT INTO links VALUES('6','43')")
-            .await
-            .unwrap();
-        let mut deletion =
-            records(&db)[0].parts[0].rows.iter().find(|r| r.row.table == "notes").unwrap().clone();
-        deletion.change.generation = 1;
-        deletion.change.operation = Operation::Delete;
-        coven_database::test_support::remote_write(&db, deletion).await;
-        sql(&db, "DELETE FROM notes").await.unwrap();
-        assert_eq!(count(&db, "links"), i64::from(restored), "{action}");
-        if restored {
-            let parent: Option<String> = db.inspect_writer(|db, _| {
-                db.query_row("SELECT note_id FROM links", [], |r| r.get(0)).unwrap()
-            });
-            assert_eq!(parent, None);
-        } else {
-            assert_eq!(
-                losses(&db)[0].2,
-                BTreeSet::from([Rule::ForeignKey(ForeignKey::new(["note_id"], "notes", ["id"]))])
-            );
-            sql(&db, "INSERT INTO notes VALUES('43')").await.unwrap();
-            assert_eq!(count(&db, "links"), 0);
-            sql(&db, "INSERT INTO links VALUES('6','43')").await.unwrap();
-            assert_eq!(count(&db, "links"), 1);
-            assert!(losses(&db).is_empty());
-        }
+async fn a_deleted_notes_link_follows_its_delete_action(action: &str, restored: bool) {
+    let store = TestStore::new();
+    let schema = format!("CREATE TABLE notes(id TEXT NOT NULL PRIMARY KEY); CREATE TABLE links(id TEXT NOT NULL PRIMARY KEY,note_id TEXT REFERENCES notes(id) ON DELETE {action}); CREATE TABLE counts(n INT NOT NULL PRIMARY KEY); INSERT INTO counts VALUES(0); CREATE TRIGGER link_insert AFTER INSERT ON links BEGIN UPDATE counts SET n=n+1; END; CREATE TRIGGER link_delete AFTER DELETE ON links BEGIN UPDATE counts SET n=n-1; END;");
+    let db = store
+        .builder(
+            vec![table("notes"), table("links")],
+            vec![coven_database_transactions::Migration::addition_with(
+                1,
+                "references",
+                move |context| {
+                    context.execute_batch(&schema)?;
+                    Ok(())
+                },
+            )],
+        )
+        .open()
+        .await
+        .unwrap();
+    sql(&db, "INSERT INTO notes VALUES('43'); INSERT INTO links VALUES('6','43')").await.unwrap();
+    let mut deletion =
+        records(&db)[0].parts[0].rows.iter().find(|r| r.row.table == "notes").unwrap().clone();
+    deletion.change.generation = 1;
+    deletion.change.operation = Operation::Delete;
+    coven_database::test_support::remote_write(&db, deletion).await;
+    sql(&db, "DELETE FROM notes").await.unwrap();
+    assert_eq!(count(&db, "links"), i64::from(restored), "{action}");
+    if restored {
+        let parent: Option<String> = db.inspect_writer(|db, _| {
+            db.query_row("SELECT note_id FROM links", [], |r| r.get(0)).unwrap()
+        });
+        assert_eq!(parent, None);
+    } else {
         assert_eq!(
-            db.inspect_writer(|db, _| db
-                .query_row("SELECT n FROM counts", [], |r| r.get::<_, i64>(0))
-                .unwrap()),
-            1
+            losses(&db)[0].2,
+            BTreeSet::from([Rule::ForeignKey(ForeignKey::new(["note_id"], "notes", ["id"]))])
         );
-        db.close().await.unwrap();
+        sql(&db, "INSERT INTO notes VALUES('43')").await.unwrap();
+        assert_eq!(count(&db, "links"), 0);
+        sql(&db, "INSERT INTO links VALUES('6','43')").await.unwrap();
+        assert_eq!(count(&db, "links"), 1);
+        assert!(losses(&db).is_empty());
     }
+    assert_eq!(
+        db.inspect_writer(|db, _| db
+            .query_row("SELECT n FROM counts", [], |r| r.get::<_, i64>(0))
+            .unwrap()),
+        1
+    );
+    db.close().await.unwrap();
+}
+
+coven_foundation::test_cases! {
+    tokio::test;
+    a_deleted_notes_link_follows_its_delete_action;
+    a_deleted_notes_set_null_link_stays_with_a_null_reference("SET NULL", true);
+    a_deleted_notes_cascade_link_is_taken_out("CASCADE", false);
+    a_deleted_notes_restrict_link_is_taken_out("RESTRICT", false);
+    a_deleted_notes_no_action_link_is_taken_out("NO ACTION", false);
 }
 
 #[tokio::test]
@@ -356,49 +358,55 @@ async fn restoration_skips_shared_triggers_and_runs_local_triggers() {
     db.close().await.unwrap();
 }
 
-#[tokio::test]
-async fn materialization_and_loss_failures_roll_back_the_entire_write() {
-    for (point, statement) in [
-        ("AFTER INSERT ON notes WHEN coven_applying()", "DELETE FROM notes WHERE id='45'"),
-        ("AFTER DELETE ON _coven_lost", "DELETE FROM notes WHERE id='45'"),
-        ("AFTER UPDATE ON _coven_lost", "DELETE FROM notes WHERE id='45'"),
-    ] {
-        let store = TestStore::new();
-        let db = store
+async fn a_failure_while_materializing_rolls_back_the_entire_write(point: &str) {
+    let store = TestStore::new();
+    let db = store
             .schema(
                 vec![table("notes")],
                 "CREATE TABLE notes(id TEXT NOT NULL PRIMARY KEY,title TEXT UNIQUE,parent TEXT REFERENCES notes(id))",
             )
             .await
             .unwrap();
-        sql(&db, "INSERT INTO notes VALUES('45','Groceries',NULL)").await.unwrap();
-        sql(
-            &db,
-            if point == "AFTER UPDATE ON _coven_lost" {
-                "INSERT INTO notes VALUES('46','Shopping','45')"
-            } else {
-                "INSERT INTO notes VALUES('46','Shopping',NULL)"
-            },
-        )
-        .await
-        .unwrap();
-        coven_database::test_support::remote_update(
-            &db,
-            "notes",
-            "46",
-            &[("title", Value::Text("Groceries".into()))],
-        )
-        .await;
-        let before = coven_database::test_support::contents(&db);
-        db.inspect_writer(|db, _| db.fail_at("_coven_fail", point, "materialization failed"));
-        assert!(
-            matches!(sql(&db, statement).await, Err(coven_database_base::DbError::Sqlite(_))),
-            "{point}"
-        );
-        assert_eq!(coven_database::test_support::contents(&db), before, "{point}");
-        db.inspect_writer(|db, _| db.batch("DROP TRIGGER _coven_fail").unwrap());
-        db.close().await.unwrap();
-    }
+    sql(&db, "INSERT INTO notes VALUES('45','Groceries',NULL)").await.unwrap();
+    sql(
+        &db,
+        if point == "AFTER UPDATE ON _coven_lost" {
+            "INSERT INTO notes VALUES('46','Shopping','45')"
+        } else {
+            "INSERT INTO notes VALUES('46','Shopping',NULL)"
+        },
+    )
+    .await
+    .unwrap();
+    coven_database::test_support::remote_update(
+        &db,
+        "notes",
+        "46",
+        &[("title", Value::Text("Groceries".into()))],
+    )
+    .await;
+    let before = coven_database::test_support::contents(&db);
+    db.inspect_writer(|db, _| db.fail_at("_coven_fail", point, "materialization failed"));
+    assert!(
+        matches!(
+            sql(&db, "DELETE FROM notes WHERE id='45'").await,
+            Err(coven_database_base::DbError::Sqlite(_))
+        ),
+        "{point}"
+    );
+    assert_eq!(coven_database::test_support::contents(&db), before, "{point}");
+    db.inspect_writer(|db, _| db.batch("DROP TRIGGER _coven_fail").unwrap());
+    db.close().await.unwrap();
+}
+
+coven_foundation::test_cases! {
+    tokio::test;
+    a_failure_while_materializing_rolls_back_the_entire_write;
+    a_failure_putting_a_row_back_rolls_back_the_entire_write(
+        "AFTER INSERT ON notes WHEN coven_applying()"
+    );
+    a_failure_deleting_a_loss_rolls_back_the_entire_write("AFTER DELETE ON _coven_lost");
+    a_failure_updating_a_loss_rolls_back_the_entire_write("AFTER UPDATE ON _coven_lost");
 }
 
 #[tokio::test]
@@ -491,75 +499,11 @@ async fn moving_note_42_also_moves_its_removed_attachments() {
     db.close().await.unwrap();
 }
 
-#[tokio::test]
-async fn store_wins_one_key_and_circles_use_their_generation_start() {
-    const ANA: &str = "00000000-0000-4000-8000-00000000000a";
-    const BEN: &str = "00000000-0000-4000-8000-00000000000b";
-    for other in ["store", BEN] {
-        let store = TestStore::new();
-        let db = store.schema(vec![SyncedTable::new("notes", RowIdentity::IndependentUuid).audience_column("audience")], "CREATE TABLE notes(id TEXT NOT NULL PRIMARY KEY,audience TEXT NOT NULL,title TEXT)").await.unwrap();
-        store.join_circle(
-            &db,
-            coven_foundation::id_source::CircleId(
-                uuid::Uuid::parse_str("00000000-0000-4000-8000-00000000000a").unwrap(),
-            ),
-        );
-        db.write(|context| {
-            context.execute(
-                "INSERT INTO notes VALUES('00000000-0000-4000-8000-000000000001',?1,'Circle')",
-                [ANA],
-            )?;
-            Ok(())
-        })
-        .await
-        .unwrap();
-        let mut other_row = records(&db)[0].parts[0].rows[0].clone();
-        other_row.row.audience = if other == "store" {
-            coven_merge::Audience::Store
-        } else {
-            coven_merge::Audience::Circle(coven_foundation::id_source::CircleId(
-                uuid::Uuid::parse_str(other).unwrap(),
-            ))
-        };
-        let Operation::Insert(columns) = &mut other_row.change.operation else { panic!("insert") };
-        columns.get_mut("audience").unwrap().value = Value::Text(other.into());
-        columns.get_mut("title").unwrap().value = Value::Text("Other".into());
-        coven_database::test_support::remote_write(&db, other_row).await;
-        let winner: String = db.inspect_writer(|db, _| {
-            db.query_row("SELECT audience FROM notes", [], |r| r.get(0)).unwrap()
-        });
-        assert_eq!(winner, if other == "store" { "store" } else { ANA });
-        assert_eq!(losses(&db)[0].2, BTreeSet::from([Rule::OtherAudience]));
-        if other == "store" {
-            sql(&db, "DELETE FROM notes WHERE audience='store'").await.unwrap();
-            assert!(losses(&db).is_empty());
-            let audience: String = db.inspect_writer(|db, _| {
-                db.query_row("SELECT audience FROM notes", [], |r| r.get(0)).unwrap()
-            });
-            assert_eq!(audience, ANA);
-        } else {
-            let deleted =
-                coven_foundation::id_source::CircleId(uuid::Uuid::parse_str(ANA).unwrap());
-            materialize_deleted(&db, "notes", &["00000000-0000-4000-8000-000000000001"], deleted)
-                .unwrap();
-            assert_eq!(records(&db).len(), 1);
-            assert_eq!(losses(&db)[0].2, BTreeSet::from([Rule::DeletedCircle(deleting_entry())]));
-            let audience: String = db.inspect_writer(|db, _| {
-                db.query_row("SELECT audience FROM notes", [], |r| r.get(0)).unwrap()
-            });
-            assert_eq!(audience, BEN);
-        }
-        db.close().await.unwrap();
-    }
-}
+/// Ana's circle, whose generation starts first.
+const ANA_CIRCLE: &str = "00000000-0000-4000-8000-00000000000a";
+const BEN_CIRCLE: &str = "00000000-0000-4000-8000-00000000000b";
 
-/// Of two circles' rows for one key, the one whose generation started in the
-/// earlier slot shows, whatever the timestamps of the writes say: a device's
-/// clock never picks between audiences (§15.4).
-#[tokio::test]
-async fn the_earlier_slot_decides_between_circles_rows_not_the_timestamp() {
-    const ANA: &str = "00000000-0000-4000-8000-00000000000a";
-    const BEN: &str = "00000000-0000-4000-8000-00000000000b";
+async fn one_key_shows_one_audiences_row(other: &str) {
     let store = TestStore::new();
     let db = store
         .schema(
@@ -572,12 +516,88 @@ async fn the_earlier_slot_decides_between_circles_rows_not_the_timestamp() {
         .unwrap();
     store.join_circle(
         &db,
-        coven_foundation::id_source::CircleId(uuid::Uuid::parse_str(ANA).unwrap()),
+        coven_foundation::id_source::CircleId(
+            uuid::Uuid::parse_str("00000000-0000-4000-8000-00000000000a").unwrap(),
+        ),
+    );
+    db.write(|context| {
+        context.execute(
+            "INSERT INTO notes VALUES('00000000-0000-4000-8000-000000000001',?1,'Circle')",
+            [ANA_CIRCLE],
+        )?;
+        Ok(())
+    })
+    .await
+    .unwrap();
+    let mut other_row = records(&db)[0].parts[0].rows[0].clone();
+    other_row.row.audience = if other == "store" {
+        coven_merge::Audience::Store
+    } else {
+        coven_merge::Audience::Circle(coven_foundation::id_source::CircleId(
+            uuid::Uuid::parse_str(other).unwrap(),
+        ))
+    };
+    let Operation::Insert(columns) = &mut other_row.change.operation else { panic!("insert") };
+    columns.get_mut("audience").unwrap().value = Value::Text(other.into());
+    columns.get_mut("title").unwrap().value = Value::Text("Other".into());
+    coven_database::test_support::remote_write(&db, other_row).await;
+    let winner: String = db.inspect_writer(|db, _| {
+        db.query_row("SELECT audience FROM notes", [], |r| r.get(0)).unwrap()
+    });
+    assert_eq!(winner, if other == "store" { "store" } else { ANA_CIRCLE });
+    assert_eq!(losses(&db)[0].2, BTreeSet::from([Rule::OtherAudience]));
+    if other == "store" {
+        sql(&db, "DELETE FROM notes WHERE audience='store'").await.unwrap();
+        assert!(losses(&db).is_empty());
+        let audience: String = db.inspect_writer(|db, _| {
+            db.query_row("SELECT audience FROM notes", [], |r| r.get(0)).unwrap()
+        });
+        assert_eq!(audience, ANA_CIRCLE);
+    } else {
+        let deleted =
+            coven_foundation::id_source::CircleId(uuid::Uuid::parse_str(ANA_CIRCLE).unwrap());
+        materialize_deleted(&db, "notes", &["00000000-0000-4000-8000-000000000001"], deleted)
+            .unwrap();
+        assert_eq!(records(&db).len(), 1);
+        assert_eq!(losses(&db)[0].2, BTreeSet::from([Rule::DeletedCircle(deleting_entry())]));
+        let audience: String = db.inspect_writer(|db, _| {
+            db.query_row("SELECT audience FROM notes", [], |r| r.get(0)).unwrap()
+        });
+        assert_eq!(audience, BEN_CIRCLE);
+    }
+    db.close().await.unwrap();
+}
+
+coven_foundation::test_cases! {
+    tokio::test;
+    one_key_shows_one_audiences_row;
+    the_stores_row_shows_over_a_circles_for_one_key("store");
+    the_earlier_circle_generations_row_shows_for_one_key(BEN_CIRCLE);
+}
+
+/// Of two circles' rows for one key, the one whose generation started in the
+/// earlier slot shows, whatever the timestamps of the writes say: a device's
+/// clock never picks between audiences (§15.4).
+#[tokio::test]
+async fn the_earlier_slot_decides_between_circles_rows_not_the_timestamp() {
+    let store = TestStore::new();
+    let db = store
+        .schema(
+            vec![
+                SyncedTable::new("notes", RowIdentity::IndependentUuid).audience_column("audience")
+            ],
+            "CREATE TABLE notes(id TEXT NOT NULL PRIMARY KEY,audience TEXT NOT NULL,title TEXT)",
+        )
+        .await
+        .unwrap();
+    store.join_circle(
+        &db,
+        coven_foundation::id_source::CircleId(uuid::Uuid::parse_str(ANA_CIRCLE).unwrap()),
     );
     db.write(|context| {
         context.execute(
             "INSERT INTO notes VALUES('00000000-0000-4000-8000-000000000001',?1,'Ana')",
-            [ANA],
+            [ANA_CIRCLE],
         )?;
         Ok(())
     })
@@ -585,16 +605,16 @@ async fn the_earlier_slot_decides_between_circles_rows_not_the_timestamp() {
     .unwrap();
     let mut other_row = records(&db)[0].parts[0].rows[0].clone();
     other_row.row.audience = coven_merge::Audience::Circle(coven_foundation::id_source::CircleId(
-        uuid::Uuid::parse_str(BEN).unwrap(),
+        uuid::Uuid::parse_str(BEN_CIRCLE).unwrap(),
     ));
     let Operation::Insert(columns) = &mut other_row.change.operation else { panic!("insert") };
-    columns.get_mut("audience").unwrap().value = Value::Text(BEN.into());
+    columns.get_mut("audience").unwrap().value = Value::Text(BEN_CIRCLE.into());
     columns.get_mut("title").unwrap().value = Value::Text("Ben".into());
     coven_database::test_support::remote_write_stamped_earlier(&db, other_row).await;
     let shown: String = db.inspect_writer(|db, _| {
         db.query_row("SELECT audience FROM notes", [], |r| r.get(0)).unwrap()
     });
-    assert_eq!(shown, ANA, "Ana's row started in slot 1, Ben's in slot 2");
+    assert_eq!(shown, ANA_CIRCLE, "Ana's row started in slot 1, Ben's in slot 2");
     assert_eq!(losses(&db)[0].2, BTreeSet::from([Rule::OtherAudience]));
     db.close().await.unwrap();
 }

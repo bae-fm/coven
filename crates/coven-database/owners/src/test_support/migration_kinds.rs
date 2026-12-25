@@ -90,103 +90,106 @@ async fn version_one(populated: bool) -> TestStore {
     store
 }
 
-pub async fn compare(runner: Option<&std::ffi::OsStr>) {
-    for statement in 0..STATEMENTS.len() {
-        compare_statement(runner, statement).await;
-    }
-}
-
-/// `STATEMENTS[statement]` in every populated, code and convert variant.
-pub async fn compare_statement(runner: Option<&std::ffi::OsStr>, statement: usize) {
-    let (statement, actual_breaking) = STATEMENTS[statement];
-    {
+/// Compares each statement with the model, in each store, form and declaration.
+pub async fn compare(runner: &std::ffi::OsStr) {
+    for (statement, (_, breaking)) in STATEMENTS.iter().enumerate() {
         for populated in [false, true] {
             for code in [false, true] {
-                for convert in [false, true] {
-                    if actual_breaking && convert {
-                        continue;
-                    }
-                    let store = version_one(populated).await;
-                    let before = committed(&store);
-                    let body =
-                        move |context: &coven_database_transactions::MigrationContext<'_>| {
-                            context.execute_batch(statement)?;
-                            Ok(())
-                        };
-                    let migration = if actual_breaking {
-                        if code {
-                            Migration::addition_with(3, "mismatch", body)
-                        } else {
-                            Migration::addition(3, "mismatch", statement)
-                        }
-                    } else {
-                        let old_writes = if convert {
-                            OldWrites::Convert(Arc::new(|_| {
-                                panic!("a refused migration cannot convert")
-                            }))
-                        } else {
-                            OldWrites::Drop
-                        };
-                        if code {
-                            Migration::breaking_with(3, "mismatch", body, old_writes, notes())
-                        } else {
-                            Migration::breaking(3, "mismatch", statement, old_writes, notes())
-                        }
-                    };
-                    let error = store
-                        .builder(
-                            notes(),
-                            vec![
-                                Migration::addition(1, "notes", NOTES),
-                                Migration::breaking(
-                                    2,
-                                    "backfill",
-                                    "UPDATE notes SET body='candidate'",
-                                    OldWrites::Drop,
-                                    notes(),
-                                ),
-                                migration,
-                                Migration::addition(
-                                    4,
-                                    "extra",
-                                    "ALTER TABLE notes ADD COLUMN extra TEXT",
-                                ),
-                            ],
-                        )
-                        .migration_operation(|_| panic!("a refused batch cannot publish"))
-                        .open()
-                        .await
-                        .err()
-                        .expect("mismatched kind must be refused");
-                    let DbError::MigrationKindMismatch { version } = database_error(error) else {
-                        panic!("expected the typed migration-kind error")
-                    };
-                    assert_eq!(version, 3, "{statement}, code {code}, populated {populated}");
-                    let after = committed(&store);
-                    assert_eq!(after, before, "{statement}, code {code}, populated {populated}");
-                    if let Some(runner) = runner {
-                        let declaration = if actual_breaking {
-                            "addition"
-                        } else if convert {
-                            "convert"
-                        } else {
-                            "drop"
-                        };
-                        let model = crate::test_support::lean::lean_model(
-                            runner,
-                            json!({
-                                "version": before.version, "raise": 4, "values": [5], "steps": [
-                                    {"version": 2, "breaking": true, "declaration": "drop"},
-                                    {"version": 3, "breaking": actual_breaking, "declaration": declaration, "digit": 3},
-                                    {"version": 4, "breaking": false, "declaration": "addition"},
-                                ],
-                            }),
-                        );
-                        assert_eq!(model, json!({"mismatch": version, "version": after.version}));
-                    }
-                    store.schema(notes(), NOTES).await.unwrap().close().await.unwrap();
+                refused(Some(runner), statement, populated, code, false).await;
+                if !breaking {
+                    refused(Some(runner), statement, populated, code, true).await;
                 }
             }
         }
     }
+}
+
+/// Refuses `STATEMENTS[statement]` declared as the other kind, written in SQL
+/// or in code, and leaves the store as it was. The refusal reads only whether
+/// the declaration is breaking, so the model alone also takes a breaking
+/// declaration that converts old writes.
+pub async fn refuse_mismatch(statement: usize, populated: bool, code: bool) {
+    refused(None, statement, populated, code, false).await;
+}
+
+async fn refused(
+    runner: Option<&std::ffi::OsStr>,
+    statement: usize,
+    populated: bool,
+    code: bool,
+    convert: bool,
+) {
+    let (statement, actual_breaking) = STATEMENTS[statement];
+    let store = version_one(populated).await;
+    let before = committed(&store);
+    let body = move |context: &coven_database_transactions::MigrationContext<'_>| {
+        context.execute_batch(statement)?;
+        Ok(())
+    };
+    let migration = if actual_breaking {
+        if code {
+            Migration::addition_with(3, "mismatch", body)
+        } else {
+            Migration::addition(3, "mismatch", statement)
+        }
+    } else {
+        let old_writes = if convert {
+            OldWrites::Convert(Arc::new(|_| panic!("a refused migration cannot convert")))
+        } else {
+            OldWrites::Drop
+        };
+        if code {
+            Migration::breaking_with(3, "mismatch", body, old_writes, notes())
+        } else {
+            Migration::breaking(3, "mismatch", statement, old_writes, notes())
+        }
+    };
+    let error = store
+        .builder(
+            notes(),
+            vec![
+                Migration::addition(1, "notes", NOTES),
+                Migration::breaking(
+                    2,
+                    "backfill",
+                    "UPDATE notes SET body='candidate'",
+                    OldWrites::Drop,
+                    notes(),
+                ),
+                migration,
+                Migration::addition(4, "extra", "ALTER TABLE notes ADD COLUMN extra TEXT"),
+            ],
+        )
+        .migration_operation(|_| panic!("a refused batch cannot publish"))
+        .open()
+        .await
+        .err()
+        .expect("mismatched kind must be refused");
+    let DbError::MigrationKindMismatch { version } = database_error(error) else {
+        panic!("expected the typed migration-kind error")
+    };
+    assert_eq!(version, 3, "{statement}, code {code}, populated {populated}");
+    let after = committed(&store);
+    assert_eq!(after, before, "{statement}, code {code}, populated {populated}");
+    if let Some(runner) = runner {
+        let declaration = if actual_breaking {
+            "addition"
+        } else if convert {
+            "convert"
+        } else {
+            "drop"
+        };
+        let model = crate::test_support::lean::lean_model(
+            runner,
+            json!({
+                "version": before.version, "raise": 4, "values": [5], "steps": [
+                    {"version": 2, "breaking": true, "declaration": "drop"},
+                    {"version": 3, "breaking": actual_breaking, "declaration": declaration, "digit": 3},
+                    {"version": 4, "breaking": false, "declaration": "addition"},
+                ],
+            }),
+        );
+        assert_eq!(model, json!({"mismatch": version, "version": after.version}));
+    }
+    store.schema(notes(), NOTES).await.unwrap().close().await.unwrap();
 }

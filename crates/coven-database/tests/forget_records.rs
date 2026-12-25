@@ -269,26 +269,35 @@ fn verdict(db: &StoreDatabase, write: WriteId) -> ChangeVerdict {
 /// which the forged write read. Both give the forged change the same
 /// verdict: as an update it depends on the dropped source, and as a delete
 /// it didn't begin with the cells it claims to replace.
-#[tokio::test]
-async fn a_forged_write_naming_a_forgotten_edit_is_judged_alike() {
-    for forged in [
-        update(id(BEN, 4), 6, 5, id(BEN, 1), id(BEN, 2)),
-        delete(id(BEN, 4), 6, 5, id(BEN, 1), id(BEN, 2)),
-        update(id(CLEO, 3), 6, 5, id(BEN, 1), id(BEN, 2)),
-        delete(id(CLEO, 3), 6, 5, id(BEN, 1), id(BEN, 2)),
-    ] {
-        let mut verdicts = Vec::new();
-        for writers in [StillWriting::WithIdleDan, StillWriting::BenAndCleo] {
-            let (_store, db) = written_past(writers).await;
-            let idle = writers == StillWriting::WithIdleDan;
-            assert_eq!(kept(&db, id(BEN, 2))[0], i64::from(idle));
-            land(&db, 6, forged.clone(), writers.devices()).await;
-            let verdict = verdict(&db, forged.header.position);
-            assert!(!verdict.retained(), "{verdict:?}");
-            verdicts.push(verdict);
-        }
-        assert_eq!(verdicts[0], verdicts[1]);
+async fn a_forged_write_is_judged_alike_by_a_device_that_forgot_its_source(forged: WriteRecord) {
+    let mut verdicts = Vec::new();
+    for writers in [StillWriting::WithIdleDan, StillWriting::BenAndCleo] {
+        let (_store, db) = written_past(writers).await;
+        let idle = writers == StillWriting::WithIdleDan;
+        assert_eq!(kept(&db, id(BEN, 2))[0], i64::from(idle));
+        land(&db, 6, forged.clone(), writers.devices()).await;
+        let verdict = verdict(&db, forged.header.position);
+        assert!(!verdict.retained(), "{verdict:?}");
+        verdicts.push(verdict);
     }
+    assert_eq!(verdicts[0], verdicts[1]);
+}
+
+coven_foundation::test_cases! {
+    tokio::test;
+    a_forged_write_is_judged_alike_by_a_device_that_forgot_its_source;
+    an_authors_forged_update_naming_a_forgotten_edit_is_judged_alike(
+        update(id(BEN, 4), 6, 5, id(BEN, 1), id(BEN, 2))
+    );
+    an_authors_forged_delete_naming_a_forgotten_edit_is_judged_alike(
+        delete(id(BEN, 4), 6, 5, id(BEN, 1), id(BEN, 2))
+    );
+    another_devices_forged_update_naming_a_forgotten_edit_is_judged_alike(
+        update(id(CLEO, 3), 6, 5, id(BEN, 1), id(BEN, 2))
+    );
+    another_devices_forged_delete_naming_a_forgotten_edit_is_judged_alike(
+        delete(id(CLEO, 3), 6, 5, id(BEN, 1), id(BEN, 2))
+    );
 }
 
 /// With no other device that can still write and nothing queued here, no

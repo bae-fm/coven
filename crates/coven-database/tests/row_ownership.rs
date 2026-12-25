@@ -28,24 +28,28 @@ fn own(write: WriteId, row: RowId) -> Creation {
 
 /// Two devices insert the same shared key concurrently. Whatever arrives
 /// first in the store sequence is the creation (§9.6, Lean Owners).
-#[tokio::test]
-async fn the_first_slot_keeps_the_creation_regardless_of_timestamps() {
+async fn the_first_slot_keeps_the_creation(order: [u64; 2]) {
     let earliest = insert(0, 0).header.position;
     let later = insert(1, 0).header.position;
-    for order in [[0, 1], [1, 0]] {
-        let store = TestStore::new();
-        let db = store.schema(owned(), SCHEMA).await.unwrap();
-        // Two members' devices, so the earlier creation decides the owner.
-        TestStore::register(&db, earliest.device, 1);
-        TestStore::register(&db, later.device, 2);
-        db.receive(insert(order[0], 0).into()).await.unwrap();
-        // Alone, the first arrival is the creation.
-        let first = if order[0] == 0 { earliest } else { later };
-        assert_eq!(selected(&db, &row(0)), Some(own(first, row(0))));
-        db.receive(insert(order[1], 0).into()).await.unwrap();
-        assert_eq!(selected(&db, &row(0)), Some(own(first, row(0))), "{order:?}");
-        db.close().await.unwrap();
-    }
+    let store = TestStore::new();
+    let db = store.schema(owned(), SCHEMA).await.unwrap();
+    // Two members' devices, so the earlier creation decides the owner.
+    TestStore::register(&db, earliest.device, 1);
+    TestStore::register(&db, later.device, 2);
+    db.receive(insert(order[0], 0).into()).await.unwrap();
+    // Alone, the first arrival is the creation.
+    let first = if order[0] == 0 { earliest } else { later };
+    assert_eq!(selected(&db, &row(0)), Some(own(first, row(0))));
+    db.receive(insert(order[1], 0).into()).await.unwrap();
+    assert_eq!(selected(&db, &row(0)), Some(own(first, row(0))), "{order:?}");
+    db.close().await.unwrap();
+}
+
+coven_foundation::test_cases! {
+    tokio::test;
+    the_first_slot_keeps_the_creation;
+    the_first_slot_keeps_the_creation_when_the_earlier_stamp_arrives_first([0, 1]);
+    the_first_slot_keeps_the_creation_when_the_later_stamp_arrives_first([1, 0]);
 }
 
 /// Updates, deletes and reinserts keep the original creation: none of them

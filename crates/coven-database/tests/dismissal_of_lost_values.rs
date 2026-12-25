@@ -292,9 +292,11 @@ async fn a_failed_dismissal_rolls_back_its_delete_losses_position_and_queue() {
     b.close().await.unwrap();
 }
 
-#[tokio::test]
-async fn dismissing_a_parent_records_its_owned_cascade_chain_in_one_write() {
-    cascade_deletions(|_, _| {}).await;
+coven_foundation::test_cases! {
+    tokio::test;
+    cascade_deletions;
+    dismissing_a_parent_records_its_owned_cascade_chain_in_one_write(false, |_, _| {});
+    dismissing_a_parent_with_its_cascade_chain_records_each_row_once(true, |_, _| {});
 }
 
 #[tokio::test]

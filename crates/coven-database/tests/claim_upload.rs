@@ -175,116 +175,164 @@ impl IdSource for FixtureDevice {
     }
 }
 
-#[tokio::test]
-async fn pinned_last_claims_settle_lost_replies_for_every_slot_kind() {
-    let snapshots = include_str!("../../coven-format/fixtures/snapshot-settlement-claims.hex");
-    let slots = [
-        (1, 1, include_str!("../../coven-format/fixtures/sealed-creation.hex")),
-        (2, 2, include_str!("../../coven-format/fixtures/sealed-store-key.hex")),
-        (6, 5, include_str!("../../coven-format/fixtures/sealed-writes-slot.hex")),
-        (9, 8, include_str!("../../coven-format/fixtures/sealed-circle-announcement.hex")),
-    ];
-    assert_eq!(snapshots.lines().count(), slots.len());
-    let mut cases: Vec<_> = slots
-        .into_iter()
-        .zip(snapshots.lines())
-        .map(|((slot, number, object), snapshot)| (slot, number, object, hex(snapshot), None))
-        .collect();
-    let refused = include_str!("../../coven-format/fixtures/snapshot-claims.hex");
-    for ((slot, number, object), snapshot) in [
-        (9, 8, include_str!("../../coven-format/fixtures/sealed-refused-writes-slot.hex")),
-        (10, 9, include_str!("../../coven-format/fixtures/sealed-reset-ignored-writes-slot.hex")),
-    ]
-    .into_iter()
-    .zip(refused.lines())
-    {
-        let mut prefix =
-            coven_format::test_utils::snapshot_prefix(&coven_format::test_utils::snapshot_header());
-        prefix.covers = 10;
-        cases.push((slot, number, object, hex(snapshot), Some(prefix)));
-    }
-    for (slot, number, object, snapshot, prefix) in cases {
-        let temporary = tempfile::tempdir().unwrap();
-        let directory = StoreDirectories::new(
-            temporary.path().to_owned(),
-            coven_foundation::task::HeardBugs::shared(),
-        )
-        .create_store_dir(coven_format::test_utils::STORE_ID, &FixtureDevice(SequentialIds::new()))
+/// Each line is the sealed snapshot whose last claims count one slot kind's claim.
+const COUNTED_CLAIMS: &str =
+    include_str!("../../coven-format/fixtures/snapshot-settlement-claims.hex");
+/// Each line is the sealed records of a snapshot that counts a refused slot's claim.
+const REFUSED_CLAIMS: &str = include_str!("../../coven-format/fixtures/snapshot-claims.hex");
+
+fn prefix_covering_10() -> SnapshotObjectPrefix {
+    let mut prefix =
+        coven_format::test_utils::snapshot_prefix(&coven_format::test_utils::snapshot_header());
+    prefix.covers = 10;
+    prefix
+}
+
+/// A device whose claim `number` reached `slot` without a reply reads the
+/// last claims of the snapshot in `snapshots`' line `line`, which has its
+/// prefix unless `prefix` gives one, and settles the claim as landed.
+async fn a_lost_reply_settles_from_a_pinned_last_claim(
+    slot: u64,
+    number: u64,
+    object: &str,
+    snapshots: &str,
+    line: usize,
+    prefix: Option<SnapshotObjectPrefix>,
+) {
+    let temporary = tempfile::tempdir().unwrap();
+    let directory = StoreDirectories::new(
+        temporary.path().to_owned(),
+        coven_foundation::task::HeardBugs::shared(),
+    )
+    .create_store_dir(coven_format::test_utils::STORE_ID, &FixtureDevice(SequentialIds::new()))
+    .unwrap();
+    let device = directory.settings().unwrap().device_id;
+    let database = DatabaseBuilder::new(directory, coven_database::test_utils::BUILD)
+        .synced_tables(vec![])
+        .migrations(vec![Migration::addition(
+            1,
+            "local",
+            "CREATE TABLE local(value TEXT NOT NULL PRIMARY KEY)",
+        )])
+        .open()
+        .await
         .unwrap();
-        let device = directory.settings().unwrap().device_id;
-        let database = DatabaseBuilder::new(directory, coven_database::test_utils::BUILD)
-            .synced_tables(vec![])
-            .migrations(vec![Migration::addition(
-                1,
-                "local",
-                "CREATE TABLE local(value TEXT NOT NULL PRIMARY KEY)",
-            )])
-            .open()
+    let bytes = hex(object);
+    let snapshot = hex(snapshots.lines().nth(line).unwrap());
+    let path = coven_format::path::ObjectPath::slot(
+        coven_format::test_utils::STORE_ID,
+        slot.try_into().unwrap(),
+    );
+    for reserved in 1..=number {
+        let saved = bytes.clone();
+        let path = path.clone();
+        let claim = database
+            .begin_claim(ClaimWork::Writes(0), move |_| {
+                Ok::<_, coven_database_base::DbError>(ClaimAttempt {
+                    path,
+                    bytes: Cursor::new(saved),
+                })
+            })
             .await
             .unwrap();
-        let bytes = hex(object);
-        let path = coven_format::path::ObjectPath::slot(
-            coven_format::test_utils::STORE_ID,
-            slot.try_into().unwrap(),
-        );
-        for reserved in 1..=number {
-            let saved = bytes.clone();
-            let path = path.clone();
-            let claim = database
-                .begin_claim(ClaimWork::Writes(0), move |_| {
-                    Ok::<_, coven_database_base::DbError>(ClaimAttempt {
-                        path,
-                        bytes: Cursor::new(saved),
-                    })
-                })
+        assert_eq!(claim.number, reserved);
+        if reserved < number {
+            database
+                .settle_claim(ClaimRead::Kept(Some(Box::new(Cursor::new(vec![])))))
                 .await
                 .unwrap();
-            assert_eq!(claim.number, reserved);
-            if reserved < number {
-                database
-                    .settle_claim(ClaimRead::Kept(Some(Box::new(Cursor::new(vec![])))))
-                    .await
-                    .unwrap();
-                database.finish_claim(None).await.unwrap();
-            }
+            database.finish_claim(None).await.unwrap();
         }
-        let (prefix, mut input) = match prefix {
-            Some(prefix) => (prefix, snapshot.as_slice()),
-            None => {
-                let length = SnapshotObjectPrefix::length(&snapshot).unwrap();
-                (SnapshotObjectPrefix::decode(&snapshot[..length]).unwrap(), &snapshot[length..])
-            }
-        };
-        let covers = prefix.covers;
-        assert!(covers >= slot);
-        let mut decoder = SnapshotChunkDecoder::new(prefix);
-        let mut included = None;
-        while let Some(record) =
-            decoder.next_record(&mut input, &coven_format::test_utils::oracle()).unwrap()
-        {
-            if let SnapshotRecord::Claim(claim) = record {
-                if claim.device == device {
-                    assert!(included.replace(claim).is_none());
-                }
-            }
-        }
-        decoder.finish().unwrap();
-        let included = included.unwrap();
-        assert_eq!(included.device, device);
-        assert_eq!(included.number, number);
-        assert_eq!(
-            database
-                .settle_claim(ClaimRead::Compacted {
-                    first: covers + 1,
-                    covers,
-                    last_claim: included.number,
-                    digest: included.digest
-                })
-                .await
-                .unwrap(),
-            ClaimSettlement::Landed
-        );
-        database.finish_claim(None).await.unwrap();
-        database.close().await.unwrap();
     }
+    let (prefix, mut input) = match prefix {
+        Some(prefix) => (prefix, snapshot.as_slice()),
+        None => {
+            let length = SnapshotObjectPrefix::length(&snapshot).unwrap();
+            (SnapshotObjectPrefix::decode(&snapshot[..length]).unwrap(), &snapshot[length..])
+        }
+    };
+    let covers = prefix.covers;
+    assert!(covers >= slot);
+    let mut decoder = SnapshotChunkDecoder::new(prefix);
+    let mut included = None;
+    while let Some(record) =
+        decoder.next_record(&mut input, &coven_format::test_utils::oracle()).unwrap()
+    {
+        if let SnapshotRecord::Claim(claim) = record {
+            if claim.device == device {
+                assert!(included.replace(claim).is_none());
+            }
+        }
+    }
+    decoder.finish().unwrap();
+    let included = included.unwrap();
+    assert_eq!(included.device, device);
+    assert_eq!(included.number, number);
+    assert_eq!(
+        database
+            .settle_claim(ClaimRead::Compacted {
+                first: covers + 1,
+                covers,
+                last_claim: included.number,
+                digest: included.digest
+            })
+            .await
+            .unwrap(),
+        ClaimSettlement::Landed
+    );
+    database.finish_claim(None).await.unwrap();
+    database.close().await.unwrap();
+}
+
+coven_foundation::test_cases! {
+    tokio::test;
+    a_lost_reply_settles_from_a_pinned_last_claim;
+    a_creations_lost_reply_settles_from_a_pinned_last_claim(
+        1,
+        1,
+        include_str!("../../coven-format/fixtures/sealed-creation.hex"),
+        COUNTED_CLAIMS,
+        0,
+        None
+    );
+    a_store_keys_lost_reply_settles_from_a_pinned_last_claim(
+        2,
+        2,
+        include_str!("../../coven-format/fixtures/sealed-store-key.hex"),
+        COUNTED_CLAIMS,
+        1,
+        None
+    );
+    a_writes_slots_lost_reply_settles_from_a_pinned_last_claim(
+        6,
+        5,
+        include_str!("../../coven-format/fixtures/sealed-writes-slot.hex"),
+        COUNTED_CLAIMS,
+        2,
+        None
+    );
+    a_circle_announcements_lost_reply_settles_from_a_pinned_last_claim(
+        9,
+        8,
+        include_str!("../../coven-format/fixtures/sealed-circle-announcement.hex"),
+        COUNTED_CLAIMS,
+        3,
+        None
+    );
+    a_refused_writes_slots_lost_reply_settles_from_a_pinned_last_claim(
+        9,
+        8,
+        include_str!("../../coven-format/fixtures/sealed-refused-writes-slot.hex"),
+        REFUSED_CLAIMS,
+        0,
+        Some(prefix_covering_10())
+    );
+    a_reset_ignored_writes_slots_lost_reply_settles_from_a_pinned_last_claim(
+        10,
+        9,
+        include_str!("../../coven-format/fixtures/sealed-reset-ignored-writes-slot.hex"),
+        REFUSED_CLAIMS,
+        1,
+        Some(prefix_covering_10())
+    );
 }

@@ -49,95 +49,94 @@ async fn reference(db: &StoreDatabase, lost: bool) -> Option<String> {
         .unwrap()
 }
 
-#[tokio::test]
-async fn restored_parents_restore_live_references_while_losses_keep_written_values() {
-    for (lost, assigned) in [(false, false), (true, false), (false, true)] {
-        let ids = SequentialIds::new();
-        let a_store = TestStore::with_ids(&ids);
-        let b_store = TestStore::with_ids(&ids);
-        let a = open(&a_store, 1).await;
-        let b = open(&b_store, 2).await;
-        sql(&a, "INSERT INTO parents VALUES('parent'),('Inbox')").await.unwrap();
-        b.receive(records(&a).remove(0).into()).await.unwrap();
-        sql(&b, "INSERT INTO children VALUES('child','parent')").await.unwrap();
-        if lost {
-            let c_store = TestStore::with_ids(&ids);
-            let c = open(&c_store, 3).await;
-            c.receive(records(&a).remove(0).into()).await.unwrap();
-            sql(&c, "INSERT INTO children VALUES('child','Inbox')").await.unwrap();
-            b.receive(records(&c).remove(0).into()).await.unwrap();
-            c.close().await.unwrap();
-        }
-        // Save only the parent's input metadata for the reset fixture. The
-        // production recompute below owns all changes to the child.
-        let parent = coven_database::test_support::store_row("parents", "parent");
-        let cells = b.inspect_writer(|db, _| db.query("SELECT c.column_id,c.row_id,c.write_id FROM _coven_cells c JOIN _coven_rows r ON r.id=c.row_id WHERE r.table_name='parents' AND r.key=?1", [&parent.key], |r| Ok((r.get::<_,i64>(0)?,r.get::<_,i64>(1)?,r.get::<_,i64>(2)?))).unwrap());
-        sql(&a, "DELETE FROM parents WHERE id='parent'").await.unwrap();
-        b.receive(records(&a).remove(1).into()).await.unwrap();
-        assert_eq!(reference(&b, lost).await, if lost { Some("parent".into()) } else { None });
-        b.inspect_writer_schema(|db, call, schema| {
-            let app = coven_database_base::write_rows::AppView::after(db, schema);
-            let merge = coven_database_domains::merge::merge_store::MergeStore::new(db, call, &app);
-            let child = coven_database::test_support::store_row("children", "child");
-            let state = merge.row(&child).unwrap().state;
-            let written = if lost {
-                &state.lost().iter().find(|(key, _)| key.column == "parent").unwrap().1.value
-            } else {
-                &state.cells()["parent"].value
-            };
-            assert_eq!(written.value, Value::Text("parent".into()));
-            assert_eq!(written.parents.values().next().unwrap().generation, 1);
-        });
-        if assigned {
-            // As in SQLite, assigning NULL to a cell that already reads NULL
-            // changes nothing: no write, and the link as written stays.
-            let queued = records(&b).len();
-            sql(&b, "UPDATE children SET parent=NULL").await.unwrap();
-            assert_eq!(
-                records(&b).len(),
-                queued,
-                "an explicit NULL over a shown NULL records nothing"
-            );
-        }
-        b.close().await.unwrap();
-        let b = open(&b_store, 2).await;
-        b.inspect_writer_schema(|db, call, schema| {
-            db.transaction(|db| {
-                let cells: Vec<_> =
-                    cells.iter().map(|(column, _, write)| (*column, *write)).collect();
-                coven_database_domains::merge::write_commit::restore_first_generation(
-                    db, &parent, &cells,
-                )?;
-                coven_database_domains::apply::removal::applying(db, |db| {
-                    db.execute("INSERT INTO parents VALUES('parent')", [])?;
-                    Ok(())
-                })?;
-                let app = coven_database_base::write_rows::AppView::after(db, schema);
-                let store =
-                    coven_database_domains::merge::merge_store::MergeStore::new(db, call, &app);
-                coven_database_domains::apply::write_apply::WriteApply::new(
-                    db,
-                    call,
-                    schema,
-                    &store,
-                    &app,
-                    &app,
-                    &Default::default(),
-                )
-                .apply(None, [parent].into())
-            })
-            .unwrap();
-        });
-        assert_eq!(
-            reference(&b, lost).await,
-            Some("parent".into()),
-            "lost={lost}, assigned={assigned}"
-        );
-        assert_eq!(coven_database::test_support::count(&b, "_coven_written_values"), 0);
-        for db in [a, b] {
-            db.close().await.unwrap();
-        }
+async fn a_restored_parent_restores_a_live_reference(lost: bool, assigned: bool) {
+    let ids = SequentialIds::new();
+    let a_store = TestStore::with_ids(&ids);
+    let b_store = TestStore::with_ids(&ids);
+    let a = open(&a_store, 1).await;
+    let b = open(&b_store, 2).await;
+    sql(&a, "INSERT INTO parents VALUES('parent'),('Inbox')").await.unwrap();
+    b.receive(records(&a).remove(0).into()).await.unwrap();
+    sql(&b, "INSERT INTO children VALUES('child','parent')").await.unwrap();
+    if lost {
+        let c_store = TestStore::with_ids(&ids);
+        let c = open(&c_store, 3).await;
+        c.receive(records(&a).remove(0).into()).await.unwrap();
+        sql(&c, "INSERT INTO children VALUES('child','Inbox')").await.unwrap();
+        b.receive(records(&c).remove(0).into()).await.unwrap();
+        c.close().await.unwrap();
     }
+    // Save only the parent's input metadata for the reset fixture. The
+    // production recompute below owns all changes to the child.
+    let parent = coven_database::test_support::store_row("parents", "parent");
+    let cells = b.inspect_writer(|db, _| db.query("SELECT c.column_id,c.row_id,c.write_id FROM _coven_cells c JOIN _coven_rows r ON r.id=c.row_id WHERE r.table_name='parents' AND r.key=?1", [&parent.key], |r| Ok((r.get::<_,i64>(0)?,r.get::<_,i64>(1)?,r.get::<_,i64>(2)?))).unwrap());
+    sql(&a, "DELETE FROM parents WHERE id='parent'").await.unwrap();
+    b.receive(records(&a).remove(1).into()).await.unwrap();
+    assert_eq!(reference(&b, lost).await, if lost { Some("parent".into()) } else { None });
+    b.inspect_writer_schema(|db, call, schema| {
+        let app = coven_database_base::write_rows::AppView::after(db, schema);
+        let merge = coven_database_domains::merge::merge_store::MergeStore::new(db, call, &app);
+        let child = coven_database::test_support::store_row("children", "child");
+        let state = merge.row(&child).unwrap().state;
+        let written = if lost {
+            &state.lost().iter().find(|(key, _)| key.column == "parent").unwrap().1.value
+        } else {
+            &state.cells()["parent"].value
+        };
+        assert_eq!(written.value, Value::Text("parent".into()));
+        assert_eq!(written.parents.values().next().unwrap().generation, 1);
+    });
+    if assigned {
+        // As in SQLite, assigning NULL to a cell that already reads NULL
+        // changes nothing: no write, and the link as written stays.
+        let queued = records(&b).len();
+        sql(&b, "UPDATE children SET parent=NULL").await.unwrap();
+        assert_eq!(records(&b).len(), queued, "an explicit NULL over a shown NULL records nothing");
+    }
+    b.close().await.unwrap();
+    let b = open(&b_store, 2).await;
+    b.inspect_writer_schema(|db, call, schema| {
+        db.transaction(|db| {
+            let cells: Vec<_> = cells.iter().map(|(column, _, write)| (*column, *write)).collect();
+            coven_database_domains::merge::write_commit::restore_first_generation(
+                db, &parent, &cells,
+            )?;
+            coven_database_domains::apply::removal::applying(db, |db| {
+                db.execute("INSERT INTO parents VALUES('parent')", [])?;
+                Ok(())
+            })?;
+            let app = coven_database_base::write_rows::AppView::after(db, schema);
+            let store = coven_database_domains::merge::merge_store::MergeStore::new(db, call, &app);
+            coven_database_domains::apply::write_apply::WriteApply::new(
+                db,
+                call,
+                schema,
+                &store,
+                &app,
+                &app,
+                &Default::default(),
+            )
+            .apply(None, [parent].into())
+        })
+        .unwrap();
+    });
+    assert_eq!(
+        reference(&b, lost).await,
+        Some("parent".into()),
+        "lost={lost}, assigned={assigned}"
+    );
+    assert_eq!(coven_database::test_support::count(&b, "_coven_written_values"), 0);
+    for db in [a, b] {
+        db.close().await.unwrap();
+    }
+}
+
+coven_foundation::test_cases! {
+    tokio::test;
+    a_restored_parent_restores_a_live_reference;
+    a_restored_parent_restores_a_live_reference_to_it(false, false);
+    a_restored_parent_leaves_a_lost_reference_its_written_value(true, false);
+    a_restored_parent_restores_a_reference_assigned_null_while_it_read_null(false, true);
 }
 
 #[tokio::test]

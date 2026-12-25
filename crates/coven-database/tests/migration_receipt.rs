@@ -106,13 +106,11 @@ const CASES: [Case; 10] = [
 
 async fn compare(runner: Option<&std::ffi::OsStr>) {
     for case in 0..CASES.len() {
-        for streamed in [false, true] {
-            compare_case(runner, case, streamed).await;
-        }
+        compare_case(runner, case).await;
     }
 }
 
-async fn compare_case(runner: Option<&std::ffi::OsStr>, case: usize, streamed: bool) {
+async fn compare_case(runner: Option<&std::ffi::OsStr>, case: usize) {
     let (version, raise, converters, expected, expected_calls) = CASES[case];
     let ids = SequentialIds::new();
     let source_store = TestStore::with_ids(&ids);
@@ -145,24 +143,14 @@ async fn compare_case(runner: Option<&std::ffi::OsStr>, case: usize, streamed: b
     );
     receiver.install_schema_fixture(Audience::Store, raise, 0).await.unwrap();
     for write in &originals {
-        let outcome = if streamed {
-            receiver
-                .receive_stream(coven_database::test_support::snapshots::stream(write), || Ok(()))
-                .await
-        } else {
-            receiver.receive(write.clone().into()).await
-        };
-        assert_eq!(outcome.unwrap(), ApplyOutcome::Applied);
+        assert_eq!(receiver.receive(write.clone().into()).await.unwrap(), ApplyOutcome::Applied);
     }
     let actual = result(&receiver).await;
     let wanted = match expected {
         Some(value) => json!({"applied": true, "values": [value], "loss": null}),
         None => json!({"applied": false, "values": [5], "loss": raise}),
     };
-    assert_eq!(
-        actual, wanted,
-        "version {version}, raise {raise}, converters {converters:?}, streamed {streamed}"
-    );
+    assert_eq!(actual, wanted, "version {version}, raise {raise}, converters {converters:?}");
     assert_eq!(*calls.lock().unwrap(), expected_calls);
     assert_eq!(records(&source), originals);
     assert_eq!(
@@ -191,31 +179,19 @@ async fn compare_case(runner: Option<&std::ffi::OsStr>, case: usize, streamed: b
     source.close().await.unwrap();
 }
 
-// Each case, delivered whole and streamed, is its own test, so they run
-// in parallel.
 coven_foundation::test_cases! {
     tokio::test;
     compare_case;
-    a_version_2_write_under_raise_3_applies_unchanged_whole(None, 0, false);
-    a_version_2_write_under_raise_3_applies_unchanged_streamed(None, 0, true);
-    a_version_2_write_under_raise_3_skips_the_converter_below_it_whole(None, 1, false);
-    a_version_2_write_under_raise_3_skips_the_converter_below_it_streamed(None, 1, true);
-    a_version_1_write_without_a_converter_is_lost_under_raise_3_whole(None, 2, false);
-    a_version_1_write_without_a_converter_is_lost_under_raise_3_streamed(None, 2, true);
-    a_version_1_write_converts_at_version_2_under_raise_3_whole(None, 3, false);
-    a_version_1_write_converts_at_version_2_under_raise_3_streamed(None, 3, true);
-    a_version_3_write_under_raise_3_applies_unchanged_whole(None, 4, false);
-    a_version_3_write_under_raise_3_applies_unchanged_streamed(None, 4, true);
-    a_version_1_write_converts_at_versions_2_and_4_under_raise_5_whole(None, 5, false);
-    a_version_1_write_converts_at_versions_2_and_4_under_raise_5_streamed(None, 5, true);
-    a_version_1_write_without_a_version_4_converter_is_lost_under_raise_5_whole(None, 6, false);
-    a_version_1_write_without_a_version_4_converter_is_lost_under_raise_5_streamed(None, 6, true);
-    a_version_1_write_without_a_version_2_converter_is_lost_under_raise_5_whole(None, 7, false);
-    a_version_1_write_without_a_version_2_converter_is_lost_under_raise_5_streamed(None, 7, true);
-    a_version_2_write_converts_at_version_4_under_raise_5_whole(None, 8, false);
-    a_version_2_write_converts_at_version_4_under_raise_5_streamed(None, 8, true);
-    a_version_4_write_under_raise_5_applies_unchanged_whole(None, 9, false);
-    a_version_4_write_under_raise_5_applies_unchanged_streamed(None, 9, true);
+    a_version_2_write_under_raise_3_applies_unchanged(None, 0);
+    a_version_2_write_under_raise_3_skips_the_converter_below_it(None, 1);
+    a_version_1_write_without_a_converter_is_lost_under_raise_3(None, 2);
+    a_version_1_write_converts_at_version_2_under_raise_3(None, 3);
+    a_version_3_write_under_raise_3_applies_unchanged(None, 4);
+    a_version_1_write_converts_at_versions_2_and_4_under_raise_5(None, 5);
+    a_version_1_write_without_a_version_4_converter_is_lost_under_raise_5(None, 6);
+    a_version_1_write_without_a_version_2_converter_is_lost_under_raise_5(None, 7);
+    a_version_2_write_converts_at_version_4_under_raise_5(None, 8);
+    a_version_4_write_under_raise_5_applies_unchanged(None, 9);
 }
 
 /// An old-schema write converts on receipt after a raise whether its author
@@ -281,7 +257,7 @@ async fn an_attempted_write_arriving_after_the_raise_converts_like_an_untried_on
 async fn conversion_chain_matches_lean() {
     let runner = std::env::var_os("COVEN_CONVERSION_LEAN").expect("built conversionRunner");
     compare(Some(&runner)).await;
-    coven_database::test_support::migration_kinds::compare(Some(&runner)).await;
+    coven_database::test_support::migration_kinds::compare(&runner).await;
 }
 
 mod data_sources {
@@ -346,89 +322,88 @@ mod data_sources {
     /// his 10 edits that note and renames an unrelated playlist. With the
     /// converter, 10's note edit is a frozen dependency loss naming 9 and its
     /// playlist rename converts and applies; the callback never sees the note.
-    #[tokio::test]
-    async fn a_change_built_on_an_excluded_write_stays_frozen_beside_a_converted_one() {
-        for setter_only in [false, true] {
-            let ids = SequentialIds::new();
-            let (ben_store, receiver_store) =
-                (TestStore::with_ids(&ids), TestStore::with_ids(&ids));
-            let ben = ben_store.schema(tables(), NOTES).await.unwrap();
-            sql(&ben, "INSERT INTO notes VALUES('p','playlist','b'),('n','covered note','b')")
-                .await
-                .unwrap();
-            if setter_only {
-                // 9 replaces the covered note's title: its generation survives.
-                sql(&ben, "UPDATE notes SET title='excluded title' WHERE id='n'").await.unwrap();
-            } else {
-                sql(&ben, "DELETE FROM notes WHERE id='n'").await.unwrap();
-                sql(&ben, "INSERT INTO notes VALUES('n','new note','b')").await.unwrap();
-            }
-            ben.write(|sql| {
-                sql.execute("UPDATE notes SET title='edited' WHERE id='n'", [])?;
-                sql.execute("UPDATE notes SET title='renamed playlist' WHERE id='p'", [])?;
-                Ok(())
-            })
+    async fn a_change_built_on_an_excluded_write_stays_frozen(setter_only: bool) {
+        let ids = SequentialIds::new();
+        let (ben_store, receiver_store) = (TestStore::with_ids(&ids), TestStore::with_ids(&ids));
+        let ben = ben_store.schema(tables(), NOTES).await.unwrap();
+        sql(&ben, "INSERT INTO notes VALUES('p','playlist','b'),('n','covered note','b')")
             .await
             .unwrap();
-            let writes = records(&ben);
-            // The receiver applied Ben's first write before its app migrated;
-            // the kept raise covers it.
-            let receiver = open(&receiver_store, vec![initial()]).await;
-            receiver.receive(writes[0].clone().into()).await.unwrap();
-            receiver.close().await.unwrap();
-            let receiver =
-                open(&receiver_store, vec![initial(), rename(2, "title", "name", None)]).await;
-            receiver.exclude_later_writes(2).await;
-            for write in &writes[1..writes.len() - 1] {
-                receiver.receive(write.clone().into()).await.unwrap();
-            }
-            receiver.close().await.unwrap();
-            let calls = Arc::new(AtomicUsize::new(0));
-            let receiver = open(
-                &receiver_store,
-                vec![initial(), rename(2, "title", "name", Some(calls.clone()))],
-            )
-            .await;
-            let ten = writes.last().unwrap();
-            assert_eq!(receiver.receive(ten.clone().into()).await.unwrap(), ApplyOutcome::Applied);
-            assert_eq!(calls.load(Ordering::SeqCst), 1);
-            let note = if setter_only {
-                vec![source(&writes[1], "n")]
-            } else {
-                vec![source(&writes[2], "n"), source(&writes[2], "n")]
-            };
-            let dependency = receiver
-                .lost_values()
-                .await
-                .unwrap()
-                .into_iter()
-                .filter_map(|loss| match loss.replaced_by {
-                    Replacement::DataDependency { write, sources } => Some((write, sources)),
-                    _ => None,
-                })
-                .collect::<Vec<_>>();
-            assert_eq!(dependency, [(ten.header.position, note)]);
-            // Neither excluded write applied: the covered note keeps its value.
-            let rows = names(&receiver, "name").await;
-            assert_eq!(
-                rows,
-                [
-                    ("n".to_owned(), "covered note".to_owned()),
-                    ("p".to_owned(), "renamed playlist".to_owned())
-                ]
-            );
-            // Reopening keeps the committed interpretation.
-            receiver.close().await.unwrap();
-            let receiver = open(
-                &receiver_store,
-                vec![initial(), rename(2, "title", "name", Some(calls.clone()))],
-            )
-            .await;
-            assert_eq!(names(&receiver, "name").await, rows);
-            assert_eq!(calls.load(Ordering::SeqCst), 1);
-            receiver.close().await.unwrap();
-            ben.close().await.unwrap();
+        if setter_only {
+            // 9 replaces the covered note's title: its generation survives.
+            sql(&ben, "UPDATE notes SET title='excluded title' WHERE id='n'").await.unwrap();
+        } else {
+            sql(&ben, "DELETE FROM notes WHERE id='n'").await.unwrap();
+            sql(&ben, "INSERT INTO notes VALUES('n','new note','b')").await.unwrap();
         }
+        ben.write(|sql| {
+            sql.execute("UPDATE notes SET title='edited' WHERE id='n'", [])?;
+            sql.execute("UPDATE notes SET title='renamed playlist' WHERE id='p'", [])?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+        let writes = records(&ben);
+        // The receiver applied Ben's first write before its app migrated;
+        // the kept raise covers it.
+        let receiver = open(&receiver_store, vec![initial()]).await;
+        receiver.receive(writes[0].clone().into()).await.unwrap();
+        receiver.close().await.unwrap();
+        let receiver =
+            open(&receiver_store, vec![initial(), rename(2, "title", "name", None)]).await;
+        receiver.exclude_later_writes(2).await;
+        for write in &writes[1..writes.len() - 1] {
+            receiver.receive(write.clone().into()).await.unwrap();
+        }
+        receiver.close().await.unwrap();
+        let calls = Arc::new(AtomicUsize::new(0));
+        let receiver =
+            open(&receiver_store, vec![initial(), rename(2, "title", "name", Some(calls.clone()))])
+                .await;
+        let ten = writes.last().unwrap();
+        assert_eq!(receiver.receive(ten.clone().into()).await.unwrap(), ApplyOutcome::Applied);
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+        let note = if setter_only {
+            vec![source(&writes[1], "n")]
+        } else {
+            vec![source(&writes[2], "n"), source(&writes[2], "n")]
+        };
+        let dependency = receiver
+            .lost_values()
+            .await
+            .unwrap()
+            .into_iter()
+            .filter_map(|loss| match loss.replaced_by {
+                Replacement::DataDependency { write, sources } => Some((write, sources)),
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(dependency, [(ten.header.position, note)]);
+        // Neither excluded write applied: the covered note keeps its value.
+        let rows = names(&receiver, "name").await;
+        assert_eq!(
+            rows,
+            [
+                ("n".to_owned(), "covered note".to_owned()),
+                ("p".to_owned(), "renamed playlist".to_owned())
+            ]
+        );
+        // Reopening keeps the committed interpretation.
+        receiver.close().await.unwrap();
+        let receiver =
+            open(&receiver_store, vec![initial(), rename(2, "title", "name", Some(calls.clone()))])
+                .await;
+        assert_eq!(names(&receiver, "name").await, rows);
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+        receiver.close().await.unwrap();
+        ben.close().await.unwrap();
+    }
+
+    coven_foundation::test_cases! {
+        tokio::test;
+        a_change_built_on_an_excluded_write_stays_frozen;
+        a_change_built_on_an_excluded_insert_stays_frozen_beside_a_converted_one(false);
+        a_change_built_on_an_excluded_update_stays_frozen_beside_a_converted_one(true);
     }
 
     /// Ben's 9 is excluded on a device that then takes a snapshot; a device

@@ -116,78 +116,92 @@ async fn exact_attempts_and_claim_numbers_survive_reopening() {
     db.close().await.unwrap();
 }
 
-#[tokio::test]
-async fn compacted_claim_settlement_matches_sequence_settle_examples() {
-    // Sequence.Settle: both the number and the complete attempted bytes matter.
+fn claim_one_digest() -> [u8; 32] {
     let mut hash = coven_crypto::ObjectHasher::new();
     hash.update(b"claim one");
-    let ours = *hash.finish().as_bytes();
-    for (included, digest, expected) in [
-        (0, None, ClaimSettlement::NotLanded),
-        (1, Some(ours), ClaimSettlement::Landed),
-        (1, Some([0x42; 32]), ClaimSettlement::DeviceIdInUse),
-        (2, Some(ours), ClaimSettlement::DeviceIdInUse),
-        (2, Some([0x42; 32]), ClaimSettlement::DeviceIdInUse),
-    ] {
-        let (_temp, directory, db) = open().await;
-        let id = operation(&db).await;
-        let object = attempt(directory.id(), 3, b"claim one");
-        db.begin_claim::<_, _, coven_database::DbError>(ClaimWork::Operation(id), move |_| {
-            Ok(object)
-        })
-        .await
-        .unwrap();
-        for (first, covers) in [(3, 5), (4, 2)] {
-            assert!(matches!(
-                db.settle_claim(ClaimRead::Compacted {
-                    first,
-                    covers,
-                    last_claim: included,
-                    digest
-                })
-                .await,
-                Err(DbError::InvalidClaimCoverage)
-            ));
-        }
-        assert_eq!(
-            db.settle_claim(ClaimRead::Compacted {
-                first: 4,
-                covers: 5,
-                last_claim: included,
-                digest,
-            })
-            .await
-            .unwrap(),
-            expected
-        );
-        db.close().await.unwrap();
-        let db = builder(directory).open().await.unwrap();
-        assert_eq!(db.settle_claim(ClaimRead::Kept(None)).await.unwrap(), expected);
-        db.finish_claim(None).await.unwrap();
-        assert!(db.current_claim().await.unwrap().is_none());
-        db.close().await.unwrap();
-    }
+    *hash.finish().as_bytes()
 }
 
-#[tokio::test]
-async fn terminal_settlement_survives_repeated_reads() {
-    for landed in [false, true] {
-        let (_temp, directory, db) = open().await;
-        let id = operation(&db).await;
-        let object = attempt(directory.id(), 1, b"attempt");
-        db.begin_claim::<_, _, coven_database::DbError>(ClaimWork::Operation(id), move |_| {
-            Ok(object)
-        })
+/// `Sequence.Settle`: both the number and the complete attempted bytes matter.
+async fn a_compacted_claim_settles_by_its_last_claim(
+    included: u64,
+    digest: Option<[u8; 32]>,
+    expected: ClaimSettlement,
+) {
+    let (_temp, directory, db) = open().await;
+    let id = operation(&db).await;
+    let object = attempt(directory.id(), 3, b"claim one");
+    db.begin_claim::<_, _, coven_database::DbError>(ClaimWork::Operation(id), move |_| Ok(object))
         .await
         .unwrap();
-        let result = db
-            .settle_claim(ClaimRead::Kept(Some(bytes(if landed { b"attempt" } else { b"other" }))))
-            .await
-            .unwrap();
-        assert_eq!(db.settle_claim(ClaimRead::Kept(None)).await.unwrap(), result);
-        db.finish_claim(None).await.unwrap();
-        db.close().await.unwrap();
+    for (first, covers) in [(3, 5), (4, 2)] {
+        assert!(matches!(
+            db.settle_claim(ClaimRead::Compacted { first, covers, last_claim: included, digest })
+                .await,
+            Err(DbError::InvalidClaimCoverage)
+        ));
     }
+    assert_eq!(
+        db.settle_claim(ClaimRead::Compacted { first: 4, covers: 5, last_claim: included, digest })
+            .await
+            .unwrap(),
+        expected
+    );
+    db.close().await.unwrap();
+    let db = builder(directory).open().await.unwrap();
+    assert_eq!(db.settle_claim(ClaimRead::Kept(None)).await.unwrap(), expected);
+    db.finish_claim(None).await.unwrap();
+    assert!(db.current_claim().await.unwrap().is_none());
+    db.close().await.unwrap();
+}
+
+coven_foundation::test_cases! {
+    tokio::test;
+    a_compacted_claim_settles_by_its_last_claim;
+    a_compacted_claim_no_last_claim_reaches_did_not_land(0, None, ClaimSettlement::NotLanded);
+    a_compacted_claim_whose_number_and_bytes_are_last_landed(
+        1,
+        Some(claim_one_digest()),
+        ClaimSettlement::Landed
+    );
+    a_compacted_claim_whose_number_has_other_bytes_finds_its_device_id_in_use(
+        1,
+        Some([0x42; 32]),
+        ClaimSettlement::DeviceIdInUse
+    );
+    a_compacted_claim_below_a_last_claim_with_its_bytes_finds_its_device_id_in_use(
+        2,
+        Some(claim_one_digest()),
+        ClaimSettlement::DeviceIdInUse
+    );
+    a_compacted_claim_below_a_last_claim_with_other_bytes_finds_its_device_id_in_use(
+        2,
+        Some([0x42; 32]),
+        ClaimSettlement::DeviceIdInUse
+    );
+}
+
+async fn a_terminal_settlement_survives_repeated_reads(landed: bool) {
+    let (_temp, directory, db) = open().await;
+    let id = operation(&db).await;
+    let object = attempt(directory.id(), 1, b"attempt");
+    db.begin_claim::<_, _, coven_database::DbError>(ClaimWork::Operation(id), move |_| Ok(object))
+        .await
+        .unwrap();
+    let result = db
+        .settle_claim(ClaimRead::Kept(Some(bytes(if landed { b"attempt" } else { b"other" }))))
+        .await
+        .unwrap();
+    assert_eq!(db.settle_claim(ClaimRead::Kept(None)).await.unwrap(), result);
+    db.finish_claim(None).await.unwrap();
+    db.close().await.unwrap();
+}
+
+coven_foundation::test_cases! {
+    tokio::test;
+    a_terminal_settlement_survives_repeated_reads;
+    a_lost_claims_settlement_survives_repeated_reads(false);
+    a_landed_claims_settlement_survives_repeated_reads(true);
 }
 
 #[tokio::test]
@@ -402,49 +416,53 @@ async fn transfer_ranges_and_confirmed_session_survive_reopening() {
     assert!(input.read(&mut [0; 1]).is_err());
 }
 
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn claim_sealing_and_streaming_leave_the_app_writer_available() {
-    for during_seal in [true, false] {
-        let (_temporary, directory, db) = open().await;
-        let operation = operation(&db).await;
-        let (entered, started) = tokio::sync::oneshot::channel();
-        let (release, resume) = std::sync::mpsc::channel();
-        let claim_db = db.clone();
-        let claim = tokio::spawn(async move {
-            claim_db
-                .begin_claim::<_, _, coven_database::DbError>(
-                    ClaimWork::Operation(operation),
-                    move |_| {
-                        let mut bytes = HeldBytes { entered: Some(entered), resume, sent: false };
-                        if during_seal {
-                            bytes.wait();
-                        }
-                        Ok(ClaimAttempt {
-                            path: ObjectPath::slot(directory.id(), 1.try_into().unwrap()),
-                            bytes,
-                        })
-                    },
-                )
-                .await
-        });
-        started.await.unwrap();
-        let written = tokio::time::timeout(
-            HANG_GUARD,
-            db.write(|sql| {
-                sql.execute("INSERT INTO items VALUES('while sealing')", [])?;
-                Ok(())
-            }),
-        )
-        .await;
-        release.send(()).unwrap();
-        claim.await.unwrap().unwrap();
-        db.close().await.unwrap();
-        assert!(
-            written.is_ok(),
-            "claim preparation held the application writer, during_seal={during_seal}"
-        );
-        written.unwrap().unwrap();
-    }
+async fn a_claims_work_leaves_the_app_writer_available(during_seal: bool) {
+    let (_temporary, directory, db) = open().await;
+    let operation = operation(&db).await;
+    let (entered, started) = tokio::sync::oneshot::channel();
+    let (release, resume) = std::sync::mpsc::channel();
+    let claim_db = db.clone();
+    let claim = tokio::spawn(async move {
+        claim_db
+            .begin_claim::<_, _, coven_database::DbError>(
+                ClaimWork::Operation(operation),
+                move |_| {
+                    let mut bytes = HeldBytes { entered: Some(entered), resume, sent: false };
+                    if during_seal {
+                        bytes.wait();
+                    }
+                    Ok(ClaimAttempt {
+                        path: ObjectPath::slot(directory.id(), 1.try_into().unwrap()),
+                        bytes,
+                    })
+                },
+            )
+            .await
+    });
+    started.await.unwrap();
+    let written = tokio::time::timeout(
+        HANG_GUARD,
+        db.write(|sql| {
+            sql.execute("INSERT INTO items VALUES('while sealing')", [])?;
+            Ok(())
+        }),
+    )
+    .await;
+    release.send(()).unwrap();
+    claim.await.unwrap().unwrap();
+    db.close().await.unwrap();
+    assert!(
+        written.is_ok(),
+        "claim preparation held the application writer, during_seal={during_seal}"
+    );
+    written.unwrap().unwrap();
+}
+
+coven_foundation::test_cases! {
+    tokio::test(flavor = "multi_thread", worker_threads = 2);
+    a_claims_work_leaves_the_app_writer_available;
+    sealing_a_claim_leaves_the_app_writer_available(true);
+    streaming_a_claim_leaves_the_app_writer_available(false);
 }
 
 struct HeldBytes {

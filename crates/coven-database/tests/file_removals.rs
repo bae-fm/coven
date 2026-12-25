@@ -17,55 +17,56 @@ fn staged_name(path: &std::path::Path) -> String {
 /// A committed write returns its own result while a removal fails: the
 /// removal stays recorded, and an app that retries on `Err` would apply its
 /// change twice (§2.1, Appendix C.3). Opening reports the failure.
-#[tokio::test]
-async fn failed_deletions_remain_recorded_until_a_write_or_open_retries_them() {
-    for reopen in [false, true] {
-        let store = TestStore::new();
-        let db = open(&store, Provenance::AppProvided).await;
-        stage(&db, b"original".to_vec(), true).await.unwrap();
-        let path = owned_paths(&store).remove(0);
-        // A directory at the file's name makes removal fail on every platform.
-        std::fs::remove_file(&path).unwrap();
-        std::fs::create_dir(&path).unwrap();
-        // Upload completion releases the queue's copy once no reset can
-        // switch the file back (§17.11).
-        complete(&db).await.unwrap();
-        db.test_past_every_reset().await;
-        // Later writes still commit and return their results.
-        assert_eq!(db.write(|_| Ok(7)).await.unwrap(), 7);
-        assert_eq!(count(&db, "files"), 1);
-        assert_eq!(count(&db, "_coven_device_files"), 0);
-        assert_eq!(count(&db, "_coven_file_removals"), 1);
-        if reopen {
-            db.close().await.unwrap();
-            let error = store
-                .builder(tables(), vec![Migration::addition(1, "files", SCHEMA)])
-                .namespaces(namespaces(Provenance::AppProvided))
-                .open()
-                .await
-                .err()
-                .unwrap();
-            assert!(matches!(
-                error,
-                coven_database_base::OpenError::Database(DbError::FileCleanup {
-                    write: Ok(()),
-                    ..
-                })
-            ));
-            store.assert_writer_unlocked();
-        }
-        std::fs::remove_dir(&path).unwrap();
-        std::fs::write(&path, b"original").unwrap();
-        let db = if reopen {
-            open(&store, Provenance::AppProvided).await
-        } else {
-            db.write(|_| Ok(())).await.unwrap();
-            db
-        };
-        assert_eq!(count(&db, "_coven_file_removals"), 0);
-        assert!(owned_paths(&store).is_empty());
+async fn a_failed_deletion_remains_recorded_until_it_is_retried(reopen: bool) {
+    let store = TestStore::new();
+    let db = open(&store, Provenance::AppProvided).await;
+    stage(&db, b"original".to_vec(), true).await.unwrap();
+    let path = owned_paths(&store).remove(0);
+    // A directory at the file's name makes removal fail on every platform.
+    std::fs::remove_file(&path).unwrap();
+    std::fs::create_dir(&path).unwrap();
+    // Upload completion releases the queue's copy once no reset can
+    // switch the file back (§17.11).
+    complete(&db).await.unwrap();
+    db.test_past_every_reset().await;
+    // Later writes still commit and return their results.
+    assert_eq!(db.write(|_| Ok(7)).await.unwrap(), 7);
+    assert_eq!(count(&db, "files"), 1);
+    assert_eq!(count(&db, "_coven_device_files"), 0);
+    assert_eq!(count(&db, "_coven_file_removals"), 1);
+    if reopen {
         db.close().await.unwrap();
+        let error = store
+            .builder(tables(), vec![Migration::addition(1, "files", SCHEMA)])
+            .namespaces(namespaces(Provenance::AppProvided))
+            .open()
+            .await
+            .err()
+            .unwrap();
+        assert!(matches!(
+            error,
+            coven_database_base::OpenError::Database(DbError::FileCleanup { write: Ok(()), .. })
+        ));
+        store.assert_writer_unlocked();
     }
+    std::fs::remove_dir(&path).unwrap();
+    std::fs::write(&path, b"original").unwrap();
+    let db = if reopen {
+        open(&store, Provenance::AppProvided).await
+    } else {
+        db.write(|_| Ok(())).await.unwrap();
+        db
+    };
+    assert_eq!(count(&db, "_coven_file_removals"), 0);
+    assert!(owned_paths(&store).is_empty());
+    db.close().await.unwrap();
+}
+
+coven_foundation::test_cases! {
+    tokio::test;
+    a_failed_deletion_remains_recorded_until_it_is_retried;
+    a_failed_deletion_remains_recorded_until_a_write_retries_it(false);
+    a_failed_deletion_remains_recorded_until_an_open_retries_it(true);
 }
 
 #[tokio::test]
@@ -86,53 +87,56 @@ async fn deleting_a_pending_record_can_fail_without_losing_the_retry() {
     db.close().await.unwrap();
 }
 
-#[test]
-fn process_crashes_keep_every_unclaimed_file_recorded_and_reopen_removes_it() {
+fn a_process_crash_keeps_an_unclaimed_file_recorded_and_reopen_removes_it(phase: &str) {
     let runtime = tokio::runtime::Runtime::new().unwrap();
-    for phase in ["stream", "transaction", "committed", "removed"] {
-        let store = TestStore::new();
-        let db = runtime.block_on(open(&store, Provenance::AppProvided));
-        runtime.block_on(stage(&db, b"original".to_vec(), true)).unwrap();
-        let original = owned_paths(&store).remove(0);
-        runtime.block_on(db.close()).unwrap();
-        let output = std::process::Command::new(std::env::current_exe().unwrap())
-            .args(["--exact", "crashing_file_writer", "--nocapture"])
-            .env("COVEN_FILE_CRASH_PATH", store.database_path())
-            .env("COVEN_FILE_CRASH_STORE", store.id().to_string())
-            .env("COVEN_FILE_CRASH_PHASE", phase)
-            .output()
-            .unwrap();
-        assert_eq!(
-            output.status.code(),
-            Some(86),
-            "{}{}",
-            String::from_utf8_lossy(&output.stdout),
-            String::from_utf8_lossy(&output.stderr)
-        );
-        let raw = sqlive::rusqlite::Connection::open(store.database_path()).unwrap();
-        let pending: i64 =
-            raw.query_row("SELECT count(*) FROM _coven_file_removals", [], |r| r.get(0)).unwrap();
-        assert_eq!(pending, 1, "{phase}");
-        // Completion released the copy in the last two phases; no row changed.
-        let attached = matches!(phase, "stream" | "transaction");
-        assert_eq!(
-            raw.query_row("SELECT count(*) FROM files", [], |r| r.get::<_, i64>(0)).unwrap(),
-            1
-        );
-        assert_eq!(original.exists(), phase != "removed");
-        // This fault trigger intentionally survives the child; remove the test
-        // fault before opening exercises the recorded deletion again.
-        raw.execute_batch("DROP TRIGGER IF EXISTS _coven_crash").unwrap();
-        drop(raw);
-        let db = runtime.block_on(open(&store, Provenance::AppProvided));
-        assert_eq!(count(&db, "_coven_file_removals"), 0);
-        assert_eq!(owned_paths(&store).len(), usize::from(attached));
-        if attached {
-            assert_eq!(std::fs::read(&original).unwrap(), b"original");
-            assert_eq!(file_size(&db), 8);
-        }
-        runtime.block_on(db.close()).unwrap();
+    let store = TestStore::new();
+    let db = runtime.block_on(open(&store, Provenance::AppProvided));
+    runtime.block_on(stage(&db, b"original".to_vec(), true)).unwrap();
+    let original = owned_paths(&store).remove(0);
+    runtime.block_on(db.close()).unwrap();
+    let output = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", "crashing_file_writer", "--nocapture"])
+        .env("COVEN_FILE_CRASH_PATH", store.database_path())
+        .env("COVEN_FILE_CRASH_STORE", store.id().to_string())
+        .env("COVEN_FILE_CRASH_PHASE", phase)
+        .output()
+        .unwrap();
+    assert_eq!(
+        output.status.code(),
+        Some(86),
+        "{}{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let raw = sqlive::rusqlite::Connection::open(store.database_path()).unwrap();
+    let pending: i64 =
+        raw.query_row("SELECT count(*) FROM _coven_file_removals", [], |r| r.get(0)).unwrap();
+    assert_eq!(pending, 1, "{phase}");
+    // Completion released the copy in the last two phases; no row changed.
+    let attached = matches!(phase, "stream" | "transaction");
+    assert_eq!(raw.query_row("SELECT count(*) FROM files", [], |r| r.get::<_, i64>(0)).unwrap(), 1);
+    assert_eq!(original.exists(), phase != "removed");
+    // This fault trigger intentionally survives the child; remove the test
+    // fault before opening exercises the recorded deletion again.
+    raw.execute_batch("DROP TRIGGER IF EXISTS _coven_crash").unwrap();
+    drop(raw);
+    let db = runtime.block_on(open(&store, Provenance::AppProvided));
+    assert_eq!(count(&db, "_coven_file_removals"), 0);
+    assert_eq!(owned_paths(&store).len(), usize::from(attached));
+    if attached {
+        assert_eq!(std::fs::read(&original).unwrap(), b"original");
+        assert_eq!(file_size(&db), 8);
     }
+    runtime.block_on(db.close()).unwrap();
+}
+
+coven_foundation::test_cases! {
+    test;
+    a_process_crash_keeps_an_unclaimed_file_recorded_and_reopen_removes_it;
+    a_crash_while_a_file_streams_keeps_it_recorded_and_reopen_removes_it("stream");
+    a_crash_inside_the_transaction_keeps_its_file_recorded_and_reopen_removes_it("transaction");
+    a_crash_after_the_commit_keeps_the_released_file_recorded_and_reopen_removes_it("committed");
+    a_crash_after_the_removal_keeps_the_removed_file_recorded_and_reopen_forgets_it("removed");
 }
 
 #[test]

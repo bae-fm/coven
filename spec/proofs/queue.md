@@ -130,7 +130,7 @@ source checks using `COVEN_AUTHORED_LEAN`.
 `COVEN_CONVERSION_LEAN` to compare `conversionRunner` with actual database
 receipt and migration refusal: additions after a breaking raise, explicit
 drop choices, unchanged values, mismatched declarations with complete rollback,
-and ordered conversion across additions, through buffered and streamed
-receipt and reopening. Row-merge and migration examples are checked in Lean;
-these runners do not compare those entire subsystems. The sequence runner
-covers the shared-slot rules separately.
+and ordered conversion across additions, through receipt and reopening.
+Row-merge and migration examples are checked in Lean; these runners do not
+compare those entire subsystems. The sequence runner covers the shared-slot
+rules separately.

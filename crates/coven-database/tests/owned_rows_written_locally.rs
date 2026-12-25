@@ -2,7 +2,7 @@
 //! actions of an authorized root need no permission of their own, and a direct change
 //! of another member's row refuses the whole transaction.
 
-use coven_database::test_support::judging::{deliver, member, value, Pair, ANA, BEN};
+use coven_database::test_support::judging::{self, deliver, member, value, Pair, ANA, BEN};
 use coven_database::test_support::snapshots::stream;
 use coven_database::test_support::{count, records, sql, TestStore};
 use coven_database::StoreDatabase;
@@ -10,8 +10,10 @@ use coven_database_base::{DbError, RowIdentity, SyncedTable};
 use coven_database_domains::judging::author_judgement::*;
 use coven_format::loss::AuthorizationFailure;
 use coven_format::snapshot_rows::ChangeVerdict;
+use coven_format::value::Value;
+use coven_format::write::WriteRecord;
 use coven_foundation::id_source::SequentialIds;
-use coven_merge::Audience;
+use coven_merge::{Audience, ColumnValue, Operation};
 
 fn refused_for(error: DbError, table: &str, owner: u8) {
     match error {
@@ -577,37 +579,39 @@ async fn a_trigger_making_a_cascades_exact_effect_commits_as_receivers_admit_it(
 /// no net change or step carries a generated column (D5). The check still
 /// holds for every row: a receiver refuses a note whose net change differs
 /// from the action, as an invalid foreign-key effect (§9.6).
-#[tokio::test]
-async fn actions_on_rows_nobody_owns_match_with_generated_columns() {
-    use coven_database::test_support::judging::{
-        album_kept, generated_tables, verdict, ALBUM_GONE, GENERATED,
-    };
+async fn an_action_on_rows_nobody_owns_matches_with_generated_columns(statement: &'static str) {
+    use coven_database::test_support::judging::{album_kept, generated_tables, verdict, GENERATED};
     use coven_database::test_support::store_row;
-    for statement in ALBUM_GONE {
-        let pair = Pair::with(generated_tables(false), GENERATED).await;
-        sql(
-            &pair.ben,
-            "INSERT INTO albums(id,title) VALUES('a','Old');
+    let pair = Pair::with(generated_tables(false), GENERATED).await;
+    sql(
+        &pair.ben,
+        "INSERT INTO albums(id,title) VALUES('a','Old');
              INSERT INTO notes(id,album) VALUES('n','a'); INSERT INTO tracks VALUES('t','a')",
-        )
-        .await
-        .unwrap();
-        deliver(&pair.ben, &pair.ana).await;
-        sql(&pair.ben, statement).await.unwrap();
-        let genuine = records(&pair.ben).pop().unwrap();
-        for row in [store_row("notes", "n"), store_row("tracks", "t")] {
-            let derived = verdict(&pair.ben, &genuine, &row);
-            assert!(matches!(derived, ChangeVerdict::Derived(_)), "{statement}: {derived:?}");
-        }
-        let forged = album_kept(&genuine);
-        pair.ana.receive_stream(stream(&forged), || Ok(())).await.unwrap();
-        assert_eq!(
-            verdict(&pair.ana, &forged, &store_row("notes", "n")),
-            ChangeVerdict::NotAuthorized(AuthorizationFailure::InvalidForeignKeyEffect),
-            "{statement}"
-        );
-        pair.close().await;
+    )
+    .await
+    .unwrap();
+    deliver(&pair.ben, &pair.ana).await;
+    sql(&pair.ben, statement).await.unwrap();
+    let genuine = records(&pair.ben).pop().unwrap();
+    for row in [store_row("notes", "n"), store_row("tracks", "t")] {
+        let derived = verdict(&pair.ben, &genuine, &row);
+        assert!(matches!(derived, ChangeVerdict::Derived(_)), "{statement}: {derived:?}");
     }
+    let forged = album_kept(&genuine);
+    pair.ana.receive_stream(stream(&forged), || Ok(())).await.unwrap();
+    assert_eq!(
+        verdict(&pair.ana, &forged, &store_row("notes", "n")),
+        ChangeVerdict::NotAuthorized(AuthorizationFailure::InvalidForeignKeyEffect),
+        "{statement}"
+    );
+    pair.close().await;
+}
+
+coven_foundation::test_cases! {
+    tokio::test;
+    an_action_on_rows_nobody_owns_matches_with_generated_columns;
+    a_deletes_actions_on_rows_nobody_owns_match_with_generated_columns(judging::ALBUM_GONE[0]);
+    a_replaces_actions_on_rows_nobody_owns_match_with_generated_columns(judging::ALBUM_GONE[1]);
 }
 
 /// An action that does not match the schema's exact consequence of a write's
@@ -674,84 +678,99 @@ async fn the_author_judges_its_write_without_reading_it_back() {
     db.close().await.unwrap();
 }
 
+/// `record`'s change of the album, or of the note.
+fn generated_row<'a>(
+    record: &'a mut WriteRecord,
+    table: &str,
+) -> &'a mut coven_format::write::RowChange {
+    let row =
+        coven_database::test_support::store_row(table, if table == "albums" { "a" } else { "n" });
+    record.parts[0].rows.iter_mut().find(|change| change.row == row).unwrap()
+}
+
+fn forged_cell() -> ColumnValue<Value> {
+    ColumnValue { value: Value::Text("forged".into()), parents: Default::default() }
+}
+
+fn forge_an_inserts_cell(record: &mut WriteRecord) {
+    let Operation::Insert(columns) = &mut record.parts[0].rows[0].change.operation else {
+        panic!("an insert")
+    };
+    columns.insert("sort".into(), forged_cell());
+}
+
+fn forge_a_derived_updates_cell(record: &mut WriteRecord) {
+    let Operation::Update(columns) = &mut generated_row(record, "notes").change.operation else {
+        panic!("the note's set-NULL")
+    };
+    columns.insert("shown".into(), forged_cell());
+}
+
+fn forge_a_deletes_old_value(record: &mut WriteRecord) {
+    generated_row(record, "albums").old.insert("shout".into(), Value::Text("OLD".into()));
+}
+
+fn forge_a_steps_cell(record: &mut WriteRecord) {
+    let step = &mut generated_row(record, "notes").execution.steps[0];
+    let Operation::Update(columns) = &mut step.change.operation else {
+        panic!("the note's set-NULL step")
+    };
+    columns.insert("shown".into(), forged_cell());
+}
+
 /// No record carries a generated column (D5), so a receiver refuses one that
 /// does, before judging it: none of its values merges or is kept as lost.
 /// Ben's album delete sets Ana's note's `album` NULL. A forged copy of his
 /// write also sets the note's generated `shown`, or carries a generated cell
 /// in an insert, a delete's old values or a step. A replaced setter can't
 /// name one either: no write sets a generated cell to be its source.
-#[tokio::test]
-async fn a_record_naming_a_generated_column_is_refused() {
+async fn a_record_naming_a_generated_column_is_refused(
+    statement: &'static str,
+    forge: fn(&mut WriteRecord),
+) {
     use coven_database::test_support::judging::{generated_tables, GENERATED};
-    use coven_database::test_support::store_row;
-    use coven_format::value::Value;
-    use coven_format::write::WriteRecord;
-    use coven_merge::{ColumnValue, Operation};
-    type Forge = fn(&mut WriteRecord);
-    fn row<'a>(record: &'a mut WriteRecord, table: &str) -> &'a mut coven_format::write::RowChange {
-        record.parts[0]
-            .rows
-            .iter_mut()
-            .find(|row| row.row == store_row(table, if table == "albums" { "a" } else { "n" }))
-            .unwrap()
-    }
-    fn cell(value: &str) -> ColumnValue<Value> {
-        ColumnValue { value: Value::Text(value.into()), parents: Default::default() }
-    }
-    let cases: [(&str, &str, Forge); 4] = [
-        ("INSERT INTO albums(id,title) VALUES('b','New')", "insert", |record| {
-            let Operation::Insert(columns) = &mut record.parts[0].rows[0].change.operation else {
-                panic!("an insert")
-            };
-            columns.insert("sort".into(), cell("forged"));
-        }),
-        ("DELETE FROM albums", "derived update", |record| {
-            let note = row(record, "notes");
-            let Operation::Update(columns) = &mut note.change.operation else {
-                panic!("the note's set-NULL")
-            };
-            columns.insert("shown".into(), cell("forged"));
-        }),
-        ("DELETE FROM albums", "delete's old values", |record| {
-            let album = row(record, "albums");
-            album.old.insert("shout".into(), Value::Text("OLD".into()));
-        }),
-        ("DELETE FROM albums", "step", |record| {
-            let note = row(record, "notes");
-            let Operation::Update(columns) = &mut note.execution.steps[0].change.operation else {
-                panic!("the note's set-NULL step")
-            };
-            columns.insert("shown".into(), cell("forged"));
-        }),
-    ];
-    for (statement, case, forge) in cases {
-        let pair = Pair::with(generated_tables(true), GENERATED).await;
-        sql(&pair.ben, "INSERT INTO albums(id,title) VALUES('a','Old')").await.unwrap();
-        deliver(&pair.ben, &pair.ana).await;
-        sql(&pair.ana, "INSERT INTO notes(id,album) VALUES('n','a')").await.unwrap();
-        deliver(&pair.ana, &pair.ben).await;
-        sql(&pair.ben, statement).await.unwrap();
-        let mut forged = records(&pair.ben).pop().unwrap();
-        forge(&mut forged);
-        let refused = pair.ana.receive_stream(stream(&forged), || Ok(())).await;
-        assert!(
-            matches!(
-                &refused,
-                Err(coven_database_base::DbError::Snapshot(
-                    coven_database_base::SnapshotError::Inconsistent(
-                        "row names a generated column"
-                    )
-                ))
-            ),
-            "{case}: {refused:?}"
-        );
-        let shown: String = pair.ana.inspect_writer(|db, _| {
-            db.query_row("SELECT shown FROM notes", [], |r| r.get(0)).unwrap()
-        });
-        assert_eq!(shown, "a", "{case}");
-        assert_eq!(count(&pair.ana, "albums"), 1, "{case}");
-        assert_eq!(count(&pair.ana, "_coven_written_values"), 0, "{case}");
-        assert_eq!(count(&pair.ana, "_coven_lost"), 0, "{case}");
-        pair.close().await;
-    }
+    let pair = Pair::with(generated_tables(true), GENERATED).await;
+    sql(&pair.ben, "INSERT INTO albums(id,title) VALUES('a','Old')").await.unwrap();
+    deliver(&pair.ben, &pair.ana).await;
+    sql(&pair.ana, "INSERT INTO notes(id,album) VALUES('n','a')").await.unwrap();
+    deliver(&pair.ana, &pair.ben).await;
+    sql(&pair.ben, statement).await.unwrap();
+    let mut forged = records(&pair.ben).pop().unwrap();
+    forge(&mut forged);
+    let refused = pair.ana.receive_stream(stream(&forged), || Ok(())).await;
+    assert!(
+        matches!(
+            &refused,
+            Err(coven_database_base::DbError::Snapshot(
+                coven_database_base::SnapshotError::Inconsistent("row names a generated column")
+            ))
+        ),
+        "{refused:?}"
+    );
+    let shown: String = pair
+        .ana
+        .inspect_writer(|db, _| db.query_row("SELECT shown FROM notes", [], |r| r.get(0)).unwrap());
+    assert_eq!(shown, "a");
+    assert_eq!(count(&pair.ana, "albums"), 1);
+    assert_eq!(count(&pair.ana, "_coven_written_values"), 0);
+    assert_eq!(count(&pair.ana, "_coven_lost"), 0);
+    pair.close().await;
+}
+
+coven_foundation::test_cases! {
+    tokio::test;
+    a_record_naming_a_generated_column_is_refused;
+    an_insert_naming_a_generated_column_is_refused(
+        "INSERT INTO albums(id,title) VALUES('b','New')",
+        forge_an_inserts_cell
+    );
+    a_derived_update_naming_a_generated_column_is_refused(
+        "DELETE FROM albums",
+        forge_a_derived_updates_cell
+    );
+    a_deletes_old_values_naming_a_generated_column_are_refused(
+        "DELETE FROM albums",
+        forge_a_deletes_old_value
+    );
+    a_step_naming_a_generated_column_is_refused("DELETE FROM albums", forge_a_steps_cell);
 }

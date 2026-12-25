@@ -245,33 +245,34 @@ async fn forged_roles_refuse_without_consumption_or_partial_rows() {
     let row = &record.parts[0].rows[0].row;
     assert!(!verdict(&receiver, record.header.position, row).retained());
     receiver.close().await.unwrap();
-    for forgery in [0, 1, 2, 4, 5] {
-        let store = TestStore::new();
-        let receiver = store.schema(notes(), NOTES).await.unwrap();
-        for record in &history[..2] {
-            receiver.receive(record.clone().into()).await.unwrap();
-        }
+    // One receiver refuses each forgery, since a refusal leaves it as it was.
+    let store = TestStore::new();
+    let receiver = store.schema(notes(), NOTES).await.unwrap();
+    for record in &history[..2] {
+        receiver.receive(record.clone().into()).await.unwrap();
+    }
+    let before = coven_database::test_support::contents(&receiver);
+    for forgery in 0..5 {
         let mut record = history[2].clone();
         let row = &mut record.parts[0].rows[0];
         match forgery {
             0 => row.sources.generation = None,
             1 => row.sources.generation.as_mut().unwrap().write = history[1].header.position,
             2 => row.sources.setters.get_mut("title").unwrap().column = "body".into(),
-            4 => {
+            3 => {
                 row.sources.setters.get_mut("title").unwrap().change.write = record.header.position
             }
-            5 => record.header.timestamp = history[0].header.timestamp,
+            4 => record.header.timestamp = history[0].header.timestamp,
             _ => unreachable!(),
         }
-        let before = coven_database::test_support::contents(&receiver);
         let error = receiver.receive(record.into()).await.unwrap_err();
         assert!(
             matches!(error, DbError::WriteFormat(_) | DbError::InvalidWrite { .. }),
             "{forgery}: {error:?}"
         );
         assert_eq!(coven_database::test_support::contents(&receiver), before, "{forgery}");
-        receiver.close().await.unwrap();
     }
+    receiver.close().await.unwrap();
     author.close().await.unwrap();
 }
 

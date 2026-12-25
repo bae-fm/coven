@@ -64,16 +64,20 @@ fn refused_as_uncovered(result: Result<(), DbError>) {
     }
 }
 
-/// A write in slot 0, past the snapshot's coverage, or having read through
-/// its own slot is refused.
-#[tokio::test]
-async fn a_write_outside_the_snapshots_coverage_is_refused() {
-    for (slot, through) in [(3, 1), (2, 2)] {
-        let writes = [write(1, 1, slot, through, 1_000), write(2, 1, 1, 0, 2_000)];
-        refused_as_uncovered(
-            staged(&writes, |db, _| SnapshotMetadata::staged(db, 1).validate(2)).await,
-        );
-    }
+/// A write past the snapshot's coverage, or one having read through its own
+/// slot, is refused.
+async fn an_uncovered_write_is_refused(slot: u64, through: u64) {
+    let writes = [write(1, 1, slot, through, 1_000), write(2, 1, 1, 0, 2_000)];
+    refused_as_uncovered(
+        staged(&writes, |db, _| SnapshotMetadata::staged(db, 1).validate(2)).await,
+    );
+}
+
+coven_foundation::test_cases! {
+    tokio::test;
+    an_uncovered_write_is_refused;
+    a_write_past_the_snapshots_coverage_is_refused(3, 1);
+    a_write_that_read_through_its_own_slot_is_refused(2, 2);
 }
 
 /// Ben's write in slot 2 read Ana's in slot 1, yet is stamped before it.

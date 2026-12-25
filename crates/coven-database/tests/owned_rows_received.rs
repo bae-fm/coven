@@ -106,59 +106,63 @@ async fn trigger_writes_and_unauthorized_roots_authorize_nothing() {
     devices.close().await;
 }
 
+/// Forge a changed scalar where the action writes NULL.
+fn set_the_key(row: &mut RowChange) {
+    set(row, "key", Value::Text("x".into()));
+}
+
+/// Forge an additional column beside the action's.
+fn set_the_slot_too(row: &mut RowChange) {
+    set(row, "slot", Value::Text("taken".into()));
+}
+
+/// Forge a net change that differs from the action that produced it.
+fn set_the_net_key(row: &mut RowChange) {
+    let coven_merge::Operation::Update(columns) = &mut row.change.operation else {
+        unreachable!("SET NULL is an update")
+    };
+    columns.get_mut("key").unwrap().value = Value::Text("y".into());
+}
+
 /// Ben's key changing 7 to 8 sets Ana's label's reference NULL. Any other
 /// payload makes it a direct change of her label.
-#[tokio::test]
-async fn forged_action_payloads_are_direct_changes() {
+async fn a_forged_action_payload_is_a_direct_change(forge: fn(&mut RowChange)) {
     let label = store_row("labels", "l7");
-    let forge = |genuine: &WriteRecord, change: &dyn Fn(&mut RowChange)| {
-        let mut forged = genuine.clone();
-        change(forged.parts[0].rows.iter_mut().find(|row| row.row == label).unwrap());
-        forged
-    };
-    let cases: [&dyn Fn(&mut RowChange); 3] = [
-        // A changed scalar where the action writes NULL.
-        &|row| set(row, "key", Value::Text("x".into())),
-        // An additional column beside the action's.
-        &|row| {
-            set(row, "slot", Value::Text("taken".into()));
-        },
-        // The net change differs from the action that produced it.
-        &|row| {
-            let coven_merge::Operation::Update(columns) = &mut row.change.operation else {
-                unreachable!("SET NULL is an update")
-            };
-            columns.get_mut("key").unwrap().value = Value::Text("y".into());
-        },
-    ];
-    for case in cases {
-        let devices = Devices::seeded().await;
-        sql(&devices.mallory, "UPDATE keys SET id='8' WHERE id='7'").await.unwrap();
-        let genuine = records(&devices.mallory).pop().unwrap();
-        let forged = forge(&genuine, case);
-        receive(&devices.ana, &forged).await;
-        assert_eq!(verdict(&devices.ana, &forged, &label), not_owner(ANA));
-        assert_eq!(verdict(&devices.ana, &forged, &store_row("keys", "7")), ChangeVerdict::Applied);
-        // Without the action, Ana's label still points at Ben's old key, whose
-        // deletion takes it out under its NO ACTION delete rule (§9.1).
-        assert_eq!(count(&devices.ana, "labels"), 2);
-        let lost = lost(&devices.ana, "labels", "l7").await;
-        assert!(lost.iter().any(|value| matches!(
-            &value.replaced_by,
-            Replacement::NotAuthorized { reason: RowAuthorizationFailure::NotOwner { owner }, .. }
-                if *owner == member(ANA)
-        )));
-        assert!(lost.iter().any(|value| matches!(value.replaced_by, Replacement::Rules(_))));
-        // The genuine write's action applies on another device.
-        receive(&devices.carol, &genuine).await;
-        assert_eq!(
-            verdict(&devices.carol, &genuine, &label),
-            ChangeVerdict::Derived(causes(&genuine, &[("keys", "7")]))
-        );
-        assert_eq!(value(&devices.carol, "SELECT (SELECT key FROM labels WHERE id='l7')"), None);
-        assert_eq!(count(&devices.carol, "labels"), 3);
-        devices.close().await;
-    }
+    let devices = Devices::seeded().await;
+    sql(&devices.mallory, "UPDATE keys SET id='8' WHERE id='7'").await.unwrap();
+    let genuine = records(&devices.mallory).pop().unwrap();
+    let mut forged = genuine.clone();
+    forge(forged.parts[0].rows.iter_mut().find(|row| row.row == label).unwrap());
+    receive(&devices.ana, &forged).await;
+    assert_eq!(verdict(&devices.ana, &forged, &label), not_owner(ANA));
+    assert_eq!(verdict(&devices.ana, &forged, &store_row("keys", "7")), ChangeVerdict::Applied);
+    // Without the action, Ana's label still points at Ben's old key, whose
+    // deletion takes it out under its NO ACTION delete rule (§9.1).
+    assert_eq!(count(&devices.ana, "labels"), 2);
+    let lost = lost(&devices.ana, "labels", "l7").await;
+    assert!(lost.iter().any(|value| matches!(
+        &value.replaced_by,
+        Replacement::NotAuthorized { reason: RowAuthorizationFailure::NotOwner { owner }, .. }
+            if *owner == member(ANA)
+    )));
+    assert!(lost.iter().any(|value| matches!(value.replaced_by, Replacement::Rules(_))));
+    // The genuine write's action applies on another device.
+    receive(&devices.carol, &genuine).await;
+    assert_eq!(
+        verdict(&devices.carol, &genuine, &label),
+        ChangeVerdict::Derived(causes(&genuine, &[("keys", "7")]))
+    );
+    assert_eq!(value(&devices.carol, "SELECT (SELECT key FROM labels WHERE id='l7')"), None);
+    assert_eq!(count(&devices.carol, "labels"), 3);
+    devices.close().await;
+}
+
+coven_foundation::test_cases! {
+    tokio::test;
+    a_forged_action_payload_is_a_direct_change;
+    an_action_forged_to_write_a_value_is_a_direct_change(set_the_key);
+    an_action_forged_to_write_another_column_is_a_direct_change(set_the_slot_too);
+    an_action_whose_net_change_is_forged_is_a_direct_change(set_the_net_key);
 }
 
 /// Every device judges the same writes the same way, whichever arrives
@@ -290,36 +294,55 @@ async fn snapshots_carry_verdicts_and_refusals() {
 /// cascade stores the new key 8 as the text '8'. Ben's delete and key update
 /// reach her tag whether she inserted the code before or after the tag: his
 /// own device commits them, and a receiver records the same derived change.
-#[tokio::test]
-async fn actions_across_affinities_are_actions() {
-    for seed in [
+async fn an_action_across_affinities_is_an_action(
+    seed: &'static str,
+    statement: &'static str,
+    left: Option<String>,
+) {
+    let devices = Devices::with(coded(true), coded(false), AFFINITY).await;
+    sql(&devices.ana, seed).await.unwrap();
+    deliver(&devices.ana, &devices.ben).await;
+    deliver(&devices.ana, &devices.carol).await;
+    sql(&devices.ben, statement).await.unwrap();
+    let record = records(&devices.ben).pop().unwrap();
+    let tag = store_row("tags", "k");
+    let code = RowId {
+        table: "codes".into(),
+        key: coven_format::key::encode_key(&[Value::Integer(7)]).unwrap(),
+        audience: Audience::Store,
+    };
+    let derived =
+        ChangeVerdict::Derived(vec![ChangeId { write: record.header.position, row: code }]);
+    assert_eq!(verdict(&devices.ben, &record, &tag), derived, "{seed} {statement}");
+    receive(&devices.carol, &record).await;
+    assert_eq!(verdict(&devices.carol, &record, &tag), derived, "{seed} {statement}");
+    assert_eq!(value(&devices.carol, "SELECT (SELECT code FROM tags WHERE id='k')"), left);
+    devices.close().await;
+}
+
+coven_foundation::test_cases! {
+    tokio::test;
+    an_action_across_affinities_is_an_action;
+    a_delete_reaching_a_tag_inserted_before_its_code_is_an_action(
         "INSERT INTO tags VALUES('k','7'); INSERT INTO codes VALUES(7);",
+        "DELETE FROM codes",
+        None
+    );
+    a_key_update_reaching_a_tag_inserted_before_its_code_is_an_action(
+        "INSERT INTO tags VALUES('k','7'); INSERT INTO codes VALUES(7);",
+        "UPDATE codes SET id=8",
+        Some("8".to_owned())
+    );
+    a_delete_reaching_a_tag_inserted_after_its_code_is_an_action(
         "INSERT INTO codes VALUES(7); INSERT INTO tags VALUES('k','7');",
-    ] {
-        for (statement, left) in
-            [("DELETE FROM codes", None), ("UPDATE codes SET id=8", Some("8".to_owned()))]
-        {
-            let devices = Devices::with(coded(true), coded(false), AFFINITY).await;
-            sql(&devices.ana, seed).await.unwrap();
-            deliver(&devices.ana, &devices.ben).await;
-            deliver(&devices.ana, &devices.carol).await;
-            sql(&devices.ben, statement).await.unwrap();
-            let record = records(&devices.ben).pop().unwrap();
-            let tag = store_row("tags", "k");
-            let code = RowId {
-                table: "codes".into(),
-                key: coven_format::key::encode_key(&[Value::Integer(7)]).unwrap(),
-                audience: Audience::Store,
-            };
-            let derived =
-                ChangeVerdict::Derived(vec![ChangeId { write: record.header.position, row: code }]);
-            assert_eq!(verdict(&devices.ben, &record, &tag), derived, "{seed} {statement}");
-            receive(&devices.carol, &record).await;
-            assert_eq!(verdict(&devices.carol, &record, &tag), derived, "{seed} {statement}");
-            assert_eq!(value(&devices.carol, "SELECT (SELECT code FROM tags WHERE id='k')"), left);
-            devices.close().await;
-        }
-    }
+        "DELETE FROM codes",
+        None
+    );
+    a_key_update_reaching_a_tag_inserted_after_its_code_is_an_action(
+        "INSERT INTO codes VALUES(7); INSERT INTO tags VALUES('k','7');",
+        "UPDATE codes SET id=8",
+        Some("8".to_owned())
+    );
 }
 
 /// The cascade into Ana's track also writes its artist column, which its
@@ -330,37 +353,46 @@ async fn actions_across_affinities_are_actions() {
 /// touches names that artist's incarnation in Ben's view, which no step
 /// carries: receivers refuse it, so Ben's device refuses it too (§9.6,
 /// B18 `Overlapping`).
-#[tokio::test]
-async fn actions_through_shared_columns_are_actions_when_the_write_names_their_parents() {
-    for (statement, accepted) in [
-        ("UPDATE albums SET id='y' WHERE id='x'", true),
-        ("INSERT INTO artists VALUES('c'); UPDATE albums SET artist='c' WHERE id='x'", true),
-        ("UPDATE albums SET artist='b' WHERE id='x'", false),
-    ] {
-        let devices = overlap_devices().await;
-        let track = store_row("tracks", "t");
-        let local = sql(&devices.ben, statement).await;
-        assert_eq!(local.is_ok(), accepted, "{statement}: {local:?}");
-        sql(&devices.mallory, statement).await.unwrap();
-        let record = records(&devices.mallory).pop().unwrap();
-        receive(&devices.carol, &record).await;
-        let verdict = verdict(&devices.carol, &record, &track);
-        if accepted {
-            let own = records(&devices.ben).pop().unwrap();
-            assert_eq!(
-                cause_rows(&verdict),
-                cause_rows(&coven_database::test_support::judging::verdict(
-                    &devices.ben,
-                    &own,
-                    &track
-                )),
-                "{statement}"
-            );
-        } else {
-            assert_eq!(verdict, not_owner(ANA), "{statement}");
-        }
-        devices.close().await;
+async fn an_action_through_a_shared_column_is_an_action_when_the_write_names_its_parent(
+    statement: &'static str,
+    accepted: bool,
+) {
+    let devices = overlap_devices().await;
+    let track = store_row("tracks", "t");
+    let local = sql(&devices.ben, statement).await;
+    assert_eq!(local.is_ok(), accepted, "{statement}: {local:?}");
+    sql(&devices.mallory, statement).await.unwrap();
+    let record = records(&devices.mallory).pop().unwrap();
+    receive(&devices.carol, &record).await;
+    let verdict = verdict(&devices.carol, &record, &track);
+    if accepted {
+        let own = records(&devices.ben).pop().unwrap();
+        assert_eq!(
+            cause_rows(&verdict),
+            cause_rows(&coven_database::test_support::judging::verdict(&devices.ben, &own, &track)),
+            "{statement}"
+        );
+    } else {
+        assert_eq!(verdict, not_owner(ANA), "{statement}");
     }
+    devices.close().await;
+}
+
+coven_foundation::test_cases! {
+    tokio::test;
+    an_action_through_a_shared_column_is_an_action_when_the_write_names_its_parent;
+    an_album_id_change_through_a_shared_column_is_an_action(
+        "UPDATE albums SET id='y' WHERE id='x'",
+        true
+    );
+    an_album_moved_to_an_artist_the_write_inserts_is_an_action(
+        "INSERT INTO artists VALUES('c'); UPDATE albums SET artist='c' WHERE id='x'",
+        true
+    );
+    an_album_moved_to_an_artist_the_write_never_touches_is_refused(
+        "UPDATE albums SET artist='b' WHERE id='x'",
+        false
+    );
 }
 
 /// The rows a derived verdict names as causes.

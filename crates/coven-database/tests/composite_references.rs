@@ -1,7 +1,6 @@
 //! Composite reference columns keep one authored tuple through concurrent writes, snapshots and refusals.
 use coven_database::test_support;
 use coven_database::test_support::records;
-use coven_database::test_support::snapshots::stream;
 use coven_database::test_support::sql;
 use coven_database::test_support::TestStore;
 use coven_database::StoreDatabase;
@@ -46,91 +45,84 @@ async fn history(null: bool, hybrid_parent: bool) -> Vec<WriteRecord> {
     result
 }
 
-#[tokio::test]
-async fn concurrent_composite_reference_columns_keep_one_authored_tuple() {
-    compare(false).await;
+coven_foundation::test_cases! {
+    tokio::test;
+    compare;
+    concurrent_changes_to_a_reference_keep_one_authored_tuple(false, false, false);
+    concurrent_changes_whose_mixed_tuple_names_a_parent_keep_one_authored_tuple(false, false, true);
+    concurrent_changes_to_a_null_reference_keep_one_authored_tuple(false, true, false);
 }
 
 #[tokio::test]
 #[ignore = "requires COVEN_MERGE_LEAN"]
 async fn composite_reference_differential() {
-    compare(true).await;
+    for (null, hybrid_parent) in [(false, false), (false, true), (true, false)] {
+        compare(true, null, hybrid_parent).await;
+    }
 }
 
-async fn compare(lean: bool) {
-    for (null, hybrid_parent) in [(false, false), (false, true), (true, false)] {
-        let original = history(null, hybrid_parent).await;
-        for winner in [1, 2] {
-            let mut writes = original.clone();
-            let base = writes[0].header.timestamp.milliseconds();
-            for (i, write) in writes.iter_mut().enumerate().skip(1) {
-                write.header.timestamp = coven_merge::Timestamp::new(
-                    base + if i == winner { 2 } else { 1 },
-                    0,
-                    write.header.position.device,
-                )
-                .unwrap();
-            }
-            let expected = if winner == 1 {
-                (Some("B".to_owned()), if null { None } else { Some(3) })
-            } else {
-                (if null { None } else { Some("A".to_owned()) }, Some(5))
-            };
-            let mut states = Vec::new();
-            for streamed in [false, true] {
-                for order in [[0, 1, 2], [0, 2, 1]] {
-                    let fixture = TestStore::new();
-                    let db = fixture.schema(tables(), SCHEMA).await.unwrap();
-                    for i in order {
-                        if streamed {
-                            db.receive_stream(stream(&writes[i]), || Ok(())).await.unwrap();
-                        } else {
-                            db.receive(writes[i].clone().into()).await.unwrap();
-                        }
-                    }
-                    let tuple = db.inspect_writer(|db, _| {
-                        db.query_row("SELECT a,b FROM children", [], |r| {
-                            Ok((r.get::<_, Option<String>>(0)?, r.get::<_, Option<i64>>(1)?))
-                        })
-                        .unwrap()
-                    });
-                    assert_eq!(tuple, expected);
-                    let child = &writes[1].parts[0].rows[0].row;
-                    db.inspect_writer_schema(|writer, call, schema| {
-                        let app = coven_database_base::write_rows::AppView::after(writer, schema);
-                        let store = coven_database_domains::merge::merge_store::MergeStore::new(
-                            writer, call, &app,
-                        );
-                        let state = store.row(child).unwrap().state;
-                        for column in ["a", "b"] {
-                            assert_eq!(state.cells()[column].write, writes[winner].header.position);
-                        }
-                        assert_eq!(
-                            state.cells()["a"].value.parents,
-                            state.cells()["b"].value.parents
-                        );
-                        assert_eq!(state.cells()["a"].value.parents.is_empty(), null);
-                        if !null {
-                            let parent = state.cells()["a"].value.parents.values().next().unwrap();
-                            assert_eq!(
-                                coven_format::key::decode_key(&parent.row.key).unwrap(),
-                                [
-                                    Value::Text(expected.0.clone().unwrap()),
-                                    Value::Integer(expected.1.unwrap())
-                                ]
-                            );
-                        }
-                        assert_eq!(state.lost().len(), 2);
-                    });
-                    if lean {
-                        compare_lean(&writes, &order, &db);
-                    }
-                    states.push(test_support::data(&db, Audience::Store));
-                    db.close().await.unwrap();
-                }
-            }
-            assert!(states.windows(2).all(|pair| pair[0] == pair[1]));
+async fn compare(lean: bool, null: bool, hybrid_parent: bool) {
+    let original = history(null, hybrid_parent).await;
+    for winner in [1, 2] {
+        let mut writes = original.clone();
+        let base = writes[0].header.timestamp.milliseconds();
+        for (i, write) in writes.iter_mut().enumerate().skip(1) {
+            write.header.timestamp = coven_merge::Timestamp::new(
+                base + if i == winner { 2 } else { 1 },
+                0,
+                write.header.position.device,
+            )
+            .unwrap();
         }
+        let expected = if winner == 1 {
+            (Some("B".to_owned()), if null { None } else { Some(3) })
+        } else {
+            (if null { None } else { Some("A".to_owned()) }, Some(5))
+        };
+        let mut states = Vec::new();
+        for order in [[0, 1, 2], [0, 2, 1]] {
+            let fixture = TestStore::new();
+            let db = fixture.schema(tables(), SCHEMA).await.unwrap();
+            for i in order {
+                db.receive(writes[i].clone().into()).await.unwrap();
+            }
+            let tuple = db.inspect_writer(|db, _| {
+                db.query_row("SELECT a,b FROM children", [], |r| {
+                    Ok((r.get::<_, Option<String>>(0)?, r.get::<_, Option<i64>>(1)?))
+                })
+                .unwrap()
+            });
+            assert_eq!(tuple, expected);
+            let child = &writes[1].parts[0].rows[0].row;
+            db.inspect_writer_schema(|writer, call, schema| {
+                let app = coven_database_base::write_rows::AppView::after(writer, schema);
+                let store =
+                    coven_database_domains::merge::merge_store::MergeStore::new(writer, call, &app);
+                let state = store.row(child).unwrap().state;
+                for column in ["a", "b"] {
+                    assert_eq!(state.cells()[column].write, writes[winner].header.position);
+                }
+                assert_eq!(state.cells()["a"].value.parents, state.cells()["b"].value.parents);
+                assert_eq!(state.cells()["a"].value.parents.is_empty(), null);
+                if !null {
+                    let parent = state.cells()["a"].value.parents.values().next().unwrap();
+                    assert_eq!(
+                        coven_format::key::decode_key(&parent.row.key).unwrap(),
+                        [
+                            Value::Text(expected.0.clone().unwrap()),
+                            Value::Integer(expected.1.unwrap())
+                        ]
+                    );
+                }
+                assert_eq!(state.lost().len(), 2);
+            });
+            if lean {
+                compare_lean(&writes, &order, &db);
+            }
+            states.push(test_support::data(&db, Audience::Store));
+            db.close().await.unwrap();
+        }
+        assert_eq!(states[0], states[1]);
     }
 }
 
@@ -209,76 +201,70 @@ fn compare_lean(writes: &[WriteRecord], order: &[usize], db: &StoreDatabase) {
     assert_eq!(actual, json!(expected));
 }
 
-#[tokio::test]
-async fn incomplete_or_inconsistent_composite_references_are_refused() {
-    for null in [false, true] {
-        let writes = history(null, false).await;
-        for broken in 0..4 {
-            let mut write = writes[1].clone();
-            let change = &mut write.parts[0].rows[0];
-            let Operation::Update(columns) = &mut change.change.operation else { panic!("update") };
-            let parent = coven_merge::Parent {
-                row: coven_merge::RowId {
-                    table: "parents".into(),
-                    key: coven_format::key::encode_key(&[
-                        Value::Text("B".into()),
-                        Value::Integer(3),
-                    ])
+/// One receiver refuses each broken form of a write, since a refusal leaves
+/// the database as it was.
+async fn broken_forms_of_a_composite_reference_are_refused(null: bool) {
+    let writes = history(null, false).await;
+    let fixture = TestStore::new();
+    let db = fixture.schema(tables(), SCHEMA).await.unwrap();
+    db.receive(writes[0].clone().into()).await.unwrap();
+    let before = test_support::contents(&db);
+    for broken in 0..4 {
+        let mut write = writes[1].clone();
+        let change = &mut write.parts[0].rows[0];
+        let Operation::Update(columns) = &mut change.change.operation else { panic!("update") };
+        let parent = coven_merge::Parent {
+            row: coven_merge::RowId {
+                table: "parents".into(),
+                key: coven_format::key::encode_key(&[Value::Text("B".into()), Value::Integer(3)])
                     .unwrap(),
-                    audience: Audience::Store,
-                },
-                generation: 1,
-            };
-            match broken {
-                0 => {
-                    columns.remove("b");
-                    change.sources.setters.remove("b");
-                }
-                1 => {
-                    columns.get_mut("b").unwrap().parents.clear();
-                    if null {
-                        columns.get_mut("a").unwrap().parents = BTreeMap::from([(
-                            coven_merge::ForeignKey::new(["a", "b"], "parents", ["a", "b"]),
-                            parent.clone(),
-                        )]);
-                    }
-                }
-                2 => {
-                    columns.values_mut().for_each(|c| c.parents.clear());
-                    if null {
-                        columns.get_mut("b").unwrap().value = Value::Integer(3);
-                    }
-                }
-                3 => {
-                    columns.get_mut("b").unwrap().value = Value::Null;
-                    for value in columns.values_mut() {
-                        value.parents.insert(
-                            coven_merge::ForeignKey::new(["a", "b"], "parents", ["a", "b"]),
-                            parent.clone(),
-                        );
-                    }
-                }
-                _ => unreachable!(),
+                audience: Audience::Store,
+            },
+            generation: 1,
+        };
+        match broken {
+            0 => {
+                columns.remove("b");
+                change.sources.setters.remove("b");
             }
-            for streamed in [false, true] {
-                let fixture = TestStore::new();
-                let db = fixture.schema(tables(), SCHEMA).await.unwrap();
-                db.receive(writes[0].clone().into()).await.unwrap();
-                let before = test_support::contents(&db);
-                let result = if streamed {
-                    db.receive_stream(stream(&write), || Ok(())).await
-                } else {
-                    db.receive(write.clone().into()).await
-                };
-                assert!(
-                    matches!(result, Err(DbError::Snapshot(_))),
-                    "{null} {broken} {streamed}: {result:?}"
-                );
-                assert_eq!(test_support::contents(&db), before);
-                db.close().await.unwrap();
+            1 => {
+                columns.get_mut("b").unwrap().parents.clear();
+                if null {
+                    columns.get_mut("a").unwrap().parents = BTreeMap::from([(
+                        coven_merge::ForeignKey::new(["a", "b"], "parents", ["a", "b"]),
+                        parent.clone(),
+                    )]);
+                }
             }
+            2 => {
+                columns.values_mut().for_each(|c| c.parents.clear());
+                if null {
+                    columns.get_mut("b").unwrap().value = Value::Integer(3);
+                }
+            }
+            3 => {
+                columns.get_mut("b").unwrap().value = Value::Null;
+                for value in columns.values_mut() {
+                    value.parents.insert(
+                        coven_merge::ForeignKey::new(["a", "b"], "parents", ["a", "b"]),
+                        parent.clone(),
+                    );
+                }
+            }
+            _ => unreachable!(),
         }
+        let result = db.receive(write.into()).await;
+        assert!(matches!(result, Err(DbError::Snapshot(_))), "{null} {broken}: {result:?}");
+        assert_eq!(test_support::contents(&db), before, "{broken}");
     }
+    db.close().await.unwrap();
+}
+
+coven_foundation::test_cases! {
+    tokio::test;
+    broken_forms_of_a_composite_reference_are_refused;
+    incomplete_or_inconsistent_composite_references_are_refused(false);
+    incomplete_or_inconsistent_changes_to_a_null_composite_reference_are_refused(true);
 }
 
 #[tokio::test]

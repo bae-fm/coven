@@ -79,30 +79,36 @@ fn waiting(db: &StoreDatabase) -> Vec<u64> {
     records(db).iter().map(|record| record.header.position.number).collect()
 }
 
-#[tokio::test]
-async fn a_bound_file_one_byte_over_its_limit_fails_the_write() {
-    assert_eq!(BOUND_FILE_LIMIT, 1_572_864, "1.5 MiB");
-    for (cover, limit) in [
-        (FileColumn::new("file").bound(), BOUND_FILE_LIMIT),
-        (FileColumn::new("file").bound_with_limit(100), 100),
-    ] {
-        let store = TestStore::new();
-        let db = open(&store, cover).await;
-        let over = vec![7; usize::try_from(limit).unwrap() + 1];
-        assert!(matches!(
-            stage(&db, "covers", "1", over, Place::Cloud).await,
-            Err(DbError::BoundFileTooLarge { table, column, size, limit: refused })
-                if table == "covers" && column == "file" && size == limit + 1 && refused == limit
-        ));
-        assert!(waiting(&db).is_empty());
-        assert!(holds(&db).is_empty());
-        let exact = vec![7; usize::try_from(limit).unwrap()];
-        stage(&db, "covers", "1", exact, Place::Cloud).await.unwrap();
-        // A trailing reference takes a file of any size.
-        let large = vec![7; usize::try_from(limit).unwrap() + 1];
-        stage(&db, "photos", "1", large, Place::Cloud).await.unwrap();
-        db.close().await.unwrap();
-    }
+async fn a_bound_file_over_its_limit_fails_the_write(cover: FileColumn, limit: u64) {
+    let store = TestStore::new();
+    let db = open(&store, cover).await;
+    let over = vec![7; usize::try_from(limit).unwrap() + 1];
+    assert!(matches!(
+        stage(&db, "covers", "1", over, Place::Cloud).await,
+        Err(DbError::BoundFileTooLarge { table, column, size, limit: refused })
+            if table == "covers" && column == "file" && size == limit + 1 && refused == limit
+    ));
+    assert!(waiting(&db).is_empty());
+    assert!(holds(&db).is_empty());
+    let exact = vec![7; usize::try_from(limit).unwrap()];
+    stage(&db, "covers", "1", exact, Place::Cloud).await.unwrap();
+    // A trailing reference takes a file of any size.
+    let large = vec![7; usize::try_from(limit).unwrap() + 1];
+    stage(&db, "photos", "1", large, Place::Cloud).await.unwrap();
+    db.close().await.unwrap();
+}
+
+coven_foundation::test_cases! {
+    tokio::test;
+    a_bound_file_over_its_limit_fails_the_write;
+    a_bound_file_one_byte_over_the_default_limit_fails_the_write(
+        FileColumn::new("file").bound(),
+        1_572_864
+    );
+    a_bound_file_one_byte_over_its_declared_limit_fails_the_write(
+        FileColumn::new("file").bound_with_limit(100),
+        100
+    );
 }
 
 #[tokio::test]

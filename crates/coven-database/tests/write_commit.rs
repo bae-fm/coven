@@ -173,63 +173,60 @@ async fn membership_is_rechecked_after_file_staging_and_refusal_discards_bytes()
 
 /// A refused write leaves no record, no upload and no owned copy behind, and
 /// never touches a user's original.
-#[tokio::test]
-async fn a_refused_attachment_rolls_back_its_file_and_keeps_the_original() {
-    for kind in [
-        coven_database_base::Provenance::AppProvided,
-        coven_database_base::Provenance::UserProvided,
-    ] {
-        let store = TestStore::new();
-        let db = files_store(&store, kind.clone()).await;
-        let original = tempfile::NamedTempFile::new().unwrap();
-        std::fs::write(original.path(), b"original").unwrap();
-        let before = contents(&db);
-        let prepared = coven_database_base::prepare_user_file(
-            original.path(),
-            &FileLease::for_test().await,
-            |_| {},
-        )
+async fn a_refused_attachment_rolls_back_its_file(kind: coven_database_base::Provenance) {
+    let store = TestStore::new();
+    let db = files_store(&store, kind.clone()).await;
+    let original = tempfile::NamedTempFile::new().unwrap();
+    std::fs::write(original.path(), b"original").unwrap();
+    let before = contents(&db);
+    let prepared = coven_database_base::prepare_user_file(
+        original.path(),
+        &FileLease::for_test().await,
+        |_| {},
+    )
+    .await
+    .unwrap();
+    let user = kind == coven_database_base::Provenance::UserProvided;
+    let insert = |sql: &coven_database::SqlContext<'_, '_>, file| {
+        sql.execute("INSERT INTO files(id,file,audience) VALUES(?1,?2,?3)", (ROOT, file, CIRCLE))
+    };
+    let error = if user {
+        db.write(move |sql| {
+            let file = sql.put_user_file("files", prepared, coven_database_base::Place::Cloud)?;
+            insert(&sql, file)?;
+            Ok(())
+        })
         .await
-        .unwrap();
-        let user = kind == coven_database_base::Provenance::UserProvided;
-        let insert = |sql: &coven_database::SqlContext<'_, '_>, file| {
-            sql.execute(
-                "INSERT INTO files(id,file,audience) VALUES(?1,?2,?3)",
-                (ROOT, file, CIRCLE),
-            )
-        };
-        let error = if user {
-            db.write(move |sql| {
-                let file =
-                    sql.put_user_file("files", prepared, coven_database_base::Place::Cloud)?;
+        .unwrap_err()
+    } else {
+        db.staged_write::<_, _, _, _, coven_database_base::DbError>(
+            move |batch| {
+                Ok(batch.put_file("files", b"original".to_vec(), coven_database_base::Place::Cloud))
+            },
+            move |sql, file| {
                 insert(&sql, file)?;
                 Ok(())
-            })
-            .await
-            .unwrap_err()
-        } else {
-            db.staged_write::<_, _, _, _, coven_database_base::DbError>(
-                move |batch| {
-                    Ok(batch.put_file(
-                        "files",
-                        b"original".to_vec(),
-                        coven_database_base::Place::Cloud,
-                    ))
-                },
-                move |sql, file| {
-                    insert(&sql, file)?;
-                    Ok(())
-                },
-            )
-            .await
-            .unwrap_err()
-        };
-        assert!(matches!(error, coven_database_base::DbError::NotInCircle(id) if id == circle()));
-        assert_eq!(contents(&db), before);
-        assert!(coven_database::test_support::files::owned_paths(&store).is_empty());
-        assert_eq!(std::fs::read(original.path()).unwrap(), b"original");
-        db.close().await.unwrap();
-    }
+            },
+        )
+        .await
+        .unwrap_err()
+    };
+    assert!(matches!(error, coven_database_base::DbError::NotInCircle(id) if id == circle()));
+    assert_eq!(contents(&db), before);
+    assert!(coven_database::test_support::files::owned_paths(&store).is_empty());
+    assert_eq!(std::fs::read(original.path()).unwrap(), b"original");
+    db.close().await.unwrap();
+}
+
+coven_foundation::test_cases! {
+    tokio::test;
+    a_refused_attachment_rolls_back_its_file;
+    a_refused_attachment_rolls_back_an_app_provided_file(
+        coven_database_base::Provenance::AppProvided
+    );
+    a_refused_attachment_of_a_users_file_keeps_the_original(
+        coven_database_base::Provenance::UserProvided
+    );
 }
 
 /// A file written into a deleted circle, staged for a new row or made for a
@@ -555,80 +552,84 @@ fn crash_statement(restoring: bool) -> &'static str {
     }
 }
 
-#[test]
-fn a_process_crash_during_removal_or_restoration_keeps_the_previous_database() {
+fn a_process_crash_keeps_the_previous_database(restoring: bool, points: Vec<(&str, &str)>) {
     let runtime = tokio::runtime::Runtime::new().unwrap();
-    for (restoring, points) in [
-        (
-            false,
-            vec![
-                ("notes", "DELETE"),
-                ("_coven_lost", "INSERT"),
-                ("_coven_lost", "UPDATE"),
-                ("_coven_constraints", "INSERT"),
-                ("_coven_claims", "INSERT"),
-            ],
-        ),
-        (true, vec![("notes", "INSERT"), ("_coven_lost", "DELETE"), ("_coven_claims", "DELETE")]),
-    ] {
-        let store = TestStore::new();
+    let store = TestStore::new();
+    let db = runtime
+        .block_on(store.schema(
+            vec![SyncedTable::new("notes", coven_database_base::RowIdentity::SharedKey)],
+            CRASH_SCHEMA,
+        ))
+        .unwrap();
+    if restoring {
+        runtime.block_on(sql(&db, "INSERT INTO notes VALUES('45','Groceries',NULL)")).unwrap();
+        runtime.block_on(sql(&db, "INSERT INTO notes VALUES('46','Shopping',NULL)")).unwrap();
+        runtime.block_on(coven_database::test_support::remote_update(
+            &db,
+            "notes",
+            "46",
+            &[("title", Value::Text("Groceries".into()))],
+        ));
+    } else {
+        runtime.block_on(coven_database::test_support::removal::hidden_plan_note(&db));
+    }
+    let before = contents(&db);
+    runtime.block_on(db.close()).unwrap();
+    for (target, action) in points {
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "crashing_removal_writer", "--nocapture"])
+            .env("COVEN_REMOVAL_FILE", store.database_path())
+            .env("COVEN_REMOVAL_STORE", store.id().to_string())
+            .env("COVEN_REMOVAL_RESTORE", restoring.to_string())
+            .env("COVEN_REMOVAL_TABLE", target)
+            .env("COVEN_REMOVAL_ACTION", action)
+            .output()
+            .unwrap();
+        assert_eq!(
+            output.status.code(),
+            Some(86),
+            "{}{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
         let db = runtime
             .block_on(store.schema(
                 vec![SyncedTable::new("notes", coven_database_base::RowIdentity::SharedKey)],
                 CRASH_SCHEMA,
             ))
             .unwrap();
-        if restoring {
-            runtime.block_on(sql(&db, "INSERT INTO notes VALUES('45','Groceries',NULL)")).unwrap();
-            runtime.block_on(sql(&db, "INSERT INTO notes VALUES('46','Shopping',NULL)")).unwrap();
-            runtime.block_on(coven_database::test_support::remote_update(
-                &db,
-                "notes",
-                "46",
-                &[("title", Value::Text("Groceries".into()))],
-            ));
-        } else {
-            runtime.block_on(coven_database::test_support::removal::hidden_plan_note(&db));
-        }
-        let before = contents(&db);
-        runtime.block_on(db.close()).unwrap();
-        for (target, action) in points {
-            let output = std::process::Command::new(std::env::current_exe().unwrap())
-                .args(["--exact", "crashing_removal_writer", "--nocapture"])
-                .env("COVEN_REMOVAL_FILE", store.database_path())
-                .env("COVEN_REMOVAL_STORE", store.id().to_string())
-                .env("COVEN_REMOVAL_RESTORE", restoring.to_string())
-                .env("COVEN_REMOVAL_TABLE", target)
-                .env("COVEN_REMOVAL_ACTION", action)
-                .output()
-                .unwrap();
-            assert_eq!(
-                output.status.code(),
-                Some(86),
-                "{}{}",
-                String::from_utf8_lossy(&output.stdout),
-                String::from_utf8_lossy(&output.stderr)
-            );
-            let db = runtime
-                .block_on(store.schema(
-                    vec![SyncedTable::new("notes", coven_database_base::RowIdentity::SharedKey)],
-                    CRASH_SCHEMA,
-                ))
-                .unwrap();
-            assert_eq!(contents(&db), before, "{target} {action}");
-            db.inspect_writer(|db, _| db.batch("DROP TRIGGER _coven_crash").unwrap());
-            runtime.block_on(db.close()).unwrap();
-        }
-        let db = runtime
-            .block_on(store.schema(
-                vec![SyncedTable::new("notes", coven_database_base::RowIdentity::SharedKey)],
-                CRASH_SCHEMA,
-            ))
-            .unwrap();
-        runtime.block_on(sql(&db, crash_statement(restoring))).unwrap();
-        assert_eq!(count(&db, "notes"), i64::from(restoring));
+        assert_eq!(contents(&db), before, "{target} {action}");
+        db.inspect_writer(|db, _| db.batch("DROP TRIGGER _coven_crash").unwrap());
         runtime.block_on(db.close()).unwrap();
     }
+    let db = runtime
+        .block_on(store.schema(
+            vec![SyncedTable::new("notes", coven_database_base::RowIdentity::SharedKey)],
+            CRASH_SCHEMA,
+        ))
+        .unwrap();
+    runtime.block_on(sql(&db, crash_statement(restoring))).unwrap();
+    assert_eq!(count(&db, "notes"), i64::from(restoring));
+    runtime.block_on(db.close()).unwrap();
+}
+
+coven_foundation::test_cases! {
+    test;
+    a_process_crash_keeps_the_previous_database;
+    a_process_crash_during_a_removal_keeps_the_previous_database(
+        false,
+        vec![
+            ("notes", "DELETE"),
+            ("_coven_lost", "INSERT"),
+            ("_coven_lost", "UPDATE"),
+            ("_coven_constraints", "INSERT"),
+            ("_coven_claims", "INSERT"),
+        ]
+    );
+    a_process_crash_during_a_restoration_keeps_the_previous_database(
+        true,
+        vec![("notes", "INSERT"), ("_coven_lost", "DELETE"), ("_coven_claims", "DELETE")]
+    );
 }
 
 #[test]
