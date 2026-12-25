@@ -113,3 +113,31 @@ fn an_item_with_every_partner_waiting_waits_in_turn() {
 fn a_subquery_table_with_no_condition_goes_before_the_item_that_waits_for_it() {
     assert_eq!(order("SELECT * FROM a WHERE a.x IN (SELECT c.y FROM c LIMIT 1)"), ["c", "a"]);
 }
+
+#[test]
+fn a_window_query_goes_before_a_query_whose_left_join_alone_has_a_condition() {
+    // The condition on c leaves out no row of d, which is every row of b.
+    assert_eq!(
+        order(
+            "SELECT * FROM (SELECT b.id FROM b LEFT JOIN
+                 (SELECT c.id FROM c WHERE c.id IS NOT NULL) AS m ON m.id = b.id) AS d
+             JOIN (SELECT a.id, ROW_NUMBER() OVER (ORDER BY a.y) AS n FROM a WHERE a.x = 1) AS w
+               ON d.id = w.id"
+        )[..2],
+        ["w", "d"]
+    );
+}
+
+#[test]
+fn a_query_whose_left_join_a_where_makes_inner_goes_before_a_window_query() {
+    // c.x = 1 holds for no row of NULLs, so it leaves out rows of d.
+    assert_eq!(
+        order(
+            "SELECT * FROM
+                 (SELECT a.id, ROW_NUMBER() OVER (ORDER BY a.y) AS n FROM a WHERE a.x = 1) AS w
+             JOIN (SELECT b.id FROM b LEFT JOIN c ON c.id = b.id WHERE c.x = 1) AS d
+               ON d.id = w.id"
+        )[..2],
+        ["d", "w"]
+    );
+}

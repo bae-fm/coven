@@ -84,19 +84,33 @@ before that item, it would take none of them. -/
 def received (s : Statement) (st : PState) (waiting : List Nat) (i : Nat) : Bool :=
   waiting.any fun d => (receivers s st d).contains i
 
-/-- Whether item `i` has values to give before any item is placed: it has a
-condition of its own that `counts` takes, or it is a derived item that no
-condition passes into, whose rows nothing around it narrows, or one with an
-arm that reads no item, whose row is the values it selects, or one that reads
-an item that has (`FootprintBuilder::gives_alone`). -/
-def givesAlone (s : Statement) (st : PState) (counts : STerm → Bool) : Nat → Nat → Bool
+/-- What `givesAlone` and `narrowedAlone` ask of item `i`, reading of a derived
+item the items that `reads` takes (`FootprintBuilder::found_alone`). -/
+def foundAlone (s : Statement) (st : PState) (counts : STerm → Bool) (reads : Nat → Bool) :
+    Nat → Nat → Bool
   | 0, _ => false
   | fuel + 1, i =>
     (st.items i).term.any counts || match (s.item i).kind with
       | .table _ => false
       | .derived q _ => (PushDown.arms s i == some []) ||
           (s.query q).arms.any fun k =>
-            (s.core k).items.isEmpty || (s.core k).items.any (givesAlone s st counts fuel)
+            (s.core k).items.isEmpty ||
+              (s.core k).items.any fun j => reads j && foundAlone s st counts reads fuel j
+
+/-- Whether item `i` has values to give before any item is placed: it has a
+condition of its own that `counts` takes, or it is a derived item that no
+condition passes into, whose rows nothing around it narrows, or one with an
+arm that reads no item, whose row is the values it selects, or one that reads
+an item that has (`FootprintBuilder::gives_alone`). -/
+def givesAlone (s : Statement) (st : PState) (counts : STerm → Bool) : Nat → Nat → Bool :=
+  foundAlone s st counts fun _ => true
+
+/-- Whether conditions that compare a column with a value narrow the rows of item
+`i` before any item is placed: it has values to give (`givesAlone`), but a derived
+item takes none from an item that is still a LEFT JOIN's right side, as that
+join's ON leaves out none of its rows (`FootprintBuilder::narrowed_alone`). -/
+def narrowedAlone (s : Statement) (st : PState) : Nat → Nat → Bool :=
+  foundAlone s st STerm.compares fun j => (st.items j).leftOn.isNone
 
 /-- The items of `remaining` that items giving values reach by edges, either
 way, with none of `waiting` among them: a giver has values to give on its own
@@ -174,7 +188,7 @@ where
             (candidates.find? fun i => st.edges.any fun e => e.member == i && order.contains e.partner)
               |>.orElse (fun _ => candidates.find? fun i =>
                 ((st.items i).term.any STerm.compares || !readWhole i)
-                  && givesAlone s st STerm.compares s.fuel i && !takesUnplacedValues i)
+                  && narrowedAlone s st s.fuel i && !takesUnplacedValues i)
               |>.orElse (fun _ => candidates.find? readWhole)
               |>.orElse (fun _ => candidates.find? (givesAlone s st (fun _ => true) s.fuel))
               |>.getD first

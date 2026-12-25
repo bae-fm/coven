@@ -187,6 +187,22 @@ fn a_join_of_a_keyed_table_is_looked_up() {
 }
 
 #[test]
+fn a_join_of_a_window_query_is_looked_up_through_a_query_with_a_marking_left_join() {
+    assert_eq!(
+        report(
+            "SELECT t.title, e.n
+             FROM (SELECT tracks.release_id, tracks.title FROM tracks LEFT JOIN
+                     (SELECT id FROM picked WHERE id IS NOT NULL) AS mark
+                     ON mark.id = tracks.release_id) AS t
+             JOIN (SELECT id, ROW_NUMBER() OVER (ORDER BY year) AS n FROM releases
+                   WHERE album = ?1) AS e
+               ON t.release_id = e.id"
+        ),
+        "picked: looked up\nreleases: keyed by album\ntracks: looked up"
+    );
+}
+
+#[test]
 fn a_join_on_the_column_its_partner_is_keyed_by_is_keyed() {
     assert_eq!(
         report(

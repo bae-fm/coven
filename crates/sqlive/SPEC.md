@@ -1441,6 +1441,17 @@ which takes the scan's hash. A pressing linked to another folder doesn't rerun
 the pane. With the link first, for `l.kind = 'pressing'`, it would take no
 values, and any folder's pressing would.
 
+A condition on a table that a LEFT JOIN inside the source adds doesn't count,
+as the join's ON leaves out no row of the source, unless a condition outside the
+ON makes the join an inner join. A source whose only conditions are on such
+tables goes with those whose only conditions SQLite judges. A playlist page
+numbers its entries with `row_number()` and joins them to `(SELECT t.id,
+t.title, p.track_id FROM tracks AS t LEFT JOIN (SELECT track_id FROM playing
+WHERE track_id IS NOT NULL) AS p ON p.track_id = t.id) AS shown`, which marks
+the playing track. sqlive looks the entries up first, and `tracks` takes their
+track ids, so a new title on a track outside the playlist doesn't rerun the
+page.
+
 A condition SQLite judges compares no column with a value, so the rows it
 allows can be any folder's or album's. A cover picker reads the covers the
 catalogs offered one folder with `WITH folder AS (SELECT hash FROM folders

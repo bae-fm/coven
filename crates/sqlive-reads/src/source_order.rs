@@ -2,6 +2,7 @@
 //! whose values its memberships compare with (SPEC.md section 7).
 
 use crate::footprint::{FootprintBuilder, Membership, Sources};
+use crate::from_item::FromItem;
 use crate::scope_edge::{Edge, Nesting};
 use crate::scope_or::{EitherSide, Side};
 use crate::scope_order::SortedLimit;
@@ -47,8 +48,8 @@ impl FootprintBuilder<'_, '_> {
     /// at once, one that takes values from an item placed already goes
     /// first. Otherwise the items go core by core; within a core,
     /// those an ordered one reaches first, so each takes the values of the
-    /// sources the core's narrowing started from, then those whose own
-    /// conditions compare a column with a value (`gives_alone`), then views
+    /// sources the core's narrowing started from, then those that conditions
+    /// comparing a column with a value narrow (`narrowed_alone`), then views
     /// read whole and table functions, which nothing narrows but whose
     /// values others can take, then those whose only conditions SQLite
     /// judges, and then any, each in FROM order.
@@ -166,7 +167,7 @@ impl FootprintBuilder<'_, '_> {
                     let compared =
                         items[*item].source.term.as_ref().is_some_and(ScopeTerm::compares);
                     (compared || !read_whole(*item))
-                        && self.gives_alone(*item, ScopeTerm::compares)
+                        && self.narrowed_alone(*item)
                         && !takes_unplaced_values(*item)
                 })
             })
@@ -311,6 +312,27 @@ impl FootprintBuilder<'_, '_> {
     /// table has none. The model states the rule as `givesAlone` in
     /// `crates/sqlive/proofs`.
     fn gives_alone(&self, item: usize, counts: fn(&ScopeTerm) -> bool) -> bool {
+        self.found_alone(item, counts, |_| true)
+    }
+
+    /// Whether conditions that compare a column with a value narrow the rows
+    /// of `item` before any item is placed: it has values to give
+    /// (`gives_alone`), but a subquery, CTE or view takes none from an item
+    /// that a LEFT JOIN inside it adds, as that join's ON leaves out none of
+    /// its rows. An item whose join a condition makes an inner join's counts.
+    /// The model states the rule as `narrowedAlone`.
+    fn narrowed_alone(&self, item: usize) -> bool {
+        self.found_alone(item, ScopeTerm::compares, |inner| inner.left_on.is_none())
+    }
+
+    /// What `gives_alone` and `narrowed_alone` ask of `item`, reading of a
+    /// subquery, CTE or view the items that `reads` takes.
+    fn found_alone(
+        &self,
+        item: usize,
+        counts: fn(&ScopeTerm) -> bool,
+        reads: fn(&FromItem) -> bool,
+    ) -> bool {
         let found = &self.items[item];
         if found.source.term.as_ref().is_some_and(counts) {
             return true;
@@ -320,7 +342,10 @@ impl FootprintBuilder<'_, '_> {
                 derived.arms.is_empty()
                     || derived.cores.iter().any(|core| {
                         let items = &self.cores[*core].items;
-                        items.is_empty() || items.iter().any(|item| self.gives_alone(*item, counts))
+                        items.is_empty()
+                            || items.iter().any(|&inner| {
+                                reads(&self.items[inner]) && self.found_alone(inner, counts, reads)
+                            })
                     })
             }
             None => found.source.table().is_none(),
