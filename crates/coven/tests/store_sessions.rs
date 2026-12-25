@@ -21,56 +21,60 @@ fn builder(app: &Coven) -> CovenBuilder {
     )
 }
 
-#[tokio::test]
-async fn reopening_waits_after_the_last_handle_drops_or_close_starts() {
+async fn reopening_waits_for_the_store_to_close(close: bool) {
     use std::{
         future::{poll_fn, Future},
         task::Poll,
     };
-    for close in [false, true] {
-        let root = tempfile::tempdir().unwrap();
-        let app = Coven::in_memory(root.path().into());
-        let directory = closed_store(&app).await;
-        let handle = builder(&app).open(directory.id(), |_| ()).await.unwrap();
-        let clone = handle.clone();
-        drop(handle);
-        assert!(matches!(
-            builder(&app).open(directory.id(), |_| ()).await,
-            Err(CovenError::Lock(StoreLockError::AlreadyOpen(_)))
-        ));
-        let (entered, entry) = tokio::sync::oneshot::channel();
-        let (release, released) = std::sync::mpsc::channel();
-        let mut read = Box::pin(clone.read(move |_| {
-            entered.send(()).unwrap();
-            released.recv_timeout(HANG_GUARD).unwrap();
-            Ok::<_, CovenError>(())
-        }));
-        tokio::select! {
-            result = &mut read => panic!("held read returned: {result:?}"),
-            result = entry => result.unwrap(),
-        }
-        drop(read);
-        if close {
-            let mut closing = Box::pin(clone.close());
-            poll_fn(|cx| {
-                assert!(closing.as_mut().poll(cx).is_pending());
-                Poll::Ready(())
-            })
-            .await;
-            drop(closing);
-        }
-        drop(clone);
-        let mut reopen = Box::pin(builder(&app).open(directory.id(), |_| ()));
+    let root = tempfile::tempdir().unwrap();
+    let app = Coven::in_memory(root.path().into());
+    let directory = closed_store(&app).await;
+    let handle = builder(&app).open(directory.id(), |_| ()).await.unwrap();
+    let clone = handle.clone();
+    drop(handle);
+    assert!(matches!(
+        builder(&app).open(directory.id(), |_| ()).await,
+        Err(CovenError::Lock(StoreLockError::AlreadyOpen(_)))
+    ));
+    let (entered, entry) = tokio::sync::oneshot::channel();
+    let (release, released) = std::sync::mpsc::channel();
+    let mut read = Box::pin(clone.read(move |_| {
+        entered.send(()).unwrap();
+        released.recv_timeout(HANG_GUARD).unwrap();
+        Ok::<_, CovenError>(())
+    }));
+    tokio::select! {
+        result = &mut read => panic!("held read returned: {result:?}"),
+        result = entry => result.unwrap(),
+    }
+    drop(read);
+    if close {
+        let mut closing = Box::pin(clone.close());
         poll_fn(|cx| {
-            assert!(reopen.as_mut().poll(cx).is_pending());
+            assert!(closing.as_mut().poll(cx).is_pending());
             Poll::Ready(())
         })
         .await;
-        release.send(()).unwrap();
-        let reopened = reopen.await.unwrap();
-        reopened.read(|_| Ok::<_, CovenError>(())).await.unwrap();
-        reopened.close().await.unwrap();
+        drop(closing);
     }
+    drop(clone);
+    let mut reopen = Box::pin(builder(&app).open(directory.id(), |_| ()));
+    poll_fn(|cx| {
+        assert!(reopen.as_mut().poll(cx).is_pending());
+        Poll::Ready(())
+    })
+    .await;
+    release.send(()).unwrap();
+    let reopened = reopen.await.unwrap();
+    reopened.read(|_| Ok::<_, CovenError>(())).await.unwrap();
+    reopened.close().await.unwrap();
+}
+
+coven_foundation::test_cases! {
+    tokio::test;
+    reopening_waits_for_the_store_to_close;
+    reopening_waits_after_the_last_handle_drops(false);
+    reopening_waits_after_close_starts(true);
 }
 
 #[tokio::test]

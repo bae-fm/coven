@@ -496,50 +496,63 @@ fn follow_row(device: &Device) -> coven_database::test_utils::Followed<ShownRow,
 /// When storage fails a whole pass with a failure that names a state,
 /// `coven_sync_state` shows that state: its kind, the pass as its cause, no
 /// pending record, and the last synced time the status row keeps (§19.1).
-#[tokio::test]
-async fn the_view_shows_each_state_a_pass_failure_names() {
-    for (failure, kind) in [
-        (StorageFailure::Authentication, "signed_out"),
-        (StorageFailure::PermissionDenied, "no_access"),
-        (StorageFailure::QuotaExceeded, "storage_full"),
-        (StorageFailure::ContainerNotFound, "folder_missing"),
-        (StorageFailure::ClockSkew, "clock_wrong"),
-    ] {
-        let network = household().await;
-        let ben = &network.devices[0];
-        let mut shown = follow_row(ben);
-        shown.wait_for(|row| row.0 == "synced").await;
-        ben.storage
-            .set_faults(Faults { fail_next: 1, failure, response: Some(403), ..Faults::none() })
-            .await;
-        ben.handle.sync_now();
-        let (state, last_synced, pending, detail) = shown.wait_for(|row| row.0 == kind).await;
-        assert_eq!(state, kind);
-        assert_eq!(pending, None, "{failure:?}");
-        let cause = match &detail {
-            SyncState::SignedOut { cause, .. } => cause.clone(),
-            SyncState::NoAccess(cause)
-            | SyncState::StorageFull(cause)
-            | SyncState::FolderMissing(cause)
-            | SyncState::ClockWrong(cause) => Some(cause.clone()),
-            other => panic!("{failure:?} shows {other:?}"),
-        };
-        assert!(
-            matches!(
-                cause,
-                Some(SyncCause::Pass(LastPass::Failed { failure: StatusFailure::Storage(named), .. }))
-                    if named == failure
-            ),
-            "{failure:?}: {detail:?}"
-        );
-        let status = ben.handle.sync_status().await.unwrap();
-        assert_eq!(status.state, detail);
-        assert_eq!(
-            status.last_synced,
-            last_synced.map(|millis| std::time::UNIX_EPOCH + Duration::from_millis(millis as u64))
-        );
-        network.close().await;
-    }
+async fn the_view_shows_the_state_a_pass_failure_names(failure: StorageFailure, kind: &str) {
+    let network = household().await;
+    let ben = &network.devices[0];
+    let mut shown = follow_row(ben);
+    shown.wait_for(|row| row.0 == "synced").await;
+    ben.storage
+        .set_faults(Faults { fail_next: 1, failure, response: Some(403), ..Faults::none() })
+        .await;
+    ben.handle.sync_now();
+    let (state, last_synced, pending, detail) = shown.wait_for(|row| row.0 == kind).await;
+    assert_eq!(state, kind);
+    assert_eq!(pending, None, "{failure:?}");
+    let cause = match &detail {
+        SyncState::SignedOut { cause, .. } => cause.clone(),
+        SyncState::NoAccess(cause)
+        | SyncState::StorageFull(cause)
+        | SyncState::FolderMissing(cause)
+        | SyncState::ClockWrong(cause) => Some(cause.clone()),
+        other => panic!("{failure:?} shows {other:?}"),
+    };
+    assert!(
+        matches!(
+            cause,
+            Some(SyncCause::Pass(LastPass::Failed { failure: StatusFailure::Storage(named), .. }))
+                if named == failure
+        ),
+        "{failure:?}: {detail:?}"
+    );
+    let status = ben.handle.sync_status().await.unwrap();
+    assert_eq!(status.state, detail);
+    assert_eq!(
+        status.last_synced,
+        last_synced.map(|millis| std::time::UNIX_EPOCH + Duration::from_millis(millis as u64))
+    );
+    network.close().await;
+}
+
+coven_foundation::test_cases! {
+    tokio::test;
+    the_view_shows_the_state_a_pass_failure_names;
+    the_view_shows_signed_out_when_a_pass_fails_with_it(
+        StorageFailure::Authentication,
+        "signed_out"
+    );
+    the_view_shows_no_access_when_a_pass_fails_with_it(
+        StorageFailure::PermissionDenied,
+        "no_access"
+    );
+    the_view_shows_storage_full_when_a_pass_fails_with_it(
+        StorageFailure::QuotaExceeded,
+        "storage_full"
+    );
+    the_view_shows_folder_missing_when_a_pass_fails_with_it(
+        StorageFailure::ContainerNotFound,
+        "folder_missing"
+    );
+    the_view_shows_clock_wrong_when_a_pass_fails_with_it(StorageFailure::ClockSkew, "clock_wrong");
 }
 
 /// Storage refuses Ana's cover, a bound file, with a permission error: the

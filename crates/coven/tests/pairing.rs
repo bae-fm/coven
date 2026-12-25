@@ -163,21 +163,26 @@ async fn an_s3_pairings_qr_code_carries_the_key_this_device_uses_now() {
     network.close().await;
 }
 
-#[tokio::test]
-async fn on_other_providers_the_two_codes_are_equal_and_carry_no_key() {
-    for provider in [CloudProvider::Dropbox, CloudProvider::OneDrive, CloudProvider::CloudKit] {
-        let network = ana_on(provider).await;
-        let owner = &network.devices[0];
-        let pairing = owner.handle.add_device().await.unwrap();
-        assert_eq!(pairing.qr_code, pairing.shared_code, "{provider:?}");
-        assert!(carried_key(&pairing.qr_code).is_none(), "{provider:?}");
-        let CodeInfo::Pairing(info) = decode_code_info(&pairing.qr_code).unwrap() else {
-            panic!("a pairing code")
-        };
-        assert_eq!(info.metadata.cloud_provider, provider);
-        assert!(!info.metadata.carries_s3_key);
-        network.close().await;
-    }
+async fn the_two_codes_are_equal_and_carry_no_key(provider: CloudProvider) {
+    let network = ana_on(provider).await;
+    let owner = &network.devices[0];
+    let pairing = owner.handle.add_device().await.unwrap();
+    assert_eq!(pairing.qr_code, pairing.shared_code, "{provider:?}");
+    assert!(carried_key(&pairing.qr_code).is_none(), "{provider:?}");
+    let CodeInfo::Pairing(info) = decode_code_info(&pairing.qr_code).unwrap() else {
+        panic!("a pairing code")
+    };
+    assert_eq!(info.metadata.cloud_provider, provider);
+    assert!(!info.metadata.carries_s3_key);
+    network.close().await;
+}
+
+coven_foundation::test_cases! {
+    tokio::test;
+    the_two_codes_are_equal_and_carry_no_key;
+    on_dropbox_the_two_codes_are_equal_and_carry_no_key(CloudProvider::Dropbox);
+    on_onedrive_the_two_codes_are_equal_and_carry_no_key(CloudProvider::OneDrive);
+    on_icloud_the_two_codes_are_equal_and_carry_no_key(CloudProvider::CloudKit);
 }
 
 #[tokio::test]

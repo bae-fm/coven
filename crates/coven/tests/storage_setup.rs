@@ -124,28 +124,29 @@ impl Phone {
 /// location, none of setup's credentials, nothing in storage, and
 /// `coven_operations` lists it undone. The store's key stays, as creation made
 /// it, and setting up again then works.
-#[tokio::test]
-async fn a_setup_cut_before_its_point_of_no_return_is_undone_as_the_store_opens() {
-    for at in [SetupStop::Journaled, SetupStop::Detected, SetupStop::Checked] {
-        let mut phone = Phone::new().await;
-        phone.crash_at(at);
-        phone.setup().await.unwrap_err();
-        phone.reopen().await;
+async fn a_setup_cut_before_its_point_of_no_return_is_undone(at: SetupStop) {
+    let mut phone = Phone::new().await;
+    phone.crash_at(at);
+    phone.setup().await.unwrap_err();
+    phone.reopen().await;
 
-        assert_eq!(
-            phone.ended().await,
-            StorageSetupOutcome::Undone(UndoCause::Interrupted),
-            "{at:?}"
-        );
-        assert!(!phone.candidate_kept(), "{at:?}");
-        assert_eq!(phone.handle.storage_config().await.unwrap(), None, "{at:?}");
-        assert!(!phone.created().await, "{at:?}");
-        assert_eq!(phone.handle.store_key_state().unwrap(), StoreKeyState::Available, "{at:?}");
+    assert_eq!(phone.ended().await, StorageSetupOutcome::Undone(UndoCause::Interrupted), "{at:?}");
+    assert!(!phone.candidate_kept(), "{at:?}");
+    assert_eq!(phone.handle.storage_config().await.unwrap(), None, "{at:?}");
+    assert!(!phone.created().await, "{at:?}");
+    assert_eq!(phone.handle.store_key_state().unwrap(), StoreKeyState::Available, "{at:?}");
 
-        phone.setup().await.unwrap();
-        assert!(phone.created().await, "{at:?}");
-        phone.handle.close().await.unwrap();
-    }
+    phone.setup().await.unwrap();
+    assert!(phone.created().await, "{at:?}");
+    phone.handle.close().await.unwrap();
+}
+
+coven_foundation::test_cases! {
+    tokio::test;
+    a_setup_cut_before_its_point_of_no_return_is_undone;
+    a_setup_cut_after_its_journal_is_undone_as_the_store_opens(SetupStop::Journaled);
+    a_setup_cut_after_detection_is_undone_as_the_store_opens(SetupStop::Detected);
+    a_setup_cut_after_the_provider_check_is_undone_as_the_store_opens(SetupStop::Checked);
 }
 
 /// Ana's phone is killed once setup has passed its point of no return:
@@ -153,30 +154,36 @@ async fn a_setup_cut_before_its_point_of_no_return_is_undone_as_the_store_opens(
 /// connection, or after it ended its journal row. Reopening shows the setup
 /// running, unless it had ended; starting sync finishes it, and Household
 /// is set up as if nothing had happened.
-#[tokio::test]
-async fn a_setup_cut_past_its_point_of_no_return_finishes_once_sync_starts() {
-    for at in [SetupStop::Claiming, SetupStop::Created, SetupStop::Committed, SetupStop::Finished] {
-        let mut phone = Phone::new().await;
-        phone.crash_at(at);
-        phone.setup().await.unwrap_err();
-        phone.reopen().await;
+async fn a_setup_cut_past_its_point_of_no_return_finishes(at: SetupStop) {
+    let mut phone = Phone::new().await;
+    phone.crash_at(at);
+    phone.setup().await.unwrap_err();
+    phone.reopen().await;
 
-        let setups = phone.setups().await;
-        assert_eq!(setups.len(), 1, "{at:?}");
-        if at != SetupStop::Finished {
-            assert_eq!(setups[0].1, None, "{at:?}: still running");
-        }
-        phone.handle.start_sync().await.unwrap();
-        assert_eq!(phone.ended().await, StorageSetupOutcome::Landed(slot(1)), "{at:?}");
-        assert!(phone.created().await, "{at:?}");
-        assert_eq!(phone.handle.storage_config().await.unwrap(), Some(phone.storage.config()));
-        // Setup deletes its own credentials after its row ends, before the
-        // connection attempt that finished it parks.
-        phone.handle.test_parked().await;
-        assert!(!phone.candidate_kept(), "{at:?}");
-        phone.handle.restore_code().await.unwrap();
-        phone.handle.close().await.unwrap();
+    let setups = phone.setups().await;
+    assert_eq!(setups.len(), 1, "{at:?}");
+    if at != SetupStop::Finished {
+        assert_eq!(setups[0].1, None, "{at:?}: still running");
     }
+    phone.handle.start_sync().await.unwrap();
+    assert_eq!(phone.ended().await, StorageSetupOutcome::Landed(slot(1)), "{at:?}");
+    assert!(phone.created().await, "{at:?}");
+    assert_eq!(phone.handle.storage_config().await.unwrap(), Some(phone.storage.config()));
+    // Setup deletes its own credentials after its row ends, before the
+    // connection attempt that finished it parks.
+    phone.handle.test_parked().await;
+    assert!(!phone.candidate_kept(), "{at:?}");
+    phone.handle.restore_code().await.unwrap();
+    phone.handle.close().await.unwrap();
+}
+
+coven_foundation::test_cases! {
+    tokio::test;
+    a_setup_cut_past_its_point_of_no_return_finishes;
+    a_setup_cut_before_it_claims_anything_finishes_once_sync_starts(SetupStop::Claiming);
+    a_setup_cut_after_slot_one_landed_finishes_once_sync_starts(SetupStop::Created);
+    a_setup_cut_after_it_committed_the_connection_finishes_once_sync_starts(SetupStop::Committed);
+    a_setup_cut_after_it_ended_its_row_finishes_once_sync_starts(SetupStop::Finished);
 }
 
 /// Ana's phone lost its credentials and reconnects Household, and the app is

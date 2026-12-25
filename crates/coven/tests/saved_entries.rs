@@ -177,13 +177,13 @@ async fn a_removed_member_cannot_save_storage_credentials() {
     ana.handle.close().await.unwrap();
 }
 
-/// Ben, an admin, removes himself. His restore code and S3 key go with his
-/// membership; Ana's stay.
-#[tokio::test]
-async fn leaving_the_store_deletes_the_persons_synced_entries() {
-    for refused in [false, true] {
-        leave(refused).await;
-    }
+// Ben, an admin, removes himself. His restore code and S3 key go with his
+// membership; Ana's stay.
+coven_foundation::test_cases! {
+    tokio::test;
+    leave;
+    leaving_the_store_deletes_the_persons_synced_entries(false);
+    leaving_the_store_deletes_the_entries_the_keychain_first_refused(true);
 }
 
 async fn leave(refused: bool) {

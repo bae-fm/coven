@@ -246,56 +246,60 @@ fn device_entries_gone(app: &Coven, store: StoreId) {
 /// Ana deletes Household from her phone, or discards it there. The phone's
 /// own entries go. Her restore code and S3 key stay in iCloud Keychain, so her
 /// laptop still offers the store and restores from them (§13.1).
-#[tokio::test]
-async fn removing_a_store_from_one_device_keeps_the_person_entries() {
-    for discard in [false, true] {
-        let mut network = Network::with_schema(CloudProvider::S3, Vec::new(), Vec::new()).await;
-        let phone = network.devices.remove(0);
-        let root = tempfile::tempdir().unwrap();
-        let laptop = phone.app.another_device(root.path().into());
-        let saved = readable(laptop.saved_restore_codes().await.unwrap());
-        assert_eq!(saved.len(), 1);
-        assert!(saved[0].has_s3_credentials);
-        phone.handle.set_host_secret("api-token", "phone token").unwrap();
-        if discard {
-            phone.handle.close().await.unwrap();
-            phone.app.discard_store(&phone.app.store_dir(&phone.store)).await.unwrap();
-        } else {
-            phone.handle.delete_store(IfUnsent::Refuse).await.unwrap();
-        }
-        assert!(phone.app.stores().await.unwrap().is_empty());
-        device_entries_gone(&phone.app, phone.store);
-        assert_eq!(readable(laptop.saved_restore_codes().await.unwrap()), saved);
-        assert_eq!(readable(phone.app.saved_restore_codes().await.unwrap()), saved);
-        let (_, cancel) = tokio::sync::watch::channel(false);
-        let restored = restore_from_saved_code(
-            laptop
-                .builder()
-                .synced_tables(Vec::new())
-                .migrations(Vec::new())
-                .clock(network.polling.clone())
-                .storage_connector(Arc::new(phone.storage.for_device())),
-            &saved[0],
-            None,
-            "Ana's laptop",
-            |_| {},
-            &cancel,
-        )
-        .await
-        .unwrap()
-        .unwrap();
-        assert_eq!(restored.store_id(), phone.store);
-        // Deleting the restored store leaves no file named for it, its
-        // restore's bootstrap lock included.
-        if discard {
-            restored.close().await.unwrap();
-            laptop.discard_store(&laptop.store_dir(&phone.store)).await.unwrap();
-        } else {
-            restored.delete_store(IfUnsent::Discard).await.unwrap();
-        }
-        assert_eq!(files_named_for(root.path(), phone.store), Vec::<String>::new());
-        network.close().await;
+async fn removing_a_store_keeps_the_person_entries(discard: bool) {
+    let mut network = Network::with_schema(CloudProvider::S3, Vec::new(), Vec::new()).await;
+    let phone = network.devices.remove(0);
+    let root = tempfile::tempdir().unwrap();
+    let laptop = phone.app.another_device(root.path().into());
+    let saved = readable(laptop.saved_restore_codes().await.unwrap());
+    assert_eq!(saved.len(), 1);
+    assert!(saved[0].has_s3_credentials);
+    phone.handle.set_host_secret("api-token", "phone token").unwrap();
+    if discard {
+        phone.handle.close().await.unwrap();
+        phone.app.discard_store(&phone.app.store_dir(&phone.store)).await.unwrap();
+    } else {
+        phone.handle.delete_store(IfUnsent::Refuse).await.unwrap();
     }
+    assert!(phone.app.stores().await.unwrap().is_empty());
+    device_entries_gone(&phone.app, phone.store);
+    assert_eq!(readable(laptop.saved_restore_codes().await.unwrap()), saved);
+    assert_eq!(readable(phone.app.saved_restore_codes().await.unwrap()), saved);
+    let (_, cancel) = tokio::sync::watch::channel(false);
+    let restored = restore_from_saved_code(
+        laptop
+            .builder()
+            .synced_tables(Vec::new())
+            .migrations(Vec::new())
+            .clock(network.polling.clone())
+            .storage_connector(Arc::new(phone.storage.for_device())),
+        &saved[0],
+        None,
+        "Ana's laptop",
+        |_| {},
+        &cancel,
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    assert_eq!(restored.store_id(), phone.store);
+    // Deleting the restored store leaves no file named for it, its
+    // restore's bootstrap lock included.
+    if discard {
+        restored.close().await.unwrap();
+        laptop.discard_store(&laptop.store_dir(&phone.store)).await.unwrap();
+    } else {
+        restored.delete_store(IfUnsent::Discard).await.unwrap();
+    }
+    assert_eq!(files_named_for(root.path(), phone.store), Vec::<String>::new());
+    network.close().await;
+}
+
+coven_foundation::test_cases! {
+    tokio::test;
+    removing_a_store_keeps_the_person_entries;
+    deleting_a_store_from_one_device_keeps_the_person_entries(false);
+    discarding_a_store_on_one_device_keeps_the_person_entries(true);
 }
 
 /// The entries in an app's stores directory whose names contain `store`.
