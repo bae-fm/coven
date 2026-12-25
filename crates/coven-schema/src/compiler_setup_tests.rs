@@ -30,12 +30,13 @@ fn compile_with(host_tables: &[&str], lib: &str) -> Result<(), Vec<String>> {
 /// compiles, with the functions coven's views call: every handle runs it.
 #[test]
 fn a_read_of_each_of_covens_objects_compiles() {
-    for name in crate::READABLE {
-        let lib = format!(
-            "sqlive_compose::read!(Rows {{ total: i64 }}, \"SELECT count(*) AS total FROM {name}\");"
-        );
-        compile(&lib).unwrap_or_else(|errors| panic!("{name}: {errors:?}"));
+    let mut lib = String::new();
+    for (number, name) in crate::READABLE.iter().enumerate() {
+        lib.push_str(&format!(
+            "sqlive_compose::read!(Rows{number} {{ total: i64 }}, \"SELECT count(*) AS total FROM {name}\");\n"
+        ));
     }
+    compile(&lib).unwrap_or_else(|errors| panic!("{errors:?} in\n{lib}"));
 }
 
 /// The app's host table, as `CovenBuilder::host_tables` declares it.
